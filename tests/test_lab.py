@@ -1,0 +1,99 @@
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
+from lab.control import Lab
+
+
+class LabTests(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.t, self.seq = 10., 0
+        self.lab = Lab(Path(tmp.name)/"maps.json", lambda:self.t, lambda:self.t)
+        self.a, self.b = [self.lab.request(dict(op="join", name=n))[1] for n in ("A", "B")]
+        self.cmd("acquire")
+
+    def cmd(self, op, who=None, expect=200, **kw):
+        self.seq += 1
+        data = dict(op=op, token=(who or self.a)["token"], generation=self.lab.generation,
+                    seq=self.seq, sent_ms=self.t*1000, version=self.lab.maps.active)
+        data.update(kw)
+        code, s = self.lab.request(data)
+        self.assertEqual(code, expect, s.get("error"))
+        return s
+
+    def test_exclusive_authority_and_epoch(self):
+        self.cmd("acquire", self.b, 409)
+        self.cmd("goal", self.b, 409, name="b", point=[5, 5], yaw=0)
+        self.cmd("input", source="policy", velocity=[1., 0, 0])
+        self.cmd("input", expect=409, source="nav2", velocity=[1., 0, 0])
+        old = self.lab.generation
+        self.t += .2
+        s = self.cmd("handoff", to=self.b["id"])
+        self.assertEqual(s["owner"], self.b["id"])
+        self.assertEqual(s["source"], "idle")
+        self.assertNotIn(self.b["token"], str(s))
+        self.cmd("heartbeat", expect=409, generation=old)
+        self.cmd("release", self.b)
+        self.cmd("acquire")
+        self.cmd("pause", expect=409, generation=old)
+        self.cmd("input", expect=409, source="browser", velocity=[0]*3, sent_ms=0)
+        self.cmd("heartbeat")
+        self.cmd("pause", expect=409, seq=1)
+        self.t += 3
+        self.assertIsNone(self.lab.request()[1]["owner"])
+
+    def test_preview_takeover_disconnect_and_arrival(self):
+        name = "实验台前"
+        self.cmd("start", expect=409, name=name)
+        s = self.cmd("preview", name=name)
+        self.t += .4
+        self.assertEqual(s["pose"], self.lab.request()[1]["pose"])
+        self.cmd("start", name=name)
+        self.t += .4
+        self.cmd("input", expect=409, source="browser", velocity=[0]*3)
+        s = self.cmd("takeover")
+        self.assertEqual(s["phase"], "paused")
+        self.cmd("input", source="browser", velocity=[0, 1, 0])
+        self.t += .2
+        s = self.cmd("pause")
+        self.assertNotEqual(s["pose"][:2], [5, 6])
+        s = self.cmd("resume")
+        self.assertEqual(s["plans"], 2)
+        self.assertEqual(s["preview"]["points"][0], self.lab.cell())
+        self.t += 3
+        s = self.lab.request()[1]
+        self.assertEqual(s["phase"], "paused")
+        self.assertEqual(s["goal"]["name"], name)
+        self.cmd("acquire", self.b)
+        self.cmd("new", self.b, 409, name="other")
+        self.cmd("resume", self.b)
+        for _ in range(200):
+            self.t += .2
+            s = self.cmd("heartbeat", self.b)
+            if s["phase"] == "arrived":
+                break
+        self.assertEqual(s["phase"], "arrived")
+        self.assertEqual(s["pose"][:2], [41, 20])
+        self.assertAlmostEqual(s["pose"][2], 1.57079632679, places=5)
+
+    def test_unknown_pose_and_old_version_and_input_expiry(self):
+        self.cmd("localize", valid=False)
+        self.cmd("preview", expect=409, name="入口")
+        self.cmd("localize", valid=True)
+        old = self.lab.maps.active
+        self.cmd("new", name="第二场景")
+        self.cmd("preview", version=old, name="入口", expect=409)
+        self.cmd("input", source="nav2", velocity=[1, 0, 0])
+        self.t += .1
+        moving = self.cmd("heartbeat")
+        self.t += .3
+        stale = self.cmd("heartbeat")
+        self.assertEqual(stale["source"], "idle")
+        self.assertEqual(moving["pose"], stale["pose"])
+        self.cmd("input", expect=409, source="nav2", velocity=[float("nan"), 0, 0])
+        self.cmd("obstacle", point=[41, 20])
+        self.cmd("preview", expect=409, name="实验台前")
