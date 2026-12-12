@@ -75,3 +75,9 @@ A4 提交 `626de3c`。原 `script/check-as2-bag.py` 的 counts、stamps 与 CDR 
 B2 修正提交 `0f9e2df`。在 DDS 环境运行 `python script/segment-as2-bag.py sensor-recordings/as2-20261212T140115-180748Z --output .cache/bag-parts --seconds 0.5 --mib 4`，输出须为新目录。复验用 `python script/segment-as2-bag.py .cache/bag-parts`。时间按到达时间，大小按原始 CDR，预留 1 GiB 加两倍分段上限。逐段及合并核对话题、类型、到达戳与字节摘要，全部读回验证成功后才写 manifest。无清单的中断输出不可作为完整数据。
 
 本机两份录包临时分为 6 和 8 段，重读后点云 / IMU 计数、设备时间缺口与覆盖保持一致。DDS 10 项通过，含同时间戳边界、拒绝覆盖、容量不足、摘要损坏。未录制新轨迹，正式 B2 与 B3 需另行实测。下一项 B4 隔离定位验证。
+
+## B4 隔离定位基础
+
+分段提交 `bf6115b`。新增 `ros2_ws/src/as2_localization` 内的独立 NumPy 模块。采用右手系、米、弧度、ROS xyzw 四元数，变换将子坐标映射到父坐标。外参由调用方提供，先校正传感器参考点再差分。首帧和超时间隔无速度，时间倒退拒绝。平面扫描通过外参和姿态转换到 footprint，过滤机身矩形与高度带外点，每个方向保留最近障碍。约定见 [ROS 里程计定义](https://docs.ros.org/en/humble/p/nav_msgs/msg/Odometry.html)。
+
+WebRTC 环境执行 `python -m unittest discover -s tests -p test_localization.py`，4 项通过。设置 `$env:PYTHONPATH="ros2_ws/src/as2_localization"` 后执行 `python -m as2_localization.registration`，固定随机种子的 41 帧二维带噪地标逐帧打乱顺序，ICP 只读取点集。参考轨迹用于对照，位置 RMSE 0.000121 m，闭合偏差 0.000095 m，偏航误差 −0.000031 rad。此例仅验证几何与对照方法，不能代表真实雷达精度或 FAST-LIO 结果。
