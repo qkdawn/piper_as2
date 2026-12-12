@@ -2,6 +2,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
+import json
 import os
 from pathlib import Path
 import platform
@@ -75,19 +76,40 @@ def prepare(fetch):
         path = Path("pkgs/https")/url.removeprefix("https://")
         file = CACHE/"flat"/path
         obtain(url, sha, file, fetch)
-        return path, file
+        return path, file, url, sha
 
     with ThreadPoolExecutor(max_workers=5) as pool:
         archives = list(pool.map(archive, LOCK.read_text().splitlines()[1:]))
     prefix = Path(tempfile.mkdtemp(prefix="as2-lab.", dir="/dev/shm"))
     try:
-        for path, file in archives:
+        # Keep cache extraction out of the multi-archive transaction. This
+        # micromamba version crashed in its worker threads even at 24 packages.
+        env = dict(os.environ, HOME=str(prefix), TMPDIR=str(prefix), MAMBA_ROOT_PREFIX=str(prefix))
+        tool = prefix/"micromamba"
+        shutil.copyfile(MAMBA, tool)
+        check(tool, TOOL_SHA)
+        tool.chmod(0o700)
+        def extract(item):
+            path, file, url, sha = item
             dest = prefix/path
             dest.parent.mkdir(exist_ok=True, parents=True)
+            unpacked = dest.with_name(dest.name.removesuffix(".conda").removesuffix(".tar.bz2"))
+            shutil.copyfile(file, dest)
+            check(dest, sha)
+            subprocess.run(["prlimit", "--core=1:1", "--", tool, "package", "extract", "--no-rc",
+                            "-q", dest, unpacked], env=env, check=True)
+            info = unpacked/"info"
+            meta = json.loads((info/"index.json").read_text())
+            meta.update(channel=path.parts[-3], url=url, fn=file.name, sha256=sha,
+                        size=dest.stat().st_size, build_string=meta["build"])
+            (info/"repodata_record.json").write_text(json.dumps(meta))
+            dest.unlink()
             dest.symlink_to(file)
-        env = dict(os.environ, HOME=str(prefix), TMPDIR=str(prefix), MAMBA_ROOT_PREFIX=str(prefix))
-        subprocess.run([MAMBA, "create", "--offline", "--no-rc", "--no-pyc", "-y", "--file", LOCK,
-                        "-p", prefix/"ros"], env=env, check=True)
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            list(pool.map(extract, archives))
+        subprocess.run(["prlimit", "--core=1:1", "--", tool, "create", "--offline", "--no-rc",
+                        "--no-pyc", "-y", "-q", "--file", LOCK, "-p", prefix/"ros"], env=env, check=True)
         (prefix/"lock").write_text(fingerprint)
         POINTER.write_text(str(prefix)+"\n")
     except BaseException:
