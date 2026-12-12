@@ -1,11 +1,15 @@
+import {packet,review} from './episode.js'
 const el=id=>document.getElementById(id)
 const text=(id,v)=>el(id).textContent=v
 const canvas=el('map'),ctx=canvas.getContext('2d')
 let state,token,me,seq=0,busy=false,held=null,points=[],saved='',peerList='',logKey=''
 const mine=()=>!!me&&state?.owner===me
+let sampleStart=null,sampleFrame=0
+const sampleRunning=()=>sampleStart!==null
 const actions={acquire:'申请控制',release:'释放',handoff:'交接',preview:'预览',start:'执行',resume:'继续',pause:'暂停',
   takeover:'接管',input:'模拟输入',goal:'保存目标',remove_goal:'删除目标',zone:'保存区域',remove_zone:'删除区域',
-  new:'新建场景',select:'切换地图',cancel:'取消任务',localize:'定位变化',obstacle:'临时障碍'}
+  new:'新建场景',select:'切换地图',cancel:'取消任务',localize:'定位变化',obstacle:'临时障碍',
+  mapping:'交换手柄',record:'开始录制',finish:'保存录制'}
 function options(id,items){
   const select=el(id),old=select.value
   select.replaceChildren(...items.map(([value,name])=>new Option(name,value)))
@@ -85,7 +89,21 @@ function render(){
   el('pause').disabled=!mine()||source==='idle'
   el('cancel').disabled=!mine()||(!goal&&!preview)
   for(const b of document.querySelectorAll('[data-v]'))b.disabled=!mine()||!localized||!['idle','browser'].includes(source)
-  if(!mine())held=null
+  if(!mine()){held=null;sampleStart=null}
+  const q=state.quest,arm=q.arms[0],rec=state.recording
+  el('mapping').value=q.base_hand
+  el('mapping').disabled=!mine()||source!=='idle'||sampleRunning()
+  el('sample').disabled=!mine()||!localized||!['idle','quest'].includes(source)
+  text('sample',sampleRunning()?'停止样例':'播放手柄样例')
+  text('tracking',['left','right'].map((k,i)=>(i?'右':'左')+(q.tracked[i]?(q.engaged.includes(k)?'接合':'追踪'):'未追踪')).join(' · '))
+  text('bodyPose',q.body_delta.map((v,i)=>i?(v*180/Math.PI).toFixed(1)+'°':(v*100).toFixed(1)+' cm').join(' / '))
+  text('endPose',arm.xyz_m.map(x=>(x*100).toFixed(1)).join(' / '))
+  text('gripper',Math.round(100*arm.gripper_fraction)+'%')
+  el('jaw').value=arm.gripper_fraction
+  text('count',rec.error||(rec.active?'录制中 · ':'')+rec.count+' 帧')
+  el('record').disabled=!mine()||rec.active
+  el('finish').disabled=!mine()||(!rec.active&&!rec.error)
+  el('review').disabled=el('replay').disabled=false
   const key=JSON.stringify(state.events)
   if(key!==logKey){
     logKey=key
@@ -114,7 +132,7 @@ async function send(op,fields={}){
     if(!['observe','heartbeat'].includes(op))text('error','')
     return true
   }catch(e){
-    held=null;text('error',e.message)
+    held=null;sampleStart=null;text('error',e.message)
     if(!state||e.name==='TimeoutError'||e.name==='TypeError'){
       text('identity','连接中断 · 状态过期')
       for(const b of document.querySelectorAll('.lab .main button'))b.disabled=true
@@ -159,17 +177,30 @@ el('save').onclick=()=>{
 el('new').onclick=()=>command('new',{name:el('scene').value})
 el('loadMap').onclick=()=>command('select',{id:el('version').value})
 el('localize').onclick=()=>command('localize',{valid:!state.localized})
-el('handoff').onclick=()=>command('handoff',{to:el('other').value})
 el('removeZone').onclick=()=>command('remove_zone',{index:el('zone').selectedIndex})
 el('remove').onclick=()=>command('remove_goal',{name:el('target').value})
 for(const op of ['acquire','release','pause','cancel','takeover','resume','start','preview']){
-  el(op).onclick=()=>{held=null;command(op,{name:el('target').value})}
+  el(op).onclick=()=>{held=null;sampleStart=null;command(op,{name:el('target').value})}
 }
+el('handoff').onclick=()=>{sampleStart=null;command('handoff',{to:el('other').value})}
+el('mapping').onchange=()=>command('mapping',{base_hand:el('mapping').value})
+el('sample').onclick=()=>{
+  if(sampleRunning()){sampleStart=null;command('pause');return}
+  sampleStart=performance.now();sampleFrame=0;tick()
+}
+for(const op of ['record','finish'])el(op).onclick=()=>command(op)
+el('review').onclick=()=>review().catch(e=>text('error',e.message))
 function stop(){
-  if(held){held=null;command('pause')}
+  if(held||sampleRunning()){held=null;sampleStart=null;command('pause')}
 }
 function tick(){
   if(!token)send('join',{name:'终端 '+crypto.randomUUID().slice(0,4)})
+  else if(sampleRunning()&&mine()){
+    if(busy)return
+    const t=(performance.now()-sampleStart)/1000
+    if(t>6){stop();return}
+    send('input',{source:'quest',packet:packet(++sampleFrame,t,state.quest.base_hand,el('fault').value)})
+  }
   else if(held&&mine())send('input',{source:'browser',velocity:held})
   else send(mine()?'heartbeat':'observe')
 }

@@ -32,5 +32,15 @@
 .lab ol{list-style:none;padding:0;font-size:13px;color:#536982;margin-bottom:0}
 .lab li{padding:6px 0;border-top:1px solid var(--edge)}
 .lab #localize{margin-top:10px}
-@media(max-width:1060px){.lab-grid{grid-template-columns:1fr}.lab .records{display:none}}
+.lab .capture,.lab .records{margin-top:14px}
+.lab .telemetry{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:16px}
+.lab .telemetry small{display:block;color:var(--muted)}
+.lab .telemetry b{font-weight:500;display:inline-block;margin-top:3px}
+.lab meter{margin-left:10px;max-width:55%}
+.lab .capture a{color:var(--brand);font-size:13px}
+.lab #cursor{flex:1}
+.lab #playback{margin-top:12px}
+.lab #history{cursor:default}
+@media(max-width:1060px){.lab-grid{grid-template-columns:1fr}.lab .records{display:none}
+  .lab .lab-grid>div:first-child{display:contents}.lab .xr,.lab .capture{grid-row:auto;order:2}.lab #error{margin:0;min-height:0}}
 @media(max-width:560px){.lab section{padding:12px}.lab .lease{gap:6px}.lab :is(button,input,select){padding:7px}.lab .line .badge{margin:0}.lab #version{max-width:75%}}

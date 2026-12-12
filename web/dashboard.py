@@ -29,6 +29,7 @@ STATIC = {**ASSETS, "/dashboard.css": ("dashboard.css", "text/css; charset=utf-8
 
 STATIC.update({
     "/lab.js": ("lab/ui.js", JAVASCRIPT),
+    "/episode.js": ("lab/episode.js", JAVASCRIPT),
     "/lab.css": ("lab/style.css", "text/css; charset=utf-8"),
     "/physics.js": ("physics.js", JAVASCRIPT),
     "/physics.css": ("physics.css", "text/css; charset=utf-8"),
