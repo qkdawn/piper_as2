@@ -25,6 +25,35 @@ from sensors.adapters import BridgeSource, RECORDABLE
 
 
 class SensorTests(unittest.TestCase):
+    def test_segments_keep_boundaries_and_detect_corruption(self):
+        import tempfile
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        from rosbags.rosbag2 import Writer
+        from sensors.segments import split, verify
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "src"
+            dst = Path(tmp) / "parts"
+            with Writer(src, version=8) as w:
+                typename = "std_msgs/msg/String"
+                channel = w.add_connection("/fixture", typename, typestore=ROS)
+                for i, stamp in enumerate([100, 110, 110, 120]):
+                    w.write(channel, stamp, ROS.serialize_cdr(ROS.types[typename](str(i)), typename))
+            summary = split(src, dst, 1024, 10)
+            self.assertEqual(summary["segments"], 3)
+            self.assertEqual(summary, verify(dst))
+            with self.assertRaises(FileExistsError):
+                split(src, dst, 1024, 10)
+            with self.assertRaises(ValueError):
+                split(src, src / "nested", 1024, 10)
+            with patch("sensors.segments.shutil.disk_usage", return_value=SimpleNamespace(free=RESERVE)):
+                with self.assertRaisesRegex(ValueError, "insufficient space"):
+                    split(src, Path(tmp) / "low", 1024, 10)
+            m = json.loads((dst / "manifest.json").read_text())
+            m["parts"][1]["sha256"] = "bad"
+            with self.assertRaisesRegex(ValueError, "segment mismatch"):
+                verify(dst, m)
+
     def test_local_replay_rejects_paths(self):
         for name in ("", "..", "../as2-20261212T140421-856784Z", "as2-local.db3"):
             with self.assertRaises(ValueError):

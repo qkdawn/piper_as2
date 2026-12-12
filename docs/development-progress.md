@@ -69,3 +69,9 @@ A4 提交 `626de3c`。原 `script/check-as2-bag.py` 的 counts、stamps 与 CDR 
 网页回放提交 `256f0be`。新增 `script/jetson-preflight.py`，将来在目标机本地按需运行 `python3 jetson-preflight.py --storage <已有目录>`，查询系统、L4T / JetPack 包、设备树、时钟和可用容量。字段未知返回 null，不能据此判定载板兼容。Git Bash 执行 `bash -n script/inspect-as2-ros.sh` 通过。WebRTC 环境 `-m unittest discover -s tests -p test_inventory.py` 3 项通过，使用虚拟文件、模拟命令结果和内存 rclpy 测试现有脚本的图查询片段。未连接机载板，未运行真实 DDS 发现。机载原生速率、存储持续写入、安装外参与恢复条件仍待现场验证。
 
 修正记录：`4cac238` 使用了已有清单工具的文件名。后续修正将新盘点脚本独立为 `jetson-preflight.py`，原 `as2-inventory.py` 与基线逐字节一致，并以模拟的 ROS 图输出测试原有解析入口。
+
+## B3 本地分段与跨段核验
+
+B2 修正提交 `0f9e2df`。在 DDS 环境运行 `python script/segment-as2-bag.py sensor-recordings/as2-20261212T140115-180748Z --output .cache/bag-parts --seconds 0.5 --mib 4`，输出须为新目录。复验用 `python script/segment-as2-bag.py .cache/bag-parts`。时间按到达时间，大小按原始 CDR，预留 1 GiB 加两倍分段上限。逐段及合并核对话题、类型、到达戳与字节摘要，全部读回验证成功后才写 manifest。无清单的中断输出不可作为完整数据。
+
+本机两份录包临时分为 6 和 8 段，重读后点云 / IMU 计数、设备时间缺口与覆盖保持一致。DDS 10 项通过，含同时间戳边界、拒绝覆盖、容量不足、摘要损坏。未录制新轨迹，正式 B2 与 B3 需另行实测。下一项 B4 隔离定位验证。
