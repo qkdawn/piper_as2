@@ -85,3 +85,7 @@ WebRTC 环境执行 `python -m unittest discover -s tests -p test_localization.p
 ## FAST-LIO 输入检查
 
 几何与 ICP 提交 `2ef57c1`。在 DDS 环境运行 `python script/prepare-lio.py <录包目录>`，核对[禾赛预处理源码所用字段](https://github.com/HesaiTechnology-Spatial-Perception/FAST_LIO_Hesai/blob/ROS2/src/preprocess.cpp)、时间与 IMU 数值。两份样本均观测到 ring 最大值 127，设备时间不连续，未据此推断雷达型号或写入标定。指定 `--output .cache/lio-input` 时仅为通过连续性检查的录包重映射 /lidar_points、/lidar_imu，按设备头时间写入独立副本，原始 CDR 保持不变。仅准备文件，不发布消息。DDS 11 项通过，含合成 CDR 往返、字段重叠、缺少首帧 IMU 拒绝导出。实际运行 FAST-LIO 前仍须独立确认雷达型号、时间单位、坐标系和外参。
+
+## M3 测试地图与路径规划内核
+
+LIO 输入提交 `91f25f6`。新建场景使用明确标识的合成实验室，0.2 m 网格。命名点含朝向，禁行区与限速区参与 A* 寻路，合成障碍外扩一格并禁止穿角，非真实机身半径。临时障碍仅修改当前规划，不写入静态图。独立版本保存到本机文件，使用旧版本写入时拒绝，切回历史版本后编辑会保留后续版本。WebRTC 环境 `-m unittest discover -s tests -p test_maps.py` 3 项通过。下一步接入工作台、控制权与运动学预演。
