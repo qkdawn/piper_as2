@@ -87,13 +87,22 @@ class DashboardTest(unittest.TestCase):
         for key in ('snapshots', 'recordings', 'sensors'):
             self.assertIn(key, self.http('/api/overview')[1])
         pages = [home, sensor_page(False).decode(), sensor_page(True).decode()]
-        pages.extend(self.http(url)[1].decode() for url in ('/simulation', '/real', '/pointcloud', '/camera'))
+        pages.extend(self.http(url)[1].decode() for url in ('/simulation', '/real', '/pointcloud', '/camera', '/lab'))
         for html in pages:
             nav = html.split('<nav aria-label="平台导航">')[1].split('</nav>')[0]
             self.assertEqual(nav.count('aria-current="page"'), 1)
-            self.assertEqual(nav.count('<a '), 7)
+            self.assertEqual(nav.count('<a '), 8)
+            for title in ('平台总览', '真机控制', '前置相机', '实时采集', '本地回放', '模拟控制', '点云示例', '导航与遥操作'):
+                self.assertEqual(nav.count(title + '</a>'), 1)
             self.assertIn('?replay=latest', nav)
             self.assertNotIn('<!--TWIN-->', html)
+        self.assertFalse(self.sport.mock_calls)
+
+    def test_lab_never_uses_live_lease(self):
+        self.assertEqual(self.http('/api/lab', {"op": "join", "name": "a"}, Origin="http://other")[0], 403)
+        self.assertEqual(self.http('/api/lab', {"op": "join", "name": "a"})[0], 200)
+        self.assertIsNone(self.http('/api/lab')[1]['owner'])
+        self.assertEqual(self.http('/api/lab', {"op": "input", "source": "browser"})[0], 409)
         self.assertFalse(self.sport.mock_calls)
 
     def test_no_implicit_authority_or_replay(self):

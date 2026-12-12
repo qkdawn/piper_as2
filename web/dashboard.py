@@ -15,6 +15,7 @@ from as2_camera import CAMERA_FRAME, CameraUnavailable
 from as2_control import Control
 from as2_demo import SimulatedSport, sample_cloud
 from simulation.manager import Simulation
+from lab.control import Lab
 from as2_live import LiveSession, request_lease
 from as2_page import (ASSETS, CAMERA_PAGE, HTML, JAVASCRIPT, PAGE, POINTCLOUD_PAGE,
                       POINTCLOUD_VIEWER, WEB_DIR)
@@ -27,6 +28,8 @@ STATIC = {**ASSETS, "/dashboard.css": ("dashboard.css", "text/css; charset=utf-8
 
 
 STATIC.update({
+    "/lab.js": ("lab/ui.js", JAVASCRIPT),
+    "/lab.css": ("lab/style.css", "text/css; charset=utf-8"),
     "/physics.js": ("physics.js", JAVASCRIPT),
     "/physics.css": ("physics.css", "text/css; charset=utf-8"),
     "/platform.css": ("platform.css", "text/css; charset=utf-8"),
@@ -60,6 +63,11 @@ def page(path, default_ip, source, *, physics=False):
         content = load("overview.html").format(twin=load("twin-panel.html"), sensors=SENSORS)
         assets = '<link rel="stylesheet" href="/style.css"><script type="module" src="/overview.js"></script>'
         actions = f'<a class="primary-action" href="{SENSORS}/?replay=latest">本地回放 →</a>'
+    elif path == "/lab":
+        title, kind = "导航与遥操作", "lab"
+        assets = '<link rel="stylesheet" href="/lab.css"><script type="module" src="/lab.js"></script>'
+        content = load("lab/index.html")
+        actions = '<a class="primary-action" href="/simulation?mode=mujoco">MuJoCo 仿真 →</a>'
     elif path == "/simulation" and physics:
         title, kind = "物理仿真", "physics"
         actions = '<a class="primary-action" href="/simulation">键盘演示</a>'
@@ -92,7 +100,7 @@ class DashboardHandler(WebRTCHandler, Handler):
         if not self.valid_host():
             return self.json(403, {})
         path = urlsplit(self.path).path
-        if path in {"/", "/simulation", PAGE, "/real", POINTCLOUD_PAGE, CAMERA_PAGE}:
+        if path in {"/", "/simulation", "/lab", PAGE, "/real", POINTCLOUD_PAGE, CAMERA_PAGE}:
             physics = parse_qs(urlsplit(self.path).query).get("mode") == ["mujoco"]
             return self.reply(200, HTML, page(path, self.server.default_ip, self.server.source, physics=physics))
         if path == "/api/overview":
@@ -100,6 +108,8 @@ class DashboardHandler(WebRTCHandler, Handler):
                                        sensors=SENSORS))
         if path == "/api/simulation":
             return self.json(*self.server.simulation.request("state"))
+        if path == "/api/lab":
+            return self.json(*self.server.lab.request())
         if path == "/as2/model.bin":
             return self.reply(200, "application/octet-stream", model())
         if path in STATIC:
@@ -149,6 +159,24 @@ class DashboardHandler(WebRTCHandler, Handler):
             return self.json(403, {"error": "离线演示未启用真机连接"})
         if self.headers.get("Transfer-Encoding") or len(self.headers.get_all("Content-Length", [])) > 1:
             return self.json(400, {"error": "无效请求"})
+        if self.path == "/api/lab":
+            self.close_connection = True
+            if not self.valid_host() or self.headers.get("Origin") != "http://" + self.headers["Host"]:
+                return self.json(403, {"error": "仅允许本机操作"})
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 0 < size <= 8192 or self.headers.get_content_type() != "application/json":
+                    raise ValueError
+                self.connection.settimeout(2)
+                request = json.loads(self.rfile.read(size))
+                if not isinstance(request, dict):
+                    raise ValueError
+                result = self.server.lab.request(request)
+            except (ValueError, RecursionError, TimeoutError):
+                return self.json(400, {"error": "无效工作台请求"})
+            except OSError:
+                return self.json(500, {"error": "场景保存失败"})
+            return self.json(*result)
         # Closing with unread POST bytes can reset a loopback connection on Windows.
         if self.path.startswith(("/api/", "/live/")):
             try:
@@ -214,10 +242,11 @@ class DashboardServer(ThreadingHTTPServer):
         super().server_close()
 
 
-def make_server(port, ip="", source="", *, offline=False):
+def make_server(port, ip="", source="", *, offline=False, scene_file=None):
     server = DashboardServer(("127.0.0.1", port), DashboardHandler)
     server.simulation = Simulation()
     server.offline = offline
+    server.lab = Lab(scene_file or WEB_DIR.parent / ".cache" / "lab" / "scenes.json")
     server.allowed_hosts = {f"{host}:{server.server_port}" for host in ("localhost", "127.0.0.1")}
     server.default_ip, server.source = ip, source
     server.session = LiveSession()

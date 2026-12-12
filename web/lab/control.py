@@ -227,7 +227,7 @@ class Lab:
                     raise ValueError("地图版本过期")
                 self.drive(op, data)
                 self.until = now+self.LEASE
-        self.events.append(dict(op=op, at=round(self.wall()*1000), by=self.clients[token]["id"],
+        self.events.append(dict(op=op, at=round(self.wall()*1000), by=self.clients[token]["name"],
                                 phase=self.phase, source=self.source, pose=self.pose.copy()))
         self.events = self.events[-512:]
         return {}
