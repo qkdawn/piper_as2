@@ -6,6 +6,7 @@ import threading
 import time
 
 from .maps import Grid, Scenes, label, number, point
+from .quest import Quest
 
 
 def wrap(yaw):
@@ -30,6 +31,7 @@ class Lab:
         self.reset()
 
     def reset(self):
+        self.quest = Quest()
         m = self.maps.current
         self.pose = [*m["start"], math.radians(m["yaw"])]
         self.obstacles = set()
@@ -39,6 +41,7 @@ class Lab:
         self.pause("测试场景就绪")
 
     def pause(self, why):
+        self.quest.reset()
         self.source = "idle"
         self.velocity = [0., 0., 0.]
         self.route = []
@@ -164,21 +167,33 @@ class Lab:
             self.source, self.phase, self.reason = "route", "running", "运动学模拟"
         elif op == "takeover":
             self.pause("人工接管，已撤销旧输出")
+        elif op == "mapping":
+            if self.source != "idle" or data["base_hand"] not in ("left", "right"):
+                raise ValueError("先暂停，再选择底盘手柄")
+            self.quest.base_hand = data["base_hand"]
+            self.pause("手柄分工已切换，请重新接合")
         elif op == "input":
             source = data["source"]
-            if source not in ("browser", "policy", "nav2"):
+            if source not in ("browser", "policy", "nav2", "quest"):
                 raise ValueError("未知输入源")
             if self.source not in ("idle", source):
                 raise ValueError("请先显式接管")
             if not self.localized:
                 raise ValueError("模拟定位无效")
-            v = data["velocity"]
+            if source == "quest":
+                try:
+                    v = self.quest.read(data["packet"], self.now())
+                except (KeyError, ValueError, TypeError, AttributeError, OverflowError) as exc:
+                    self.grant(None, "手柄输入中断，控制已锁定")
+                    raise ValueError(str(exc) if isinstance(exc, ValueError) else "无效手柄数据") from exc
+            else:
+                v = data["velocity"]
             if not isinstance(v, list) or len(v) != 3:
                 raise ValueError("速度格式错误")
             self.velocity = [number(n, -1., 1.) for n in v]
             self.source, self.input_until = source, self.now()+self.INPUT_TTL
             self.preview = None
-            self.reason = "模拟速度输入"
+            self.reason = "Quest 双手模拟" if source == "quest" else "模拟速度输入"
         else:
             raise ValueError("未知操作")
 
@@ -236,7 +251,7 @@ class Lab:
         return deepcopy(dict(map=self.maps.current, versions=self.maps.list(), pose=self.pose,
                     generation=self.generation, source=self.source, phase=self.phase, reason=self.reason,
                     localized=self.localized, goal=self.goal, preview=self.preview, plans=self.plan_count,
-                    transient=sorted(self.obstacles), feedback="offline_kinematic",
+                    transient=sorted(self.obstacles), feedback="offline_kinematic", quest=self.quest.state(),
                     owner=self.clients[self.owner]["id"] if self.owner else None,
                     clients=[dict(id=c["id"], name=c["name"]) for c in self.clients.values()],
                     events=self.events[-6:]))

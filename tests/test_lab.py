@@ -46,6 +46,23 @@ class LabTests(unittest.TestCase):
         self.t += 3
         self.assertIsNone(self.lab.request()[1]["owner"])
 
+    def test_vr_lock_and_reconnect(self):
+        from test_quest import sample
+        def vr(frame, expect=200, **opts):
+            self.t += .05
+            return self.cmd("input", expect=expect, source="quest", packet=sample(frame, **opts))
+        vr(1)
+        vr(2, right=dict(squeeze=1))
+        s = vr(3, right=dict(squeeze=1, pos=[0, .1, 0]))
+        arm = s["quest"]["arms"][0]
+        self.assertEqual(arm["xyz_m"], [0, 0, .1])
+        self.assertIsNone(vr(4, 409, state="VISIBLE")["owner"])
+        self.cmd("acquire")
+        s = vr(5, right=dict(squeeze=1, pos=[0, .3, 0]))
+        self.assertEqual(s["quest"]["arms"][0], arm)
+        self.assertEqual(s["quest"]["engaged"], [])
+        self.assertIsNone(vr(6, 409, left=dict(tracked=False), right=dict(valid=False))["owner"])
+
     def test_preview_takeover_disconnect_and_arrival(self):
         name = "实验台前"
         self.cmd("start", expect=409, name=name)
