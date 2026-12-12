@@ -63,3 +63,7 @@ A4 提交 `626de3c`。原 `script/check-as2-bag.py` 的 counts、stamps 与 CDR 
 ## B1 回放定位
 
 分析器提交 `0165ccf`。DDS 环境启动 `python script/as2-sensors.py --replay-only`，浏览器打开 [回放](http://127.0.0.1:8780/?replay=latest)。在线采集选项与只回放模式互斥，后者拒绝全部 POST。运行 `node tests/browser-replay.cjs 8780`，在两份本地录包上切换并跳转到第 6 帧与第 2 帧，已核对暂停时间、点云实际绘制帧、设备间隔与到达间隔，1360 / 390 像素均通过。无录包时需另备本地样本。下一项 B2–B3 离线盘点测试与分段。
+
+## B2 机载只读检查的本机验证
+
+网页回放提交 `256f0be`。新增 `script/as2-inventory.py`，将来在目标机本地按需运行 `python3 as2-inventory.py --storage <已有目录>`，查询系统、L4T / JetPack 包、设备树、时钟和可用容量。字段未知返回 null，不能据此判定载板兼容。Git Bash 执行 `bash -n script/inspect-as2-ros.sh` 通过。WebRTC 环境 `-m unittest discover -s tests -p test_inventory.py` 3 项通过，使用虚拟文件、模拟命令结果和内存 rclpy 测试现有脚本的图查询片段。未连接机载板，未运行真实 DDS 发现。机载原生速率、存储持续写入、安装外参与恢复条件仍待现场验证。
