@@ -96,8 +96,23 @@ async function test(){
     await a.click('#acquire')
     await a.click('#release')
     await shows(a,'operator','空闲')
+    // Drop only this tab's requests, leaving the observer and OS network untouched.
+    await a.click('#acquire')
+    await shows(a,'identity','控制中')
+    const endpoint=base+'/api/lab'
+    await a.route(endpoint,route=>route.abort())
+    try{
+      await shows(a,'identity','状态过期')
+      await shows(b,'operator','空闲')
+      assert.equal((await state()).owner,null)
+    }finally{
+      await a.unroute(endpoint)
+    }
+    await shows(a,'identity','观察中')
+    assert.ok(await a.isDisabled('#preview'))
+    assert.equal((await state()).owner,null)
     assert.deepEqual(errors,[])
-    console.log('PASS: two clients, preview, motion, takeover, handoff, replan, goals, zones, version restore')
+    console.log('PASS: two clients, preview, motion, takeover, handoff, replan, maps, disconnect and reconnect')
   }finally{await browser.close()}
 }
 test().catch(e=>{console.error(e);process.exitCode=1})
