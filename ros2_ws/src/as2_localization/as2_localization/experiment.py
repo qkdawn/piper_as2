@@ -24,6 +24,7 @@ from tf2_ros import TransformBroadcaster, StaticTransformBroadcaster
 from tf2_msgs.msg import TFMessage
 
 from .fixture import series
+from .messages import planar_messages, laser_message
 from .runtime import services
 
 
@@ -103,28 +104,11 @@ class Trial(Node):
 
     def publish(self, index, stamp):
         pose, speed, scan = self.frames[index]
-        t = TransformStamped()
-        t.header.stamp = stamp
-        t.header.frame_id, t.child_frame_id = "odom", "base_footprint"
-        angle = math.atan2(pose[1, 0], pose[0, 0])
-        p = t.transform.translation
-        p.x, p.y = float(pose[0, 3]), float(pose[1, 3])
-        q = t.transform.rotation
-        q.z, q.w = math.sin(angle/2), math.cos(angle/2)
+        t, msg = planar_messages(stamp, pose, speed)
         self.tf.sendTransform(t)
-        if speed is not None:
-            msg = Odometry(header=t.header, child_frame_id=t.child_frame_id)
-            msg.pose.pose.position.x, msg.pose.pose.position.y = p.x, p.y
-            msg.pose.pose.orientation = q
-            v = msg.twist.twist
-            v.linear.x, v.linear.y, v.angular.z = map(float, speed)
+        if msg is not None:
             self.odom_pub.publish(msg)
-        laser = LaserScan()
-        laser.header.frame_id = "virtual_scan"
-        laser.header.stamp = stamp
-        laser.scan_time = .1
-        for key, val in scan.items():
-            setattr(laser, key, val.tolist() if key == "ranges" else float(val))
+        laser = laser_message(stamp, scan, .1)
         if self.last_scan is not None:
             self.scan_pub.publish(self.last_scan)
         self.last_scan = laser

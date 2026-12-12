@@ -2,6 +2,7 @@
 # Run from the repository root. Use a dedicated WSL prefix, never the robot environment.
 set -eo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
+caller="$PWD"
 lab="$root/.cache/ros-lab"
 mkdir -p "$lab"
 exec 9>"$lab/runtime.lock"
@@ -30,10 +31,15 @@ case "$1" in
     mapping|localization)
         source install/local_setup.bash
         if [[ "$AS2_DEBUG" == 1 ]]; then export PYTHONPATH="$root/ros2_ws/src/as2_localization:$PYTHONPATH"; fi
-        exec python -m as2_localization.experiment "$1" --work "$lab/runtime" "${@:2}"
+        exec prlimit --core=1:1 -- python -m as2_localization.experiment "$1" --work "$lab/runtime" "${@:2}"
+        ;;
+    cdr)
+        source install/local_setup.bash
+        cd "$caller"
+        exec python "$root/script/check-ros2-cdr.py" "${@:2}"
         ;;
     check)
         python -c 'import rclpy, sensor_msgs, nav2_msgs, tf2_ros, numpy, yaml; print("ROS dependencies ready")'
         ;;
-    *) echo 'Use check, build, mapping or localization' >&2; exit 2;;
+    *) echo 'Use check, build, cdr, mapping or localization' >&2; exit 2;;
 esac
