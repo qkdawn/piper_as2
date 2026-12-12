@@ -81,3 +81,7 @@ B2 修正提交 `0f9e2df`。在 DDS 环境运行 `python script/segment-as2-bag.
 分段提交 `bf6115b`。新增 `ros2_ws/src/as2_localization` 内的独立 NumPy 模块。采用右手系、米、弧度、ROS xyzw 四元数，变换将子坐标映射到父坐标。外参由调用方提供，先校正传感器参考点再差分。首帧和超时间隔无速度，时间倒退拒绝。平面扫描通过外参和姿态转换到 footprint，过滤机身矩形与高度带外点，每个方向保留最近障碍。约定见 [ROS 里程计定义](https://docs.ros.org/en/humble/p/nav_msgs/msg/Odometry.html)。
 
 WebRTC 环境执行 `python -m unittest discover -s tests -p test_localization.py`，4 项通过。设置 `$env:PYTHONPATH="ros2_ws/src/as2_localization"` 后执行 `python -m as2_localization.registration`，固定随机种子的 41 帧二维带噪地标逐帧打乱顺序，ICP 只读取点集。参考轨迹用于对照，位置 RMSE 0.000121 m，闭合偏差 0.000095 m，偏航误差 −0.000031 rad。此例仅验证几何与对照方法，不能代表真实雷达精度或 FAST-LIO 结果。
+
+## FAST-LIO 输入检查
+
+几何与 ICP 提交 `2ef57c1`。在 DDS 环境运行 `python script/prepare-lio.py <录包目录>`，核对[禾赛预处理源码所用字段](https://github.com/HesaiTechnology-Spatial-Perception/FAST_LIO_Hesai/blob/ROS2/src/preprocess.cpp)、时间与 IMU 数值。两份样本均观测到 ring 最大值 127，设备时间不连续，未据此推断雷达型号或写入标定。指定 `--output .cache/lio-input` 时仅为通过连续性检查的录包重映射 /lidar_points、/lidar_imu，按设备头时间写入独立副本，原始 CDR 保持不变。仅准备文件，不发布消息。DDS 11 项通过，含合成 CDR 往返、字段重叠、缺少首帧 IMU 拒绝导出。实际运行 FAST-LIO 前仍须独立确认雷达型号、时间单位、坐标系和外参。

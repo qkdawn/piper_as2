@@ -25,6 +25,51 @@ from sensors.adapters import BridgeSource, RECORDABLE
 
 
 class SensorTests(unittest.TestCase):
+    def test_lio_cdr_export_and_incomplete_rejection(self):
+        import tempfile
+        import numpy as np
+        import struct
+        from rosbags.rosbag2 import Reader, Writer
+        from sensors.lio import PAIR, CLOUD_TOPIC, IMU_TOPIC, prepare, scan_layout
+        T = ROS.types
+        xyz = T["geometry_msgs/msg/Vector3"](0., 0., 0.)
+        quat = T["geometry_msgs/msg/Quaternion"](0., 0., 0., 1.)
+        field = T["sensor_msgs/msg/PointField"]
+        fields = [field(n, i*4, 7, 1) for i, n in enumerate(("x", "y", "z", "intensity"))]
+        fields += [field("ring", 16, 4, 1), field("timestamp", 18, 8, 1)]
+        with tempfile.TemporaryDirectory() as tmp:
+            for missing in (True, False):
+                src = Path(tmp) / ("src" + str(missing))
+                dst = Path(tmp) / "dst"
+                inputs = []
+                with Writer(src, version=8) as bag:
+                    channels = {k: bag.add_connection(k, v[1], typestore=ROS) for k, v in PAIR.items()}
+                    for ms in range(0, 41, 10):
+                        h = T["std_msgs/msg/Header"](T["builtin_interfaces/msg/Time"](1, ms*10**6), "lidar")
+                        imu = T[PAIR[IMU_TOPIC][1]](h, quat, np.zeros(9), xyz, np.zeros(9), xyz, np.zeros(9))
+                        items = [] if missing and ms == 0 else [(IMU_TOPIC, imu)]
+                        if ms in (0, 20):
+                            raw = b"".join(struct.pack("<ffffHd", 1, 2, 3, 1, 127, 1+t*.001)
+                                           for t in (ms, ms+15))
+                            cloud = T[PAIR[CLOUD_TOPIC][1]](h, 1, 2, fields, False, 26, 52,
+                                                            np.frombuffer(raw, dtype=np.uint8), True)
+                            items.append((CLOUD_TOPIC, cloud))
+                        for topic, msg in items:
+                            data = ROS.serialize_cdr(msg, PAIR[topic][1])
+                            inputs.append((PAIR[topic][0], 10**9+ms*10**6, bytes(data)))
+                            bag.write(channels[topic], 5*10**9+ms*10**6, data)
+                if missing:
+                    with self.assertRaisesRegex(ValueError, "incomplete"):
+                        prepare(src, dst)
+                    self.assertFalse(dst.exists())
+                else:
+                    self.assertEqual(prepare(src, dst)["max_ring"], 127)
+                    with Reader(dst) as bag:
+                        self.assertCountEqual([(c.topic, t, bytes(r)) for c, t, r in bag.messages()], inputs)
+                    fields[4].offset = 12
+                    with self.assertRaisesRegex(ValueError, "overlapping"):
+                        scan_layout(cloud)
+
     def test_segments_keep_boundaries_and_detect_corruption(self):
         import tempfile
         from unittest.mock import patch
