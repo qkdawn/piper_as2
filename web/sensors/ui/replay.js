@@ -63,7 +63,7 @@ export async function start(requested,{el,txt,fmt,num,setup,draw}){
   }
   el('bag').onchange=()=>location.assign(url(el('bag').value))
   const query='?dataset='+encodeURIComponent(name)
-  const {start:epoch,duration,streams,body,snapshots=body?[body]:[]}=await read('/replay'+query)
+  const {start:epoch,duration,streams,body,quality,snapshots=body?[body]:[]}=await read('/replay'+query)
   history.replaceState(null,'',url(name))
   const rows=streams.map(s=>({...s,frames:0,hz:s.mean_hz,mbps:s.mean_mbps,interval_ms:s.mean_interval_ms,
     selected:true,supported:true,present:true,origin:[name],publishers:['rosbag2']}))
@@ -104,6 +104,33 @@ export async function start(requested,{el,txt,fmt,num,setup,draw}){
   const seek=el('seek'),play=el('play')
   seek.max=duration;seek.step='any';seek.disabled=play.disabled=duration<=0
   let ms=0,playing=duration>0,last=performance.now()
+  if(quality){
+    const {cloud,covered,continuous,sufficient}=quality
+    const choices=el('issue')
+    el('timing').hidden=false
+    txt('continuity',!sufficient?'样本不足':continuous?'设备时间连续':'设备时间不连续')
+    el('continuity').className=continuous?'good':'bad'
+    const max=cloud.device.max_gap_ms
+    txt('coverage','点云最大间隔 '+(max==null?'—':fmt(max,1)+' ms')+'　IMU 覆盖 '+covered+' / '+cloud.count+' 帧')
+    const labels={device_gap:'间隔过长',device_duplicate:'重复时间',device_backwards:'时间倒退',
+      imu_unbracketed:'IMU 未覆盖首尾',imu_internal_gap:'IMU 中间缺帧',invalid_header:'消息时间无效',
+      point_clock_mismatch:'逐点时基异常',point_time_flat:'逐点时间相同'}
+    const options=[]
+    for(const {stream,index,reasons} of quality.issues){
+      const reason=reasons.filter(x=>!x.startsWith('arrival_'))
+      if(!reason.length)continue
+      const isCloud=stream==='cloud',row=quality[stream].frames[index-1]
+      const label=reason.map(x=>labels[x]||'逐点时间无效').join('、')
+      const delta=reason.includes('device_gap')?' '+fmt(row.device_delta_ms,1)+' ms':''
+      const event=(isCloud?pc:imu).events[index-1]
+      options.push({at:event[0],label:(isCloud?'点云':'IMU')+' #'+index+' · '+label+delta,
+        priority:isCloud&&!!delta?0:1})
+    }
+    options.sort((a,b)=>a.priority-b.priority||a.at-b.at)
+    for(const o of options)choices.add(new Option(o.label,o.at))
+    choices.hidden=el('jump').hidden=!options.length
+    el('jump').onclick=()=>{playing=false;ms=Number(choices.value);update()}
+  }
   function update(){
     for(const row of rows){
       const n=row.frames=countAt(row.events,ms)
@@ -113,6 +140,10 @@ export async function start(requested,{el,txt,fmt,num,setup,draw}){
     }
     if(pc){
       const n=pc.frames||1
+      const scan=quality?.cloud.frames[pc.frames-1]
+      const gap=x=>x==null?'—':fmt(x,2)+' ms'
+      txt('scanTime',scan?'点云 #'+n+'　设备间隔 '+gap(scan.device_delta_ms)+'　到达间隔 '+gap(scan.arrival_delta_ms)+
+        '　逐点时间 '+(scan.point_range_ns?.map(t=>fmt(t/1e9,6)).join(' – ')||'—')+' s　IMU '+(scan.imu_covered?'已覆盖':'覆盖不足或未知'):'等待首帧')
       pc.url='/replay-cloud'+query+'&frame='+n
       txt('cloudTopic',(pc.frames?'第 '+n+' / '+pc.events.length+' 帧':'首帧预览')+'　·　'+fmt(pc.events[n-1][0]/1000,3)+' s')
       draw(pc.frames?pc:{...pc,frames:1})

@@ -133,6 +133,9 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(404)
 
     def do_POST(self):
+        if getattr(self.server, "replay_only", False):
+            self.close_connection = True
+            return self.json(403, {"error": "仅限回放"})
         if not self.valid() or self.headers.get("Origin") != "http://" + self.headers["Host"]:
             return self.reply(403)
         try:
@@ -178,8 +181,11 @@ def main():
     p.add_argument("--relay-topics", nargs="+", help="Exact upstream whitelist subset for managed mode")
     p.add_argument("--domain", type=int, default=0)
     p.add_argument("--port", type=int, default=8780)
+    p.add_argument("--replay-only", action="store_true", help="Disable acquisition and block all writes")
     p.add_argument("--start", choices=["wired", "wifi", "rtc", "bridge"])
     args = p.parse_args()
+    if args.replay_only and (args.start or args.wired or args.wifi or args.robot or args.bridge or args.manage_relay):
+        p.error("Replay-only mode does not accept live sources")
     opts = {}
     if args.wired:
         opts["wired"] = dict(ip=str(args.wired), domain=args.domain, mode="multicast")
@@ -220,6 +226,7 @@ def main():
         if args.relay_topics:
             opts["bridge"]["managed"] += ["--topics", *args.relay_topics]
     with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
+        server.replay_only = args.replay_only
         stopfile = CACHE / f"stop-{args.port}"
         stopfile.unlink(missing_ok=True)
 

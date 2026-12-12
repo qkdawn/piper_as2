@@ -23,6 +23,12 @@
 <output id="elapsed">读取中…</output>
 <select id="speed" aria-label="播放速度"><option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
 </div>
+<div class="timing" id="timing" hidden>
+  <b id="continuity"></b><span id="coverage"></span>
+  <select id="issue" aria-label="定位设备时间异常"></select>
+  <button id="jump">跳转并暂停</button>
+  <small id="scanTime"></small>
+</div>
 </section>
 <div class="sub"><span id="origin"></span><span id="note" role="status"></span></div>
 <details class="settings"><summary>连接详情</summary><pre id="settings"></pre>

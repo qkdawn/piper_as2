@@ -33,6 +33,7 @@ async function refreshCloud(){
     const values=new Float32Array(await res.arrayBuffer()),cols=Number(res.headers.get('X-Columns'))
     if(token!==revision || !latestCloud || ![3,4].includes(cols) || (replay&&path!==latestCloud.url))return
     seen=Number(res.headers.get('X-Sequence'))
+    if(replay)el('cloud').dataset.frame=String(seen)
     el('color').options[1].disabled=cols!==4
     if(cols!==4)el('color').selectedIndex=0
     cloud(values,cols)
