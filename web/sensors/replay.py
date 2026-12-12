@@ -8,6 +8,7 @@ from threading import Lock
 
 from .collector import LASER_IMU, preview
 from .quality import Metric
+from .bag_quality import Timeline
 from .record import DATA
 from .schema import CLOUD, ROBOT, decode, ros_name
 
@@ -32,6 +33,7 @@ def recording(name):
 @lru_cache(maxsize=1)
 def _load(path, modified):
     streams, clouds = {}, []
+    timing = Timeline()
     metrics = {t: Metric() for t in (CLOUD, LASER_IMU)}
     start = None
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
@@ -49,7 +51,9 @@ def _load(path, modified):
             if start is None:
                 start = stamp
             ms = (stamp - start) / 1e6
-            sample, points = preview(t, decode(ROBOT[t], raw))
+            message = decode(ROBOT[t], raw)
+            timing.add(topic, stamp, message)
+            sample, points = preview(t, message)
             m = metrics[t]
             m.add(len(raw), stamp / 1e9)
             m.sample(t, sample)
@@ -65,4 +69,5 @@ def _load(path, modified):
             "frame", "mean_hz", "mean_mbps", "mean_interval_ms", "p95_ms", "p99_ms",
             "max_gap_ms", "backwards", "duplicates", "gaps_over_2500ms", "errors",
         )})
-    return dict(name=path.stem, start=start / 1e6, duration=ms, streams=list(streams.values())), clouds
+    return dict(name=path.stem, start=start / 1e6, duration=ms, streams=list(streams.values()),
+                quality=timing.report()), clouds

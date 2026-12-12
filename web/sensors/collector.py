@@ -58,7 +58,8 @@ def preview(t, message):
         if len(values):
             meta.update(min=compact(np.nanmin(values, axis=0)), max=compact(np.nanmax(values, axis=0)))
         for f in message.fields:
-            if f.name in ("timestamp", "ring") and f.datatype in (4, 8) and f.count == 1 and len(values):
+            if (f.name in ("timestamp", "ring") and f.datatype in (4, 8) and f.count == 1
+                    and 0 <= f.offset <= message.point_step - {4: 2, 8: 8}[f.datatype] and len(values)):
                 fmt = (">" if message.is_bigendian else "<") + {4: "u2", 8: "f8"}[f.datatype]
                 a = np.ndarray(
                     (message.height, message.width),
