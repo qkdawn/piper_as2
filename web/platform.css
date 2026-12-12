@@ -23,6 +23,8 @@
 .platform :is(.control-card+.control-card){margin-top:14px}
 .platform-head .primary-action{margin-left:auto;border-radius:8px;background:var(--brand);padding:8px 15px;color:white;font-weight:500}
 .primary-action:hover{background:#1648b5}
+.offline-flag{color:#345f97;background:#e3edf9;padding:3px 9px;font-size:12px;border-radius:6px}
+.offline-note{padding:20px}
 .platform.controls-page .keyboard{min-width:630px}
 .platform .control-card .keyboard-key{font-family:inherit}
 .platform .pointcloud-viewer{height:calc(100dvh - 100px);min-height:425px}

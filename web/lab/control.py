@@ -21,6 +21,7 @@ class Lab:
 
     def __init__(self, file, clock=time.monotonic, wall=time.time):
         self.lock = threading.Lock()
+        self.closed = False
         self.maps = Scenes(file)
         self.episodes = Episodes(self.maps.file.parent / "episodes")
         self.nav2 = Preview()
@@ -276,8 +277,16 @@ class Lab:
                     clients=[dict(id=c["id"], name=c["name"]) for c in self.clients.values()],
                     recording=self.episodes.status(), events=self.events[-6:]))
 
+    def close(self):
+        with self.lock:
+            if not self.closed:
+                self.closed = True
+                self.grant(None, "工作台已关闭")
+
     def request(self, data=None):
         with self.lock:
+            if self.closed:
+                return 503, {"error": "工作台已关闭"}
             self.update()
             self.clients = {k:c for k,c in self.clients.items() if self.now()-c["seen"] < 15}
             try:

@@ -8,6 +8,7 @@ from http.server import ThreadingHTTPServer
 from ipaddress import IPv4Address
 import json
 import os
+import threading
 import time
 from urllib.parse import parse_qs, urlsplit
 
@@ -16,11 +17,9 @@ from as2_control import Control
 from as2_demo import SimulatedSport, sample_cloud
 from simulation.manager import Simulation
 from lab.control import Lab
-from as2_live import LiveSession, request_lease
 from as2_page import (ASSETS, CAMERA_PAGE, HTML, JAVASCRIPT, PAGE, POINTCLOUD_PAGE,
                       POINTCLOUD_VIEWER, WEB_DIR)
 from server import Handler
-from webrtc_server import WebRTCHandler
 
 VIEWER = WEB_DIR.parent / "script" / "pointcloud"
 STATIC = {**ASSETS, "/dashboard.css": ("dashboard.css", "text/css; charset=utf-8"),
@@ -51,7 +50,7 @@ def model():
     return gzip.decompress((UI / "as2/model.bin.gz").read_bytes())
 
 
-def page(path, default_ip, source, *, physics=False):
+def page(path, default_ip, source, *, physics=False, offline=False):
     def load(name):
         return (WEB_DIR / name).read_text(encoding="utf-8-sig")
 
@@ -60,7 +59,11 @@ def page(path, default_ip, source, *, physics=False):
     kind = "controls-page"
     assets = ('<link rel="stylesheet" href="/assets/sidebar.css">'
               '<link rel="stylesheet" href="/assets/as2.css"><link rel="stylesheet" href="/dashboard.css">')
-    if path == "/":
+    if offline and path in ("/real", CAMERA_PAGE):
+        title = "真机控制" if path == "/real" else "前置相机"
+        content = '<section class="offline-note">当前服务仅运行离线实验，设备连接已关闭。</section>'
+        actions = '<a class="primary-action" href="/lab">导航与遥操作 →</a>'
+    elif path == "/":
         title, kind = "平台总览", "overview"
         content = load("overview.html").format(twin=load("twin-panel.html"), sensors=SENSORS)
         assets = '<link rel="stylesheet" href="/style.css"><script type="module" src="/overview.js"></script>'
@@ -93,18 +96,21 @@ def page(path, default_ip, source, *, physics=False):
         else:
             actions = '<a class="primary-action" href="/simulation?mode=mujoco">MuJoCo 物理仿真 →</a>'
         assets += '<script defer src="/assets/as2.js"></script>'
+    if offline:
+        actions = '<span class="offline-flag">离线</span>' + actions
     return load("platform.html").format(title=title, kind=kind, nav=navigation(path),
                                         actions=actions, assets=assets, content=content).encode()
 
 
-class DashboardHandler(WebRTCHandler, Handler):
+class DashboardHandler:
     def do_GET(self):
         if not self.valid_host():
             return self.json(403, {})
         path = urlsplit(self.path).path
         if path in {"/", "/simulation", "/lab", PAGE, "/real", POINTCLOUD_PAGE, CAMERA_PAGE}:
             physics = parse_qs(urlsplit(self.path).query).get("mode") == ["mujoco"]
-            return self.reply(200, HTML, page(path, self.server.default_ip, self.server.source, physics=physics))
+            return self.reply(200, HTML, page(path, self.server.default_ip, self.server.source,
+                                              physics=physics, offline=self.server.offline))
         if path == "/api/overview":
             return self.json(200, dict(snapshots=body_snapshots(), recordings=recent_recordings(),
                                        sensors=SENSORS))
@@ -241,6 +247,7 @@ class DashboardHandler(WebRTCHandler, Handler):
             return self.json(*control.enable(allow_position=options.get("position", False)))
         if not control.permitted(lease):
             return self.json(403, {"error": "真机控制已锁定"})
+        from as2_live import request_lease
         marker = request_lease.set(lease)
         try:
             self.dispatch_control(control, path)
@@ -248,21 +255,56 @@ class DashboardHandler(WebRTCHandler, Handler):
             request_lease.reset(marker)
 
 
+class OfflineHandler(DashboardHandler, Handler):
+    def log_message(self, *args):
+        pass
+
+    def end_headers(self):
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.send_header("Referrer-Policy", "no-referrer")
+        super().end_headers()
+
+
+class OfflineSession:
+    conn = camera = control = None
+
+    def __init__(self):
+        self.lock = threading.Lock()
+
+    def close(self):
+        return None
+
+
 class DashboardServer(ThreadingHTTPServer):
+    allow_reuse_address = os.name != "nt"
+
     def server_close(self):
+        if hasattr(self, "lab"):
+            self.lab.close()
         if hasattr(self, "simulation"):
             self.simulation.close()
         super().server_close()
 
 
 def make_server(port, ip="", source="", *, offline=False, scene_file=None):
-    server = DashboardServer(("127.0.0.1", port), DashboardHandler)
+    if offline:
+        handler, session = OfflineHandler, OfflineSession
+    else:
+        from as2_live import LiveSession
+        from webrtc_server import WebRTCHandler
+
+        class LiveHandler(DashboardHandler, WebRTCHandler, Handler):
+            pass
+
+        handler, session = LiveHandler, LiveSession
+    lab = Lab(scene_file or WEB_DIR.parent / ".cache" / "lab" / "scenes.json")
+    server = DashboardServer(("127.0.0.1", port), handler)
     server.simulation = Simulation()
     server.offline = offline
-    server.lab = Lab(scene_file or WEB_DIR.parent / ".cache" / "lab" / "scenes.json")
+    server.lab = lab
     server.allowed_hosts = {f"{host}:{server.server_port}" for host in ("localhost", "127.0.0.1")}
     server.default_ip, server.source = ip, source
-    server.session = LiveSession()
+    server.session = session()
     server.control = Control("demo", lambda _: SimulatedSport())
     server.sample = sample_cloud()
     return server

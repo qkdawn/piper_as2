@@ -63,6 +63,15 @@ class LabTests(unittest.TestCase):
         self.assertEqual(s["quest"]["engaged"], [])
         self.assertIsNone(vr(6, 409, left=dict(tracked=False), right=dict(valid=False))["owner"])
 
+    def test_shutdown_finalizes_recording(self):
+        self.cmd("record")
+        self.lab.close()
+        self.lab.close()
+        self.assertIsNone(self.lab.owner)
+        self.assertFalse(self.lab.episodes.active)
+        self.assertEqual(len(list(self.lab.episodes.dir.glob("*.json"))), 1)
+        self.cmd("heartbeat", expect=503)
+
     def test_record_export_and_secret_exclusion(self):
         import json
         import numpy as np
