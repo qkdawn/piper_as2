@@ -1,0 +1,31 @@
+.experiment{display:grid;grid-template-columns:minmax(0,1fr) clamp(290px,28vw,375px);gap:16px}
+.experiment section{min-width:0;overflow:hidden;display:flex;flex-direction:column}
+.experiment #twin{flex:1}
+.physics #twin:not(.expanded) #robot{height:clamp(360px,50vh,690px);flex:1 0 auto}
+.experiment #angles{justify-content:center;color:#53677f;font-family:Consolas,monospace}
+.experiment #mode{font-weight:600;color:#1853a6}
+.experiment .transport{display:flex;align-items:center;gap:8px;border-top:1px solid #e1e9f1;padding:16px;flex-wrap:wrap}
+.experiment .transport button{padding:7px 13px;min-height:38px;font-weight:500}
+.transport button[hidden]{display:none}
+.transport .go{border-color:#215bcc;background:#215bcc;color:white}
+.transport [data-op=stop]{margin-left:auto;color:#ac3535}
+.experiment .instrument{padding:0 17px 13px}
+.instrument .bar{min-height:56px;justify-content:space-between}
+#phase{border-radius:5px;font-size:12px;padding:3px 9px;background:#eff3f7;color:#425570}
+#phase[data-state=running]{background:#def5eb;color:#06654e}
+#phase[data-state=paused]{background:#eaf1ff;color:#184fba}
+#phase[data-state=error],#physicsNote.warn{color:#b02a2a}
+.clockline,.run-id,.trace,#physicsNote,.readings dt{font-size:13px;color:#60738c}
+.clockline{display:flex;align-items:baseline;justify-content:space-between;gap:8px;border-top:1px solid #e9edf4;padding:12px 0}
+.clockline b{font-size:24px;font-weight:620;color:var(--ink)}
+.readings{margin:0;display:grid;grid-template-columns:1fr 1fr;row-gap:14px;padding:14px 0;border-block:1px solid #e9edf4}
+.readings dd{margin:3px 0 0;font-size:18px;font-weight:550}
+.trace{padding:14px 0 10px}
+.trace canvas{display:block;width:100%;height:72px}
+.instrument table{width:100%;border-collapse:collapse}
+.instrument :is(td,th){padding:8px 3px;text-align:right;font-size:13px}
+.instrument :is(td,th):first-child{text-align:left}
+.instrument .run-id{font-size:12px;padding-top:12px;margin-top:auto}
+#physicsNote{padding:14px 2px}
+@media(max-width:1030px){.experiment{grid-template-columns:1fr}.experiment .transport{padding:10px}.physics #twin:not(.expanded) #robot{height:clamp(300px,58vw,450px)}}
+@media(max-width:500px){.experiment .transport{gap:5px}.experiment .transport button{padding:6px 9px;font-size:13px}.experiment #angles{font-size:11px}.experiment .views{gap:5px}.experiment #twin:not(.expanded) #robot{height:280px}}

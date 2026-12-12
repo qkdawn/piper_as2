@@ -37,6 +37,11 @@ test('joint isolation, base orientation, missing data and camera framing',{skip:
   const feet=()=>rig.feet.map(f=>f.getWorldPosition(new T.Vector3()))
   rig.pose(q,angles)
   const reference=feet()
+  const delta=new T.Vector3(.4,-.2,.65)
+  rig.pose(q,angles,delta.toArray())
+  feet().forEach((p,i)=>assert.ok(p.distanceTo(reference[i].clone().add(delta))<1e-6))
+  rig.pose(q,angles)
+  feet().forEach((p,i)=>assert.ok(p.distanceTo(reference[i])<1e-6))
   for(let i=0;i<12;i++){
     const changed=angles.slice()
     changed[i]+=.15

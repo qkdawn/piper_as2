@@ -32,4 +32,8 @@ uv pip install --python .venv-sim\Scripts\python.exe -r requirements-sim.txt
 - 网页服务通过本地管道管理独立物理进程。GET `/api/simulation` 仅读，POST 接受 op 与 instance。start 加载并暂停，resume 原速，slow 五分之一速，pause 暂停，step 单步，reset 切换实例并暂停，stop 释放进程。非启动操作校验实例，拒绝旧页面写入。
 - 坐标系 Z 向上，长度米，四元数 wxyz，关节角弧度，时间秒。掉线或停止时 valid 为 false。WebRTC 环境运行全部测试，45 项通过、1 项 DDS 跳过。覆盖进程异常退出、旧实例拒绝、跨站请求拒绝、单步、重复启动与释放。
 
-下一项为 A3–A4 网页物理联调。真实连续轨迹、机载盘点和现场动作留给外部联调。
+## A3 网页物理联调
+
+A2 提交 `32f63d8`。在 WebRTC 环境用 `python web/dashboard.py --offline --port 8875` 启动，打开 [物理仿真](http://127.0.0.1:8875/simulation?mode=mujoco)，原按键演示保留。离线模式拒绝连接与真机写请求。首次准备三维依赖见原传感器环境说明，浏览器测试使用 `npm install --prefix .cache/ui-test playwright-core@1.66.0` 和本地 Chrome。
+
+执行 `node tests/browser-simulation.cjs 8875`，已在 1360 与 390 像素宽度验证页面、模型加载、控制与停止后读数清空，无外部或真机请求。WebRTC 环境 45 项通过、1 项跳过，Node 单测 6 项通过。下一项 A4 性能对照。

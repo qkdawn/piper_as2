@@ -35,7 +35,9 @@ export function assemble(links,buffer){
     nodes[name].position.fromArray(part.xyz)
   }
   const root=nodes.base_link
-  function pose(q,angles){
+  function pose(q,angles,position){
+    if(position)root.position.fromArray(position)
+    else root.position.set(0,0,0)
     root.visible=!!q||!!angles
     if(q)root.quaternion.set(q[1],q[2],q[3],q[0]).normalize()
     else root.quaternion.identity()
@@ -78,14 +80,14 @@ function floor(scene){
   }
   const main=shadow(.88,.54,.23),pads=Array.from({length:4},()=>shadow(.16,.12,.48))
   scene.add(grid)
-  return (feet,active)=>{
+  return (feet,active,position)=>{
     const xyz=feet.map(node=>node.getWorldPosition(new T.Vector3()))
     // Display reference plane at lowest sole. This is not measured terrain or odometry.
-    const z=active?Math.min(...xyz.map(p=>p.z))-.027:-.32
+    const z=position?0:active?Math.min(...xyz.map(p=>p.z))-.027:-.32
     grid.position.z=z
-    main.visible=active;main.position.z=z+.001
+    main.visible=!!active;main.position.set(position?.[0]??0,position?.[1]??0,z+.001)
     pads.forEach((p,i)=>{
-      p.visible=active
+      p.visible=!!active
       p.position.set(xyz[i].x,xyz[i].y,z+.002)
       p.material.opacity=.52*Math.exp(-Math.max(0,xyz[i].z-z-.027)*25)
     })
@@ -93,7 +95,7 @@ function floor(scene){
   }
 }
 
-export function body(){
+export function body({physical=false}={}){
   const {dom,scene,camera,draw,renderer}=viewport('robot',[.65,-1,.38],0xecf3fa)
   const surface=renderer.domElement, plane=floor(scene)
   scene.fog=new T.FogExp2(0xecf3fa,.22)
@@ -102,7 +104,7 @@ export function body(){
   scene.add(key,rim,new T.HemisphereLight(0xffffff,0xaabbd5,1.8))
   const msg=el('robotMsg'),views=el('viewpoint'),markers=el('markers')
   const presets=[[ -.99,.34 ],[0,.04],[-Math.PI/2,.04],[-Math.PI/2,Math.PI/2-.001]]
-  let az,tilt,drag,rig,angles,q,zoom=1,focusZ=-.08,chosen=-1,failed=false,show=false
+  let az,tilt,drag,rig,angles,q,position,zoom=1,focusZ=-.08,chosen=-1,failed=false,show=false
   const dots=[],ray=new T.Raycaster()
   function view(){
     const aspect=dom.clientWidth/Math.max(dom.clientHeight,1)
@@ -110,7 +112,7 @@ export function body(){
     const direction=new T.Vector3(Math.cos(az)*Math.cos(tilt),Math.sin(az)*Math.cos(tilt),Math.sin(tilt))
     camera.position.copy(target).add(direction)
     camera.lookAt(target)
-    const r=(rig?.fit(camera,target,Math.max(.1,aspect))||1)/zoom
+    const r=(physical?Math.max(1.6,1.28/Math.max(.35,aspect)):(rig?.fit(camera,target,Math.max(.1,aspect))||1))/zoom
     camera.position.copy(target).addScaledVector(direction,r)
     draw()
   }
@@ -162,9 +164,9 @@ export function body(){
   }
   function apply(){
     if(!rig||failed)return
-    rig.pose(q,angles)
-    const z=plane(rig.feet,angles)
-    focusZ=(z+.125)*.5
+    rig.pose(q,angles,position)
+    const z=plane(rig.feet,angles,position)
+    focusZ=physical ? .31 : (z+.125)*.5
     highlight(chosen)
     msg.textContent=!q&&!angles?'等待机身姿态和关节数据':''
     el('jointCount').textContent=angles?(q?'12 / 12 关节':'12 关节 · 姿态未知'):(q?'仅机身 · 缺关节数据':'')
@@ -186,10 +188,11 @@ export function body(){
     }
     apply()
   }).catch(err=>{failed=true;msg.textContent='AS2 模型加载失败，请刷新重试';console.error(err)})
-  return (quaternion,motors)=>{
+  return (quaternion,motors,xyz=null)=>{
     q=quaternion
+    position=xyz
     const values=Array.isArray(motors)?motors.slice(0,12).map(x=>x?.q):[]
-    angles=values.length===12&&values.every(Number.isFinite)&&values.some(Boolean)?values:null
+    angles=values.length===12&&values.every(Number.isFinite)&&(physical||values.some(Boolean))?values:null
     apply()
   }
 }

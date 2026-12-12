@@ -9,7 +9,7 @@ from ipaddress import IPv4Address
 import json
 import os
 import time
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from as2_camera import CAMERA_FRAME, CameraUnavailable
 from as2_control import Control
@@ -27,6 +27,8 @@ STATIC = {**ASSETS, "/dashboard.css": ("dashboard.css", "text/css; charset=utf-8
 
 
 STATIC.update({
+    "/physics.js": ("physics.js", JAVASCRIPT),
+    "/physics.css": ("physics.css", "text/css; charset=utf-8"),
     "/platform.css": ("platform.css", "text/css; charset=utf-8"),
     "/overview.js": ("overview.js", JAVASCRIPT),
     "/style.css": ("sensors/ui/style.css", "text/css; charset=utf-8"),
@@ -44,7 +46,7 @@ def model():
     return gzip.decompress((UI / "as2/model.bin.gz").read_bytes())
 
 
-def page(path, default_ip, source):
+def page(path, default_ip, source, *, physics=False):
     def load(name):
         return (WEB_DIR / name).read_text(encoding="utf-8-sig")
 
@@ -58,6 +60,12 @@ def page(path, default_ip, source):
         content = load("overview.html").format(twin=load("twin-panel.html"), sensors=SENSORS)
         assets = '<link rel="stylesheet" href="/style.css"><script type="module" src="/overview.js"></script>'
         actions = f'<a class="primary-action" href="{SENSORS}/?replay=latest">本地回放 →</a>'
+    elif path == "/simulation" and physics:
+        title, kind = "物理仿真", "physics"
+        actions = '<a class="primary-action" href="/simulation">键盘演示</a>'
+        assets = ('<link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/physics.css">'
+                  '<script type="module" src="/physics.js"></script>')
+        content = load("physics.html").replace("{twin}", load("twin-panel.html"))
     elif path == POINTCLOUD_PAGE:
         title = "点云示例"
         content = f'<iframe class="pointcloud-viewer" src="{POINTCLOUD_VIEWER}" title="静态示例点云"></iframe>'
@@ -72,6 +80,8 @@ def page(path, default_ip, source):
         if live:
             content = load("live.html").format(ip=default_ip, source=source) + content.replace("即停 ", "停止移动 ")
             assets += '<script defer src="/live.js"></script>'
+        else:
+            actions = '<a class="primary-action" href="/simulation?mode=mujoco">MuJoCo 物理仿真 →</a>'
         assets += '<script defer src="/assets/as2.js"></script>'
     return load("platform.html").format(title=title, kind=kind, nav=navigation(path),
                                         actions=actions, assets=assets, content=content).encode()
@@ -83,7 +93,8 @@ class DashboardHandler(WebRTCHandler, Handler):
             return self.json(403, {})
         path = urlsplit(self.path).path
         if path in {"/", "/simulation", PAGE, "/real", POINTCLOUD_PAGE, CAMERA_PAGE}:
-            return self.reply(200, HTML, page(path, self.server.default_ip, self.server.source))
+            physics = parse_qs(urlsplit(self.path).query).get("mode") == ["mujoco"]
+            return self.reply(200, HTML, page(path, self.server.default_ip, self.server.source, physics=physics))
         if path == "/api/overview":
             return self.json(200, dict(snapshots=body_snapshots(), recordings=recent_recordings(),
                                        sensors=SENSORS))
@@ -133,6 +144,9 @@ class DashboardHandler(WebRTCHandler, Handler):
         self.json(404, {})
 
     def do_POST(self):
+        if self.server.offline and not self.path.startswith("/api/"):
+            self.close_connection = True
+            return self.json(403, {"error": "离线演示未启用真机连接"})
         if self.headers.get("Transfer-Encoding") or len(self.headers.get_all("Content-Length", [])) > 1:
             return self.json(400, {"error": "无效请求"})
         # Closing with unread POST bytes can reset a loopback connection on Windows.
@@ -200,9 +214,10 @@ class DashboardServer(ThreadingHTTPServer):
         super().server_close()
 
 
-def make_server(port, ip="", source=""):
+def make_server(port, ip="", source="", *, offline=False):
     server = DashboardServer(("127.0.0.1", port), DashboardHandler)
     server.simulation = Simulation()
+    server.offline = offline
     server.allowed_hosts = {f"{host}:{server.server_port}" for host in ("localhost", "127.0.0.1")}
     server.default_ip, server.source = ip, source
     server.session = LiveSession()
@@ -216,9 +231,10 @@ def main():
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--ip", type=IPv4Address)
     parser.add_argument("--source", type=IPv4Address)
+    parser.add_argument("--offline", action="store_true", help="block live connection and control requests")
     args = parser.parse_args()
     os.environ["NO_PROXY"] = "*"
-    with make_server(args.port, str(args.ip or ""), str(args.source or "")) as server:
+    with make_server(args.port, str(args.ip or ""), str(args.source or ""), offline=args.offline) as server:
         print(f"AS2 dashboard http://127.0.0.1:{server.server_port}/", flush=True)
         try:
             server.serve_forever()

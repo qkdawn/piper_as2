@@ -1,0 +1,28 @@
+<div class="experiment">
+  <section class="experiment-view">
+    {twin}
+    <div class="transport" id="transport">
+      <button data-op="start" class="go">加载模型</button>
+      <button data-op="resume" class="go" disabled>运行</button>
+      <button data-op="slow" disabled>慢放 0.2×</button>
+      <button data-op="pause" disabled>暂停</button>
+      <button data-op="step" disabled>单步</button>
+      <button data-op="reset" disabled>重置</button>
+      <button data-op="stop" disabled>停止</button>
+    </div>
+  </section>
+  <section class="instrument">
+    <div class="bar"><h2>无驱动落地</h2><span id="phase" role="status">待加载</span></div>
+    <div class="clockline"><div>仿真时间 <b id="simTime">—</b> 秒</div><span id="simFrame">—</span></div>
+    <dl class="readings">
+      <div><dt>机身高度</dt><dd id="height">—</dd></div>
+      <div><dt>接触点</dt><dd id="touches">—</dd></div>
+      <div><dt>时间步长</dt><dd id="dt">—</dd></div>
+      <div><dt>状态往返</dt><dd id="rtt">—</dd></div>
+    </dl>
+    <div class="trace"><span>高度变化 · m</span><canvas id="trace" width="520" height="136"></canvas></div>
+    <table aria-label="仿真关节反馈，单位度"><thead><tr><th>关节 °</th><th>髋</th><th>大腿</th><th>小腿</th></tr></thead><tbody id="jointFeedback"></tbody></table>
+    <div class="run-id" id="runId">MuJoCo · 本地物理进程</div>
+  </section>
+</div>
+<div id="physicsNote" role="status">加载后可单步观察落地。拖动旋转视角，滚轮缩放。</div>

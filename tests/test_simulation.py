@@ -22,13 +22,17 @@ class TestWorker(unittest.TestCase):
     @unittest.skipUnless(PYTHON.exists(), "Prepare .venv-sim first")
     def test_server(self):
         from dashboard import make_server
-        server = make_server(0)
+        server = make_server(0, offline=True)
         self.addCleanup(server.control.close)
         self.addCleanup(server.session.close)
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         Thread(target=server.serve_forever, kwargs={"poll_interval": .01}, daemon=True).start()
         port = server.server_port
+        connection = HTTPConnection("127.0.0.1", port)
+        connection.request("POST", "/live/enable", headers={"Origin": f"http://127.0.0.1:{port}"})
+        self.assertEqual(connection.getresponse().status, 403)
+        connection.close()
 
         def call(op="state", instance=None, expect=200, origin=None):
             connection = HTTPConnection("127.0.0.1", port, timeout=25)
