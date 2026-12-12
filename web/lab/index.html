@@ -24,34 +24,6 @@
     </div>
     <small>独立离线地图 · 仅预览，不会执行路径</small>
   </section>
-  <section class="xr">
-    <div class="line"><h2>Quest 3 · 双手样例</h2><span class="badge">Piper 虚拟末端</span></div>
-    <div class="line">
-      <select id="mapping" aria-label="手柄分工"><option value="left">左手底盘 · 右手单臂</option><option value="right">右手底盘 · 左手单臂</option></select>
-      <button id="sample" class="blue">播放手柄样例</button>
-      <select id="fault" aria-label="故障注入"><option value="">正常追踪</option><option value="left">左手丢失</option><option value="right">右手丢失</option><option value="both">双手丢失</option><option value="focus">头显失焦</option><option value="order">帧号倒退</option></select>
-    </div>
-    <div class="telemetry">
-      <div><small>追踪与接合</small><b id="tracking"></b></div>
-      <div><small>机身高度变化 · 横滚 · 俯仰</small><b id="bodyPose"></b></div>
-      <div><small>末端相对位移 XYZ · cm</small><b id="endPose"></b></div>
-      <div><small>虚拟夹爪开度</small><b id="gripper"></b><meter min="0" max="1" id="jaw"></meter></div>
-    </div>
-  </section>
-  <section class="capture">
-    <div class="line"><h2>离线示范</h2><span id="count"></span>
-      <button id="record">开始录制</button><button id="finish">保存录制</button></div>
-    <div class="line"><button id="review">查看最近一段</button>
-      <a href="/api/lab/episode" download="as2-episode.json">下载 JSON</a></div>
-    <div id="playback" hidden>
-      <div class="line"><button id="replay">播放</button><input id="cursor" type="range" min="0" step="1" value="0" aria-label="示范进度"></div>
-      <canvas id="history" width="900" height="265" aria-label="历史轨迹与夹爪开度"></canvas>
-      <p id="reviewInfo"></p>
-    </div>
-  </section>
-  <section class="records"><div class="line"><h2>操作记录</h2><span id="origin">模拟反馈</span></div>
-    <ol id="events"></ol>
-  </section>
 </div>
 <div class="tools">
   <section>
@@ -81,6 +53,34 @@
       <div class="line"><input id="scene" placeholder="场景名称" maxlength="32" aria-label="场景名称"><button id="new">新建测试场景</button></div>
       <button id="localize">模拟定位丢失</button>
     </details>
+  </section>
+  <section class="xr">
+    <div class="line"><h2>Quest 3 · 双手样例</h2><span class="badge">Piper 虚拟末端</span></div>
+    <div class="line">
+      <select id="mapping" aria-label="手柄分工"><option value="left">左手底盘 · 右手单臂</option><option value="right">右手底盘 · 左手单臂</option></select>
+      <button id="sample" class="blue">播放手柄样例</button>
+      <select id="fault" aria-label="故障注入"><option value="">正常追踪</option><option value="left">左手丢失</option><option value="right">右手丢失</option><option value="both">双手丢失</option><option value="focus">头显失焦</option><option value="order">帧号倒退</option></select>
+    </div>
+    <div class="telemetry">
+      <div><small>追踪与接合</small><b id="tracking"></b></div>
+      <div><small>机身高度变化 · 横滚 · 俯仰</small><b id="bodyPose"></b></div>
+      <div><small>末端相对位移 XYZ · cm</small><b id="endPose"></b></div>
+      <div><small>虚拟夹爪开度</small><b id="gripper"></b><meter min="0" max="1" id="jaw"></meter></div>
+    </div>
+  </section>
+  <section class="capture">
+    <div class="line"><h2>离线示范</h2><span id="count"></span>
+      <button id="record">开始录制</button><button id="finish">保存录制</button></div>
+    <div class="line"><button id="review">查看最近一段</button>
+      <a href="/api/lab/episode" download="as2-episode.json">下载 JSON</a></div>
+    <div id="playback" hidden>
+      <div class="line"><button id="replay">播放</button><input id="cursor" type="range" min="0" step="1" value="0" aria-label="示范进度"></div>
+      <canvas id="history" width="900" height="265" aria-label="历史轨迹与夹爪开度"></canvas>
+      <p id="reviewInfo"></p>
+    </div>
+  </section>
+  <section class="records"><div class="line"><h2>操作记录</h2><span id="origin">模拟反馈</span></div>
+    <ol id="events"></ol>
   </section>
 </div>
 </div>

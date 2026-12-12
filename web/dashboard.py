@@ -66,7 +66,9 @@ def page(path, default_ip, source, *, physics=False, offline=False):
         actions = '<a class="primary-action" href="/lab">导航与遥操作 →</a>'
     elif path == "/":
         title, kind = "平台总览", "overview"
-        content = load("overview.html").format(twin=load("twin-panel.html"), sensors=SENSORS)
+        content = load("overview.html").format(twin=load("twin-panel.html"),
+                    data_url=SENSORS+("/?replay=latest" if offline else "/"),
+                    data_label="去回放" if offline else "去采集")
         assets = '<link rel="stylesheet" href="/style.css"><script type="module" src="/overview.js"></script>'
         actions = f'<a class="primary-action" href="{SENSORS}/?replay=latest">本地回放 →</a>'
     elif path == "/lab":
@@ -99,7 +101,7 @@ def page(path, default_ip, source, *, physics=False, offline=False):
         assets += '<script defer src="/assets/as2.js"></script>'
     if offline:
         actions = '<span class="offline-flag">离线</span>' + actions
-    return load("platform.html").format(title=title, kind=kind, nav=navigation(path),
+    return load("platform.html").format(title=title, kind=kind, nav=navigation(path, offline),
                                         actions=actions, assets=assets, content=content).encode()
 
 

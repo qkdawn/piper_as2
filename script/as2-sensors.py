@@ -76,9 +76,11 @@ class Handler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         c = self.server.center
         if url.path == "/":
-            if getattr(self.server, "replay_only", False) and not parse_qs(url.query).get("replay"):
+            offline = getattr(self.server, "replay_only", False)
+            replay = bool(parse_qs(url.query).get("replay"))
+            if offline and not replay:
                 return self.reply(302, headers={"Location": "/?replay=latest"})
-            return self.reply(200, sensor_page(bool(parse_qs(url.query).get("replay"))), "text/html; charset=utf-8")
+            return self.reply(200, sensor_page(replay, offline), "text/html; charset=utf-8")
         if url.path == "/as2/model.bin":
             return self.reply(200, (STATIC / "as2/model.bin.gz").read_bytes(),
                               headers={"Content-Encoding": "gzip"})

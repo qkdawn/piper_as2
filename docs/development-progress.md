@@ -137,3 +137,7 @@ WebRTC 环境中 `script/test-offline-demo.py` 连续两次启动、拒绝真机
 启动器提交 `940eb97`。GET `/api/robot-state?source=mujoco` 是物理页的读入口。source 必填，可取 mujoco、lab、snapshot 或 episode，后两者还接受从 0 起算的 index，分别按总览顺序和最近一次示范帧序号读取。保持原有 /api/simulation 的控制和读取兼容。仅读取不会启动物理进程，也不在来源之间回退。
 
 通用字段为 source、instance、frame、time、clock、coordinates、valid、position_m、quaternion_wxyz、joints_rad、arms。空值意味着该字段不可用，valid 不保证每个关节可用。历史快照只有报告结束时间，各话题未同步。lab 帧号是状态读写序号，Z 为平面投影的 0，不表示高度。虚拟臂单独标记相对目标与 xyzw。WebRTC 环境 74 项通过、1 项跳过，独立物理 2 项通过。重新运行浏览器仿真和工作台均通过。
+
+## 离线工作台布局与入口
+
+状态接口提交 `61e1803`。桌面将 Quest 3、示范录制与操作记录放在路径和地图编辑下方，减少底部空白。窄屏保留操作记录。离线服务将真机、相机和采集入口标为不可用，总览链接进入回放。常规服务仍提供原有入口。重跑浏览器双页、物理仿真、回放和两轮启停通过，WebRTC 环境 74 项通过、1 项跳过，DDS 11 项通过。

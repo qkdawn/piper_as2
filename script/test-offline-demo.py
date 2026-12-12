@@ -26,13 +26,15 @@ def cycle():
         if not proc.stdout.readline().startswith(b"Offline http://"):
             raise RuntimeError("启动失败，请确认演示未在运行且本机端口可用")
         try:
-            assert "离线".encode() in request(8765, "/")
+            home = request(8765, "/")
+            assert "离线".encode() in home and "去回放".encode() in home
+            assert home.count(b'aria-disabled="true"') == 3
             for route in ("/real", "/camera"):
                 assert "设备连接已关闭".encode() in request(8765, route)
             request(8765, "/live/enable", 403, b"")
             request(8780, "/start", 403, b"")
             request(8780, "/", 302)
-            request(8780, "/?replay=latest")
+            assert request(8780, "/?replay=latest").count(b'aria-disabled="true"') == 3
             assert json.loads(request(8765, "/api/lab"))["owner"] is None
             state = json.loads(request(8765, "/api/simulation", data=b'{"op":"start"}'))
             assert state["source"] == "mujoco" and state["valid"]

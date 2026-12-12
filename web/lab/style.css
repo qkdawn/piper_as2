@@ -28,12 +28,13 @@
 .lab .pad{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:12px}
 .lab .pad button{touch-action:none;user-select:none}
 .lab .pad button:active{background:#e9f1ff}
-.lab #error{color:#b43c16;min-height:18px;margin:6px}
+.lab #error{color:#b43c16;margin:8px}
+.lab #error:empty{display:none}
 .lab ol{list-style:none;padding:0;font-size:13px;color:#536982;margin-bottom:0}
 .lab li{padding:6px 0;border-top:1px solid var(--edge)}
 .lab #localize{margin-top:10px}
 .lab .capture,.lab .records{margin-top:14px}
-.lab #rosPanel{margin-bottom:14px}
+.lab #rosPanel{margin-top:14px}
 .lab #rosMap{image-rendering:pixelated;max-height:480px;max-width:100%;width:auto;margin:12px auto}
 .lab #rosMap[hidden]{display:none}
 .lab #rosPanel small{display:block;color:var(--muted);margin-top:8px}
@@ -47,6 +48,7 @@
 .lab #cursor{flex:1}
 .lab #playback{margin-top:12px}
 .lab #history{cursor:default}
-@media(max-width:1060px){.lab-grid{grid-template-columns:1fr}.lab .records{display:none}
-  .lab .lab-grid>div:first-child{display:contents}.lab .xr,.lab .capture{grid-row:auto;order:2}.lab #error{margin:0;min-height:0}}
+@media(max-width:1060px){.lab-grid{grid-template-columns:1fr}
+  .lab .lab-grid>div:first-child{display:contents}.lab #rosPanel,.lab #error{margin:0}}
+@media(min-width:1061px){.lab .telemetry b{font-size:13px}.lab .telemetry small{font-size:12px}}
 @media(max-width:560px){.lab section{padding:12px}.lab .lease{gap:6px}.lab :is(button,input,select){padding:7px}.lab .line .badge{margin:0}.lab #version{max-width:75%}}

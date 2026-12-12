@@ -134,6 +134,7 @@
  .platform .overview-grid,.overview .summary-stack{gap:10px}
  .platform .workspace{padding:0 10px 24px}
 }
+.platform .rail a[aria-disabled="true"]{opacity:.48;cursor:not-allowed}
 @media(max-width:490px){
  .overview :is(.snapshot-card,.recent){padding:0 10px 10px}
  .overview .summary-stack .bar{gap:3px;align-items:baseline}

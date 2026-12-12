@@ -27,7 +27,7 @@ NAV = [
 ]
 
 
-def navigation(active):
+def navigation(active, offline=False):
     sensor = active in ("collect", "replay")
     console, data = (DASHBOARD, "") if sensor else ("", SENSORS)
     html = [f'<aside class="rail"><a class="platform-logo" href="{console}/">'
@@ -39,16 +39,18 @@ def navigation(active):
         for key, title, icon in items:
             url = {"collect": data + "/", "replay": data + "/?replay=latest"}.get(key, console + key)
             current = ' aria-current="page"' if key == active else ""
-            html.append(f'<a href="{url}"{current}><svg aria-hidden="true" viewBox="0 0 24 24">'
+            disabled = offline and key in ("/real", "/camera", "collect")
+            target = 'aria-disabled="true" title="离线模式下不可用"' if disabled else f'href="{url}"'
+            html.append(f'<a {target}{current}><svg aria-hidden="true" viewBox="0 0 24 24">'
                         f'<path d="{icon}"/></svg>{title}</a>')
     return "".join(html) + "</nav></aside>"
 
 
-def sensor_page(replay):
+def sensor_page(replay, offline=False):
     active = "replay" if replay else "collect"
     title = "本地回放" if replay else "实时采集"
     return ((UI / "index.html").read_text(encoding="utf-8-sig")
-            .replace("<!--RAIL-->", navigation(active))
+            .replace("<!--RAIL-->", navigation(active, offline))
             .replace("<!--TITLE-->", title)
             .replace("<!--TWIN-->", (WEB / "twin-panel.html").read_text(encoding="utf-8-sig")).encode())
 
