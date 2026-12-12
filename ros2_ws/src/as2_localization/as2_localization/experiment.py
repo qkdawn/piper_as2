@@ -1,5 +1,7 @@
 """Loopback-only synthetic ROS 2 experiment. No command publishers or navigation execution."""
 import argparse
+import base64
+import hashlib
 import json
 import math
 import os
@@ -25,6 +27,16 @@ from .fixture import series
 from .runtime import services
 
 
+def revision(work):
+    return hashlib.sha256((work/"room.yaml").read_bytes()+(work/"room.pgm").read_bytes()).hexdigest()
+
+
+def publish_result(work, name, data):
+    tmp = work / (name+".tmp")
+    tmp.write_text(json.dumps(data, allow_nan=False))
+    tmp.replace(work / name)
+
+
 def save_map(work, msg):
     info = msg.info
     raster = np.array(msg.data).reshape(info.height, info.width)[::-1]
@@ -39,12 +51,16 @@ def save_map(work, msg):
     meta = dict(image=name, resolution=info.resolution, origin=[p.x, p.y, 2*math.atan2(q.z, q.w)],
                 negate=0, occupied_thresh=.65, free_thresh=.25, mode="trinary")
     (work/"room.yaml").write_text(yaml.safe_dump(meta), encoding="utf8")
+    publish_result(work, "grid.json", dict(id=revision(work), source="slam_toolbox", simulation=True,
+                   origin=meta["origin"], resolution=info.resolution, width=info.width, height=info.height,
+                   pixels=base64.b64encode(cells.astype(np.uint8).tobytes()).decode("ascii")))
     return dict(width=info.width, height=info.height, occupied=int((cells==0).sum()))
 
 
 class Trial(Node):
-    def __init__(self, mode):
+    def __init__(self, mode, goal):
         super().__init__("offline_adapter")
+        self.goal = goal
         self.mode = mode
         self.mapping = mode == "mapping"
         self.frames = list(series((0., 0.) if self.mapping else (.4, .2), bins=180))
@@ -128,7 +144,6 @@ class Trial(Node):
             return
         if stamp.sec+stamp.nanosec/1e9-self.pose_time > .65:
             return
-        pt = self.pose.pose.position
         covariance = self.pose.covariance
         if not all(0 <= covariance[i] < .06 for i in (0, 7, 35)):
             return
@@ -137,9 +152,9 @@ class Trial(Node):
             req.planner_id = "GridBased"
             req.goal.header.frame_id = "map"
             req.goal.header.stamp = stamp
-            req.goal.pose.position.x = -2.
-            req.goal.pose.position.y = -1.4
-            req.goal.pose.orientation.w = 1.
+            req.goal.pose.position.x, req.goal.pose.position.y, yaw = self.goal
+            req.goal.pose.orientation.w = math.cos(yaw/2)
+            req.goal.pose.orientation.z = math.sin(yaw/2)
             self.sent = self.planner.send_goal_async(req)
         elif self.sent.done() and not self.result:
             handle = self.sent.result()
@@ -173,10 +188,14 @@ class Trial(Node):
                 path = response.result.path
                 xy = [[p.pose.position.x, p.pose.position.y] for p in path.poses]
                 if (response.status != 4 or len(xy)<2 or path.header.frame_id != "map"
-                        or math.dist(xy[-1], [-2., -1.4]) > .3):
+                        or math.dist(xy[-1], self.goal[:2]) > .3):
                     raise RuntimeError("invalid Nav2 path result")
-                (work/"preview.json").write_text(json.dumps(dict(source="nav2_navfn", points_m=xy)))
+                if stamp.sec+stamp.nanosec/1e9-self.pose_time > .65:
+                    raise RuntimeError("expired localization")
                 p = self.pose.pose.position
+                publish_result(work, "preview.json", dict(source="nav2_navfn", simulation=True,
+                               id=revision(work), points_m=xy, goal=self.goal, amcl=[p.x,p.y],
+                               pose_updates=self.pose_count))
                 return dict(summary, amcl=[p.x, p.y], pose_updates=self.pose_count,
                             path_points=len(xy), endpoint=xy[-1])
         detail = [self.pose.pose.position, list(self.pose.covariance)[::7]] if self.pose else None
@@ -187,7 +206,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=["mapping", "localization"])
     parser.add_argument("--work", type=Path, required=True)
+    parser.add_argument("--goal", type=float, nargs=3, default=(-2., -1.4, 0.))
+    parser.add_argument("--revision")
     args = parser.parse_args()
+    if not all(math.isfinite(x) for x in args.goal):
+        raise ValueError("invalid goal")
+    if args.mode == "localization":
+        key = revision(args.work)
+        grid = json.loads((args.work/"grid.json").read_text())
+        if key != grid["id"] or (args.revision and key != args.revision):
+            raise ValueError("map changed, rebuild preview")
     if (os.getenv("ROS_DOMAIN_ID") != "74" or os.getenv("ROS_LOCALHOST_ONLY") != "1"
             or os.getenv("RMW_IMPLEMENTATION") != "rmw_cyclonedds_cpp"
             or os.getenv("CYCLONEDDS_URI") != (
@@ -196,7 +224,7 @@ def main():
                 '</Peers></Discovery></Domain></CycloneDDS>')):
         raise RuntimeError("requires isolated loopback configuration")
     rclpy.init()
-    node = Trial(args.mode)
+    node = Trial(args.mode, args.goal)
     try:
         with services(args.mode, args.work) as children:
             report = node.run(children, args.work)

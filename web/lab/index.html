@@ -14,6 +14,16 @@
     <div class="line feedback"><b id="reason"></b><span id="position"></span></div>
   </section>
   <p id="error" role="alert"></p>
+  <section id="rosPanel">
+    <div class="line"><h2>Nav2 路径预览</h2><span class="badge">SLAM Toolbox · 合成扫描</span></div>
+    <p id="rosStatus">正在读取本机实验结果…</p>
+    <canvas id="rosMap" hidden aria-label="ROS 栅格地图与 Nav2 路径，点击选择目标"></canvas>
+    <div class="line"><span id="rosPoint">点击空闲栅格选点</span>
+      <label>朝向 <input id="rosYaw" type="number" min="-180" max="180" value="0"> °</label>
+      <button id="rosPlan">请求 Nav2 规划</button>
+    </div>
+    <small>独立离线地图 · 仅预览，不会执行路径</small>
+  </section>
   <section class="xr">
     <div class="line"><h2>Quest 3 · 双手样例</h2><span class="badge">Piper 虚拟末端</span></div>
     <div class="line">

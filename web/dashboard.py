@@ -30,6 +30,7 @@ STATIC = {**ASSETS, "/dashboard.css": ("dashboard.css", "text/css; charset=utf-8
 STATIC.update({
     "/lab.js": ("lab/ui.js", JAVASCRIPT),
     "/episode.js": ("lab/episode.js", JAVASCRIPT),
+    "/nav2.js": ("lab/nav2.js", JAVASCRIPT),
     "/lab.css": ("lab/style.css", "text/css; charset=utf-8"),
     "/physics.js": ("physics.js", JAVASCRIPT),
     "/physics.css": ("physics.css", "text/css; charset=utf-8"),
@@ -111,6 +112,10 @@ class DashboardHandler(WebRTCHandler, Handler):
             return self.json(*self.server.simulation.request("state"))
         if path == "/api/lab":
             return self.json(*self.server.lab.request())
+        if path == "/api/lab/nav2":
+            with self.server.lab.lock:
+                state = self.server.lab.nav2.snapshot()
+            return self.json(200, state)
         if path == "/api/lab/episode":
             with self.server.lab.lock:
                 try:

@@ -33,6 +33,12 @@
 .lab li{padding:6px 0;border-top:1px solid var(--edge)}
 .lab #localize{margin-top:10px}
 .lab .capture,.lab .records{margin-top:14px}
+.lab #rosPanel{margin-bottom:14px}
+.lab #rosMap{image-rendering:pixelated;max-height:480px;max-width:100%;width:auto;margin:12px auto}
+.lab #rosMap[hidden]{display:none}
+.lab #rosPanel small{display:block;color:var(--muted);margin-top:8px}
+.lab #rosPoint{margin-right:auto}
+@media(max-width:1060px){.lab #rosPanel{order:1}}
 .lab .telemetry{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:16px}
 .lab .telemetry small{display:block;color:var(--muted)}
 .lab .telemetry b{font-weight:500;display:inline-block;margin-top:3px}

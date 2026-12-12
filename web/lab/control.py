@@ -8,6 +8,7 @@ import time
 from .maps import Grid, Scenes, label, number, point
 from .quest import Quest
 from .episodes import Episodes
+from .nav2 import Preview
 
 
 def wrap(yaw):
@@ -22,6 +23,7 @@ class Lab:
         self.lock = threading.Lock()
         self.maps = Scenes(file)
         self.episodes = Episodes(self.maps.file.parent / "episodes")
+        self.nav2 = Preview()
         self.now, self.wall = clock, wall
         self.last = clock()
         self.clients = {}
@@ -123,7 +125,11 @@ class Lab:
         return dict(result, **{"goal": goal})
 
     def drive(self, op, data):
-        if op == "record":
+        if op == "nav_preview":
+            if self.source != "idle":
+                raise ValueError("请先暂停模拟")
+            self.nav2.start(data)
+        elif op == "record":
             self.episodes.begin(self)
         elif op == "finish":
             if self.episodes.error:

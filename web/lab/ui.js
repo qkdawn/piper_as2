@@ -1,4 +1,5 @@
 import {packet,review} from './episode.js'
+import {nav2} from './nav2.js'
 const el=id=>document.getElementById(id)
 const text=(id,v)=>el(id).textContent=v
 const canvas=el('map'),ctx=canvas.getContext('2d')
@@ -9,7 +10,7 @@ const sampleRunning=()=>sampleStart!==null
 const actions={acquire:'申请控制',release:'释放',handoff:'交接',preview:'预览',start:'执行',resume:'继续',pause:'暂停',
   takeover:'接管',input:'模拟输入',goal:'保存目标',remove_goal:'删除目标',zone:'保存区域',remove_zone:'删除区域',
   new:'新建场景',select:'切换地图',cancel:'取消任务',localize:'定位变化',obstacle:'临时障碍',
-  mapping:'交换手柄',record:'开始录制',finish:'保存录制'}
+  mapping:'交换手柄',record:'开始录制',finish:'保存录制',nav_preview:'请求 Nav2 规划'}
 function options(id,items){
   const select=el(id),old=select.value
   select.replaceChildren(...items.map(([value,name])=>new Option(name,value)))
@@ -104,6 +105,7 @@ function render(){
   el('record').disabled=!mine()||rec.active
   el('finish').disabled=!mine()||(!rec.active&&!rec.error)
   el('review').disabled=el('replay').disabled=false
+  link.update(mine()&&source==='idle')
   const key=JSON.stringify(state.events)
   if(key!==logKey){
     logKey=key
@@ -213,5 +215,6 @@ for(const b of document.querySelectorAll('[data-v]')){
 }
 window.addEventListener('blur',stop)
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stop()})
+const link=nav2(command)
 tick()
 setInterval(tick,100)

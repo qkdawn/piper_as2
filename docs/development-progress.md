@@ -119,3 +119,9 @@ Quest 提交 `d2538c2`。录制仅由控制者开启。记录同一地图版本�
 网页样例提交 `bcef020`。Ubuntu 24.04.2 原来无 ROS 2，Docker daemon 未运行。采用项目隔离的 [RoboStack](https://robostack.github.io/GettingStarted.html) 环境，锁定 466 个归档。最初在 Windows 盘直接链接耗时过长，已停止该安装，保留项目缓存，改用 WSL 临时内存目录。实测临时目录占约 4.4 GiB。按[复现说明](ros2-offline.md)从本地缓存重建，检查依赖、colcon 构建 1 个包、隔离建图和换起点定位全部通过。几何单测 5 项通过。构建仅报告主动禁用字节码生成。
 
 采用固定合成环境，第一次启用 SLAM Toolbox，第二次只用 Map Server、AMCL 和 Nav2 规划。两次均观测 map → odom 与 odom → base_footprint。最初重复指定 lo 导致启动失败，改用 ROS_LOCALHOST_ONLY 选择回环。360 束的测试中出现 AMCL 更新稀疏或停滞，调整 DDS 分片未稳定解决，保留 360 射线生成、取每个 2° 区间最近回波，传输 180 束。两轮 180 束均成功。重建后生成 161 × 121 栅格，45 次 AMCL 更新，NavFn 119 点，终点 (−2.0, −1.4) m。初始位姿带提示，仅计算路径。无真实轨迹、无真实地图、无导航执行。
+
+## M3 Nav2 网页规划
+
+ROS 实验提交 `d813f0c`。工作台里的第二张地图读取 SLAM Toolbox 合成栅格，按 PGM 与 YAML 的联合 SHA-256 绑定规划结果。只有控制者空闲时可以在已知空闲格选点、输入朝向、请求单次 WSL Nav2 规划。仅运行定位和 ComputePathToPose。工作台第一张 A* 测试图的区域与目标不跨图复用。首次启动 WSL 可能从缓存恢复临时环境，需数分钟。上次成功结果与本次失败提示分开显示。
+
+`test_nav2_preview.py` 通过版本不匹配、非空闲栅格和参数校验。按 ROS 离线说明重新构建并建图、定位后，用 WebRTC 环境运行 `python script/test-lab.py --nav2`。实测从浏览器点选约 (−1.20, −0.80) m、60°，NavFn 返回 77 点，AMCL 更新 45 次；模拟底盘位置未改变。随后双窗口、虚拟夹爪与回放验收通过。

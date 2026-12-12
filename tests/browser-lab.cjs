@@ -32,6 +32,21 @@ async function test(){
     await a.click('#acquire')
     await shows(a,'identity','控制中')
     await shows(b,'operator','操作员')
+    if(process.argv.includes('--nav2')){
+      await a.locator('#rosMap').waitFor()
+      const rect=await a.locator('#rosMap').boundingBox()
+      await a.click('#rosMap',{position:{x:rect.width*.35,y:rect.height*.63}})
+      await a.fill('#rosYaw','60')
+      await a.click('#rosPlan')
+      await shows(a,'rosStatus','正在本机')
+      await a.waitForFunction(()=>document.querySelector('#rosStatus').textContent.startsWith('上次成功'),
+                              null,{timeout:290000})
+      const nav=await (await a.request.get(base+'/api/lab/nav2')).json()
+      assert.ok(Math.abs(nav.preview.goal[2]-Math.PI/3)<1e-6)
+      assert.deepEqual((await state()).pose,start.pose)
+      await a.locator('#rosPanel').screenshot({path:'.cache/lab-nav2.png'})
+      console.log('NavFn target, points',nav.preview.goal,nav.preview.points_m.length)
+    }
     assert.ok(await b.isDisabled('#preview'))
     await a.click('#preview')
     await shows(b,'distance','离线 A*')
