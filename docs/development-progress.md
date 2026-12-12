@@ -26,4 +26,10 @@ uv pip install --python .venv-sim\Scripts\python.exe -r requirements-sim.txt
 .\.venv-sim\Scripts\python.exe -B -X utf8 -m unittest discover -s tests/sim
 ```
 
-下一项为 A2 物理进程状态接口与生命周期。真实连续轨迹、机载盘点和现场动作留给外部联调。
+## A2 物理状态接口
+
+- A1 提交 `b91e741`。另用空临时目录从固定版本下载 20 个文件，全部通过校验并成功加载 12 个执行器。
+- 网页服务通过本地管道管理独立物理进程。GET `/api/simulation` 仅读，POST 接受 op 与 instance。start 加载并暂停，resume 原速，slow 五分之一速，pause 暂停，step 单步，reset 切换实例并暂停，stop 释放进程。非启动操作校验实例，拒绝旧页面写入。
+- 坐标系 Z 向上，长度米，四元数 wxyz，关节角弧度，时间秒。掉线或停止时 valid 为 false。WebRTC 环境运行全部测试，45 项通过、1 项 DDS 跳过。覆盖进程异常退出、旧实例拒绝、跨站请求拒绝、单步、重复启动与释放。
+
+下一项为 A3–A4 网页物理联调。真实连续轨迹、机载盘点和现场动作留给外部联调。

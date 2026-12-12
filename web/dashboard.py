@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 from as2_camera import CAMERA_FRAME, CameraUnavailable
 from as2_control import Control
 from as2_demo import SimulatedSport, sample_cloud
+from simulation.manager import Simulation
 from as2_live import LiveSession, request_lease
 from as2_page import (ASSETS, CAMERA_PAGE, HTML, JAVASCRIPT, PAGE, POINTCLOUD_PAGE,
                       POINTCLOUD_VIEWER, WEB_DIR)
@@ -86,6 +87,8 @@ class DashboardHandler(WebRTCHandler, Handler):
         if path == "/api/overview":
             return self.json(200, dict(snapshots=body_snapshots(), recordings=recent_recordings(),
                                        sensors=SENSORS))
+        if path == "/api/simulation":
+            return self.json(*self.server.simulation.request("state"))
         if path == "/as2/model.bin":
             return self.reply(200, "application/octet-stream", model())
         if path in STATIC:
@@ -140,6 +143,14 @@ class DashboardHandler(WebRTCHandler, Handler):
                 return self.json(400, {"error": "无效控制请求"})
         if not self.valid_host() or self.headers.get("Origin") != "http://" + self.headers["Host"]:
             return self.json(403, {"error": "仅允许本机控制台操作"})
+        if self.path == "/api/simulation":
+            try:
+                payload = json.loads(self.control_body())
+                if not isinstance(payload, dict) or not isinstance(payload.get("op"), str):
+                    raise ValueError
+            except ValueError:
+                return self.json(400, {"error": "无效仿真请求"})
+            return self.json(*self.server.simulation.request(payload["op"], payload.get("instance")))
         if self.path.startswith("/api/"):
             return self.dispatch_control(self.server.control, self.path)
         if not self.path.startswith("/live/"):
@@ -182,8 +193,16 @@ class DashboardHandler(WebRTCHandler, Handler):
             request_lease.reset(marker)
 
 
+class DashboardServer(ThreadingHTTPServer):
+    def server_close(self):
+        if hasattr(self, "simulation"):
+            self.simulation.close()
+        super().server_close()
+
+
 def make_server(port, ip="", source=""):
-    server = ThreadingHTTPServer(("127.0.0.1", port), DashboardHandler)
+    server = DashboardServer(("127.0.0.1", port), DashboardHandler)
+    server.simulation = Simulation()
     server.allowed_hosts = {f"{host}:{server.server_port}" for host in ("localhost", "127.0.0.1")}
     server.default_ip, server.source = ip, source
     server.session = LiveSession()
