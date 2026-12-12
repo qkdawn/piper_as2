@@ -16,6 +16,7 @@ from as2_camera import CAMERA_FRAME, CameraUnavailable
 from as2_control import Control
 from as2_demo import SimulatedSport, sample_cloud
 from simulation.manager import Simulation
+import robot_state
 from lab.control import Lab
 from as2_page import (ASSETS, CAMERA_PAGE, HTML, JAVASCRIPT, PAGE, POINTCLOUD_PAGE,
                       POINTCLOUD_VIEWER, WEB_DIR)
@@ -114,6 +115,9 @@ class DashboardHandler:
         if path == "/api/overview":
             return self.json(200, dict(snapshots=body_snapshots(), recordings=recent_recordings(),
                                        sensors=SENSORS))
+        if path == "/api/robot-state":
+            params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+            return self.json(*robot_state.read(self.server, params, body_snapshots))
         if path == "/api/simulation":
             return self.json(*self.server.simulation.request("state"))
         if path == "/api/lab":

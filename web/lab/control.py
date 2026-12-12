@@ -36,6 +36,9 @@ class Lab:
         self.reset()
 
     def reset(self):
+        self.run_id = secrets.token_hex(16)
+        self.started = self.now()
+        self.revision = 0
         self.quest = Quest()
         m = self.maps.current
         self.pose = [*m["start"], math.radians(m["yaw"])]
@@ -270,6 +273,7 @@ class Lab:
 
     def status(self):
         return deepcopy(dict(map=self.maps.current, versions=self.maps.list(), pose=self.pose,
+                    instance=self.run_id, frame=self.revision, time=self.now()-self.started,
                     generation=self.generation, source=self.source, phase=self.phase, reason=self.reason,
                     localized=self.localized, goal=self.goal, preview=self.preview, plans=self.plan_count,
                     transient=sorted(self.obstacles), feedback="offline_kinematic", quest=self.quest.state(),
@@ -288,6 +292,7 @@ class Lab:
             if self.closed:
                 return 503, {"error": "工作台已关闭"}
             self.update()
+            self.revision += 1
             self.clients = {k:c for k,c in self.clients.items() if self.now()-c["seen"] < 15}
             try:
                 more = self.execute(data) if data is not None else {}

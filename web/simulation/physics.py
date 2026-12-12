@@ -6,10 +6,8 @@ from time import perf_counter
 import mujoco as mj
 import numpy as np
 
+from robot_state import JOINTS
 from .assets import CACHE, MANIFEST, ROOT, REV, verify
-
-JOINTS = tuple(f"{leg}_{part}_joint" for leg in ("FR", "FL", "RR", "RL")
-               for part in ("hip", "thigh", "calf"))
 
 
 def load_model(folder=CACHE):

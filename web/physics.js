@@ -85,7 +85,7 @@ async function exchange(op=null){
     if(op==='start')el('phase').textContent='加载中…'
   }
   try{
-    const res=await fetch('/api/simulation',{
+    const res=await fetch(op?'/api/simulation':'/api/robot-state?source=mujoco',{
       method:op?'POST':'GET',signal:AbortSignal.timeout(op==='start'?24000:3000),
       body:op?JSON.stringify({op,instance:last?.instance}):undefined
     })

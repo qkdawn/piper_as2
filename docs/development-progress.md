@@ -131,3 +131,9 @@ ROS 实验提交 `d813f0c`。工作台里的第二张地图读取 SLAM Toolbox �
 网页 Nav2 提交 `755e5d5`。在仓库根目录运行 `.\.venv-webrtc\Scripts\python.exe -B -X utf8 script/offline-demo.py`，停止时在同一目录运行同样命令加 `--stop`。启动器只绑定回环 8765 与 8780，第二项使用 DDS 环境只读回放，不加载真机控制会话。正常退出自动收尾工作台录制。原有独立启动命令保留。
 
 WebRTC 环境中 `script/test-offline-demo.py` 连续两次启动、拒绝真机与采集写入、启动物理子进程、停止后重占端口均通过。主测试 71 项通过、1 项跳过，DDS 11 项、仿真 2 项、Node 6 项通过。浏览器重测两份本地回放、物理仿真、双窗口工作台和真实 Nav2 合成图预览通过。
+
+## A2 与 M4 统一只读接口
+
+启动器提交 `940eb97`。GET `/api/robot-state?source=mujoco` 是物理页的读入口。source 必填，可取 mujoco、lab、snapshot 或 episode，后两者还接受从 0 起算的 index，分别按总览顺序和最近一次示范帧序号读取。保持原有 /api/simulation 的控制和读取兼容。仅读取不会启动物理进程，也不在来源之间回退。
+
+通用字段为 source、instance、frame、time、clock、coordinates、valid、position_m、quaternion_wxyz、joints_rad、arms。空值意味着该字段不可用，valid 不保证每个关节可用。历史快照只有报告结束时间，各话题未同步。lab 帧号是状态读写序号，Z 为平面投影的 0，不表示高度。虚拟臂单独标记相对目标与 xyzw。WebRTC 环境 74 项通过、1 项跳过，独立物理 2 项通过。重新运行浏览器仿真和工作台均通过。
