@@ -1,0 +1,3325 @@
+{
+  "date": "2026-12-12",
+  "clock": "Windows UTC, Jetson unsynchronized",
+  "notes": "All Hz are receiver rates. Blank means unknown. No coordinates or raw video included.",
+  "nic-start": {
+    "Name": "WLAN",
+    "Status": "Up",
+    "LinkSpeed": "432 Mbps",
+    "InterfaceDescription": "Intel(R) Wi-Fi 6E AX211 160MHz"
+  },
+  "nic-end": {
+    "Name": "WLAN",
+    "Status": "Up",
+    "LinkSpeed": "544 Mbps",
+    "InterfaceDescription": "Intel(R) Wi-Fi 6E AX211 160MHz"
+  },
+  "route": {
+    "InterfaceAlias": "WLAN",
+    "DestinationPrefix": "192.168.123.161/32",
+    "NextHop": "192.168.1.96",
+    "RouteMetric": 17
+  },
+  "bag-check": {
+    "counts": {
+      "/utlidar/imu_livox_mid360": 679,
+      "/utlidar/cloud_livox_mid360": 11
+    },
+    "stamps": {
+      "/utlidar/imu_livox_mid360": {
+        "first": [
+          2705,
+          284906000,
+          1797084261868188300,
+          "hesai_lidar"
+        ],
+        "last": [
+          2708,
+          694883000,
+          1797084265266983000,
+          "hesai_lidar"
+        ]
+      },
+      "/utlidar/cloud_livox_mid360": {
+        "first": [
+          2705,
+          200301000,
+          1797084262083895900,
+          "hesai_lidar"
+        ],
+        "last": [
+          2707,
+          500206000,
+          1797084264637144900,
+          "hesai_lidar"
+        ]
+      }
+    },
+    "cdr_sha256": "3f26117650bcceffb33699ac5c390d91ee2fd575d9f32c85e33acd13885e3889"
+  },
+  "rtc-meta": {
+    "rt/lf/sportmodestate": {
+      "frames": 382,
+      "mean_hz": 20.002,
+      "mean_mbps": 0.0943,
+      "span_s": 19.048,
+      "issues": [
+        "时间戳为零"
+      ],
+      "stamp_kind": "零或无效"
+    },
+    "rt/lf/bmsstate": {
+      "frames": 384,
+      "mean_hz": 20.094,
+      "mean_mbps": 0.0608,
+      "span_s": 19.061,
+      "issues": [],
+      "stamp_kind": "无标准时间戳"
+    },
+    "rt/lf/mainboardstate": {
+      "frames": 384,
+      "mean_hz": 20.094,
+      "mean_mbps": 0.0237,
+      "span_s": 19.06,
+      "issues": [],
+      "stamp_kind": "无标准时间戳"
+    },
+    "rt/lf/lowstate": {
+      "frames": 19,
+      "mean_hz": 1.005,
+      "mean_mbps": 0.0427,
+      "span_s": 17.914,
+      "issues": [],
+      "stamp_kind": "无标准时间戳"
+    },
+    "webrtc/video": {
+      "frames": 124,
+      "mean_hz": 7.159,
+      "mean_mbps": 6.7728,
+      "span_s": 17.18,
+      "issues": [
+        "无有效点"
+      ],
+      "stamp_kind": "无标准时间戳",
+      "video": {
+        "width": 1280,
+        "height": 720,
+        "pts": 17100,
+        "time_base": "1/90000"
+      }
+    },
+    "local_ip": "192.168.1.89",
+    "remote_ip": "192.168.123.161",
+    "note": "Initial camera warning was a width-based PointCloud2 validator false positive. Corrected after this run."
+  },
+  "ros2dds-probe": {},
+  "dds-probe": {
+    "rt/utlidar/imu_livox_mid360": {
+      "frames": 2367,
+      "bytes": 766908,
+      "age_ms": 109,
+      "fresh": true,
+      "hz": 223.85,
+      "mbps": 0.5802,
+      "mean_hz": 199.088,
+      "mean_mbps": 0.5163,
+      "span_s": 11.884,
+      "interval_ms": 4.467,
+      "max_gap_ms": 334.09,
+      "gaps_over_2500ms": 0,
+      "errors": 0,
+      "checked": 2367,
+      "invalid": 2367,
+      "issues": [
+        "雷达朝向未提供"
+      ],
+      "stamp_kind": "设备时基，未对时",
+      "stamp_first": 2131.200515,
+      "stamp_last": 2143.095564,
+      "backwards": 0,
+      "duplicates": 0,
+      "frame": "hesai_lidar",
+      "latency_ms": null,
+      "estimated_missing_ticks": null,
+      "relative_lag_ms": 4.1,
+      "peak_lag_ms": 727.27,
+      "estimated_skips": 13,
+      "stamp_period_ms": 5.04,
+      "tick_step": null
+    },
+    "rt/lf/lowstate": {
+      "frames": 241,
+      "bytes": 504172,
+      "age_ms": 6,
+      "fresh": true,
+      "hz": 20.93,
+      "mbps": 0.3502,
+      "mean_hz": 20.081,
+      "mean_mbps": 0.3375,
+      "span_s": 11.951,
+      "interval_ms": 47.788,
+      "max_gap_ms": 167.82,
+      "gaps_over_2500ms": 0,
+      "errors": 0,
+      "checked": 241,
+      "invalid": 0,
+      "issues": [],
+      "stamp_kind": "无标准时间戳",
+      "stamp_first": null,
+      "stamp_last": null,
+      "backwards": 0,
+      "duplicates": 0,
+      "frame": "",
+      "latency_ms": null,
+      "estimated_missing_ticks": 0,
+      "relative_lag_ms": null,
+      "peak_lag_ms": null,
+      "estimated_skips": null,
+      "stamp_period_ms": null,
+      "tick_step": 49
+    },
+    "rt/lf/bmsstate": {
+      "frames": 241,
+      "bytes": 40488,
+      "age_ms": 6,
+      "fresh": true,
+      "hz": 20.96,
+      "mbps": 0.0282,
+      "mean_hz": 20.083,
+      "mean_mbps": 0.0271,
+      "span_s": 11.951,
+      "interval_ms": 47.699,
+      "max_gap_ms": 176.37,
+      "gaps_over_2500ms": 0,
+      "errors": 0,
+      "checked": 241,
+      "invalid": 0,
+      "issues": [],
+      "stamp_kind": "无标准时间戳",
+      "stamp_first": null,
+      "stamp_last": null,
+      "backwards": 0,
+      "duplicates": 0,
+      "frame": "",
+      "latency_ms": null,
+      "estimated_missing_ticks": null,
+      "relative_lag_ms": null,
+      "peak_lag_ms": null,
+      "estimated_skips": null,
+      "stamp_period_ms": null,
+      "tick_step": null
+    },
+    "rt/lf/mainboardstate": {
+      "frames": 241,
+      "bytes": 18316,
+      "age_ms": 6,
+      "fresh": true,
+      "hz": 20.94,
+      "mbps": 0.0127,
+      "mean_hz": 20.083,
+      "mean_mbps": 0.0123,
+      "span_s": 11.95,
+      "interval_ms": 47.75,
+      "max_gap_ms": 171.22,
+      "gaps_over_2500ms": 0,
+      "errors": 0,
+      "checked": 241,
+      "invalid": 0,
+      "issues": [],
+      "stamp_kind": "无标准时间戳",
+      "stamp_first": null,
+      "stamp_last": null,
+      "backwards": 0,
+      "duplicates": 0,
+      "frame": "",
+      "latency_ms": null,
+      "estimated_missing_ticks": null,
+      "relative_lag_ms": null,
+      "peak_lag_ms": null,
+      "estimated_skips": null,
+      "stamp_period_ms": null,
+      "tick_step": null
+    },
+    "rt/uwbstate": {
+      "frames": 24,
+      "bytes": 1440,
+      "age_ms": 430,
+      "fresh": true,
+      "hz": 2.03,
+      "mbps": 0.001,
+      "mean_hz": 1.999,
+      "mean_mbps": 0.001,
+      "span_s": 11.508,
+      "interval_ms": 492.319,
+      "max_gap_ms": 598.77,
+      "gaps_over_2500ms": 0,
+      "errors": 0,
+      "checked": 24,
+      "invalid": 0,
+      "issues": [],
+      "stamp_kind": "无标准时间戳",
+      "stamp_first": null,
+      "stamp_last": null,
+      "backwards": 0,
+      "duplicates": 0,
+      "frame": "",
+      "latency_ms": null,
+      "estimated_missing_ticks": null,
+      "relative_lag_ms": null,
+      "peak_lag_ms": null,
+      "estimated_skips": null,
+      "stamp_period_ms": null,
+      "tick_step": null
+    },
+    "rt/utlidar/cloud_livox_mid360": {
+      "frames": 34,
+      "bytes": 51661568,
+      "age_ms": 1007,
+      "fresh": false,
+      "hz": 0,
+      "mbps": 0,
+      "mean_hz": 3.204,
+      "mean_mbps": 40.1262,
+      "span_s": 10.3,
+      "interval_ms": null,
+      "max_gap_ms": 1118.63,
+      "gaps_over_2500ms": 0,
+      "errors": 0,
+      "checked": 34,
+      "invalid": 0,
+      "issues": [],
+      "stamp_kind": "设备时基，未对时",
+      "stamp_first": 2131.600282,
+      "stamp_last": 2141.600301,
+      "backwards": 0,
+      "duplicates": 0,
+      "frame": "hesai_lidar",
+      "latency_ms": null,
+      "estimated_missing_ticks": null,
+      "relative_lag_ms": 331.02,
+      "peak_lag_ms": 451.09,
+      "estimated_skips": 28,
+      "stamp_period_ms": 100.066,
+      "tick_step": null
+    }
+  },
+  "dds-expanded": {
+    "rt/lf/lowstate": {
+      "frames": 465,
+      "bytes": 972780,
+      "age_ms": 4,
+      "last_size": 2092,
+      "last_wall": 1797083813.7934148,
+      "p95_ms": 108.701,
+      "p99_ms": 168.864,
+      "mean_interval_ms": 49.545,
+      "fresh": true,
+      "hz": 20.02,
+      "mbps": 0.335,
+      "mean_hz": 20.183,
+      "mean_mbps": 0.3385,
+      "span_s": 22.989,
+      "interval_ms": 49.952,
+      "max_gap_ms": 211.44,
+      "gaps_over_2500ms": 0,
+      "errors": 0,
+      "checked": 465,
+      "invalid": 0,
+      "issues": [],
+      "stamp_kind": "无标准时间戳",
+      "stamp_first": null,
+      "stamp_last": null,
+      "backwards": 0,
+      "duplicates": 0,
+      "frame": "",
+      "latency_ms": null,
+      "estimated_missing_ticks": 0,
+      "relative_lag_ms": null,
+      "peak_lag_ms": null,
+      "estimated_skips": null,
+      "stamp_period_ms": null,
+      "tick_step": 49
+    },
+    "rt/lf/mainboardstate": {
+      "frames": 465,
+      "bytes": 35340,
+      "age_ms": 5,
+      "last_size": 76,
+      "last_wall": 1797083813.7923872,
+      "p95_ms": 111.581,
+      "p99_ms": 162.101,
+      "mean_interval_ms": 49.532,
+      "fresh": true,
+      "hz": 20.17,
+      "mbps": 0.0123,
+      "mean_hz": 20.189,
+      "mean_mbps": 0.0123,
+      "span_s": 22.983,
+      "interval_ms": 49.587,
+      "max_gap_ms": 203.01,
+      "gaps_over_2500ms": 0,
+      "errors": 0,
+      "checked": 465,
+      "invalid": 0,
+      "issues": [],
+      "stamp_kind": "无标准时间戳",
+      "stamp_first": null,
+      "stamp_last": null,
+      "backwards": 0,
+      "duplicates": 0,
+      "frame": "",
+      "latency_ms": null,
+      "estimated_missing_ticks": null,
+      "relative_lag_ms": null,
+      "peak_lag_ms": null,
+      "estimated_skips": null,
+      "stamp_period_ms": null,
+      "tick_step": null
+    },
+    "rt/lowstate": {
+      "frames": 23975,
+      "bytes": 50155700,
+      "age_ms": 6,
+      "last_size": 2092,
+      "last_wall": 1797083813.7914362,
+      "p95_ms": 0.832,
+      "p99_ms": 8.501,
+      "mean_interval_ms": 0.959,
+      "fresh": true,
+      "hz": 1035.46,
+      "mbps": 17.3294,
+      "mean_hz": 1043.206,
+      "mean_mbps": 17.4598,
+      "span_s": 22.981,
+      "interval_ms": 0.966,
+      "max_gap_ms": 141.78,
+      "gaps_over_2500ms": 0,
+      "errors": 18,
+      "checked": 23957,
+      "invalid": 0,
+      "issues": [],
+      "stamp_kind": "无标准时间戳",
+      "stamp_first": null,
+      "stamp_last": null,
+      "backwards": 0,
+      "duplicates": 0,
+      "frame": "",
+      "latency_ms": null,
+      "estimated_missing_ticks": null,
+      "relative_lag_ms": null,
+      "peak_lag_ms": null,
+      "estimated_skips": null,
+      "stamp_period_ms": null,
+      "tick_step": null
+    },
+    "rt/lf/bmsstate": {
+      "frames": 464,
+      "bytes": 77952,
+      "age_ms": 6,
+      "last_size": 168,
+      "last_wall": 1797083813.7923872,
+      "p95_ms": 110.872,
+      "p99_ms": 169.938,
+      "mean_interval_ms": 49.638,
+      "fresh": true,
+      "hz": 20.17,
+      "mbps": 0.0271,
+      "mean_hz": 20.146,
+      "mean_mbps": 0.0271,
+      "span_s": 22.982,
+      "interval_ms": 49.588,
+      "max_gap_ms": 228.38,
+      "gaps_over_2500ms": 0,
+      "errors": 0,
+      "checked": 464,
+      "invalid": 0,
+      "issues": [],
+      "stamp_kind": "无标准时间戳",
+      "stamp_first": null,
+      "stamp_last": null,
+      "backwards": 0,
+      "duplicates": 0,
+      "frame": "",
+      "latency_ms": null,
+      "estimated_missing_ticks": null,
+      "relative_lag_ms": null,
+      "peak_lag_ms": null,
+      "estimated_skips": null,
+      "stamp_period_ms": null,
+      "tick_step": null
+    },
+    "rt/sportmodestate": {
+      "frames": 11185,
+      "bytes": 5771460,
+      "age_ms": 1,
+      "last_size": 516,
+      "last_wall": 1797083813.7973702,
+      "p95_ms": 12.673,
+      "p99_ms": 46.912,
+      "mean_interval_ms": 2.055,
+      "fresh": true,
+      "hz": 491.83,
+      "mbps": 2.0303,
+      "mean_hz": 486.61,
+      "mean_mbps": 2.0089,
+      "span_s": 22.983,
+      "interval_ms": 2.033,
+      "max_gap_ms": 147.71,
+      "gaps_over_2500ms": 0,
+      "errors": 0,
+      "checked": 11185,
+      "invalid": 11185,
+      "issues": [
+        "时间戳为零"
+      ],
+      "stamp_kind": "零或无效",
+      "stamp_first": null,
+      "stamp_last": null,
+      "backwards": 0,
+      "duplicates": 0,
+      "frame": "",
+      "latency_ms": null,
+      "estimated_missing_ticks": null,
+      "relative_lag_ms": null,
+      "peak_lag_ms": null,
+      "estimated_skips": null,
+      "stamp_period_ms": null,
+      "tick_step": null
+    },
+    "rt/utlidar/imu_livox_mid360": {
+      "frames": 4642,
+      "bytes": 1504008,
+      "age_ms": 105,
+      "last_size": 324,
+      "last_wall": 1797083813.694269,
+      "p95_ms": 19.782,
+      "p99_ms": 182.067,
+      "mean_interval_ms": 4.926,
+      "fresh": true,
+      "hz": 213.38,
+      "mbps": 0.5531,
+      "mean_hz": 202.993,
+      "mean_mbps": 0.5263,
+      "span_s": 22.863,
+      "interval_ms": 4.686,
+      "max_gap_ms": 318.6,
+      "gaps_over_2500ms": 0,
+      "errors": 0,
+      "checked": 4642,
+      "invalid": 4642,
+      "issues": [
+        "雷达朝向未提供"
+      ],
+      "stamp_kind": "设备时基，未对时",
+      "stamp_first": 2233.402024,
+      "stamp_last": 2256.697541,
+      "backwards": 0,
+      "duplicates": 0,
+      "frame": "hesai_lidar",
+      "latency_ms": null,
+      "estimated_missing_ticks": null,
+      "relative_lag_ms": 426.93,
+      "peak_lag_ms": 865.15,
+      "estimated_skips": 18,
+      "stamp_period_ms": 5.07,
+      "tick_step": null
+    },
+    "rt/lf/sportmodestate": {
+      "frames": 461,
+      "bytes": 237876,
+      "age_ms": 7,
+      "last_size": 516,
+      "last_wall": 1797083813.7923872,
+      "p95_ms": 128.539,
+      "p99_ms": 171.33,
+      "mean_interval_ms": 49.772,
+      "fresh": true,
+      "hz": 20.02,
+      "mbps": 0.0826,
+      "mean_hz": 20.092,
+      "mean_mbps": 0.0831,
+      "span_s": 22.895,
+      "interval_ms": 49.948,
+      "max_gap_ms": 203.01,
+      "gaps_over_2500ms": 0,
+      "errors": 0,
+      "checked": 461,
+      "invalid": 461,
+      "issues": [
+        "时间戳为零"
+      ],
+      "stamp_kind": "零或无效",
+      "stamp_first": null,
+      "stamp_last": null,
+      "backwards": 0,
+      "duplicates": 0,
+      "frame": "",
+      "latency_ms": null,
+      "estimated_missing_ticks": null,
+      "relative_lag_ms": null,
+      "peak_lag_ms": null,
+      "estimated_skips": null,
+      "stamp_period_ms": null,
+      "tick_step": null
+    },
+    "rt/uwbstate": {
+      "frames": 46,
+      "bytes": 2760,
+      "age_ms": 166,
+      "last_size": 60,
+      "last_wall": 1797083813.6337416,
+      "p95_ms": 600.088,
+      "p99_ms": 682.67,
+      "mean_interval_ms": 504.044,
+      "fresh": true,
+      "hz": 1.93,
+      "mbps": 0.0009,
+      "mean_hz": 1.984,
+      "mean_mbps": 0.001,
+      "span_s": 22.682,
+      "interval_ms": 518.814,
+      "max_gap_ms": 682.67,
+      "gaps_over_2500ms": 0,
+      "errors": 0,
+      "checked": 46,
+      "invalid": 0,
+      "issues": [],
+      "stamp_kind": "无标准时间戳",
+      "stamp_first": null,
+      "stamp_last": null,
+      "backwards": 0,
+      "duplicates": 0,
+      "frame": "",
+      "latency_ms": null,
+      "estimated_missing_ticks": null,
+      "relative_lag_ms": null,
+      "peak_lag_ms": null,
+      "estimated_skips": null,
+      "stamp_period_ms": null,
+      "tick_step": null
+    },
+    "rt/utlidar/cloud_livox_mid360": {
+      "frames": 45,
+      "bytes": 68860984,
+      "age_ms": 105,
+      "last_size": 1532432,
+      "last_wall": 1797083813.694269,
+      "p95_ms": 1186.038,
+      "p99_ms": 1237.572,
+      "mean_interval_ms": 482.427,
+      "fresh": true,
+      "hz": 2.45,
+      "mbps": 30.0258,
+      "mean_hz": 2.073,
+      "mean_mbps": 25.9525,
+      "span_s": 21.227,
+      "interval_ms": 407.888,
+      "max_gap_ms": 1237.57,
+      "gaps_over_2500ms": 0,
+      "errors": 0,
+      "checked": 44,
+      "invalid": 0,
+      "issues": [],
+      "stamp_kind": "设备时基，未对时",
+      "stamp_first": 2235.100174,
+      "stamp_last": 2256.4003,
+      "backwards": 0,
+      "duplicates": 0,
+      "frame": "hesai_lidar",
+      "latency_ms": null,
+      "estimated_missing_ticks": null,
+      "relative_lag_ms": 195.46,
+      "peak_lag_ms": 512.93,
+      "estimated_skips": 71,
+      "stamp_period_ms": 100.092,
+      "tick_step": null
+    }
+  },
+  "benchmark": {
+    "frames": {
+      "rt/sportmodestate": 7909,
+      "rt/utlidar/imu_livox_mid360": 3182,
+      "rt/lf/sportmodestate": 318,
+      "rt/utlidar/cloud_livox_mid360": 158,
+      "rt/uwbstate": 32
+    },
+    "bytes": {
+      "rt/sportmodestate": 4081044,
+      "rt/utlidar/imu_livox_mid360": 1030968,
+      "rt/lf/sportmodestate": 164088,
+      "rt/utlidar/cloud_livox_mid360": 230040940,
+      "rt/uwbstate": 1920
+    }
+  },
+  "inputs": {
+    "wifi-5min.json": "dfc1e1a3fc7ac9328844bb014a24b7d5416c0756d51ba93d2bab1e23df33a6db",
+    "wired-normal.json": "090a1639cb9ca17e7d8ca03315b05b2428be6c9e2587087e8f7d5451205870f1",
+    "wifi-normal.json": "7df38c368cfd2beca8fca31c4e9720ece330f9fa379e8c036a04fc5fb52cfd90",
+    "wifi-live.json": "bb6f9dea50b373d81656ec9da912fd24fde1ab82c07c01db67cda9b73628cf42",
+    "wifi-fast.json": "4de16c9c56d8c1575831da1eec74902cfa77eb0769497d5dd24adfef748693e6",
+    "wifi-paced.json": "0a4c4e6d745cc8369bc29338fc06c223d1f7d8e235b187c0774b3e97d618f461",
+    "wlan-mcast-after.json": "5055b540d125c59b75f92572a837fcd7c81eb38ddcb78437083f2ec6fd961e92",
+    "ros2dds-relay.json": "fba0b1f1b7e6c9d6c76d6b59848e550ee0bba44c773a7dc67fa03d66cc1b1bf0",
+    "expanded-relay.json": "9f051402afa83892e3a3a7e1786b99b4a15e4936ff3b875d0ef1b22eb83640e4",
+    "direct-steady.json": "db35c6ee0cece94c46113bf00174512645877a4fb4e6d325385cf08b009f25ad",
+    "relay-steady.json": "45528b5660c0108bcd3b985cdfa79a43ae9f8f13cd2662bb9fb453a89026a6a1",
+    "bridge-316.json": "301e21a1bb7236ed3494b9c845e8c90744c8448ec82dbf3f44ea5a6d3276ec32",
+    "bridge-steady.json": "0a7e14eaad91377ce156f3b1b315450af52d0b068ef5f514b7048e08ba764c6f"
+  },
+  "runs": {
+    "wifi-5min": {
+      "started": "2026-12-12T13:26:14.759649+00:00",
+      "profile": "all",
+      "complete": true,
+      "ended": "2026-12-12T13:31:40.813322+00:00",
+      "interface": "WLAN",
+      "ip": "192.168.1.89",
+      "duration_s": 326.062,
+      "errors": {},
+      "metrics": {
+        "rt/sportmodestate": {
+          "frames": 160896,
+          "mean_hz": 494.481,
+          "mean_mbps": 2.0412,
+          "span_s": 325.382,
+          "max_gap_ms": 353.68,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 7088,
+          "invalid": 7088,
+          "stamp_kind": "零或无效",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": ""
+        },
+        "rt/lowstate": {
+          "frames": 236787,
+          "mean_hz": 727.743,
+          "mean_mbps": 12.1796,
+          "span_s": 325.371,
+          "max_gap_ms": 332.77,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 7102,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": ""
+        },
+        "rt/utlidar/imu_livox_mid360": {
+          "frames": 11829,
+          "mean_hz": 36.366,
+          "mean_mbps": 0.0943,
+          "span_s": 325.253,
+          "max_gap_ms": 2372.34,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 11829,
+          "invalid": 11829,
+          "stamp_kind": "设备时基，未对时",
+          "stamp_first": 418.791904,
+          "stamp_last": 478.097992,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "hesai_lidar"
+        },
+        "rt/lf/sportmodestate": {
+          "frames": 6482,
+          "mean_hz": 19.926,
+          "mean_mbps": 0.0823,
+          "span_s": 325.256,
+          "max_gap_ms": 354.23,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 6482,
+          "invalid": 6482,
+          "stamp_kind": "零或无效",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": ""
+        },
+        "rt/lf/bmsstate": {
+          "frames": 4562,
+          "mean_hz": 14.023,
+          "mean_mbps": 0.0189,
+          "span_s": 325.256,
+          "max_gap_ms": 445.99,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 4562,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": ""
+        },
+        "rt/lf/lowstate": {
+          "frames": 4558,
+          "mean_hz": 14.011,
+          "mean_mbps": 0.2345,
+          "span_s": 325.256,
+          "max_gap_ms": 445.99,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 4558,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": ""
+        },
+        "rt/lf/mainboardstate": {
+          "frames": 4561,
+          "mean_hz": 14.021,
+          "mean_mbps": 0.0085,
+          "span_s": 325.235,
+          "max_gap_ms": 446.11,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 4561,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": ""
+        },
+        "rt/utlidar/cloud_livox_mid360": {
+          "frames": 570,
+          "mean_hz": 1.751,
+          "mean_mbps": 22.2085,
+          "span_s": 324.927,
+          "max_gap_ms": 4653.59,
+          "gaps_over_2500ms": 3,
+          "errors": 0,
+          "checked": 570,
+          "invalid": 0,
+          "stamp_kind": "设备时基，未对时",
+          "stamp_first": 418.700191,
+          "stamp_last": 477.900188,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "hesai_lidar"
+        },
+        "rt/uwbstate": {
+          "frames": 649,
+          "mean_hz": 1.996,
+          "mean_mbps": 0.001,
+          "span_s": 324.63,
+          "max_gap_ms": 1092.94,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 649,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": ""
+        }
+      },
+      "checks": 324,
+      "ethernet_up_observations": 0
+    },
+    "wired-normal": {
+      "started": "2026-12-12T13:25:00.198617+00:00",
+      "profile": "all",
+      "complete": true,
+      "ended": "2026-12-12T13:25:18.269814+00:00",
+      "interface": "以太网 2",
+      "ip": "192.168.123.99",
+      "duration_s": 18.078,
+      "errors": {},
+      "metrics": {
+        "rt/sportmodestate": {
+          "frames": 8837,
+          "mean_hz": 494.322,
+          "mean_mbps": 2.0408,
+          "span_s": 17.875,
+          "max_gap_ms": 141.0,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 520,
+          "invalid": 520,
+          "stamp_kind": "零或无效",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": ""
+        },
+        "rt/utlidar/imu_livox_mid360": {
+          "frames": 1396,
+          "mean_hz": 79.01,
+          "mean_mbps": 0.2049,
+          "span_s": 17.656,
+          "max_gap_ms": 343.0,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 1396,
+          "invalid": 1396,
+          "stamp_kind": "设备时基，未对时",
+          "stamp_first": 343.720755,
+          "stamp_last": 350.695778,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "hesai_lidar"
+        },
+        "rt/lowstate": {
+          "frames": 18769,
+          "mean_hz": 1049.958,
+          "mean_mbps": 17.573,
+          "span_s": 17.875,
+          "max_gap_ms": 141.0,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 521,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": ""
+        },
+        "rt/lf/sportmodestate": {
+          "frames": 358,
+          "mean_hz": 19.99,
+          "mean_mbps": 0.0827,
+          "span_s": 17.859,
+          "max_gap_ms": 157.0,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 358,
+          "invalid": 358,
+          "stamp_kind": "零或无效",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": ""
+        },
+        "rt/lf/bmsstate": {
+          "frames": 362,
+          "mean_hz": 20.231,
+          "mean_mbps": 0.0273,
+          "span_s": 17.844,
+          "max_gap_ms": 172.0,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 362,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": ""
+        },
+        "rt/lf/lowstate": {
+          "frames": 362,
+          "mean_hz": 20.231,
+          "mean_mbps": 0.3395,
+          "span_s": 17.844,
+          "max_gap_ms": 172.0,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 362,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": ""
+        },
+        "rt/lf/mainboardstate": {
+          "frames": 362,
+          "mean_hz": 20.231,
+          "mean_mbps": 0.0123,
+          "span_s": 17.844,
+          "max_gap_ms": 172.0,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 362,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": ""
+        },
+        "rt/utlidar/cloud_livox_mid360": {
+          "frames": 69,
+          "mean_hz": 3.924,
+          "mean_mbps": 52.9466,
+          "span_s": 17.328,
+          "max_gap_ms": 343.0,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 69,
+          "invalid": 0,
+          "stamp_kind": "设备时基，未对时",
+          "stamp_first": 343.700186,
+          "stamp_last": 350.500172,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "hesai_lidar"
+        },
+        "rt/uwbstate": {
+          "frames": 35,
+          "mean_hz": 1.998,
+          "mean_mbps": 0.001,
+          "span_s": 17.016,
+          "max_gap_ms": 547.0,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 35,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": ""
+        }
+      },
+      "checks": 18,
+      "ethernet_up_observations": null
+    },
+    "wifi-normal": {
+      "started": "2026-12-12T13:32:12.710072+00:00",
+      "profile": "normal",
+      "complete": true,
+      "ended": "2026-12-12T13:33:22.778726+00:00",
+      "interface": "WLAN",
+      "ip": "192.168.1.89",
+      "duration_s": 70.072,
+      "errors": {},
+      "metrics": {
+        "rt/lf/sportmodestate": {
+          "frames": 1374,
+          "mean_hz": 19.812,
+          "mean_mbps": 0.0818,
+          "span_s": 69.301,
+          "max_gap_ms": 218.63,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 1374,
+          "invalid": 1374,
+          "stamp_kind": "零或无效",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": ""
+        },
+        "rt/lf/lowstate": {
+          "frames": 1384,
+          "mean_hz": 19.957,
+          "mean_mbps": 0.3342,
+          "span_s": 69.3,
+          "max_gap_ms": 257.19,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 1384,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": ""
+        },
+        "rt/lf/bmsstate": {
+          "frames": 1385,
+          "mean_hz": 19.971,
+          "mean_mbps": 0.0269,
+          "span_s": 69.299,
+          "max_gap_ms": 257.77,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 1385,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": ""
+        },
+        "rt/lf/mainboardstate": {
+          "frames": 1385,
+          "mean_hz": 19.971,
+          "mean_mbps": 0.0122,
+          "span_s": 69.299,
+          "max_gap_ms": 257.82,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 1385,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": ""
+        },
+        "rt/utlidar/cloud_livox_mid360": {
+          "frames": 325,
+          "mean_hz": 4.68,
+          "mean_mbps": 55.7186,
+          "span_s": 69.227,
+          "max_gap_ms": 2158.53,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 325,
+          "invalid": 0,
+          "stamp_kind": "设备时基，未对时",
+          "stamp_first": 776.600279,
+          "stamp_last": 813.400292,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "hesai_lidar"
+        },
+        "rt/utlidar/imu_livox_mid360": {
+          "frames": 7280,
+          "mean_hz": 105.168,
+          "mean_mbps": 0.2726,
+          "span_s": 69.213,
+          "max_gap_ms": 494.57,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 7280,
+          "invalid": 7280,
+          "stamp_kind": "设备时基，未对时",
+          "stamp_first": 776.703022,
+          "stamp_last": 813.598533,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "hesai_lidar"
+        },
+        "rt/uwbstate": {
+          "frames": 138,
+          "mean_hz": 1.983,
+          "mean_mbps": 0.001,
+          "span_s": 69.086,
+          "max_gap_ms": 1188.29,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 138,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": ""
+        }
+      },
+      "checks": 70,
+      "ethernet_up_observations": 0
+    },
+    "wifi-live": {
+      "started": "2026-12-12T13:48:04.958224+00:00",
+      "profile": "normal",
+      "complete": true,
+      "ended": "2026-12-12T13:53:21.042084+00:00",
+      "interface": "WLAN",
+      "ip": "192.168.1.89",
+      "cloud_pauses": 183,
+      "duration_s": 316.085,
+      "errors": {},
+      "metrics": {
+        "rt/lf/sportmodestate": {
+          "frames": 6272,
+          "mean_hz": 19.894,
+          "mean_mbps": 0.0821,
+          "span_s": 315.219,
+          "max_gap_ms": 478.72,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 6272,
+          "invalid": 6272,
+          "stamp_kind": "零或无效",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "",
+          "peak_lag_ms": null
+        },
+        "rt/utlidar/imu_livox_mid360": {
+          "frames": 71309,
+          "mean_hz": 226.297,
+          "mean_mbps": 0.5866,
+          "span_s": 315.108,
+          "max_gap_ms": 925.12,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 71309,
+          "invalid": 71309,
+          "stamp_kind": "设备时基，未对时",
+          "stamp_first": 1686.00304,
+          "stamp_last": 2043.998996,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "hesai_lidar",
+          "peak_lag_ms": 3066.62
+        },
+        "rt/uwbstate": {
+          "frames": 630,
+          "mean_hz": 1.996,
+          "mean_mbps": 0.001,
+          "span_s": 315.099,
+          "max_gap_ms": 1039.84,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 630,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "",
+          "peak_lag_ms": null
+        },
+        "rt/lf/bmsstate": {
+          "frames": 6333,
+          "mean_hz": 20.091,
+          "mean_mbps": 0.027,
+          "span_s": 315.16,
+          "max_gap_ms": 523.04,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 6333,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "",
+          "peak_lag_ms": null
+        },
+        "rt/lf/mainboardstate": {
+          "frames": 6330,
+          "mean_hz": 20.082,
+          "mean_mbps": 0.0122,
+          "span_s": 315.16,
+          "max_gap_ms": 523.16,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 6330,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "",
+          "peak_lag_ms": null
+        },
+        "rt/lf/lowstate": {
+          "frames": 6323,
+          "mean_hz": 20.06,
+          "mean_mbps": 0.3358,
+          "span_s": 315.16,
+          "max_gap_ms": 609.26,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 6323,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "",
+          "peak_lag_ms": null
+        },
+        "rt/utlidar/cloud_livox_mid360": {
+          "frames": 550,
+          "mean_hz": 1.746,
+          "mean_mbps": 25.8515,
+          "span_s": 314.364,
+          "max_gap_ms": 2992.33,
+          "gaps_over_2500ms": 4,
+          "errors": 0,
+          "checked": 550,
+          "invalid": 0,
+          "stamp_kind": "设备时基，未对时",
+          "stamp_first": 1686.000196,
+          "stamp_last": 2043.8003,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "hesai_lidar",
+          "peak_lag_ms": 1921.17
+        }
+      },
+      "checks": 314,
+      "ethernet_up_observations": 0
+    },
+    "wifi-fast": {
+      "started": "2026-12-12T13:43:16.930674+00:00",
+      "profile": "normal",
+      "complete": true,
+      "ended": "2026-12-12T13:44:01.997680+00:00",
+      "interface": "WLAN",
+      "ip": "192.168.1.89",
+      "duration_s": 45.069,
+      "errors": {},
+      "metrics": {
+        "rt/utlidar/imu_livox_mid360": {
+          "frames": 4492,
+          "mean_hz": 101.191,
+          "mean_mbps": 0.2623,
+          "span_s": 44.381,
+          "max_gap_ms": 377.65,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 4492,
+          "invalid": 4492,
+          "stamp_kind": "设备时基，未对时",
+          "stamp_first": 1440.924009,
+          "stamp_last": 1463.399308,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "hesai_lidar"
+        },
+        "rt/lf/bmsstate": {
+          "frames": 894,
+          "mean_hz": 20.137,
+          "mean_mbps": 0.0271,
+          "span_s": 44.346,
+          "max_gap_ms": 178.4,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 894,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": ""
+        },
+        "rt/lf/lowstate": {
+          "frames": 894,
+          "mean_hz": 20.136,
+          "mean_mbps": 0.3374,
+          "span_s": 44.347,
+          "max_gap_ms": 176.96,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 894,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": ""
+        },
+        "rt/lf/mainboardstate": {
+          "frames": 894,
+          "mean_hz": 20.136,
+          "mean_mbps": 0.0123,
+          "span_s": 44.347,
+          "max_gap_ms": 178.3,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 894,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": ""
+        },
+        "rt/lf/sportmodestate": {
+          "frames": 885,
+          "mean_hz": 19.947,
+          "mean_mbps": 0.0824,
+          "span_s": 44.318,
+          "max_gap_ms": 203.29,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 885,
+          "invalid": 885,
+          "stamp_kind": "零或无效",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": ""
+        },
+        "rt/utlidar/cloud_livox_mid360": {
+          "frames": 206,
+          "mean_hz": 4.659,
+          "mean_mbps": 68.5621,
+          "span_s": 43.997,
+          "max_gap_ms": 1713.46,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 206,
+          "invalid": 0,
+          "stamp_kind": "设备时基，未对时",
+          "stamp_first": 1440.900293,
+          "stamp_last": 1463.200184,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "hesai_lidar"
+        },
+        "rt/uwbstate": {
+          "frames": 88,
+          "mean_hz": 2.0,
+          "mean_mbps": 0.001,
+          "span_s": 43.501,
+          "max_gap_ms": 651.24,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 88,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": ""
+        }
+      },
+      "checks": 45,
+      "ethernet_up_observations": 0
+    },
+    "wifi-paced": {
+      "started": "2026-12-12T13:45:34.251073+00:00",
+      "profile": "normal",
+      "complete": false,
+      "ended": "2026-12-12T13:47:54.982271+00:00",
+      "interface": "WLAN",
+      "ip": "192.168.1.89",
+      "cloud_pauses": 74,
+      "duration_s": 140.723,
+      "errors": {},
+      "metrics": {
+        "rt/lf/lowstate": {
+          "frames": 2812,
+          "mean_hz": 20.025,
+          "mean_mbps": 0.3353,
+          "span_s": 140.374,
+          "max_gap_ms": 311.44,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 2812,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "",
+          "peak_lag_ms": null
+        },
+        "rt/utlidar/imu_livox_mid360": {
+          "frames": 21155,
+          "mean_hz": 151.04,
+          "mean_mbps": 0.3915,
+          "span_s": 140.055,
+          "max_gap_ms": 687.82,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 21155,
+          "invalid": 21155,
+          "stamp_kind": "设备时基，未对时",
+          "stamp_first": 1577.771327,
+          "stamp_last": 1684.298089,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "hesai_lidar",
+          "peak_lag_ms": 33635.2
+        },
+        "rt/lf/bmsstate": {
+          "frames": 2823,
+          "mean_hz": 20.119,
+          "mean_mbps": 0.027,
+          "span_s": 140.268,
+          "max_gap_ms": 312.15,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 2823,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "",
+          "peak_lag_ms": null
+        },
+        "rt/lf/sportmodestate": {
+          "frames": 2800,
+          "mean_hz": 19.955,
+          "mean_mbps": 0.0824,
+          "span_s": 140.268,
+          "max_gap_ms": 276.64,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 2800,
+          "invalid": 2800,
+          "stamp_kind": "零或无效",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "",
+          "peak_lag_ms": null
+        },
+        "rt/lf/mainboardstate": {
+          "frames": 2825,
+          "mean_hz": 20.133,
+          "mean_mbps": 0.0122,
+          "span_s": 140.268,
+          "max_gap_ms": 312.49,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 2825,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "",
+          "peak_lag_ms": null
+        },
+        "rt/utlidar/cloud_livox_mid360": {
+          "frames": 207,
+          "mean_hz": 2.46,
+          "mean_mbps": 36.9208,
+          "span_s": 83.741,
+          "max_gap_ms": 1885.74,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 207,
+          "invalid": 0,
+          "stamp_kind": "设备时基，未对时",
+          "stamp_first": 1577.700296,
+          "stamp_last": 1660.000193,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "hesai_lidar",
+          "peak_lag_ms": 4413.89
+        },
+        "rt/uwbstate": {
+          "frames": 279,
+          "mean_hz": 1.984,
+          "mean_mbps": 0.001,
+          "span_s": 140.141,
+          "max_gap_ms": 1570.47,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 279,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "",
+          "peak_lag_ms": null
+        }
+      },
+      "checks": 140,
+      "ethernet_up_observations": 0,
+      "note": "Aborted diagnostic. BEST_EFFORT dropped the cloud stream, superseded by reliable paced mode."
+    },
+    "wlan-mcast-after": {
+      "started": "2026-12-12T13:42:16.080325+00:00",
+      "profile": "cloud",
+      "complete": true,
+      "ended": "2026-12-12T13:42:32.179444+00:00",
+      "interface": "WLAN",
+      "ip": "192.168.1.89",
+      "duration_s": 16.101,
+      "errors": {},
+      "metrics": {},
+      "checks": 16,
+      "ethernet_up_observations": 0
+    },
+    "ros2dds-relay": {
+      "interface": "WLAN",
+      "ip": "192.168.1.89",
+      "duration_s": 39.009,
+      "cloud_pauses": 21,
+      "errors": {},
+      "copies": {
+        "rt/utlidar/imu_livox_mid360": 7653,
+        "rt/lf/bmsstate": 775,
+        "rt/lf/lowstate": 772,
+        "rt/lf/mainboardstate": 775,
+        "rt/lf/sportmodestate": 766,
+        "rt/utlidar/cloud_livox_mid360": 103,
+        "rt/uwbstate": 76
+      },
+      "write_errors": {},
+      "metrics": {
+        "rt/utlidar/imu_livox_mid360": {
+          "frames": 7653,
+          "mean_hz": 199.616,
+          "mean_mbps": 0.5175,
+          "span_s": 38.334,
+          "max_gap_ms": 358.7,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 7653,
+          "invalid": 7653,
+          "stamp_kind": "设备时基，未对时",
+          "stamp_first": 2057.769251,
+          "stamp_last": 2096.099765,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "hesai_lidar",
+          "peak_lag_ms": 728.85
+        },
+        "rt/lf/bmsstate": {
+          "frames": 775,
+          "mean_hz": 20.248,
+          "mean_mbps": 0.0272,
+          "span_s": 38.226,
+          "max_gap_ms": 208.06,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 775,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "",
+          "peak_lag_ms": null
+        },
+        "rt/lf/lowstate": {
+          "frames": 772,
+          "mean_hz": 20.17,
+          "mean_mbps": 0.338,
+          "span_s": 38.226,
+          "max_gap_ms": 266.49,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 772,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "",
+          "peak_lag_ms": null
+        },
+        "rt/lf/mainboardstate": {
+          "frames": 775,
+          "mean_hz": 20.249,
+          "mean_mbps": 0.0123,
+          "span_s": 38.224,
+          "max_gap_ms": 215.39,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 775,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "",
+          "peak_lag_ms": null
+        },
+        "rt/lf/sportmodestate": {
+          "frames": 766,
+          "mean_hz": 20.019,
+          "mean_mbps": 0.0827,
+          "span_s": 38.214,
+          "max_gap_ms": 215.23,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 766,
+          "invalid": 766,
+          "stamp_kind": "零或无效",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "",
+          "peak_lag_ms": null
+        },
+        "rt/utlidar/cloud_livox_mid360": {
+          "frames": 103,
+          "mean_hz": 2.742,
+          "mean_mbps": 34.3053,
+          "span_s": 37.197,
+          "max_gap_ms": 1587.31,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 103,
+          "invalid": 0,
+          "stamp_kind": "设备时基，未对时",
+          "stamp_first": 2057.700165,
+          "stamp_last": 2094.500164,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "hesai_lidar",
+          "peak_lag_ms": 463.81
+        },
+        "rt/uwbstate": {
+          "frames": 76,
+          "mean_hz": 2.002,
+          "mean_mbps": 0.001,
+          "span_s": 37.47,
+          "max_gap_ms": 665.58,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 76,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "",
+          "peak_lag_ms": null
+        }
+      }
+    },
+    "expanded-relay": {
+      "interface": "WLAN",
+      "ip": "192.168.1.89",
+      "duration_s": 52.01,
+      "cloud_pauses": 29,
+      "errors": {},
+      "copies": {
+        "rt/lf/lowstate": 1033,
+        "rt/utlidar/imu_livox_mid360": 10207,
+        "rt/sportmodestate": 24907,
+        "rt/lf/mainboardstate": 1033,
+        "rt/lf/sportmodestate": 1024,
+        "rt/lowstate": 53407,
+        "rt/lf/bmsstate": 1031,
+        "rt/utlidar/cloud_livox_mid360": 105,
+        "rt/uwbstate": 102
+      },
+      "write_errors": {},
+      "metrics": {
+        "rt/lf/lowstate": {
+          "frames": 1033,
+          "p95_ms": 112.156,
+          "p99_ms": 145.367,
+          "mean_hz": 20.14,
+          "mean_mbps": 0.3374,
+          "span_s": 51.241,
+          "max_gap_ms": 212.24,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 1033,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "",
+          "peak_lag_ms": null
+        },
+        "rt/utlidar/imu_livox_mid360": {
+          "frames": 10207,
+          "p95_ms": 15.191,
+          "p99_ms": 185.288,
+          "mean_hz": 199.65,
+          "mean_mbps": 0.5175,
+          "span_s": 51.119,
+          "max_gap_ms": 338.12,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 10207,
+          "invalid": 10207,
+          "stamp_kind": "设备时基，未对时",
+          "stamp_first": 2222.406892,
+          "stamp_last": 2273.597654,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "hesai_lidar",
+          "peak_lag_ms": 860.74
+        },
+        "rt/sportmodestate": {
+          "frames": 24907,
+          "p95_ms": 12.513,
+          "p99_ms": 36.628,
+          "mean_hz": 486.005,
+          "mean_mbps": 2.0063,
+          "span_s": 51.246,
+          "max_gap_ms": 161.55,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 1490,
+          "invalid": 1490,
+          "stamp_kind": "零或无效",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "",
+          "peak_lag_ms": null
+        },
+        "rt/lf/mainboardstate": {
+          "frames": 1033,
+          "p95_ms": 112.649,
+          "p99_ms": 152.406,
+          "mean_hz": 20.145,
+          "mean_mbps": 0.0123,
+          "span_s": 51.228,
+          "max_gap_ms": 215.07,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 1033,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "",
+          "peak_lag_ms": null
+        },
+        "rt/lf/sportmodestate": {
+          "frames": 1024,
+          "p95_ms": 113.516,
+          "p99_ms": 152.519,
+          "mean_hz": 19.979,
+          "mean_mbps": 0.0826,
+          "span_s": 51.203,
+          "max_gap_ms": 215.15,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 1024,
+          "invalid": 1024,
+          "stamp_kind": "零或无效",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "",
+          "peak_lag_ms": null
+        },
+        "rt/lowstate": {
+          "frames": 53407,
+          "p95_ms": 5.758,
+          "p99_ms": 22.156,
+          "mean_hz": 1042.187,
+          "mean_mbps": 17.4424,
+          "span_s": 51.244,
+          "max_gap_ms": 170.51,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 1494,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "",
+          "peak_lag_ms": null
+        },
+        "rt/lf/bmsstate": {
+          "frames": 1031,
+          "p95_ms": 112.748,
+          "p99_ms": 151.572,
+          "mean_hz": 20.106,
+          "mean_mbps": 0.027,
+          "span_s": 51.227,
+          "max_gap_ms": 216.8,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 1031,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "",
+          "peak_lag_ms": null
+        },
+        "rt/utlidar/cloud_livox_mid360": {
+          "frames": 105,
+          "p95_ms": 1211.735,
+          "p99_ms": 1446.266,
+          "mean_hz": 2.038,
+          "mean_mbps": 25.1929,
+          "span_s": 51.018,
+          "max_gap_ms": 1891.76,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 105,
+          "invalid": 0,
+          "stamp_kind": "设备时基，未对时",
+          "stamp_first": 2222.400292,
+          "stamp_last": 2273.400264,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "hesai_lidar",
+          "peak_lag_ms": 501.03
+        },
+        "rt/uwbstate": {
+          "frames": 102,
+          "p95_ms": 600.458,
+          "p99_ms": 653.844,
+          "mean_hz": 1.998,
+          "mean_mbps": 0.001,
+          "span_s": 50.555,
+          "max_gap_ms": 653.97,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 102,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "",
+          "peak_lag_ms": null
+        }
+      }
+    },
+    "direct-steady": {
+      "source": "wifi",
+      "profile": "normal",
+      "ip": "192.168.1.89",
+      "nic": "WLAN",
+      "start": 1797084461.0697849,
+      "complete": true,
+      "duration_s": 316.297,
+      "overflow": 0,
+      "reconnects": null,
+      "mean_cpu_core_pct": 15.698,
+      "mean_rss_mib": 62.027,
+      "mean_nic_rx_mbps": 43.77,
+      "metrics": {
+        "rt/lf/mainboardstate": {
+          "frames": 6342,
+          "p95_ms": 109.775,
+          "p99_ms": 163.812,
+          "mean_hz": 20.097,
+          "mean_mbps": 0.0122,
+          "span_s": 315.515,
+          "max_gap_ms": 763.32,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 6342,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "",
+          "peak_lag_ms": null
+        },
+        "rt/lf/sportmodestate": {
+          "frames": 6286,
+          "p95_ms": 110.21,
+          "p99_ms": 163.085,
+          "mean_hz": 19.92,
+          "mean_mbps": 0.0822,
+          "span_s": 315.516,
+          "max_gap_ms": 783.03,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 6286,
+          "invalid": 6286,
+          "stamp_kind": "零或无效",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "",
+          "peak_lag_ms": null
+        },
+        "rt/lf/lowstate": {
+          "frames": 6289,
+          "p95_ms": 110.116,
+          "p99_ms": 167.585,
+          "mean_hz": 19.93,
+          "mean_mbps": 0.3336,
+          "span_s": 315.505,
+          "max_gap_ms": 763.5,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 6289,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "",
+          "peak_lag_ms": null
+        },
+        "rt/lf/bmsstate": {
+          "frames": 6338,
+          "p95_ms": 110.517,
+          "p99_ms": 163.468,
+          "mean_hz": 20.085,
+          "mean_mbps": 0.027,
+          "span_s": 315.505,
+          "max_gap_ms": 771.0,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 6338,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "",
+          "peak_lag_ms": null
+        },
+        "rt/utlidar/imu_livox_mid360": {
+          "frames": 62883,
+          "p95_ms": 16.062,
+          "p99_ms": 154.052,
+          "mean_hz": 199.35,
+          "mean_mbps": 0.5167,
+          "span_s": 315.436,
+          "max_gap_ms": 821.99,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 62883,
+          "invalid": 62883,
+          "stamp_kind": "设备时基，未对时",
+          "stamp_first": 2904.003146,
+          "stamp_last": 3220.743195,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "hesai_lidar",
+          "peak_lag_ms": 4150.65
+        },
+        "rt/uwbstate": {
+          "frames": 630,
+          "p95_ms": 584.872,
+          "p99_ms": 660.014,
+          "mean_hz": 1.996,
+          "mean_mbps": 0.001,
+          "span_s": 315.144,
+          "max_gap_ms": 1229.75,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 630,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "",
+          "peak_lag_ms": null
+        },
+        "rt/utlidar/cloud_livox_mid360": {
+          "frames": 724,
+          "p95_ms": 1251.123,
+          "p99_ms": 1464.939,
+          "mean_hz": 2.297,
+          "mean_mbps": 28.7904,
+          "span_s": 314.796,
+          "max_gap_ms": 2030.94,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 724,
+          "invalid": 0,
+          "stamp_kind": "设备时基，未对时",
+          "stamp_first": 2904.000302,
+          "stamp_last": 3219.800291,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "hesai_lidar",
+          "peak_lag_ms": 3603.92
+        }
+      },
+      "checks": 314,
+      "ethernet_up_observations": 0
+    },
+    "relay-steady": {
+      "interface": "WLAN",
+      "ip": "192.168.1.89",
+      "duration_s": 337.262,
+      "cloud_pauses": 182,
+      "errors": {},
+      "copies": {
+        "rt/utlidar/imu_livox_mid360": 66918,
+        "rt/lf/sportmodestate": 6704,
+        "rt/lf/bmsstate": 6746,
+        "rt/lf/mainboardstate": 6744,
+        "rt/lf/lowstate": 6717,
+        "rt/utlidar/cloud_livox_mid360": 850,
+        "rt/uwbstate": 672
+      },
+      "write_errors": {},
+      "metrics": {
+        "rt/utlidar/imu_livox_mid360": {
+          "frames": 66918,
+          "p95_ms": 14.995,
+          "p99_ms": 150.14,
+          "mean_hz": 198.833,
+          "mean_mbps": 0.5154,
+          "span_s": 336.549,
+          "max_gap_ms": 600.27,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 66918,
+          "invalid": 66918,
+          "stamp_kind": "设备时基，未对时",
+          "stamp_first": 2564.74749,
+          "stamp_last": 2900.897985,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "hesai_lidar",
+          "peak_lag_ms": 1242.36
+        },
+        "rt/lf/sportmodestate": {
+          "frames": 6704,
+          "p95_ms": 107.055,
+          "p99_ms": 154.687,
+          "mean_hz": 19.909,
+          "mean_mbps": 0.0822,
+          "span_s": 336.681,
+          "max_gap_ms": 479.54,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 6704,
+          "invalid": 6704,
+          "stamp_kind": "零或无效",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "",
+          "peak_lag_ms": null
+        },
+        "rt/lf/bmsstate": {
+          "frames": 6746,
+          "p95_ms": 106.918,
+          "p99_ms": 156.61,
+          "mean_hz": 20.034,
+          "mean_mbps": 0.0269,
+          "span_s": 336.68,
+          "max_gap_ms": 484.83,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 6746,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "",
+          "peak_lag_ms": null
+        },
+        "rt/lf/mainboardstate": {
+          "frames": 6744,
+          "p95_ms": 107.538,
+          "p99_ms": 158.32,
+          "mean_hz": 20.028,
+          "mean_mbps": 0.0122,
+          "span_s": 336.68,
+          "max_gap_ms": 486.65,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 6744,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "",
+          "peak_lag_ms": null
+        },
+        "rt/lf/lowstate": {
+          "frames": 6717,
+          "p95_ms": 108.077,
+          "p99_ms": 158.893,
+          "mean_hz": 19.948,
+          "mean_mbps": 0.3339,
+          "span_s": 336.679,
+          "max_gap_ms": 488.19,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 6717,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "",
+          "peak_lag_ms": null
+        },
+        "rt/utlidar/cloud_livox_mid360": {
+          "frames": 850,
+          "p95_ms": 1212.102,
+          "p99_ms": 1451.726,
+          "mean_hz": 2.526,
+          "mean_mbps": 30.8398,
+          "span_s": 336.158,
+          "max_gap_ms": 2930.83,
+          "gaps_over_2500ms": 2,
+          "errors": 0,
+          "checked": 850,
+          "invalid": 0,
+          "stamp_kind": "设备时基，未对时",
+          "stamp_first": 2564.700181,
+          "stamp_last": 2900.600289,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "hesai_lidar",
+          "peak_lag_ms": 1009.64
+        },
+        "rt/uwbstate": {
+          "frames": 672,
+          "p95_ms": 597.327,
+          "p99_ms": 721.472,
+          "mean_hz": 1.996,
+          "mean_mbps": 0.001,
+          "span_s": 336.242,
+          "max_gap_ms": 1155.92,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 672,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "",
+          "peak_lag_ms": null
+        }
+      }
+    },
+    "bridge-316": {
+      "source": "bridge",
+      "profile": "normal",
+      "ip": "192.168.1.89",
+      "nic": "WLAN",
+      "start": 1797083895.035145,
+      "complete": true,
+      "duration_s": 316.304,
+      "overflow": 0,
+      "reconnects": 1,
+      "mean_cpu_core_pct": 28.998,
+      "mean_rss_mib": 111.451,
+      "mean_nic_rx_mbps": 40.601,
+      "metrics": {
+        "rt/utlidar/imu_livox_mid360": {
+          "frames": 54036,
+          "p95_ms": 16.309,
+          "p99_ms": 149.404,
+          "mean_hz": 170.884,
+          "mean_mbps": 0.4429,
+          "span_s": 316.208,
+          "max_gap_ms": 43475.51,
+          "gaps_over_2500ms": 1,
+          "errors": 0,
+          "checked": 54036,
+          "invalid": 54036,
+          "stamp_kind": "设备时基，未对时",
+          "stamp_first": 2338.388765,
+          "stamp_last": 2654.688893,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "hesai_lidar",
+          "peak_lag_ms": 870.33
+        },
+        "rt/lf/lowstate": {
+          "frames": 5419,
+          "p95_ms": 102.855,
+          "p99_ms": 153.303,
+          "mean_hz": 17.138,
+          "mean_mbps": 0.2869,
+          "span_s": 316.147,
+          "max_gap_ms": 43475.73,
+          "gaps_over_2500ms": 1,
+          "errors": 0,
+          "checked": 5419,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "",
+          "peak_lag_ms": null
+        },
+        "rt/lf/sportmodestate": {
+          "frames": 5412,
+          "p95_ms": 103.575,
+          "p99_ms": 153.669,
+          "mean_hz": 17.115,
+          "mean_mbps": 0.0707,
+          "span_s": 316.154,
+          "max_gap_ms": 43469.75,
+          "gaps_over_2500ms": 1,
+          "errors": 0,
+          "checked": 5412,
+          "invalid": 5412,
+          "stamp_kind": "零或无效",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "",
+          "peak_lag_ms": null
+        },
+        "rt/lf/mainboardstate": {
+          "frames": 5441,
+          "p95_ms": 102.207,
+          "p99_ms": 154.275,
+          "mean_hz": 17.207,
+          "mean_mbps": 0.0105,
+          "span_s": 316.145,
+          "max_gap_ms": 43475.5,
+          "gaps_over_2500ms": 1,
+          "errors": 0,
+          "checked": 5441,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "",
+          "peak_lag_ms": null
+        },
+        "rt/lf/bmsstate": {
+          "frames": 5439,
+          "p95_ms": 103.138,
+          "p99_ms": 153.417,
+          "mean_hz": 17.199,
+          "mean_mbps": 0.0231,
+          "span_s": 316.184,
+          "max_gap_ms": 43470.63,
+          "gaps_over_2500ms": 1,
+          "errors": 0,
+          "checked": 5439,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "",
+          "peak_lag_ms": null
+        },
+        "rt/utlidar/cloud_livox_mid360": {
+          "frames": 794,
+          "p95_ms": 1133.04,
+          "p99_ms": 1295.986,
+          "mean_hz": 2.516,
+          "mean_mbps": 30.748,
+          "span_s": 315.227,
+          "max_gap_ms": 43484.98,
+          "gaps_over_2500ms": 2,
+          "errors": 0,
+          "checked": 794,
+          "invalid": 0,
+          "stamp_kind": "设备时基，未对时",
+          "stamp_first": 2338.300191,
+          "stamp_last": 2653.300184,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "hesai_lidar",
+          "peak_lag_ms": 772.92
+        },
+        "rt/uwbstate": {
+          "frames": 544,
+          "p95_ms": 576.062,
+          "p99_ms": 641.835,
+          "mean_hz": 1.72,
+          "mean_mbps": 0.0008,
+          "span_s": 315.641,
+          "max_gap_ms": 44019.96,
+          "gaps_over_2500ms": 1,
+          "errors": 0,
+          "checked": 544,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "",
+          "peak_lag_ms": null
+        }
+      },
+      "checks": 312,
+      "ethernet_up_observations": 0,
+      "note": "Status file lock failure, manual relay restart, automatic Zenoh client reconnection."
+    },
+    "bridge-steady": {
+      "source": "bridge",
+      "profile": "normal",
+      "ip": "192.168.1.89",
+      "nic": "WLAN",
+      "start": 1797084141.9643533,
+      "complete": true,
+      "duration_s": 316.451,
+      "overflow": 161,
+      "reconnects": 0,
+      "mean_cpu_core_pct": 38.442,
+      "mean_rss_mib": 145.53,
+      "mean_nic_rx_mbps": 43.38,
+      "metrics": {
+        "rt/lf/sportmodestate": {
+          "frames": 6291,
+          "p95_ms": 108.763,
+          "p99_ms": 155.176,
+          "mean_hz": 19.883,
+          "mean_mbps": 0.0821,
+          "span_s": 316.352,
+          "max_gap_ms": 484.06,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 6291,
+          "invalid": 6291,
+          "stamp_kind": "零或无效",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "",
+          "peak_lag_ms": null
+        },
+        "rt/lf/mainboardstate": {
+          "frames": 6329,
+          "p95_ms": 110.188,
+          "p99_ms": 163.827,
+          "mean_hz": 20.009,
+          "mean_mbps": 0.0122,
+          "span_s": 316.256,
+          "max_gap_ms": 494.16,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 6329,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "",
+          "peak_lag_ms": null
+        },
+        "rt/lf/bmsstate": {
+          "frames": 6330,
+          "p95_ms": 109.665,
+          "p99_ms": 163.088,
+          "mean_hz": 20.012,
+          "mean_mbps": 0.0269,
+          "span_s": 316.255,
+          "max_gap_ms": 494.14,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 6330,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "",
+          "peak_lag_ms": null
+        },
+        "rt/lf/lowstate": {
+          "frames": 6303,
+          "p95_ms": 111.253,
+          "p99_ms": 165.514,
+          "mean_hz": 19.927,
+          "mean_mbps": 0.3336,
+          "span_s": 316.255,
+          "max_gap_ms": 492.79,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 6303,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "",
+          "peak_lag_ms": null
+        },
+        "rt/utlidar/imu_livox_mid360": {
+          "frames": 62922,
+          "p95_ms": 15.345,
+          "p99_ms": 150.016,
+          "mean_hz": 198.97,
+          "mean_mbps": 0.5157,
+          "span_s": 316.233,
+          "max_gap_ms": 600.58,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 62922,
+          "invalid": 62922,
+          "stamp_kind": "设备时基，未对时",
+          "stamp_first": 2585.002918,
+          "stamp_last": 2901.747935,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "hesai_lidar",
+          "peak_lag_ms": 1242.66
+        },
+        "rt/uwbstate": {
+          "frames": 630,
+          "p95_ms": 597.458,
+          "p99_ms": 721.015,
+          "mean_hz": 1.992,
+          "mean_mbps": 0.001,
+          "span_s": 315.765,
+          "max_gap_ms": 1151.4,
+          "gaps_over_2500ms": 0,
+          "errors": 0,
+          "checked": 630,
+          "invalid": 0,
+          "stamp_kind": "无标准时间戳",
+          "stamp_first": null,
+          "stamp_last": null,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "",
+          "peak_lag_ms": null
+        },
+        "rt/utlidar/cloud_livox_mid360": {
+          "frames": 780,
+          "p95_ms": 1241.072,
+          "p99_ms": 1484.918,
+          "mean_hz": 2.476,
+          "mean_mbps": 30.236,
+          "span_s": 314.64,
+          "max_gap_ms": 2934.19,
+          "gaps_over_2500ms": 2,
+          "errors": 0,
+          "checked": 780,
+          "invalid": 0,
+          "stamp_kind": "设备时基，未对时",
+          "stamp_first": 2586.200306,
+          "stamp_last": 2900.600289,
+          "backwards": 0,
+          "duplicates": 0,
+          "frame": "hesai_lidar",
+          "peak_lag_ms": 1007.56
+        }
+      },
+      "checks": 312,
+      "ethernet_up_observations": 0,
+      "note": "Before client queue expansion. Queue overflow count retained."
+    }
+  },
+  "wireless_proof": "Capturing on 'WLAN'\n27143 packets captured\n\n===============================\n| IO Statistics               |\n|                             |\n| Duration: 8.017074 secs     |\n| Interval: 1 secs            |\n|                             |\n| Col  1: rtps                |\n|-----------------------------|\n|          |1                 |\n| Interval | Frames |  Bytes  |\n|-----------------------------|\n|  0 <> 1  |   1795 | 1134078 |\n|  1 <> 2  |   1452 |  902788 |\n|  2 <> 3  |   1410 |  894740 |\n|  3 <> 4  |   1451 |  912502 |\n|  4 <> 5  |   1420 |  890592 |\n|  5 <> 6  |   1236 |  799704 |\n|  6 <> 7  |   1255 |  801706 |\n|  7 <> 8  |   1471 |  925202 |\n|  8 <> Dur|      0 |       0 |\n===============================",
+  "ros_nodes": [
+    [
+      "as2_graph_observer",
+      "/"
+    ]
+  ],
+  "publishers": {
+    "rt/api/arm/request": [
+      {
+        "type": "unitree_api::msg::dds_::Request_",
+        "process": "python3"
+      }
+    ],
+    "rt/api/assistant_recorder/request": [
+      {
+        "type": "unitree_api::msg::dds_::Request_",
+        "process": "unitreeWebRTCClientMaster"
+      }
+    ],
+    "rt/api/audiohub/request": [
+      {
+        "type": "unitree_api::msg::dds_::Request_",
+        "process": "unitreeWebRTCClientMaster"
+      }
+    ],
+    "rt/api/audiohub/response": [
+      {
+        "type": "unitree_api::msg::dds_::Response_",
+        "process": "python3"
+      }
+    ],
+    "rt/api/bashrunner/request": [
+      {
+        "type": "unitree_api::msg::dds_::Request_",
+        "process": "unitreeWebRTCClientMaster"
+      }
+    ],
+    "rt/api/bashrunner/response": [
+      {
+        "type": "unitree_api::msg::dds_::Response_",
+        "process": "python3"
+      }
+    ],
+    "rt/api/basic_demarcate/request": [
+      {
+        "type": "unitree_api::msg::dds_::Request_",
+        "process": "vui_service"
+      },
+      {
+        "type": "unitree_api::msg::dds_::Request_",
+        "process": "unitreeWebRTCClientMaster"
+      }
+    ],
+    "rt/api/basic_demarcate/response": [
+      {
+        "type": "unitree_api::msg::dds_::Response_",
+        "process": "basic_service"
+      }
+    ],
+    "rt/api/basic_demarcate_lease/response": [
+      {
+        "type": "unitree_api::msg::dds_::Response_",
+        "process": "basic_service"
+      }
+    ],
+    "rt/api/config/request": [
+      {
+        "type": "unitree_api::msg::dds_::Request_",
+        "process": "basic_service"
+      },
+      {
+        "type": "unitree_api::msg::dds_::Request_",
+        "process": "basic_service"
+      },
+      {
+        "type": "unitree_api::msg::dds_::Request_",
+        "process": "basic_service"
+      },
+      {
+        "type": "unitree_api::msg::dds_::Request_",
+        "process": "basic_service"
+      },
+      {
+        "type": "unitree_api::msg::dds_::Request_",
+        "process": "vui_service"
+      },
+      {
+        "type": "unitree_api::msg::dds_::Request_",
+        "process": "unitreeWebRTCClientMaster"
+      }
+    ],
+    "rt/api/config/response": [
+      {
+        "type": "unitree_api::msg::dds_::Response_",
+        "process": "robot_state_service"
+      }
+    ],
+    "rt/api/fourg_agent/request": [
+      {
+        "type": "unitree_api::msg::dds_::Request_",
+        "process": "unitreeWebRTCClientMaster"
+      }
+    ],
+    "rt/api/fourg_agent/response": [
+      {
+        "type": "unitree_api::msg::dds_::Response_",
+        "process": "python3"
+      }
+    ],
+    "rt/api/gas_sensor/request": [
+      {
+        "type": "unitree_api::msg::dds_::Request_",
+        "process": "unitreeWebRTCClientMaster"
+      }
+    ],
+    "rt/api/gesture/request": [
+      {
+        "type": "unitree_api::msg::dds_::Request_",
+        "process": "python3"
+      }
+    ],
+    "rt/api/gpt/request": [
+      {
+        "type": "unitree_api::msg::dds_::Request_",
+        "process": "vui_service"
+      },
+      {
+        "type": "unitree_api::msg::dds_::Request_",
+        "process": "unitreeWebRTCClientMaster"
+      }
+    ],
+    "rt/api/gpt/response": [
+      {
+        "type": "unitree_api::msg::dds_::Response_",
+        "process": "python3"
+      }
+    ],
+    "rt/api/motion_switcher/request": [
+      {
+        "type": "unitree_api::msg::dds_::Request_",
+        "process": "unitreeWebRTCClientMaster"
+      }
+    ],
+    "rt/api/motion_switcher/response": [
+      {
+        "type": "unitree_api::msg::dds_::Response_",
+        "process": "motion_switcher_service"
+      }
+    ],
+    "rt/api/obstacles_avoid/request": [
+      {
+        "type": "unitree_api::msg::dds_::Request_",
+        "process": "unitreeWebRTCClientMaster"
+      }
+    ],
+    "rt/api/pet/request": [
+      {
+        "type": "unitree_api::msg::dds_::Request_",
+        "process": "unitreeWebRTCClientMaster"
+      }
+    ],
+    "rt/api/programming_actuator/request": [
+      {
+        "type": "unitree_api::msg::dds_::Request_",
+        "process": "unitreeWebRTCClientMaster"
+      }
+    ],
+    "rt/api/rm_con/request": [
+      {
+        "type": "unitree_api::msg::dds_::Request_",
+        "process": "unitreeWebRTCClientMaster"
+      }
+    ],
+    "rt/api/robot_state/request": [
+      {
+        "type": "unitree_api::msg::dds_::Request_",
+        "process": "vui_service"
+      },
+      {
+        "type": "unitree_api::msg::dds_::Request_",
+        "process": "unitreeWebRTCClientMaster"
+      }
+    ],
+    "rt/api/robot_state/response": [
+      {
+        "type": "unitree_api::msg::dds_::Response_",
+        "process": "robot_state_service"
+      }
+    ],
+    "rt/api/robot_type_service/request": [
+      {
+        "type": "unitree_api::msg::dds_::Request_",
+        "process": "unitreeWebRTCClientMaster"
+      }
+    ],
+    "rt/api/robot_type_service/response": [
+      {
+        "type": "unitree_api::msg::dds_::Response_",
+        "process": "robot_type_api_server"
+      }
+    ],
+    "rt/api/slam_operate/request": [
+      {
+        "type": "unitree_api::msg::dds_::Request_",
+        "process": "python3"
+      }
+    ],
+    "rt/api/sport/request": [
+      {
+        "type": "unitree_api::msg::dds_::Request_",
+        "process": "python3"
+      },
+      {
+        "type": "unitree_api::msg::dds_::Request_",
+        "process": "vui_service"
+      },
+      {
+        "type": "unitree_api::msg::dds_::Request_",
+        "process": "uwb_runner"
+      },
+      {
+        "type": "unitree_api::msg::dds_::Request_",
+        "process": "unitreeWebRTCClientMaster"
+      }
+    ],
+    "rt/api/sport/response": [
+      {
+        "type": "unitree_api::msg::dds_::Response_",
+        "process": "ai_sport"
+      }
+    ],
+    "rt/api/sport_lease/response": [
+      {
+        "type": "unitree_api::msg::dds_::Response_",
+        "process": "ai_sport"
+      }
+    ],
+    "rt/api/uwbswitch/request": [
+      {
+        "type": "unitree_api::msg::dds_::Request_",
+        "process": "unitreeWebRTCClientMaster"
+      }
+    ],
+    "rt/api/videohub/request": [
+      {
+        "type": "unitree_api::msg::dds_::Request_",
+        "process": "python3"
+      },
+      {
+        "type": "unitree_api::msg::dds_::Request_",
+        "process": "unitreeWebRTCClientMaster"
+      }
+    ],
+    "rt/api/videohub/response": [
+      {
+        "type": "unitree_api::msg::dds_::Response_",
+        "process": "videohub"
+      }
+    ],
+    "rt/api/vla/request": [
+      {
+        "type": "unitree_api::msg::dds_::Request_",
+        "process": "python3"
+      }
+    ],
+    "rt/api/voice/request": [
+      {
+        "type": "unitree_api::msg::dds_::Request_",
+        "process": "python3"
+      },
+      {
+        "type": "unitree_api::msg::dds_::Request_",
+        "process": "uwb_runner"
+      },
+      {
+        "type": "unitree_api::msg::dds_::Request_",
+        "process": "unitreeWebRTCClientMaster"
+      }
+    ],
+    "rt/api/voice/response": [
+      {
+        "type": "unitree_api::msg::dds_::Response_",
+        "process": "vui_service"
+      }
+    ],
+    "rt/api/vui/request": [
+      {
+        "type": "unitree_api::msg::dds_::Request_",
+        "process": "python3"
+      },
+      {
+        "type": "unitree_api::msg::dds_::Request_",
+        "process": "python3"
+      },
+      {
+        "type": "unitree_api::msg::dds_::Request_",
+        "process": "unitreeWebRTCClientMaster"
+      }
+    ],
+    "rt/api/vui/response": [
+      {
+        "type": "unitree_api::msg::dds_::Response_",
+        "process": "vui_service"
+      }
+    ],
+    "rt/arm_Command": [
+      {
+        "type": "unitree_arm::msg::dds_::ArmString_",
+        "process": "unitreeWebRTCClientMaster"
+      }
+    ],
+    "rt/arm_sdk": [
+      {
+        "type": "unitree_hg::msg::dds_::LowCmd_",
+        "process": "python3"
+      }
+    ],
+    "rt/audio_msg": [
+      {
+        "type": "std_msgs::msg::dds_::String_",
+        "process": "vui_service"
+      }
+    ],
+    "rt/audiohub/player/state": [
+      {
+        "type": "std_msgs::msg::dds_::String_",
+        "process": "python3"
+      }
+    ],
+    "rt/config_change_status": [
+      {
+        "type": "unitree_go::msg::dds_::ConfigChangeStatus_",
+        "process": "robot_state_service"
+      }
+    ],
+    "rt/frontvideostream": [
+      {
+        "type": "unitree_go::msg::dds_::Go2FrontVideoData_",
+        "process": "videohub"
+      }
+    ],
+    "rt/gpt_cmd": [
+      {
+        "type": "std_msgs::msg::dds_::String_",
+        "process": "python3"
+      }
+    ],
+    "rt/gpt_msg": [
+      {
+        "type": "std_msgs::msg::dds_::String_",
+        "process": "python3"
+      }
+    ],
+    "rt/gpt_state": [
+      {
+        "type": "std_msgs::msg::dds_::String_",
+        "process": "python3"
+      }
+    ],
+    "rt/gptflowfeedback": [
+      {
+        "type": "std_msgs::msg::dds_::String_",
+        "process": "python3"
+      }
+    ],
+    "rt/lf/bmsstate": [
+      {
+        "type": "unitree_hg::msg::dds_::BmsState_",
+        "process": "basic_service"
+      }
+    ],
+    "rt/lf/lowstate": [
+      {
+        "type": "unitree_hg::msg::dds_::LowState_",
+        "process": "basic_service"
+      }
+    ],
+    "rt/lf/mainboardstate": [
+      {
+        "type": "unitree_hg::msg::dds_::MainBoardState_",
+        "process": "basic_service"
+      }
+    ],
+    "rt/lf/secondary_bmsstate": [
+      {
+        "type": "unitree_hg::msg::dds_::BmsState_",
+        "process": "basic_service"
+      }
+    ],
+    "rt/lf/secondary_imu": [
+      {
+        "type": "unitree_hg::msg::dds_::IMUState_",
+        "process": "basic_service"
+      }
+    ],
+    "rt/lf/sportmodestate": [
+      {
+        "type": "unitree_go::msg::dds_::SportModeState_",
+        "process": "ai_sport"
+      }
+    ],
+    "rt/log_system_inbound": [
+      {
+        "type": "std_msgs::msg::dds_::String_",
+        "process": "unitreeWebRTCClientMaster"
+      }
+    ],
+    "rt/log_system_outbound": [
+      {
+        "type": "std_msgs::msg::dds_::String_",
+        "process": "LogStreamService"
+      }
+    ],
+    "rt/lowcmd": [
+      {
+        "type": "unitree_hg::msg::dds_::LowCmd_",
+        "process": "ai_sport"
+      }
+    ],
+    "rt/lowstate": [
+      {
+        "type": "unitree_hg::msg::dds_::LowState_",
+        "process": "basic_service"
+      }
+    ],
+    "rt/lowstate_raw": [
+      {
+        "type": "unitree_hg::msg::dds_::LowState_",
+        "process": "basic_service"
+      }
+    ],
+    "rt/multiplestate": [
+      {
+        "type": "std_msgs::msg::dds_::String_",
+        "process": "robot_state_service"
+      }
+    ],
+    "rt/programming_actuator/command": [
+      {
+        "type": "std_msgs::msg::dds_::String_",
+        "process": "unitreeWebRTCClientMaster"
+      }
+    ],
+    "rt/public_network_status": [
+      {
+        "type": "std_msgs::msg::dds_::String_",
+        "process": "python3"
+      }
+    ],
+    "rt/qt_add_edge": [
+      {
+        "type": "unitree_interfaces::msg::dds_::QtEdge_",
+        "process": "unitreeWebRTCClientMaster"
+      }
+    ],
+    "rt/qt_add_node": [
+      {
+        "type": "unitree_interfaces::msg::dds_::QtNode_",
+        "process": "unitreeWebRTCClientMaster"
+      }
+    ],
+    "rt/qt_command": [
+      {
+        "type": "unitree_interfaces::msg::dds_::QtCommand_",
+        "process": "unitreeWebRTCClientMaster"
+      }
+    ],
+    "rt/rtc/state": [
+      {
+        "type": "std_msgs::msg::dds_::String_",
+        "process": "unitreeWebRTCClientMaster"
+      }
+    ],
+    "rt/rtc_status": [
+      {
+        "type": "std_msgs::msg::dds_::String_",
+        "process": "unitreeWebRTCClientMaster"
+      }
+    ],
+    "rt/secondary_imu": [
+      {
+        "type": "unitree_hg::msg::dds_::IMUState_",
+        "process": "basic_service"
+      }
+    ],
+    "rt/selftest": [
+      {
+        "type": "std_msgs::msg::dds_::String_",
+        "process": "python3"
+      }
+    ],
+    "rt/servicestate": [
+      {
+        "type": "std_msgs::msg::dds_::String_",
+        "process": "robot_state_service"
+      }
+    ],
+    "rt/servicestateactivate": [
+      {
+        "type": "std_msgs::msg::dds_::String_",
+        "process": "unitreeWebRTCClientMaster"
+      }
+    ],
+    "rt/sportmodestate": [
+      {
+        "type": "unitree_go::msg::dds_::SportModeState_",
+        "process": "ai_sport"
+      }
+    ],
+    "rt/uslam/client_command": [
+      {
+        "type": "std_msgs::msg::dds_::String_",
+        "process": "unitreeWebRTCClientMaster"
+      }
+    ],
+    "rt/utlidar/cloud_livox_mid360": [
+      {
+        "type": "sensor_msgs::msg::dds_::PointCloud2_",
+        "process": "lidar_driver"
+      }
+    ],
+    "rt/utlidar/imu_livox_mid360": [
+      {
+        "type": "sensor_msgs::msg::dds_::Imu_",
+        "process": "lidar_driver"
+      }
+    ],
+    "rt/utlidar/jt128_info_response": [
+      {
+        "type": "unitree_api::msg::dds_::Response_",
+        "process": "lidar_driver"
+      }
+    ],
+    "rt/utlidar/lidar_state": [
+      {
+        "type": "unitree_go::msg::dds_::LidarState_",
+        "process": "lidar_driver"
+      }
+    ],
+    "rt/utlidar/switch": [
+      {
+        "type": "std_msgs::msg::dds_::String_",
+        "process": "unitreeWebRTCClientMaster"
+      }
+    ],
+    "rt/utlidar/voxel_map_compressed": [
+      {
+        "type": "unitree_go::msg::dds_::VoxelMapCompressed_",
+        "process": "lidar_driver"
+      }
+    ],
+    "rt/uwbstate": [
+      {
+        "type": "unitree_go::msg::dds_::UwbState_",
+        "process": "uwb_runner"
+      }
+    ],
+    "rt/uwbswitch": [
+      {
+        "type": "unitree_go::msg::dds_::UwbSwitch_",
+        "process": "unitreeWebRTCClientMaster"
+      }
+    ],
+    "rt/videohub/inner": [
+      {
+        "type": "std_msgs::msg::dds_::String_",
+        "process": "unitreeWebRTCClientMaster"
+      }
+    ],
+    "rt/webrtcreq": [
+      {
+        "type": "std_msgs::msg::dds_::String_",
+        "process": "robot_state_service"
+      }
+    ],
+    "rt/webrtcres": [
+      {
+        "type": "std_msgs::msg::dds_::String_",
+        "process": "unitreeWebRTCClientMaster"
+      }
+    ],
+    "rt/wirelesscontroller": [
+      {
+        "type": "unitree_go::msg::dds_::WirelessController_",
+        "process": "vui_service"
+      },
+      {
+        "type": "unitree_go::msg::dds_::WirelessController_",
+        "process": "unitreeWebRTCClientMaster"
+      }
+    ],
+    "rt/wirelesscontroller_unprocessed": [
+      {
+        "type": "unitree_go::msg::dds_::WirelessController_",
+        "process": "unitreeWebRTCClientMaster"
+      }
+    ],
+    "rt/xfk_webrtcreq": [
+      {
+        "type": "std_msgs::msg::dds_::String_",
+        "process": "xfkTon"
+      }
+    ],
+    "rt/xfk_webrtcres": [
+      {
+        "type": "std_msgs::msg::dds_::String_",
+        "process": "unitreeWebRTCClientMaster"
+      }
+    ]
+  },
+  "page": {
+    "input": "page-1797085189354.json",
+    "sha256": "aefcb40c01731d9a7b735b8cf26ec316b41b5ad908eec163b25f36a4e5871d24",
+    "errors": [],
+    "duration_s": 309.742,
+    "checks": 306,
+    "live": 306,
+    "points_visible": 278,
+    "max_queue": 0,
+    "first": [
+      {
+        "topic": "rt/lf/bmsstate",
+        "frames": 36,
+        "hz": 20.36,
+        "mbps": 0.0274,
+        "max_gap_ms": 128.18,
+        "p95_ms": 102.648,
+        "p99_ms": 128.181,
+        "errors": 0
+      },
+      {
+        "topic": "rt/lf/lowstate",
+        "frames": 36,
+        "hz": 20.36,
+        "mbps": 0.3408,
+        "max_gap_ms": 128.62,
+        "p95_ms": 102.836,
+        "p99_ms": 128.617,
+        "errors": 0
+      },
+      {
+        "topic": "rt/lf/mainboardstate",
+        "frames": 36,
+        "hz": 20.36,
+        "mbps": 0.0124,
+        "max_gap_ms": 128.63,
+        "p95_ms": 103.795,
+        "p99_ms": 128.63,
+        "errors": 0
+      },
+      {
+        "topic": "rt/lf/sportmodestate",
+        "frames": 35,
+        "hz": 20.56,
+        "mbps": 0.0849,
+        "max_gap_ms": 115.13,
+        "p95_ms": 109.4,
+        "p99_ms": 115.131,
+        "errors": 0
+      },
+      {
+        "topic": "rt/utlidar/cloud_livox_mid360",
+        "frames": 5,
+        "hz": 4.93,
+        "mbps": 61.7633,
+        "max_gap_ms": 334.85,
+        "p95_ms": 334.847,
+        "p99_ms": 334.847,
+        "errors": 0
+      },
+      {
+        "topic": "rt/utlidar/imu_livox_mid360",
+        "frames": 364,
+        "hz": 202.11,
+        "mbps": 0.5239,
+        "max_gap_ms": 187.03,
+        "p95_ms": 14.771,
+        "p99_ms": 152.569,
+        "errors": 0
+      },
+      {
+        "topic": "rt/utlidar/lidar_state",
+        "frames": 0,
+        "hz": 0,
+        "mbps": 0
+      },
+      {
+        "topic": "rt/uwbstate",
+        "frames": 2,
+        "hz": 2.17,
+        "mbps": 0.001,
+        "max_gap_ms": 460.53,
+        "p95_ms": 460.53,
+        "p99_ms": 460.53,
+        "errors": 0
+      }
+    ],
+    "last": [
+      {
+        "topic": "rt/lf/bmsstate",
+        "frames": 6254,
+        "hz": 20.25,
+        "mbps": 0.0272,
+        "max_gap_ms": 271.97,
+        "p95_ms": 101.914,
+        "p99_ms": 150.866,
+        "errors": 0
+      },
+      {
+        "topic": "rt/lf/lowstate",
+        "frames": 6232,
+        "hz": 20.05,
+        "mbps": 0.3356,
+        "max_gap_ms": 273.34,
+        "p95_ms": 102.534,
+        "p99_ms": 152.436,
+        "errors": 0
+      },
+      {
+        "topic": "rt/lf/mainboardstate",
+        "frames": 6260,
+        "hz": 20.25,
+        "mbps": 0.0123,
+        "max_gap_ms": 272.32,
+        "p95_ms": 101.749,
+        "p99_ms": 149.633,
+        "errors": 0
+      },
+      {
+        "topic": "rt/lf/sportmodestate",
+        "frames": 6216,
+        "hz": 19.87,
+        "mbps": 0.082,
+        "max_gap_ms": 293.43,
+        "p95_ms": 101.786,
+        "p99_ms": 142.963,
+        "errors": 0
+      },
+      {
+        "topic": "rt/utlidar/cloud_livox_mid360",
+        "frames": 799,
+        "hz": 2.64,
+        "mbps": 33.5393,
+        "max_gap_ms": 3368.25,
+        "p95_ms": 1156.827,
+        "p99_ms": 1309.205,
+        "errors": 0
+      },
+      {
+        "topic": "rt/utlidar/imu_livox_mid360",
+        "frames": 62084,
+        "hz": 195.06,
+        "mbps": 0.5056,
+        "max_gap_ms": 609.66,
+        "p95_ms": 15.635,
+        "p99_ms": 158.451,
+        "errors": 0
+      },
+      {
+        "topic": "rt/utlidar/lidar_state",
+        "frames": 0,
+        "hz": 0,
+        "mbps": 0
+      },
+      {
+        "topic": "rt/uwbstate",
+        "frames": 622,
+        "hz": 2,
+        "mbps": 0.001,
+        "max_gap_ms": 843.37,
+        "p95_ms": 587.395,
+        "p99_ms": 654.631,
+        "errors": 0
+      }
+    ]
+  }
+}

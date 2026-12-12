@@ -1,0 +1,19 @@
+<div class="overview-grid">
+<section class="model-card">{twin}</section>
+<div class="summary-stack">
+<section class="snapshot-card">
+<div class="bar"><h2>机身快照</h2><small id="snapDate"></small></div>
+<div class="charge"><strong id="soc">—</strong><span id="voltage"></span></div>
+<meter id="batteryMeter" min="0" max="100" aria-label="快照电量" hidden></meter>
+<dl>
+<div><dt>电池最高温</dt><dd id="bms">—</dd></div>
+<div><dt>主板最高温</dt><dd id="board">—</dd></div>
+<div><dt>位置 Z</dt><dd id="height">—</dd></div>
+</dl>
+</section>
+<section class="recent"><div class="bar"><h2>最近录制</h2><a href="{sensors}/">去采集 ↗</a></div>
+<div id="recentList"></div></section>
+</div>
+</div>
+<section class="legs"><div class="bar"><h2>关节角度</h2><small>单位 °</small></div>
+<div id="legGrid"></div></section>

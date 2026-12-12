@@ -6,6 +6,10 @@ const emergencyStop = document.querySelector('#emergency-stop')
 const notice = document.querySelector('#notice')
 const controlArea = document.querySelector('#device-controls')
 const keyboardMain = document.querySelector('#keyboard-main')
+const dashboard = Boolean(document.querySelector('link[href="/dashboard.css"]'))
+const livePanel = document.querySelector('#live')
+const live = livePanel ? window.as2Live : null
+if (livePanel && !live) throw Error('真机模块加载失败')
 
 const keyRows = [
   ['Escape', ...'1234567890'.split('').map(key => `Digit${key}`), 'Minus', 'Equal', 'Backspace'],
@@ -21,7 +25,7 @@ const keyNames = {
   Space: '空格', Comma: ',', Period: '.', Slash: '/',
 }
 const keyActions = {
-  Escape: ['emergency-stop', '即停', 'gripper', 'StopMove()'],
+  Escape: ['emergency-stop', live ? '停止移动' : '即停', 'gripper', 'StopMove()'],
   Digit1: ['stand-up', '站起', 'workflow', 'StandUp()'],
   Digit2: ['stand-down', '蹲下', 'workflow', 'StandDown()'],
   Digit3: ['balance-stand', '平衡站立', 'workflow', 'BalanceStand()'],
@@ -84,7 +88,8 @@ for (const row of keyRows) {
       key.dataset.command = command
       key.setAttribute('aria-label', `${label}：${name}`)
       key.setAttribute('aria-pressed', 'false')
-      key.title = sdk
+      if (!dashboard) key.title = sdk
+      key.dataset.sdk = sdk
       const hint = document.createElement('small')
       hint.textContent = name
       key.append(hint)
@@ -117,14 +122,27 @@ function render() {
   posture.textContent = state
     ? (state.process_state !== 0 ? '动作进行中' : postureNames[state.fsm_id] || state.fsm_name)
     : '—'
-  postureHint.hidden = !(Number(state?.fsm_id) === 2 && allowed.has('balance-stand'))
+  postureHint.hidden = dashboard || !(Number(state?.fsm_id) === 2 && allowed.has('balance-stand'))
   refresh.disabled = Boolean(busy || motion || stoppingImmediately)
   emergencyStop.setAttribute('aria-busy', String(stoppingImmediately))
+  if (live) {
+    connection.textContent = live.connected ? '真机已连接' : '未连接'
+    connection.dataset.state = live.connected ? 'online' : 'offline'
+    emergencyStop.disabled = !live.connected
+    live.render()
+  }
   for (const button of buttons) {
     const command = button.dataset.command
     const isActive = Boolean(motion && !motion.stopping && button === motion.button)
     button.disabled = command !== 'emergency-stop'
       && (stoppingImmediately || (motion ? command !== 'stop' && !isActive : Boolean(busy)))
+    if (live) {
+      const unavailable = live.unsupported.has(command)
+      button.dataset.unavailable = String(unavailable)
+      if (button.dataset.sdk) button.title = unavailable ? '机身平移未启用或设备不支持' : ''
+      if (command === 'emergency-stop' || command === 'stop') button.disabled = !live.connected
+      else if (!live.enabled || unavailable || (!isActive && !allowed.has(command))) button.disabled = true
+    }
     button.classList.toggle('pressed', isActive)
     if (button.classList.contains('keyboard-key')) button.setAttribute('aria-pressed', String(isActive))
   }
@@ -137,6 +155,10 @@ function showNotice(message) {
 }
 
 async function request(path, options, timeout = 12000) {
+  if (live) {
+    path = '/live' + path
+    options = { ...options, headers: { ...options?.headers, ...live.headers() } }
+  }
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeout)
   try {
@@ -153,6 +175,7 @@ function applyResult(result) {
 }
 
 async function refreshState() {
+  if (live) return live.poll()
   if (busy || motion || stoppingImmediately) return
   busy = 'status'
   render()
@@ -171,6 +194,7 @@ async function refreshState() {
 
 async function executeCommand(button) {
   const command = button.dataset.command
+  if (live && command === 'stop') return stopImmediately()
   if (command === 'emergency-stop') return stopImmediately()
   if (command === 'stop') {
     if (pointer || motion) cancelInput()
@@ -183,9 +207,13 @@ async function executeCommand(button) {
   if (button.classList.contains('keyboard-key')) button.setAttribute('aria-pressed', 'true')
   try {
     const { response, result } = await request('/api/command/' + command, { method: 'POST' })
-    applyResult(result)
+    if (!live) applyResult(result)
     if (!response.ok) showNotice(result.error || '指令未完成。')
-    else if (result.confirmed) showNotice('已回读确认动作结果。')
+    else if (result.confirmed) {
+      if (!dashboard) showNotice('已回读确认动作结果。')
+    }
+    else if (live && result.acknowledged && command.startsWith('body-') && command !== 'body-reset')
+      showNotice('BodyPosition 已收到回执，尚未确认实际位移。')
     else if (result.acknowledged) showNotice('SDK 已接受指令。')
   } catch {
     applyResult({})
@@ -194,6 +222,7 @@ async function executeCommand(button) {
     button.classList.remove('pressed')
     if (button.classList.contains('keyboard-key')) button.setAttribute('aria-pressed', 'false')
     busy = ''
+    if (live) live.poll()
     render()
   }
 }
@@ -268,10 +297,11 @@ function cancelInput() {
 }
 
 async function stopImmediately() {
-  if (stoppingImmediately) return
+  if (stoppingImmediately || (live && !live.connected)) return
   stoppingImmediately = true
   // Retire the page's jog token as well, including a start still in flight.
   cancelInput()
+  if (live) live.lock()
   render()
   try {
     const { response, result } = await request('/api/command/stop', { method: 'POST', keepalive: true }, 2000)
@@ -330,6 +360,7 @@ for (const button of buttons) {
 
 window.addEventListener('keydown', event => {
   if (document.hidden || !document.hasFocus()) return
+  if (live && event.target.closest?.('#live') && event.code !== 'Escape') return
   if (event.code === 'Escape' || event.key === 'Escape') {
     event.preventDefault()
     if (!event.repeat) stopImmediately()
@@ -364,4 +395,5 @@ document.addEventListener('visibilitychange', () => {
 })
 refresh.addEventListener('click', refreshState)
 emergencyStop.addEventListener('click', stopImmediately)
-refreshState()
+if (live) live.start({applyResult, render, cancelInput, showNotice})
+else refreshState()

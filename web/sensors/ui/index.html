@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title><!--TITLE--> · Unitree AS2</title><link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/platform.css">
+</head>
+<body class="platform sensors-page">
+<!--RAIL--><div class="workspace">
+<header class="platform-head">
+<h1><!--TITLE--></h1><span class="label">只读</span>
+<div class="right"><span id="link">未连接</span><select id="source" aria-label="连接类型">
+<option value="wifi">CycloneDDS 无线</option><option value="wired">CycloneDDS 有线</option>
+<option value="rtc">WebRTC</option><option value="bridge">Zenoh Bridge</option></select>
+<button id="connect">连接</button>
+</div></header>
+<main class="main">
+<section class="offlineOnly player">
+<div class="controls">
+<select id="bag" aria-label="本地录包"></select>
+<button id="play" disabled>播放</button>
+<input id="seek" type="range" min="0" step="1" value="0" disabled aria-label="回放进度">
+<output id="elapsed">读取中…</output>
+<select id="speed" aria-label="播放速度"><option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
+</div>
+</section>
+<div class="sub"><span id="origin"></span><span id="note" role="status"></span></div>
+<details class="settings"><summary>连接详情</summary><pre id="settings"></pre>
+</details>
+<div class="kpis">
+<section><small>实时话题 / 发现</small><strong id="topics">—</strong></section>
+<section><small>接收负载 · Mbps</small><strong id="throughput">—</strong></section>
+<section><small>点云频率 · Hz</small><strong id="rate">—</strong></section>
+<section><small>电池电量 · SOC</small><strong id="battery">—</strong></section>
+<section><small>更新中断</small><strong id="alarm">—</strong></section>
+</div>
+<div class="grid">
+<section class="point">
+<div class="bar"><h2>三维点云</h2><div class="right"><select id="color" aria-label="着色方式"><option>高度着色</option><option>强度着色</option></select>
+<select id="density" aria-label="采样"><option>降采样</option><option>原始点</option></select><button id="reset">复位</button></div></div>
+<div class="plot" id="cloud"><span id="cloudMsg">等待真实 PointCloud2</span><div id="cloudInfo"></div></div>
+<footer id="cloudTopic"></footer>
+</section>
+<section class="body"><!--TWIN-->
+<details class="orientation"><summary>四元数与角速度</summary><div id="orientation"></div></details>
+<div class="bar"><h2 id="imuTitle">IMU 加速度</h2><div class="legend">X　<b>Y</b>　<em>Z</em>　m/s²</div></div>
+<canvas id="imu" width="600" height="140"></canvas><footer id="imuSource">等待机身 IMU</footer>
+</section>
+</div>
+<div class="grid lower">
+<section><div class="bar"><h2 id="jointTitle">关节与电机</h2><small id="jointSource">—</small></div>
+<div id="joints"></div></section>
+<section><div class="bar"><h2 id="positionTitle">里程计轨迹</h2><small>XY · m</small></div><canvas id="odom" width="600" height="246"></canvas>
+<footer id="odomSource">位置未验证</footer>
+<div class="bar"><h2 id="deviceTitle">设备状态</h2></div><div id="device">—</div>
+</section>
+</div>
+<section class="video" hidden id="video"><div class="bar"><h2>前置相机</h2><small>WebRTC</small></div><img id="picture" alt="实时视频"></section>
+<details class="advanced"><summary>通信质量与话题</summary><section class="quality"><div class="bar"><h2>通信质量</h2><small id="runtime"></small></div>
+<div id="health"></div>
+<div class="scroll"><table><thead><tr><th>订阅源</th><th>Hz</th><th>平均 ms</th><th>P95 ms</th><th>P99 ms</th><th>最大 ms</th><th>倒退 / 重复</th><th>中断</th><th>解码错误</th></tr></thead><tbody id="quality"></tbody></table></div>
+<footer>按最近 10,000 个接收间隔统计，超过 2.5 秒计一次中断。</footer></section>
+<section class="browser"><div class="bar"><h2>话题浏览器</h2>
+<div class="right"><label><input id="only" type="checkbox" checked> 传感器</label>
+<select id="category" aria-label="分类"><option value="">全部分类</option><option>雷达</option><option>机身</option><option>设备</option><option>视频</option><option>其他</option></select>
+<input id="search" placeholder="搜索话题或消息类型" aria-label="搜索话题"></div></div>
+<div class="scroll"><table><thead><tr><th>订阅</th><th>Topic / 类型</th><th>发布者</th><th>状态</th><th>Hz</th><th>Mbps</th><th>间隔 ms</th><th>累计帧</th><th>平均 Hz</th><th>字节</th><th>最近收到</th></tr></thead>
+<tbody id="rows"></tbody></table></div>
+<footer>点击话题查看消息和时序。点云主动暂停也会导致跳帧。</footer>
+</section>
+</details><section class="rec"><div class="bar"><h2>数据录制</h2><div class="right"><button id="record">开始录制</button><button id="finish">停止录制</button></div></div>
+<div id="recTopics"></div>
+
+<div id="recStatus"></div><details><summary>本地数据集</summary><pre id="datasets"></pre><a class="action" href="/?replay=latest">本地回放</a></details></section>
+</main></div><script type="module" src="/center.js"></script>
+</body></html>

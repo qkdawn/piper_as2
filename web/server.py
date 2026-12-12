@@ -17,6 +17,8 @@ TOKEN = re.compile(r"[A-Za-z0-9_-]{8,80}")
 
 
 class LocalHandler(BaseHTTPRequestHandler):
+    page_headers = PAGE_HEADERS
+
     def setup(self):
         self.request.settimeout(3)
         super().setup()
@@ -27,7 +29,7 @@ class LocalHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(content)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
-        for name, value in PAGE_HEADERS.items():
+        for name, value in self.page_headers.items():
             self.send_header(name, value)
         self.end_headers()
         try:
@@ -40,6 +42,17 @@ class LocalHandler(BaseHTTPRequestHandler):
 
     def valid_host(self):
         return self.headers.get("Host") in self.server.allowed_hosts
+
+    def control_body(self):
+        """Read a small control request once, including before an early error reply."""
+        if not hasattr(self, "_control_body"):
+            size = int(self.headers.get("Content-Length", "0"))
+            if not 0 <= size <= 256:
+                raise ValueError("size")
+            self._control_body = self.rfile.read(size)
+            if len(self._control_body) != size:
+                raise ValueError("short request")
+        return self._control_body
 
 
 class CameraHandler(LocalHandler):
@@ -89,22 +102,24 @@ class Handler(LocalHandler):
         if not self.valid_host() or self.headers.get("Origin") != "http://" + self.headers.get("Host", ""):
             self.json(403, {"error": "控制请求必须来自机械狗页面"})
             return
-        prefix, _, action = self.path.rpartition("/")
+        self.dispatch_control(self.server.control, self.path)
+
+    def dispatch_control(self, control, path):
+        prefix, _, action = path.rpartition("/")
         if prefix == "/api/command" and (action in ACTIONS or action == "stop"):
-            self.json(*self.server.control.command(action))
+            self.json(*control.command(action))
         elif prefix == "/api/posture" and action in ("stand-up", "stand-down"):
-            self.json(*self.server.control.command(action))
+            self.json(*control.command(action))
         elif prefix == "/api/jog" and (action in JOGS or action == "stop"):
-            self.jog(action)
+            self.jog(control, action)
         else:
             self.json(404, {"error": "未知动作指令"})
 
-    def jog(self, action):
+    def jog(self, control, action):
         try:
-            size = int(self.headers.get("Content-Length", "0"))
-            if not 0 < size <= 256 or self.headers.get_content_type() != "application/json":
-                raise ValueError("size or type")
-            body = json.loads(self.rfile.read(size))
+            if self.headers.get_content_type() != "application/json":
+                raise ValueError("type")
+            body = json.loads(self.control_body())
             phase = body["phase"]
             token = body["token"]
             if phase not in PHASES or not isinstance(token, str) or not TOKEN.fullmatch(token):
@@ -114,7 +129,7 @@ class Handler(LocalHandler):
         except (ValueError, KeyError, TypeError, TimeoutError):
             self.json(400, {"error": "无效的移动按键请求"})
             return
-        self.json(*self.server.control.jog(action, phase, token))
+        self.json(*control.jog(action, phase, token))
 
 
 def main():

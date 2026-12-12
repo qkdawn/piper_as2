@@ -1,0 +1,25 @@
+<section class="control-card" id="live" aria-label="真机连接">
+  <div class="section-head">
+    <h2>AS2 真机</h2>
+    <span class="pill" id="permission" role="status">控制已锁定</span>
+  </div>
+  <form id="live-form" autocomplete="off">
+    <label>IP / 序列号<input id="target" value="{ip}" required maxlength="64" spellcheck="false"></label>
+    <label>AES 密钥<input id="key" type="password" placeholder="留空使用本机 .env" pattern="[a-fA-F0-9]{{32}}" autocomplete="off"></label>
+    <button id="check" type="button">检测地址</button>
+    <button id="connect">连接 AS2</button>
+    <button id="disconnect" type="button" hidden>断开连接</button>
+  </form>
+  <details id="source-details"><summary>网卡设置</summary>
+    <label>本机 IPv4<input id="source" value="{source}"></label>
+  </details>
+  <div class="live-actions">
+    <label id="consent-label" hidden><input type="checkbox" id="consent" disabled>已确认周围安全且无其他控制端</label>
+    <label id="position-label" hidden><input type="checkbox" id="position" disabled>机身平移（实验性）</label>
+    <span id="freshness"></span>
+    <button type="button" id="enable" disabled hidden>启用真机控制</button>
+  </div>
+  <p id="sensor-status"></p>
+  <p id="live-warning" role="alert"></p>
+  <p id="position-info" role="alert"></p>
+</section>

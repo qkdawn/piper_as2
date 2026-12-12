@@ -1,0 +1,8 @@
+# Python 3.10. Keep the DDS runtime pinned to the version on this AS2.
+cyclonedds==0.10.2
+numpy==1.26.4
+psutil==7.2.2
+rosbags==0.10.11
+eclipse-zenoh==1.10.2
+av==16.1.0
+pillow==12.3.0

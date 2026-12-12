@@ -17,3 +17,6 @@ id_ed25519
 credentials.json
 
 .venv/
+.venv-dds*/
+.venv-webrtc/
+sensor-recordings/

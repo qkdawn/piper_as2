@@ -60,7 +60,9 @@ ACTIONS = {
 
 
 class ControlError(Exception):
-    pass
+    def __init__(self, message, code=None):
+        super().__init__(message)
+        self.code = code
 
 
 def make_client(interface):
@@ -83,6 +85,8 @@ class Jog:
 
 
 class Control:
+    actions = ACTIONS
+
     def __init__(self, interface, client_factory=make_client):
         self._interface = interface
         self._client_factory = client_factory
@@ -109,7 +113,7 @@ class Control:
             logging.exception("AS2 %s failed", method)
             raise ControlError("{} 未收到有效回执".format(method)) from exc
         if code != 0:
-            raise ControlError("{} 返回 SDK 错误 {}".format(method, code))
+            raise ControlError("{} 返回 SDK 错误 {}".format(method, code), code)
 
     def _read_state(self):
         state = {}
@@ -137,7 +141,7 @@ class Control:
             allowed.append("stop")
         if state and state["process_state"] == 0 and not self._current and not self._stop_required:
             mode = state["fsm_id"]
-            allowed.extend(name for name, action in ACTIONS.items() if mode in action.modes)
+            allowed.extend(name for name, action in self.actions.items() if mode in action.modes)
             if mode in WALKING:
                 allowed.extend(JOGS)
         return {"state": state, "allowed": allowed, **extra}
@@ -186,7 +190,7 @@ class Control:
             except ControlError as exc:
                 self._invalidate()
                 return 503, self._payload(error=str(exc))
-            action = ACTIONS[name]
+            action = self.actions[name]
             if state["process_state"] != 0 or state["fsm_id"] not in action.modes:
                 return 409, self._payload(error="当前姿态无法执行此指令")
             try:

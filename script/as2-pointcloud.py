@@ -33,7 +33,6 @@ DEFAULT_PEERS = (
 )
 STALE_SECONDS = 2
 WEB = Path(__file__).with_name("pointcloud")
-COORDINATE_TYPES = {7: "f4", 8: "f8"}
 CONTROL_PORT = 8766
 CONTROL_POST_ROUTES = {
     *(f"/api/command/{name}" for name in (*ACTIONS, "stop")),
@@ -42,34 +41,7 @@ CONTROL_POST_ROUTES = {
 }
 
 
-def cloud_xyz(message, max_points):
-    fields = {field.name: field for field in message.fields}
-    byte_order = ">" if message.is_bigendian else "<"
-    width, height = message.width, message.height
-    point_step, row_step = message.point_step, message.row_step
-    raw = bytes(message.data)
-    if row_step < width * point_step or len(raw) != height * row_step:
-        raise ValueError("PointCloud2 的行宽与数据长度不一致")
-    coordinates = []
-    stride = max(1, (width * height + max_points - 1) // max_points)
-    for axis in ("x", "y", "z"):
-        field = fields.get(axis)
-        if field is None or field.count != 1 or field.datatype not in COORDINATE_TYPES:
-            raise ValueError(f"PointCloud2 缺少可用的 {axis} 浮点字段")
-        dtype = np.dtype(byte_order + COORDINATE_TYPES[field.datatype])
-        if not 0 <= field.offset <= point_step - dtype.itemsize:
-            raise ValueError(f"PointCloud2 的 {axis} 字段偏移超出单点布局")
-        if not width or not height:
-            return np.empty((0, 3), dtype="<f4")
-        values = np.ndarray(
-            shape=(height, width), dtype=dtype, buffer=raw,
-            offset=field.offset, strides=(row_step, point_step),
-        )
-        coordinates.append(values.ravel()[::stride])
-
-    with np.errstate(over="ignore", invalid="ignore"):
-        xyz = np.column_stack(coordinates).astype("<f4", copy=False)
-    return xyz[np.isfinite(xyz).all(axis=1)]
+from sensors.cloud import cloud_xyz
 
 
 def dds_config(interface, peers):

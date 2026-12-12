@@ -1,0 +1,158 @@
+import importlib.metadata
+import json
+import re
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+try:
+    if importlib.metadata.version("cyclonedds") != "0.10.2" or not (ROOT / ".cache/sdk2py").exists():
+        raise unittest.SkipTest("Use the dedicated DDS 3.10 environment")
+except importlib.metadata.PackageNotFoundError:
+    raise unittest.SkipTest("Use the dedicated DDS 3.10 environment")
+sys.path.insert(0, str(ROOT / "web"))
+from sensors.collector import NORMAL, locators
+from sensors.console import Center
+from sensors.quality import Metric, validity
+from sensors.record import capacity, RESERVE
+from sensors.replay import DATA, recording
+from sensors.relay import SENSORS, local_topic, pack, unpack, LOCAL_XML, LOCAL_DOMAIN
+from sensors.schema import CLOUD, ROBOT, ROS
+from sensors.standard import standard_messages
+from sensors.transport import config
+from sensors.adapters import BridgeSource, RECORDABLE
+
+
+class SensorTests(unittest.TestCase):
+    def test_local_replay_rejects_paths(self):
+        for name in ("", "..", "../as2-20261212T140421-856784Z", "as2-local.db3"):
+            with self.assertRaises(ValueError):
+                recording(name)
+
+    def test_local_replay_timeline(self):
+        from rosbags.rosbag2 import Reader
+        from sensors.collector import LASER_IMU
+
+        for file in DATA.glob("as2-*/*.db3"):
+            if file.stat().st_size > 64 * 1024**2 or not (file.parent / "metadata.yaml").exists():
+                continue
+            with Reader(file.parent) as bag:
+                stamps = [stamp for c, stamp, raw in bag.messages()
+                          if "rt" + c.topic in (LASER_IMU, CLOUD)]
+            if not 0 < len(stamps) <= 20000:
+                continue
+            meta, clouds = recording(file.parent.name)
+            json.dumps(meta, allow_nan=False)
+            streams = {s["topic"]: s["events"] for s in meta["streams"]}
+            timeline = sorted(e[0] for events in streams.values() for e in events)
+            self.assertEqual(timeline, [(stamp - stamps[0]) / 1e6 for stamp in sorted(stamps)])
+            self.assertEqual(meta["duration"], timeline[-1])
+            self.assertEqual([len(c) for c in clouds],
+                             [e[2]["valid_points"] for e in streams.get(CLOUD, [])])
+            return
+        self.skipTest("No completed local LiDAR recording")
+
+    def test_isolation(self):
+        self.assertIn("127.0.0.1", LOCAL_XML)
+        self.assertNotIn("192.168.", LOCAL_XML)
+        self.assertNotEqual(LOCAL_DOMAIN, 0)
+        self.assertTrue(NORMAL <= SENSORS <= set(ROBOT))
+        for kind in ["dds", "ros2dds"]:
+            cfg = json.loads((ROOT / f"deploy/zenoh/{kind}.json5").read_text(encoding="utf-8-sig"))
+            self.assertEqual(cfg["listen"]["endpoints"], ["tcp/127.0.0.1:7447"])
+            self.assertEqual(cfg["plugins"][kind]["domain"], LOCAL_DOMAIN)
+            acl = cfg["access_control"]
+            self.assertTrue(acl["enabled"])
+            self.assertEqual(acl["default_permission"], "deny")
+            expected = {"as2/" + (local_topic(t) if kind == "dds" else t[3:]) for t in SENSORS}
+            for rule in acl["rules"]:
+                self.assertEqual(set(rule["key_exprs"]), expected)
+                self.assertIn(
+                    (rule["flows"][0], rule["messages"][0]),
+                    [("ingress", "declare_subscriber"), ("egress", "put")],
+                )
+            if kind == "dds":
+                allow = cfg["plugins"][kind]["allow"][0]
+                for k in expected:
+                    self.assertTrue(re.fullmatch(allow, k))
+                for k in [
+                    "as2/rt/lowcmd",
+                    "as2/rt/api/sport/request",
+                    "as2/rt/arm_sdk",
+                    "as2/rt/lowstate/extra",
+                ]:
+                    self.assertFalse(re.search(allow, k))
+            else:
+                self.assertFalse(cfg["plugins"][kind]["allow"]["subscribers"])
+        self.assertFalse(any("cmd" in k or "/api/" in k for k in ROBOT))
+
+    def test_safe_interface(self):
+        with self.assertRaises(ValueError):
+            config("127.0.0.1", "peer", [])
+        with self.assertRaises(ValueError):
+            config("127.0.0.1", "peer", ["1.1.1.1"])
+        self.assertEqual(
+            locators("udp/192.168.123.161:41235@3 udp/192.168.123.22:555@3"), ["192.168.123.161:41235"]
+        )
+        with self.assertRaises(ValueError):
+            BridgeSource("tcp/127.0.0.1:7447", "**")
+
+    def test_no_stale(self):
+        m = Metric()
+        for i in range(50):
+            m.add(60, i / 10)
+            m.sample("rt/imu", {"stamp": i / 10 + 1})
+        self.assertAlmostEqual(m.report(5)["p99_ms"], 100)
+        self.assertIn("sample", m.report(5))
+        self.assertNotIn("sample", m.report(7))
+        self.assertNotIn("sample", m.report(5, False))
+        m.add(60, 7)
+        m.sample("rt/imu", {"stamp": 6})
+        self.assertFalse(m.report(7)["fresh"])
+        m.add(60, 7.1)
+        m.sample("rt/imu", {"stamp": 5})
+        self.assertEqual(m.backwards, 1)
+        self.assertIsNone(m.report(7.1)["latency_ms"])
+        self.assertFalse(validity("webrtc/video", dict(width=1280, height=720)))
+
+    def test_cdr_roundtrip(self):
+        raw = bytes(range(256))
+        for t in ("rt/lf/sportmodestate", "rt/sportmodestate", CLOUD):
+            self.assertEqual(unpack(t, pack(t, raw)), raw)
+        self.assertNotIn("rt/lf/lowstate", RECORDABLE)
+        self.assertIn(CLOUD, RECORDABLE)
+        self.assertEqual(capacity(RESERVE), 0)
+        self.assertLessEqual(capacity(RESERVE * 9), RESERVE)
+
+    def test_guards(self):
+        server = Center({})
+        for op, data in [
+            ("start", {"source": "bridge"}),
+            ("select", {"topic": "rt/lowcmd", "enabled": True}),
+            ("record", {}),
+        ]:
+            with self.assertRaises(ValueError):
+                server.action(op, data)
+        self.assertEqual(server.snapshot()["rows"], [])
+
+    def test_type_support(self):
+        for k in ["rt/tf", "rt/scan", "rt/joint_states", "rt/imu", "rt/odom"]:
+            ROBOT[k].__idl__.populate()
+
+    def test_saved_robot_samples(self):
+        path = ROOT / ".cache/sensors/wifi-5min.json"
+        if not path.exists():
+            self.skipTest("No local AS2 capture")
+        metrics = json.loads(path.read_text(encoding="utf8"))["metrics"]
+        names = set()
+        for k in ("rt/lf/lowstate", "rt/lf/bmsstate"):
+            for obj in standard_messages(k, metrics[k]["sample"]):
+                names.add(obj.__msgtype__)
+                raw = ROS.serialize_cdr(obj, obj.__msgtype__)
+                restored = ROS.deserialize_cdr(raw, obj.__msgtype__)
+                self.assertEqual(restored.header.stamp.sec, 0)
+                self.assertEqual(restored.header.frame_id, "")
+        self.assertEqual(
+            names, {"sensor_msgs/msg/JointState", "sensor_msgs/msg/Imu", "sensor_msgs/msg/BatteryState"}
+        )

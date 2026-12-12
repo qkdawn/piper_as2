@@ -1,0 +1,215 @@
+"""AS2 keyboard console. Simulation and live traffic use distinct URL namespaces."""
+import argparse
+import gzip
+from functools import lru_cache
+from as2_platform import UI, SENSORS, navigation, recent_recordings
+from as2_snapshots import body_snapshots
+from http.server import ThreadingHTTPServer
+from ipaddress import IPv4Address
+import json
+import os
+import time
+from urllib.parse import urlsplit
+
+from as2_camera import CAMERA_FRAME, CameraUnavailable
+from as2_control import Control
+from as2_demo import SimulatedSport, sample_cloud
+from as2_live import LiveSession, request_lease
+from as2_page import (ASSETS, CAMERA_PAGE, HTML, JAVASCRIPT, PAGE, POINTCLOUD_PAGE,
+                      POINTCLOUD_VIEWER, WEB_DIR)
+from server import Handler
+from webrtc_server import WebRTCHandler
+
+VIEWER = WEB_DIR.parent / "script" / "pointcloud"
+STATIC = {**ASSETS, "/dashboard.css": ("dashboard.css", "text/css; charset=utf-8"),
+          "/live.js": ("live.js", JAVASCRIPT)}
+
+
+STATIC.update({
+    "/platform.css": ("platform.css", "text/css; charset=utf-8"),
+    "/overview.js": ("overview.js", JAVASCRIPT),
+    "/style.css": ("sensors/ui/style.css", "text/css; charset=utf-8"),
+    "/as2/rig.json": ("sensors/ui/as2/rig.json", "application/json"),
+    "/as2/LICENSE": ("sensors/ui/as2/LICENSE", "text/plain"),
+    "/twin.js": ("sensors/ui/twin.js", JAVASCRIPT),
+    "/scene.js": ("sensors/ui/scene.js", JAVASCRIPT),
+})
+for module in ("three.module.min.js", "three.core.min.js"):
+    STATIC["/" + module] = (WEB_DIR.parent / ".cache/sensors/assets/node_modules/three/build" / module, JAVASCRIPT)
+
+
+@lru_cache(maxsize=1)
+def model():
+    return gzip.decompress((UI / "as2/model.bin.gz").read_bytes())
+
+
+def page(path, default_ip, source):
+    def load(name):
+        return (WEB_DIR / name).read_text(encoding="utf-8-sig")
+
+    path = "/simulation" if path == PAGE else path
+    actions = ""
+    kind = "controls-page"
+    assets = ('<link rel="stylesheet" href="/assets/sidebar.css">'
+              '<link rel="stylesheet" href="/assets/as2.css"><link rel="stylesheet" href="/dashboard.css">')
+    if path == "/":
+        title, kind = "平台总览", "overview"
+        content = load("overview.html").format(twin=load("twin-panel.html"), sensors=SENSORS)
+        assets = '<link rel="stylesheet" href="/style.css"><script type="module" src="/overview.js"></script>'
+        actions = f'<a class="primary-action" href="{SENSORS}/?replay=latest">本地回放 →</a>'
+    elif path == POINTCLOUD_PAGE:
+        title = "点云示例"
+        content = f'<iframe class="pointcloud-viewer" src="{POINTCLOUD_VIEWER}" title="静态示例点云"></iframe>'
+    elif path == CAMERA_PAGE:
+        title = "前置相机"
+        content = load("camera.html")
+        assets += '<script defer src="/assets/as2-camera.js"></script>'
+    else:
+        live = path == "/real"
+        title = "真机控制" if live else "模拟控制"
+        content = load("control.html").replace("Python 动作控制", "动作控制")
+        if live:
+            content = load("live.html").format(ip=default_ip, source=source) + content.replace("即停 ", "停止移动 ")
+            assets += '<script defer src="/live.js"></script>'
+        assets += '<script defer src="/assets/as2.js"></script>'
+    return load("platform.html").format(title=title, kind=kind, nav=navigation(path),
+                                        actions=actions, assets=assets, content=content).encode()
+
+
+class DashboardHandler(WebRTCHandler, Handler):
+    def do_GET(self):
+        if not self.valid_host():
+            return self.json(403, {})
+        path = urlsplit(self.path).path
+        if path in {"/", "/simulation", PAGE, "/real", POINTCLOUD_PAGE, CAMERA_PAGE}:
+            return self.reply(200, HTML, page(path, self.server.default_ip, self.server.source))
+        if path == "/api/overview":
+            return self.json(200, dict(snapshots=body_snapshots(), recordings=recent_recordings(),
+                                       sensors=SENSORS))
+        if path == "/as2/model.bin":
+            return self.reply(200, "application/octet-stream", model())
+        if path in STATIC:
+            name, mime = STATIC[path]
+            file = WEB_DIR / name
+            if not file.is_file():
+                return self.json(404, {})
+            return self.reply(200, mime, file.read_bytes())
+        if path == "/api/status":
+            return self.json(*self.server.control.status())
+        if path == CAMERA_FRAME:
+            session = self.server.session
+            camera = session.camera
+            if not camera or not session.conn or not session.conn.is_connected:
+                return self.json(503, {"error": "请先在真机控制页连接 AS2"})
+            try:
+                return self.reply(200, "image/jpeg", camera.frame())
+            except CameraUnavailable as error:
+                return self.json(503, {"error": str(error)})
+        if path == POINTCLOUD_VIEWER:
+            self.page_headers = {"Content-Security-Policy":
+                                 "default-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'self'"}
+            return self.reply(200, HTML, (VIEWER / "index.html").read_bytes())
+        if path == "/viewer.js":
+            js = (VIEWER / "viewer.js").read_text(encoding="utf-8").replace("实时接收", "静态示例")
+            return self.reply(200, JAVASCRIPT, js.encode())
+        if path == "/cloud":
+            self.send_response(304 if self.headers.get("If-None-Match") == '"demo"' else 200)
+            self.send_header("X-Cloud-Topic", "demo/stairs")
+            self.send_header("X-Cloud-Frame", "demo")
+            self.send_header("X-Cloud-Sequence", "1")
+            self.send_header("X-Cloud-State", "live")
+            self.send_header("ETag", '"demo"')
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(len(self.server.sample)))
+            self.end_headers()
+            if self.headers.get("If-None-Match") != '"demo"':
+                self.wfile.write(self.server.sample)
+            return
+        if path == "/favicon.ico":
+            return self.reply(204, "image/x-icon", b"")
+        self.json(404, {})
+
+    def do_POST(self):
+        if self.headers.get("Transfer-Encoding") or len(self.headers.get_all("Content-Length", [])) > 1:
+            return self.json(400, {"error": "无效请求"})
+        # Closing with unread POST bytes can reset a loopback connection on Windows.
+        if self.path.startswith(("/api/", "/live/")):
+            try:
+                self.control_body()
+            except (TimeoutError, ValueError):
+                return self.json(400, {"error": "无效控制请求"})
+        if not self.valid_host() or self.headers.get("Origin") != "http://" + self.headers["Host"]:
+            return self.json(403, {"error": "仅允许本机控制台操作"})
+        if self.path.startswith("/api/"):
+            return self.dispatch_control(self.server.control, self.path)
+        if not self.path.startswith("/live/"):
+            return super().do_POST()
+
+        control = self.server.session.control
+        if not control:
+            if self.path == "/live/status":
+                return self.json(200, {"connected": False})
+            return self.json(409, {"error": "请先连接 AS2"})
+        lease = self.headers.get("X-AS2-Lease", "")
+        path = self.path.removeprefix("/live")
+        if path == "/status":
+            return self.json(200, control.snapshot(lease))
+        if path == "/disable":
+            control.disable(lease)
+            return self.json(200, {"armed": False})
+        if path == "/api/command/stop":
+            return self.json(*control.command("stop"))
+        try:
+            age = time.time() * 1000 - int(self.headers.get("X-AS2-Time", "0"))
+        except (ValueError, OverflowError):
+            age = float("inf")
+        if not -100 <= age <= 650:
+            return self.json(409, {"error": "指令已过期，请重试"})
+        if path == "/enable":
+            try:
+                options = json.loads(self.control_body() or b"{}")
+                if not isinstance(options, dict) or type(options.get("position", False)) is not bool:
+                    raise ValueError
+            except ValueError:
+                return self.json(400, {"error": "无效控制选项"})
+            return self.json(*control.enable(allow_position=options.get("position", False)))
+        if not control.permitted(lease):
+            return self.json(403, {"error": "真机控制已锁定"})
+        marker = request_lease.set(lease)
+        try:
+            self.dispatch_control(control, path)
+        finally:
+            request_lease.reset(marker)
+
+
+def make_server(port, ip="", source=""):
+    server = ThreadingHTTPServer(("127.0.0.1", port), DashboardHandler)
+    server.allowed_hosts = {f"{host}:{server.server_port}" for host in ("localhost", "127.0.0.1")}
+    server.default_ip, server.source = ip, source
+    server.session = LiveSession()
+    server.control = Control("demo", lambda _: SimulatedSport())
+    server.sample = sample_cloud()
+    return server
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--ip", type=IPv4Address)
+    parser.add_argument("--source", type=IPv4Address)
+    args = parser.parse_args()
+    os.environ["NO_PROXY"] = "*"
+    with make_server(args.port, str(args.ip or ""), str(args.source or "")) as server:
+        print(f"AS2 dashboard http://127.0.0.1:{server.server_port}/", flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            server.control.close()
+            with server.session.lock:
+                server.session.close()
+
+
+if __name__ == "__main__":
+    main()
