@@ -66,4 +66,6 @@ A4 提交 `626de3c`。原 `script/check-as2-bag.py` 的 counts、stamps 与 CDR 
 
 ## B2 机载只读检查的本机验证
 
-网页回放提交 `256f0be`。新增 `script/as2-inventory.py`，将来在目标机本地按需运行 `python3 as2-inventory.py --storage <已有目录>`，查询系统、L4T / JetPack 包、设备树、时钟和可用容量。字段未知返回 null，不能据此判定载板兼容。Git Bash 执行 `bash -n script/inspect-as2-ros.sh` 通过。WebRTC 环境 `-m unittest discover -s tests -p test_inventory.py` 3 项通过，使用虚拟文件、模拟命令结果和内存 rclpy 测试现有脚本的图查询片段。未连接机载板，未运行真实 DDS 发现。机载原生速率、存储持续写入、安装外参与恢复条件仍待现场验证。
+网页回放提交 `256f0be`。新增 `script/jetson-preflight.py`，将来在目标机本地按需运行 `python3 jetson-preflight.py --storage <已有目录>`，查询系统、L4T / JetPack 包、设备树、时钟和可用容量。字段未知返回 null，不能据此判定载板兼容。Git Bash 执行 `bash -n script/inspect-as2-ros.sh` 通过。WebRTC 环境 `-m unittest discover -s tests -p test_inventory.py` 3 项通过，使用虚拟文件、模拟命令结果和内存 rclpy 测试现有脚本的图查询片段。未连接机载板，未运行真实 DDS 发现。机载原生速率、存储持续写入、安装外参与恢复条件仍待现场验证。
+
+修正记录：`4cac238` 使用了已有清单工具的文件名。后续修正将新盘点脚本独立为 `jetson-preflight.py`，原 `as2-inventory.py` 与基线逐字节一致，并以模拟的 ROS 图输出测试原有解析入口。

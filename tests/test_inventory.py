@@ -8,7 +8,7 @@ from types import SimpleNamespace as NS
 from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / "script"
-inventory = runpy.run_path(str(SCRIPT / "as2-inventory.py"))["inventory"]
+inventory = runpy.run_path(str(SCRIPT / "jetson-preflight.py"))["inventory"]
 
 
 class InventoryTests(unittest.TestCase):
@@ -60,3 +60,5 @@ class InventoryTests(unittest.TestCase):
             exec(compile(syntax, "fixture", "exec"), {})
         self.assertEqual(events, ["init", "destroy", "shutdown"])
         self.assertIn('TOPIC ["/test", ["example/msg/Example"], ["/fixture"]]', output.getvalue())
+        parse = runpy.run_path(str(SCRIPT / "as2-inventory.py"))["graph"]
+        self.assertEqual(list(parse(output.getvalue())), [["/test", ["example/msg/Example"], ["/fixture"]]])
