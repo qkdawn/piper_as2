@@ -7,6 +7,7 @@ import time
 
 from .maps import Grid, Scenes, label, number, point
 from .quest import Quest
+from .episodes import Episodes
 
 
 def wrap(yaw):
@@ -20,6 +21,7 @@ class Lab:
     def __init__(self, file, clock=time.monotonic, wall=time.time):
         self.lock = threading.Lock()
         self.maps = Scenes(file)
+        self.episodes = Episodes(self.maps.file.parent / "episodes")
         self.now, self.wall = clock, wall
         self.last = clock()
         self.clients = {}
@@ -50,6 +52,7 @@ class Lab:
 
     def grant(self, client, reason):
         self.pause(reason)
+        self.episodes.capture(self, "grant")
         self.owner = client
         self.generation += 1
         self.last_seq = -1
@@ -120,7 +123,14 @@ class Lab:
         return dict(result, **{"goal": goal})
 
     def drive(self, op, data):
-        if op == "pause":
+        if op == "record":
+            self.episodes.begin(self)
+        elif op == "finish":
+            if self.episodes.error:
+                self.episodes.save()
+            elif not self.episodes.active:
+                raise ValueError("当前未录制")
+        elif op == "pause":
             self.pause("已暂停")
         elif op == "cancel":
             self.goal = self.preview = None
@@ -138,6 +148,8 @@ class Lab:
             self.pause("环境变化，请重新规划")
             self.obstacles, self.grid, self.preview = obs, grid, None
         elif op in ("new", "goal", "remove_goal", "zone", "remove_zone", "select"):
+            if self.episodes.active:
+                raise ValueError("录制时不可更换地图")
             if self.source != "idle" or self.goal:
                 raise ValueError("先停止并取消当前任务再更改地图")
             old = self.maps.current
@@ -229,6 +241,7 @@ class Lab:
             self.last_seq = data["seq"]
             if op == "heartbeat":
                 self.until = now+self.LEASE
+                self.episodes.capture(self, op)
                 return {}
             if op == "release":
                 self.grant(None, "已释放控制权")
@@ -241,6 +254,7 @@ class Lab:
                 if data["version"] != self.maps.active:
                     raise ValueError("地图版本过期")
                 self.drive(op, data)
+                self.episodes.capture(self, op, data["packet"] if op=="input" and self.source=="quest" else None)
                 self.until = now+self.LEASE
         self.events.append(dict(op=op, at=round(self.wall()*1000), by=self.clients[token]["name"],
                                 phase=self.phase, source=self.source, pose=self.pose.copy()))
@@ -254,7 +268,7 @@ class Lab:
                     transient=sorted(self.obstacles), feedback="offline_kinematic", quest=self.quest.state(),
                     owner=self.clients[self.owner]["id"] if self.owner else None,
                     clients=[dict(id=c["id"], name=c["name"]) for c in self.clients.values()],
-                    events=self.events[-6:]))
+                    recording=self.episodes.status(), events=self.events[-6:]))
 
     def request(self, data=None):
         with self.lock:

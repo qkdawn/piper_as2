@@ -110,6 +110,13 @@ class DashboardHandler(WebRTCHandler, Handler):
             return self.json(*self.server.simulation.request("state"))
         if path == "/api/lab":
             return self.json(*self.server.lab.request())
+        if path == "/api/lab/episode":
+            with self.server.lab.lock:
+                try:
+                    episode = self.server.lab.episodes.latest()
+                except (OSError, ValueError):
+                    return self.json(404, {"error": "没有可读的演示记录"})
+            return self.json(200, episode)
         if path == "/as2/model.bin":
             return self.reply(200, "application/octet-stream", model())
         if path in STATIC:

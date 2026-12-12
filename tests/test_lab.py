@@ -63,6 +63,41 @@ class LabTests(unittest.TestCase):
         self.assertEqual(s["quest"]["engaged"], [])
         self.assertIsNone(vr(6, 409, left=dict(tracked=False), right=dict(valid=False))["owner"])
 
+    def test_record_export_and_secret_exclusion(self):
+        import json
+        import numpy as np
+        import subprocess
+        from test_quest import sample
+        from lab.episodes import Episodes, training_arrays
+        self.cmd("record")
+        self.cmd("goal", expect=409, name="A", point=[3, 3], yaw=0)
+        self.cmd("input", source="quest", packet=sample(1, extra="never-export"))
+        self.t += .05
+        self.cmd("input", source="quest", packet=sample(2, right=dict(squeeze=1)))
+        self.t += .05
+        self.cmd("input", source="quest", packet=sample(3, right=dict(squeeze=1, pos=[0,.2,0])))
+        self.cmd("finish")
+        store = Episodes(self.lab.episodes.dir)
+        doc = store.latest()
+        self.assertNotIn(self.a["token"], json.dumps(doc))
+        self.assertNotIn("never-export", json.dumps(doc))
+        self.assertEqual(len(doc["frames"]), 5)
+        npz = store.dir / "fixture.npz"
+        script = Path(__file__).resolve().parents[1] / "script/export-demo.py"
+        subprocess.run([sys.executable, "-B", str(script), str(next(store.dir.glob("*.json"))), str(npz)],
+                       check=True, capture_output=True)
+        with np.load(npz, allow_pickle=False) as data:
+            self.assertEqual(data["piper"].shape, (5,8))
+            self.assertEqual(data["piper"][-1,2], .2)
+            self.assertFalse(data["velocity_mask"][0])
+        doc["frames"][-1]["t"] = -1
+        with self.assertRaises(ValueError):
+            training_arrays(doc)
+        self.cmd("record")
+        self.t += 3
+        self.assertFalse(self.lab.request()[1]["recording"]["active"])
+        self.assertEqual(store.latest()["frames"][-1]["op"], "grant")
+
     def test_preview_takeover_disconnect_and_arrival(self):
         name = "实验台前"
         self.cmd("start", expect=409, name=name)
