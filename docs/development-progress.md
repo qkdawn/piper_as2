@@ -37,3 +37,14 @@ uv pip install --python .venv-sim\Scripts\python.exe -r requirements-sim.txt
 A2 提交 `32f63d8`。在 WebRTC 环境用 `python web/dashboard.py --offline --port 8875` 启动，打开 [物理仿真](http://127.0.0.1:8875/simulation?mode=mujoco)，原按键演示保留。离线模式拒绝连接与真机写请求。首次准备三维依赖见原传感器环境说明，浏览器测试使用 `npm install --prefix .cache/ui-test playwright-core@1.66.0` 和本地 Chrome。
 
 执行 `node tests/browser-simulation.cjs 8875`，已在 1360 与 390 像素宽度验证页面、模型加载、控制与停止后读数清空，无外部或真机请求。WebRTC 环境 45 项通过、1 项跳过，Node 单测 6 项通过。下一项 A4 性能对照。
+
+## A4 性能与隔离
+
+A3 提交 `c6359e9`。运行 ` .\.venv-sim\Scripts\python.exe -B -X utf8 script/bench-simulation.py`，临时回环端口，预热 1 秒，每组约 5 秒、100 次只读 HTTP 探测。CPU 按单核 100% 计，RSS 为测试进程树的工作集之和，可能重复计共享内存。往返延时不含绘制。下表是本机一次观测，浏览器强制使用 SwiftShader 软件渲染，不代表显卡渲染性能。
+
+| 场景 | 实时倍率 | CPU | RSS MiB | 往返中位 / P95 毫秒 |
+| --- | ---: | ---: | ---: | ---: |
+| 无画面 | 1.001 | 4.0% | 614 | 14.13 / 22.43 |
+| 另开 Chrome 三维页面 | 0.999 | 1502.6% | 1358 | 3.58 / 25.79 |
+
+软件渲染开销较大。运行时仅跳过小于 1 毫米的基座变化、微小旋转及小于 0.004 弧度的关节变化所产生的冗余绘制，数字读数与暂停画面仍按原始值刷新。批量实验优先无画面。物理落地后有被动关节缓慢滑动，未验证主动站立与步态。下一项 B1 录包检查。

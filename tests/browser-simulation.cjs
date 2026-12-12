@@ -26,12 +26,22 @@ async function test(){
     const click=op=>p.locator('[data-op="'+op+'"]').click()
     const read=async()=>await (await p.request.get(base+'/api/simulation')).json()
     const waitPhase=async state=>p.locator('#phase[data-state="'+state+'"]').waitFor()
-    await waitPhase('stopped')
-    await click('start')
+    if(!process.argv.includes('--bench')){
+      await waitPhase('stopped')
+      await click('start')
+    }
     await waitPhase('paused')
     await p.locator('#robot canvas').waitFor()
     await p.waitForFunction(()=>document.getElementById('jointCount').textContent.includes('12 / 12'))
     const first=await read()
+    if(process.argv.includes('--bench')){
+      console.log('READY')
+      process.stdin.resume()
+      await new Promise(resolve=>process.stdin.once('end',resolve))
+      assert.deepEqual(errors,[])
+      assert.deepEqual(unexpected,[])
+      return
+    }
     await click('step')
     await p.waitForFunction(()=>document.getElementById('simFrame').textContent==='第 1 帧')
     assert.equal((await read()).frame,1)

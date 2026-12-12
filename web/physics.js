@@ -4,6 +4,7 @@ const el=id=>document.getElementById(id)
 const keys=['FR','FL','RR','RL'].flatMap(leg=>['hip','thigh','calf'].map(part=>leg+'_'+part+'_joint'))
 const buttons=[...el('transport').querySelectorAll('button')]
 const cells=[]
+let drawnPose=null
 for(const leg of ['右前','左前','右后','左后']){
   const row=el('jointFeedback').insertRow()
   row.insertCell().textContent=leg
@@ -55,7 +56,12 @@ function render(s,latency){
   el('rtt').textContent=active?latency.toFixed(0)+' ms':'—'
   if(!changed)return
   const motors=keys.map(k=>({q:s.joints_rad?.[k]}))
-  display?.(s.quaternion_wxyz??null,active?motors:null,s.position_m)
+  // Suppress subpixel motion after impact. Telemetry and paused views stay exact.
+  const pose=active?[...s.position_m,...s.quaternion_wxyz,...motors.map(m=>m.q)]:null
+  if(!pose||!drawnPose||!running||pose.some((v,i)=>!Number.isFinite(v)||Math.abs(v-drawnPose[i])>=(i<7 ? .001 : .004))){
+    display?.(s.quaternion_wxyz??null,active?motors:null,s.position_m)
+    drawnPose=pose
+  }
   cells.forEach((td,i)=>td.textContent=active&&Number.isFinite(motors[i].q)?(motors[i].q*180/Math.PI).toFixed(1):'—')
   el('angles').textContent=active?orientation(s.quaternion_wxyz):'无有效反馈'
   el('height').textContent=active?s.position_m[2].toFixed(3)+' m':'—'
