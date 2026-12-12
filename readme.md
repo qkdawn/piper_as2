@@ -1,5 +1,9 @@
 # AS2 平台入口
 
+**本机离线演示**　环境已准备时运行 `.\.venv-webrtc\Scripts\python.exe -B -X utf8 script/offline-demo.py`，打开[工作台](http://127.0.0.1:8765/lab)。停止时在同一命令后加 `--stop`。已启动离线服务时无需再运行下方的常规服务。
+
+[演示步骤、测试报告与提交清单](docs/offline-test-report.md) · [开发进度](docs/development-progress.md) · [ROS 2 离线复现](docs/ros2-offline.md) · [下一轮提示词](docs/codex-continue.md)
+
 [工程实施计划](docs/implementation-plan.md) · [总体架构](docs/teleoperation.md) · [ROS 2 与 MuJoCo 设计](docs/ros2-integration.md)
 
 打开 [平台总览](http://127.0.0.1:8765/) 查看数字孪生、机身快照和最近录制。导航中的「实时采集」「本地回放」由 8780 服务提供。总览显示本地历史快照，切换快照不会控制设备。

@@ -1,5 +1,9 @@
 # AS2 本地开发进度
 
+**当前状态**　A1–A4、B1 的本机验收已通过。B2–B4 完成离线工具和合成验证。M3、M4 已有合成场景和双窗口演练。M2 真实轨迹、M5 现场联调未验收。浏览器断线复测提交 `8a22c37`。后文按时间保留各阶段记录，交付口径以[最新测试报告](offline-test-report.md)为准。
+
+下一轮先核对是否有连续录包与标定、匹配的 AS2 仿真策略、Piper 版本与安装参数。没有现场授权时仅做本机离线验证。见[继续开发提示词](codex-continue.md)。
+
 分支 `qkdawn/as2-local-development`，起点 `e327e77`。2026-12-13 开始本机离线开发，未连接真机。见[任务与验收](implementation-plan.md)。
 
 ## 已有成果与本次验证
@@ -19,7 +23,7 @@ uv pip install --python .venv-sim\Scripts\python.exe -r requirements-sim.txt
 .\.venv-sim\Scripts\python.exe -B -X utf8 script/setup-as2-sim.py --fetch
 ```
 
-离线自检与单元测试：
+以下命令执行离线自检与单元测试。
 
 ```powershell
 .\.venv-sim\Scripts\python.exe -B -X utf8 script/setup-as2-sim.py
@@ -40,7 +44,7 @@ A2 提交 `32f63d8`。在 WebRTC 环境用 `python web/dashboard.py --offline --
 
 ## A4 性能与隔离
 
-A3 提交 `c6359e9`。运行 ` .\.venv-sim\Scripts\python.exe -B -X utf8 script/bench-simulation.py`，临时回环端口，预热 1 秒，每组约 5 秒、100 次只读 HTTP 探测。CPU 按单核 100% 计，RSS 为测试进程树的工作集之和，可能重复计共享内存。往返延时不含绘制。下表是本机一次观测，浏览器强制使用 SwiftShader 软件渲染，不代表显卡渲染性能。
+A3 提交 `c6359e9`。运行 `.\.venv-sim\Scripts\python.exe -B -X utf8 script/bench-simulation.py`，临时回环端口，预热 1 秒，每组约 5 秒、100 次只读 HTTP 探测。CPU 按单核 100% 计，RSS 为测试进程树的工作集之和，可能重复计共享内存。往返延时不含绘制。下表是本机一次观测，浏览器强制使用 SwiftShader 软件渲染，不代表显卡渲染性能。
 
 | 场景 | 实时倍率 | CPU | RSS MiB | 往返中位 / P95 毫秒 |
 | --- | ---: | ---: | ---: | ---: |
@@ -68,7 +72,7 @@ A4 提交 `626de3c`。原 `script/check-as2-bag.py` 的 counts、stamps 与 CDR 
 
 网页回放提交 `256f0be`。新增 `script/jetson-preflight.py`，将来在目标机本地按需运行 `python3 jetson-preflight.py --storage <已有目录>`，查询系统、L4T / JetPack 包、设备树、时钟和可用容量。字段未知返回 null，不能据此判定载板兼容。Git Bash 执行 `bash -n script/inspect-as2-ros.sh` 通过。WebRTC 环境 `-m unittest discover -s tests -p test_inventory.py` 3 项通过，使用虚拟文件、模拟命令结果和内存 rclpy 测试现有脚本的图查询片段。未连接机载板，未运行真实 DDS 发现。机载原生速率、存储持续写入、安装外参与恢复条件仍待现场验证。
 
-修正记录：`4cac238` 使用了已有清单工具的文件名。后续修正将新盘点脚本独立为 `jetson-preflight.py`，原 `as2-inventory.py` 与基线逐字节一致，并以模拟的 ROS 图输出测试原有解析入口。
+`4cac238` 使用了已有清单工具的文件名。后续修正将新盘点脚本独立为 `jetson-preflight.py`，原 `as2-inventory.py` 与基线逐字节一致，并以模拟的 ROS 图输出测试原有解析入口。
 
 ## B3 本地分段与跨段核验
 
@@ -124,7 +128,7 @@ Quest 提交 `d2538c2`。录制仅由控制者开启。记录同一地图版本�
 
 ROS 实验提交 `d813f0c`。工作台里的第二张地图读取 SLAM Toolbox 合成栅格，按 PGM 与 YAML 的联合 SHA-256 绑定规划结果。只有控制者空闲时可以在已知空闲格选点、输入朝向、请求单次 WSL Nav2 规划。仅运行定位和 ComputePathToPose。工作台第一张 A* 测试图的区域与目标不跨图复用。首次启动 WSL 可能从缓存恢复临时环境，需数分钟。上次成功结果与本次失败提示分开显示。
 
-`test_nav2_preview.py` 通过版本不匹配、非空闲栅格和参数校验。按 ROS 离线说明重新构建并建图、定位后，用 WebRTC 环境运行 `python script/test-lab.py --nav2`。实测从浏览器点选约 (−1.20, −0.80) m、60°，NavFn 返回 77 点，AMCL 更新 45 次；模拟底盘位置未改变。随后双窗口、虚拟夹爪与回放验收通过。
+`test_nav2_preview.py` 通过版本不匹配、非空闲栅格和参数校验。按 ROS 离线说明重新构建并建图、定位后，用 WebRTC 环境运行 `python script/test-lab.py --nav2`。实测从浏览器点选约 (−1.20, −0.80) m、60°，NavFn 返回 77 点，AMCL 更新 45 次，模拟底盘位置未改变。随后双窗口、虚拟夹爪与回放验收通过。
 
 ## A4 一条命令启动离线平台
 
