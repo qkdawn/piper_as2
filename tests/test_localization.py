@@ -10,6 +10,24 @@ from as2_localization.registration import benchmark, match
 
 
 class LocalizationTests(unittest.TestCase):
+    def test_tf_ownership_and_synthetic_scanner(self):
+        from as2_localization.fixture import validate, series
+        pairs = [("map->odom", "slam_toolbox"), ("odom->base_footprint", "offline_adapter")]
+        self.assertEqual(validate("mapping", pairs)["map->odom"], "slam_toolbox")
+        for mode, assignments in (("mapping", pairs+[("map->odom", "amcl")]),
+                                  ("localization", pairs), ("other", pairs)):
+            with self.assertRaises(ValueError):
+                validate(mode, assignments)
+        frames = list(series())
+        self.assertEqual(len(frames), 41)
+        self.assertIsNone(frames[0][1])
+        self.assertGreater(frames[1][1][0], .1)
+        for pose, velocity, scan in frames:
+            self.assertTrue(np.isfinite(scan["ranges"]).all())
+            self.assertEqual(scan["ranges"].shape, (360,))
+        self.assertAlmostEqual(frames[0][2]["ranges"][180], 1.1, places=5)
+        self.assertAlmostEqual(next(series((.4,.2)))[2]["ranges"][180], .7, places=5)
+
     def test_split_pitch_yaw_and_lever_arm(self):
         m = planar(1, 2, math.pi/2) @ transform([0, 0, .6], [0, .5, 0, math.sqrt(.75)])
         flat, body = footprint(m)
