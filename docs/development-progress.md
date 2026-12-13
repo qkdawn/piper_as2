@@ -312,3 +312,22 @@ node --test tests/walk-planner.test.cjs tests/map-viewer.test.mjs
 ~~~
 
 Python 8 + 51、Node 9 通过，失败 0，跳过 0。Chrome 1280、390 宽度及 1024 宽度单文件检查选点、朝向、余量变化、阻塞、路径检查和 JSON 下载。两种平台入口均能进入示例。未连接真机。
+
+### 2026-12-13 停稳段冷启动和网页路径跟踪
+
+按 M2 做同包离线预验证。冻结 145 帧地图，取后续 236 帧中均匀分布的 12 组，每组 6–11 帧。用窗口 IMU 校平、地面估高，按 15 层高度在 ±6 m 和 360° 范围做平移旋转相关搜索，细化竖直结构再做三维 ICP。搜索不使用历史轨迹位置和朝向。重定位后才比较连续定位。匹配阈值是本轮实验设置。当前脚本只验证本场景、此雷达安装方向和静止段，不支持任意尺寸地图。
+
+12/12 组通过匹配筛选，雷达候选 (1.050, 0.718) m，雷达 X 轴方位 78.6°，距中心最大偏离 5.33 cm，匹配残差中位数 2.29 cm。与连续定位中位位置 (0.876, 0.739) m 相差 17.51 cm。候选在占据格。残差和组间重复性不能代表绝对误差，输出 confirmed=false。未用候选替换模拟起点。地图版本和点云哈希不符时网页不展示该报告。跨录包、跨起点、外参和 AMCL 验收仍待完成。
+
+网页只模拟平面运动。对每条边重新做扫掠合法性检查，在每个子步按剩余位置和航向误差更新二维位姿，模拟上限 0.22 m/s、0.85 rad/s，最大子步 20 ms。四足交替动画仅示意，未推演接触动力学。页面隐藏暂停，改点或改余量清除原跟踪状态。选目标后点击“开始行走”。保留已运行的旧服务，当前平台刷新 /lab 后入口指向 http://127.0.0.1:8772/walk 。新启动的平台仍使用同源 /walk。独立回环服务前台用 Ctrl+C 停止。
+
+~~~powershell
+$py = '.\.venv-dds310\Scripts\python.exe'
+& $py -B script/relocalize_walk.py .cache/onboard/paced-e000a9c4eb29 .cache/as2-nav-walk
+& $py -B script/walk-planner.py --export .cache/as2-nav-walk/tracking.html
+& $py -B -m unittest discover -s tests -p 'test_walk*.py'
+node --test tests/walk-planner.test.cjs tests/map-viewer.test.mjs
+& $py -B script/walk-planner.py --serve 8772
+~~~
+
+Python 11 项、Node 11 项通过，失败和跳过均为 0。合成已知位姿、歧义几何、错图、速度限制、跨零转角、非法跳步均已覆盖。Chrome 1280、390 宽度与 1024 单文件均实际选点、暂停、继续、到达 1.462 m 示例终点。运行中改大余量、改到障碍格均取消跟踪。路径页面未请求控制接口。

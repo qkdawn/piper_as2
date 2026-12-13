@@ -128,3 +128,42 @@ const WalkPlan = (() => {
   return {create,kernel,rotation,body,angle,headings};
 })();
 if(typeof module!=="undefined") module.exports=WalkPlan;
+
+// Ideal planar kinematics with bounded proportional position/yaw feedback.
+// Follow individual verified edges so the controller never cuts a corner.
+function walkTracker(planner,path){
+  if(!path.length)throw Error("没有路径");
+  const states=path.map(({i,a})=>{
+    if(!Number.isInteger(i)||!Number.isInteger(a)||!planner.fits(i,a))throw Error("无效位姿");
+    return {xy:planner.world(i),yaw:a*WalkPlan.angle,id:a*planner.n+i};
+  });
+  for(let i=1;i<states.length;i++){
+    if(!planner.neighbors(states[i-1].id).some(([id])=>id===states[i].id))
+      throw Error("路径扫掠检查失败");
+  }
+  const wrap=a=>Math.atan2(Math.sin(a),Math.cos(a));
+  let index=0,xy=states[0].xy.slice(),yaw=states[0].yaw,distance=0,phase=0,elapsed=0;
+  function snapshot(){
+    return {index,xy:xy.slice(),yaw,distance,phase,elapsed,done:index===states.length-1};
+  }
+  function tick(dt){
+    if(!(dt>0&&dt<=.05))throw Error("无效步长");
+    if(index===states.length-1)return snapshot();
+    const target=states[index+1];
+    const dx=target.xy[0]-xy[0],dy=target.xy[1]-xy[1],da=wrap(target.yaw-yaw);
+    const d=Math.hypot(dx,dy),a=Math.abs(da);
+    const step=Math.min(d,dt*Math.min(.22,12*d+.08));
+    const turn=Math.min(a,dt*Math.min(.85,8*a+.15));
+    if(d){xy[0]+=step*dx/d;xy[1]+=step*dy/d;}
+    yaw=wrap(yaw+turn*Math.sign(da));
+    elapsed+=dt;
+    distance+=step;
+    phase+=(step+.3*turn)*Math.PI*2/.28;
+    if(step===d&&turn===a){
+      xy=target.xy.slice();yaw=target.yaw;index++;
+    }
+    return snapshot();
+  }
+  return {snapshot,tick};
+}
+if(typeof module!=="undefined")module.exports.walkTracker=walkTracker;

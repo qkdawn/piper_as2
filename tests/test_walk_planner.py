@@ -37,3 +37,19 @@ class OfflineMapTest(unittest.TestCase):
     def test_allowlist(self):
         self.assertEqual(walk.asset("/walk/../dashboard.py")[0], 404)
         self.assertEqual(walk.asset("/walk")[0], 200)
+
+    def test_replay_bound_to_both_maps(self):
+        import hashlib
+        raw = b"reference"
+        (self.root/"map.ply").write_bytes(raw)
+        data = dict(grid=walk.read_map(self.root)["version"], reference=hashlib.sha256(raw).hexdigest(),
+                    matches=[{}]*12, offline_only=True, xy=[0, 0], prior=[0, 0],
+                    yaw=0, rmse=.025, radius=.03)
+        report = self.root/"relocalization.json"
+        report.write_text(json.dumps(data))
+        self.assertIn("replay", walk.page_data(self.root))
+        for key in ("grid", "reference"):
+            report.write_text(json.dumps({**data, key: "other"}))
+            self.assertNotIn("replay", walk.page_data(self.root))
+        report.write_text(json.dumps({**data, "matches": []}))
+        self.assertNotIn("replay", walk.page_data(self.root))

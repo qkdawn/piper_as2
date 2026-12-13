@@ -65,3 +65,30 @@ test("recorded grid and continuous path samples",{skip:!fs.existsSync(dir+"map.p
     }
   }
 });
+
+test("follow a verified route, respect speeds and stop at goal",()=>{
+  const p=W.create(grid(),.03),route=p.search(center,center+3*41+2,0,1);
+  const sim=W.walkTracker(p,route.path);
+  let s=sim.snapshot();
+  for(let i=0;i<500&&!s.done;i++){
+    const old=s;
+    s=sim.tick(.02);
+    assert(Math.hypot(s.xy[0]-old.xy[0],s.xy[1]-old.xy[1])<=.22*.02+1e-10);
+    assert(Math.abs(s.yaw-old.yaw)<=.85*.02+1e-10);
+  }
+  assert(s.done);
+  assert.deepEqual(s.xy,route.path.at(-1).xy);
+  assert(Math.abs(s.distance-route.length)<1e-9);
+  assert.deepEqual(sim.tick(.02),s);
+});
+
+test("shortest turn across zero and reject unverified jumps",()=>{
+  const p=W.create(grid(),.03);
+  const sim=W.walkTracker(p,[{i:center,a:31},{i:center,a:0}]);
+  assert.throws(()=>sim.tick(.5));
+  for(let i=0;i<30;i++)sim.tick(.02);
+  assert(sim.snapshot().done);
+  assert.equal(sim.snapshot().distance,0);
+  assert.throws(()=>W.walkTracker(p,[{i:center,a:0},{i:center+3,a:0}]));
+  assert.throws(()=>W.walkTracker(p,[]));
+});

@@ -35,11 +35,31 @@ def read_map(folder=MAP):
                 pixels=[v for row in reversed(range(h)) for v in pixels[row*w:(row+1)*w]])
 
 
+def page_data(folder=MAP):
+    grid = read_map(folder)
+    try:
+        report = json.loads((folder/"relocalization.json").read_bytes())
+        ref = hashlib.sha256((folder/"map.ply").read_bytes()).hexdigest()
+        if (report["grid"] != grid["version"] or report["reference"] != ref
+                or not report["offline_only"] or len(report["matches"]) < 9):
+            return grid
+        summary = {key: float(report[key]) for key in ("yaw", "radius", "rmse")}
+        for key in ("xy", "prior"):
+            x, y = report[key]
+            summary[key] = [float(x), float(y)]
+        summary["count"] = len(report["matches"])
+        json.dumps(summary, allow_nan=False)
+        grid["replay"] = summary
+    except (OSError, ValueError, TypeError, KeyError):
+        pass
+    return grid
+
+
 def asset(path):
     name = "index.html" if path in ("/walk", "/walk/") else path.removeprefix("/walk/")
     if name == "data.js":
         try:
-            return 200, JS, ("window.walkMap=" + json.dumps(read_map(), allow_nan=False) + ";").encode()
+            return 200, JS, ("window.walkMap=" + json.dumps(page_data(), allow_nan=False) + ";").encode()
         except (OSError, ValueError, KeyError, TypeError):
             return 422, JS, b""
     if name in FILES:
