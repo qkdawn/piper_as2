@@ -16,6 +16,22 @@ def load(path):
 
 
 class OnboardTests(unittest.TestCase):
+    def test_stream_clocks_and_rollback(self):
+        mod = load('onboard/profile_as2.py')
+        seen = {}
+        mod.observe(seen, 'cloud', 10, 80, 100)
+        mod.observe(seen, 'cloud', 100000010, 1200000080, 100)
+        row = seen['cloud']
+        mod.finish_stream(row)
+        self.assertEqual(row['device_hz'], 10)
+        self.assertEqual(row['payload_bytes'], 200)
+        self.assertEqual(row['elapsed_difference_s'], 1.1)
+        self.assertEqual(row['first_plus_one_s'], 1.2)
+        mod.observe(seen, 'cloud', 10, 1300000080, 100)
+        mod.finish_stream(row)
+        self.assertIsNone(row['elapsed_difference_s'])
+        self.assertIsNone(row['first_plus_one_s'])
+
     def test_workload_peaks_and_system_counters(self):
         mod = load('onboard/profile_as2.py')
         before = dict(t=10, avail=6000*1024, total=7337*1024, cpu=1000, idle=550,

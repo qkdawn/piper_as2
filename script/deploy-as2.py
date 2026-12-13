@@ -95,7 +95,7 @@ mv -T lio ../../ros2_ws/src/fast_lio
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action',choices=['install','status','rollback','record','idle','pair','imu','lio-idle','stage-lio','build-lio','logs','replay'])
+    parser.add_argument('action',choices=['install','status','rollback','record','idle','pair','imu','cloud','lio-idle','stage-lio','build-lio','logs','replay'])
     parser.add_argument('--bag')
     parser.add_argument('--seconds',type=int,default=30)
     a = parser.parse_args()

@@ -15,6 +15,30 @@ HERE = Path(__file__).resolve().parent
 TOPICS = ['/utlidar/cloud_livox_mid360', '/utlidar/imu_livox_mid360']
 
 
+def observe(seen, name, stamp, now, size):
+    row = seen.setdefault(name, dict(start=stamp, first=now, last=stamp, end=now,
+                                    count=0, max_gap_ms=0, max_arrival_gap_ms=0,
+                                    nonincreasing=0, payload_bytes=0, first_plus_one_s=None))
+    row['nonincreasing'] += int(row['count'] > 0 and stamp <= row['last'])
+    row['max_gap_ms'] = max(row['max_gap_ms'], (stamp-row['last'])/1e6)
+    row['max_arrival_gap_ms'] = max(row['max_arrival_gap_ms'], (now-row['end'])/1e6)
+    row['payload_bytes'] += size
+    row.update(count=row['count']+1, last=stamp, end=now)
+    if row['first_plus_one_s'] is None and now-row['first']-(stamp-row['start']) >= 10**9:
+        row['first_plus_one_s'] = (now-row['first'])/1e9
+
+
+def finish_stream(row):
+    wall = (row['end']-row['first'])/1e9
+    sensor = (row['last']-row['start'])/1e9
+    valid = wall > 0 and sensor > 0 and not row['nonincreasing']
+    row['arrival_hz'] = round((row['count']-1)/wall, 2) if wall > 0 else None
+    row['device_hz'] = round((row['count']-1)/sensor, 2) if valid else None
+    row['elapsed_difference_s'] = round(wall-sensor, 6) if valid else None
+    if not valid:
+        row['first_plus_one_s'] = None
+
+
 def sample(group):
     with open('/proc/meminfo') as f:
         mem = {k.rstrip(':'): int(v.split()[0]) for k, v in (line.split(None, 1) for line in f)}
@@ -101,18 +125,26 @@ def profile(mode, seconds, label, command):
     # scheduled stop; early exits fail above, and the DB is checked below.
     if child and child.returncode not in (0, -signal.SIGINT) and not (mode=='record' and child.returncode in (2,130)):
         raise RuntimeError('exit %d, check %s'%(child.returncode,log.name))
+    if mode in ('imu', 'cloud', 'pair'):
+        expected = {'imu', 'cloud'} if mode == 'pair' else {mode}
+        for line in reversed(Path(log.name).read_text().splitlines()):
+            if line.startswith('{') and set(json.loads(line)) == expected:
+                print(line, flush=True)
+                break
+        else:
+            raise RuntimeError('missing stream statistics')
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('mode', choices=['idle','imu','pair','record','lio-idle','replay'])
+    parser.add_argument('mode', choices=['idle','imu','cloud','pair','record','lio-idle','replay'])
     parser.add_argument('--bag')
     parser.add_argument('seconds', type=int, choices=range(5,121), metavar='5..120')
     args = parser.parse_args()
     mode = args.mode
     label = mode+'-'+uuid.uuid4().hex[:12]
     command = None
-    if mode in ('pair','imu'):
+    if mode in ('pair','imu','cloud'):
         command = [sys.executable, '-B', HERE/'receive.py',mode]
     if mode == 'record':
         if shutil.disk_usage('.').free < 3*1024**3 + args.seconds*40*1024**2:
