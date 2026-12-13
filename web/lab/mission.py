@@ -121,11 +121,13 @@ class MissionRunner:
         with self.guard:
             try:
                 op = data["op"]
+                if type(data.get("revision")) is not int:
+                    raise ValueError("导航页面版本过旧，请刷新页面后重新选点")
                 age = time.time()*1000 - number(data["sent_ms"],0,1e15)
                 if not -100 <= age <= 1000 or data.get("run") != self.run:
                     raise ValueError("仿真指令已过期")
-                if type(data.get("revision")) is not int or data["revision"] != self.revision:
-                    raise ValueError("任务已更新，请重试")
+                if data["revision"] != self.revision:
+                    raise ValueError("任务已变化，请确认当前目标后重试")
                 self.action(data)
                 self.revision += 1
                 if op in ("go", "resume"):

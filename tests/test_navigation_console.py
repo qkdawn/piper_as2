@@ -14,6 +14,15 @@ from lab.mission import MissionRunner
 
 
 class NavigationTests(unittest.TestCase):
+    def test_outdated_page_does_not_start_a_simulation(self):
+        with TemporaryDirectory() as folder:
+            runner=MissionRunner(Path(folder))
+            status, reply=runner.request(dict(op="launch",run=None,sent_ms=time.time()*1000))
+            self.assertEqual(status,409)
+            self.assertIn("刷新页面",reply["error"])
+            self.assertIsNone(runner.worker)
+            self.assertEqual(runner.revision,0)
+
     def test_navigation_page_has_no_manual_lease_panel(self):
         with Console(0) as server:
             Thread(target=server.serve_forever,daemon=True).start()
