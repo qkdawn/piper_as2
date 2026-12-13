@@ -35,7 +35,7 @@ def cycle():
             request(8780, "/start", 403, b"")
             request(8780, "/", 302)
             assert request(8780, "/?replay=latest").count(b'aria-disabled="true"') == 3
-            assert json.loads(request(8765, "/api/lab"))["owner"] is None
+            assert json.loads(request(8765, "/api/state"))["active"] is False
             state = json.loads(request(8765, "/api/simulation", data=b'{"op":"start"}'))
             assert state["source"] == "mujoco" and state["valid"]
         finally:
