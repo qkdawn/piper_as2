@@ -465,3 +465,9 @@ https://conda.anaconda.org/robostack-humble/linux-64/ros2-urdfdom-6.0.0-py314h07
 https://conda.anaconda.org/robostack-humble/linux-64/ros2-urdfdom-headers-3.0.0-py314h02e3bbf_29.conda#fda010e3307894ab677aaa10f584031e3fa3785380aa9ebdc191d8029f89532b
 https://conda.anaconda.org/robostack-humble/linux-64/ros2-visualization-msgs-4.9.2-np2py314h53a0733_29.conda#ecf8a57a8046887e5d4e221365263f2393758491f4a4df48cb0fdb14eb6e8e14
 https://conda.anaconda.org/robostack-humble/linux-64/ros2-yaml-cpp-vendor-8.0.2-np2py314h53a0733_29.conda#92ff8802ce83ab0d7730dcf164031701aafd8fd67410a4bee0ebd0081b5ae9e2
+https://conda.anaconda.org/robostack-humble/linux-64/ros-humble-nav2-controller-1.1.20-hb0f4dca_29.conda#f7607747d105bf418c500213eb797d65cd7e32baeeb8ce10461e73f7e08f6906
+https://conda.anaconda.org/robostack-humble/linux-64/ros-humble-nav2-regulated-pure-pursuit-controller-1.1.20-hb0f4dca_29.conda#e819f690b25a86d5a2164c11f5220014da8cda3d16f6b1bc9b53384fae2c5222
+https://conda.anaconda.org/robostack-humble/linux-64/ros2-nav2-controller-1.1.20-np2py314h53a0733_29.conda#58f5a626fa86d9e8582b2ebc5f848d9db84a6d6cc68bce1674873515c3a842d4
+https://conda.anaconda.org/robostack-humble/linux-64/ros2-nav2-regulated-pure-pursuit-controller-1.1.20-np2py314h53a0733_29.conda#5dc6058952ad96f8bdf3e4f804b9aa103207487e029e2328fa899eca0be88d69
+https://conda.anaconda.org/robostack-humble/linux-64/ros2-nav-2d-msgs-1.1.20-np2py314h53a0733_29.conda#faf801bdac072d98134361f6802bed756987f45c81cbe8a46cc70e8ee3ac34b1
+https://conda.anaconda.org/robostack-humble/linux-64/ros2-nav-2d-utils-1.1.20-np2py314h53a0733_29.conda#6cf94f7636336506b92d76de8cf77e097f577254b92405e0d3cde67e48ab9b3d

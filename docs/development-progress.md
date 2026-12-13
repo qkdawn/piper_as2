@@ -163,3 +163,7 @@ WebRTC 环境中 `script/test-offline-demo.py` 连续两次启动、拒绝真机
 ## 浏览器断线复测
 
 汇总测试入口提交 `81ef401`。另用 `script/test-lab.py` 仅中断操作页对 /api/lab 的请求，保持第二观察页在线。原页面提示状态过期，第二页显示控制权空闲。恢复请求后操作页回到观察模式，未自动拿回授权。未改动系统网络。
+
+## 仿真导航 1 · MuJoCo 场景
+
+从 `6f8312d` 继续。保留现有四足落地实验，另建有质量、惯性、速度伺服和碰撞的平面底盘代理。半径 0.49 m 为测试参数，地图初始未知。180 束由 mj_multiRay 实测，里程计由速度计和陀螺积分。Humble 锁增加 Nav2 Controller 与 Regulated Pure Pursuit，WSL 同一 Python 环境加载 MuJoCo Core 4.1.0。按 `python3 ros2_ws/prepare.py --fetch` 在项目内缓存。独立物理测试 4 项通过，建图巡回约 18.05 m，接触 0，另测动态箱体会碰撞。

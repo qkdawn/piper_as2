@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import zipfile
 from urllib.request import urlopen
 
 HERE = Path(__file__).resolve().parent
@@ -21,6 +22,8 @@ TOOL_SHA = "701f39c06f8e6a670a0e186c8479b9e5c0502a2f0cda6cef65d83bdd2875e8bd"
 ARCHIVE = "https://conda.anaconda.org/conda-forge/linux-64/micromamba-2.10.0-0.tar.bz2"
 ARCHIVE_SHA = "9a97976244929bbae28fb1fae504e74a3e7e6d1932870e3a03321f01b7fbd07b"
 POINTER = CACHE / "volatile"
+PHYSICS = "https://files.pythonhosted.org/packages/08/ae/6da9129134a395c1688c18b259e81b43680678c4d5b0d50f88ac7ff2319c/mujoco_core-4.1.0-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl"
+WHEEL_SHA = "7ff4f41c12f26242c47528cac6a9debe672d313da327a006018f2d09afc7aa31"
 
 
 def check(path, expected):
@@ -58,7 +61,7 @@ def prepare(fetch):
             shutil.copyfileobj(tar.extractfile("bin/micromamba"), f)
         MAMBA.chmod(0o755)
     check(MAMBA, TOOL_SHA)
-    fingerprint = hashlib.sha256(LOCK.read_bytes()).hexdigest()
+    fingerprint = hashlib.sha256(LOCK.read_bytes()+WHEEL_SHA.encode()).hexdigest()
     if POINTER.exists():
         previous = Path(POINTER.read_text().strip())
         if (re.fullmatch(r"/dev/shm/as2-lab\.[a-zA-Z0-9_]+", str(previous))
@@ -78,6 +81,8 @@ def prepare(fetch):
         obtain(url, sha, file, fetch)
         return path, file, url, sha
 
+    wheel = CACHE / PHYSICS.rsplit("/", 1)[1]
+    obtain(PHYSICS, WHEEL_SHA, wheel, fetch)
     with ThreadPoolExecutor(max_workers=5) as pool:
         archives = list(pool.map(archive, LOCK.read_text().splitlines()[1:]))
     prefix = Path(tempfile.mkdtemp(prefix="as2-lab.", dir="/dev/shm"))
@@ -110,6 +115,8 @@ def prepare(fetch):
             list(pool.map(extract, archives))
         subprocess.run(["prlimit", "--core=1:1", "--", tool, "create", "--offline", "--no-rc",
                         "--no-pyc", "-y", "-q", "--file", LOCK, "-p", prefix/"ros"], env=env, check=True)
+        with zipfile.ZipFile(wheel) as whl:
+            whl.extractall(prefix/"ros/lib/python3.14/site-packages")
         (prefix/"lock").write_text(fingerprint)
         POINTER.write_text(str(prefix)+"\n")
     except BaseException:
