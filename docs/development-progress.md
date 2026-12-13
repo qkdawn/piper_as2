@@ -216,3 +216,22 @@ WebRTC 环境中 `script/test-offline-demo.py` 连续两次启动、拒绝真机
 probe02 两路设备时间均单调且无超阈值间隔，累计差仍约 11 s。下一步在同一时基下比较单流、双流只接收与双流写盘，记录源端、接收端和写盘时间。标定、连续移动建图和独立重定位仍待验收。
 
 本机工作区回归通过 153 项，失败 0 项，跳过 1 项（WebRTC 环境 111 通过、1 跳过，DDS 独立 11 通过，Node 两个测试文件 31 通过）。C 盘空间不足时本次仅将测试进程 TEMP 和 TMP 指向 D 盘项目 .cache。控制台转发测试依赖工作区中尚未提交的新版控制接口。
+
+## 2026-12-13 · B2–B4 / M2 离线对齐、局部建图与定位
+
+在 .venv-dds310 中固定 scipy 1.13.1。工作目录为仓库根目录，输出目录必须尚不存在。
+
+```powershell
+$py = '.\.venv-dds310\Scripts\python.exe'
+& $py -B script/prepare-lio.py .cache/onboard/probe02 --trim-edges --output .cache/probe02-aligned
+& $py -B script/local-map.py .cache/onboard/probe02 .cache/as2-map --train 12
+& $py -B script/local-map.py .cache/onboard/probe02 .cache/as2-relocalize --reference .cache/as2-map
+```
+
+第一条生成按设备时间合并的独立 rosbag2。未指定裁剪参数时仍要求整包连续。第二、三条从原始录包使用相同的时间窗口，输出 map.ply 和 trajectory.json。第三条是同包重载检查。另一个同坐标系、起点靠近地图原点的录包可替换第三条的输入。这里只做局部配准，无法从未知初始位置全局定位。
+
+probe02 第一帧缺少起点前 IMU，保留第 2 至 82 帧和全部 1651 条 IMU。逐条比对 1732 条 CDR 的 SHA-256 均一致，输出时间非递减。每帧取逐点时间起点最近的 IMU，同一对消息的设备时间差中位数为 1.531 ms，录包到达时间差中位数为 445.678 ms。时间差包括扫描形成过程，不能当作固定传感器偏移。最大 IMU 间隔 5.133 ms。probe01 因内部断档拒绝导出。对齐解决离线配对，实时变慢仍需[机载对照](as2-sensors/onboard.md)。
+
+三维参考地图由前 12 帧生成，4 cm 体素、0.35 至 15 m 距离筛选，第一帧雷达为原点。地图 20055 点。固定地图后其余 69 帧局部 ICP 内点残差 RMSE 中位数 9.12 mm，估计最大位移 2.66 mm。重新读取地图后同包 81 帧全部配准，地图摘要不变。仅验证近静止局部一致性，残差不代表绝对精度。IMU 用于检查覆盖，未做惯导融合、运动去畸变或外参标定。真实移动轨迹与独立重定位仍未验收。输出仅限离线分析，不作为导航输入。
+
+工作区测试通过 159 项（WebRTC 112、DDS 13、Node 34），失败 0，跳过 1。包含时间回退、内部断档、首尾裁剪、冻结地图和不重叠点云拒绝。

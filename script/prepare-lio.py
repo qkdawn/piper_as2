@@ -11,5 +11,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--trim-edges", action="store_true",
+                        help="allow only boundary scans without full IMU coverage to be removed")
     args = parser.parse_args()
-    print(json.dumps(prepare(args.folder, args.output)))
+    try:
+        print(json.dumps(prepare(args.folder, args.output, trim_edges=args.trim_edges)))
+    except ValueError as exc:
+        parser.error(str(exc))

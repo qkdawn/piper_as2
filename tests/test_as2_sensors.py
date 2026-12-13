@@ -25,6 +25,29 @@ from sensors.adapters import BridgeSource, RECORDABLE
 
 
 class SensorTests(unittest.TestCase):
+    def test_local_registration_and_wrong_map(self):
+        import numpy as np
+        from sensors.local_map import build
+        cloud = np.random.default_rng(1).uniform(-1, 1, (1200, 3))
+        model, poses = build([(1, cloud), (2, cloud), (3, cloud - [.02, 0, 0])], 2)
+        self.assertGreater(len(model), 100)
+        self.assertEqual(poses[-1]["stage"], "localize")
+        self.assertAlmostEqual(poses[-1]["map_T_sensor"][0][3], .02, places=3)
+        frozen, localized = build([(4, cloud - [.01, 0, 0])], 0, model)
+        np.testing.assert_array_equal(frozen, model)
+        self.assertAlmostEqual(localized[0]["map_T_sensor"][0][3], .01, places=3)
+        with self.assertRaisesRegex(ValueError, "overlap"):
+            build([(1, cloud), (2, cloud), (3, cloud + 10)], 2)
+
+    def test_trim_rejects_interior_holes(self):
+        from sensors.lio import aligned_window
+        frames = [dict(index=i, imu_covered=i != 2) for i in (1, 2, 3)]
+        with self.assertRaisesRegex(ValueError, "coverage"):
+            aligned_window({"cloud": {"frames": frames}})
+        frames[1]["imu_covered"] = True
+        with self.assertRaisesRegex(ValueError, "device_gap"):
+            aligned_window({"cloud": {"frames": frames}, "issues": [{"reasons": ["device_gap"]}]})
+
     def test_lio_cdr_export_and_incomplete_rejection(self):
         import tempfile
         import numpy as np
@@ -44,11 +67,11 @@ class SensorTests(unittest.TestCase):
                 inputs = []
                 with Writer(src, version=8) as bag:
                     channels = {k: bag.add_connection(k, v[1], typestore=ROS) for k, v in PAIR.items()}
-                    for ms in range(0, 41, 10):
+                    for ms in range(0, 61, 10):
                         h = T["std_msgs/msg/Header"](T["builtin_interfaces/msg/Time"](1, ms*10**6), "lidar")
                         imu = T[PAIR[IMU_TOPIC][1]](h, quat, np.zeros(9), xyz, np.zeros(9), xyz, np.zeros(9))
                         items = [] if missing and ms == 0 else [(IMU_TOPIC, imu)]
-                        if ms in (0, 20):
+                        if ms in (0, 20, 40):
                             raw = b"".join(struct.pack("<ffffHd", 1, 2, 3, 1, 127, 1+t*.001)
                                            for t in (ms, ms+15))
                             cloud = T[PAIR[CLOUD_TOPIC][1]](h, 1, 2, fields, False, 26, 52,
@@ -57,11 +80,18 @@ class SensorTests(unittest.TestCase):
                         for topic, msg in items:
                             data = ROS.serialize_cdr(msg, PAIR[topic][1])
                             inputs.append((PAIR[topic][0], 10**9+ms*10**6, bytes(data)))
-                            bag.write(channels[topic], 5*10**9+ms*10**6, data)
+                            delay = 30 if topic == IMU_TOPIC else 0
+                            bag.write(channels[topic], 5*10**9+(ms+delay)*10**6, data)
                 if missing:
                     with self.assertRaisesRegex(ValueError, "incomplete"):
                         prepare(src, dst)
                     self.assertFalse(dst.exists())
+                    trimmed = Path(tmp) / "trimmed"
+                    result = prepare(src, trimmed, trim_edges=True)
+                    self.assertEqual(result["window"]["dropped"], 1)
+                    with Reader(trimmed) as bag:
+                        retained = [(c.topic, t, bytes(r)) for c, t, r in bag.messages()]
+                        self.assertEqual(retained, inputs[1:])
                 else:
                     self.assertEqual(prepare(src, dst)["max_ring"], 127)
                     with Reader(dst) as bag:
