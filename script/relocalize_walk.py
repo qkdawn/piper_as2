@@ -66,10 +66,10 @@ def hypotheses(model, points):
     return unique
 
 
-def solve(model, tree, scan, accel):
+def cold_seed(model, tree, scan, accel):
     rotation, height, leveled = level_scan(scan, accel)
     first, second = hypotheses(model, leveled)
-    score, deg, x, y, rot = first
+    _, deg, x, y, _ = first
     # Refine on vertical structure only. Ground and ceiling dominate ordinary ICP.
     feature = leveled[(leveled[:, 2] > .10) & (leveled[:, 2] < 3.1)]
     if len(feature) < 100:
@@ -93,10 +93,29 @@ def solve(model, tree, scan, accel):
     pose = np.eye(4)
     pose[:3, :3] = rot @ rotation
     pose[:3, 3] = [x, y, height]
+    return pose, first, second
+
+
+def solve(model, tree, scan, accel):
+    pose, first, second = cold_seed(model, tree, scan, accel)
+    score, deg = first[:2]
     pose, rmse, overlap = register(scan, tree, pose, iterations=100)
     if overlap < .90 or rmse > .035:
         raise ValueError("weak match")
-    return dict(xy=pose[:2, 3].tolist(), yaw=float(np.arctan2(pose[1, 0], pose[0, 0])),
+    # Probe local ambiguity without looking at the previous trajectory.
+    alternatives = []
+    for axis in (0, 1):
+        for offset in (-.15, .15):
+            initial = pose.copy()
+            initial[axis, 3] += offset
+            try:
+                other, error, support = register(scan, tree, initial, iterations=100)
+            except ValueError:
+                continue
+            if support >= .90 and error <= .035:
+                alternatives.append(float(np.linalg.norm(other[:2, 3]-pose[:2, 3])))
+    return dict(restart_shift_m=max(alternatives, default=None), restarts=len(alternatives),
+                xy=pose[:2, 3].tolist(), yaw=float(np.arctan2(pose[1, 0], pose[0, 0])),
                 rmse=rmse, overlap=overlap, seed=[first[2], first[3], deg], runner_ratio=second[0]/score)
 
 
@@ -163,6 +182,16 @@ def run(bag, folder):
                   yaw=heading, radius=spread, angle=angle, matches=matches, failures=failures,
                   rmse=np.median([m["rmse"] for m in matches]), offline_only=True)
     result["disagreement_m"] = float(np.linalg.norm(center-prior))
+    # Diagnostic flags only. One grid cell is the review threshold, not an accuracy claim.
+    ix, iy = np.floor((center-grid["origin"])/grid["resolution"]).astype(int)
+    result["blocks"] = ["missing_base_extrinsic"]
+    if not (0 <= ix < grid["width"] and 0 <= iy < grid["height"]
+            and grid["pixels"][iy*grid["width"]+ix] == 254):
+        result["blocks"].append("nonfree_sensor_projection")
+    if result["disagreement_m"] > grid["resolution"]:
+        result["blocks"].append("trajectory_disagreement")
+    if any(m["restart_shift_m"] is None or m["restart_shift_m"] > grid["resolution"] for m in matches):
+        result["blocks"].append("unstable_local_registration")
     result["confirmed"] = False
     target = folder/"relocalization.json"
     target.with_suffix(".tmp").write_text(json.dumps(result, allow_nan=False, indent=2))
