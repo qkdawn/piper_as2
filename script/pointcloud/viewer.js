@@ -27,7 +27,8 @@ async function readLocalMap(buffer, meta) {
   const n = meta.map_points;
   const header = new TextEncoder().encode("ply\nformat binary_little_endian 1.0\nelement vertex " +
     n + "\nproperty float x\nproperty float y\nproperty float z\nend_header\n");
-  const lio = meta.method === "fast_lio";
+  const hybrid = meta.method === "fast_lio_icp";
+  const lio = meta.method === "fast_lio" || hybrid;
   if ((!lio && meta.method !== "local_3d_icp") || !Number.isSafeInteger(n) || n < 1 ||
       buffer.byteLength !== header.length + 12*n ||
       !header.every((v,i) => v === new Uint8Array(buffer,0,header.length)[i])) {
@@ -40,7 +41,8 @@ async function readLocalMap(buffer, meta) {
   const poses = meta.poses;
   if (!points.every(Number.isFinite) || !Array.isArray(poses) || !poses.length ||
       !Number.isInteger(meta.map_scans) || meta.map_scans < 0 ||
-      (lio ? meta.map_scans !== poses.length : meta.map_scans >= poses.length) ||
+      (lio && !hybrid ? meta.map_scans !== poses.length : meta.map_scans >= poses.length) ||
+      (hybrid && !meta.map_scans) ||
       meta.localized !== poses.length-meta.map_scans) throw Error("地图或轨迹计数无效");
   poses.forEach((p,i) => {
     const m = p.map_T_sensor;
@@ -241,7 +243,7 @@ function start() {
     const t = (p.stamp_ns-poses[0].stamp_ns)/1e9;
     byId("progress").textContent = (index+1)+" / "+poses.length+" 帧 · "+t.toFixed(2)+" s";
     const stage = p.stage === "map" ? "建图" : "定位";
-    const quality = lio ? "FAST-LIO · 机体估计位姿" : p.rmse_m === null ? "参考原点" :
+    const quality = lio && p.stage === "map" ? "FAST-LIO · 机体估计位姿" : p.rmse_m === null ? "参考原点" :
       "残差 "+(p.rmse_m*1000).toFixed(2)+" mm · 重叠率 "+(p.overlap*100).toFixed(2)+"%";
     byId("metrics").textContent = stage+" · "+quality+" ｜ XYZ ("+
       [x,y,z].map(v => v.toFixed(2)).join(", ")+") mm";
@@ -291,7 +293,12 @@ function start() {
       byId("return").hidden = Boolean(window.embeddedMap);
       slider.max = poses.length-1;
       topic.textContent = lio ? "青色轨迹为机体估计位置 · 未验证闭环" : "青色标记为雷达位置 · 轨迹按真实比例显示";
-      stats.textContent = pointCount.toLocaleString()+(lio ? " 点 · FAST-LIO" : " 点 · 局部 ICP");
+      if (local.lio && poses.at(-1).stage === "localize") {
+        topic.textContent = "移动段建图 · 停稳后逐帧匹配冻结地图 · 未验证闭环";
+        stats.textContent = pointCount.toLocaleString()+" 点 · FAST-LIO + ICP";
+      } else {
+        stats.textContent = pointCount.toLocaleString()+(lio ? " 点 · FAST-LIO" : " 点 · 局部 ICP");
+      }
       distance = lio ? 12 : 8;
       byId("slice").hidden = !lio;
       slice(lio);

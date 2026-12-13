@@ -268,3 +268,27 @@ $py = '.\.venv-dds310\Scripts\python.exe'
 ```
 
 本机工作区回归 WebRTC 117 通过、1 跳过，DDS 15 通过，Node 38 通过。Chrome 1240 和 390 像素宽度验证轨迹、播放、隐藏顶面和重置。采集结束后已检查机载任务锁空闲。
+
+## 2026-12-13 · M2 停稳段修正与二维栅格
+
+使用 paced-e000a9c4eb29 原始录包、第一次 FAST-LIO 的 381 个位姿与注册点云和此前选定的 145 帧移动段。全部在电脑离线处理。未部署实时定位算法。
+
+- 每五帧留出第三帧，共 29 帧。跨帧重配准使留出误差上升，保留原移动段位姿。用训练帧拟合地面，3.5 cm 体素加 5 cm 稀疏补点，每个体素至少两帧独立观测。留出帧点到地图最近距离中位数从 23.82 降到 18.20 mm，P90 从 35.46 降到 32.23 mm，5 cm 内占比从 96.62% 到 96.84%。改善包含地图密度增加的贡献，无外部真值。
+- 最终使用全部 145 帧建图。基于既有移动段终点划分停稳段，以 IMU 窗口检查静止，用每帧实际点云在冻结地图做近邻 ICP。236 帧均通过，7 帧使用粗地图或前帧初值重试。没有以常数覆盖位置。相同时间戳对齐的距首个静止位置最大偏离由 2.807 m 降至 0.0441 m。前 3 帧未进入 FAST-LIO 注册。结果受初始位姿与未标定的雷达外参限制。
+- 地图坐标以拟合地面为 z=0。栅格 5 cm，地面容差 5.5 cm，障碍物范围 0.10 至 1.20 m，同一高度层至少三帧命中。近机体 70 cm 内低于 25 cm 的低矮回波按不确定证据处理，无法排除漏检。未做机体轮廓膨胀或动态避障。145 帧估计路径有 6 帧落入占据格、5 帧落在未知格，保留冲突，未按历史轨迹强行清空。现场需核对终点附近障碍、外参、闭环及独立起点重定位。
+- Nav2 trinary 采用 0、127、254。灰度 205 在本配置下被误读为空闲。ROS 2 Humble 独立回环 map_server 加载后核对尺寸、原点、分辨率与全部 17200 格通过。文件用于离线验证，未启用控制或下发路径。
+
+在仓库根目录复现，使用新的输出目录。preview_walk_grid.py 使用 Windows 微软雅黑。ROS 检查在专用 Humble 环境运行，ROS_LOCALHOST_ONLY=1 且 ROS_DOMAIN_ID=74。
+
+```powershell
+$py = '.\.venv-dds310\Scripts\python.exe'
+$out = '.cache/as2-nav-walk'
+& $py -B script/refine_walk.py .cache/onboard/paced-e000a9c4eb29 .cache/paced-e000a9c4eb29-36ea9cf4 .cache/as2-walk $out
+& $py -B script/walk_grid.py $out
+& $py -B script/preview_walk_grid.py $out
+& $py -B script/export-map-viewer.py $out "$out/preview.html"
+& $py -B -m unittest discover -s tests -p test_walk.py
+node --test tests/map-viewer.test.mjs
+```
+
+本轮新增及相关测试 Python 4 项，Node 4 项通过。Chrome 1240 和 390 宽度复测。ROS 校验入口 ros2_ws/check_walk_grid.py 接收输出目录参数。

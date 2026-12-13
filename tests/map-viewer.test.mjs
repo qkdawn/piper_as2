@@ -39,3 +39,11 @@ test("FAST-LIO mapping frames need no invented ICP residual", async () => {
   meta.poses[1].stage = "localize";
   await assert.rejects(read(buf,meta),/定位帧/);
 });
+test("hybrid replay separates mapping poses and localized scans", async () => {
+  const [buf,meta] = await fixture();
+  Object.assign(meta,{method:"fast_lio_icp",map_scans:1,localized:1});
+  Object.assign(meta.poses[0],{stage:"map",rmse_m:null,overlap:null});
+  assert.equal((await read(buf,meta)).lio,true);
+  meta.poses[1].rmse_m = null;
+  await assert.rejects(read(buf,meta), /定位帧/);
+});
