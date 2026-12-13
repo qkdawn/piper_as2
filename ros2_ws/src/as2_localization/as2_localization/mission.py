@@ -284,10 +284,10 @@ class Mission(Trial):
                    contacts=self.plant.contacts, goal=self.goal, cmd=self.vel, walls=WALLS, radius=RADIUS,
                    uncertainty=math.sqrt(max(self.pose.covariance[0],self.pose.covariance[7])) if self.pose else None)
         emit(**out, **self.dirty)
-        self.dirty.clear()
+        self.dirty = {}
         return out
 
-    def loop(self, children, inbox, demo):
+    def loop(self, children, inbox, demo, survey_frames):
         begin = time.monotonic()
         surveyed = None
         recording = []
@@ -329,8 +329,9 @@ class Mission(Trial):
             if self.iteration%2==0 or self.dirty:
                 layers = self.dirty
                 frame = self.report()
-                if demo and not self.mapping:
-                    recording.append({**layers, **frame})
+                if demo:
+                    frames = survey_frames if self.mapping else recording
+                    frames.append({**layers, **frame})
                 if self.phase == "ready":
                     if not self.saved_seed:
                         self.saved_seed = True
@@ -343,7 +344,8 @@ class Mission(Trial):
                     if (self.phase!="arrived" or math.dist(self.plant.d.qpos[:2],self.goal[:2])>.28
                             or math.cos(heading)<math.cos(.22) or self.plant.travel<5.1):
                         raise RuntimeError(f"trial failed: {self.phase} {self.note} at {self.position()}")
-                    publish_result(self.work,"demo.json",dict(id=revision(self.work), frames=recording))
+                    publish_result(self.work,"demo.json",dict(id=revision(self.work), survey=survey_frames,
+                                                               frames=recording))
                     return True
             if demo and (self.iteration>750 or time.monotonic()-begin>90):
                 raise RuntimeError("demo timeout")
@@ -366,13 +368,14 @@ def main():
         mapped = previous["scene"]==SCENE and previous["id"]==revision(work)
     except (KeyError, ValueError, OSError):
         mapped = False
+    survey_frames = []
     rclpy.init()
     try:
         for mapping in ([True,False] if args.rebuild or not mapped else [False]):
             node = Mission(mapping,work)
             try:
                 with services(node.mode,work,configure) as children:
-                    if not node.loop(children,inbox,args.demo):
+                    if not node.loop(children,inbox,args.demo,survey_frames):
                         return
             finally:
                 node.destroy_node()

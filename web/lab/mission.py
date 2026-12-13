@@ -74,7 +74,7 @@ class MissionRunner:
                     continue
                 packet = json.loads(line[4:])
                 with self.guard:
-                    if self.frame["phase"] == "mapping" and packet["phase"] != "mapping":
+                    if (self.frame["phase"] == "mapping") != (packet["phase"] == "mapping"):
                         self.frame = {}
                     self.frame.update(packet)
                     self.last = time.monotonic()
