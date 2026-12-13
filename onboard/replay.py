@@ -1,0 +1,133 @@
+"""Local-only FAST-LIO smoke test. Read a bounded Foxy bag, never publish on the robot domain."""
+import json
+import math
+import os
+from pathlib import Path
+import re
+import signal
+import sqlite3
+import struct
+import subprocess
+import sys
+import time
+
+import numpy as np
+import rclpy
+from rclpy.serialization import deserialize_message
+from sensor_msgs.msg import PointCloud2, Imu
+from nav_msgs.msg import Odometry
+from profile_as2 import TOPICS
+
+BIN = 'ros2_ws/install/fast_lio/lib/fast_lio/fastlio_mapping'
+PARAMS = 'ros2_ws/src/fast_lio/config/jt128.yaml'
+
+
+def check(db):
+    streams = {name:[] for name in TOPICS}
+    sql = 'SELECT m.id,t.name,t.type,m.data FROM messages m JOIN topics t ON m.topic_id=t.id ORDER BY m.id'
+    for idx,key,kind,raw in db.execute(sql):
+        if key not in streams or raw[:2] != b'\x00\x01':
+            raise ValueError('unexpected input')
+        sec,ns = struct.unpack_from('<iI',raw,4)
+        if sec<0 or ns>=10**9:
+            raise ValueError('invalid clock')
+        stamp = sec*10**9+ns
+        rows = streams[key]
+        cloud = key == TOPICS[0]
+        if rows and not 0 < stamp-rows[-1][0] <= (150000000 if cloud else 20000000):
+            raise ValueError('gap or backward device clock')
+        tp = PointCloud2 if cloud else Imu
+        if kind!='sensor_msgs/msg/'+tp.__name__:
+            raise ValueError('unexpected sensor type')
+        msg = deserialize_message(raw,tp)
+        if msg.header.frame_id!='hesai_lidar':
+            raise ValueError('unrecognized sensor frame')
+        end = stamp
+        if cloud:
+            fields = {f.name:f for f in msg.fields}
+            if msg.is_bigendian or not msg.width or not msg.height or msg.row_step<msg.width*msg.point_step:
+                raise ValueError('unsupported layout')
+            for name,code in dict(x=7,y=7,z=7,intensity=7,ring=4,timestamp=8).items():
+                f=fields[name]
+                if f.datatype!=code or f.count!=1 or f.offset+{4:2,7:4,8:8}[code]>msg.point_step:
+                    raise ValueError('unexpected '+name)
+            def field(name,dtype):
+                return np.ndarray((msg.height,msg.width),dtype=dtype,buffer=msg.data,
+                                  offset=fields[name].offset,strides=(msg.row_step,msg.point_step)).ravel()
+            stamps = field('timestamp','<f8')
+            if (not np.isfinite(stamps).all() or np.any(np.diff(stamps)<0)
+                    or field('ring','<u2').max()!=127 or abs(stamps[0]*1e9-stamp)>1000000
+                    or not 0 < stamps[-1]-stamps[0] < .15):
+                raise ValueError('not the expected 128-ring timing layout')
+            end=round(stamps[-1]*1e9)
+        else:
+            for v in [msg.angular_velocity,msg.linear_acceleration]:
+                if not all(map(math.isfinite,(v.x,v.y,v.z))):
+                    raise ValueError('invalid IMU')
+        rows.append((stamp,key,idx,end))
+    imu=streams[TOPICS[1]]
+    if len(imu)<100:
+        raise ValueError('insufficient IMU')
+    clouds=[r for r in streams[TOPICS[0]] if imu[0][0]<r[0] and r[3]<imu[-1][0]]
+    if len(clouds)<30:
+        raise ValueError('insufficient fully covered scans')
+    print(json.dumps(dict(covered=len(clouds),total=len(streams[TOPICS[0]]),imu=len(imu))),flush=True)
+    return sorted(imu+clouds)
+
+
+def run(db,events):
+    rclpy.init()
+    node=rclpy.create_node('as2_isolated_replay',enable_rosout=False,start_parameter_services=False)
+    pubs={TOPICS[0]:node.create_publisher(PointCloud2,'/lidar_points',5),
+          TOPICS[1]:node.create_publisher(Imu,'/lidar_imu',256)}
+    poses=[]
+    def receive(msg):
+        pos=msg.pose.pose.position
+        poses.append([pos.x,pos.y,pos.z])
+    node.create_subscription(Odometry,'/Odometry',receive,100)
+    proc=subprocess.Popen([BIN,'--ros-args','--params-file',PARAMS],
+                          env=dict(os.environ,AS2_REPLAY_ONLY='1'))
+    try:
+        until=time.monotonic()+8
+        while not all(node.count_subscribers(t) for t in ('/lidar_points','/lidar_imu')):
+            if proc.poll()!=None or time.monotonic()>until:
+                raise RuntimeError('FAST-LIO unavailable')
+            rclpy.spin_once(node,timeout_sec=.05)
+        start=time.monotonic()+.3
+        for stamp,key,idx,_ in events:
+            raw=db.execute('SELECT data FROM messages WHERE id=?',(idx,)).fetchone()[0]
+            target=start+(stamp-events[0][0])*1e-9
+            while time.monotonic()<target:
+                rclpy.spin_once(node,timeout_sec=max(0.,target-time.monotonic()))
+            pubs[key].publish(raw)
+        until=time.monotonic()+1.0
+        while time.monotonic()<until:
+            rclpy.spin_once(node,timeout_sec=.05)
+        if not poses or not np.isfinite(poses).all() or proc.poll()!=None:
+            raise RuntimeError('no usable odometry')
+        print(json.dumps(dict(odom=len(poses),last_xyz=poses[-1],calibrated=False)),flush=True)
+    finally:
+        if proc.poll() is None:
+            proc.send_signal(signal.SIGINT)
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+        node.destroy_node()
+        rclpy.shutdown()
+
+
+if __name__=='__main__':
+    if (os.environ.get('ROS_DOMAIN_ID')!='74' or os.environ.get('ROS_LOCALHOST_ONLY')!='0'
+            or 'name="lo"' not in os.environ.get('CYCLONEDDS_URI','')):
+        raise SystemExit('requires isolated loopback domain 74')
+    name=sys.argv[1]
+    if not re.fullmatch('record-[0-9a-f]{12}|probe02',name):
+        raise SystemExit('unexpected bag name')
+    folder=Path('recordings')/name
+    if not (folder/'metadata.yaml').is_file():
+        raise SystemExit('incomplete recording')
+    file,=folder.glob('*.db3')
+    with sqlite3.connect(file.resolve().as_uri()+'?mode=ro&immutable=1',uri=True) as db:
+        run(db,check(db))
