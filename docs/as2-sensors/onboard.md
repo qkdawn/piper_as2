@@ -22,7 +22,7 @@ $tool = 'script/deploy-as2.py'
 ```
 
 - `idle` 测系统基线，`imu` 仅收 IMU，`pair` 同收点云和 IMU，`record` 使用 Foxy rosbag2，`lio-idle` 仅初始化 FAST-LIO。计时范围 5 至 120 秒。机载端有互斥锁，避免本工具同时启用多份读端。
-- 真机接收只读取域 0 下的 `/utlidar/cloud_livox_mid360` 和 `/utlidar/imu_livox_mid360`。IMU 订阅队列深度 256，点云 5。脚本会校验 CycloneDDS 0.10.2。录制按收到时间写入原始 CDR，定时发送 SIGINT 停止录制，检查 SQLite 和元数据计数是否一致。
+- 原有双流模式只读取域 0 下的 `/utlidar/cloud_livox_mid360` 和 `/utlidar/imu_livox_mid360`。IMU 订阅队列深度 256，点云 5。脚本会校验 CycloneDDS 0.10.2。录制按收到时间写入原始 CDR，定时发送 SIGINT 停止录制，检查 SQLite 和元数据计数是否一致。
 - `replay` 只用独立域 74，CycloneDDS 绑定 `lo`，关闭组播，发现地址仅 127.0.0.1。Foxy 的 `ROS_LOCALHOST_ONLY=1` 会注入冲突的旧版接口选择器，故由 CycloneDDS 明确指定。程序只在本机回放两个传感器话题并检查里程计。没有运动命令接口。
 - 读取原包前先检查消息类型和帧名，逐帧检查字段、线号、逐点时间及 IMU 有限值。点云设备间隔大于 150 ms 或 IMU 大于 20 ms 拒绝回放。边界上没有被 IMU 覆盖的扫描不参与，原包不变。按设备时间排序、定速重放。这项测试不验证在线时延。使用 128 线示例参数是为了压测，没有据此认定硬件型号、确认外参或标定精度。
 - 机载 `logs/<标签>.json` 保留采样和汇总，`logs/<标签>.log` 保留程序输出及里程计数。原包保存在 `recordings/`，不会自动上传。录制前检查空间，运行时若系统可用内存低于 1.5 GiB 或可用磁盘低于 3 GiB，终止本次测试。没有自动清理原包的任务。
@@ -87,3 +87,22 @@ arm 只准备一次 120 秒录制。SSH 心跳已建立且提示 ARMED 后，连
 移动录包有 26 个扫描间隔超过 450 ms，最大 600.115 ms。每五帧写盘后的间隔分布较长。独立写盘后的静止测试最大 300.18 ms。场景和载荷不同，尚需移动复测。没有证实主控的物理带宽上限。累计跨度差不能代替端到端延迟。
 
 隔离回放对 paced 文件名使用单独的实验入口，检查扫描间隔上限 650 ms 并记录超过 450 ms 的次数，IMU 仍限 20 ms。原始全帧保持 150 ms。此放宽仅供分析降采样录包，不能用于判断全帧连续性。回放上限 180 秒，输出 maps 目录内的注册点云和 poses.json。所有现场数据留在设备和本地缓存中。
+
+## 机体状态联合录制（本地开发版，尚未部署）
+
+先用 `script/deploy-as2.py inspect-sensors` 只读检查固定 SSH 别名对应的 Orin。只列出指定 ROS 工作空间和配置目录内的候选路径及消息接口，未找到不能排除其他位置。核对配置时要确认父子帧和变换方向，FAST-LIO 的雷达与 IMU 参数不能直接当作 base_link 安装外参。
+
+在新版本部署后，`body --seconds 20` 用于静止试录，`arm-body` 沿用原有拔线触发逻辑，固定 120 秒，SSH 中断也可能触发。两者均不控制运动。原 paced 和 arm 继续只录双流。body 在域 0 订阅以下内容。
+
+| 话题 | 记录内容 |
+| --- | --- |
+| /utlidar/cloud_livox_mid360、/utlidar/imu_livox_mid360 | 必需，沿用 paced 的完整扫描选取、连续雷达 IMU 和时序统计 |
+| /lf/lowstate | 必需，unitree_hg/msg/LowState，机体 IMU、四元数、电机槽位的角度和速度、tick |
+| /lf/sportmodestate | 必需，unitree_go/msg/SportModeState，位置、速度、足端位置和力等原始字段 |
+| /tf、/tf_static、/joint_states | 有发布且 QoS 匹配时保存，静态 TF 订阅使用 transient local |
+
+采用本机历史实测约 20 Hz 的两路低频状态控制负载，能否支持运动标定还需实测。四个必需流任一路不足两条则报错，非空部分包留存诊断。录制时间是接收时刻，原始 CDR 不变。tick 没有假定单位，运动状态历史上存在零时间戳。足端力字段不等于已验证的接触状态，机体位置也不等于地图真值。机载 FAST-LIO 回放只发布雷达双流。
+
+网页 DDS 和桥接录制可勾选已订阅且有样本的上述状态及对应高频话题，WebRTC 不生成原始 CDR。低层消息也带遥控器原始字段，录包留在本机。网页预览仍以雷达为主。新版服务需重新加载 Python 代码后生效。
+
+在 Windows 端使用 `.\.venv-dds310\Scripts\python.exe -B script/body_inventory.py <录包.db3>` 检查接收频率、缺流、异常四元数、tick 变化、零时间戳、足端力非零样本以及 TF 帧对。报告不会假定两个时钟已对齐。再用 script/onboard_timing.py 对比双流基线。

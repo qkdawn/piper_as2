@@ -368,3 +368,9 @@ $bag = '.cache/onboard/paced-e000a9c4eb29'
 输出 relocalization.json、seed-audit.json 和 seed-audit.png，绘图使用微软雅黑。17 项 Python 测试通过，失败和跳过均为 0。外参工具只在合成对应点上验证方向、留出误差、错误单位、重复与退化情况。
 
 后续若有独立测量，可调用 script/walk_extrinsics.py targets.json --tolerance-m 数值。JSON 顶层 parent 为 base_link，child 为 hesai_lidar，units 为 m。fit 和 holdout 数组中每项提供唯一 id 以及 lidar、base 两个三维坐标数组，表示同一物理靶心分别在两个坐标系中的测量。工具使用至少 4 个拟合点和 3 个独立检验点，各组应分布开且不共线。按实测精度指定容差。求解 p_base = R p_lidar + t，若要从地图雷达位姿求机体位姿，使用 map_T_lidar 右乘 base_T_lidar 的逆。仅打印离线候选，不发布 TF。
+
+### 2026-12-14 机体状态与雷达联合录制
+
+在 unitreerobotics/unitree_ros 的 42af0795 版本重新核对 AS2 URDF、MJCF，哈希与本地一致，无明确雷达测量坐标系。unitree_ros2 的 668d1ec5 版本未找到 AS2 专用安装外参。电脑没有直连网卡，按现场要求后续仅做公开资料和离线验证。未读取 Orin 配置、未部署、未启动真机录制。新增只读候选路径检查和 body、arm-body 模式，见 docs/as2-sensors/onboard.md。机身状态与点云同包、保留原始时钟，未做硬同步声明。网页 DDS 与桥接接入现有录制列表。离线模拟四路有样本，Chrome 1280 和 390 均出现四个可选项。SDK CDR 序列化与回读、模拟 ROS 订阅、双流回归、采集页和地图相关 Python 测试共 46 项通过，失败与跳过均为 0。
+
+当前建议机载负责采集、运行时定位与避障，工作站优化地图，发布经核验的地图包和版本。二维导航层保留 PGM、YAML 和坐标约定，三维匹配另需同坐标系点云和外参。后续评估并发负载后再决定是否在 Orin 常驻建图。

@@ -17,7 +17,7 @@ import rclpy
 from rclpy.serialization import deserialize_message
 from sensor_msgs.msg import PointCloud2, Imu
 from nav_msgs.msg import Odometry
-from profile_as2 import TOPICS
+from profile_as2 import TOPICS, BODY, OPTIONAL
 
 BIN = 'ros2_ws/install/fast_lio/lib/fast_lio/fastlio_mapping'
 PARAMS = 'ros2_ws/src/fast_lio/config/jt128.yaml'
@@ -27,6 +27,10 @@ def check(db, paced=False):
     streams = {name:[] for name in TOPICS}
     sql = 'SELECT m.id,t.name,t.type,m.data FROM messages m JOIN topics t ON m.topic_id=t.id ORDER BY m.id'
     for idx,key,kind,raw in db.execute(sql):
+        if key in BODY or key in OPTIONAL:
+            if kind != (BODY.get(key) or OPTIONAL.get(key)):
+                raise ValueError('unexpected auxiliary type')
+            continue  # Never replay body state or transforms to ROS.
         if key not in streams or raw[:2] != b'\x00\x01':
             raise ValueError('unexpected input')
         sec,ns = struct.unpack_from('<iI',raw,4)
@@ -153,11 +157,11 @@ if __name__=='__main__':
             or 'name="lo"' not in os.environ.get('CYCLONEDDS_URI','')):
         raise SystemExit('requires isolated loopback domain 74')
     name=sys.argv[1]
-    if not re.fullmatch('(?:record|paced)-[0-9a-f]{12}|probe02',name):
+    if not re.fullmatch('(?:record|paced|body)-[0-9a-f]{12}|probe02',name):
         raise SystemExit('unexpected bag name')
     folder=Path('recordings')/name
     if not (folder/'metadata.yaml').is_file():
         raise SystemExit('incomplete recording')
     file,=folder.glob('*.db3')
     with sqlite3.connect(file.resolve().as_uri()+'?mode=ro&immutable=1',uri=True) as db:
-        run(db,check(db,name.startswith('paced-')),name)
+        run(db,check(db,name.startswith(('paced-', 'body-'))),name)

@@ -224,7 +224,8 @@ class SensorTests(unittest.TestCase):
         raw = bytes(range(256))
         for t in ("rt/lf/sportmodestate", "rt/sportmodestate", CLOUD):
             self.assertEqual(unpack(t, pack(t, raw)), raw)
-        self.assertNotIn("rt/lf/lowstate", RECORDABLE)
+        self.assertIn("rt/lf/lowstate", RECORDABLE)
+        self.assertNotIn("rt/lowcmd", RECORDABLE)
         self.assertIn(CLOUD, RECORDABLE)
         self.assertEqual(capacity(RESERVE), 0)
         self.assertLessEqual(capacity(RESERVE * 9), RESERVE)

@@ -1,4 +1,4 @@
-"""Bounded on-board benchmarks. Live DDS input is restricted to two sensor topics."""
+"""Bounded on-board benchmarks. Explicit read-only topic lists."""
 import argparse
 import json
 import os
@@ -13,6 +13,12 @@ import uuid
 
 HERE = Path(__file__).resolve().parent
 TOPICS = ['/utlidar/cloud_livox_mid360', '/utlidar/imu_livox_mid360']
+
+
+BODY = {'/lf/lowstate': 'unitree_hg/msg/LowState',
+        '/lf/sportmodestate': 'unitree_go/msg/SportModeState'}
+OPTIONAL = {'/tf': 'tf2_msgs/msg/TFMessage', '/tf_static': 'tf2_msgs/msg/TFMessage',
+            '/joint_states': 'sensor_msgs/msg/JointState'}
 
 
 def observe(seen, name, stamp, now, size):
@@ -125,10 +131,14 @@ def profile(mode, seconds, label, command):
     # scheduled stop; early exits fail above, and the DB is checked below.
     if child and child.returncode not in (0, -signal.SIGINT) and not (mode=='record' and child.returncode in (2,130)):
         raise RuntimeError('exit %d, check %s'%(child.returncode,log.name))
-    if mode in ('imu', 'cloud', 'pair', 'paced'):
-        expected = {'imu', 'cloud'} if mode in ('pair', 'paced') else {mode}
+    if mode in ('imu', 'cloud', 'pair', 'paced', 'body'):
+        expected = {'imu', 'cloud'} if mode in ('pair', 'paced', 'body') else {mode}
         for line in reversed(Path(log.name).read_text().splitlines()):
-            if line.startswith('{') and set(json.loads(line)) == expected:
+            if not line.startswith('{'):
+                continue
+            keys = set(json.loads(line))
+            required = expected | set(BODY) if mode == 'body' else expected
+            if required <= keys <= (required | set(OPTIONAL) if mode == 'body' else required):
                 print(line, flush=True)
                 break
         else:
@@ -137,7 +147,7 @@ def profile(mode, seconds, label, command):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('mode', choices=['idle','paced','imu','cloud','pair','record','lio-idle','replay'])
+    parser.add_argument('mode', choices=['idle','body','paced','imu','cloud','pair','record','lio-idle','replay'])
     parser.add_argument('--bag')
     parser.add_argument('seconds', type=int)
     args = parser.parse_args()
@@ -148,14 +158,14 @@ def main():
     command = None
     if mode in ('pair','imu','cloud'):
         command = [sys.executable, '-B', HERE/'receive.py',mode]
-    if mode in ('record', 'paced'):
+    if mode in ('record', 'paced', 'body'):
         if shutil.disk_usage('.').free < 3*1024**3 + args.seconds*40*1024**2:
             raise RuntimeError('insufficient free space for recording')
         bag = Path('recordings')/label
         command = ['ros2','bag','record','--qos-profile-overrides-path',HERE/'sensors.yaml',
                    '-o',bag]+TOPICS
-    if mode == 'paced':
-        command = [sys.executable, '-B', HERE/'paced.py', bag]
+    if mode in ('paced', 'body'):
+        command = [sys.executable, '-B', HERE/'paced.py', bag, mode]
     if mode in ('lio-idle','replay'):
         # Foxy injects a conflicting legacy selector with ROS_LOCALHOST_ONLY=1.
         # Restrict DDS to loopback explicitly instead, using only 127.0.0.1 discovery.
@@ -166,11 +176,13 @@ def main():
         if mode=='replay':
             command = [sys.executable,'-B','-u',HERE/'replay.py',args.bag]
     profile(mode, args.seconds, label, command)
-    if mode in ('record', 'paced'):
+    if mode in ('record', 'paced', 'body'):
         import yaml
         meta = yaml.safe_load((bag/'metadata.yaml').read_text())['rosbag2_bagfile_information']
         counts = {v['topic_metadata']['name']:v['message_count'] for v in meta['topics_with_message_count']}
-        if set(counts)!=set(TOPICS) or min(counts.values())<2:
+        required = set(TOPICS) | (set(BODY) if mode == 'body' else set())
+        allowed = required | (set(OPTIONAL) if mode == 'body' else set())
+        if not required <= set(counts) <= allowed or any(counts[t] < 2 for t in required):
             raise RuntimeError('incomplete recording')
         file, = bag.glob('*.db3')
         with sqlite3.connect(file.resolve().as_uri()+'?mode=ro&immutable=1',uri=True) as db:

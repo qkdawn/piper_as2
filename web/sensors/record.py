@@ -9,6 +9,7 @@ from rosbags.rosbag2 import Writer
 
 from .schema import root, ROS, ROBOT, ros_name
 from .adapters import RECORDABLE
+from .body_record import BODY_TOPICS, body_store
 
 DATA = root / "sensor-recordings"
 RESERVE = 1024**3
@@ -92,7 +93,8 @@ class Recorder:
                         self.detail["dropped"] += 1 + self.jobs.qsize()
                         break
                     if t not in channels:
-                        channels[t] = writer.add_connection(t[2:], ros_name(ROBOT[t]), typestore=ROS)
+                        store = body_store() if t in BODY_TOPICS else ROS
+                        channels[t] = writer.add_connection(t[2:], ros_name(ROBOT[t]), typestore=store)
                     writer.write(channels[t], stamp, raw)
                     self.detail["written"] += 1
                     self.detail["bytes"] += len(raw)

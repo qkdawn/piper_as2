@@ -9,6 +9,7 @@ import threading
 import time
 from collections import defaultdict
 
+from .body_record import BODY_TOPICS
 from .schema import ROBOT, root, ros_name
 from .collector import preview, decode
 from .quality import Metric, compact
@@ -21,7 +22,7 @@ RTC = {
 }
 RTC[VIDEO_KEY] = None
 BRIDGE = {k: v for k, v in ROBOT.items() if k in SENSORS}
-RECORDABLE = {
+RECORDABLE = BODY_TOPICS | {
     k
     for k, v in ROBOT.items()
     if ros_name(v).startswith(("geometry_msgs/", "nav_msgs/", "sensor_msgs/", "tf2_msgs/"))

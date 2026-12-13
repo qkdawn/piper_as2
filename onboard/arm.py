@@ -25,9 +25,12 @@ def wait_for_loss(path, clock=time.monotonic, sleep=time.sleep):
 
 
 if __name__ == '__main__':
+    mode = sys.argv[2] if len(sys.argv) == 3 else 'paced'
+    if mode not in ('paced', 'body'):
+        raise SystemExit('invalid mode')
     if not re.fullmatch('logs/link-[A-Za-z0-9]{6}', sys.argv[1]):
         raise SystemExit('invalid session')
     if wait_for_loss(Path(sys.argv[1])):
         print("LINK LOST: starting 120 s sensor capture", flush=True)
-        os.execl('/bin/bash', 'bash', 'current/env.sh', 'paced', '120')
+        os.execl('/bin/bash', 'bash', 'current/env.sh', mode, '120')
     print("EXPIRED", flush=True)
