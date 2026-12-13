@@ -1,0 +1,114 @@
+"""Parameters and process supervision for local Humble integration tests."""
+from contextlib import contextmanager
+import os
+from pathlib import Path
+import signal
+import subprocess
+import time
+import yaml
+
+from .fixture import validate
+
+
+def settings(mode, work):
+    validate(mode, [("map->odom", "amcl" if mode == "localization" else "slam_toolbox"),
+                    ("odom->base_footprint", "offline_adapter")])
+    common = dict(use_sim_time=True)
+    if mode == "mapping":
+        configs = dict(slam_toolbox=dict(**common, mode="mapping", scan_topic="/scan",
+                       odom_frame="odom", map_frame="map", base_frame="base_footprint",
+                       resolution=.05, map_update_interval=.5, transform_timeout=.4,
+                       minimum_time_interval=.05, minimum_travel_distance=.02,
+                       minimum_travel_heading=.02, min_laser_range=.08, max_laser_range=15.,
+                       transform_publish_period=.05, use_map_saver=False,
+                       solver_plugin="solver_plugins::CeresSolver"))
+        programs = [("slam_toolbox", "async_slam_toolbox_node")]
+    else:
+        if not (work/"room.yaml").exists():
+            raise ValueError("run mapping first")
+        configs = dict(
+            map_server=dict(**common, yaml_filename=str(work/"room.yaml"), frame_id="map"),
+            amcl=dict(**common, global_frame_id="map", odom_frame_id="odom",
+                      base_frame_id="base_footprint", scan_topic="/scan",
+                      robot_model_type="nav2_amcl::OmniMotionModel", set_initial_pose=False,
+                      update_min_d=.01,
+                      update_min_a=.01, min_particles=400, max_particles=1200,
+                      laser_min_range=.08, laser_max_range=15., transform_tolerance=.3),
+            planner_server=dict(**common, planner_plugins=["GridBased"],
+                                GridBased=dict(plugin="nav2_navfn_planner/NavfnPlanner",
+                                               tolerance=.25, use_astar=True, allow_unknown=False)),
+            lifecycle_manager=dict(**common, autostart=True, bond_timeout=0.,
+                                   node_names=["map_server", "amcl", "planner_server"]))
+        programs = [("nav2_map_server", "map_server"), ("nav2_amcl", "amcl"),
+                    ("nav2_planner", "planner_server"), ("nav2_lifecycle_manager", "lifecycle_manager")]
+    params = {name: {"ros__parameters":value} for name, value in configs.items()}
+    if mode == "localization":
+        costmap = dict(**common, global_frame="map", robot_base_frame="base_footprint",
+                       robot_radius=.15, resolution=.05, track_unknown_space=True,
+                       plugins=["static_layer", "inflation_layer"],
+                       static_layer=dict(plugin="nav2_costmap_2d::StaticLayer",
+                                         map_subscribe_transient_local=True),
+                       inflation_layer=dict(plugin="nav2_costmap_2d::InflationLayer", inflation_radius=.25))
+        params["global_costmap"] = dict(global_costmap={"ros__parameters":costmap})
+    return programs, params
+
+
+def require_isolation():
+    if (os.getenv("ROS_DOMAIN_ID") != "75" or os.getenv("ROS_LOCALHOST_ONLY") != "1"
+            or os.getenv("RMW_IMPLEMENTATION") != "rmw_cyclonedds_cpp"
+            or os.getenv("CYCLONEDDS_URI") != (
+                '<CycloneDDS><Domain><General><AllowMulticast>false</AllowMulticast></General>'
+                '<Discovery><ParticipantIndex>auto</ParticipantIndex><Peers><Peer Address="127.0.0.1"/>'
+                '</Peers></Discovery></Domain></CycloneDDS>')):
+        raise RuntimeError("requires isolated loopback configuration")
+
+
+@contextmanager
+def isolated_ros():
+    import rclpy
+    require_isolation()
+    rclpy.init()
+    try:
+        yield
+    finally:
+        rclpy.try_shutdown()
+
+
+@contextmanager
+def services(node, work, configure=None):
+    """Keep ROS services inside the lifetime of their owning simulation node."""
+    try:
+        with _processes(node.mode, work, configure) as children:
+            yield children
+    finally:
+        node.destroy_node()
+
+
+@contextmanager
+def _processes(mode, work, configure):
+    programs, config = settings(mode, work)
+    if configure:
+        configure(programs, config)
+    params = work / (mode+".yaml")
+    params.write_text(yaml.safe_dump(config), encoding="utf8")
+    children = []
+    try:
+        for package, exe in programs:
+            binary = Path(os.environ["CONDA_PREFIX"]) / "lib" / package / exe
+            with (work/(exe+".log")).open("w") as log:
+                debug = ["--log-level", "amcl:=debug"] if exe == "amcl" and os.getenv("AS2_DEBUG") else []
+                child = subprocess.Popen([str(binary), "--ros-args", "--params-file", str(params), *debug],
+                                         stdout=log, stderr=subprocess.STDOUT)
+                children.append(child)
+        yield children
+    finally:
+        for child in children:
+            if child.poll() is None:
+                child.send_signal(signal.SIGINT)
+        deadline = time.monotonic()+4
+        for child in children:
+            try:
+                child.wait(timeout=max(.05, deadline-time.monotonic()))
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()

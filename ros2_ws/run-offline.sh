@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Run from the repository root. Use a dedicated WSL prefix, never the robot environment.
+set -eo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+caller="$PWD"
+lab="$root/.cache/ros-lab"
+# All checkouts share the loopback ROS domain and simulation clock.
+mkdir -p "$lab"
+mkdir -p -m 700 "$HOME/.local/share/as2-ros"
+exec 9>"$HOME/.local/share/as2-ros/domain-75.lock"
+flock -n 9 || { echo 'AS2 ROS domain 75 is already in use' >&2; exit 3; }
+exec 8>"$lab/runtime.lock"
+flock -n 8 || { echo 'Another isolated run is active' >&2; exit 3; }
+python3 "$root/ros2_ws/prepare.py"
+candidate="$(readlink -e "$HOME/.local/share/as2-ros/current")"
+[[ "$candidate" == "$HOME"/.local/share/as2-ros/env-* ]] || exit 2
+prefix="$candidate/ros"
+[[ -x "$prefix/bin/python" ]] || { echo 'Humble prefix unavailable' >&2; exit 2; }
+export HOME="$lab/runtime" TMPDIR="$lab/runtime" ROS_HOME="$lab/runtime/.ros"
+export ROS_LOG_DIR="$ROS_HOME/log" ROS_DOMAIN_ID=75 ROS_LOCALHOST_ONLY=1
+export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
+# Humble's rmw_cyclonedds_cpp selects lo itself when ROS_LOCALHOST_ONLY=1.
+export CYCLONEDDS_URI='<CycloneDDS><Domain><General><AllowMulticast>false</AllowMulticast></General><Discovery><ParticipantIndex>auto</ParticipantIndex><Peers><Peer Address="127.0.0.1"/></Peers></Discovery></Domain></CycloneDDS>'
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1
+export MAMBA_ROOT_PREFIX="$lab/flat"
+mkdir -p "$ROS_LOG_DIR"
+cd "$lab/runtime"
+export PATH="$prefix/bin:$PATH" CONDA_PREFIX="$prefix" AMENT_PREFIX_PATH="$prefix"
+export LD_LIBRARY_PATH="$prefix/lib"
+unset PYTHONPATH
+case "$1" in
+    mission)
+        # Mission uses the live Python source and the ROS prefix above, no colcon overlay.
+        export PYTHONPATH="$root/ros2_ws/src/as2_localization"
+        exec prlimit --core=1:1 -- python -u -m as2_localization.mission --work "$lab/runtime/arena" "${@:2}"
+        ;;
+    build)
+        colcon --log-base log build --base-paths "$root/ros2_ws/src" --packages-select as2_localization --event-handlers console_direct+
+        ;;
+    mapping|localization)
+        source install/local_setup.bash
+        if [[ "$AS2_DEBUG" == 1 ]]; then export PYTHONPATH="$root/ros2_ws/src/as2_localization:$PYTHONPATH"; fi
+        exec prlimit --core=1:1 -- python -m as2_localization.experiment "$1" --work "$lab/runtime" "${@:2}"
+        ;;
+    cdr)
+        source install/local_setup.bash
+        cd "$caller"
+        exec python "$root/script/check-ros2-cdr.py" "${@:2}"
+        ;;
+    check)
+        python -c 'import rclpy, sensor_msgs, nav2_msgs, tf2_ros, mujoco, numpy, yaml; print("ROS dependencies ready")'
+        ;;
+    *) echo 'Use check, build, cdr, mission, mapping or localization' >&2; exit 2;;
+esac
