@@ -38,7 +38,7 @@ def browser_tests(run_navigation):
     from dashboard import make_server
     demo = ROOT/".cache/ros-lab/runtime/arena/demo.json"
     if run_navigation and not demo.is_file():
-        subprocess.run(["wsl.exe", "-d", "Ubuntu", "--exec", "bash", "ros2_ws/run-offline.sh",
+        subprocess.run(["wsl.exe", "-d", "AS2-ROS2", "--exec", "bash", "ros2_ws/run-offline.sh",
                         "mission", "--demo", "--rebuild"], cwd=ROOT, stdout=subprocess.DEVNULL,
                        check=True, timeout=300)
     with make_server(0) as server:
@@ -70,7 +70,7 @@ def verify():
     run("node", "--test", "tests/dashboard.test.js", "tests/as2-twin.test.mjs")
     if args.ros:
         for mode in ("check", "build", "cdr", "mapping", "localization"):
-            run("wsl.exe", "-d", "Ubuntu", "--exec", "bash", "ros2_ws/run-offline.sh",
+            run("wsl.exe", "-d", "AS2-ROS2", "--exec", "bash", "ros2_ws/run-offline.sh",
                 mode, *(BAGS if mode == "cdr" else ()))
     if args.browser:
         python("dds310", "script/verify-offline.py", "--replay-child")

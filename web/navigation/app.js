@@ -20,7 +20,7 @@ function phaseMessage(){
   if(replaying)return navStart?'下方选择「扫描建图」可从头看。点击运行导航可实时重跑。':'闭环实录 · 点击运行导航可实时重跑。'
   if(live.note)return live.note
   if(pending&&live.phase==='offline')return '正在启动本机仿真，请保持页面打开。'
-  return ({offline:'「预览路径」只显示路线。「运行导航」会让仿真机身移动。',boot:'正在启动本机仿真，首次启动约需一分钟。',
+  return ({offline:'「预览路径」只显示路线。「运行导航」会让仿真机身移动。',boot:`正在启动 ROS 2 和 MuJoCo · ${Math.floor(live.age||0)} 秒`,
     mapping:'MuJoCo 自动巡回扫描 · SLAM Toolbox 正在建图。',localizing:'地图已载入，等待 AMCL 和两张代价地图。',ready:'点击地图选择目标，可拖动指定最终朝向。',
     planning:'Nav2 正在规划路线。',preview:sameGoal()?'路线已生成。点击「开始导航」沿蓝线行驶。':'目标已变化，请重新预览路线。',running:'Nav2 正在跟踪路径，可暂停或添加临时障碍。',
     paused:'已停止跟踪，继续时将从当前位置重新规划。',arrived:'已到达目标，底盘已停稳。',blocked:'请调整目标或移除障碍。'})[live.phase]||''

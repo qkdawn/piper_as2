@@ -8,8 +8,8 @@ mkdir -p "$lab"
 exec 9>"$lab/runtime.lock"
 flock -n 9 || { echo 'Another isolated run is active' >&2; exit 3; }
 python3 "$root/ros2_ws/prepare.py"
-candidate="$(cat "$lab/volatile")"
-[[ "$candidate" =~ ^/dev/shm/as2-lab\.[a-zA-Z0-9_]+$ ]] || exit 2
+candidate="$(readlink -e "$HOME/.local/share/as2-ros/current")"
+[[ "$candidate" == "$HOME"/.local/share/as2-ros/env-* ]] || exit 2
 prefix="$candidate/ros"
 [[ -x "$prefix/bin/python" ]] || { echo 'Humble prefix unavailable' >&2; exit 2; }
 export HOME="$lab/runtime" TMPDIR="$lab/runtime" ROS_HOME="$lab/runtime/.ros"
@@ -26,8 +26,8 @@ export LD_LIBRARY_PATH="$prefix/lib"
 unset PYTHONPATH
 case "$1" in
     mission)
-        source install/local_setup.bash
-        export PYTHONPATH="$root/ros2_ws/src/as2_localization:$PYTHONPATH"
+        # Mission uses the live Python source and the ROS prefix above, no colcon overlay.
+        export PYTHONPATH="$root/ros2_ws/src/as2_localization"
         exec prlimit --core=1:1 -- python -u -m as2_localization.mission --work "$lab/runtime/arena" "${@:2}"
         ;;
     build)
@@ -44,7 +44,7 @@ case "$1" in
         exec python "$root/script/check-ros2-cdr.py" "${@:2}"
         ;;
     check)
-        python -c 'import rclpy, sensor_msgs, nav2_msgs, tf2_ros, numpy, yaml; print("ROS dependencies ready")'
+        python -c 'import rclpy, sensor_msgs, nav2_msgs, tf2_ros, mujoco, numpy, yaml; print("ROS dependencies ready")'
         ;;
     *) echo 'Use check, build, cdr, mission, mapping or localization' >&2; exit 2;;
 esac

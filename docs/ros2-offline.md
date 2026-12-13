@@ -1,28 +1,55 @@
 # ROS 2 离线定位与路径实验
 
-从 Windows 仓库根目录执行。仅用本机 WSL2 Ubuntu x86-64 和 [RoboStack](https://robostack.github.io/GettingStarted.html) Humble。实测 Ubuntu 24.04.2 的 WSL2 用户环境，未修改系统软件源、ROS 安装、硬件配置或网络。独立 Python 和主项目的 3.12 环境互不影响。机载发行版兼容性仍需单独验证。
+从 Windows 仓库根目录执行。平台与独立导航页都使用专用 WSL2 发行版 `AS2-ROS2`，无需切换默认 Ubuntu。Ubuntu 24.04 x86-64、[RoboStack](https://robostack.github.io/GettingStarted.html) Humble 和 MuJoCo 保存在 `D:\EmbodiedAI\WSL\AS2-ROS2\ext4.vhdx`，与 Windows Python 和机载系统分开。
 
 ## 安装和复现
 
-本机已缓存归档。新电脑先确保 WSL 中有 Python 3.11+、Bash、flock、prlimit 和足够空间，首次按需取包。工具使用项目缓存与 WSL 私有临时目录。已准备时跳过第一条。
+本机已完成部署。日常直接从平台点击「预览路径」或「运行导航」。检查环境只需运行下方的 `check`。请勿注销此发行版，注销会移除虚拟磁盘中的环境。
+
+### 新电脑首次部署
+
+先启用 WSL2，建议 D 盘至少留出 12 GiB。下面使用 [Ubuntu 24.04 WSL 镜像校验值](https://cloud-images.ubuntu.com/wsl/releases/24.04/20240423/SHA256SUMS) 和 [WSL 导入命令](https://learn.microsoft.com/en-us/windows/wsl/use-custom-distro)。仅适用于没有同名实例的新机器。
 
 ```powershell
-wsl.exe -d Ubuntu --exec python3 ros2_ws/prepare.py --fetch
-wsl.exe -d Ubuntu --exec bash ros2_ws/run-offline.sh check
-wsl.exe -d Ubuntu --exec bash ros2_ws/run-offline.sh build
-wsl.exe -d Ubuntu --exec bash ros2_ws/run-offline.sh cdr
-wsl.exe -d Ubuntu --exec bash ros2_ws/run-offline.sh mapping
-wsl.exe -d Ubuntu --exec bash ros2_ws/run-offline.sh localization
+$target = 'D:\EmbodiedAI\WSL\AS2-ROS2'
+$image = "$PWD\.cache\ros-lab\noble-amd64.tar.gz"
+$distros = wsl.exe -l -q | ForEach-Object { ($_ -replace '\x00','').Trim() }
+if ($distros -contains 'AS2-ROS2' -or (Test-Path -LiteralPath $target)) { throw '实例或目录已存在，请先检查' }
+New-Item -ItemType Directory -Force -Path .cache\ros-lab | Out-Null
+if (!(Test-Path -LiteralPath $image)) {
+    curl.exe -fL 'https://cloud-images.ubuntu.com/wsl/releases/24.04/20240423/ubuntu-noble-wsl-amd64-24.04lts.rootfs.tar.gz' -o $image
+    if ($LASTEXITCODE) { throw '下载失败' }
+}
+if ((Get-FileHash -LiteralPath $image -Algorithm SHA256).Hash -ne '2a790896740b14d637dbdc583cce1ba081ac53b9e9cdb46dc09a2f73abbd9934') { throw '镜像校验失败' }
+New-Item -ItemType Directory -Path $target -ErrorAction Stop | Out-Null
+wsl.exe --import AS2-ROS2 $target $image --version 2
+if ($LASTEXITCODE) { throw '导入失败' }
+wsl.exe -d AS2-ROS2 -u root --exec python3 -c "from pathlib import Path; p=Path('/etc/wsl.conf'); assert p.read_text().strip()=='[boot]\nsystemd=true'; p.write_text('[boot]\nsystemd=false\n[user]\ndefault=ubuntu\n')"
+if ($LASTEXITCODE) { throw '请检查新实例的 wsl.conf' }
+wsl.exe --terminate AS2-ROS2
+```
+
+### 准备依赖与离线核验
+
+使用同一 Linux 用户 `ubuntu`。首次缺少归档时运行 `--fetch`。命令行的 CDR、建图和定位实验需要先执行 `build`，网页导航直接加载工作区 Python 源码。
+
+```powershell
+wsl.exe -d AS2-ROS2 --exec python3 ros2_ws/prepare.py --fetch
+wsl.exe -d AS2-ROS2 --exec bash ros2_ws/run-offline.sh check
+wsl.exe -d AS2-ROS2 --exec bash ros2_ws/run-offline.sh build
+wsl.exe -d AS2-ROS2 --exec bash ros2_ws/run-offline.sh cdr
+wsl.exe -d AS2-ROS2 --exec bash ros2_ws/run-offline.sh mapping
+wsl.exe -d AS2-ROS2 --exec bash ros2_ws/run-offline.sh localization
 ```
 
 连续执行可用一条命令。任一步失败即停。
 
 ```powershell
-wsl.exe -d Ubuntu --exec bash -lc 'set -e; for mode in check build cdr mapping localization; do bash ros2_ws/run-offline.sh "$mode"; done'
+wsl.exe -d AS2-ROS2 --exec bash -lc 'set -e; for mode in check build cdr mapping localization; do bash ros2_ws/run-offline.sh "$mode"; done'
 ```
 
-- `humble-linux-64.lock` 锁定归档 URL 与 SHA-256。首次下载前至少预留 3 GiB，缓存位于 `.cache/ros-lab/flat`。离线重建要求 WSL 的 `/dev/shm` 至少有 6 GiB 可用。磁盘缓存与临时解包目录共用归档，无需 Docker。
-- WSL 重启会清除内存目录。启动脚本校验锁文件并在需要时从缓存恢复。没有 `--fetch` 时缺包即报错。已缓存包损坏时拒绝覆盖。colcon 重建成功后方能使用新源码。若首次构建报告跳过字节码，这是主动关闭 pyc 的结果。
+- `humble-linux-64.lock` 锁定归档 URL 与 SHA-256，下载缓存放在 `.cache/ros-lab/flat`。首次安装或重建需要额外 6 GiB 可用空间。无 `--fetch` 时缺包即报错，损坏的包不会被覆盖。
+- 在 WSL 内，`~/.local/share/as2-ros/current` 指向已验证的安装目录。启动只核对锁文件、MuJoCo 版本指纹和关键文件。WSL 停止后可直接复用。依赖变更或关键文件缺失时才重新安装，新环境通过检查后才切换，旧目录保留。colcon 如提示跳过字节码，这是主动关闭 pyc 的结果。
 - 实验只使用本机回环，ROS_DOMAIN_ID=74，ROS_LOCALHOST_ONLY=1，CycloneDDS 禁用组播且只添加本机发现地址。请勿把真实数据桥接进此域。运行锁防止本项目同时启动两套 map → odom 发布者。节点结束时自动回收，前台可用 Ctrl+C 中止。
 
 ## 可验证的结果
@@ -44,7 +71,7 @@ wsl.exe -d Ubuntu --exec bash -lc 'set -e; for mode in check build cdr mapping l
 `cdr` 执行两项原生消息测试，不创建 ROS 节点。附加已完成的单文件 SQLite 录包目录时，读取 PointCloud2 和 Imu，按设备时基计算覆盖并统计有限坐标。使用只读 SQLite 连接，仅读取静止文件，不支持正在写入的录包。下列命令仅在两份本地样本存在时使用。
 
 ```powershell
-wsl.exe -d Ubuntu --exec bash ros2_ws/run-offline.sh cdr sensor-recordings/as2-20261212T140115-180748Z sensor-recordings/as2-20261212T140421-856784Z
+wsl.exe -d AS2-ROS2 --exec bash ros2_ws/run-offline.sh cdr sensor-recordings/as2-20261212T140115-180748Z sensor-recordings/as2-20261212T140421-856784Z
 ```
 
 [原生转换](../ros2_ws/src/as2_localization/as2_localization/messages.py)接收 camera_init → body 里程计与同时间、已去畸变的传感器坐标点云。调用方必须提供 T_body_base、T_base_lidar、雷达坐标系名、投影参数与扫描周期。矩阵把子坐标映射到父坐标。时刻不匹配时拒绝转换，首帧或上一帧间隔超过 250 ms 时仅返回水平 TF 和扫描，速度未知时省略里程计。虚拟扫描与 base_footprint 重合。测试输入来自构造的 ROS 消息，不向历史录包填入模拟外参，也未估算硬件协方差。

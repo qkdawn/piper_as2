@@ -1,4 +1,4 @@
-"""Prepare an isolated Linux x86-64 RoboStack environment with a persistent archive cache."""
+"""Install RoboStack once on the Linux filesystem of the AS2 WSL distribution."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
@@ -21,7 +21,7 @@ MAMBA = CACHE / "bin/micromamba"
 TOOL_SHA = "701f39c06f8e6a670a0e186c8479b9e5c0502a2f0cda6cef65d83bdd2875e8bd"
 ARCHIVE = "https://conda.anaconda.org/conda-forge/linux-64/micromamba-2.10.0-0.tar.bz2"
 ARCHIVE_SHA = "9a97976244929bbae28fb1fae504e74a3e7e6d1932870e3a03321f01b7fbd07b"
-POINTER = CACHE / "volatile"
+STORE = Path.home() / ".local/share/as2-ros"
 PHYSICS = "https://files.pythonhosted.org/packages/08/ae/6da9129134a395c1688c18b259e81b43680678c4d5b0d50f88ac7ff2319c/mujoco_core-4.1.0-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl"
 WHEEL_SHA = "7ff4f41c12f26242c47528cac6a9debe672d313da327a006018f2d09afc7aa31"
 
@@ -47,9 +47,40 @@ def obtain(url, sha, path, fetch):
     check(path, sha)
 
 
+def complete(ros):
+    commands = ("bin/python", "lib/nav2_amcl/amcl", "lib/nav2_map_server/map_server",
+                "lib/nav2_planner/planner_server", "lib/nav2_controller/controller_server",
+                "lib/slam_toolbox/async_slam_toolbox_node")
+    packages = ros/"lib/python3.14/site-packages"
+    return (all((ros/name).is_file() and os.access(ros/name, os.X_OK) for name in commands)
+            and all((packages/name).is_dir() for name in ("mujoco", "rclpy", "nav2_msgs")))
+
+
+def ready(store, fingerprint):
+    active = store / "current"
+    if not active.is_symlink():
+        return False
+    prefix = active.resolve()
+    return (prefix.parent == store.resolve() and prefix.name.startswith("env-")
+            and (prefix/"lock").is_file() and (prefix/"lock").read_text() == fingerprint
+            and complete(prefix/"ros"))
+
+
 def prepare(fetch):
     if platform.system() != "Linux" or platform.machine() != "x86_64":
         raise RuntimeError("requires Linux x86_64 (WSL2 Ubuntu)")
+    import fcntl
+    STORE.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with (STORE/"prepare.lock").open("a") as guard:
+        fcntl.flock(guard, fcntl.LOCK_EX)
+        fingerprint = hashlib.sha256(LOCK.read_bytes()+WHEEL_SHA.encode()).hexdigest()
+        if ready(STORE, fingerprint):
+            print("Reusing persistent Humble environment", (STORE/"current").resolve())
+            return
+        install(fetch, fingerprint)
+
+
+def install(fetch, fingerprint):
     CACHE.mkdir(parents=True, exist_ok=True)
     if fetch and shutil.disk_usage(CACHE).free < 3*2**30:
         raise RuntimeError("need 3 GiB free for downloads and reserve")
@@ -61,16 +92,8 @@ def prepare(fetch):
             shutil.copyfileobj(tar.extractfile("bin/micromamba"), f)
         MAMBA.chmod(0o755)
     check(MAMBA, TOOL_SHA)
-    fingerprint = hashlib.sha256(LOCK.read_bytes()+WHEEL_SHA.encode()).hexdigest()
-    if POINTER.exists():
-        previous = Path(POINTER.read_text().strip())
-        if (re.fullmatch(r"/dev/shm/as2-lab\.[a-zA-Z0-9_]+", str(previous))
-                and (previous/"ros/bin/python").is_file() and (previous/"lock").exists()
-                and (previous/"lock").read_text() == fingerprint):
-            print("Humble prefix ready")
-            return
-    if shutil.disk_usage("/dev/shm").free < 6*2**30:
-        raise RuntimeError("need 6 GiB free in the WSL temporary memory filesystem")
+    if min(shutil.disk_usage(STORE).free, shutil.disk_usage(CACHE).free) < 6*2**30:
+        raise RuntimeError("need 6 GiB free for a new persistent ROS environment")
 
     def archive(line):
         url, sha = line.split("#")
@@ -85,7 +108,9 @@ def prepare(fetch):
     obtain(PHYSICS, WHEEL_SHA, wheel, fetch)
     with ThreadPoolExecutor(max_workers=5) as pool:
         archives = list(pool.map(archive, LOCK.read_text().splitlines()[1:]))
-    prefix = Path(tempfile.mkdtemp(prefix="as2-lab.", dir="/dev/shm"))
+    prefix = Path(tempfile.mkdtemp(prefix="env-", dir=STORE))
+    print("Installing persistent Humble environment", prefix, flush=True)
+    link = STORE / ("."+prefix.name)
     try:
         # Keep cache extraction out of the multi-archive transaction. This
         # micromamba version crashed in its worker threads even at 24 packages.
@@ -117,11 +142,20 @@ def prepare(fetch):
                         "--no-pyc", "-y", "-q", "--file", LOCK, "-p", prefix/"ros"], env=env, check=True)
         with zipfile.ZipFile(wheel) as whl:
             whl.extractall(prefix/"ros/lib/python3.14/site-packages")
+        ros = prefix/"ros"
+        if not complete(ros):
+            raise RuntimeError("incomplete ROS installation")
+        subprocess.run([ros/"bin/python", "-I", "-c",
+                        "import rclpy, sensor_msgs, nav2_msgs, tf2_ros, mujoco, numpy, yaml"],
+                       env=dict(env, LD_LIBRARY_PATH=str(ros/"lib")), check=True)
         (prefix/"lock").write_text(fingerprint)
-        POINTER.write_text(str(prefix)+"\n")
+        link.symlink_to(prefix.name)
+        link.replace(STORE/"current")
     except BaseException:
         # Only this invocation's private mkdtemp directory. Never follow archive symlinks.
-        shutil.rmtree(prefix)
+        link.unlink(missing_ok=True)
+        if (STORE/"current").resolve() != prefix:
+            shutil.rmtree(prefix)
         raise
 
 

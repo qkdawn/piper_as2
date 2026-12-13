@@ -59,7 +59,7 @@ class MissionRunner:
             if self.worker:
                 raise ValueError("已有仿真进程")
             self.work.mkdir(parents=True, exist_ok=True)
-            args = ["wsl.exe","-d","Ubuntu","--exec","bash","ros2_ws/run-offline.sh","mission"]
+            args = ["wsl.exe","-d","AS2-ROS2","--exec","bash","ros2_ws/run-offline.sh","mission"]
             if rebuild:
                 args.append("--rebuild")
             with (self.work/"console.log").open("ab") as log:

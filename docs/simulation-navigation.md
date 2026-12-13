@@ -11,7 +11,7 @@
 打开页面默认显示已保存的地图。点击「实录回放」播放定位和绕障，进度条左边选「扫描建图」可从最初的扫描开始，随后自动切换到定位导航。时间轴是两段实录的拼接，底部行程和仿真时钟在定位阶段重新计数。画面标有「回放」时，浏览器不启动 ROS。
 
 - 点击「3D 场景」查看实验场全貌，拖动旋转，滚轮缩放，双击复位。切回「2D 地图」可看定位、全局路径、控制器前向碰撞检查弧和已走轨迹。「图层」可单独切换激光、全局和局部代价地图。紫色定位圈半径取 AMCL 两个位置轴中较大的标准差的两倍。
-- 点击「预览路径」启动环境并预览路径，确认后点「开始导航」。也可以点「运行导航」直接执行。首次冷启动需等待 WSL 恢复。默认目标为东侧工位 (5, 0) m，朝向 90°。在已知空闲区域点选新目标，按住拖动指定朝向。
+- 点击「预览路径」启动环境并预览路径，确认后点「开始导航」。也可以点「运行导航」直接执行。启动时复用 D 盘环境和已有地图，等待 AMCL 定位和代价地图就绪。默认目标为东侧工位 (5, 0) m，朝向 90°。在已知空闲区域点选新目标，按住拖动指定朝向。
 - 导航中可以暂停，继续时会重新规划。用地图工具栏的方箱在前方空地放置临时障碍，观察激光和路径变化。每次可放一个，过近会被拒绝。无可用路线或控制器中断时会停止跟踪。
 - 点击「结束仿真」退出 ROS 实例。待机时点「重新建图」可让仿真底盘巡回建图，随后切换到 AMCL 并等待新目标。重新建图会更新本地地图，旧地图的实录不会叠加到新地图上。重新生成完整实录请使用下方 `--demo --rebuild`，完成后重启控制台。
 
@@ -25,7 +25,7 @@
 
 ## 复现和验收
 
-依赖 Windows、WSL 的 `Ubuntu` x86-64、已有 Windows Python 环境和 Node.js。使用 ROS 2 Humble、Cyclone DDS 回环通信、域 74，禁用组播。无需机器人账号、AES、SSH 或外部 ROS 主机。网页只监听本机，仿真一次限一个实例。先关闭运行中的环境再构建或生成实录。
+依赖 Windows、[D 盘 WSL2 发行版 AS2-ROS2](ros2-offline.md)、已有 Windows Python 环境和 Node.js。使用 ROS 2 Humble、Cyclone DDS 回环通信、域 74，禁用组播。无需机器人账号、AES、SSH 或外部 ROS 主机。网页只监听本机，仿真一次限一个实例。先关闭运行中的环境再构建或生成实录。
 
 ```powershell
 # 停止控制台
@@ -33,16 +33,16 @@
 
 # 新工作区首次准备，已有缓存可跳过下载
 npm install --prefix .cache/sensors/assets three@0.180.0
-wsl.exe -d Ubuntu --exec python3 ros2_ws/prepare.py --fetch
-wsl.exe -d Ubuntu --exec bash ros2_ws/run-offline.sh build
+wsl.exe -d AS2-ROS2 --exec python3 ros2_ws/prepare.py --fetch
+wsl.exe -d AS2-ROS2 --exec bash ros2_ws/run-offline.sh build
 
 # 重新建图并从原点绕障到东侧工位
-wsl.exe -d Ubuntu --exec bash ros2_ws/run-offline.sh mission --demo --rebuild > .cache/mission.log
+wsl.exe -d AS2-ROS2 --exec bash ros2_ws/run-offline.sh mission --demo --rebuild > .cache/mission.log
 if ($LASTEXITCODE -ne 0) { throw '仿真未通过' }
 .\.venv-webrtc\Scripts\python.exe -B -X utf8 web/navigation.py
 ```
 
-只传 `--demo` 可复用相同场景的已存地图，生成仅含导航段的实录。运行日志和派生文件在 `.cache/ros-lab/runtime/arena/`。`survey.json` 记录建图里程和地图版本，`demo.json` 含分阶段帧、代价图及真值。实录不随 Git 提交。WSL 临时环境在内存中，依赖包缓存保留在项目目录。
+只传 `--demo` 可复用相同场景的已存地图，生成仅含导航段的实录。运行日志和派生文件在 `.cache/ros-lab/runtime/arena/`。`survey.json` 记录建图里程和地图版本，`demo.json` 含分阶段帧、代价图及真值。实录不随 Git 提交。WSL 停止后依赖和地图均保留。
 
 独立验收在另一个 PowerShell 窗口进行。浏览器测试要求本机 Chrome、已生成实录、控制台处于待机。可用 `CHROME_PATH` 指定浏览器路径。去掉 `--run` 只测回放和界面。
 
