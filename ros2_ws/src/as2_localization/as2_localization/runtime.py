@@ -54,8 +54,10 @@ def settings(mode, work):
 
 
 @contextmanager
-def services(mode, work):
+def services(mode, work, configure=None):
     programs, config = settings(mode, work)
+    if configure:
+        configure(programs, config)
     params = work / (mode+".yaml")
     params.write_text(yaml.safe_dump(config), encoding="utf8")
     children = []

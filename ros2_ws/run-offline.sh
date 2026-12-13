@@ -25,6 +25,11 @@ export PATH="$prefix/bin:$PATH" CONDA_PREFIX="$prefix" AMENT_PREFIX_PATH="$prefi
 export LD_LIBRARY_PATH="$prefix/lib"
 unset PYTHONPATH
 case "$1" in
+    mission)
+        source install/local_setup.bash
+        export PYTHONPATH="$root/ros2_ws/src/as2_localization:$PYTHONPATH"
+        exec prlimit --core=1:1 -- python -u -m as2_localization.mission --work "$lab/runtime/arena" "${@:2}"
+        ;;
     build)
         colcon --log-base log build --base-paths "$root/ros2_ws/src" --packages-select as2_localization --event-handlers console_direct+
         ;;
@@ -41,5 +46,5 @@ case "$1" in
     check)
         python -c 'import rclpy, sensor_msgs, nav2_msgs, tf2_ros, numpy, yaml; print("ROS dependencies ready")'
         ;;
-    *) echo 'Use check, build, cdr, mapping or localization' >&2; exit 2;;
+    *) echo 'Use check, build, cdr, mission, mapping or localization' >&2; exit 2;;
 esac

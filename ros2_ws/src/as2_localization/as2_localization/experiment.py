@@ -59,12 +59,12 @@ def save_map(work, msg):
 
 
 class Trial(Node):
-    def __init__(self, mode, goal):
+    def __init__(self, mode, goal, frames=None):
         super().__init__("offline_adapter")
         self.goal = goal
         self.mode = mode
         self.mapping = mode == "mapping"
-        self.frames = list(series((0., 0.) if self.mapping else (.4, .2), bins=180))
+        self.frames = frames if frames is not None else list(series((0., 0.) if self.mapping else (.4, .2), bins=180))
         self.clock_pub = self.create_publisher(Clock, "/clock", 10)
         self.scan_pub = self.create_publisher(LaserScan, "/scan", qos_profile_sensor_data)
         self.odom_pub = self.create_publisher(Odometry, "/odom", 10)
@@ -116,7 +116,7 @@ class Trial(Node):
             seed = PoseWithCovarianceStamped()
             seed.header.frame_id = "map"
             seed.header.stamp = stamp
-            seed.pose.pose.position.x, seed.pose.pose.position.y = .42, .25
+            seed.pose.pose.position.x, seed.pose.pose.position.y = getattr(self, "seed_xy", (.42, .25))
             seed.pose.pose.orientation.w = 1.
             for i in (0, 7, 35):
                 seed.pose.covariance[i] = .01
@@ -200,13 +200,7 @@ def main():
         grid = json.loads((args.work/"grid.json").read_text())
         if key != grid["id"] or (args.revision and key != args.revision):
             raise ValueError("map changed, rebuild preview")
-    if (os.getenv("ROS_DOMAIN_ID") != "74" or os.getenv("ROS_LOCALHOST_ONLY") != "1"
-            or os.getenv("RMW_IMPLEMENTATION") != "rmw_cyclonedds_cpp"
-            or os.getenv("CYCLONEDDS_URI") != (
-                '<CycloneDDS><Domain><General><AllowMulticast>false</AllowMulticast></General>'
-                '<Discovery><ParticipantIndex>auto</ParticipantIndex><Peers><Peer Address="127.0.0.1"/>'
-                '</Peers></Discovery></Domain></CycloneDDS>')):
-        raise RuntimeError("requires isolated loopback configuration")
+    require_isolation()
     rclpy.init()
     node = Trial(args.mode, args.goal)
     try:
@@ -217,6 +211,16 @@ def main():
     finally:
         node.destroy_node()
         rclpy.try_shutdown()
+
+
+def require_isolation():
+    if (os.getenv("ROS_DOMAIN_ID") != "74" or os.getenv("ROS_LOCALHOST_ONLY") != "1"
+            or os.getenv("RMW_IMPLEMENTATION") != "rmw_cyclonedds_cpp"
+            or os.getenv("CYCLONEDDS_URI") != (
+                '<CycloneDDS><Domain><General><AllowMulticast>false</AllowMulticast></General>'
+                '<Discovery><ParticipantIndex>auto</ParticipantIndex><Peers><Peer Address="127.0.0.1"/>'
+                '</Peers></Discovery></Domain></CycloneDDS>')):
+        raise RuntimeError("requires isolated loopback configuration")
 
 
 if __name__ == "__main__":

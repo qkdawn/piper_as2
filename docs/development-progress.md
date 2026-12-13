@@ -167,3 +167,7 @@ WebRTC 环境中 `script/test-offline-demo.py` 连续两次启动、拒绝真机
 ## 仿真导航 1 · MuJoCo 场景
 
 从 `6f8312d` 继续。保留现有四足落地实验，另建有质量、惯性、速度伺服和碰撞的平面底盘代理。半径 0.49 m 为测试参数，地图初始未知。180 束由 mj_multiRay 实测，里程计由速度计和陀螺积分。Humble 锁增加 Nav2 Controller 与 Regulated Pure Pursuit，WSL 同一 Python 环境加载 MuJoCo Core 4.1.0。按 `python3 ros2_ws/prepare.py --fetch` 在项目内缓存。独立物理测试 4 项通过，建图巡回约 18.05 m，接触 0，另测动态箱体会碰撞。
+
+## 仿真导航 2 · ROS 2 真实闭环
+
+场景提交 `f167f49`。运行 `wsl.exe -d Ubuntu --exec bash ros2_ws/run-offline.sh mission --demo --rebuild`。SLAM Toolbox 订阅 MuJoCo 扫描，巡回结束退出后再启动 AMCL、地图、NavFn、Controller Server。Nav2 FollowPath 的 RPP 速度经 /cmd_vel 驱动仿真器。实测绕过障碍到达 (5, 0, 90°)，行驶 7.13 m，物理终点误差约 10 cm，接触 0，静止后判到达。派生地图与仿真记录位于 `.cache/ros-lab/runtime/arena`，无需真机。
