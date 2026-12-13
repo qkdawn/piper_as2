@@ -151,14 +151,16 @@ function initPlanner(map){
     function outline(i,a){
       ctx.save();ctx.translate(...(i===null?project(state.xy):screen(i)));ctx.rotate(-a*angle);
       const unit=s/r;
-      ctx.strokeStyle="#09294b";ctx.lineWidth=2;
+      ctx.strokeStyle="#09294b99";ctx.lineWidth=1.2;
       for(const m of [0,p.pad]){
         if(m)ctx.setLineDash([4,3]);
         ctx.strokeRect(-(body.rear+m)*unit,-(body.halfWidth+m)*unit,
           (body.rear+body.front+2*m)*unit,2*(body.halfWidth+m)*unit);
       }
-      ctx.setLineDash([]);ctx.beginPath();ctx.moveTo(.12*unit,0);ctx.lineTo(.3*unit,0);
-      ctx.lineTo(.23*unit,-.05*unit);ctx.moveTo(.3*unit,0);ctx.lineTo(.23*unit,.05*unit);ctx.stroke();
+      if(drag){
+        ctx.setLineDash([]);ctx.beginPath();ctx.moveTo(.12*unit,0);ctx.lineTo(.3*unit,0);
+        ctx.lineTo(.23*unit,-.05*unit);ctx.moveTo(.3*unit,0);ctx.lineTo(.23*unit,.05*unit);ctx.stroke();
+      }
       ctx.restore();
     }
     if($("shape").checked&&pose&&!drag) outline(state?null:pose.i,state?state.yaw/angle:pose.a);
@@ -173,20 +175,7 @@ function initPlanner(map){
     if(pose&&!drag){
       const unit=s/r;
       ctx.save();ctx.translate(...project(state?.xy||pose.xy));ctx.rotate(-(state?.yaw??pose.yaw));
-      ctx.scale(unit,unit);
-      const stride=state&&!state.done?Math.sin(state.phase):0;
-      ctx.lineCap="round";
-      for(const side of [-1,1])for(const end of [-1,1]){
-        const hip=end*.18,foot=hip+end*side*stride*.065;
-        ctx.beginPath();ctx.moveTo(hip,.075*side);ctx.lineTo(hip-.042,.122*side);
-        ctx.lineTo(foot,.156*side);ctx.lineWidth=.049;ctx.strokeStyle="#142939";ctx.stroke();
-        ctx.fillStyle="#f5b84a";ctx.beginPath();ctx.arc(foot,.156*side,.023,0,7);ctx.fill();
-      }
-      ctx.fillStyle="#15334d";ctx.beginPath();ctx.roundRect(-.257,-.103,.50,.206,.046);ctx.fill();
-      ctx.fillStyle="#f0f6fc";ctx.beginPath();ctx.roundRect(-.21,-.075,.34,.15,.03);ctx.fill();
-      ctx.fillStyle="#1b61c1";ctx.fillRect(-.16,-.035,.17,.07);
-      ctx.fillStyle="#15334d";ctx.fillRect(.18,-.07,.123,.14);
-      ctx.fillStyle="#32dfce";ctx.fillRect(.265,-.05,.022,.1);
+      drawAS2(ctx,unit,state,path);
       ctx.restore();
     }
     ctx.fillStyle="#162b43dd";ctx.fillRect(10,H-45,Math.max(76,.25*s/r+22),35);
@@ -233,4 +222,91 @@ function initPlanner(map){
   };
   reset();
   new ResizeObserver(draw).observe(canvas);
+}
+// Top view in millimetres, nose along +X. Visual gait only, independent of collision geometry.
+function drawAS2(ctx, pixelsPerMetre, state, path){
+  ctx.save();
+  ctx.scale(pixelsPerMetre/1000,pixelsPerMetre/1000);
+  ctx.lineCap="round";ctx.lineJoin="round";
+  const detail=pixelsPerMetre>105;
+  const ink="#101e2e", dark="#273b51", light="#eef6fc", cyan="#49f6ff";
+  function finish(fill,stroke,width){
+    if(fill){ctx.fillStyle=fill;ctx.fill();}
+    if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=width;ctx.stroke();}
+  }
+  function box(x,y,w,h,r,...paint){
+    ctx.beginPath();ctx.roundRect(x,y,w,h,r);finish(...paint);
+  }
+  function disk(x,y,r,...paint){
+    ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);finish(...paint);
+  }
+  function line(points,color,width){
+    ctx.beginPath();
+    for(const [x,y] of points)ctx.lineTo(x,y);
+    finish(null,color,width);
+  }
+  function metal(radius,colors){
+    const g=ctx.createLinearGradient(0,-radius,0,radius);
+    colors.forEach((v,i)=>g.addColorStop(i/(colors.length-1),v));
+    return g;
+  }
+  const shell=metal(102,["#7891ae","#e2edf6","#ffffff","#d4e0ea","#8298ad"]);
+  const frame=metal(115,["#0e1c2d","#4c6077","#26394e","#0b1625"]);
+  let fore=0,lateral=0,turn=0;
+  if(state&&!state.done){
+    const a=path[state.index],b=path[state.index+1];
+    const dx=b.xy[0]-a.xy[0],dy=b.xy[1]-a.xy[1],d=Math.hypot(dx,dy);
+    if(d){
+      const c=Math.cos(state.yaw),s=Math.sin(state.yaw);
+      fore=(c*dx+s*dy)/d;lateral=(c*dy-s*dx)/d;
+    }else turn=Math.sign(Math.sin(b.yaw-a.yaw));
+  }
+  box(-303,-111,608,228,76,"#13233742");
+  for(const side of [-1,1])for(const end of [-1,1]){
+    ctx.save();ctx.scale(1,side);
+    const hip=end*199-12;
+    const swing=Math.sin(state?.phase||0)*side*end;
+    const lift=Math.max(0,Math.cos(state?.phase||0)*side*end)*(state&&!state.done?1:0);
+    const foot=hip+end*85-30*swing*(fore+turn*side*.64);
+    const y=155+9*swing*(side*lateral+turn*end*.7)-9*lift;
+    const knee=[hip+end*(46-15*lift),136];
+    box(foot-25,y-22,50,44,17,ink);
+    line([[foot,y],knee,[hip,125]],ink,40);
+    line([[foot,y],knee],"#73879a",14);
+    disk(foot,y,11,"#526981");
+    line([knee,[hip,125]],"#b3c6d8",24);
+    disk(...knee,20,dark);disk(...knee,10,"#859cb2");
+    box(hip-54,60,112,106,33,frame,ink,10);
+    box(hip-37,115,78,40,16,"#859bad");
+    box(hip-32,124,68,23,10,ink);
+    box(hip-24,129,48,13,6,"#ffa22d");
+    ctx.restore();
+  }
+  box(-307,-105,584,210,69,frame,ink,12);
+  box(-314,-61,55,122,17,ink);
+  for(const side of [-1,1]){
+    ctx.save();ctx.scale(1,side);
+    box(-312,18,13,35,5,"#ff654f");
+    box(-126,83,242,28,12,ink);
+    line([[-109,94],[83,94]],"#8094a7",7);
+    ctx.restore();
+  }
+  box(-284,-88,517,176,48,shell,"#b4cad9",5);
+  box(-246,-57,254,114,25,frame,"#657c92",6);
+  if(detail){
+    for(let x=-214;x<-110;x+=22)line([[x,-33],[x-10,33]],"#0c1827",10);
+    for(const side of [-1,1])for(const x of [-252,36,191])
+      disk(x,side*65,7,"#596e86","#fff",3);
+  }
+  box(-99,-40,85,80,16,"#12273b");
+  line([[-75,-23],[-49,0],[-75,23]],cyan,13);
+  disk(109,0,67,"#526881","#f8fcff",8);
+  disk(109,0,55,ink);
+  disk(109,0,38,dark,cyan,10);
+  disk(109,0,22,"#101d32");disk(116,-8,8,"#a2dbea");
+  box(214,-80,103,160,36,frame,ink,9);
+  box(253,-63,56,126,22,ink);
+  box(274,-48,16,96,8,cyan);
+  for(const side of [-1,1])disk(239,side*50,9,light);
+  ctx.restore();
 }
