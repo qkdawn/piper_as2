@@ -1,0 +1,122 @@
+{
+  "mode": "peer",
+  "listen": {
+    "endpoints": [
+      "tcp/127.0.0.1:7447"
+    ]
+  },
+  "connect": {
+    "endpoints": []
+  },
+  "scouting": {
+    "multicast": {
+      "enabled": false
+    },
+    "gossip": {
+      "enabled": false
+    }
+  },
+  "plugins": {
+    "dds": {
+      "domain": 67,
+      "scope": "as2",
+      "forward_discovery": false,
+      "allow": [
+        "^as2/(rt/utlidar/cloud_livox_mid360|rt/utlidar/imu_livox_mid360|rt/cdr/lf/sportmodestate|rt/lf/lowstate|rt/lf/bmsstate|rt/lf/mainboardstate|rt/utlidar/lidar_state|rt/uwbstate|rt/lowstate|rt/cdr/sportmodestate|rt/secondary_imu|rt/lf/secondary_imu|rt/utlidar/robot_pose|rt/uslam/frontend/odom|rt/uslam/localization/odom|rt/odom|rt/imu|rt/joint_states|rt/tf|rt/tf_static|rt/scan|rt/lf/secondary_bmsstate|rt/lowstate_raw)$"
+      ]
+    }
+  },
+  "access_control": {
+    "enabled": true,
+    "default_permission": "deny",
+    "rules": [
+      {
+        "id": "subscribe",
+        "permission": "allow",
+        "messages": [
+          "declare_subscriber"
+        ],
+        "flows": [
+          "ingress"
+        ],
+        "key_exprs": [
+          "as2/rt/utlidar/cloud_livox_mid360",
+          "as2/rt/utlidar/imu_livox_mid360",
+          "as2/rt/cdr/lf/sportmodestate",
+          "as2/rt/lf/lowstate",
+          "as2/rt/lf/bmsstate",
+          "as2/rt/lf/mainboardstate",
+          "as2/rt/utlidar/lidar_state",
+          "as2/rt/uwbstate",
+          "as2/rt/lowstate",
+          "as2/rt/cdr/sportmodestate",
+          "as2/rt/secondary_imu",
+          "as2/rt/lf/secondary_imu",
+          "as2/rt/utlidar/robot_pose",
+          "as2/rt/uslam/frontend/odom",
+          "as2/rt/uslam/localization/odom",
+          "as2/rt/odom",
+          "as2/rt/imu",
+          "as2/rt/joint_states",
+          "as2/rt/tf",
+          "as2/rt/tf_static",
+          "as2/rt/scan",
+          "as2/rt/lf/secondary_bmsstate",
+          "as2/rt/lowstate_raw"
+        ]
+      },
+      {
+        "id": "receive",
+        "permission": "allow",
+        "messages": [
+          "put"
+        ],
+        "flows": [
+          "egress"
+        ],
+        "key_exprs": [
+          "as2/rt/utlidar/cloud_livox_mid360",
+          "as2/rt/utlidar/imu_livox_mid360",
+          "as2/rt/cdr/lf/sportmodestate",
+          "as2/rt/lf/lowstate",
+          "as2/rt/lf/bmsstate",
+          "as2/rt/lf/mainboardstate",
+          "as2/rt/utlidar/lidar_state",
+          "as2/rt/uwbstate",
+          "as2/rt/lowstate",
+          "as2/rt/cdr/sportmodestate",
+          "as2/rt/secondary_imu",
+          "as2/rt/lf/secondary_imu",
+          "as2/rt/utlidar/robot_pose",
+          "as2/rt/uslam/frontend/odom",
+          "as2/rt/uslam/localization/odom",
+          "as2/rt/odom",
+          "as2/rt/imu",
+          "as2/rt/joint_states",
+          "as2/rt/tf",
+          "as2/rt/tf_static",
+          "as2/rt/scan",
+          "as2/rt/lf/secondary_bmsstate",
+          "as2/rt/lowstate_raw"
+        ]
+      }
+    ],
+    "subjects": [
+      {
+        "id": "local"
+      }
+    ],
+    "policies": [
+      {
+        "id": "read",
+        "subjects": [
+          "local"
+        ],
+        "rules": [
+          "subscribe",
+          "receive"
+        ]
+      }
+    ]
+  }
+}
