@@ -10,7 +10,7 @@ source /opt/ros/foxy/setup.bash
 source ~/cyclonedds_ws/install/local_setup.bash
 source ~/unitree_ros2/cyclonedds_ws/install/local_setup.bash
 export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp ROS_DOMAIN_ID=0
-export CYCLONEDDS_URI='<CycloneDDS><Domain><General><Interfaces><NetworkInterface name="eth0"/></Interfaces><AllowMulticast>spdp</AllowMulticast></General></Domain></CycloneDDS>'
+export CYCLONEDDS_URI='<CycloneDDS><Domain><General><Interfaces><NetworkInterface address="192.168.123.18"/></Interfaces><AllowMulticast>spdp</AllowMulticast></General></Domain></CycloneDDS>'
 ldd /opt/ros/foxy/lib/librmw_cyclonedds_cpp.so | grep -F "$HOME/cyclonedds_ws/install/cyclonedds/lib/libddsc.so" >/dev/null
 test "$(basename "$(readlink -f "$HOME/cyclonedds_ws/install/cyclonedds/lib/libddsc.so.0")")" = libddsc.so.0.10.2
 cd "$AS2_HOME"

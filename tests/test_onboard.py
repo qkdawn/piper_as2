@@ -3,6 +3,7 @@ import importlib.util
 from pathlib import Path
 import sys
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,6 +17,37 @@ def load(path):
 
 
 class OnboardTests(unittest.TestCase):
+    def test_link_loss_requires_heartbeat_and_respects_cancel(self):
+        arm = load('onboard/arm.py')
+        for beats, expect in [([], False), (['beat']*4, True), (['beat']*4+['cancel'], False)]:
+            now = [0]
+            path = SimpleNamespace(
+                stat=lambda: SimpleNamespace(st_size=min(len(beats), int(now[0]))),
+                read_text=lambda: '\n'.join(beats))
+            result = arm.wait_for_loss(path, lambda: now[0], lambda dt: now.__setitem__(0,now[0]+dt))
+            self.assertEqual(result, expect)
+
+    def test_paced_writer_and_backpressure(self):
+        import tempfile
+        import sqlite3
+        profile = load('onboard/profile_as2.py')
+        with patch.dict(sys.modules, profile_as2=profile, yaml=SimpleNamespace(safe_dump=str)):
+            mod = load('onboard/paced.py')
+        self.assertTrue(mod.caught_up(dict(first=1, start=10, end=110, last=119)))
+        self.assertFalse(mod.caught_up(dict(first=1, start=10, end=90000110, last=119)))
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)/'paced-test'
+            bag = mod.Bag(folder)
+            for i in range(4):
+                bag.add(i%2, 100+i, bytes([i]))
+            bag.close()
+            self.assertTrue((folder/'metadata.yaml').is_file())
+            db = sqlite3.connect(folder/bag.filename)
+            try:
+                self.assertEqual(db.execute('SELECT count(*) FROM messages').fetchone(), (4,))
+            finally:
+                db.close()
+
     def test_stream_clocks_and_rollback(self):
         mod = load('onboard/profile_as2.py')
         seen = {}

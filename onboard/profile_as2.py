@@ -125,8 +125,8 @@ def profile(mode, seconds, label, command):
     # scheduled stop; early exits fail above, and the DB is checked below.
     if child and child.returncode not in (0, -signal.SIGINT) and not (mode=='record' and child.returncode in (2,130)):
         raise RuntimeError('exit %d, check %s'%(child.returncode,log.name))
-    if mode in ('imu', 'cloud', 'pair'):
-        expected = {'imu', 'cloud'} if mode == 'pair' else {mode}
+    if mode in ('imu', 'cloud', 'pair', 'paced'):
+        expected = {'imu', 'cloud'} if mode in ('pair', 'paced') else {mode}
         for line in reversed(Path(log.name).read_text().splitlines()):
             if line.startswith('{') and set(json.loads(line)) == expected:
                 print(line, flush=True)
@@ -137,21 +137,25 @@ def profile(mode, seconds, label, command):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('mode', choices=['idle','imu','cloud','pair','record','lio-idle','replay'])
+    parser.add_argument('mode', choices=['idle','paced','imu','cloud','pair','record','lio-idle','replay'])
     parser.add_argument('--bag')
-    parser.add_argument('seconds', type=int, choices=range(5,121), metavar='5..120')
+    parser.add_argument('seconds', type=int)
     args = parser.parse_args()
     mode = args.mode
+    if not 5 <= args.seconds <= (180 if mode == 'replay' else 120):
+        parser.error('duration outside mode limits')
     label = mode+'-'+uuid.uuid4().hex[:12]
     command = None
     if mode in ('pair','imu','cloud'):
         command = [sys.executable, '-B', HERE/'receive.py',mode]
-    if mode == 'record':
+    if mode in ('record', 'paced'):
         if shutil.disk_usage('.').free < 3*1024**3 + args.seconds*40*1024**2:
             raise RuntimeError('insufficient free space for recording')
         bag = Path('recordings')/label
         command = ['ros2','bag','record','--qos-profile-overrides-path',HERE/'sensors.yaml',
                    '-o',bag]+TOPICS
+    if mode == 'paced':
+        command = [sys.executable, '-B', HERE/'paced.py', bag]
     if mode in ('lio-idle','replay'):
         # Foxy injects a conflicting legacy selector with ROS_LOCALHOST_ONLY=1.
         # Restrict DDS to loopback explicitly instead, using only 127.0.0.1 discovery.
@@ -162,7 +166,7 @@ def main():
         if mode=='replay':
             command = [sys.executable,'-B','-u',HERE/'replay.py',args.bag]
     profile(mode, args.seconds, label, command)
-    if mode == 'record':
+    if mode in ('record', 'paced'):
         import yaml
         meta = yaml.safe_load((bag/'metadata.yaml').read_text())['rosbag2_bagfile_information']
         counts = {v['topic_metadata']['name']:v['message_count'] for v in meta['topics_with_message_count']}
