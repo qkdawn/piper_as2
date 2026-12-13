@@ -292,3 +292,23 @@ node --test tests/map-viewer.test.mjs
 ```
 
 本轮新增及相关测试 Python 4 项，Node 4 项通过。Chrome 1240 和 390 宽度复测。ROS 校验入口 ros2_ws/check_walk_grid.py 接收输出目录参数。
+
+### 2026-12-13 真实栅格上的离线全局规划
+
+- 沿用上轮地图。网页只读本地 map.yaml、map.pgm 和 grid.json，检查元数据、尺寸和三值计数，PGM 行序转成地图 +Y 向上。版本为 YAML 与 PGM 依次拼接的 SHA-256。仅 94b75129… 使用预选示例，其他版本等待手动选点。保留 6 个障碍格和 5 个未知格的历史位姿冲突，未把录包末帧当作机体当前位置。
+- 用本地校验过的 AS2 模型 42af0795…，在 Drop.reset 参考关节角 [0, .75, -1.5] 下投影网格顶点。以浮动基座为原点，向外取整到毫米，前 335、后 380、左右各 190。此图使用模拟场的 0.49 m 圆盘没有可用中心。网页改用有朝向的非对称矩形，四边临时各加 3 cm，支持 0–15 cm。膨胀按各朝向计算，青色表示至少一个朝向成立，不保证连通。隐藏图层不影响碰撞检查。
+- 浏览器本地 SE(2) A*，8 邻域平移含侧移，32 个朝向，原地旋转每弧度按 0.30 m 等效代价计算。每个非空闲格按完整方格处理，地图外禁行。平移按扫掠多边形的分离轴检查，单步转向分 12 段，用最远角的半段弧长扩大中点包络。仅做静态几何检查，未接入 Nav2 执行器。没有动态障碍、步态、载荷和机械臂包络验证，雷达到基座的外参与起点重定位仍待现场确认。
+- 2419 个空闲格，3 cm 时可选 171 格，示例从 (-0.175, -0.075) 到 (-0.025, 1.325) m，90° 至 78.75°，30 个位姿，平移 1.462 m。独立插值采样未发现轮廓侵入禁区。5 cm 时可选 76 格，原示例失效，页面清空旧路径并禁止导出。测试结果只适用于此录包和这些参数。
+- 新启动平台从 /lab 的“真实地图·离线规划”进入同源 /walk。旧进程继续使用独立回环入口 http://127.0.0.1:8771/walk 。独立页不加载机器人 SDK。以下命令在仓库根目录运行，启动前检查端口，前台服务用 Ctrl+C 停止。地图、单文件 HTML 和导出路径留在 .cache。
+
+~~~powershell
+.\.venv-sim\Scripts\python.exe -B script/walk-footprint.py
+$py = '.\.venv-dds310\Scripts\python.exe'
+& $py -B -m unittest discover -s tests -p 'test_walk*.py'
+.\.venv-webrtc\Scripts\python.exe -B -m unittest discover -s tests -p test_as2_dashboard.py
+node --test tests/walk-planner.test.cjs tests/map-viewer.test.mjs
+& $py -B script/walk-planner.py --export .cache/as2-nav-walk/planner.html
+& $py -B script/walk-planner.py --serve 8771
+~~~
+
+Python 8 + 51、Node 9 通过，失败 0，跳过 0。Chrome 1280、390 宽度及 1024 宽度单文件检查选点、朝向、余量变化、阻塞、路径检查和 JSON 下载。两种平台入口均能进入示例。未连接真机。

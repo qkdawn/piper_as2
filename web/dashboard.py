@@ -74,7 +74,7 @@ def page(path, default_ip, source, *, physics=False, offline=False):
         actions = f'<a class="primary-action" href="{SENSORS}/?replay=latest">本地回放 →</a>'
     elif path == "/lab":
         title, kind = "仿真导航", "navigation"
-        assets = '<link rel="stylesheet" href="/nav/style.css"><script type="module" src="/lab.js"></script>'
+        assets = '<link rel="stylesheet" href="/nav/style.css"><script type="module" src="/lab.js" data-walk="/walk"></script>'
         content = load("lab/index.html")
         actions = '<button id="power" class="subtle" hidden>结束仿真</button>'
     elif path == "/simulation" and physics:
@@ -111,6 +111,9 @@ class DashboardHandler:
         if not self.valid_host():
             return self.json(403, {})
         path = urlsplit(self.path).path
+        if path == "/walk" or path.startswith("/walk/"):
+            from walk import asset
+            return self.reply(*asset(path))
         if path in ("/api/state", "/api/replay"):
             return NavigationHandler.navigation_get(self, self.server.navigation, path)
         if path in {"/", "/simulation", "/lab", PAGE, "/real", POINTCLOUD_PAGE, CAMERA_PAGE}:
