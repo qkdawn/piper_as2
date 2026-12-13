@@ -15,12 +15,12 @@ def transform(points, pose):
     return points @ pose[:3, :3].T + pose[:3, 3]
 
 
-def register(points, tree, seed):
+def register(points, tree, seed, *, iterations=45):
     """Local ICP with a bounded correspondence radius and trimmed residuals."""
     pose = seed.copy()
     if len(points) < 100 or np.linalg.matrix_rank(points-points.mean(0)) < 3:
         raise ValueError("insufficient 3D geometry")
-    for _ in range(45):
+    for _ in range(iterations):
         p = transform(points, pose)
         distances, indices = tree.query(p, distance_upper_bound=.12)
         good = np.isfinite(distances)

@@ -27,7 +27,8 @@ async function readLocalMap(buffer, meta) {
   const n = meta.map_points;
   const header = new TextEncoder().encode("ply\nformat binary_little_endian 1.0\nelement vertex " +
     n + "\nproperty float x\nproperty float y\nproperty float z\nend_header\n");
-  if (meta.method !== "local_3d_icp" || !Number.isSafeInteger(n) || n < 1 ||
+  const lio = meta.method === "fast_lio";
+  if ((!lio && meta.method !== "local_3d_icp") || !Number.isSafeInteger(n) || n < 1 ||
       buffer.byteLength !== header.length + 12*n ||
       !header.every((v,i) => v === new Uint8Array(buffer,0,header.length)[i])) {
     throw Error("地图格式不支持，请选择 AS2 导出的二进制 PLY");
@@ -38,7 +39,8 @@ async function readLocalMap(buffer, meta) {
   const points = new Float32Array(buffer.slice(header.length));
   const poses = meta.poses;
   if (!points.every(Number.isFinite) || !Array.isArray(poses) || !poses.length ||
-      !Number.isInteger(meta.map_scans) || meta.map_scans < 0 || meta.map_scans >= poses.length ||
+      !Number.isInteger(meta.map_scans) || meta.map_scans < 0 ||
+      (lio ? meta.map_scans !== poses.length : meta.map_scans >= poses.length) ||
       meta.localized !== poses.length-meta.map_scans) throw Error("地图或轨迹计数无效");
   poses.forEach((p,i) => {
     const m = p.map_T_sensor;
@@ -46,11 +48,11 @@ async function readLocalMap(buffer, meta) {
         !m.every(row => Array.isArray(row) && row.length === 4 && row.every(Number.isFinite)) ||
         !Number.isSafeInteger(p.stamp_ns) || (i && p.stamp_ns <= poses[i-1].stamp_ns) ||
         p.stage !== (i < meta.map_scans ? "map" : "localize") ||
-        !(i === 0 && p.stage === "map" && p.rmse_m === null && p.overlap === null ||
+        !((lio || i === 0) && p.stage === "map" && p.rmse_m === null && p.overlap === null ||
           Number.isFinite(p.rmse_m) && p.rmse_m >= 0 && Number.isFinite(p.overlap) && p.overlap >= 0 && p.overlap <= 1))
       throw Error("定位帧或设备时间无效");
   });
-  return {points, poses};
+  return {points, poses, lio};
 }
 
 
@@ -74,13 +76,14 @@ function start() {
   addShader(gl.VERTEX_SHADER, `
     attribute vec3 position;
     uniform vec3 right, up, toward;
-    uniform float distance, aspect, pixelScale;
+    uniform float distance, aspect, pixelScale, ceiling;
     uniform vec4 color;
     varying vec3 tint;
     void main() {
       float depth = distance - dot(toward, position);
       gl_Position = vec4(1.6 * dot(right, position) / aspect,
                          1.6 * dot(up, position), depth - 0.15, depth);
+      if (color.a == 0.0 && position.z > ceiling) gl_Position = vec4(2.,2.,2.,1.);
       gl_PointSize = pixelScale;
       tint = color.a > 0.0 ? color.rgb :
         mix(vec3(0.31, 0.70, 0.92), vec3(1.0, 0.82, 0.54),
@@ -99,7 +102,7 @@ function start() {
   const position = gl.getAttribLocation(program, "position");
   gl.enableVertexAttribArray(position);
   const uniforms = Object.fromEntries(
-    ["right", "up", "toward", "distance", "aspect", "pixelScale", "color"]
+    ["right", "up", "toward", "distance", "aspect", "pixelScale", "color", "ceiling"]
       .map(name => [name, gl.getUniformLocation(program, name)]),
   );
 
@@ -135,6 +138,7 @@ function start() {
     gl.uniform3f(uniforms.up, -cy * sp, -sy * sp, cp);
     gl.uniform3f(uniforms.toward, cy * cp, sy * cp, sp);
     gl.uniform1f(uniforms.distance, distance);
+    gl.uniform1f(uniforms.ceiling, sliced ? 1.2 : 1e6);
     gl.uniform1f(uniforms.aspect, width / height);
     gl.uniform1f(uniforms.pixelScale, 2 * pixelRatio);
     gl.bindBuffer(gl.ARRAY_BUFFER, guideBuffer);
@@ -211,7 +215,7 @@ function start() {
   reset.addEventListener("click", () => {
     yaw = 0.78;
     pitch = 0.55;
-    distance = poses ? 8 : 12;
+    distance = poses && !lio ? 8 : 12;
     scheduleDraw();
   });
   new ResizeObserver(scheduleDraw).observe(canvas);
@@ -219,7 +223,13 @@ function start() {
   const byId = id => document.getElementById(id);
   const slider = byId("frame"), play = byId("play"), warning = byId("warning");
   const trackBuffer = gl.createBuffer();
-  let poses = null, timer, pollTimer, selection = 0;
+  let poses = null, timer, pollTimer, selection = 0, lio = false, sliced = false;
+  function slice(enabled) {
+    sliced = enabled;
+    byId("slice").textContent = sliced ? "显示顶面" : "隐藏顶面";
+    scheduleDraw();
+  }
+  byId("slice").onclick = () => slice(!sliced);
   function pause() {
     clearTimeout(timer);
     play.textContent = "播放";
@@ -231,7 +241,7 @@ function start() {
     const t = (p.stamp_ns-poses[0].stamp_ns)/1e9;
     byId("progress").textContent = (index+1)+" / "+poses.length+" 帧 · "+t.toFixed(2)+" s";
     const stage = p.stage === "map" ? "建图" : "定位";
-    const quality = p.rmse_m === null ? "参考原点" :
+    const quality = lio ? "FAST-LIO · 机体估计位姿" : p.rmse_m === null ? "参考原点" :
       "残差 "+(p.rmse_m*1000).toFixed(2)+" mm · 重叠率 "+(p.overlap*100).toFixed(2)+"%";
     byId("metrics").textContent = stage+" · "+quality+" ｜ XYZ ("+
       [x,y,z].map(v => v.toFixed(2)).join(", ")+") mm";
@@ -267,6 +277,7 @@ function start() {
       clearTimeout(pollTimer);
       pause();
       poses = local.poses;
+      lio = local.lio;
       pointCount = local.points.length/3;
       gl.bindBuffer(gl.ARRAY_BUFFER, pointBuffer);
       gl.bufferData(gl.ARRAY_BUFFER, local.points, gl.STATIC_DRAW);
@@ -279,10 +290,13 @@ function start() {
       byId("replay").hidden = false;
       byId("return").hidden = Boolean(window.embeddedMap);
       slider.max = poses.length-1;
-      topic.textContent = "青色标记为雷达位置 · 轨迹按真实比例显示";
-      stats.textContent = pointCount.toLocaleString()+" 点 · 局部 ICP";
-      distance = 8;
-      seek(0);
+      topic.textContent = lio ? "青色轨迹为机体估计位置 · 未验证闭环" : "青色标记为雷达位置 · 轨迹按真实比例显示";
+      stats.textContent = pointCount.toLocaleString()+(lio ? " 点 · FAST-LIO" : " 点 · 局部 ICP");
+      distance = lio ? 12 : 8;
+      byId("slice").hidden = !lio;
+      slice(lio);
+      if (lio) { yaw = -Math.PI/2; pitch = Math.PI/2; }
+      seek(lio ? poses.length-1 : 0);
     } catch (error) {
       if (request !== selection) return;
       warning.hidden = false;

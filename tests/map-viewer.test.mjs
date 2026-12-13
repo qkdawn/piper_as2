@@ -31,3 +31,11 @@ test("reject duplicate device times and invalid poses", async () => {
   meta.poses[1].map_T_sensor[1][3] = NaN;
   await assert.rejects(read(buf, meta), /定位帧/);
 });
+test("FAST-LIO mapping frames need no invented ICP residual", async () => {
+  const [buf, meta] = await fixture();
+  Object.assign(meta,{method:"fast_lio",map_scans:2,localized:0});
+  meta.poses.forEach(p=>Object.assign(p,{stage:"map",rmse_m:null,overlap:null}));
+  assert.equal((await read(buf, meta)).lio, true);
+  meta.poses[1].stage = "localize";
+  await assert.rejects(read(buf,meta),/定位帧/);
+});
