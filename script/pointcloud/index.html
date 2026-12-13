@@ -11,7 +11,13 @@
   header, footer { display: flex; align-items: center; justify-content: space-between; gap: 8px 22px; flex-wrap: wrap; padding: 12px clamp(12px, 3vw, 36px); background: #172337; }
   header { border-bottom: 1px solid #36465a; }
   h1 { font-size: 18px; margin: 0; font-weight: 650; white-space: nowrap; }
-  header div { display: flex; align-items: center; gap: 12px; }
+  header div, #replay { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  [hidden] { display: none !important; }
+  #replay { width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
+  #frame { flex: 1 1 120px; min-width: 80px; accent-color: #78d7b6; }
+  #metrics { width: 100%; color: #c3dfed; line-height: 1.6; }
+  #warning { color: #ffd59a; width: 100%; }
+  @media(max-width: 600px) { header div { gap: 6px; } button { padding: 0 8px; } }
   #status { display: flex; align-items: center; gap: 7px; }
   #status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #efbf7c; }
   #status[data-state="live"]::before { background: #78d7b6; }
@@ -30,7 +36,20 @@
 </style>
 <header>
   <h1>AS2 点云</h1>
-  <div><span id="status" role="status">正在连接</span><button id="reset" type="button">重置视角</button></div>
+  <div><span id="status" role="status">正在连接</span>
+    <input id="files" type="file" accept=".ply,.json" multiple hidden>
+    <button id="load" title="同时选择 map.ply 和 trajectory.json">导入地图</button>
+    <button id="return" hidden>退出回放</button>
+    <button id="reset" type="button">重置视角</button>
+  </div>
+  <div id="warning" role="alert" hidden></div>
+  <div id="replay" hidden>
+    <button id="play">播放</button>
+    <input type="range" id="frame" min="0" value="0" aria-label="定位帧">
+    <output id="progress" for="frame"></output>
+    <button id="top">俯视</button>
+    <div id="metrics"></div>
+  </div>
 </header>
 <main>
   <canvas id="cloud" tabindex="0" aria-label="三维点云，拖动或使用方向键旋转，滚轮或加减键缩放"></canvas>
