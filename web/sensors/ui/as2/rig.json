@@ -1,0 +1,258 @@
+{
+  "revision": "42af0795621533717003885bdcbe1c88266a1ce4",
+  "links": {
+    "base_link": {
+      "offset": 0,
+      "vertices": 62926,
+      "indices": 378666
+    },
+    "FL_hip": {
+      "offset": 2269776,
+      "vertices": 13886,
+      "indices": 83016,
+      "parent": "base_link",
+      "xyz": [
+        0.2119,
+        0.06,
+        0.0
+      ],
+      "motor": 3,
+      "axis": [
+        1.0,
+        0.0,
+        0.0
+      ]
+    },
+    "FL_thigh": {
+      "offset": 2768472,
+      "vertices": 6358,
+      "indices": 38052,
+      "parent": "FL_hip",
+      "xyz": [
+        0.0,
+        0.1054,
+        0.0
+      ],
+      "motor": 4,
+      "axis": [
+        0.0,
+        1.0,
+        0.0
+      ]
+    },
+    "FL_calf": {
+      "offset": 2996976,
+      "vertices": 7211,
+      "indices": 43296,
+      "parent": "FL_thigh",
+      "xyz": [
+        0.0,
+        0.0,
+        -0.212
+      ],
+      "motor": 5,
+      "axis": [
+        0.0,
+        1.0,
+        0.0
+      ]
+    },
+    "FL_foot": {
+      "offset": 3256692,
+      "vertices": 34650,
+      "indices": 207912,
+      "parent": "FL_calf",
+      "xyz": [
+        0.0,
+        0.0,
+        -0.21344
+      ]
+    },
+    "FR_hip": {
+      "offset": 4504140,
+      "vertices": 13883,
+      "indices": 82998,
+      "parent": "base_link",
+      "xyz": [
+        0.2119,
+        -0.06,
+        0.0
+      ],
+      "motor": 0,
+      "axis": [
+        1.0,
+        0.0,
+        0.0
+      ]
+    },
+    "FR_thigh": {
+      "offset": 5002728,
+      "vertices": 6419,
+      "indices": 38418,
+      "parent": "FR_hip",
+      "xyz": [
+        0.0,
+        -0.1054,
+        0.0
+      ],
+      "motor": 1,
+      "axis": [
+        0.0,
+        1.0,
+        0.0
+      ]
+    },
+    "FR_calf": {
+      "offset": 5233428,
+      "vertices": 7160,
+      "indices": 42846,
+      "parent": "FR_thigh",
+      "xyz": [
+        0.0,
+        0.0,
+        -0.212
+      ],
+      "motor": 2,
+      "axis": [
+        0.0,
+        1.0,
+        0.0
+      ]
+    },
+    "FR_foot": {
+      "offset": 5490732,
+      "vertices": 34682,
+      "indices": 208104,
+      "parent": "FR_calf",
+      "xyz": [
+        0.0,
+        0.0,
+        -0.21344
+      ]
+    },
+    "RL_hip": {
+      "offset": 6739332,
+      "vertices": 13856,
+      "indices": 82836,
+      "parent": "base_link",
+      "xyz": [
+        -0.2119,
+        0.06,
+        0.0
+      ],
+      "motor": 9,
+      "axis": [
+        1.0,
+        0.0,
+        0.0
+      ]
+    },
+    "RL_thigh": {
+      "offset": 7236948,
+      "vertices": 4799,
+      "indices": 28782,
+      "parent": "RL_hip",
+      "xyz": [
+        0.0,
+        0.1054,
+        0.0
+      ],
+      "motor": 10,
+      "axis": [
+        0.0,
+        1.0,
+        0.0
+      ]
+    },
+    "RL_calf": {
+      "offset": 7409664,
+      "vertices": 7222,
+      "indices": 43362,
+      "parent": "RL_thigh",
+      "xyz": [
+        0.0,
+        0.0,
+        -0.212
+      ],
+      "motor": 11,
+      "axis": [
+        0.0,
+        1.0,
+        0.0
+      ]
+    },
+    "RL_foot": {
+      "offset": 7669776,
+      "vertices": 34650,
+      "indices": 207912,
+      "parent": "RL_calf",
+      "xyz": [
+        0.0,
+        0.0,
+        -0.21344
+      ]
+    },
+    "RR_hip": {
+      "offset": 8917224,
+      "vertices": 13879,
+      "indices": 82974,
+      "parent": "base_link",
+      "xyz": [
+        -0.2119,
+        -0.06,
+        0.0
+      ],
+      "motor": 6,
+      "axis": [
+        1.0,
+        0.0,
+        0.0
+      ]
+    },
+    "RR_thigh": {
+      "offset": 9415668,
+      "vertices": 4794,
+      "indices": 28752,
+      "parent": "RR_hip",
+      "xyz": [
+        0.0,
+        -0.1054,
+        0.0
+      ],
+      "motor": 7,
+      "axis": [
+        0.0,
+        1.0,
+        0.0
+      ]
+    },
+    "RR_calf": {
+      "offset": 9588204,
+      "vertices": 7176,
+      "indices": 42942,
+      "parent": "RR_thigh",
+      "xyz": [
+        0.0,
+        0.0,
+        -0.212
+      ],
+      "motor": 8,
+      "axis": [
+        0.0,
+        1.0,
+        0.0
+      ]
+    },
+    "RR_foot": {
+      "offset": 9846084,
+      "vertices": 34682,
+      "indices": 208104,
+      "parent": "RR_calf",
+      "xyz": [
+        0.0,
+        0.0,
+        -0.21344
+      ]
+    }
+  }
+}
