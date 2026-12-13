@@ -96,7 +96,7 @@ class CloudTests(unittest.TestCase):
                 (0, list(JPEG)), (0, b"truncated"), (3102, None), (0, JPEG),
             ]
             camera_service.camera = Camera("test", client_factory=Mock(return_value=camera_client))
-            upstream.control = Mock()
+            upstream.control = Mock(actions={"stand-up"}, jogs={"forward"})
             upstream.control.status.return_value = (200, {"state": {"fsm_id": 1}})
             upstream.control.command.return_value = (409, {"error": "simulated rejection"})
             upstream.control.jog.return_value = (200, {"accepted": True})
@@ -178,7 +178,7 @@ class CloudTests(unittest.TestCase):
                 {"Origin": origin, "Content-Type": "application/json"},
             )
             self.assertEqual(code, 200)
-            upstream.control.jog.assert_called_once_with("forward", "tap", "test-move")
+            upstream.control.jog.assert_called_once_with("forward", "tap", "test-move", "fine")
 
 
 if __name__ == "__main__":

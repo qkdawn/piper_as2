@@ -4,25 +4,23 @@
 import argparse
 from dataclasses import dataclass
 from http.client import HTTPConnection, HTTPException
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import socket
 import sys
 from threading import Event, Thread
 from time import monotonic, sleep
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote
 from xml.sax.saxutils import quoteattr
-
-import numpy as np
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
+from local_http import LoopbackHandler, LocalServer
 from as2_camera import CAMERA_FRAME, CAMERA_PORT
 from as2_control import ACTIONS, JOGS
 from as2_page import (
     ASSETS, CAMERA_PAGE, HTML, JAVASCRIPT, PAGE, PAGE_HEADERS, POINTCLOUD_PAGE,
-    POINTCLOUD_VIEWER, WEB_DIR, render_page,
+    POINTCLOUD_VIEWER, render_page,
 )
 
 
@@ -33,7 +31,6 @@ DEFAULT_PEERS = (
 )
 STALE_SECONDS = 2
 WEB = Path(__file__).with_name("pointcloud")
-COORDINATE_TYPES = {7: "f4", 8: "f8"}
 CONTROL_PORT = 8766
 CONTROL_POST_ROUTES = {
     *(f"/api/command/{name}" for name in (*ACTIONS, "stop")),
@@ -42,34 +39,7 @@ CONTROL_POST_ROUTES = {
 }
 
 
-def cloud_xyz(message, max_points):
-    fields = {field.name: field for field in message.fields}
-    byte_order = ">" if message.is_bigendian else "<"
-    width, height = message.width, message.height
-    point_step, row_step = message.point_step, message.row_step
-    raw = bytes(message.data)
-    if row_step < width * point_step or len(raw) != height * row_step:
-        raise ValueError("PointCloud2 的行宽与数据长度不一致")
-    coordinates = []
-    stride = max(1, (width * height + max_points - 1) // max_points)
-    for axis in ("x", "y", "z"):
-        field = fields.get(axis)
-        if field is None or field.count != 1 or field.datatype not in COORDINATE_TYPES:
-            raise ValueError(f"PointCloud2 缺少可用的 {axis} 浮点字段")
-        dtype = np.dtype(byte_order + COORDINATE_TYPES[field.datatype])
-        if not 0 <= field.offset <= point_step - dtype.itemsize:
-            raise ValueError(f"PointCloud2 的 {axis} 字段偏移超出单点布局")
-        if not width or not height:
-            return np.empty((0, 3), dtype="<f4")
-        values = np.ndarray(
-            shape=(height, width), dtype=dtype, buffer=raw,
-            offset=field.offset, strides=(row_step, point_step),
-        )
-        coordinates.append(values.ravel()[::stride])
-
-    with np.errstate(over="ignore", invalid="ignore"):
-        xyz = np.column_stack(coordinates).astype("<f4", copy=False)
-    return xyz[np.isfinite(xyz).all(axis=1)]
+from sensors.cloud import cloud_xyz
 
 
 def dds_config(interface, peers):
@@ -113,9 +83,9 @@ class Frame:
     payload: bytes
 
 
-class CloudServer(ThreadingHTTPServer):
+class CloudServer(LocalServer):
     def __init__(self, port, topic):
-        super().__init__(("127.0.0.1", port), CloudHandler)
+        super().__init__(port, CloudHandler)
         self.topic = topic
         self.control_port = CONTROL_PORT
         self.camera_port = CAMERA_PORT
@@ -123,57 +93,23 @@ class CloudServer(ThreadingHTTPServer):
         self.stopping = Event()
 
 
-class CloudHandler(BaseHTTPRequestHandler):
+class CloudHandler(LoopbackHandler):
     protocol_version = "HTTP/1.1"
 
-    def log_message(self, *args):
-        pass
-
-    def setup(self):
-        super().setup()
-        self.connection.settimeout(5)
-
-    def reply(self, status, body=b"", content_type=None, headers=None):
-        self.send_response(status)
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        if self.close_connection:
-            self.send_header("Connection", "close")
-        if status not in {204, 304}:
-            self.send_header("Content-Length", str(len(body)))
-        if content_type:
-            self.send_header("Content-Type", content_type)
-        for name, value in (headers or {}).items():
-            self.send_header(name, value)
-        self.end_headers()
-        if body:
-            self.wfile.write(body)
-
-    def valid_host(self):
-        host = self.headers.get("Host")
-        port = self.server.server_port
-        return host in {f"127.0.0.1:{port}", f"localhost:{port}"}
+    timeout = 5
+    files = ASSETS | {
+        POINTCLOUD_VIEWER: (WEB / "index.html", HTML),
+        "/viewer.js": (WEB / "viewer.js", JAVASCRIPT),
+    }
 
     def json_error(self, status, message, headers=None):
         self.reply(status, json.dumps({"error": message}, ensure_ascii=False).encode(),
                    "application/json; charset=utf-8", headers)
 
-    def do_GET(self):
-        if not self.valid_host():
-            self.reply(403)
-            return
-
-        path = urlsplit(self.path).path
+    def get(self, path):
         try:
             if path in {"/", PAGE, POINTCLOUD_PAGE, CAMERA_PAGE}:
                 self.reply(200, render_page(path, dashboard=True), HTML, PAGE_HEADERS)
-            elif path in ASSETS:
-                name, content_type = ASSETS[path]
-                self.reply(200, (WEB_DIR / name).read_bytes(), content_type)
-            elif path == POINTCLOUD_VIEWER:
-                self.reply(200, (WEB / "index.html").read_bytes(), HTML)
-            elif path == "/viewer.js":
-                self.reply(200, (WEB / "viewer.js").read_bytes(), JAVASCRIPT)
             elif path == "/cloud":
                 self.send_cloud()
             elif path in {"/api/status", CAMERA_FRAME}:
@@ -188,7 +124,7 @@ class CloudHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         self.close_connection = True
         try:
-            if not self.valid_host() or self.headers.get("Origin") != "http://" + self.headers["Host"]:
+            if not self.same_origin():
                 self.json_error(403, "控制请求必须来自机械狗页面")
             elif self.path not in CONTROL_POST_ROUTES:
                 self.json_error(404, "未知动作指令")
