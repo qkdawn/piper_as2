@@ -17,8 +17,7 @@ from as2_control import Control
 from as2_demo import SimulatedSport, sample_cloud
 from simulation.manager import Simulation
 import robot_state
-from lab.control import Lab
-from navigation import Handler as NavigationHandler, NavigationLab
+from navigation import Handler as NavigationHandler, MissionRunner
 from as2_page import (ASSETS, CAMERA_PAGE, HTML, JAVASCRIPT, PAGE, POINTCLOUD_PAGE,
                       POINTCLOUD_VIEWER, WEB_DIR)
 from server import Handler
@@ -34,9 +33,6 @@ STATIC.update({
     "/nav/world.js": ("navigation/world.js", JAVASCRIPT),
     "/nav/map.js": ("navigation/map.js", JAVASCRIPT),
     "/nav/style.css": ("navigation/style.css", "text/css; charset=utf-8"),
-    "/episode.js": ("lab/episode.js", JAVASCRIPT),
-    "/nav2.js": ("lab/nav2.js", JAVASCRIPT),
-    "/lab.css": ("lab/style.css", "text/css; charset=utf-8"),
     "/physics.js": ("physics.js", JAVASCRIPT),
     "/physics.css": ("physics.css", "text/css; charset=utf-8"),
     "/platform.css": ("platform.css", "text/css; charset=utf-8"),
@@ -81,11 +77,6 @@ def page(path, default_ip, source, *, physics=False, offline=False):
         assets = '<link rel="stylesheet" href="/nav/style.css"><script type="module" src="/lab.js"></script>'
         content = load("lab/index.html")
         actions = '<button id="power" class="subtle" hidden>结束仿真</button>'
-    elif path == "/kinematic-test":
-        title, kind = "导航与遥操作", "lab"
-        assets = '<link rel="stylesheet" href="/lab.css"><script type="module" src="/kinematic.js"></script>'
-        content = load("lab/kinematic.html")
-        actions = '<a class="primary-action" href="/simulation?mode=mujoco">MuJoCo 仿真 →</a>'
     elif path == "/simulation" and physics:
         title, kind = "物理仿真", "physics"
         actions = '<a class="primary-action" href="/simulation">键盘演示</a>'
@@ -122,11 +113,6 @@ class DashboardHandler:
         path = urlsplit(self.path).path
         if path in ("/api/state", "/api/replay"):
             return NavigationHandler.navigation_get(self, self.server.navigation, path)
-        if self.server.kinematic_test:
-            if path == "/kinematic.js":
-                return self.reply(200, JAVASCRIPT, (WEB_DIR / "lab/kinematic.js").read_bytes())
-            if path == "/kinematic-test":
-                return self.reply(200, HTML, page("/kinematic-test", "", ""))
         if path in {"/", "/simulation", "/lab", PAGE, "/real", POINTCLOUD_PAGE, CAMERA_PAGE}:
             physics = parse_qs(urlsplit(self.path).query).get("mode") == ["mujoco"]
             return self.reply(200, HTML, page(path, self.server.default_ip, self.server.source,
@@ -139,19 +125,6 @@ class DashboardHandler:
             return self.json(*robot_state.read(self.server, params, body_snapshots))
         if path == "/api/simulation":
             return self.json(*self.server.simulation.request("state"))
-        if path == "/api/lab":
-            return self.json(*self.server.lab.request())
-        if path == "/api/lab/nav2":
-            with self.server.lab.lock:
-                state = self.server.lab.nav2.snapshot()
-            return self.json(200, state)
-        if path == "/api/lab/episode":
-            with self.server.lab.lock:
-                try:
-                    episode = self.server.lab.episodes.latest()
-                except (OSError, ValueError):
-                    return self.json(404, {"error": "没有可读的演示记录"})
-            return self.json(200, episode)
         if path == "/as2/model.bin":
             return self.reply(200, "application/octet-stream", model())
         if path in STATIC:
@@ -203,24 +176,6 @@ class DashboardHandler:
             return self.json(403, {"error": "离线演示未启用真机连接"})
         if self.headers.get("Transfer-Encoding") or len(self.headers.get_all("Content-Length", [])) > 1:
             return self.json(400, {"error": "无效请求"})
-        if self.path == "/api/lab":
-            self.close_connection = True
-            if not self.valid_host() or self.headers.get("Origin") != "http://" + self.headers["Host"]:
-                return self.json(403, {"error": "仅允许本机操作"})
-            try:
-                size = int(self.headers.get("Content-Length", "0"))
-                if not 0 < size <= 8192 or self.headers.get_content_type() != "application/json":
-                    raise ValueError
-                self.connection.settimeout(2)
-                request = json.loads(self.rfile.read(size))
-                if not isinstance(request, dict):
-                    raise ValueError
-                result = self.server.lab.request(request)
-            except (ValueError, RecursionError, TimeoutError):
-                return self.json(400, {"error": "无效工作台请求"})
-            except OSError:
-                return self.json(500, {"error": "场景保存失败"})
-            return self.json(*result)
         # Closing with unread POST bytes can reset a loopback connection on Windows.
         if self.path.startswith(("/api/", "/live/")):
             try:
@@ -305,15 +260,13 @@ class DashboardServer(ThreadingHTTPServer):
 
     def server_close(self):
         if hasattr(self, "navigation"):
-            self.navigation.close()
-        if hasattr(self, "lab"):
-            self.lab.close()
+            self.navigation.shutdown()
         if hasattr(self, "simulation"):
             self.simulation.close()
         super().server_close()
 
 
-def make_server(port, ip="", source="", *, offline=False, scene_file=None):
+def make_server(port, ip="", source="", *, offline=False):
     if offline:
         handler, session = OfflineHandler, OfflineSession
     else:
@@ -324,13 +277,10 @@ def make_server(port, ip="", source="", *, offline=False, scene_file=None):
             pass
 
         handler, session = LiveHandler, LiveSession
-    lab = Lab(scene_file or WEB_DIR.parent / ".cache" / "lab" / "scenes.json")
     server = DashboardServer(("127.0.0.1", port), handler)
     server.simulation = Simulation()
     server.offline = offline
-    server.lab = lab
-    server.kinematic_test = scene_file is not None
-    server.navigation = NavigationLab(WEB_DIR.parent / ".cache/navigation/session.json")
+    server.navigation = MissionRunner()
     server.allowed_hosts = {f"{host}:{server.server_port}" for host in ("localhost", "127.0.0.1")}
     server.default_ip, server.source = ip, source
     server.session = session()

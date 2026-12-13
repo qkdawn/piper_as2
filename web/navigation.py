@@ -10,7 +10,7 @@ import time
 from urllib.parse import urlsplit
 import uuid
 
-from lab.mission import NavigationLab
+from lab.mission import MissionRunner
 from server import LocalHandler
 
 WEB = Path(__file__).resolve().parent
@@ -32,15 +32,14 @@ class Handler(LocalHandler):
         pass
 
     def do_GET(self):
-        return self.navigation_get(self.server.lab, urlsplit(self.path).path)
+        return self.navigation_get(self.server.navigation, urlsplit(self.path).path)
 
-    def navigation_get(self, lab, path):
+    def navigation_get(self, mission, path):
         if not self.valid_host():
             return self.json(403,{})
-        mission = lab.mission
         try:
             if path == "/api/state":
-                return self.json(200,mission.snapshot())
+                return self.json(200,mission.snapshot(self.headers.get("X-Simulation-Watch")))
             if path == "/api/replay":
                 return self.json(200,mission.artifact("demo.json"))
             if path == "/as2/model.bin":
@@ -57,9 +56,9 @@ class Handler(LocalHandler):
         return self.json(404,{})
 
     def do_POST(self):
-        return self.navigation_post(self.server.lab)
+        return self.navigation_post(self.server.navigation)
 
-    def navigation_post(self, lab):
+    def navigation_post(self, mission):
         self.close_connection = True
         if (self.path!="/api/control" or not self.valid_host() or
                 self.headers.get("Origin")!="http://"+self.headers["Host"]):
@@ -74,7 +73,7 @@ class Handler(LocalHandler):
             data = json.loads(self.rfile.read(n))
             if not isinstance(data,dict) or not isinstance(data.get("op"),str):
                 raise ValueError
-            response = lab.request(data)
+            response = mission.request(data)
         except (ValueError, TimeoutError, RecursionError):
             return self.json(400,{"error":"导航参数无效"})
         except OSError:
@@ -88,11 +87,11 @@ class Console(ThreadingHTTPServer):
     def __init__(self, port):
         super().__init__(("127.0.0.1",port),Handler)
         self.allowed_hosts = {f"{host}:{self.server_port}" for host in ("127.0.0.1","localhost")}
-        self.lab = NavigationLab(CACHE/"navigation"/"session.json")
+        self.navigation = MissionRunner()
 
     def server_close(self):
-        if hasattr(self,"lab"):
-            self.lab.close()
+        if hasattr(self,"navigation"):
+            self.navigation.shutdown()
         super().server_close()
 
 
@@ -126,7 +125,6 @@ def main():
             pass
         finally:
             app.shutdown()
-            app.lab.close()
             stop.unlink(missing_ok=True)
             marker.unlink(missing_ok=True)
 

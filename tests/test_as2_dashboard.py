@@ -98,11 +98,12 @@ class DashboardTest(unittest.TestCase):
             self.assertNotIn('<!--TWIN-->', html)
         self.assertFalse(self.sport.mock_calls)
 
-    def test_lab_never_uses_live_lease(self):
-        self.assertEqual(self.http('/api/lab', {"op": "join", "name": "a"}, Origin="http://other")[0], 403)
-        self.assertEqual(self.http('/api/lab', {"op": "join", "name": "a"})[0], 200)
-        self.assertIsNone(self.http('/api/lab')[1]['owner'])
-        self.assertEqual(self.http('/api/lab', {"op": "input", "source": "browser"})[0], 409)
+    def test_navigation_routes_are_isolated(self):
+        for route in ("/kinematic-test", "/kinematic.js", "/api/lab", "/api/lab/nav2", "/api/lab/episode"):
+            self.assertEqual(self.http(route)[0], 404)
+        self.assertEqual(self.http("/api/lab", {"op":"join"})[0], 404)
+        self.assertEqual(self.http("/api/control", {"op":"launch"}, Origin="http://other")[0], 403)
+        self.assertEqual(self.http("/api/state")[1]["active"], False)
         self.assertFalse(self.sport.mock_calls)
 
     def test_no_implicit_authority_or_replay(self):

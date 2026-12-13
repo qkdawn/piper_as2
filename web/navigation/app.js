@@ -6,19 +6,16 @@ const deg=h=>Math.round(Math.atan2(Math.sin(h),Math.cos(h))*180/Math.PI)
 const phases={offline:'待启动',boot:'启动中',mapping:'建图中',localizing:'定位中',ready:'待命',planning:'规划中',
   preview:'已规划',starting:'启动跟踪',running:'导航中',braking:'制动中',arrived:'已到达',blocked:'未通过',
   paused:'已暂停',stopping:'关闭中',error:'运行异常'}
-let live={},shown={},auth={},token,me,seq=0,pending=null,busy=false,polling=false
+let live={},shown={},watch=null,pending=null,busy=false,polling=false
 let recording=null,playing=false,cursor=0,since=0,replaying=false,world=null,notice='',failed=false
 let navStart=0,recordingId=null
 let selected=[5,0,Math.PI/2],lastPaint=0,latestFrame=''
-const mine=()=>me&&auth.owner===me
-const owned=()=>auth.owner&&!mine()
 const mapper=chart(point,obstacle)
 const inflight=()=>['boot','mapping','localizing','planning','starting','braking','stopping'].includes(live.phase)
 const sameGoal=()=>live.goal&&selected.every((v,i)=>Math.abs(v-live.goal[i])<1e-5)
 
 function phaseMessage(){
   if(notice)return notice
-  if(owned())return '另一个窗口正在操作仿真。关闭那个窗口或暂停任务后可在这里继续。'
   if(replaying&&shown.phase==='mapping')return '巡回扫描建图。建图完成后，仿真底盘将回到初始位姿，重新开始定位。'
   if(replaying)return navStart?'下方选择「扫描建图」可从头看。点击运行导航可实时重跑。':'闭环实录 · 点击运行导航可实时重跑。'
   if(live.note)return live.note
@@ -29,18 +26,18 @@ function phaseMessage(){
     paused:'已停止跟踪，继续时将从当前位置重新规划。',arrived:'已到达目标，底盘已停稳。',blocked:'请调整目标或移除障碍。'})[live.phase]||''
 }
 function controls(){
-  const active=live.active,run=live.phase==='running',resume=live.phase==='paused'&&sameGoal(),lock=owned()||busy
+  const active=live.active,run=live.phase==='running',resume=live.phase==='paused'&&sameGoal(),lock=busy||!live.phase
   el('power').hidden=!active
   text('power','结束仿真')
-  el('power').disabled=lock||!token||live.phase==='stopping'
-  el('rebuild').disabled=lock||active||!token
+  el('power').disabled=lock||live.phase==='stopping'
+  el('rebuild').disabled=lock||active
   el('clear').disabled=lock||!live.crate||inflight()
   el('clear').hidden=!live.crate
   el('box').disabled=lock||!active||inflight()||replaying||live.phase==='arrived'
   el('replay').disabled=active||replaying||!recording
   text('go',run?'暂停':resume?'继续导航':sameGoal()&&live.phase==='preview'?'开始导航':'运行导航')
   el('go').dataset.pause=run
-  el('go').disabled=lock||inflight()||!!pending||!token||failed
+  el('go').disabled=lock||inflight()||!!pending||failed
   el('plan').disabled=el('go').disabled||run
   el('cancel').hidden=!pending&&(!active||!live.goal||live.phase==='arrived')
   el('cancel').disabled=lock
@@ -88,27 +85,21 @@ async function send(op,params={}){
   busy=true
   try{
     const result=await fetch('/api/control',{method:'POST',headers:{'Content-Type':'application/json'},
-      signal:AbortSignal.timeout(2500),body:JSON.stringify({op,token,generation:auth.generation,
-        seq:++seq,sent_ms:Date.now(),version:auth.version,run:live.run,...params})})
+      signal:AbortSignal.timeout(2500),body:JSON.stringify({op,run:live.run,revision:live.revision,
+        sent_ms:Date.now(),...params})})
     const data=await result.json()
-    if(data.token){token=data.token;me=data.id}
-    if('owner' in data)auth=data
-    if(!result.ok){
-      if(data.error?.includes('重新加入')){token=null;me=null}
-      throw Error(data.error||'操作被拒绝')
-    }
-    if(!mine()&&pending)pending=null
+    if(!result.ok)throw Error(data.error||'操作被拒绝')
+    if(op!=='crate')watch=data.watch??null
     return true
   }catch(e){fail(e.message);return false}
   finally{busy=false;controls()}
 }
-let queue=Promise.resolve(),lastAction=0
+let queue=Promise.resolve()
 function act(task){
   queue=queue.then(async()=>{
     while(busy)await new Promise(r=>setTimeout(r,15))
     notice=''
-    if(!mine()&&!await send('acquire'))return
-    if(mine()){lastAction=performance.now();await task()}
+    await task()
   }).catch(e=>fail(e.message))
 }
 async function plan(execute){
@@ -125,15 +116,14 @@ async function plan(execute){
   })
 }
 async function submit([x,y,a],execute){
-  lastAction=performance.now()
   pending=null
   if(await send('plan',{x,y,yaw:deg(a)})&&execute)
     pending={step:'preview',start:performance.now(),target:[x,y,a]}
 }
 function advance(){
   if(!pending||busy)return
-  if(!mine()||live.phase==='error'||performance.now()-pending.start>180000){
-    fail('任务未启动，请检查控制权和环境状态');return
+  if(live.phase==='error'||performance.now()-pending.start>180000){
+    fail('任务未启动，请检查仿真环境状态');return
   }
   if(pending.step==='launch'&&live.phase==='ready')submit(pending.target,pending.execute)
   else if(pending.step==='preview'){
@@ -146,9 +136,11 @@ async function poll(){
   if(polling)return
   polling=true
   try{
-    const r=await fetch('/api/state',{signal:AbortSignal.timeout(2400)})
+    const headers=watch?{'X-Simulation-Watch':watch}:{}
+    const r=await fetch('/api/state',{headers,signal:AbortSignal.timeout(2400)})
     if(!r.ok)throw Error('状态读取失败')
     live=await r.json()
+    if(!live.active||['arrived','blocked','error'].includes(live.phase))watch=null
     if(live.phase==='mapping'||(recordingId&&live.id&&live.id!==recordingId)){
       if(replaying)leave()
       recording=null
@@ -243,15 +235,8 @@ import('./world.js').then(m=>m.world()).then(w=>{
   world=w;el('modelHint').hidden=true;el('space').disabled=false
   world.update(shown,shown.phase==='mapping'?null:selected)
 }).catch(()=>text('modelHint','三维模型不可用，二维地图仍可操作'))
-async function beat(){
-  if(busy)return
-  const idle=!failed&&!pending&&!polling&&performance.now()-lastAction>2000&&
-    ['ready','offline','arrived','blocked','error','paused'].includes(live.phase)
-  const op=!token?'join':!mine()?'observe':idle?'release':'heartbeat'
-  await send(op,token?{}:{name:'本机仿真'})
-}
-await beat();await poll()
-setInterval(beat,350);setInterval(poll,180)
+await poll()
+setInterval(poll,180)
 try{
   const response=await fetch('/api/replay')
   if(response.ok){

@@ -10,7 +10,7 @@ from unittest.mock import Mock
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"web"))
 from navigation import Console
-from lab.mission import MissionRunner, NavigationLab
+from lab.mission import MissionRunner
 
 
 class NavigationTests(unittest.TestCase):
@@ -28,8 +28,7 @@ class NavigationTests(unittest.TestCase):
                 for name in ("lease","owner","handoff","identity","acquire","release","other"):
                     self.assertNotIn(f'id="{name}"',html)
                 self.assertNotIn("合成地图",html)
-                self.assertIsNone(server.lab.owner)
-                self.assertIsNone(server.lab.mission.worker)
+                self.assertIsNone(server.navigation.worker)
                 client.close()
             finally:
                 server.shutdown()
@@ -48,22 +47,31 @@ class NavigationTests(unittest.TestCase):
             cmd=json.loads(m.worker.stdin.write.call_args.args[0])
             self.assertAlmostEqual(cmd["goal"][2],1.5707963)
 
-    def test_authority_expiry_pauses_controller(self):
+    def test_stale_commands_and_motion_watchdog(self):
         with TemporaryDirectory() as folder:
-            runner=Mock()
-            lab=NavigationLab(Path(folder)/"test.json",runner)
-            a,b=[lab.request(dict(op="join",name=n))[1] for n in ("a","b")]
-            _,s=lab.request(dict(op="acquire",generation=0,token=a["token"]))
-            runner.reset_mock()
-            req=dict(op="launch",version=s["version"],generation=1,sent_ms=time.time()*1000,seq=1)
-            self.assertEqual(lab.request(dict(req,token=b["token"]))[0],409)
-            self.assertEqual(lab.request(dict(req,token=a["token"]))[0],200)
-            runner.action.assert_called_once()
-            lab.until=0
-            self.assertIsNone(lab.request()[1]["owner"])
-            runner.pause.assert_called_once()
-            self.assertEqual(lab.request(dict(req,token=a["token"]))[0],409)
-            lab.close()
+            runner=MissionRunner(Path(folder))
+            runner.frame={"phase":"preview"}
+            runner.worker=Mock()
+            runner.run="nav"
+            req=dict(run="nav",revision=0,sent_ms=time.time()*1000)
+            for op in ("join","handoff","acquire","release","observe"):
+                self.assertEqual(runner.request(dict(req,op=op))[0],409)
+            self.assertEqual(runner.request(dict(req,op="go",sent_ms=0))[0],409)
+            runner.worker.stdin.write.assert_not_called()
+            status, data=runner.request(dict(req,op="go"))
+            self.assertEqual(status,200)
+            self.assertNotIn("watch",runner.snapshot())
+            self.assertEqual(runner.request(dict(req,op="go"))[0],409)
+            runner.worker.stdin.write.reset_mock()
+            runner.snapshot()
+            runner.snapshot("wrong")
+            runner.worker.stdin.write.assert_not_called()
+            runner.snapshot(data["watch"])
+            self.assertEqual(json.loads(runner.worker.stdin.write.call_args.args[0])["op"],"ping")
+            self.assertEqual(runner.request(dict(req,revision=1,op="pause"))[0],200)
+            runner.worker.stdin.write.reset_mock()
+            runner.snapshot(data["watch"])
+            runner.worker.stdin.write.assert_not_called()
 
     def test_loopback_only(self):
         with Console(0) as app:
@@ -74,6 +82,6 @@ class NavigationTests(unittest.TestCase):
                     c.request("POST",path,headers={"Origin":origin})
                     self.assertEqual(c.getresponse().status,403)
                     c.close()
-                self.assertIsNone(app.lab.mission.worker)
+                self.assertIsNone(app.navigation.worker)
             finally:
                 app.shutdown()

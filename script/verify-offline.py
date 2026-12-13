@@ -1,5 +1,6 @@
 """Windows offline regression runner. Never takes control of a running dashboard."""
 import argparse
+import os
 from pathlib import Path
 import runpy
 import subprocess
@@ -32,6 +33,28 @@ def replay():
             server.center.stop()
 
 
+def browser_tests(run_navigation):
+    sys.path.insert(0, str(ROOT/"web"))
+    from dashboard import make_server
+    demo = ROOT/".cache/ros-lab/runtime/arena/demo.json"
+    if run_navigation and not demo.is_file():
+        subprocess.run(["wsl.exe", "-d", "Ubuntu", "--exec", "bash", "ros2_ws/run-offline.sh",
+                        "mission", "--demo", "--rebuild"], cwd=ROOT, stdout=subprocess.DEVNULL,
+                       check=True, timeout=300)
+    with make_server(0) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            port = str(server.server_port)
+            run("node", "tests/browser-simulation.cjs", port)
+            subprocess.run(["node", "tests/browser-navigation.cjs", *(["--run"] if run_navigation else [])],
+                           cwd=ROOT, env=dict(os.environ, NAV_PORT=port, NAV_PATH="/lab"),
+                           check=True, timeout=250)
+        finally:
+            server.shutdown()
+            server.control.close()
+            server.session.close()
+
+
 def verify():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--browser", action="store_true", help="also test local Chrome and both sample bags")
@@ -51,7 +74,7 @@ def verify():
                 mode, *(BAGS if mode == "cdr" else ()))
     if args.browser:
         python("dds310", "script/verify-offline.py", "--replay-child")
-        python("webrtc", "script/test-lab.py", "--simulation", *(["--nav2"] if args.ros else []))
+        browser_tests(args.ros)
     print("Selected offline checks passed.", flush=True)
 
 

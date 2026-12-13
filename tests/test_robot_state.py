@@ -1,21 +1,18 @@
 from pathlib import Path
 import sys
-from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from types import SimpleNamespace
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"web"))
 import robot_state
-from lab.control import Lab
+from lab.episodes import training_arrays
 from simulation.manager import Simulation
 
 
 class RobotStateTests(unittest.TestCase):
     def setUp(self):
-        tmp = TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.server = SimpleNamespace(lab=Lab(Path(tmp.name)/"scene.json"), simulation=Simulation())
-        self.addCleanup(self.server.lab.close)
+        self.server = SimpleNamespace(simulation=Simulation())
         self.addCleanup(self.server.simulation.close)
 
     def test_source_required_no_substitution(self):
@@ -43,19 +40,16 @@ class RobotStateTests(unittest.TestCase):
         self.assertIsNone(s["time"])
         self.assertFalse(s["synchronized"])
 
-    def test_planar_and_episode(self):
-        lab = self.server.lab
-        a = robot_state.read(self.server, {"source":["lab"]}, list)[1]
-        self.assertEqual(a["position_m"], [1.1, 1.3, 0.])
-        self.assertEqual(a["arms"][0]["source"], "virtual_relative_target")
-        lab.episodes.begin(lab)
-        lab.episodes.capture(lab, "finish")
-        b = robot_state.read(self.server, {"source":["episode"]}, list)[1]
-        self.assertEqual(b["position_m"], a["position_m"])
-        self.assertNotEqual(b["instance"], a["instance"])
-        self.assertEqual(b["frame"], 0)
-        self.assertEqual(b["source"], "episode")
-        self.assertIsNone(lab.owner)
-        lab.reset()
-        self.assertNotEqual(robot_state.read(self.server, {"source":["lab"]}, list)[1]["instance"],
-                            a["instance"])
+    def test_export_saved_episode_without_running_a_simulator(self):
+        hand = dict(xyz_m=[0,0,0], quat_xyzw=[0,0,0,1], gripper_fraction=.5)
+        frame = dict(t=.1, pose_m_rad=[1.1,1.3,0.], source="quest", phase="idle",
+                     velocity=None, localized=True, quest=dict(arms=[hand],body_delta=[0,0,0]))
+        doc = dict(id="example",source="offline_kinematic", schema=1,physical_feedback=False,
+                   scene=dict(id="room"), frames=[frame])
+        with patch("robot_state.latest", return_value=doc):
+            status,sample = robot_state.read(self.server, {"source":["episode"]}, list)
+        self.assertEqual(status,200)
+        self.assertEqual(sample["position_m"],[1.1,1.3,0.])
+        self.assertEqual(sample["arms"],[hand])
+        self.assertEqual(training_arrays(doc)["piper"].shape,(1,8))
+        self.assertEqual(robot_state.read(self.server, {"source":["lab"]}, list)[0],400)

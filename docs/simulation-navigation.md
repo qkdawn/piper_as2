@@ -1,6 +1,6 @@
 # AS2 本地仿真导航
 
-从平台侧栏「导航与遥操作」进入 [仿真导航](http://127.0.0.1:8765/lab)。若只需要独立页面，可在仓库根目录用 PowerShell 运行下方命令并打开 [127.0.0.1:8766](http://127.0.0.1:8766/)。只需使用其中一个服务。首次操作会自动申请本地仿真控制权，暂停或结束任务后会自动释放。旧的多窗口交接面板和合成地图只用于测试。
+从平台侧栏「导航与遥操作」进入 [仿真导航](http://127.0.0.1:8765/lab)。若只需要独立页面，可在仓库根目录用 PowerShell 运行下方命令并打开 [127.0.0.1:8766](http://127.0.0.1:8766/)。只需使用其中一个服务。打开页面不会登记终端。执行任务的页面通过状态轮询维持仿真运行，断线后暂停。其他页面仅查看状态不会延续任务。
 
 ```powershell
 .\.venv-webrtc\Scripts\python.exe -B -X utf8 web/navigation.py
@@ -44,7 +44,7 @@ if ($LASTEXITCODE -ne 0) { throw '仿真未通过' }
 
 只传 `--demo` 可复用相同场景的已存地图，生成仅含导航段的实录。运行日志和派生文件在 `.cache/ros-lab/runtime/arena/`。`survey.json` 记录建图里程和地图版本，`demo.json` 含分阶段帧、代价图及真值。实录不随 Git 提交。WSL 临时环境在内存中，依赖包缓存保留在项目目录。
 
-独立验收在另一个 PowerShell 窗口进行。浏览器测试要求本机 Chrome、已生成实录、控制台处于待机并且没有其他页面持有控制权。可用 `CHROME_PATH` 指定浏览器路径。去掉 `--run` 只测回放和界面。
+独立验收在另一个 PowerShell 窗口进行。浏览器测试要求本机 Chrome、已生成实录、控制台处于待机。可用 `CHROME_PATH` 指定浏览器路径。去掉 `--run` 只测回放和界面。
 
 ```powershell
 .\.venv-sim\Scripts\python.exe -B -X utf8 -m unittest discover -s tests/sim

@@ -9,9 +9,11 @@ import threading
 import time
 import uuid
 
-from .control import Lab
-from .maps import number
-from .nav2 import ROOT, WORK
+from pathlib import Path
+from . import number
+
+ROOT = Path(__file__).resolve().parents[2]
+WORK = ROOT / ".cache/ros-lab/runtime"
 
 
 class MissionRunner:
@@ -20,6 +22,8 @@ class MissionRunner:
         self.guard = threading.RLock()
         self.worker = None
         self.run = None
+        self.revision = 0
+        self.watch = None
         self.stopping = False
         self.frame = {}
         self.last = self.touch = time.monotonic()
@@ -41,11 +45,13 @@ class MissionRunner:
         except (OSError, KeyError, ValueError):
             self.frame = dict(phase="offline", note="首次启动将自动建图")
 
-    def snapshot(self):
+    def snapshot(self, watch=None):
         with self.guard:
+            if watch and watch == self.watch:
+                self.send("ping")
             self.touch = time.monotonic()
             age = self.touch-self.last
-            return dict(self.frame, run=self.run, active=bool(self.worker), age=round(age, 3),
+            return dict(self.frame, run=self.run, revision=self.revision, active=bool(self.worker), age=round(age, 3),
                         phase="stopping" if self.stopping else self.frame["phase"])
 
     def start(self, rebuild):
@@ -89,6 +95,7 @@ class MissionRunner:
             code = proc.wait()
             with self.guard:
                 self.worker = None
+                self.watch = None
                 self.load()
                 if error or (code and not self.stopping):
                     self.frame.update(phase="error", note=error or "启动或运行失败，请检查 WSL 运行日志")
@@ -109,15 +116,26 @@ class MissionRunner:
                 self.send("exit")
                 self.stopping = True
 
-    def pause(self):
+    def request(self, data):
+        """Serialize changes to the current simulation. Only motion needs a watchdog."""
         with self.guard:
-            if self.frame["phase"] in ("running","planning","starting","preview"):
-                self.send("pause")
-
-    def heartbeat(self):
-        with self.guard:
-            if self.frame["phase"] not in ("boot","mapping","localizing"):
-                self.send("ping")
+            try:
+                op = data["op"]
+                age = time.time()*1000 - number(data["sent_ms"],0,1e15)
+                if not -100 <= age <= 1000 or data.get("run") != self.run:
+                    raise ValueError("仿真指令已过期")
+                if type(data.get("revision")) is not int or data["revision"] != self.revision:
+                    raise ValueError("任务已更新，请重试")
+                self.action(data)
+                self.revision += 1
+                if op in ("go", "resume"):
+                    self.watch = uuid.uuid4().hex
+                    return 200, {"watch": self.watch}
+                if op != "crate":
+                    self.watch = None
+                return 200, {}
+            except (ValueError, TypeError, KeyError, OverflowError) as exc:
+                return 409, {"error": str(exc) if isinstance(exc, ValueError) else "导航参数无效"}
 
     def action(self, d):
         with self.guard:
@@ -150,31 +168,3 @@ class MissionRunner:
             if op=="resume" and phase not in ("paused","blocked"):
                 raise ValueError("没有待恢复的任务")
             self.send(op)
-
-
-class NavigationLab(Lab):
-    """Reuse the platform's single-owner lease, sequencing and expiry checks."""
-    def __init__(self, file, runner=None):
-        super().__init__(file)
-        self.mission = runner or MissionRunner()
-
-    def grant(self, client, reason):
-        self.mission.pause()
-        super().grant(client, reason)
-
-    def drive(self, op, data):
-        self.mission.action(data)
-
-    def execute(self, data):
-        result = super().execute(data)
-        if data["op"] == "heartbeat":
-            self.mission.heartbeat()
-        return result
-
-    def status(self):
-        return dict(generation=self.generation, owner=self.clients[self.owner]["id"] if self.owner else None,
-                    version=self.maps.active, observers=len(self.clients))
-
-    def close(self):
-        super().close()
-        self.mission.shutdown()
