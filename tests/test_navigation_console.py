@@ -14,6 +14,26 @@ from lab.mission import MissionRunner, NavigationLab
 
 
 class NavigationTests(unittest.TestCase):
+    def test_navigation_page_has_no_manual_lease_panel(self):
+        with Console(0) as server:
+            Thread(target=server.serve_forever,daemon=True).start()
+            try:
+                client = HTTPConnection("127.0.0.1",server.server_port)
+                client.request("GET","/")
+                response = client.getresponse()
+                self.assertEqual(response.status,200)
+                html = response.read().decode()
+                for name in ("go","plan","replay","map","space"):
+                    self.assertIn(f'id="{name}"',html)
+                for name in ("lease","owner","handoff","identity","acquire","release","other"):
+                    self.assertNotIn(f'id="{name}"',html)
+                self.assertNotIn("合成地图",html)
+                self.assertIsNone(server.lab.owner)
+                self.assertIsNone(server.lab.mission.worker)
+                client.close()
+            finally:
+                server.shutdown()
+
     def test_unknown_map_and_stale_run(self):
         with TemporaryDirectory() as folder:
             m = MissionRunner(Path(folder))

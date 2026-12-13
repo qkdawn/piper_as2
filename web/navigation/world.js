@@ -1,5 +1,5 @@
-import * as T from './three.module.min.js'
-import {assemble} from './twin.js'
+import * as T from '/three.module.min.js'
+import {assemble} from '/twin.js'
 
 export async function world(){
   const canvas=document.createElement('canvas'),dom=document.getElementById('world')

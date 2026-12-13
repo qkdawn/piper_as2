@@ -19,7 +19,7 @@ async function test(){
       }
       return route.continue()
     })
-    await p.goto(base+'/lab')
+    await p.goto(base+'/kinematic-test')
     await p.waitForFunction(()=>document.querySelector('#identity').innerText.includes('观察中'))
     return p
   }

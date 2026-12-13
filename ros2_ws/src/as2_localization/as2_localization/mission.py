@@ -189,8 +189,11 @@ class Mission(Trial):
             self.replans = 0
             self.request_plan(cmd["goal"])
         elif op == "go" and self.phase == "preview":
+            # A fresh owner command starts the same watchdog window as a ping.
+            self.latest_ping = time.monotonic()
             self.execute()
         elif op == "resume" and self.goal and self.phase in ("paused","blocked"):
+            self.latest_ping = time.monotonic()
             self.request_plan(self.goal, True)
         elif op == "crate" and self.phase in ("preview","running","paused","blocked","ready"):
             try:

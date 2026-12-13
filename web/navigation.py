@@ -32,10 +32,12 @@ class Handler(LocalHandler):
         pass
 
     def do_GET(self):
+        return self.navigation_get(self.server.lab, urlsplit(self.path).path)
+
+    def navigation_get(self, lab, path):
         if not self.valid_host():
             return self.json(403,{})
-        path = urlsplit(self.path).path
-        mission = self.server.lab.mission
+        mission = lab.mission
         try:
             if path == "/api/state":
                 return self.json(200,mission.snapshot())
@@ -46,12 +48,18 @@ class Handler(LocalHandler):
                 return self.reply(200,"application/octet-stream",data)
             if path in FILES:
                 f = FILES[path]
+                if f == UI/"index.html":
+                    content = f.read_bytes().replace(b"<!--NAVIGATION-->",(WEB/"lab/index.html").read_bytes())
+                    return self.reply(200,MIME[".html"],content)
                 return self.reply(200,MIME.get(f.suffix,"text/plain"),f.read_bytes())
         except (ValueError, OSError, KeyError):
             return self.json(404,{"error":"本地资源不可用"})
         return self.json(404,{})
 
     def do_POST(self):
+        return self.navigation_post(self.server.lab)
+
+    def navigation_post(self, lab):
         self.close_connection = True
         if (self.path!="/api/control" or not self.valid_host() or
                 self.headers.get("Origin")!="http://"+self.headers["Host"]):
@@ -66,7 +74,7 @@ class Handler(LocalHandler):
             data = json.loads(self.rfile.read(n))
             if not isinstance(data,dict) or not isinstance(data.get("op"),str):
                 raise ValueError
-            response = self.server.lab.request(data)
+            response = lab.request(data)
         except (ValueError, TimeoutError, RecursionError):
             return self.json(400,{"error":"导航参数无效"})
         except OSError:

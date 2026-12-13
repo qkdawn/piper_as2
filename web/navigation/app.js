@@ -7,7 +7,7 @@ const phases={offline:'待启动',boot:'启动中',mapping:'建图中',localizin
   preview:'已规划',starting:'启动跟踪',running:'导航中',braking:'制动中',arrived:'已到达',blocked:'未通过',
   paused:'已暂停',stopping:'关闭中',error:'运行异常'}
 let live={},shown={},auth={},token,me,seq=0,pending=null,busy=false,polling=false
-let recording=null,playing=false,cursor=0,since=0,replaying=false,initial=true,world=null,notice='',failed=false
+let recording=null,playing=false,cursor=0,since=0,replaying=false,world=null,notice='',failed=false
 let navStart=0,recordingId=null
 let selected=[5,0,Math.PI/2],lastPaint=0,latestFrame=''
 const mine=()=>me&&auth.owner===me
@@ -18,37 +18,38 @@ const sameGoal=()=>live.goal&&selected.every((v,i)=>Math.abs(v-live.goal[i])<1e-
 
 function phaseMessage(){
   if(notice)return notice
+  if(owned())return '另一个窗口正在操作仿真。关闭那个窗口或暂停任务后可在这里继续。'
   if(replaying&&shown.phase==='mapping')return '巡回扫描建图。建图完成后，仿真底盘将回到初始位姿，重新开始定位。'
   if(replaying)return navStart?'下方选择「扫描建图」可从头看。点击运行导航可实时重跑。':'闭环实录 · 点击运行导航可实时重跑。'
   if(live.note)return live.note
   if(pending)return '正在准备任务，请保持页面打开。'
-  return ({offline:'运行导航会启动本机仿真并执行选定任务。',boot:'正在恢复 WSL 和 ROS 2 环境，首次启动约需一分钟。',
+  return ({offline:'选择目标后点击「运行导航」，或先预览路径。',boot:'正在启动本机仿真，首次启动约需一分钟。',
     mapping:'MuJoCo 自动巡回扫描 · SLAM Toolbox 正在建图。',localizing:'地图已载入，等待 AMCL 和两张代价地图。',ready:'点击地图选择目标，可拖动指定最终朝向。',
     preview:'预览完成，底盘静止。开始导航后由 Nav2 控制。',running:'Nav2 正在跟踪路径，可暂停或添加临时障碍。',
     paused:'已停止跟踪，继续时将从当前位置重新规划。',arrived:'已到达目标，底盘已停稳。',blocked:'请调整目标或移除障碍。'})[live.phase]||''
 }
 function controls(){
   const active=live.active,run=live.phase==='running',resume=live.phase==='paused'&&sameGoal(),lock=owned()||busy
-  text('owner',mine()?'本页控制中':owned()?'其他页面控制中':'观察模式')
-  text('lease',mine()?'释放控制':'申请控制')
-  el('lease').disabled=lock||!token
-  text('power',active?'关闭环境':'启动环境')
+  el('power').hidden=!active
+  text('power','结束仿真')
   el('power').disabled=lock||!token||live.phase==='stopping'
   el('rebuild').disabled=lock||active||!token
   el('clear').disabled=lock||!live.crate||inflight()
+  el('clear').hidden=!live.crate
   el('box').disabled=lock||!active||inflight()||replaying||live.phase==='arrived'
   el('replay').disabled=active||replaying||!recording
   text('go',run?'暂停':resume?'继续导航':sameGoal()&&live.phase==='preview'?'开始导航':'运行导航')
   el('go').dataset.pause=run
   el('go').disabled=lock||inflight()||!!pending||!token||failed
   el('plan').disabled=el('go').disabled||run
-  el('cancel').disabled=lock||(!pending&&(!active||!live.goal||live.phase==='arrived'))
+  el('cancel').hidden=!pending&&(!active||!live.goal||live.phase==='arrived')
+  el('cancel').disabled=lock
   el('goal').disabled=el('yaw').disabled=run||!!pending||inflight()
   el('message').dataset.error=!!notice||live.phase==='error'||live.phase==='blocked'
   text('message',phaseMessage())
   text('target','X '+n(selected[0])+'　Y '+n(selected[1])+' m')
   text('source',failed?'连接中断':replaying?'闭环实录 · '+(playing?'播放中':cursor===recording.length-1?'已结束':'已暂停'):
-    active?(live.phase==='mapping'?'实时建图':'实时仿真'):'本地地图 · 待启动')
+    active?(live.phase==='mapping'?'实时建图':'实时仿真'):live.map?'已保存的地图':'待建图')
   el('source').dataset.live=!!active&&!failed
 }
 function paint(s,force=false){
@@ -62,6 +63,10 @@ function paint(s,force=false){
   text('speed',n(s.speed));text('spin',n(s.yaw_rate));text('travel',n(s.travel))
   text('sigma',s.uncertainty==null?'—':n(s.uncertainty*100,1))
   text('contacts',s.contacts??'—');text('clock',n(s.t,1))
+  if(!replaying&&!live.active){
+    for(const id of ['speed','spin','travel','sigma','contacts','clock'])text(id,'—')
+  }
+  el('metrics').hidden=!replaying&&(!live.active||live.phase==='boot')
   const length=s.path?.reduce((sum,q,i,list)=>i?sum+Math.hypot(q[0]-list[i-1][0],q[1]-list[i-1][1]):0,0)
   text('distance',length?'路径 '+n(length)+' m':'')
   const goal=s.phase==='mapping'?null:replaying?s.goal||[5,0,Math.PI/2]:selected
@@ -97,14 +102,13 @@ async function send(op,params={}){
   }catch(e){fail(e.message);return false}
   finally{busy=false;controls()}
 }
-let queue=Promise.resolve()
+let queue=Promise.resolve(),lastAction=0
 function act(task){
-  initial=false
   queue=queue.then(async()=>{
     while(busy)await new Promise(r=>setTimeout(r,15))
     notice=''
     if(!mine()&&!await send('acquire'))return
-    if(mine())await task()
+    if(mine()){lastAction=performance.now();await task()}
   }).catch(e=>fail(e.message))
 }
 async function plan(execute){
@@ -121,6 +125,7 @@ async function plan(execute){
   })
 }
 async function submit([x,y,a],execute){
+  lastAction=performance.now()
   pending=null
   if(await send('plan',{x,y,yaw:deg(a)})&&execute)
     pending={step:'preview',start:performance.now(),target:[x,y,a]}
@@ -173,13 +178,12 @@ function obstacle([x,y]){
   if(!el('box').disabled)act(()=>send('crate',{x,y}))
 }
 function leave(){
-  initial=false
   playing=replaying=false;el('scrub').hidden=true
   if(live.phase)paint(live,true)
 }
 function replay(){
   if(!recording||live.active)return
-  initial=false;notice=''
+  notice=''
   selected=[5,0,Math.PI/2];el('goal').selectedIndex=0;el('yaw').value=90
   replaying=playing=true;cursor=navStart;since=performance.now()-recording[cursor].elapsed*1000
   text('play','暂停');el('scrub').hidden=false;el('seek').max=recording.length-1
@@ -198,7 +202,6 @@ setInterval(()=>{
   if(i!==cursor){cursor=i;paint(recording[i])}
   if(cursor===recording.length-1){playing=false;text('play','重播');controls()}
 },48)
-el('lease').onclick=()=>{if(mine()){pending=null;send('release')}else act(()=>{})}
 el('power').onclick=()=>{leave();pending=null;act(()=>send(live.active?'shutdown':'launch'))}
 el('plan').onclick=()=>plan(false)
 el('go').onclick=()=>live.phase==='running'?act(()=>send('pause')):plan(true)
@@ -241,7 +244,11 @@ import('./world.js').then(m=>m.world()).then(w=>{
   world.update(shown,shown.phase==='mapping'?null:selected)
 }).catch(()=>text('modelHint','三维模型不可用，二维地图仍可操作'))
 async function beat(){
-  if(!busy)await send(!token?'join':mine()?'heartbeat':'observe',token?{}:{name:'页面 '+crypto.randomUUID().slice(0,4)})
+  if(busy)return
+  const idle=!failed&&!pending&&!polling&&performance.now()-lastAction>2000&&
+    ['ready','offline','arrived','blocked','error','paused'].includes(live.phase)
+  const op=!token?'join':!mine()?'observe':idle?'release':'heartbeat'
+  await send(op,token?{}:{name:'本机仿真'})
 }
 await beat();await poll()
 setInterval(beat,350);setInterval(poll,180)
@@ -263,6 +270,6 @@ try{
     navStart=survey.length;recordingId=doc.id
     el('segment').hidden=!navStart
     recording=nav.length?[...survey,...nav]:null
-    if(initial&&recording&&!live.active&&live.phase==='offline')replay()
+    controls()
   }
 }catch(e){console.error(e.message);recording=null}

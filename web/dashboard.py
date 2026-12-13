@@ -18,6 +18,7 @@ from as2_demo import SimulatedSport, sample_cloud
 from simulation.manager import Simulation
 import robot_state
 from lab.control import Lab
+from navigation import Handler as NavigationHandler, NavigationLab
 from as2_page import (ASSETS, CAMERA_PAGE, HTML, JAVASCRIPT, PAGE, POINTCLOUD_PAGE,
                       POINTCLOUD_VIEWER, WEB_DIR)
 from server import Handler
@@ -29,6 +30,10 @@ STATIC = {**ASSETS, "/dashboard.css": ("dashboard.css", "text/css; charset=utf-8
 
 STATIC.update({
     "/lab.js": ("lab/ui.js", JAVASCRIPT),
+    "/nav/app.js": ("navigation/app.js", JAVASCRIPT),
+    "/nav/world.js": ("navigation/world.js", JAVASCRIPT),
+    "/nav/map.js": ("navigation/map.js", JAVASCRIPT),
+    "/nav/style.css": ("navigation/style.css", "text/css; charset=utf-8"),
     "/episode.js": ("lab/episode.js", JAVASCRIPT),
     "/nav2.js": ("lab/nav2.js", JAVASCRIPT),
     "/lab.css": ("lab/style.css", "text/css; charset=utf-8"),
@@ -72,9 +77,14 @@ def page(path, default_ip, source, *, physics=False, offline=False):
         assets = '<link rel="stylesheet" href="/style.css"><script type="module" src="/overview.js"></script>'
         actions = f'<a class="primary-action" href="{SENSORS}/?replay=latest">本地回放 →</a>'
     elif path == "/lab":
-        title, kind = "导航与遥操作", "lab"
-        assets = '<link rel="stylesheet" href="/lab.css"><script type="module" src="/lab.js"></script>'
+        title, kind = "仿真导航", "navigation"
+        assets = '<link rel="stylesheet" href="/nav/style.css"><script type="module" src="/lab.js"></script>'
         content = load("lab/index.html")
+        actions = '<button id="power" class="subtle" hidden>结束仿真</button>'
+    elif path == "/kinematic-test":
+        title, kind = "导航与遥操作", "lab"
+        assets = '<link rel="stylesheet" href="/lab.css"><script type="module" src="/kinematic.js"></script>'
+        content = load("lab/kinematic.html")
         actions = '<a class="primary-action" href="/simulation?mode=mujoco">MuJoCo 仿真 →</a>'
     elif path == "/simulation" and physics:
         title, kind = "物理仿真", "physics"
@@ -110,6 +120,13 @@ class DashboardHandler:
         if not self.valid_host():
             return self.json(403, {})
         path = urlsplit(self.path).path
+        if path in ("/api/state", "/api/replay"):
+            return NavigationHandler.navigation_get(self, self.server.navigation, path)
+        if self.server.kinematic_test:
+            if path == "/kinematic.js":
+                return self.reply(200, JAVASCRIPT, (WEB_DIR / "lab/kinematic.js").read_bytes())
+            if path == "/kinematic-test":
+                return self.reply(200, HTML, page("/kinematic-test", "", ""))
         if path in {"/", "/simulation", "/lab", PAGE, "/real", POINTCLOUD_PAGE, CAMERA_PAGE}:
             physics = parse_qs(urlsplit(self.path).query).get("mode") == ["mujoco"]
             return self.reply(200, HTML, page(path, self.server.default_ip, self.server.source,
@@ -179,6 +196,8 @@ class DashboardHandler:
         self.json(404, {})
 
     def do_POST(self):
+        if self.path == "/api/control":
+            return NavigationHandler.navigation_post(self, self.server.navigation)
         if self.server.offline and not self.path.startswith("/api/"):
             self.close_connection = True
             return self.json(403, {"error": "离线演示未启用真机连接"})
@@ -285,6 +304,8 @@ class DashboardServer(ThreadingHTTPServer):
     allow_reuse_address = os.name != "nt"
 
     def server_close(self):
+        if hasattr(self, "navigation"):
+            self.navigation.close()
         if hasattr(self, "lab"):
             self.lab.close()
         if hasattr(self, "simulation"):
@@ -308,6 +329,8 @@ def make_server(port, ip="", source="", *, offline=False, scene_file=None):
     server.simulation = Simulation()
     server.offline = offline
     server.lab = lab
+    server.kinematic_test = scene_file is not None
+    server.navigation = NavigationLab(WEB_DIR.parent / ".cache/navigation/session.json")
     server.allowed_hosts = {f"{host}:{server.server_port}" for host in ("localhost", "127.0.0.1")}
     server.default_ip, server.source = ip, source
     server.session = session()
