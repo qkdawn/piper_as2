@@ -171,3 +171,7 @@ WebRTC 环境中 `script/test-offline-demo.py` 连续两次启动、拒绝真机
 ## 仿真导航 2 · ROS 2 真实闭环
 
 场景提交 `f167f49`。运行 `wsl.exe -d Ubuntu --exec bash ros2_ws/run-offline.sh mission --demo --rebuild`。SLAM Toolbox 订阅 MuJoCo 扫描，巡回结束退出后再启动 AMCL、地图、NavFn、Controller Server。Nav2 FollowPath 的 RPP 速度经 /cmd_vel 驱动仿真器。实测绕过障碍到达 (5, 0, 90°)，行驶 7.13 m，物理终点误差约 10 cm，接触 0，静止后判到达。派生地图与仿真记录位于 `.cache/ros-lab/runtime/arena`，无需真机。
+
+## 仿真导航 3 · 操作和中断
+
+闭环提交 `265621f`。独立回环控制台 8766，复用 Lab 的控制权和超时检查。WebRTC 环境 `-m unittest discover -s tests -p test_navigation_console.py` 3 项通过。进程管道联调先预览、执行、暂停、重规划恢复，向原路径 (2.3, −2) m 处放置箱体后观察到重新规划改道。一次实测行驶 8.75 m，终点 (5.12, 0.14) m，接触 0。仅模拟。
