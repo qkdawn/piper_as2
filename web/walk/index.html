@@ -7,32 +7,27 @@
 <link rel="stylesheet" href="/walk/style.css">
 </head>
 <body>
-<header><strong>AS2 <span>/</span> 离线路径跟踪</strong><b>仅离线 · 未连接真机</b></header>
+<header><strong>AS2 <span>/</span> 路径跟踪</strong><b>离线模拟</b></header>
 <main>
 <section>
-<div class="bar"><h2>实测栅格 <small id="version"></small></h2><button id="zoom">查看全图</button></div>
-<canvas id="map" aria-label="真实栅格地图，点击设置位置，拖动指定朝向"></canvas>
-<div class="legend"><span>障碍</span><span>未知</span><span>膨胀禁区</span><span>可选中心</span><span>路径</span></div>
+<div class="bar"><h2>地图</h2><button id="compare" hidden aria-pressed="false">定位对比</button><button id="zoom">查看全图</button></div>
+<canvas title="点击选点，拖动设置朝向" id="map" aria-label="真实栅格地图，点击设置位置，拖动指定朝向"></canvas>
+<div class="legend"><span>障碍</span><span>未知</span><span>膨胀禁区</span><span>可选点</span><span>路径</span></div>
 <div class="row drive"><button id="go" disabled>开始行走</button><button id="stop" disabled>回到起点</button><output id="motion">待规划</output></div>
-<div id="replay">无匹配的重定位报告，禁止定位出发。</div>
+<div id="replay" hidden></div>
 </section>
 <aside>
-<h2>规划设置</h2>
-<p id="source">示例起终点 · 无实时定位</p>
+<h2>路径规划</h2>
 <button class="point" id="start" aria-pressed="false">起点 <output></output></button>
 <button class="point" id="goal" aria-pressed="true">终点 <output></output></button>
-<p>选择起点或终点，再点青色区域。单击自动选朝向，拖动指定朝向。坐标单位为米。</p>
-<label>单侧余量 <output id="margin"></output></label>
+<label for="pad">单侧余量 <output id="margin"></output></label>
 <input id="pad" type="range" min="0" max="15" value="3" aria-label="单侧余量厘米">
-<div class="row"><label><input type="checkbox" id="inflate" checked> 显示膨胀</label><label><input type="checkbox" id="shape" checked> 机体轮廓</label></div>
-<p id="stats"></p>
+<div class="row"><label><input type="checkbox" id="inflate" checked> 膨胀区域</label><label><input type="checkbox" id="shape" checked> 机体轮廓</label></div>
 <hr>
-<label>全局路径 <small>SE(2) A* · 32 朝向</small></label>
-<div id="result" role="status">地图未加载，请检查本地录包地图。</div>
-<label>模拟位姿 <output id="pose"></output></label>
+<div id="result" role="status">地图未加载</div>
+<label for="step">路径预览 <output id="pose"></output></label>
 <input id="step" type="range" min="0" value="0" disabled aria-label="路径检查">
-<div class="row"><button id="reset">恢复示例</button><button id="save" disabled>导出路径 JSON</button></div>
-<p>实线为静态机体 71.5 × 38 cm，虚线含余量。允许侧移和原地转向。未验证摆腿、载荷、外参与动态障碍，禁止直接执行。四足动画仅示意平面运动。</p>
+<div class="row"><button id="reset">恢复示例</button><button id="save" disabled>导出路径</button></div>
 </aside>
 </main>
 <script src="/walk/planner.js"></script>

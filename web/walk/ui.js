@@ -6,17 +6,18 @@ function initPlanner(map){
   const $=id=>document.getElementById(id), canvas=$("map"), ctx=canvas.getContext("2d");
   const {width:w,height:h,resolution:r,pixels}=map, {body,angle,headings}=WalkPlan;
   const example=map.version==="94b751297c79c6004d5a79c9e0dd1e6f95382db7851933f02f64084edac89abb";
-  let p, route, points, drag, view, full=!example, active, sample;
+  let p, route, points, drag, view, full=!example, active;
   let controller=null, frame=0, playing=false, previous=0, state=null;
   const replay=map.replay;
   if(replay){
     const diff=Math.hypot(...replay.xy.map((v,k)=>v-replay.prior[k]));
-    const [ix,iy]=replay.xy.map((v,k)=>Math.floor((v-map.origin[k])/r));
-    const blocked=ix<0||iy<0||ix>=w||iy>=h||pixels[iy*w+ix]!==254;
-    $("replay").textContent="停稳段重定位 · "+replay.count+" 组冷启动  |  紫色为雷达候选 ("+
-      replay.xy.map(v=>v.toFixed(2)).join(", ") +") m，朝向 "+(replay.yaw*180/Math.PI).toFixed(1)+
-      "°，点云 RMSE "+(100*replay.rmse).toFixed(1)+" cm。与灰色连续定位相差 "+
-      (100*diff).toFixed(1)+" cm。"+(blocked?"候选落在非空闲格。":"")+"外参未标定，禁止定位出发。动画从所选模拟起点开始。";
+    $("compare").hidden=false;
+    $("replay").textContent="紫色候选 · 灰色轨迹 · 相差 "+(100*diff).toFixed(1)+" cm";
+    $("compare").onclick=()=>{
+      $("replay").hidden=!$("replay").hidden;
+      $("compare").setAttribute("aria-pressed",String(!$("replay").hidden));
+      draw();
+    };
   }
   function halt(){
     playing=false;
@@ -31,7 +32,7 @@ function initPlanner(map){
     $("go").disabled=route.path.length<2;
     $("go").textContent="开始行走";
     $("stop").disabled=true;
-    $("motion").textContent=route.path.length>1?"模拟待命":"无可行走路径";
+    $("motion").textContent=route.path.length>1?"待命":"—";
   }
   function animate(now){
     if(!playing)return;
@@ -63,7 +64,6 @@ function initPlanner(map){
   };
   $("stop").onclick=()=>{rewind();draw();};
   document.addEventListener("visibilitychange",()=>{if(document.hidden&&playing)$("go").click();});
-  $("version").textContent=map.version.slice(0,8)+" · "+r*100+" cm/格";
   function choose(key){
     active=key;
     for(const k of ["start","goal"]) $(k).setAttribute("aria-pressed",String(key===k));
@@ -71,11 +71,9 @@ function initPlanner(map){
   function rebuild(){
     p=WalkPlan.create(map,+$("pad").value/100);
     $("margin").textContent=$("pad").value+" cm";
-    $("stats").textContent=p.count.filter(Boolean).length+" 个可选中心 / "+pixels.filter(v=>v===254).length+" 个空闲格。未知和地图外禁止通行。";
     plan();
   }
   function reset(){
-    sample=example;
     points={start:{i:example?7044:-1,a:null},goal:{i:example?9847:-1,a:null}};
     $("pad").value=3;
     choose(example?"goal":"start");
@@ -83,22 +81,20 @@ function initPlanner(map){
   }
   function plan(){
     const {start,goal}=points;
-    $("source").textContent=(sample?"示例起终点":"手动选点")+" · 无实时定位";
     let error="";
     for(const k of ["start","goal"]){
       const {i,a}=points[k], name=k==="start"?"起点":"终点";
       $(k).querySelector("output").textContent=i<0?"待选择":
-        p.world(i).map(v=>v.toFixed(3)).join(", ")+" · "+(a===null?"自动":a*360/headings+"°");
+        p.world(i).map(v=>v.toFixed(3)).join(", ")+" m"+(a===null?"":" · "+a*360/headings+"°");
       if(error) continue;
       if(i<0) error="请选择"+name;
       else if(pixels[i]!==254) error=name+(pixels[i]===127?"在未知区":"在障碍物上");
-      else if(!p.count[i]) error=name+"在膨胀禁区，机体空间不足";
+      else if(!p.count[i]) error=name+"在膨胀区";
       else if(a!==null&&!p.fits(i,a)) error=name+"朝向受阻，请单击自动选朝向";
     }
     route=error?{path:[]}:p.search(start.i,goal.i,start.a,goal.a);
     const n=route.path.length;
-    $("result").textContent=n?route.length.toFixed(2)+" m · "+n+" 个位姿 · "+
-      route.path.filter((v,j)=>j&&route.path[j-1].i===v.i).length+" 步转向":error||"起终点不连通，未找到可行路径";
+    $("result").textContent=n?"路径长度　"+route.length.toFixed(2)+" m":error||"起终点不连通";
     $("result").className=n?"":"error";
     $("save").disabled=!n;
     $("step").disabled=n<2;
@@ -135,7 +131,7 @@ function initPlanner(map){
       }
     }
     const project=xy=>[ox+(xy[0]-map.origin[0])*s/r,oy-(xy[1]-map.origin[1])*s/r];
-    if(replay){
+    if(replay&&!$("replay").hidden){
       for(const [pt,color] of [[replay.prior,"#515669"],[replay.xy,"#882cbd"]]){
         const [x,y]=project(pt);
         ctx.beginPath();ctx.arc(x,y,5,0,Math.PI*2);
@@ -215,7 +211,7 @@ function initPlanner(map){
     if(drag?.id!==e.pointerId)return;
     canvas.onpointermove(e);
     const {i,a}=drag;
-    drag=null;sample=false;
+    drag=null;
     points[active]={i,a};
     if(active==="start"&&p.poses(i,a).length)choose("goal");
     plan();
