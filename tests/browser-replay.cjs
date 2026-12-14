@@ -6,6 +6,22 @@ offlineBrowser({
   port: process.argv[2] || 8780,
   allow: method => method === 'GET'
 }, async (p, base) => {
+  const state = {status:'connecting', source:'bridge', sources:['bridge'], rows:[], settings:{}}
+  const endpoint = base + '/state'
+  await p.route(endpoint, route => route.fulfill({json:state}))
+  await p.goto(base + '/')
+  await p.click('#openSettings')
+  await p.locator('#link').filter({hasText:'连接中'}).waitFor()
+  assert.doesNotMatch(await p.textContent('#runtime'), /已连接/)
+  Object.assign(state, {status:'waiting', checks:{'雷达点云':'等待首帧','雷达 IMU':''}})
+  await p.locator('#checks').filter({hasText:'等待首帧'}).waitFor()
+  assert.match(await p.innerText('#checks'), /雷达 IMU\s+正常/)
+  assert.equal(await p.innerText('#link'), '等待数据')
+  Object.assign(state, {source:'',status:'offline',error:'请打开连接详情检查无线 DDS 路由',
+                        checks:{'无线 DDS 路由':'缺少临时路由'}})
+  await p.locator('#checks').filter({hasText:'缺少临时路由'}).waitFor()
+  assert.equal(await p.innerText('#connect'), '连接')
+  await p.unroute(endpoint)
   const recording = () => p.waitForResponse(r => new URL(r.url()).pathname === '/replay')
   let response = recording()
   await p.goto(base+'/?replay=latest#library')

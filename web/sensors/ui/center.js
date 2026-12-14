@@ -77,7 +77,7 @@ async function refreshCloud(){
 function pauseCloud(){
   const age=(performance.now()-drawnAt)/1000
   const present=state.rows.some(r=>r.topic===drawnTopic&&r.selected&&r.present&&r.frames)
-  if(!drawnTopic||state.status!=='live'||!present||age>3){
+  if(!drawnTopic||!['waiting','live'].includes(state.status)||!present||age>3){
     clearCloud(state.source?'等待有效点云':'点云未连接')
     return
   }
@@ -172,8 +172,16 @@ function displayRobot(find){
 }
 function quality(){
   const a=state
-  if(!replay)txt('settings',JSON.stringify(a.settings||{},null,2))
-  txt('runtime',a.source?'已连接 '+(a.uptime||0)+' s　'+(a.source==='bridge'?(a.status==='connecting'?'尝试连接中':'Zenoh 重连 '+(a.reconnects||0)+' 次'):a.source==='rtc'?'断开后手动连接':'DDS 自动发现中'):'未连接')
+  if(!replay){
+    const checks=Object.entries(a.checks||{}).map(([name,reason])=>
+      (reason?'× ':'✓ ')+name+'　'+(reason||'正常'))
+    txt('checks',[a.error,...checks].filter(Boolean).join('\n'))
+    txt('settings',JSON.stringify(a.settings||{},null,2))
+  }
+  const elapsed=(a.uptime||0)+' s'
+  const retries=a.source==='bridge'?'　Zenoh 重连 '+(a.reconnects||0)+' 次':''
+  txt('runtime',a.status==='live'?'接收中　会话 '+elapsed+retries:
+    a.status==='waiting'?'等待数据'+retries:a.status==='connecting'?'连接中'+retries:'未连接')
   txt('health',a.source?['网卡接收 '+fmt(a.net,1)+' Mbps','采集进程 CPU '+fmt(a.cpu,1)+'%','内存 '+fmt(a.memory,1)+' MiB','系统内存 '+fmt(a.host_ram,1)+'%','接收队列溢出 '+(a.overflow??'—'),'点云主动暂停 '+(a.rows.find(r=>r.preview_pauses!=null)?.preview_pauses??'—')+' 次','录制丢弃 '+(a.record?.dropped||0)].join('　·　'):'暂无实时统计')
   const rows=el('quality')
   rows.replaceChildren()
@@ -277,7 +285,7 @@ function render(){
     if(dialog.dataset.content==='channels')browser()
   }
   const rec=state.record||{}
-  const box=el('recTopics'),candidates=state.rows.filter(r=>r.recordable&&r.selected&&r.frames).map(r=>r.topic).sort()
+  const box=el('recTopics'),candidates=state.rows.filter(r=>r.recordable&&r.selected&&(rec.recording?r.frames:r.fresh)).map(r=>r.topic).sort()
   const signature=candidates.join('|')+'#'+!!rec.recording
   if(box.dataset.sig!==signature){
     const previouslyListed=!!box.querySelector('input')

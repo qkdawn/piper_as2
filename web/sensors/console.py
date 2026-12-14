@@ -12,12 +12,41 @@ import threading
 import time
 from worker_io import launch, stop_worker
 from .schema import CLOUD, root
-from .collector import Capture, NORMAL, load_peers, CACHE, INTERNAL
+from .collector import Capture, NORMAL, load_peers, CACHE, INTERNAL, LASER_IMU
 from .adapters import RTC, BRIDGE, VIDEO_KEY, RTCSource, BridgeSource, RECORDABLE
 from .record import Recorder
 from .transport import interface_for
 
 BODY_TOPICS = {"rt/lf/lowstate", "rt/lf/sportmodestate"}
+
+
+STREAM_NAMES = {
+    CLOUD: "雷达点云", LASER_IMU: "雷达 IMU",
+    "rt/lf/lowstate": "关节状态", "rt/lf/sportmodestate": "运动状态",
+}
+
+
+def stream_health(rows, wanted, body_only):
+    """Only the selected task inputs gate readiness. Keep partial previews visible."""
+    required = wanted & (BODY_TOPICS if body_only else {CLOUD, LASER_IMU})
+    observed = {row["topic"]: row for row in rows}
+    checks = {}
+    for topic in sorted(required):
+        row = observed.get(topic, {})
+        if not row.get("frames"):
+            reason = "等待首帧"
+        elif not row.get("fresh"):
+            reason = "数据中断"
+        elif topic == CLOUD and not row.get("sample", {}).get("valid_points"):
+            reason = "无有效点"
+        elif not row["valid_run"] and row.get("issues"):
+            reason = "、".join(row["issues"])
+        elif row["valid_run"] < 2:
+            reason = "等待连续帧"
+        else:
+            reason = ""
+        checks[STREAM_NAMES[topic]] = reason
+    return checks
 
 
 def check_wifi_route(source, robot):
@@ -36,6 +65,33 @@ def check_wifi_route(source, robot):
     )
     if result.returncode:
         raise RuntimeError(f"无线 DDS 路由未就绪，请核对 {source} 经 {robot} 到 {INTERNAL}/32 的路由。")
+
+
+def bridge_checks(args, options):
+    """Do not start DDS or change routes while diagnosing the local relay."""
+    kind = args[args.index("--kind") + 1] if "--kind" in args else "dds"
+    binary = "zenoh-bridge-" + kind + (".exe" if sys.platform == "win32" else "")
+    checks = {}
+    if "--wired" not in args:
+        if "rtc" in options and "wifi" in options:
+            try:
+                check_wifi_route(options["wifi"]["ip"], options["rtc"]["robot"])
+                checks["无线 DDS 路由"] = ""
+            except (RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
+                checks["无线 DDS 路由"] = str(exc) if isinstance(exc, RuntimeError) else "无法查询本机路由"
+        trace = args[args.index("--trace") + 1] if "--trace" in args else CACHE / "jetson-current.txt"
+        try:
+            peers = load_peers(trace)
+        except (OSError, UnicodeError):
+            peers = []
+        checks["设备发现记录"] = "" if peers else "请通过有线连接刷新设备发现记录"
+    installed = (root / ".cache/zenoh" / (kind + "-release") / binary).is_file()
+    checks["本机 Zenoh 桥"] = "" if installed else "请安装已锁定版本的 Zenoh 桥接程序"
+    with socket.socket() as sock:
+        sock.settimeout(1)
+        occupied = sock.connect_ex(("127.0.0.1", 7447)) == 0
+    checks["本机端口 7447"] = "已被占用，请使用外部桥接模式" if occupied else ""
+    return checks
 
 
 def relay_report(opts):
@@ -87,9 +143,9 @@ class Center:
         self.selected = set()
         self.set_idle()
 
-    def set_idle(self, error=""):
+    def set_idle(self, error="", checks=None):
         with self.state_lock:
-            self.state = {"source": "", "rows": [], "status": "offline", "error": error}
+            self.state = {"source": "", "rows": [], "status": "offline", "error": error, "checks": checks or {}}
             self.cloud = None
             self.picture = None
 
@@ -97,7 +153,7 @@ class Center:
         with self.state_lock:
             result = dict(self.state)
         if result.get("updated") and time.perf_counter() - result["updated"] > 2:
-            result.update(rows=[], status="offline", error="采集端无响应")
+            result.update(rows=[], status="offline", checks={}, error="采集端无响应")
         settings = {
             k: {
                 a: b
@@ -116,7 +172,7 @@ class Center:
             state = self.state
             wifi = self.options.get("wifi", {}).get("ip")
             robot = self.options.get("rtc", {}).get("robot")
-            if (not wifi or not robot or state.get("source") != "bridge" or state["status"] != "live"
+            if (not wifi or not robot or state.get("source") != "bridge" or state["status"] not in ("live", "waiting")
                     or state.get("ip") != wifi or not state.get("wireless_relay")
                     or INTERNAL not in state.get("upstream", [])):
                 return {}
@@ -150,6 +206,8 @@ class Center:
             if source == "rtc"
             else (set(BRIDGE) & NORMAL if source == "bridge" else set(NORMAL))
         )
+        if "--topics" in managed:
+            self.selected = set(managed[managed.index("--topics") + 1:])
         if body_only:
             self.selected = set(BODY_TOPICS)
             opts = dict(opts, managed=[*managed, "--topics", *sorted(BODY_TOPICS)], body_only=True)
@@ -191,7 +249,7 @@ class Center:
                 available = {
                     r["topic"]
                     for r in self.snapshot()["rows"]
-                    if r.get("recordable") and r["selected"] and r["frames"]
+                    if r.get("recordable") and r["selected"] and r["fresh"]
                 }
                 topics = data.get("topics", sorted(available))
                 if not isinstance(topics, list) or not set(topics) <= available:
@@ -204,11 +262,6 @@ class Center:
         return self.snapshot()
 
     def _launch_bridge(self, args):
-        if "--wired" not in args and "rtc" in self.options and "wifi" in self.options:
-            check_wifi_route(self.options["wifi"]["ip"], self.options["rtc"]["robot"])
-        with socket.socket() as sock:
-            if sock.connect_ex(("127.0.0.1", 7447)) == 0:
-                raise RuntimeError("本机 7447 已有服务，请使用外部桥接模式")
         with (CACHE / "managed-bridge.log").open("ab") as log:
             command = [sys.executable, "-X", "utf8", "-u", str(root / "script/as2-relay.py")]
             return launch([*command, "--supervised", *args], stdout=log, stderr=log)
@@ -216,6 +269,7 @@ class Center:
     def _run(self, source, opts):
         adapter = None
         child = None
+        checks = {}
         session_start = time.time()
         error = ""
         try:
@@ -227,6 +281,12 @@ class Center:
                 adapter = RTCSource(opts["robot"])
             else:
                 if opts.get("managed"):
+                    checks = bridge_checks(opts["managed"], self.options)
+                    failures = [name for name, reason in checks.items() if reason]
+                    if failures:
+                        raise RuntimeError("请打开连接详情检查" + "、".join(failures))
+                    if self.end.is_set():
+                        return
                     child = self._launch_bridge(opts["managed"])
                     if self.end.wait(2.5):
                         return
@@ -269,7 +329,9 @@ class Center:
                     nic = interface_for(adapter.local)
                 rows, cloud, picture = topic_rows(
                     adapter, wanted, opts.get("body_only"), relay, now)
-                fresh = any(r["fresh"] for r in rows)
+                streams = stream_health(rows, wanted, opts.get("body_only")) if source != "rtc" else {}
+                ready = not any(streams.values()) if streams else any(r["fresh"] for r in rows)
+                missing = [name for name, error in streams.items() if error]
                 with self.state_lock:
                     if self.end.is_set():
                         break
@@ -299,11 +361,12 @@ class Center:
                         net=net,
                         overflow=getattr(adapter, "overflow", 0),
                         reconnects=getattr(adapter, "reconnects", None),
-                        status=("live" if fresh else "waiting") if adapter.ready else "connecting",
+                        checks={**checks, **streams},
+                        status=("live" if ready else "waiting") if adapter.ready else "connecting",
                         domain=opts.get("domain", 0) if dds else None,
                         updated=now,
-                        error=("未收到机身数据，请核对无线链路和 DDS 发布端口缓存。"
-                               if child and not fresh and now - began > 10 else ""),
+                        error=("等待" + "、".join(missing) + "，请查看连接详情"
+                               if adapter.ready and missing and now - began > 5 else ""),
                     )
         except Exception as exc:
             error = str(exc)[:160] if isinstance(exc, (RuntimeError, ValueError)) else type(exc).__name__
@@ -314,6 +377,6 @@ class Center:
                 cleanup.callback(self.recorder.stop)
                 if child:
                     cleanup.callback(stop_worker, child, timeout=5)
-                self.set_idle(error)
+                self.set_idle(error, checks if error else None)
             del adapter
             gc.collect()

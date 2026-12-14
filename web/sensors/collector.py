@@ -109,6 +109,7 @@ class CdrSource:
     def decode_error(self, topic, exc):
         metric = self.metrics[topic]
         metric.bad += 1
+        metric.valid_run = 0
         metric.preview = {}
         metric.issues = [self.decode_message or f"{type(exc).__name__}: {str(exc)[:120]}"]
 

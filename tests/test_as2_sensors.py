@@ -117,6 +117,40 @@ class SensorTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             Center({"wired": {}}).start("wired", True)
 
+    def test_lidar_requires_continuous_cloud_and_imu_but_not_battery(self):
+        from sensors.console import stream_health
+        from sensors.collector import LASER_IMU
+        cloud = dict(topic=CLOUD, frames=2, valid_run=2, fresh=True, sample={"valid_points": 500})
+        imu = dict(topic=LASER_IMU, frames=2, valid_run=2, fresh=True)
+        wanted = {CLOUD, LASER_IMU, "rt/lf/bmsstate"}
+        self.assertTrue(stream_health([imu], wanted, False)["雷达点云"])
+        self.assertFalse(any(stream_health([cloud, imu], wanted, False).values()))
+        for update in (dict(fresh=False), dict(valid_run=1), dict(sample={"valid_points": 0})):
+            self.assertTrue(stream_health([dict(cloud, **update), imu], wanted, False)["雷达点云"])
+        self.assertEqual(stream_health([imu], {LASER_IMU}, False), {"雷达 IMU": ""})
+
+    def test_valid_run_resets_after_gap_or_invalid_cloud(self):
+        metric = Metric()
+        for now, points, run in [(1, 8, 1), (1.1, 9, 2), (5, 6, 1), (5.1, 0, 0)]:
+            metric.add(128, now)
+            metric.sample(CLOUD, dict(valid_points=points))
+            self.assertEqual(metric.report(now)["valid_run"], run)
+
+    def test_bridge_preflight_reports_all_blockers_before_launching(self):
+        with TemporaryDirectory() as tmp, patch("sensors.console.root", Path(tmp)), \
+                patch("sensors.console.check_wifi_route", side_effect=RuntimeError("无路由")), \
+                patch("sensors.console.socket.socket") as sock, patch("sensors.console.launch") as launch:
+            sock.return_value.__enter__.return_value.connect_ex.return_value = 1
+            opts = dict(managed=["--trace", str(Path(tmp) / "absent")])
+            center = Center(dict(bridge=opts, wifi={"ip": "192.168.1.89"}, rtc={"robot": "192.168.1.96"}))
+            center.start("bridge")
+            center.thread.join(2)
+            state = center.snapshot()
+            self.assertEqual(state["status"], "offline")
+            self.assertEqual(sum(bool(v) for v in state["checks"].values()), 3)
+            self.assertIn("连接详情", state["error"])
+            launch.assert_not_called()
+
     def test_bridge_lowstate_requires_a_live_wireless_source(self):
         center = Center({"wifi": {"ip": "192.168.1.89"}, "rtc": {"robot": "192.168.1.96"}})
         row = dict(topic="rt/lf/lowstate", selected=True, fresh=True, age_ms=12, frames=91,
