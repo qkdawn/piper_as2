@@ -1,7 +1,9 @@
 import {defineConfig} from 'vite'
 import vue from '@vitejs/plugin-vue'
 
-const target = 'http://127.0.0.1:8765'
+const port = Number(process.env.AS2_DASHBOARD_PORT || 8765)
+if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error('Invalid AS2_DASHBOARD_PORT')
+const target = 'http://127.0.0.1:' + port
 export default defineConfig({
   plugins: [vue()],
   server: {
