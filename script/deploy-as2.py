@@ -1,11 +1,11 @@
-"""Unprivileged AS2 telemetry releases over the existing, pinned SSH alias."""
+"""AS2 telemetry releases over the existing, pinned SSH alias."""
 import argparse
 import hashlib
 from functools import lru_cache
 from ipaddress import IPv4Address
 from pathlib import Path
 import re
-import runpy
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -15,7 +15,7 @@ import uuid
 ROOT = Path(__file__).resolve().parents[1]
 SSH = ['ssh.exe','-T','-o','StrictHostKeyChecking=yes','-o','BatchMode=yes',
        '-o','ForwardAgent=no','-o','ConnectTimeout=6','as2-edu']
-FILES = ['env.sh','task.py','arm.py','profile_as2.py','receive.py','paced.py','replay.py','sensors.yaml','build-lio.sh']
+FILES = ['env.sh','arm.py','profile_as2.py','receive.py','replay.py','sensors.yaml','build-lio.sh']
 SOURCES = [
     ('HesaiTechnology-Spatial-Perception/FAST_LIO_Hesai','2783882405484c0c852eaffc3b07b26d1fff2556'),
     ('hku-mars/ikd-Tree','e2e3f4e9d3b95a9e66b1ba83dc98d4a05ed8a3c4'),
@@ -36,6 +36,32 @@ def remote(script):
     subprocess.run(SSH[:-1]+wired_bind()+[SSH[-1], 'bash -se'],input=('umask 077\n'+script+'\n').encode(),check=True)
 
 
+def prepare_slam(via_dhcp):
+    """One-time network preparation. sudo reads from the operator's SSH terminal."""
+    if via_dhcp:
+        source = subprocess.check_output([
+            shutil.which('pwsh.exe') or 'powershell.exe', '-NoProfile', '-Command',
+            "Get-NetAdapter -Physical | Where-Object { $_.Status -eq 'Up' -and $_.InterfaceType -eq 6 } | "
+            "ForEach-Object { Get-NetIPAddress -InterfaceIndex $_.ifIndex -AddressFamily IPv4 "
+            "-AddressState Preferred -ErrorAction SilentlyContinue } | "
+            "Where-Object { $_.PrefixLength -eq 24 -and $_.IPAddress -eq '192.168.3.99' } | "
+            "Select-Object -ExpandProperty IPAddress"
+        ], text=True).strip()
+        if source != '192.168.3.99':
+            raise SystemExit('Need 192.168.3.99/24 on a direct Ethernet interface.')
+        opts = ['-o', 'HostName=192.168.3.4', '-o', 'BindAddress='+source]
+    else:
+        opts = wired_bind() + ['-o', 'HostName=192.168.123.18']
+    script = (ROOT/'onboard/prepare-slam.sh').read_text(encoding='utf8')
+    terminal(script, opts)
+
+
+def terminal(script, opts=None):
+    subprocess.run([SSH[0], '-tt', *SSH[2:-1], *(opts or wired_bind()),
+                    '-o', 'HostKeyAlias=192.168.123.18', SSH[-1],
+                    'bash -c '+shlex.quote(script)], check=True)
+
+
 def arm(body=False):
     """An SSH interruption after ARMED triggers one 120 s capture, never motion."""
     command = """cd ~/as2_platform || exit 1
@@ -47,7 +73,7 @@ nohup setsid python3 -B current/arm.py "$link" MODE </dev/null >"$link.out" 2>&1
 while read beat; do
     echo "$beat" >>"$link"
     if grep -q ARMED "$link.out"; then echo ARMED; fi
-done""".replace("MODE", "body" if body else "paced")
+done""".replace("MODE", "body" if body else "record")
     with subprocess.Popen(SSH[:-1]+wired_bind()+['-o','ServerAliveInterval=2','-o','ServerAliveCountMax=2',
                           SSH[-1],command], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           text=True) as child:
@@ -73,42 +99,40 @@ done""".replace("MODE", "body" if body else "paced")
             pass
 
 
-def bridge_package(folder, arch="aarch64"):
-    folder.mkdir(exist_ok=True, parents=True)
-    files = ("onboard/bridge.py", "onboard/profile_as2.py", "onboard/bridge-ros.sh",
-             "deploy/zenoh/as2-bridge.service", "deploy/zenoh/dds.json5", "deploy/zenoh/loopback.xml")
-    for source in files:
-        (folder/Path(source).name).write_bytes((ROOT/source).read_bytes().replace(b"\r\n", b"\n"))
-    archive = ROOT/'.cache/zenoh/as2-linux'/f'zenoh-plugin-dds-1.10.2-{arch}-unknown-linux-gnu-standalone.zip'
-    install = runpy.run_path(str(ROOT/'script/setup-zenoh.py'))['install']
-    install('dds', archive if archive.exists() else None, linux_arch=arch, output=folder)
-    return [folder/Path(source).name for source in files] + [folder/'zenoh-bridge-dds']
+CHECK_SCRIPTS = """sed -i 's/\\r$//' *.sh
+for f in *.sh; do bash -n "$f"; done
+python3 -B -c 'import ast,glob; [ast.parse(open(p).read()) for p in glob.glob("*.py")]'"""
 
 
-def install_bridge():
-    release = 'releases/'+uuid.uuid4().hex[:12]
-    remote(f"""test "$(uname -m)" = aarch64
-test "$(id -un)" = unitree
-test -f /opt/ros/foxy/setup.bash
-ip -o -4 addr show | grep -F '192.168.123.18/' >/dev/null
+def upload(paths, release):
+    checks = ''.join(hashlib.sha256(p.read_bytes()).hexdigest()+'  '+p.name+'\n' for p in paths)
+    subprocess.run(['scp.exe','-q',*wired_bind(),'-o','BatchMode=yes','-o','StrictHostKeyChecking=yes',
+                    *paths,'as2-edu:as2_platform/'+release+'/'],check=True)
+    return f"sha256sum -c - <<'EOF'\n{checks}EOF"
+
+
+def install_slam():
+    release = 'slam-' + uuid.uuid4().hex[:12]
+    names = ('env.sh', 'profile_as2.py', 'sensors.yaml', 'replay.py', 'slam.py',
+             'as2-onboard.service', 'activate-slam.sh', 'verify-slam.sh')
+    files = [ROOT/'onboard'/name for name in names]
+    remote(f"""cd ~/as2_platform
+test -x ros2_ws/install/fast_lio/lib/fast_lio/fastlio_mapping
+grep -E 'lid_topic|imu_topic|pcd_save_en|extrinsic_est_en|lidar_type|scan_line' ros2_ws/src/fast_lio/config/jt128.yaml
+test -d maps && test -d logs && test -d recordings
 systemctl --user show-environment >/dev/null
-mkdir -p ~/as2_platform/bridge/releases
-mkdir ~/as2_platform/bridge/{release}""")
-    with tempfile.TemporaryDirectory() as tmp:
-        paths = bridge_package(Path(tmp))
-        checks = ''.join(hashlib.sha256(p.read_bytes()).hexdigest()+'  '+p.name+'\n' for p in paths)
-        subprocess.run(['scp.exe','-q',*wired_bind(),'-o','BatchMode=yes','-o','StrictHostKeyChecking=yes',
-                        *paths,'as2-edu:as2_platform/bridge/'+release+'/'],check=True)
-    remote(f"""cd ~/as2_platform/bridge/{release}
-sha256sum -c - <<'EOF'
-{checks}EOF
-chmod 700 zenoh-bridge-dds
-./zenoh-bridge-dds --version
-bash bridge-ros.sh check
-cd ../..
-bash -s {release} <<'INSTALL'
-{(ROOT/'onboard/activate-bridge.sh').read_text(encoding="utf8")}
-INSTALL""")
+command -v systemctl >/dev/null
+mkdir {release}""")
+    checks = upload(files, release)
+    remote(f"""cd ~/as2_platform/{release}
+{checks}
+{CHECK_SCRIPTS}
+sed -i 's/\\r$//' as2-onboard.service
+""")
+    terminal(f"""set -eo pipefail
+cd ~/as2_platform/{release}
+sudo -v
+bash activate-slam.sh 2>&1 | tee ../logs/{release}.install""")
 
 
 def deploy():
@@ -118,23 +142,18 @@ test "$(uname -m)" = aarch64
 test -f /opt/ros/foxy/setup.bash
 mkdir -p ~/as2_platform
 cd ~/as2_platform
-mkdir -p ros2_ws/src releases logs maps recordings config models docker
+mkdir -p ros2_ws/src releases logs maps recordings config models
 mkdir {release}
 """)
     paths = [ROOT/'onboard'/f for f in FILES]
-    checks = ''.join(hashlib.sha256(p.read_bytes()).hexdigest()+'  '+p.name+'\n' for p in paths)
-    subprocess.run(['scp.exe','-q',*wired_bind(),'-o','BatchMode=yes','-o','StrictHostKeyChecking=yes',
-                    *paths,'as2-edu:as2_platform/'+release+'/'],check=True)
+    checks = upload(paths, release)
     remote(f"""
 cd ~/as2_platform
 exec 8>logs/acquire.lock
 flock -n 8
 cd {release}
-sha256sum -c - <<'EOF'
-{checks}EOF
-sed -i 's/\\r$//' *.sh
-for f in *.sh; do bash -n "$f"; done
-python3 -B -c 'import ast,glob; [ast.parse(open(p).read()) for p in glob.glob("*.py")]'
+{checks}
+{CHECK_SCRIPTS}
 cd ../..
 test ! -e current || test -L current
 ln -s {release} {release}/link
@@ -167,13 +186,9 @@ def stage_lio():
             paths.append(out)
         stage = 'releases/src-'+uuid.uuid4().hex[:12]
         remote(f'cd ~/as2_platform && test ! -e ros2_ws/src/fast_lio && mkdir {stage} || exit 1')
-        subprocess.run(['scp.exe','-q',*wired_bind(),'-o','BatchMode=yes','-o','StrictHostKeyChecking=yes',
-                        *paths,'as2-edu:as2_platform/'+stage+'/'],check=True)
-        checks = ''.join(hashlib.sha256(p.read_bytes()).hexdigest()+'  '+p.name+'\n' for p in paths)
-        remote(f"""
-cd ~/as2_platform/{stage}
-sha256sum -c - <<'EOF'
-{checks}EOF
+        checks = upload(paths, stage)
+        remote(f"""cd ~/as2_platform/{stage}
+{checks}
 mkdir lio
 tar -mxzf source0.tar.gz -C lio
 mkdir -p lio/include/ikd-Tree
@@ -185,34 +200,22 @@ mv -T lio ../../ros2_ws/src/fast_lio
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action',choices=['install-bridge','rollback-bridge','inspect-bridge','inspect-sensors','install','status','rollback','record','idle','arm','arm-body','body','paced','pair','imu','cloud','lio-idle','stage-lio','build-lio','logs','replay'])
+    parser.add_argument('action',choices=['prepare-slam','install-slam','verify-slam','inspect-sensors','install','status','rollback','record','idle','arm','arm-body','body','pair','imu','cloud','lio-idle','stage-lio','build-lio','logs','replay'])
+    parser.add_argument('--via-dhcp', action='store_true', help='Prepare via the previous Orin DHCP address')
     parser.add_argument('--bag')
     parser.add_argument('--seconds',type=int,default=30)
     a = parser.parse_args()
     if not 5 <= a.seconds <= (180 if a.action == 'replay' else 120):
         parser.error('duration must be 5..120 seconds (replay up to 180)')
     cd = 'cd ~/as2_platform\n'
-    if a.action == 'install-bridge':
-        install_bridge()
-    elif a.action == 'rollback-bridge':
-        remote("cd ~/as2_platform/bridge\nset -- \"$(readlink previous)\"\n" +
-               (ROOT/'onboard/activate-bridge.sh').read_text(encoding="utf8"))
-    elif a.action == 'inspect-bridge':
-        remote("""id -un
-hostname
-uname -sm
-python3 --version
-ip -br -4 addr show up
-ip -4 route show default
-df -h "$HOME"
-free -m
-for f in /opt/ros/foxy/setup.bash ~/cyclonedds_ws/install/local_setup.bash \
-         ~/unitree_ros2/cyclonedds_ws/install/local_setup.bash ~/as2_platform/current/env.sh \
-         ~/as2_platform/bridge/current/zenoh-bridge-dds; do
-    if test -r "$f"; then echo "found $f"; else echo "missing $f"; fi
-done
-systemctl --user is-active as2-bridge.service || true
-""")
+    if a.via_dhcp and a.action != 'prepare-slam':
+        parser.error('--via-dhcp only applies to prepare-slam')
+    if a.action == 'prepare-slam':
+        prepare_slam(a.via_dhcp)
+    elif a.action == 'install-slam':
+        install_slam()
+    elif a.action == 'verify-slam':
+        terminal((ROOT/'onboard/verify-slam.sh').read_text(encoding='utf8'))
     elif a.action == 'inspect-sensors':
         remote((ROOT/'onboard'/'inspect-sensors.sh').read_text())
     elif a.action == 'install':
@@ -235,7 +238,7 @@ readlink current""")
     elif a.action == 'build-lio':
         remote(cd+'bash current/build-lio.sh')
     elif a.action == 'replay':
-        if not re.fullmatch('(?:record|paced|body)-[0-9a-f]{12}|probe02',a.bag or ''):
+        if not re.fullmatch('(?:record|body)-[0-9a-f]{12}',a.bag or ''):
             parser.error('supply a recording directory name using --bag')
         remote(cd+f'bash current/env.sh replay {a.seconds} --bag {a.bag}')
     else:

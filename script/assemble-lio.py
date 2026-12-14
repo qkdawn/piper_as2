@@ -1,4 +1,4 @@
-"""Fuse FAST-LIO registered clouds in camera_init without applying body poses twice."""
+"""Export the native FAST-LIO map and its trajectory to the offline viewer."""
 import argparse
 import hashlib
 import json
@@ -11,12 +11,13 @@ from scipy.spatial.transform import Rotation
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
 from sensors.local_map import encode_map
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "onboard"))
+from pcd import xyz as read_xyz
 
 
-def assemble(source, output, up=None, until_ns=None):
+def assemble(source, output, up=None):
     data = json.loads((source/'poses.json').read_text())
-    frames = set(data['registered'])
-    poses, cells = [], {}
+    poses = []
     basis = np.eye(3)
     if up is not None:
         z = np.asarray(up, dtype=float)
@@ -29,10 +30,6 @@ def assemble(source, output, up=None, until_ns=None):
         y /= np.linalg.norm(y)
         basis = np.vstack([np.cross(y,z), y, z])
     for stamp, x, y, z, *quat in data['poses']:
-        if until_ns is not None and stamp > until_ns:
-            break
-        if stamp not in frames:
-            continue
         if poses and stamp <= poses[-1]['stamp_ns']:
             raise ValueError("unordered poses")
         pose = np.eye(4)
@@ -40,31 +37,16 @@ def assemble(source, output, up=None, until_ns=None):
         pose[:3, 3] = basis @ [x,y,z]
         if not np.isfinite(pose).all():
             raise ValueError("invalid pose")
-        points = np.load(source/f'{int(stamp)}.npy', allow_pickle=False)
-        if points.ndim != 2 or points.shape[1] != 3 or not np.isfinite(points).all():
-            raise ValueError("invalid points")
-        points = points @ basis.T
-        points = points[np.linalg.norm(points-pose[:3,3],axis=1)<20]
-        voxels = np.floor(points/.05).astype(np.int32)
-        keys, ids = np.unique(voxels,axis=0,return_index=True)
-        for key, p in zip(map(tuple,keys),points[ids]):
-            if key not in cells:
-                cells[key] = [p.copy(),1]
-            else:
-                cells[key][0] += p
-                cells[key][1] += 1
         poses.append(dict(stamp_ns=stamp,stage="map",map_T_sensor=pose.tolist(),
                           rmse_m=None,overlap=None))
-    if len(poses) < 10:
-        raise ValueError("insufficient matched output")
-    model = np.asarray([p/n for p,n in cells.values() if n>=2],dtype='<f4')
-    if not len(model):
-        raise ValueError("no repeated voxels")
+    if not poses:
+        raise ValueError('missing trajectory')
+    model = read_xyz(source/'fastlio.pcd') @ basis.T
     xyz = np.asarray([p["map_T_sensor"] for p in poses])[:,:3,3]
     raw = encode_map(model)
     meta = dict(method="fast_lio",frame="level" if up is not None else "camera_init",
                 basis_from_camera_init=basis.tolist(),child="body",calibrated=False,
-                until_ns=until_ns, source_poses=len(data["poses"]), map_points=len(model),map_scans=len(poses),localized=0,
+                source_poses=len(data["poses"]), map_points=len(model),map_scans=data["scans"],localized=0,
                 map_sha256=hashlib.sha256(raw).hexdigest(),
                 max_distance_m=float(np.linalg.norm(xyz-xyz[0],axis=1).max()),
                 end_distance_m=float(np.linalg.norm(xyz[-1]-xyz[0])),
@@ -80,6 +62,5 @@ if __name__ == '__main__':
     parser.add_argument("source",type=Path)
     parser.add_argument("output",type=Path)
     parser.add_argument('--up',nargs=3,type=float)
-    parser.add_argument('--until-ns',type=int,help="last trusted device time, inclusive")
     args = parser.parse_args()
-    assemble(args.source,args.output,args.up,args.until_ns)
+    assemble(args.source,args.output,args.up)

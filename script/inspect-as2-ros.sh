@@ -9,7 +9,7 @@ ls -1 /sys/class/ieee80211/ 2>/dev/null
 lspci -nn | grep -iE 'ethernet|wireless|network'
 lsusb | cut -c1-75
 ls /sys/bus/sdio/devices
-ps -eo comm | grep -Ei 'slam|nav2|lidar|odom|camera|loc(a|_)|mapping|planner|bridge|zenoh|ros2' | sort -u
+ps -eo comm | grep -Ei 'slam|nav2|lidar|odom|camera|loc(a|_)|mapping|planner|ros2' | sort -u
 dpkg-query -W -f='${Package} ${Version}\n' | grep -E 'cyclonedds|foxy-(nav2-bringup|slam-toolbox|robot-localization|rosbag2) ' 2>/dev/null
 grep -hE '^(export )?(ROS_DOMAIN_ID|RMW_IMPLEMENTATION|CYCLONEDDS_URI|ROS_LOCALHOST_ONLY)=' ~/.bashrc ~/unitree_ros2/setup.sh 2>/dev/null | grep -viE 'security|password|token|secret|keyfile' | cut -c1-320
 source /opt/ros/foxy/setup.bash

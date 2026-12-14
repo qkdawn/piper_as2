@@ -8,3 +8,28 @@
   depth: 5
   reliability: best_effort
   durability: volatile
+/lf/lowstate:
+  history: keep_last
+  depth: 32
+  reliability: best_effort
+  durability: volatile
+/lf/sportmodestate:
+  history: keep_last
+  depth: 32
+  reliability: best_effort
+  durability: volatile
+/joint_states:
+  history: keep_last
+  depth: 32
+  reliability: best_effort
+  durability: volatile
+/tf:
+  history: keep_last
+  depth: 32
+  reliability: best_effort
+  durability: volatile
+/tf_static:
+  history: keep_last
+  depth: 32
+  reliability: reliable
+  durability: transient_local

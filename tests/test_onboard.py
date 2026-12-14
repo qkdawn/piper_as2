@@ -17,6 +17,150 @@ def load(path):
 
 
 class OnboardTests(unittest.TestCase):
+    def test_interrupted_job_is_not_restarted(self):
+        import tempfile
+        with patch.dict(sys.modules, profile_as2=Mock(), fcntl=Mock()):
+            mod = load('onboard/slam.py')
+        with tempfile.TemporaryDirectory() as tmp, patch.object(mod.subprocess, 'Popen') as launch:
+            root = Path(tmp)
+            mod.LATEST = root / 'latest.json'
+            job = 'record-123456abcdef'
+            mod.save(root/'as2-job.json', dict(job=job))
+            mod.Path = lambda name: root if name == 'logs' else Path(name)
+            server = mod.Adapter(Mock())
+            state = server.state()
+            self.assertEqual((state['phase'], state['job']), ('failed', job))
+            server.tick()
+            launch.assert_not_called()
+
+    def test_systemd_notifications(self):
+        with patch.dict(sys.modules, profile_as2=Mock(), fcntl=Mock()):
+            slam = load('onboard/slam.py')
+        with patch.object(slam, 'socket') as socket:
+            slam.notify('@manager', b'READY=1')
+            slam.notify('/run/notify', b'WATCHDOG=1')
+            send = socket.socket.return_value.__enter__.return_value.sendto
+            send.assert_any_call(b'READY=1', '\0manager')
+            send.assert_any_call(b'WATCHDOG=1', '/run/notify')
+        unit = (ROOT/'onboard/as2-onboard.service').read_text()
+        for line in ('User=unitree', 'Type=notify', 'Restart=on-failure', 'WatchdogSec=25'):
+            self.assertIn(line, unit.splitlines())
+
+    def test_native_save_requires_service_success_and_file(self):
+        import tempfile
+        modules = {name: Mock() for name in ('rclpy','rclpy.serialization','std_srvs.srv',
+                    'sensor_msgs.msg','nav_msgs.msg')}
+        with patch.dict(sys.modules, modules, profile_as2=load('onboard/profile_as2.py')):
+            replay = load('onboard/replay.py')
+        node, client = Mock(), Mock()
+        future = client.call_async.return_value
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/'fastlio.pcd'
+            future.done.return_value = False
+            with self.assertRaises(TimeoutError):
+                replay.save_map(node, client, path)
+            future.done.return_value = True
+            future.result.return_value = SimpleNamespace(success=False, message='empty')
+            with self.assertRaisesRegex(RuntimeError, 'empty'):
+                replay.save_map(node, client, path)
+            future.result.return_value.success = True
+            with self.assertRaisesRegex(RuntimeError, 'did not write'):
+                replay.save_map(node, client, path)
+            path.write_bytes(b'PCD')
+            replay.save_map(node, client, path)
+
+    def test_map_transfer_uses_only_current_pcd_and_retries_at_block(self):
+        import json
+        import tempfile
+        import numpy as np
+        with patch.dict(sys.modules, profile_as2=load('onboard/profile_as2.py'), fcntl=Mock()):
+            mod = load('onboard/slam.py')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            mod.LATEST = root/'latest.json'
+            fields = 'x y z intensity normal_x normal_y normal_z curvature'
+            header = (f'VERSION 0.7\nFIELDS {fields}\nSIZE 4 4 4 4 4 4 4 4\n'
+                      'TYPE F F F F F F F F\nCOUNT 1 1 1 1 1 1 1 1\n'
+                      'WIDTH 900\nHEIGHT 1\nPOINTS 900\nDATA binary\n').encode()
+            records = np.arange(900*8, dtype='<f4').reshape(900,8)
+            native = root/'fastlio.pcd'
+            native.write_bytes(header + records.tobytes())
+            meta = mod.point_map(dict(output=tmp, odom=2, scans=2))
+            self.assertFalse((root/'map.pcd').exists())
+            self.assertEqual(meta['points'], 900)
+            mod.save(mod.LATEST, meta)
+            sent = []
+            server = mod.Adapter(sent.append)
+            server.command(json.dumps('as2map/status'))
+            self.assertEqual(json.loads(sent.pop().split(' ', 1)[1])['phase'], 'ready')
+            server.command('as2map/read/'+'0'*64+'/0')
+            server.tick()
+            self.assertFalse(sent)
+            for idx in (0,1):
+                server.command(json.dumps('as2map/read/'+meta['sha']+'/'+str(idx)))
+                server.tick()
+            transfer = load('web/as2_slam.py').MapTransfer(meta)
+            transfer.receive(sent[1])
+            def retry(cmd):
+                server.command('as2map/' + cmd)
+                server.tick()
+                transfer.receive(sent[-1])
+
+            partial = root / 'map.part'
+            with self.assertRaises(TimeoutError):
+                transfer.download(lambda _: None, partial, timeout=0)
+            partial.write_bytes(native.read_bytes()[:meta['block']+5])
+            transfer = load('web/as2_slam.py').MapTransfer(meta)
+            transfer.download(retry, partial, timeout=0)
+            self.assertEqual(partial.read_bytes(), native.read_bytes())
+            self.assertEqual(transfer.received, meta['size'])
+            partial.write_bytes(bytes(meta['block']))
+            transfer = load('web/as2_slam.py').MapTransfer(meta)
+            with self.assertRaisesRegex(ValueError, 'SHA-256'):
+                transfer.download(retry, partial, timeout=0)
+            self.assertFalse(partial.exists())
+
+    def test_large_native_pcd_transfer(self):
+        import base64, hashlib, tempfile
+        points = 200_001
+        raw = (f'FIELDS x y z intensity\nSIZE 4 4 4 4\nTYPE F F F F\nCOUNT 1 1 1 1\n'
+               f'WIDTH {points}\nHEIGHT 1\nPOINTS {points}\nDATA binary\n').encode()+bytes(points*16)
+        sha = hashlib.sha256(raw).hexdigest()
+        mod = load('web/as2_slam.py')
+        transfer = mod.MapTransfer(dict(sha=sha, size=len(raw), points=points, block=6144))
+        def send(command):
+            first = int(command.split('/')[-1])
+            for i in reversed(range(first, min(first+6, transfer.count))):
+                data = base64.b64encode(raw[i*6144:(i+1)*6144]).decode()
+                transfer.receive(f'AS2PCD {sha} {i} {data}')
+        with tempfile.TemporaryDirectory() as tmp:
+            key = 'pcd-'+sha
+            transfer.download(send, Path(tmp)/(key+'.pcd'), timeout=0)
+            self.assertEqual(mod.read_map(Path(tmp), key), raw)
+
+    def test_wireless_session_reuses_connection_and_requires_fresh_state(self):
+        import json
+        mod = load('web/as2_slam.py')
+        conn = Mock(is_connected=True)
+        conn.source = "wifi"
+        with patch.object(mod, "Thread"):
+            session = mod.SlamSession(conn, "wifi", lambda: False)
+        self.addCleanup(session.close)
+        with self.assertRaises(ValueError):
+            session.action("start")
+        for phase, action, nonce in [("idle", "start", "0"*16), ("recording", "stop", "1"*16)]:
+            state = json.dumps(dict(phase=phase, nonce=nonce))
+            session.receive({"data": {"data": "AS2MAP " + state}})
+            self.assertNotIn("nonce", session.action("status"))
+            session.action(action)
+            conn.publish.assert_called_with("rt/uslam/client_command", f"as2map/{action}/{nonce}")
+            with self.assertRaises(ValueError):
+                session.action(action)
+        conn.source = "ethernet"
+        with self.assertRaisesRegex(ValueError, "Wi-Fi"):
+            session.send("read/test/0")
+        self.assertEqual(conn.publish.call_count, 2)
+
     def test_ros_node_releases_graph_on_failure(self):
         profile = load('onboard/profile_as2.py')
         ros = Mock()
@@ -38,26 +182,63 @@ class OnboardTests(unittest.TestCase):
             result = arm.wait_for_loss(path, lambda: now[0], lambda dt: now.__setitem__(0,now[0]+dt))
             self.assertEqual(result, expect)
 
-    def test_paced_writer_and_backpressure(self):
-        import tempfile
+    def test_rosbag2_record_progress_and_stop(self):
+        import json
+        import signal
         import sqlite3
+        import tempfile
         profile = load('onboard/profile_as2.py')
-        with patch.dict(sys.modules, profile_as2=profile, yaml=SimpleNamespace(safe_dump=str)):
-            mod = load('onboard/paced.py')
-        self.assertTrue(mod.caught_up(dict(first=1, start=10, end=110, last=119)))
-        self.assertFalse(mod.caught_up(dict(first=1, start=10, end=90000110, last=119)))
+        with patch.dict(sys.modules, profile_as2=profile, fcntl=Mock()):
+            slam = load('onboard/slam.py')
         with tempfile.TemporaryDirectory() as tmp:
-            folder = Path(tmp)/'paced-test'
-            bag = mod.Bag(folder)
-            for i in range(4):
-                bag.add(i%2, 100+i, bytes([i]))
-            bag.close()
-            self.assertTrue((folder/'metadata.yaml').is_file())
-            db = sqlite3.connect(folder/bag.filename)
+            folder = Path(tmp)/'record-123456789abc'
+            folder.mkdir()
+            state = folder.with_suffix('.json')
+            db = sqlite3.connect(folder/(folder.name+'_0.db3'))
             try:
-                self.assertEqual(db.execute('SELECT count(*) FROM messages').fetchone(), (4,))
+                db.executescript('CREATE TABLE topics(id INTEGER PRIMARY KEY,name TEXT);'
+                                 'CREATE TABLE messages(id INTEGER PRIMARY KEY,topic_id INTEGER);')
+                cloud, imu = profile.TOPICS
+                db.executemany('INSERT INTO topics VALUES(?,?)', [(4, imu), (7, cloud)])
+                db.executescript('INSERT INTO messages(topic_id) VALUES(4),(7),(4);')
+                progress = []
+                def step(_):
+                    row = json.loads(state.read_text())
+                    progress.append((row['frames'],row['imu']))
+                    if len(progress) == 1:
+                        db.executescript('INSERT INTO messages(topic_id) VALUES(7),(4);')
+                    else:
+                        state.with_suffix('.stop').touch()
+                proc = Mock(returncode=2)
+                proc.poll.return_value = None
+                with patch.object(slam.subprocess, 'Popen', return_value=proc) as start, \
+                        patch.object(slam.time, 'sleep', side_effect=step), \
+                        patch.object(slam.shutil, 'disk_usage', return_value=SimpleNamespace(free=10**10)):
+                    slam.record(folder, state)
+                self.assertEqual(progress, [(1, 2), (2, 3)])
+                self.assertEqual(start.call_args.args[0], ['ros2','bag','record','-s','sqlite3',
+                    '--qos-profile-overrides-path', ROOT/'onboard/sensors.yaml','-o',folder,cloud,imu])
+                proc.send_signal.assert_called_once_with(signal.SIGINT)
+                proc.wait.assert_called_once_with(timeout=15)
             finally:
                 db.close()
+
+    def test_rosbag2_early_exit_and_timeout(self):
+        import subprocess
+        profile = load('onboard/profile_as2.py')
+        with patch.dict(sys.modules, profile_as2=profile, fcntl=Mock()):
+            slam = load('onboard/slam.py')
+        with patch.object(slam.subprocess,'Popen') as start, patch.object(slam,'LIMIT',0), \
+                patch.object(slam.shutil,'disk_usage',return_value=SimpleNamespace(free=10**10)):
+            proc = start.return_value
+            proc.poll.return_value = 2
+            with self.assertRaisesRegex(RuntimeError,'early'):
+                slam.record(Path('unused'), Path('unused.json'))
+            proc.poll.return_value = None
+            proc.wait.side_effect = [subprocess.TimeoutExpired('ros2',15), 1]
+            with self.assertRaisesRegex(RuntimeError,'finish closing'):
+                slam.record(Path('unused'), Path('unused.json'))
+            proc.kill.assert_called_once()
 
     def test_stream_clocks_and_rollback(self):
         mod = load('onboard/profile_as2.py')
@@ -95,7 +276,8 @@ class OnboardTests(unittest.TestCase):
     def test_reject_unsafe_arguments_before_ssh(self):
         mod = load('script/deploy-as2.py')
         with patch.object(mod,'remote') as send, patch('sys.stderr'):
-            for opts in [['replay','--bag','../other'], ['replay','--bag','x; echo hi'],
+            for opts in [['replay','--bag','probe02'],
+                         ['replay','--bag','../other'], ['replay','--bag','x; echo hi'],
                          ['record','--seconds','500'],['record','--seconds','-1']]:
                 with patch.object(sys,'argv',['deploy',*opts]), self.assertRaises(SystemExit):
                     mod.main()
@@ -114,54 +296,32 @@ class OnboardTests(unittest.TestCase):
             self.assertIn('BindAddress=192.168.123.47', command)
             self.assertIn('StrictHostKeyChecking=yes', command)
 
-    def test_bridge_release_checks_each_file_before_activation(self):
-        import tempfile
+    def test_slam_bootstrap_pins_the_orin_key_on_either_address(self):
         mod = load('script/deploy-as2.py')
-        with tempfile.TemporaryDirectory() as directory, patch.object(mod, 'wired_bind', return_value=[]), \
-                patch.object(mod, 'remote') as remote, patch('subprocess.run') as run:
-            files = [Path(directory)/name for name in ('bridge.py', 'dds.json5')]
-            for item in files:
-                item.write_bytes(b'test')
-            with patch.object(mod, 'bridge_package', return_value=files):
-                mod.install_bridge()
-            command = remote.call_args.args[0]
-            manifest = command.split("<<'EOF'\n")[1].split('\nEOF')[0].splitlines()
-            self.assertEqual([line.split()[1] for line in manifest], [p.name for p in files])
-            self.assertLess(command.index('sha256sum -c'), command.index('bash bridge-ros.sh check'))
-            self.assertIn('StrictHostKeyChecking=yes', run.call_args.args[0])
+        with patch.object(mod,'wired_bind',return_value=['-o','BindAddress=192.168.123.99']), \
+                patch('subprocess.check_output',return_value='192.168.3.99'), patch('subprocess.run') as run:
+            for dhcp, target in [(True,'192.168.3.4'), (False,'192.168.123.18')]:
+                mod.prepare_slam(dhcp)
+                args = run.call_args.args[0]
+                self.assertIn('StrictHostKeyChecking=yes',args)
+                self.assertIn('HostKeyAlias=192.168.123.18',args)
+                self.assertIn('HostName='+target,args)
+                self.assertIn('BatchMode=yes',args)
 
-    def test_autonomous_capture_state_and_sync_receipt(self):
-        import tempfile
-        with tempfile.TemporaryDirectory() as tmp, patch.dict(sys.modules, fcntl=Mock()):
-            task = load("onboard/task.py")
-            task.HOME = Path(tmp)
-            task.STATE = task.HOME/"task.json"
-            task.ROOT = task.HOME/"recordings"
-            task.ROOT.mkdir()
-            (task.HOME/"logs").mkdir()
-            name = "as2-20261214T000000-000001Z"
-            def fake_record(folder, body, progress):
-                folder.mkdir()
-                seen = {"cloud":{"count":5,"payload_bytes":40},"imu":{"count":12,"payload_bytes":30}}
-                self.assertFalse(progress(seen))
-                task.command("stop", name)
-                self.assertTrue(progress(seen))
-                (folder/(name+".db3")).write_bytes(b"bag")
-                (folder/"metadata.yaml").write_text("meta")
-            clock = iter([0.,1.,2.,2.1])
-            with patch.dict(sys.modules, paced=SimpleNamespace(main=fake_record)), \
-                    patch.object(task,"RESERVE",0), patch.object(task.time,"monotonic",side_effect=clock), \
-                    patch.object(task.subprocess,"run",return_value=SimpleNamespace(returncode=0)), \
-                    patch("builtins.print"):
-                task.start(name,10,"0")
-                task.capture(name)
-                ready = task.status()
-                self.assertEqual((ready["phase"],ready["frames"],ready["imu"]),("ready",5,12))
-                with self.assertRaises(ValueError):
-                    task.start("as2-20261214T000000-000002Z",10,"0")
-                task.command("ack",name)
-                self.assertEqual(task.status()["phase"],"synced")
-                self.assertTrue((task.ROOT/name/"metadata.yaml").exists())
+    def test_slam_installer_verifies_native_files_before_activation(self):
+        mod = load('script/deploy-as2.py')
+        with patch.object(mod, 'remote') as remote, patch.object(mod, 'terminal') as terminal, patch.object(mod, 'wired_bind', return_value=[]), \
+                patch('subprocess.run') as run, patch.object(sys, 'argv', ['deploy', 'install-slam']):
+            mod.main()
+        self.assertEqual(run.call_count, 1)
+        self.assertIn('StrictHostKeyChecking=yes', run.call_args.args[0])
+        preflight, verify = [c.args[0] for c in remote.call_args_list]
+        activate = terminal.call_args.args[0]
+        self.assertIn('command -v systemctl', preflight)
+        self.assertIn('sha256sum -c', verify)
+        for name in ('activate-slam.sh', 'as2-onboard.service', 'env.sh', 'slam.py', 'sensors.yaml', 'replay.py'):
+            self.assertIn('  '+name+'\n', verify)
+        self.assertIn('bash activate-slam.sh', activate)
 
     def test_upload_allowlist(self):
         mod = load('script/deploy-as2.py')
