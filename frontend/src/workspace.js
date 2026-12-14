@@ -1,4 +1,9 @@
 import {h} from 'vue'
+export function mapMode(hash) {
+  const mode = hash.split('/')[1]
+  return ['live','offline','onboard'].includes(mode) ? mode : 'view'
+}
+
 export const paths={
   cards:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
   list:'M3 5h2m4 0h12M3 12h2m4 0h12M3 19h2m4 0h12',

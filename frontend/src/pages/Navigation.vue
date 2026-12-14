@@ -57,7 +57,9 @@ const movable=computed(()=>!session.restarting&&session.live.active&&!session.fa
 
 function switchMode(value){
   ui.manual=ui.space=value
-  if(route?.path==='/simulation'){
+  // /lab aliases /simulation, so the router would otherwise skip the mode change.
+  if(route?.path==='/lab'&&value)router.replace({path:'/simulation',query:route.query,force:true})
+  else if(route?.path==='/simulation'){
     const hash=value?'':'#nav'
     if(route.hash!==hash)router.replace({path:route.path,query:route.query,hash})
   }

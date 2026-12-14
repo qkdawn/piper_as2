@@ -192,7 +192,10 @@ offlineBrowser({
     await p.click('#analysisTabs button:nth-child(3)')
     assert.equal(await p.innerText('#scanTime'),frame)
   }
-  await p.goto(base+'/?replay=latest#map/offline')
+  await p.goto(base+'/')
+  await p.click('.workspace-link[href*="#map/live"]')
+  await p.click('[data-mode=offline]')
+  assert.equal(await p.getAttribute('.rail [aria-current=page]','data-page'),'collect')
   await p.waitForFunction(()=>document.querySelector('#mapBag')?.options.length>=2)
   await p.locator('#mapStart').waitFor()
   await p.click('[data-mode=live]')
@@ -217,6 +220,7 @@ offlineBrowser({
   }}))
   await p.goto(base+'/?replay=latest#map/points')
   await p.locator('#mapCloud canvas').waitFor()
+  assert.equal(await p.getAttribute('.rail [aria-current=page]','data-page'),'map')
   await p.locator('#mapStats b',{hasText:'2'}).waitFor()
   await p.click('#mapCut')
   assert.equal(await p.getAttribute('#mapCut','aria-pressed'),'true')
@@ -232,6 +236,12 @@ offlineBrowser({
     await p.locator('#mapPlan').waitFor()
     assert.equal(await p.locator('#routePlanner canvas').count(),0)
   }
+  // The data views share a route, so changing only its hash must close the narrow rail too.
+  await p.setViewportSize({width:820,height:680})
+  await p.click('#ws-toggle')
+  await p.click('.rail [data-page=replay]')
+  await p.locator('#resourceImport').waitFor()
+  assert.ok(await p.locator('.rail').isHidden())
 })
 
 

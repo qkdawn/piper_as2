@@ -1,7 +1,7 @@
 <script setup>
 import {computed,shallowReactive,toRefs,onMounted,onBeforeUnmount,ref,watch,defineAsyncComponent,useTemplateRef} from 'vue'
 import {useRouter} from 'vue-router'
-import {SvgIcon,sensorRequest} from '../workspace.js'
+import {SvgIcon,sensorRequest,mapMode} from '../workspace.js'
 import {positions} from './pcd.js'
 import {renderer} from '../renderers/mapRenderer.js'
 
@@ -162,7 +162,7 @@ async function action(op,retry=false){
 }
 function switchMode(mode){
   leavePlan()
-  if(mode!==ui.mode)go(mode==='view'?'map':'map/'+mode)
+  if(mode!==ui.mode)go('map/'+mode)
 }
 function discard(){
   dialog.value.returnValue=''
@@ -179,7 +179,7 @@ async function showPage(hash){
   const token=++sequence
   parent.value=''
   leavePlan();visible=true;loaded='';activeKey=''
-  Object.assign(ui,{error:'',pending:null,grid:null,hasCloud:false,mode:['live','offline','onboard'].includes(target)?target:'view'})
+  Object.assign(ui,{error:'',pending:null,grid:null,hasCloud:false,mode:mapMode(hash)})
   if(!viewMode.value&&ui.job.phase==='saved'&&ui.name===ui.job.name)ui.name=''
   if(!ui.name)ui.name='室内地图 '+date(Date.now())
   clearInterval(timer)
@@ -229,12 +229,12 @@ onBeforeUnmount(()=>{
 <template>
 <div id="mapDesk" :class="{planning,three:dim===3}">
   <div class="map-tools">
-    <div class="ws-switch" role="group" aria-label="地图功能">
+    <div class="ws-switch" v-if="!viewMode" role="group" aria-label="建图方式">
       <button data-mode="live" :aria-pressed="mode==='live'" @click="switchMode('live')"><svg-icon name="scan"></svg-icon>实时建图</button>
       <button data-mode="onboard" :aria-pressed="mode==='onboard'" @click="switchMode('onboard')"><SvgIcon name="chip"/>机载录制</button>
       <button data-mode="offline" :aria-pressed="mode==='offline'" @click="switchMode('offline')"><svg-icon name="layers"></svg-icon>离线建图</button>
-      <button data-mode="view" :aria-pressed="mode==='view'" @click="switchMode('view')"><svg-icon name="map"></svg-icon>地图查看</button>
     </div>
+    <span v-else>{{ planning ? '离线规划' : '地图查看' }}</span>
     <div class="ws-switch" id="dimensions" role="group" aria-label="地图维度">
       <button data-dim="2" :aria-pressed="dim===2" @click="dimension(2)" :disabled="pcd">2D</button>
       <button data-dim="3" :disabled="viewMode&&saved?.hasCloud===false" :aria-pressed="dim===3" @click="dimension(3)">3D</button>
