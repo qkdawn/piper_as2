@@ -1,7 +1,13 @@
 """Quest-style pose deltas for an offline, single virtual end effector (no IK/CAN)."""
 from math import atan2, asin
 import numpy as np
-from . import number
+
+
+def number(x, low, high):
+    if type(x) not in (int, float) or not low <= x <= high:
+        raise ValueError("参数超出范围")
+    return x
+
 
 # OpenXR right/up/back to the local preview's forward/left/up convention.
 AXES = np.array([[0., 0., -1.], [-1., 0., 0.], [0., 1., 0.]])

@@ -91,7 +91,7 @@ Orin 需已配置 FAST-LIO、JT128、ROS 2 Foxy、rosbag2 SQLite 插件和 Cyclo
 
 在[真机控制](http://127.0.0.1:8765/real)通过 Wi-Fi 连接 AS2，再进入[感知采集](http://127.0.0.1:8765/sensors/) → 机载采集 → 无线建图。请先断开实时预览，等 Orin 就绪后点击「开始采集」，再点击「停止并建图」。最长采集 120 秒。Orin 使用 ROS 2 的 `ros2 bag record` 持续订阅雷达点云和 IMU，按 `onboard/sensors.yaml` 配置 QoS。页面显示已写入 SQLite 的消息数。停止后先检查录包元数据、消息数和时间戳，再由 FAST-LIO 建图。连续录制模式下相邻点云时间差上限为 150 毫秒，IMU 为 20 毫秒，重复或倒退的时间戳也会中止建图。原始录包保留在 `~/as2_platform/recordings/record-*`。
 
-也可在工作台的机载采集页点击「浏览器直连」，使用本机 `.env` 的地址和密钥。若还要切换到真机控制，请从真机控制页发起连接，随后使用侧栏进入采集页。独立的 8780 页面通过工作台查询机载任务，WebRTC 预览请在工作台打开。
+也可在工作台的机载采集页点击「浏览器直连」，使用本机 `.env` 的地址和密钥。若还要切换到真机控制，请从真机控制页发起连接，随后使用侧栏进入采集页。主站在控制会话有效时向 8780 打开本机 WebSocket，接收独立页面的建图请求。断线或会话变更后不重放请求，WebRTC 预览请在工作台打开。
 
 FAST-LIO 在隔离回放中使用 PCL 的 5 cm 体素滤波，通过 `/map_save` 把带附加字段的二进制 `fastlio.pcd` 保存到每次任务独立的地图目录。网站按原文件分块同步并校验 SHA-256。地图和缩略图使用 Three.js PCDLoader 读取坐标，下载保留全部点和字段。离线工具 `script/assemble-lio.py` 使用完整的 `fastlio.pcd` 和 `poses.json` 导出 PLY 和轨迹，不再读取旧的分帧 NPY 或支持事后按时间截断地图。
 
@@ -172,6 +172,8 @@ async def read_state_async(connection):
 沿用[宇树 AS2 示例](https://github.com/unitreerobotics/unitree_sdk2/blob/b7fec6020eb93d4c059a6edf19905e12a75a8d3d/example/as2/audio/as2_audio_client_example.cpp)的输入格式，传入 16 kHz 单声道有符号 16 位小端 PCM 字节，不含 WAV 文件头。同一次播放的所有分块使用相同的应用名和流 ID。
 
 ```python
+# 仅独立音频工具使用此扩展。工作台由浏览器发送音频。
+from web.as2_webrtc.audio.audio_client import AudioClient, AsyncAudioClient
 audio = AudioClient(connection=connection)
 audio.Init()
 code = audio.PlayStream("assistant", "reply-1", pcm_chunk)
