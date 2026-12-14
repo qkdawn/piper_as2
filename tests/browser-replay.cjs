@@ -53,9 +53,21 @@ offlineBrowser({
   await p.fill('#resourceSearch','')
   await p.click('#resourceTypes [data-type=map]')
   assert.equal(await bags.count(),0)
-  if(await p.locator('.resource.map').count()){
-    const mapName=await p.locator('.resource.map .resourceMain b').first().innerText()
-    await p.locator('.resource.map').first().dblclick()
+  const native=p.locator('.resource.map[data-id^="pcd-"]').first()
+  if(await native.count()){
+    await native.click()
+    assert.equal(await p.locator('#resourceDetail [aria-label="重命名"]').count(),0)
+    await p.click('#detailActions .dcPrimary')
+    await p.locator('#localReview [download]').waitFor()
+    assert.ok(await p.getByRole('button',{name:'二维栅格',exact:true}).isDisabled())
+    assert.equal(await p.getAttribute('#localReview .ws-switch button:last-child','aria-pressed'),'true')
+    await p.click('#showLibrary')
+    await p.locator('#resourceTypes').waitFor()
+  }
+  const grid=p.locator('.resource.map[data-grid=true]').first()
+  if(await grid.count()){
+    const mapName=await grid.locator('.resourceMain b').innerText()
+    await grid.dblclick()
     await p.locator('#localReview dd').first().waitFor()
     assert.equal(await p.innerText('.platform-head h1'),mapName)
     await p.getByRole('button',{name:'测距',exact:true}).click()

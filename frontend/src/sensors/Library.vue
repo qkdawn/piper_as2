@@ -145,7 +145,7 @@ useEventListener(document,'keydown',e=>{
       </div>
       <div id="resourceList" ref="list">
         <article v-for="row in shown" :key="row.id" :class="['resource',row.type,{chosen:selected.has(row.id)}]"
-          :data-id="row.id" @click="pick(row.id,$event)" @contextmenu.prevent="context($event,row)"
+          :data-id="row.id" :data-grid="row.hasGrid" @click="pick(row.id,$event)" @contextmenu.prevent="context($event,row)"
           @dblclick="!$event.target.closest('input,button')&&open(row)">
           <ResourcePreview v-if="visible&&mode==='cards'&&!trash" class="thumbnail" :item="row"/>
           <input type="checkbox" :aria-label="'选择 '+row.name" :checked="selected.has(row.id)" @click.stop="pick(row.id,$event,true)">
@@ -160,7 +160,7 @@ useEventListener(document,'keydown',e=>{
       <div id="divider" @pointerdown="$event.currentTarget.setPointerCapture($event.pointerId)" @pointermove="resize"></div>
       <div class="ws-heading"><h2>资源详情</h2><button class="ws-tool" aria-label="关闭资源详情" @click="clear"><SvgIcon name="close"/></button></div>
       <ResourcePreview id="quickView" v-if="visible&&!trash" :key="single.id" :item="single" interactive/>
-      <div class="ws-heading"><h2 id="detailName">{{ single.name }}</h2>
+      <div class="ws-heading"><h2 id="detailName">{{ single.name }}{{ readonly?'（只读）':'' }}</h2>
         <button class="ws-tool" aria-label="重命名" v-if="!trash&&!readonly" @click="action('rename')"><SvgIcon name="edit"/></button>
       </div>
       <div id="detailActions">

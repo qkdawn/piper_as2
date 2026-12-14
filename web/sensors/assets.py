@@ -16,6 +16,7 @@ from uuid import uuid4
 from zipfile import ZipFile
 
 import walk
+from as2_slam import PCD, open_map
 from .bags import bag_info, manifest, open_recording
 from resource_store import (
     directories,
@@ -115,6 +116,21 @@ def catalog(maps):
                 ),
             )
         except (OSError, KeyError, ValueError, TypeError):
+            continue
+    # Bridge maps are standalone content-addressed files, outside managed directories.
+    for path in maps.folder.glob("*.pcd"):
+        key = path.stem
+        try:
+            if not PCD.fullmatch(key) or path.is_symlink() or not path.is_file():
+                continue
+            info = path.stat()
+            result[key] = path, dict(
+                id=key, type="map", mode="pcd", name="机载点云 " + key[4:12],
+                created=int(info.st_mtime * 1000), size=info.st_size,
+                format="PCD", hasGrid=False, hasCloud=True, cloudFormat="pcd",
+                readonly=True, deleted=0,
+            )
+        except OSError:
             continue
     return result
 
@@ -227,6 +243,16 @@ def csv_file(z, name, header):
 
 def export_files(z, folder, item, prefix, fmt, check):
     import zlib
+
+    if PCD.fullmatch(item["id"]):
+        if fmt not in ("pcd", "raw"):
+            raise ValueError("机载点云仅支持 PCD")
+        with (
+            open_map(folder.parent, item["id"]) as src,
+            z.open(prefix + folder.name, "w", force_zip64=True) as out,
+        ):
+            stream(src, out, check)
+        return
 
     if item["type"] == "sim":
         with sim_db(folder) as db:
