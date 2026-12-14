@@ -6,7 +6,7 @@
 
 1. 按 [WebRTC 安装步骤](../readme.md)创建 `.venv-webrtc`，按 [DDS 和前端资源说明](as2-sensors/README.md)准备 `.venv-dds310` 和网页依赖。本地建图与完整回归还需执行 `python script/setup-pcl.py`。Windows 需要 MSVC C++17 工具链和支持 AVX 的处理器，脚本在项目缓存中准备 PCL 1.15.1 并编译扩展。其他平台先安装 PCL 开发包和 pkg-config。
 2. 使用下列命令准备独立 MuJoCo 环境。
-3. 按需准备本地 Chrome 和 Playwright（`npm install --prefix .cache/ui-test playwright-core@1.66.0`），或按 [ROS 2 离线复现](ros2-offline.md)配置 AS2-ROS2。
+3. 准备本地 Chrome，运行 `python script/setup-dds.py --ui-only` 安装锁定版本的 Playwright Core 并构建前端，或按 [ROS 2 离线复现](ros2-offline.md)配置 AS2-ROS2。
 
 在仓库根目录执行。首次缺少依赖时先准备独立环境，已有环境跳过创建步骤。下载器只在显式指定 `--fetch` 时补齐缺失文件，不覆盖校验失败的文件。模型来自[宇树 AS2](https://github.com/unitreerobotics/unitree_ros/tree/42af0795621533717003885bdcbe1c88266a1ce4/robots/as2_description)，保留原始 LICENSE。
 
@@ -35,7 +35,7 @@ python script/verify-offline.py --ros
 python script/verify-offline.py --browser --ros
 ```
 
-按需选择一条命令。每种模式均运行 Python 和 Node 测试。
+按需选择一条命令。每种模式均先执行 Vite 生产构建，再运行 Python 和 Node 测试。测试在项目的 `.cache` 下使用临时资源目录，正常结束后自动清理。请为录制和导入测试预留至少 1 GiB 余量。
 
 - `--browser` 在临时回环端口启动服务。准备本地回放样本、仿真模型和[导航演示数据](simulation-navigation.md)。回放目录 `.cache/ros-lab/runtime/arena/` 需包含同一张地图的 `seed.json`、`demo.json`、`room.yaml` 和 `room.pgm`。非默认 Chrome 路径可用 `$env:CHROME_PATH` 指定。需要截图时设置 `$env:AS2_TEST_SCREENSHOTS = '1'`，输出目录见终端。
 - `--ros` 在 WSL 内检查环境、编译、复核 CDR、建图并定位。运行会刷新 `.cache/ros-lab/runtime` 的派生结果，避免同时从网页请求规划。
