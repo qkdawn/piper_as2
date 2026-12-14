@@ -18,8 +18,6 @@ from as2_slam import PCD
 from resource_store import BAG, folders, find, labels, directories
 from .local_map import encode_map, cloud_file, read_cloud
 from .mapping import Builder, bag_scans
-from .collector import LASER_IMU
-from .schema import CLOUD
 
 FILES = ("map.pgm", "map.yaml", "grid.json", "map.ply", "info.json", "poses.json")
 
@@ -32,24 +30,6 @@ def map_files(folder):
     if cloud:
         names.append(cloud.name)
     return names
-
-
-def live_scan(center):
-    # Take references under the short collector lock. NumPy work never runs on its thread.
-    with center.state_lock:
-        state, cloud = center.state, center.cloud
-        source = state.get("source")
-        if source not in ("bridge", "wifi", "wired") or state.get("body_only"):
-            raise ValueError("请先连接含雷达点云的 DDS 数据源")
-        if not cloud or cloud[0] != CLOUD or time.perf_counter()-cloud[2] > .85:
-            return None
-        rows = {r["topic"]:r for r in state["rows"] if r.get("fresh") and r.get("selected")}
-        row = rows.get(CLOUD)
-        if not row or row.get("stamp_last") is None:
-            return None
-        imu = rows.get(LASER_IMU, {}).get("sample", {}).get("linear_acceleration")
-        gravity = [imu[k] for k in "xyz"] if imu and all(k in imu for k in "xyz") else None
-        return (cloud[1], row["stamp_last"], cloud[3], gravity)
 
 
 def write_map(folder, info, grid, xyz, poses):
@@ -154,17 +134,12 @@ class Maps:
                 if state["phase"] in ("running","stopping","ready"):
                     raise ValueError("请先结束当前任务并保存或放弃预览")
                 mode, resolution = data.get("mode"), data.get("resolution")
-                if mode not in ("live","offline","onboard"):
+                if mode not in ("offline","onboard"):
                     raise ValueError("请选择建图模式")
                 source = data.get("dataset")
                 builder = Builder(resolution)
                 extra = {}
-                if mode == "live":
-                    task = self.center.begin_mapping(data.get("source"))
-                    self.session = self.center.thread
-                    source = self.center.state.get("source") or data.get("source")
-                    extra = dict(dataset=task["dataset"], owns_recording=task["recording"])
-                elif mode == "onboard":
+                if mode == "onboard":
                     seconds = data.get("seconds")
                     if type(seconds) is not int or not 5 <= seconds <= 120:
                         raise ValueError("机载录制支持 5 至 120 秒")
@@ -189,9 +164,7 @@ class Maps:
                 try:
                     self.thread.start()
                 except Exception:
-                    if mode == "live":
-                        self.center.end_mapping()
-                    if mode == "onboard":
+                    if mode == "onboard" and not data.get("retry"):
                         self.center.release_onboard()
                     self.state = dict(phase="idle")
                     self.thread = None
@@ -239,24 +212,6 @@ class Maps:
         return [[round(row["map_T_sensor"][i][3], 3) for i in range(2)]
                 for row in poses[::step] + ([poses[-1]] if step > 1 else [])]
 
-    def _live(self):
-        session = self.session
-        last, began = None, time.monotonic()
-        while not self.stop.is_set():
-            if session is not self.center.thread:
-                raise ValueError("采集会话已切换")
-            if not self.center.recorder.detail["recording"]:
-                raise ValueError(self.center.state.get("error") or "录制中断，请检查采集连接和可用空间")
-            scan = live_scan(self.center)
-            if scan and scan[0] != last:
-                last, stamp, points, gravity = scan
-                began = time.monotonic()
-                yield stamp, points, gravity, None, None
-            elif time.monotonic()-began > (3 if last else 15):
-                raise ValueError("未收到新的雷达点云，请检查订阅和采集连接")
-            else:
-                self.stop.wait(.045)
-
     def _publish(self):
         builder = self.builder
         grid = builder.grid()
@@ -272,21 +227,23 @@ class Maps:
         problem = ""
         try:
             if self.state["mode"] == "onboard":
-                from .onboard_capture import capture, sync_bag
-                key = self.state.get("remote")
-                if not key:
-                    try:
-                        key = capture(self.state["seconds"])
-                    finally:
-                        self.center.release_onboard()
+                from .onboard_capture import sync_bag
+
+                def progress(**changes):
                     with self.lock:
-                        self.state.update(stage="sync", remote=key)
-                dataset, quality = sync_bag(key)
+                        self.state.update(changes)
+
+                key = self.state.get("remote")
+                try:
+                    dataset, quality = sync_bag(key, seconds=self.state["seconds"], progress=progress)
+                finally:
+                    if not key:
+                        self.center.release_onboard()
                 with self.lock:
                     self.state.update(stage="build", source=dataset, dataset=dataset, timing=quality)
                 if any(s["gaps"] or s["lag_ms"] > 280 for s in quality.values()):
                     problem = "录包存在时间缺口或积压，请在数据中心复核"
-            scans = self._live() if self.state["mode"]=="live" else bag_scans(self.state["source"])
+            scans = bag_scans(self.state["source"])
             published = 0
             for stamp, points, gravity, total, original in scans:
                 if self.stop.is_set():
@@ -305,16 +262,6 @@ class Maps:
         except Exception:
             logging.exception("AS2 mapping")
             problem = "点云读取或配准失败"
-        finally:
-            if self.state["mode"] == "live":
-                result = self.center.end_mapping()
-                with self.lock:
-                    self.state["record_result"] = result
-                if result.get("clouds") == 0 or result.get("imu") == 0:
-                    problem = " · ".join(filter(None, [problem, "录包缺少点云或雷达 IMU"]))
-                if result.get("error") or result.get("dropped"):
-                    problem = " · ".join(filter(None, [problem, result.get("error") or
-                                        f"录制队列丢弃 {result['dropped']} 条"]))
         try:
             if self.builder.poses:
                 self._publish()

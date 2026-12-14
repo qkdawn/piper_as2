@@ -239,6 +239,22 @@ class OnboardTests(unittest.TestCase):
         self.assertTrue(mod.caught_up(dict(first=1, start=10, end=110, last=119)))
         self.assertFalse(mod.caught_up(dict(first=1, start=10, end=90000110, last=119)))
 
+    def test_only_rotated_files_are_announced(self):
+        import tempfile
+        profile = load('onboard/profile_as2.py')
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            self.assertIn('--max-bag-size', profile.record_command(folder, split=True))
+            self.assertNotIn('--max-bag-size', profile.record_command(folder))
+            with patch('builtins.print') as announce:
+                (folder / (folder.name + '_0.db3')).write_bytes(b'first')
+                self.assertEqual(profile.sealed_parts(folder, 0), 0)
+                announce.assert_not_called()
+                (folder / (folder.name + '_1.db3')).touch()
+                self.assertEqual(profile.sealed_parts(folder, 0), 1)
+                announce.assert_called_once()
+                self.assertIn('_0.db3', announce.call_args.args[0])
+
     def test_stream_clocks_and_rollback(self):
         mod = load('onboard/profile_as2.py')
         seen = {}

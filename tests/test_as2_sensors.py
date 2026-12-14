@@ -469,8 +469,6 @@ class SensorTests(unittest.TestCase):
         self.assertFalse(any("cmd" in k or "/api/" in k for k in ROBOT))
         with self.assertRaises(ValueError):
             Center({"bridge": {"mode": "peer", "topics": ["rt/lowcmd"]}}).start("bridge")
-        with self.assertRaises(ValueError):
-            Center({"bridge": {"mode": "peer", "topics": ["rt/lowstate"]}}).begin_mapping("bridge")
 
     def test_local_bridge_checks_route_and_reuses_read_only_capture(self):
         opts = dict(ip="192.168.1.89", mode="peer", topics=["rt/lowstate"])

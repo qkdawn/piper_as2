@@ -5,7 +5,7 @@ export function bytes(n){
   return (n/1024**i).toFixed(i?1:0)+' '+['B','KB','MB','GB','TB'][i]
 }
 export const types={all:'全部资源',bag:'录制数据',map:'地图',sim:'仿真记录'}
-const modes={pcd:'机载点云',onboard:'机载录制',offline:'离线建图',live:'实时建图',reference:'参考地图',import:'导入地图',manual:'手动遥操作',auto:'自主导航',mujoco:'MuJoCo',mixed:'混合实验'}
+const modes={pcd:'机载点云',onboard:'机载录制',offline:'离线建图',live:'历史地图',reference:'参考地图',import:'导入地图',manual:'手动遥操作',auto:'自主导航',mujoco:'MuJoCo',mixed:'混合实验'}
 export const glyph={bag:'scan',map:'map',sim:'lab'}
 export const columns={
   all:['类型','文件大小','创建时间'],bag:['录制时长','话题数量','文件大小','创建时间'],

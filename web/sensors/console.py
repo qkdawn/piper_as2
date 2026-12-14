@@ -100,7 +100,6 @@ class Center:
     def __init__(self, options):
         self.options = options
         self.control = threading.RLock()
-        self.mapping = None
         self.onboard = False
         self.incident = None
         self.state_lock = threading.Lock()
@@ -129,7 +128,7 @@ class Center:
             }
             for k, opts in self.options.items()
         }
-        return dict(result, mapping=self.mapping, incident=self.incident, onboard=self.onboard,
+        return dict(result, incident=self.incident, onboard=self.onboard,
                     sources=list(self.options), settings=settings, record=self.recorder.status(),
                     body_option=supports_body(self.options.get("bridge", {})))
 
@@ -161,8 +160,6 @@ class Center:
     def start(self, source, owner=None, body_only=False):
         if self.onboard:
             raise ValueError("机载录制期间请勿重复采集")
-        if self.mapping:
-            raise ValueError("建图正在使用采集和录制，请先结束建图")
         if source not in self.options:
             raise ValueError("未配置此来源")
         if self.thread and self.thread.is_alive():
@@ -188,11 +185,6 @@ class Center:
         self.thread.start()
 
     def stop(self, owner=None):
-        if self.mapping:
-            raise ValueError("建图正在使用采集和录制，请先结束建图")
-        self._disconnect(owner)
-
-    def _disconnect(self, owner=None):
         preview = self.preview
         if owner is not None and (not preview or preview.owner != owner):
             raise ValueError("采集会话已变更")
@@ -204,67 +196,13 @@ class Center:
 
     def reserve_onboard(self):
         with self.control:
-            if self.state.get("source") or self.mapping or self.onboard:
+            if self.state.get("source") or self.onboard:
                 raise ValueError("请先断开电脑采集，避免重复订阅")
             self.onboard = True
 
     def release_onboard(self):
         with self.control:
             self.onboard = False
-
-    def begin_mapping(self, source):
-        """Borrow existing resources, release only what this job started."""
-        with self.control:
-            if self.mapping:
-                raise ValueError("已有建图任务")
-            required = {CLOUD, LASER_IMU}
-            active = self.state.get("source")
-            if (active or source) not in ("bridge", "wifi", "wired") or self.state.get("body_only"):
-                raise ValueError("请先断开仅机身或视频连接，再选择雷达来源")
-            rec = self.recorder.detail
-            borrowed = rec["recording"]
-            if borrowed and not required.issubset(rec["topics"]):
-                raise ValueError("当前录制缺少点云或雷达 IMU，请先结束录制")
-            topics = self.options.get(active or source, {}).get("topics")
-            if topics and not required.issubset(topics):
-                raise ValueError("当前桥接配置缺少点云或雷达 IMU")
-            if not active:
-                self.start(source)
-            with self.state_lock:
-                self.map_added = required - self.selected
-                self.selected.update(required)
-            try:
-                if not borrowed:
-                    self.recorder.start(sorted(required))
-            except Exception:
-                self._restore_mapping(not active)
-                raise
-            self.mapping = dict(connection=not active, recording=not borrowed,
-                                dataset=self.recorder.detail["dataset"])
-            return self.mapping.copy()
-
-    def _restore_mapping(self, disconnect):
-        if disconnect:
-            self._disconnect()
-        else:
-            with self.state_lock:
-                self.selected.difference_update(self.map_added)
-
-    def end_mapping(self):
-        with self.control:
-            task = self.mapping
-            if not task:
-                return {}
-            try:
-                if task["recording"]:
-                    self.recorder.stop()
-                self._restore_mapping(task["connection"])
-                rec = self.recorder.detail
-                return dict(written=rec.get("written"), dropped=rec.get("dropped"), error=rec.get("error"),
-                            clouds=rec.get("counts", {}).get(CLOUD, 0),
-                            imu=rec.get("counts", {}).get(LASER_IMU, 0))
-            finally:
-                self.mapping = None
 
     def rtc(self, owner, frames, robot="", local=""):
         with self.state_lock:
@@ -275,8 +213,6 @@ class Center:
             self.preview.local = local
 
     def select(self, topic, enabled):
-        if self.mapping and (self.mapping["connection"] or topic in (CLOUD, LASER_IMU)):
-            raise ValueError("建图期间保留当前任务订阅")
         if not enabled and self.recorder.detail["recording"] and topic in self.recorder.topics:
             raise ValueError("录制期间不能取消该话题")
         with self.state_lock:
@@ -290,8 +226,6 @@ class Center:
                     self.cloud = None
 
     def record(self, topics=None):
-        if self.mapping:
-            raise ValueError("建图正在使用采集和录制，请先结束建图")
         available = {
             row["topic"] for row in self.snapshot()["rows"]
             if row.get("recordable") and row["selected"] and row["fresh"]
@@ -301,8 +235,6 @@ class Center:
         self.recorder.start(sorted(available) if topics is None else topics)
 
     def finish(self):
-        if self.mapping:
-            raise ValueError("建图正在使用采集和录制，请先结束建图")
         self.recorder.stop()
 
     def _save_incident(self, history, reason):

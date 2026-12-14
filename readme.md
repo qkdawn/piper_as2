@@ -54,7 +54,7 @@ wsl.exe -d AS2-ROS2 --exec bash ros2_ws/run-offline.sh check
 - [真机控制](http://127.0.0.1:8765/real)提供局域网 WebRTC、前置相机和控制权管理。连接前核对设备地址。可在本机 `.env` 配置 `UNITREE_ROBOT_IP` 和 `UNITREE_AES_KEY`，不要提交该文件。
 - [WebRTC 只读诊断](http://127.0.0.1:8765/diagnostics)提供地址检测、姿态查询和前置相机快照。诊断与真机控制不能同时连接，切换前先断开。原 8770 诊断服务已移除。
 - [仿真导航](http://127.0.0.1:8765/lab)使用工作台的仿真进程，原 8766 导航服务已移除。[点云示例](http://127.0.0.1:8765/pointcloud)显示静态楼梯数据。实时雷达数据请在感知采集页查看。
-- [路径规划](http://127.0.0.1:8765/walk)进入地图导航。选中栅格地图后打开路径预览。原 `walk-planner.py --serve` 已移除。若有 `.cache/as2-nav-walk` 地图，在构建前端后运行 `python script/walk-planner.py --export preview.html` 即可导出包含该地图的离线页面。
+- [路径规划](http://127.0.0.1:8765/walk)进入导航规划。选中栅格地图后打开路径预览。原 `walk-planner.py --serve` 已移除。若有 `.cache/as2-nav-walk` 地图，在构建前端后运行 `python script/walk-planner.py --export preview.html` 即可导出包含该地图的离线页面。
 
 ### 感知采集与数据中心
 
@@ -68,10 +68,10 @@ wsl.exe -d AS2-ROS2 --exec bash ros2_ws/run-offline.sh check
 
 本地从录包建图前，按[环境准备](docs/testing.md)安装 PCL。浏览已有三维地图无需编译，旋转、缩放和平移由随网站提供的 Three.js OrbitControls 处理。
 
-### 地图导航
+### 建图与导航规划
 
-- [实时建图](http://127.0.0.1:8780/?replay=latest#map/live)点击「开始建图」自动连接并在电脑录制点云和雷达 IMU。连接设置默认收起。任务结束或中断时释放本次新增的连接和订阅。已有手动录制同时包含这两路时复用，结束建图后继续录制。仅机身状态、WebRTC 和缺少所需话题的录制需先手动结束。无线链路的缺帧会进入录包。
-- [机载录制](http://127.0.0.1:8780/?replay=latest#map/onboard)使用已配置的 as2-edu 有线 SSH 连接和现有机载 record 脚本，默认 30 秒，最长 120 秒。关闭电脑采集后点击「录制并建图」。保持有线连接，等待计时、同步、SHA-256 及 SQLite 校验完成，随后在电脑离线融合。传输失败可在当前任务重试同步。录包的 transfer.json 留存机载编号、哈希、时间间隔和新增滞后。机载原件不自动删除。此路径仍需真机联调。
+- [感知建图](http://127.0.0.1:8765/sensors/?replay=latest#map/onboard)提供「机载录制」和「已有录包」。机载录制使用已配置的有线 SSH 别名 as2-edu。先断开电脑采集，再选时长并开始录制。机器人保留原件，电脑校验后入库并建图。「已有录包」直接读取本机数据，不连接设备。
+- 机载脚本支持分片且 `ros2 bag record` 提供 `--max-bag-size` 时，定时录制按 32 MiB 轮换 SQLite 分片。出现下一分片后才传回上一片。短录包、旧脚本和不支持分片的版本等录完再同步。最终按完整清单校验 SHA-256、SQLite 和消息时间，缺失或不匹配的分片重新下载。同步失败可在当前任务重试，无需重录。transfer.json 保留机载编号、哈希和时间统计。此功能需机载端配合，尚待真机联调。
 - 任务状态显示在页面顶部，点击可返回任务。保存地图可选择新地图或基于已有地图另存新版，原图和历史录包保留。版本间不自动合并栅格。采集进程保留约 30 秒速率与时间指标，所有已选流停更至少 4 秒或采集异常退出时在存储目录 diagnostics 写入诊断 JSON，每次连接最多一次，不含原始图像和控制指令。
 - [离线建图](http://127.0.0.1:8780/?replay=latest#map/offline)读取本机已完成的 ROS 2 SQLite 录包，不修改原始文件。根据雷达时间戳选择最长的连续片段，间隔超过 550 ms、时间回退或重复时分段。融合帧数的分母是录包内全部雷达帧数。
 - [地图查看](http://127.0.0.1:8780/?replay=latest#map)可切换二维栅格和三维点云。两种模式均可选择 5 cm 或 10 cm 分辨率，结束后仅在内存中预览。点「保存地图」才写入当前存储目录的 maps 子目录。导出 ZIP 包含 PGM、YAML、PLY、栅格元数据、雷达位姿和任务信息。重启服务会清除未保存的预览。
@@ -106,7 +106,7 @@ FAST-LIO 在隔离回放中使用 PCL 的 5 cm 体素滤波，通过 `/map_save`
 - 实时点云预览可选 CycloneDDS 无线或有线直连。无线预览通过机器狗 Wi-Fi 地址和本地 DDS 发现记录连接，无需手动添加路由。WebRTC 预览提供相机和机身状态。
 - 首次使用或设备重启后发现端口变化时，接线并确认 `as2-edu` 已配置，关闭工作台后运行 `.\script\start-as2-sensors.ps1 -Mode idle -RefreshPeers`。看到服务地址后可拔线，直接在感知采集页连接。发现记录保存在本机 `.cache/sensors/jetson-current.txt`。
 - 有线连接会复用以太网上已有的 `192.168.123.0/24` 地址。运行 `.\script\as2-ssh.ps1 -ResolveOnly` 可查看识别结果，默认不改网卡。仅在确认网线直连且需要临时配置时，使用 `.\script\as2-ssh.ps1 -ConfigureOnly` 添加 `192.168.123.99/24`。
-- [地图导航](http://127.0.0.1:8765/sensors/?replay=latest#map)支持实时建图、录包离线建图、二维栅格和三维点云。保存后可在[数据中心](http://127.0.0.1:8765/sensors/?replay=latest#library)按分类筛选、搜索、排序和切换缩略图或列表。回放支持逐帧检查、异常定位和从录包直接进入离线建图。路径预览不向设备发送运动指令。
+- [导航规划](http://127.0.0.1:8765/sensors/?replay=latest#map)支持二维栅格、三维点云和离线路径预览。保存后可在[数据中心](http://127.0.0.1:8765/sensors/?replay=latest#library)按分类筛选、搜索、排序和切换缩略图或列表。回放支持逐帧检查、异常定位和从录包直接进入离线建图。路径预览不向设备发送运动指令。
 - [独立物理实验](http://127.0.0.1:8765/simulation?mode=mujoco)支持单步、暂停和重置。模型来源为 [Unitree ROS](https://github.com/unitreerobotics/unitree_ros/tree/42af0795621533717003885bdcbe1c88266a1ce4/robots/as2_description)，保留[模型许可证](web/sensors/ui/as2/LICENSE)。
 
 ### 仿真实验

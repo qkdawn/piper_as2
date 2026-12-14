@@ -193,17 +193,28 @@ offlineBrowser({
     assert.equal(await p.innerText('#scanTime'),frame)
   }
   await p.goto(base+'/')
-  await p.click('.workspace-link[href*="#map/live"]')
+  await p.click('.workspace-link[href*="#map/onboard"]')
   await p.click('[data-mode=offline]')
   assert.equal(await p.getAttribute('.rail [aria-current=page]','data-page'),'collect')
   await p.waitForFunction(()=>document.querySelector('#mapBag')?.options.length>=2)
   await p.locator('#mapStart').waitFor()
-  await p.click('[data-mode=live]')
-  await p.locator('#mapRecordHint').waitFor()
+  assert.equal(await p.locator('[data-mode=live],#mapSource,#mapConnect').count(),0)
   await p.click('[data-mode=onboard]')
   await p.locator('#mapSeconds').waitFor()
   await p.locator('#mapStart:enabled').waitFor()
   assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+  const taskState = {phase:'running',mode:'onboard',stage:'capture',id:'test',seconds:30,
+    received:33554432,parts:1,frames:0,resolution:.05}
+  await p.route(base+'/maps/status', r=>r.fulfill({json:taskState}))
+  await p.locator('#onboardInfo').filter({hasText:'32.0 MiB'}).waitFor()
+  assert.ok(await p.locator('#mapEnd').isHidden())
+  Object.assign(taskState,{stage:'sync',checked:1,part_count:2})
+  await p.locator('#onboardInfo').filter({hasText:'1 / 2'}).waitFor()
+  Object.assign(taskState,{phase:'error',remote:'record-123456789abc'})
+  await p.locator('#mapRetry').waitFor()
+  await p.unroute(base+'/maps/status')
+  await p.goto(base+'/?replay=latest#map/live')
+  await p.locator('[data-mode=onboard][aria-pressed=true]').waitFor()
   // Exercise the real PCD decoder and planner even when no maps are installed.
   const walk=await p.locator('#mapChoice option[value="walk"]').count()
   await p.route(base+'/maps/list',r=>r.fulfill({json:[

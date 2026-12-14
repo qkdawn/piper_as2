@@ -1,10 +1,9 @@
-"""Offline and simulated live data, without a device connection or persistent map writes."""
+"""Offline and simulated onboard data, without a device connection or persistent map writes."""
 from io import BytesIO
 from pathlib import Path
 import sys
 import tempfile
 import threading
-import time
 import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
@@ -15,7 +14,7 @@ ROOT = require_dds()
 sys.path.insert(0, str(ROOT/"web"))
 import numpy as np
 from sensors.mapping import Builder, segments, bag_scans
-from sensors.map_jobs import Maps, FILES, CLOUD, LASER_IMU, live_scan
+from sensors.map_jobs import Maps, FILES
 from sensors.record import DATA
 
 BAG = "as2-20261201T161000-123456Z"
@@ -29,42 +28,12 @@ def room():
     return np.vstack([floor, wall])
 
 
-class Feed:
-    def begin_mapping(self, source):
-        from types import SimpleNamespace
-        self.recorder = SimpleNamespace(detail={"recording": True})
-        return dict(dataset=BAG, recording=True)
-
-    def end_mapping(self):
-        self.recorder.detail["recording"] = False
-        return dict(written=self.n, dropped=0)
-
-    def __init__(self):
-        self.thread = object()
-        self.state_lock = threading.Lock()
-        self.n = 0
-        self.xyz = room()
-
-    @property
-    def state(self):
-        self.n += 1
-        return dict(source="bridge", rows=[
-            dict(topic=CLOUD, selected=True, fresh=True, stamp_last=self.n*.2),
-            dict(topic=LASER_IMU, selected=True, fresh=True,
-                 sample=dict(linear_acceleration=dict(zip("xyz", UP)))),
-        ])
-
-    @property
-    def cloud(self):
-        return (CLOUD, self.n, time.perf_counter(), self.xyz)
-
-
 class MapTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.folder = Path(self.temp.name)/"maps"
-        self.service = Maps(Feed(), self.folder)
+        self.service = Maps(None, self.folder)
         self.addCleanup(self.service.close)
 
     def test_votes_and_alignment(self):
@@ -99,8 +68,8 @@ class MapTest(unittest.TestCase):
             list(bag_scans("../"+BAG))
         with self.assertRaises(ValueError):
             self.service.export("../maps", BytesIO())
-        with patch("sensors.map_jobs.time.perf_counter", side_effect=[1, 5]):
-            self.assertIsNone(live_scan(self.service.center))
+        with self.assertRaisesRegex(ValueError, "请选择建图模式"):
+            self.service.action(dict(op="start", mode="live", resolution=.1))
 
     def offline(self, count):
         xyz = room()
@@ -162,21 +131,45 @@ class MapTest(unittest.TestCase):
         files["metadata.yaml"] = json.dumps(meta).encode()
         files[second] = files[db]
         corrupt = False
+        prefetched = threading.Event()
+        copies = []
         def fake(command, timeout, output=None):
+            if "env.sh record" in command:
+                output.write((json.dumps({"sealed":db, "size":len(files[db])})+"\n").encode())
+                self.assertTrue(prefetched.wait(3), "first part must arrive before recording finishes")
+                self.assertFalse(list(self.folder.glob("as2-*")))
+                output.write((json.dumps({"path":"recordings/"+key})+"\n").encode())
+                return
             if "sha256sum" in command:
                 return chr(10).join(hashlib.sha256(v).hexdigest()+"  "+k for k,v in files.items()).encode()
             content = files[command.split()[-1]]
             if "stat -c" in command:
                 return str(len(content)).encode()
+            copies.append(command.split()[-1])
             output.write(content[:-1] if corrupt else content)
+            if copies[-1] == db:
+                prefetched.set()
         with patch.object(upstream,"remote",side_effect=fake), patch.object(upstream,"folders",return_value=[self.folder]):
             with self.assertRaises(ValueError):
                 upstream.sync_bag("../"+key)
-            dataset, quality = upstream.sync_bag(key)
+            updates = []
+            dataset, quality = upstream.sync_bag(None, seconds=30, progress=lambda **s: updates.append(s))
+            self.assertEqual(copies.count(db), 1)
+            self.assertEqual(copies.count(second), 1)
+            self.assertEqual(updates[0]["received"],len(files[db]))
+            self.assertEqual(updates[1]["stage"],"sync")
+            self.assertEqual(updates[-1]["checked"], 2)
             self.assertGreater(quality["cloud"]["gaps"],0)
             self.assertEqual((self.folder/dataset/db).read_bytes(),files[db])
             self.assertTrue((self.folder/dataset/"transfer.json").exists())
             self.assertEqual((self.folder/dataset/second).read_bytes(), files[second])
+            # A damaged prefetch must be replaced from the final manifest, even on Windows.
+            def damaged(seconds, stage, progress):
+                (stage / db).write_bytes(b"damaged")
+                return key
+            with patch.object(upstream, "capture", side_effect=damaged):
+                repaired, _ = upstream.sync_bag(None, seconds=30)
+            self.assertEqual((self.folder/repaired/db).read_bytes(),files[db])
             missing = files.pop(second)
             with self.assertRaises(ValueError):
                 upstream.sync_bag(key)
@@ -184,23 +177,41 @@ class MapTest(unittest.TestCase):
             corrupt = True
             with self.assertRaises(ValueError):
                 upstream.sync_bag(key)
-            self.assertEqual(len(list(self.folder.iterdir())),1)
+            self.assertEqual(set(self.folder.iterdir()),{self.folder/dataset,self.folder/repaired})
+
+    def test_unsplit_recorder_and_failed_prefetch(self):
+        from sensors import onboard_capture as upstream
+        key = "record-123456789abc"
+        self.folder.mkdir()
+        def fake(cmd, timeout, output):
+            if "cat " in cmd:
+                output.write(b"partial")
+                raise ValueError("interrupted")
+            output.write(events)
+        with patch.object(upstream, "remote", side_effect=fake):
+            end = b'{"path":"recordings/record-123456789abc"}\n'
+            for events in (end, b'{"sealed":"record-123456789abc_0.db3","size":50}\n'+end):
+                self.assertEqual(upstream.capture(30, self.folder, lambda **kw: None), key)
+                self.assertEqual(list(self.folder.iterdir()), [])
 
     def test_sync_retry_does_not_record_twice(self):
         from sensors.console import Center
         api = Maps(Center({}), self.folder)
         scans = [(i*.2,room(),UP,4,4) for i in range(4)]
         with patch("sensors.onboard_capture.capture",return_value="record-123456789abc") as record, \
-             patch("sensors.onboard_capture.sync_bag",side_effect=[ValueError("断开"),(BAG,{})]), \
+             patch("sensors.onboard_capture.manifest",side_effect=ValueError("断开")), \
              patch("sensors.map_jobs.bag_scans",return_value=scans):
             options = dict(op="start",mode="onboard",seconds=30,resolution=.05)
             task = api.action(options)
             api.thread.join(4)
             self.assertEqual(api.status()["phase"], "error")
             self.assertFalse(api.center.onboard)
-            api.action(dict(options,retry=True,id=task["id"]))
-            api.thread.join(4)
-            record.assert_called_once_with(30)
+            with patch("sensors.onboard_capture.sync_bag",return_value=(BAG,{})) as sync:
+                api.action(dict(options,retry=True,id=task["id"]))
+                api.thread.join(4)
+                self.assertEqual(sync.call_args.args[0], "record-123456789abc")
+            record.assert_called_once()
+            self.assertEqual(record.call_args.args[0],30)
         self.assertEqual(api.status()["phase"],"ready")
 
     def test_timed_onboard_capture(self):
@@ -209,8 +220,7 @@ class MapTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             api.action(dict(op="start",mode="onboard",seconds=0,resolution=.05))
         scans = [(i*.2,room(),UP,4,4) for i in range(4)]
-        with patch("sensors.onboard_capture.capture",return_value="record-123456789abc"), \
-             patch("sensors.onboard_capture.sync_bag",return_value=(BAG,{})), \
+        with patch("sensors.onboard_capture.sync_bag",return_value=(BAG,{})), \
              patch("sensors.map_jobs.bag_scans",return_value=scans):
             api.action(dict(op="start",mode="onboard",seconds=30,resolution=.05))
             api.thread.join(4)
@@ -228,69 +238,6 @@ class MapTest(unittest.TestCase):
         saved = api.action(dict(op="save", id=key, name="一楼", parent=original))
         self.assertEqual((saved["scene"],saved["revision"]), (original, 2))
         self.assertEqual(api.cloud(original), before)
-
-    def test_mapping_borrows_manual_recording(self):
-        from sensors.console import Center
-        c = Center({})
-        c.state["source"] = "wifi"
-        c.selected = {LASER_IMU, CLOUD}
-        with patch("sensors.record.DATA", self.folder):
-            c.recorder.start([LASER_IMU])
-            try:
-                with self.assertRaises(ValueError):
-                    c.begin_mapping(None)
-                with self.assertRaises(ValueError):
-                    c.recorder.start([CLOUD])
-                self.assertEqual(c.recorder.topics, {LASER_IMU})
-            finally:
-                c.recorder.stop()
-            c.recorder.start([LASER_IMU, CLOUD])
-            try:
-                self.assertFalse(c.begin_mapping(None)["recording"])
-                for operation in (c.finish, c.stop, lambda: c.select(CLOUD, False)):
-                    with self.assertRaises(ValueError):
-                        operation()
-                c.end_mapping()
-                self.assertTrue(c.recorder.detail["recording"])
-            finally:
-                c.recorder.stop()
-
-    def test_auto_record_and_restore(self):
-        from sensors.console import Center
-        c = Center({})
-        c.state["source"] = "wired"
-        c.selected = {LASER_IMU}
-        with patch("sensors.record.DATA", self.folder):
-            task = c.begin_mapping(None)
-            self.assertEqual(c.selected, {LASER_IMU, CLOUD})
-            c.recorder.push(CLOUD, b"sample", 1)
-            c.recorder.push(LASER_IMU, b"sample", 2)
-            result = c.end_mapping()
-            self.assertEqual((result["clouds"],result["imu"]), (1,1))
-            self.assertTrue((self.folder/task["dataset"]/"metadata.yaml").is_file())
-            self.assertEqual(c.selected, {LASER_IMU})
-            self.assertFalse(c.recorder.detail["recording"])
-            with patch.object(c.recorder,"start", side_effect=ValueError("disk")):
-                with self.assertRaises(ValueError):
-                    c.begin_mapping(None)
-                self.assertEqual(c.selected,{LASER_IMU})
-                self.assertIsNone(c.mapping)
-
-    def test_live_stop_and_discard(self):
-        api = self.service
-        key = api.action(dict(op="start", mode="live", resolution=.05))["id"]
-        end = time.monotonic()+5
-        while api.status()["frames"] < 3 and time.monotonic() < end:
-            time.sleep(.025)
-        api.action(dict(op="stop", id=key))
-        api.thread.join(3)
-        status = api.status()
-        self.assertEqual(status["dataset"], BAG)
-        self.assertFalse(api.center.recorder.detail["recording"])
-        self.assertEqual(status["phase"], "ready")
-        self.assertEqual(len(api.grid(key)["track"]), status["frames"])
-        self.assertEqual(api.action(dict(op="discard", id=key)), {"phase":"idle"})
-        self.assertFalse(self.folder.exists())
 
     def test_local_recording_if_available(self):
         candidates = sorted(DATA.glob("as2-*/metadata.yaml"), reverse=True)

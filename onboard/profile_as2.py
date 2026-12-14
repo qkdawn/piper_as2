@@ -1,5 +1,6 @@
 """Bounded on-board benchmarks. Explicit read-only topic lists."""
 import argparse
+from collections import Counter
 from contextlib import closing, contextmanager
 import struct
 import json
@@ -119,7 +120,19 @@ def summarize(rows):
                 process_cpu_cores=round(max(r['proc'] for r in rows)/os.sysconf('SC_CLK_TCK')/diff('t'),3))
 
 
-def profile(mode, seconds, label, command):
+def sealed_parts(folder, index):
+    # rosbag2 rotates sequentially. Never advertise the active SQLite writer.
+    while (folder / f'{folder.name}_{index+1}.db3').is_file():
+        part = folder / f'{folder.name}_{index}.db3'
+        if not part.is_file():
+            break
+        print(json.dumps(dict(sealed=part.name, size=part.stat().st_size)), flush=True)
+        index += 1
+    return index
+
+
+def profile(mode, seconds, label, command, split=False):
+    published = 0
     output = Path('logs') / label
     rows = [sample(None)]
     if rows[0]['avail'] < 2*1024**2:
@@ -135,6 +148,8 @@ def profile(mode, seconds, label, command):
                         break
                     raise RuntimeError('process ended early, inspect '+str(log.name))
                 rows.append(sample(child.pid if child else None))
+                if split:
+                    published = sealed_parts(Path('recordings') / label, published)
                 if rows[-1]['avail'] < 1536*1024 or shutil.disk_usage('.').free < 3*1024**3:
                     raise RuntimeError('resource limit reached')
         finally:
@@ -176,13 +191,14 @@ def isolate_replay():
                       CYCLONEDDS_URI='<CycloneDDS><Domain><General><Interfaces><NetworkInterface name="lo"/></Interfaces><AllowMulticast>false</AllowMulticast></General><Discovery><ParticipantIndex>auto</ParticipantIndex><Peers><Peer Address="127.0.0.1"/></Peers></Discovery></Domain></CycloneDDS>')
 
 
-def record_command(bag, body=False):
+def record_command(bag, body=False, split=False):
     extra = [*BODY, *OPTIONAL] if body else []
-    return ['ros2', 'bag', 'record', '-s', 'sqlite3', '--qos-profile-overrides-path', HERE / 'sensors.yaml',
+    rotation = ['--max-bag-size', str(32 * 1024**2)] if split else []
+    return ['ros2', 'bag', 'record', '-s', 'sqlite3', *rotation, '--qos-profile-overrides-path', HERE / 'sensors.yaml',
             '-o', bag, *TOPICS, *extra]
 
 
-def verify_bag(bag, body=False):
+def verify_bag(bag, body=False, split=False):
     import yaml
     meta = yaml.safe_load((bag/'metadata.yaml').read_text())['rosbag2_bagfile_information']
     counts = {v['topic_metadata']['name']:v['message_count'] for v in meta['topics_with_message_count']}
@@ -197,15 +213,22 @@ def verify_bag(bag, body=False):
         topic = row['topic_metadata']
         if topic['type'] != expected[topic['name']] or topic['serialization_format'] != 'cdr':
             raise RuntimeError('unexpected recording type for ' + topic['name'])
-    file, = bag.glob('*.db3')
-    if meta['storage_identifier'] != 'sqlite3' or meta['relative_file_paths'] != [file.name]:
+    files = {p.name:p for p in bag.glob('*.db3')}
+    names = meta['relative_file_paths']
+    if (meta['storage_identifier'] != 'sqlite3' or not files or len(names) != len(files)
+            or set(names) != files.keys() or (not split and len(files) != 1)):
         raise RuntimeError('unexpected bag storage or split recording')
-    with closing(sqlite3.connect(file.resolve().as_uri()+'?mode=ro&immutable=1',uri=True)) as db:
-        query = 'SELECT t.name,count(m.id) FROM topics t LEFT JOIN messages m ON t.id=m.topic_id GROUP BY t.name'
-        if (db.execute('PRAGMA quick_check').fetchone() != ('ok',) or dict(db.execute(query)) != counts
-                or sum(counts.values()) != meta['message_count']):
-            raise RuntimeError('invalid recording or metadata mismatch')
-    return file, counts
+    actual = Counter()
+    for name in names:
+        file = files[name]
+        with closing(sqlite3.connect(file.resolve().as_uri()+'?mode=ro&immutable=1',uri=True)) as db:
+            if db.execute('PRAGMA quick_check').fetchone() != ('ok',):
+                raise RuntimeError('invalid recording')
+            query = 'SELECT t.name,count(m.id) FROM topics t LEFT JOIN messages m ON t.id=m.topic_id GROUP BY t.name'
+            actual.update(dict(db.execute(query)))
+    if dict(actual) != counts or sum(counts.values()) != meta['message_count']:
+        raise RuntimeError('recording metadata mismatch')
+    return files[names[0]], counts
 
 
 def main():
@@ -218,6 +241,10 @@ def main():
     if not 5 <= args.seconds <= (180 if mode == 'replay' else 120):
         parser.error('duration outside mode limits')
     label = mode+'-'+uuid.uuid4().hex[:12]
+    split = mode == 'record' and os.environ.get('AS2_SPLIT_RECORD') == '1'
+    if split:
+        help_text = subprocess.check_output(['ros2','bag','record','--help'], text=True)
+        split = '--max-bag-size' in help_text
     command = None
     if mode in ('pair','imu','cloud'):
         command = [sys.executable, '-B', HERE/'receive.py',mode]
@@ -230,16 +257,16 @@ def main():
             command = [python if python.is_file() else sys.executable, '-B', HERE/'paced.py', bag,
                        'body' if mode == 'paced-body' else 'paced']
         else:
-            command = record_command(bag, body=mode == 'body')
+            command = record_command(bag, body=mode == 'body', split=split)
     if mode in ('lio-idle','replay'):
         isolate_replay()
         command = ['ros2_ws/install/fast_lio/lib/fast_lio/fastlio_mapping','--ros-args',
                    '--params-file','ros2_ws/src/fast_lio/config/jt128.yaml']
         if mode=='replay':
             command = [sys.executable,'-B','-u',HERE/'replay.py',args.bag]
-    profile(mode, args.seconds, label, command)
+    profile(mode, args.seconds, label, command, split)
     if mode in ('record', 'body', 'paced', 'paced-body'):
-        _, counts = verify_bag(bag, body=mode in ('body', 'paced-body'))
+        _, counts = verify_bag(bag, body=mode in ('body', 'paced-body'), split=split)
         print(json.dumps(dict(path=str(bag),counts=counts)))
 
 

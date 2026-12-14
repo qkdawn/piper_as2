@@ -14,8 +14,8 @@ const label = computed(() => {
   const s = status.value
   const parts = []
   if (mapping.value) {
-    const stage = {capture:'机载录制任务',sync:'同步录包'}[s.stage]
-    parts.push({running:stage || (s.mode === 'live' ? '实时建图' : '离线建图'),
+    const stage = {capture:'机载录制',sync:'同步校验',build:'本机建图'}[s.stage]
+    parts.push({running:stage || '录包建图',
       stopping:'结束建图中',ready:'地图待保存',error:'建图中断'}[s.phase])
   }
   if (s.recording) parts.push('电脑录制中')

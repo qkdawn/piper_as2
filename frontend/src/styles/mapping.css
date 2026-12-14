@@ -1,7 +1,7 @@
 .platform.mapping .replayViews{display:none}
 body.platform.mapping .workspace>.main{padding:0;max-width:none}
 #mapDesk{display:grid;grid-template-columns:minmax(0,1fr) var(--side);grid-template-rows:auto minmax(0,1fr) auto;height:calc(100dvh - 58px);min-height:480px;background:#fff}
-.map-tools,#mapBottom,#mapLegend,.map-caption,.map-input,.map-pair{display:flex;align-items:center;gap:10px}
+.map-tools,#mapBottom,#mapLegend,.map-caption,.map-pair{display:flex;align-items:center;gap:10px}
 .map-tools,#mapBottom{grid-column:1/-1;padding:8px var(--pad);min-height:38px}
 .map-tools{border-bottom:1px solid var(--edge);flex-wrap:wrap}
 #dimensions,#backMap,#mapSize,.map-pair a{margin-left:auto}
@@ -21,7 +21,12 @@ body.platform.mapping .workspace>.main{padding:0;max-width:none}
 #mapSide :is(select,input){display:block;width:100%;font-size:14px;min-width:0;height:38px;border-radius:7px}
 #mapDesk input{cursor:text}
 #mapDesk button,#mapDesk input,#mapDesk select{font-family:inherit}
-.map-input button{height:38px;flex:none;color:var(--brand);font-weight:500}
+#mapSteps{display:flex;align-items:center;list-style:none;margin:16px 0 0;padding:0;font-size:12px;color:var(--muted)}
+#mapSteps li{display:flex;align-items:center;white-space:nowrap}
+#mapSteps li+li{flex:1}
+#mapSteps li+li:before{content:'';flex:1;height:1px;background:var(--edge);margin:0 7px}
+#mapSteps [aria-current]{color:var(--brand);font-weight:600}
+#onboardInfo{line-height:1.6}
 .map-pair{font-size:12px;color:var(--muted);margin:9px 0 0;flex-wrap:wrap}
 .map-pair a{color:var(--brand);white-space:nowrap}
 #taskState{font-size:12px;background:#eaf1fb;color:#275bc7;border-radius:5px;padding:3px 8px}
@@ -43,7 +48,7 @@ body.platform.mapping .workspace>.main{padding:0;max-width:none}
   #mapSide{padding-top:14px}
   #mapSide .ws-heading{margin-bottom:10px}
   #mapSide label{margin:9px 0 4px}
-  #mapSide :is(select,input),.map-input button{height:34px}
+  #mapSide :is(select,input){height:34px}
   #mapStats{padding-top:7px;margin:12px 0 8px}
   #mapStats>div{min-height:29px}
   #mapMessage{margin:0 0 8px}

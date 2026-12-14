@@ -1,13 +1,15 @@
 """Timed recording via the existing pinned AS2 alias. No remote file removal."""
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
-import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
 import tempfile
 
+from file_digest import sha256
 from resource_store import folders
 from .bags import bag_files
 
@@ -23,17 +25,62 @@ def remote(command, timeout, output=subprocess.PIPE):
         raise ValueError("机载任务未确认，请检查有线连接、机载日志和空间") from exc
 
 
-def capture(seconds):
+def fetch_part(prefix, file, size, timeout):
+    if type(size) is not int or size <= 0 or shutil.disk_usage(file.parent).free < size + 1024**3:
+        raise ValueError("同步空间不足或机载文件为空")
+    with file.open("xb") as output:
+        remote(prefix + "cat " + file.name, timeout, output)
+    if file.stat().st_size != size:
+        raise ValueError("分片长度不符，已保留机载原件")
+
+
+def capture(seconds, stage, progress):
+    """Read rotation notifications without blocking the recorder on a slow copy."""
     if type(seconds) is not int or not 5 <= seconds <= 120:
         raise ValueError("机载录制支持 5 至 120 秒")
-    data = remote(f"cd ~/as2_platform && bash current/env.sh record {seconds}", seconds + 90)
-    try:
-        folder = json.loads(data.splitlines()[-1])["path"]
-        if re.fullmatch(r"recordings/record-[0-9a-f]{12}", folder):
-            return folder.split("/")[1]
-    except (ValueError, KeyError, TypeError, IndexError):
-        pass
-    raise ValueError("未收到完整的机载录包报告")
+    reader, writer = os.pipe()
+
+    def record():
+        with os.fdopen(writer, "wb", buffering=0) as output:
+            remote(f"cd ~/as2_platform && AS2_SPLIT_RECORD=1 bash current/env.sh record {seconds}",
+                   seconds + 90, output)
+
+    received = parts = 0
+    key = None
+    with ThreadPoolExecutor(max_workers=1) as pool, os.fdopen(reader, "rb") as events:
+        recording = pool.submit(record)
+        last = None
+        for line in events:
+            try:
+                last = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(last, dict) or "sealed" not in last or recording.done():
+                continue
+            name = last["sealed"]
+            match = re.fullmatch(r"(record-[0-9a-f]{12})_[0-9]+[.]db3", str(name))
+            if not match or (key and key != match[1]):
+                continue
+            key = match[1]
+            file = stage / name
+            if file.exists():
+                continue
+            try:
+                fetch_part(f"cd ~/as2_platform/recordings/{key} && ", file, last.get("size"), 30)
+            except (ValueError, OSError):
+                # An interrupted prefetch must never interrupt the original recording.
+                file.unlink(missing_ok=True)
+                continue
+            parts += 1
+            received += file.stat().st_size
+            progress(parts=parts, received=received, remote=key)
+        recording.result()
+    folder = last.get("path") if isinstance(last, dict) else None
+    if not isinstance(folder, str) or not re.fullmatch(r"recordings/record-[0-9a-f]{12}", folder):
+        raise ValueError("未收到完整的机载录包报告")
+    if key and folder != "recordings/" + key:
+        raise ValueError("机载录包编号发生变化")
+    return folder.split("/")[1]
 
 
 def timing(folder):
@@ -55,8 +102,7 @@ def timing(folder):
     return report
 
 
-def sync_bag(key):
-    from .assets import validate_bag
+def manifest(key):
     if not isinstance(key, str) or not re.fullmatch(r"record-[0-9a-f]{12}", key):
         raise ValueError("机载录包编号无效")
     prefix = f"cd ~/as2_platform/recordings/{key} && "
@@ -71,24 +117,40 @@ def sync_bag(key):
         files[item[2]] = item[1]
     if len(files) < 2 or "metadata.yaml" not in files:
         raise ValueError("机载录包分片不完整")
+    return prefix, files
+
+
+def sync_bag(key, *, seconds=None, progress=lambda **changes: None):
+    from .assets import validate_bag
     base = folders("recordings")[0]
     base.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=base) as tmp:
         stage = Path(tmp) / "incoming"
         stage.mkdir()
+        if key is None:
+            key = capture(seconds, stage, progress)
+        progress(stage="sync", remote=key)
+        prefix, files = manifest(key)
+        if any(p.name not in files for p in stage.iterdir()):
+            raise ValueError("预传分片与最终清单不一致")
+        checked = received = 0
         for name, expected in files.items():
-            size = int(remote(prefix + "stat -c %s " + name, 15))
-            if size <= 0 or shutil.disk_usage(base).free < size + 1024**3:
-                raise ValueError("同步空间不足或机载文件为空")
             file = stage / name
-            with file.open("xb") as output:
-                remote(prefix + "cat " + name, 1200, output)
-            digest = hashlib.sha256()
-            with file.open("rb") as stream:
-                for chunk in iter(lambda: stream.read(1024**2), b""):
-                    digest.update(chunk)
-            if size != file.stat().st_size or digest.hexdigest() != expected:
-                raise ValueError("机载录包校验失败，已保留机载原件")
+            if file.exists():
+                with file.open("rb") as stream:
+                    valid = sha256(stream) == expected
+                if not valid:
+                    file.unlink()
+            if not file.exists():
+                size = int(remote(prefix + "stat -c %s " + name, 15))
+                fetch_part(prefix, file, size, 1200)
+                with file.open("rb") as stream:
+                    if sha256(stream) != expected:
+                        raise ValueError("机载录包校验失败，已保留机载原件")
+            if name != "metadata.yaml":
+                checked += 1
+                received += file.stat().st_size
+                progress(checked=checked, part_count=len(files)-1, verified_bytes=received)
         validate_bag(stage)
         quality = timing(stage)
         (stage / "transfer.json").write_text(json.dumps(dict(remote=key, sha256=files, timing=quality)), encoding="utf8")

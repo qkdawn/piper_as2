@@ -1,7 +1,8 @@
 import {h} from 'vue'
 export function mapMode(hash) {
   const mode = hash.split('/')[1]
-  return ['live','offline','onboard'].includes(mode) ? mode : 'view'
+  if (mode === 'live') return 'onboard' // Existing bookmarks
+  return ['offline','onboard'].includes(mode) ? mode : 'view'
 }
 
 export const paths={

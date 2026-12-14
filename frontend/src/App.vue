@@ -137,7 +137,7 @@ useEventListener(document, 'click', event => {
       <h1 v-else>{{ title }}</h1>
       <a v-if="page==='overview'" class="workspace-link" href="/simulation">仿真遥操作</a>
       <RouterLink v-else-if="page==='collect'" class="workspace-link"
-                  :to="{query:{...route.query,replay:'latest'},hash:'#map/live'}">建图</RouterLink>
+                  :to="{query:{...route.query,replay:'latest'},hash:'#map/onboard'}">建图</RouterLink>
       <RouterLink v-else-if="building" class="workspace-link"
                   :to="{query:{...route.query,replay:undefined},hash:''}">返回采集</RouterLink>
       <a v-else-if="page==='map'" class="workspace-link" :href="dashboard+'/simulation#nav'">导航仿真</a>
