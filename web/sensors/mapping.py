@@ -7,7 +7,7 @@ import numpy as np
 from .cloud import cloud_values
 from .collector import LASER_IMU
 from .local_map import icp, transform, voxel
-from .bags import DATA, open_recording, recording_path
+from .bags import DATA, open_recording, recording_paths
 from .schema import CLOUD, ROBOT, decode, ros_name
 
 
@@ -23,41 +23,50 @@ def segments(rows):
 
 def bag_scans(name, directory=DATA):
     # Stream the chosen segment. Unlike browser playback this does not cache the bag in RAM.
-    path = recording_path(name, directory, mapping=True)
-    with open_recording(path) as db:
-        topics = {t: i for i, t, kind in db.execute(
-            "SELECT id,name,type FROM topics WHERE serialization_format='cdr'")
-            if t in (CLOUD[2:], LASER_IMU[2:]) and kind == ros_name(ROBOT["rt" + t])}
-        if CLOUD[2:] not in topics:
-            raise ValueError("此录包没有雷达点云")
-        rows = []
-        for i, header, arrival in db.execute(
-                "SELECT id,substr(data,1,12),timestamp FROM messages WHERE topic_id=? ORDER BY timestamp,id",
-                (topics[CLOUD[2:]],)):
-            # PointCloud2 begins with a ROS Header after the CDR encapsulation.
-            if len(header) != 12 or header[:2] not in (b"\0\1", b"\0\0"):
-                raise ValueError("不支持的点云消息编码")
-            sec, ns = struct.unpack_from("<iI" if header[1] else ">iI", header, 4)
-            if sec < 0 or ns >= 10**9:
-                raise ValueError("点云时间戳无效")
-            rows.append((i, sec + ns / 1e9, arrival))
-        part = segments(rows)
-        if len(part) < 3:
-            raise ValueError("缺少连续点云，至少需要 3 帧")
-        gravity = None
-        if LASER_IMU[2:] in topics:
-            samples = []
-            for (raw,) in db.execute(
-                    "SELECT data FROM messages WHERE topic_id=? AND timestamp BETWEEN ? AND ? LIMIT 100",
-                    (topics[LASER_IMU[2:]], part[0][2]-250000000, part[0][2]+250000000)):
+    yield from scan_parts(recording_paths(name, directory, mapping=True), open_recording)
+
+
+def scan_parts(paths, open_part):
+    rows = []
+    for path in paths:
+        with open_part(path) as db:
+            for i, header, arrival in db.execute("""
+                SELECT m.id,substr(m.data,1,12),m.timestamp FROM messages m JOIN topics t ON t.id=m.topic_id
+                WHERE t.name=? AND t.type=? AND t.serialization_format='cdr' ORDER BY m.timestamp,m.id
+            """, (CLOUD[2:], ros_name(ROBOT[CLOUD]))):
+                if len(header) != 12 or header[:2] not in (b"\0\1", b"\0\0"):
+                    raise ValueError("不支持的点云消息编码")
+                sec, ns = struct.unpack_from("<iI" if header[1] else ">iI", header, 4)
+                if sec < 0 or ns >= 10**9:
+                    raise ValueError("点云时间戳无效")
+                rows.append((i, sec + ns / 1e9, arrival, path))
+    if not rows:
+        raise ValueError("此录包没有雷达点云")
+    rows.sort(key=lambda row: row[2])
+    part = segments(rows)
+    if len(part) < 3:
+        raise ValueError("缺少连续点云，至少需要 3 帧")
+    samples = []
+    start = part[0][2]
+    for path in paths:
+        with open_part(path) as db:
+            for (raw,) in db.execute("""
+                SELECT m.data FROM messages m JOIN topics t ON t.id=m.topic_id
+                WHERE t.name=? AND t.type=? AND t.serialization_format='cdr'
+                AND m.timestamp BETWEEN ? AND ? ORDER BY m.timestamp LIMIT ?
+            """, (LASER_IMU[2:], ros_name(ROBOT[LASER_IMU]), start-250000000, start+250000000, 100-len(samples))):
                 a = decode(ROBOT[LASER_IMU], raw).linear_acceleration
                 samples.append([a.x, a.y, a.z])
-            if samples:
-                gravity = np.median(samples, axis=0)
-        for i, stamp, _ in part:
-            raw = db.execute("SELECT data FROM messages WHERE id=?", (i,)).fetchone()[0]
-            cloud = decode(ROBOT[CLOUD], raw)
-            yield stamp, cloud_values(cloud, 120000), gravity, len(part), len(rows)
+        if len(samples) == 100:
+            break
+    gravity = np.median(samples, axis=0) if samples else None
+    from itertools import groupby
+    for path, group in groupby(part, key=lambda row: row[3]):
+        with open_part(path) as db:
+            for i, stamp, _, _ in group:
+                raw = db.execute("SELECT data FROM messages WHERE id=?", (i,)).fetchone()[0]
+                cloud = decode(ROBOT[CLOUD], raw)
+                yield stamp, cloud_values(cloud, 120000), gravity, len(part), len(rows)
 
 
 def level(points, gravity):

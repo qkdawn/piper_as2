@@ -5,6 +5,42 @@ import os
 import re
 import sqlite3
 
+BAG = r"(?:as2-\d{8}T\d{6}-\d{6}Z|record-[0-9a-f]{12}|rosbag2_[\w.-]+)"
+
+
+def manifest(folder):
+    from ruamel.yaml import YAML
+    from ruamel.yaml.error import YAMLError
+    meta = folder / "metadata.yaml"
+    if folder.is_symlink() or not meta.is_file() or meta.is_symlink() or meta.stat().st_size > 4 * 1024**2:
+        raise ValueError("录包元数据路径或大小异常")
+    try:
+        data = YAML(typ="safe").load(meta.read_bytes()) or {}
+        doc = data.get("rosbag2_bagfile_information", data)
+        parts = {p.name: p for p in folder.glob("*.db3") if p.is_file() and not p.is_symlink()}
+        names = doc.get("relative_file_paths", sorted(parts))
+        if (not parts or not isinstance(names, list) or len(names) != len(parts)
+                or set(names) != parts.keys() or doc.get("storage_identifier", "sqlite3") != "sqlite3"):
+            raise ValueError("录包分片不完整或存储格式不支持")
+        return doc, [parts[name] for name in names]
+    except (YAMLError, AttributeError, TypeError) as exc:
+        raise ValueError("录包元数据无效") from exc
+
+
+def bag_files(folder):
+    return manifest(folder)[1]
+
+
+def bag_info(folder):
+    doc, paths = manifest(folder)
+    try:
+        return dict(seconds=int(doc["duration"]["nanoseconds"]) / 1e9,
+                    count=int(doc["message_count"]), topics=len(doc.get("topics_with_message_count", [])),
+                    format="rosbag2", created=int(doc.get("starting_time", {}).get(
+                        "nanoseconds_since_epoch", paths[0].stat().st_mtime_ns)) // 1000000)
+    except (KeyError, AttributeError, TypeError, OverflowError) as exc:
+        raise ValueError("录包缺少时间或消息统计") from exc
+
 
 def data_root(repo):
     configured = os.environ.get("AS2_RECORDINGS")
@@ -15,17 +51,16 @@ DATA = data_root(Path(__file__).resolve().parents[2])
 
 
 def valid_dataset(name):
-    return isinstance(name, str) and re.fullmatch(r"as2-\d{8}T\d{6}-\d{6}Z", name) is not None
+    return isinstance(name, str) and re.fullmatch(BAG, name) is not None
 
 
-def recording_path(name, directory, *, mapping=False):
+def recording_paths(name, directory, *, mapping=False):
     if not valid_dataset(name):
         raise ValueError("请选择本地录包" if mapping else "无效的录包名称")
-    path = directory / name / (name + ".db3")
-    if (path.resolve() != directory.resolve() / name / path.name or not path.is_file()
-            or not (path.parent / "metadata.yaml").is_file()):
-        raise ValueError("录包不存在或未写完" if mapping else "找不到已完成的本地录包")
-    return path
+    folder = directory / name
+    if folder.resolve() != directory.resolve()/name:
+        raise ValueError("录包路径无效")
+    return tuple(bag_files(folder))
 
 
 @contextmanager
@@ -48,19 +83,13 @@ def messages(db, topics, *, insertion_order=False):
 
 def catalog(root, limit):
     recordings = []
-    for folder in sorted(root.glob("as2-*"), reverse=True):
+    for folder in root.glob("*"):
+        if not valid_dataset(folder.name) or folder.resolve() != root.resolve()/folder.name:
+            continue
         try:
-            path = recording_path(folder.name, root)
-            meta = path.parent / "metadata.yaml"
-            if meta.is_symlink():
-                continue
-            text = meta.read_text(encoding="utf-8")
-            duration = re.search(r"^  duration:\s+nanoseconds: (\d+)", text, re.M)
-            count = re.search(r"^  message_count: (\d+)", text, re.M)
-            if duration and count:
-                recordings.append(dict(name=folder.name, seconds=int(duration[1])/1e9, count=int(count[1])))
+            info = bag_info(folder)
+            recordings.append(dict(name=folder.name, seconds=info["seconds"], count=info["count"], created=info["created"]))
         except (OSError, ValueError):
             continue
-        if len(recordings) == limit:
-            break
-    return recordings
+    recordings.sort(key=lambda item: (item["created"], item["name"]), reverse=True)
+    return recordings[:limit]

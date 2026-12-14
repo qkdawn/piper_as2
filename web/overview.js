@@ -1,4 +1,4 @@
-import {icon,el,text as write,bagDate} from '/workspace.js'
+import {icon,el,text as write} from '/workspace.js'
 const number=(n,suffix,places=0)=>Number.isFinite(n)?n.toFixed(places)+suffix:'—'
 const date=d=>new Date(d).toLocaleDateString('zh-CN',{timeZone:'Asia/Shanghai'})
 const time=d=>new Date(d).toLocaleTimeString('zh-CN',{hour12:false,timeZone:'Asia/Shanghai'})
@@ -75,7 +75,7 @@ async function recent(){
   const {recordings,sensors}=await res.json()
   if(!recordings.length)write('recentList','暂无录制')
   for(const rec of recordings){
-    const iso=bagDate(rec.name)
+    const iso=new Date(rec.created)
     const link=document.createElement('a'),caption=document.createElement('small')
     link.href=sensors+'/?replay='+encodeURIComponent(rec.name)
     link.title=date(iso)+' '+time(iso)+' · '+rec.count+' 条消息'

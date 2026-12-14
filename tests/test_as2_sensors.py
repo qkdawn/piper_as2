@@ -404,6 +404,35 @@ class SensorTests(unittest.TestCase):
                 self.assertEqual(scans[1], "xyz")
                 decode.assert_called_once_with(ROBOT[CLOUD], b"last")
 
+    def test_split_orin_bag(self):
+        import sqlite3
+        from contextlib import closing
+        from sensors.bags import catalog
+        from sensors.schema import ros_name
+        name = "record-123456789abc"
+        with TemporaryDirectory() as tmp, patch("sensors.replay.DATA", Path(tmp)):
+            folder = Path(tmp)/name
+            folder.mkdir()
+            (folder/"metadata.yaml").write_text(
+                "rosbag2_bagfile_information:\n    duration: {nanoseconds: 1000000}\n"
+                "    message_count: 2\n    relative_file_paths: [x_2.db3, x_10.db3]\n")
+            for i in (2, 10):
+                with closing(sqlite3.connect(folder/f"x_{i}.db3")) as db:
+                    db.execute("CREATE TABLE topics(id, name, type, serialization_format)")
+                    db.execute("CREATE TABLE messages(id, topic_id, timestamp, data)")
+                    db.execute("INSERT INTO topics VALUES(?, ?, ?, 'cdr')", (i, CLOUD[2:], ros_name(ROBOT[CLOUD])))
+                    db.execute("INSERT INTO messages VALUES(1, ?, ?, ?)", (i, i, bytes([i])))
+                    db.commit()
+            self.assertEqual(catalog(Path(tmp), None)[0]["count"], 2)
+            with patch("sensors.replay.decode", side_effect=lambda _, raw:raw), \
+                 patch("sensors.replay.preview", side_effect=lambda _, raw:({},raw)):
+                meta, scans = recording(name)
+                self.assertEqual(meta["name"], name)
+                self.assertEqual([scans[0], scans[1]], [bytes([2]), bytes([10])])
+            (folder/"x_10.db3").unlink()
+            with self.assertRaises(ValueError):
+                recording(name)
+
     def test_local_replay_timeline(self):
         from sensors.collector import LASER_IMU
 

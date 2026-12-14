@@ -6,3 +6,4 @@ psutil==7.2.2
 rosbags==0.10.11
 eclipse-zenoh==1.10.2
 av==16.1.0
+ruamel.yaml==0.19.1

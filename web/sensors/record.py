@@ -10,7 +10,7 @@ from rosbags.rosbag2 import Writer
 from .schema import root, ROS, ROBOT, ros_name
 from .adapters import RECORDABLE
 from .body_record import BODY_TOPICS, body_store
-from .bags import DATA
+from .bags import DATA, valid_dataset
 
 RESERVE = 1024**3
 
@@ -108,7 +108,7 @@ class Recorder:
         result = dict(
             self.detail,
             datasets=sorted(
-                [p.name for p in DATA.glob("as2-*") if (p / "metadata.yaml").is_file()], reverse=True
+                [p.name for p in DATA.glob("*") if valid_dataset(p.name) and (p / "metadata.yaml").is_file()], reverse=True
             )[:20],
         )
         if result["recording"]:
