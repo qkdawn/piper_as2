@@ -229,6 +229,12 @@ class OnboardTests(unittest.TestCase):
                 slam.record(Path('unused'), Path('unused.json'))
             proc.kill.assert_called_once()
 
+    def test_paced_backpressure(self):
+        with patch.dict(sys.modules, profile_as2=load('onboard/profile_as2.py')):
+            mod = load('onboard/paced.py')
+        self.assertTrue(mod.caught_up(dict(first=1, start=10, end=110, last=119)))
+        self.assertFalse(mod.caught_up(dict(first=1, start=10, end=90000110, last=119)))
+
     def test_stream_clocks_and_rollback(self):
         mod = load('onboard/profile_as2.py')
         seen = {}
@@ -324,6 +330,15 @@ class DeploymentTests(unittest.TestCase):
             path = ROOT/'onboard'/name
             self.assertTrue(path.is_file() and not path.is_symlink())
             self.assertIn(path.suffix,('.py','.sh','.yaml'))
+
+    def test_paced_capture_and_replay(self):
+        self.assertIn('paced.py', self.deploy.FILES)
+        with patch.object(self.deploy, 'remote') as send:
+            self.cli('paced', '--seconds', '40')
+            send.assert_called_once_with('cd ~/as2_platform\nbash current/env.sh paced 40')
+            send.reset_mock()
+            self.cli('replay', '--bag', 'paced-0123456789ab')
+            send.assert_called_once_with('cd ~/as2_platform\nbash current/env.sh replay 30 --bag paced-0123456789ab')
 
     def test_record_is_bounded(self):
         with patch.object(self.deploy, 'remote') as send:

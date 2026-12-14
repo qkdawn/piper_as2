@@ -155,13 +155,14 @@ def profile(mode, seconds, label, command):
     # scheduled stop; early exits fail above, and the DB is checked below.
     if child and child.returncode not in (0, -signal.SIGINT) and not (mode in ('record', 'body') and child.returncode in (2,130)):
         raise RuntimeError('exit %d, check %s'%(child.returncode,log.name))
-    if mode in ('imu', 'cloud', 'pair'):
-        expected = {'imu', 'cloud'} if mode == 'pair' else {mode}
+    if mode in ('imu', 'cloud', 'pair', 'paced', 'paced-body'):
+        expected = {'imu', 'cloud'} if mode in ('pair', 'paced', 'paced-body') else {mode}
         for line in reversed(Path(log.name).read_text().splitlines()):
             if not line.startswith('{'):
                 continue
             keys = set(json.loads(line))
-            if keys == expected:
+            required = expected | set(BODY) if mode == 'paced-body' else expected
+            if required <= keys <= (required | set(OPTIONAL) if mode == 'paced-body' else required):
                 print(line, flush=True)
                 break
         else:
@@ -209,7 +210,7 @@ def verify_bag(bag, body=False):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('mode', choices=['idle','body','imu','cloud','pair','record','lio-idle','replay'])
+    parser.add_argument('mode', choices=['idle','paced','paced-body','body','imu','cloud','pair','record','lio-idle','replay'])
     parser.add_argument('--bag')
     parser.add_argument('seconds', type=int)
     args = parser.parse_args()
@@ -220,11 +221,16 @@ def main():
     command = None
     if mode in ('pair','imu','cloud'):
         command = [sys.executable, '-B', HERE/'receive.py',mode]
-    if mode in ('record', 'body'):
+    if mode in ('record', 'body', 'paced', 'paced-body'):
         if shutil.disk_usage('.').free < 3*1024**3 + args.seconds*40*1024**2:
             raise RuntimeError('insufficient free space for recording')
         bag = Path('recordings')/label
-        command = record_command(bag, body=mode == 'body')
+        if mode in ('paced', 'paced-body'):
+            python = Path.home() / 'as2_platform/bag-venv/bin/python'
+            command = [python if python.is_file() else sys.executable, '-B', HERE/'paced.py', bag,
+                       'body' if mode == 'paced-body' else 'paced']
+        else:
+            command = record_command(bag, body=mode == 'body')
     if mode in ('lio-idle','replay'):
         isolate_replay()
         command = ['ros2_ws/install/fast_lio/lib/fast_lio/fastlio_mapping','--ros-args',
@@ -232,8 +238,8 @@ def main():
         if mode=='replay':
             command = [sys.executable,'-B','-u',HERE/'replay.py',args.bag]
     profile(mode, args.seconds, label, command)
-    if mode in ('record', 'body'):
-        _, counts = verify_bag(bag, body=mode == 'body')
+    if mode in ('record', 'body', 'paced', 'paced-body'):
+        _, counts = verify_bag(bag, body=mode in ('body', 'paced-body'))
         print(json.dumps(dict(path=str(bag),counts=counts)))
 
 

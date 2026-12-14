@@ -1,18 +1,19 @@
 """Local indoor LiDAR mapping. No publication or robot command paths."""
-import math
-from contextlib import ExitStack
-from heapq import merge
 from itertools import islice
+from rosbags.rosbag2 import Reader, ReaderError
+import math
+import re
 
 import numpy as np
-from scipy.ndimage import find_objects
 
+from walk.grid import vote, classify, counts
+from .bag_quality import header_time
 from .cloud import cloud_values
 from .collector import LASER_IMU
-from .local_map import icp, transform, voxel
-from .bags import DATA, open_recording, recording_paths
-from .schema import CLOUD, ROBOT, ROS, decode, ros_name
-from .replay import scan_rows
+from .local_map import transform, icp, voxel, pcl, level_basis
+from .record import DATA
+from resource_store import BAG, find, bag_files, BASE
+from .schema import CLOUD, ROBOT, decode, ros_name
 
 
 def segments(rows):
@@ -25,44 +26,44 @@ def segments(rows):
     return max(groups, key=len, default=[])
 
 
-def scan_index(db, part):
-    for arrival, row, _, header in scan_rows(db):
-        if len(header) != 12 or header[:2] not in (b"\0\1", b"\0\0"):
-            raise ValueError("不支持的点云消息编码")
-        stamp = ROS.deserialize_cdr(header, "builtin_interfaces/msg/Time")
-        if stamp.sec < 0 or stamp.nanosec >= 10**9:
-            raise ValueError("点云时间戳无效")
-        yield arrival, stamp.sec + stamp.nanosec / 1e9, part, row
-
-
-def accelerations(db, start):
-    for arrival, raw in db.execute("""
-        SELECT m.timestamp, m.data FROM messages m JOIN topics t ON t.id=m.topic_id
-        WHERE t.name=? AND t.type=? AND t.serialization_format='cdr'
-        AND m.timestamp BETWEEN ? AND ? ORDER BY m.timestamp,m.id LIMIT 100
-    """, (LASER_IMU[2:], ros_name(ROBOT[LASER_IMU]), start-250000000, start+250000000)):
-        a = decode(ROBOT[LASER_IMU], raw).linear_acceleration
-        yield arrival, [a.x, a.y, a.z]
-
-
 def bag_scans(name, directory=DATA):
-    # Only decode full point clouds for the longest continuous burst.
-    with ExitStack() as stack:
-        paths = recording_paths(name, directory, mapping=True)
-        dbs = [stack.enter_context(open_recording(p)) for p in paths]
-        rows = list(merge(*(scan_index(db, i) for i, db in enumerate(dbs)), key=lambda r: r[0]))
-        if not rows:
-            raise ValueError("此录包没有雷达点云")
-        part = segments(rows)
-        if len(part) < 3:
-            raise ValueError("缺少连续点云，至少需要 3 帧")
-        imu = merge(*(accelerations(db, part[0][0]) for db in dbs), key=lambda r: r[0])
-        samples = [a for _, a in islice(imu, 100)]
-        gravity = np.median(samples, axis=0) if samples else None
-        for _, stamp, i, row in part:
-            raw, = dbs[i].execute("SELECT data FROM messages WHERE id=?", (row,)).fetchone()
-            cloud = decode(ROBOT[CLOUD], raw)
-            yield stamp, cloud_values(cloud, 120000), gravity, len(part), len(rows)
+    # Stream the chosen segment. Unlike browser playback this does not cache the bag in RAM.
+    if not isinstance(name, str) or not re.fullmatch(BAG, name):
+        raise ValueError("请选择本地录包")
+    if directory == BASE / 'sensor-recordings':
+        directory = find('recordings',name).parent
+    folder = directory / name
+    bag_files(folder)  # Reject missing or redirected shards before opening the reader.
+    try:
+        with Reader(folder) as bag:
+            def channels(topic):
+                return [c for c in bag.connections if c.topic == topic[2:]
+                        and c.msgtype == ros_name(ROBOT[topic]) and c.ext.serialization_format == "cdr"]
+
+            clouds, imu = channels(CLOUD), channels(LASER_IMU)
+            if not clouds:
+                raise ValueError("此录包没有雷达点云")
+            rows = []
+            for i, (_, arrival, raw) in enumerate(bag.messages(connections=clouds)):
+                sec, ns = header_time(raw)
+                rows.append((i, sec + ns / 1e9, arrival))
+            part = segments(rows)
+            if len(part) < 3:
+                raise ValueError("缺少连续点云，至少需要 3 帧")
+            start = part[0][2]
+            samples = []
+            if imu:
+                window = bag.messages(connections=imu, start=start-250000000, stop=start+250000001)
+                for _, _, raw in islice(window, 100):
+                    a = decode(ROBOT[LASER_IMU], raw).linear_acceleration
+                    samples.append([a.x, a.y, a.z])
+            gravity = np.median(samples, axis=0) if samples else None
+            scans = islice(bag.messages(connections=clouds), part[0][0], part[-1][0]+1)
+            for (_, stamp, _), (_, _, raw) in zip(part, scans, strict=True):
+                cloud = decode(ROBOT[CLOUD], raw)
+                yield stamp, cloud_values(cloud, 120000), gravity, len(part), len(rows)
+    except ReaderError as exc:
+        raise ValueError("无法读取 ROS 2 录包") from exc
 
 
 def level(points, gravity):
@@ -72,26 +73,21 @@ def level(points, gravity):
         up = np.array([0., 1., 0.])
     up = up / np.linalg.norm(up)
     heights = points @ up
-    hist, edges = np.histogram(heights, bins=32, range=(-.75, -.11))
-    z = edges[hist.argmax()] + .01
-    normal = up
-    for tolerance in (.07, .045, .035):
-        keep = points[np.abs(points @ normal - z) < tolerance]
-        if len(keep) < 100:
-            raise ValueError("未检测到足够的地面点")
-        _, eig = np.linalg.eigh(np.cov(keep.T))
-        normal = eig[:, 0]
-        if normal @ up < 0:
-            normal *= -1
-        z = float(np.median(keep @ normal))
+    candidates = points[(heights > -.75) & (heights < -.11)]
+    if len(candidates) < 100:
+        raise ValueError("未检测到足够的地面点")
+    engine = pcl()
+    try:
+        plane = engine.floor(candidates, up)
+    except ValueError as exc:
+        raise ValueError("地面估计不稳定，请检查雷达和 IMU") from exc
+    if plane[:3] @ up < 0:
+        plane = -plane
+    normal, z = plane[:3], -plane[3]
     if normal @ up < .97 or not -.78 < z < -.09:
         raise ValueError("地面估计不稳定，请检查雷达和 IMU")
-    y = np.cross(normal, [1., 0., 0.])
-    if np.linalg.norm(y) < .1:
-        raise ValueError("雷达朝向异常")
-    y /= np.linalg.norm(y)
     pose = np.eye(4)
-    pose[:3, :3] = np.vstack([np.cross(y, normal), y, normal])
+    pose[:3, :3] = level_basis(normal)
     pose[2, 3] = -z
     return pose
 
@@ -141,17 +137,11 @@ class Builder:
         x, y = (np.floor(world[:, :2] / self.resolution).astype(int) + self.size // 2).T
         if min(x.min(), y.min()) < 2 or max(x.max(), y.max()) >= self.size - 2:
             raise ValueError("达到局部地图范围")
-        z = world[:, 2]
-        near = (np.linalg.norm(world[:, :2] - pose[:2, 3], axis=1) < .70) & (z < .25)
-        masks = (abs(z) <= .055, (z >= .1) & (z <= 1.2) & ~near,
-                 ((z > .055) & ((z < .1) | near)) | (z < -.08))
         scan = voxel(world, .04)
         cloud = voxel(np.vstack([self.xyz, scan]), self.resolution).astype('<f4')
         if len(cloud) > 400000:
             raise ValueError("已达到局部点云容量")
-        cells = y * self.size + x
-        for layer, mask in zip(self.counts, masks):
-            layer.flat[np.unique(cells[mask])] += 1
+        vote(self.counts, world, pose[:2, 3], x, y)
         self.error = None if self.pose is None else error
         self.pose, self.stamp = pose, stamp
         self.poses.append(dict(stamp=stamp, map_T_sensor=pose.tolist()))
@@ -163,15 +153,13 @@ class Builder:
             self.reference = self.reference[np.argpartition(local, 44999)[:45000]]
 
     def grid(self):
-        bounds = find_objects(self.counts.any(axis=0), max_label=1)[0]
-        if bounds is None:
+        mask = self.counts.any(axis=0)
+        y, x = np.where(mask)
+        if not len(x):
             raise ValueError("没有可用的地面或障碍物")
-        y, x = (slice(s.start-2, s.stop+2) for s in bounds)
-        ground, obstacle, uncertain = self.counts[:, y, x]
-        pixels = np.full(ground.shape, 127, dtype=np.uint8)
-        pixels[(ground >= 3) & (obstacle == 0) & (uncertain < np.maximum(3, ground))] = 254
-        pixels[obstacle >= 3] = 0
-        origin = [(s.start-self.size//2)*self.resolution for s in (x, y)]
+        a, b = x.min()-2, y.min()-2
+        pixels = classify(*self.counts[:, b:y.max()+3, a:x.max()+3])
+        origin = [(int(i)-self.size//2)*self.resolution for i in (a, b)]
         return dict(width=pixels.shape[1], height=pixels.shape[0], origin=origin,
                     resolution=self.resolution, pixels=pixels.ravel().tolist(),
-                    cells={k:int((pixels == v).sum()) for k,v in [('free',254),('occupied',0),('unknown',127)]})
+                    cells=counts(pixels))

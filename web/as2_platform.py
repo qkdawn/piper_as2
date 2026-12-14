@@ -23,9 +23,10 @@ def model():
 
 
 # Only these data endpoints may pass through the dashboard to the DDS process.
-SENSOR_READS = ("/state", "/cloud", "/replay", "/replay-cloud", "/library", "/library/preview",
+SENSOR_READS = ("/resources", "/resources/tasks", "/resources/download", "/simulation/read",
+                "/task-status", "/lowstate", "/state", "/cloud", "/replay", "/replay-cloud", "/library", "/library/preview",
                 "/maps/list", "/maps/status", "/maps/grid", "/maps/cloud", "/maps/export")
-SENSOR_WRITES = ("/rtc", "/start", "/stop", "/select", "/record", "/finish", "/maps/action")
+SENSOR_WRITES = ("/resources", "/resources/upload", "/rtc", "/start", "/stop", "/select", "/record", "/finish", "/maps/action")
 SENSOR_HEADERS = {
     "Cross-Origin-Resource-Policy": "same-origin",
     "Content-Security-Policy": "default-src 'self'; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; "

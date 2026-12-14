@@ -2,50 +2,52 @@
 
 import numpy as np
 
-COORDINATE_TYPES = {7: "f4", 8: "f8"}
-ALL = {1: "i1", 2: "u1", 3: "i2", 4: "u2", 5: "i4", 6: "u4", **COORDINATE_TYPES}
+ALL = {1: "i1", 2: "u1", 3: "i2", 4: "u2", 5: "i4", 6: "u4", 7: "f4", 8: "f8"}
 
 
 def field_values(message, field):
     """Zero-copy view using the device layout, including row padding and byte order."""
     raw = message.data
-    if not isinstance(raw, (bytes, bytearray, np.ndarray)):
+    if not isinstance(raw, (bytes, bytearray, np.ndarray, memoryview)):
         raw = bytes(raw)
     dtype = (">" if message.is_bigendian else "<") + ALL[field.datatype]
     return np.ndarray((message.height, message.width), dtype=dtype, buffer=raw,
                       offset=field.offset, strides=(message.row_step, message.point_step))
 
 
-def cloud_values(message, max_points, intensity=False):
-    fields = {field.name: field for field in message.fields}
+def point_fields(message):
+    """Named NumPy views of scalar PointCloud2 fields, respecting both strides."""
     width, height = message.width, message.height
-    point_step, row_step = message.point_step, message.row_step
-    if row_step < width * point_step or len(message.data) != height * row_step:
+    step, row = message.point_step, message.row_step
+    if row < width * step or len(message.data) != height * row:
         raise ValueError("PointCloud2 的行宽与数据长度不一致")
-    coordinates = []
-    stride = max(1, (width * height + max_points - 1) // max_points)
+    fields = {}
+    for f in message.fields:
+        if f.count != 1 or f.datatype not in ALL or not f.name or f.name == "_":
+            continue
+        dtype = np.dtype((">" if message.is_bigendian else "<") + ALL[f.datatype])
+        if not 0 <= f.offset <= step - dtype.itemsize or f.name in fields:
+            raise ValueError(f"PointCloud2 字段布局无效或重复 {f.name}")
+        fields[f.name] = (field_values(message, f)
+                          if width and height else np.empty((height, width), dtype))
+    for axis in "xyz":
+        if axis not in fields or fields[axis].dtype.kind != "f":
+            raise ValueError(f"PointCloud2 缺少可用的 {axis} 浮点字段")
+    return fields
+
+
+def coordinates(fields, max_points, intensity=False):
+    stride = max(1, (fields["x"].size + max_points - 1) // max_points)
     axes = ["x", "y", "z"]
     if intensity and "intensity" in fields:
         axes.append("intensity")
-    for axis in axes:
-        field = fields.get(axis)
-        if (
-            field is None
-            or field.count != 1
-            or field.datatype not in (ALL if axis == "intensity" else COORDINATE_TYPES)
-        ):
-            raise ValueError(f"PointCloud2 缺少可用的 {axis} 浮点字段")
-        dtype = np.dtype(ALL[field.datatype])
-        if not 0 <= field.offset <= point_step - dtype.itemsize:
-            raise ValueError(f"PointCloud2 的 {axis} 字段偏移超出单点布局")
-        if not width or not height:
-            return np.empty((0, len(axes)), dtype="<f4")
-        values = field_values(message, field)
-        coordinates.append(values.ravel()[::stride])
-
     with np.errstate(over="ignore", invalid="ignore"):
-        xyz = np.column_stack(coordinates).astype("<f4", copy=False)
+        xyz = np.column_stack([fields[k].ravel()[::stride] for k in axes]).astype("<f4", copy=False)
     return xyz[np.isfinite(xyz[:, :3]).all(axis=1)]
+
+
+def cloud_values(message, max_points, intensity=False):
+    return coordinates(point_fields(message), max_points, intensity)
 
 
 def cloud_xyz(message, max_points):

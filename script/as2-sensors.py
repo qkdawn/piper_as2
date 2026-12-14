@@ -1,6 +1,8 @@
 """Loopback-only Web dashboard for AS2 data acquisition."""
 
 import argparse
+import re
+from anyio import from_thread
 from ipaddress import IPv4Address
 from pathlib import Path
 import sys
@@ -15,9 +17,11 @@ from as2_slam import PCD, read_map
 from sensors.console import Center
 from sensors.map_jobs import Maps
 from sensors.collector import CACHE
-from sensors.replay import recording, preview_cloud, CLOUD
+from resource_store import job_list, roots, read_frames
+from sensors.assets import Library
+from sensors.replay import cloud_frame, recording, preview_cloud, CLOUD
 from as2_platform import (UI, SENSOR_FILES, SENSOR_HEADERS, SENSOR_READS, SENSOR_WRITES,
-                          recent_recordings, sensor_view)
+                          sensor_view)
 
 BINARY = "application/octet-stream"
 
@@ -84,13 +88,12 @@ def cloud(request):
         topic, n, _, values = item
     else:
         try:
-            meta, clouds = recording(query(request, "dataset"))
+            name = query(request, "dataset")
             if request.url.path == "/replay":
+                meta, _ = recording(name, int(query(request, "at") or 0), False)
                 return JSONResponse(meta)
-            n = int(query(request, "frame") or "0")
-            if not 1 <= n <= len(clouds):
-                return Response(status_code=404)
-            topic, values = CLOUD, clouds[n - 1]
+            n = int(query(request, "frame") or 0)
+            topic, values = CLOUD, cloud_frame(name, n)
         except ValueError as exc:
             return JSONResponse({"error": str(exc)[:100]}, 400)
         except Exception:
@@ -104,12 +107,66 @@ def cloud(request):
     })
 
 
+def resources(request):
+    server = request.app.state.server
+    path, key = request.url.path, query(request, "id")
+    try:
+        if path == "/resources":
+            return JSONResponse(server.library.listing())
+        if path == "/library":
+            items = server.library.listing()["items"]
+            bags = [dict(name=r["id"], title=r["name"], count=r["count"], seconds=r["seconds"])
+                    for r in items if r["type"] == "bag" and not r["deleted"]]
+            return JSONResponse(sorted(bags, key=lambda row: row["name"], reverse=True))
+        if path == "/resources/tasks":
+            return JSONResponse(job_list())
+        if path == "/simulation/read":
+            return JSONResponse(read_frames(key, float(query(request, "at") or 0)))
+        if re.fullmatch("[a-f0-9]{32}", key) and key not in server.library.active:
+            for root in roots():
+                file = root / "exports" / (key + ".zip")
+                if file.is_file() and file.resolve() == file:
+                    return FileResponse(file, filename=f"as2-{key[:8]}.zip")
+        return JSONResponse({"error": "资源不可用"}, 404)
+    except (ValueError, KeyError, OSError, TypeError):
+        return JSONResponse({"error": "本地资源读取失败"}, 400)
+
+
+def task_status(request):
+    server = request.app.state.server
+    task = server.maps.status()
+    state = server.center.snapshot()
+    rec = state["record"]
+    return JSONResponse(dict(phase=task["phase"], mode=task.get("mode"), stage=task.get("stage"),
+                             frames=task.get("frames", 0), capture=state["status"],
+                             recording=rec["recording"], dropped=rec.get("dropped", 0),
+                             error=rec.get("error") or state.get("error") or task.get("message", "")))
+
+
+class Upload:
+    """Read ASGI chunks on demand from the synchronous library worker."""
+    def __init__(self, request):
+        self.stream = request.stream()
+        self.buffer = b""
+
+    def read(self, size):
+        if not self.buffer:
+            self.buffer = from_thread.run(self.stream.__anext__)
+        data, self.buffer = self.buffer[:size], self.buffer[size:]
+        return data
+
+
 def action(request):
     server, path = request.app.state.server, request.url.path
     try:
+        if path == "/resources/upload":
+            return JSONResponse(server.library.upload(query(request, "id"), query(request, "name"),
+                                                      int(request.headers["content-length"]), Upload(request)))
         data = json_body(request)
         if not isinstance(data, dict):
             raise ValueError("未知操作")
+        if path == "/resources":
+            return JSONResponse(server.library.action(data))
         if path == "/slam":
             try:
                 status, _, body = loopback(8765, "/sensors/slam", data)
@@ -122,7 +179,7 @@ def action(request):
             except OSError:
                 return JSONResponse({"error": "无法保存地图，请检查磁盘空间和目录权限"}, 500)
         return JSONResponse(server.center.action(path[1:], data))
-    except (TypeError, ValueError, TimeoutError) as exc:
+    except (TypeError, ValueError, KeyError, OSError) as exc:
         return JSONResponse({"error": str(exc)[:120]}, 400)
 
 
@@ -143,12 +200,17 @@ class SensorServer(LocalServer):
         self.cleanup.callback(self.center.stop)
         self.maps = Maps(self.center)
         self.cleanup.callback(self.maps.close)
+        self.library = Library(self.maps)
+        self.cleanup.callback(self.library.pool.shutdown)
 
 
 def make_server(port, opts, *, workspace=False):
     reads = {
         "/state": lambda req: JSONResponse(req.app.state.server.center.snapshot()),
-        "/library": lambda req: JSONResponse(recent_recordings(limit=None)),
+        "/library": resources, "/resources": resources, "/simulation/read": resources,
+        "/resources/tasks": resources, "/resources/download": resources,
+        "/task-status": task_status,
+        "/lowstate": lambda req: JSONResponse(req.app.state.server.center.bridge_lowstate()),
         "/library/preview": preview,
     }
     routes = [
@@ -172,9 +234,19 @@ def main():
     p.add_argument("--robot", type=IPv4Address)
     p.add_argument("--trace", type=Path, default=CACHE / "jetson-current.txt")
     p.add_argument("--peer", action="append", default=[])
+    p.add_argument("--bridge", type=IPv4Address, help="Explicitly trusted local Zenoh endpoint, port 7447")
+    p.add_argument("--bridge-port", type=int, default=7447)
+    p.add_argument("--namespace", default="as2")
+    p.add_argument("--mapping", choices=["dds", "ros2dds"], default="dds")
+    p.add_argument(
+        "--manage-relay",
+        action="store_true",
+        help="Start and stop a private local bridge with each bridge session",
+    )
+    p.add_argument("--relay-topics", nargs="+", help="Exact upstream whitelist subset for managed mode")
     p.add_argument("--domain", type=int, default=0)
     p.add_argument("--port", type=int, default=8780)
-    p.add_argument("--start", choices=["wired", "wifi", "rtc"])
+    p.add_argument("--start", choices=["wired", "wifi", "rtc", "bridge"])
     args = p.parse_args()
     opts = {}
     if args.wired:
@@ -189,6 +261,32 @@ def main():
         )
     if args.robot and args.robot.is_private:
         opts["rtc"] = dict(robot=str(args.robot))
+    if args.bridge and args.bridge.is_private and 1 <= args.bridge_port <= 65535:
+        opts["bridge"] = dict(
+            endpoint=f"tcp/{args.bridge}:{args.bridge_port}", namespace=args.namespace, kind=args.mapping
+        )
+    if args.manage_relay:
+        if (
+            not (args.wifi or args.wired)
+            or args.namespace != "as2"
+            or args.bridge_port != 7447
+            or str(args.bridge) != "127.0.0.1"
+        ):
+            p.error("Managed relay requires --wifi or --wired, default namespace and --bridge 127.0.0.1")
+        opts["bridge"]["managed"] = [
+            "--ip",
+            str(args.wifi or args.wired),
+            "--domain",
+            str(args.domain),
+            "--trace",
+            str(args.trace),
+            "--kind",
+            args.mapping,
+        ]
+        if not args.wifi:
+            opts["bridge"]["managed"].append("--wired")
+        if args.relay_topics:
+            opts["bridge"]["managed"] += ["--topics", *args.relay_topics]
     with make_server(args.port, opts, workspace=args.workspace) as server:
         stopfile = CACHE / f"stop-{args.port}"
         stopfile.unlink(missing_ok=True)

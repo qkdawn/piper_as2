@@ -23,7 +23,7 @@ BIN = 'ros2_ws/install/fast_lio/lib/fast_lio/fastlio_mapping'
 PARAMS = 'ros2_ws/src/fast_lio/config/jt128.yaml'
 
 
-def check(db):
+def check(db, paced=False):
     streams = {name:[] for name in TOPICS}
     sql = 'SELECT m.id,t.name,t.type,m.data FROM messages m JOIN topics t ON m.topic_id=t.id ORDER BY m.id'
     for idx,key,kind,raw in db.execute(sql):
@@ -39,7 +39,7 @@ def check(db):
             raise ValueError('invalid clock') from exc
         rows = streams[key]
         cloud = key == TOPICS[0]
-        limit = 150000000 if cloud else 20000000
+        limit = (650000000 if paced else 150000000) if cloud else 20000000
         if rows and not 0 < stamp-rows[-1][0] <= limit:
             delta = (stamp - rows[-1][0]) / 1e6
             stream = '点云' if cloud else 'IMU'
@@ -80,6 +80,10 @@ def check(db):
     if len(clouds)<30:
         raise ValueError('insufficient fully covered scans')
     print(json.dumps(dict(covered=len(clouds),total=len(streams[TOPICS[0]]),imu=len(imu))),flush=True)
+    if paced:
+        gaps = np.diff([row[0] for row in clouds])
+        print(json.dumps(dict(sampled=True, over_450ms=int((gaps>450000000).sum()),
+                              max_gap_ms=float(gaps.max()/1e6))),flush=True)
     return sorted(imu+clouds)
 
 
@@ -162,11 +166,11 @@ if __name__=='__main__':
             or 'name="lo"' not in os.environ.get('CYCLONEDDS_URI','')):
         raise SystemExit('requires isolated loopback domain 74')
     name=sys.argv[1]
-    if not re.fullmatch('(?:record|body)-[0-9a-f]{12}',name):
+    if not re.fullmatch('(?:record|paced|paced-body|body)-[0-9a-f]{12}',name):
         raise SystemExit('unexpected bag name')
     folder=Path('recordings')/name
     if not (folder/'metadata.yaml').is_file():
         raise SystemExit('incomplete recording')
     file,=folder.glob('*.db3')
     with sqlite3.connect(file.resolve().as_uri()+'?mode=ro&immutable=1',uri=True) as db:
-        run(db,check(db),name)
+        run(db,check(db, name.startswith(('paced-', 'body-'))),name)

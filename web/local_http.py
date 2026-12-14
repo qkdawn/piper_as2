@@ -56,6 +56,10 @@ def json_body(request):
 
 
 def body_limit(path):
+    if path == "/api/archive":
+        return 8 * 1024**2
+    if path in ("/resources", "/sensors/resources"):
+        return 1024**2
     if path in ("/rtc", "/sensors/rtc"):
         return 524288
     if path == "/api/control" or path.startswith("/live/api/shortcut/"):
@@ -106,6 +110,14 @@ class Loopback:
             if not allowed or not origin or scope["query_string"]:
                 return await send({"type": "websocket.close", "code": 1008})
         elif scope["method"] == "POST":
+            if scope["path"] in ("/resources/upload", "/sensors/resources/upload"):
+                length = headers.get("content-length", "")
+                if not allowed or not origin:
+                    return await JSONResponse({}, 403)(scope, receive, respond)
+                if ("transfer-encoding" in headers or headers.getlist("content-length") != [length]
+                        or not length.isdecimal() or len(length) > 13 or not int(length)):
+                    return await JSONResponse({}, 400)(scope, receive, respond)
+                return await self.app(scope, receive, respond)
             # Drain small requests before returning an error, including on Windows.
             request = Request(scope, receive)
             try:

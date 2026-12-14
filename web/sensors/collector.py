@@ -22,6 +22,14 @@ NORMAL = {
     "rt/utlidar/lidar_state",
     "rt/uwbstate",
 }
+BENCH_PROFILES = {
+    "cloud": {CLOUD},
+    "imu": {LASER_IMU},
+    "pair": {LASER_IMU, CLOUD},
+    "motion": {LASER_IMU, CLOUD, "rt/lf/sportmodestate", "rt/lf/lowstate"},
+    "normal": NORMAL,
+    "high": NORMAL | {"rt/lowstate", "rt/sportmodestate"},
+}
 INTERNAL = "192.168.123.161"
 JETSON = "192.168.123.18"
 

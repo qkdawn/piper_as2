@@ -16,6 +16,9 @@ from sensors.schema import ROBOT, ros_name
 from unitree_sdk2py.idl import default
 from rosbags.rosbag2 import Reader
 import profile_as2
+import paced
+import json
+from types import SimpleNamespace
 
 
 def samples():
@@ -35,6 +38,9 @@ class CaptureTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
+        types = patch.object(paced, "type_store", return_value=body_store())
+        types.start()
+        self.addCleanup(types.stop)
 
     def test_web(self):
         raw = samples()
@@ -70,3 +76,70 @@ class CaptureTests(unittest.TestCase):
         for name in samples():
             self.assertEqual(profile_as2.BODY[name[2:]], ros_name(ROBOT[name]))
             self.assertNotIn(name[2:], profile_as2.record_command(self.root))
+
+    def test_onboard(self):
+        bag = paced.Bag(self.root/"body-test",True)
+        payloads = [b"cloud",b"imu",*samples().values()]
+        for j in range(2):
+            for idx, raw in enumerate(payloads):
+                bag.add(idx,100+j*10+idx,raw)
+        bag.close()
+        with Reader(bag.folder) as reader:
+            self.assertEqual(len(reader.connections), 4)
+            self.assertEqual(reader.message_count, 8)
+            self.assertEqual([data for _, _, data in reader.messages()], payloads * 2)
+        result = inspect(next(bag.folder.glob("*.db3")))
+        self.assertEqual(result["streams"]["/lf/lowstate"]["tick_discontinuities"],1)
+        self.assertEqual(result["streams"]["/lf/sportmodestate"]["invalid_stamps"],2)
+
+    def test_missing_body(self):
+        bag = paced.Bag(self.root/"partial",True)
+        for i in range(4):
+            bag.add(i%2,100+i,b"x")
+        with self.assertRaisesRegex(ValueError,"missing required"):
+            bag.close()
+        self.assertTrue((bag.folder/"metadata.yaml").exists())
+
+    def test_body_subscriptions_and_raw_clocks(self):
+        from contextlib import redirect_stdout
+        import io
+        import struct
+        from unittest.mock import Mock
+
+        sub = {}
+        now = [0]
+        node = Mock()
+        state = samples()
+
+        def subscribe(kind, name, callback, qos, raw):
+            self.assertTrue(raw)
+            sub[name] = callback
+            return name
+
+        def spin(node, timeout_sec):
+            now[0] += 100_000_000
+            for name, cb in list(sub.items()):
+                if name in paced.TOPICS:
+                    cb(b"\x00\x01\x00\x00"+struct.pack("<iI", *divmod(now[0],10**9)))
+                elif "rt"+name in state:
+                    cb(state["rt"+name])
+
+        node.create_subscription.side_effect = subscribe
+        node.destroy_subscription.side_effect = sub.pop
+        fake = Mock()
+        fake.create_node.return_value = node
+        fake.ok.side_effect = lambda: now[0] < 2_000_000_000
+        fake.spin_once.side_effect = spin
+        mods = {"rclpy": fake, "rclpy.qos": Mock(), "sensor_msgs.msg": Mock(),
+                "rosidl_runtime_py.utilities": Mock()}
+        clock = SimpleNamespace(monotonic_ns=lambda:now[0],time_ns=lambda:now[0]+100)
+        output = io.StringIO()
+        with patch.dict(sys.modules, mods), patch.object(paced,"time",clock), patch.object(paced.signal,"signal"), redirect_stdout(output):
+            paced.main(self.root/"body",True)
+        stats = json.loads(output.getvalue())
+        self.assertGreater(stats["cloud"]["count"],1)
+        for name in paced.BODY:
+            self.assertEqual(stats[name]["clock"],"arrival_only")
+            self.assertNotIn("device_hz",stats[name])
+        self.assertIn("/tf_static",sub)
+        node.create_publisher.assert_not_called()

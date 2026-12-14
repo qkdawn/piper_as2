@@ -5,4 +5,9 @@ numpy==1.26.4
 scipy==1.13.1
 psutil==7.2.2
 rosbags==0.10.11
+eclipse-zenoh==1.10.2
+av==16.1.0
+pillow==12.3.0
 ruamel.yaml==0.19.1
+plyfile==1.1.3
+pypcd4==1.5.1

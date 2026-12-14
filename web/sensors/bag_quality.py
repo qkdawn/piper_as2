@@ -1,13 +1,42 @@
 """Offline continuity checks for the AS2 LiDAR pair. No transport or replay publisher."""
 from bisect import bisect_left, bisect_right
 from collections import Counter
+import struct
 import numpy as np
+from .bags import open_recording
 from .cloud import field_values
 
 CLOUD_TOPIC = "/utlidar/cloud_livox_mid360"
 IMU_TOPIC = "/utlidar/imu_livox_mid360"
 # Screening limits for these samples, independent of the live dashboard's alarm policy.
 LIMIT_MS = {"cloud": 250, "imu": 20}
+
+
+def header_time(raw):
+    """Read only the ROS Header stamp, without decoding the point payload."""
+    if len(raw) < 12 or raw[:2] not in (b"\0\1", b"\0\0"):
+        raise ValueError("不支持的点云消息编码")
+    sec, ns = struct.unpack_from("<iI" if raw[1] else ">iI", raw, 4)
+    if sec < 0 or ns >= 10**9:
+        raise ValueError("点云时间戳无效")
+    return sec, ns
+
+
+def timing_rows(paths, *, little_endian_only=False):
+    """Keep insertion order across shards so clock reversals remain visible."""
+    sql = """SELECT t.name,t.type,t.serialization_format,m.timestamp,substr(m.data,1,12)
+             FROM messages m JOIN topics t ON m.topic_id=t.id
+             WHERE t.name IN (?,?) ORDER BY m.id"""
+    types = {CLOUD_TOPIC: "sensor_msgs/msg/PointCloud2", IMU_TOPIC: "sensor_msgs/msg/Imu"}
+    for path in paths:
+        with open_recording(path, immutable=False) as db:
+            for name, kind, fmt, arrival, raw in db.execute(sql, tuple(types)):
+                if kind != types[name] or fmt != "cdr" or not isinstance(raw, bytes):
+                    raise ValueError(f"{name}: invalid type or CDR header")
+                if not isinstance(arrival, int) or (little_endian_only and raw[:2] != b"\0\1"):
+                    raise ValueError(f"{name}: invalid timestamp or encoding")
+                sec, ns = header_time(raw)
+                yield name, arrival, sec*10**9 + ns
 
 
 def timestamps(msg):
@@ -85,6 +114,7 @@ class Timeline:
                                 device=intervals(rows, "device_ns", LIMIT_MS[kind]),
                                 arrival=intervals(rows, "arrival_ns", LIMIT_MS[kind]), frames=rows)
         imu = sorted(r["device_ns"] for r in self.rows["imu"] if r["device_ns"] is not None)
+        imu_gaps = np.diff(imu)
         covered = 0
         for row in report["cloud"]["frames"]:
             row["imu_covered"] = False
@@ -96,7 +126,7 @@ class Timeline:
                 if a < 0 or b >= len(imu):
                     row["issues"].append("imu_unbracketed")
                 else:
-                    gap = max(imu[i+1]-imu[i] for i in range(a, b)) / 1e6
+                    gap = float(imu_gaps[a:b].max(initial=0)) / 1e6
                     row["imu_max_delta_ms"] = gap
                     if gap > LIMIT_MS["imu"]:
                         row["issues"].append("imu_internal_gap")

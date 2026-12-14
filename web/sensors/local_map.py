@@ -2,50 +2,107 @@
 import hashlib
 import os
 from functools import lru_cache
+from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 
 import numpy as np
 
 
-def ply_header(count):
-    return (("ply\nformat binary_little_endian 1.0\nelement vertex %d\n"
-             "property float x\nproperty float y\nproperty float z\nend_header\n") % count).encode("ascii")
+def encode_cloud(fields, fmt):
+    """Write the original scalar types, without PointCloud2 padding or preview sampling."""
+    from io import BytesIO
+    names = tuple(fields)
+    arrays = [v.ravel() for v in fields.values()]
+    types = [a.dtype.newbyteorder("<") for a in arrays]
+    out = BytesIO()
+    if fmt == "ply":
+        from plyfile import PlyData, PlyElement
+        vertices = np.rec.fromarrays(arrays, dtype=list(zip(names, types)))
+        PlyData([PlyElement.describe(vertices, "vertex")], byte_order="<").write(out)
+    elif fmt == "pcd":
+        from pypcd4 import PointCloud
+        PointCloud.from_points(arrays, names, types).save(out)
+    else:
+        raise ValueError("不支持的点云格式")
+    return out.getvalue()
 
 
 def encode_map(points):
-    return ply_header(len(points)) + np.asarray(points, dtype="<f4").tobytes()
+    return encode_cloud(dict(zip("xyz", np.asarray(points, dtype="<f4").T)), "ply")
+
+
+def cloud_file(folder):
+    paths = [p for p in folder.iterdir() if p.suffix.lower() in (".ply", ".pcd")]
+    if len(paths) > 1 or any(p.is_symlink() or not p.is_file() for p in paths):
+        raise ValueError("请选择一份本地点云")
+    return paths[0] if paths else None
+
+
+def read_cloud(path):
+    if path is None:
+        raise ValueError("地图没有点云")
+    from plyfile import PlyData, PlyParseError
+    try:
+        if path.suffix.lower() == ".pcd":
+            from pypcd4 import PointCloud
+            data = PointCloud.from_path(path)
+            xyz = data.numpy(["x", "y", "z"])
+            if len(xyz) != data.points:
+                raise ValueError("点数不符")
+        else:
+            vertices = PlyData.read(str(path))["vertex"]
+            xyz = np.column_stack([vertices[k] for k in "xyz"])
+        points = np.asarray(xyz, dtype="<f4").reshape(-1, 3)
+        points = points[np.isfinite(points).all(axis=1)]
+    except (ValueError, KeyError, TypeError, IndexError, EOFError, RuntimeError, PlyParseError) as exc:
+        raise ValueError("无法解析点云 XYZ 坐标") from exc
+    if not len(points):
+        raise ValueError("点云缺少有效的 XYZ 坐标")
+    return points
 
 
 def read_reference_map(folder, meta=None):
-    """Only accept the binary XYZ layout produced by the offline mapping scripts."""
-    raw = (folder / "map.ply").read_bytes()
-    if meta is not None and hashlib.sha256(raw).hexdigest() != meta["map_sha256"]:
+    path = cloud_file(folder)
+    if not path or (meta is not None and hashlib.sha256(path.read_bytes()).hexdigest() != meta["map_sha256"]):
         raise ValueError("reference map checksum mismatch")
-    start = raw.find(b"end_header\n") + len(b"end_header\n")
-    count, extra = divmod(len(raw) - start, 12)
-    expected = meta["map_points"] if meta is not None else count
-    if extra or not count or count != expected or raw[:start] != ply_header(count):
-        raise ValueError("invalid binary XYZ map")
-    return np.frombuffer(raw, dtype="<f4", offset=start).reshape(-1, 3)
+    points = read_cloud(path)
+    if meta is not None and len(points) != meta["map_points"]:
+        raise ValueError("reference map point count mismatch")
+    return points
 
 
 @lru_cache(maxsize=1)
 def pcl():
+    root = Path(__file__).resolve().parents[2] / ".cache/pcl"
     try:
+        from sysconfig import get_config_var
+        path = root / "python" / ("_as2pcl" + get_config_var("EXT_SUFFIX"))
+        spec = spec_from_file_location("_as2pcl", path)
         if os.name == "nt":
-            with os.add_dll_directory(str(Path(__file__).resolve().parents[2] / ".cache/pcl/Library/bin")):
-                import _as2pcl
+            with os.add_dll_directory(str(root / "Library/bin")):
+                module = module_from_spec(spec)
         else:
-            import _as2pcl
+            module = module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
     except (ImportError, OSError) as exc:
         raise ValueError("离线配准需要 PCL，请运行 python script/setup-pcl.py") from exc
-    return _as2pcl
 
 
 def voxel(points, size=.04):
     # Center the first voxel on the cloud minimum to preserve the existing map density.
     origin = np.min(points, axis=0) - size / 2
     return pcl().voxel(points - origin, size) + origin
+
+
+def level_basis(z, min_horizontal=.1):
+    """Build map axes from a unit normal. Keep PCL's precision at voxel boundaries."""
+    y = np.cross(z, [1., 0., 0.])
+    length = np.linalg.norm(y)
+    if not np.isfinite(length) or length < min_horizontal:
+        raise ValueError("雷达朝向异常")
+    y /= length
+    return np.vstack([np.cross(y, z), y, z])
 
 
 def transform(points, pose):

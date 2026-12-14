@@ -1,6 +1,7 @@
 #include <pybind11/eigen.h>
 #include <pcl/filters/voxel_grid.h>
 #include <pcl/registration/icp.h>
+#include <pcl/segmentation/sac_segmentation.h>
 
 using Cloud = pcl::PointCloud<pcl::PointXYZ>;
 using XYZ = Eigen::Matrix<float, Eigen::Dynamic, 3, Eigen::RowMajor>;
@@ -25,6 +26,23 @@ PYBIND11_MODULE(_as2pcl, m) {
         grid.filter(out);
         if (out.empty()) return XYZ(0, 3);
         return XYZ(out.getMatrixXfMap(3, 4, 0).transpose());
+    }, py::call_guard<py::gil_scoped_release>());
+
+    m.def("floor", [](const XYZ& xyz, const Eigen::Vector3f& up) {
+        pcl::SACSegmentation<pcl::PointXYZ> seg;
+        seg.setInputCloud(cloud(xyz));
+        seg.setModelType(pcl::SACMODEL_PERPENDICULAR_PLANE);
+        seg.setMethodType(pcl::SAC_RANSAC);
+        seg.setAxis(up);
+        seg.setEpsAngle(std::acos(.97));
+        seg.setDistanceThreshold(.035);
+        seg.setOptimizeCoefficients(true);
+        pcl::PointIndices inliers;
+        pcl::ModelCoefficients plane;
+        seg.segment(inliers, plane);
+        if (inliers.indices.size() < 100 || plane.values.size() != 4)
+            throw std::invalid_argument("insufficient floor support");
+        return Eigen::Vector4f(plane.values.data());
     }, py::call_guard<py::gil_scoped_release>());
 
     m.def("align", [](const XYZ& points, const XYZ& target, const Eigen::Matrix4f& guess,

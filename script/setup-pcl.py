@@ -3,7 +3,6 @@ import asyncio
 import os
 import subprocess
 import sys
-import sysconfig
 from pathlib import Path
 
 base = Path(__file__).resolve().parents[1]
@@ -43,15 +42,15 @@ if windows:
     inc = prefix / "include"
     flags = dict(include_dirs=[str(inc), str(inc / "pcl-1.15"), str(inc / "eigen3")],
                  library_dirs=[str(prefix / "lib")],
-                 libraries=["pcl_" + lib for lib in "common filters registration kdtree search sample_consensus features octree".split()],
+                 libraries=["pcl_" + lib for lib in "common filters registration segmentation kdtree search sample_consensus features octree".split()],
                  define_macros=[("BOOST_ALL_NO_LIB", "1"), ("NOMINMAX", "1")],
                  extra_compile_args=["/utf-8", "/arch:AVX", "/GL-", "/permissive-"])
 else:
     def pkg(flag):
-        return subprocess.check_output(["pkg-config", flag, "pcl_filters", "pcl_registration"], text=True).split()
+        return subprocess.check_output(["pkg-config", flag, "pcl_filters", "pcl_registration", "pcl_segmentation"], text=True).split()
 
     flags = dict(extra_compile_args=pkg("--cflags"), extra_link_args=pkg("--libs"))
 
 extension = Pybind11Extension("_as2pcl", ["web/sensors/pcl.cpp"], cxx_std=17, **flags)
 setup(name="as2-pcl", version="1", packages=[], ext_modules=[extension],
-      script_args=["build_ext", "--build-temp", ".cache/pcl-build", "--build-lib", sysconfig.get_path("purelib")])
+      script_args=["build_ext", "--build-temp", ".cache/pcl-build", "--build-lib", ".cache/pcl/python"])
