@@ -77,6 +77,13 @@ class MapTest(unittest.TestCase):
                 b.add(stamp, points, UP)
         self.assertEqual(len(b.poses), 3)
 
+    def test_moving_room_does_not_drift_sideways(self):
+        points = room()
+        b = Builder(.05)
+        for i in range(15):
+            b.add(i*.2, points-[i*.015, 0, 0], UP)
+        np.testing.assert_allclose(b.pose[:3, 3], [.21, 0, .35], atol=.002)
+
     def test_reject_invalid_data(self):
         self.assertEqual(segments(list(enumerate([0, .2, 1.7, 1.9, 2.1, 1.2]))),
                          [(2, 1.7), (3, 1.9), (4, 2.1)])

@@ -3,11 +3,10 @@ import math
 import struct
 
 import numpy as np
-from scipy.spatial import cKDTree
 
 from .cloud import cloud_values
 from .collector import LASER_IMU
-from .local_map import icp, transform
+from .local_map import icp, transform, voxel
 from .bags import DATA, open_recording, recording_path
 from .schema import CLOUD, ROBOT, decode, ros_name
 
@@ -92,19 +91,12 @@ def level(points, gravity):
     return pose
 
 
-def reduce_points(points, size):
-    # Packed voxel keys avoid slow structured-array sorting on each frame.
-    x, y, z = np.floor(points.T / size).astype(np.int64)
-    keys = (x * 65536 + y) * 65536 + z
-    return points[np.unique(keys, return_index=True)[1]]
-
-
 def align(points, reference, seed):
-    """Trimmed scan-to-local-map ICP with overlap and motion checks."""
-    sample = reduce_points(points, .075)
+    """PCL scan-to-local-map ICP with overlap and motion checks."""
+    sample = voxel(points, .04)
     if len(sample) < 100 or np.linalg.eigvalsh(np.cov(sample.T))[0] < .001:
         raise ValueError("可用空间特征不足")
-    pose, error, _, _ = icp(sample, cKDTree(reference), seed, [(.32, 9), (.125, 12)],
+    pose, error, _, _ = icp(sample, reference, seed, [(.32, 9), (.125, 12)],
         overlap=.60, distinct=.28, tolerance=.0005, failure="相邻点云重叠不足")
     if (error > .065 or np.linalg.norm(pose[:3, 3]-seed[:3, 3]) > .45
             or np.trace(pose[:3, :3] @ seed[:3, :3].T) < 2.84):
@@ -148,8 +140,8 @@ class Builder:
         near = (np.linalg.norm(world[:, :2] - pose[:2, 3], axis=1) < .70) & (z < .25)
         masks = (abs(z) <= .055, (z >= .1) & (z <= 1.2) & ~near,
                  ((z > .055) & ((z < .1) | near)) | (z < -.08))
-        scan = reduce_points(world, .04)
-        cloud = reduce_points(np.vstack([self.xyz, scan]), self.resolution).astype('<f4')
+        scan = voxel(world, .04)
+        cloud = voxel(np.vstack([self.xyz, scan]), self.resolution).astype('<f4')
         if len(cloud) > 400000:
             raise ValueError("已达到局部点云容量")
         cells = y * self.size + x
@@ -160,7 +152,7 @@ class Builder:
         self.poses.append(dict(stamp=stamp, map_T_sensor=pose.tolist()))
         self.xyz = cloud
         recent = scan if self.reference is None else np.vstack([scan, self.reference])
-        self.reference = reduce_points(recent, .04)
+        self.reference = voxel(recent, .04)
         if len(self.reference) > 45000:
             local = np.linalg.norm(self.reference - pose[:3, 3], axis=1)
             self.reference = self.reference[np.argpartition(local, 44999)[:45000]]

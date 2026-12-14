@@ -1,8 +1,10 @@
 """Short-range 3-D registration of IMU-covered scans. No ROS graph or live input."""
 import hashlib
+import os
+from functools import lru_cache
+from pathlib import Path
 
 import numpy as np
-from scipy.spatial import cKDTree
 
 
 def ply_header(count):
@@ -26,50 +28,44 @@ def read_reference_map(folder, meta):
     return np.frombuffer(raw, dtype="<f4", offset=len(header)).reshape(-1, 3)
 
 
+@lru_cache(maxsize=1)
+def pcl():
+    try:
+        if os.name == "nt":
+            with os.add_dll_directory(str(Path(__file__).resolve().parents[2] / ".cache/pcl/Library/bin")):
+                import _as2pcl
+        else:
+            import _as2pcl
+    except (ImportError, OSError) as exc:
+        raise ValueError("离线配准需要 PCL，请运行 python script/setup-pcl.py") from exc
+    return _as2pcl
+
+
 def voxel(points, size=.04):
-    p = np.asarray(points, dtype=np.float64)
-    if p.ndim != 2 or p.shape[1] != 3 or not np.isfinite(p).all():
-        raise ValueError("invalid XYZ data")
-    _, ids, counts = np.unique(np.floor(p / size), axis=0, return_inverse=True, return_counts=True)
-    return np.column_stack([np.bincount(ids, weights=x) / counts for x in p.T])
+    # Center the first voxel on the cloud minimum to preserve the existing map density.
+    origin = np.min(points, axis=0) - size / 2
+    return pcl().voxel(points - origin, size) + origin
 
 
 def transform(points, pose):
     return points @ pose[:3, :3].T + pose[:3, 3]
 
 
-def icp(points, tree, seed, stages, *, overlap, distinct, tolerance, failure):
-    """Trim outliers before fitting a rigid transform. Reflections are never valid poses."""
-    pose = seed.copy()
+def icp(points, target, seed, stages, *, overlap, distinct, tolerance, failure):
+    pose = seed
     for radius, rounds in stages:
-        for _ in range(rounds):
-            p = transform(points, pose)
-            distances, indices = tree.query(p, distance_upper_bound=radius)
-            good = np.isfinite(distances)
-            if good.mean() < overlap or len(np.unique(indices[good])) < distinct * len(points):
-                raise ValueError(failure)
-            mask = good & (distances <= np.quantile(distances[good], .9))
-            a, b = p[mask], tree.data[indices[mask]]
-            ca, cb = a.mean(0), b.mean(0)
-            u, _, vt = np.linalg.svd((a-ca).T @ (b-cb))
-            if np.linalg.det(vt.T @ u.T) < 0:
-                vt[-1] *= -1
-            step = np.eye(4)
-            step[:3, :3] = vt.T @ u.T
-            step[:3, 3] = cb - step[:3, :3] @ ca
-            pose = step @ pose
-            converged = np.linalg.norm(step - np.eye(4)) < tolerance
-            if converged:
-                break
-    return pose, float(np.sqrt(np.mean(distances[good]**2))), float(good.mean()), converged
+        pose, converged, count, unique, rmse = pcl().align(points, target, pose, radius, rounds, tolerance)
+        if count < overlap * len(points) or unique < distinct * len(points):
+            raise ValueError(failure)
+    return pose.astype(float), rmse, count / len(points), converged
 
 
-def register(points, tree, seed, *, iterations=45):
+def register(points, target, seed, *, iterations=45):
     if len(points) < 100 or np.linalg.matrix_rank(points-points.mean(0)) < 3:
         raise ValueError("insufficient 3D geometry")
     if iterations <= 0:
         raise ValueError("registration did not converge")
-    pose, rmse, overlap, converged = icp(points, tree, seed, [(.12, iterations)],
+    pose, rmse, overlap, converged = icp(points, target, seed, [(.12, iterations)],
         overlap=.7, distinct=.35, tolerance=1e-4, failure="insufficient map overlap")
     if not converged:
         raise ValueError("registration did not converge")
@@ -85,18 +81,16 @@ def build(scans, train, reference=None):
         if train != 0:
             raise ValueError("cannot update a frozen map")
         model = reference
-        tree = cKDTree(model)
     pose = np.eye(4)
     frames, trajectory = [], []
     for i, (stamp, points) in enumerate(scans):
         if i or reference is not None:
-            pose, residual, overlap = register(points, tree, pose)
+            pose, residual, overlap = register(points, model, pose)
         else:
             residual, overlap = None, None
         if i < train:
             frames.append(transform(points, pose))
             model = voxel(np.vstack(frames))
-            tree = cKDTree(model)
         trajectory.append(dict(stamp_ns=stamp, stage="map" if i < train else "localize",
                                map_T_sensor=pose.tolist(), rmse_m=residual, overlap=overlap))
     if len(trajectory) <= train:

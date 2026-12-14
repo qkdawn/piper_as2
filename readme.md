@@ -10,6 +10,8 @@
 uv venv --no-project --python 3.12 .venv-webrtc
 uv pip install --python .venv-webrtc/Scripts/python.exe -r requirements-webrtc.txt
 python script/setup-dds.py
+# 仅电脑端离线配准与完整测试需要 PCL
+python script/setup-pcl.py
 uv venv --no-project --python 3.12 .venv-sim
 uv pip install --python .venv-sim/Scripts/python.exe -r requirements-sim.txt
 .\.venv-sim\Scripts\python.exe script/setup-as2-sim.py --fetch
