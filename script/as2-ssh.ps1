@@ -1,22 +1,43 @@
 # Windows direct cable to the AS2 EDU. No password or private key is stored here.
 [CmdletBinding()]
-param([int]$InterfaceIndex, [switch]$Check)
+param([int]$InterfaceIndex, [switch]$Check, [switch]$ConfigureOnly,
+      [switch]$ResolveOnly, [ipaddress]$Wired)
 $ErrorActionPreference = 'Stop'
 $board = '192.168.123.18'
-$source = '192.168.123.99'
+$source = $null
 $adapters = @(Get-NetAdapter -Physical | Where-Object {
     $_.Status -eq 'Up' -and $_.InterfaceType -eq 6 -and
     (!$InterfaceIndex -or $_.ifIndex -eq $InterfaceIndex)
 })
+# Read-only by default. Never select Wi-Fi, a VPN, APIPA or the board's address.
+$addresses = @(foreach ($adapter in $adapters) {
+    Get-NetIPAddress -InterfaceIndex $adapter.ifIndex -AddressFamily IPv4 -AddressState Preferred -ErrorAction SilentlyContinue |
+        Where-Object { $_.PrefixLength -eq 24 -and $_.IPAddress -match '^192\.168\.123\.\d+$' -and
+            $_.IPAddress -notin @($board, '192.168.123.161', '192.168.123.0', '192.168.123.255') -and
+            (!$Wired -or $_.IPAddress -eq $Wired.IPAddressToString) }
+})
+if ($addresses.Count -gt 1) {
+    if ($ResolveOnly) { return }
+    throw 'Ambiguous AS2 link. Specify -InterfaceIndex or -Wired.'
+}
+if ($addresses.Count -eq 1) {
+    $source = $addresses[0].IPAddress
+    $adapters = @($adapters | Where-Object ifIndex -eq $addresses[0].InterfaceIndex)
+}
+if ($ResolveOnly) {
+    if ($source) { $source }
+    return
+}
 if ($adapters.Count -ne 1) {
     throw 'Connect one physical Ethernet adapter to the AS2 or specify -InterfaceIndex <number>.'
 }
 $nic = $adapters[0]
 $idx = [int]$nic.ifIndex
-Write-Host "Ethernet $idx ($($nic.Name))  $source -> $board"
-
-if (!(Get-NetIPAddress -InterfaceIndex $idx -IPAddress $source -ErrorAction SilentlyContinue)) {
-    if ($Check) { throw "Address $source is missing. Run without -Check to configure the direct link." }
+if (!$source) {
+    if (!$ConfigureOnly -or $Check -or $Wired) {
+        throw 'No matching Ethernet IPv4 on 192.168.123.0/24. Check the cable and IPv4 configuration.'
+    }
+    $source = '192.168.123.99'
     # Elevate only the address addition. Keep SSH in the original user session.
     # AddIPAddress is temporary and leaves Wi-Fi, DHCP and default routes alone.
     $setup = @'
@@ -45,6 +66,8 @@ exit ([As2Network.IPHelper]::AddIPAddress($addr,$mask,$idx,[ref]$context,[ref]$i
 if (!(Get-NetIPAddress -InterfaceIndex $idx -IPAddress $source -AddressState Preferred -PrefixLength 24 -ErrorAction SilentlyContinue)) {
     throw "The Ethernet address $source/24 is not ready. Check for an address conflict."
 }
+Write-Host "Ethernet $idx ($($nic.Name))  $source -> $board"
+if ($ConfigureOnly) { return }
 if ($Check) {
     # Read only the server's identification line. No authentication attempt.
     $client = [Net.Sockets.TcpClient]::new([Net.IPEndPoint]::new([Net.IPAddress]$source, 0))
@@ -61,7 +84,7 @@ if ($Check) {
 $ssh = "$env:SystemRoot\System32\OpenSSH\ssh.exe"
 if ((Test-Path "$HOME\.ssh\id_ed25519_as2_edu") -and
     ((& $ssh -G as2-edu 2>$null) -contains "hostname $board")) {
-    & $ssh as2-edu
+    & $ssh -b $source as2-edu
 } else {
     & $ssh -b $source -o ConnectTimeout=8 -o ForwardAgent=no "unitree@$board"
 }

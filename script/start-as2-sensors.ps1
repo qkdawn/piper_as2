@@ -4,7 +4,7 @@ param(
     [ValidateSet('wifi','wired','rtc','bridge','idle')][string]$Mode='wifi',
     [ipaddress]$Robot='192.168.1.96',
     [ipaddress]$Source,
-    [ipaddress]$Wired='192.168.123.99',
+    [ipaddress]$Wired,
     [ipaddress]$Bridge,
     [int]$BridgePort=7447,
     [string]$Namespace='as2',
@@ -19,9 +19,14 @@ $root=Split-Path -Parent $PSScriptRoot
 $python=Join-Path $root '.venv-dds310\Scripts\python.exe'
 if (!(Test-Path -LiteralPath $python)) { throw 'Run python script/setup-dds.py first.' }
 $trace=Join-Path $root '.cache\sensors\jetson-current.txt'
+$ip = $null
+$direct = & "$PSScriptRoot\as2-ssh.ps1" -ResolveOnly -Wired $Wired
+if (!$direct -and ($RefreshPeers -or $Mode -eq 'wired')) {
+    throw 'No matching AS2 Ethernet address. Check the cable and IPv4 settings.'
+}
 if ($RefreshPeers) {
     if ($CheckOnly) {throw 'RefreshPeers cannot run in CheckOnly mode.'}
-    & "$PSScriptRoot\as2-ssh.ps1" -Check
+    & "$PSScriptRoot\as2-ssh.ps1" -Check -Wired $direct
     $ssh="$env:SystemRoot\System32\OpenSSH\ssh.exe"
     $config=& $ssh -G as2-edu 2>$null
     if (($config -notcontains 'hostname 192.168.123.18') -or ($config -notcontains 'user unitree')) {
@@ -29,7 +34,7 @@ if ($RefreshPeers) {
     }
     $scriptText=[IO.File]::ReadAllText("$PSScriptRoot\inspect-as2-ros.sh").Replace([string][char]13,'')
     $encoded=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($scriptText))
-    $result=& $ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=5 -o ForwardAgent=no as2-edu "printf '%s' '$encoded' | base64 -d | bash"
+    $result=& $ssh -b $direct -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=5 -o ForwardAgent=no as2-edu "printf '%s' '$encoded' | base64 -d | bash"
     if ($LASTEXITCODE -ne 0 -or $result -notcontains 'END_GRAPH' -or
         !($result -match 'udp/192\.168\.123\.161:\d+@.*lidar_driver') -or
         !($result -match 'udp/192\.168\.123\.161:\d+@.*basic_service')) {
@@ -40,7 +45,8 @@ if ($RefreshPeers) {
     Move-Item -LiteralPath $tmp -Destination $trace -Force
     Write-Host 'Updated the local peer list from the wired Jetson.'
 }
-$cli=@('-X','utf8','-u',"$PSScriptRoot\as2-sensors.py",'--wired',$Wired.IPAddressToString,'--robot',$Robot.IPAddressToString)
+$cli=@('-X','utf8','-u',"$PSScriptRoot\as2-sensors.py",'--robot',$Robot.IPAddressToString)
+if ($direct) { $cli+=@('--wired',$direct) }
 $wireless=@(Get-NetAdapter -Physical | Where-Object { $_.InterfaceType -eq 71 -and $_.Status -eq 'Up' })
 $wirelessIps=@(foreach ($nic in $wireless) {
     Get-NetIPAddress -InterfaceIndex $nic.ifIndex -AddressFamily IPv4 -AddressState Preferred |
@@ -66,7 +72,7 @@ if ($Mode -eq 'wired' -and (Get-NetRoute -DestinationPrefix '192.168.123.161/32'
 }
 $cli+=@('--port',$Port,'--domain',$Domain,'--namespace',$Namespace,'--bridge-port',$BridgePort)
 if ($Bridge) { $cli+=@('--bridge',$Bridge.IPAddressToString) }
-else {
+elseif ($direct -or $ip) {
     $cli+=@('--bridge','127.0.0.1','--manage-relay')
     if ($RelayTopics) { $cli+=@('--relay-topics')+$RelayTopics }
 }

@@ -101,6 +101,19 @@ class OnboardTests(unittest.TestCase):
                     mod.main()
             send.assert_not_called()
 
+    def test_ssh_prefers_existing_ethernet_and_does_not_configure_it(self):
+        mod = load('script/deploy-as2.py')
+        with patch('subprocess.check_output', side_effect=['', '192.168.123.47\n']) as resolve, \
+                patch('subprocess.run') as run:
+            with self.assertRaises(SystemExit):
+                mod.remote('uname -m')
+            run.assert_not_called()
+            mod.remote('uname -m')
+            self.assertIn('-ResolveOnly', resolve.call_args.args[0])
+            command = run.call_args.args[0]
+            self.assertIn('BindAddress=192.168.123.47', command)
+            self.assertIn('StrictHostKeyChecking=yes', command)
+
     def test_upload_allowlist(self):
         mod = load('script/deploy-as2.py')
         self.assertIn('StrictHostKeyChecking=yes',mod.SSH)

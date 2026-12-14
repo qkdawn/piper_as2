@@ -1,6 +1,8 @@
 """Unprivileged AS2 telemetry releases over the existing, pinned SSH alias."""
 import argparse
 import hashlib
+from functools import lru_cache
+from ipaddress import IPv4Address
 from pathlib import Path
 import re
 import subprocess
@@ -18,8 +20,18 @@ SOURCES = [
 ]
 
 
+@lru_cache(maxsize=1)
+def wired_bind():
+    address = subprocess.check_output([
+        'powershell.exe', '-NoProfile', '-File', str(ROOT/'script/as2-ssh.ps1'), '-ResolveOnly'
+    ], text=True).strip()
+    if not address:
+        raise SystemExit('No AS2 Ethernet address. Check the cable and IPv4 settings.')
+    return ['-o', 'BindAddress=' + str(IPv4Address(address))]
+
+
 def remote(script):
-    subprocess.run(SSH+['bash -se'],input=('umask 077\n'+script+'\n').encode(),check=True)
+    subprocess.run(SSH[:-1]+wired_bind()+[SSH[-1], 'bash -se'],input=('umask 077\n'+script+'\n').encode(),check=True)
 
 
 def arm(body=False):
@@ -34,7 +46,7 @@ while read beat; do
     echo "$beat" >>"$link"
     if grep -q ARMED "$link.out"; then echo ARMED; fi
 done""".replace("MODE", "body" if body else "paced")
-    with subprocess.Popen(SSH[:-1]+['-o','ServerAliveInterval=2','-o','ServerAliveCountMax=2',
+    with subprocess.Popen(SSH[:-1]+wired_bind()+['-o','ServerAliveInterval=2','-o','ServerAliveCountMax=2',
                           SSH[-1],command], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           text=True) as child:
         log = child.stdout.readline().strip()
@@ -71,7 +83,7 @@ mkdir {release}
 """)
     paths = [ROOT/'onboard'/f for f in FILES]
     checks = ''.join(hashlib.sha256(p.read_bytes()).hexdigest()+'  '+p.name+'\n' for p in paths)
-    subprocess.run(['scp.exe','-q','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes',
+    subprocess.run(['scp.exe','-q',*wired_bind(),'-o','BatchMode=yes','-o','StrictHostKeyChecking=yes',
                     *paths,'as2-edu:as2_platform/'+release+'/'],check=True)
     remote(f"""
 cd ~/as2_platform
@@ -115,7 +127,7 @@ def stage_lio():
             paths.append(out)
         stage = 'releases/src-'+uuid.uuid4().hex[:12]
         remote(f'cd ~/as2_platform && test ! -e ros2_ws/src/fast_lio && mkdir {stage} || exit 1')
-        subprocess.run(['scp.exe','-q','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes',
+        subprocess.run(['scp.exe','-q',*wired_bind(),'-o','BatchMode=yes','-o','StrictHostKeyChecking=yes',
                         *paths,'as2-edu:as2_platform/'+stage+'/'],check=True)
         checks = ''.join(hashlib.sha256(p.read_bytes()).hexdigest()+'  '+p.name+'\n' for p in paths)
         remote(f"""
@@ -133,14 +145,30 @@ mv -T lio ../../ros2_ws/src/fast_lio
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action',choices=['inspect-sensors','install','status','rollback','record','idle','arm','arm-body','body','paced','pair','imu','cloud','lio-idle','stage-lio','build-lio','logs','replay'])
+    parser.add_argument('action',choices=['inspect-bridge','inspect-sensors','install','status','rollback','record','idle','arm','arm-body','body','paced','pair','imu','cloud','lio-idle','stage-lio','build-lio','logs','replay'])
     parser.add_argument('--bag')
     parser.add_argument('--seconds',type=int,default=30)
     a = parser.parse_args()
     if not 5 <= a.seconds <= (180 if a.action == 'replay' else 120):
         parser.error('duration must be 5..120 seconds (replay up to 180)')
     cd = 'cd ~/as2_platform\n'
-    if a.action == 'inspect-sensors':
+    if a.action == 'inspect-bridge':
+        remote("""id -un
+hostname
+uname -sm
+python3 --version
+ip -br -4 addr show up
+ip -4 route show default
+df -h "$HOME"
+free -m
+for f in /opt/ros/foxy/setup.bash ~/cyclonedds_ws/install/local_setup.bash \
+         ~/unitree_ros2/cyclonedds_ws/install/local_setup.bash ~/as2_platform/current/env.sh \
+         ~/piper_as2/.venv-dds310/bin/python ~/piper_as2/.cache/zenoh/dds-release/zenoh-bridge-dds; do
+    if test -r "$f"; then echo "found $f"; else echo "missing $f"; fi
+done
+systemctl --user is-active as2-sensors.service || true
+""")
+    elif a.action == 'inspect-sensors':
         remote((ROOT/'onboard'/'inspect-sensors.sh').read_text())
     elif a.action == 'install':
         deploy()
