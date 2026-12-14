@@ -3,3 +3,4 @@ unitree-webrtc-connect==2.4.1
 numpy>=2,<3
 python-dotenv>=1,<2
 ruamel.yaml==0.19.1
+simple-websocket==1.1.0

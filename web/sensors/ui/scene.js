@@ -46,17 +46,22 @@ export function viewport(id,eye,bg){
   return view
 }
 
+export function pointLayer(scene,size){
+  const geometry=new T.BufferGeometry()
+  const points=new T.Points(geometry,new T.PointsMaterial({size,sizeAttenuation:false,vertexColors:true}))
+  points.frustumCulled=false
+  scene.add(points)
+  return points
+}
+
 export function lidar() {
   const {dom,scene,camera,draw}=viewport('cloud',[3,-5,4],0x101d2f)
   const grid=new T.GridHelper(24,24,0x446281,0x233950)
   grid.rotation.x=Math.PI/2
   grid.position.z=-.31
   scene.add(grid,new T.AxesHelper(.45))
-  const geometry=new T.BufferGeometry()
-  const points=new T.Points(geometry,new T.PointsMaterial({size:2.2,sizeAttenuation:false,vertexColors:true}))
-  points.frustumCulled=false
+  const points=pointLayer(scene,2.2),geometry=points.geometry
   points.visible=false
-  scene.add(points)
   let data,cols,az=-1.08,el=.58,r=4.2
   const focus=new T.Vector3()
   function view(){

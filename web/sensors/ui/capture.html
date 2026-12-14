@@ -2,22 +2,17 @@
 <div class="right capture-head" id="previewHead"><span id="link">未连接</span><button id="connect" disabled>连接</button></div>
 <!--MAIN-->
 <section id="taskDesk" hidden>
-  <div class="ws-heading"><h2>机载采集</h2><strong id="taskPhase" role="status"></strong></div>
+  <div class="ws-heading"><h2>机载采集 · 无线建图</h2><strong id="taskPhase" role="status"></strong></div>
   <p id="taskNote"></p>
   <div class="taskMetrics">
     <div>已采集<b id="taskTime">—</b></div><div>点云帧数<b id="taskFrames">—</b></div>
-    <div>数据大小<b id="taskSize">—</b></div><div>机载可用<b id="taskFree">—</b></div>
+    <div>数据大小<b id="taskSize">—</b></div><div>地图点数<b id="taskFree">—</b></div>
   </div>
   <progress id="taskProgress" hidden max="1"></progress>
-  <fieldset id="taskSetup">
-    <label>停止方式<select id="taskType"><option value="manual">手动停止</option><option value="timer">定时停止</option></select></label>
-    <label><span id="taskLimit">最长时长（秒）</span><input id="taskSeconds" type="number" min="5" max="3600" value="600"></label>
-    <label><input type="checkbox" disabled checked>原始点云与 IMU</label>
-    <label><input type="checkbox" id="taskBody" checked>关节与运动状态</label>
-  </fieldset>
   <div class="taskActions">
-    <button id="taskStart" disabled>开始采集</button><button id="taskStop" hidden>停止并同步</button>
-    <button id="taskSync" hidden>同步到本机</button><a href="/?replay=latest#library">数据中心</a>
+    <button id="taskStart" disabled>开始采集</button><button id="taskStop" hidden>停止并建图</button>
+    <button id="browserLink" hidden>浏览器直连</button>
+    <button id="taskSync" hidden>同步到本机</button><a id="taskMap" hidden>查看地图</a><a id="taskConnect" href="{dashboard}/real" hidden>连接真机</a><a href="./?replay=latest#library">数据中心</a>
   </div>
   <small id="taskInfo"></small>
 </section>
@@ -34,7 +29,7 @@
 </div>
   </div>
   <div id="captureStage">
-    <div id="cameraPane" hidden><span id="cameraMsg">等待视频</span><section class="video" hidden id="video"><div class="bar"><h2>前置相机</h2><small>WebRTC</small></div><img id="picture" alt="实时视频"></section></div>
+    <div id="cameraPane" hidden><span id="cameraMsg">等待视频</span><section class="video" hidden id="video"><div class="bar"><h2>前置相机</h2><small>WebRTC</small></div><video id="picture" autoplay muted playsinline aria-label="实时视频"></video></section></div>
     {cloud}
     {twin}
   </div>
@@ -42,14 +37,10 @@
     <div class="ws-heading"><h2>采集配置</h2><button id="openSettings">连接详情</button></div>
     <div id="captureSource">
 <select id="source" aria-label="连接类型">
-<option value="bridge" selected>Zenoh Bridge</option>
 <option value="rtc">WebRTC</option>
-<optgroup label="备用与调试">
-<option value="onboard">机载桥接（有线 SSH）</option>
-<option value="wifi">CycloneDDS 无线</option>
+<option value="wifi" selected>CycloneDDS 无线</option>
 <option value="wired">CycloneDDS 有线</option>
-</optgroup></select>
-<label id="body-option" hidden><input type="checkbox" id="body-only"> 仅机身状态</label>
+</select>
 </div>
     <div class="reading-list">
       <div data-icon="scan">点云频率<b id="cloudHz">—</b></div>
@@ -64,13 +55,13 @@
 <button id="record" disabled>开始录制</button><button id="finish" disabled>结束并保存</button>
 </div>
       <div id="recordInfo">
-<div id="recStatus"></div><details id="recordDetails"><summary>本地数据集</summary><pre id="datasets"></pre><a class="action" href="/?replay=latest">本地回放</a></details>
+<div id="recStatus"></div><details id="recordDetails"><summary>本地数据集</summary><pre id="datasets"></pre><a class="action" href="./?replay=latest">本地回放</a></details>
 </div>
     </div>
     <div id="inspections">
       <button data-inspect="topics" data-icon="layers">通信与话题</button>
       <button data-inspect="telemetry" data-icon="joints">关节与传感器</button>
-      <a data-icon="data" href="/?replay=latest#library">数据中心</a>
+      <a data-icon="data" href="./?replay=latest#library">数据中心</a>
     </div>
   </aside>
   <div class="capture-foot">

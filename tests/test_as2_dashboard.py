@@ -2,6 +2,7 @@
 from http.client import HTTPConnection
 from html import unescape
 import json
+import re
 from pathlib import Path
 import sys
 from threading import Event, Thread
@@ -66,6 +67,17 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual(code, expected, (path, body))
         return body
 
+    def test_single_origin_sensor_boundary(self):
+        for path in ("/sensors/start", "/sensors/rtc", "/sensors/slam"):
+            self.request(path, {}, Origin="http://example.org", expected=403)
+        self.request("/sensors/unknown", expected=404)
+        self.assertEqual(self.http("/rtc", Origin="http://example.org")[0], 403)
+        self.request("/sensors/slam", {"action":"unknown"}, expected=409)
+        with patch("browser_rtc.network", return_value="wifi"):
+            result = self.request("/sensors/slam", {"action":"status"})
+            self.assertEqual(result["phase"], "offline")
+        self.assertFalse(self.sport.mock_calls)
+
     def live_status(self, **headers):
         return self.request("/live/status", {}, **headers)
 
@@ -74,7 +86,7 @@ class DashboardTest(unittest.TestCase):
 
     def wait_for_stop(self):
         deadline = time.monotonic() + 1
-        while not self.stop.StopMove.called and time.monotonic() < deadline:
+        while (not self.stop.StopMove.called or self.control._stop_required) and time.monotonic() < deadline:
             time.sleep(.01)
         self.stop.StopMove.assert_called_once()
 
@@ -83,133 +95,62 @@ class DashboardTest(unittest.TestCase):
         data = self.request("/live/enable", {})
         self.lease = data["lease"]
 
-    def test_experiment_modes_share_navigation_and_keep_all_controls(self):
-        from html.parser import HTMLParser
-
-        class Controls(HTMLParser):
-            def __init__(self):
-                super().__init__()
-                self.ids, self.keys, self.ops, self.links = [], set(), set(), set()
-
-            def handle_starttag(self, tag, attrs):
-                props = dict(attrs)
-                if "id" in props:
-                    self.ids.append(props["id"])
-                for attr, values in [("data-key", self.keys), ("data-op", self.ops), ("href", self.links)]:
-                    if attr in props:
-                        values.add(props[attr])
-
-        for path in ("/simulation", "/lab", "/simulation?mode=mujoco"):
+    def test_pages_share_navigation_but_isolate_controls(self):
+        pages = {
+            "/": "twin recentList",
+            "/real": ("live drive-stage stick-toggle rig-view sdk-panel camera-frame device-controls "
+                      "sport-rate low-rate joint-count sport-interruptions"),
+            "/simulation": "device-controls launch capture replay plan go cancel map world showLaser showCloud",
+            "/simulation?mode=mujoco": "robot trace jointFeedback viewpoint markers",
+            "/sensors/": "browserLink source connect record finish recTopics inspector cloud video twin",
+            "/sensors/?replay=latest": ("showMap showRecording libraryTemplate playbackTemplate "
+                                        "resourceSearch replayDiagnostics walkPanel"),
+        }
+        for path, controls in pages.items():
             with self.subTest(path=path):
-                body = self.request(path)
-                ui = Controls()
-                ui.feed(body.decode())
-                self.assertEqual(len(ui.ids), len(set(ui.ids)))
-                self.assertIn("/simulation?mode=mujoco", ui.links)
-                self.assertIn("/pointcloud", ui.links)
-                if "mujoco" in path:
-                    self.assertIn("/simulation#nav", ui.links)
-                    self.assertEqual(ui.ops, set("start resume slow pause step reset stop".split()))
-                    self.assertTrue({"robot", "trace", "jointFeedback", "viewpoint", "markers"} <= set(ui.ids))
-                    self.assertNotIn("launch", ui.ids)
-                else:
-                    self.assertEqual(ui.keys, set("QWEASD"))
-                    expected = ("manual auto experiment restart power launch pace gait stand down brake "
-                                "capture recent replay play segment seek leave rebuild goal yaw plan go cancel "
-                                "map world swapView flat space lens pick pan box plus minus fit layers clear "
-                                "showLaser showGlobal showLocal showTrail showCloud showFeedback angles "
-                                "speed spin travel sigma contacts clock")
-                    self.assertFalse(set(expected.split()) - set(ui.ids))
-                    self.assertFalse(ui.ops)
+                html = self.request(path).decode()
+                nav = html.split('<nav aria-label="平台导航">')[1].split('</nav>')[0]
+                self.assertEqual(nav.count('aria-current="page"'), 1)
+                titles = re.findall('>([^<>]+)</a>', nav)
+                self.assertEqual(titles, ['工作台', '真机控制', '感知采集', '地图导航', '仿真实验', '数据中心'])
+                ids = re.findall(' id="([^"]+)"', html)
+                self.assertEqual(len(ids), len(set(ids)))
+                self.assertFalse(set(controls.split()) - set(ids))
+                self.assertEqual("walkPanel" in ids, "replay" in path)
+                self.assertEqual("/drive-sticks.js" in html, path == "/real")
+                self.assertEqual("/live.js" in html, path == "/real")
+        capture = self.request("/sensors/").decode()
+        self.assertEqual(re.findall('data-view="([^"]+)"', capture), ["cloud", "camera", "robot"])
+        for source in ("wifi", "wired", "rtc"):
+            self.assertIn(f'value="{source}"', capture)
         self.assertIsNone(self.app.navigation.worker)
         self.assertIsNone(self.app.simulation.process)
+        self.assertFalse(self.sport.mock_calls)
+
+    def test_experiment_modes(self):
+        for path in ("/simulation", "/lab", "/simulation?mode=mujoco"):
+            html = self.request(path).decode()
+            self.assertIn('href="/pointcloud"', html)
+            self.assertIn('href="/simulation?mode=mujoco"', html)
+            if "mujoco" in path:
+                self.assertNotIn('id="launch"', html)
+                ops = set(re.findall('data-op="([^"]+)"', html))
+                self.assertEqual(ops, set("start resume slow pause step reset stop".split()))
+            else:
+                self.assertNotIn('data-op=', html)
+                self.assertEqual(set(re.findall('data-key="([^"]+)"', html)), set("QWEASD"))
 
     def test_pages_and_strict_simulation_separation(self):
-        for path in ["/live.js", "/dashboard.css", "/assets/as2-camera.js", "/pointcloud",
-                     "/pointcloud/viewer", "/assets/as2.js", "/viewer.js", "/cloud"]:
+        for path in ("/live.js", "/dashboard.css", "/assets/as2-camera.js", "/pointcloud",
+                     "/pointcloud/viewer", "/assets/as2.js", "/viewer.js", "/cloud", "/drive.css",
+                     "/drive.js", "/drive-twin.js", "/drive-sticks.js", "/workspace.css", "/workspace.js"):
             self.request(path)
-        self.assertNotIn(b'id="live"', self.request("/"))
-        real = self.request("/real")
-        self.assertNotIn(b'rail-folded', real)
-        self.assertRegex(real, b'class="platform-logo"[^>]+title="Unitree AS2"')
-        for slot, child in (("drive-tools-slot", "control-header-actions"),
-                            ("drive-state", "device-status"), ("keyboard-tray", "keyboard-scroll")):
-            self.assertRegex(real, f'id="{slot}"><[a-z]+ class="{child}"'.encode())
-            self.assertEqual(real.count(f'class="{child}"'.encode()), 1)
-        self.assertRegex(real, b'id="rail-toggle"[^>]*aria-expanded="true"')
-        for path in ("/drive.css", "/drive.js", "/drive-twin.js", "/drive-sticks.js"):
-            self.request(path)
-        for element in (b'id="drive-stage"', b'id="stick-toggle"', b'id="rig-view"', b'id="sdk-panel"'):
-            self.assertEqual(real.count(element), 1)
-        self.assertNotIn(b'/preview/', real)
-        simulation = self.request("/simulation")
-        self.assertNotIn(b'/drive-sticks.js', simulation)
-        for metric in (b'sport-rate', b'low-rate', b'joint-count', b'sport-interruptions'):
-            self.assertEqual(real.count(b'id="' + metric + b'"'), 1)
-        for removed in (b'id="sensor-status"', b'id="camera-timing"', b'id="camera-metrics"'):
-            self.assertNotIn(removed, real)
-        for element in (b'id="live"', b'id="camera-frame"', b'id="device-controls"', b'/assets/as2-camera.js'):
-            self.assertEqual(real.count(element), 1)
-        self.assertNotIn(b'id="camera-frame"', simulation)
-        self.request("/camera", expected=302)
+        for path in ("/walk", "/camera"):
+            self.request(path, expected=302)
         self.enable()
         self.request("/api/command/stand-up", {})
         self.assertEqual(self.request("/api/status")["state"]["fsm_id"], 2)
         self.assertEqual(self.live_status()["state"]["fsm_id"], 3)
-        self.assertFalse(self.sport.mock_calls)
-
-    def test_overview_and_navigation_are_read_only(self):
-        from as2_platform import sensor_page
-        home = self.request("/").decode()
-        self.assertIn('id="twin"', home)
-        self.assertIn('id="recentList"', home)
-        self.assertNotIn('/assets/as2.js', home)
-        self.assertNotIn('/live.js', home)
-        self.assertIn('id="device-controls"', self.request("/simulation").decode())
-        with patch("dashboard.body_snapshots", side_effect=AssertionError("unexpected diagnostic read")):
-            self.assertEqual(set(self.request('/api/overview')), {'recordings', 'sensors'})
-            self.assertIsNone(self.request('/api/overview/live')['mode'])
-        pages = [home, sensor_page(False).decode(), sensor_page(True).decode()]
-        for html in pages:
-            self.assertNotIn('id="snapshot"', html)
-            self.assertNotIn('机身快照', html)
-        pages.extend(self.request(url).decode() for url in ('/simulation', '/real', '/pointcloud', '/lab'))
-        for html in pages:
-            nav = html.split('<nav aria-label="平台导航">')[1].split('</nav>')[0]
-            self.assertEqual(nav.count('aria-current="page"'), 1)
-            self.assertEqual(nav.count('<a href='), 6)
-            self.assertNotIn('前置相机', nav)
-            self.assertNotIn('导航与遥操作', nav)
-            if html in pages[1:3]:
-                self.assertNotIn("只读", html)
-                self.assertIn('href="http://127.0.0.1:8765/real"', nav)
-                self.assertIn('href="http://127.0.0.1:8765/simulation"', nav)
-            for title in ('工作台', '真机控制', '感知采集', '地图导航', '仿真实验', '数据中心'):
-                self.assertEqual(nav.count(title + '</a>'), 1)
-            self.assertIn('?replay=latest', nav)
-            self.assertNotIn('<!--TWIN-->', html)
-        self.assertFalse(self.sport.mock_calls)
-
-    def test_capture_workspace_and_shared_routes(self):
-        from as2_platform import sensor_page
-        for path in ("/workspace.css", "/workspace.js"):
-            self.request(path)
-        capture = sensor_page(False).decode()
-        library = sensor_page(True).decode()
-        self.assertNotIn('id="captureDesk"', library)
-        self.assertNotIn('id="showLibrary"', capture)
-        self.assertIn('class="platform sensors-page capture"', capture)
-        self.assertIn('class="platform sensors-page replay"', library)
-        for key in ("cloud", "camera", "robot"):
-            self.assertEqual(capture.count(f'data-view="{key}"'), 1)
-        for key in ("source", "connect", "record", "finish", "recTopics", "inspector", "cloud", "video", "twin"):
-            self.assertEqual(capture.count(f'id="{key}"'), 1)
-        for source in ("wifi", "wired", "rtc", "bridge"):
-            self.assertIn(f'value="{source}"', capture)
-        self.assertIn('id="showLibrary"', library)
-        self.assertIn('/?replay=latest#library', capture)
-        self.assertIn('/?replay=latest#map', library)
-        self.assertNotIn('<!--MODE-->', capture + library)
         self.assertFalse(self.sport.mock_calls)
 
     def test_library_lists_completed_recordings_beyond_home_limit(self):
@@ -230,6 +171,8 @@ class DashboardTest(unittest.TestCase):
             self.assertEqual(all_items[0]['seconds'], 1.2)
 
     def test_overview_discards_expired_frames_without_touching_control(self):
+        self.assertEqual(set(self.request('/api/overview')), {'recordings', 'sensors'})
+        self.assertIsNone(self.request('/api/overview/live')['mode'])
         self.frame()
         self.low_callback({"data": {"motor_state": [{"q": 0.12}] * 12}})
         path = "/api/overview/live"
@@ -244,23 +187,6 @@ class DashboardTest(unittest.TestCase):
         self.assertIsNotNone(self.control.frame)
         self.conn.is_connected = False
         self.assertEqual(self.request(path), {"connected": False})
-        self.assertFalse(self.sport.mock_calls)
-
-    def test_map_workspace_belongs_to_local_replay_only(self):
-        from as2_platform import sensor_page
-        page = sensor_page(True).decode()
-        self.assertIn('<button id="showMap" aria-controls="walkPanel"', page)
-        self.assertIn('<button id="showRecording" aria-controls="recordingPanel"', page)
-        for name in ("libraryTemplate", "playbackTemplate", "resourceSearch", "replayDiagnostics"):
-            self.assertEqual(page.count(f'id="{name}"'), 1)
-            self.assertNotIn(f'id="{name}"'.encode(), sensor_page(False))
-        self.assertIn('id="walkPanel" hidden', page)
-        self.assertNotIn('<iframe', page)
-        for other in (sensor_page(False), self.request("/simulation")):
-            self.assertNotIn(b'walkPanel', other)
-            self.assertNotIn('真实地图'.encode(), other)
-        self.request("/walk", expected=302)
-        self.assertFalse(self.request('/api/state')['active'])
         self.assertFalse(self.sport.mock_calls)
 
     def test_navigation_routes_are_isolated(self):
@@ -399,7 +325,7 @@ class DashboardTest(unittest.TestCase):
         self.assertFalse(methods & sport)
         self.assertEqual(len(KEYS), len({entry[0] for entry in KEYS.values()}))
         voice = {m: v[0] for m, v in AUDIO.items()}
-        voice.update(PlayWavFile=1009, GetVuiMode=1007, SetVuiMode=1008, GetWakeupName=1011,
+        voice.update(PlayStream=1003, PlayWavFile=1009, GetVuiMode=1007, SetVuiMode=1008, GetWakeupName=1011,
                      SetWakeupName=1012, GetAsrEnable=1013, SetAsrEnable=1014,
                      GetOfflineVoiceEnable=1015, SetOfflineVoiceEnable=1016)
         self.assertEqual(set(KEYS) - sport, set(voice))
@@ -415,7 +341,7 @@ class DashboardTest(unittest.TestCase):
             "switch": {"enabled": 0}, "stance": {"enter": True}, "vui": {"mode": 2},
             "toggle": {"enabled": 1}, "wake": {"cn": "小宇"}, "wav": {"path": "/audio/test.wav"},
             "led": {"r": 12, "g": 20, "b": 40}, "volume": {"volume": 28},
-            "speech": {"speaker": 0, "text": "你好" * 52}, "pcm": bytes(640),
+            "speech": {"speaker": 0, "text": "你好" * 52}, "pcm": {"samples": 320},
         }
         for method, (_, _, kind, *modes) in KEYS.items():
             with self.subTest(method=method):
@@ -423,11 +349,6 @@ class DashboardTest(unittest.TestCase):
                 self.live_status()
                 self.shortcut(method, params.get(kind))
                 if method == "PlayStream":
-                    conn.add_track.assert_called_once()
-                    self.assertFalse(conn.sent)
-                    # The first stop discards local PCM. With an empty queue,
-                    # the later PlayStop shortcut reaches the native voice RPC.
-                    self.shortcut("PlayStop")
                     self.assertFalse(conn.sent)
                     continue
                 topic, packet = conn.sent.pop()
@@ -462,7 +383,7 @@ class DashboardTest(unittest.TestCase):
         self.shortcut("CallApi", expected=404)
         self.shortcut("SwitchJoystick", {"enabled": True}, expected=400)
         self.shortcut("SetVolume", {"volume": 101}, expected=400)
-        self.shortcut("PlayStream", b"x", expected=400)
+        self.shortcut("PlayStream", {"samples":480001}, expected=400)
         self.shortcut("PlayWavFile", {"path": "/test/../a.wav"}, expected=400)
         self.shortcut("LedControl", {"r": 0, "g": 0, "b": -1}, expected=400)
         self.frame(23)
@@ -706,38 +627,6 @@ class DashboardTest(unittest.TestCase):
         self.request("/live/escape", key, expected=409, **{"X-AS2-Input-Epoch":str(status["input_epoch"])})
         self.sport.Sit.assert_not_called()
 
-    def test_zenoh_diagnostics_are_independent_and_expire_without_replaying(self):
-        control = self.control
-        self.low_callback({"data": {"motor_state": [{"q": 0}]}})
-        pkt = dict(robot=self.conn.ip, age_ms=25, frames=38, tick=801,
-                   angles=[.1] * 12, imu={"quaternion": [1, 0, 0, 0], "rpy": [0, 0, 0]})
-        for bad in ({}, dict(pkt, age_ms=4000), dict(pkt, robot="192.168.1.10"),
-                    dict(pkt, imu={}), dict(pkt, angles=[None]*12)):
-            control.receive_bridge_low(time.monotonic(), bad)
-        self.assertEqual(control.snapshot()["lowstate"]["source"], "webrtc")
-        control.receive_bridge_low(time.monotonic(), pkt)
-        before = control.dds_low
-        control.receive_bridge_low(time.monotonic(), dict(pkt, frames=52))
-        self.assertEqual(before, control.dds_low)
-        control._sample_link(time.monotonic())
-        self.assertTrue(control.low_paused)
-        low = self.live_status()["lowstate"]
-        self.assertEqual((low["source"], low["frames"], low["joint_positions"]), ("zenoh", 38, 12))
-        self.assertEqual(low["joints_rad"], pkt["angles"])
-        self.assertFalse(low["paused"])
-        self.assertGreaterEqual(low["age_ms"], 25)
-        self.request("/live/enable", {}, expected=409)
-        self.frame()
-        control.dds_low = (before[0]-4, *before[1:])
-        control.low_retry_at = 0
-        control._sample_link(time.monotonic())
-        self.assertFalse(control.low_paused)
-        self.assertFalse(control.snapshot()["lowstate"]["fresh"])
-        self.bind_callbacks()
-        self.low_callback({"data": {"motor_state": [{"q": 0}]}})
-        self.assertEqual(control.snapshot()["lowstate"]["source"], "webrtc")
-        self.assertFalse(self.sport.mock_calls)
-
     def test_lowstate_has_independent_freshness_and_no_control_authority(self):
         initial = self.live_status()
         self.assertEqual(initial["lowstate"]["frames"], 0)
@@ -963,113 +852,69 @@ class DashboardTest(unittest.TestCase):
         self.sport.Move.assert_not_called()
         self.assertIsNone(self.control._current)
 
-    def test_steer_updates_one_live_jog_without_an_intermediate_stop(self):
+    def test_steer_keeps_speed_and_token_until_stop(self):
         self.enable()
         token = "steer-live-key"
-        turned = Event()
-        def move(vx, vy, yaw):
-            if (vx, vy, yaw) == (0, -0.08, 0):
-                turned.set()
-            return 0
-        self.sport.Move.side_effect = move
-        self.jog_forward("start", token)
-        data = dict(token=token, direction="right", revision=1)
-        self.request("/live/steer", data)
-        self.assertTrue(turned.wait(.3))
-        self.request("/live/steer", dict(data, direction="back"), expected=409)
-        self.jog_forward("renew", token, expected=409)
-        self.request("/live/api/jog/right", {"phase":"renew", "token":token})
-        self.stop.StopMove.assert_not_called()
-        self.request("/live/api/jog/right", {"phase":"stop", "token":token})
-        self.request("/live/steer", dict(data, revision=2), expected=409)
-        self.stop.StopMove.assert_called_once()
-        self.sport.Move.assert_called_with(0, -0.08, 0)
-
-    def test_speed_locked_to_token_through_renew_steer_and_stop(self):
-        self.enable()
         path = "/live/api/jog/forward"
-        combined = Event()
-        def move(vx, vy, yaw):
-            if (vx, vy, yaw) == (.30, 0, .55):
-                combined.set()
-            return 0
-        self.sport.Move.side_effect = move
-        token = "speed-normal"
         self.request(path, dict(token=token, phase="start", profile="normal"))
         self.sport.Move.assert_called_with(.30, 0, 0)
         self.request(path, dict(token=token, phase="renew", profile="brisk"), expected=400)
-        self.request(path, dict(token=token, phase="renew"))
-        self.request("/live/steer", dict(token=token, revision=1, direction="forward+turn-left"))
-        self.assertTrue(combined.wait(.3))
-        self.assertIn(self.http(path, dict(token=token, phase="stop"))[0], (200, 202))
-        self.sport.SpeedLevel.assert_not_called()
-        self.stop.StopMove.assert_called_once()
+        self.jog_forward("renew", token)
+        steps = [("right", (0, -.16, 0)), ("forward+turn-left", (.30, 0, .55)), ("forward", (.30, 0, 0))]
+        for revision, (direction, expected) in enumerate(steps, 1):
+            self.frame()
+            moved = Event()
 
-    def test_speed_allowlist_and_diagonal_limits(self):
+            def move(*velocity):
+                if velocity == expected:
+                    moved.set()
+                return 0
+
+            self.sport.Move.side_effect = move
+            data = dict(token=token, direction=direction, revision=revision)
+            self.request("/live/steer", data)
+            self.assertTrue(moved.wait(.3), direction)
+            self.request("/live/steer", dict(data, direction="back"), expected=409)
+            if direction != "forward":
+                self.jog_forward("renew", token, expected=409)
+            self.request("/live/api/jog/" + direction, dict(phase="renew", token=token))
+            self.stop.StopMove.assert_not_called()
+        self.assertIn(self.http(path, dict(token=token, phase="stop"))[0], (200, 202))
+        self.wait_for_stop()
+        self.request("/live/steer", dict(data, revision=4), expected=409)
+        self.sport.SpeedLevel.assert_not_called()
+
+    def test_jog_combination_and_speed_allowlists(self):
         from as2_control import DRIVE_SPEEDS
         self.enable()
-        path = "/live/api/jog/back+right+turn-right"
+        path = "/live/api/jog/"
+        diagonal = path + "back+right+turn-right"
+        invalid = ("forward+back", "left+right", "turn-left+turn-right", "left+left", "forward+sit")
+        for bad in invalid:
+            self.request(path + bad, dict(phase="start", token="invalid-key"), expected=404)
         for bad in (1, None, {}, [1, 2, 3], "turbo"):
-            self.request(path, dict(token="speed-brisk", phase="tap", profile=bad), expected=400)
+            self.request(diagonal, dict(token="speed-brisk", phase="tap", profile=bad), expected=400)
         self.sport.Move.assert_not_called()
         for name, (x, y, z) in DRIVE_SPEEDS.items():
-            for vx, vy, yaw in self.control.jog_profiles[name].values():
+            jogs = self.control.jog_profiles[name]
+            self.assertEqual(len(jogs), 26)
+            for vx, vy, yaw in jogs.values():
                 self.assertLessEqual((vx / x)**2 + (vy / y)**2, 1.000001)
                 self.assertLessEqual(abs(yaw), z)
-        self.request(path, dict(token="speed-brisk", phase="tap", profile="brisk"))
-        vx, vy, yaw = self.sport.Move.call_args.args
-        self.assertAlmostEqual(vx, -.48 / 2**.5)
-        self.assertAlmostEqual(vy, -.24 / 2**.5)
-        self.assertEqual(yaw, -.85)
-        self.http(path, dict(token="speed-brisk", phase="stop"))
-
-    def test_steer_combines_forward_and_yaw_then_resumes_forward(self):
-        self.enable()
-        combined, straight = Event(), Event()
-
-        def move(vx, vy, yaw):
-            if (vx, vy, yaw) == (.12, 0, .25):
-                combined.set()
-            elif combined.is_set() and (vx, vy, yaw) == (.12, 0, 0):
-                straight.set()
-            return 0
-
-        self.sport.Move.side_effect = move
-        token = "combined-key"
-        path = "/live/api/jog/forward"
-        self.jog_forward("start", token)
-        data = dict(token=token, direction="forward+turn-left", revision=1)
-        self.request("/live/steer", data)
-        self.assertTrue(combined.wait(.3))
-        self.request(path + "+turn-left", dict(phase="renew", token=token))
-        self.frame()
-        self.request("/live/steer", dict(data, direction="forward", revision=2))
-        self.assertTrue(straight.wait(.3))
-        self.request("/live/steer", data, expected=409)
-        self.stop.StopMove.assert_not_called()
-        self.assertIn(self.http(path, dict(phase="stop", token=token))[0], (200, 202))
-        self.request("/live/steer", dict(data, revision=3), expected=409)
-        self.stop.StopMove.assert_called_once()
-
-    def test_combination_whitelist_and_speed_limits(self):
-        self.assertEqual(len(self.control.jogs), 26)
-        for vx, vy, yaw in self.control.jogs.values():
-            self.assertLessEqual((vx / .12)**2 + (vy / .08)**2, 1.000001)
-            self.assertLessEqual(abs(yaw), .25)
-        self.enable()
-        token = "diagonal-key"
-        path = "/live/api/jog/"
-        for bad in ("forward+back", "left+right", "turn-left+turn-right", "left+left", "forward+sit"):
-            self.request(path + bad, dict(phase="start", token=token), expected=404)
-        self.sport.Move.assert_not_called()
-        self.request(path + "back+right+turn-right", dict(phase="start", token=token))
-        vx, vy, yaw = self.sport.Move.call_args.args
-        self.assertAlmostEqual(vx, -.12 / 2**.5)
-        self.assertAlmostEqual(vy, -.08 / 2**.5)
-        self.assertEqual(yaw, -.25)
-        for bad in ("forward+back", "left+left", "turn-left+turn-right"):
-            self.request("/live/steer", dict(token=token, direction=bad, revision=1), expected=409)
-        self.assertIn(self.http(path + "stop", dict(phase="stop", token=token))[0], (200, 202))
+        for profile, x, y, z in (({}, .12, .08, .25), ({"profile":"brisk"}, .48, .24, .85)):
+            token = "speed-" + profile.get("profile", "default")
+            self.request(diagonal, dict(token=token, phase="start", **profile))
+            vx, vy, yaw = self.sport.Move.call_args.args
+            self.assertAlmostEqual(vx, -x / 2**.5)
+            self.assertAlmostEqual(vy, -y / 2**.5)
+            self.assertEqual(yaw, -z)
+            for bad in invalid:
+                self.request("/live/steer", dict(token=token, direction=bad, revision=1), expected=409)
+            status, _ = self.http(path + "stop", dict(phase="stop", token=token))
+            if status == 202:
+                self.control._stop_job.result(timeout=1)
+            else:
+                self.assertEqual(status, 200)
 
     def test_steer_rejects_foreign_expired_or_stale_input(self):
         self.enable()
@@ -1117,24 +962,22 @@ class DashboardTest(unittest.TestCase):
         self.jog_forward("renew", token, expected=409, **headers)
         self.jog_forward("start", "newpress123", **headers)
 
-    def test_preview_and_motion_recover_independently_after_feedback_gap(self):
+    def test_feedback_gap_is_counted_once_across_recovery(self):
         now = 10.0
-        with patch("as2_live.monotonic", lambda: now), patch("as2_video.monotonic", lambda: now):
+        with patch("as2_live.monotonic", lambda: now), patch("as2_feedback.monotonic", lambda: now):
             self.enable()
-            now += .4
-            status = self.live_status()
-            self.assertEqual(status["timing"]["video_fps_limit"], 5)
-            self.assertTrue(status["armed"])
-            now += .9
-            status = self.live_status()
-            self.assertEqual(status["timing"]["video_fps_limit"], 5)
-            self.assertTrue(status["paused"])
-            self.frame()
-            status = self.live_status()
-            self.assertEqual(status["timing"]["sport_gap_ms"], 1300)
-            self.assertEqual(status["timing"]["video_fps_limit"], 5)
-            self.assertTrue(status["armed"])
-            self.assertEqual(status["input_epoch"], 1)
+            for count in (1, 2):
+                now += 1.3
+                status = self.live_status()
+                self.assertTrue(status["paused"])
+                self.assertEqual(status["timing"]["interruptions_60s"], count)
+                self.frame()
+                status = self.live_status()
+                self.assertEqual(status["timing"]["sport_gap_ms"], 1300)
+                self.assertEqual(status["timing"]["sport_interruptions"], count)
+                self.assertEqual(status["timing"]["reduced"], count == 2)
+                self.assertTrue(status["armed"])
+                self.assertEqual(status["input_epoch"], count)
             self.assertFalse(self.sport.mock_calls)
 
     def test_heartbeat_failure_is_distinct_from_a_sport_gap(self):
@@ -1214,10 +1057,7 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual(passive["allowed"], ["stop"])
         self.assertEqual(self.control.until, 0)
         self.jog_forward("start", "late-key", expected=403)
-        deadline = time.monotonic() + 1
-        while self.control._stop_required and time.monotonic() < deadline:
-            time.sleep(.01)
-        self.stop.StopMove.assert_called_once()
+        self.wait_for_stop()
         self.frame()
         status = self.live_status(**{"X-AS2-Reset-Input":"1"})
         self.assertTrue(status["armed"])
@@ -1248,26 +1088,6 @@ class DashboardTest(unittest.TestCase):
         self.assertTrue(data["armed"])
         self.assertIn("forward", data["allowed"])
 
-    def test_stop_waits_for_delayed_webrtc_reply_after_release(self):
-        self.enable()
-        token = "delayed-stop"
-        self.jog_forward("start", token)
-
-        def delayed_reply():
-            pending = self.control.snapshot(self.lease)
-            self.assertEqual(pending["warning"], "正在停止移动")
-            self.assertEqual(pending["allowed"], ["stop"])
-            self.assertIsNone(self.control._current)
-            # Model an 800 ms reply using the actual timeout given to the SDK.
-            return 0 if self.stop.SetTimeout.call_args.args[0] >= .8 else 3104
-
-        self.stop.StopMove.side_effect = delayed_reply
-        result = self.jog_forward("stop", token)
-        self.assertTrue(result["acknowledged"])
-        self.stop.SetTimeout.assert_called_with(1.0)
-        self.stop.StopMove.assert_called_once()
-        self.assertFalse(self.control.snapshot(self.lease)["warning"])
-
     def test_slow_stop_runs_once_in_background_without_replaying_keys(self):
         self.enable()
         self.jog_forward("start", "first-key")
@@ -1287,6 +1107,9 @@ class DashboardTest(unittest.TestCase):
             self.frame()
             pending = self.live_status()
             self.assertTrue(pending["armed"] and pending["stop_pending"])
+            self.assertEqual(pending["warning"], "正在停止移动")
+            self.assertIsNone(self.control._current)
+            self.stop.SetTimeout.assert_called_with(1.0)
             self.assertEqual(pending["allowed"], ["stop"])
             fresh = {"X-AS2-Input-Epoch":str(pending["input_epoch"])}
             self.jog_forward("start", "second-key", expected=409, **fresh)
@@ -1296,7 +1119,8 @@ class DashboardTest(unittest.TestCase):
         finally:
             release.set()
         job.result(timeout=1)
-        self.assertFalse(self.control.snapshot(self.lease)["stop_pending"])
+        complete = self.control.snapshot(self.lease)
+        self.assertFalse(complete["stop_pending"] or complete["warning"])
         self.jog_forward("renew", "first-key", expected=409, **fresh)
         self.sport.Move.assert_called_once()
         self.stop.StopMove.assert_called_once()
@@ -1386,11 +1210,9 @@ class DashboardTest(unittest.TestCase):
         self.conn.next_request_id.return_value = 42
         self.conn.request = AsyncMock(return_value={"data": {"header": {
             "identity": {"id": 42, "api_id": 1007}, "status": {"code": 0}}}})
-        with patch("webrtc_server.check_signaling"), patch("webrtc_server.RobotConnection",
-                return_value=self.conn), patch("webrtc_server.VideoClient"), \
-                patch("as2_live.SportClient") as diagnostic:
+        with patch("webrtc_server.VideoClient"), patch("as2_live.SportClient") as diagnostic:
             diagnostic.return_value.GetState.return_value = (3104, None)
-            self.request("/connect", {"target": self.conn.ip, "key": "f"*32})
+            self.app.session.attach(self.conn)
             self.bind_callbacks()
             self.enable()
             self.conn.request.assert_not_called()
@@ -1404,19 +1226,32 @@ class DashboardTest(unittest.TestCase):
             self.assertAlmostEqual(timeout, MAX_AGE)
             self.conn.publish_request_noreply.assert_not_called()
 
-    @patch("as2_live.service_summary", return_value="ai_sport 运行中")
-    def test_full_connect_without_using_a_robot(self, summary):
+    def test_browser_session_single_owner_and_cleanup(self):
+        from simple_websocket import Client
+        class LocalClient(Client):
+            def handshake(self):
+                # simple-websocket omits the non-default port from Host.
+                self.host += f":{self.port}"
+                super().handshake()
         self.app.session.close()
-        self.assertEqual(self.live_status(), {"connected": False})
-        with patch("webrtc_server.check_signaling"), patch("webrtc_server.RobotConnection",
-                return_value=self.conn), patch("webrtc_server.SportClient", return_value=self.sport), \
-                patch("webrtc_server.VideoClient"), \
-                patch("as2_live.SportClient") as diagnostic:
-            diagnostic.return_value.GetState.return_value = (3104, None)
-            response = self.request("/connect", {"target": self.conn.ip, "key": "f"*32})
-            self.assertTrue(response["connected"])
-            self.assertFalse(response["armed"])
-            self.assertNotIn("f"*32, str(response))
-            self.assertEqual(self.request("/disconnect", {}), {"connected": False})
-            self.sport.Move.assert_not_called()
-            self.stop.StopMove.assert_not_called()
+        url = self.origin.replace("http:", "ws:") + "/rtc"
+        with patch("browser_rtc.answer", return_value=dict(ip=self.conn.ip, answer={})):
+            ws = LocalClient.connect(url, headers={"Origin": self.origin})
+            try:
+                ws.send("{}")
+                self.assertEqual(json.loads(ws.receive(2))["ip"], self.conn.ip)
+                ws.send('{"challenge":"test"}')
+                self.assertIn("response", json.loads(ws.receive(2)))
+                ws.send('{"validated":true}')
+                self.assertTrue(json.loads(ws.receive(2))["connected"])
+                self.assertFalse(self.live_status()["armed"])
+                second = LocalClient.connect(url, headers={"Origin": self.origin})
+                self.assertIn("error", json.loads(second.receive(2)))
+                self.assertTrue(self.live_status()["connected"])
+            finally:
+                ws.close()
+            for _ in range(50):
+                if not self.live_status()["connected"]:
+                    return
+                time.sleep(.02)
+            self.fail("session remained connected")

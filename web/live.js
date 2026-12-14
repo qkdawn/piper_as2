@@ -63,7 +63,7 @@ window.as2Live = (() => {
     const device = data.connected && data.ip
     const source = device && !low?.paused && device + '/' + (low?.source || 'webrtc')
     el('sport-rate').textContent = sportRate(data.sport_frames, data.age_ms, device, data.age_ms > 650)
-    el('low-source').title = low?.source === 'zenoh' ? 'Zenoh' : 'WebRTC'
+    el('low-source').title = 'WebRTC'
     el('low-rate').textContent = lowRate(low?.frames, low?.age_ms, source, !low?.fresh)
     const gaps = data.timing?.interruptions_60s
     el('sport-interruptions').textContent = data.connected && Number.isFinite(gaps) ? gaps + ' 次' : '—'
@@ -223,7 +223,8 @@ window.as2Live = (() => {
           body.key = el('key').value
           el('key').value = ''
         }
-        const data = await post('/' + action, body, 35000)
+        const data = action === 'connect' ? await window.as2RTC.connect(body) : await post('/' + action, body, 35000)
+        if (action === 'disconnect') window.as2RTC.close()
         if (data.ip) el('target').value = data.ip
         if (action === 'check') feedback = data.ip + ' 已响应'
         else {

@@ -1,8 +1,8 @@
 """AS2 keyboard console. Simulation and live traffic use distinct URL namespaces."""
 import argparse
 from html import escape
-from as2_shortcuts import KEYS, MAX_PCM
-from as2_platform import NAV_FILES, SENSORS, WORKSPACE, assets, model, navigation, recent_recordings
+from as2_shortcuts import KEYS
+from as2_platform import NAV_FILES, SENSORS, SENSOR_FILES, sensor_page, pcd_loader, WORKSPACE, assets, model, navigation, recent_recordings
 from as2_snapshots import body_snapshots
 from ipaddress import IPv4Address
 import json
@@ -10,7 +10,6 @@ import os
 import time
 from urllib.parse import parse_qs
 
-from as2_camera import CAMERA_FRAME
 from as2_control import DRIVE_SPEEDS, POSE_PROFILES, Control
 from as2_demo import SimulatedSport, sample_cloud
 from simulation.manager import Simulation
@@ -24,8 +23,9 @@ from server import ControlHandler, TOKEN
 VIEWER = WEB_DIR.parent / "script" / "pointcloud"
 STATIC = {
     **ASSETS, **WORKSPACE,
+    **{SENSORS + path: file for path, file in SENSOR_FILES.items()},
     "/as2/rig.json": (WORKSPACE["/as2/rig.json"][0], "application/json"),
-    **assets(WEB_DIR, "dashboard.css live.js shortcuts.js drive.css drive.js drive-twin.js "
+    **assets(WEB_DIR, "dashboard.css rtc.js live.js shortcuts.js drive.css drive.js drive-twin.js "
                       "drive-sticks.js physics.js physics.css overview.js"),
     **assets(WEB_DIR / "navigation", NAV_FILES, "/nav/"),
     "/lab.js": ("lab/ui.js", JAVASCRIPT),
@@ -69,7 +69,7 @@ def page(path, default_ip, source, *, physics=False):
                                speeds=escape(json.dumps(DRIVE_SPEEDS)), poses=escape(json.dumps(POSE_PROFILES)),
                                bindings=escape(json.dumps(KEYS, ensure_ascii=False)))
         assets = ('<link rel="stylesheet" href="/drive.css">'
-                  '<script defer src="/live.js"></script><script defer src="/shortcuts.js"></script>'
+                  '<script defer src="/rtc.js"></script><script defer src="/live.js"></script><script defer src="/shortcuts.js"></script>'
                   '<script defer src="/drive-sticks.js"></script><script defer src="/drive.js"></script>')
         assets += '<script defer src="/assets/as2.js"></script>'
     else:
@@ -108,6 +108,33 @@ class DashboardHandler(ControlHandler):
         return data
 
     def get(self, path):
+        if path == "/real" and self.headers.get("Sec-Fetch-Dest") == "document":
+            shell = ('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
+                     '<link rel="stylesheet" href="/dashboard.css"><script defer src="/rtc.js"></script>'
+                     '<iframe data-workbench title="AS2"></iframe>')
+            return self.reply(200, shell.encode(), HTML)
+        if self.headers.get("Sec-Fetch-Dest") == "iframe":
+            self.page_headers = {k:v.replace("frame-ancestors 'none'", "frame-ancestors 'self'")
+                                 for k,v in self.page_headers.items()}
+        if path == "/rtc":
+            from browser_rtc import handle
+            return handle(self)
+        if path == SENSORS + "/PCDLoader.js":
+            return self.reply(200, pcd_loader(), JAVASCRIPT)
+        if path == SENSORS:
+            return self.redirect(SENSORS + "/")
+        if path == SENSORS + "/":
+            self.page_headers = {**self.page_headers, "Content-Security-Policy":
+                "default-src 'self'; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; "
+                "frame-ancestors 'self'; base-uri 'none'; form-action 'none'"}
+            replay = bool(parse_qs(self.url.query).get("replay"))
+            return self.reply(200, sensor_page(replay, standalone=False), HTML)
+        if path.startswith(SENSORS + "/walk/"):
+            from walk import asset
+            status, kind, body = asset(path[len(SENSORS):])
+            return self.reply(status, body, kind)
+        if path.startswith(SENSORS + "/"):
+            return self.sensor_request(path[len(SENSORS):])
         if path in ("/walk", "/walk/", CAMERA_PAGE):
             target = "/real#live-camera" if path == CAMERA_PAGE else SENSORS + "/?replay=latest#map"
             return self.redirect(target)
@@ -117,13 +144,6 @@ class DashboardHandler(ControlHandler):
             return self.reply(200, content, HTML)
         if path == "/as2/model.bin":
             return self.reply(200, model(), "application/octet-stream")
-        if path == CAMERA_FRAME:
-            session = self.server.session
-            camera = session.preview
-            if not camera or not camera.conn.is_connected:
-                return self.json(503, {"error": "请先在真机控制页连接 AS2"})
-            self.page_headers = {**self.page_headers, "X-Camera-Source": "VideoStream"}
-            return self.camera_frame(camera)
         if path == POINTCLOUD_VIEWER:
             self.page_headers = {"Content-Security-Policy":
                                  "default-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'self'"}
@@ -148,22 +168,73 @@ class DashboardHandler(ControlHandler):
             return self.reply(204, b"", "image/x-icon")
         self.json(404, {})
 
+    def sensor_request(self, route):
+        # Only the data endpoints cross into the isolated DDS Python environment.
+        from http.client import HTTPConnection, HTTPException
+        reads = {"/state", "/cloud", "/replay", "/replay-cloud", "/library",
+                 "/library/preview", "/maps/list", "/maps/status", "/maps/grid", "/maps/cloud", "/maps/export"}
+        writes = {"/rtc", "/start", "/stop", "/select", "/record", "/finish", "/maps/action"}
+        if route not in (reads if self.command == "GET" else writes):
+            return self.not_found()
+        port = self.server.sensor_port
+        conn = HTTPConnection("127.0.0.1", port, timeout=15)
+        try:
+            body = None
+            if self.command == "POST":
+                try:
+                    data = self.json_body(524288 if route == "/rtc" else 1024)
+                    if route == "/rtc":
+                        peer = self.server.session.conn
+                        if not isinstance(data, dict) or not peer or not peer.is_connected:
+                            return self.json(409, {"error": "浏览器未连接"})
+                        data.update(robot=peer.ip, local=peer.source)
+                    body = json.dumps(data).encode()
+                except ValueError:
+                    return self.json(400, {"error": "无效采集请求"})
+            conn.request(self.command, self.path[len(SENSORS):], body,
+                         {"Origin": f"http://127.0.0.1:{port}", "Content-Type": "application/json"})
+            res = conn.getresponse()
+            headers = {k:res.getheader(k) for k in ("X-Topic","X-Sequence","X-Columns","X-Valid-Points",
+                                           "Content-Disposition") if res.getheader(k)}
+            return self.reply(res.status, res.read(), res.getheader("Content-Type"), headers)
+        except (HTTPException, OSError):
+            return self.json(503, {"error": "采集服务不可用，请检查本机数据服务"})
+        finally:
+            conn.close()
+
     def do_POST(self):
         if self.path == "/api/control":
             return navigation_post(self)
         if self.headers.get("Transfer-Encoding") or len(self.headers.get_all("Content-Length", [])) > 1:
             return self.json(400, {"error": "无效请求"})
+        if not self.same_origin():
+            try:
+                self.control_body(524288 if self.path == "/sensors/rtc" else 2048)
+            except (TimeoutError, ValueError):
+                pass
+            return self.json(403, {"error": "仅允许本机控制台操作"})
+        if self.path == "/sensors/slam":
+            from browser_rtc import network
+            try:
+                data = self.json_body(1024)
+                if not isinstance(data, dict) or data.get("action") not in ("start","stop","sync","status"):
+                    raise ValueError("无效建图请求")
+                wifi = network(self.server.sensor_port, check_idle=data["action"] == "start")
+                return self.json(200, self.server.session.map_action(data["action"], wifi))
+            except (ValueError, RuntimeError) as exc:
+                return self.json(409, {"error": str(exc)[:120]})
+            except (OSError, KeyError):
+                return self.json(503, {"error": "采集服务不可用"})
         # Closing with unread POST bytes can reset a loopback connection on Windows.
         if self.path.startswith(("/api/", "/live/")):
             try:
-                limit = (MAX_PCM if self.path == "/live/api/shortcut/PlayStream" else
-                         2048 if self.path.startswith("/live/api/shortcut/") else 256)
+                limit = 2048 if self.path.startswith("/live/api/shortcut/") else 256
                 self.control_body(limit)
             except (TimeoutError, ValueError):
                 return self.json(400, {"error": "无效控制请求"})
-        if not self.same_origin():
-            return self.json(403, {"error": "仅允许本机控制台操作"})
         try:
+            if self.path.startswith(SENSORS + "/"):
+                return self.sensor_request(self.path[len(SENSORS):])
             return self.dispatch_post()
         except InvalidPayload as exc:
             return self.json(400, {"error": str(exc)})
@@ -229,12 +300,7 @@ class DashboardHandler(ControlHandler):
                 return self.json(404, {"error": "未知快捷键"})
             if self.headers.get("X-AS2-Confirm") != method:
                 return self.json(403, {"error": "请确认本次快捷键操作"})
-            if method == "PlayStream":
-                if self.headers.get_content_type() != "application/octet-stream":
-                    raise InvalidPayload("无效快捷键参数")
-                data = self.control_body()
-            else:
-                data = self.payload("无效快捷键参数")
+            data = self.payload("无效快捷键参数")
             return self.json(*control.shortcut(method, data, permit))
         from as2_live import request_lease
         marker = request_lease.set(permit)
@@ -247,6 +313,8 @@ class DashboardHandler(ControlHandler):
 
 
 class Dashboard(Console):
+    sensor_port = 8780
+
     def configure(self, ip, source):
         from as2_live import LiveSession
         from webrtc_server import close_session
@@ -274,7 +342,6 @@ def main():
     args = parser.parse_args()
     os.environ["NO_PROXY"] = "*"
     with make_server(args.port, str(args.ip or ""), str(args.source or "")) as server:
-        server.session.use_bridge = True
         server.serve("AS2 dashboard")
 
 

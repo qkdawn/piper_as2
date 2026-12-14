@@ -2,7 +2,6 @@
 
 import argparse
 import base64
-from contextlib import suppress
 from http.client import HTTPConnection, HTTPException
 from ipaddress import IPv4Address
 import json
@@ -12,16 +11,12 @@ import socket
 from threading import Lock
 from time import monotonic
 
-from unitree_webrtc_connect import (
-    AesKeyRejectedError, AesKeyRequiredError, LocalSignalingPortError, RobotBusyError,
-    discover_ip_sn,
-)
-from as2_webrtc.lan import RobotConnection, local_address
+from unitree_webrtc_connect import discover_ip_sn
 from unitree_webrtc_connect.multicast_scanner import FAMILY_GROUPS, MULTICAST_PORT, RECV_PORT
 from unitree_webrtc_sdk.as2.video.video_client import VideoClient
 
 from as2_camera import Camera, CameraUnavailable
-from as2_config import LAN, key_for_ip
+from as2_config import LAN
 from as2_motion import service_summary
 from as2_page import ASSETS, HTML, JAVASCRIPT, WEB_DIR
 from as2_webrtc import SportClient
@@ -100,7 +95,7 @@ def check_signaling(ip):
 
 
 class Session:
-    prefer_control_lan = False
+    connecting = False
 
     def __init__(self):
         self.lock = Lock()
@@ -112,38 +107,14 @@ class Session:
         if conn:
             conn.close()
 
-    def connect(self, target, key, source=""):
-        if self.conn and self.conn.is_connected:
-            raise InputError("请先断开当前连接。")
-        ip = robot_address(target, source)
-        key = key or key_for_ip(ip)
-        if not re.fullmatch(r"[a-fA-F0-9]{32}", key):
-            raise InputError("请输入 32 位十六进制密钥，或核对 .env 中的设备 IP 和密钥。")
-        self.close()
-        check_signaling(ip)
-        conn = RobotConnection(ip=ip, method="LocalSTA", robot="As2", aes_key=key)
-        if self.prefer_control_lan:
-            conn.prefer_control_lan = True
-            try:
-                conn.control_source = local_address(ip, source)
-            except (ValueError, OSError):
-                if source:
-                    raise InputError("请核对真机控制使用的本机 IPv4。") from None
-        try:
-            conn.connect()
-            if not conn.is_connected:
-                raise ConnectionError()
-            sport = SportClient(connection=conn)
-            sport.SetTimeout(2)
-            sport.Init()
-            video = VideoClient(connection=conn)
-            video.SetTimeout(2)
-            video.Init()
-        except Exception:
-            with suppress(Exception):
-                conn.close()
-            raise
-        self.conn, self.sport = conn, sport
+    def attach(self, conn):
+        self.conn = conn
+        self.sport = SportClient(connection=conn)
+        self.sport.SetTimeout(2)
+        self.sport.Init()
+        video = VideoClient(connection=conn)
+        video.SetTimeout(2)
+        video.Init()
         self.camera = Camera("webrtc", client_factory=lambda _: video)
 
     def status(self):
@@ -163,7 +134,7 @@ class Session:
 
 def connection_post(req):
     """Connection API after the hosting service has checked Host and Origin."""
-    if req.path not in ("/check", "/connect", "/disconnect", "/status", "/snapshot"):
+    if req.path not in ("/check", "/disconnect", "/status", "/snapshot"):
         return req.json(404, {})
     session = req.server.session
     try:
@@ -181,9 +152,7 @@ def connection_post(req):
             ip = robot_address(target, source)
             check_signaling(ip)
             return req.json(200, {"ip": ip})
-        if req.path == "/connect":
-            session.connect(target, payload.get("key", "").strip(), source)
-        elif req.path == "/disconnect":
+        if req.path == "/disconnect":
             session.close()
         elif req.path == "/snapshot":
             if not session.conn or not session.conn.is_connected:
@@ -192,12 +161,6 @@ def connection_post(req):
         req.json(200, session.status())
     except (InputError, CameraUnavailable) as error:
         req.json(400, {"error": str(error)})
-    except (AesKeyRejectedError, AesKeyRequiredError):
-        req.json(401, {"error": "密钥验证失败，请核对设备及 AES 密钥。"})
-    except LocalSignalingPortError:
-        req.json(502, {"error": "无法到达机械狗。请核对 IP，并确认路由器允许设备间通信。"})
-    except RobotBusyError:
-        req.json(409, {"error": "设备繁忙，请退出其他控制客户端后重试。"})
     except Exception:
         req.json(502, {"error": "WebRTC 通信失败，请检查网络和设备状态后重试。"})
     finally:
@@ -207,6 +170,7 @@ def connection_post(req):
 class WebRTCHandler(LocalHandler):
     response_headers = CONNECTION_HEADERS
     files = {
+        "/rtc.js": ("rtc.js", JAVASCRIPT),
         "/webrtc.js": ("webrtc.js", JAVASCRIPT),
         "/webrtc.css": ("webrtc.css", "text/css"),
         **{key: ASSETS[key] for key in ("/assets/sidebar.css", "/assets/as2.css")},
@@ -218,6 +182,9 @@ class WebRTCHandler(LocalHandler):
         return connection_post(self)
 
     def get(self, path):
+        if path == "/rtc":
+            from browser_rtc import handle
+            return handle(self)
         if path == "/":
             sn = os.getenv("UNITREE_SERIAL_NUMBER", "")
             if not re.fullmatch(r"[A-Za-z0-9_-]{6,64}", sn):
@@ -232,7 +199,7 @@ class WebRTCHandler(LocalHandler):
             page = (WEB_DIR / "index.html").read_text(encoding="utf-8").format(
                 control_url="/", tabs='<a href="/" aria-current="page">局域网连接</a>',
                 content=content,
-                script='<link rel="stylesheet" href="/webrtc.css"><script defer src="/webrtc.js"></script>',
+                script='<link rel="stylesheet" href="/webrtc.css"><script defer src="/rtc.js"></script><script defer src="/webrtc.js"></script>',
             )
             page = page.replace("机械狗控制", "WebRTC").replace("设备配置与测试", "AS2 真机连接")
             return self.reply(200, page.encode(), HTML)

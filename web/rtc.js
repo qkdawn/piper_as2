@@ -1,0 +1,173 @@
+// The top-level tab owns ICE and media. Embedded workbench pages borrow the session.
+;(() => {
+  if (window !== parent && parent.as2RTC) {
+    window.as2RTC = parent.as2RTC
+    return
+  }
+  let current
+  const host = document.querySelector('iframe[data-workbench]')
+  if (host) {
+    host.onload = () => {
+      const page = host.contentWindow
+      const sync = () => {
+        history.replaceState(null, '', page.location.href)
+        document.title = page.document.title
+      }
+      page.addEventListener('hashchange', sync)
+      sync()
+    }
+    host.src = location.href
+  }
+
+  function connect(options = {}) {
+    if (current) return Promise.reject(Error('请先断开当前连接'))
+    return new Promise((resolve, reject) => {
+      const pc = new RTCPeerConnection({iceServers: [], bundlePolicy: 'max-bundle'})
+      const channel = pc.createDataChannel('data')
+      const audio = pc.addTransceiver('audio', {direction:'sendrecv'})
+      pc.addTransceiver('video', {direction: 'recvonly'})
+      const ws = new WebSocket('ws://' + location.host + '/rtc')
+      const stream = new MediaStream()
+      const listeners = new Map(), sdk = new Set()
+      const timer = setTimeout(() => close('设备握手超时'), 30000)
+      let heartbeat, last, ready = false, context, output, next = 0, warm = 0
+      const playing = new Set()
+      function stopAudio() {
+        for (const node of playing) node.stop()
+        playing.clear()
+        next = warm
+      }
+      async function play(buffer) {
+        if (!['sendrecv','sendonly'].includes(audio.currentDirection)) throw Error('设备未接受音频')
+        if (!context) {
+          context = new AudioContext()
+          output = context.createMediaStreamDestination()
+          await audio.sender.replaceTrack(output.stream.getAudioTracks()[0])
+          next = warm = context.currentTime + 9
+        }
+        await context.resume()
+        if (current?.close !== close) throw Error("连接已断开")
+        const start = Math.max(next, context.currentTime)
+        if (start + buffer.duration - Math.max(warm,context.currentTime) > 30) throw Error('音频队列已满')
+        const node = context.createBufferSource()
+        node.buffer = buffer
+        node.connect(output)
+        node.onended = () => playing.delete(node)
+        playing.add(node)
+        node.start(start)
+        next = start + buffer.duration
+      }
+      current = {close, play, stopAudio, stream, listeners, sdk, send, get ready() { return ready }}
+      function close(reason) {
+        if (current?.close !== close) return
+        current = null
+        clearTimeout(timer)
+        clearInterval(heartbeat)
+        stopAudio()
+        context?.close()
+        pc.close()
+        ws.close()
+        reject(Error(reason || '连接已断开'))
+      }
+      const fail = e => close(e.message || '浏览器通信中断')
+      const post = data => ws.send(JSON.stringify(data))
+      function send(frame) {
+        if (channel.readyState !== 'open' || channel.bufferedAmount > 131072) return close('数据通道拥塞')
+        channel.send(JSON.stringify(frame))
+      }
+      async function beat() {
+        if (performance.now() - last > 7000) return close('设备心跳超时')
+        const now = new Date()
+        send({type:'heartbeat', topic:'', data:{timeInNum:Math.floor(+now/1000),
+          timeInStr:now.toISOString().slice(0,19).replace('T',' ')}})
+        const stats = await pc.getStats()
+        const transport = [...stats.values()].find(s => s.type === 'transport' && s.selectedCandidatePairId)
+        const pair = stats.get(transport?.selectedCandidatePairId)
+        const local = stats.get(pair?.localCandidateId)
+        const source = local?.protocol === 'udp' && (/^[0-9.]+$/.test(local.address) ? local.address : local.port)
+        post({source:source || '', remote:stats.get(pair?.remoteCandidateId)?.address, time:Date.now()})
+      }
+      pc.ontrack = ({track}) => {
+        if (track.kind !== 'video') return
+        stream.addTrack(track)
+        ;(host?.contentWindow || window).dispatchEvent(new Event('as2stream'))
+      }
+      ws.onerror = ws.onclose = channel.onerror = channel.onclose = fail
+      ws.onopen = async () => {
+        try {
+          await pc.setLocalDescription(await pc.createOffer())
+          if (pc.iceGatheringState !== 'complete') await new Promise(done => {
+            pc.onicegatheringstatechange = () => { if (pc.iceGatheringState === 'complete') done() }
+          })
+          post({...options, sdp:pc.localDescription.sdp})
+        } catch (e) { fail(e) }
+      }
+      ws.onmessage = async event => {
+        try {
+          const m = JSON.parse(event.data)
+          if (m.error) return close(m.error)
+          if (m.answer) return await pc.setRemoteDescription(m.answer)
+          if (m.response) return send({type:'validation', topic:'', data:m.response})
+          if (m.connected) {
+            ready = true
+            last = performance.now()
+            clearTimeout(timer)
+            heartbeat = setInterval(() => beat().catch(fail), 2000)
+            await beat()
+            return resolve(m)
+          }
+          if (!ready || Math.abs(Date.now() - m.time) > 150) return close('指令已过期')
+          for (const frame of m.frames) {
+            if (frame.type === 'subscribe') sdk.add(frame.topic)
+            if (frame.type === 'unsubscribe') {
+              sdk.delete(frame.topic)
+              if (listeners.has(frame.topic)) continue
+            }
+            send(frame)
+          }
+        } catch (e) { fail(e) }
+      }
+      channel.onmessage = event => {
+        try {
+          let frame
+          if (typeof event.data === 'string') frame = JSON.parse(event.data)
+          else {
+            const bytes = new Uint8Array(event.data)
+            const end = 4 + new DataView(bytes.buffer).getUint16(0, true)
+            frame = JSON.parse(new TextDecoder().decode(bytes.subarray(4, end)))
+            frame.binary = btoa(Array.from(bytes.subarray(end), b => String.fromCharCode(b)).join(''))
+          }
+          const {type, topic, data} = frame
+          if (type === 'validation') return post(data === 'Validation Ok.' ? {validated:true} : {challenge:data})
+          if (type === 'heartbeat') { last = performance.now(); return }
+          if (!ready) return
+          if (type === 'msg') {
+            listeners.get(topic)?.(frame)
+            if (!sdk.has(topic)) return
+          }
+          if (ws.bufferedAmount > 524288) return close('本机通信拥塞')
+          post({frames:[frame], time:Date.now()})
+        } catch (e) { fail(e) }
+      }
+    })
+  }
+  window.as2RTC = {
+    connect,
+    close: () => current?.close(),
+    play: buffer => current.play(buffer),
+    stopAudio: () => current?.stopAudio(),
+    get connected() { return Boolean(current?.ready) },
+    get stream() { return current?.stream || null },
+    video: enabled => current?.send({type:'vid', topic:'', data:enabled ? 'on' : 'off'}),
+    subscribe(topic, callback) {
+      const {listeners, sdk, send} = current
+      listeners.set(topic, callback)
+      if (!sdk.has(topic)) send({type:'subscribe', topic})
+      return () => {
+        if (current?.listeners !== listeners || !listeners.delete(topic)) return
+        if (!sdk.has(topic)) send({type:'unsubscribe', topic})
+      }
+    }
+  }
+  window.addEventListener('pagehide', window.as2RTC.close)
+})()

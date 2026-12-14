@@ -37,7 +37,6 @@ export function capture(){
     if(source.value==='rtc')view('camera')
     else if(!camera.hidden)view('cloud')
   })
-  el('body-only').addEventListener('change',()=>view(el('body-only').checked?'robot':'cloud'))
   const title=el('inspectTitle')
   title.after(tool('close','关闭',()=>dialog.close()))
   function inspect(key,label){
@@ -69,7 +68,6 @@ export function capture(){
       if(!desk.dataset.ready&&state.sources){
         desk.dataset.ready='1'
         if(state.source==='rtc')view('camera')
-        else if(state.body_only)view('robot')
       }
       const imu=active.find(r=>r.topic.includes('lidar')&&r.topic.includes('imu'))||
         active.find(r=>r.sample?.imu_state?.accelerometer)
@@ -89,6 +87,71 @@ export function capture(){
       if(rec.error&&!rec.dataset)text('recStatus',rec.error)
       el('connect').disabled=busy||recording||(!state.source&&(!source.value||source.selectedOptions[0]?.disabled))
       recordButtons(recording,busy)
+    }
+  }
+}
+
+export async function browserPreview(){
+  const rtc=window.as2RTC
+  if(!rtc)throw Error('请在工作台 http://127.0.0.1:8765/sensors/ 使用 WebRTC 预览')
+  const shared=rtc.connected
+  if(!shared)await rtc.connect({})
+  const owner=crypto.randomUUID(),subs=new Map(),frames=[],video=el('picture')
+  const media='webrtc/video',session=rtc.stream
+  function leave(){
+    release()
+    navigator.sendBeacon('./stop',new Blob([JSON.stringify({owner})],{type:'application/json'}))
+  }
+  function release(){
+    window.removeEventListener('pagehide',leave)
+    for(const off of subs.values())off()
+    subs.clear()
+  }
+  window.addEventListener('pagehide',leave)
+  function push(topic,data){
+    if(frames.length>=64)frames.shift()
+    frames.push([topic,performance.now(),data])
+  }
+  function camera(){
+    let last=video.webkitVideoDecodedByteCount||0,id
+    const stream=()=>video.srcObject=rtc.stream
+    function sample(now,{width,height,mediaTime}){
+      const total=video.webkitVideoDecodedByteCount||0
+      push(media,{width,height,mediaTime,bytes:Math.max(0,total-last)})
+      last=total
+      id=video.requestVideoFrameCallback(sample)
+    }
+    rtc.video(true)
+    stream()
+    window.addEventListener('as2stream',stream)
+    id=video.requestVideoFrameCallback(sample)
+    return ()=>{
+      window.removeEventListener('as2stream',stream)
+      video.cancelVideoFrameCallback(id)
+      video.srcObject=null
+      if(rtc.stream===session)rtc.video(false)
+    }
+  }
+  return {
+    owner,
+    update(rows){
+      for(const {topic,selected} of rows){
+        if(selected&&!subs.has(topic)){
+          subs.set(topic,topic===media?camera():rtc.subscribe(topic,frame=>push(topic,frame.data)))
+        }else if(!selected&&subs.has(topic)){
+          subs.get(topic)()
+          subs.delete(topic)
+        }
+      }
+    },
+    batch(){
+      const now=performance.now()
+      return JSON.stringify({owner,frames:frames.splice(0).filter(([,t])=>now-t<=2000)
+        .map(([topic,t,data])=>[topic,now-t,data])})
+    },
+    close(){
+      release()
+      if(!shared&&rtc.stream===session)rtc.close()
     }
   }
 }

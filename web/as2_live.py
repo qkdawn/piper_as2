@@ -5,9 +5,7 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from contextlib import suppress
 from contextvars import ContextVar
 from dataclasses import replace
-from http.client import HTTPConnection, HTTPException
 from itertools import product
-import json
 from math import isfinite, sqrt
 import secrets
 from threading import Lock, Thread, current_thread
@@ -20,7 +18,7 @@ from unitree_webrtc_sdk.rpc.internal import RPC_ERR_CLIENT_API_TIMEOUT, RPC_ERR_
 from as2_control import (ACTIONS, DRIVE_SPEEDS, POSE_PROFILES, POSE_MODES, WALKING,
                          Control, ControlError, jog_axes)
 from as2_motion import SitStability, attitude_degrees, empty_sensor_frame, service_summary
-from as2_video import PreviewBudget, VideoPreview
+from as2_feedback import FeedbackTiming
 from as2_webrtc import AudioClient, SportClient
 import as2_shortcuts as shortcuts
 from webrtc_server import Session
@@ -130,8 +128,7 @@ class LiveControl(Control):
         self.low_rpy = None
         self.low_joints = 0
         self.low_angles = None
-        self.dds_low = None
-        self.preview_budget = PreviewBudget(pause_gap=MAX_AGE)
+        self.preview_budget = FeedbackTiming(pause_gap=MAX_AGE)
         self.low_sub = ChannelSubscriber("rt/lowstate", connection=conn)
         self.sub = ChannelSubscriber("rt/sportmodestate", connection=conn)
         self.low_sub.Init(self.receive_low)
@@ -141,8 +138,6 @@ class LiveControl(Control):
             self.low_sub.Close()
             raise
         super().__init__("webrtc", lambda _: sport)
-        with suppress(ConnectionError, RuntimeError):
-            self.preview_budget.watch_loop(conn.loop, self._closed, self._sample_link)
 
     def _sample_link(self, now):
         # Only change the optional subscription. Never touch the sport topic,
@@ -150,9 +145,7 @@ class LiveControl(Control):
         if self._closed.is_set() or not self.conn.is_connected:
             return
         budget = self.preview_budget
-        with suppress(AttributeError, TypeError, IndexError, KeyError):
-            budget.observe_channel(getattr(self.conn.datachannel, "channel", None), now)
-        pause = self._dds_fresh(now) or now < budget.reduced_until
+        pause = now < budget.reduced_until
         if pause == self.low_paused or now < self.low_retry_at:
             return
         with self._low_lock:
@@ -201,57 +194,11 @@ class LiveControl(Control):
             self.low_angles = [m["q"] for m in motors[:12]] if joints == 12 else None
             self.low_rpy = attitude_degrees(msg)
 
-    def watch_bridge(self):
-        """Poll the local collector away from the robot's WebRTC event loop."""
-        while not self._closed.is_set() and self.conn.is_connected:
-            client = HTTPConnection("127.0.0.1", 8780, timeout=.4)
-            start = monotonic()
-            try:
-                client.request("GET", "/lowstate")
-                response = client.getresponse()
-                if response.status == 200:
-                    self.receive_bridge_low(start, json.loads(response.read(2048)))
-            except (OSError, HTTPException, ValueError, OverflowError):
-                pass
-            finally:
-                client.close()
-            self._closed.wait(.25 if self.dds_low else 1)
-
-    def receive_bridge_low(self, start, data):
-        # Diagnostic data must never update motion feedback, permissions or input epochs.
-        if not isinstance(data, dict) or data.get("robot") != self.conn.ip:
-            return
-        frames, tick = data.get("frames"), data.get("tick")
-        age, angles = data.get("age_ms"), data.get("angles")
-        if (type(age) is not int or age < 0 or type(frames) is not int or frames <= 0
-                or type(tick) is not int or not isinstance(angles, list) or len(angles) != 12):
-            return
-        received = start - age / 1000
-        rpy = attitude_degrees({"imu_state": data.get("imu")})
-        if rpy is None or not 0 <= monotonic() - received <= LOWSTATE_MAX_AGE:
-            return
-        joints = sum(type(q) in (int, float) and isfinite(q) for q in angles)
-        if not joints:
-            return
-        with self.guard:
-            if self._closed.is_set() or (self.dds_low and (received <= self.dds_low[0] or tick == self.dds_low[4])):
-                return
-            self.dds_low = (received, frames, rpy, joints, tick, list(angles) if joints == 12 else None)
-
-    def _dds_fresh(self, now):
-        packet = self.dds_low
-        return bool(packet and now - packet[0] <= LOWSTATE_MAX_AGE and self.conn.is_connected)
-
     def _low_snapshot(self):
         now = monotonic()
-        if self._dds_fresh(now):
-            received, frames, rpy, joints, _, angles = self.dds_low
-            return dict(source="zenoh", frames=frames, fresh=True, paused=False,
-                        joints_rad=angles,
-                        age_ms=round((now-received)*1000), rpy_deg=rpy, joint_positions=joints)
         age = now - self.low_received if self.low_received is not None else None
         fresh = age is not None and age <= LOWSTATE_MAX_AGE and self.conn.is_connected
-        return dict(source="webrtc", dds_lost=self.dds_low is not None,
+        return dict(source="webrtc",
                     frames=self.low_count, fresh=fresh, paused=self.low_paused,
                     age_ms=round(age * 1000) if age is not None else None,
                     rpy_deg=self.low_rpy if fresh else None,
@@ -313,6 +260,8 @@ class LiveControl(Control):
             self.issue = "" if state else ("设备报告错误，控制已锁定" if fault else "运动帧无效，等待有效反馈")
             if state and placeholder:
                 self.issue = "运动帧的时间戳、IMU 四元数和加速度全为零，等待有效反馈。"
+
+        self._sample_link(now)
 
     def diagnose(self, client):
         # GetState may time out on this firmware. Never use its delayed answer to arm.
@@ -682,10 +631,11 @@ class LiveControl(Control):
                 problem += " · " + self.diagnostic
             elif self.owner and not mine:
                 problem = "另一个页面已启用控制"
-            timing = self.preview_budget.stats(self.motion_busy())
+            timing = self.preview_budget.stats()
             timing.update(move_gap_ms=self._move_gap_ms, move_wait_ms=self._move_wait_ms,
                           move_merged=self._move_merged)
-            if timing.get("ice_route"):
+            if isinstance(self.conn.source, str) and self.conn.source and self.conn.remote:
+                timing["ice_route"] = f"{self.conn.source} → {self.conn.remote}"
                 timing["ice_target_match"] = timing["ice_route"].endswith(" → " + self.conn.ip)
             return dict(payload, connected=bool(self.conn.is_connected), ip=self.conn.ip,
                         escape=self._escape_locked(state, mine), check_sit=self._can_check_sit(state),
@@ -725,6 +675,9 @@ class LiveControl(Control):
                     args = shortcuts.arguments(method, data, state["fsm_id"])
                 except ValueError as exc:
                     return 400, {"error": str(exc)}
+                if method == "PlayStream":
+                    # Authorize only. The audio samples never leave the browser via HTTP.
+                    return 200, {"authorized": True}
                 if method == "LedControl":
                     now = monotonic()
                     if self.last_led is not None and now - self.last_led < .2:
@@ -816,34 +769,39 @@ class LiveControl(Control):
 
 
 class LiveSession(Session):
-    prefer_control_lan = True
-    control = None
-    preview = None
-    use_bridge = False
+    control = slam = None
 
-    def connect(self, target, key, source=""):
-        super().connect(target, key, source)
-        try:
-            client = SportClient(connection=self.conn)
-            client.Init()
-            self.control = LiveControl(self.conn, self.sport)
-            if self.use_bridge:
-                Thread(target=self.control.watch_bridge, name="as2-bridge-status", daemon=True).start()
-            self.preview = VideoPreview(self.conn, self.control.preview_budget, self.control.motion_busy)
-            Thread(target=self.control.diagnose, args=(client,), daemon=True).start()
-        except Exception:
-            self.close()
-            raise
+    def map_action(self, action, wifi):
+        from as2_slam import SlamSession
+        with self.lock:
+            if not self.control or not self.conn or not self.conn.is_connected:
+                return dict(phase="offline", error="请先在真机控制页连接 AS2")
+            if not wifi:
+                return dict(phase="offline", error="未检测到 Wi-Fi，请检查无线网络")
+            if self.slam and self.slam.wifi != wifi:
+                self.slam.close()
+                self.slam = None
+            if not self.slam:
+                self.slam = SlamSession(self.conn, wifi, self.control.motion_busy)
+            return self.slam.action(action)
+
+    def attach(self, conn):
+        super().attach(conn)
+        self.control = LiveControl(conn, self.sport)
+        diagnostic = SportClient(connection=conn)
+        diagnostic.Init()
+        Thread(target=self.control.diagnose, args=(diagnostic,), daemon=True).start()
 
     def status(self):
         control = self.control
         return control.snapshot() if control else {"connected": False}
 
     def close(self):
+        if self.slam:
+            with suppress(Exception):
+                self.slam.close()
+            self.slam = None
         control, self.control = self.control, None
         if control:
             control.close()
-        preview, self.preview = self.preview, None
-        if preview:
-            preview.close()
         super().close()

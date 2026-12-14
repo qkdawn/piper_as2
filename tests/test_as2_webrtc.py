@@ -1,17 +1,16 @@
 """Read-only WebRTC integration, with no network or robot required."""
-import asyncio
 import json
 from pathlib import Path
-from types import SimpleNamespace
 import sys
 import tempfile
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
 try:
     import webrtc_server as rtc
     import as2_config
+    import browser_rtc
 except ModuleNotFoundError as exc:
     if exc.name not in {"unitree_webrtc_sdk", "unitree_webrtc_connect"}:
         raise
@@ -35,29 +34,11 @@ class LocalConnectionTests(unittest.TestCase):
         self.assertTrue(prefer_address(remote_sdp + other, robot).endswith(other))
         incomplete = remote_sdp + "a=candidate:3 2 udp 89 10.0.0.1 5002 typ host\r\n"
         self.assertEqual(prefer_address(incomplete, robot), incomplete)
-        # Exercise the SDK's actual connection lifecycle with only its network driver mocked.
-        exchange = AsyncMock(return_value=json.dumps({"sdp": remote_sdp, "type": "answer"}))
-        conn = rtc.RobotConnection(ip=robot, method="LocalSTA", robot="As2")
-        conn.prefer_control_lan = True
-        conn.control_source = local
-        with patch("unitree_webrtc_sdk.core.connection.UnitreeWebRTCConnection") as factory:
-            driver = factory.return_value
-            driver.get_answer_from_local_peer = exchange
-            driver.datachannel.wait_datachannel_open = AsyncMock()
-            driver.connect = driver.disconnect = AsyncMock()
-            conn.connect()
-            try:
-                pc = SimpleNamespace(localDescription=SimpleNamespace(sdp=local_sdp, type="offer"))
-                answer = json.loads(asyncio.run(driver.get_answer_from_local_peer(pc, robot)))
-                self.assertNotIn("169.254.", answer["sdp"])
-                self.assertIn("m=application 5001 ", answer["sdp"])
-                self.assertIn("c=IN IP4 " + robot, answer["sdp"])
-                self.assertNotIn("192.168.123.99", exchange.call_args.args[0].localDescription.sdp)
-                self.assertEqual(pc.localDescription.sdp, local_sdp)
-                exchange.return_value = '{"sdp":"reject"}'
-                self.assertEqual(json.loads(asyncio.run(driver.get_answer_from_local_peer(pc, robot)))["sdp"], "reject")
-            finally:
-                conn.close()
+        with patch.object(browser_rtc, "send_sdp_to_local_peer", return_value=json.dumps({"sdp":"v=0\r\n"+remote_sdp})) as send:
+            reply = browser_rtc.answer(dict(sdp="v=0\r\n"+local_sdp, target=robot, source=local, key="a"*32))
+            self.assertNotIn("169.254.", reply["answer"]["sdp"])
+            self.assertNotIn("192.168.123.99", send.call_args.args[1])
+            self.assertNotIn("a"*32, str(reply))
 
     def test_env_key_is_local_and_bound_to_the_configured_ip(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -69,16 +50,6 @@ class LocalConnectionTests(unittest.TestCase):
                     env.write_text(f'UNITREE_ROBOT_IP={ip}\nUNITREE_AES_KEY="{key}"\n', encoding="utf-8-sig")
                     self.assertEqual(as2_config.key_for_ip(ip), key if len(key) == 32 else "")
                     self.assertEqual(as2_config.key_for_ip("192.168.1.71"), "")
-                with patch.object(rtc, "check_signaling"), patch.object(rtc, "RobotConnection") as robot, \
-                        patch.object(rtc, "VideoClient"), patch.object(rtc, "SportClient"):
-                    session = rtc.Session()
-                    session.connect(ip, "")
-                    self.assertEqual(robot.call_args.kwargs["aes_key"], "b"*32)
-                    self.assertNotIn("b"*32, str(session.status()))
-                    session.close()
-                    session.connect(ip, "c"*32)
-                    self.assertEqual(robot.call_args.kwargs["aes_key"], "c"*32)
-                    session.close()
 
     @patch.object(rtc.socket, "socket")
     def test_selected_interface_and_exact_numeric_serial(self, factory):
@@ -114,7 +85,7 @@ class LocalConnectionTests(unittest.TestCase):
             with self.assertRaises(rtc.InputError):
                 rtc.robot_address(address)
         with self.assertRaises(rtc.InputError):
-            rtc.Session().connect("192.168.1.75", "invalid")
+            browser_rtc.answer(dict(sdp="v=0\r\nm=application 9", target="192.168.1.75", key="invalid"))
 
     @patch.object(rtc, "HTTPConnection")
     def test_tcp_alone_does_not_prove_webrtc(self, http):
@@ -125,16 +96,12 @@ class LocalConnectionTests(unittest.TestCase):
             rtc.check_signaling("192.168.1.70")
         http.return_value.close.assert_called_once()
 
-    @patch.object(rtc, "check_signaling")
-    @patch.object(rtc, "RobotConnection")
     @patch.object(rtc, "SportClient")
     @patch.object(rtc, "VideoClient")
-    def test_status_and_snapshot(self, video, sport, connection, check):
+    def test_status_and_snapshot(self, video, sport):
         session = rtc.Session()
-        session.connect("192.168.1.70", "a" * 32)
-        conn = connection.return_value
-        connection.assert_called_once_with(ip="192.168.1.70", robot="As2", method="LocalSTA", aes_key="a"*32)
-        conn.ip = "192.168.1.70"
+        conn = Mock(ip="192.168.1.70", is_connected=True)
+        session.attach(conn)
         sport.return_value.GetState.return_value = 0, {"fsm_id": "3", "fsm_name": "NORMAL_WALK"}
         self.assertEqual(session.status()["fsm"], 3)
         video.return_value.GetImageSample.assert_not_called()
@@ -144,13 +111,3 @@ class LocalConnectionTests(unittest.TestCase):
         session.close()
         conn.close.assert_called_once()
         self.assertEqual(session.status(), {"connected": False})
-
-    @patch.object(rtc, "check_signaling")
-    @patch.object(rtc, "RobotConnection")
-    def test_failed_connection_is_closed(self, connection, check):
-        session = rtc.Session()
-        connection.return_value.connect.side_effect = TimeoutError
-        with self.assertRaises(TimeoutError):
-            session.connect("192.168.1.70", "a"*32)
-        connection.return_value.close.assert_called_once()
-        self.assertFalse(session.status()["connected"])

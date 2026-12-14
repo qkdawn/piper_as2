@@ -6,10 +6,16 @@ offlineBrowser({
   port: process.argv[2] || 8780,
   allow: method => method === 'GET'
 }, async (p, base) => {
-  const state = {status:'connecting', source:'bridge', sources:['bridge'], rows:[], settings:{}}
+  const prefix = process.argv[3] || ""
+  base += prefix
+  let task={phase:'idle'}
+  await p.route('**/slam',route=>route.fulfill({json:task}))
+  if(prefix)await testMappingChannel(p,base)
+  const state = {status:'connecting', source:'wifi', sources:['wifi'], rows:[], settings:{}}
   const endpoint = base + '/state'
   await p.route(endpoint, route => route.fulfill({json:state}))
   await p.goto(base + '/')
+  assert.equal(await p.evaluate(async()=>typeof (await import('./PCDLoader.js')).PCDLoader),'function')
   await p.click('#openSettings')
   await p.locator('#link').filter({hasText:'连接中'}).waitFor()
   assert.doesNotMatch(await p.textContent('#runtime'), /已连接/)
@@ -17,25 +23,22 @@ offlineBrowser({
   await p.locator('#checks').filter({hasText:'等待首帧'}).waitFor()
   assert.match(await p.innerText('#checks'), /雷达 IMU\s+正常/)
   assert.equal(await p.innerText('#link'), '等待数据')
-  Object.assign(state, {wireless_bridge:true, checks:{'无线 DDS 发现':'等待设备回应'}})
-  await p.locator('#checks').filter({hasText:'等待设备回应'}).waitFor()
-  assert.equal(await p.innerText('#source option:checked'), 'Zenoh Bridge（无线）')
-  assert.match(await p.textContent('#note'), /等待设备回应/)
   Object.assign(state, {source:'',status:'offline',error:'请打开连接详情检查无线 DDS 路由',
                         checks:{'无线 DDS 路由':'缺少临时路由'}})
   await p.locator('#checks').filter({hasText:'缺少临时路由'}).waitFor()
   assert.equal(await p.innerText('#connect'), '连接')
-  state.task={phase:'idle',free:10*2**30}
+  await p.keyboard.press('Escape')
+  await p.click('#taskMode')
   await p.locator('#taskDesk').waitFor()
-  assert.equal(await p.isEnabled('#taskStart'),true)
-  state.task={phase:'recording',frames:6,imu:400,seconds:2,limit:10}
+  await p.locator('#taskStart:enabled').waitFor()
+  task={phase:'recording',frames:6,imu:400,seconds:2,limit:10}
   await p.locator('#taskStop').waitFor()
   assert.equal(await p.innerText('#taskFrames'),'6')
-  state.task={phase:'syncing',size:100,received:50}
+  task={phase:'syncing',size:100,received:50}
   await p.locator('#taskProgress').waitFor()
   assert.equal(await p.locator('#taskProgress').evaluate(node=>node.value),.5)
   await p.unroute(endpoint)
-  const recording = () => p.waitForResponse(r => new URL(r.url()).pathname === '/replay')
+  const recording = () => p.waitForResponse(r => new URL(r.url()).pathname === prefix + '/replay')
   let response = recording()
   await p.goto(base+'/?replay=latest#library')
   await p.locator('.resource.bag canvas').first().waitFor()
@@ -102,3 +105,78 @@ offlineBrowser({
     await p.locator('#mapPlan').waitFor()
   }
 })
+
+
+// Two local Chrome peers. No signaling request can leave this page.
+async function testMappingChannel(p,base){
+  await p.route('**/live/status',route=>route.fulfill({json:{connected:false}}))
+  await p.goto(new URL('/real',base).href)
+  const page=p.frameLocator('iframe[data-workbench]')
+  await page.locator('#live-form').waitFor({state:'attached'})
+  await page.locator('.rail [data-page=collect]').click()
+  await page.locator('#browserLink').waitFor({state:'attached'})
+  assert.ok(await page.locator('body').evaluate(()=>window.as2RTC===parent.as2RTC))
+  const seen=await p.evaluate(async()=>{
+    const rtc=window.as2RTC
+    const remote=new RTCPeerConnection({iceServers:[]})
+    const log=[]
+    let finish
+    const result=new Promise(resolve=>{finish=resolve})
+    remote.ondatachannel=({channel})=>{
+      channel.onopen=()=>channel.send(JSON.stringify({type:'validation',data:'test'}))
+      channel.onmessage=({data})=>{
+        const m=JSON.parse(data)
+        log.push([m.type,m.topic])
+        if(m.type==='validation')channel.send(JSON.stringify({type:'validation',data:'Validation Ok.'}))
+        if(m.type==='msg')channel.send(JSON.stringify({type:'msg',topic:'rt/uslam/server_log',data:'AS2MAP {}'}))
+      }
+    }
+    // Invalid SDP must fail on loopback before any device discovery or signaling.
+    await new Promise((resolve,reject)=>{
+      const socket=new WebSocket('ws://'+location.host+'/rtc')
+      socket.onopen=()=>socket.send(JSON.stringify({sdp:'invalid'}))
+      socket.onmessage=({data})=>JSON.parse(data).error?resolve():reject(Error('invalid offer accepted'))
+      socket.onerror=reject
+      socket.onclose=()=>reject(Error('missing signaling response'))
+    })
+    const original=window.WebSocket
+    window.WebSocket=class {
+      constructor(){queueMicrotask(()=>this.onopen())}
+      close(){}
+      async send(body){
+      const req=JSON.parse(body)
+      const reply=data=>this.onmessage({data:JSON.stringify(data)})
+      if(req.sdp){
+        await remote.setRemoteDescription({type:'offer',sdp:req.sdp})
+        await remote.setLocalDescription(await remote.createAnswer())
+        if(remote.iceGatheringState!=='complete')await new Promise(resolve=>{
+          remote.onicegatheringstatechange=()=>{if(remote.iceGatheringState==='complete')resolve()}
+        })
+        return reply({answer:remote.localDescription.toJSON()})
+      }
+      if(req.challenge)return reply({response:'test'})
+      if(req.validated){
+        reply({connected:true})
+        reply({time:Date.now(),frames:[{type:'subscribe',topic:'rt/uslam/server_log'},
+          {type:'msg',topic:'rt/uslam/client_command',data:'as2map/status'}]})
+      }
+      if(req.frames?.some(f=>f.data==='AS2MAP {}'))finish('ready')
+      }
+    }
+    const timeout=setTimeout(()=>finish('timeout'),12000)
+    try{
+      await rtc.connect()
+      await rtc.play(new AudioBuffer({length:1600,sampleRate:16000}))
+      rtc.stopAudio()
+      return [await result,log]
+    }finally{
+      clearTimeout(timeout)
+      rtc.close()
+      remote.close()
+      window.WebSocket=original
+    }
+  })
+  assert.equal(seen[0],'ready')
+  assert.ok(seen[1].some(([type,topic])=>type==='subscribe'&&topic==='rt/uslam/server_log'))
+  assert.ok(seen[1].filter(([type])=>type==='msg').every(([,topic])=>topic==='rt/uslam/client_command'))
+}

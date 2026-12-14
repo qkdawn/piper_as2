@@ -1,5 +1,5 @@
 import {tool,el,text as txt} from '/workspace.js'
-import {capture} from './capture.js'
+import {capture,browserPreview} from './capture.js'
 import {taskView} from './task.js'
 import {lidar} from './scene.js'
 import {body,jointName} from './twin.js'
@@ -28,7 +28,7 @@ for(const [key,id,label] of [['plus','zoomIn','放大'],['minus','zoomOut','缩�
   zoom.append(button)
 }
 el(replay?'playScene':'cloud').append(zoom)
-let camera,cloud,model
+let preview,cloud,model
 function initCloud(){
   try{cloud=lidar()}catch{txt('cloudMsg','WebGL 暂不可用')}
 }
@@ -36,7 +36,7 @@ if(!replay){
   initCloud()
   try{model=body()}catch{txt('robotMsg','WebGL 暂不可用')}
 }
-let state={rows:[]},openTopic='',seen=0,inflight=false,imageURL='',revision=0,latestCloud,latestPic,notice='',polling=false
+let state={rows:[]},openTopic='',seen=0,inflight=false,revision=0,latestCloud,notice='',polling=false
 const imu=[],track=[]
 let drawnTopic='',drawnAt=0
 let lastMotion=0,lastPos=0,rtt
@@ -53,7 +53,7 @@ async function refreshCloud(){
   if(inflight||!latestCloud||!cloud||desk&&!desk.visible('cloud'))return
   if(replay&&seen===latestCloud.frames)return
   inflight=true
-  const token=revision,path=replay?latestCloud.url:'/cloud?seen='+seen
+  const token=revision,path=replay?latestCloud.url:'./cloud?seen='+seen
   try{
     const res=await fetch(path+'&raw='+el('density').selectedIndex,{signal:AbortSignal.timeout(2000)})
     if(res.status===304||token!==revision||(replay&&path!==latestCloud?.url))return
@@ -89,22 +89,6 @@ function pauseCloud(){
   txt('cloudMsg','等待新点云 · 上一帧非实时 · '+fmt(age,1)+' 秒前显示')
 }
 el('density').onchange=()=>{seen=0;revision++;refreshCloud()}
-async function picture(){
-  if(camera||!latestPic||!desk?.visible('camera'))return
-  const token=revision
-  camera=true
-  try{
-    const res=await fetch('/camera',{signal:AbortSignal.timeout(1400)})
-    if(res.status!==200){el('video').hidden=true;return}
-    const b=await res.blob()
-    if(token!==revision||!latestPic||!desk.visible('camera'))return
-    if(imageURL)URL.revokeObjectURL(imageURL)
-    imageURL=URL.createObjectURL(b)
-    el('picture').src=imageURL
-    el('video').hidden=false
-  }catch{el('video').hidden=true}finally{camera=false}
-}
-
 function chart(id,items,xy){
   const canvas=el(id),ctx=canvas.getContext('2d'),w=canvas.width,h=canvas.height
   ctx.clearRect(0,0,w,h)
@@ -168,8 +152,8 @@ function displayRobot(find){
   txt('battery',Number.isFinite(b?.soc)?b.soc+'%':'—')
   txt('device',[
     b?'BMS　'+fmt(b.bmsvoltage?.[0]/1000)+' V　'+fmt(b.current/1000)+' A　SOH '+(b.soh??'—')+'%':'BMS　未收到',
-    b?.temperature?'电池温度　'+b.temperature.slice(0,4).join(' / ')+' °C':'',
-    mb?'主板温度　'+mb.temperature.slice(0,2).join(' / ')+' °C':'主板　未收到',
+    Array.isArray(b?.temperature)?'电池温度　'+b.temperature.slice(0,4).join(' / ')+' °C':'',
+    Array.isArray(mb?.temperature)?'主板温度　'+mb.temperature.slice(0,2).join(' / ')+' °C':'主板　未收到',
   ].filter(Boolean).join('\n'))
 }
 function quality(){
@@ -181,9 +165,8 @@ function quality(){
     txt('settings',JSON.stringify(a.settings||{},null,2))
   }
   const elapsed=(a.uptime||0)+' s'
-  const retries=['bridge','onboard'].includes(a.source)?'　Zenoh 重连 '+(a.reconnects||0)+' 次':''
-  txt('runtime',a.status==='live'?'接收中　会话 '+elapsed+retries:
-    a.status==='waiting'?'等待数据'+retries:a.status==='connecting'?'连接中'+retries:'未连接')
+  txt('runtime',a.status==='live'?'接收中　会话 '+elapsed:
+    a.status==='waiting'?'等待数据':a.status==='connecting'?'连接中':'未连接')
   txt('health',a.source?['网卡接收 '+fmt(a.net,1)+' Mbps','采集进程 CPU '+fmt(a.cpu,1)+'%','内存 '+fmt(a.memory,1)+' MiB','系统内存 '+fmt(a.host_ram,1)+'%','接收队列溢出 '+(a.overflow??'—'),'点云主动暂停 '+(a.rows.find(r=>r.preview_pauses!=null)?.preview_pauses??'—')+' 次','录制丢弃 '+(a.record?.dropped||0)].join('　·　'):'暂无实时统计')
   const rows=el('quality')
   rows.replaceChildren()
@@ -251,39 +234,27 @@ function render(){
   const find=(...topics)=>topics.map(t=>active.find(r=>r.topic===t&&r.sample)).find(Boolean)
   const sources=[...new Set(active.flatMap(r=>r.origin).map(s=>s.replace(/^tcp\//,'').split(':')[0]))]
   txt('origin',connected?[state.interface,state.ip,state.domain!=null?'域 '+state.domain:null,
-      state.upstream?.length?'设备 '+state.upstream.join(' / '):'',sources.length?'来源 '+sources.join(' / '):'等待传感器','本机查询 '+fmt(rtt,0)+' ms'].filter(Boolean).join('　·　'):'')
-  let hint='',link=({live:'接收中',waiting:'等待数据',offline:'未连接',connecting:'连接中'})[state.status]
-  if(state.source==='bridge'&&state.wireless_bridge&&state.status==='waiting'){
-    const scan=state.rows.find(r=>r.selected&&r.topic==='rt/utlidar/cloud_livox_mid360')
-    if(!active.length)hint=state.checks?.['无线 DDS 发现']
-    else if(scan&&!scan.fresh){
-      link='无线已连接'
-      hint=scan.frames?'正在等下一帧点云 · 上次收到于 '+fmt(scan.age_ms/1000,1)+' 秒前':'已收到传感器数据，等待首帧点云'
-    }
-  }
-  txt('note',notice||hint||state.error||(missing.length?'中断 '+missing.map(r=>r.topic).join(' · '):''))
+      sources.length?'来源 '+sources.join(' / '):'等待传感器','本机查询 '+fmt(rtt,0)+' ms'].filter(Boolean).join('　·　'):'')
+  const link=({live:'接收中',waiting:'等待数据',offline:'未连接',connecting:'连接中'})[state.status]
+  txt('note',notice||state.error||(missing.length?'中断 '+missing.map(r=>r.topic).join(' · '):''))
   txt('link',link)
   el('link').className=state.status
   if(state.sources)for(const opt of el('source').options){
-    if(opt.value==='bridge'&&state.wireless_bridge)opt.textContent='Zenoh Bridge（无线）'
     opt.disabled=!state.sources.includes(opt.value)
     if(opt.disabled&&opt.value!=='replay'&&!opt.textContent.includes('未配置'))opt.textContent+=' · 未配置'
   }
   if(connected)el('source').value=state.source
   else if(el('source').selectedOptions[0]?.disabled)el('source').value=state.sources?.[0]||''
   el('source').disabled=connected
-  el('body-option').hidden=el('source').value!=='bridge'||!state.body_option
-  el('body-only').disabled=connected
-  if(connected)el('body-only').checked=!!state.body_only
   txt('connect',connected?'断开':'连接')
   el('connect').classList.toggle('on',connected)
   txt('alarm',missing.length);el('alarm').className=missing.length?'bad':''
-  latestPic=find('webrtc/video')
-  if(!latestPic){
-    el('video').hidden=true
-    el('picture').removeAttribute('src')
-    if(imageURL){URL.revokeObjectURL(imageURL);imageURL=''}
+  if(preview&&state.source!=='rtc'){
+    preview.close()
+    preview=null
   }
+  preview?.update(state.rows)
+  el('video').hidden=!(preview&&desk.visible('camera')&&find('webrtc/video'))
   const pc=active.find(r=>r.sample?.valid_points)
   if(pc){
     if(drawnTopic&&drawnTopic!==pc.topic)clearCloud()
@@ -318,7 +289,7 @@ function render(){
     txt('recStatus',fmt(rec.seconds,1)+' s · '+num(rec.written)+' 条 · '+fmt(rec.bytes/1048576,1)+' / '+fmt(rec.limit/1048576,1)+' MiB'+(rec.dropped?' · 丢弃 '+rec.dropped:'')+(rec.error?' · '+rec.error:''))
     txt('datasets',rec.dataset+' · '+fmt(rec.disk_bytes/1048576,1)+' MiB')
     el('recordDetails').querySelector('a').hidden=!!rec.recording
-    el('recordDetails').querySelector('a').href='/?replay='+encodeURIComponent(rec.dataset)
+    el('recordDetails').querySelector('a').href='./?replay='+encodeURIComponent(rec.dataset)
   }
   desk.update(state,active,pc,busy)
   tasks(state)
@@ -328,7 +299,7 @@ async function send(cmd,data={}){
   if(busy||replay)return
   busy=true;generation++;notice=''
   el('record').disabled=el('finish').disabled=el('connect').disabled=true
-  el('source').disabled=el('body-only').disabled=true
+  el('source').disabled=true
   if(cmd==='start')txt('connect','连接中')
   if(cmd==='stop'){
     revision++
@@ -338,7 +309,11 @@ async function send(cmd,data={}){
     txt('connect','断开中')
   }
   try{
-    const res=await fetch('/'+cmd,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal:AbortSignal.timeout(12000)})
+    if(cmd==='start'&&data.source==='rtc'){
+      preview=await browserPreview()
+      data.owner=preview.owner
+    }
+    const res=await fetch('./'+cmd,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal:AbortSignal.timeout(12000)})
     const response=await res.json()
     if(!res.ok)throw Error(response.error)
     state=response
@@ -352,12 +327,21 @@ async function poll(){
   const saved=generation
   try{
     const begin=performance.now()
-    const res=await fetch('/state',{signal:AbortSignal.timeout(1300)})
-    if(!res.ok)throw Error()
+    if(preview&&!window.as2RTC.connected)throw Error('浏览器 WebRTC 已断开')
+    const options={signal:AbortSignal.timeout(1300)}
+    if(preview)Object.assign(options,{method:'POST',headers:{'Content-Type':'application/json'},body:preview.batch()})
+    const res=await fetch(preview?'./rtc':'./state',options)
     const data=await res.json()
-    if(saved===generation){state=data;rtt=performance.now()-begin}
-  }catch{
-    if(saved===generation)state={status:'offline',error:'本机采集服务未响应',rows:[]}
+    if(!res.ok)throw Error(data.error)
+    if(saved===generation){
+      state=data
+      rtt=performance.now()-begin
+      if(data.browserPending&&!preview&&!notice){
+        try{preview=await browserPreview()}catch(e){notice=e.message}
+      }
+    }
+  }catch(e){
+    if(saved===generation)state={status:'offline',error:e.message||'本机采集服务未响应',rows:[]}
   }finally{polling=false;render()}
 }
 el('search').oninput=el('only').onchange=el('category').onchange=browser
@@ -385,9 +369,8 @@ if(replay){
     if(event.newState==='open'){quality();browser()}
   })
   el('source').onchange=()=>render()
-  el('connect').onclick=()=>state.source?send('stop'):send('start',{source:el('source').value,
-    body_only:!el('body-option').hidden&&el('body-only').checked})
+  el('connect').onclick=()=>state.source?send('stop'):send('start',{source:el('source').value})
   el('record').onclick=()=>send('record',{topics:Array.from(el('recTopics').querySelectorAll('input:checked'),x=>x.value)})
   el('finish').onclick=()=>send('finish')
-  setInterval(poll,350);setInterval(picture,160);poll()
+  setInterval(poll,350);poll()
 }

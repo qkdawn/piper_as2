@@ -74,7 +74,6 @@ body.platform.immersive{--rail:0px}
 .capture-side>.ws-heading{margin:17px 0 13px}
 #openSettings{color:var(--brand);font-size:13px;border:none;padding:3px 0;background:transparent}
 #captureSource select{width:100%;min-height:38px;font-size:14px;font-weight:500}
-#captureSource #body-option{display:flex;align-items:center;font-size:13px;gap:6px;margin-top:12px;color:#385274}
 #captureSource input{margin:0;width:15px;height:15px}
 .reading-list{margin:12px 0}
 .reading-list>div,#inspections :is(button,a){display:flex;align-items:center;gap:10px;min-height:38px;color:var(--muted);font-size:13px}
@@ -237,12 +236,12 @@ body.platform:is(.navigation,.physics) .workspace>.main{padding:0;max-width:none
 #taskDesk p,#taskDesk small{color:var(--muted);line-height:1.6;overflow-wrap:anywhere}
 #taskDesk small{display:block;margin-top:16px}
 #taskPhase{font-size:14px;color:var(--brand)}
-.taskMetrics,#taskSetup{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;padding:20px 0;margin:0;border:0}
+.taskMetrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;padding:20px 0;margin:0;border:0}
 .taskMetrics{background:#f5f8fc;padding:18px;border-radius:8px;font-size:13px}
 .taskMetrics b{display:block;font-size:21px;margin-top:6px;font-variant-numeric:tabular-nums}
 #taskDesk progress{width:100%;margin-top:12px}
-#taskSetup label{font-size:14px}
-#taskSetup select,#taskSeconds{display:block;width:100%;margin-top:8px;height:38px;border:1px solid var(--edge);border-radius:6px;padding:0 8px;color:inherit;background:white}
+.taskActions a[hidden]{display:none}
+.taskActions{margin-top:20px}
 .taskActions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .taskActions a{margin-left:auto;color:var(--brand)}
 #taskStart,#taskStop{background:var(--brand);color:white}

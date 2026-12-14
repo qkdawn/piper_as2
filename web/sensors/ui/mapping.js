@@ -1,17 +1,17 @@
-import {icon,tool,el as byId,text,bagDate} from '/workspace.js'
+import {positions} from './pcd.js'
+import {icon,tool,el as byId,text} from '/workspace.js'
 import * as T from './three.module.min.js'
-import {viewport,dragView} from './scene.js'
+import {viewport,dragView,pointLayer} from './scene.js'
 
 async function request(url,payload){
   const options={cache:'no-store',signal:AbortSignal.timeout(15000)}
   if(payload)Object.assign(options,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})
   const response=await fetch(url,options)
   if(!response.ok)throw Error((await response.json()).error||'请求失败')
-  return url.startsWith('/maps/cloud')?new Float32Array(await response.arrayBuffer()):response.json()
+  return url.startsWith('./maps/cloud')?await positions(response):response.json()
 }
 const fmt=n=>n.toLocaleString('zh-CN')
 const date=s=>new Date(s).toLocaleString('zh-CN',{hour12:false,timeZone:'Asia/Shanghai'})
-const bagTime=s=>date(bagDate(s))
 const show=(key,on)=>{byId(key).hidden=!on}
 function renderer(){
   const canvas=byId('mapGrid'),ctx=canvas.getContext('2d')
@@ -95,7 +95,8 @@ function renderer(){
       grid3.position.z=-.035
       scene3d.scene.add(grid3)
     }
-    const geom=new T.BufferGeometry(),colors=new Float32Array(points.length),color=new T.Color()
+    cloud=pointLayer(scene3d.scene,2.25)
+    const geom=cloud.geometry,colors=new Float32Array(points.length),color=new T.Color()
     geom.setAttribute('position',new T.BufferAttribute(points,3))
     for(let i=0;i<points.length;i+=3){
       color.setHSL(.61-Math.min(1,Math.max(0,points[i+2]/2.2))*.57,.9,.61).toArray(colors,i)
@@ -104,8 +105,6 @@ function renderer(){
     geom.computeBoundingBox()
     const center=geom.boundingBox.getCenter(new T.Vector3()),size=geom.boundingBox.getSize(new T.Vector3())
     reference=[center.x,center.y,Math.max(2,size.x,size.y,size.z)*1.56]
-    cloud=new T.Points(geom,new T.PointsMaterial({size:2.25,sizeAttenuation:false,vertexColors:true}))
-    scene3d.scene.add(cloud)
     if(grid?.track?.length>1){
       route=new T.Line(new T.BufferGeometry().setFromPoints(grid.track.map(([x,y])=>new T.Vector3(x,y,.08))),
         new T.LineBasicMaterial({color:0x57e4ff,depthTest:false}))
@@ -143,18 +142,18 @@ async function plan(grid){
   const host=byId('mapPlanner')
   const root=host.shadowRoot||host.attachShadow({mode:'open'})
   const [html]=await Promise.all([
-    fetch('/walk/index.html').then(res=>res.text()),
-    window.initPlanner||script('/walk/ui.js'),
-    typeof WalkPlan==='undefined'&&script('/walk/planner.js')
+    fetch('./walk/index.html').then(res=>res.text()),
+    window.initPlanner||script('./walk/ui.js'),
+    typeof WalkPlan==='undefined'&&script('./walk/planner.js')
   ])
   const style=document.createElement('link')
-  style.rel='stylesheet';style.href='/walk/style.css'
+  style.rel='stylesheet';style.href='./walk/style.css'
   root.replaceChildren(style,new DOMParser().parseFromString(html,'text/html').getElementById('routePlanner'))
   return window.initPlanner(grid,root)
 }
 
 export async function mount(host){
-  const html=await fetch('/mapping.html')
+  const html=await fetch('./mapping.html')
   if(!html.ok)throw Error()
   host.innerHTML=await html.text()
   const view=renderer(),desk=byId('mapDesk')
@@ -180,7 +179,9 @@ export async function mount(host){
     const other=locked()&&!own(),link=sensor.source
     const cloud=sensor.rows?.find(r=>r.topic==='rt/utlidar/cloud_livox_mid360')
     const dataset=bags.find(b=>b.name===bag.value)
-    const viewMode=mode==='view'
+    const viewMode=mode==='view',pcd=viewMode&&saved?.mode==='pcd'
+    desk.querySelector('[data-dim="2"]').disabled=!!pcd
+    const hasCloud=pcd&&loaded&&activeKey===choice.value
     for(const el of desk.querySelectorAll('[data-mode]'))el.setAttribute('aria-pressed',String(el.dataset.mode===mode))
     for(const el of desk.querySelectorAll('[data-dim]'))el.setAttribute('aria-pressed',String(+el.dataset.dim===dim))
     text('mapTitle',titles[mode])
@@ -190,9 +191,9 @@ export async function mount(host){
     text('mapCaption',viewMode?saved?.name||'':name.value.trim()||titles[mode])
     text('mapBadge',dim===2?'二维栅格':'三维点云')
     const wait=pending?'加载地图…':running?'等待有效点云':viewMode?'暂无地图':mode==='live'?'等待实时建图':'等待离线建图'
-    text('mapEmpty',grid?'':wait)
+    text('mapEmpty',grid||hasCloud?'':wait)
     text('mapSize',grid?(grid.width*grid.resolution).toFixed(2)+' × '+(grid.height*grid.resolution).toFixed(2)+' m　·　'+grid.resolution*100+' cm / 格':'')
-    show('mapCut',dim===3&&!!grid)
+    show('mapCut',dim===3&&!!(grid||hasCloud))
     show('trackKey',!!grid?.track?.length)
     for(const option of source.options)option.disabled=!!sensor.sources&&!sensor.sources.includes(option.value)
     if(link)source.value=link
@@ -200,22 +201,27 @@ export async function mount(host){
     source.disabled=busy||!!link
     text('mapConnect',link?'断开':'连接')
     byId('mapConnect').disabled=busy||running||!!sensor.record?.recording||(!link&&!source.value)
-    text('mapLink',!link?'未连接':link==='rtc'?'WebRTC 不提供雷达点云':sensor.body_only?'仅连接机身':cloud&&!cloud.selected?'未订阅雷达点云':cloud?.fresh?'点云 '+Number(cloud.hz).toFixed(1)+' Hz':'等待雷达点云')
+    text('mapLink',!link?'未连接':link==='rtc'?'WebRTC 不提供雷达点云':cloud&&!cloud.selected?'未订阅雷达点云':cloud?.fresh?'点云 '+Number(cloud.hz).toFixed(1)+' Hz':'等待雷达点云')
     text('bagInfo',dataset?dataset.seconds.toFixed(2)+' s · '+fmt(dataset.count)+' 条消息':'暂无可选录包')
     res.disabled=bag.disabled=busy||locked()
     name.disabled=busy||other
     show('mapStart',!viewMode&&!locked())
-    byId('mapStart').disabled=busy||(mode==='offline'?!dataset:!link||link==='rtc'||sensor.body_only||!cloud?.fresh)
+    byId('mapStart').disabled=busy||(mode==='offline'?!dataset:!link||link==='rtc'||!cloud?.fresh)
     show('mapEnd',running);text('mapEnd',mode==='live'?'结束建图':'停止处理')
     byId('mapEnd').disabled=busy||job.phase==='stopping'
     show('mapSave',ready);byId('mapSave').disabled=busy||!name.value.trim()
     show('mapDiscard',ready);show('mapResume',other)
-    show('mapPlan',viewMode&&!!grid);show('mapExport',viewMode&&!!grid)
+    show('mapPlan',viewMode&&!!grid);show('mapExport',viewMode&&!!(grid||hasCloud))
+    text('mapExport',pcd?'下载 PCD':'导出地图')
     const large=grid&&grid.width*grid.height>100000
     byId('mapPlan').disabled=busy||!!large
-    byId('mapExport').href='/maps/export?id='+encodeURIComponent(choice.value)
+    byId('mapExport').href='./maps/export?id='+encodeURIComponent(choice.value)
     const stats=[]
-    if(viewMode&&data?.source)stats.push(row('data','来源',data.mode==='offline'?bagTime(data.source):({wifi:'无线 DDS',wired:'有线 DDS',bridge:'Zenoh Bridge'})[data.source]))
+    if(pcd){
+      stats.push(row('data','来源','Orin · FAST-LIO'))
+      if(hasCloud)stats.push(row('scan','点云数量',fmt(saved.points)))
+    }
+    if(viewMode&&data?.source)stats.push(row('data','来源',data.mode==='offline'?data.source:({wifi:'无线 DDS',wired:'有线 DDS'})[data.source]))
     if(!viewMode||data?.frames){
       stats.push(row('layers','融合帧数',fmt(data?.frames||0)+(data?.original?' / '+data.original:'')))
       stats.push(row('scan','点云数量',fmt(data?.points||0)))
@@ -233,7 +239,9 @@ export async function mount(host){
   }
 
   async function preview(){
-    const id=current(),key=id+':'+(mode==='view'?0:job.frames)+':'+dim
+    const id=current(),pcd=mode==='view'&&catalog.find(m=>m.id===id&&m.mode==='pcd')
+    if(pcd&&dim!==3){dim=3;view.dimension(3)}
+    const key=id+':'+(mode==='view'?0:job.frames)+':'+dim
     if(activeKey!==id){
       activeKey=id;loaded='';grid=null;pending=''
       view.setGrid(null)
@@ -242,8 +250,9 @@ export async function mount(host){
     pending=key;render()
     const query='?id='+encodeURIComponent(id)
     try{
-      const [data,xyz]=await Promise.all([request('/maps/grid'+query),dim===3?request('/maps/cloud'+query):null])
+      const [data,xyz]=await Promise.all([pcd?null:request('./maps/grid'+query),dim===3?request('./maps/cloud'+query):null])
       if(pending!==key||current()!==id)return
+      if(pcd)pcd.points=xyz.length/3
       grid=data
       view.setGrid(data)
       if(xyz)view.renderCloud(xyz)
@@ -265,13 +274,13 @@ export async function mount(host){
     select.replaceChildren(...items.map(x=>new Option(caption(x),value(x))))
   }
   async function refreshList(id,token){
-    const [maps,records]=await Promise.all([request('/maps/list'),request('/library')])
+    const [maps,records]=await Promise.all([request('./maps/list'),request('./library')])
     if(token!==sequence)return
     const previous=bag.value
     catalog=maps;bags=records
     options(choice,maps,m=>m.id,m=>m.name)
     if(maps.some(m=>m.id===id))choice.value=id
-    options(bag,bags,b=>b.name,b=>bagTime(b.name))
+    options(bag,bags,b=>b.name,b=>date(b.created))
     if(records.some(b=>b.name===previous))bag.value=previous
   }
   async function tick(){
@@ -279,7 +288,7 @@ export async function mount(host){
     reading=true
     const token=sequence
     try{
-      const [next,link]=await Promise.all([request('/maps/status'),mode==='live'?request('/state'):null])
+      const [next,link]=await Promise.all([request('./maps/status'),mode==='live'?request('./state'):null])
       if(token!==sequence||busy||!visible)return
       if(mode==='view'&&loaded&&!pending&&next.phase===job.phase&&next.id===job.id)return
       job=next
@@ -297,9 +306,9 @@ export async function mount(host){
     busy=true;error='';sequence++;render()
     try{
       if(op==='connect'){
-        sensor=await request(sensor.source?'/stop':'/start',sensor.source?{}:{source:source.value,body_only:false})
+        sensor=await request(sensor.source?'./stop':'./start',sensor.source?{}:{source:source.value})
       }else{
-        job=await request('/maps/action',{op,id:job.id,mode,dataset:bag.value,resolution:+res.value,name:name.value.trim()})
+        job=await request('./maps/action',{op,id:job.id,mode,dataset:bag.value,resolution:+res.value,name:name.value.trim()})
         if(op==='save'){
           location.hash='map/'+job.id
           return

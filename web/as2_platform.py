@@ -7,7 +7,7 @@ from sensors.bags import catalog, data_root
 
 WEB = Path(__file__).resolve().parent
 UI = WEB / "sensors" / "ui"
-SENSORS = "http://127.0.0.1:8780"
+SENSORS = "/sensors"
 DASHBOARD = "http://127.0.0.1:8765"
 THREE = WEB.parent / ".cache/sensors/assets/node_modules/three/build"
 MIME = {".css": "text/css", ".js": "text/javascript", ".html": "text/html",
@@ -45,11 +45,10 @@ NAV = [
     ]),
 ]
 
-def navigation(active):
+def navigation(active, *, standalone=False):
     if active == "/pointcloud":
         active = "/simulation"
-    sensor = active in ("collect", "replay", "map")
-    console, data = (DASHBOARD, "") if sensor else ("", SENSORS)
+    console, data = (DASHBOARD, "") if standalone else ("", SENSORS)
     logo = ' title="Unitree AS2" aria-label="Unitree AS2"' if active == "/real" else ""
     html = [f'<aside class="rail"><a class="platform-logo" href="{console}/"{logo}>'
             '<svg viewBox="0 0 40 40"><path d="M5 27V12L20 3l15 9v16l-15 9-9-5V17l9-5 9 5v8l-9 5"/></svg>'
@@ -68,7 +67,16 @@ def navigation(active):
     return "".join(html)
 
 
-def sensor_page(replay):
+SENSOR_FILES = WORKSPACE | assets(UI, "pcd.js mapping.js mapping.css mapping.html capture.js task.js center.js "
+                                      "replay.js library.js data-center.css")
+
+
+def pcd_loader():
+    loader = THREE.parent / "examples/jsm/loaders/PCDLoader.js"
+    return loader.read_bytes().replace(b"from 'three'", b"from './three.module.min.js'")
+
+
+def sensor_page(replay, *, standalone=True):
     active = "replay" if replay else "collect"
     title = "数据中心" if replay else "感知采集"
     def load(name):
@@ -77,12 +85,13 @@ def sensor_page(replay):
     header, main = load("replay-views.html" if replay else "capture.html").split("<!--MAIN-->")
     alarm = '<span>更新中断 <strong id="alarm">—</strong></span>'
     content = main.format(
-        diagnostics=load("diagnostics.html").format(alarm="" if replay else alarm),
+        dashboard=DASHBOARD if standalone else "", diagnostics=load("diagnostics.html").format(alarm="" if replay else alarm),
         options=load("point-options.html"),
         cloud=load("cloud.html").format(message="" if replay else "等待真实 PointCloud2"),
         twin="" if replay else (WEB / "twin-panel.html").read_text(encoding="utf-8-sig"),
     )
-    return load("index.html").format(mode="replay" if replay else "capture", rail=navigation(active),
+    return load("index.html").format(mode="replay" if replay else "capture", rail=navigation(active, standalone=standalone),
+                                     rtc='' if standalone or replay else '<script defer src="/rtc.js"></script>',
                                      title=title, header=header, main=content).encode()
 
 

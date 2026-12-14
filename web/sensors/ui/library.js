@@ -1,22 +1,23 @@
-import {icon,tool,el,bagDate} from '/workspace.js'
+import {positions} from './pcd.js'
+import {icon,tool,el} from '/workspace.js'
 
 const number=n=>n.toLocaleString('zh-CN')
 const dateFormat=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false})
 export const stamp=d=>dateFormat.format(d).replaceAll('/','-')
-const labels={reference:'参考地图',live:'实时建图',offline:'离线建图'}
+const labels={pcd:'机载点云',reference:'参考地图',live:'实时建图',offline:'离线建图'}
 
-function bagItem({name,count,seconds}){
-  const date=bagDate(name)
+function bagItem({name,count,seconds,created}){
+  const date=new Date(created)
   return {type:'bag',name,date,title:stamp(date),label:'录制数据',
     meta:seconds.toFixed(2)+' s　·　'+number(count)+' 条消息',
-    href:'/?replay='+encodeURIComponent(name),action:'回放',
+    href:'./?replay='+encodeURIComponent(name),action:'回放',
     more:'#map/offline/'+name,secondary:'离线建图'}
 }
 function mapItem(m){
   const date=m.created?new Date(m.created):null
-  return {type:'map',name:m.id,date,title:m.name,label:labels[m.mode]||'地图',
+  return {type:'map',pcd:m.mode==='pcd',name:m.id,date,title:m.name,label:labels[m.mode]||'地图',
     meta:date?stamp(date):'本地参考地图',href:'#map/'+m.id,action:'查看地图',
-    more:'/maps/export?id='+encodeURIComponent(m.id),secondary:'导出地图'}
+    more:'./maps/export?id='+encodeURIComponent(m.id),secondary:m.mode==='pcd'?'下载 PCD':'导出地图'}
 }
 
 // Project actual LiDAR samples into a compact, non-persistent preview.
@@ -62,18 +63,18 @@ async function preview(card,item,signal){
   const canvas=document.createElement('canvas')
   canvas.width=720;canvas.height=340
   const bag=item.type==='bag'
-  const url=(bag?'/library/preview?dataset=':'/maps/grid?id=')+encodeURIComponent(item.name)
+  const url=(bag?'./library/preview?dataset=':item.pcd?'./maps/cloud?id=':'./maps/grid?id=')+encodeURIComponent(item.name)
   const res=await fetch(url,{signal})
   if(!res.ok||res.status===204)return
-  const data=bag?new Float32Array(await res.arrayBuffer()):await res.json()
+  const data=bag||item.pcd?await positions(res):await res.json()
   if(!card.isConnected||signal.aborted)return
-  const rendered=bag?plotCloud(canvas,data):plotGrid(canvas,data)
+  const rendered=bag||item.pcd?plotCloud(canvas,data):plotGrid(canvas,data)
   if(!rendered)return
   canvas.setAttribute('aria-hidden','true')
   card.querySelector('.thumbnail').replaceChildren(canvas)
   if(!bag){
     const meta=card.querySelector('.resourceMeta')
-    const size=data.resolution*100+' cm / 格'
+    const size=item.pcd?number(data.length/3)+' 个点':data.resolution*100+' cm / 格'
     meta.textContent=item.date?item.meta+' · '+size:data.width+' × '+data.height+' 格　·　'+size
   }
 }
@@ -93,7 +94,7 @@ function cardFor(item){
   card.querySelector('.resourceMeta').textContent=item.meta
   primary.innerHTML=icon(bag?'play':'map',16)+item.action
   secondary.href=item.more
-  if(!bag)secondary.download='as2-map.zip'
+  if(!bag)secondary.download=item.pcd?item.name+'.pcd':'as2-map.zip'
   secondary.innerHTML=icon(bag?'layers':'download',16)+item.secondary
   return card
 }
@@ -147,7 +148,7 @@ export function createLibrary(root,read){
     const token=++sequence
     refresh.disabled=true
     notice.textContent='正在读取资源…'
-    const [bags,maps]=await Promise.allSettled([read('/library'),read('/maps/list')])
+    const [bags,maps]=await Promise.allSettled([read('./library'),read('./maps/list')])
     if(token!==sequence)return
     refresh.disabled=false
     items=[...(bags.value||[]).map(bagItem),...(maps.value||[]).map(mapItem)]

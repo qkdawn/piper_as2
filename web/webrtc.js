@@ -35,6 +35,7 @@ async function request(action, body = {}) {
   if (action === 'connect') byId('connection').textContent = '正在连接…'
   if (action === 'snapshot') clearPhoto()
   try {
+    if (action === 'connect') return render(await window.as2RTC.connect(body))
     const res = await fetch('/' + action, {
       method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify(body), signal: AbortSignal.timeout(35000),
@@ -43,6 +44,7 @@ async function request(action, body = {}) {
       const data = await res.json()
       throw new Error(data.error || '请求失败，请刷新状态。')
     }
+    if (action === 'disconnect') window.as2RTC.close()
     if (action === 'check') {
       const data = await res.json()
       byId('checked').textContent = data.ip + ' 已返回 WebRTC 握手响应，尚未认证。'

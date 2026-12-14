@@ -143,21 +143,13 @@ window.as2Shortcuts = ({live, request, showNotice, postureNames, render}) => {
     dialog.showModal()
   }
 
-  // Convert locally so the controller receives bounded, headerless mono PCM only.
+  // Decode locally. Only the sample count goes to the control lease check.
   async function pcm(file) {
     if (!file || file.size > 16 * 1024 * 1024) throw Error('请选择不超过 16 MB 的音频文件。')
     const decoder = new OfflineAudioContext(1, 1, 16000)
     const decoded = await decoder.decodeAudioData(await file.arrayBuffer())
     if (!decoded.length || decoded.length > 480000) throw Error('音频不能超过 30 秒。')
-    const output = new OfflineAudioContext(1, decoded.length, 16000)
-    const source = output.createBufferSource()
-    source.buffer = decoded
-    source.connect(output.destination)
-    source.start()
-    const samples = (await output.startRendering()).getChannelData(0)
-    const data = new DataView(new ArrayBuffer(samples.length * 2))
-    samples.forEach((s, i) => data.setInt16(2 * i, Math.round(32767 * Math.max(-1, Math.min(1, s))), true))
-    return data.buffer
+    return decoded
   }
 
   form.onsubmit = async event => {
@@ -201,18 +193,29 @@ window.as2Shortcuts = ({live, request, showNotice, postureNames, render}) => {
     return ['已关闭', '已开启'][value] || '未知'
   }
 
+  let audioEpoch = 0
   async function send(method, data) {
     const label = buttons.get(method).label.textContent
     const stream = method === 'PlayStream'
-    const headers = {'X-AS2-Confirm': method,
-      'Content-Type': stream ? 'application/octet-stream' : 'application/json'}
+    const rtc = window.as2RTC
+    const session = stream && rtc.stream
+    const headers = {'X-AS2-Confirm': method, 'Content-Type': 'application/json'}
+    if (method === 'PlayStop') {
+      audioEpoch++
+      rtc.stopAudio()
+    }
+    const epoch = audioEpoch
     if (method !== 'PlayStop') pending = method
     el('result').textContent = label + ' · 等待回执'
     render()
     try {
       const {response, result} = await request('/api/shortcut/' + method, {
-        method: 'POST', headers, body: stream ? data : JSON.stringify(data),
+        method: 'POST', headers, body: JSON.stringify(stream ? {samples:data.length} : data),
       }, 55000)
+      if (stream && response.ok) {
+        if (!result.authorized || epoch !== audioEpoch || session !== rtc.stream || !document.hasFocus()) return
+        await rtc.play(data)
+      }
       el('result').textContent = label + ' · ' + (response.ok ? describe(method, result.value) : result.error)
     } catch {
       el('result').textContent = label + ' · 未收到回执，请核对设备状态'

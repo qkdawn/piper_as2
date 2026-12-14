@@ -44,7 +44,7 @@ class Feed:
     @property
     def state(self):
         self.n += 1
-        return dict(source="bridge", rows=[
+        return dict(source="wifi", rows=[
             dict(topic=CLOUD, selected=True, fresh=True, stamp_last=self.n*.2),
             dict(topic=LASER_IMU, selected=True, fresh=True,
                  sample=dict(linear_acceleration=dict(zip("xyz", UP)))),

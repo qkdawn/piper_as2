@@ -1,4 +1,4 @@
-import {icon,tool,bagDate} from '/workspace.js'
+import {icon,tool} from '/workspace.js'
 import {stamp,createLibrary} from './library.js'
 // A browser-local timeline. No connection, subscription or recording commands.
 const set = (selector,value) => {document.querySelector(selector).textContent=value}
@@ -122,16 +122,16 @@ export function start(requested,ui){
 
 async function loadRecording(requested,{el,txt,fmt,num,setup,draw}){
   txt('origin','读取本机 rosbag2…')
-  const names=(await read('/library')).map(item=>item.name)
-  if(!names.length){txt('origin','未找到本地数据');throw Error('本地还没有已完成的录包')}
-  const name=requested==='latest'?names[0]:requested
-  const url=n=>'/?replay='+encodeURIComponent(n)
-  for(const n of names){
-    el('bag').add(new Option(stamp(bagDate(n)),n,false,name===n))
+  const records=await read('./library')
+  if(!records.length){txt('origin','未找到本地数据');throw Error('本地还没有已完成的录包')}
+  const name=requested==='latest'?records[0].name:requested
+  const url=n=>'./?replay='+encodeURIComponent(n)
+  for(const {name:n,created} of records){
+    el('bag').add(new Option(stamp(new Date(created)),n,false,name===n))
   }
   el('bag').onchange=()=>location.assign(url(el('bag').value))
   const query='?dataset='+encodeURIComponent(name)
-  const {start:epoch,duration,streams,quality,indexed,imuCount}=await read('/replay'+query)
+  const {start:epoch,duration,streams,quality,indexed,imuCount}=await read('./replay'+query)
   history.replaceState(null,'',url(name)+location.hash)
   const rows=streams.map(s=>({...s,frames:0,hz:s.mean_hz,mbps:s.mean_mbps,interval_ms:s.mean_interval_ms,
     selected:true,supported:true,present:true,origin:[name],publishers:['rosbag2']}))
@@ -203,7 +203,7 @@ async function loadRecording(requested,{el,txt,fmt,num,setup,draw}){
       const gap=x=>x==null?'—':fmt(x,2)+' ms'
       txt('scanTime',scan?'点云 #'+n+'　设备间隔 '+gap(scan.device_delta_ms)+'　到达间隔 '+gap(scan.arrival_delta_ms)+
         '　逐点时间 '+(scan.point_range_ns?.map(t=>fmt(t/1e9,6)).join(' – ')||'—')+' s　IMU '+(scan.imu_covered?'已覆盖':'覆盖不足或未知'):'等待首帧')
-      pc.url='/replay-cloud'+query+'&frame='+n
+      pc.url='./replay-cloud'+query+'&frame='+n
       txt('cloudTopic',(pc.frames?'第 '+n+' / '+pc.events.length+' 帧':'首帧预览')+'　·　'+fmt(pc.events[n-1][0]/1000,3)+' s')
       draw(pc.frames?pc:{...pc,frames:1})
     }else{draw(null);txt('cloudMsg','未录制点云')}

@@ -3,4 +3,4 @@ $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $flag=Join-Path $root ".cache\sensors\stop-$Port"
 [IO.File]::WriteAllText($flag,'stop')
-Write-Host "Stop requested for the AS2 sensor web server and its managed relay on port $Port."
+Write-Host "Stop requested for the AS2 sensor web server on port $Port."

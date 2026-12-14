@@ -1,6 +1,7 @@
 """Loopback-only Web dashboard for AS2 data acquisition."""
 
 import argparse
+from http.client import HTTPConnection, HTTPException
 from ipaddress import IPv4Address
 import json
 from pathlib import Path
@@ -11,15 +12,12 @@ from urllib.parse import parse_qs
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
 from local_http import LocalServer, LoopbackHandler
+from as2_slam import PCD, read_map
 from sensors.console import Center
-from sensors.tasks import Tasks
 from sensors.map_jobs import Maps
 from sensors.collector import CACHE
 from sensors.replay import recording, preview_cloud, CLOUD
-from as2_platform import UI, WORKSPACE, assets, recent_recordings, sensor_page
-
-FILES = WORKSPACE | assets(UI, "mapping.js mapping.css mapping.html capture.js task.js center.js "
-                              "replay.js library.js data-center.css")
+from as2_platform import pcd_loader, UI, SENSOR_FILES, recent_recordings, sensor_page
 
 
 class Handler(LoopbackHandler):
@@ -28,11 +26,11 @@ class Handler(LoopbackHandler):
         "Content-Security-Policy": "default-src 'self'; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
     }
 
-    files = FILES
+    files = SENSOR_FILES
     reads = {
+        "/browser-info": lambda req: (200, dict(wifi=req.server.wifi, busy=bool(req.server.center.snapshot()["source"]))),
         "/library": lambda req: (200, recent_recordings(limit=None)),
-        "/state": lambda req: (200, dict(req.server.center.snapshot(), task=req.server.tasks.state)),
-        "/lowstate": lambda req: (200, req.server.center.bridge_lowstate()),
+        "/state": lambda req: (200, req.server.center.snapshot()),
     }
 
     def reply(self, status, body=b"", kind="application/octet-stream", headers=None):
@@ -49,6 +47,20 @@ class Handler(LoopbackHandler):
     def get(self, path):
         q = parse_qs(self.url.query)
         c = self.server.center
+        if path == "/browser-source":
+            # Chrome may hide the selected candidate address. Only accept an
+            # unambiguous UDP binding on the configured physical Wi-Fi interface.
+            import psutil
+            try:
+                port = int(q["port"][0])
+                addresses = {item.laddr.ip for item in psutil.net_connections(kind="udp4")
+                             if item.laddr and item.laddr.port == port}
+                ok = bool(self.server.wifi) and addresses == {self.server.wifi}
+            except (KeyError, ValueError, OSError, psutil.Error):
+                ok = False
+            return self.json(200, {"wifi": self.server.wifi if ok else ""})
+        if path == "/PCDLoader.js":
+            return self.reply(200, pcd_loader(), "text/javascript")
         if path == "/":
             replay = bool(q.get("replay"))
             return self.reply(200, sensor_page(replay), "text/html; charset=utf-8")
@@ -63,6 +75,12 @@ class Handler(LoopbackHandler):
             maps = self.server.maps
             key = q.get("id", [""])[0]
             try:
+                if PCD.fullmatch(key) and path in ("/maps/cloud", "/maps/export"):
+                    raw = read_map(maps.folder, key)
+                    if path == "/maps/cloud":
+                        return self.reply(200, raw, "application/vnd.pointcloud.pcd")
+                    return self.reply(200, raw, headers={"Content-Disposition":
+                                      f'attachment; filename="AS2-{key[4:16]}.pcd"'})
                 if path == "/maps/list":
                     return self.json(200, maps.catalog())
                 if path == "/maps/status":
@@ -117,12 +135,6 @@ class Handler(LoopbackHandler):
                     "X-Valid-Points": len(values),
                 },
             )
-        if path == "/camera":
-            with c.state_lock:
-                frame = c.picture
-            if frame and time.perf_counter() - frame[0] < 0.85:
-                return self.reply(200, frame[1], "image/jpeg")
-            return self.reply(204)
         if path == "/favicon.ico":
             return self.reply(204)
         self.reply(404)
@@ -132,17 +144,24 @@ class Handler(LoopbackHandler):
             return self.reply(403)
         try:
             self.connection.settimeout(2)
-            data = self.json_body(1024)
-            if self.path == "/task" and isinstance(data, dict):
-                if data.get("action") == "start" and self.server.center.snapshot()["source"]:
-                    raise ValueError("请先断开实时预览")
-                return self.json(200, self.server.tasks.action(data))
+            data = self.json_body(512 * 1024 if self.path == "/rtc" else 1024)
+            if self.path == "/slam" and isinstance(data, dict):
+                client = HTTPConnection("127.0.0.1", 8765, timeout=2)
+                try:
+                    client.request("POST", "/sensors/slam", json.dumps(data),
+                                   {"Content-Type":"application/json", "Origin":"http://127.0.0.1:8765"})
+                    response = client.getresponse()
+                    return self.json(response.status, json.loads(response.read()))
+                except (OSError, HTTPException, ValueError):
+                    return self.json(503, {"error":"无法访问本机真机控制服务"})
+                finally:
+                    client.close()
             if self.path == "/maps/action" and isinstance(data, dict):
                 try:
                     return self.json(200, self.server.maps.action(data))
                 except OSError:
                     return self.json(500, {"error": "无法保存地图，请检查磁盘空间和目录权限"})
-            if not isinstance(data, dict) or self.path not in {"/start", "/stop", "/select", "/record", "/finish"}:
+            if not isinstance(data, dict) or self.path not in {"/rtc", "/start", "/stop", "/select", "/record", "/finish"}:
                 raise ValueError("未知操作")
             result = self.server.center.action(self.path[1:], data)
         except (TypeError, ValueError, TimeoutError) as exc:
@@ -151,49 +170,32 @@ class Handler(LoopbackHandler):
 
 
 class SensorServer(LocalServer):
-    def configure(self, opts, task_host=None):
-        self.tasks = Tasks(task_host, opts.get("wifi", {}).get("ip"))
-        self.cleanup.callback(self.tasks.closed.set)
+    def configure(self, opts):
+        self.wifi = opts.get("wifi", {}).get("ip", "")
         self.center = Center(opts)
         self.cleanup.callback(self.center.stop)
         self.maps = Maps(self.center)
         self.cleanup.callback(self.maps.close)
 
 
-def make_server(port, opts, task_host=None):
-    return SensorServer(port, Handler, opts=opts, task_host=task_host)
+def make_server(port, opts):
+    return SensorServer(port, Handler, opts=opts)
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--task-host", type=IPv4Address, default=IPv4Address("192.168.123.18"))
     p.add_argument("--wired", type=IPv4Address)
-    p.add_argument("--onboard", action="store_true", help="Offer the preconfigured as2-edu SSH tunnel")
     p.add_argument("--wifi", type=IPv4Address)
     p.add_argument("--robot", type=IPv4Address)
     p.add_argument("--trace", type=Path, default=CACHE / "jetson-current.txt")
     p.add_argument("--peer", action="append", default=[])
-    p.add_argument("--bridge", type=IPv4Address, help="Explicitly trusted local Zenoh endpoint, port 7447")
-    p.add_argument("--bridge-port", type=int, default=7447)
-    p.add_argument("--namespace", default="as2")
-    p.add_argument("--mapping", choices=["dds", "ros2dds"], default="dds")
-    p.add_argument(
-        "--manage-relay",
-        action="store_true",
-        help="Start and stop a private local bridge with each bridge session",
-    )
-    p.add_argument("--relay-topics", nargs="+", help="Exact upstream whitelist subset for managed mode")
     p.add_argument("--domain", type=int, default=0)
     p.add_argument("--port", type=int, default=8780)
-    p.add_argument("--start", choices=["wired", "wifi", "rtc", "bridge"])
+    p.add_argument("--start", choices=["wired", "wifi", "rtc"])
     args = p.parse_args()
     opts = {}
     if args.wired:
         opts["wired"] = dict(ip=str(args.wired), domain=args.domain, mode="multicast")
-    if args.onboard:
-        if not args.wired:
-            p.error("--onboard requires a local Ethernet address")
-        opts["onboard"] = dict(ip=str(args.wired), namespace="as2", kind="dds")
     if args.wifi:
         opts["wifi"] = dict(
             ip=str(args.wifi),
@@ -204,35 +206,7 @@ def main():
         )
     if args.robot and args.robot.is_private:
         opts["rtc"] = dict(robot=str(args.robot))
-    if args.bridge and args.bridge.is_private and 1 <= args.bridge_port <= 65535:
-        opts["bridge"] = dict(
-            endpoint=f"tcp/{args.bridge}:{args.bridge_port}", namespace=args.namespace, kind=args.mapping
-        )
-    if args.manage_relay:
-        if (
-            not (args.wifi or args.wired)
-            or args.namespace != "as2"
-            or args.bridge_port != 7447
-            or str(args.bridge) != "127.0.0.1"
-        ):
-            p.error("Managed relay requires --wifi or --wired, default namespace and --bridge 127.0.0.1")
-        opts["bridge"]["managed"] = [
-            "--ip",
-            str(args.wifi or args.wired),
-            "--domain",
-            str(args.domain),
-            "--trace",
-            str(args.trace),
-            "--kind",
-            args.mapping,
-        ]
-        if args.wifi and "rtc" in opts:
-            opts["bridge"]["managed"] += ["--robot", opts["rtc"]["robot"]]
-        elif not args.wifi:
-            opts["bridge"]["managed"].append("--wired")
-        if args.relay_topics:
-            opts["bridge"]["managed"] += ["--topics", *args.relay_topics]
-    with make_server(args.port, opts, args.task_host) as server:
+    with make_server(args.port, opts) as server:
         stopfile = CACHE / f"stop-{args.port}"
         stopfile.unlink(missing_ok=True)
 

@@ -1,12 +1,7 @@
 """Per-session ICE candidate selection for the local AS2 control page."""
 
 from ipaddress import IPv4Address
-import json
 import socket
-from types import SimpleNamespace
-
-from aiortc import RTCSessionDescription
-from unitree_webrtc_sdk import RobotConnection as SDKConnection
 
 
 def local_address(target, source):
@@ -52,35 +47,3 @@ def prefer_address(sdp, address):
                     line = f"{media} {primary[5]} {rest}"
             result.append(line)
     return "".join(result)
-
-
-class RobotConnection(SDKConnection):
-    # SDK 1.3.1 creates its driver inside _connect. Install the hook only on
-    # this driver, leaving other sessions and the SDK's loop/cleanup untouched.
-    prefer_control_lan = False
-    control_source = None
-
-    @property
-    def _raw(self):
-        return self._driver
-
-    @_raw.setter
-    def _raw(self, driver):
-        self._driver = driver
-        if driver is None or not self.prefer_control_lan:
-            return
-        exchange = driver.get_answer_from_local_peer
-
-        async def local_answer(pc, ip):
-            offer = pc.localDescription
-            filtered = RTCSessionDescription(
-                sdp=prefer_address(offer.sdp, self.control_source), type=offer.type)
-            reply = await exchange(SimpleNamespace(localDescription=filtered), ip)
-            if not reply:
-                return reply
-            answer = json.loads(reply)
-            if answer.get("sdp") and answer["sdp"] != "reject":
-                answer["sdp"] = prefer_address(answer["sdp"], ip)
-            return json.dumps(answer)
-
-        driver.get_answer_from_local_peer = local_answer

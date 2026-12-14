@@ -6,7 +6,6 @@ import json
 from pathlib import Path
 import sys
 import unittest
-from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
 try:
@@ -37,7 +36,6 @@ SPORT = {
 }
 AUDIO = {
     "TtsMaker": (1001, ("test", 1)), "PlayStop": (1004, ("app",)),
-    "PlayStream": (1003, ("app", "stream", b"\x00\xff")),
     "GetVolume": (1005, ()), "SetVolume": (1006, (15,)),
     "LedControl": (1010, (1, 2, 3)),
 }
@@ -52,10 +50,6 @@ class FakeConnection:
         self.next_request_id = itertools.count(1).__next__
         self.sent = []
         self.is_connected = True
-        self.raw = Mock()
-        self.raw.pc.getTransceivers.return_value = [
-            Mock(kind="audio", stopped=False, currentDirection="sendrecv", sender=Mock(track=None))]
-        self.add_track = Mock()
 
     def publish_request_noreply(self, topic, packet):
         self.sent.append((topic, packet))
@@ -89,10 +83,6 @@ class SDKTest(unittest.TestCase):
                         if inspect.isawaitable(result):
                             result = asyncio.run(result)
                         self.assertEqual(result, (0, {}) if name in ("GetState", "GetVolume") else 0)
-                        if name == "PlayStream":
-                            conn.add_track.assert_called_once()
-                            self.assertFalse(conn.sent)
-                            continue
                         self.assertEqual(len(conn.sent), 1)
                         topic, packet = conn.sent.pop()
                         self.assertEqual(topic, f"rt/api/{service}/request")

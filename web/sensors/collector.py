@@ -133,7 +133,7 @@ class Capture(CdrSource):
         self.resume_at = 0
         self.last_pause = 0
 
-    def topics(self, relay):
+    def topics(self):
         for t, endpoints in self.observed.items():
             active = t in self.dds.active
             yield t, endpoints, dict(

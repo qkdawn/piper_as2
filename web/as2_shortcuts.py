@@ -44,7 +44,6 @@ KEYS = {
     "SetOfflineVoiceEnable": ("N", "开关离线语音指令", "toggle"),
 }
 MOTIONS = {"stance", "jump", "flip", "gesture"}
-MAX_PCM = 30 * 16000 * 2
 
 
 def is_sport(method):
@@ -64,10 +63,6 @@ def arguments(method, data, mode):
     """Reject unexpected types, out-of-range parameters and stale enter/exit requests."""
     spec = KEYS[method]
     kind = spec[2]
-    if kind == "pcm":
-        if isinstance(data, bytes) and 0 < len(data) <= MAX_PCM and len(data) % 2 == 0:
-            return ("as2-dashboard", "keyboard", data)
-        raise ValueError("请选择不超过 30 秒的音频")
     if not isinstance(data, dict):
         raise ValueError("参数格式错误")
 
@@ -83,6 +78,8 @@ def arguments(method, data, mode):
             raise ValueError(f"请填写 1 至 {limit} 个字符")
         return value.strip()
 
+    if kind == "pcm":
+        return (number("samples", 1, 480000),)
     if kind == "stance":
         enter = mode != spec[3]
         if data.get("enter") is not enter:

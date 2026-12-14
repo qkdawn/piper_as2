@@ -13,6 +13,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 import numpy as np
 import walk
+from as2_slam import PCD
 from .local_map import encode_map, ply_header
 from .mapping import Builder, bag_scans
 from .bags import valid_dataset
@@ -27,8 +28,8 @@ def live_scan(center):
     with center.state_lock:
         state, cloud = center.state, center.cloud
         source = state.get("source")
-        if source not in ("bridge", "wifi", "wired") or state.get("body_only"):
-            raise ValueError("请先连接含雷达点云的 Zenoh Bridge 或 CycloneDDS")
+        if source not in ("wifi", "wired"):
+            raise ValueError("请先连接含雷达点云的 CycloneDDS")
         if not cloud or cloud[0] != CLOUD or time.perf_counter()-cloud[2] > .85:
             return None
         rows = {r["topic"]:r for r in state["rows"] if r.get("fresh") and r.get("selected")}
@@ -78,6 +79,11 @@ class Maps:
         result = []
         for entry in self.folder.glob("*"):
             try:
+                if entry.suffix == ".pcd" and PCD.fullmatch(entry.stem) and not entry.is_symlink():
+                    created = datetime.fromtimestamp(entry.stat().st_mtime, timezone.utc)
+                    result.append(dict(id=entry.stem, mode="pcd", created=created.isoformat(),
+                                       name="机载点云 " + entry.stem[4:12]))
+                    continue
                 info = json.loads((self.directory(entry.name)/"info.json").read_bytes())
                 if isinstance(info, dict) and info.get("id") == entry.name:
                     result.append(info)

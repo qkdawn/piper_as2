@@ -21,7 +21,6 @@ def main():
     if not PYTHON.exists():
         run("uv", "venv", "--no-project", "--python", "3.10", str(VENV))
     run("uv", "pip", "install", "--python", str(PYTHON), "-r", "requirements-dds.txt")
-    run(str(PYTHON), "-B", "script/setup-zenoh.py")
     sdk = BASE / ".cache/sdk2py"
     if not sdk.exists():
         run(
@@ -53,7 +52,7 @@ def main():
     run(
         str(PYTHON),
         "-c",
-        "import sys;sys.path.insert(0,'web');import sensors.schema,zenoh,av;print('AS2 DDS ready')",
+        "import sys;sys.path.insert(0,'web');import sensors.schema;print('AS2 DDS ready')",
     )
 
 

@@ -1,17 +1,12 @@
-# Starts the read-only loopback server. The Wi-Fi route is local and non-persistent.
+# Starts the read-only loopback server. Wi-Fi discovery does not modify routes.
 [CmdletBinding()]
 param(
-    [ValidateSet('wifi','wired','rtc','bridge','idle')][string]$Mode='wifi',
+    [ValidateSet('wifi','wired','rtc','idle')][string]$Mode='wifi',
     [ipaddress]$Robot='192.168.1.96',
     [ipaddress]$Source,
     [ipaddress]$Wired,
-    [ipaddress]$Bridge,
-    [int]$BridgePort=7447,
-    [string]$Namespace='as2',
     [int]$Domain=0,
     [int]$Port=8780,
-    [string[]]$RelayTopics,
-    [ipaddress]$TaskHost,
     [switch]$RefreshPeers,
     [switch]$CheckOnly
 )
@@ -51,14 +46,8 @@ if ($RefreshPeers) {
     Write-Host 'Updated the local peer list from the wired Jetson.'
 }
 $cli=@('-X','utf8','-u',"$PSScriptRoot\as2-sensors.py",'--robot',$Robot.IPAddressToString)
-if ($TaskHost) { $cli+=@('--task-host',$TaskHost.IPAddressToString) }
 if ($direct) {
     $cli+=@('--wired',$direct)
-    $sshPath = "$env:SystemRoot\System32\OpenSSH\ssh.exe"
-    $aliasConfig = if (Test-Path $sshPath) { & $sshPath -G as2-edu 2>$null }
-    if ($aliasConfig -contains 'hostname 192.168.123.18' -and $aliasConfig -contains 'user unitree') {
-        $cli+='--onboard'
-    }
 }
 $wireless=@(Get-NetAdapter -Physical | Where-Object { $_.InterfaceType -eq 71 -and $_.Status -eq 'Up' })
 $wirelessIps=@(foreach ($nic in $wireless) {
@@ -70,27 +59,15 @@ if ($wirelessIps.Count -eq 1) {
     $cli+=@('--wifi',$ip)
     Write-Host "Wi-Fi: $ip / $($wirelessIps[0].InterfaceAlias)"
 } elseif ($Mode -eq 'wifi') {throw 'Specify a single physical Wi-Fi IPv4 with -Source.'}
-if ($Mode -eq 'wifi' -or ($Mode -eq 'bridge' -and !$Bridge)) {
-    if (!$ip) { throw 'A managed wireless relay requires one Wi-Fi address.' }
+if ($Mode -eq 'wifi') {
     if (!(Test-Path -LiteralPath $trace) -or !(Select-String -Quiet -LiteralPath $trace -Pattern 'udp/192\.168\.123\.161:\d+@')) {
         throw 'No peer discovery trace. Connect the AS2 cable once and run with -RefreshPeers.'
-    }
-}
-if ($Mode -eq 'wifi') {
-    $r=@(Get-NetRoute -DestinationPrefix '192.168.123.161/32' -PolicyStore ActiveStore -ErrorAction SilentlyContinue)
-    if ($r.Count -ne 1 -or $r[0].InterfaceIndex -ne $wirelessIps[0].InterfaceIndex -or $r[0].NextHop -ne $Robot.IPAddressToString) {
-        throw 'Missing /32 route via the confirmed AS2 Wi-Fi address.'
     }
 }
 if ($Mode -eq 'wired' -and (Get-NetRoute -DestinationPrefix '192.168.123.161/32' -ErrorAction SilentlyContinue)) {
     throw 'Remove the temporary AS2 Wi-Fi route with as2-wifi-route.ps1 -Remove before a wired baseline.'
 }
-$cli+=@('--port',$Port,'--domain',$Domain,'--namespace',$Namespace,'--bridge-port',$BridgePort)
-if ($Bridge) { $cli+=@('--bridge',$Bridge.IPAddressToString) }
-elseif ($direct -or $ip) {
-    $cli+=@('--bridge','127.0.0.1','--manage-relay')
-    if ($RelayTopics) { $cli+=@('--relay-topics')+$RelayTopics }
-}
+$cli+=@('--port',$Port,'--domain',$Domain)
 if ($Mode -ne 'idle') { $cli+=@('--start',$Mode) }
 if ($CheckOnly) {Write-Host 'AS2 preflight passed.';return}
 & $python @cli

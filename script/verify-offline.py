@@ -24,12 +24,12 @@ def replay():
     with mod["make_server"](0, {}) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
-            run("node", "tests/browser-replay.cjs", str(server.server_port))
+            python("webrtc", "script/verify-offline.py", "--data-port", str(server.server_port))
         finally:
             server.shutdown()
 
 
-def browser_tests(run_navigation):
+def browser_tests(run_navigation, data_port):
     sys.path.insert(0, str(ROOT/"web"))
     from dashboard import make_server
     demo = ROOT/".cache/ros-lab/runtime/arena/demo.json"
@@ -41,6 +41,9 @@ def browser_tests(run_navigation):
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             port = str(server.server_port)
+            if data_port:
+                server.sensor_port = data_port
+                return run("node", "tests/browser-replay.cjs", port, "/sensors")
             run("node", "tests/browser-simulation.cjs", port)
             subprocess.run(["node", "tests/browser-navigation.cjs", *(["--run"] if run_navigation else [])],
                            cwd=ROOT, env=dict(os.environ, NAV_PORT=port, NAV_PATH="/lab"),
@@ -55,7 +58,11 @@ def verify():
     p.add_argument("--ros", action="store_true", help="rebuild WSL experiment and refresh derived ROS results")
     p.add_argument("--bags", nargs="*", default=[], help="optional ROS CDR recording folders")
     p.add_argument("--replay-child", action="store_true", help=argparse.SUPPRESS)
+    p.add_argument("--dashboard-child", action="store_true", help=argparse.SUPPRESS)
+    p.add_argument("--data-port", type=int, help=argparse.SUPPRESS)
     args = p.parse_args()
+    if args.dashboard_child or args.data_port:
+        return browser_tests(args.ros, args.data_port)
     if args.replay_child:
         return replay()
     python("webrtc", "-m", "unittest", "discover", "-s", "tests")
@@ -70,7 +77,7 @@ def verify():
                 mode, *(args.bags if mode == "cdr" else ()))
     if args.browser:
         python("dds310", "script/verify-offline.py", "--replay-child")
-        browser_tests(args.ros)
+        python("webrtc", "script/verify-offline.py", "--dashboard-child", *(["--ros"] if args.ros else []))
     print("Selected offline checks passed.", flush=True)
 
 
