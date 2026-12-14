@@ -2,17 +2,17 @@
 import {computed, defineAsyncComponent, inject, provide, reactive, ref, watch, watchEffect} from 'vue'
 import {useRouter, useRoute} from 'vue-router'
 import {useEventListener, useMediaQuery, useTitle} from '@vueuse/core'
-import {SvgIcon} from '/workspace.js'
+import {SvgIcon} from './workspace.js'
 import Rail from './components/Rail.vue'
-import base from '../../web/sensors/ui/style.css?url'
-import nav from '../../web/navigation/style.css?url'
-import physics from '../../web/physics.css?url'
-import drive from '../../web/drive.css?url'
-import platform from '../../web/platform.css?url'
-import workspace from '../../web/workspace.css?url'
-import mapping from '../../web/sensors/ui/mapping.css?url'
-import center from '../../web/sensors/ui/data-center.css?url'
-import control from '../../web/dashboard.css?url'
+import base from './styles/sensors.css?url'
+import nav from './styles/navigation.css?url'
+import physics from './styles/physics.css?url'
+import drive from './styles/drive.css?url'
+import platform from './styles/platform.css?url'
+import workspace from './styles/workspace.css?url'
+import mapping from './styles/mapping.css?url'
+import center from './styles/data-center.css?url'
+import control from './styles/dashboard.css?url'
 
 const Physics = defineAsyncComponent(() => import('./pages/Physics.vue'))
 const router = useRouter()
@@ -25,7 +25,7 @@ const page = computed(() => {
   }
   return route.name === 'navigation' && route.query.mode === 'mujoco' ? 'physics' : route.name
 })
-const titles = {overview:'工作台', driving:'真机控制', navigation:'仿真实验', physics:'物理仿真',
+const titles = {overview:'工作台', driving:'真机控制', navigation:'仿真实验', physics:'仿真实验',
   collect:'感知采集', map:'地图导航', replay:'数据中心', 'controls-page':'点云示例'}
 const title = computed(() => titles[page.value])
 useTitle(computed(() => title.value+' · Unitree AS2'))
@@ -88,7 +88,7 @@ useEventListener(document, 'click', event => {
     event.preventDefault()
     sample.value = true
     modal.value.showModal()
-  } else if (router.getRoutes().some(r => r.path === link.pathname)) {
+  } else if (!(link.hash && link.pathname === '/real') && router.getRoutes().some(r => r.path === link.pathname)) {
     event.preventDefault()
     router.push(link.pathname+link.search+link.hash)
   }

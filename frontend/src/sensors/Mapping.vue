@@ -1,11 +1,17 @@
 <script setup>
-import {computed,shallowReactive,toRefs,onMounted,onBeforeUnmount,ref,watch,defineAsyncComponent} from 'vue'
+import {computed,shallowReactive,toRefs,onMounted,onBeforeUnmount,ref,watch,defineAsyncComponent,useTemplateRef} from 'vue'
 import {useRouter} from 'vue-router'
-import {SvgIcon,el as byId,sensorRequest} from '/workspace.js'
+import {SvgIcon,sensorRequest} from '../workspace.js'
 import {positions} from './pcd.js'
-import {renderer} from './mapRenderer.js'
+import {renderer} from '../renderers/mapRenderer.js'
 
-const Walk=defineAsyncComponent(()=>import('../../../frontend/src/pages/Walk.vue'))
+const dialog=useTemplateRef('dropDialog')
+const side=useTemplateRef('mapSide')
+const canvas=useTemplateRef('mapGrid')
+const cloudHost=useTemplateRef('mapCloud')
+const viewport=useTemplateRef('mapViewport')
+const scale=useTemplateRef('mapScale')
+const Walk=defineAsyncComponent(()=>import('../pages/Walk.vue'))
 const router=useRouter()
 const props=defineProps({hash:String})
 const planning=ref(false),cut=ref(false),scaleLabel=ref('')
@@ -141,8 +147,8 @@ function switchMode(mode){
   if(mode!==ui.mode)go(mode==='view'?'map':'map/'+mode)
 }
 function discard(){
-  byId('dropDialog').returnValue=''
-  byId('dropDialog').showModal()
+  dialog.value.returnValue=''
+  dialog.value.showModal()
 }
 function pause(){
   visible=false
@@ -169,7 +175,7 @@ async function showPage(hash){
       ui.bag=records.some(r=>r.name===dataset)?dataset:''
       if(!ui.bag)ui.error='所选录包已不可用'
     }
-    byId('mapSide').scrollTop=0
+    side.value.scrollTop=0
     await tick()
     if(visible&&token===sequence)await preview()
   }catch(e){if(token===sequence)fail(e)}
@@ -191,7 +197,7 @@ function onDrop(event){
   if(event.target.returnValue==='drop')action('discard')
 }
 onMounted(()=>{
-  view=renderer(scaleLabel,cut)
+  view=renderer(scaleLabel,cut,{canvas:canvas.value,cloud:cloudHost.value,viewport:viewport.value,scale:scale.value})
   watch(cut,view.clip)
   watch(()=>props.hash,showPage,{immediate:true})
 })
@@ -215,12 +221,12 @@ onBeforeUnmount(()=>{
     </div>
     <button id="backMap" @click="leavePlan" :hidden="!planning">返回地图</button>
   </div>
-  <div id="mapViewport">
-    <canvas id="mapGrid" :hidden="dim!==2" aria-label="二维栅格地图"></canvas>
-    <div id="mapCloud" :hidden="dim!==3"></div>
+  <div ref="mapViewport" id="mapViewport">
+    <canvas ref="mapGrid" id="mapGrid" :hidden="dim!==2" aria-label="二维栅格地图"></canvas>
+    <div ref="mapCloud" id="mapCloud" :hidden="dim!==3"></div>
     <div class="map-caption"><b id="mapCaption" v-text="viewMode?saved?.name||'':name.trim()||title"></b><span id="mapBadge" v-text="dim===2?'二维栅格':'三维点云'"></span></div>
     <div id="mapEmpty" v-text="empty"></div>
-    <div id="mapScale" v-text="scaleLabel"></div>
+    <div ref="mapScale" id="mapScale" v-text="scaleLabel"></div>
     <button id="mapCut" :hidden="dim!==3||!(grid||hasCloud)" :aria-pressed="cut" @click="cut=!cut" title="隐藏 1.6 米以上的点云">隐藏顶面</button>
     <div id="mapZoom" class="stage-zoom">
       <button class="ws-tool" aria-label="放大地图" title="放大地图" @click="view.zoom(.8)"><SvgIcon name="plus" :size="18"/></button>
@@ -228,7 +234,7 @@ onBeforeUnmount(()=>{
       <button class="ws-tool" aria-label="重置视角" title="重置视角" @click="view.reset()"><SvgIcon name="reset" :size="18"/></button>
     </div>
   </div>
-  <aside id="mapSide">
+  <aside ref="mapSide" id="mapSide">
     <div class="ws-heading"><h2 id="mapTitle" v-text="title"></h2><span id="taskState" v-text="status"></span></div>
     <div id="mapLive" :hidden="mode!=='live'">
       <label for="mapSource">采集来源</label>
@@ -270,6 +276,6 @@ onBeforeUnmount(()=>{
     <span id="mapSize" v-text="dimensions"></span>
   </div>
   <Walk v-if="planning&&grid" id="mapPlanner" :map="grid"/>
-  <dialog id="dropDialog" @close="onDrop" class="ws-modal"><h2>放弃未保存的地图？</h2><form method="dialog"><button value="cancel">取消</button><button value="drop">放弃预览</button></form></dialog>
+  <dialog ref="dropDialog" id="dropDialog" @close="onDrop" class="ws-modal"><h2>放弃未保存的地图？</h2><form method="dialog"><button value="cancel">取消</button><button value="drop">放弃预览</button></form></dialog>
 </div>
 </template>

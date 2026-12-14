@@ -1,7 +1,7 @@
 <script setup>
-import {onMounted,onBeforeUnmount,ref,watch} from 'vue'
-import {SvgIcon} from '/workspace.js'
-import {lidar} from './scene.js'
+import {onMounted,onBeforeUnmount,useTemplateRef,ref,watch} from 'vue'
+import {SvgIcon} from '../workspace.js'
+import {lidar} from '../renderers/scene.js'
 import {num,fmt} from './format.js'
 
 const props=defineProps({replay:Boolean,visible:Boolean,point:Object,state:Object})
@@ -69,8 +69,9 @@ async function refresh(){
     }
   }
 }
+const host=useTemplateRef('host')
 onMounted(()=>{
-  try{cloud=lidar()}catch{message.value='WebGL 暂不可用';return}
+  try{cloud=lidar(host.value)}catch{message.value='WebGL 暂不可用';return}
   watch(intensity,paint)
   watch(raw,()=>{
     inflight?.abort()
@@ -103,7 +104,7 @@ onBeforeUnmount(()=>{
     <option :value="0">降采样</option><option :value="1">原始点</option>
   </select>
 </Teleport>
-<div class="plot" id="cloud" :class="{paused}" :data-frame="frame" :hidden="!visible">
+<div class="plot" id="cloud" ref="host" :class="{paused}" :data-frame="frame" :hidden="!visible">
   <span id="cloudMsg">{{ message }}</span><div id="cloudInfo">{{ info }}</div>
   <Teleport to="#playScene" :disabled="!replay" defer>
     <div class="stage-zoom">

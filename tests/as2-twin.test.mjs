@@ -1,8 +1,9 @@
 // Run with Node 24 after setting up the sensor dashboard's Three.js dependency.
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {readFileSync,existsSync} from 'node:fs'
-import {registerHooks} from 'node:module'
+import {readFileSync} from 'node:fs'
+import {assemble} from '../frontend/src/renderers/twin.js'
+import {dragView} from '../frontend/src/renderers/scene.js'
 import {gunzipSync} from 'node:zlib'
 
 const three=new URL('../frontend/node_modules/three/build/three.module.min.js',import.meta.url)
@@ -24,16 +25,8 @@ test('mesh ranges and named motor mapping',()=>{
   }
   assert.equal(end,data.length)
 })
-async function loadView(module){
-  const hook=registerHooks({resolve(name,ctx,next){
-    return name==='three'?{shortCircuit:true,url:three.href}:next(name,ctx)
-  }})
-  try{return await import('../web/sensors/ui/'+module)}
-  finally{hook.deregister()}
-}
-test('joint isolation, base orientation, missing data and camera framing',{skip:!existsSync(three)},async()=>{
+test('joint isolation, base orientation, missing data and camera framing',async()=>{
   const T=await import(three.href)
-  const {assemble}=await loadView('twin.js')
   const rig=assemble(links,data.buffer.slice(data.byteOffset,data.byteOffset+data.length))
   assert.deepEqual(rig.drives.map(d=>d.node.name),motorNames)
   const angles=Array(4).fill([0,.75,-1.5]).flat(),q=[1,0,0,0]
@@ -82,8 +75,7 @@ test('joint isolation, base orientation, missing data and camera framing',{skip:
   }
 })
 
-test('view drag ends on release or lost capture, preserving hover and wheel', {skip:!existsSync(three)}, async()=>{
-  const {dragView}=await loadView('scene.js')
+test('view drag ends on release or lost capture, preserving hover and wheel',  async()=>{
   const events=[], el={setPointerCapture:id=>events.push(id)}
   dragView(el,(x,y)=>events.push([x,y]),z=>events.push(z),()=>events.push('hover'))
   for(const end of [el.onpointerup,el.onlostpointercapture]){

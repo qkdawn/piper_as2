@@ -1,7 +1,7 @@
 <script setup>
 import {onBeforeUnmount, onMounted, ref, shallowReactive, useTemplateRef} from 'vue'
 import {useEventListener} from '@vueuse/core'
-import {body} from '../../../web/sensors/ui/twin.js'
+import {body} from '../renderers/twin.js'
 
 const props = defineProps({
   physical: Boolean,

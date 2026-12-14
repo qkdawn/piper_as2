@@ -1,6 +1,6 @@
 <script setup>
 import {computed,shallowReactive,onScopeDispose,toRefs,watch} from 'vue'
-import {SvgIcon,sensorRequest as read} from '/workspace.js'
+import {SvgIcon,sensorRequest as read} from '../workspace.js'
 import {bagItem,mapItem} from './library.js'
 import ResourceCard from './ResourceCard.vue'
 

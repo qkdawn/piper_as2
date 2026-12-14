@@ -1,7 +1,7 @@
 <script setup>
 import {shallowReactive,computed,watch,nextTick,toRefs} from 'vue'
-import {sensorRequest} from '/workspace.js'
-import {useRtc} from '../../../frontend/src/stores/rtc.js'
+import {sensorRequest} from '../workspace.js'
+import {useRtc} from '../stores/rtc.js'
 
 const props=defineProps({live:Boolean})
 const rtc=useRtc()

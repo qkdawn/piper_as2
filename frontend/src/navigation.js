@@ -1,5 +1,5 @@
 import {createApp} from 'vue'
 import Navigation from './pages/Navigation.vue'
-import '../../web/navigation/style.css'
+import './styles/navigation.css'
 
 createApp(Navigation,{standalone:true}).mount('main')

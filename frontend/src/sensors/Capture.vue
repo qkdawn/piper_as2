@@ -1,8 +1,8 @@
 <script setup>
 import {computed,ref,shallowRef,onMounted,onBeforeUnmount,watch} from 'vue'
 import {useEventListener} from '@vueuse/core'
-import {SvgIcon,sensorRequest} from '/workspace.js'
-import {useRtc} from '../../../frontend/src/stores/rtc.js'
+import {SvgIcon,sensorRequest} from '../workspace.js'
+import {useRtc} from '../stores/rtc.js'
 import {browserPreview} from './capture.js'
 import Cloud from './Cloud.vue'
 import Diagnostics from './Diagnostics.vue'

@@ -1,7 +1,7 @@
 <script setup>
 import {ref,shallowRef,computed,onMounted,onBeforeUnmount,watch} from 'vue'
 import {useRouter,useRoute} from 'vue-router'
-import {SvgIcon,sensorRequest as read} from '/workspace.js'
+import {SvgIcon,sensorRequest as read} from '../workspace.js'
 import {stamp} from './library.js'
 import {fmt,num} from './format.js'
 import Cloud from './Cloud.vue'

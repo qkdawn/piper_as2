@@ -1,7 +1,7 @@
 <script setup>
 import {onMounted,useTemplateRef,ref,shallowRef,watch} from 'vue'
-import TwinPanel from '../../../frontend/src/components/TwinPanel.vue'
-import {jointName} from './twin.js'
+import TwinPanel from '../components/TwinPanel.vue'
+import {jointName} from '../renderers/twin.js'
 import {fmt} from './format.js'
 
 const props=defineProps({active:Array,visible:Boolean})

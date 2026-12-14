@@ -1,12 +1,11 @@
-import {el as byId} from '/workspace.js'
 import * as T from 'three'
 import {stage,dragView,groundGrid,orbit,pointLayer,trajectory} from './scene.js'
 
-export function renderer(scaleLabel,cut){
-  const canvas=byId('mapGrid'),ctx=canvas.getContext('2d')
+export function renderer(scaleLabel,cut,{canvas,cloud:container,viewport,scale:scaleBar}){
+  const ctx=canvas.getContext('2d')
   const tile=document.createElement('canvas')
   let grid,dim=2,tx=0,ty=0,scene3d,cloud,route,reference
-  const controls=orbit(byId('mapCloud'),draw,{home:[-1.08,.8,1],tilt:[.02,1.56],range:[1/12,4],step:.008})
+  const controls=orbit(container,draw,{home:[-1.08,.8,1],tilt:[.02,1.56],range:[1/12,4],step:.008})
   function draw(){
     const w=canvas.clientWidth,h=canvas.clientHeight
     if(dim===3){
@@ -45,13 +44,13 @@ export function renderer(scaleLabel,cut){
       ctx.arc(...last,5,0,Math.PI*2);ctx.fill();ctx.stroke()
     }
     const length=[.01,.02,.05,.1,.2,.5,1,2,5,10,20,50].filter(n=>n*step<=110).pop()||.01
-    byId('mapScale').style.setProperty('--scale',length*step+'px')
+    scaleBar.style.setProperty('--scale',length*step+'px')
     scaleLabel.value=length>=1?length+' m':Math.round(length*100)+' cm'
   }
   function reset(){tx=ty=0;controls.reset()}
   dragView(canvas,(dx,dy)=>{tx+=dx;ty+=dy;draw()},delta=>controls.zoom(Math.exp(delta)))
   const resize=new ResizeObserver(draw)
-  resize.observe(byId('mapViewport'))
+  resize.observe(viewport)
   const ceiling=new T.Plane(new T.Vector3(0,0,-1),1.6)
   function clip(){
     if(scene3d)scene3d.renderer.clippingPlanes=cut.value?[ceiling]:[]
@@ -59,7 +58,7 @@ export function renderer(scaleLabel,cut){
   }
   function renderCloud(points){
     if(!scene3d){
-      scene3d=stage('mapCloud',{bg:0x101e32})
+      scene3d=stage(container,{bg:0x101e32})
       const {scene}=scene3d
       clip()
       groundGrid(scene,60,60,0x42607e,0x243852,-.035)

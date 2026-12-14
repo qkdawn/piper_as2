@@ -1,5 +1,5 @@
 <script setup>
-import {paths} from '/workspace.js'
+import {paths} from '../workspace.js'
 
 const props = defineProps({active:String, standalone:Boolean})
 const dashboard = props.standalone ? 'http://127.0.0.1:8765' : ''

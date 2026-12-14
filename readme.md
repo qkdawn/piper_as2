@@ -35,9 +35,12 @@ wsl.exe -d AS2-ROS2 --exec bash ros2_ws/run-offline.sh check
 
 ## 前端开发
 
-平台使用本地 Vue 3 运行时。新环境运行上面的 `python script/setup-dds.py` 会同时安装前端依赖。已有环境只升级界面时，运行 `python script/setup-dds.py --ui-only`，无需连接设备。统一启动和离线验收会调用 `node script/build-ui.cjs`，开发时修改模板后也可单独执行该命令再刷新页面。
+前端源码在 `frontend/src`。首次安装运行 `python script/setup-dds.py`，已有环境只更新前端时运行 `python script/setup-dds.py --ui-only`。依赖由 npm 锁文件固定，包含浏览器测试使用的 Playwright Core。
 
-`script/build-ui.cjs` 将 HTML 模板预编译到 `.cache/`，浏览器无需访问 CDN 或动态编译代码。业务面板使用 Vue 组件，视频、WebRTC 和三维绘制保留原生对象，避免逐帧深度代理。离线规划器单独编译，导出的 HTML 包含运行时，可直接断网使用。
+- `script/start-as2.ps1` 先执行 `npm --prefix frontend run build`，随后由 Starlette 从 `frontend/dist` 提供入口和静态资源。安装依赖后，构建和运行无需访问 CDN 或 npm。替换构建产物后重启本机服务以刷新静态资源列表。
+- 热更新开发时先启动本地工作台，再运行 `npm --prefix frontend run dev`，打开 [Vite 开发入口](http://127.0.0.1:5173/)。开发代理转发到本机 8765，包括控制请求。调试时保持设备断开。
+- Vue Router 管理主工作台和旧书签。Pinia 的 `useRtc` 管理浏览器连接、媒体与订阅。控制租约仅属于驾驶页，切出即锁定，返回需要重新授权。设备观测通过只读接口刷新。页面的局部参数、采集状态和仿真反馈由对应组件管理。
+- 独立导航、路径规划和点云查看器与工作台共用渲染模块。导出工具使用 `dist/export` 中的自包含 HTML，插入数据后可在断网环境直接打开。
 
 ## 使用平台
 
@@ -91,7 +94,7 @@ FAST-LIO 在隔离回放中使用 PCL 的 5 cm 体素滤波，通过 `/map_save`
 .\.venv-webrtc\Scripts\python.exe script/verify-offline.py
 ```
 
-添加 `--ros` 可构建 ROS 工作区并检查 CDR、建图与定位，支持用 `--bags` 指定额外录包目录。添加 `--browser` 需要本机 Chrome、两份带约 1.4 秒点云间隔的测试录包以及仿真演示地图。使用 `npm install --prefix .cache/ui-test playwright-core@1.66.0` 安装浏览器测试依赖。可用以下命令重新生成仿真演示，操作会更新本地仿真地图。
+添加 `--ros` 可构建 ROS 工作区并检查 CDR、建图与定位，支持用 `--bags` 指定额外录包目录。添加 `--browser` 需要本机 Chrome、两份带约 1.4 秒点云间隔的测试录包以及仿真演示地图。可用以下命令重新生成仿真演示，操作会更新本地仿真地图。
 
 ```powershell
 wsl.exe -d AS2-ROS2 --exec bash ros2_ws/run-offline.sh mission --demo --rebuild

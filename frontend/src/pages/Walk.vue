@@ -2,7 +2,7 @@
 import {computed, shallowReactive, shallowRef, watch, useTemplateRef, onMounted, onBeforeUnmount} from 'vue'
 import {useEventListener, useResizeObserver} from '@vueuse/core'
 import {body, angle, headings, create, walkTracker} from '../services/planner.js'
-import css from '../../../web/walk/style.css?inline'
+import css from '../styles/planner.css?inline'
 
 const {map}=defineProps({map:{type:Object,required:true}})
 const host=useTemplateRef('host')

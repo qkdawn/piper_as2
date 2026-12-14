@@ -1,13 +1,13 @@
 import * as T from 'three'
-import {posture} from '../../../web/navigation/gait.js'
-import {stage,groundGrid,orbit,trajectory,vertices} from '../../../web/sensors/ui/scene.js'
-import {loadRig} from '../../../web/sensors/ui/twin.js'
+import {posture} from './gait.js'
+import {stage,groundGrid,orbit,trajectory,vertices} from './scene.js'
+import {loadRig} from './twin.js'
 
-export async function world(signal,ui){
+export async function world(signal,ui,host,viewport){
   signal.throwIfAborted()
   const rig = await loadRig()
   signal.throwIfAborted()
-  const {dom,canvas,scene,camera,dispose:release,draw:render}=stage('world',{fov:41,near:.025,far:80,pixels:1.4,bg:0xdce7f2})
+  const {canvas,scene,camera,onResize,dispose:release,draw:render}=stage(host,{fov:41,near:.025,far:80,pixels:1.4,bg:0xdce7f2})
   canvas.id='three'
   const sun=new T.DirectionalLight(0xfff9ee,2.35)
   sun.position.set(3,-5,8);scene.add(sun,new T.HemisphereLight(0xfafcff,0xaabdd2,1.9))
@@ -90,12 +90,10 @@ export async function world(signal,ui){
     frame(start)
   }
   canvas.ondblclick=()=>controls.reset()
-  const resize=new ResizeObserver(draw)
-  resize.observe(dom);resize.observe(document.getElementById('view'))
+  onResize(draw,viewport)
   function dispose(){
     cancelAnimationFrame(animation)
     cancelAnimationFrame(queued)
-    resize.disconnect()
     release()
   }
   return {draw, update, canvas, dispose, toggle(){controls.radius=1;draw()}}

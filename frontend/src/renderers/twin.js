@@ -103,7 +103,7 @@ export function floor(scene){
 }
 
 export function body(host,ui,{physical,previewJoints}){
-  const {dom,scene,camera,draw,dispose,canvas:surface}=stage(host,{bg:0xecf3fa})
+  const {dom,scene,camera,draw,onResize,dispose,canvas:surface}=stage(host,{bg:0xecf3fa})
   const plane=floor(scene)
   scene.fog=new T.FogExp2(0xecf3fa,.22)
   const key=new T.DirectionalLight(0xfffbef,2.4),rim=new T.DirectionalLight(0xc5deff,2.2)
@@ -128,8 +128,7 @@ export function body(host,ui,{physical,previewJoints}){
     ui.view=i;controls.reset([...presets[i],1])
   }
   preset(0)
-  const resize=new ResizeObserver(view)
-  resize.observe(dom)
+  onResize(view)
   function highlight(i){
     chosen=angles?i:-1
     dots.forEach((d,n)=>{
@@ -181,7 +180,6 @@ export function body(host,ui,{physical,previewJoints}){
   }
   function release(){
     closed=true
-    resize.disconnect()
     dispose()
   }
   return {update, preset, dispose:release, toggleMarkers(){

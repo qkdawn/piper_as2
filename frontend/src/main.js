@@ -14,9 +14,9 @@ async function start() {
   const root = await (tool || (() => import('./App.vue')))()
   const app = createApp(root.default).use(createPinia()).provide('config', config)
   if (tool) {
-    await import('../../web/sidebar.css')
-    await import('../../web/as2.css')
-    if (config.entry === 'diagnostics') await import('../../web/webrtc.css')
+    await import('./styles/sidebar.css')
+    await import('./styles/as2.css')
+    if (config.entry === 'diagnostics') await import('./styles/webrtc.css')
   } else {
     const data = () => import('./pages/Data.vue')
     const routes = config.entry === 'sensors' ? [{path:'/', name:'data', component:data}] : [

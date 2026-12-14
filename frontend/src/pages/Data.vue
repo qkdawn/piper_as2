@@ -1,12 +1,12 @@
 <script setup>
 import {computed,defineAsyncComponent,ref,watch} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
-import {SvgIcon} from '/workspace.js'
-import Library from '../../../web/sensors/ui/Library.vue'
+import {SvgIcon} from '../workspace.js'
+import Library from '../sensors/Library.vue'
 
-const Capture=defineAsyncComponent(()=>import('../../../web/sensors/ui/Capture.vue'))
-const Playback=defineAsyncComponent(()=>import('../../../web/sensors/ui/Playback.vue'))
-const Mapping=defineAsyncComponent(()=>import('../../../web/sensors/ui/Mapping.vue'))
+const Capture=defineAsyncComponent(()=>import('../sensors/Capture.vue'))
+const Playback=defineAsyncComponent(()=>import('../sensors/Playback.vue'))
+const Mapping=defineAsyncComponent(()=>import('../sensors/Mapping.vue'))
 const route=useRoute(),router=useRouter()
 const requested=computed(()=>[route.query.replay].flat().find(Boolean))
 const map=computed(()=>route.hash==='#map'||route.hash.startsWith('#map/'))

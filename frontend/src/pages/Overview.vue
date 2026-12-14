@@ -1,9 +1,9 @@
 <script setup>
 import {computed, ref, shallowRef, inject, onMounted, onBeforeUnmount, watchEffect} from 'vue'
 import {useDocumentVisibility} from '@vueuse/core'
-import {SvgIcon} from '/workspace.js'
+import {SvgIcon} from '../workspace.js'
 import TwinPanel from '../components/TwinPanel.vue'
-import {posture} from '../../../web/navigation/gait.js'
+import {posture} from '../renderers/gait.js'
 import {Euler, Quaternion} from 'three'
 
 const layout = inject('layout')

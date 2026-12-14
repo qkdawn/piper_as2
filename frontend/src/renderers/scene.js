@@ -16,8 +16,7 @@ export function dragView(surface, move, zoom, hover) {
 }
 
 // Resolve the current parent every frame: simulation swaps its large and inset canvases.
-export function stage(id, {fov=48, near=.02, far=240, pixels=1.7, bg}){
-  const dom=typeof id==='string'?document.getElementById(id):id
+export function stage(dom, {fov=48, near=.02, far=240, pixels=1.7, bg}){
   const scene=new T.Scene(),camera=new T.PerspectiveCamera(fov,1,near,far)
   const renderer=new T.WebGLRenderer({antialias:true,alpha:bg==null})
   const canvas=renderer.domElement
@@ -36,7 +35,18 @@ export function stage(id, {fov=48, near=.02, far=240, pixels=1.7, bg}){
     position?.()
     renderer.render(scene,camera)
   }
+  let observer, frame
+  function onResize(redraw, extra) {
+    observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(redraw)
+    })
+    observer.observe(dom)
+    if (extra) observer.observe(extra)
+  }
   function dispose(){
+    observer?.disconnect()
+    cancelAnimationFrame(frame)
     const resources=new Set()
     scene.traverse(node=>{
       if(node.geometry)resources.add(node.geometry)
@@ -51,7 +61,7 @@ export function stage(id, {fov=48, near=.02, far=240, pixels=1.7, bg}){
     renderer.forceContextLoss()
     canvas.remove()
   }
-  return {dom,canvas,scene,camera,draw,renderer,dispose}
+  return {dom,canvas,scene,camera,draw,onResize,dispose}
 }
 
 export function groundGrid(scene,size,steps,major,minor,z=0){
@@ -137,8 +147,8 @@ export function pointLayer(scene,size,heightColor){
   }
 }
 
-export function lidar(){
-  const {dom,scene,camera,draw,dispose}=stage('cloud',{bg:0x101d2f})
+export function lidar(host){
+  const {dom,scene,camera,draw,onResize,dispose}=stage(host,{bg:0x101d2f})
   groundGrid(scene,24,24,0x446281,0x233950,-.31)
   scene.add(new T.AxesHelper(.45))
   const points=pointLayer(scene,2.2,(c,z)=>c.setHSL(.63-.6*T.MathUtils.clamp((z+.45)/2.1,0,1),.94,.55))
@@ -156,14 +166,13 @@ export function lidar(){
     draw()
   }
   dom.oncontextmenu=e=>e.preventDefault()
-  const resize=new ResizeObserver(view)
-  resize.observe(dom)
+  onResize(view)
   points(null)
   view()
   return {
     zoom:controls.zoom,
     reset(){focus.set(0,0,0);controls.reset()},
     paint(data,cols,intensity){points(data,cols,intensity&&cols===4);draw()},
-    dispose(){resize.disconnect();dispose()}
+    dispose
   }
 }

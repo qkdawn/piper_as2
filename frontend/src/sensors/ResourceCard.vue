@@ -1,6 +1,6 @@
 <script setup>
 import {shallowRef,onMounted,onScopeDispose} from 'vue'
-import {SvgIcon} from '/workspace.js'
+import {SvgIcon} from '../workspace.js'
 import {positions} from './pcd.js'
 
 const props=defineProps({item:Object})

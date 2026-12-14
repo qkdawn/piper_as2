@@ -25,6 +25,7 @@ const manual = ref(null), hud = ref(true)
 const view = computed(() => manual.value || (connected.value ? 'video' : 'model'))
 const foldLabel = computed(() => layout.folded ? '展开导航' : '收起导航')
 const padLabel = computed(() => sticks.state.selected === null ? '启用手柄' : '停用手柄')
+const rigHost = useTemplateRef('rigHost')
 const instruments = useTemplateRef('instruments')
 const side = useTemplateRef('side')
 const source = ref('加载模型…')
@@ -51,7 +52,7 @@ onMounted(() => {
     if (view.value === 'video') return
     let stale = false
     cleanup(() => { stale = true })
-    twin ??= import('../renderers/driveTwin').then(module => module.init(lifetime.signal, source))
+    twin ??= import('../renderers/driveTwin').then(module => module.init(lifetime.signal, source, rigHost.value))
       .catch(() => { source.value = '三维模型不可用' })
     const rig = await twin
     if (!stale) rig?.update(current)
@@ -105,7 +106,7 @@ onBeforeUnmount(() => lifetime.abort())
       <span id="camera-status" role="status" :data-state="state">{{ status }}</span>
     </div>
     <div id="drive-model">
-      <div id="rig-view"></div>
+      <div ref="rigHost" id="rig-view"></div>
       <span id="rig-source" role="status">{{ source }}</span>
       <button id="rig-reset" @click="resetView" type="button" class="icon-btn" title="重置视角" aria-label="重置视角">
         <svg viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 4v7h7"/></svg>

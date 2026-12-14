@@ -1,14 +1,14 @@
 import * as T from 'three'
-import {orbit,stage} from '../../../web/sensors/ui/scene.js'
-import {loadRig,floor} from '../../../web/sensors/ui/twin.js'
-import {posture} from '../../../web/navigation/gait.js'
+import {orbit,stage} from './scene.js'
+import {loadRig,floor} from './twin.js'
+import {posture} from './gait.js'
 
 // Pure view: no subscription, polling or controller calls.
-export async function init(signal, source){
+export async function init(signal, source, host){
   const rig = await loadRig()
   if (signal.aborted) return
   const neutral = posture({truth:[0,0,0], motion:{vx:0,vy:0,w:0,down:0,phase:0,hz:1}}).joints
-  const {dom,canvas,scene,camera,draw:render,dispose} = stage('rig-view',{fov:32,far:12,pixels:1.5})
+  const {onResize,canvas,scene,camera,draw:render,dispose} = stage(host,{fov:32,far:12,pixels:1.5})
   const key = new T.DirectionalLight(0xfffbf5,2.1), rim = new T.DirectionalLight(0xdaebff,1.7)
   key.position.set(2,-3,5)
   rim.position.set(-2,3,2)
@@ -24,12 +24,8 @@ export async function init(signal, source){
     camera.position.z-=.1
     camera.lookAt(0,0,-.1)
   }
-  const observer = new ResizeObserver(draw)
-  observer.observe(dom)
-  signal.addEventListener('abort', () => {
-    observer.disconnect()
-    dispose()
-  })
+  onResize(draw)
+  signal.addEventListener('abort', dispose, {once:true})
   document.addEventListener('visibilitychange',draw,{signal})
   function update(data) {
     const low = data.lowstate

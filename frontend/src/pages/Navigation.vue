@@ -2,7 +2,7 @@
 import SimulationTabs from '../components/SimulationTabs.vue'
 import {computed, shallowReactive, watch, watchEffect, onMounted, onBeforeUnmount, useTemplateRef} from 'vue'
 import {useRouter, useRoute} from 'vue-router'
-import {sample,posture} from '../../../web/navigation/gait.js'
+import {sample,posture} from '../renderers/gait.js'
 import {useTeleop} from '../composables/useTeleop.js'
 import {chart} from '../renderers/map.js'
 
@@ -324,7 +324,7 @@ watch(()=>ui.lens,()=>ui.world?.draw())
 let timer
 onMounted(async()=>{
   mapper=chart(mapCanvas.value,ui,options,point,obstacle)
-  import('../renderers/world.js').then(m=>m.world(signal,ui)).then(w=>{
+  import('../renderers/world.js').then(m=>m.world(signal,ui,inset.value,stage.value)).then(w=>{
     if(signal.aborted)w.dispose()
     else ui.world=w
   }).catch(()=>{ui.modelHint='三维模型不可用，二维地图仍可操作'})

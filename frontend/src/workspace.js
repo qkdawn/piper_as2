@@ -36,7 +36,6 @@ export function SvgIcon({name,size=16}){
     [h('path',{d:paths[name]})])
 }
 
-export const el=id=>document.getElementById(id)
 export async function sensorRequest(url, payload, timeout=15000, decode=res=>res.json()){
   const options={cache:'no-store',signal:AbortSignal.timeout(timeout)}
   if(payload!==undefined){
