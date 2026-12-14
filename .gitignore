@@ -22,3 +22,6 @@ credentials.json
 sensor-recordings/
 sensor-maps/
 .venv-sim/
+
+frontend/node_modules/
+frontend/dist/
