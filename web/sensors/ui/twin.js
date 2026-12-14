@@ -1,7 +1,6 @@
-import * as T from './three.module.min.js'
+import * as T from 'three'
 import {stage,groundGrid,orbit} from './scene.js'
 
-const el=id=>document.getElementById(id)
 export const jointName=i=>['右前','左前','右后','左后'][Math.floor(i/3)]+' · '+['髋','大腿','小腿'][i%3]
 
 // The rig's motor indices follow jointpos in the matching AS2 MJCF, not URDF file order.
@@ -103,19 +102,18 @@ export function floor(scene){
   }
 }
 
-export function body({physical=false,previewJoints=null}={}){
-  const {dom,scene,camera,draw,canvas:surface}=stage('robot',{bg:0xecf3fa})
+export function body(host,ui,{physical,previewJoints}){
+  const {dom,scene,camera,draw,dispose,canvas:surface}=stage(host,{bg:0xecf3fa})
   const plane=floor(scene)
   scene.fog=new T.FogExp2(0xecf3fa,.22)
   const key=new T.DirectionalLight(0xfffbef,2.4),rim=new T.DirectionalLight(0xc5deff,2.2)
   key.position.set(.8,-1,2);rim.position.set(-2,1,1)
   scene.add(key,rim,new T.HemisphereLight(0xffffff,0xaabbd5,1.8))
-  const msg=el('robotMsg'),views=el('viewpoint'),markers=el('markers')
   const presets=[[ -.99,.34 ],[0,.04],[-Math.PI/2,.04],[-Math.PI/2,Math.PI/2-.001]]
-  let rig,angles,q,position,focusZ=-.08,chosen=-1,failed=false,show=false
+  let rig,angles,q,position,focusZ=-.08,chosen=-1
   const dots=[],ray=new T.Raycaster()
   const controls=orbit(surface,view,{home:[...presets[0],1],tilt:[-1.52,1.569],range:[1/3.8,1/.42],
-    rotated:()=>views.selectedIndex=4,hover})
+    rotated:()=>ui.view=4,hover})
   function view(){
     const aspect=dom.clientWidth/Math.max(dom.clientHeight,1)
     const target=new T.Vector3(0,0,focusZ)
@@ -127,52 +125,43 @@ export function body({physical=false,previewJoints=null}={}){
     draw()
   }
   function preset(i){
-    views.selectedIndex=i;controls.reset([...presets[i],1])
+    ui.view=i;controls.reset([...presets[i],1])
   }
-  views.onchange=()=>preset(views.selectedIndex)
-  el('homeView').onclick=()=>preset(0)
   preset(0)
-  new ResizeObserver(view).observe(dom)
-  function expand(on){
-    el('twin').classList.toggle('expanded',on)
-    el('enlarge').textContent=on?'收起':'放大'
-    el('enlarge').setAttribute('aria-pressed',String(on))
-  }
-  el('enlarge').onclick=()=>expand(!el('twin').classList.contains('expanded'))
-  document.addEventListener('keydown',e=>{if(e.key==='Escape')expand(false)})
+  const resize=new ResizeObserver(view)
+  resize.observe(dom)
   function highlight(i){
     chosen=angles?i:-1
     dots.forEach((d,n)=>{
-      d.visible=!!angles&&(show||n===chosen)
+      d.visible=!!angles&&(ui.markers||n===chosen)
       d.material.color.setHex(n===chosen?0xec672f:0x1465ec)
       d.scale.setScalar(n===chosen?1.35:1)
     })
-    el('jointDetail').textContent=chosen<0?'':jointName(chosen)+'　'+(angles[chosen]*180/Math.PI).toFixed(1)+'°'
+    ui.detail=chosen<0?'':jointName(chosen)+'　'+(angles[chosen]*180/Math.PI).toFixed(1)+'°'
   }
   function hover(e){
-    if(show&&angles&&rig){
+    if(ui.markers&&angles&&rig){
       ray.setFromCamera(new T.Vector2(2*e.offsetX/dom.clientWidth-1,1-2*e.offsetY/dom.clientHeight),camera)
       const i=dots.indexOf(ray.intersectObjects(dots,false)[0]?.object)
       if(i!==chosen){highlight(i);draw()}
     }
   }
   surface.onpointerleave=()=>{if(chosen!==-1){highlight(-1);draw()}}
-  markers.onclick=()=>{
-    show=!show;markers.setAttribute('aria-pressed',String(show));highlight(-1);draw()
-  }
   function apply(){
-    if(!rig||failed)return
+    if(!rig)return
     const pose=angles||previewJoints
     rig.pose(q,pose,position)
     const z=plane(rig.feet,pose,position)
     focusZ=physical ? .31 : (z+.125)*.5
     highlight(chosen)
-    msg.textContent=!q&&!pose?'等待机身姿态和关节数据':''
-    el('jointCount').textContent=angles?(q?'12 / 12 关节':'12 关节 · 姿态未知'):(q?(previewJoints?'关节示意':'仅机身 · 缺关节数据'):'')
-    markers.disabled=!angles
+    ui.message=!q&&!pose?'等待机身姿态和关节数据':''
+    ui.count=angles?(q?'12 / 12 关节':'12 关节 · 姿态未知'):(q?(previewJoints?'关节示意':'仅机身 · 缺关节数据'):'')
+    ui.hasJoints=!!angles
     view()
   }
+  let closed=false
   loadRig().then(model=>{
+    if(closed)return
     rig=model
     scene.add(rig.root)
     const sphere=new T.SphereGeometry(.011,16,10)
@@ -181,12 +170,23 @@ export function body({physical=false,previewJoints=null}={}){
       dot.renderOrder=5;node.add(dot);dots.push(dot)
     }
     apply()
-  }).catch(err=>{failed=true;msg.textContent='AS2 模型加载失败，请刷新重试';console.error(err)})
-  return (quaternion,motors,xyz=null)=>{
+  }).catch(err=>{if(closed)return;ui.message='AS2 模型加载失败，请刷新重试';console.error(err)})
+  function update(quaternion,motors,xyz=null){
+    if(closed)return
     q=quaternion
     position=xyz
     const values=Array.isArray(motors)?motors.slice(0,12).map(x=>x?.q):[]
     angles=values.length===12&&values.every(Number.isFinite)&&(physical||values.some(Boolean))?values:null
     apply()
   }
+  function release(){
+    closed=true
+    resize.disconnect()
+    dispose()
+  }
+  return {update, preset, dispose:release, toggleMarkers(){
+    ui.markers=!ui.markers
+    highlight(-1)
+    draw()
+  }}
 }

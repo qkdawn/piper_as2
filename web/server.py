@@ -12,7 +12,7 @@ from local_http import LocalServer, json_body, result
 
 from as2_camera import CAMERA_FRAME, CAMERA_PORT, Camera, CameraUnavailable
 from as2_control import Control
-from as2_page import ASSETS, HTML, PAGE, PAGE_HEADERS, render_page
+from as2_page import ASSETS, PAGE, PAGE_HEADERS, workspace
 
 
 PHASES = ("tap", "start", "renew", "stop")
@@ -58,7 +58,8 @@ def make_control_server(port, *, camera_only=False):
 
     return LocalServer(port, [
         Route("/", lambda _: RedirectResponse(PAGE, 302)),
-        Route(PAGE, lambda _: Response(render_page(PAGE), media_type=HTML)),
+        Route(PAGE, workspace),
+        Route("/api/ui", lambda _: JSONResponse({"entry": "onboard", "dashboard": False})),
         Route("/favicon.ico", lambda _: Response(status_code=204, media_type="image/x-icon")),
         Route("/api/status", lambda req: result(req.app.state.server.control.status())),
         Route("/api/{group}/{action}", command, methods=["POST"]),

@@ -44,6 +44,7 @@ def browser_tests(run_navigation, data_port):
             if data_port:
                 server.sensor_port = data_port
                 return run("node", "tests/browser-replay.cjs", port, "/sensors")
+            run("node", "tests/browser-drive.cjs", port)
             run("node", "tests/browser-simulation.cjs", port)
             subprocess.run(["node", "tests/browser-navigation.cjs", *(["--run"] if run_navigation else [])],
                            cwd=ROOT, env=dict(os.environ, NAV_PORT=port, NAV_PATH="/lab"),
@@ -65,7 +66,7 @@ def verify():
         return browser_tests(args.ros, args.data_port)
     if args.replay_child:
         return replay()
-    run("node", "script/build-ui.cjs")
+    run("npm.cmd" if os.name == "nt" else "npm", "--prefix", "frontend", "run", "build")
     python("webrtc", "-m", "unittest", "discover", "-s", "tests")
     for suite in ("test_as2_sensors", "test_body_capture", "test_sensor_mapping"):
         python("dds310", "-m", "unittest", "discover", "-s", "tests", "-p", suite + ".py")

@@ -15,7 +15,7 @@ offlineBrowser({
   const endpoint = base + '/state'
   await p.route(endpoint, route => route.fulfill({json:state}))
   await p.goto(base + '/')
-  assert.equal(await p.evaluate(async()=>typeof (await import('./PCDLoader.js')).PCDLoader),'function')
+  await p.locator('#cloud canvas').waitFor({state:'attached'})
   await p.click('#openSettings')
   await p.locator('#link').filter({hasText:'连接中'}).waitFor()
   assert.doesNotMatch(await p.textContent('#runtime'), /已连接/)
@@ -38,8 +38,7 @@ offlineBrowser({
   await p.locator('#taskProgress').waitFor()
   assert.equal(await p.locator('#taskProgress').evaluate(node=>node.value),.5)
   await p.unroute(endpoint)
-  const recording = () => p.waitForResponse(r => new URL(r.url()).pathname === prefix + '/replay')
-  let response = recording()
+  const recording = () => p.waitForResponse(r => new URL(r.url()).pathname === prefix + '/replay',{timeout:45000})
   await p.goto(base+'/?replay=latest#library')
   await p.locator('.resource.bag canvas').first().waitFor()
   const bags=p.locator('.resource.bag')
@@ -55,6 +54,7 @@ offlineBrowser({
   assert.equal(await bags.count(),0)
   await p.click('#resourceTypes [data-type=all]')
   assert.equal(await bags.count(),count)
+  let response = recording()
   await p.click('#showRecording')
   await p.locator('#jump').waitFor()
   for(const [i,width] of [1360,390].entries()){
@@ -97,17 +97,36 @@ offlineBrowser({
   await p.goto(base+'/?replay=latest#map/offline')
   await p.waitForFunction(()=>document.querySelector('#mapBag')?.options.length>=2)
   await p.locator('#mapStart').waitFor()
-  if(await p.locator('#mapChoice option[value="walk"]').count()){
-    await p.goto(base+'/?replay=latest#map/walk')
-    for(let i=0;i<2;i++){
-      await p.click('#mapPlan')
-      await p.locator('#mapDesk.planning').waitFor()
-      await p.locator('#routePlanner #inflate').uncheck()
-      assert.equal(await p.locator('#routePlanner .legend.plain').count(),1)
-      await p.click('#backMap')
-      await p.locator('#mapPlan').waitFor()
-      assert.equal(await p.locator('#routePlanner canvas').count(),0)
-    }
+  // Exercise the real PCD decoder and planner even when no maps are installed.
+  const walk=await p.locator('#mapChoice option[value="walk"]').count()
+  await p.route(base+'/maps/list',r=>r.fulfill({json:[
+    {id:'points',mode:'pcd',name:'离线测试'},
+    {id:'walk',mode:'reference',name:'栅格地图'},
+  ]}))
+  await p.route(base+'/maps/cloud?id=points',r=>r.fulfill({
+    contentType:'application/vnd.pointcloud.pcd',
+    body:'VERSION 0.7\nFIELDS x y z\nSIZE 4 4 4\nTYPE F F F\nCOUNT 1 1 1\nWIDTH 2\nHEIGHT 1\nPOINTS 2\nDATA ascii\n0 0 0\n1 1 1\n',
+  }))
+  if(!walk)await p.route(base+'/maps/grid?id=walk',r=>r.fulfill({json:{
+    version:'test',origin:[0,0],resolution:.1,width:40,height:40,
+    pixels:Array(1600).fill(254),cells:{free:1600,occupied:0},
+  }}))
+  await p.goto(base+'/?replay=latest#map/points')
+  await p.locator('#mapCloud canvas').waitFor()
+  await p.locator('#mapStats b',{hasText:'2'}).waitFor()
+  await p.click('#mapCut')
+  assert.equal(await p.getAttribute('#mapCut','aria-pressed'),'true')
+  await p.selectOption('#mapChoice','walk')
+  await p.waitForURL(base+'/?replay=latest#map/walk')
+  await p.click('[data-dim="2"]')
+  for(let i=0;i<2;i++){
+    await p.click('#mapPlan')
+    await p.locator('#mapDesk.planning').waitFor()
+    await p.locator('#routePlanner #inflate').uncheck()
+    assert.equal(await p.locator('#routePlanner .legend.plain').count(),1)
+    await p.click('#backMap')
+    await p.locator('#mapPlan').waitFor()
+    assert.equal(await p.locator('#routePlanner canvas').count(),0)
   }
 })
 
@@ -116,13 +135,12 @@ offlineBrowser({
 async function testMappingChannel(p,base){
   await p.route('**/live/status',route=>route.fulfill({json:{connected:false}}))
   await p.goto(new URL('/real',base).href)
-  const page=p.frameLocator('iframe[data-workbench]')
-  await page.locator('#live-form').waitFor({state:'attached'})
-  await page.locator('.rail [data-page=collect]').click()
-  await page.locator('#browserLink').waitFor({state:'attached'})
-  assert.ok(await page.locator('body').evaluate(()=>window.as2RTC===parent.as2RTC))
-  const seen=await p.evaluate(async()=>{
-    const rtc=window.as2RTC
+  await p.locator('#live-form').waitFor({state:'attached'})
+  await p.locator('.rail [data-page=collect]').click()
+  await p.locator('#browserLink').waitFor({state:'attached'})
+  const session=()=>p.evaluate(async()=>{
+    // Inspect the same Pinia instance as the UI without adding a production test hook.
+    const rtc=document.body.__vue_app__.config.globalProperties.$pinia._s.get('rtc')
     const remote=new RTCPeerConnection({iceServers:[]})
     const log=[]
     let finish, command
@@ -132,6 +150,7 @@ async function testMappingChannel(p,base){
       channel.onmessage=({data})=>{
         const m=JSON.parse(data)
         log.push([m.type,m.topic])
+        if(m.type==='heartbeat')channel.send(data)
         if(m.type==='validation')channel.send(JSON.stringify({type:'validation',data:'Validation Ok.'}))
         if(m.type==='msg')channel.send(JSON.stringify({type:'msg',topic:'rt/uslam/server_log',data:'AS2MAP {}'}))
       }
@@ -180,6 +199,20 @@ async function testMappingChannel(p,base){
       command()
       const status=await result
       stop()
+      async function wait(selector){
+        const start=performance.now()
+        while(!document.querySelector(selector)){
+          if(performance.now()-start>5000)throw Error('missing '+selector)
+          await new Promise(requestAnimationFrame)
+        }
+      }
+      for(let i=0;i<2;i++){
+        document.querySelector('.rail [data-page=replay]').click()
+        await wait('#showLibrary')
+        document.querySelector('.rail [data-page=collect]').click()
+        await wait('#browserLink')
+        if(!rtc.connected)throw Error('route switch dropped WebRTC')
+      }
       return [status,log,received]
     }finally{
       clearTimeout(timeout)
@@ -188,8 +221,10 @@ async function testMappingChannel(p,base){
       window.WebSocket=original
     }
   })
+  const seen=await session()
   assert.equal(seen[0],'ready')
   assert.deepEqual(seen[1].filter(([,topic])=>topic==='rt/uslam/server_log'),[['subscribe','rt/uslam/server_log']])
   assert.deepEqual(seen[2],['AS2MAP {}'])
+  assert.equal((await session())[0],'ready')
   assert.ok(seen[1].filter(([type])=>type==='msg').every(([,topic])=>topic==='rt/uslam/client_command'))
 }

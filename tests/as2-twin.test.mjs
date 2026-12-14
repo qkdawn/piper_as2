@@ -5,7 +5,7 @@ import {readFileSync,existsSync} from 'node:fs'
 import {registerHooks} from 'node:module'
 import {gunzipSync} from 'node:zlib'
 
-const three=new URL('../.cache/sensors/assets/node_modules/three/build/three.module.min.js',import.meta.url)
+const three=new URL('../frontend/node_modules/three/build/three.module.min.js',import.meta.url)
 const asset=file=>new URL('../web/sensors/ui/as2/'+file,import.meta.url)
 const {links}=JSON.parse(readFileSync(asset('rig.json')))
 const data=gunzipSync(readFileSync(asset('model.bin.gz')))
@@ -26,7 +26,7 @@ test('mesh ranges and named motor mapping',()=>{
 })
 async function loadView(module){
   const hook=registerHooks({resolve(name,ctx,next){
-    return name==='./three.module.min.js'?{shortCircuit:true,url:three.href}:next(name,ctx)
+    return name==='three'?{shortCircuit:true,url:three.href}:next(name,ctx)
   }})
   try{return await import('../web/sensors/ui/'+module)}
   finally{hook.deregister()}

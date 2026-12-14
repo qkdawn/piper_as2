@@ -1,4 +1,4 @@
-const {chromium} = require('../.cache/ui-test/node_modules/playwright-core')
+const {chromium} = require('../frontend/node_modules/playwright-core')
 const assert = require('node:assert/strict')
 
 async function run({port, allow, viewport = {width:1360, height:840}, timeout = 15000, args = []}, test) {

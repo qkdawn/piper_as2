@@ -19,7 +19,7 @@ from as2_camera import CAMERA_FRAME, CAMERA_PORT
 from as2_control import ACTIONS, JOGS
 from as2_page import (
     ASSETS, CAMERA_PAGE, HTML, JAVASCRIPT, PAGE, PAGE_HEADERS, POINTCLOUD_PAGE,
-    POINTCLOUD_VIEWER, render_page,
+    POINTCLOUD_VIEWER, workspace,
 )
 
 
@@ -82,10 +82,17 @@ class Frame:
     payload: bytes
 
 
+def page(request):
+    response = workspace(request)
+    response.headers.update(PAGE_HEADERS)
+    return response
+
+
 class CloudServer(LocalServer):
     def __init__(self, port, topic):
         super().__init__(port, [
             *(Route(path, page) for path in ("/", PAGE, POINTCLOUD_PAGE, CAMERA_PAGE)),
+            Route("/api/ui", lambda _: JSONResponse({"entry": "onboard", "dashboard": True})),
             Route("/cloud", send_cloud),
             Route("/favicon.ico", lambda _: Response(status_code=204)),
             Route("/api/status", forward_api),
@@ -100,10 +107,6 @@ class CloudServer(LocalServer):
         self.camera_port = CAMERA_PORT
         self.latest = None
         self.stopping = Event()
-
-
-def page(request):
-    return Response(render_page(request.url.path, dashboard=True), headers=PAGE_HEADERS, media_type=HTML)
 
 
 def forward_api(request):

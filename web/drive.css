@@ -1,5 +1,5 @@
-@import url('/assets/as2.css') layer(base);
-@import url('/dashboard.css') layer(controls);
+@import url('./as2.css') layer(base);
+@import url('./dashboard.css') layer(controls);
 
 body.platform.driving{--rail:184px;--brand:#245ace;--edge:#dfe7f0;--ink:#10233f;--muted:#60728b;--side:clamp(314px,24vw,380px);--pad:clamp(12px,1.25vw,20px);height:100dvh;min-height:0;overflow:hidden;align-items:stretch;background:#fff}
 body.driving.rail-folded{--rail:60px}

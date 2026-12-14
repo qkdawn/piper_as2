@@ -1,4 +1,5 @@
 import json
+import re
 import sys
 import time
 import unittest
@@ -23,20 +24,23 @@ class NavigationTests(unittest.TestCase):
             self.assertIsNone(runner.worker)
             self.assertEqual(runner.revision,0)
 
-    def test_navigation_page_has_no_manual_lease_panel(self):
+    def test_navigation_page_serves_built_module_without_starting_mission(self):
         with Console(0) as server:
             Thread(target=server.serve_forever,daemon=True).start()
             try:
                 client = HTTPConnection("127.0.0.1",server.server_port)
-                client.request("GET","/")
-                response = client.getresponse()
-                self.assertEqual(response.status,200)
-                html = response.read().decode()
-                for name in ("go","plan","replay","map","space"):
-                    self.assertIn(f'id="{name}"',html)
-                for name in ("lease","owner","handoff","identity","acquire","release","other"):
-                    self.assertNotIn(f'id="{name}"',html)
-                self.assertNotIn("合成地图",html)
+                for url in ("/", "/navigation"):
+                    client.request("GET", url)
+                    response = client.getresponse()
+                    self.assertEqual(response.status, 200)
+                    html = response.read().decode()
+                    entry = re.search(r'<script type="module"[^>]* src="(/assets/[^"]+\.js)"', html)
+                    self.assertIsNotNone(entry)
+                    client.request("GET", entry.group(1))
+                    script = client.getresponse()
+                    self.assertEqual(script.status, 200)
+                    self.assertEqual(script.headers.get_content_type(), "text/javascript")
+                    self.assertTrue(script.read())
                 self.assertIsNone(server.navigation.worker)
                 client.close()
             finally:

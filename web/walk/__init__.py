@@ -3,12 +3,10 @@ import hashlib
 import json
 from pathlib import Path
 
-from as2_page import VUE
 
 ROOT = Path(__file__).resolve().parent
 MAP = ROOT.parents[1] / ".cache/as2-nav-walk"
-JS = "text/javascript; charset=utf-8"
-FILES = {"index.html": "text/html; charset=utf-8", "style.css": "text/css"}
+DIST = ROOT.parents[1] / "frontend/dist"
 
 
 def read_map(folder=MAP, *, max_cells=100000):
@@ -57,35 +55,21 @@ def page_data(folder=MAP):
 
 
 def asset(path):
-    name = "index.html" if path in ("/walk", "/walk/") else path.removeprefix("/walk/")
-    if name == "data.js":
+    if path in ("/walk", "/walk/", "/walk/index.html"):
+        return 200, "text/html; charset=utf-8", (DIST / "walk.html").read_bytes()
+    if path == "/walk/data.json":
         try:
-            return 200, JS, ("window.walkMap=" + json.dumps(page_data(), allow_nan=False) + ";").encode()
+            return 200, "application/json", json.dumps(page_data(), allow_nan=False).encode()
         except (OSError, ValueError, KeyError, TypeError):
-            return 422, JS, b""
-    if name == "vue.js":
-        return 200, JS, VUE["/vue.js"][0].read_bytes()
-    if name == "ui.js":
-        return 200, JS, (ROOT.parents[1]/".cache/walk.js").read_bytes() + (ROOT/name).read_bytes()
-    if name == "planner.js":
-        lib = ROOT.parents[1] / ".cache/sensors/assets/node_modules/ngraph.path"
-        if not (lib / "LICENSE").is_file():
-            return 503, JS, b"// Run python script/setup-dds.py"
-        license = b"/*\n" + (lib/"LICENSE").read_bytes() + b"\n*/\n"
-        return 200, JS, license + (lib/"dist/ngraph.path.umd.js").read_bytes() + b"\n" + (ROOT/name).read_bytes()
-    if name in FILES:
-        return 200, FILES[name], (ROOT / name).read_bytes()
+            return 422, "application/json", b"null"
     return 404, "text/plain", b"Not found"
 
 
 def export(target):
-    html = (ROOT / "index.html").read_text(encoding="utf8")
-    css = (ROOT / "style.css").read_text(encoding="utf8")
-    html = html.replace('<link rel="stylesheet" href="/walk/style.css">', f"<style>{css}</style>")
-    for name in ("vue.js", "planner.js", "data.js", "ui.js"):
-        status, _, data = asset("/walk/" + name)
-        if status != 200:
-            raise ValueError("Map unavailable")
-        html = html.replace(f'<script src="/walk/{name}"></script>',
-                            "<script>" + data.decode() + "</script>")
-    target.write_text(html, encoding="utf8")
+    """Embed only validated map data in the self-contained Vite artifact."""
+    html = (DIST / "export/walk.html").read_bytes()
+    data = json.dumps(page_data(), allow_nan=False).replace("<", "\\u003c").encode()
+    slot = b'id="grid">null</script>'
+    if html.count(slot) != 1:
+        raise ValueError("Invalid walk export template")
+    target.write_bytes(html.replace(slot, b'id="grid">' + data + b"</script>"))

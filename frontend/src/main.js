@@ -1,0 +1,45 @@
+import {createApp} from 'vue'
+import {createPinia} from 'pinia'
+import {createRouter, createWebHistory} from 'vue-router'
+
+async function start() {
+  const response = await fetch('/api/ui', {signal: AbortSignal.timeout(5000)})
+  if (!response.ok) throw Error('无法读取工作台配置')
+  const config = await response.json()
+  const tools = {
+    diagnostics: () => import('./pages/Diagnostics.vue'),
+    onboard: () => import('./pages/Onboard.vue'),
+  }
+  const tool = tools[config.entry]
+  const root = await (tool || (() => import('./App.vue')))()
+  const app = createApp(root.default).use(createPinia()).provide('config', config)
+  if (tool) {
+    await import('../../web/sidebar.css')
+    await import('../../web/as2.css')
+    if (config.entry === 'diagnostics') await import('../../web/webrtc.css')
+  } else {
+    const data = () => import('./pages/Data.vue')
+    const routes = config.entry === 'sensors' ? [{path:'/', name:'data', component:data}] : [
+      {path:'/', name:'overview', component:() => import('./pages/Overview.vue')},
+      {path:'/real', name:'driving', component:() => import('./pages/Drive.vue')},
+      {path:'/simulation', alias:['/lab','/before/arm-test/python'], name:'navigation',
+        component:() => import('./pages/Navigation.vue')},
+      {path:'/pointcloud', name:'controls-page', component:() => import('./pages/PointCloud.vue')},
+      {path:'/sensors/', name:'data', component:data},
+    ]
+    const router = createRouter({history:createWebHistory(), routes})
+    router.beforeEach(to => {
+      if (to.name === 'navigation' && to.hash === '#map') {
+        return {name:'data', query:{replay:'latest'}, hash:'#map', replace:true}
+      }
+    })
+    app.use(router)
+    await router.isReady()
+  }
+  app.mount(document.body)
+}
+
+start().catch(error => {
+  console.error(error)
+  document.body.textContent = '工作台加载失败，请检查本机服务并刷新页面。'
+})

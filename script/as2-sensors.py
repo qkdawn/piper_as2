@@ -152,11 +152,12 @@ def make_server(port, opts, *, workspace=False):
         "/library/preview": preview,
     }
     routes = [
+        Route("/api/ui", lambda _: JSONResponse({"entry": "sensors"})),
         Route("/browser-info", browser_info), Route("/browser-source", browser_source),
         Route("/as2/model.bin", lambda req: FileResponse(UI / "as2/model.bin.gz", media_type=BINARY,
                                                        headers={"Content-Encoding": "gzip"})),
         Route("/favicon.ico", lambda req: Response(status_code=204)),
-        *(Route(path, view) for path in ("/", "/PCDLoader.js", "/walk/{asset:path}")),
+        *(Route(path, view) for path in ("/", "/walk/{asset:path}")),
         *(Route(path, reads.get(path, map_data if path.startswith("/maps/") else cloud)) for path in SENSOR_READS),
         *(Route(path, action, methods=["POST"]) for path in (*SENSOR_WRITES, "/slam")),
     ]

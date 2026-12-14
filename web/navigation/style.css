@@ -188,3 +188,4 @@ button.primary:hover:enabled{color:white;background:#174aba}
   .standalone .mode,.standalone .ws-switch svg{display:none}
   .standalone .ws-switch :is(a,button){font-size:12px;padding-inline:6px}
 }
+.standalone #simActions{display:contents}

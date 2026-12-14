@@ -19,6 +19,15 @@ offlineBrowser({
     await p.locator('#connection.online').waitFor()
     assert.equal(await p.locator('#legGrid span').count(),12)
     assert.equal(await p.innerText('#yaw'),'3.00°')
+    await p.locator('#markers:enabled').waitFor()
+    await p.click('#markers')
+    assert.equal(await p.getAttribute('#markers','aria-pressed'),'true')
+    await p.selectOption('#viewpoint',{index:2})
+    await p.click('#homeView')
+    assert.equal(await p.locator('#viewpoint').evaluate(el=>el.selectedIndex),0)
+    await p.click('#enlarge')
+    await p.waitForSelector('#twin.expanded')
+    await p.keyboard.press('Escape')
     feedback.connected=false
     await p.locator('.legs').waitFor({state:'hidden'})
     assert.equal(await p.locator('#robot canvas').count(),1)
@@ -29,7 +38,23 @@ offlineBrowser({
     assert.equal(await p.getAttribute('#ws-focus','aria-pressed'),'false')
   }
   await p.goto(base+'/simulation')
-  await p.locator('a[href="/simulation?mode=mujoco"]').click()
+  if(!process.argv.includes('--bench')){
+    const origin=await p.evaluate(()=>performance.timeOrigin)
+    for(let i=0;i<2;i++){
+      const canvas=await p.waitForSelector('#three')
+      await p.click('#auto')
+      await p.waitForURL(base+'/simulation#nav')
+      await p.click('#experiment')
+      await p.waitForSelector('#robot canvas')
+      await p.waitForFunction(el=>!el.isConnected&&el.getContext('webgl2').isContextLost(),canvas)
+      await canvas.dispose()
+      await p.click('.simTabs a[href="/simulation"]')
+      await p.waitForSelector('#manual[aria-pressed=true]')
+      assert.equal(await p.locator('#simActions .simActions').count(),1)
+      assert.equal(await p.evaluate(()=>performance.timeOrigin),origin)
+    }
+  }
+  await p.click('#experiment')
   const click=op=>p.locator('[data-op="'+op+'"]').click()
   const read=async()=>await (await p.request.get(base+'/api/simulation')).json()
   const waitPhase=async state=>p.locator('#phase[data-state="'+state+'"]').waitFor()

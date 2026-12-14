@@ -1,6 +1,5 @@
 *{box-sizing:border-box}
-:host,body{display:block;container:walk / inline-size;color:#142942;font:14px/1.5 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums;--blue:#245ace;--muted:#62758e;--line:#dce5ef}
-body{background:#f3f6fa;margin:0 auto;max-width:1440px;padding:0 clamp(10px,2.5vw,42px) 24px}
+:host{display:block;container:walk / inline-size;color:#142942;font:14px/1.5 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums;--blue:#245ace;--muted:#62758e;--line:#dce5ef}
 h1,h2{margin:0;font-weight:650}
 h1{font-size:24px;padding:20px 0}
 h2{font-size:16px}

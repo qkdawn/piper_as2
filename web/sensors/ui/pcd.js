@@ -2,7 +2,7 @@
 export async function positions(response){
   const buffer=await response.arrayBuffer()
   if(response.headers.get('content-type')!=='application/vnd.pointcloud.pcd')return new Float32Array(buffer)
-  const {PCDLoader}=await import('./PCDLoader.js')
+  const {PCDLoader}=await import('three/addons/loaders/PCDLoader.js')
   const cloud=new PCDLoader().parse(buffer)
   const xyz=cloud.geometry.getAttribute('position')?.array
   cloud.geometry.dispose()

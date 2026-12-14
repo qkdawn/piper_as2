@@ -1,8 +1,7 @@
 """AS2 keyboard console. Simulation and live traffic use distinct URL namespaces."""
 import argparse
-from html import escape
 from as2_shortcuts import KEYS
-from as2_platform import NAV_FILES, SENSORS, SENSOR_FILES, sensor_view, WORKSPACE, assets, SENSOR_READS, SENSOR_WRITES, navigation, recent_recordings
+from as2_platform import SENSORS, SENSOR_FILES, sensor_view, SENSOR_READS, SENSOR_WRITES, recent_recordings
 from as2_snapshots import body_snapshots
 from ipaddress import IPv4Address
 import json
@@ -16,67 +15,19 @@ from simulation.manager import Simulation
 import robot_state
 from local_http import CONNECTION_HEADERS, loopback, json_body, result, cloud
 from navigation import Console
-from as2_page import (control_page, ASSETS, CAMERA_PAGE, PAGE_HEADERS, JAVASCRIPT, PAGE, POINTCLOUD_PAGE,
+from as2_page import (workspace, CAMERA_PAGE, PAGE_HEADERS, JAVASCRIPT, PAGE, POINTCLOUD_PAGE,
                       POINTCLOUD_VIEWER, WEB_DIR)
 from server import dispatch_control, TOKEN
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
 
 VIEWER = WEB_DIR.parent / "script" / "pointcloud"
-STATIC = {
-    **ASSETS, **WORKSPACE,
-    **{SENSORS + path: file for path, file in SENSOR_FILES.items()},
-    "/as2/rig.json": (WORKSPACE["/as2/rig.json"][0], "application/json"),
-    **assets(WEB_DIR, "dashboard.css rtc.js live.js shortcuts.js drive.css drive.js drive-twin.js "
-                      "drive-sticks.js physics.js physics.css overview.js"),
-    **assets(WEB_DIR / "navigation", NAV_FILES, "/nav/"),
-    "/lab.js": ("lab/ui.js", JAVASCRIPT),
-}
 
 
-def page(path, default_ip, source, *, physics=False):
-    def load(name):
-        return (WEB_DIR / name).read_text(encoding="utf-8-sig")
-
-    path = "/simulation" if path == PAGE else path
-    actions = ""
-    kind = "controls-page"
-    assets = ('<link rel="stylesheet" href="/assets/sidebar.css">'
-              '<link rel="stylesheet" href="/assets/as2.css"><link rel="stylesheet" href="/dashboard.css">')
-    if path == "/":
-        title, kind = "工作台", "overview"
-        content = load("overview.html").replace("{twin}", load("twin-panel.html"))
-        assets = '<link rel="stylesheet" href="/style.css"><script type="module" src="/overview.js"></script>'
-
-    elif path == "/lab" or (path == "/simulation" and not physics):
-        path = "/simulation"
-        title, kind = "仿真实验", "navigation"
-        assets = '<link rel="stylesheet" href="/nav/style.css"><script type="module" src="/lab.js"></script>'
-        content = load("lab/index.html")
-        actions = '<button id="power" class="subtle" hidden>结束仿真</button>'
-    elif path == "/simulation" and physics:
-        title, kind = "物理仿真", "physics"
-        actions = '<a class="primary-action" href="/simulation">返回仿真实验</a>'
-        assets = ('<link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/physics.css">'
-                  '<script type="module" src="/physics.js"></script>')
-        content = load("physics.html").replace("{twin}", load("twin-panel.html"))
-    elif path == POINTCLOUD_PAGE:
-        title = "点云示例"
-        actions = '<a class="primary-action" href="/simulation">返回仿真实验</a>'
-        content = f'<iframe class="pointcloud-viewer" src="{POINTCLOUD_VIEWER}" title="静态示例点云"></iframe>'
-    elif path == "/real":
-        title, kind = "真机控制", "driving"
-        content = control_page(ip=escape(default_ip), source=escape(source),
-                               speeds=escape(json.dumps(DRIVE_SPEEDS)), poses=escape(json.dumps(POSE_PROFILES)),
-                               bindings=escape(json.dumps(KEYS, ensure_ascii=False)))
-        assets = ('<link rel="stylesheet" href="/drive.css">'
-                  '<script defer src="/rtc.js"></script><script defer src="/live.js"></script><script defer src="/shortcuts.js"></script>'
-                  '<script defer src="/drive-sticks.js"></script><script defer src="/drive.js"></script>')
-        assets += '<script defer src="/assets/as2.js"></script>'
-    else:
-        raise ValueError(f"Unknown dashboard page: {path}")
-    return load("platform.html").format(title=title, kind=kind, nav=navigation(path),
-                                        actions=actions, assets=assets, content=content).encode()
+def ui_config(request):
+    server = request.app.state.server
+    return JSONResponse(dict(entry="dashboard", ip=server.default_ip, source=server.source,
+                             speeds=DRIVE_SPEEDS, poses=POSE_PROFILES, bindings=KEYS))
 
 
 def live_observation(control):
@@ -95,22 +46,6 @@ def payload(request, error, **fields):
     if fields and (not isinstance(data, dict) or any(type(data.get(k)) is not t for k, t in fields.items())):
         raise InvalidPayload(error)
     return data
-
-
-def workspace(request):
-    path = request.url.path
-    dest = request.headers.get("Sec-Fetch-Dest")
-    if path == "/real" and dest == "document":
-        shell = ('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
-                 '<link rel="stylesheet" href="/dashboard.css"><script defer src="/rtc.js"></script>'
-                 '<iframe data-workbench title="AS2"></iframe>')
-        return HTMLResponse(shell)
-    headers = {}
-    if dest == "iframe":
-        headers = {k: v.replace("frame-ancestors 'none'", "frame-ancestors 'self'") for k, v in PAGE_HEADERS.items()}
-    server = request.app.state.server
-    physics = parse_qs(request.url.query).get("mode") == ["mujoco"]
-    return HTMLResponse(page(path, server.default_ip, server.source, physics=physics), headers=headers)
 
 
 def viewer(request):
@@ -268,10 +203,12 @@ def make_server(port, ip="", source=""):
         Route(SENSORS, lambda _: RedirectResponse(SENSORS + "/", 302)),
         Route(CAMERA_PAGE, lambda _: RedirectResponse("/real#live-camera", 302)),
         *(Route(path, lambda _: RedirectResponse(SENSORS + "/?replay=latest#map", 302)) for path in ("/walk", "/walk/")),
+        Route("/walk/data.json", sensors),
         Route(POINTCLOUD_VIEWER, viewer),
         Route("/viewer.js", viewer_script),
         Route("/cloud", lambda r: cloud(r, r.app.state.server.sample, "demo/stairs", "demo", 1, '"demo"')),
         Route("/favicon.ico", lambda _: Response(status_code=204, media_type="image/x-icon")),
+        Route("/api/ui", ui_config),
         Route("/api/status", lambda r: result(r.app.state.server.control.status())),
         Route("/api/overview", lambda _: JSONResponse(dict(recordings=recent_recordings(), sensors=SENSORS))),
         Route("/api/overview/live", lambda r: JSONResponse(live_observation(r.app.state.server.session.control))),
@@ -281,12 +218,12 @@ def make_server(port, ip="", source=""):
         Route("/api/{path:path}", command, methods=["POST"]),
         Route("/live/{path:path}", command, methods=["POST"]),
         *connection_routes(),
-        *(Route(SENSORS + path, sensors) for path in ("/", "/PCDLoader.js", "/walk/{asset:path}")),
+        *(Route(SENSORS + path, sensors) for path in ("/", "/walk/{asset:path}")),
         *(Route(SENSORS + path, sensor_request) for path in SENSOR_READS),
         *(Route(SENSORS + path, sensor_request, methods=["POST"]) for path in SENSOR_WRITES),
         Route(SENSORS + "/slam", slam, methods=["POST"]),
     ]
-    return Dashboard(port, routes, files=STATIC, headers=PAGE_HEADERS | CONNECTION_HEADERS, ip=ip, source=source)
+    return Dashboard(port, routes, files=SENSOR_FILES, headers=PAGE_HEADERS | CONNECTION_HEADERS, ip=ip, source=source)
 
 
 def main():

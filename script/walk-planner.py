@@ -10,14 +10,15 @@ import walk
 def serve(port):
     from starlette.responses import Response
     from starlette.routing import Route
+    from as2_page import ASSETS
     from local_http import LocalServer
 
     def asset(request):
         status, mime, data = walk.asset(request.url.path)
         return Response(data, status, media_type=mime)
 
-    headers = {"Content-Security-Policy": "default-src 'self'; connect-src 'none'; frame-ancestors 'none'"}
-    with LocalServer(port, [Route("/{path:path}", asset)], headers=headers) as server:
+    headers = {"Content-Security-Policy": "default-src 'self'; connect-src 'self'; frame-ancestors 'none'"}
+    with LocalServer(port, [Route("/{path:path}", asset)], files=ASSETS, headers=headers) as server:
         server.serve("AS2", "/walk/")
 
 

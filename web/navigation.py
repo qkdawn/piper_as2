@@ -9,11 +9,10 @@ from local_http import LocalServer, json_body, result
 from starlette.responses import HTMLResponse, JSONResponse, Response
 from starlette.routing import Route
 
-from as2_platform import NAV_FILES, TWIN, WEB, assets, model
+from as2_platform import SENSOR_FILES, WEB, model
+from as2_page import DIST
 
 CACHE = WEB.parent / ".cache"
-UI = WEB / "navigation"
-FILES = TWIN | assets(UI, NAV_FILES)
 
 
 def navigation_post(request):
@@ -35,8 +34,7 @@ def resource(request):
             return JSONResponse(request.app.state.server.navigation.artifact("demo.json"))
         if request.url.path == "/as2/model.bin":
             return Response(model(), media_type="application/octet-stream")
-        return HTMLResponse((UI/"index.html").read_bytes().replace(
-            b"<!--NAVIGATION-->", (WEB/"lab/index.html").read_bytes()))
+        return HTMLResponse((DIST / "navigation.html").read_bytes())
     except (ValueError, OSError, KeyError):
         return JSONResponse({"error": "本地资源不可用"}, 404)
 
@@ -46,7 +44,7 @@ def state(request):
 
 
 class Console(LocalServer):
-    def __init__(self, port, routes=None, *, files=FILES, headers=PAGE_HEADERS, **options):
+    def __init__(self, port, routes=None, *, files=SENSOR_FILES, headers=PAGE_HEADERS, **options):
         if routes is None:
             routes = [Route("/", resource), Route("/navigation", resource)]
         super().__init__(port, [

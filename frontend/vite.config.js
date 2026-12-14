@@ -8,14 +8,14 @@ export default defineConfig({
   plugins: [vue()],
   resolve: {
     alias: {'/workspace.js': root + 'web/workspace.js'},
-    dedupe: ['vue', 'three', 'ngraph.path', 'pinia', '@vueuse/core'],
+    dedupe: ['vue', 'vue-router', 'three', 'ngraph.path', 'pinia', '@vueuse/core'],
   },
   server: {
     host: '127.0.0.1',
     strictPort: true,
     fs: {allow: [root + 'frontend', root + 'web']},
     proxy: {
-      '^/(api/|live/|rtc$|check$|disconnect$|snapshot$|status$|cloud$|viewer.js$|pointcloud/viewer|as2/|sensors/[^?])': {
+      '^/(api/|live/|rtc$|check$|disconnect$|snapshot$|status$|walk/data.json$|cloud$|viewer.js$|pointcloud/viewer|as2/|sensors/[^?])': {
         target, changeOrigin: true, ws: true,
         configure(proxy) {
           // Preserve loopback origin checks for requests from other sites.

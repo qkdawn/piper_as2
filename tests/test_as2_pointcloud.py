@@ -122,17 +122,10 @@ class CloudTests(unittest.TestCase):
             code, page, _ = request("GET", "/")
             self.assertEqual(code, 200)
             page = page.decode()
-            tabs = ["机械狗测试", "机械狗点云测试", "机械狗相机测试"]
-            positions = [page.index(label) for label in tabs]
-            self.assertEqual(positions, sorted(positions))
-            self.assertIn('href="/" aria-current="page"', page)
-            self.assertIn('href="/camera"', page)
-            self.assertNotIn("/assets/as2-camera.js", page)
-            self.assertIn(b'id="device-controls"', request("GET", "/before/arm-test/python")[1])
-            view = request("GET", "/pointcloud")[1]
-            self.assertIn(b'href="/pointcloud" aria-current="page"', view)
-            self.assertIn(b'src="/pointcloud/viewer"', view)
-            self.assertNotIn(b"/assets/as2.js", view)
+            self.assertIn('type="module"', page)
+            self.assertIn(b'"dashboard":true', request("GET", "/api/ui")[1])
+            for path in ("/before/arm-test/python", "/pointcloud", "/camera"):
+                self.assertEqual(request("GET", path)[1].decode(), page)
             self.assertIn(b'<canvas id="cloud"', request("GET", "/pointcloud/viewer")[1])
             self.assertEqual(request("GET", "/viewer.js")[0], 200)
             self.assertEqual(request("GET", "/cloud")[2]["X-Cloud-State"], "waiting")
@@ -142,12 +135,6 @@ class CloudTests(unittest.TestCase):
             self.assertEqual((code, points, headers["X-Cloud-State"]), (200, payload, "live"))
             self.assertEqual(request("GET", "/cloud", headers={"If-None-Match": headers["ETag"]})[:2], (304, b""))
 
-            preview = request("GET", "/camera")[1]
-            self.assertIn(b'href="/camera" aria-current="page"', preview)
-            self.assertIn(b'id="camera-frame"', preview)
-            self.assertIn(b'/assets/as2-camera.js', preview)
-            self.assertNotIn(b'/assets/as2.js', preview)
-            self.assertEqual(request("GET", "/assets/as2-camera.js")[0], 200)
             self.assertEqual(request("GET", "/api/status", connection=camera_http)[0], 404)
             self.assertEqual(request("POST", "/api/command/stand-up", connection=camera_http)[0], 403)
             camera_origin = {"Origin": f"http://127.0.0.1:{camera_service.server_port}"}

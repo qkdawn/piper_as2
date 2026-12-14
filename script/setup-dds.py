@@ -17,23 +17,9 @@ def run(*cmd):
 
 
 def setup_ui():
-    run(
-        shutil.which("npm.cmd" if os.name == "nt" else "npm") or "npm",
-        "install",
-        "--prefix",
-        ".cache/sensors/assets",
-        "--ignore-scripts",
-        "--no-audit",
-        "--no-fund",
-        "--cache",
-        ".cache/npm",
-        "--registry=https://registry.npmjs.org",
-        "three@0.180.0",
-        "ngraph.path@1.6.1",
-        "vue@3.5.47",
-        "@vue/compiler-dom@3.5.47",
-    )
-    run("node", "script/build-ui.cjs")
+    npm = shutil.which("npm.cmd" if os.name == "nt" else "npm") or "npm"
+    run(npm, "--prefix", "frontend", "ci", "--no-audit", "--no-fund", "--cache", ".cache/npm")
+    run(npm, "--prefix", "frontend", "run", "build")
 
 
 def main():

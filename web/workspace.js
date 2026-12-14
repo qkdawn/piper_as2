@@ -1,3 +1,4 @@
+import {h} from 'vue'
 export const paths={
   cards:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
   list:'M3 5h2m4 0h12M3 12h2m4 0h12M3 19h2m4 0h12',
@@ -29,114 +30,13 @@ export const paths={
   layers:'M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5',
   chip:'M5 5h14v14H5zM9 9h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3',
 }
-export function icon(name,size=18){
-  return `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[name]}"/></svg>`
-}
-
 export function SvgIcon({name,size=16}){
-  return Vue.h('svg',{'aria-hidden':'true',width:size,height:size,viewBox:'0 0 24 24',fill:'none',
+  return h('svg',{'aria-hidden':'true',width:size,height:size,viewBox:'0 0 24 24',fill:'none',
     stroke:'currentColor','stroke-width':1.75,'stroke-linecap':'round','stroke-linejoin':'round'},
-    [Vue.h('path',{d:paths[name]})])
+    [h('path',{d:paths[name]})])
 }
 
 export const el=id=>document.getElementById(id)
-export const text=(id,value)=>{el(id).textContent=value}
-const page=document.body
-const select=s=>document.querySelector(s)
-export function tool(name,label,handler){
-  const button=document.createElement('button')
-  button.type='button'
-  button.className='ws-tool'
-  button.title=label
-  button.setAttribute('aria-label',label)
-  button.innerHTML=icon(name)
-  button.onclick=handler
-  return button
-}
-
-// Only workspace preferences are shared between the two loopback ports.
-const preference=key=>document.cookie.split('; ').includes('as2_'+key+'=1')
-const {ref, h, createApp, onMounted, watchEffect, effectScope, onScopeDispose} = Vue
-const compact=matchMedia('(max-width:820px)')
-const driving=page.classList.contains('driving')
-const folded=ref(!driving&&(compact.matches||preference('fold')))
-const immersive=ref(false)
-export const hideRecent=ref(preference('hideRecent'))
-
-function dialog(settings){
-  const title=settings?'系统设置':'点云示例'
-  const modal=document.createElement('dialog')
-  modal.className='ws-modal '+(settings?'preferences-modal':'sample-dialog')
-  modal.setAttribute('aria-label',title)
-  const app=createApp({
-    setup(){
-      const choices=[['fold','默认折叠导航栏',folded],['hideRecent','隐藏最近工作',hideRecent]]
-      onMounted(()=>modal.showModal())
-      return ()=>[
-        h('div',{class:'ws-heading'},[
-          h('h2',title),h('button',{type:'button',class:'ws-tool',title:'关闭','aria-label':settings?'关闭':'关闭点云示例',
-            innerHTML:icon('close'),onClick:()=>modal.close()})
-        ]),
-        settings?choices.map(([key,label,state])=>h('label',[label,h('input',{
-          type:'checkbox',checked:preference(key),onChange:({target})=>{
-            state.value=target.checked
-            document.cookie='as2_'+key+'='+Number(target.checked)+'; Max-Age=31536000; Path=/; SameSite=Strict'
-          }
-        })])):h('iframe',{src:'/pointcloud/viewer',title:'静态示例点云'})
-      ]
-    }
-  })
-  modal.onclose=()=>{
-    app.unmount()
-    modal.remove()
-    if(settings)history.replaceState(null,'','/')
-  }
-  page.append(modal)
-  app.mount(modal)
-}
-
-function workspace(){
-  const head=select('.platform-head')
-  const toggle=driving?el('rail-toggle'):tool('fold','收起导航')
-  const focus=driving?el('immersive'):tool('focus','沉浸模式')
-  const events=new AbortController()
-  const listen=(target,type,handler)=>target?.addEventListener(type,handler,{signal:events.signal})
-  onScopeDispose(()=>events.abort())
-  listen(toggle,'click',()=>{folded.value=!folded.value})
-  listen(focus,'click',()=>{immersive.value=!immersive.value})
-  watchEffect(()=>{
-    page.classList.toggle('rail-folded',folded.value)
-    page.classList.toggle('immersive',immersive.value)
-    toggle.setAttribute('aria-expanded',String(!folded.value))
-    toggle.title=folded.value?'展开导航':'收起导航'
-    toggle.setAttribute('aria-label',toggle.title)
-    focus.title=immersive.value?'退出沉浸模式':'沉浸模式'
-    if(!driving)focus.setAttribute('aria-label',focus.title)
-    focus.setAttribute('aria-pressed',String(immersive.value))
-  })
-  if(driving)return
-  toggle.id='ws-toggle'
-  focus.id='ws-focus'
-  head.prepend(toggle)
-  head.append(focus)
-  listen(compact,'change',()=>{folded.value=compact.matches||preference('fold')})
-  listen(document,'keydown',e=>{
-    if(e.key!=='Escape'||select('dialog[open],#twin.expanded,.max-stage'))return
-    if(compact.matches&&!folded.value)folded.value=true
-    else immersive.value=false
-  })
-  listen(document,'click',e=>{
-    if(!e.target.closest('.sample-link')||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return
-    e.preventDefault()
-    dialog(false)
-  })
-  if(page.classList.contains('overview')&&new URLSearchParams(location.search).has('settings'))dialog(true)
-}
-
-const scope=effectScope()
-scope.run(workspace)
-window.addEventListener('pagehide',event=>{if(!event.persisted)scope.stop()})
-
 export async function sensorRequest(url, payload, timeout=15000, decode=res=>res.json()){
   const options={cache:'no-store',signal:AbortSignal.timeout(timeout)}
   if(payload!==undefined){

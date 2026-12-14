@@ -1,0 +1,138 @@
+<script setup>
+import {computed, defineAsyncComponent, inject, provide, reactive, ref, watch, watchEffect} from 'vue'
+import {useRouter, useRoute} from 'vue-router'
+import {useEventListener, useMediaQuery, useTitle} from '@vueuse/core'
+import {SvgIcon} from '/workspace.js'
+import Rail from './components/Rail.vue'
+import base from '../../web/sensors/ui/style.css?url'
+import nav from '../../web/navigation/style.css?url'
+import physics from '../../web/physics.css?url'
+import drive from '../../web/drive.css?url'
+import platform from '../../web/platform.css?url'
+import workspace from '../../web/workspace.css?url'
+import mapping from '../../web/sensors/ui/mapping.css?url'
+import center from '../../web/sensors/ui/data-center.css?url'
+import control from '../../web/dashboard.css?url'
+
+const Physics = defineAsyncComponent(() => import('./pages/Physics.vue'))
+const router = useRouter()
+const route = useRoute()
+const standalone = inject('config').entry === 'sensors'
+const page = computed(() => {
+  if (route.name === 'data') {
+    if (![route.query.replay].flat().some(Boolean)) return 'collect'
+    return route.hash.startsWith('#map') ? 'map' : 'replay'
+  }
+  return route.name === 'navigation' && route.query.mode === 'mujoco' ? 'physics' : route.name
+})
+const titles = {overview:'工作台', driving:'真机控制', navigation:'仿真实验', physics:'物理仿真',
+  collect:'感知采集', map:'地图导航', replay:'数据中心', 'controls-page':'点云示例'}
+const title = computed(() => titles[page.value])
+useTitle(computed(() => title.value+' · Unitree AS2'))
+const active = computed(() => route.name === 'data' ? page.value :
+  ({overview:'/', driving:'/real'}[page.value] || '/simulation'))
+const styles = computed(() => [
+  {navigation:nav, physics:base, driving:drive, 'controls-page':control}[page.value] || base,
+  ...(page.value === 'physics' ? [physics] : []), platform, workspace,
+  ...(route.name === 'data' ? [mapping, center] : []),
+])
+
+const compact = useMediaQuery('(max-width:820px)')
+const preference = key => document.cookie.split('; ').includes('as2_'+key+'=1')
+const layout = reactive({folded:false, immersive:false, hideRecent:preference('hideRecent')})
+provide('layout', layout)
+const choices = {fold:'默认折叠导航栏', hideRecent:'隐藏最近工作'}
+function save(key, checked) {
+  layout[key === 'fold' ? 'folded' : key] = checked
+  document.cookie = 'as2_'+key+'='+Number(checked)+'; Max-Age=31536000; Path=/; SameSite=Strict'
+}
+const foldTitle = computed(() => layout.folded ? '展开导航' : '收起导航')
+const focusTitle = computed(() => layout.immersive ? '退出沉浸模式' : '沉浸模式')
+watch([compact, () => route.name], () => {
+  layout.folded = page.value !== 'driving' && (compact.value || preference('fold'))
+  layout.immersive = false
+}, {immediate:true})
+watchEffect(cleanup => {
+  const classes = ['platform']
+  if (route.name === 'data') {
+    classes.push('sensors-page',page.value === 'collect' ? 'capture' : 'replay')
+    if (page.value === 'map') classes.push('mapping')
+  } else classes.push(page.value)
+  if (layout.folded) classes.push('rail-folded')
+  if (layout.immersive) classes.push('immersive')
+  document.body.classList.add(...classes)
+  cleanup(() => document.body.classList.remove(...classes))
+})
+const modal = ref()
+const sample = ref(false)
+const settings = computed(() => route.name === 'overview' && 'settings' in route.query)
+watch([modal, settings], () => {
+  if (settings.value) modal.value?.showModal()
+  else modal.value?.close()
+}, {flush:'post'})
+function close() {
+  sample.value = false
+  if (settings.value) router.replace('/')
+}
+useEventListener(document, 'keydown', event => {
+  if (event.key !== 'Escape' || page.value === 'driving' || document.querySelector('dialog[open],#twin.expanded,.max-stage')) return
+  if (compact.value && !layout.folded) layout.folded = true
+  else layout.immersive = false
+})
+// Keep native downloads, modified clicks and links to independent tools intact.
+useEventListener(document, 'click', event => {
+  const link = event.target.closest('a[href]')
+  if (!link || link.target || link.hasAttribute('download') || link.origin !== location.origin ||
+      event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+  if (link.classList.contains('sample-link')) {
+    event.preventDefault()
+    sample.value = true
+    modal.value.showModal()
+  } else if (router.getRoutes().some(r => r.path === link.pathname)) {
+    event.preventDefault()
+    router.push(link.pathname+link.search+link.hash)
+  }
+})
+</script>
+
+<template>
+  <Teleport to="head">
+    <link v-for="url in styles" :key="url" rel="stylesheet" :href="url">
+  </Teleport>
+  <Rail :active="active" :standalone="standalone"/>
+  <div class="workspace">
+    <header class="platform-head">
+      <button v-if="page!=='driving'" id="ws-toggle" class="ws-tool" :title="foldTitle" :aria-label="foldTitle"
+              :aria-expanded="!layout.folded" @click="layout.folded=!layout.folded"><SvgIcon name="fold" :size="18"/></button>
+      <h1>{{ title }}</h1>
+      <div v-if="page==='navigation'" id="simActions"></div>
+      <div v-if="route.name==='data'" id="pageActions"></div>
+      <RouterLink v-if="page==='physics'||page==='controls-page'" class="primary-action" to="/simulation">返回仿真实验</RouterLink>
+      <button v-if="page!=='driving'" id="ws-focus" class="ws-tool" :title="focusTitle" :aria-label="focusTitle"
+              :aria-pressed="layout.immersive" @click="layout.immersive=!layout.immersive"><SvgIcon name="focus" :size="18"/></button>
+    </header>
+    <main class="main">
+      <RouterView v-slot="{Component}">
+        <Physics v-if="page==='physics'"/>
+        <component v-else :is="Component" :key="route.name==='data' ? String(route.query.replay) : route.name"/>
+      </RouterView>
+    </main>
+  </div>
+  <dialog ref="modal" class="ws-modal" :class="settings?'preferences-modal':'sample-dialog'"
+          :aria-label="settings?'系统设置':'点云示例'" @close="close">
+    <div class="ws-heading">
+      <h2>{{ settings?'系统设置':'点云示例' }}</h2>
+      <button class="ws-tool" title="关闭" :aria-label="settings?'关闭':'关闭点云示例'" @click="modal.close()"><SvgIcon name="close" :size="18"/></button>
+    </div>
+    <template v-if="settings">
+      <label v-for="(label,key) in choices" :key="key">{{ label }}
+        <input type="checkbox" :checked="preference(key)" @change="save(key,$event.target.checked)">
+      </label>
+    </template>
+    <iframe v-else-if="sample" src="/pointcloud/viewer" title="静态示例点云"></iframe>
+  </dialog>
+</template>
+
+<style>
+#pageActions, #simActions { display:contents }
+</style>

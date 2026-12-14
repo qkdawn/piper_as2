@@ -18,10 +18,10 @@ from unitree_webrtc_sdk.as2.video.video_client import VideoClient
 from as2_camera import Camera, CameraUnavailable
 from as2_config import LAN
 from as2_motion import service_summary
-from as2_page import ASSETS, VUE, VIEWS, PAGE_HEADERS, JAVASCRIPT, template
+from as2_page import ASSETS, PAGE_HEADERS, workspace
 from as2_webrtc import SportClient
 from local_http import CONNECTION_HEADERS, LocalServer, json_body
-from starlette.responses import HTMLResponse, JSONResponse, Response
+from starlette.responses import JSONResponse, Response
 from starlette.routing import Route, WebSocketRoute
 
 
@@ -167,15 +167,6 @@ def connection_post(req):
         session.lock.release()
 
 
-RTC_FILES = {
-    **VUE, **VIEWS,
-    "/rtc.js": ("rtc.js", JAVASCRIPT),
-    "/webrtc.js": ("webrtc.js", JAVASCRIPT),
-    "/webrtc.css": ("webrtc.css", "text/css"),
-    **{key: ASSETS[key] for key in ("/assets/sidebar.css", "/assets/as2.css")},
-}
-
-
 def connection_routes():
     from browser_rtc import handle
     return [
@@ -188,14 +179,8 @@ def connection_routes():
 def diagnostics(request):
     sn = os.getenv("UNITREE_SERIAL_NUMBER", "")
     source = os.getenv("UNITREE_DISCOVERY_IP", "")
-    page = template("index.html",
-        control_url="/", tabs='<a href="/" aria-current="page">局域网连接</a>',
-        content=template("webrtc.html", sn=sn if SERIAL.fullmatch(sn) else "",
-                         source=str(IPv4Address(source)) if source else ""),
-        script='<link rel="stylesheet" href="/webrtc.css"><script defer src="/rtc.js"></script><script defer src="/webrtc.js"></script>',
-    )
-    page = page.replace("机械狗控制", "WebRTC").replace("设备配置与测试", "AS2 真机连接")
-    return HTMLResponse(page)
+    return JSONResponse(dict(entry="diagnostics", sn=sn if SERIAL.fullmatch(sn) else "",
+                             source=str(IPv4Address(source)) if source else ""))
 
 
 def close_session(session):
@@ -209,8 +194,8 @@ def main():
     port = parser.parse_args().port
     # The transport uses requests for LAN signaling. Keep it off system proxies.
     os.environ["NO_PROXY"] = "*"
-    with LocalServer(port, [Route("/", diagnostics), *connection_routes()],
-                     files=RTC_FILES, headers=PAGE_HEADERS | CONNECTION_HEADERS) as server:
+    with LocalServer(port, [Route("/", workspace), Route("/api/ui", diagnostics), *connection_routes()],
+                     files=ASSETS, headers=PAGE_HEADERS | CONNECTION_HEADERS) as server:
         server.session = Session()
         server.cleanup.callback(close_session, server.session)
         server.serve("AS2 LocalSTA:")

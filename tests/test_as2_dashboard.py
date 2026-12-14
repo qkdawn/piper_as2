@@ -1,5 +1,4 @@
 """End-to-end loopback tests with fake WebRTC transport, no robot connection."""
-from html import unescape
 import json
 import re
 from pathlib import Path
@@ -73,55 +72,19 @@ class DashboardTest(LoopbackCase):
         data = self.request("/live/enable", {})
         self.lease = data["lease"]
 
-    def test_pages_share_navigation_but_isolate_controls(self):
-        pages = {
-            "/": "twin recentList",
-            "/real": ("live drive-stage stick-toggle rig-view sdk-panel camera-frame device-controls "
-                      "sport-rate low-rate joint-count sport-interruptions"),
-            "/simulation": "device-controls launch capture replay plan go cancel map world showLaser showCloud",
-            "/simulation?mode=mujoco": "robot trace jointFeedback viewpoint markers",
-            "/sensors/": "browserLink source connect record finish recTopics inspector cloud video twin",
-            "/sensors/?replay=latest": ("showMap showRecording libraryTemplate playbackTemplate "
-                                        "resourceSearch replayDiagnostics walkPanel"),
-        }
-        for path, controls in pages.items():
-            with self.subTest(path=path):
-                html = self.request(path).decode()
-                nav = html.split('<nav aria-label="平台导航">')[1].split('</nav>')[0]
-                self.assertEqual(nav.count('aria-current="page"'), 1)
-                titles = re.findall('>([^<>]+)</a>', nav)
-                self.assertEqual(titles, ['工作台', '真机控制', '感知采集', '地图导航', '仿真实验', '数据中心'])
-                ids = re.findall(' id="([^"]+)"', html)
-                self.assertEqual(len(ids), len(set(ids)))
-                self.assertFalse(set(controls.split()) - set(ids))
-                self.assertEqual("walkPanel" in ids, "replay" in path)
-                self.assertEqual("/drive-sticks.js" in html, path == "/real")
-                self.assertEqual("/live.js" in html, path == "/real")
-        capture = self.request("/sensors/").decode()
-        self.assertEqual(re.findall('data-view="([^"]+)"', capture), ["cloud", "camera", "robot"])
-        for source in ("wifi", "wired", "rtc"):
-            self.assertIn(f'value="{source}"', capture)
+    def test_workbench_routes_load_one_local_module(self):
+        index = self.request("/").decode()
+        entry, = re.findall(r'<script type="module"[^>]+src="(/assets/[^"]+.js)"', index)
+        self.assertTrue(self.request(entry))
+        for path in ("/real", "/simulation", "/simulation?mode=mujoco", "/lab",
+                     "/before/arm-test/python", "/sensors/", "/sensors/?replay=latest", "/pointcloud"):
+            self.assertEqual(self.request(path).decode(), index)
         self.assertIsNone(self.app.navigation.worker)
         self.assertIsNone(self.app.simulation.process)
         self.assertFalse(self.sport.mock_calls)
 
-    def test_experiment_modes(self):
-        for path in ("/simulation", "/lab", "/simulation?mode=mujoco"):
-            html = self.request(path).decode()
-            self.assertIn('href="/pointcloud"', html)
-            self.assertIn('href="/simulation?mode=mujoco"', html)
-            if "mujoco" in path:
-                self.assertNotIn('id="launch"', html)
-                ops = set(re.findall('data-op="([^"]+)"', html))
-                self.assertEqual(ops, set("start resume slow pause step reset stop".split()))
-            else:
-                self.assertNotIn('data-op=', html)
-                self.assertEqual(set(re.findall('data-key="([^"]+)"', html)), set("QWEASD"))
-
     def test_pages_and_strict_simulation_separation(self):
-        for path in ("/live.js", "/dashboard.css", "/assets/as2-camera.js", "/pointcloud",
-                     "/pointcloud/viewer", "/assets/as2.js", "/viewer.js", "/cloud", "/drive.css",
-                     "/drive.js", "/drive-twin.js", "/drive-sticks.js", "/workspace.css", "/workspace.js"):
+        for path in ("/pointcloud/viewer", "/viewer.js", "/cloud"):
             self.request(path)
         for path in ("/walk", "/camera"):
             self.request(path, expected=302)
@@ -223,15 +186,12 @@ class DashboardTest(LoopbackCase):
         ])
 
     def test_continuous_attitude_levels_are_absolute_and_bounded(self):
-        page = self.request("/real").decode()
-        configs = json.loads(unescape(page.split('data-poses="')[1].split('"')[0]))
+        configs = self.request("/api/ui")["poses"]
         self.assertEqual(configs, {
             "fine": {"step": 1, "limit": 8, "interval": 70},
             "normal": {"step": 3, "limit": 12, "interval": 50},
             "brisk": {"step": 4, "limit": 16, "interval": 45},
         })
-        for key in configs:
-            self.assertIn(f'id="pose-{key}"', page)
         self.enable()
         levels = [(-1, 0), (-2, 1), (-8, 8), (0, 8), (8, -8), (-12, 12), (-16, 16), (16, -16), (0, 0)]
         self.check_euler(("/live/attitude", dict(pitch=p, yaw=y), (0, p/100, y/100)) for p, y in levels)
@@ -273,10 +233,6 @@ class DashboardTest(LoopbackCase):
         self.assertFalse(self.sport.mock_calls)
 
     def test_live_page_and_commands_exclude_body_translation_and_roll(self):
-        page = self.request("/real").decode()
-        self.assertNotIn('id="position"', page)
-        self.assertNotIn("机身平移（实验性）", page)
-        self.assertIn('data-keys="KeyQ KeyE KeyJ KeyL KeyU KeyO"', page)
         self.frame()
         self.request("/live/enable", {"position": True}, expected=400)
         self.enable()

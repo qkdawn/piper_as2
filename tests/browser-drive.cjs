@@ -1,0 +1,91 @@
+const assert = require('node:assert/strict')
+const run = require('./offline-browser.cjs')
+
+run({port:process.argv[2], allow:method => method === 'GET'}, async (page, base) => {
+  // No traffic to a device or a control endpoint. Exercise the production router,
+  // transport, camera and keyboard with a deterministic local peer.
+  await page.addInitScript(() => {
+    const trace = window.trace = {opened:0, closed:0, videos:[], actions:[], armed:false}
+    window.RTCPeerConnection = class {
+      iceGatheringState = 'complete'
+      createDataChannel() {
+        return {
+          readyState:'open', bufferedAmount:0,
+          send(text) {
+            const frame = JSON.parse(text)
+            if (frame.type === 'vid') trace.videos.push(frame.data)
+            if (frame.type === 'heartbeat') this.onmessage({data:text})
+          },
+        }
+      }
+      addTransceiver() {}
+      createOffer() { return {sdp:'offline'} }
+      setLocalDescription(offer) { this.localDescription = offer }
+      getStats() { return new Map() }
+      close() { trace.closed++ }
+    }
+    window.WebSocket = class {
+      constructor() { queueMicrotask(() => this.onopen()) }
+      send(body) {
+        if (JSON.parse(body).sdp !== 'offline') return
+        trace.opened++
+        this.onmessage({data:JSON.stringify({connected:true, ip:'192.0.2.1'})})
+      }
+      close() {}
+    }
+    const get = window.fetch
+    window.fetch = (url, options) => {
+      if (options?.method !== 'POST') return get(url, options)
+      const lease = options.headers['X-AS2-Lease']
+      const payload = JSON.parse(options.body || '{}')
+      if (url !== '/live/status') trace.actions.push([url,payload.phase,lease])
+      if (url === '/live/enable') trace.armed = true
+      if (url === '/live/disable') trace.armed = false
+      return Promise.resolve(Response.json({
+        connected:trace.opened > trace.closed && url !== '/disconnect',
+        ip:'192.0.2.1', lease:'offline-lease', armed:trace.armed && lease === 'offline-lease',
+        can_enable:true, allowed:['forward'], state:{fsm_id:3}, acknowledged:true,
+      }))
+    }
+  })
+  await page.goto(base + '/real')
+  await page.fill('#target','192.0.2.1')
+  await page.click('#connect')
+  await page.waitForSelector('#consent:enabled')
+  await page.check('#consent')
+  await page.click('#enable')
+  await page.waitForSelector('#live[data-armed=true]')
+  await page.keyboard.down('w')
+  await page.waitForFunction(() => trace.actions.some(([,phase]) => phase === 'start'))
+  for (let i=0; i<4; i++) {
+    await page.click('.rail [href="/"].platform-logo')
+    await page.waitForSelector('.overview-grid')
+    await page.keyboard.up('w')
+    await page.keyboard.press('w')
+    await page.click('.rail [href="/real"]')
+    await page.waitForSelector('#consent:enabled')
+    assert.equal(await page.isChecked('#consent'), false)
+    await page.keyboard.press('w')
+  }
+  const log = await page.evaluate(() => trace)
+  assert.equal(log.opened, 1)
+  assert.equal(log.closed, 0)
+  assert.equal(log.armed, false)
+  assert.deepEqual(log.actions.filter(([,phase]) => phase !== 'renew').map(([url,phase,lease]) =>
+    [url, phase, lease]), [
+    ['/live/enable',undefined,''],
+    ['/live/api/jog/forward','start','offline-lease'],
+    ['/live/api/jog/forward','stop','offline-lease'],
+    ['/live/disable',undefined,'offline-lease'],
+  ])
+  assert.deepEqual(log.videos, ['on','off','on','off','on','off','on','off','on'])
+  await page.click('#disconnect')
+  await page.waitForSelector('#connect:enabled')
+  await page.click('#connect')
+  await page.waitForSelector('#consent:enabled')
+  assert.deepEqual(await page.evaluate(() => [trace.opened, trace.closed, trace.armed]), [2,1,false])
+  await page.click('#disconnect')
+  await page.waitForSelector('#connect:enabled')
+  assert.equal(await page.evaluate(() => trace.closed), 2)
+  console.log('Drive: router lease release, single video subscription and offline reconnection passed')
+})

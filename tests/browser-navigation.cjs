@@ -15,7 +15,10 @@ offlineBrowser({
     last=now
   })
   await page.goto(url+(process.env.NAV_PATH||'/'))
-  assert.equal(await page.locator('#lease,#owner,#identity,#handoff,#acquire,#other').count(),0)
+  await page.waitForSelector('#space')
+  assert.equal(await page.locator('#go,#plan,#replay,#map,#space').count(),5)
+  assert.equal(await page.locator('#lease,#owner,#identity,#handoff,#acquire,#release,#other').count(),0)
+  assert.equal(await page.getByText('合成地图').count(),0)
   assert.ok(await page.locator('#scrub').isHidden())
   await page.waitForFunction(()=>!document.querySelector('#space').disabled)
   await page.screenshot({path:'.cache/console-ready.png',fullPage:true})

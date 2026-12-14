@@ -1,4 +1,4 @@
-import * as T from './three.module.min.js'
+import * as T from 'three'
 
 export function dragView(surface, move, zoom, hover) {
   let last
@@ -17,7 +17,7 @@ export function dragView(surface, move, zoom, hover) {
 
 // Resolve the current parent every frame: simulation swaps its large and inset canvases.
 export function stage(id, {fov=48, near=.02, far=240, pixels=1.7, bg}){
-  const dom=document.getElementById(id)
+  const dom=typeof id==='string'?document.getElementById(id):id
   const scene=new T.Scene(),camera=new T.PerspectiveCamera(fov,1,near,far)
   const renderer=new T.WebGLRenderer({antialias:true,alpha:bg==null})
   const canvas=renderer.domElement
@@ -26,6 +26,7 @@ export function stage(id, {fov=48, near=.02, far=240, pixels=1.7, bg}){
   dom.prepend(canvas)
   camera.up.set(0,0,1)
   function draw(position){
+    if(!canvas.parentElement)return
     const {clientWidth:w,clientHeight:h}=canvas.parentElement
     if(!w||!h)return
     const scale=renderer.getPixelRatio()
@@ -35,7 +36,22 @@ export function stage(id, {fov=48, near=.02, far=240, pixels=1.7, bg}){
     position?.()
     renderer.render(scene,camera)
   }
-  return {dom,canvas,scene,camera,draw,renderer}
+  function dispose(){
+    const resources=new Set()
+    scene.traverse(node=>{
+      if(node.geometry)resources.add(node.geometry)
+      for(const material of [node.material].flat()){
+        if(!material)continue
+        resources.add(material)
+        for(const value of Object.values(material))if(value?.isTexture)resources.add(value)
+      }
+    })
+    for(const resource of resources)resource.dispose()
+    renderer.dispose()
+    renderer.forceContextLoss()
+    canvas.remove()
+  }
+  return {dom,canvas,scene,camera,draw,renderer,dispose}
 }
 
 export function groundGrid(scene,size,steps,major,minor,z=0){
@@ -122,7 +138,7 @@ export function pointLayer(scene,size,heightColor){
 }
 
 export function lidar(){
-  const {dom,scene,camera,draw}=stage('cloud',{bg:0x101d2f})
+  const {dom,scene,camera,draw,dispose}=stage('cloud',{bg:0x101d2f})
   groundGrid(scene,24,24,0x446281,0x233950,-.31)
   scene.add(new T.AxesHelper(.45))
   const points=pointLayer(scene,2.2,(c,z)=>c.setHSL(.63-.6*T.MathUtils.clamp((z+.45)/2.1,0,1),.94,.55))
@@ -140,18 +156,14 @@ export function lidar(){
     draw()
   }
   dom.oncontextmenu=e=>e.preventDefault()
-  new ResizeObserver(view).observe(dom)
-  document.getElementById('zoomIn')?.addEventListener('click',()=>controls.zoom(.78))
-  document.getElementById('zoomOut')?.addEventListener('click',()=>controls.zoom(1/.78))
-  document.getElementById('reset').onclick=()=>{focus.set(0,0,0);controls.reset()}
-  let data,cols
-  const color=document.getElementById('color')
-  function paint(){
-    points(data,cols,color.selectedIndex===1&&cols===4)
-    draw()
-  }
-  color.onchange=paint
+  const resize=new ResizeObserver(view)
+  resize.observe(dom)
   points(null)
   view()
-  return (array,stride)=>{data=array;cols=stride;paint()}
+  return {
+    zoom:controls.zoom,
+    reset(){focus.set(0,0,0);controls.reset()},
+    paint(data,cols,intensity){points(data,cols,intensity&&cols===4);draw()},
+    dispose(){resize.disconnect();dispose()}
+  }
 }
