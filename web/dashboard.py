@@ -1,7 +1,8 @@
 """AS2 keyboard console. Simulation and live traffic use distinct URL namespaces."""
 import argparse
 from as2_shortcuts import KEYS
-from as2_platform import SENSORS, SENSOR_FILES, sensor_view, recent_recordings
+from as2_platform import SENSORS, SENSOR_FILES, recent_recordings
+import walk
 from as2_snapshots import body_snapshots
 from ipaddress import IPv4Address
 from contextlib import asynccontextmanager
@@ -36,10 +37,6 @@ def ui_config(request):
 
 def live_observation(control):
     return control.observation() if control else {"connected": False}
-
-
-def sensors(request):
-    return sensor_view(request, request.url.path.removeprefix(SENSORS), standalone=False)
 
 
 api = APIRouter()
@@ -138,7 +135,7 @@ def make_server(port, ip="", source="", *, sensor_port=SENSOR_PORT, sensor_args=
         Route(SENSORS, lambda _: RedirectResponse(SENSORS + "/", 302)),
         Route(CAMERA_PAGE, lambda _: RedirectResponse("/real#live-camera", 302)),
         *(Route(path, lambda _: RedirectResponse(SENSORS + "/?replay=latest#map/walk", 302)) for path in ("/walk", "/walk/")),
-        Route("/walk/data.json", sensors),
+        Route("/walk/data.json", walk.data),
         Route(POINTCLOUD_VIEWER, viewer),
         Route("/cloud", lambda r: cloud(r, r.app.state.server.sample, "demo/stairs", "demo", 1, '"demo"')),
         Route("/favicon.ico", lambda _: Response(status_code=204, media_type="image/x-icon")),
@@ -151,7 +148,8 @@ def make_server(port, ip="", source="", *, sensor_port=SENSOR_PORT, sensor_args=
             r.app.state.server, parse_qs(r.url.query, keep_blank_values=True), body_snapshots))),
         Route("/api/simulation", lambda r: result(r.app.state.server.simulation.request("state"))),
         *connection_routes(),
-        *(Route(SENSORS + path, sensors) for path in ("/", "/walk/{asset:path}")),
+        Route(SENSORS + "/", workspace),
+        *walk.routes(SENSORS),
     ]
     return Dashboard(port, routes, files=SENSOR_FILES, headers=PAGE_HEADERS | CONNECTION_HEADERS, ip=ip, source=source,
                      sensor_port=sensor_port, sensor_args=sensor_args)

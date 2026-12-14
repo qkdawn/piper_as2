@@ -4,14 +4,14 @@ import argparse
 import base64
 import json
 import os
-from functools import wraps
+from functools import partial, wraps
 from ipaddress import IPv4Address
 from threading import Lock
 
 import httpx
 from as2_camera import Camera, CameraUnavailable
 from as2_motion import service_summary
-from as2_page import ASSETS, PAGE_HEADERS, workspace
+from as2_page import PAGE_HEADERS, workspace
 from as2_webrtc import SportClient
 from as2_webrtc.lan import SERIAL, InputError, robot_address
 from browser_rtc import handle
@@ -39,13 +39,13 @@ def check_signaling(ip):
 
 
 class Session:
-    connecting = False
-
     def __init__(self, lock=None):
         self.lock = lock or Lock()
+        self.socket_owner = None
         self.conn = self.sport = self.camera = None
 
     def close(self):
+        self.socket_owner = None
         conn = self.conn
         self.conn = self.sport = self.camera = None
         if conn:
@@ -81,9 +81,8 @@ CONNECTION_BODY = TypeAdapter(dict[str, str])
 def connection_operation(operation):
     """Serialize HTTP and WebSocket access to one device session."""
     @wraps(operation)
-    def endpoint(request):
-        server = request.app.state.server
-        session = server.diagnostics if request.url.path.startswith("/diagnostics/") else server.session
+    def endpoint(request, *, session_name="session"):
+        session = getattr(request.app.state.server, session_name)
         try:
             data = json_body(request, CONNECTION_BODY)
         except ValueError:
@@ -128,14 +127,13 @@ def snapshot(session, data):
 
 def connection_routes():
     routes = [
-        WebSocketRoute("/diagnostics/rtc", handle),
-        WebSocketRoute("/rtc", handle),
         Route("/rtc", lambda _: Response(status_code=403)),
         Route("/check", check, methods=["POST"]),
     ]
-    for prefix in ("", "/diagnostics"):
+    for prefix, name in (("", "session"), ("/diagnostics", "diagnostics")):
+        routes.append(WebSocketRoute(prefix + "/rtc", partial(handle, session_name=name)))
         for endpoint in (disconnect, status, snapshot):
-            routes.append(Route(prefix + "/" + endpoint.__name__, endpoint, methods=["POST"]))
+            routes.append(Route(prefix + "/" + endpoint.__name__, partial(endpoint, session_name=name), methods=["POST"]))
     return routes
 
 
@@ -158,7 +156,7 @@ def main():
     # The transport uses requests for LAN signaling. Keep it off system proxies.
     os.environ["NO_PROXY"] = "*"
     with LocalServer(port, [Route("/", workspace), Route("/api/ui", diagnostics), *connection_routes()],
-                     files=ASSETS, headers=PAGE_HEADERS | CONNECTION_HEADERS) as server:
+                     assets=True, headers=PAGE_HEADERS | CONNECTION_HEADERS) as server:
         server.session = server.diagnostics = Session()
         server.cleanup.callback(close_session, server.session)
         server.serve("AS2 LocalSTA:")

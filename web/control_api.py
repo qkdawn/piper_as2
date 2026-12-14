@@ -111,11 +111,9 @@ def stop(request: Request):
 
 def fresh_control(request):
     control = connected(request)
-    try:
-        age = time() * 1000 - int(request.headers.get("X-AS2-Time", "0"))
-    except (ValueError, OverflowError):
-        age = float("inf")
-    if not -100 <= age <= 650:
+    stamp = request.headers.get("X-AS2-Time", "")
+    if not (stamp.isascii() and stamp.isdecimal() and len(stamp) <= 16
+            and -100 <= time() * 1000 - int(stamp) <= 650):
         raise HTTPException(409, "指令已过期，请重试")
     return control
 

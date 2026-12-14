@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+DIST = ROOT / "frontend/dist"
 SENSOR_CACHE = ROOT / ".cache/sensors"
 DASHBOARD_PORT = int(os.getenv("AS2_DASHBOARD_PORT", "8765"))
 SENSOR_PORT = int(os.getenv("AS2_SENSOR_PORT", "8780"))

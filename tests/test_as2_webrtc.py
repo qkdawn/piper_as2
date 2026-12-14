@@ -121,6 +121,41 @@ class LocalConnectionTests(LoopbackCase):
         self.assertEqual(self.request("/disconnect", {}), {"connected": False})
         conn.close.assert_called_once()
 
+    @patch.object(browser_rtc, "answer", return_value={"ip": "127.0.0.1", "answer": {}})
+    def test_cancelled_handshake_cannot_attach_or_close_a_replacement(self, answer):
+        from websockets.sync.client import connect
+
+        app = rtc.LocalServer(0, rtc.connection_routes())
+        app.session = rtc.Session()
+        app.diagnostics = rtc.Session(app.session.lock)
+        self.serve(app)
+        url = self.origin.replace("http:", "ws:")
+        with connect(url + "/rtc", origin=self.origin, proxy=None) as old:
+            old.send("{}")
+            self.assertIn("answer", json.loads(old.recv(2)))
+            with connect(url + "/diagnostics/rtc", origin=self.origin, proxy=None) as other:
+                self.assertIn("error", json.loads(other.recv(2)))
+            self.assertFalse(self.request("/disconnect", {})["connected"])
+            with connect(url + "/rtc", origin=self.origin, proxy=None) as current:
+                current.send("{}")
+                self.assertIn("answer", json.loads(current.recv(2)))
+                current.send('{"validated":true}')
+                self.assertTrue(json.loads(current.recv(2))["connected"])
+                conn = app.session.conn
+                old.send('{"validated":true}')
+                self.assertIn("error", json.loads(old.recv(2)))
+                self.assertIs(app.session.conn, conn)
+                self.assertTrue(conn.is_connected)
+        self.assertEqual(answer.call_count, 2)
+
+    @patch.object(browser_rtc, "robot_address")
+    def test_reject_malformed_offer_before_discovery(self, discover):
+        offer = {"sdp": "v=0\r\nm=application 9", "target": "ABC123"}
+        for bad in ({"source": True}, {"key": 123}, {"target": None}, {"sdp": []}):
+            with self.subTest(bad=bad), self.assertRaises(rtc.InputError):
+                browser_rtc.answer(offer | bad)
+        discover.assert_not_called()
+
     @patch.object(rtc, "SportClient")
     @patch.object(rtc, "VideoClient")
     def test_status_and_snapshot(self, video, sport):

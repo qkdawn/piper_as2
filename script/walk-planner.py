@@ -8,10 +8,10 @@ import walk
 
 
 def serve(port):
-    from as2_page import ASSETS, PAGE_HEADERS
+    from as2_page import PAGE_HEADERS
     from local_http import LocalServer
 
-    with LocalServer(port, walk.routes(), files=ASSETS, headers=PAGE_HEADERS) as server:
+    with LocalServer(port, walk.routes(), assets=True, headers=PAGE_HEADERS) as server:
         server.serve("AS2", "/walk/")
 
 

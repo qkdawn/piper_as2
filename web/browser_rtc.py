@@ -10,20 +10,36 @@ from as2_config import key_for_ip, local_device
 from as2_webrtc.lan import InputError, local_address, prefer_address, robot_address
 from browser_driver import BrowserConnection
 from local_http import loopback
-from pydantic import BaseModel, FiniteFloat, TypeAdapter
+from pydantic import BaseModel, Field, FiniteFloat, TypeAdapter, ValidationError
 from starlette.websockets import WebSocket, WebSocketDisconnect
 from typing_extensions import NotRequired, TypedDict
 from unitree_webrtc_connect.msgs.validation import WebRTCDataChannelValidaton
 from unitree_webrtc_connect.unitree_auth import send_sdp_to_local_peer
 
 
+class Offer(BaseModel, strict=True):
+    sdp: str
+    target: str = Field(default_factory=lambda: local_device()[0])
+    source: str = ""
+    key: str = Field(default="", repr=False)
+
+
+class Handshake(BaseModel, strict=True, extra="forbid"):
+    validated: bool = False
+    challenge: str = Field(default="", min_length=1, max_length=512)
+
+
 def answer(data):
-    sdp = data["sdp"]
-    if not isinstance(sdp, str) or not sdp.startswith("v=0") or "m=application " not in sdp:
+    try:
+        request = Offer.model_validate(data)
+    except ValidationError:
+        raise InputError("无效的 WebRTC 连接请求") from None
+    sdp = request.sdp
+    if not sdp.startswith("v=0") or "m=application " not in sdp:
         raise InputError("缺少 WebRTC 数据通道")
-    source = data.get("source", "").strip()
-    ip = robot_address(data.get("target", local_device()[0]).strip(), source)
-    key = data.get("key", "").strip() or key_for_ip(ip)
+    source = request.source.strip()
+    ip = robot_address(request.target.strip(), source)
+    key = request.key.strip() or key_for_ip(ip)
     if not re.fullmatch("[a-fA-F0-9]{32}", key):
         raise InputError("请输入 32 位十六进制密钥，或核对 .env 中的设备 IP 和密钥。")
     offer = dict(id="STA_localNetwork", type="offer", token="", sdp=prefer_address(sdp, local_address(ip, source)))
@@ -92,6 +108,8 @@ async def relay(ws: WebSocket, conn, port):
             if message["type"] == "websocket.disconnect":
                 return
             raw = message.get("bytes") or message.get("text")
+            if not raw:
+                raise InputError("浏览器反馈无效，请重新连接")
         packet = packet_data(raw, conn.datachannel) if raw else {}
         if raw:
             last = monotonic()
@@ -101,6 +119,8 @@ async def relay(ws: WebSocket, conn, port):
             source = packet["source"]
             conn.remote = packet.get("remote", "")
             if source != binding:
+                if lookup:
+                    lookup.cancel()
                 binding, lookup = source, None
                 conn.source = source if isinstance(source, str) else ""
             if type(source) is int and 0 < source < 65536 and port and not (lookup or conn.source):
@@ -114,60 +134,73 @@ async def relay(ws: WebSocket, conn, port):
             await ws.send_json(dict(frames=frames, time=round(time()*1000)))
 
 
-def attach(session, ip):
+def require_owner(session, owner):
+    if session.socket_owner is not owner:
+        raise InputError("连接已取消")
+
+
+def attach(session, owner, ip):
     with session.lock:
+        require_owner(session, owner)
         conn = BrowserConnection(ip)
         session.attach(conn)
         return conn
 
 
-def release(session):
+def release(session, owner):
+    # A disconnect may already have admitted a replacement while this socket drained.
     with session.lock:
-        session.connecting = False
-        session.close()
+        if session.socket_owner is owner:
+            session.close()
 
 
-async def serve(ws: WebSocket, server):
-    session = server.diagnostics if ws.url.path == "/diagnostics/rtc" else server.session
+async def serve(ws: WebSocket, server, session):
+    owner = object()
     # HTTP requests can hold this lock during a blocking SDK operation.
     if not session.lock.acquire(blocking=False):
         raise InputError("连接正在处理，请稍后重试。")
     try:
-        if any(s.connecting or s.conn for s in (server.session, server.diagnostics)):
+        if any(s.socket_owner is not None or s.conn for s in (server.session, server.diagnostics)):
             raise InputError("已有连接，请先断开")
-        session.connecting = True
+        session.socket_owner = owner
     finally:
         session.lock.release()
     try:
         data = await asyncio.wait_for(ws.receive_json(), 10)
+        require_owner(session, owner)
         offer = await asyncio.to_thread(answer, data)
+        require_owner(session, owner)
         await ws.send_json(offer)
         for _ in range(3):
-            message = await asyncio.wait_for(ws.receive_json(), 15)
-            if message.get("validated") is True:
-                break
-            challenge = message["challenge"]
-            if not isinstance(challenge, str) or not 0 < len(challenge) <= 512:
+            try:
+                message = Handshake.model_validate(await asyncio.wait_for(ws.receive_json(), 15))
+            except ValueError:
+                raise InputError("无效的设备握手") from None
+            require_owner(session, owner)
+            if message.validated == bool(message.challenge):
                 raise InputError("无效的设备握手")
-            await ws.send_json(dict(response=WebRTCDataChannelValidaton.encrypt_key(challenge)))
+            if message.validated:
+                break
+            await ws.send_json(dict(response=WebRTCDataChannelValidaton.encrypt_key(message.challenge)))
         else:
             raise InputError("设备验证失败")
-        conn = await asyncio.to_thread(attach, session, offer["ip"])
+        conn = await asyncio.to_thread(attach, session, owner, offer["ip"])
         await ws.send_json(dict(connected=True, ip=conn.ip))
         await relay(ws, conn, getattr(server, "sensor_port", None))
     finally:
-        await asyncio.to_thread(release, session)
+        await asyncio.to_thread(release, session, owner)
 
 
-async def handle(ws: WebSocket):
+async def handle(ws: WebSocket, *, session_name):
     await ws.accept()
     try:
-        await serve(ws, ws.app.state.server)
+        server = ws.app.state.server
+        await serve(ws, server, getattr(server, session_name))
     except WebSocketDisconnect:
         return
     except Exception as exc:
         error = str(exc) if isinstance(exc, InputError) else "WebRTC 通信失败，请检查网络、密钥和设备状态"
-        with suppress(WebSocketDisconnect, OSError):
+        with suppress(WebSocketDisconnect, OSError, RuntimeError):
             await ws.send_json(dict(error=error))
     finally:
         with suppress(WebSocketDisconnect, OSError, RuntimeError):

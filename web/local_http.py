@@ -9,14 +9,14 @@ from contextlib import ExitStack, asynccontextmanager, suppress
 
 import httpx
 import uvicorn
-from as2_page import WEB_DIR
+from as2_page import Bundles, DIST
 from starlette.applications import Starlette
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.exceptions import HTTPException
 from starlette.middleware import Middleware
 from starlette.requests import ClientDisconnect, Request
 from starlette.responses import FileResponse, JSONResponse, Response
-from starlette.routing import Route, WebSocketRoute
+from starlette.routing import Mount, Route, WebSocketRoute
 
 CONNECTION_HEADERS = {"Cross-Origin-Resource-Policy": "same-origin", "Referrer-Policy": "no-referrer"}
 
@@ -144,12 +144,13 @@ async def http_error(request, exc):
     return JSONResponse({"error": exc.detail}, exc.status_code)
 
 
-def asset(request):
-    file, mime = request.app.state.files[request.url.path]
-    path = WEB_DIR / file
-    if not path.is_file():
-        raise HTTPException(404)
-    return FileResponse(path, media_type=mime)
+def asset(path, mime):
+    def response(request):
+        if not path.is_file():
+            raise HTTPException(404)
+        return FileResponse(path, media_type=mime)
+
+    return response
 
 
 def ready(request):
@@ -159,7 +160,7 @@ def ready(request):
 
 class LocalServer:
     """Bind before announcing readiness. Serve sync SDK calls on Starlette worker threads."""
-    def __init__(self, port, routes, *, files=None, headers=None, **options):
+    def __init__(self, port, routes, *, files=None, assets=False, headers=None, **options):
         self.cleanup = ExitStack()
         with ExitStack() as startup:
             startup.callback(self.cleanup.close)
@@ -169,14 +170,15 @@ class LocalServer:
             self.allowed_hosts = {f"{host}:{self.server_port}" for host in ("127.0.0.1", "localhost")}
             self.configure(**options)
 
-            static = [Route(path, asset) for path in files or ()]
+            static = [Route(url, asset(*spec)) for url, spec in (files or {}).items()]
+            if assets and (DIST / "assets").is_dir():
+                static.append(Mount("/assets", app=Bundles(directory=DIST / "assets")))
             self.app = self.create_app(
                 routes=[*static, *routes, Route("/health/ready", ready)],
                 exception_handlers={HTTPException: http_error},
                 middleware=[Middleware(Loopback, server=self, headers=headers or {})],
                 lifespan=self.lifespan,
             )
-            self.app.state.files = files
             self.app.router.redirect_slashes = False
             self.app.state.server = self
             ws = "websockets-sansio" if any(isinstance(r, WebSocketRoute) for r in routes) else "none"

@@ -1,19 +1,27 @@
-"""Vite entry and explicit static asset allowlist for loopback services."""
+"""Vite entry points and isolated bundle directory for loopback services."""
+import mimetypes
+import re
+
 from starlette.responses import FileResponse
-from runtime_config import ROOT
+from starlette.staticfiles import StaticFiles
+from runtime_config import DIST
 
 
-WEB_DIR = ROOT / "web"
 PAGE = "/before/arm-test/python"
 POINTCLOUD_PAGE = "/pointcloud"
 POINTCLOUD_VIEWER = "/pointcloud/viewer"
 CAMERA_PAGE = "/camera"
 
-DIST = WEB_DIR.parent / "frontend/dist"
-ASSETS = {
-    "/assets/" + file.name: (file, "text/javascript" if file.suffix == ".js" else "text/css")
-    for file in (DIST / "assets").glob("*") if file.suffix in (".css", ".js")
-}
+# Python 3.10 and Windows registry entries may choose application/javascript.
+mimetypes.add_type("text/javascript", ".js")
+
+
+class Bundles(StaticFiles):
+    def lookup_path(self, path):
+        # Keep Vite source maps, dotfiles, nested paths and NTFS streams private.
+        if not re.fullmatch(r"[\w-][\w.-]*\.(?:css|js)", path):
+            return "", None
+        return super().lookup_path(path)
 
 
 def workspace(request):
