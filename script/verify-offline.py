@@ -68,8 +68,9 @@ def verify():
 if __name__ == "__main__":
     try:
         import tempfile
-        with tempfile.TemporaryDirectory() as home:
-            os.environ.setdefault("AS2_RESOURCE_HOME", home)
+        (ROOT / ".cache").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=ROOT / ".cache") as home:
+            os.environ.update(AS2_RESOURCE_HOME=home, TEMP=home, TMP=home)
             verify()
     except subprocess.CalledProcessError as exc:
         sys.exit(exc.returncode)

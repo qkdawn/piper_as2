@@ -150,3 +150,45 @@ class SensorPipeline(LoopbackCase):
             self.request("/health/services/dds/start", {}, timeout=35)
         self.assertEqual(self.request("/sensors/state")["status"], "offline")
         self.request("/health/services/dds/start", {}, expected=409)
+
+    def test_resource_upload_and_export_through_dashboard(self):
+        from io import BytesIO
+        from uuid import uuid4
+        from zipfile import ZipFile
+        import resource_store
+
+        temp = TemporaryDirectory(dir=ROOT / ".cache")
+        self.addCleanup(temp.cleanup)
+        home = Path(temp.name)
+        self.enterContext(patch.object(resource_store, "HOME", home))
+        with patch.dict(os.environ, AS2_RESOURCE_HOME=str(home)):
+            self.serve(isolated_dashboard())
+        upload = uuid4().hex
+        url = f"/sensors/resources/upload?id={upload}&name="
+        files = {"floor.yaml": b"resolution: 0.05\norigin: [0,0,0]\n",
+                 "floor.pgm": b"P5\n640 480\n255\n" + b"\x00\xfe" * (320 * 480)}
+        self.request(url + "floor.yaml", b"invalid", Origin="http://example.invalid", expected=403)
+        for name, raw in files.items():
+            self.request(url + name, raw, timeout=10)
+
+        def complete(**payload):
+            job = self.request("/sensors/resources", payload)
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline:
+                jobs = self.request("/api/archive")["tasks"]
+                state = next(j for j in jobs if j["id"] == job["id"])
+                if state["phase"] not in ("等待", "处理中"):
+                    self.assertEqual(state["phase"], "已完成", state)
+                    return state
+                time.sleep(.1)
+            self.fail("Resource job timed out")
+
+        complete(op="import", upload=upload, name="测试地图")
+        items = self.request("/sensors/resources")["items"]
+        key = next(item["id"] for item in items if item["name"] == "测试地图")
+        result = complete(op="export", ids=[key])
+        raw = self.request("/sensors" + result["download"])
+        with ZipFile(BytesIO(raw)) as archive:
+            for name, content in files.items():
+                member = next(path for path in archive.namelist() if path.endswith(name))
+                self.assertEqual(archive.read(member), content)
