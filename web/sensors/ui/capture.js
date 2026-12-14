@@ -146,8 +146,8 @@ export async function browserPreview(){
     },
     batch(){
       const now=performance.now()
-      return JSON.stringify({owner,frames:frames.splice(0).filter(([,t])=>now-t<=2000)
-        .map(([topic,t,data])=>[topic,now-t,data])})
+      return {owner,frames:frames.splice(0).filter(([,t])=>now-t<=2000)
+        .map(([topic,t,data])=>[topic,now-t,data])}
     },
     close(){
       release()

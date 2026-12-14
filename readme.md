@@ -30,7 +30,7 @@ wsl.exe -d AS2-ROS2 --exec bash ros2_ws/run-offline.sh check
 
 ### AS2 机载建图
 
-工作台统一入口为 [感知采集](http://127.0.0.1:8765/sensors/)。端口 8780 继续承载独立 DDS 环境与原有书签。地图和点云浏览使用 Three.js。仅电脑端离线点云配准和体素降采样需要 PCL。完成 DDS 环境安装后运行 `python script/setup-pcl.py`。Windows x64 需要 Visual Studio 2022 C++ 工具和支持 AVX 的处理器，Linux 需要 libpcl-dev、C++17 编译器和 pkg-config。
+工作台统一入口为 [感知采集](http://127.0.0.1:8765/sensors/)。统一启动时，原有 8780 页面书签自动转到工作台，并保留录包和地图链接。单独运行 `script/start-as2-sensors.ps1` 时仍可在 8780 独立使用 DDS 页面。地图和点云浏览使用 Three.js。仅电脑端离线点云配准和体素降采样需要 PCL。完成 DDS 环境安装后运行 `python script/setup-pcl.py`。Windows x64 需要 Visual Studio 2022 C++ 工具和支持 AVX 的处理器，Linux 需要 libpcl-dev、C++17 编译器和 pkg-config。
 
 Orin 需已配置 FAST-LIO、JT128、ROS 2 Foxy、rosbag2 SQLite 插件和 CycloneDDS。机载服务由系统级 systemd 以普通用户 unitree 运行。以下命令仅在已授权的设备部署窗口使用，先核实设备空闲和 SSH 主机密钥。
 

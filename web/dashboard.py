@@ -2,7 +2,7 @@
 import argparse
 from html import escape
 from as2_shortcuts import KEYS
-from as2_platform import NAV_FILES, SENSORS, SENSOR_FILES, sensor_page, pcd_loader, WORKSPACE, assets, model, navigation, recent_recordings
+from as2_platform import NAV_FILES, SENSORS, SENSOR_FILES, sensor_view, WORKSPACE, assets, model, navigation, recent_recordings
 from as2_snapshots import body_snapshots
 from ipaddress import IPv4Address
 import json
@@ -14,7 +14,7 @@ from as2_control import DRIVE_SPEEDS, POSE_PROFILES, Control
 from as2_demo import SimulatedSport, sample_cloud
 from simulation.manager import Simulation
 import robot_state
-from local_http import CONNECTION_HEADERS
+from local_http import CONNECTION_HEADERS, loopback
 from navigation import Console, NAVIGATION_READS, navigation_post
 from as2_page import (control_page, ASSETS, CAMERA_PAGE, HTML, JAVASCRIPT, PAGE, POINTCLOUD_PAGE,
                       POINTCLOUD_VIEWER, WEB_DIR)
@@ -119,20 +119,8 @@ class DashboardHandler(ControlHandler):
         if path == "/rtc":
             from browser_rtc import handle
             return handle(self)
-        if path == SENSORS + "/PCDLoader.js":
-            return self.reply(200, pcd_loader(), JAVASCRIPT)
         if path == SENSORS:
             return self.redirect(SENSORS + "/")
-        if path == SENSORS + "/":
-            self.page_headers = {**self.page_headers, "Content-Security-Policy":
-                "default-src 'self'; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; "
-                "frame-ancestors 'self'; base-uri 'none'; form-action 'none'"}
-            replay = bool(parse_qs(self.url.query).get("replay"))
-            return self.reply(200, sensor_page(replay, standalone=False), HTML)
-        if path.startswith(SENSORS + "/walk/"):
-            from walk import asset
-            status, kind, body = asset(path[len(SENSORS):])
-            return self.reply(status, body, kind)
         if path.startswith(SENSORS + "/"):
             return self.sensor_request(path[len(SENSORS):])
         if path in ("/walk", "/walk/", CAMERA_PAGE):
@@ -170,37 +158,31 @@ class DashboardHandler(ControlHandler):
 
     def sensor_request(self, route):
         # Only the data endpoints cross into the isolated DDS Python environment.
-        from http.client import HTTPConnection, HTTPException
         reads = {"/state", "/cloud", "/replay", "/replay-cloud", "/library",
                  "/library/preview", "/maps/list", "/maps/status", "/maps/grid", "/maps/cloud", "/maps/export"}
         writes = {"/rtc", "/start", "/stop", "/select", "/record", "/finish", "/maps/action"}
-        if route not in (reads if self.command == "GET" else writes):
+        if self.command == "GET" and route not in reads:
+            return sensor_view(self, route, standalone=False)
+        if self.command == "POST" and route not in writes:
             return self.not_found()
-        port = self.server.sensor_port
-        conn = HTTPConnection("127.0.0.1", port, timeout=15)
+        data = None
         try:
-            body = None
             if self.command == "POST":
-                try:
-                    data = self.json_body(524288 if route == "/rtc" else 1024)
-                    if route == "/rtc":
-                        peer = self.server.session.conn
-                        if not isinstance(data, dict) or not peer or not peer.is_connected:
-                            return self.json(409, {"error": "浏览器未连接"})
-                        data.update(robot=peer.ip, local=peer.source)
-                    body = json.dumps(data).encode()
-                except ValueError:
-                    return self.json(400, {"error": "无效采集请求"})
-            conn.request(self.command, self.path[len(SENSORS):], body,
-                         {"Origin": f"http://127.0.0.1:{port}", "Content-Type": "application/json"})
-            res = conn.getresponse()
-            headers = {k:res.getheader(k) for k in ("X-Topic","X-Sequence","X-Columns","X-Valid-Points",
-                                           "Content-Disposition") if res.getheader(k)}
-            return self.reply(res.status, res.read(), res.getheader("Content-Type"), headers)
-        except (HTTPException, OSError):
+                data = self.json_body(524288 if route == "/rtc" else 1024)
+                if not isinstance(data, dict):
+                    raise ValueError()
+                if route == "/rtc":
+                    peer = self.server.session.conn
+                    if not peer or not peer.is_connected:
+                        return self.json(409, {"error": "浏览器未连接"})
+                    data.update(robot=peer.ip, local=peer.source)
+            status, headers, body = loopback(self.server.sensor_port, self.path[len(SENSORS):], data, timeout=15)
+        except ValueError:
+            return self.json(400, {"error": "无效采集请求"})
+        except OSError:
             return self.json(503, {"error": "采集服务不可用，请检查本机数据服务"})
-        finally:
-            conn.close()
+        forwarded = ("X-Topic", "X-Sequence", "X-Columns", "X-Valid-Points", "Content-Disposition")
+        return self.reply(status, body, headers.get("Content-Type"), {k:headers[k] for k in forwarded if k in headers})
 
     def do_POST(self):
         if self.path == "/api/control":
@@ -208,10 +190,6 @@ class DashboardHandler(ControlHandler):
         if self.headers.get("Transfer-Encoding") or len(self.headers.get_all("Content-Length", [])) > 1:
             return self.json(400, {"error": "无效请求"})
         if not self.same_origin():
-            try:
-                self.control_body(524288 if self.path == "/sensors/rtc" else 2048)
-            except (TimeoutError, ValueError):
-                pass
             return self.json(403, {"error": "仅允许本机控制台操作"})
         if self.path == "/sensors/slam":
             from browser_rtc import network

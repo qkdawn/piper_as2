@@ -1,3 +1,5 @@
+import {sensorRequest} from '/workspace.js'
+
 export function taskView(el){
   const labels={offline:'未连接',idle:'就绪',starting:'正在启动',recording:'采集中',closing:'正在封包',
     processing:'FAST-LIO 建图中',ready:'等待同步',syncing:'同步中',retry:'同步暂停',synced:'已同步',failed:'采集异常'}
@@ -63,10 +65,7 @@ export function taskView(el){
     busy=true
     if(action!=='status'){error='';render()}
     try{
-      const response=await fetch('./slam',{method:'POST',headers:{'Content-Type':'application/json'},
-        signal:AbortSignal.timeout(5000),body:JSON.stringify({action})})
-      const data=await response.json()
-      if(!response.ok)throw Error(data.error)
+      const data=await sensorRequest('./slam',{action},5000)
       if(task.phase!==data.phase)error=''
       task=data
     }catch(e){

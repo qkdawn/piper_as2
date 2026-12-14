@@ -1,14 +1,7 @@
-import {icon,tool} from '/workspace.js'
+import {icon,tool,sensorRequest as read} from '/workspace.js'
 import {stamp,createLibrary} from './library.js'
 // A browser-local timeline. No connection, subscription or recording commands.
 const set = (selector,value) => {document.querySelector(selector).textContent=value}
-
-async function read(url){
-  const res=await fetch(url,{signal:AbortSignal.timeout(15000)})
-  const data=await res.json()
-  if(!res.ok)throw Error(data.error||'录包读取失败')
-  return data
-}
 
 // Search arrival times, including simultaneous frames. No interpolation across gaps.
 function countAt(events,ms){

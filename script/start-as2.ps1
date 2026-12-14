@@ -12,7 +12,7 @@ foreach ($port in 8765,8780) {
 
 $sensors = Start-Job -ArgumentList $PSScriptRoot -ScriptBlock {
     param($scripts)
-    & (Join-Path $scripts 'start-as2-sensors.ps1') -Mode idle
+    & (Join-Path $scripts 'start-as2-sensors.ps1') -Mode idle -Workspace
 }
 $ready = $false
 try {

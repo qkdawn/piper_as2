@@ -1,5 +1,6 @@
 """Shared HTTP transport for the local AS2 services. No device SDK dependencies."""
 from contextlib import ExitStack, suppress
+from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -8,6 +9,21 @@ from urllib.parse import urlsplit
 from as2_page import PAGE_HEADERS, WEB_DIR
 
 CONNECTION_HEADERS = {"Cross-Origin-Resource-Policy": "same-origin", "Referrer-Policy": "no-referrer"}
+
+
+def loopback(port, path, payload=None, timeout=2):
+    """Exchange data only between the local dashboard and its isolated DDS worker."""
+    conn = HTTPConnection("127.0.0.1", port, timeout=timeout)
+    try:
+        body = None if payload is None else json.dumps(payload, ensure_ascii=False).encode()
+        conn.request("GET" if body is None else "POST", path, body,
+                     {"Origin": f"http://127.0.0.1:{port}", "Content-Type": "application/json"})
+        response = conn.getresponse()
+        return response.status, response.headers, response.read()
+    except HTTPException as exc:
+        raise OSError("本机服务未响应") from exc
+    finally:
+        conn.close()
 
 
 class LocalServer(ThreadingHTTPServer):
@@ -55,8 +71,27 @@ class LoopbackHandler(BaseHTTPRequestHandler):
             allowed = (f"127.0.0.1:{port}", f"localhost:{port}")
         return self.headers.get("Host") in allowed
 
+    def control_body(self, limit=256):
+        """Read a small control request once, including before an early error reply."""
+        if not hasattr(self, "_control_body"):
+            if self.headers.get("Transfer-Encoding") or len(self.headers.get_all("Content-Length", [])) > 1:
+                raise ValueError("ambiguous body length")
+            size = int(self.headers.get("Content-Length", "0"))
+            if not 0 <= size <= limit:
+                raise ValueError("size")
+            self._control_body = self.rfile.read(size)
+            if len(self._control_body) != size:
+                raise ValueError("short request")
+        return self._control_body
+
     def same_origin(self):
-        return self.valid_host() and self.headers.get("Origin") == "http://" + self.headers["Host"]
+        valid = self.valid_host() and self.headers.get("Origin") == "http://" + self.headers["Host"]
+        # On Windows, closing on an unread request can reset the connection before the 403.
+        if not valid and self.command == "POST":
+            self.connection.settimeout(2)
+            with suppress(ValueError, TimeoutError):
+                self.control_body(524288 if self.path in ("/sensors/rtc", "/rtc") else 2048)
+        return valid
 
     def reply(self, status, body=b"", kind=None, headers=None, *, cache="no-store"):
         self.send_response(status)
@@ -142,14 +177,3 @@ class LocalHandler(LoopbackHandler):
             self.reply(200, camera.frame(), "image/jpeg")
         except CameraUnavailable as exc:
             self.json(503, {"error": str(exc)})
-
-    def control_body(self, limit=256):
-        """Read a small control request once, including before an early error reply."""
-        if not hasattr(self, "_control_body"):
-            size = int(self.headers.get("Content-Length", "0"))
-            if not 0 <= size <= limit:
-                raise ValueError("size")
-            self._control_body = self.rfile.read(size)
-            if len(self._control_body) != size:
-                raise ValueError("short request")
-        return self._control_body

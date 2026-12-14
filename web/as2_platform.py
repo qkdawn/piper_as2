@@ -3,6 +3,7 @@
 from functools import lru_cache
 import gzip
 from pathlib import Path
+from urllib.parse import parse_qs
 from sensors.bags import catalog, data_root
 
 WEB = Path(__file__).resolve().parent
@@ -69,6 +70,27 @@ def navigation(active, *, standalone=False):
 
 SENSOR_FILES = WORKSPACE | assets(UI, "pcd.js mapping.js mapping.css mapping.html capture.js task.js center.js "
                                       "replay.js library.js data-center.css")
+
+
+def sensor_view(req, path, *, standalone):
+    """Serve both entry points from the same templates, assets and viewer."""
+    if path == "/":
+        if standalone and req.server.workspace:
+            query = "?" + req.url.query if req.url.query else ""
+            return req.redirect(DASHBOARD + SENSORS + "/" + query)
+        ancestor = "'none'" if standalone else "'self'"
+        csp = ("default-src 'self'; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; "
+               f"frame-ancestors {ancestor}; base-uri 'none'; form-action 'none'")
+        replay = bool(parse_qs(req.url.query).get("replay"))
+        html = sensor_page(replay, standalone=standalone)
+        return req.reply(200, html, MIME[".html"] + "; charset=utf-8", {"Content-Security-Policy": csp})
+    if path == "/PCDLoader.js":
+        return req.reply(200, pcd_loader(), "text/javascript")
+    if path.startswith("/walk/"):
+        from walk import asset
+        status, kind, body = asset(path)
+        return req.reply(status, body, kind)
+    return req.not_found()
 
 
 def pcd_loader():

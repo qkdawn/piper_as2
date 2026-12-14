@@ -125,3 +125,15 @@ if(sampleLink)sampleLink.onclick=e=>{
   page.append(modal)
   modal.showModal()
 }
+
+export async function sensorRequest(url, payload, timeout=15000, decode=res=>res.json()){
+  const options={cache:'no-store',signal:AbortSignal.timeout(timeout)}
+  if(payload!==undefined){
+    options.method='POST'
+    options.headers={'Content-Type':'application/json'}
+    options.body=JSON.stringify(payload)
+  }
+  const response=await fetch(url,options)
+  if(!response.ok)throw Error((await response.json()).error||'请求失败')
+  return decode(response)
+}

@@ -1,7 +1,6 @@
 """Loopback-only Web dashboard for AS2 data acquisition."""
 
 import argparse
-from http.client import HTTPConnection, HTTPException
 from ipaddress import IPv4Address
 import json
 from pathlib import Path
@@ -11,13 +10,13 @@ import threading
 from urllib.parse import parse_qs
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
-from local_http import LocalServer, LoopbackHandler
+from local_http import LocalServer, LoopbackHandler, loopback
 from as2_slam import PCD, read_map
 from sensors.console import Center
 from sensors.map_jobs import Maps
 from sensors.collector import CACHE
 from sensors.replay import recording, preview_cloud, CLOUD
-from as2_platform import pcd_loader, UI, SENSOR_FILES, recent_recordings, sensor_page
+from as2_platform import UI, SENSOR_FILES, recent_recordings, sensor_view
 
 
 class Handler(LoopbackHandler):
@@ -59,15 +58,6 @@ class Handler(LoopbackHandler):
             except (KeyError, ValueError, OSError, psutil.Error):
                 ok = False
             return self.json(200, {"wifi": self.server.wifi if ok else ""})
-        if path == "/PCDLoader.js":
-            return self.reply(200, pcd_loader(), "text/javascript")
-        if path == "/":
-            replay = bool(q.get("replay"))
-            return self.reply(200, sensor_page(replay), "text/html; charset=utf-8")
-        if path.startswith("/walk/"):
-            from walk import asset
-            status, kind, body = asset(path)
-            return self.reply(status, body, kind)
         if path == "/as2/model.bin":
             return self.reply(200, (UI / "as2/model.bin.gz").read_bytes(),
                               headers={"Content-Encoding": "gzip"})
@@ -137,7 +127,7 @@ class Handler(LoopbackHandler):
             )
         if path == "/favicon.ico":
             return self.reply(204)
-        self.reply(404)
+        return sensor_view(self, path, standalone=True)
 
     def do_POST(self):
         if not self.same_origin():
@@ -146,16 +136,11 @@ class Handler(LoopbackHandler):
             self.connection.settimeout(2)
             data = self.json_body(512 * 1024 if self.path == "/rtc" else 1024)
             if self.path == "/slam" and isinstance(data, dict):
-                client = HTTPConnection("127.0.0.1", 8765, timeout=2)
                 try:
-                    client.request("POST", "/sensors/slam", json.dumps(data),
-                                   {"Content-Type":"application/json", "Origin":"http://127.0.0.1:8765"})
-                    response = client.getresponse()
-                    return self.json(response.status, json.loads(response.read()))
-                except (OSError, HTTPException, ValueError):
+                    status, _, body = loopback(8765, "/sensors/slam", data)
+                    return self.reply(status, body, "application/json")
+                except OSError:
                     return self.json(503, {"error":"无法访问本机真机控制服务"})
-                finally:
-                    client.close()
             if self.path == "/maps/action" and isinstance(data, dict):
                 try:
                     return self.json(200, self.server.maps.action(data))
@@ -170,7 +155,8 @@ class Handler(LoopbackHandler):
 
 
 class SensorServer(LocalServer):
-    def configure(self, opts):
+    def configure(self, opts, workspace=False):
+        self.workspace = workspace
         self.wifi = opts.get("wifi", {}).get("ip", "")
         self.center = Center(opts)
         self.cleanup.callback(self.center.stop)
@@ -178,12 +164,13 @@ class SensorServer(LocalServer):
         self.cleanup.callback(self.maps.close)
 
 
-def make_server(port, opts):
-    return SensorServer(port, Handler, opts=opts)
+def make_server(port, opts, *, workspace=False):
+    return SensorServer(port, Handler, opts=opts, workspace=workspace)
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--workspace", action="store_true", help="Open bookmarks in the main dashboard")
     p.add_argument("--wired", type=IPv4Address)
     p.add_argument("--wifi", type=IPv4Address)
     p.add_argument("--robot", type=IPv4Address)
@@ -206,7 +193,7 @@ def main():
         )
     if args.robot and args.robot.is_private:
         opts["rtc"] = dict(robot=str(args.robot))
-    with make_server(args.port, opts) as server:
+    with make_server(args.port, opts, workspace=args.workspace) as server:
         stopfile = CACHE / f"stop-{args.port}"
         stopfile.unlink(missing_ok=True)
 

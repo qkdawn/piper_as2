@@ -7,6 +7,7 @@ param(
     [ipaddress]$Wired,
     [int]$Domain=0,
     [int]$Port=8780,
+    [switch]$Workspace,
     [switch]$RefreshPeers,
     [switch]$CheckOnly
 )
@@ -68,6 +69,7 @@ if ($Mode -eq 'wired' -and (Get-NetRoute -DestinationPrefix '192.168.123.161/32'
     throw 'Remove the temporary AS2 Wi-Fi route with as2-wifi-route.ps1 -Remove before a wired baseline.'
 }
 $cli+=@('--port',$Port,'--domain',$Domain)
+if ($Workspace) { $cli+='--workspace' }
 if ($Mode -ne 'idle') { $cli+=@('--start',$Mode) }
 if ($CheckOnly) {Write-Host 'AS2 preflight passed.';return}
 & $python @cli

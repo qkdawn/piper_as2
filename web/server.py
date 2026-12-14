@@ -79,6 +79,10 @@ class Handler(ControlHandler):
     def do_POST(self):
         if not self.same_origin():
             return self.json(403, {"error": "控制请求必须来自机械狗页面"})
+        try:
+            self.control_body()
+        except (TimeoutError, ValueError):
+            return self.json(400, {"error": "无效控制请求"})
         self.dispatch_control(self.server.control, self.path)
 
 

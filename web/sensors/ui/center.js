@@ -1,4 +1,4 @@
-import {tool,el,text as txt} from '/workspace.js'
+import {tool,el,text as txt,sensorRequest} from '/workspace.js'
 import {capture,browserPreview} from './capture.js'
 import {taskView} from './task.js'
 import {lidar} from './scene.js'
@@ -313,10 +313,7 @@ async function send(cmd,data={}){
       preview=await browserPreview()
       data.owner=preview.owner
     }
-    const res=await fetch('./'+cmd,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal:AbortSignal.timeout(12000)})
-    const response=await res.json()
-    if(!res.ok)throw Error(response.error)
-    state=response
+    state=await sensorRequest('./'+cmd,data,12000)
     if(['start','stop','select'].includes(cmd)){revision++;seen=0}
   }catch(e){notice=e.message}
   finally{busy=false;el('connect').disabled=false;render()}
@@ -328,11 +325,7 @@ async function poll(){
   try{
     const begin=performance.now()
     if(preview&&!window.as2RTC.connected)throw Error('浏览器 WebRTC 已断开')
-    const options={signal:AbortSignal.timeout(1300)}
-    if(preview)Object.assign(options,{method:'POST',headers:{'Content-Type':'application/json'},body:preview.batch()})
-    const res=await fetch(preview?'./rtc':'./state',options)
-    const data=await res.json()
-    if(!res.ok)throw Error(data.error)
+    const data=await sensorRequest(preview?'./rtc':'./state',preview?.batch(),1300)
     if(saved===generation){
       state=data
       rtt=performance.now()-begin
