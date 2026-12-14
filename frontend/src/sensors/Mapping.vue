@@ -69,7 +69,7 @@ const stats=computed(()=>{
     rows.push(['data','格式',d.format||'PCD'])
     if(ui.hasCloud)rows.push(['scan','点云数量',fmt(d.points)])
   }
-  if(viewMode.value&&d?.source)rows.push(['data','来源',d.mode==='onboard'?'机载录制':d.mode==='offline'?d.source:({bridge:'Zenoh Bridge',wifi:'无线 DDS',wired:'有线 DDS'})[d.source]])
+  if(viewMode.value&&d?.source)rows.push(['data','来源',d.mode==='onboard'?'机载录制':d.mode==='offline'?d.source:({bridge:'本地 DDS 桥',wifi:'无线 DDS',wired:'有线 DDS'})[d.source]])
   if(!viewMode.value||d?.frames){
     rows.push(['layers','融合帧数',fmt(d?.frames||0)+(d?.original?' / '+d.original:'')])
     rows.push(['scan','点云数量',fmt(d?.points||0)])
@@ -259,7 +259,7 @@ onBeforeUnmount(()=>{
     <div id="mapLive" :hidden="mode!=='live'">
       <div class="map-pair" id="mapRecordHint">{{ recordHint }}</div>
       <label for="mapSource">采集来源</label>
-      <div class="map-input"><select id="mapSource" v-model="source" :disabled="busy||!!sensor.source"><option value="bridge" :disabled="!sources.includes('bridge')">Zenoh Bridge</option><option value="wifi" :disabled="!sources.includes('wifi')">CycloneDDS 无线</option><option value="wired" :disabled="!sources.includes('wired')">CycloneDDS 有线</option></select><button id="mapConnect" :disabled="busy||running||!!sensor.record?.recording||(!sensor.source&&!source)" @click="action('connect')" v-text="sensor.source?'断开':'连接'"></button></div>
+      <div class="map-input"><select id="mapSource" v-model="source" :disabled="busy||!!sensor.source"><option value="bridge" :disabled="!sources.includes('bridge')">本地 DDS 桥</option><option value="wifi" :disabled="!sources.includes('wifi')">CycloneDDS 无线</option><option value="wired" :disabled="!sources.includes('wired')">CycloneDDS 有线</option></select><button id="mapConnect" :disabled="busy||running||!!sensor.record?.recording||(!sensor.source&&!source)" @click="action('connect')" v-text="sensor.source?'断开':'连接'"></button></div>
       <div class="map-pair"><span id="mapLink" v-text="link"></span><a href="./">感知采集</a></div>
     </div>
     <div id="mapOnboard" :hidden="mode!=='onboard'">

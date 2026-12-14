@@ -35,7 +35,7 @@ const imu=computed(()=>active.value.find(r=>r.topic.includes('lidar')&&r.topic.i
 const reading=(value,unit)=>Number.isFinite(value)?value.toFixed(1)+' '+unit:'—'
 const bodyOnly=ref(false)
 const bodyOption=computed(()=>source.value==='bridge'&&snapshot.value.body_option)
-const sources={bridge:'Zenoh Bridge',rtc:'WebRTC',wifi:'CycloneDDS 无线',wired:'CycloneDDS 有线'}
+const sources={bridge:'本地 DDS 桥',rtc:'WebRTC',wifi:'CycloneDDS 无线',wired:'CycloneDDS 有线'}
 const available=key=>!snapshot.value.sources||snapshot.value.sources.includes(key)
 const link={live:'接收中',waiting:'等待数据',offline:'未连接',connecting:'连接中'}
 const captions={cloud_livox_mid360:'雷达点云',imu_livox_mid360:'雷达 IMU',lowstate:'底层状态',sportmodestate:'运动状态'}
