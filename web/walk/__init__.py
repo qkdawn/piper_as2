@@ -65,10 +65,10 @@ def asset(path):
     return 404, "text/plain", b"Not found"
 
 
-def export(target):
+def export(target, folder=MAP):
     """Embed only validated map data in the self-contained Vite artifact."""
     html = (DIST / "export/walk.html").read_bytes()
-    data = json.dumps(page_data(), allow_nan=False).replace("<", "\\u003c").encode()
+    data = json.dumps(page_data(folder), allow_nan=False).replace("<", "\\u003c").encode()
     slot = b'id="grid">null</script>'
     if html.count(slot) != 1:
         raise ValueError("Invalid walk export template")

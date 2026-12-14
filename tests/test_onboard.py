@@ -1,10 +1,16 @@
 """Offline tests. No ssh or live ROS graph."""
 import importlib.util
+import json
+import signal
+import subprocess
+from tempfile import TemporaryDirectory
 from pathlib import Path
 import sys
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
+
+from tests.as2_fixture import bag_db
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -16,12 +22,15 @@ def load(path):
     return module
 
 
+def load_slam():
+    with patch.dict(sys.modules, profile_as2=load('onboard/profile_as2.py'), fcntl=Mock()):
+        return load('onboard/slam.py')
+
+
 class OnboardTests(unittest.TestCase):
     def test_interrupted_job_is_not_restarted(self):
-        import tempfile
-        with patch.dict(sys.modules, profile_as2=Mock(), fcntl=Mock()):
-            mod = load('onboard/slam.py')
-        with tempfile.TemporaryDirectory() as tmp, patch.object(mod.subprocess, 'Popen') as launch:
+        mod = load_slam()
+        with TemporaryDirectory() as tmp, patch.object(mod.subprocess, 'Popen') as launch:
             root = Path(tmp)
             mod.LATEST = root / 'latest.json'
             job = 'record-123456abcdef'
@@ -34,8 +43,7 @@ class OnboardTests(unittest.TestCase):
             launch.assert_not_called()
 
     def test_systemd_notifications(self):
-        with patch.dict(sys.modules, profile_as2=Mock(), fcntl=Mock()):
-            slam = load('onboard/slam.py')
+        slam = load_slam()
         with patch.object(slam, 'socket') as socket:
             slam.notify('@manager', b'READY=1')
             slam.notify('/run/notify', b'WATCHDOG=1')
@@ -47,14 +55,13 @@ class OnboardTests(unittest.TestCase):
             self.assertIn(line, unit.splitlines())
 
     def test_native_save_requires_service_success_and_file(self):
-        import tempfile
         modules = {name: Mock() for name in ('rclpy','rclpy.serialization','std_srvs.srv',
                     'sensor_msgs.msg','nav_msgs.msg')}
         with patch.dict(sys.modules, modules, profile_as2=load('onboard/profile_as2.py')):
             replay = load('onboard/replay.py')
         node, client = Mock(), Mock()
         future = client.call_async.return_value
-        with tempfile.TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp:
             path = Path(tmp)/'fastlio.pcd'
             future.done.return_value = False
             with self.assertRaises(TimeoutError):
@@ -70,12 +77,9 @@ class OnboardTests(unittest.TestCase):
             replay.save_map(node, client, path)
 
     def test_map_transfer_uses_only_current_pcd_and_retries_at_block(self):
-        import json
-        import tempfile
         import numpy as np
-        with patch.dict(sys.modules, profile_as2=load('onboard/profile_as2.py'), fcntl=Mock()):
-            mod = load('onboard/slam.py')
-        with tempfile.TemporaryDirectory() as tmp:
+        mod = load_slam()
+        with TemporaryDirectory() as tmp:
             root = Path(tmp)
             mod.LATEST = root/'latest.json'
             fields = 'x y z intensity normal_x normal_y normal_z curvature'
@@ -99,7 +103,8 @@ class OnboardTests(unittest.TestCase):
             for idx in (0,1):
                 server.command(json.dumps('as2map/read/'+meta['sha']+'/'+str(idx)))
                 server.tick()
-            transfer = load('web/as2_slam.py').MapTransfer(meta)
+            MapTransfer = load('web/as2_slam.py').MapTransfer
+            transfer = MapTransfer(meta)
             transfer.receive(sent[1])
             def retry(cmd):
                 server.command('as2map/' + cmd)
@@ -110,18 +115,18 @@ class OnboardTests(unittest.TestCase):
             with self.assertRaises(TimeoutError):
                 transfer.download(lambda _: None, partial, timeout=0)
             partial.write_bytes(native.read_bytes()[:meta['block']+5])
-            transfer = load('web/as2_slam.py').MapTransfer(meta)
+            transfer = MapTransfer(meta)
             transfer.download(retry, partial, timeout=0)
             self.assertEqual(partial.read_bytes(), native.read_bytes())
             self.assertEqual(transfer.received, meta['size'])
             partial.write_bytes(bytes(meta['block']))
-            transfer = load('web/as2_slam.py').MapTransfer(meta)
+            transfer = MapTransfer(meta)
             with self.assertRaisesRegex(ValueError, 'SHA-256'):
                 transfer.download(retry, partial, timeout=0)
             self.assertFalse(partial.exists())
 
     def test_large_native_pcd_transfer(self):
-        import base64, hashlib, tempfile
+        import base64, hashlib
         points = 200_001
         raw = (f'FIELDS x y z intensity\nSIZE 4 4 4 4\nTYPE F F F F\nCOUNT 1 1 1 1\n'
                f'WIDTH {points}\nHEIGHT 1\nPOINTS {points}\nDATA binary\n').encode()+bytes(points*16)
@@ -133,16 +138,14 @@ class OnboardTests(unittest.TestCase):
             for i in reversed(range(first, min(first+6, transfer.count))):
                 data = base64.b64encode(raw[i*6144:(i+1)*6144]).decode()
                 transfer.receive(f'AS2PCD {sha} {i} {data}')
-        with tempfile.TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp:
             key = 'pcd-'+sha
             transfer.download(send, Path(tmp)/(key+'.pcd'), timeout=0)
             self.assertEqual(mod.read_map(Path(tmp), key), raw)
 
     def test_wireless_session_reuses_connection_and_requires_fresh_state(self):
-        import json
         mod = load('web/as2_slam.py')
-        conn = Mock(is_connected=True)
-        conn.source = "wifi"
+        conn = Mock(is_connected=True, source='wifi')
         with patch.object(mod, "Thread"):
             session = mod.SlamSession(conn, "wifi", lambda: False)
         self.addCleanup(session.close)
@@ -180,33 +183,24 @@ class OnboardTests(unittest.TestCase):
                 stat=lambda: SimpleNamespace(st_size=min(len(beats), int(now[0]))),
                 read_text=lambda: '\n'.join(beats))
             result = arm.wait_for_loss(path, lambda: now[0], lambda dt: now.__setitem__(0,now[0]+dt))
-            self.assertEqual(result, expect)
+            self.assertEqual(result, expect, beats)
 
     def test_rosbag2_record_progress_and_stop(self):
-        import json
-        import signal
-        import sqlite3
-        import tempfile
-        profile = load('onboard/profile_as2.py')
-        with patch.dict(sys.modules, profile_as2=profile, fcntl=Mock()):
-            slam = load('onboard/slam.py')
-        with tempfile.TemporaryDirectory() as tmp:
+        slam = load_slam()
+        with TemporaryDirectory() as tmp:
             folder = Path(tmp)/'record-123456789abc'
             folder.mkdir()
             state = folder.with_suffix('.json')
-            db = sqlite3.connect(folder/(folder.name+'_0.db3'))
-            try:
-                db.executescript('CREATE TABLE topics(id INTEGER PRIMARY KEY,name TEXT);'
-                                 'CREATE TABLE messages(id INTEGER PRIMARY KEY,topic_id INTEGER);')
-                cloud, imu = profile.TOPICS
-                db.executemany('INSERT INTO topics VALUES(?,?)', [(4, imu), (7, cloud)])
-                db.executescript('INSERT INTO messages(topic_id) VALUES(4),(7),(4);')
+            cloud, imu = slam.profile_as2.TOPICS
+            topics = [(4, imu, 'sensor_msgs/msg/Imu'), (7, cloud, 'sensor_msgs/msg/PointCloud2')]
+            with bag_db(folder/(folder.name+'_0.db3'), topics) as db:
+                db.execute('INSERT INTO messages(topic_id) VALUES(4),(7),(4)')
                 progress = []
                 def step(_):
                     row = json.loads(state.read_text())
                     progress.append((row['frames'],row['imu']))
                     if len(progress) == 1:
-                        db.executescript('INSERT INTO messages(topic_id) VALUES(7),(4);')
+                        db.execute('INSERT INTO messages(topic_id) VALUES(7),(4)')
                     else:
                         state.with_suffix('.stop').touch()
                 proc = Mock(returncode=2)
@@ -220,14 +214,9 @@ class OnboardTests(unittest.TestCase):
                     '--qos-profile-overrides-path', ROOT/'onboard/sensors.yaml','-o',folder,cloud,imu])
                 proc.send_signal.assert_called_once_with(signal.SIGINT)
                 proc.wait.assert_called_once_with(timeout=15)
-            finally:
-                db.close()
 
     def test_rosbag2_early_exit_and_timeout(self):
-        import subprocess
-        profile = load('onboard/profile_as2.py')
-        with patch.dict(sys.modules, profile_as2=profile, fcntl=Mock()):
-            slam = load('onboard/slam.py')
+        slam = load_slam()
         with patch.object(slam.subprocess,'Popen') as start, patch.object(slam,'LIMIT',0), \
                 patch.object(slam.shutil,'disk_usage',return_value=SimpleNamespace(free=10**10)):
             proc = start.return_value
@@ -265,56 +254,61 @@ class OnboardTests(unittest.TestCase):
         after = dict(before,t=12,cpu=2200,idle=1450,proc=100,rx_errors=12,cache=300+500*1024)
         with patch.object(mod.os,'sysconf',return_value=100,create=True):
             s = mod.summarize([before,peak,after])
-        self.assertEqual(s['min_available_mib'],5600)
-        self.assertEqual(s['peak_pss_mib'],233)
-        self.assertEqual(s['lio_pss_mib'],180)
-        self.assertEqual(s['cache_delta_mib'],500)
-        self.assertEqual(s['process_cpu_cores'],.5)
-        self.assertEqual(s['cpu_pct'],25)
-        self.assertEqual(s['udp_buffer_errors'],2)
+        expected = dict(min_available_mib=5600, peak_pss_mib=233, lio_pss_mib=180,
+                        cache_delta_mib=500, process_cpu_cores=.5, cpu_pct=25, udp_buffer_errors=2)
+        self.assertEqual({key: s[key] for key in expected}, expected)
+
+
+class DeploymentTests(unittest.TestCase):
+    def setUp(self):
+        self.deploy = load('script/deploy-as2.py')
+        self.deploy.subprocess = Mock(spec=subprocess)
+        self.run_process = self.deploy.subprocess.run
+
+    def cli(self, *args):
+        with patch.object(sys, 'argv', ['deploy', *args]):
+            self.deploy.main()
 
     def test_reject_unsafe_arguments_before_ssh(self):
-        mod = load('script/deploy-as2.py')
-        with patch.object(mod,'remote') as send, patch('sys.stderr'):
-            for opts in [['replay','--bag','probe02'],
-                         ['replay','--bag','../other'], ['replay','--bag','x; echo hi'],
-                         ['record','--seconds','500'],['record','--seconds','-1']]:
-                with patch.object(sys,'argv',['deploy',*opts]), self.assertRaises(SystemExit):
-                    mod.main()
+        invalid = [('replay', '--bag', ['probe02', '../other', 'x; echo hi']),
+                   ('record', '--seconds', ['500', '-1'])]
+        with patch.object(self.deploy, 'remote') as send, patch('sys.stderr'):
+            for action, flag, values in invalid:
+                for value in values:
+                    with self.subTest(action=action, value=value), self.assertRaises(SystemExit):
+                        self.cli(action, flag, value)
             send.assert_not_called()
+            self.run_process.assert_not_called()
 
     def test_ssh_prefers_existing_ethernet_and_does_not_configure_it(self):
-        mod = load('script/deploy-as2.py')
-        with patch('subprocess.check_output', side_effect=['', '192.168.123.47\n']) as resolve, \
-                patch('subprocess.run') as run:
-            with self.assertRaises(SystemExit):
-                mod.remote('uname -m')
-            run.assert_not_called()
-            mod.remote('uname -m')
-            self.assertIn('-ResolveOnly', resolve.call_args.args[0])
-            command = run.call_args.args[0]
-            self.assertIn('BindAddress=192.168.123.47', command)
-            self.assertIn('StrictHostKeyChecking=yes', command)
+        resolve = self.deploy.subprocess.check_output
+        resolve.side_effect = ['', '192.168.123.47\n']
+        with self.assertRaises(SystemExit):
+            self.deploy.remote('uname -m')
+        self.run_process.assert_not_called()
+        self.deploy.remote('uname -m')
+        self.assertIn('-ResolveOnly', resolve.call_args.args[0])
+        command = self.run_process.call_args.args[0]
+        self.assertIn('BindAddress=192.168.123.47', command)
+        self.assertIn('StrictHostKeyChecking=yes', command)
 
     def test_slam_bootstrap_pins_the_orin_key_on_either_address(self):
-        mod = load('script/deploy-as2.py')
-        with patch.object(mod,'wired_bind',return_value=['-o','BindAddress=192.168.123.99']), \
-                patch('subprocess.check_output',return_value='192.168.3.99'), patch('subprocess.run') as run:
-            for dhcp, target in [(True,'192.168.3.4'), (False,'192.168.123.18')]:
-                mod.prepare_slam(dhcp)
-                args = run.call_args.args[0]
-                self.assertIn('StrictHostKeyChecking=yes',args)
-                self.assertIn('HostKeyAlias=192.168.123.18',args)
-                self.assertIn('HostName='+target,args)
-                self.assertIn('BatchMode=yes',args)
+        self.deploy.wired_bind = Mock(return_value=['-o', 'BindAddress=192.168.123.99'])
+        self.deploy.subprocess.check_output.return_value = '192.168.3.99'
+        for dhcp, target in [(True, '192.168.3.4'), (False, '192.168.123.18')]:
+            with self.subTest(dhcp=dhcp):
+                self.deploy.prepare_slam(dhcp)
+                args = self.run_process.call_args.args[0]
+                for option in ('StrictHostKeyChecking=yes', 'HostKeyAlias=192.168.123.18',
+                               'HostName='+target, 'BatchMode=yes'):
+                    self.assertIn(option, args)
 
     def test_slam_installer_verifies_native_files_before_activation(self):
-        mod = load('script/deploy-as2.py')
-        with patch.object(mod, 'remote') as remote, patch.object(mod, 'terminal') as terminal, patch.object(mod, 'wired_bind', return_value=[]), \
-                patch('subprocess.run') as run, patch.object(sys, 'argv', ['deploy', 'install-slam']):
-            mod.main()
-        self.assertEqual(run.call_count, 1)
-        self.assertIn('StrictHostKeyChecking=yes', run.call_args.args[0])
+        self.deploy.wired_bind = Mock(return_value=[])
+        with patch.object(self.deploy, 'remote') as remote, patch.object(self.deploy, 'terminal') as terminal:
+            self.cli('install-slam')
+        self.run_process.assert_called_once()
+        self.assertIn('StrictHostKeyChecking=yes', self.run_process.call_args.args[0])
         preflight, verify = [c.args[0] for c in remote.call_args_list]
         activate = terminal.call_args.args[0]
         self.assertIn('command -v systemctl', preflight)
@@ -324,16 +318,14 @@ class OnboardTests(unittest.TestCase):
         self.assertIn('bash activate-slam.sh', activate)
 
     def test_upload_allowlist(self):
-        mod = load('script/deploy-as2.py')
-        self.assertIn('StrictHostKeyChecking=yes',mod.SSH)
-        self.assertIn('BatchMode=yes',mod.SSH)
-        for name in mod.FILES:
+        self.assertIn('StrictHostKeyChecking=yes',self.deploy.SSH)
+        self.assertIn('BatchMode=yes',self.deploy.SSH)
+        for name in self.deploy.FILES:
             path = ROOT/'onboard'/name
             self.assertTrue(path.is_file() and not path.is_symlink())
             self.assertIn(path.suffix,('.py','.sh','.yaml'))
 
     def test_record_is_bounded(self):
-        mod = load('script/deploy-as2.py')
-        with patch.object(mod,'remote') as send, patch.object(sys,'argv',['deploy','record','--seconds','40']):
-            mod.main()
+        with patch.object(self.deploy, 'remote') as send:
+            self.cli('record', '--seconds', '40')
             send.assert_called_once_with('cd ~/as2_platform\nbash current/env.sh record 40')

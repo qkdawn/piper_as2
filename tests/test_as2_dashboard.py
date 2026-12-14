@@ -2,24 +2,27 @@
 import json
 import re
 from pathlib import Path
-import sys
 from threading import Event, Thread
 import time
-import unittest
 from unittest.mock import Mock, patch
-from tests.as2_fixture import LoopbackCase, SPORT, AUDIO, FakeAS2
+from tests.as2_fixture import LoopbackCase, SPORT, AUDIO, FakeAS2, webrtc_imports
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
-try:
+with webrtc_imports():
     from dashboard import make_server
     from as2_live import LEASE, LOWSTATE_MAX_AGE, MAX_AGE, LiveControl
-except ModuleNotFoundError as exc:
-    if exc.name not in {"unitree_webrtc_connect", "unitree_webrtc_sdk"}:
-        raise
-    raise unittest.SkipTest("Optional WebRTC packages not installed")
 
 
 class DashboardTest(LoopbackCase):
+    def assert_fields(self, actual, **expected):
+        self.assertEqual({key: actual[key] for key in expected}, expected)
+
+    def command(self, action, **options):
+        return self.request("/live/api/command/" + action, {}, **options)
+
+    def expire_feedback(self):
+        with self.control.guard:
+            self.control.received -= MAX_AGE + .1
+
     def setUp(self):
         self.conn = FakeAS2(threaded=False)
         self.serve(make_server(0, self.conn.ip, self.conn.source))
@@ -69,8 +72,7 @@ class DashboardTest(LoopbackCase):
 
     def enable(self):
         self.frame()
-        data = self.request("/live/enable", {})
-        self.lease = data["lease"]
+        self.lease = self.request("/live/enable", {})["lease"]
 
     def test_workbench_routes_load_one_local_module(self):
         index = self.request("/").decode()
@@ -86,9 +88,10 @@ class DashboardTest(LoopbackCase):
     def test_pages_and_strict_simulation_separation(self):
         for path in ("/pointcloud/viewer", "/cloud"):
             self.request(path)
-        for path in ("/walk", "/camera"):
+        for path in ("/walk", "/navigation", "/camera"):
             self.request(path, expected=302)
         self.enable()
+        self.assert_control_boundary()
         self.request("/api/command/stand-up", {})
         self.assertEqual(self.request("/api/status")["state"]["fsm_id"], 2)
         self.assertEqual(self.live_status()["state"]["fsm_id"], 3)
@@ -108,23 +111,18 @@ class DashboardTest(LoopbackCase):
             all_items = recent_recordings(limit=None)
             self.assertEqual(len(all_items), 4)
             self.assertEqual(recent_recordings(), all_items[:3])
-            self.assertEqual(all_items[0]['name'], 'as2-20261212T120003-000000Z')
-            self.assertEqual(all_items[0]['seconds'], 1.2)
+            self.assert_fields(all_items[0], name='as2-20261212T120003-000000Z', seconds=1.2)
 
     def test_overview_discards_expired_frames_without_touching_control(self):
         self.assertEqual(set(self.request('/api/overview')), {'recordings', 'sensors'})
-        self.assertIsNone(self.request('/api/overview/live')['mode'])
+        path = "/api/overview/live"
+        self.assertIsNone(self.request(path)['mode'])
         self.frame()
         self.low_callback({"data": {"motor_state": [{"q": 0.12}] * 12}})
-        path = "/api/overview/live"
-        data = self.request(path)
-        self.assertEqual(data["mode"], 3)
-        self.assertEqual(data["joints_rad"], [0.12] * 12)
+        self.assert_fields(self.request(path), mode=3, joints_rad=[0.12] * 12)
         self.control.received -= MAX_AGE + 1
         self.control.low_received -= LOWSTATE_MAX_AGE + 1
-        data = self.request(path)
-        for field in ("mode", "age_ms", "rpy_deg", "joints_rad"):
-            self.assertIsNone(data[field])
+        self.assert_fields(self.request(path), mode=None, age_ms=None, rpy_deg=None, joints_rad=None)
         self.assertIsNotNone(self.control.frame)
         self.conn.is_connected = False
         self.assertEqual(self.request(path), {"connected": False})
@@ -135,7 +133,9 @@ class DashboardTest(LoopbackCase):
             self.request(route, expected=404)
         self.request("/api/lab", {"op":"join"}, expected=404)
         self.request("/api/control", {"op":"launch"}, Origin="http://other", expected=403)
-        self.assertEqual(self.request("/api/state")["active"], False)
+        self.request("/live/enable", b"", Origin="", expected=403)
+        self.assertFalse(self.request("/api/state")["active"])
+        self.assertIsNone(self.app.navigation.worker)
         self.assertFalse(self.sport.mock_calls)
 
     def test_no_implicit_authority_or_replay(self):
@@ -145,27 +145,26 @@ class DashboardTest(LoopbackCase):
         self.assertTrue(self.live_status()["can_enable"])
         self.request("/live/enable", {"seat_only": "false"}, expected=400)
         self.request("/live/enable", {}, Origin="http://other", expected=403)
-        self.request("/live/api/command/stand-down", {}, expected=403)
+        self.command("stand-down", expected=403)
         self.enable()
         self.assertTrue(self.live_status()["can_steer"])
         other = self.live_status(**{"X-AS2-Lease": "wrong"})
         self.assertFalse(other["can_steer"] or other["can_enable"])
         self.request("/live/enable", {}, expected=409)
-        self.request("/live/api/command/stand-down", {}, expected=409, **{"X-AS2-Time": "1"})
-        self.request("/live/api/command/stand-down", {}, expected=403, **{"X-AS2-Lease": "wrong"})
-        self.request("/live/api/command/front-flip", {}, expected=404)
+        self.command("stand-down", expected=409, **{"X-AS2-Time": "1"})
+        self.command("stand-down", expected=403, **{"X-AS2-Lease": "wrong"})
+        self.command("front-flip", expected=404)
         self.http("/live/disable", {})
-        self.request("/live/api/command/stand-down", {}, expected=403)
+        self.command("stand-down", expected=403)
         self.assertFalse(self.sport.mock_calls)
 
     def check_euler(self, steps):
         for n, (path, body, angles) in enumerate(steps, 1):
-            data = self.request(path, body)
-            self.assertTrue(data["acknowledged"])
-            self.assertFalse(data["confirmed"])
-            self.sport.Euler.assert_called_with(*angles)
-            self.assertEqual(self.sport.Euler.call_count, n)
-            self.frame(15)
+            with self.subTest(path=path, body=body):
+                self.assert_fields(self.request(path, body), acknowledged=True, confirmed=False)
+                self.sport.Euler.assert_called_with(*angles)
+                self.assertEqual(self.sport.Euler.call_count, n)
+                self.frame(15)
         self.sport.BalanceStand.assert_not_called()
         self.sport.Move.assert_not_called()
         self.sport.BodyPosition.assert_not_called()
@@ -174,11 +173,8 @@ class DashboardTest(LoopbackCase):
         self.enable()
         path = "/live/api/command/"
         presets = {name: a.args for name, a in self.control.actions.items() if a.method == "Euler"}
-        self.assertEqual(len(presets), 9)
-        self.assertEqual(len(set(presets.values())), 9)
-        for angles in presets.values():
-            self.assertEqual(angles[0], 0)
-            self.assertTrue(set(angles) <= {-.08, 0, .08})
+        levels = (-.08, 0, .08)
+        self.assertCountEqual(presets.values(), [(0, pitch, yaw) for pitch in levels for yaw in levels])
         self.check_euler([
             (path + "pitch-up+yaw-right", {}, (0, -.08, -.08)),
             (path + "yaw-right", {}, (0, 0, -.08)),
@@ -197,6 +193,7 @@ class DashboardTest(LoopbackCase):
         self.check_euler(("/live/attitude", dict(pitch=p, yaw=y), (0, p/100, y/100)) for p, y in levels)
 
     def reject_stale(self, path, body):
+        self.request(path, body, expected=403, **{"X-AS2-Lease": "other"})
         self.request(path, body, expected=403, **{"X-AS2-Input-Epoch": "9"})
         self.request(path, body, expected=409, **{"X-AS2-Time": "0"})
 
@@ -209,12 +206,11 @@ class DashboardTest(LoopbackCase):
                     dict(valid, pitch=-17), dict(valid, yaw=True), dict(valid, yaw=0.5)):
             self.request(path, bad, expected=400)
         self.reject_stale(path, valid)
-        self.frame(23)
-        self.request(path, valid, expected=409)
-        self.frame(15, progress=1)
-        self.request(path, valid, expected=409)
+        for mode, progress in [(23, 0), (15, 1)]:
+            self.frame(mode, progress)
+            self.request(path, valid, expected=409)
         self.frame(15)
-        self.control.received -= MAX_AGE + 0.1
+        self.expire_feedback()
         self.request(path, valid, expected=403)
         self.sport.Euler.assert_not_called()
 
@@ -241,7 +237,7 @@ class DashboardTest(LoopbackCase):
         for name in ("body-forward", "body-back", "body-left", "body-right",
                      "roll-left", "roll-right", "roll-left+pitch-up+yaw-right"):
             self.assertNotIn(name, status["allowed"])
-            self.request("/live/api/command/" + name, {}, expected=404)
+            self.command(name, expected=404)
         self.assertFalse(self.sport.mock_calls)
 
     def shortcut(self, method, data=None, *, expected=200, **headers):
@@ -297,8 +293,7 @@ class DashboardTest(LoopbackCase):
                 elif kind == "led":
                     self.assertEqual(value, {"R": 12, "G": 20, "B": 40})
                 elif kind == "speech":
-                    self.assertEqual(value["speaker_id"], 0)
-                    self.assertEqual(value["text"], "你好" * 52)
+                    self.assert_fields(value, speaker_id=0, text='你好' * 52)
                 self.assertFalse(conn.sent)
 
     def test_shortcut_guards_and_no_fallback(self):
@@ -309,13 +304,13 @@ class DashboardTest(LoopbackCase):
         self.shortcut("FrontFlip", expected=403, **{"X-AS2-Confirm": ""})
         self.shortcut("FrontFlip", expected=403, **{"X-AS2-Input-Epoch": "9"})
         self.shortcut("FrontFlip", expected=409, **{"X-AS2-Time": "1"})
-        self.shortcut("Move", expected=404)
-        self.shortcut("CallApi", expected=404)
-        self.shortcut("SwitchJoystick", {"enabled": True}, expected=400)
-        self.shortcut("SetVolume", {"volume": 101}, expected=400)
-        self.shortcut("PlayStream", {"samples":480001}, expected=400)
-        self.shortcut("PlayWavFile", {"path": "/test/../a.wav"}, expected=400)
-        self.shortcut("LedControl", {"r": 0, "g": 0, "b": -1}, expected=400)
+        for method in ("Move", "CallApi"):
+            self.shortcut(method, expected=404)
+        for method, invalid in (("SwitchJoystick", dict(enabled=True)), ("SetVolume", dict(volume=101)),
+                                ("PlayStream", dict(samples=480001)), ("PlayWavFile", dict(path="/test/../a.wav")),
+                                ("LedControl", dict(r=0, g=0, b=-1))):
+            with self.subTest(method=method):
+                self.shortcut(method, invalid, expected=400)
         self.frame(23)
         self.shortcut("Dance1", expected=409)
         self.assertFalse(sport.mock_calls or audio.mock_calls)
@@ -334,7 +329,7 @@ class DashboardTest(LoopbackCase):
         def while_running():
             self.assertEqual(self.live_status()["allowed"], ["stop"])
             self.shortcut("Heart", expected=409)
-            self.request("/live/api/command/stop", {})
+            self.command("stop")
             self.stop.StopMove.assert_called_once()
             return 0
 
@@ -344,23 +339,20 @@ class DashboardTest(LoopbackCase):
 
     def test_sit_and_exit_require_matching_live_posture(self):
         self.enable()
-        sit = "/live/api/command/sit"
-        rise = "/live/api/command/exit-sit"
         self.sport.Sit.side_effect = lambda enter: self.frame(23 if enter else 3) or 0
-        self.request(rise, {}, expected=409)
-        self.frame(1)
-        self.request(sit, {}, expected=409)
-        self.frame(3, progress=1)
-        self.request(sit, {}, expected=409)
+        self.command("exit-sit", expected=409)
+        for mode, progress in [(1, 0), (3, 1)]:
+            self.frame(mode, progress)
+            self.command("sit", expected=409)
         self.sport.Sit.assert_not_called()
         self.frame(3)
-        data = self.request(sit, {})
+        data = self.command("sit")
         self.assertTrue(data["confirmed"])
         self.assertCountEqual(data["allowed"], ["stop", "exit-sit"])
         self.sport.Sit.assert_called_once_with(True)
-        self.request(sit, {}, expected=409)
-        self.request("/live/api/command/stand-down", {}, expected=409)
-        data = self.request(rise, {})
+        self.command("sit", expected=409)
+        self.command("stand-down", expected=409)
+        data = self.command("exit-sit")
         self.assertTrue(data["confirmed"])
         self.assertEqual(data["state"]["fsm_id"], 3)
         self.sport.Sit.assert_called_with(False)
@@ -377,8 +369,7 @@ class DashboardTest(LoopbackCase):
                 self.enable()
                 self.frame(mode)
                 payload = self.live_status()["escape"]
-                self.assertEqual(payload["kind"], "exit")
-                self.assertEqual(payload["mode"], mode)
+                self.assert_fields(payload, kind='exit', mode=mode)
                 target = getattr(self.sport, method)
                 target.reset_mock()
                 target.return_value = 0
@@ -386,9 +377,7 @@ class DashboardTest(LoopbackCase):
                 self.request("/live/escape", payload, expected=403)
                 target.assert_called_once_with(*args)
                 self.stop.StopMove.assert_not_called()
-                resumed = self.control.snapshot(self.lease)
-                self.assertTrue(resumed["armed"])
-                self.assertEqual(resumed["input_epoch"], 1)
+                self.assert_fields(self.control.snapshot(self.lease), armed=True, input_epoch=1)
                 self.request("/live/escape", payload, expected=409, **{"X-AS2-Input-Epoch":"1"})
                 self.http("/live/disable", {})
 
@@ -396,24 +385,22 @@ class DashboardTest(LoopbackCase):
         self.enable()
         self.frame(23)
         key = self.control.snapshot(self.lease)["escape"]
-        self.request("/live/escape", key, expected=403, **{"X-AS2-Lease": "other"})
         self.reject_stale("/live/escape", key)
         self.request("/live/escape", {"mode":23}, expected=400)
         self.frame(6)
         self.frame(23)
         self.request("/live/escape", key, expected=409)
-        for mode in (0, 1, 2, 10, 11, 12, 19, 24, 26):
-            self.frame(mode)
-            self.assertEqual(self.control.snapshot(self.lease)["escape"]["kind"], "lock")
-        for mode in (3, 4, 5, 50):
-            self.frame(mode)
-            self.assertEqual(self.control.snapshot(self.lease)["escape"]["kind"], "stop")
+        for kind, modes in {"lock": (0, 1, 2, 10, 11, 12, 19, 24, 26), "stop": (3, 4, 5, 50)}.items():
+            for mode in modes:
+                with self.subTest(mode=mode):
+                    self.frame(mode)
+                    self.assertEqual(self.control.snapshot(self.lease)["escape"]["kind"], kind)
         self.frame(23, progress=0.4)
         self.assertEqual(self.control.snapshot(self.lease)["escape"]["kind"], "lock")
         self.request("/live/escape", key, expected=409)
         self.frame(23)
         key = self.control.snapshot(self.lease)["escape"]
-        self.control.received -= MAX_AGE + 0.1
+        self.expire_feedback()
         self.request("/live/escape", key, expected=403)
         self.assertFalse(self.sport.mock_calls)
         self.stop.StopMove.assert_not_called()
@@ -425,6 +412,17 @@ class DashboardTest(LoopbackCase):
                                                   rpy=[roll,pitch,.41],
                                                   gyroscope=[.002 * (i % 3) if spin is None else spin, 0, 0]))})
 
+    def seat_samples(self, clock, *, check_entry=False, **motion):
+        start = clock.return_value
+        for i in range(45 if check_entry else 44):
+            clock.return_value = start + .05 * i
+            self.seat_frame(i, **motion)
+            if check_entry and i in (0, 10, 20, 30, 40):
+                status = self.control.snapshot(self.lease)
+                if i < 40:
+                    self.assertEqual(status["state"]["sit_phase"], "entering")
+                    self.assertNotEqual(status["escape"]["kind"], "exit")
+
     @patch("as2_live.monotonic")
     def test_stable_as2_sit_confirms_entry_and_accepts_only_explicit_checked_exit(self, clock):
         clock.return_value = 10
@@ -432,28 +430,19 @@ class DashboardTest(LoopbackCase):
 
         def sit(enter):
             if enter:
-                for i in range(45):
-                    clock.return_value = 10 + .05 * i
-                    self.seat_frame(i)
-                    if i % 10 == 0:
-                        s = self.control.snapshot(self.lease)
-                        if i < 40:
-                            self.assertEqual(s["state"]["sit_phase"], "entering")
-                            self.assertNotEqual(s["escape"]["kind"], "exit")
+                self.seat_samples(clock, check_entry=True)
             return 0
 
         self.sport.Sit.side_effect = sit
-        result = self.request("/live/api/command/sit", {})
-        self.assertTrue(result["confirmed"])
+        self.assertTrue(self.command("sit")["confirmed"])
         status = self.control.snapshot(self.lease)
-        self.assertEqual(status["state"]["sit_phase"], "held")
-        self.assertEqual(status["state"]["process_state"], 1)
+        self.assert_fields(status["state"], sit_phase="held", process_state=1)
         self.assertEqual(status["allowed"], ["stop"])
         self.assertFalse(self.control.motion_busy())
         self.sport.Sit.assert_called_once_with(True)
         self.sport.GetState.assert_not_called()
-        self.request("/live/api/command/exit-sit", {}, expected=409)
-        self.request("/live/api/command/stand-up", {}, expected=409)
+        self.command("exit-sit", expected=409)
+        self.command("stand-up", expected=409)
         self.sport.GetState.return_value = (0, dict(fsm_id="23", fsm_name="SIT", process_state="1"))
         key = status["escape"]
         self.request("/live/escape", key)
@@ -467,11 +456,9 @@ class DashboardTest(LoopbackCase):
         self.sport.Move.assert_not_called()
 
     def enable_seated(self, clock):
-        for i in range(44):
-            clock.return_value = 10 + .05 * i
-            self.seat_frame(i)
-        result = self.request("/live/enable", {"seat_only": True})
-        self.lease = result["lease"]
+        clock.return_value = 10
+        self.seat_samples(clock)
+        self.lease = self.request("/live/enable", {"seat_only": True})["lease"]
         return self.control.snapshot(self.lease)["escape"]
 
     @patch("as2_live.monotonic")
@@ -483,19 +470,19 @@ class DashboardTest(LoopbackCase):
         self.assertEqual(self.control.snapshot(self.lease)["state"]["sit_phase"], "unverified")
         clock.return_value += MAX_AGE + .1
         self.seat_frame(45)
-        self.assertEqual(self.control.snapshot(self.lease)["state"]["sit_phase"], "unverified")
-        self.assertFalse(self.control.snapshot(self.lease)["check_sit"])
+        status = self.control.snapshot(self.lease)
+        self.assertEqual(status["state"]["sit_phase"], "unverified")
+        self.assertFalse(status["check_sit"])
         self.sport.Sit.assert_not_called()
 
     @patch("as2_live.monotonic")
     def test_seated_hold_rejects_conflicting_query_or_stale_imu(self, clock):
         key = self.enable_seated(clock)
-        for name, flag in (("NORMAL_WALK", "1"), ("SIT", "2"), (None, "1")):
-            self.sport.GetState.return_value = (0, dict(fsm_id="23", fsm_name=name, process_state=flag))
-            self.request("/live/escape", key, expected=409)
-        clock.return_value += .3
-        self.sport.GetState.return_value = (0, dict(fsm_id="23", fsm_name="SIT", process_state="1"))
-        self.request("/live/escape", key, expected=409)
+        for name, flag, delay in [("NORMAL_WALK", "1", 0), ("SIT", "2", 0), (None, "1", 0), ("SIT", "1", .3)]:
+            with self.subTest(name=name, flag=flag, delay=delay):
+                clock.return_value += delay
+                self.sport.GetState.return_value = (0, dict(fsm_id="23", fsm_name=name, process_state=flag))
+                self.request("/live/escape", key, expected=409)
         self.assertTrue(self.control.snapshot(self.lease)["seat_only"])
         self.sport.Sit.assert_not_called()
 
@@ -504,9 +491,8 @@ class DashboardTest(LoopbackCase):
         clock.return_value = 10.
         for bad in (dict(speed=.2), dict(spin=.3), dict(spin=0), dict(pitch=0), dict(roll=.4)):
             with self.subTest(bad=bad):
-                for i in range(44):
-                    clock.return_value += .05
-                    self.seat_frame(i, **bad)
+                clock.return_value += .05
+                self.seat_samples(clock, **bad)
                 self.assertEqual(self.control.snapshot()["state"]["sit_phase"], "unverified")
         self.sport.Sit.assert_not_called()
 
@@ -515,14 +501,12 @@ class DashboardTest(LoopbackCase):
         self.request("/live/enable", {"seat_only":True}, expected=409)
         self.control.pose_since -= 3
         self.request("/live/enable", {}, expected=409)
-        data = self.request("/live/enable", {"seat_only":True})
-        self.lease = data["lease"]
+        self.lease = self.request("/live/enable", {"seat_only": True})["lease"]
         status = self.control.snapshot(self.lease)
-        self.assertTrue(status["seat_only"])
-        self.assertEqual(status["allowed"], ["stop"])
+        self.assert_fields(status, seat_only=True, allowed=['stop'])
         key = status["escape"]
         self.assertEqual(key["kind"], "exit")
-        self.request("/live/api/command/stand-up", {}, expected=403)
+        self.command("stand-up", expected=403)
         self.shortcut("GetVolume", expected=403)
         for result, reason in [((3104, None), "查询超时"), ((3203, None), "SDK 错误 3203"),
                                ((0, {"fsm_id":23,"process_state":1}), "忙碌"),
@@ -550,42 +534,31 @@ class DashboardTest(LoopbackCase):
         self.frame(23)
         key = self.control.snapshot(self.lease)["escape"]
         self.stop.StopMove.return_value = -1
-        self.request("/live/api/command/stop", {}, expected=502)
+        self.command("stop", expected=502)
         status = self.control.snapshot(self.lease)
         self.assertTrue(status["armed"])
         self.request("/live/escape", key, expected=409, **{"X-AS2-Input-Epoch":str(status["input_epoch"])})
         self.sport.Sit.assert_not_called()
 
     def test_lowstate_has_independent_freshness_and_no_control_authority(self):
-        initial = self.live_status()
-        self.assertEqual(initial["lowstate"]["frames"], 0)
-        self.assertIsNone(initial["lowstate"]["age_ms"])
+        self.assert_fields(self.live_status()["lowstate"], frames=0, age_ms=None)
         packet = {"data": {"imu_state": {"rpy": [0, 0, 0], "quaternion": [1, 0, 0, 0]},
                            "motor_state": [{"q": 0.1}] * 35}}
         self.low_callback(packet)
         data = self.live_status()
         self.assertEqual(data["sport_frames"], 0)
-        self.assertTrue(data["lowstate"]["fresh"])
-        self.assertEqual(data["lowstate"]["rpy_deg"], [0, 0, 0])
-        self.assertEqual(data["lowstate"]["joint_positions"], 12)
-        self.assertEqual(data["lowstate"]["joints_rad"], [m["q"] for m in packet["data"]["motor_state"][:12]])
+        self.assert_fields(data["lowstate"], fresh=True, rpy_deg=[0, 0, 0], joint_positions=12, joints_rad=[.1]*12)
         self.request("/live/enable", {}, expected=409)
         with self.control.guard:
             self.control.low_received -= LOWSTATE_MAX_AGE + .1
         self.enable()
         stale = self.live_status()["lowstate"]
-        self.assertEqual(stale["frames"], 1)
-        self.assertFalse(stale["fresh"])
-        self.assertIsNone(stale["rpy_deg"])
-        self.assertIsNone(stale["joint_positions"])
-        self.assertIsNone(stale["joints_rad"])
-        with self.control.guard:
-            self.control.received -= MAX_AGE + .1
+        self.assert_fields(stale, frames=1, fresh=False, rpy_deg=None, joint_positions=None, joints_rad=None)
+        self.expire_feedback()
         self.low_callback(packet)
         data = self.live_status()
-        self.assertEqual(data["sport_frames"], 1)
+        self.assert_fields(data, sport_frames=1, armed=False)
         self.assertEqual(data["lowstate"]["frames"], 2)
-        self.assertFalse(data["armed"])
         self.assertFalse(self.sport.mock_calls)
 
     def test_weak_link_suspends_diagnostics_and_only_resumes_when_stable_and_locked(self):
@@ -605,9 +578,7 @@ class DashboardTest(LoopbackCase):
         late_frame({"data": {"motor_state": [{"q": 1}]}})
         status = control.snapshot(self.lease)
         self.assertTrue(status["armed"])
-        self.assertTrue(status["lowstate"]["paused"])
-        self.assertEqual(status["lowstate"]["frames"], 1)
-        self.assertIsNone(status["lowstate"]["joint_positions"])
+        self.assert_fields(status["lowstate"], paused=True, frames=1, joint_positions=None)
         self.assertIn("forward", status["allowed"])
         now = time.monotonic()
         control.low_retry_at = 0
@@ -627,9 +598,7 @@ class DashboardTest(LoopbackCase):
     def test_lowstate_counts_only_numeric_joint_fields_and_filters_zero_quaternion(self):
         self.low_callback({"data": {"imu_state": {"rpy": [0]*3, "quaternion": [0]*4},
                                     "motor_state": [{"q": 0}, {"q": False}, {}, {"q": float("nan")}]}})
-        low = self.live_status()["lowstate"]
-        self.assertEqual(low["joint_positions"], 1)
-        self.assertIsNone(low["rpy_deg"])
+        self.assert_fields(self.live_status()["lowstate"], joint_positions=1, rpy_deg=None)
         self.app.session.close()
         self.assertFalse(self.conn.callbacks)
 
@@ -639,13 +608,10 @@ class DashboardTest(LoopbackCase):
                       imu_state=dict(rpy=[0, 0, 0], quaternion=[0, 0, 0, 0], accelerometer=[0, 0, 0]))
         self.callback({"data": packet})
         data = self.live_status()
-        self.assertFalse(data["armed"])
-        self.assertEqual(data["state"]["fsm_id"], 0)
-        self.assertIsNone(data["state"]["rpy_deg"])
+        self.assert_fields(data, armed=False, paused=True, input_reason="invalid")
+        self.assert_fields(data["state"], fsm_id=0, rpy_deg=None)
         self.assertIn("全为零", data["warning"])
-        self.assertTrue(data["paused"])
-        self.assertEqual(data["input_reason"], "invalid")
-        self.request("/live/api/command/recovery-stand", {}, expected=403, **{"X-AS2-Input-Epoch":"1"})
+        self.command("recovery-stand", expected=403, **{"X-AS2-Input-Epoch":"1"})
         self.assertNotIn("recovery-stand", data["allowed"])
         self.request("/live/enable", {}, expected=409)
         packet["stamp"]["sec"] = 1
@@ -672,10 +638,10 @@ class DashboardTest(LoopbackCase):
         self.frame(error=1)
         self.assertFalse(self.live_status()["armed"])
         self.frame()
-        self.request("/live/api/command/stand-down", {}, expected=403)
+        self.command("stand-down", expected=403)
         self.enable()
         self.control.until -= LEASE
-        self.request("/live/api/command/stand-down", {}, expected=403)
+        self.command("stand-down", expected=403)
         self.assertTrue(self.live_status()["armed"])
         self.conn.is_connected = False
         self.assertFalse(self.live_status()["armed"])
@@ -687,13 +653,13 @@ class DashboardTest(LoopbackCase):
     def test_state_readback_and_no_unverified_confirmation(self):
         self.enable()
         self.sport.SpeedLevel.return_value = 0
-        result = self.request("/live/api/command/speed-low", {})
+        result = self.command("speed-low")
         self.assertFalse(result["confirmed"])
         self.sport.StandDown.side_effect = lambda: self.frame(1) or 0
-        result = self.request("/live/api/command/stand-down", {})
+        result = self.command("stand-down")
         self.assertTrue(result["confirmed"])
         self.sport.StandDown.assert_called_once_with()
-        self.request("/live/api/command/stand-down", {}, expected=409)
+        self.command("stand-down", expected=409)
 
     @patch("as2_live.monotonic")
     def test_sport_frame_timeout_boundary(self, clock):
@@ -702,14 +668,11 @@ class DashboardTest(LoopbackCase):
         for age in (.501, .600, .650):
             clock.return_value = age
             state = self.control.snapshot(self.lease)
-            self.assertTrue(state["armed"])
-            self.assertFalse(state["paused"])
-            self.assertEqual(state["input_epoch"], 0)
+            self.assert_fields(state, armed=True, paused=False, input_epoch=0)
         clock.return_value = .651
         state = self.control.snapshot(self.lease)
-        self.assertTrue(state["paused"])
+        self.assert_fields(state, paused=True, input_epoch=1)
         self.assertNotIn("forward", state["allowed"])
-        self.assertEqual(state["input_epoch"], 1)
         self.assertFalse(self.sport.mock_calls)
 
     def test_delayed_move_loop_only_dispatches_latest_direction_and_drops_released_input(self):
@@ -760,8 +723,7 @@ class DashboardTest(LoopbackCase):
         self.enable()
         loop = self.control._move_loop = Mock()
         self.jog_forward("start", "delayed-start")
-        with self.control.guard:
-            self.control.received -= MAX_AGE + .1
+        self.expire_feedback()
         self.frame()
         loop.call_soon_threadsafe.call_args.args[0]()
         self.sport.Move.assert_not_called()
@@ -837,39 +799,43 @@ class DashboardTest(LoopbackCase):
         self.request("/live/steer", {}, expected=400)
         self.request("/live/steer", data, expected=403)
         self.jog_forward("start", data["token"])
-        self.request("/live/steer", data, expected=403, **{"X-AS2-Lease":"other"})
         self.reject_stale("/live/steer", data)
-        self.request("/live/steer", dict(data, token="other-key"), expected=409)
-        self.request("/live/steer", dict(data, direction="stand-up"), expected=409)
-        self.request("/live/steer", dict(data, revision=True), expected=400)
+        for change, status in [(dict(token="other-key"), 409), (dict(direction="stand-up"), 409),
+                               (dict(revision=True), 400)]:
+            with self.subTest(change=change):
+                self.request("/live/steer", data | change, expected=status)
         with self.control._motion:
             self.control._current.expires = time.monotonic() - 1
         self.request("/live/steer", data, expected=409)
         self.assertTrue(all(c.args == (.12,0,0) for c in self.sport.Move.call_args_list))
 
-    def test_jog_stops_on_stale_state(self):
+    def interrupt_held_jog(self, *, recover_before_poll=False):
         self.enable()
-        token = "test-move"
-        result = self.jog_forward("start", token)
-        self.assertFalse(result["confirmed"])
-        self.sport.Move.assert_called_once()
-        with self.control.guard:
-            self.control.received -= MAX_AGE
+        token = "held-test-key"
+        self.assertFalse(self.jog_forward("start", token)["confirmed"])
+        self.expire_feedback()
+        if recover_before_poll:
+            self.frame()
         self.wait_for_stop()
+        self.sport.Move.assert_called_once()
         self.jog_forward("renew", token, expected=403)
+        return token
+
+    def test_gap_between_polls_cannot_restart_held_motion(self):
+        self.interrupt_held_jog(recover_before_poll=True)
+        self.assertTrue(self.live_status()["armed"])
+
+    def test_jog_stops_on_stale_state(self):
+        token = self.interrupt_held_jog()
         paused = self.live_status()
-        self.assertTrue(paused["paused"])
-        self.assertFalse(paused["armed"])
+        self.assert_fields(paused, paused=True, armed=False)
         self.assertNotIn("forward", paused["allowed"])
-        self.request("/live/api/command/speed-low", {}, expected=403)
+        self.command("speed-low", expected=403)
         self.request("/live/enable", {}, expected=409)
         self.frame()
-        recovered = self.live_status()
-        self.assertTrue(recovered["armed"])
-        self.assertFalse(recovered["paused"])
-        self.assertEqual(recovered["input_epoch"], 1)
+        self.assert_fields(self.live_status(), armed=True, paused=False, input_epoch=1)
         self.jog_forward("start", "delayed123", expected=403)
-        self.request("/live/api/command/speed-low", {}, expected=403)
+        self.command("speed-low", expected=403)
         self.sport.SpeedLevel.assert_not_called()
         self.sport.Move.assert_called_once()
         headers = {"X-AS2-Input-Epoch":"1"}
@@ -887,11 +853,9 @@ class DashboardTest(LoopbackCase):
                 self.assertEqual(status["timing"]["interruptions_60s"], count)
                 self.frame()
                 status = self.live_status()
-                self.assertEqual(status["timing"]["sport_gap_ms"], 1300)
-                self.assertEqual(status["timing"]["sport_interruptions"], count)
-                self.assertEqual(status["timing"]["reduced"], count == 2)
-                self.assertTrue(status["armed"])
-                self.assertEqual(status["input_epoch"], count)
+                self.assert_fields(status["timing"], sport_gap_ms=1300, sport_interruptions=count,
+                                   reduced=count == 2)
+                self.assert_fields(status, armed=True, input_epoch=count)
             self.assertFalse(self.sport.mock_calls)
 
     def test_heartbeat_failure_is_distinct_from_a_sport_gap(self):
@@ -903,17 +867,6 @@ class DashboardTest(LoopbackCase):
         self.assertIn("心跳超时", status["warning"])
         self.assertIsNone(self.control.owner)
 
-    def test_gap_between_polls_cannot_restart_held_motion(self):
-        self.enable()
-        self.jog_forward("start", "held-key1")
-        with self.control.guard:
-            self.control.received -= MAX_AGE + .05
-        self.frame()
-        self.wait_for_stop()
-        self.sport.Move.assert_called_once()
-        self.assertTrue(self.live_status()["armed"])
-        self.jog_forward("renew", "held-key1", expected=403)
-
     @patch("as2_live.monotonic")
     def test_long_frame_gap_keeps_polling_owner_but_invalidates_input(self, clock):
         clock.return_value = 10
@@ -921,10 +874,7 @@ class DashboardTest(LoopbackCase):
         for seconds in range(1, 12):
             clock.return_value = 10 + seconds
             status = self.live_status()
-            self.assertTrue(status["connected"] and status["paused"])
-            self.assertFalse(status["armed"])
-            self.assertEqual(status["age_ms"], seconds * 1000)
-            self.assertEqual(status["input_epoch"], 1)
+            self.assert_fields(status, connected=True, paused=True, armed=False, age_ms=seconds*1000, input_epoch=1)
             self.assertNotIn("forward", status["allowed"])
         until = self.control.until
         clock.return_value += .1
@@ -933,7 +883,7 @@ class DashboardTest(LoopbackCase):
         self.assertEqual(self.control.until, until)
         self.frame()
         self.assertTrue(self.live_status()["armed"])
-        self.request("/live/api/command/speed-low", {}, expected=403)
+        self.command("speed-low", expected=403)
         self.assertFalse(self.sport.mock_calls)
 
     @patch("as2_live.monotonic")
@@ -951,12 +901,9 @@ class DashboardTest(LoopbackCase):
         self.request("/live/enable", {}, expected=409, **{"X-AS2-Lease":"other"})
         clock.return_value += 60
         self.frame()
-        self.request("/live/api/command/speed-low", {}, expected=403, **{"X-AS2-Input-Epoch":"1"})
-        resumed = self.live_status()
-        self.assertTrue(resumed["armed"])
-        self.assertEqual(resumed["input_epoch"], 1)
-        self.assertEqual(resumed["input_reason"], "heartbeat")
-        self.request("/live/api/command/speed-low", {}, expected=403)
+        self.command("speed-low", expected=403, **{"X-AS2-Input-Epoch":"1"})
+        self.assert_fields(self.live_status(), armed=True, input_epoch=1, input_reason='heartbeat')
+        self.command("speed-low", expected=403)
         self.assertFalse(self.sport.mock_calls)
 
     def test_pause_retires_motion_reserves_owner_and_ignores_duplicate_pause(self):
@@ -966,16 +913,12 @@ class DashboardTest(LoopbackCase):
         self.assertEqual(self.control.input_epoch, 0)
         self.http("/live/pause", {})
         self.assertIsNone(self.control._current)
-        passive = self.live_status(**{"X-AS2-Background":"1"})
-        self.assertTrue(passive["paused"])
-        self.assertEqual(passive["allowed"], ["stop"])
+        self.assert_fields(self.live_status(**{"X-AS2-Background":"1"}), paused=True, allowed=['stop'])
         self.assertEqual(self.control.until, 0)
         self.jog_forward("start", "late-key", expected=403)
         self.wait_for_stop()
         self.frame()
-        status = self.live_status(**{"X-AS2-Reset-Input":"1"})
-        self.assertTrue(status["armed"])
-        self.assertEqual(status["input_epoch"], 1)
+        self.assert_fields(self.live_status(**{"X-AS2-Reset-Input":"1"}), armed=True, input_epoch=1)
         self.jog_forward("renew", "old-hold", expected=403)
         self.jog_forward("start", "new-hold", **{"X-AS2-Input-Epoch":"1"})
         self.http("/live/pause", {})
@@ -984,9 +927,7 @@ class DashboardTest(LoopbackCase):
 
     def test_resume_repeats_lost_blur_and_does_not_undo_explicit_lock(self):
         self.enable()
-        status = self.live_status(**{"X-AS2-Reset-Input":"1"})
-        self.assertEqual(status["input_epoch"], 1)
-        self.assertEqual(status["input_reason"], "focus")
+        self.assert_fields(self.live_status(**{"X-AS2-Reset-Input":"1"}), input_epoch=1, input_reason='focus')
         self.http("/live/pause", {}, **{"X-AS2-Input-Epoch":"1"})
         self.http("/live/disable", {})
         self.assertFalse(self.live_status()["armed"])
@@ -1013,21 +954,18 @@ class DashboardTest(LoopbackCase):
         self.stop.StopMove.side_effect = delayed
         try:
             data = self.jog_forward("stop", "first-key", expected=202)
-            self.assertFalse(data["acknowledged"])
-            self.assertTrue(data["stop_pending"])
+            self.assert_fields(data, acknowledged=False, stop_pending=True)
             self.assertTrue(entered.wait(1))
             job = self.control._stop_job
-            self.request("/live/api/command/stop", {}, expected=202)
+            self.command("stop", expected=202)
             self.frame()
             pending = self.live_status()
-            self.assertTrue(pending["armed"] and pending["stop_pending"])
-            self.assertEqual(pending["warning"], "正在停止移动")
+            self.assert_fields(pending, armed=True, stop_pending=True, warning="正在停止移动", allowed=["stop"])
             self.assertIsNone(self.control._current)
             self.stop.SetTimeout.assert_called_with(1.0)
-            self.assertEqual(pending["allowed"], ["stop"])
             fresh = {"X-AS2-Input-Epoch":str(pending["input_epoch"])}
             self.jog_forward("start", "second-key", expected=409, **fresh)
-            self.request("/live/api/command/sit", {}, expected=409, **fresh)
+            self.command("sit", expected=409, **fresh)
             self.sport.Sit.assert_not_called()
             self.stop.StopMove.assert_called_once()
         finally:
@@ -1061,7 +999,7 @@ class DashboardTest(LoopbackCase):
         busy.start()
         try:
             self.assertTrue(entered.wait(1))
-            reply = self.request("/live/api/command/stop", {})
+            reply = self.command("stop")
             self.assertTrue(reply["acknowledged"])
             self.assertTrue(busy.is_alive())
             self.assertEqual(len(packets), 2)
@@ -1076,14 +1014,14 @@ class DashboardTest(LoopbackCase):
     def test_stop_timeout_still_blocks_motion_until_acknowledged(self):
         self.enable()
         self.stop.StopMove.return_value = 3104
-        result = self.request("/live/api/command/stop", {}, expected=502)
+        result = self.command("stop", expected=502)
         self.assertFalse(result["acknowledged"])
         self.stop.SetTimeout.assert_called_with(1.0)
         status = self.control.snapshot(self.lease)
         self.assertIn("停止移动尚未确认", status["warning"])
         self.assertEqual(status["allowed"], ["stop"])
         self.stop.StopMove.return_value = 0
-        self.assertTrue(self.request("/live/api/command/stop", {})["acknowledged"])
+        self.assertTrue(self.command("stop")["acknowledged"])
         self.assertFalse(self.control.snapshot(self.lease)["warning"])
 
     def test_background_retry_does_not_need_the_regular_sdk_lock(self):
@@ -1097,7 +1035,7 @@ class DashboardTest(LoopbackCase):
 
         self.stop.StopMove.side_effect = retry
         with self.control._sdk:
-            self.request("/live/api/command/stop", {}, expected=502)
+            self.command("stop", expected=502)
             self.assertTrue(self.live_status()["stop_failed"])
             self.assertTrue(done.wait(1))
         self.assertEqual(self.stop.StopMove.call_count, 2)
@@ -1108,7 +1046,7 @@ class DashboardTest(LoopbackCase):
         self.jog_forward("start", "running123")
         self.http("/live/disable", {})
         self.lease = ""
-        self.request("/live/api/command/stop", {})
+        self.command("stop")
         self.assertTrue(self.stop.StopMove.called)
         self.jog_forward("start", "running123", expected=403)
 
@@ -1128,6 +1066,26 @@ class DashboardTest(LoopbackCase):
             self.assertEqual(len(self.conn.calls), 1)
             self.assertAlmostEqual(self.conn.calls[0][1], MAX_AGE)
 
+    def test_readonly_diagnostics_are_isolated(self):
+        from websockets.sync.client import connect
+        self.app.session.close()
+        self.assertEqual(self.request("/diagnostics"), self.request("/"))
+        url = self.origin.replace("http:", "ws:")
+        with patch("browser_rtc.answer", return_value=dict(ip=self.conn.ip, answer={})):
+            with connect(url + "/diagnostics/rtc", origin=self.origin, proxy=None) as ws:
+                ws.send("{}")
+                self.assertIn("answer", json.loads(ws.recv(2)))
+                ws.send('{"validated":true}')
+                self.assertTrue(json.loads(ws.recv(2))["connected"])
+                self.assertFalse(self.live_status()["connected"])
+                self.request("/live/enable", {}, expected=409)
+                with connect(url + "/rtc", origin=self.origin, proxy=None) as other:
+                    self.assertIn("error", json.loads(other.recv(2)))
+                self.request("/disconnect", {})
+                with patch.object(self.app.diagnostics.camera, "frame", return_value=b"jpeg"):
+                    self.assertEqual(self.request("/diagnostics/snapshot", {}), b"jpeg")
+                self.assertFalse(self.request("/diagnostics/disconnect", {})["connected"])
+
     def test_browser_session_single_owner_and_cleanup(self):
         from websockets.exceptions import InvalidStatus
         from websockets.sync.client import connect
@@ -1145,6 +1103,7 @@ class DashboardTest(LoopbackCase):
                 ws.send('{"validated":true}')
                 self.assertTrue(json.loads(ws.recv(2))["connected"])
                 self.assertFalse(self.live_status()["armed"])
+                self.request("/diagnostics/disconnect", {})
                 with connect(url, origin=self.origin, proxy=None) as second:
                     self.assertIn("error", json.loads(second.recv(2)))
                 self.assertTrue(self.live_status()["connected"])

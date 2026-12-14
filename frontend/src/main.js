@@ -21,6 +21,7 @@ async function start() {
     const data = () => import('./pages/Data.vue')
     const routes = config.entry === 'sensors' ? [{path:'/', name:'data', component:data}] : [
       {path:'/', name:'overview', component:() => import('./pages/Overview.vue')},
+      {path:'/diagnostics', name:'diagnostics', component:() => import('./pages/Diagnostics.vue')},
       {path:'/real', name:'driving', component:() => import('./pages/Drive.vue')},
       {path:'/simulation', alias:['/lab','/before/arm-test/python'], name:'navigation',
         component:() => import('./pages/Navigation.vue')},

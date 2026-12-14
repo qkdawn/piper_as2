@@ -1,17 +1,16 @@
 """No robot connection. Run from the WebRTC test environment."""
-import json
 import sys
 import time
 import unittest
-from http.client import HTTPConnection
 from pathlib import Path
-from threading import Thread
+from unittest.mock import Mock
+from tests.as2_fixture import LoopbackCase
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
 from simulation.manager import PYTHON, Simulation
 
 
-class TestWorker(unittest.TestCase):
+class TestWorker(LoopbackCase):
     def test_unavailable(self):
         sim = Simulation(Path("missing/python.exe"))
         self.assertEqual(sim.request("start")[0], 503)
@@ -19,31 +18,26 @@ class TestWorker(unittest.TestCase):
         sim.close()
         self.assertEqual(sim.request("start")[0], 503)
 
+    def test_worker_loss_invalidates_instance(self):
+        for failure in (BrokenPipeError(), None):
+            with self.subTest(stage="write" if failure else "read"):
+                sim = Simulation()
+                sim.process, sim.instance = Mock(), "old"
+                sim.process.stdin.write.side_effect = failure
+                sim.replies = Mock()
+                sim.replies.get.return_value = None
+                code, state = sim.request("state")
+                self.assertEqual((code, state["valid"], sim.process, sim.instance), (503, False, None, None))
+
     @unittest.skipUnless(PYTHON.exists(), "Prepare .venv-sim first")
     def test_server(self):
         from dashboard import make_server
-        server = make_server(0)
-        self.addCleanup(server.control.close)
-        self.addCleanup(server.session.close)
-        self.addCleanup(server.server_close)
-        self.addCleanup(server.shutdown)
-        Thread(target=server.serve_forever, daemon=True).start()
-        port = server.server_port
-        connection = HTTPConnection("127.0.0.1", port)
-        connection.request("POST", "/live/enable", headers={"Origin": f"http://127.0.0.1:{port}"})
-        self.assertEqual(connection.getresponse().status, 409)
-        connection.close()
+        server = self.serve(make_server(0))
+        self.request("/live/enable", b"", expected=409)
 
         def call(op="state", instance=None, expect=200, origin=None):
-            connection = HTTPConnection("127.0.0.1", port, timeout=25)
-            headers = {"Origin": origin or f"http://127.0.0.1:{port}"}
-            body = None if op == "state" else json.dumps({"op": op, "instance": instance})
-            connection.request("GET" if body is None else "POST", "/api/simulation", body, headers)
-            response = connection.getresponse()
-            payload = json.loads(response.read())
-            connection.close()
-            self.assertEqual(response.status, expect, payload)
-            return payload
+            body = None if op == "state" else {"op": op, "instance": instance}
+            return self.request("/api/simulation", body, expected=expect, timeout=25, Origin=origin or self.origin)
 
         self.assertFalse(call()["valid"])
         call("start", expect=403, origin="https://example.org")

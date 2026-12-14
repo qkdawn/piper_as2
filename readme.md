@@ -45,6 +45,9 @@ wsl.exe -d AS2-ROS2 --exec bash ros2_ws/run-offline.sh check
 ## 使用平台
 
 - [真机控制](http://127.0.0.1:8765/real)提供局域网 WebRTC、前置相机和控制权管理。连接前核对设备地址。可在本机 `.env` 配置 `UNITREE_ROBOT_IP` 和 `UNITREE_AES_KEY`，不要提交该文件。
+- [WebRTC 只读诊断](http://127.0.0.1:8765/diagnostics)提供地址检测、姿态查询和前置相机快照。诊断与真机控制不能同时连接，切换前先断开。原 8770 诊断服务已移除。
+- [仿真导航](http://127.0.0.1:8765/lab)使用工作台的仿真进程，原 8766 导航服务已移除。[点云示例](http://127.0.0.1:8765/pointcloud)显示静态楼梯数据。实时雷达数据请在感知采集页查看。
+- [路径规划](http://127.0.0.1:8765/walk)进入地图导航。选中栅格地图后打开路径预览。原 `walk-planner.py --serve` 已移除。若有 `.cache/as2-nav-walk` 地图，在构建前端后运行 `python script/walk-planner.py --export preview.html` 即可导出包含该地图的离线页面。
 
 ### AS2 机载建图
 
@@ -111,6 +114,8 @@ wsl.exe -d AS2-ROS2 --exec bash ros2_ws/run-offline.sh mission --demo --rebuild
 - `script/build-as2-twin.py` 从模型源文件重新生成三维资源。仓库已包含显示所需的资源。
 
 ### macOS 独立点云页
+
+这个工具支持自定义 DDS 话题、单播地址和 SSH 相机转发。默认端口与工作台相同，同时运行时请在下面的启动命令末尾加 `--port 8781`，并访问 `http://127.0.0.1:8781/pointcloud`。
 
 准备 uv、CMake、Git 和 C 编译工具链。连接有线网络后，在仓库根目录运行以下命令，先确认到设备的路由确实经过有线网口。若设备地址不同，请替换示例地址。
 

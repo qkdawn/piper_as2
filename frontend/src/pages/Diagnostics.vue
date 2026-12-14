@@ -1,11 +1,13 @@
 <script setup>
 import {ref, computed, reactive, onMounted, onUnmounted, useTemplateRef, inject} from 'vue'
-import {useRtc} from '../stores/rtc'
+import {useDiagnosticRtc, useRtc} from '../stores/rtc'
 import DeviceLayout from '../components/DeviceLayout.vue'
 
-const rtc = useRtc()
 const config = inject('config')
-const form=reactive({target:config.sn,source:config.source,key:''})
+const standalone = config.entry === 'diagnostics'
+const rtc = standalone ? useRtc() : useDiagnosticRtc()
+const prefix = standalone ? '' : '/diagnostics'
+const form=reactive({target:config.sn,source:config.discoveryIp ?? config.source,key:''})
 const state=ref({}), action=ref(''), time=ref('—'), stamp=ref('')
 const checked=ref(''), message=ref(''), badge=ref('正在检查连接')
 const connected=computed(()=>Boolean(state.value.connected))
@@ -47,9 +49,10 @@ async function request(op){
     if(op==='connect'){
       form.key=''
       badge.value='正在连接…'
-      return update(await rtc.connect({target,source,key}))
+      update(await rtc.connect({target,source,key}))
+      op='status'
     }
-    const response=await fetch('/'+op,{
+    const response=await fetch(op==='check' ? '/check' : prefix+'/'+op,{
       method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify(op==='check'?{target,source}:{}),
       signal:AbortSignal.any([lifetime.signal,AbortSignal.timeout(35000)])
@@ -89,14 +92,14 @@ onUnmounted(()=>lifetime.abort())
 </script>
 
 <template>
-<DeviceLayout diagnostic>
+<component :is="standalone ? DeviceLayout : 'div'" :diagnostic="standalone || undefined">
 <div id="diagnostics">
 <section class="control-card" aria-labelledby="connection-title">
   <div class="section-head">
     <h2 id="connection-title">WebRTC · LocalSTA</h2>
     <span class="pill" id="connection" role="status" :data-state="connected ? 'online' : ''" v-text="badge"></span>
   </div>
-  <p>电脑和 AS2 需连接到同一局域网。连接后可查看姿态和相机快照。</p>
+  <p>电脑和 AS2 需连接到同一局域网。这里只读取姿态和相机快照，切换到真机控制前请先断开。</p>
   <form id="connect-form" @submit.prevent="request('connect')"  autocomplete="off">
     <label>机械狗 IP 或序列号
       <input id="target" :disabled="locked" v-model="form.target" @input="clear" required maxlength="64" spellcheck="false" placeholder="路由器中的设备地址或机身 SN">
@@ -140,5 +143,5 @@ onUnmounted(()=>lifetime.abort())
   <canvas id="photo" ref="photo" :hidden="!stamp"></canvas>
 </section>
 </div>
-</DeviceLayout>
+</component>
 </template>

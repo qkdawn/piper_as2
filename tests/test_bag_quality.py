@@ -6,6 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
+from tests.as2_fixture import bag_db
 from sensors.bag_quality import Timeline, IMU_TOPIC, CLOUD_TOPIC
 
 
@@ -25,18 +26,13 @@ class RecordingTests(unittest.TestCase):
 
         with TemporaryDirectory() as folder:
             path = Path(folder) / "fixture.db3"
-            db = sqlite3.connect(path)
-            db.executescript("""
-                CREATE TABLE topics(id, name, type, serialization_format);
-                CREATE TABLE messages(id, topic_id, timestamp, data);
-                INSERT INTO topics VALUES (1, '/a', 'sample', 'cdr'), (2, '/b', 'other', 'cdr');
-                INSERT INTO messages VALUES (1,1,3,'a'), (2,1,2,'b'), (3,1,2,'c'), (4,2,1,'d');
-            """)
-            db.close()
-            with open_recording(path) as reader:
-                self.assertEqual([r[-1] for r in messages(reader, ['/a'])], list('bca'))
-                rows = messages(reader, ['/a'], insertion_order=True)
-                self.assertEqual([r[-1] for r in rows], list('abc'))
+            topics = [(1, '/a', 'sample'), (2, '/b', 'other')]
+            rows = [(1, 3, 'a'), (1, 2, 'b'), (1, 2, 'c'), (2, 1, 'd')]
+            with bag_db(path, topics, rows), open_recording(path) as reader:
+                for original, expected in [(False, 'bca'), (True, 'abc')]:
+                    with self.subTest(insertion_order=original):
+                        result = messages(reader, ['/a'], insertion_order=original)
+                        self.assertEqual([r[-1] for r in result], list(expected))
                 with self.assertRaises(sqlite3.OperationalError):
                     reader.execute("DELETE FROM messages")
 
@@ -72,16 +68,19 @@ class TimingTests(unittest.TestCase):
 
     def test_missing_bad_layout_and_wrong_clock(self):
         t = Timeline()
-        for i, m in enumerate([msg(1000, 1000), msg(1000, 1000), msg(1000, math.nan),
-                               msg(1000, 5100, 5110), msg(1000, 1000, 1000)]):
-            if i == 0:
-                m.fields.clear()
-            if i == 1:
-                m.fields[0].offset = 2
-            t.add(CLOUD_TOPIC, i, m)
+        missing, invalid_offset = msg(1000, 1000), msg(1000, 1000)
+        missing.fields.clear()
+        invalid_offset.fields[0].offset = 2
+        cases = [
+            (missing, "timestamp_missing_or_ambiguous"),
+            (invalid_offset, "timestamp_layout"),
+            (msg(1000, math.nan), "timestamp_invalid_seconds"),
+            (msg(1000, 5100, 5110), "point_clock_mismatch"),
+            (msg(1000, 1000, 1000), "point_time_flat"),
+        ]
+        for i, (frame, _) in enumerate(cases):
+            t.add(CLOUD_TOPIC, i, frame)
         q = t.report()
         self.assertEqual(q["covered"], 0)
         self.assertFalse(q["sufficient"])
-        self.assertEqual([r["issues"][0] for r in q["cloud"]["frames"]],
-                         ["timestamp_missing_or_ambiguous", "timestamp_layout",
-                          "timestamp_invalid_seconds", "point_clock_mismatch", "point_time_flat"])
+        self.assertEqual([r["issues"][0] for r in q["cloud"]["frames"]], [issue for _, issue in cases])

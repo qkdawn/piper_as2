@@ -2,7 +2,6 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
 import json
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
 import walk
@@ -36,14 +35,15 @@ class OfflineMapTest(unittest.TestCase):
             walk.read_map(self.root)
 
     def test_allowlist(self):
-        self.assertEqual(walk.asset("/walk/../dashboard.py")[0], 404)
-        self.assertEqual(walk.asset("/walk")[0], 200)
+        for name in ("", "index.html"):
+            self.assertEqual(walk.asset("/walk/" + name)[0], 200)
+        for name in ("style.css", "data.js", "planner.js", "ui.js", "../dashboard.py"):
+            self.assertEqual(walk.asset("/walk/" + name)[0], 404)
 
     def test_export_is_self_contained(self):
         target = self.root / "planner.html"
         data = walk.page_data(self.root)
-        with patch.object(walk, "page_data", return_value=data):
-            walk.export(target)
+        walk.export(target, self.root)
         html = target.read_text(encoding="utf8")
         self.assertNotRegex(html, r"<script[^>]+src=|<link[^>]+href=")
         encoded = html.split('id="grid">', 1)[1].split("</script>", 1)[0]

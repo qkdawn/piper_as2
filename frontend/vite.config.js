@@ -8,7 +8,7 @@ export default defineConfig({
     host: '127.0.0.1',
     strictPort: true,
     proxy: {
-      '^/(api/|live/|rtc$|check$|disconnect$|snapshot$|status$|walk/data.json$|cloud$|pointcloud/viewer|as2/|sensors/[^?])': {
+      '^/(api/|diagnostics/|live/|rtc$|check$|disconnect$|snapshot$|status$|walk/data.json$|cloud$|pointcloud/viewer|as2/|sensors/[^?])': {
         target, changeOrigin: true, ws: true,
         configure(proxy) {
           // Preserve loopback origin checks for requests from other sites.

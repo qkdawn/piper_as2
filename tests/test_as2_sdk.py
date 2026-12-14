@@ -1,20 +1,12 @@
 """Exercise the actual SDK serializers and blocking wrappers, without a network."""
 import asyncio
 import inspect
-from pathlib import Path
-import sys
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
-try:
+from tests.as2_fixture import SPORT, AUDIO, FakeAS2, webrtc_imports
+
+with webrtc_imports():
     from as2_webrtc import AsyncAudioClient, AsyncSportClient, AudioClient, SportClient
-except ModuleNotFoundError as exc:
-    if exc.name not in {"unitree_webrtc_sdk", "unitree_webrtc_connect"}:
-        raise
-    raise unittest.SkipTest("Optional WebRTC packages not installed")
-
-
-from tests.as2_fixture import SPORT, AUDIO, FakeAS2
 
 
 class SDKTest(unittest.TestCase):

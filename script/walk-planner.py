@@ -23,7 +23,7 @@ def serve(port):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--export", type=Path)
     parser.add_argument("--serve", type=int)
     args = parser.parse_args()

@@ -1,20 +1,15 @@
 import asyncio
 import json
-import sys
 import time
 import unittest
-from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
-try:
+from tests.as2_fixture import webrtc_imports
+
+with webrtc_imports():
     from browser_driver import BrowserConnection
     from as2_webrtc import AsyncSportClient, SportClient
     from unitree_webrtc_sdk.core.channel import ChannelSubscriber
-except ModuleNotFoundError as exc:
-    if exc.name not in {"unitree_webrtc_sdk", "unitree_webrtc_connect"}:
-        raise
-    raise unittest.SkipTest("Optional Unitree SDK not installed")
 
 
 class BrowserDriverTests(unittest.TestCase):
@@ -46,9 +41,10 @@ class BrowserDriverTests(unittest.TestCase):
     def test_relay_rejects_stale_feedback(self):
         from browser_rtc import InputError, relay
         ws = AsyncMock()
-        ws.receive.return_value = {"type": "websocket.receive", "text": '{"time":0}'}
+        ws.receive.side_effect = [asyncio.TimeoutError, {"type": "websocket.receive", "text": '{"time":0}'}]
         with self.assertRaises(InputError):
             asyncio.run(relay(ws, self.conn, None))
+        ws.send_json.assert_not_awaited()
 
     def test_motion_does_not_backlog(self):
         sport = SportClient(self.conn)

@@ -1,4 +1,4 @@
-"""Loopback-only, read-only AS2 WebRTC dashboard (separate from DDS/control)."""
+"""LocalSTA signaling, connection checks and read-only workbench diagnostics."""
 
 import argparse
 import base64
@@ -102,8 +102,8 @@ def check_signaling(ip):
 class Session:
     connecting = False
 
-    def __init__(self):
-        self.lock = Lock()
+    def __init__(self, lock=None):
+        self.lock = lock if lock is not None else Lock()
         self.conn = self.sport = self.camera = None
 
     def close(self):
@@ -138,7 +138,9 @@ class Session:
 
 def connection_post(req):
     """Connection API after the hosting service has checked Host and Origin."""
-    session = req.app.state.server.session
+    server = req.app.state.server
+    session = server.diagnostics if req.url.path.startswith("/diagnostics/") else server.session
+    action = req.url.path.rsplit("/", 1)[1]
     try:
         payload = json_body(req)
         if not isinstance(payload, dict) or not all(isinstance(v, str) for v in payload.values()):
@@ -148,13 +150,13 @@ def connection_post(req):
     if not session.lock.acquire(blocking=False):
         return JSONResponse({"error": "连接正在处理，请稍后重试。"}, 409)
     try:
-        if req.url.path == "/check":
+        if action == "check":
             ip = robot_address(payload.get("target", "").strip(), payload.get("source", "").strip())
             check_signaling(ip)
             return JSONResponse({"ip": ip}, 200)
-        if req.url.path == "/disconnect":
+        if action == "disconnect":
             session.close()
-        elif req.url.path == "/snapshot":
+        elif action == "snapshot":
             if not session.conn or not session.conn.is_connected:
                 raise InputError("请先连接机械狗。")
             return Response(session.camera.frame(), media_type="image/jpeg")
@@ -170,9 +172,12 @@ def connection_post(req):
 def connection_routes():
     from browser_rtc import handle
     return [
+        WebSocketRoute("/diagnostics/rtc", handle),
         WebSocketRoute("/rtc", handle),
         Route("/rtc", lambda _: Response(status_code=403)),
-        *(Route(path, connection_post, methods=["POST"]) for path in ("/check", "/disconnect", "/status", "/snapshot")),
+        Route("/check", connection_post, methods=["POST"]),
+        *(Route(prefix + path, connection_post, methods=["POST"])
+          for prefix in ("", "/diagnostics") for path in ("/disconnect", "/status", "/snapshot")),
     ]
 
 
@@ -196,7 +201,7 @@ def main():
     os.environ["NO_PROXY"] = "*"
     with LocalServer(port, [Route("/", workspace), Route("/api/ui", diagnostics), *connection_routes()],
                      files=ASSETS, headers=PAGE_HEADERS | CONNECTION_HEADERS) as server:
-        server.session = Session()
+        server.session = server.diagnostics = Session()
         server.cleanup.callback(close_session, server.session)
         server.serve("AS2 LocalSTA:")
 

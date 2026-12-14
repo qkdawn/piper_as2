@@ -24,7 +24,10 @@ from starlette.routing import Route
 
 def ui_config(request):
     server = request.app.state.server
-    return JSONResponse(dict(entry="dashboard", ip=server.default_ip, source=server.source,
+    from webrtc_server import SERIAL
+    sn = os.getenv("UNITREE_SERIAL_NUMBER", "")
+    return JSONResponse(dict(entry="dashboard", sn=sn if SERIAL.fullmatch(sn) else "",
+                             discoveryIp=os.getenv("UNITREE_DISCOVERY_IP", server.source), ip=server.default_ip, source=server.source,
                              speeds=DRIVE_SPEEDS, poses=POSE_PROFILES, bindings=KEYS))
 
 
@@ -169,13 +172,16 @@ class Dashboard(Console):
 
     def configure(self, ip, source):
         from as2_live import LiveSession
-        from webrtc_server import close_session
+        from webrtc_server import Session, close_session
 
         super().configure()
         self.default_ip, self.source = ip, source
         self.simulation = Simulation()
         self.cleanup.callback(self.simulation.close)
         self.session = LiveSession()
+        # One connection reservation across the read-only and control sessions.
+        self.diagnostics = Session(self.session.lock)
+        self.cleanup.callback(close_session, self.diagnostics)
         self.cleanup.callback(close_session, self.session)
         self.control = Control("demo", lambda _: SimulatedSport())
         self.cleanup.callback(self.control.close)
@@ -185,16 +191,17 @@ class Dashboard(Console):
 def make_server(port, ip="", source=""):
     from webrtc_server import connection_routes
 
-    pages = ("/", "/simulation", "/lab", PAGE, "/real", POINTCLOUD_PAGE)
+    pages = ("/", "/simulation", "/lab", PAGE, "/real", "/diagnostics", POINTCLOUD_PAGE)
     routes = [
         *(Route(path, workspace) for path in pages),
         Route(SENSORS, lambda _: RedirectResponse(SENSORS + "/", 302)),
         Route(CAMERA_PAGE, lambda _: RedirectResponse("/real#live-camera", 302)),
-        *(Route(path, lambda _: RedirectResponse(SENSORS + "/?replay=latest#map", 302)) for path in ("/walk", "/walk/")),
+        *(Route(path, lambda _: RedirectResponse(SENSORS + "/?replay=latest#map/walk", 302)) for path in ("/walk", "/walk/")),
         Route("/walk/data.json", sensors),
         Route(POINTCLOUD_VIEWER, viewer),
         Route("/cloud", lambda r: cloud(r, r.app.state.server.sample, "demo/stairs", "demo", 1, '"demo"')),
         Route("/favicon.ico", lambda _: Response(status_code=204, media_type="image/x-icon")),
+        Route("/navigation", lambda _: RedirectResponse("/lab", 302)),
         Route("/api/ui", ui_config),
         Route("/api/status", lambda r: result(r.app.state.server.control.status())),
         Route("/api/overview", lambda _: JSONResponse(dict(recordings=recent_recordings(), sensors=SENSORS))),

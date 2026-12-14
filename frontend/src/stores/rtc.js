@@ -2,7 +2,10 @@ import {computed, onScopeDispose, shallowRef, triggerRef} from 'vue'
 import {defineStore} from 'pinia'
 
 // ICE and the media tracks belong to the tab. The control lease belongs to Drive.
-export const useRtc = defineStore('rtc', () => {
+export const useRtc = defineStore('rtc', () => session('/rtc'))
+export const useDiagnosticRtc = defineStore('diagnosticRtc', () => session('/diagnostics/rtc'))
+
+function session(endpoint) {
   const current = shallowRef(null)
   function connect(options = {}) {
     if (current.value) return Promise.reject(Error('请先断开当前连接'))
@@ -12,7 +15,7 @@ export const useRtc = defineStore('rtc', () => {
       channel.binaryType = 'arraybuffer'
       const audio = pc.addTransceiver('audio', {direction:'sendrecv'})
       pc.addTransceiver('video', {direction: 'recvonly'})
-      const ws = new WebSocket(new URL('/rtc', location.href).href.replace(/^http/, 'ws'))
+      const ws = new WebSocket(new URL(endpoint, location.href).href.replace(/^http/, 'ws'))
       const stream = new MediaStream()
       const listeners = new Map(), sdk = new Set()
       const timer = setTimeout(() => close('设备握手超时'), 30000)
@@ -176,4 +179,4 @@ export const useRtc = defineStore('rtc', () => {
       }
     }
   }
-})
+}

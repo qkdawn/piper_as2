@@ -142,9 +142,14 @@ class WebControlTests(LoopbackCase):
         self.assertEqual(self.control.jog("left", "start", "token-456")[0], 409)
         self.assertEqual(self.control.jog("left", "renew", "token-123")[0], 409)
         self.assertEqual(self.control.command("damp")[0], 409)
-        time.sleep(0.15)
+        # Miss two ticks deliberately. The watchdog must skip them, not send a burst.
+        with self.control._sdk:
+            time.sleep(2 * self.control.move_interval)
         self.assertEqual(self.control.jog("forward", "renew", "token-123")[0], 200)
         stopped = self.wait_for_stop()
+        moves = [at for method, _, at in self.sdk.calls if method == "Move"]
+        self.assertGreaterEqual(len(moves), 3)
+        self.assertGreaterEqual(moves[2] - moves[1], self.control.move_interval / 2)
         self.assertGreaterEqual(stopped - first_move, HOLD_SECONDS)
         self.assertLess(stopped - first_move, 0.85)
         self.assertEqual(self.control.jog("forward", "start", "token-123")[0], 409)
@@ -209,13 +214,7 @@ class WebControlTests(LoopbackCase):
     def test_http_guardrails_reject_unsafe_requests(self):
         self.serve(make_control_server(0))
         self.app.control = self.control
-        self.request("/api/status")
-        self.request("/api/status", Host="evil.test", expected=403)
-        self.request("/api/command/stand-up", expected=404)
-        self.request("/api/command/stand-up", {}, Origin="http://evil.test", expected=403)
-        self.request("/api/command/front-flip", {}, expected=404)
-        self.request("/api/command/stand-up?x=1", {}, expected=404)
-        self.request("/api/command/stand%2Dup", {}, expected=404)
+        self.assert_control_boundary()
         self.request("/api/jog/forward", {"phase": "tap", "token": "valid-token"}, expected=400,
                      **{"Content-Type": "text/plain"})
         self.request("/api/jog/forward", {"phase": "tap", "token": 123}, expected=400)

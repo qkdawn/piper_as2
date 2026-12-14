@@ -12,6 +12,9 @@ import platform from './styles/platform.css?url'
 import workspace from './styles/workspace.css?url'
 import mapping from './styles/mapping.css?url'
 import center from './styles/data-center.css?url'
+import diagnostics from './styles/webrtc.css?url'
+import sidebar from './styles/sidebar.css?url'
+import as2 from './styles/as2.css?url'
 import control from './styles/dashboard.css?url'
 
 const Physics = defineAsyncComponent(() => import('./pages/Physics.vue'))
@@ -25,14 +28,15 @@ const page = computed(() => {
   }
   return route.name === 'navigation' && route.query.mode === 'mujoco' ? 'physics' : route.name
 })
-const titles = {overview:'工作台', driving:'真机控制', navigation:'仿真实验', physics:'仿真实验',
+const titles = {diagnostics:'WebRTC 只读诊断', overview:'工作台', driving:'真机控制', navigation:'仿真实验', physics:'仿真实验',
   collect:'感知采集', map:'地图导航', replay:'数据中心', 'controls-page':'点云示例'}
 const title = computed(() => titles[page.value])
 useTitle(computed(() => title.value+' · Unitree AS2'))
 const active = computed(() => route.name === 'data' ? page.value :
-  ({overview:'/', driving:'/real'}[page.value] || '/simulation'))
+  ({diagnostics:'/real', overview:'/', driving:'/real'}[page.value] || '/simulation'))
 const styles = computed(() => [
-  {navigation:nav, physics:base, driving:drive, 'controls-page':control}[page.value] || base,
+  ...(page.value === 'diagnostics' ? [sidebar,as2,diagnostics] : []),
+  {diagnostics:control,navigation:nav, physics:base, driving:drive, 'controls-page':control}[page.value] || base,
   ...(page.value === 'physics' ? [physics] : []), platform, workspace,
   ...(route.name === 'data' ? [mapping, center] : []),
 ])
