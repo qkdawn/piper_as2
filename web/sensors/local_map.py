@@ -16,16 +16,17 @@ def encode_map(points):
     return ply_header(len(points)) + np.asarray(points, dtype="<f4").tobytes()
 
 
-def read_reference_map(folder, meta):
+def read_reference_map(folder, meta=None):
     """Only accept the binary XYZ layout produced by the offline mapping scripts."""
     raw = (folder / "map.ply").read_bytes()
-    if hashlib.sha256(raw).hexdigest() != meta["map_sha256"]:
+    if meta is not None and hashlib.sha256(raw).hexdigest() != meta["map_sha256"]:
         raise ValueError("reference map checksum mismatch")
-    count = meta["map_points"]
-    header = ply_header(count)
-    if not raw.startswith(header) or len(raw) != len(header) + 12 * count:
+    start = raw.find(b"end_header\n") + len(b"end_header\n")
+    count, extra = divmod(len(raw) - start, 12)
+    expected = meta["map_points"] if meta is not None else count
+    if extra or not count or count != expected or raw[:start] != ply_header(count):
         raise ValueError("invalid binary XYZ map")
-    return np.frombuffer(raw, dtype="<f4", offset=len(header)).reshape(-1, 3)
+    return np.frombuffer(raw, dtype="<f4", offset=start).reshape(-1, 3)
 
 
 @lru_cache(maxsize=1)

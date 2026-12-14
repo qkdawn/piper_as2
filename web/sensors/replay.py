@@ -35,17 +35,22 @@ def _message(db, row, topic, limit):
     return decode(ROBOT[topic], result[0])
 
 
+def scan_rows(db, limit=-1):
+    """Small scan index shared by map selection and thumbnails. Read just the CDR time prefix."""
+    return db.execute("""
+        SELECT m.timestamp, m.id, length(m.data), substr(m.data,1,12)
+        FROM messages m JOIN topics t ON t.id=m.topic_id
+        WHERE t.name=? AND t.type=? AND t.serialization_format='cdr' ORDER BY m.timestamp,m.id LIMIT ?
+    """, (CLOUD[2:], ros_name(ROBOT[CLOUD]), limit))
+
+
 def preview_cloud(name):
     """Read only the first scan without evicting a loaded replay."""
     for path in recording_paths(name, DATA):
         with open_recording(path) as db:
-            first = db.execute("""
-                SELECT m.id, length(m.data) FROM messages m JOIN topics t ON t.id=m.topic_id
-                WHERE t.name=? AND t.type=? AND t.serialization_format='cdr'
-                ORDER BY m.timestamp,m.id LIMIT 1
-            """, (CLOUD[2:], ros_name(ROBOT[CLOUD]))).fetchone()
-            if first and 0 < first[1] <= MAX_SCAN:
-                return cloud_values(_message(db, first[0], CLOUD, MAX_SCAN), 8000).tobytes()
+            first = scan_rows(db, limit=1).fetchone()
+            if first and 0 < first[2] <= MAX_SCAN:
+                return cloud_values(_message(db, first[1], CLOUD, MAX_SCAN), 8000).tobytes()
     return b""
 
 
