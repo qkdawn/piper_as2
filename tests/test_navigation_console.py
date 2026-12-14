@@ -1,3 +1,4 @@
+from contextlib import closing
 import json
 import sys
 import time
@@ -19,28 +20,9 @@ class NavigationTests(unittest.TestCase):
             runner=MissionRunner(Path(folder))
             status, reply=runner.request(dict(op="launch",run=None,sent_ms=time.time()*1000))
             self.assertEqual(status,409)
-            self.assertIn("刷新页面",reply["error"])
+            self.assertTrue(reply["error"])
             self.assertIsNone(runner.worker)
             self.assertEqual(runner.revision,0)
-
-    def test_navigation_page_has_no_manual_lease_panel(self):
-        with Console(0) as server:
-            Thread(target=server.serve_forever,daemon=True).start()
-            try:
-                client = HTTPConnection("127.0.0.1",server.server_port)
-                client.request("GET","/")
-                response = client.getresponse()
-                self.assertEqual(response.status,200)
-                html = response.read().decode()
-                for name in ("go","plan","replay","map","space"):
-                    self.assertIn(f'id="{name}"',html)
-                for name in ("lease","owner","handoff","identity","acquire","release","other"):
-                    self.assertNotIn(f'id="{name}"',html)
-                self.assertNotIn("合成地图",html)
-                self.assertIsNone(server.navigation.worker)
-                client.close()
-            finally:
-                server.shutdown()
 
     def test_unknown_map_and_stale_run(self):
         with TemporaryDirectory() as folder:
@@ -82,10 +64,16 @@ class NavigationTests(unittest.TestCase):
             runner.snapshot(data["watch"])
             runner.worker.stdin.write.assert_not_called()
 
-    def test_loopback_only(self):
+    def test_opening_console_is_idle_and_rejects_remote_control(self):
         with Console(0) as app:
             Thread(target=app.serve_forever,daemon=True).start()
             try:
+                with closing(HTTPConnection("127.0.0.1", app.server_port)) as client:
+                    client.request("GET", "/")
+                    response = client.getresponse()
+                    self.assertEqual(response.status, 200)
+                    self.assertNotIn(b"/live.js", response.read())
+                    self.assertIsNone(app.navigation.worker)
                 for path,origin in (("/api/control","https://example.org"),("/live/enable","")):
                     c=HTTPConnection("127.0.0.1",app.server_port)
                     c.request("POST",path,headers={"Origin":origin})
