@@ -1,0 +1,39 @@
+<article class="mapCard">
+    <div class="bar">
+      <h2>栅格地图</h2><small id="scale" v-text="scale"></small>
+      <button id="compare" :hidden="!comparison" :aria-pressed="ui.compare" @click="ui.compare=!ui.compare">定位对比</button>
+      <button id="zoom" :disabled="!example" @click="ui.full=!ui.full" v-text="ui.full?'放大路径':'查看全图'"></button>
+    </div>
+    <div class="mapArea">
+      <canvas title="点击选点，拖动设置朝向" id="map" aria-label="真实栅格地图，点击设置位置，拖动指定朝向"></canvas>
+      <div id="replay" :hidden="!ui.compare" v-text="comparison"></div>
+    </div>
+    <div class="legend" :class="{plain:!ui.inflate}"><span>障碍物</span><span>未知区域</span><span>膨胀区</span><span>可通行</span><span>规划路径</span></div>
+  </article>
+  <aside>
+    <article>
+      <div class="bar"><h2>路径规划</h2><span class="tag">离线</span></div>
+      <div class="content">
+        <button v-for="(name,id) in labels" :key="id" class="point" :id="id" :aria-pressed="ui.active===id" @click="ui.active=id">{{ name }} <output v-text="ui[id]"></output></button>
+        <label for="pad">单侧余量 <output id="margin" v-text="ui.pad+' cm'" ></output></label>
+        <input id="pad" type="range" min="0" max="15" v-model.number="ui.pad" aria-label="单侧余量厘米">
+        <div class="layers">
+          <label><input type="checkbox" id="inflate" v-model="ui.inflate">膨胀区域</label>
+          <label><input type="checkbox" id="shape" v-model="ui.shape">机体轮廓</label>
+        </div>
+        <div id="result" role="status" :class="{error:!count}">{{ count?'路径长度':ui.error }}<strong v-if="count">{{ ui.route.length.toFixed(2) }} m</strong></div>
+        <div class="row">
+          <button id="reset" @click="reset">恢复示例</button>
+          <button id="save" :disabled="!count" @click="save"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>导出路径</button>
+        </div>
+      </div>
+    </article>
+    <article>
+      <div class="bar"><h2>路径预览</h2><output id="motion" v-text="motion"></output></div>
+      <div class="content">
+        <label for="step">位姿 <output id="pose" v-text="ui.pose"></output></label>
+        <input id="step" type="range" min="0" :value="ui.step" :max="Math.max(0,count-1)" :disabled="ui.playing||count<2" @input="seek(+$event.target.value)" aria-label="路径检查">
+        <div class="row"><button id="stop" :disabled="!ui.state" @click="seek(0)">回到起点</button><button id="go" :disabled="count<2" @click="play" v-text="button"></button></div>
+      </div>
+    </article>
+  </aside>

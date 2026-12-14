@@ -3,6 +3,8 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $python = Join-Path $root '.venv-webrtc\Scripts\python.exe'
 if (!(Test-Path -LiteralPath $python)) { throw 'Missing .venv-webrtc.' }
+& node (Join-Path $PSScriptRoot 'build-ui.cjs')
+if ($LASTEXITCODE) { throw 'Vue build failed. Run python script/setup-dds.py --ui-only first.' }
 foreach ($port in 8765,8780) {
     $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, $port)
     try { $listener.Start() }

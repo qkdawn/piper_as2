@@ -1,0 +1,28 @@
+<form id="live-form" @submit.prevent="!connected && operate('connect')" autocomplete="off" :hidden="connected">
+  <label>IP / 序列号<input id="target" @input="panel.feedback = ''" :disabled="busy" required maxlength="64" spellcheck="false"></label>
+  <label>AES 密钥<input id="key" @input="$event.target.setCustomValidity('')" @invalid="$event.target.setCustomValidity('请输入 32 位十六进制密钥')" type="password" pattern="[a-fA-F0-9]{32}" autocomplete="off" :disabled="busy"></label>
+  <details id="source-details" :hidden="connected"><summary>网卡设置</summary>
+    <label>本机 IPv4<input id="source" :disabled="busy"></label>
+  </details>
+  <div class="connect-actions">
+    <button id="check" @click="operate('check')" type="button" :hidden="connected" :disabled="busy">{{ panel.pending === 'check' ? '检测中…' : '检测地址' }}</button>
+    <button id="connect" :hidden="connected" :disabled="busy">{{ panel.pending === 'connect' ? '连接中…' : '连接 AS2' }}</button>
+  </div>
+</form>
+<div class="live-actions" id="access-controls" :hidden="!connected">
+  <div class="control-consent">
+    <label id="consent-label" :hidden="!connected || !!panel.lease">
+      <input type="checkbox" id="consent" @change="panel.consent = $event.target.checked" :disabled="!ready || !!panel.lease || !!panel.pending">已确认周围安全且无其他控制端
+    </label>
+  </div>
+  <div class="access-row">
+    <span class="access-state">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0M12 14v3"/><path class="lock-bar" d="M16 7v3"/></svg>
+      <span id="permission" role="status">{{ !panel.lease ? '控制已锁定' : panel.current.paused ? '控制已保留 · 动作暂停'
+          : panel.current.seat_only ? '仅限退出坐姿' : '真机控制已启用' }}</span>
+    </span>
+    <button type="button" id="enable" @click="operate('enable')" :hidden="!connected" :disabled="!!panel.pending || (!panel.lease && (!ready || !panel.consent))">
+      {{ panel.lease ? '锁定控制' : panel.current.check_sit ? '授权退出坐姿' : '启用真机控制' }}
+    </button>
+  </div>
+</div>

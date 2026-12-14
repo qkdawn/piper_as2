@@ -10,32 +10,35 @@ export function capture(){
   const point=el('cloud'),camera=el('cameraPane'),robot=el('twin')
   const panes={cloud:point,camera,robot}
   const source=el('source')
-  const enlarge=tool('expand','放大画面',()=>{
-    const on=desk.classList.toggle('max-stage')
+  const view=Vue.ref('cloud'),expanded=Vue.ref(false)
+  const enlarge=tool('expand','放大画面',()=>{expanded.value=!expanded.value})
+  toolbar.append(enlarge)
+  const escape=e=>{if(e.key==='Escape'&&!dialog.open)expanded.value=false}
+  document.addEventListener('keydown',escape)
+  Vue.onScopeDispose(()=>document.removeEventListener('keydown',escape))
+  Vue.watchEffect(()=>{
+    const on=expanded.value
+    desk.classList.toggle('max-stage',on)
     enlarge.title=on?'退出放大':'放大画面'
     enlarge.setAttribute('aria-label',enlarge.title)
     enlarge.setAttribute('aria-pressed',String(on))
     enlarge.innerHTML=icon(on?'close':'expand')
   })
-  toolbar.append(enlarge)
-  document.addEventListener('keydown',e=>{
-    if(e.key==='Escape'&&!dialog.open&&desk.classList.contains('max-stage'))enlarge.click()
-  })
-  function view(key){
+  Vue.watchEffect(()=>{
+    const key=view.value
     for(const [name,pane] of Object.entries(panes))pane.hidden=key!==name
     for(const button of views)button.setAttribute('aria-pressed',String(button.dataset.view===key))
     options.hidden=key!=='cloud'
     desk.dataset.view=key
     if(key!=='camera')el('video').hidden=true
-  }
+  })
   for(const button of views){
-    button.onclick=()=>view(button.dataset.view)
+    button.onclick=()=>{view.value=button.dataset.view}
     button.insertAdjacentHTML('afterbegin',icon({cloud:'scan',camera:'cam',robot:'dog'}[button.dataset.view],16))
   }
-  view('cloud')
   source.addEventListener('change',()=>{
-    if(source.value==='rtc')view('camera')
-    else if(!camera.hidden)view('cloud')
+    if(source.value==='rtc')view.value='camera'
+    else if(!camera.hidden)view.value='cloud'
   })
   const title=el('inspectTitle')
   title.after(tool('close','关闭',()=>dialog.close()))
@@ -54,20 +57,13 @@ export function capture(){
   q('#inspections a').insertAdjacentHTML('beforeend',icon('next',15))
   desk.hidden=false
 
-  function recordButtons(recording,busy){
-    el('record').hidden=recording
-    el('record').disabled=busy||recording||!q('#recTopics input:checked')
-    el('finish').hidden=!recording
-    el('finish').disabled=busy||!recording
-  }
-  el('recTopics').onchange=()=>recordButtons(false,el('connect').disabled)
   return {
-    visible:key=>desk.dataset.view===key&&!document.hidden,
+    visible:key=>view.value===key&&!document.hidden,
     update(state,active,pc,busy){
       const rec=state.record||{},recording=!!rec.recording
       if(!desk.dataset.ready&&state.sources){
         desk.dataset.ready='1'
-        if(state.source==='rtc')view('camera')
+        if(state.source==='rtc')view.value='camera'
       }
       const imu=active.find(r=>r.topic.includes('lidar')&&r.topic.includes('imu'))||
         active.find(r=>r.sample?.imu_state?.accelerometer)
@@ -86,7 +82,9 @@ export function capture(){
       el('recStatus').hidden=!rec.dataset&&!rec.error
       if(rec.error&&!rec.dataset)text('recStatus',rec.error)
       el('connect').disabled=busy||recording||(!state.source&&(!source.value||source.selectedOptions[0]?.disabled))
-      recordButtons(recording,busy)
+      el('record').hidden=recording
+      el('finish').hidden=!recording
+      el('finish').disabled=busy||!recording
     }
   }
 }

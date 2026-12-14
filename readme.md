@@ -24,6 +24,12 @@ wsl.exe -d AS2-ROS2 --exec python3 ros2_ws/prepare.py --fetch
 wsl.exe -d AS2-ROS2 --exec bash ros2_ws/run-offline.sh check
 ```
 
+## 前端开发
+
+平台使用本地 Vue 3 运行时。新环境运行上面的 `python script/setup-dds.py` 会同时安装前端依赖。已有环境只升级界面时，运行 `python script/setup-dds.py --ui-only`，无需连接设备。统一启动和离线验收会调用 `node script/build-ui.cjs`，开发时修改模板后也可单独执行该命令再刷新页面。
+
+`script/build-ui.cjs` 将 HTML 模板预编译到 `.cache/`，浏览器无需访问 CDN 或动态编译代码。业务面板使用 Vue 组件，视频、WebRTC 和三维绘制保留原生对象，避免逐帧深度代理。离线规划器单独编译，导出的 HTML 包含运行时，可直接断网使用。
+
 ## 使用平台
 
 - [真机控制](http://127.0.0.1:8765/real)提供局域网 WebRTC、前置相机和控制权管理。连接前核对设备地址。可在本机 `.env` 配置 `UNITREE_ROBOT_IP` 和 `UNITREE_AES_KEY`，不要提交该文件。
@@ -68,7 +74,7 @@ FAST-LIO 在隔离回放中使用 PCL 的 5 cm 体素滤波，通过 `/map_save`
 - 3D 场景的 12 个关节角度由底盘速度、步态和逆运动学计算。碰撞来自平面底盘，足端接触力和腿部动力学不在这套导航模型内。
 - 「开始录制」保存本页最近一次轨迹，最多 1800 帧。停止运动后点击「本次回放」。刷新或离开页面会清空，内置「实录回放」独立保留。重置场景会重新启动仿真并定位，保留地图。
 
-仿真导航使用 Nav2 的 ComputePathToPose 和 FollowPath。数据中心的路径预览使用 ngraph.path 在浏览器本地搜索路径，保留 AS2 机身轮廓和转向扫掠检查。旧环境升级时重新运行 `python script/setup-dds.py` 安装前端依赖。离线查看地图无需启动 ROS 或取得真机控制权。两者不能互相替代现场安全验收。
+仿真导航使用 Nav2 的 ComputePathToPose 和 FollowPath。数据中心的路径预览使用 ngraph.path 在浏览器本地搜索路径，保留 AS2 机身轮廓和转向扫掠检查。离线查看地图无需启动 ROS 或取得真机控制权。两者不能互相替代现场安全验收。
 
 ## 离线验证
 

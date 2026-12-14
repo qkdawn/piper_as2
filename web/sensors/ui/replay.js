@@ -1,4 +1,4 @@
-import {icon,tool,sensorRequest as read} from '/workspace.js'
+import {SvgIcon,icon,tool,sensorRequest as read} from '/workspace.js'
 import {stamp,createLibrary} from './library.js'
 // A browser-local timeline. No connection, subscription or recording commands.
 const set = (selector,value) => {document.querySelector(selector).textContent=value}
@@ -43,28 +43,26 @@ function traces(canvas,events,duration){
   }
 }
 
+const {ref,watch,getCurrentScope,onScopeDispose}=Vue
 const walkPanel=document.getElementById('walkPanel')
 let maps
-function openMap(){
+function openMap(hash,scope){
   if(!maps){
-    maps=import('./mapping.js').then(module=>module.mount(walkPanel)).catch(()=>{
+    maps=import('./mapping.js').then(module=>module.mount(walkPanel,scope)).catch(()=>{
       walkPanel.textContent='地图工作区加载失败，请刷新'
       maps=null
     })
   }
-  maps.then(view=>{if(!walkPanel.hidden)view?.show(location.hash)})
+  maps.then(view=>{if(scope.active&&!walkPanel.hidden&&location.hash===hash)view?.show(hash)})
 }
 
 export function setupPlayback({el,browser}){
+  for(const control of el('transportBar').querySelectorAll('input,button'))control.disabled=true
+  el('elapsed').textContent='读取中…'
   const dialog=el('replayDiagnostics')
   dialog.querySelector('.ws-heading').append(tool('close','关闭话题详情',()=>dialog.close()))
   el('inspectPlayback').onclick=()=>{browser();dialog.showModal()}
   el('selectBag').insertAdjacentHTML('afterbegin',icon('data',17))
-  const prev=tool('prevFrame','上一帧'),next=tool('nextFrame','下一帧')
-  prev.id='previousScan';next.id='nextScan'
-  prev.disabled=next.disabled=true
-  el('play').before(prev)
-  el('play').after(next)
 }
 
 export function start(requested,ui){
@@ -73,8 +71,10 @@ export function start(requested,ui){
   const library=createLibrary(assets,read)
   el('collectData').insertAdjacentHTML('afterbegin',icon('scan',16))
   let started=false,player
-  function select(){
-    const map=location.hash==='#map'||location.hash.startsWith('#map/'),files=location.hash==='#library'
+  const scope=getCurrentScope(),route=ref(location.hash)
+  const select=()=>{route.value=location.hash}
+  watch(route,hash=>{
+    const map=hash==='#map'||hash.startsWith('#map/'),files=hash==='#library'
     panel.hidden=map||files
     assets.hidden=!files
     walkPanel.hidden=!map
@@ -95,25 +95,25 @@ export function start(requested,ui){
     if(!files)library.pause()
     document.body.classList.toggle('mapping',map)
     if(!map)maps?.then(view=>view?.pause())
-    if(map)openMap()
+    if(map)openMap(hash,scope)
     else if(files)library.show()
     else if(!started){
       started=true
-      loadRecording(requested,ui).then(value=>{player=value}).catch(e=>{
+      loadRecording(requested,ui,scope).then(value=>{player=value}).catch(e=>{
         txt('note',e.message)
         txt('origin','')
         txt('elapsed','无法预览')
       })
     }
-  }
+  },{immediate:true})
   el('showRecording').onclick=()=>{location.hash=''}
   el('showLibrary').onclick=()=>{location.hash='library'}
   el('showMap').onclick=()=>{location.hash='map'}
   window.addEventListener('hashchange',select)
-  select()
+  onScopeDispose(()=>window.removeEventListener('hashchange',select))
 }
 
-async function loadRecording(requested,{el,txt,fmt,num,setup,draw}){
+async function loadRecording(requested,{el,txt,fmt,num,setup,draw},scope){
   txt('origin','读取本机 rosbag2…')
   const records=await read('./library')
   if(!records.length){txt('origin','未找到本地数据');throw Error('本地还没有已完成的录包')}
@@ -144,15 +144,17 @@ async function loadRecording(requested,{el,txt,fmt,num,setup,draw}){
   el('imu').hidden=!imu
   const cursor=imu?traces(el('imu'),imu.events,duration):null
   if(!imu){el('imu').hidden=true;txt('imuSource','未录制雷达 IMU')}
-  const seek=el('seek'),play=el('play')
-  seek.max=duration;seek.step='any';seek.disabled=play.disabled=duration<=0
-  let ms=0,playing=duration>0&&!el('recordingPanel').hidden,last=performance.now()
+  const position=ref(0),running=ref(duration>0&&!el('recordingPanel').hidden)
+  function jump(ms){
+    running.value=false
+    position.value=ms
+  }
   const frames=pc?.events||imu?.events||[]
+  const speed=ref(1)
+  const elapsed=Vue.computed(()=>fmt(position.value/1000)+' / '+fmt(duration/1000)+' s')
   function step(forward){
-    const i=forward?countAt(frames,ms):countAt(frames,ms-.0001)-1
-    playing=false
-    ms=frames[Math.max(0,Math.min(frames.length-1,i))][0]
-    update()
+    const i=forward?countAt(frames,position.value):countAt(frames,position.value-.0001)-1
+    jump(frames[Math.max(0,Math.min(frames.length-1,i))][0])
   }
   el('previousScan').onclick=()=>step(false)
   el('nextScan').onclick=()=>step(true)
@@ -181,9 +183,9 @@ async function loadRecording(requested,{el,txt,fmt,num,setup,draw}){
     options.sort((a,b)=>a.priority-b.priority||a.at-b.at)
     for(const o of options)choices.add(new Option(o.label,o.at))
     choices.hidden=el('jump').hidden=!options.length
-    el('jump').onclick=()=>{playing=false;ms=Number(choices.value);update()}
+    el('jump').onclick=()=>jump(Number(choices.value))
   }
-  function update(){
+  function update(ms){
     for(const row of rows){
       const n=row.frames=countAt(row.events,ms)
       const event=row.events[n-1]
@@ -205,23 +207,23 @@ async function loadRecording(requested,{el,txt,fmt,num,setup,draw}){
       const a=imu.sample?.linear_acceleration
       txt('imuSource',a?['x','y','z'].map(k=>k.toUpperCase()+' '+fmt(a[k],3)).join('　　'):'等待首帧')
     }
-    el('previousScan').disabled=!frames.length||ms<=frames[0][0]
-    el('nextScan').disabled=!frames.length||ms>=frames.at(-1)[0]
-    seek.value=ms
-    txt('elapsed',fmt(ms/1000)+' / '+fmt(duration/1000)+' s')
-    txt('play',playing?'暂停':'播放')
-    play.dataset.playing=String(playing)
   }
-  play.onclick=()=>{playing=!playing;last=performance.now();update()}
-  seek.oninput=()=>{playing=false;ms=Number(seek.value);update()}
-  update()
-  setInterval(()=>{
-    if(playing){
-      const now=performance.now()
-      ms=(ms+(now-last)*Number(el('speed').value))%duration
-      last=now
-      update()
-    }
-  },60)
-  return {pause(){if(playing){playing=false;txt('play','播放');play.dataset.playing='false'}}}
+  scope.run(()=>{
+    const transport=Vue.createApp({components:{SvgIcon},render:AS2Views.transport,
+      setup:()=>({frames,position,duration,running,jump,step,speed,elapsed})})
+    transport.mount(el('transportBar'))
+    onScopeDispose(()=>transport.unmount())
+    watch(position,update,{immediate:true})
+    watch(running,(playing,_,cleanup)=>{
+      if(!playing)return
+      let last=performance.now()
+      const timer=setInterval(()=>{
+        const now=performance.now()
+        position.value=(position.value+(now-last)*speed.value)%duration
+        last=now
+      },60)
+      cleanup(()=>clearInterval(timer))
+    },{immediate:true})
+  })
+  return {pause(){running.value=false}}
 }

@@ -10,7 +10,11 @@ POINTCLOUD_VIEWER = "/pointcloud/viewer"
 CAMERA_PAGE = "/camera"
 HTML = "text/html; charset=utf-8"
 JAVASCRIPT = "text/javascript; charset=utf-8"
+UI_ASSETS = WEB_DIR.parent / ".cache/sensors/assets"
+VUE = {"/vue.js": (UI_ASSETS / "node_modules/vue/dist/vue.runtime.global.prod.js", JAVASCRIPT)}
+VIEWS = {"/views.js": (WEB_DIR.parent / ".cache/views.js", JAVASCRIPT)}
 ASSETS = {
+    **VUE, **VIEWS,
     "/assets/as2.css": ("as2.css", "text/css; charset=utf-8"),
     "/assets/sidebar.css": ("sidebar.css", "text/css; charset=utf-8"),
     "/assets/as2.js": ("as2.js", JAVASCRIPT),

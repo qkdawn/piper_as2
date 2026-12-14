@@ -2,21 +2,27 @@
 <div class="right capture-head" id="previewHead"><span id="link">未连接</span><button id="connect" disabled>连接</button></div>
 <!--MAIN-->
 <section id="taskDesk" hidden>
-  <div class="ws-heading"><h2>机载采集 · 无线建图</h2><strong id="taskPhase" role="status"></strong></div>
-  <p id="taskNote"></p>
+  <div class="ws-heading"><h2>机载采集 · 无线建图</h2><strong id="taskPhase" role="status" v-text="phaseLabel"></strong></div>
+  <p id="taskNote" v-text="note"></p>
   <div class="taskMetrics">
-    <div>已采集<b id="taskTime">—</b></div><div>点云帧数<b id="taskFrames">—</b></div>
-    <div>数据大小<b id="taskSize">—</b></div><div>地图点数<b id="taskFree">—</b></div>
+    <div>已采集<b id="taskTime" v-text="task.seconds==null?'—':Math.floor(task.seconds)+' / '+task.limit+' s'"></b></div>
+    <div>点云帧数<b id="taskFrames" v-text="task.frames??'—'"></b></div>
+    <div>数据大小<b id="taskSize" v-text="size(task.size)"></b></div>
+    <div>地图点数<b id="taskFree" v-text="task.points?.toLocaleString()??'—'"></b></div>
   </div>
-  <progress id="taskProgress" hidden max="1"></progress>
+  <progress id="taskProgress" :hidden="task.phase!=='syncing'" :value="task.size&&task.received?task.received/task.size:0" max="1"></progress>
   <div class="taskActions">
-    <button id="taskStart" disabled>开始采集</button><button id="taskStop" hidden>停止并建图</button>
-    <button id="browserLink" hidden>浏览器直连</button>
-    <button id="taskSync" hidden>同步到本机</button><a id="taskMap" hidden>查看地图</a><a id="taskConnect" href="{dashboard}/real" hidden>连接真机</a><a href="./?replay=latest#library">数据中心</a>
+    <button id="taskStart" :hidden="active" :disabled="!canStart" @click="send('start')">开始采集</button>
+    <button id="taskStop" :hidden="task.phase!=='recording'" :disabled="busy" @click="send('stop')">停止并建图</button>
+    <button id="browserLink" :hidden="!showLink" :disabled="opening||busy" @click="connect" v-text="browser?'断开浏览器连接':'浏览器直连'"></button>
+    <button id="taskSync" :hidden="task.phase!=='retry'" :disabled="busy" @click="send('sync')">同步到本机</button>
+    <a id="taskMap" :hidden="!task.id" :href="'./?replay=latest#map/'+task.id">查看地图</a>
+    <a id="taskConnect" :href="dashboard" :hidden="browser||opening||task.phase!=='offline'||waiting">连接真机</a>
+    <a href="./?replay=latest#library">数据中心</a>
   </div>
-  <small id="taskInfo"></small>
+  <small id="taskInfo" v-text="info"></small>
 </section>
-<div id="recordingPanel">
+<div id="recordingPanel" data-dashboard="{dashboard}/real">
 <div id="captureDesk" hidden>
   <div class="capture-tools">
     <div class="ws-switch" role="group" aria-label="采集画面">

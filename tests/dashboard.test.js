@@ -5,6 +5,10 @@ const fs = require('node:fs')
 const path = require('node:path')
 const vm = require('node:vm')
 
+const vue = new vm.Script(fs.readFileSync(path.join(__dirname, '../.cache/sensors/assets/node_modules/vue/dist/vue.runtime.global.prod.js'), 'utf8'))
+
+const views = new vm.Script(fs.readFileSync(path.join(__dirname, '../.cache/views.js'), 'utf8'))
+
 function camera(live = true) {
   const elements = {}, subscriptions = [], events = {}, saved = new Map()
   const timers = new Map(), requests = []
@@ -101,8 +105,16 @@ async function setup(real, telemetry = {}, clock = performance, sticks = null) {
   const timers = new Set()
   const make = () => ({
     value: '', dataset: {}, classList: {add(){}, remove(){}, toggle(){}, contains(){return false}},
-    append(){}, prepend(){}, setAttribute(){}, focus(){}, setPointerCapture(){}, closest(){return null},
-    addEventListener(name, fn){this['on' + name] = fn},
+    hidden:false, disabled:false, textContent:'', tagName:'DIV', namespaceURI:'',
+    append(){}, prepend(){}, setAttribute(k,v){if(k==='id') elements[v]=this}, removeAttribute(){}, focus(){},
+    insertBefore(child, next) {
+      child.parentNode = this
+      child.nextSibling = next
+      if (this.tail && !next) this.tail.nextSibling = child
+      if (!next) this.tail = child
+    },
+    removeChild(child){child.parentNode = null}, setPointerCapture(){}, closest(){return null},
+    addEventListener(name, fn){this['on' + name] = (event={target:this}) => fn(event)},
     querySelectorAll(){return buttons.filter(b => b.dataset.command)},
     replaceChildren(){}, click(){if (!this.disabled) this.onclick?.()},
     showModal(){this.open = true}, close(){this.open = false},
@@ -120,6 +132,7 @@ async function setup(real, telemetry = {}, clock = performance, sticks = null) {
   })
   const window = {addEventListener(key, fn) { (handlers[key] ??= []).push(fn) }}
   const document = {
+    createTextNode:make, createComment:make, createElementNS:make,
     createElement(tag) {
       const element = make()
       if (tag === 'button') buttons.push(element)
@@ -140,7 +153,7 @@ async function setup(real, telemetry = {}, clock = performance, sticks = null) {
   const ctx = vm.createContext({
     navigator:{getGamepads:()=>sticks?.pads || []}, queueMicrotask,
     requestAnimationFrame(fn){sticks.frame=fn;return 1},cancelAnimationFrame(){sticks.frame=null},
-    window, document, AbortSignal, AbortController, performance: clock, setInterval(){},
+    window, document, AbortSignal, AbortController, performance: clock, setInterval(){}, clearInterval(){},
     setTimeout(fn, delay){const timer = {fn,delay}; timers.add(timer); return timer},
     clearTimeout(timer){timers.delete(timer)},
     FormData: class { *[Symbol.iterator](){} },
@@ -157,6 +170,8 @@ async function setup(real, telemetry = {}, clock = performance, sticks = null) {
       return {ok: true, json: async () => data}
     },
   })
+  vue.runInContext(ctx)
+  views.runInContext(ctx)
   if (sticks) vm.runInContext(fs.readFileSync(path.join(__dirname,'../web/drive-sticks.js'),'utf8'),ctx)
   for (const file of real ? ['live.js','shortcuts.js','as2.js'] : ['as2.js']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../web', file), 'utf8'), ctx)

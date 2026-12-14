@@ -1,40 +1,10 @@
-import {icon,el,text as write} from '/workspace.js'
+import {SvgIcon,hideRecent,text} from '/workspace.js'
 const number=(n,suffix,places=0)=>Number.isFinite(n)?n.toFixed(places)+suffix:'—'
 const date=d=>new Date(d).toLocaleDateString('zh-CN',{timeZone:'Asia/Shanghai'})
 const time=d=>new Date(d).toLocaleTimeString('zh-CN',{hour12:false,timeZone:'Asia/Shanghai'})
 const modes={0:'阻尼',1:'趴下',2:'站立',3:'普通步态',4:'跑步步态',5:'攀爬步态',12:'恢复站立',13:'机身高度控制',15:'机身姿态控制',23:'坐姿'}
-const jointCells=[]
-for(const label of ['右前腿','左前腿','右后腿','左后腿']){
-  const group=document.createElement('div'),title=document.createElement('b')
-  title.textContent=label
-  group.append(title)
-  for(const part of ['髋','大腿','小腿']){
-    const row=document.createElement('div'),val=document.createElement('span')
-    row.append(part,val)
-    group.append(row)
-    jointCells.push(val)
-  }
-  el('legGrid').append(group)
-}
 
-let showModel
-function display(data){
-  const {connected,ip,mode,age_ms,rpy_deg,joints_rad}=data||{}
-  const angles=connected&&rpy_deg?.length===3&&rpy_deg.every(Number.isFinite)?rpy_deg:null
-  const joints=connected&&joints_rad?.length===12&&joints_rad.every(Number.isFinite)&&joints_rad.some(Boolean)?joints_rad:null
-  write('connection',!data?'服务不可用':connected?'已连接':'未连接')
-  el('connection').classList.toggle('online',!!connected)
-  write('address',ip||'—')
-  write('motionMode',mode==null?'—':modes[mode]||'FSM '+mode)
-  write('feedback',number(age_ms,' ms 前'))
-  for(const [i,id] of ['roll','pitch','yaw'].entries())write(id,number(angles?.[i],'°',2))
-  write('jointReading',joints?'12 / 12':'—')
-  write('mode',angles||joints?'实时数据':'模型预览')
-  write('angles',['横滚','俯仰','偏航'].map((k,i)=>k+' '+number(angles?.[i],'°',2)).join('　　 '))
-  document.querySelector('.legs').hidden=!joints
-  jointCells.forEach((cell,i)=>cell.textContent=number(joints?.[i]*180/Math.PI,'°',1))
-  showModel?.(angles,joints)
-}
+const {createApp, ref, shallowRef, computed, watchEffect, onMounted, onUnmounted} = Vue
 
 async function model(){
   const [{body},{posture},{Euler,Quaternion}]=await Promise.all([
@@ -43,7 +13,7 @@ async function model(){
   const previewJoints=posture({truth:[0,0,0],motion:{vx:0,vy:0,w:0,down:0,phase:0,hz:1}}).joints
   const render=body({previewJoints})
   let last
-  showModel=(angles,joints)=>{
+  return (angles,joints)=>{
     const key=JSON.stringify([angles,joints])
     if(last===key)return
     last=key
@@ -52,42 +22,72 @@ async function model(){
   }
 }
 
-let pending,timer
-async function poll(){
-  clearTimeout(timer)
-  pending?.abort()
-  if(document.hidden){display(null);return}
-  const request=pending=new AbortController()
-  const timeout=setTimeout(()=>request.abort(),1800)
-  let data=null
-  try{
-    const res=await fetch('/api/overview/live',{cache:'no-store',signal:request.signal})
-    if(res.ok)data=await res.json()
-  }catch{}finally{clearTimeout(timeout)}
-  if(request!==pending||document.hidden)return
-  display(data)
-  timer=setTimeout(poll,data?.connected?500:2000)
+function setup(){
+  const device=shallowRef(), visible=ref(!document.hidden), draw=shallowRef()
+  const recordings=shallowRef([]), empty=ref('')
+  const status=computed(()=>device.value===undefined?'—':!device.value?'服务不可用':device.value.connected?'已连接':'未连接')
+  const motionMode=computed(()=>{
+    const mode=device.value?.mode
+    return mode==null?'—':modes[mode]||'FSM '+mode
+  })
+  function vector(field,size){
+    return computed(()=>{
+      const v=device.value?.[field]
+      return device.value?.connected&&v?.length===size&&v.every(Number.isFinite)&&(size===3||v.some(Boolean))?v:null
+    })
+  }
+  const angles=vector('rpy_deg',3), joints=vector('joints_rad',12)
+  const update=()=>{visible.value=!document.hidden}
+  const controller=new AbortController()
+  onMounted(()=>{
+    document.addEventListener('visibilitychange',update)
+    recent(controller.signal).then(list=>{
+      recordings.value=list
+      empty.value='暂无录制'
+    }).catch(()=>{empty.value='录制列表暂不可用'})
+    model().then(render=>{draw.value=render}).catch(()=>text('robotMsg','模型暂不可用'))
+    watchEffect(()=>{
+      text('mode',angles.value||joints.value?'实时数据':'模型预览')
+      text('angles',['横滚','俯仰','偏航'].map((k,i)=>k+' '+number(angles.value?.[i],'°',2)).join('　　 '))
+      draw.value?.(angles.value,joints.value)
+    })
+  })
+  onUnmounted(()=>{
+    document.removeEventListener('visibilitychange',update)
+    controller.abort()
+  })
+  watchEffect(cleanup=>{
+    if(!visible.value){device.value=null;return}
+    const lifetime=new AbortController()
+    let timer
+    cleanup(()=>{clearTimeout(timer);lifetime.abort()})
+    async function poll(){
+      const signal=AbortSignal.any([lifetime.signal,AbortSignal.timeout(1800)])
+      let data=null
+      try{
+        const res=await fetch('/api/overview/live',{cache:'no-store',signal})
+        if(res.ok)data=await res.json()
+      }catch{}
+      if(lifetime.signal.aborted)return
+      device.value=data
+      timer=setTimeout(poll,data?.connected?500:2000)
+    }
+    poll()
+  })
+  return {device,status,motionMode,joints,angles,recordings,empty,hideRecent,number}
 }
 
-async function recent(){
-  const res=await fetch('/api/overview',{cache:'no-store'})
-  if(!res.ok)throw Error()
-  const {recordings,sensors}=await res.json()
-  if(!recordings.length)write('recentList','暂无录制')
-  for(const rec of recordings){
-    const iso=new Date(rec.created)
-    const link=document.createElement('a'),caption=document.createElement('small')
-    link.href=sensors+'/?replay='+encodeURIComponent(rec.name)
-    link.title=date(iso)+' '+time(iso)+' · '+rec.count+' 条消息'
-    link.className='asset-card scan'
-    link.innerHTML='<span>'+icon('scan',24)+'</span><div><b></b></div>'+icon('next',16)
-    link.querySelector('b').textContent=date(iso)+'  '+time(iso)
-    caption.textContent='录制数据 · '+number(rec.seconds,' s',2)
-    link.querySelector('div').append(caption)
-    el('recentList').append(link)
-  }
+async function recent(signal){
+  const response=await fetch('/api/overview',{cache:'no-store',signal})
+  if(!response.ok)throw Error()
+  const {recordings,sensors}=await response.json()
+  return recordings.map(({name,created,count,seconds})=>({
+    name,link:sensors+'/?replay='+encodeURIComponent(name),
+    label:date(created)+'  '+time(created), title:date(created)+' '+time(created)+' · '+count+' 条消息',
+    caption:'录制数据 · '+number(seconds,' s',2)
+  }))
 }
-recent().catch(()=>write('recentList','录制列表暂不可用'))
-model().then(poll).catch(()=>write('robotMsg','模型暂不可用'))
-document.addEventListener('visibilitychange',poll)
-poll()
+
+const app=createApp({setup,components:{SvgIcon},render:AS2Views.overview})
+app.mount('.main')
+window.addEventListener('pagehide',event=>{if(!event.persisted)app.unmount()})

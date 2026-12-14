@@ -1,0 +1,9 @@
+<button data-view="video" id="camera-heading" type="button" :aria-pressed="view === 'video'" @click="manual = 'video'">前置相机</button>
+<button data-view="model" type="button" :aria-pressed="view === 'model'" @click="manual = 'model'">三维姿态</button>
+<button data-view="split" type="button" :aria-pressed="view === 'split'" @click="manual = 'split'">分屏</button>
+<Teleport to="#hud">
+  <span>横滚 <b id="hud-roll">{{ angle(0) }}</b></span>
+  <span>俯仰 <b id="hud-pitch">{{ angle(1) }}</b></span>
+  <span>偏航 <b id="hud-yaw">{{ angle(2) }}</b></span>
+</Teleport>
+<Teleport to="#frame-age">{{ panel.current.age_ms == null ? '—' : panel.current.age_ms + ' ms' }}</Teleport>

@@ -1,7 +1,7 @@
 const el=id=>document.getElementById(id)
 
-export function teleop({available,act,drive,takeover,stop}){
-  const keys=new Set()
+export function teleop({available,act,drive,takeover,stop,signal}){
+  const keys=Vue.reactive(new Set())
   const buttons=[...document.querySelectorAll('[data-key]')]
   let queued=false,down=false
   const held=k=>Number(keys.has(k))
@@ -17,28 +17,28 @@ export function teleop({available,act,drive,takeover,stop}){
       const scale=rate/Math.max(1,Math.hypot(x,y))
       if(!await drive({vx:x*scale,vy:y*scale,wz:(held('Q')-held('E'))*rate*2,
         gait:el('gait').value,down})){
-        keys.clear();style()
+        keys.clear()
       }
     })
   }
-  function style(){
+  Vue.watchEffect(()=>{
     for(const b of buttons)b.classList.toggle('held',keys.has(b.dataset.key))
-  }
+  })
   function press(key){
     if(!available()||keys.has(key))return
     takeover()
     down=false
-    keys.add(key);style();flush()
+    keys.add(key);flush()
   }
   function release(key){
-    if(keys.delete(key)){style();flush()}
+    if(keys.delete(key))flush()
   }
   function clear(){
     if(!keys.size)return
-    keys.clear();style();flush()
+    keys.clear();flush()
   }
   function posture(value){
-    keys.clear();style();down=value;flush()
+    keys.clear();down=value;flush()
   }
   for(const b of buttons){
     b.onpointerdown=e=>{
@@ -58,11 +58,15 @@ export function teleop({available,act,drive,takeover,stop}){
     if(!key(e))return
     e.preventDefault()
     if(!e.repeat)press(key(e))
+  },{signal})
+  window.addEventListener('keyup',e=>release(key(e)),{signal})
+  window.addEventListener('blur',clear,{signal})
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)clear()},{signal})
+  Vue.watchEffect(cleanup=>{
+    if(!keys.size)return
+    const timer=setInterval(flush,130)
+    cleanup(()=>clearInterval(timer))
   })
-  window.addEventListener('keyup',e=>release(key(e)))
-  window.addEventListener('blur',clear)
-  document.addEventListener('visibilitychange',()=>{if(document.hidden)clear()})
-  setInterval(()=>{if(keys.size)flush()},130)
   el('stand').onclick=()=>posture(false)
   el('down').onclick=()=>posture(true)
   el('brake').onclick=()=>{clear();stop()}

@@ -7,18 +7,23 @@
 <template id="libraryTemplate">
   <div class="libraryTools">
     <div id="resourceTypes" role="group" aria-label="资源类型">
-      <button data-type="all" aria-pressed="true">全部<span></span></button>
-      <button data-type="bag" aria-pressed="false">录制数据<span></span></button>
-      <button data-type="map" aria-pressed="false">地图<span></span></button>
+      <button data-type="all" :aria-pressed="filter==='all'" @click="filter='all'">全部<span v-text="count('all')"></span></button>
+      <button data-type="bag" :aria-pressed="filter==='bag'" @click="filter='bag'">录制数据<span v-text="count('bag')"></span></button>
+      <button data-type="map" :aria-pressed="filter==='map'" @click="filter='map'">地图<span v-text="count('map')"></span></button>
     </div>
     <div class="libraryFilters">
-      <label class="librarySearch"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input type="search" id="resourceSearch" aria-label="搜索资源" placeholder="搜索名称或日期"></label>
-      <select id="resourceSort" aria-label="资源排序"><option value="recent">最新优先</option><option value="oldest">最早优先</option><option value="name">按名称</option></select>
-      <div class="ws-switch" id="resourceLayout" role="group" aria-label="显示方式"></div>
+      <label class="librarySearch"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input type="search" id="resourceSearch" v-model="query" aria-label="搜索资源" placeholder="搜索名称或日期"></label>
+      <select id="resourceSort" v-model="sort" aria-label="资源排序"><option value="recent">最新优先</option><option value="oldest">最早优先</option><option value="name">按名称</option></select>
+      <div class="ws-switch" id="resourceLayout" role="group" aria-label="显示方式">
+        <button v-for="[id,title] in layouts" :key="id" type="button" class="ws-tool" :data-layout="id" :aria-pressed="mode===id" :title="title" :aria-label="title" @click="mode=id"><svg-icon :name="id" :size="18"></svg-icon></button>
+      </div>
+      <button type="button" class="ws-tool" title="刷新资源" aria-label="刷新资源" :disabled="loading" @click="show"><svg-icon name="reset" :size="18"></svg-icon></button>
     </div>
   </div>
-  <div id="libraryStatus" role="status"></div>
-  <div id="resourceList"></div>
+  <div id="libraryStatus" role="status" v-text="notice"></div>
+  <div id="resourceList" :data-layout="mode">
+    <resource-card v-for="item in matches" :key="item.type+':'+item.name" :item="item"></resource-card>
+  </div>
 </template>
 <!--MAIN-->
 <div id="libraryPanel" hidden></div>
@@ -60,11 +65,13 @@
 </div>
     </aside>
     <div id="transportBar">
-<button id="play" disabled>播放</button>
-<output id="elapsed">读取中…</output>
-<input id="seek" type="range" min="0" step="1" value="0" disabled aria-label="回放进度">
-<select id="speed" aria-label="播放速度"><option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
-</div>
+      <button type="button" class="ws-tool" id="previousScan" title="上一帧" aria-label="上一帧" :disabled="!frames.length||position<=frames[0][0]" @click="step(false)"><svg-icon name="prevFrame" :size="18"></svg-icon></button>
+      <button id="play" :disabled="duration<=0" :data-playing="running" @click="running=!running" v-text="running?'暂停':'播放'"></button>
+      <button type="button" class="ws-tool" id="nextScan" title="下一帧" aria-label="下一帧" :disabled="!frames.length||position>=frames.at(-1)[0]" @click="step(true)"><svg-icon name="nextFrame" :size="18"></svg-icon></button>
+      <output id="elapsed" v-text="elapsed"></output>
+      <input id="seek" type="range" min="0" :max="duration" step="any" :value="position" :disabled="duration<=0" aria-label="回放进度" @input="jump(Number($event.target.value))">
+      <select id="speed" v-model.number="speed" aria-label="播放速度"><option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1">1×</option><option value="2">2×</option></select>
+    </div>
     <dialog class="ws-modal" id="replayDiagnostics" aria-labelledby="diagnosticTitle">
       <div class="ws-heading"><h2 id="diagnosticTitle">通信质量与话题</h2></div>
       {diagnostics}

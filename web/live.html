@@ -14,11 +14,7 @@
     </button>
   </div>
   <div class="drive-tools">
-    <div class="segments" role="group" aria-label="主视图">
-      <button data-view="video" id="camera-heading" type="button" aria-pressed="true">前置相机</button>
-      <button data-view="model" type="button" aria-pressed="false">三维姿态</button>
-      <button data-view="split" type="button" aria-pressed="false">分屏</button>
-    </div>
+    <div class="segments" id="drive-views" role="group" aria-label="主视图"></div>
     <div class="fill"></div>
     <button id="camera-toggle" type="button" hidden>关闭视频</button>
     <button class="icon-btn" type="button" id="hud-toggle" title="姿态读数" aria-label="姿态读数" aria-pressed="true">
@@ -45,7 +41,7 @@
         <svg viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 4v7h7"/></svg>
       </button>
     </div>
-    <div id="hud" hidden><span>横滚 <b id="hud-roll">—</b></span><span>俯仰 <b id="hud-pitch">—</b></span><span>偏航 <b id="hud-yaw">—</b></span></div>
+    <div id="hud" hidden></div>
     <div id="sticks" hidden>
       <div data-stick="0"><span></span><b>平移</b></div>
       <div data-stick="1"><span></span><b>转向</b></div>
@@ -53,31 +49,7 @@
     <div id="keyboard-tray">{keyboard}</div>
   </div>
   <div class="drive-side">
-    <section id="live" aria-label="真机连接">
-      <form id="live-form" autocomplete="off">
-    <label>IP / 序列号<input id="target" value="{ip}" required maxlength="64" spellcheck="false"></label>
-    <label>AES 密钥<input id="key" type="password" pattern="[a-fA-F0-9]{{32}}" autocomplete="off"></label>
-    <details id="source-details"><summary>网卡设置</summary>
-      <label>本机 IPv4<input id="source" value="{source}"></label>
-    </details>
-    <div class="connect-actions">
-      <button id="check" type="button">检测地址</button>
-      <button id="connect">连接 AS2</button>
-    </div>
-  </form>
-      <div class="live-actions" id="access-controls" hidden>
-    <div class="control-consent">
-      <label id="consent-label" hidden><input type="checkbox" id="consent" disabled>已确认周围安全且无其他控制端</label>
-    </div>
-    <div class="access-row">
-      <span class="access-state">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0M12 14v3"/><path class="lock-bar" d="M16 7v3"/></svg>
-        <span id="permission" role="status">控制已锁定</span>
-      </span>
-      <button type="button" id="enable" disabled hidden>启用真机控制</button>
-    </div>
-  </div>
-    </section>
+    <section id="live" aria-label="真机连接" data-ip="{ip}" data-source="{source}"></section>
     <div class="drive-pad-title">
       <h2>运动控制</h2>
       <button id="stick-toggle" class="icon-btn" type="button" aria-label="虚拟摇杆" title="虚拟摇杆" aria-pressed="false">
@@ -112,15 +84,15 @@
         <th scope="col"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m16 7-2.2 7L8 17l2-7Z"/></svg>偏航</th>
       </tr></thead>
       <tbody>
-        <tr><th scope="row">运动状态<small id="freshness"></small></th><td id="sport-roll"></td><td id="sport-pitch"></td><td id="sport-yaw"></td></tr>
-        <tr><th scope="row">底层 IMU<small id="low-age"></small></th><td id="low-roll"></td><td id="low-pitch"></td><td id="low-yaw"></td></tr>
+        <tr><th scope="row">运动状态<small id="freshness" v-text="age(data.age_ms)"></small></th><td id="sport-roll" v-text="degrees(data.state?.rpy_deg?.[0])"></td><td id="sport-pitch" v-text="degrees(data.state?.rpy_deg?.[1])"></td><td id="sport-yaw" v-text="degrees(data.state?.rpy_deg?.[2])"></td></tr>
+        <tr><th scope="row">底层 IMU<small id="low-age" v-text="low?.paused ? '已暂停' : age(low?.age_ms)"></small></th><td id="low-roll" v-text="degrees(valid ? low.rpy_deg?.[0] : null)"></td><td id="low-pitch" v-text="degrees(valid ? low.rpy_deg?.[1] : null)"></td><td id="low-yaw" v-text="degrees(valid ? low.rpy_deg?.[2] : null)"></td></tr>
       </tbody>
     </table>
     <dl class="telemetry-counts">
-      <div><dt>运动频率</dt><dd id="sport-rate">—</dd></div>
-      <div><dt id="low-source">底层频率</dt><dd id="low-rate">—</dd></div>
-      <div><dt>关节读数</dt><dd id="joint-count">—</dd></div>
-      <div><dt>近 60 秒中断</dt><dd id="sport-interruptions">—</dd></div>
+      <div><dt>运动频率</dt><dd id="sport-rate" v-text="panel.sportRate"></dd></div>
+      <div><dt id="low-source" title="WebRTC">底层频率</dt><dd id="low-rate" v-text="panel.lowRate"></dd></div>
+      <div><dt>关节读数</dt><dd id="joint-count" v-text="valid && low.joint_positions != null ? low.joint_positions + '/12' : '—'"></dd></div>
+      <div><dt>近 60 秒中断</dt><dd id="sport-interruptions" v-text="interruptions"></dd></div>
     </dl>
   </div>
     </details>

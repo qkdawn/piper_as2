@@ -43,8 +43,7 @@ def page(path, default_ip, source, *, physics=False):
               '<link rel="stylesheet" href="/assets/as2.css"><link rel="stylesheet" href="/dashboard.css">')
     if path == "/":
         title, kind = "工作台", "overview"
-        content = load("overview.html").format(twin=load("twin-panel.html"),
-                    data_url=SENSORS + "/?replay=latest#library", data_label="查看全部")
+        content = load("overview.html").replace("{twin}", load("twin-panel.html"))
         assets = '<link rel="stylesheet" href="/style.css"><script type="module" src="/overview.js"></script>'
 
     elif path == "/lab" or (path == "/simulation" and not physics):

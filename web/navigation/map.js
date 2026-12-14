@@ -169,8 +169,9 @@ export function chart(select,obstacle){
   canvas.onwheel=e=>{e.preventDefault();magnify(Math.exp(-e.deltaY*.001)) }
   el('fit').onclick=()=>{zoom=1;panX=panY=0;draw()}
   el('plus').onclick=()=>magnify(1.25);el('minus').onclick=()=>magnify(.8)
-  el('layers').onclick=()=>{const m=el('layerMenu');m.hidden=!m.hidden;el('layers').setAttribute('aria-expanded',!m.hidden)}
   el('layerMenu').onchange=draw
-  new ResizeObserver(draw).observe(canvas)
+  const observer=new ResizeObserver(draw)
+  observer.observe(canvas)
+  Vue.onScopeDispose(()=>{observer.disconnect();cache.clear()})
   return (s,goal)=>{state=s;target=goal;draw()}
 }

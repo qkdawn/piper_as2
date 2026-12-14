@@ -6,103 +6,96 @@ if(standalonePlanner){
 }
 
 function initPlanner(map,root){
-  const $=id=>root.getElementById(id), canvas=$("map"), ctx=canvas.getContext("2d");
-  const {width:w,height:h,resolution:r,pixels}=map, {body,angle,headings}=WalkPlan;
-  $("scale").textContent=r*100+" cm / 格";
+  const {width:w,height:h,resolution:r,pixels,replay}=map, {body,angle,headings}=WalkPlan;
   const example=map.version==="94b751297c79c6004d5a79c9e0dd1e6f95382db7851933f02f64084edac89abb";
-  let p, route, points, drag, view, full=!example, active;
-  let controller=null, frame=0, playing=false, previous=0, state=null;
-  const replay=map.replay;
+  const comparison=replay?"紫色候选 · 灰色轨迹 · 相差 "+(100*Math.hypot(...replay.xy.map((v,k)=>v-replay.prior[k]))).toFixed(1)+" cm":"";
+  let p,points,drag,view,controller,frame,previous;
+  const labels={start:"起点",goal:"终点"};
+  const ui=Vue.shallowReactive({route:{path:[]},pad:3,compare:false,inflate:true,shape:true,full:!example,
+    playing:false,state:null,step:0,error:"",failure:""});
+  const count=Vue.computed(()=>ui.route.path.length);
+  const button=Vue.computed(()=>ui.playing?"暂停":ui.state?.done?"重新播放":ui.state?"继续播放":"播放路径");
+  const motion=Vue.computed(()=>{
+    if(!ui.state)return ui.failure||(count.value>1?"待命":"—");
+    const label=ui.state.done?"已完成":ui.playing?"播放中":"暂停";
+    return label+" · "+ui.state.distance.toFixed(2)+" m";
+  });
+  const app=Vue.createApp({
+    render:WalkView,
+    setup(){
+      Vue.watch(()=>ui.pad,rebuild);
+      Vue.watch(()=>ui.inflate,()=>{paintGrid();draw()});
+      Vue.watch(()=>[ui.shape,ui.full,ui.compare],draw);
+      return {ui,scale:r*100+" cm / 格",example,comparison,labels,count,button,motion,play,reset,save,seek};
+    }
+  });
+  app.mount(root.getElementById("routePlanner"));
+  const canvas=root.getElementById("map"),ctx=canvas.getContext("2d");
   // Cache one pixel per source cell, then scale the grid without interpolation.
   const grid=document.createElement("canvas");
   grid.width=w;grid.height=h;
   function paintGrid(){
-    const bg=grid.getContext("2d"),inflate=$("inflate").checked;
-    root.querySelector(".legend").classList.toggle("plain",!inflate);
+    const bg=grid.getContext("2d"),inflate=ui.inflate;
     for(let i=0;i<pixels.length;i++){
       bg.fillStyle=pixels[i]===0?"#324963":pixels[i]===127?"#cdd9e6":
         !inflate?"#fff":p.count[i]?"#a0e2d7":"#f6d6a0";
       bg.fillRect(i%w,h-1-Math.floor(i/w),1,1);
     }
   }
-  if(replay){
-    const diff=Math.hypot(...replay.xy.map((v,k)=>v-replay.prior[k]));
-    $("compare").hidden=false;
-    $("replay").textContent="紫色候选 · 灰色轨迹 · 相差 "+(100*diff).toFixed(1)+" cm";
-    $("compare").onclick=()=>{
-      $("replay").hidden=!$("replay").hidden;
-      $("compare").setAttribute("aria-pressed",String(!$("replay").hidden));
-      draw();
-    };
-  }
-  function halt(){
-    playing=false;
+  function pause(){
+    ui.playing=false;
     cancelAnimationFrame(frame);
-    $("go").textContent=state?.done?"重新播放":state?"继续播放":"播放路径";
-    $("step").disabled=route.path.length<2;
   }
-  function rewind(){
-    halt();
-    controller=state=null;
-    $("step").value=0;
-    $("go").disabled=route.path.length<2;
-    $("go").textContent="播放路径";
-    $("stop").disabled=true;
-    $("motion").textContent=route.path.length>1?"待命":"—";
+  function seek(step){
+    pause();
+    controller=ui.state=null;
+    ui.failure="";
+    ui.step=step;
+    draw();
   }
   function animate(now){
-    if(!playing)return;
+    if(!ui.playing)return;
     let remaining=Math.min((now-previous)/1000,.1);
     previous=now;
-    while(remaining>0&&!state.done){
+    while(remaining>0&&!ui.state.done){
       const dt=Math.min(remaining,.02);
-      state=controller.tick(dt);
+      ui.state=controller.tick(dt);
       remaining-=dt;
     }
-    $("step").value=state.index;
-    $("motion").textContent=(state.done?"已完成":"播放中")+" · "+state.distance.toFixed(2)+" m";
-    if(state.done)halt();
+    ui.step=ui.state.index;
+    if(ui.state.done)pause();
     else frame=requestAnimationFrame(animate);
     draw();
   }
-  $("go").onclick=()=>{
-    if(playing){halt();$("motion").textContent="暂停 · "+state.distance.toFixed(2)+" m";return;}
-    if(!state||state.done){
-      try{controller=walkTracker(p,route.path);}
-      catch(err){rewind();$("motion").textContent=err.message;return;}
-      state=controller.snapshot();
+  function play(){
+    if(ui.playing)return pause();
+    if(!ui.state||ui.state.done){
+      try{controller=walkTracker(p,ui.route.path);}
+      catch(err){seek(0);ui.failure=err.message;return;}
+      ui.state=controller.snapshot();
     }
-    $("stop").disabled=false;
-    $("step").disabled=true;
-    $("go").textContent="暂停";
-    playing=true;previous=performance.now();
+    ui.playing=true;previous=performance.now();
     frame=requestAnimationFrame(animate);
-  };
-  $("stop").onclick=()=>{rewind();draw();};
-  function pause(){if(playing)$("go").click();}
-  document.addEventListener("visibilitychange",()=>{if(document.hidden)pause();});
-  function choose(key){
-    active=key;
-    for(const k of ["start","goal"]) $(k).setAttribute("aria-pressed",String(key===k));
   }
+  function visibility(){if(document.hidden)pause()}
   function rebuild(){
-    p=WalkPlan.create(map,+$("pad").value/100);
+    p=WalkPlan.create(map,ui.pad/100);
     paintGrid();
-    $("margin").textContent=$("pad").value+" cm";
     plan();
   }
   function reset(){
     points={start:{i:example?7044:-1,a:null},goal:{i:example?9847:-1,a:null}};
-    $("pad").value=3;
-    choose(example?"goal":"start");
-    rebuild();
+    ui.active=example?"goal":"start";
+    ui.full=!example;
+    if(ui.pad===3)rebuild();
+    else ui.pad=3;
   }
   function plan(){
     const {start,goal}=points;
     let error="";
     for(const k of ["start","goal"]){
       const {i,a}=points[k], name=k==="start"?"起点":"终点";
-      $(k).querySelector("output").textContent=i<0?"待选择":
+      ui[k]=i<0?"待选择":
         p.world(i).map(v=>v.toFixed(3)).join(", ")+" m"+(a===null?"":" · "+a*360/headings+"°");
       if(error) continue;
       if(i<0) error="请选择"+name;
@@ -110,22 +103,12 @@ function initPlanner(map,root){
       else if(!p.count[i]) error=name+"在膨胀区";
       else if(a!==null&&!p.fits(i,a)) error=name+"朝向受阻，请单击自动选朝向";
     }
-    route=error?{path:[]}:p.search(start.i,goal.i,start.a,goal.a);
-    const n=route.path.length;
-    $("result").textContent=n?"路径长度":error||"起终点不连通";
-    if(n){
-      const value=document.createElement("strong");
-      value.textContent=route.length.toFixed(2)+" m";
-      $("result").append(value);
-    }
-    $("result").className=n?"":"error";
-    $("save").disabled=!n;
-    $("step").disabled=n<2;
-    $("step").max=Math.max(0,n-1);
-    rewind();
-    draw();
+    ui.route=error?{path:[]}:p.search(start.i,goal.i,start.a,goal.a);
+    ui.error=error||"起终点不连通";
+    seek(0);
   }
   function draw(){
+    const {state,route,full}=ui;
     const W=canvas.clientWidth,H=canvas.clientHeight,d=devicePixelRatio;
     if(!W||!H)return;
     if(canvas.width!==Math.round(W*d)||canvas.height!==Math.round(H*d)){
@@ -137,14 +120,12 @@ function initPlanner(map,root){
     const s=full?Math.min((W-16)/w,(H-16)/h):Math.min(W/50,H/58);
     const ox=W/2-cx*s,oy=H/2+cy*s;
     view={ox,oy,s};
-    $("zoom").textContent=full?"放大路径":"查看全图";
-    $("zoom").disabled=!example;
     ctx.fillStyle="#e7edf5";ctx.fillRect(0,0,W,H);
     const screen=i=>[(i%w+.5)*s+ox,oy-(Math.floor(i/w)+.5)*s];
     ctx.imageSmoothingEnabled=false;
     ctx.drawImage(grid,ox,oy-h*s,w*s,h*s);
-    const path=route.path, j=+$("step").value, pose=path[j];
-    $("pose").textContent=pose?(j+1)+" / "+path.length+" · "+pose.a*360/headings+"°":"—";
+    const path=route.path, j=ui.step, pose=path[j];
+    ui.pose=pose?(j+1)+" / "+path.length+" · "+pose.a*360/headings+"°":"—";
     if(pose){
       ctx.beginPath();
       for(const v of path) ctx.lineTo(...screen(v.i));
@@ -154,7 +135,7 @@ function initPlanner(map,root){
       }
     }
     const project=xy=>[ox+(xy[0]-map.origin[0])*s/r,oy-(xy[1]-map.origin[1])*s/r];
-    if(replay&&!$("replay").hidden){
+    if(replay&&ui.compare){
       for(const [pt,color] of [[replay.prior,"#515669"],[replay.xy,"#882cbd"]]){
         const [x,y]=project(pt);
         ctx.beginPath();ctx.arc(x,y,5,0,Math.PI*2);
@@ -169,7 +150,7 @@ function initPlanner(map,root){
       ctx.beginPath();
       for(let k=0;k<=state.index;k++)ctx.lineTo(...screen(path[k].i));
       ctx.lineTo(...project(state.xy));ctx.strokeStyle="#007769";ctx.lineWidth=4;ctx.stroke();
-      $("pose").textContent=state.xy.map(v=>v.toFixed(2)).join(", ")+" · "+(state.yaw*180/Math.PI).toFixed(1)+"°";
+      ui.pose=state.xy.map(v=>v.toFixed(2)).join(", ")+" · "+(state.yaw*180/Math.PI).toFixed(1)+"°";
     }
     function outline(i,a){
       ctx.save();ctx.translate(...(i===null?project(state.xy):screen(i)));ctx.rotate(-a*angle);
@@ -186,7 +167,7 @@ function initPlanner(map,root){
       }
       ctx.restore();
     }
-    if($("shape").checked&&pose&&!drag) outline(state?null:pose.i,state?state.yaw/angle:pose.a);
+    if(ui.shape&&pose&&!drag) outline(state?null:pose.i,state?state.yaw/angle:pose.a);
     if(drag&&drag.a!==null) outline(drag.i,drag.a);
     for(const [k,color,label] of [["start","#06836e","起"],["goal","#cd541e","终"]]){
       if(points[k].i<0)continue;
@@ -208,7 +189,7 @@ function initPlanner(map,root){
     if(!e.isPrimary||e.button!==0)return;
     const {ox,oy,s}=view, i=p.cell(Math.floor((e.offsetX-ox)/s),Math.floor((oy-e.offsetY)/s));
     if(i<0)return;
-    if(playing)$("go").click();
+    pause();
     canvas.setPointerCapture(e.pointerId);
     drag={i,a:null,x:e.clientX,y:e.clientY,id:e.pointerId};
   };
@@ -224,18 +205,12 @@ function initPlanner(map,root){
     canvas.onpointermove(e);
     const {i,a}=drag;
     drag=null;
-    points[active]={i,a};
-    if(active==="start"&&p.poses(i,a).length)choose("goal");
+    points[ui.active]={i,a};
+    if(ui.active==="start"&&p.poses(i,a).length)ui.active="goal";
     plan();
   };
-  for(const k of ["start","goal"])$(k).onclick=()=>choose(k);
-  $("zoom").onclick=()=>{full=!full;draw();};
-  $("pad").oninput=rebuild;
-  $("step").oninput=()=>{const j=$("step").value;rewind();$("step").value=j;draw();};
-  $("inflate").oninput=()=>{paintGrid();draw();};
-  $("shape").oninput=draw;
-  $("reset").onclick=()=>{full=!example;reset();};
-  $("save").onclick=()=>{
+  function save(){
+    const route=ui.route;
     if(!route.path.length)return;
     const data={offline_only:true,map_sha256:map.version,frame:"map",resolution:r,origin:map.origin,
       body_m:body,margin_m:p.pad,length_m:route.length,poses:route.path.map(({xy,yaw})=>({xy_m:xy,yaw_rad:yaw}))};
@@ -247,7 +222,13 @@ function initPlanner(map,root){
   reset();
   const observer=new ResizeObserver(draw);
   observer.observe(canvas);
-  return {pause,dispose(){pause();observer.disconnect();}};
+  document.addEventListener("visibilitychange",visibility);
+  return {pause,dispose(){
+    pause();
+    observer.disconnect();
+    document.removeEventListener("visibilitychange",visibility);
+    app.unmount();
+  }};
 }
 // Top view in millimetres, nose along +X. Visual gait only, independent of collision geometry.
 function drawAS2(ctx, pixelsPerMetre, state, path){

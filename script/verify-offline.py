@@ -65,6 +65,7 @@ def verify():
         return browser_tests(args.ros, args.data_port)
     if args.replay_child:
         return replay()
+    run("node", "script/build-ui.cjs")
     python("webrtc", "-m", "unittest", "discover", "-s", "tests")
     for suite in ("test_as2_sensors", "test_body_capture", "test_sensor_mapping"):
         python("dds310", "-m", "unittest", "discover", "-s", "tests", "-p", suite + ".py")

@@ -6,6 +6,28 @@ offlineBrowser({
   port: process.argv[2] || 8875,
   allow: (method, path) => !path.startsWith('/live/') && (method !== 'POST' || path === '/api/simulation')
 }, async (p, base) => {
+  if(!process.argv.includes('--bench')){
+    const feedback={connected:true,ip:'192.168.1.96',mode:3,rpy_deg:[1,2,3],joints_rad:Array(12).fill(.2)}
+    await p.route('**/api/overview/live',route=>route.fulfill({json:feedback}))
+    await p.goto(base+'/?settings')
+    await p.locator('.preferences-modal').waitFor()
+    await p.getByLabel('隐藏最近工作').check()
+    assert.ok(await p.locator('.recent').isHidden())
+    await p.getByLabel('隐藏最近工作').uncheck()
+    await p.keyboard.press('Escape')
+    await p.locator('#robot canvas').waitFor()
+    await p.locator('#connection.online').waitFor()
+    assert.equal(await p.locator('#legGrid span').count(),12)
+    assert.equal(await p.innerText('#yaw'),'3.00°')
+    feedback.connected=false
+    await p.locator('.legs').waitFor({state:'hidden'})
+    assert.equal(await p.locator('#robot canvas').count(),1)
+    await p.click('#ws-toggle')
+    assert.equal(await p.getAttribute('#ws-toggle','aria-expanded'),'false')
+    await p.click('#ws-focus')
+    await p.keyboard.press('Escape')
+    assert.equal(await p.getAttribute('#ws-focus','aria-pressed'),'false')
+  }
   await p.goto(base+'/simulation')
   await p.locator('a[href="/simulation?mode=mujoco"]').click()
   const click=op=>p.locator('[data-op="'+op+'"]').click()

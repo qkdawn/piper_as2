@@ -99,10 +99,15 @@ offlineBrowser({
   await p.locator('#mapStart').waitFor()
   if(await p.locator('#mapChoice option[value="walk"]').count()){
     await p.goto(base+'/?replay=latest#map/walk')
-    await p.click('#mapPlan')
-    await p.locator('#mapDesk.planning').waitFor()
-    await p.click('#backMap')
-    await p.locator('#mapPlan').waitFor()
+    for(let i=0;i<2;i++){
+      await p.click('#mapPlan')
+      await p.locator('#mapDesk.planning').waitFor()
+      await p.locator('#routePlanner #inflate').uncheck()
+      assert.equal(await p.locator('#routePlanner .legend.plain').count(),1)
+      await p.click('#backMap')
+      await p.locator('#mapPlan').waitFor()
+      assert.equal(await p.locator('#routePlanner canvas').count(),0)
+    }
   }
 })
 

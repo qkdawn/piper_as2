@@ -1,4 +1,5 @@
 import test from 'node:test'
+import * as Vue from '../.cache/sensors/assets/node_modules/vue/index.mjs'
 import assert from 'node:assert/strict'
 import {teleop} from '../web/navigation/teleop.js'
 
@@ -7,14 +8,17 @@ test('manual takeover coalesces input while navigation is busy',async t=>{
   const button={dataset:{key:'W'},setPointerCapture(){},classList:{toggle(){}}}
   doc.querySelectorAll=()=>[button]
   doc.getElementById=id=>({value:id==='pace'?5:'walk'})
+  globalThis.Vue=Vue
+  const scope=Vue.effectScope()
   globalThis.window=win
   globalThis.document=doc
-  t.after(()=>{delete globalThis.window;delete globalThis.document})
+  t.after(()=>{scope.stop();delete globalThis.Vue;delete globalThis.window;delete globalThis.document})
   const tick=t.mock.method(globalThis,'setInterval',()=>{})
-  teleop({available:()=>true,act:task=>tasks.push(task),takeover(){},
-    drive:async value=>{moves.push(value);return true}})
+  scope.run(()=>teleop({available:()=>true,act:task=>tasks.push(task),takeover(){},
+    drive:async value=>{moves.push(value);return true}}))
   const press=()=>button.onpointerdown({button:0,pointerId:1})
   press()
+  await Vue.nextTick()
   tick.mock.calls[0].arguments[0]()
   assert.equal(tasks.length,1)
   await tasks.shift()()

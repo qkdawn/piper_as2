@@ -1,5 +1,5 @@
 import {positions} from './pcd.js'
-import {icon,tool,el as byId,text,sensorRequest} from '/workspace.js'
+import {SvgIcon,tool,el as byId,text,sensorRequest} from '/workspace.js'
 import * as T from './three.module.min.js'
 import {stage,dragView,groundGrid,orbit,pointLayer,trajectory} from './scene.js'
 
@@ -56,7 +56,9 @@ function renderer(){
   function reset(){tx=ty=0;controls.reset()}
   dragView(canvas,(dx,dy)=>{tx+=dx;ty+=dy;draw()},delta=>controls.zoom(Math.exp(delta)))
   byId('mapZoom').append(tool('plus','放大地图',()=>controls.zoom(.8)),tool('minus','缩小地图',()=>controls.zoom(1.25)),tool('reset','重置视角',reset))
-  new ResizeObserver(draw).observe(byId('mapViewport'))
+  const resize=new ResizeObserver(draw)
+  resize.observe(byId('mapViewport'))
+  Vue.onUnmounted(()=>{resize.disconnect();scene3d?.renderer.dispose()})
   const cut=byId('mapCut')
   const ceiling=new T.Plane(new T.Vector3(0,0,-1),1.6)
   cut.onclick=()=>{
@@ -114,249 +116,223 @@ function script(src){
 async function plan(grid){
   const host=byId('mapPlanner')
   const root=host.shadowRoot||host.attachShadow({mode:'open'})
-  const [html]=await Promise.all([
-    fetch('./walk/index.html').then(res=>res.text()),
+  await Promise.all([
     window.initPlanner||script('./walk/ui.js'),
     typeof WalkPlan==='undefined'&&script('./walk/planner.js')
   ])
   const style=document.createElement('link')
   style.rel='stylesheet';style.href='./walk/style.css'
-  root.replaceChildren(style,new DOMParser().parseFromString(html,'text/html').getElementById('routePlanner'))
+  const panel=document.createElement('main')
+  panel.id='routePlanner'
+  root.replaceChildren(style,panel)
   return window.initPlanner(grid,root)
 }
 
-export async function mount(host){
-  const html=await fetch('./mapping.html')
-  if(!html.ok)throw Error()
-  host.innerHTML=await html.text()
-  const view=renderer(),desk=byId('mapDesk')
-  const choice=byId('mapChoice'),bag=byId('mapBag'),source=byId('mapSource'),name=byId('mapName'),res=byId('mapResolution')
-  let mode='view',dim=2,job={phase:'idle'},catalog=[],bags=[],sensor={},grid,visible=false
-  let activeKey='',loaded='',pending='',error='',busy=false,planner,interval,sequence=0,reading=false
+const {createApp,computed,shallowReactive,toRefs,onMounted,onUnmounted,onScopeDispose}=Vue
+export function mount(host,scope){
+  if(!scope.active)return
+  const app=createApp({
+    components:{SvgIcon},
+    setup,render:AS2Views.mapping
+  })
+  scope.run(()=>onScopeDispose(()=>app.unmount()))
+  return app.mount(host)
+}
+
+function setup(_, {expose}){
+  const ui=shallowReactive({
+    mode:'view',dim:2,job:{phase:'idle'},catalog:[],bags:[],sensor:{},grid:null,hasCloud:false,
+    name:'',choice:'',source:'wifi',bag:'',resolution:.05,pending:null,error:'',busy:false
+  })
+  let view,planner,sequence=0,reading=false,activeKey='',loaded='',timer,visible=false
   const titles={view:'地图信息',live:'实时建图',offline:'离线建图'}
   const labels={running:'建图中',stopping:'结束中',ready:'待保存',saved:'已保存',error:'已中断'}
-  const own=()=>mode===job.mode&&job.phase!=='saved'
-  const locked=()=>['running','stopping','ready'].includes(job.phase)
-  const current=()=>mode==='view'?choice.value:own()&&job.frames?job.id:''
-  const fail=e=>{error=e.message||'服务未响应';render()}
-  function row(iconName,label,value){
-    const el=document.createElement('div'),b=document.createElement('b')
-    el.innerHTML=icon(iconName,16)
-    b.textContent=value
-    el.append(label,b)
-    return el
-  }
-  function render(){
-    const saved=catalog.find(m=>m.id===choice.value),data=mode==='view'?saved:own()?job:null
-    const running=own()&&['running','stopping'].includes(job.phase),ready=own()&&job.phase==='ready'
-    const other=locked()&&!own(),link=sensor.source
-    const cloud=sensor.rows?.find(r=>r.topic==='rt/utlidar/cloud_livox_mid360')
-    const dataset=bags.find(b=>b.name===bag.value)
-    const viewMode=mode==='view',pcd=viewMode&&saved?.mode==='pcd'
-    desk.querySelector('[data-dim="2"]').disabled=!!pcd
-    const hasCloud=pcd&&loaded&&activeKey===choice.value
-    for(const el of desk.querySelectorAll('[data-mode]'))el.setAttribute('aria-pressed',String(el.dataset.mode===mode))
-    for(const el of desk.querySelectorAll('[data-dim]'))el.setAttribute('aria-pressed',String(+el.dataset.dim===dim))
-    text('mapTitle',titles[mode])
-    show('mapLive',mode==='live');show('mapOffline',mode==='offline')
-    show('mapSaved',viewMode);show('mapSetup',!viewMode)
-    text('taskState',viewMode?other?'建图任务':'':own()?labels[job.phase]||'':'')
-    text('mapCaption',viewMode?saved?.name||'':name.value.trim()||titles[mode])
-    text('mapBadge',dim===2?'二维栅格':'三维点云')
-    const wait=pending?'加载地图…':running?'等待有效点云':viewMode?'暂无地图':mode==='live'?'等待实时建图':'等待离线建图'
-    text('mapEmpty',grid||hasCloud?'':wait)
-    text('mapSize',grid?(grid.width*grid.resolution).toFixed(2)+' × '+(grid.height*grid.resolution).toFixed(2)+' m　·　'+grid.resolution*100+' cm / 格':'')
-    show('mapCut',dim===3&&!!(grid||hasCloud))
-    show('trackKey',!!grid?.track?.length)
-    for(const option of source.options)option.disabled=!!sensor.sources&&!sensor.sources.includes(option.value)
-    if(link)source.value=link
-    if(!link&&source.selectedOptions[0]?.disabled)source.value=[...source.options].find(o=>!o.disabled)?.value||''
-    source.disabled=busy||!!link
-    text('mapConnect',link?'断开':'连接')
-    byId('mapConnect').disabled=busy||running||!!sensor.record?.recording||(!link&&!source.value)
-    text('mapLink',!link?'未连接':link==='rtc'?'WebRTC 不提供雷达点云':cloud&&!cloud.selected?'未订阅雷达点云':cloud?.fresh?'点云 '+Number(cloud.hz).toFixed(1)+' Hz':'等待雷达点云')
-    text('bagInfo',dataset?dataset.seconds.toFixed(2)+' s · '+fmt(dataset.count)+' 条消息':'暂无可选录包')
-    res.disabled=bag.disabled=busy||locked()
-    name.disabled=busy||other
-    show('mapStart',!viewMode&&!locked())
-    byId('mapStart').disabled=busy||(mode==='offline'?!dataset:!link||link==='rtc'||!cloud?.fresh)
-    show('mapEnd',running);text('mapEnd',mode==='live'?'结束建图':'停止处理')
-    byId('mapEnd').disabled=busy||job.phase==='stopping'
-    show('mapSave',ready);byId('mapSave').disabled=busy||!name.value.trim()
-    show('mapDiscard',ready);show('mapResume',other)
-    show('mapPlan',viewMode&&!!grid);show('mapExport',viewMode&&!!(grid||hasCloud))
-    text('mapExport',pcd?'下载 PCD':'导出地图')
-    const large=grid&&grid.width*grid.height>100000
-    byId('mapPlan').disabled=busy||!!large
-    byId('mapExport').href='./maps/export?id='+encodeURIComponent(choice.value)
-    const stats=[]
-    if(pcd){
-      stats.push(row('data','来源','Orin · FAST-LIO'))
-      if(hasCloud)stats.push(row('scan','点云数量',fmt(saved.points)))
+  const viewMode=computed(()=>ui.mode==='view')
+  const own=computed(()=>ui.mode===ui.job.mode&&ui.job.phase!=='saved')
+  const locked=computed(()=>['running','stopping','ready'].includes(ui.job.phase))
+  const other=computed(()=>locked.value&&!own.value)
+  const running=computed(()=>own.value&&['running','stopping'].includes(ui.job.phase))
+  const saved=computed(()=>ui.catalog.find(m=>m.id===ui.choice))
+  const pcd=computed(()=>viewMode.value&&saved.value?.mode==='pcd')
+  const dataset=computed(()=>ui.bags.find(b=>b.name===ui.bag))
+  const cloud=computed(()=>ui.sensor.rows?.find(r=>r.topic==='rt/utlidar/cloud_livox_mid360'))
+  const sources=computed(()=>['wifi','wired'].filter(x=>!ui.sensor.sources||ui.sensor.sources.includes(x)))
+  const canStart=computed(()=>!ui.busy&&(ui.mode==='offline'?!!dataset.value:
+    !!ui.sensor.source&&ui.sensor.source!=='rtc'&&!!cloud.value?.fresh))
+  const link=computed(()=>!ui.sensor.source?'未连接':ui.sensor.source==='rtc'?'WebRTC 不提供雷达点云':
+    cloud.value&&!cloud.value.selected?'未订阅雷达点云':cloud.value?.fresh?'点云 '+Number(cloud.value.hz).toFixed(1)+' Hz':'等待雷达点云')
+  const large=computed(()=>ui.grid&&ui.grid.width*ui.grid.height>100000)
+  const data=computed(()=>viewMode.value?saved.value:own.value?ui.job:null)
+  const message=computed(()=>{
+    const d=data.value
+    const gap=d?.total<d?.original?'雷达时间不连续，选用最长连续段 '+d.total+' 帧。':''
+    return ui.error||d?.message||(ui.mode==='live'&&ui.sensor.error)||
+      (large.value&&viewMode.value?'此图超过路径规划的 10 万格上限，可查看或导出。':gap)
+  })
+  const stats=computed(()=>{
+    const d=data.value,{grid}=ui,rows=[]
+    if(pcd.value){
+      rows.push(['data','来源','Orin · FAST-LIO'])
+      if(ui.hasCloud)rows.push(['scan','点云数量',fmt(d.points)])
     }
-    if(viewMode&&data?.source)stats.push(row('data','来源',data.mode==='offline'?data.source:({wifi:'无线 DDS',wired:'有线 DDS'})[data.source]))
-    if(!viewMode||data?.frames){
-      stats.push(row('layers','融合帧数',fmt(data?.frames||0)+(data?.original?' / '+data.original:'')))
-      stats.push(row('scan','点云数量',fmt(data?.points||0)))
+    if(viewMode.value&&d?.source)rows.push(['data','来源',d.mode==='offline'?d.source:({wifi:'无线 DDS',wired:'有线 DDS'})[d.source]])
+    if(!viewMode.value||d?.frames){
+      rows.push(['layers','融合帧数',fmt(d?.frames||0)+(d?.original?' / '+d.original:'')])
+      rows.push(['scan','点云数量',fmt(d?.points||0)])
     }
     if(grid){
-      stats.push(row('grid','已观测面积',((grid.cells.free+grid.cells.occupied)*grid.resolution**2).toFixed(2)+' m²'))
-      stats.push(row('map','栅格尺寸',grid.width+' × '+grid.height))
-      if(data?.rmse!=null)stats.push(row('pulse','末帧配准误差',(data.rmse*100).toFixed(1)+' cm'))
+      rows.push(['grid','已观测面积',((grid.cells.free+grid.cells.occupied)*grid.resolution**2).toFixed(2)+' m²'])
+      rows.push(['map','栅格尺寸',grid.width+' × '+grid.height])
+      if(d?.rmse!=null)rows.push(['pulse','末帧配准误差',(d.rmse*100).toFixed(1)+' cm'])
     }
-    if(data?.created)stats.push(row('clock','保存时间',date(data.created)))
-    byId('mapStats').replaceChildren(...stats)
-    const gap=data?.total<data?.original?'雷达时间不连续，选用最长连续段 '+data.total+' 帧。':''
-    text('mapMessage',error||data?.message||(mode==='live'&&sensor.error)||
-      (large&&viewMode?'此图超过路径规划的 10 万格上限，可查看或导出。':gap))
+    if(d?.created)rows.push(['clock','保存时间',date(d.created)])
+    return rows
+  })
+  const current=()=>viewMode.value?ui.choice:own.value&&ui.job.frames?ui.job.id:''
+  const fail=e=>{ui.error=e.message||'服务未响应'}
+  function dimension(dim){
+    ui.dim=dim;ui.pending=null;loaded='';ui.error=''
+    view.dimension(dim)
+    preview()
   }
-
   async function preview(){
     if(!visible)return
-    const id=current(),pcd=mode==='view'&&catalog.find(m=>m.id===id&&m.mode==='pcd')
-    if(pcd&&dim!==3){dim=3;view.dimension(3)}
-    const key=id+':'+(mode==='view'?0:job.frames)+':'+dim
+    const id=current()
+    if(pcd.value&&ui.dim!==3)return dimension(3)
+    const key=id+':'+(viewMode.value?0:ui.job.frames)+':'+ui.dim
     if(activeKey!==id){
-      activeKey=id;loaded='';grid=null;pending=''
+      activeKey=id;loaded='';ui.grid=null;ui.hasCloud=false;ui.pending=null
       view.setGrid(null)
     }
-    if(!id||pending||key===loaded){render();return}
-    const requestId=Symbol(key)
-    pending=requestId;render()
+    if(!id||ui.pending||key===loaded)return
+    const ticket=ui.pending=Symbol(key)
     const query='?id='+encodeURIComponent(id)
     try{
-      const [data,xyz]=await Promise.all([pcd?null:request('./maps/grid'+query),dim===3?request('./maps/cloud'+query):null])
-      if(pending!==requestId||current()!==id)return
-      if(pcd)pcd.points=xyz.length/3
-      grid=data
-      view.setGrid(data)
+      const [grid,xyz]=await Promise.all([pcd.value?null:request('./maps/grid'+query),ui.dim===3?request('./maps/cloud'+query):null])
+      if(ui.pending!==ticket||current()!==id)return
+      ui.grid=grid
+      view.setGrid(grid)
       if(xyz)view.renderCloud(xyz)
+      if(pcd.value){saved.value.points=xyz.length/3;ui.hasCloud=true}
       loaded=key
     }catch(e){
-      if(pending===requestId)error=e.message||'地图渲染失败'
+      if(ui.pending===ticket)fail(e)
     }finally{
-      if(pending===requestId)pending=''
-      render()
+      if(ui.pending===ticket)ui.pending=null
     }
   }
   function leavePlan(){
     planner?.dispose()
     planner=null
-    desk.classList.remove('planning')
+    byId('mapDesk').classList.remove('planning')
     show('mapPlanner',false);show('backMap',false)
   }
-  function options(select,items,value,caption){
-    select.replaceChildren(...items.map(x=>new Option(caption(x),value(x))))
-  }
-  async function refreshList(id,token){
-    const [maps,records]=await Promise.all([request('./maps/list'),request('./library')])
-    if(token!==sequence)return
-    const previous=bag.value
-    catalog=maps;bags=records
-    options(choice,maps,m=>m.id,m=>m.name)
-    if(maps.some(m=>m.id===id))choice.value=id
-    options(bag,bags,b=>b.name,b=>date(b.created))
-    if(records.some(b=>b.name===previous))bag.value=previous
+  function setSensor(state){
+    ui.sensor=state
+    if(state.source)ui.source=state.source
+    else if(!sources.value.includes(ui.source))ui.source=sources.value[0]||''
   }
   async function tick(){
-    if(!visible||busy||reading||document.hidden)return
+    if(!visible||ui.busy||reading||document.hidden)return
     reading=true
     const token=sequence
     try{
-      const [next,link]=await Promise.all([request('./maps/status'),mode==='live'?request('./state'):null])
-      if(token!==sequence||busy||!visible)return
-      if(mode==='view'&&loaded&&!pending&&next.phase===job.phase&&next.id===job.id)return
-      job=next
-      if(link)sensor=link
-      if(own()&&locked()){
-        res.value=String(job.resolution)
-        if(mode==='offline')bag.value=job.source
+      const [next,link]=await Promise.all([request('./maps/status'),ui.mode==='live'?request('./state'):null])
+      if(token!==sequence||ui.busy||!visible)return
+      if(viewMode.value&&loaded&&!ui.pending&&next.phase===ui.job.phase&&next.id===ui.job.id)return
+      ui.job=next
+      if(link)setSensor(link)
+      if(own.value&&locked.value){
+        ui.resolution=next.resolution
+        if(ui.mode==='offline')ui.bag=next.source
       }
       await preview()
     }catch(e){if(token===sequence)fail(e)}
     finally{reading=false}
   }
   async function action(op){
-    if(busy)return
-    busy=true;error='';sequence++;render()
+    if(ui.busy)return
+    ui.busy=true;ui.error=''
+    const token=++sequence
     try{
       if(op==='connect'){
-        sensor=await request(sensor.source?'./stop':'./start',sensor.source?{}:{source:source.value})
+        const state=await request(ui.sensor.source?'./stop':'./start',ui.sensor.source?{}:{source:ui.source})
+        if(token===sequence)setSensor(state)
       }else{
-        job=await request('./maps/action',{op,id:job.id,mode,dataset:bag.value,resolution:+res.value,name:name.value.trim()})
-        if(op==='save'){
-          location.hash='map/'+job.id
-          return
-        }
-        await preview()
+        const job=await request('./maps/action',{op,id:ui.job.id,mode:ui.mode,dataset:ui.bag,resolution:ui.resolution,name:ui.name.trim()})
+        if(token!==sequence)return
+        ui.job=job
+        if(op==='save')location.hash='map/'+job.id
+        else await preview()
       }
-    }catch(e){fail(e)}
-    finally{busy=false;render()}
+    }catch(e){if(token===sequence)fail(e)}
+    finally{ui.busy=false}
   }
-  for(const b of desk.querySelectorAll('[data-mode]')){
-    b.insertAdjacentHTML('afterbegin',icon(b.dataset.icon,16))
-    b.onclick=()=>{
-      leavePlan()
-      const next=b.dataset.mode
-      if(next!==mode)location.hash=next==='view'?'map':'map/'+next
-    }
+  function switchMode(mode){
+    leavePlan()
+    if(mode!==ui.mode)location.hash=mode==='view'?'map':'map/'+mode
   }
-  for(const b of desk.querySelectorAll('[data-dim]'))b.onclick=()=>{
-    dim=+b.dataset.dim;pending='';loaded='';error=''
-    view.dimension(dim);preview()
-  }
-  byId('mapConnect').onclick=()=>action('connect')
-  byId('mapStart').onclick=()=>action('start')
-  byId('mapEnd').onclick=()=>action('stop')
-  byId('mapSave').onclick=()=>action('save')
-  byId('mapDiscard').onclick=()=>{
+  function discard(){
     byId('dropDialog').returnValue=''
     byId('dropDialog').showModal()
   }
-  byId('dropDialog').onclose=e=>{if(e.target.returnValue==='drop')action('discard')}
-  byId('mapResume').onclick=()=>{location.hash='map/'+job.mode}
-  byId('mapPlan').onclick=async()=>{
-    if(!grid||busy)return
-    busy=true;render()
+  async function planRoute(){
+    if(!ui.grid||ui.busy)return
+    ui.busy=true
     try{
-      const planGrid=grid
-      const next=await plan(planGrid)
-      if(grid!==planGrid||!visible||mode!=='view'){next.dispose();return}
-      planner=next;desk.classList.add('planning');show('mapPlanner',true);show('backMap',true)
+      const grid=ui.grid
+      const next=await plan(grid)
+      if(ui.grid!==grid||!visible||!viewMode.value){next.dispose();return}
+      planner=next;byId('mapDesk').classList.add('planning');show('mapPlanner',true);show('backMap',true)
     }catch{fail(Error('规划器加载失败'))}
-    finally{busy=false;render()}
+    finally{ui.busy=false}
   }
-  byId('backMap').onclick=leavePlan
-  choice.onchange=()=>{location.hash='map/'+choice.value}
-  bag.onchange=()=>{error='';render()}
-  name.oninput=render
   function pause(){
-    visible=false;pending='';view.release()
-    planner?.pause();clearInterval(interval);sequence++
+    visible=false;ui.pending=null;view.release()
+    planner?.pause();clearInterval(timer);sequence++
   }
   async function showPage(hash){
     const [,target,dataset]=hash.split('/')
     const token=++sequence
-    leavePlan();visible=true;error='';pending='';loaded=''
-    show('mapPlan',false)
-    mode=['live','offline'].includes(target)?target:'view'
-    if(mode!=='view'&&job.phase==='saved'&&name.value===job.name)name.value=''
-    if(!name.value)name.value='室内地图 '+date(Date.now())
-    clearInterval(interval)
+    leavePlan();visible=true;loaded='';activeKey=''
+    Object.assign(ui,{error:'',pending:null,grid:null,hasCloud:false,mode:['live','offline'].includes(target)?target:'view'})
+    if(!viewMode.value&&ui.job.phase==='saved'&&ui.name===ui.job.name)ui.name=''
+    if(!ui.name)ui.name='室内地图 '+date(Date.now())
+    clearInterval(timer)
     try{
-      await refreshList(target||choice.value,token)
+      const [maps,records]=await Promise.all([request('./maps/list'),request('./library')])
       if(token!==sequence)return
-      if(mode==='offline'&&dataset&&!locked()){
-        bag.value=dataset
-        if(!bag.value)error='所选录包已不可用'
+      ui.catalog=maps;ui.bags=records
+      const id=target||ui.choice
+      ui.choice=maps.some(m=>m.id===id)?id:maps[0]?.id||''
+      if(!records.some(r=>r.name===ui.bag))ui.bag=records[0]?.name||''
+      if(ui.mode==='offline'&&dataset&&!locked.value){
+        ui.bag=records.some(r=>r.name===dataset)?dataset:''
+        if(!ui.bag)ui.error='所选录包已不可用'
       }
       byId('mapSide').scrollTop=0
       await tick()
       if(visible&&token===sequence)await preview()
-    }catch(e){fail(e)}
+    }catch(e){if(token===sequence)fail(e)}
     finally{
-      if(visible&&token===sequence)interval=setInterval(tick,650)
+      if(visible&&token===sequence)timer=setInterval(tick,650)
     }
   }
-  return {show:showPage,pause}
+  expose({show:showPage,pause})
+  onMounted(()=>{view=renderer()})
+  onUnmounted(()=>{pause();planner?.dispose()})
+  return {
+    ...toRefs(ui),viewMode,saved,pcd,stats,fmt,date,other,locked,running,sources,canStart,link,large,dataset,message,
+    dimension,action,discard,planRoute,switchMode,leavePlan,
+    title:computed(()=>titles[ui.mode]),ready:computed(()=>own.value&&ui.job.phase==='ready'),
+    status:computed(()=>viewMode.value?other.value?'建图任务':'':own.value?labels[ui.job.phase]||'':''),
+    empty:computed(()=>ui.grid||ui.hasCloud?'':ui.pending?'加载地图…':running.value?'等待有效点云':
+      viewMode.value?'暂无地图':ui.mode==='live'?'等待实时建图':'等待离线建图'),
+    dimensions:computed(()=>ui.grid?(ui.grid.width*ui.grid.resolution).toFixed(2)+' × '+
+      (ui.grid.height*ui.grid.resolution).toFixed(2)+' m　·　'+ui.grid.resolution*100+' cm / 格':''),
+    exportUrl:computed(()=>'./maps/export?id='+encodeURIComponent(ui.choice)),
+    selectMap:event=>{location.hash='map/'+event.target.value},
+    onDrop:event=>{if(event.target.returnValue==='drop')action('discard')},
+    resume:()=>{location.hash='map/'+ui.job.mode}
+  }
 }

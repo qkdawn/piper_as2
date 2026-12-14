@@ -1,11 +1,11 @@
 'use strict'
 
 // Shift shortcuts only exist on the real AS2 page. The server owns the key list.
-window.as2Shortcuts = ({live, request, showNotice, postureNames, render}) => {
+window.as2Shortcuts = ({live, request, showNotice, postureNames, control}) => {
   const el = id => document.getElementById('sdk-' + id)
   const bindings = JSON.parse(el('panel').dataset.bindings)
   const dialog = el('dialog'), form = el('form'), fields = el('fields')
-  const byCode = new Map(), buttons = new Map()
+  const {h, render, Fragment} = Vue
   const groups = [
     ['1234567890', '特殊步态、跳跃与控制设置'],
     ['QWERTYUIO', '互动动作与状态'],
@@ -22,58 +22,47 @@ window.as2Shortcuts = ({live, request, showNotice, postureNames, render}) => {
     SwitchJoystick: '关闭会屏蔽物理及虚拟摇杆输入。开启前请确认摇杆回中，无人操作遥控器。',
     SetOfflineVoiceEnable: '开启后可能响应附近的语音指令。请确认现场安全，设置会保留到下次开机。',
   }
-  let state, pending = '', draft = null
-  // The driving workspace exposes the same shortcuts in its expandable panel.
-  for (const [letters, title] of groups) {
-    const row = document.createElement('div'), group = document.createElement('div')
-    const heading = document.createElement('h3')
-    row.className = 'sdk-row'
-    group.className = 'sdk-group'
-    heading.textContent = title
-    for (const [method, [key, name, kind]] of Object.entries(bindings)) {
-      if (!letters.includes(key)) continue
-      const code = (/\d/.test(key) ? 'Digit' : 'Key') + key
-      const button = document.createElement('button'), cap = document.createElement('kbd')
-      const label = document.createElement('span')
-      button.type = 'button'
-      button.disabled = true
-      button.className = 'sdk-key'
-      button.dataset.kind = kind
-      button.dataset.sdk = method
-      button.setAttribute('aria-keyshortcuts', 'Shift+' + key)
-      cap.textContent = 'Shift + ' + key
-      label.textContent = name
-      button.append(cap, label)
-      button.onclick = () => choose(method)
-      byCode.set(code, button)
-      buttons.set(method, {button, label})
-      group.append(button)
+  const operation = Vue.shallowReactive({pending:'', draft:null})
+  const byCode = new Map()
+  const rows = groups.map(([letters, title]) => {
+    const methods = Object.keys(bindings).filter(method => letters.includes(bindings[method][0]))
+    for (const method of methods) {
+      const key = bindings[method][0]
+      byCode.set((/\d/.test(key) ? 'Digit' : 'Key') + key, method)
     }
-    row.append(heading, group)
-    el('rows').append(row)
+    return {title, methods}
+  })
+  const modeId = Vue.computed(() => control.result.state?.fsm_id)
+  const blocked = Vue.computed(() => Boolean(control.input || control.busy || control.stopping || live.stopping || operation.pending))
+  function shortcut(method) {
+    const [key, name, kind, mode] = bindings[method]
+    const unsupported = live.unsupportedKeys.includes(method)
+    const busy = operation.pending === method || live.runningKey === method
+    const disabled = !live.enabled || unsupported || !live.shortcuts.includes(method) ||
+      (method !== 'PlayStop' && blocked.value) || busy
+    const label = kind === 'stance' && modeId.value === mode ? '退出' + name : name
+    return {key, kind, label, unsupported, busy, disabled}
   }
-
-  function update(next, blocked) {
-    state = next
-    for (const [method, {button, label}] of buttons) {
-      const [, name, kind, mode] = bindings[method]
-      const unsupported = live.unsupportedKeys.includes(method)
-      const leaving = kind === 'stance' && state?.fsm_id === mode
-      const busy = pending === method || live.runningKey === method
-      button.disabled = !live.enabled || unsupported || !live.shortcuts.includes(method) ||
-        (method !== 'PlayStop' && (blocked || Boolean(pending))) || busy
-      button.dataset.blocked = String(unsupported)
-      button.setAttribute('aria-busy', String(busy))
-      const text = leaving ? '退出' + name : name
-      if (label.textContent !== text) label.textContent = text
-      button.title = method + '()' + (unsupported ? ' · 设备未实现' :
-        kind === 'flip' ? ' · WebRTC 支持待确认' : '')
-    }
-    if (draft && (buttons.get(draft.method).button.disabled || draft.mode !== state?.fsm_id)) cancel()
+  function button(method) {
+    const {key, kind, label, unsupported, busy, disabled} = shortcut(method)
+    return h('button', {
+      key:method, type:'button', class:'sdk-key', disabled, onClick:() => choose(method),
+      'data-kind':kind, 'data-sdk':method, 'data-blocked':String(unsupported),
+      'aria-keyshortcuts':'Shift+' + key, 'aria-busy':String(busy),
+      title:method + '()' + (unsupported ? ' · 设备未实现' : kind === 'flip' ? ' · WebRTC 支持待确认' : ''),
+    }, [h('kbd', 'Shift + ' + key), h('span', label)])
   }
+  const ShortcutPanel = () => h(Fragment, rows.map(({title, methods}) =>
+    h('div', {class:'sdk-row'}, [h('h3', title), h('div', {class:'sdk-group'}, methods.map(button))])))
+  render(h(ShortcutPanel), el('rows'))
+  Vue.onScopeDispose(() => render(null, el('rows')))
+  Vue.watchSyncEffect(() => {
+    const {draft} = operation
+    if (draft && (shortcut(draft.method).disabled || draft.mode !== modeId.value)) cancel()
+  })
 
   function cancel() {
-    draft = null
+    operation.draft = null
     if (dialog.open) dialog.close()
   }
 
@@ -95,20 +84,20 @@ window.as2Shortcuts = ({live, request, showNotice, postureNames, render}) => {
   }
 
   function choose(method) {
-    const {button, label} = buttons.get(method)
-    if (draft || button.disabled || document.hidden || !document.hasFocus()) return
+    const {disabled, label} = shortcut(method)
+    if (operation.draft || disabled || document.hidden || !document.hasFocus()) return
     const [key, , kind, mode] = bindings[method]
     if (kind === 'read' || kind === 'stop') return send(method, {})
     fields.replaceChildren()
     el('error').textContent = ''
-    el('title').textContent = label.textContent
+    el('title').textContent = label
     el('method').textContent = 'Shift + ' + key + '  ·  ' + method
     el('description').textContent = instructions[method] || instructions[kind] || ''
     const moving = ['stance', 'jump', 'flip', 'gesture'].includes(kind)
     dialog.dataset.motion = String(moving)
-    el('apply').textContent = moving ? '确认' + label.textContent : '确认发送'
+    el('apply').textContent = moving ? '确认' + label : '确认发送'
     const args = {}
-    if (kind === 'stance') args.enter = state?.fsm_id !== mode
+    if (kind === 'stance') args.enter = modeId.value !== mode
     if (kind === 'volume') field('volume', '音量', 'number', {min: 0, max: 100, step: 1})
     if (kind === 'speech') {
       field('text', '朗读内容', 'text', {maxLength: 200})
@@ -139,7 +128,7 @@ window.as2Shortcuts = ({live, request, showNotice, postureNames, render}) => {
       el('description').textContent = file.name
     }
     if (moving) field('safe', '我已确认现场条件，允许本次动作', 'checkbox')
-    draft = {method, args, mode: state?.fsm_id}
+    operation.draft = {method, args, mode: modeId.value}
     dialog.showModal()
   }
 
@@ -154,7 +143,7 @@ window.as2Shortcuts = ({live, request, showNotice, postureNames, render}) => {
 
   form.onsubmit = async event => {
     event.preventDefault()
-    const selected = draft
+    const selected = operation.draft
     if (!selected || el('apply').disabled) return
     const {method, args} = selected
     el('apply').disabled = true
@@ -165,11 +154,11 @@ window.as2Shortcuts = ({live, request, showNotice, postureNames, render}) => {
       }
       if (method === 'SetWakeupName' && !args.cn && !args.en) throw Error('请至少填写一个唤醒词。')
       const payload = method === 'PlayStream' ? await pcm(el('file').files[0]) : args
-      if (selected !== draft || !document.hasFocus() || buttons.get(method).button.disabled) return
+      if (selected !== operation.draft || !document.hasFocus() || shortcut(method).disabled) return
       cancel()
       send(method, payload)
     } catch (error) {
-      if (draft === selected) el('error').textContent = error.message || '无法读取音频'
+      if (operation.draft === selected) el('error').textContent = error.message || '无法读取音频'
     } finally {
       el('apply').disabled = false
     }
@@ -195,7 +184,7 @@ window.as2Shortcuts = ({live, request, showNotice, postureNames, render}) => {
 
   let audioEpoch = 0
   async function send(method, data) {
-    const label = buttons.get(method).label.textContent
+    const label = shortcut(method).label
     const stream = method === 'PlayStream'
     const rtc = window.as2RTC
     const session = stream && rtc.stream
@@ -205,9 +194,8 @@ window.as2Shortcuts = ({live, request, showNotice, postureNames, render}) => {
       rtc.stopAudio()
     }
     const epoch = audioEpoch
-    if (method !== 'PlayStop') pending = method
+    if (method !== 'PlayStop') operation.pending = method
     el('result').textContent = label + ' · 等待回执'
-    render()
     try {
       const {response, result} = await request('/api/shortcut/' + method, {
         method: 'POST', headers, body: JSON.stringify(stream ? {samples:data.length} : data),
@@ -220,18 +208,17 @@ window.as2Shortcuts = ({live, request, showNotice, postureNames, render}) => {
     } catch {
       el('result').textContent = label + ' · 未收到回执，请核对设备状态'
     } finally {
-      if (pending === method) pending = ''
+      if (operation.pending === method) operation.pending = ''
       showNotice(el('result').textContent)
       await live.poll()
-      render()
     }
   }
 
   return {
-    update, cancel,
-    get editing() { return Boolean(draft) },
-    get pending() { return Boolean(pending) },
+    cancel,
+    get editing() { return Boolean(operation.draft) },
+    get pending() { return Boolean(operation.pending) },
     has: code => byCode.has(code),
-    press: code => byCode.get(code)?.click(),
+    press: code => choose(byCode.get(code)),
   }
 }

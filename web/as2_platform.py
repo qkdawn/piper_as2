@@ -4,6 +4,7 @@ from functools import lru_cache
 import gzip
 from pathlib import Path
 from urllib.parse import parse_qs
+from as2_page import VUE, VIEWS
 from sensors.bags import catalog, data_root
 
 WEB = Path(__file__).resolve().parent
@@ -20,7 +21,7 @@ def assets(folder, names, prefix="/"):
     return {prefix + name: (folder / name, MIME[Path(name).suffix] + "; charset=utf-8") for name in names.split()}
 
 
-TWIN = assets(UI, "as2/rig.json as2/LICENSE twin.js scene.js") | assets(
+TWIN = VUE | VIEWS | assets(UI, "as2/rig.json as2/LICENSE twin.js scene.js") | assets(
     THREE, "three.module.min.js three.core.min.js")
 WORKSPACE = TWIN | assets(WEB, "workspace.css workspace.js platform.css") | assets(UI, "style.css")
 NAV_FILES = "app.js map.js world.js gait.js teleop.js style.css"

@@ -4,7 +4,7 @@ import {stage,groundGrid,orbit,trajectory,vertices} from '/scene.js'
 import {loadRig} from '/twin.js'
 
 export async function world(){
-  const {dom,canvas,scene,camera,draw:render}=stage('world',{fov:41,near:.025,far:80,pixels:1.4,bg:0xdce7f2})
+  const {dom,canvas,scene,camera,renderer,draw:render}=stage('world',{fov:41,near:.025,far:80,pixels:1.4,bg:0xdce7f2})
   canvas.id='three'
   const sun=new T.DirectionalLight(0xfff9ee,2.35)
   sun.position.set(3,-5,8);scene.add(sun,new T.HemisphereLight(0xfafcff,0xaabdd2,1.9))
@@ -92,5 +92,16 @@ export async function world(){
   canvas.ondblclick=()=>controls.reset()
   const resize=new ResizeObserver(draw)
   resize.observe(dom);resize.observe(document.getElementById('view'))
-  return {update, canvas, toggle(){controls.radius=1;draw()}}
+  function dispose(){
+    cancelAnimationFrame(animation)
+    cancelAnimationFrame(queued)
+    resize.disconnect()
+    lens.onchange=null
+    scene.traverse(obj=>{
+      obj.geometry?.dispose()
+      obj.material?.dispose()
+    })
+    renderer.dispose()
+  }
+  return {update, canvas, dispose, toggle(){controls.radius=1;draw()}}
 }

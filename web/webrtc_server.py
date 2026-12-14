@@ -18,7 +18,7 @@ from unitree_webrtc_sdk.as2.video.video_client import VideoClient
 from as2_camera import Camera, CameraUnavailable
 from as2_config import LAN
 from as2_motion import service_summary
-from as2_page import ASSETS, HTML, JAVASCRIPT, template
+from as2_page import ASSETS, VUE, VIEWS, HTML, JAVASCRIPT, template
 from as2_webrtc import SportClient
 from local_http import CONNECTION_HEADERS, LocalHandler, LocalServer
 
@@ -170,6 +170,7 @@ def connection_post(req):
 class WebRTCHandler(LocalHandler):
     response_headers = CONNECTION_HEADERS
     files = {
+        **VUE, **VIEWS,
         "/rtc.js": ("rtc.js", JAVASCRIPT),
         "/webrtc.js": ("webrtc.js", JAVASCRIPT),
         "/webrtc.css": ("webrtc.css", "text/css"),

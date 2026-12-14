@@ -10,7 +10,16 @@ window.bindDriveSticks = ({set, pose, ready}) => {
   const layout = document.getElementById('group-view')
   const axes = [0,0,0,0]
   const down = new Map()
-  let selected = null, raf = 0, neutral = false, last = '', oldMode = pose()
+  const padState = Vue.shallowReactive({selected:null, visible:false})
+  let raf = 0, neutral = false, last = '', oldMode = pose()
+  Vue.watchSyncEffect(() => {
+    const active = padState.selected !== null
+    padButton.setAttribute('aria-pressed',String(active))
+    padButton.title = active ? '停用手柄' : '启用手柄'
+    padButton.setAttribute('aria-label',padButton.title)
+    surface.hidden = !padState.visible
+    toggle.setAttribute('aria-pressed',String(padState.visible))
+  })
   const available = () => ready() && !document.hidden && document.hasFocus() &&
     !document.activeElement?.closest('input,textarea,select,dialog,[contenteditable=true]') &&
     layout.getAttribute('aria-pressed') === 'true'
@@ -53,19 +62,16 @@ window.bindDriveSticks = ({set, pose, ready}) => {
     if (!set(codes)) {cancel();set([])}
   }
   function disablePad() {
-    if (selected === null) return
-    selected = null
+    if (padState.selected === null) return
+    padState.selected = null
     cancelAnimationFrame(raf)
-    padButton.setAttribute('aria-pressed','false')
-    padButton.title = '启用手柄'
-    padButton.setAttribute('aria-label', padButton.title)
     release()
   }
   function sample() {
-    const pad = pads().find(p => p.index === selected)
+    const pad = pads().find(p => p.index === padState.selected)
     if (!pad || !available()) return disablePad()
     apply(pad.axes)
-    if (selected !== null) raf = requestAnimationFrame(sample)
+    if (padState.selected !== null) raf = requestAnimationFrame(sample)
   }
   function update() {
     const mode = pose()
@@ -76,34 +82,28 @@ window.bindDriveSticks = ({set, pose, ready}) => {
     const blocked = !available() && !last
     if (blocked) {
       disablePad()
-      surface.hidden = true
-      toggle.setAttribute('aria-pressed','false')
+      padState.visible = false
       cancel()
     }
     padButton.disabled = toggle.disabled = blocked
   }
   function detect() {
-    if (selected !== null && !pads().some(p => p.index === selected)) disablePad()
+    if (padState.selected !== null && !pads().some(p => p.index === padState.selected)) disablePad()
     padButton.hidden = !pads().length
   }
   padButton.onclick = () => {
-    if (selected !== null) return disablePad()
+    if (padState.selected !== null) return disablePad()
     const pad = pads()[0]
     if (!pad || !available()) return
     release()
-    surface.hidden = true
-    toggle.setAttribute('aria-pressed','false')
-    selected = pad.index
-    padButton.setAttribute('aria-pressed','true')
-    padButton.title = '停用手柄'
-    padButton.setAttribute('aria-label', padButton.title)
+    padState.visible = false
+    padState.selected = pad.index
     sample()
   }
   toggle.onclick = () => {
     disablePad()
     release()
-    surface.hidden = !surface.hidden
-    toggle.setAttribute('aria-pressed',String(!surface.hidden))
+    padState.visible = !padState.visible
   }
   function move(event) {
     const stick = down.get(event.pointerId)
@@ -121,7 +121,7 @@ window.bindDriveSticks = ({set, pose, ready}) => {
   }
   for (const stick of sticks) {
     stick.onpointerdown = event => {
-      if (event.button !== 0 || !available() || selected !== null || [...down.values()].includes(stick)) return
+      if (event.button !== 0 || !available() || padState.selected !== null || [...down.values()].includes(stick)) return
       event.preventDefault()
       if (!down.size) neutral = true
       down.set(event.pointerId,stick)
@@ -142,8 +142,7 @@ window.bindDriveSticks = ({set, pose, ready}) => {
   document.getElementById('keyboard-view').addEventListener('click',() => {
     release()
     disablePad()
-    surface.hidden = true
-    toggle.setAttribute('aria-pressed','false')
+    padState.visible = false
   })
   document.getElementById('group-view').addEventListener('click',() => queueMicrotask(update))
   window.addEventListener('gamepadconnected',detect)
@@ -151,5 +150,6 @@ window.bindDriveSticks = ({set, pose, ready}) => {
   window.addEventListener('blur',disablePad)
   window.addEventListener('focus',update)
   detect()
+  Vue.onScopeDispose(disablePad)
   return {update,cancel}
 }

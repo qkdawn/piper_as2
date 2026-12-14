@@ -53,7 +53,15 @@ offlineBrowser({
   await page.mouse.up()
   assert.equal(await page.inputValue('#yaw'),'-45')
   assert.equal(await page.inputValue('#goal'),'custom')
+  // A status refresh must not overwrite the operator's uncommitted heading.
+  await page.fill('#yaw','-27')
+  await page.waitForResponse(r=>r.url().endsWith('/api/state'))
+  await page.locator('#showFeedback').evaluate(button=>button.click())
+  await page.locator('#feedback').waitFor()
+  assert.equal(await page.inputValue('#yaw'),'-27')
+  await page.click('#closeFeedback')
   await page.selectOption('#goal','5,0,90')
+  assert.equal(await page.inputValue('#yaw'),'90')
   if(process.argv.includes('--run')){
     await page.click('#plan')
     const phase=async (name,timeout=30000)=>{

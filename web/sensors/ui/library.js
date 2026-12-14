@@ -1,5 +1,5 @@
 import {positions} from './pcd.js'
-import {icon,tool,el} from '/workspace.js'
+import {SvgIcon} from '/workspace.js'
 
 const number=n=>n.toLocaleString('zh-CN')
 const dateFormat=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false})
@@ -59,111 +59,85 @@ function plotGrid(canvas,grid){
   return true
 }
 
-async function preview(card,item,signal){
-  const canvas=document.createElement('canvas')
-  canvas.width=720;canvas.height=340
+async function preview(item,canvas,signal){
   const bag=item.type==='bag'
   const url=(bag?'./library/preview?dataset=':item.pcd?'./maps/cloud?id=':'./maps/grid?id=')+encodeURIComponent(item.name)
   const res=await fetch(url,{signal})
   if(!res.ok||res.status===204)return
   const data=bag||item.pcd?await positions(res):await res.json()
-  if(!card.isConnected||signal.aborted)return
-  const rendered=bag||item.pcd?plotCloud(canvas,data):plotGrid(canvas,data)
-  if(!rendered)return
-  canvas.setAttribute('aria-hidden','true')
-  card.querySelector('.thumbnail').replaceChildren(canvas)
+  if(signal.aborted||!(bag||item.pcd?plotCloud(canvas,data):plotGrid(canvas,data)))return
   if(!bag){
-    const meta=card.querySelector('.resourceMeta')
     const size=item.pcd?number(data.length/3)+' 个点':data.resolution*100+' cm / 格'
-    meta.textContent=item.date?item.meta+' · '+size:data.width+' × '+data.height+' 格　·　'+size
+    item.meta=item.date?item.meta+' · '+size:data.width+' × '+data.height+' 格　·　'+size
   }
+  return true
 }
 
-function cardFor(item){
-  const card=document.createElement('article'),bag=item.type==='bag'
-  card.className='resource '+item.type
-  card.innerHTML='<a class="resourceMain"><div class="thumbnail">'+icon(bag?'scan':'map',38)+'</div>'+
-    '<span class="kind">'+icon(bag?'scan':'map',15)+'<span></span></span>'+
-    '<div class="resourceBody"><b></b><span class="resourceMeta"></span></div></a>'+
-    '<div class="resourceActions"><a></a><a></a></div>'
-  const [open,primary,secondary]=card.querySelectorAll('a')
-  open.title=bag?item.name:item.title
-  open.href=primary.href=item.href
-  card.querySelector('.kind span').textContent=item.label
-  card.querySelector('b').textContent=item.title
-  card.querySelector('.resourceMeta').textContent=item.meta
-  primary.innerHTML=icon(bag?'play':'map',16)+item.action
-  secondary.href=item.more
-  if(!bag)secondary.download=item.pcd?item.name+'.pcd':'as2-map.zip'
-  secondary.innerHTML=icon(bag?'layers':'download',16)+item.secondary
-  return card
+const {h,createApp,computed,shallowRef,shallowReactive,onScopeDispose}=Vue
+const glyph=(name,size)=>h(SvgIcon,{name,size})
+const ResourceCard={
+  props:['item'],
+  setup({item}){
+    const bag=item.type==='bag',symbol=bag?'scan':'map',thumbnail=shallowRef(),ready=shallowRef(false)
+    // Only request visible previews. Vue tears down both observation and in-flight IO on unmount.
+    const controller=new AbortController()
+    const observer=new IntersectionObserver(entries=>{
+      if(!entries.some(e=>e.isIntersecting))return
+      observer.disconnect()
+      preview(item,thumbnail.value,controller.signal).then(ok=>{ready.value=!!ok}).catch(()=>{}) // Keep the file icon when no preview is available.
+    })
+    Vue.onMounted(()=>observer.observe(thumbnail.value.parentNode))
+    onScopeDispose(()=>{observer.disconnect();controller.abort()})
+    return ()=>h('article',{class:['resource',item.type]},[
+      h('a',{class:'resourceMain',title:bag?item.name:item.title,href:item.href},[
+        h('div',{class:'thumbnail'},[ready.value?null:glyph(symbol,38),
+          h('canvas',{ref:thumbnail,width:720,height:340,hidden:!ready.value,'aria-hidden':true})]),
+        h('span',{class:'kind'},[glyph(symbol,15),h('span',item.label)]),
+        h('div',{class:'resourceBody'},[h('b',item.title),h('span',{class:'resourceMeta'},item.meta)])
+      ]),
+      h('div',{class:'resourceActions'},[
+        h('a',{href:item.href},[glyph(bag?'play':'map',16),item.action]),
+        h('a',{href:item.more,download:bag?null:item.pcd?item.name+'.pcd':'as2-map.zip'},
+          [glyph(bag?'layers':'download',16),item.secondary])
+      ])
+    ])
+  }
 }
 
 export function createLibrary(root,read){
-  root.append(el('libraryTemplate').content.cloneNode(true))
-  const entries=el('resourceList'),notice=el('libraryStatus'),query=el('resourceSearch')
-  const sort=el('resourceSort'),layout=el('resourceLayout'),types=el('resourceTypes')
-  let items=[],filter='all',sequence=0,mode='cards',pending,error=''
-  const observer=new IntersectionObserver(changes=>{
-    for(const {target,isIntersecting} of changes){
-      if(!isIntersecting||!target.isConnected||root.hidden)continue
-      observer.unobserve(target)
-      preview(target,target.item,pending.signal).catch(()=>{}) // Keep file icon when preview is unavailable.
-    }
+  const ui=shallowReactive({items:[],filter:'all',query:'',sort:'recent',mode:'cards',loading:false,error:''})
+  const search=computed(()=>ui.query.toLowerCase().trim().replaceAll('/','-'))
+  const matches=computed(()=>ui.items.filter(x=>(ui.filter==='all'||ui.filter===x.type)&&
+      [x.title,x.name,x.label,x.meta].join(' ').toLowerCase().includes(search.value)).sort((a,b)=>{
+    if(ui.sort==='name')return a.title.localeCompare(b.title,'zh-CN')
+    if(!a.date||!b.date)return Number(!!b.date)-Number(!!a.date)
+    return (b.date-a.date)*(ui.sort==='oldest'?-1:1)
+  }))
+  let sequence=0
+  const notice=computed(()=>ui.loading?'正在读取资源…':ui.error||(matches.value.length?'':search.value?
+    '没有匹配的资源':ui.filter==='map'?'暂无地图':ui.filter==='bag'?'暂无录制数据':'暂无本地资源'))
+  const layouts=[['cards','缩略图视图'],['list','列表视图']]
+  const count=kind=>ui.items.filter(x=>kind==='all'||x.type===kind).length
+  const app=createApp({
+    components:{ResourceCard,SvgIcon},render:AS2Views.library,
+    setup:()=>({...Vue.toRefs(ui),show,layouts,count,notice,matches})
   })
-  function render(){
-    observer.disconnect()
-    pending?.abort()
-    pending=new AbortController()
-    const search=query.value.toLowerCase().trim().replaceAll('/','-')
-    const matches=items.filter(x=>(filter==='all'||filter===x.type)&&
-      [x.title,x.name,x.label,x.meta].join(' ').toLowerCase().includes(search))
-    matches.sort((a,b)=>{
-      if(sort.value==='name')return a.title.localeCompare(b.title,'zh-CN')
-      if(!a.date||!b.date)return Number(!!b.date)-Number(!!a.date)
-      return (b.date-a.date)*(sort.value==='oldest'?-1:1)
-    })
-    for(const btn of types.children){
-      const kind=btn.dataset.type
-      btn.setAttribute('aria-pressed',String(filter===kind))
-      btn.firstElementChild.textContent=items.filter(x=>kind==='all'||x.type===kind).length
-    }
-    for(const btn of layout.children)btn.setAttribute('aria-pressed',String(mode===btn.dataset.layout))
-    entries.dataset.layout=mode
-    entries.replaceChildren()
-    notice.textContent=error||(matches.length?'':search?'没有匹配的资源':filter==='map'?'暂无地图':filter==='bag'?'暂无录制数据':'暂无本地资源')
-    for(const item of matches){
-      const card=item.card??=cardFor(item)
-      card.item=item
-      entries.append(card)
-      if(!card.querySelector('canvas'))observer.observe(card)
-    }
-  }
+  app.mount(root)
   function pause(){
     sequence++
-    observer.disconnect()
-    pending?.abort()
+    ui.items=[]
   }
+  onScopeDispose(()=>{pause();app.unmount()})
   async function show(){
     const token=++sequence
-    refresh.disabled=true
-    notice.textContent='正在读取资源…'
+    ui.items=[]
+    ui.loading=true
     const [bags,maps]=await Promise.allSettled([read('./library'),read('./maps/list')])
     if(token!==sequence)return
-    refresh.disabled=false
-    items=[...(bags.value||[]).map(bagItem),...(maps.value||[]).map(mapItem)]
-    error=[bags.reason&&'录包',maps.reason&&'地图'].filter(Boolean).join('、')
-    if(error)error+='读取失败，请刷新'
-    render()
+    ui.loading=false
+    ui.items=[...(bags.value||[]).map(bagItem),...(maps.value||[]).map(mapItem)].map(shallowReactive)
+    const failed=[bags.reason&&'录包',maps.reason&&'地图'].filter(Boolean).join('、')
+    ui.error=failed&&failed+'读取失败，请刷新'
   }
-  for(const [id,title] of [['cards','缩略图视图'],['list','列表视图']]){
-    const button=tool(id,title,()=>{mode=id;render()})
-    button.dataset.layout=id
-    layout.append(button)
-  }
-  const refresh=tool('reset','刷新资源',show)
-  layout.after(refresh)
-  for(const btn of types.children)btn.onclick=()=>{filter=btn.dataset.type;render()}
-  sort.onchange=query.oninput=render
   return {show,pause}
 }
