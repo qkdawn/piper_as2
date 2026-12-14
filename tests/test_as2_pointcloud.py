@@ -126,8 +126,7 @@ class CloudTests(unittest.TestCase):
             self.assertIn(b'"dashboard":true', request("GET", "/api/ui")[1])
             for path in ("/before/arm-test/python", "/pointcloud", "/camera"):
                 self.assertEqual(request("GET", path)[1].decode(), page)
-            self.assertIn(b'<canvas id="cloud"', request("GET", "/pointcloud/viewer")[1])
-            self.assertEqual(request("GET", "/viewer.js")[0], 200)
+            self.assertIn(b'type="module"', request("GET", "/pointcloud/viewer")[1])
             self.assertEqual(request("GET", "/cloud")[2]["X-Cloud-State"], "waiting")
             payload = struct.pack("<3f", 1, 2, 3)
             dashboard.latest = Frame(1, monotonic(), "test", payload)

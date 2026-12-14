@@ -18,8 +18,8 @@ from local_http import LocalServer, cloud, loopback
 from as2_camera import CAMERA_FRAME, CAMERA_PORT
 from as2_control import ACTIONS, JOGS
 from as2_page import (
-    ASSETS, CAMERA_PAGE, HTML, JAVASCRIPT, PAGE, PAGE_HEADERS, POINTCLOUD_PAGE,
-    POINTCLOUD_VIEWER, workspace,
+    ASSETS, CAMERA_PAGE, PAGE, PAGE_HEADERS, POINTCLOUD_PAGE,
+    POINTCLOUD_VIEWER, viewer, workspace,
 )
 
 
@@ -29,7 +29,6 @@ DEFAULT_PEERS = (
     "192.168.123.161:7400", "192.168.123.18:7400",
 )
 STALE_SECONDS = 2
-WEB = Path(__file__).with_name("pointcloud")
 CONTROL_PORT = 8766
 CONTROL_POST_ROUTES = {
     *(f"/api/command/{name}" for name in (*ACTIONS, "stop")),
@@ -98,10 +97,8 @@ class CloudServer(LocalServer):
             Route("/api/status", forward_api),
             Route(CAMERA_FRAME, forward_api),
             *(Route(path, forward_api, methods=["POST"]) for path in CONTROL_POST_ROUTES),
-        ], files=ASSETS | {
-            POINTCLOUD_VIEWER: (WEB / "index.html", HTML),
-            "/viewer.js": (WEB / "viewer.js", JAVASCRIPT),
-        })
+            Route(POINTCLOUD_VIEWER, viewer),
+        ], files=ASSETS)
         self.topic = topic
         self.control_port = CONTROL_PORT
         self.camera_port = CAMERA_PORT

@@ -8,8 +8,6 @@ PAGE = "/before/arm-test/python"
 POINTCLOUD_PAGE = "/pointcloud"
 POINTCLOUD_VIEWER = "/pointcloud/viewer"
 CAMERA_PAGE = "/camera"
-HTML = "text/html; charset=utf-8"
-JAVASCRIPT = "text/javascript; charset=utf-8"
 
 DIST = WEB_DIR.parent / "frontend/dist"
 ASSETS = {
@@ -20,6 +18,12 @@ ASSETS = {
 
 def workspace(request):
     return FileResponse(DIST / "index.html", media_type="text/html")
+
+
+def viewer(request):
+    return FileResponse(DIST / "viewer.html", media_type="text/html", headers={
+        "Content-Security-Policy": "default-src 'self'; frame-ancestors 'self'; base-uri 'none'"
+    })
 
 
 PAGE_HEADERS = {

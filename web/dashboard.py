@@ -15,13 +15,11 @@ from simulation.manager import Simulation
 import robot_state
 from local_http import CONNECTION_HEADERS, loopback, json_body, result, cloud
 from navigation import Console
-from as2_page import (workspace, CAMERA_PAGE, PAGE_HEADERS, JAVASCRIPT, PAGE, POINTCLOUD_PAGE,
-                      POINTCLOUD_VIEWER, WEB_DIR)
+from as2_page import (workspace, CAMERA_PAGE, PAGE_HEADERS, PAGE, POINTCLOUD_PAGE,
+                      POINTCLOUD_VIEWER, viewer)
 from server import dispatch_control, TOKEN
-from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from starlette.responses import JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
-
-VIEWER = WEB_DIR.parent / "script" / "pointcloud"
 
 
 def ui_config(request):
@@ -46,16 +44,6 @@ def payload(request, error, **fields):
     if fields and (not isinstance(data, dict) or any(type(data.get(k)) is not t for k, t in fields.items())):
         raise InvalidPayload(error)
     return data
-
-
-def viewer(request):
-    csp = "default-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'self'"
-    return HTMLResponse((VIEWER / "index.html").read_bytes(), headers={"Content-Security-Policy": csp})
-
-
-def viewer_script(request):
-    js = (VIEWER / "viewer.js").read_text(encoding="utf-8").replace("实时接收", "静态示例")
-    return Response(js, media_type=JAVASCRIPT)
 
 
 def sensors(request):
@@ -205,7 +193,6 @@ def make_server(port, ip="", source=""):
         *(Route(path, lambda _: RedirectResponse(SENSORS + "/?replay=latest#map", 302)) for path in ("/walk", "/walk/")),
         Route("/walk/data.json", sensors),
         Route(POINTCLOUD_VIEWER, viewer),
-        Route("/viewer.js", viewer_script),
         Route("/cloud", lambda r: cloud(r, r.app.state.server.sample, "demo/stairs", "demo", 1, '"demo"')),
         Route("/favicon.ico", lambda _: Response(status_code=204, media_type="image/x-icon")),
         Route("/api/ui", ui_config),

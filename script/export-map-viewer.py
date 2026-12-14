@@ -6,19 +6,19 @@ from pathlib import Path
 
 
 def export(folder, dest):
-    viewer = Path(__file__).parent / "pointcloud"
-    html = (viewer / "index.html").read_text(encoding="utf-8")
-    js = (viewer / "viewer.js").read_text(encoding="utf-8")
+    viewer = Path(__file__).resolve().parents[1] / "frontend/dist/export/viewer.html"
+    html = viewer.read_bytes()
+    slot = b'id="map-data">null</script>'
+    if html.count(slot) != 1:
+        raise ValueError("Invalid point cloud export template")
     payload = {}
     for key, name, limit in (("ply", "map.ply", 64), ("json", "trajectory.json", 16)):
         path = folder / name
         if path.stat().st_size > limit * 1024**2:
             raise ValueError("file exceeds preview limit")
         payload[key] = base64.b64encode(path.read_bytes()).decode("ascii")
-    script = "<script>window.embeddedMap=" + json.dumps(payload) + ";</script><script>" + js + "</script>"
-    html = html.replace('<script src="/viewer.js" defer></script>', script)
-    with dest.open("x", encoding="utf-8") as output:
-        output.write(html)
+    with dest.open("xb") as output:
+        output.write(html.replace(slot, b'id="map-data">' + json.dumps(payload).encode() + b"</script>"))
 
 
 if __name__ == "__main__":

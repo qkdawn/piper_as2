@@ -1,11 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { runInNewContext } from "node:vm";
+import {readLocalMap as read} from '../frontend/src/services/localMap.js'
 
-const js = readFileSync(new URL("../script/pointcloud/viewer.js", import.meta.url), "utf8");
-const read = runInNewContext(js.slice(0, js.indexOf("function start()")) + "\nreadLocalMap",
-  {document: {querySelector: () => null}, crypto, TextEncoder});
 async function fixture() {
   const header = new TextEncoder().encode("ply\nformat binary_little_endian 1.0\nelement vertex 1\n" +
     "property float x\nproperty float y\nproperty float z\nend_header\n");

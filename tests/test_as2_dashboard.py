@@ -84,7 +84,7 @@ class DashboardTest(LoopbackCase):
         self.assertFalse(self.sport.mock_calls)
 
     def test_pages_and_strict_simulation_separation(self):
-        for path in ("/pointcloud/viewer", "/viewer.js", "/cloud"):
+        for path in ("/pointcloud/viewer", "/cloud"):
             self.request(path)
         for path in ("/walk", "/camera"):
             self.request(path, expected=302)

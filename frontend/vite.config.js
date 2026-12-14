@@ -15,7 +15,7 @@ export default defineConfig({
     strictPort: true,
     fs: {allow: [root + 'frontend', root + 'web']},
     proxy: {
-      '^/(api/|live/|rtc$|check$|disconnect$|snapshot$|status$|walk/data.json$|cloud$|viewer.js$|pointcloud/viewer|as2/|sensors/[^?])': {
+      '^/(api/|live/|rtc$|check$|disconnect$|snapshot$|status$|walk/data.json$|cloud$|pointcloud/viewer|as2/|sensors/[^?])': {
         target, changeOrigin: true, ws: true,
         configure(proxy) {
           // Preserve loopback origin checks for requests from other sites.
@@ -30,6 +30,6 @@ export default defineConfig({
   },
   build: {
     assetsInlineLimit: 0,
-    rolldownOptions: {input: ['index.html', 'navigation.html', 'walk.html']},
+    rolldownOptions: {input: ['index.html', 'navigation.html', 'walk.html', 'viewer.html']},
   },
 })
