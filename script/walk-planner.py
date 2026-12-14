@@ -1,26 +1,19 @@
 """Export or serve the real-map offline planner without initializing robot services."""
 import argparse
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import sys
-from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
 import walk
+from local_http import LoopbackHandler, LocalServer
 
 
-class Handler(BaseHTTPRequestHandler):
-    def do_GET(self):
-        if self.headers.get("Host") not in {f"{h}:{self.server.server_port}" for h in ("localhost", "127.0.0.1")}:
-            return self.send_error(403)
-        status, mime, data = walk.asset(urlsplit(self.path).path)
-        self.send_response(status)
-        self.send_header("Content-Type", mime)
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("Content-Security-Policy", "default-src 'self'; connect-src 'none'; frame-ancestors 'none'")
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
+class Handler(LoopbackHandler):
+    page_headers = {"Content-Security-Policy": "default-src 'self'; connect-src 'none'; frame-ancestors 'none'"}
+
+    def get(self, path):
+        status, mime, data = walk.asset(path)
+        self.reply(status, data, mime)
 
 
 if __name__ == "__main__":
@@ -31,6 +24,7 @@ if __name__ == "__main__":
     if args.export:
         walk.export(args.export)
     if args.serve:
-        ThreadingHTTPServer(("127.0.0.1", args.serve), Handler).serve_forever()
+        with LocalServer(args.serve, Handler) as server:
+            server.serve("AS2", "/walk/")
     elif not args.export:
         parser.error("specify --serve PORT or --export FILE")

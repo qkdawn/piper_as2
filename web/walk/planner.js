@@ -2,6 +2,8 @@
 // World coordinates in metres, +X forward at zero yaw, positive yaw CCW.
 // Outward-rounded AS2 standing mesh bounds relative to base_link.
 const WalkPlan = (() => {
+  const {aStar} = typeof module==="undefined" ? globalThis.ngraphPath
+    : require("../../.cache/sensors/assets/node_modules/ngraph.path");
   const body = {front:.335, rear:.380, halfWidth:.190};
   const headings = 32, angle = 2*Math.PI/headings;
   const directions = [[0,1],[0,-1],[1,0],[-1,0],[1,1],[-1,1],[1,-1],[-1,-1]];
@@ -89,39 +91,34 @@ const WalkPlan = (() => {
     function search(start,goal=null,from=null,to=null){
       const starts=poses(start,from), reached=new Uint8Array(n);
       if(!starts.length || (goal!==null&&!poses(goal,to).length)) return {path:[],reached};
-      const g=new Map(),prev=new Map(),queue=[];
-      const [gx,gy]=goal===null?[0,0]:xy(goal);
-      function push(id,d){
-        const [x,y]=xy(id%n), f=d+(goal===null?0:Math.hypot(gx-x,gy-y)*r);
-        let lo=0,hi=queue.length;
-        while(lo<hi){const mid=(lo+hi)>>1;if(queue[mid].f>f)lo=mid+1;else hi=mid;}
-        queue.splice(lo,0,{id,d,f});
-        g.set(id,d);
-      }
-      for(const id of starts) push(id,0);
-      while(queue.length){
-        const {id,d}=queue.pop();
-        if(d!==g.get(id)) continue;
-        reached[id%n]=1;
-        if(id%n===goal&&(to==null||Math.floor(id/n)===to)){
-          const path=[];
-          for(let k=id;k!==undefined;k=prev.get(k)){
-            const i=k%n,a=Math.floor(k/n);
-            path.push({i,a,xy:world(i),yaw:a*angle});
-          }
-          path.reverse();
-          let length=0;
-          for(let j=1;j<path.length;j++){
-            const [x,y]=path[j-1].xy;
-            length+=Math.hypot(path[j].xy[0]-x,path[j].xy[1]-y);
-          }
-          return {path,length,cost:d,reached};
+      // Virtual endpoints allow any valid start/end heading without building a 3.2M-node graph.
+      const source={id:-1}, sink={id:-2}, [gx,gy]=goal===null?[0,0]:xy(goal);
+      const graph={
+        getNode:id=>id===source.id?source:sink,
+        forEachLinkedNode(id,visit){
+          if(id===source.id) return starts.forEach(k=>visit({id:k},0));
+          reached[id%n]=1;
+          if(id%n===goal&&(to==null||Math.floor(id/n)===to)) return visit(sink,0);
+          for(const [k,cost] of neighbors(id)) visit({id:k},cost);
         }
-        for(const [k,cost] of neighbors(id)){
-          if(d+cost+1e-9<(g.get(k)??Infinity)){prev.set(k,id);push(k,d+cost);}
+      };
+      const nodes=aStar(graph,{
+        distance:(_,__,cost)=>cost,
+        heuristic:({id})=>id<0||goal===null?0:Math.hypot(gx-id%w,gy-Math.floor(id%n/w))*r
+      }).find(source.id,sink.id);
+      if(!nodes.length) return {path:[],reached};
+      let length=0,cost=0;
+      const path=nodes.slice(1,-1).reverse().map(({id},j,route)=>{
+        const i=id%n,a=Math.floor(id/n);
+        if(j){
+          const prev=route[j-1].id;
+          const step=neighbors(prev).find(([next])=>next===id)[1];
+          cost+=step;
+          if(prev%n!==i) length+=step;
         }
-      }
-      return {path:[],reached};
+        return {i,a,xy:world(i),yaw:a*angle};
+      });
+      return {path,length,cost,reached};
     }
     return {count,cell,xy,world,poses,fits,neighbors,search,pad,n};
   }

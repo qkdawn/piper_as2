@@ -48,6 +48,7 @@ def main():
         ".cache/npm",
         "--registry=https://registry.npmjs.org",
         "three@0.180.0",
+        "ngraph.path@1.6.1",
     )
     run(
         str(PYTHON),

@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parent
 MAP = ROOT.parents[1] / ".cache/as2-nav-walk"
 JS = "text/javascript; charset=utf-8"
 FILES = {"index.html": "text/html; charset=utf-8", "style.css": "text/css",
-         "planner.js": JS, "ui.js": JS}
+         "ui.js": JS}
 
 
 def read_map(folder=MAP, *, max_cells=100000):
@@ -30,7 +30,7 @@ def read_map(folder=MAP, *, max_cells=100000):
     if (not raw.startswith(header) or len(pixels) != w*h or sum(counts.values()) != w*h
             or grid["cells"] != counts):
         raise ValueError("Invalid walk PGM")
-    return dict(width=w, height=h, resolution=r, origin=[x, y],
+    return dict(width=w, height=h, resolution=r, origin=[x, y], cells=counts,
                 version=hashlib.sha256(yaml + raw).hexdigest(),
                 pixels=[v for row in reversed(range(h)) for v in pixels[row*w:(row+1)*w]])
 
@@ -62,6 +62,12 @@ def asset(path):
             return 200, JS, ("window.walkMap=" + json.dumps(page_data(), allow_nan=False) + ";").encode()
         except (OSError, ValueError, KeyError, TypeError):
             return 422, JS, b""
+    if name == "planner.js":
+        lib = ROOT.parents[1] / ".cache/sensors/assets/node_modules/ngraph.path"
+        if not (lib / "LICENSE").is_file():
+            return 503, JS, b"// Run python script/setup-dds.py"
+        license = b"/*\n" + (lib/"LICENSE").read_bytes() + b"\n*/\n"
+        return 200, JS, license + (lib/"dist/ngraph.path.umd.js").read_bytes() + b"\n" + (ROOT/name).read_bytes()
     if name in FILES:
         return 200, FILES[name], (ROOT / name).read_bytes()
     return 404, "text/plain", b"Not found"
