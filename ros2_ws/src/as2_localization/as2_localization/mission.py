@@ -4,7 +4,6 @@ import base64
 import hashlib
 import json
 import math
-import os
 from pathlib import Path
 import queue
 import threading
@@ -54,12 +53,9 @@ def raster(grid):
 
 
 def read_pipe(inbox):
-    buf = b""
     try:
-        while chunk := os.read(0, 4096):
-            buf += chunk
-            while b"\n" in buf:
-                line, buf = buf.split(b"\n", 1)
+        with open(0, "rb", closefd=False) as pipe:
+            for line in pipe:
                 inbox.put(json.loads(line))
     finally:
         inbox.put(dict(op="exit"))
@@ -233,31 +229,14 @@ class Mission(Trial):
             if self.iteration > self.phase_at+100:
                 self.stop("blocked","规划超时")
             elif self.iteration >= self.pending:
-                # AMCL publishes sparsely at rest. Require a valid transform and covariance.
-                if not self.sent:
-                    from nav2_msgs.action import ComputePathToPose
-                    req = ComputePathToPose.Goal()
-                    req.planner_id = "GridBased"
-                    req.goal.header.frame_id = "map"
-                    req.goal.header.stamp = self.stamp
-                    req.goal.pose.position.x, req.goal.pose.position.y, heading = map(float,self.goal)
-                    req.goal.pose.orientation.z = math.sin(heading/2)
-                    req.goal.pose.orientation.w = math.cos(heading/2)
-                    self.sent = self.planner.send_goal_async(req)
-                elif self.sent.done() and not self.result:
-                    goal = self.sent.result()
-                    if not goal.accepted:
-                        self.stop("blocked","规划请求被拒绝")
-                    else:
-                        self.result = goal.get_result_async()
-                elif self.result and self.result.done():
-                    resp = self.result.result()
-                    msg = resp.result.path
-                    pts = [[p.pose.position.x, p.pose.position.y] for p in msg.poses]
-                    if resp.status!=4 or msg.header.frame_id!="map" or len(pts)<2 or math.dist(pts[-1],self.goal[:2])>.12:
-                        self.stop("blocked","没有可通行路径，请另选目标")
-                    else:
-                        self.path_msg, self.path_xy, self.phase = msg, pts, "preview"
+                try:
+                    preview = self.path(self.stamp, .12)
+                except ValueError as error:
+                    self.stop("blocked", str(error))
+                else:
+                    if preview:
+                        self.path_msg, self.path_xy = preview
+                        self.phase = "preview"
                         if self.auto:
                             self.execute()
         if self.follow and self.follow.done():

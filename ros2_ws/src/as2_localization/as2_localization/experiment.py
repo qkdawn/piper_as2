@@ -123,28 +123,29 @@ class Trial(Node):
             self.initial.publish(seed)
             self.seeded = True
 
-    def path(self, stamp):
-        if not self.pose or self.pose_count < 4 or not self.planner.server_is_ready():
-            return
-        if stamp.sec+stamp.nanosec/1e9-self.pose_time > .65:
-            return
-        covariance = self.pose.covariance
-        if not all(0 <= covariance[i] < .06 for i in (0, 7, 35)):
-            return
+    def path(self, stamp, tolerance):
         if self.sent is None:
             req = ComputePathToPose.Goal()
             req.planner_id = "GridBased"
             req.goal.header.frame_id = "map"
             req.goal.header.stamp = stamp
-            req.goal.pose.position.x, req.goal.pose.position.y, yaw = self.goal
+            req.goal.pose.position.x, req.goal.pose.position.y, yaw = map(float, self.goal)
             req.goal.pose.orientation.w = math.cos(yaw/2)
             req.goal.pose.orientation.z = math.sin(yaw/2)
             self.sent = self.planner.send_goal_async(req)
         elif self.sent.done() and not self.result:
             handle = self.sent.result()
             if not handle.accepted:
-                raise RuntimeError("planner did not accept preview")
+                raise ValueError("规划请求被拒绝")
             self.result = handle.get_result_async()
+        if self.result and self.result.done():
+            response = self.result.result()
+            path = response.result.path
+            xy = [[p.pose.position.x, p.pose.position.y] for p in path.poses]
+            if (response.status != 4 or path.header.frame_id != "map" or len(xy) < 2
+                    or not math.dist(xy[-1], self.goal[:2]) <= tolerance):
+                raise ValueError("没有可通行路径，请另选目标")
+            return path, xy
 
     def run(self, children, work):
         for i in range(340):
@@ -166,16 +167,15 @@ class Trial(Node):
                            tf=sorted(self.transforms), odometry="synthetic_landmark_icp")
             if self.mapping:
                 return dict(summary, **save_map(work, self.grid))
-            self.path(stamp)
-            if self.result and self.result.done():
-                response = self.result.result()
-                path = response.result.path
-                xy = [[p.pose.position.x, p.pose.position.y] for p in path.poses]
-                if (response.status != 4 or len(xy)<2 or path.header.frame_id != "map"
-                        or math.dist(xy[-1], self.goal[:2]) > .3):
-                    raise RuntimeError("invalid Nav2 path result")
-                if stamp.sec+stamp.nanosec/1e9-self.pose_time > .65:
-                    raise RuntimeError("expired localization")
+            if not self.pose or self.pose_count < 4 or not self.planner.server_is_ready():
+                continue
+            if stamp.sec + stamp.nanosec/1e9 - self.pose_time > .65:
+                continue
+            if not all(0 <= self.pose.covariance[i] < .06 for i in (0, 7, 35)):
+                continue
+            preview = self.path(stamp, .3)
+            if preview:
+                _, xy = preview
                 p = self.pose.pose.position
                 publish_result(work, "preview.json", dict(source="nav2_navfn", simulation=True,
                                id=revision(work), points_m=xy, goal=self.goal, amcl=[p.x,p.y],

@@ -4,7 +4,7 @@ import sys
 import unittest
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ros2_ws/src/as2_localization"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ros2_ws/src/as2_localization"))
 from as2_localization.geometry import Odometry, body_twist, footprint, planar, project, transform
 from as2_localization.registration import benchmark, match
 
