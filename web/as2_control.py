@@ -19,9 +19,9 @@ DRIVE_SPEEDS = {
 }
 # Absolute pitch/yaw targets in hundredths of a radian. One step per acknowledged update.
 POSE_PROFILES = {
-    "fine": {"step": 1, "limit": 8, "interval": 70},
-    "normal": {"step": 3, "limit": 12, "interval": 50},
-    "brisk": {"step": 4, "limit": 16, "interval": 45},
+    "fine": {"step": 0.4, "limit": 8, "interval": 25},
+    "normal": {"step": 1, "limit": 12, "interval": 25},
+    "brisk": {"step": 1.25, "limit": 16, "interval": 25},
 }
 
 

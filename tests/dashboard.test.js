@@ -35,7 +35,7 @@ async function setup(telemetry = {}, {real = true, clock = performance, sticks} 
   const config = {
     speeds:{fine:[.12,.08,.25], normal:[.30,.16,.55], brisk:[.48,.24,.85]},
     poses:{
-      fine:{step:1,limit:8,interval:70}, normal:{step:3,limit:12,interval:50}, brisk:{step:4,limit:16,interval:45},
+      fine:{step:.4,limit:8,interval:25}, normal:{step:1,limit:12,interval:25}, brisk:{step:1.25,limit:16,interval:25},
     },
     bindings:{
       Heart:['W','比心','gesture'], GetVolume:['G','查询音量','read'], HandStand:['3','前腿倒立','stance',8],
@@ -484,13 +484,17 @@ test('two touch contacts steer independently, cancellation never becomes a tap',
 })
 
 test('attitude contacts compose and released axes stay clear through delayed replies', async () => {
-  const {button, commands} = await attitudePanel()
+  const {button, commands, advance} = await attitudePanel()
   const releaseYaw = touch(button('yaw-right'), 1)
   const releasePitch = touch(button('pitch-down'), 2)
   await tick()
+  await advance(2)
   releaseYaw()
+  await advance(20)
+  assert.deepEqual(commands().at(-1), [12,0])
   await releasePitch()
-  assert.deepEqual(commands(), [[0,-3],[3,-3],[3,0],[0,0]])
+  await advance(25)
+  assert.deepEqual(commands().at(-1), [0,0])
 })
 
 test('opposing keys cancel all held axes and cannot resume on release', async () => {
@@ -505,18 +509,19 @@ test('opposing keys cancel all held axes and cannot resume on release', async ()
   assert.equal(calls.filter(c=>c.url.endsWith('/steer')).length,1)
 })
 
-async function attitudePanel() {
+async function attitudePanel(sticks) {
   const data = {allowed:['pitch-up','pitch-down','yaw-left','yaw-right',
     'euler-neutral','body-reset','forward','raise-body'], acknowledged:true}
-  const panel = await enabledPanel(data)
+  const panel = await setup(data,{sticks,clock:{now:()=>0}})
+  await enableControl(panel.el)
   const commands = () => panel.calls
     .filter(c => c.url.includes('/api/command/') || c.url === '/live/attitude')
     .map(c => c.url === '/live/attitude' ? [c.body.pitch, c.body.yaw] : c.url.split('/').at(-1))
-  return {...panel, data, commands}
+  return {...panel, data, commands, advance:(n=1)=>panel.runTimers(25,n)}
 }
 
 test('V remaps WASD to pitch and yaw, keeps combinations, and blocks all driving', async () => {
-  const {el, controls, calls, commands, down, up, fire, poll, data} = await attitudePanel()
+  const {el, controls, calls, commands, down, up, fire, poll, data, advance} = await attitudePanel()
   await poll({allowed:[...data.allowed,'back','left','right','turn-left','turn-right']})
   fire('keydown','KeyV',{shiftKey:true})
   fire('keydown','KeyV',{isComposing:true})
@@ -536,12 +541,17 @@ test('V remaps WASD to pitch and yaw, keeps combinations, and blocks all driving
   el('mode-walk').click()
   await tick()
   assert.equal(el('device-controls').dataset.mode,'pose')
-  await up('KeyW')
-  await up('KeyA')
+  await advance()
+  assert.deepEqual(commands().at(-1),[-1.5,.5])
+  await up('KeyW','KeyA')
+  await advance(20)
+  assert.deepEqual(commands().at(-1),[0,0])
   await down('KeyD', 'KeyS')
-  await up('KeyD')
-  await up('KeyS')
-  assert.deepEqual(commands(),[[-3,0],[-3,3],[0,3],[0,0],[0,-3],[3,-3],[3,0],[0,0]])
+  await advance()
+  assert.deepEqual(commands().at(-1),[.5,-1.5])
+  await up('KeyD','KeyS')
+  await advance(20)
+  assert.deepEqual(commands().at(-1),[0,0])
   assert.equal(calls.some(c => c.url.includes('/jog/')),false)
 })
 
@@ -582,88 +592,167 @@ for (const code of ['KeyV','KeyR']) {
   })
 }
 
-test('normal and brisk pose ramps are bounded, lock during use and reset on page exit', async () => {
-  const {el, button, commands, down, up, fire, runTimers} = await attitudePanel()
-  down('KeyV')
+function checkRamp(samples, from, to, step) {
+  assert.ok(samples.length > 4)
+  for (const value of samples) {
+    const change = (value - from) * Math.sign(to - from)
+    assert.ok(change > 0 && change <= step + 1e-9, JSON.stringify(samples))
+    from = value
+  }
+  assert.equal(from, to)
+}
+
+for (const [profile, limit, step] of [['fine',8,.4], ['normal',12,1], ['brisk',16,1.25]]) {
+  test(profile+' ramp holds, eases back to zero and keeps the profile locked until centered', async () => {
+    const {el, commands, down, up, fire, advance} = await attitudePanel()
+    await down('KeyV')
+    el('pose-'+profile).click()
+    await tick()
+    assert.equal(el('pose-limit').textContent,'每轴 ±'+(limit*1.8/Math.PI).toFixed(1)+'°')
+    await down('KeyW')
+    await advance(40)
+    checkRamp(commands().map(c=>c[0]),0,-limit,step)
+    const held = commands().length
+    await up('KeyW')
+    assert.equal(el('pose-brisk').disabled,true)
+    await advance(40)
+    checkRamp(commands().slice(held).map(c=>c[0]),-limit,0,step)
+    assert.equal(el('pose-brisk').disabled,false)
+    await fire('pagehide')
+    assert.equal(el('pose-limit').textContent,'每轴 ±6.9°')
+  })
+}
+
+test('gamepad preserves fractional travel, ignores drift and reverses without a jump', async () => {
+  const pad = {index:1,mapping:'standard',connected:true,axes:[0,0,0,-.5]}
+  const sticks = {pads:[pad]}
+  const {el, commands, down, advance} = await attitudePanel(sticks)
+  await down('KeyV')
+  el('pad-toggle').click()
+  const move = y => {pad.axes[3]=y;sticks.frame()}
+  move(-.12) // not yet centered
+  move(.06)
+  assert.deepEqual(commands(),[])
+  move(-.31)
   await tick()
-  assert.equal(el('pose-picker').hidden,false)
-  assert.equal(el('pose-limit').textContent,'每轴 ±6.9°')
-  await down('KeyW')
-  assert.equal(el('pose-brisk').disabled,true)
-  el('pose-brisk').click()
-  await runTimers(50, 5)
-  await up('KeyW')
-  el('pose-brisk').click()
-  await tick()
-  assert.equal(el('pose-limit').textContent,'每轴 ±9.2°')
-  assert.deepEqual(commands(),[[-3,0],[-6,0],[-9,0],[-12,0],[0,0]])
-  dispatch(button('yaw-right'), 'pointerdown', {pointerId:1,button:0})
-  await tick()
-  await runTimers(45, 5)
-  dispatch(button('yaw-right'), 'pointerup', {pointerId:1})
-  await tick()
-  assert.deepEqual(commands().slice(5),[[0,-4],[0,-8],[0,-12],[0,-16],[0,0]])
-  fire('pagehide')
-  await tick()
-  assert.equal(el('pose-limit').textContent,'每轴 ±6.9°')
+  await advance(25)
+  assert.deepEqual(commands().at(-1),[-3,0])
+  move(-.54)
+  await advance(25)
+  assert.deepEqual(commands().at(-1),[-6,0])
+  const held = commands().length
+  move(.54)
+  await advance(30)
+  checkRamp(commands().slice(held).map(c=>c[0]),-6,6,1)
+  move(0)
+  await advance(25)
+  assert.deepEqual(commands().at(-1),[0,0])
 })
 
-test('fine WASD ramps independently, saturates, and sends no stale steps after release', async () => {
-  const {el, commands, down, up, runTimers} = await attitudePanel()
-  down('KeyV')
-  el('pose-fine').click()
-  await down('KeyW')
-  await runTimers(70, 2)
-  await down('KeyA')
-  await runTimers(70)
-  assert.deepEqual(commands(),[[-1,0],[-2,0],[-3,0],[-3,1],[-4,2]])
-  await up('KeyW')
-  await runTimers(70, 12)
-  assert.deepEqual(commands().slice(5),[[0,2],[0,3],[0,4],[0,5],[0,6],[0,7],[0,8]])
-  await up('KeyA')
-  await runTimers(70)
-  assert.deepEqual(commands().slice(12),[[0,0]])
+test('screen stick uses both axes proportionally and coalesces samples during a delayed reply', async () => {
+  const sticks = {}
+  const {el, commands, down, advance, window} = await attitudePanel(sticks)
+  await down('KeyV')
+  el('stick-toggle').click()
+  await tick()
+  const right = sticks.nodes[1]
+  const move = (type,x,y) => dispatch(right,type,{button:0,pointerId:1,clientX:50+x*29,clientY:50+y*29})
+  const fetch = window.fetch
+  let reply
+  const gate = new Promise(resolve=>{reply=resolve})
+  window.fetch = async (...args) => {const response = await fetch(...args);await gate;return response}
+  move('pointerdown',0,-1)
+  move('pointermove',-1,0)
+  move('pointermove',.5,-.25)
+  await advance(5)
+  assert.deepEqual(commands(),[[-.5,0]])
+  reply()
+  await tick()
+  await advance(30)
+  assert.ok(commands().every(([p,y])=>p>=-3 && y<=0))
+  assert.deepEqual(commands().at(-1),[-3,-6])
+  move('pointerup',0,0)
+  await advance(30)
+  assert.deepEqual(commands().at(-1),[0,0])
 })
 
-test('a slow reply cannot queue ramp ticks, and stale input cancels the next tick', async () => {
-  const {commands, down, up, poll, runTimers} = await attitudePanel()
-  down('KeyJ')
-  runTimers(70)
-  down('KeyU')
-  await up('KeyU', 'KeyJ')
-  assert.deepEqual(commands(),[[-3,0],[0,0]])
-  await down('KeyL')
-  await poll({input_epoch: 1})
-  await runTimers(100)
-  assert.deepEqual(commands(),[[-3,0],[0,0],[3,0]])
-})
-
-test('pitch and yaw coalesce and return to zero on final release without leaving Euler', async () => {
-  const {controls, commands, down, up, fire} = await attitudePanel()
-  down('KeyJ', 'KeyU')
-  await fire('keydown','KeyU',{repeat:true})
-  controls({forward: false, 'raise-body': false, 'yaw-right': true})
+test('pressing again during return retargets from the last angle, with no queued zero', async () => {
+  const {commands, down, up, advance} = await attitudePanel()
+  await down('KeyJ')
+  await advance(30)
   await up('KeyJ')
+  await advance(4)
+  const partial = commands().at(-1)[0]
+  assert.ok(partial < 0 && partial > -12)
+  await down('KeyJ')
+  await advance(1)
+  assert.equal(commands().at(-1)[0],partial - .5)
+  await advance(25)
+  assert.ok(commands().every(([pitch])=>pitch<0))
+  assert.deepEqual(commands().at(-1),[-12,0])
+})
+
+test('a failed acknowledgement cancels the remaining return', async () => {
+  const {commands, down, up, advance, data} = await attitudePanel()
+  await down('KeyU')
+  await advance(30)
   await up('KeyU')
-  assert.deepEqual(commands(),[[-3,0],[-3,3],[0,3],[0,0]])
-  controls({'body-reset': true})
+  data.acknowledged = false
+  await advance()
+  const sent = commands()
+  assert.deepEqual(sent.at(-1),[0,11.5])
+  await advance(30)
+  assert.deepEqual(commands(),sent)
 })
 
-test('R exits a held attitude and opposite keys center without reviving the old key', async () => {
-  const {commands, down, up} = await attitudePanel()
-  await down('KeyU', 'KeyO')
-  up('KeyO', 'KeyU')
-  down('KeyJ', 'KeyR')
+test('expired input cancels a pending return instead of replaying it', async () => {
+  const {commands, down, up, poll, advance} = await attitudePanel()
+  await down('KeyL')
+  await advance(5)
+  await up('KeyL')
+  await poll({input_epoch:1})
+  const sent = commands()
+  await advance(25)
+  assert.deepEqual(commands(),sent)
+  assert.deepEqual(sent.at(-1),[5.5,0])
+})
+
+test('pitch and yaw release independently without leaving Euler', async () => {
+  const {controls, commands, down, up, fire, advance} = await attitudePanel()
+  down('KeyJ','KeyU')
+  await fire('keydown','KeyU',{repeat:true})
+  controls({forward:false, 'raise-body':false, 'yaw-right':true})
+  await advance(30)
+  assert.deepEqual(commands().at(-1),[-12,12])
   await up('KeyJ')
-  assert.deepEqual(commands(),[[0,3],[0,0],[-3,0],'body-reset'])
+  await advance(25)
+  assert.deepEqual(commands().at(-1),[0,12])
+  await up('KeyU')
+  await advance(25)
+  assert.deepEqual(commands().at(-1),[0,0])
+  controls({'body-reset':true})
+})
+
+test('opposite keys center and R exits without replaying queued angles', async () => {
+  const {commands, down, up, advance} = await attitudePanel()
+  await down('KeyU','KeyO')
+  await up('KeyO','KeyU')
+  await advance(20)
+  assert.deepEqual(commands().at(-1),[0,0])
+  await down('KeyJ')
+  await down('KeyR')
+  await up('KeyJ')
+  await advance(25)
+  assert.deepEqual(commands().slice(-2),[[-.5,0],'body-reset'])
 })
 
 test('blur drops queued attitude changes and late releases', async () => {
-  const {commands, down, up, fire} = await attitudePanel()
-  down('KeyU', 'KeyJ')
+  const {commands, down, up, fire, advance} = await attitudePanel()
+  down('KeyU','KeyJ')
   await fire('blur')
-  up('KeyU', 'KeyJ')
-  assert.deepEqual(commands(),[[0,3]])
+  await up('KeyU','KeyJ')
+  await advance(25)
+  assert.deepEqual(commands(),[[0,.5]])
 })
 
 test('background stop blocks new movement but keeps status and stop available', async () => {

@@ -334,7 +334,7 @@ export function useControls(live, config) {
 
   // Keyboard and pointer presses add one axis at a time. A stick replaces
   // all its axes atomically and cannot take over another input source.
-  function pressDirection(button, source, stickInputs = null) {
+  function pressDirection(button, source, stickInputs = null, target) {
     if (button.disabled || control.busy || !focused()) return
     const pose = Boolean(live && attitudeCommands.has(button.command))
     const stick = Boolean(stickInputs)
@@ -348,10 +348,11 @@ export function useControls(live, config) {
       if (pose && !control.result.allowed.has('euler-neutral')) return showNotice('当前无法使用姿态回正，请确认已更新控制台。')
       const inputs = shallowReactive(stickInputs || new Map([[source, button]]))
       control.input = shallowReactive(pose
-        ? {pose, stick, inputs, levels: [0, 0], profile: config.poses[control.pose]}
+        ? {pose, stick, inputs, levels: [0, 0], increments: [0, 0], profile: config.poses[control.pose]}
         : {pose, stick, inputs, held: source !== null, profile: control.speed, revision: 0,
            token: `${Date.now().toString(36)}-${++tokenCounter}-${Math.random().toString(36).slice(2)}`})
     }
+    if (pose && stick) control.input.target = target
     updateInput()
     return Boolean(control.input && !control.input.stopping)
   }
@@ -379,7 +380,7 @@ export function useControls(live, config) {
     sendJog(control.input, phase)
   }
 
-  function setStickDirections(codes) {
+  function setStickDirections(codes, target) {
     if (!codes.length) {
       if (control.input?.stick) {
         if (control.input.pose) centerAttitude()
@@ -389,55 +390,71 @@ export function useControls(live, config) {
     }
     const inputs = new Map(codes.map(code => [code, keyButton(code)]))
     if ([...inputs.values()].some(button => !button || button.disabled)) return false
-    return pressDirection(inputs.values().next().value, 'stick', inputs)
+    return pressDirection(inputs.values().next().value, 'stick', inputs, target)
   }
 
   function centerAttitude() {
     if (!control.input?.pose) return
     control.input.inputs.clear()
+    control.input.target = null
     syncAttitude(control.input)
   }
 
-  async function syncAttitude(active, advance = false) {
-    if (control.input !== active) return
-    clearTimeout(active.timer)
-    if (active.sending) return
+  // Levels are hundredths of a radian. Limit each acknowledged step,
+  // ease into the target and finish at exactly zero even after rounding.
+  function nextLevel(current, goal, previous, step) {
+    const delta = goal - current
+    if (Math.abs(delta) <= .02) return goal
+    // Start gently, including on a reversal. Never coast in the old direction.
+    const speed = previous * delta > 0 ? Math.abs(previous) : 0
+    const change = Math.min(step, speed + step / 2, Math.abs(delta) * .4)
+    return Math.round((current + Math.sign(delta) * change) * 100) / 100
+  }
+
+  async function syncAttitude(active) {
+    if (control.input !== active || active.sending) return
     if (!live.canDrive || !focused()) return cancelInput()
     if (active.reset) {
+      clearTimeout(active.timer)
       control.input = null
       const reset = keyButton('KeyR')
       if (reset.disabled) return showNotice('暂时无法退出姿态，请待状态恢复后按 R。')
       return executeCommand(reset)
     }
-    const held = new Set(Array.from(active.inputs.values(), button => button.command))
+    if (active.timer) return
     const {step, limit, interval} = active.profile
-    // The signs follow the AS2 Euler convention. A new axis starts at one
-    // step without accelerating the other. Release always requests zero.
-    const levels = attitudeAxes.map(([first, second], i) => {
+    const held = new Set(Array.from(active.inputs.values(), button => button.command))
+    const target = active.target || attitudeAxes.map(([first, second], i) => {
       const sign = held.has(first) ? 1 : held.has(second) ? -1 : 0
-      const direction = i === 0 ? -sign : sign
-      if (!direction) return 0
-      const previous = active.levels[i]
-      if (Math.sign(previous) !== direction) return direction * step
-      return direction * Math.min(limit, Math.abs(previous) + (advance ? step : 0))
+      return i === 0 ? -sign : sign
     })
-    if (levels.every((level, i) => level === active.levels[i])) {
+    const goals = target.map(v => Math.round(v * limit * 100) / 100)
+    if (goals.every((goal, i) => goal === active.levels[i])) {
       if (!active.inputs.size) {
         control.input = null
         live.poll()
-      } else if (levels.some(level => level && Math.abs(level) < limit)) {
-        // Schedule only after acknowledgement. Never catch up missed ticks.
-        active.timer = setTimeout(() => syncAttitude(active, true),
-          Math.max(0, active.nextAt - performance.now()))
       }
       return
     }
+    // Sample the latest target at send time. Never queue intermediate input
+    // or increase the step size to compensate for a slow acknowledgement.
+    const wait = (active.nextAt ?? 0) - performance.now()
+    if (wait > 0) {
+      active.timer = setTimeout(() => {
+        active.timer = null
+        active.nextAt = 0
+        syncAttitude(active)
+      }, wait)
+      return
+    }
+    const levels = goals.map((goal, i) => nextLevel(active.levels[i], goal, active.increments[i], step))
     active.sending = true
     active.nextAt = performance.now() + interval
     try {
       const {response, result} = await postJSON('/attitude', {pitch: levels[0], yaw: levels[1]}, 1200)
       if (control.input !== active) return
       if (!response.ok || !result.acknowledged) throw Error(result.error || '姿态指令未确认')
+      active.increments = levels.map((value, i) => value - active.levels[i])
       active.levels = levels
       active.sending = false
       syncAttitude(active)

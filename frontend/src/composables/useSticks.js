@@ -27,25 +27,32 @@ export function useSticks({set, pose, ready}) {
   function apply(values) {
     const relevant = pose() ? values.slice(2,4) : values.slice(0,3)
     if (!available() || !relevant.every(v => Number.isFinite(v) && Math.abs(v)<=1)) return release()
-    if (relevant.every(v => Math.abs(v)<.2)) neutral = true
+    const deadzone = pose() ? .08 : .2
+    if (relevant.every(v => Math.abs(v) < deadzone)) neutral = true
     if (!neutral) return
     const codes = []
-    function axis(value,negative,positive) {
-      if (value <= -.42) codes.push(negative)
-      if (value >= .42) codes.push(positive)
-    }
+    let target
     if (pose()) {
-      axis(values[3],'KeyJ','KeyL')
-      axis(values[2],'KeyU','KeyO')
+      // Keep analog travel for attitude only. The screen stick has a physical
+      // center on release, while gamepad axes can drift near neutral.
+      const dz = state.selected === null ? 0 : deadzone
+      const scale = v => Math.sign(v) * Math.max(0, Math.abs(v) - dz) / (1 - dz)
+      target = [scale(values[3]), -scale(values[2])]
+      if (target[0]) codes.push(target[0] < 0 ? 'KeyJ' : 'KeyL')
+      if (target[1]) codes.push(target[1] > 0 ? 'KeyU' : 'KeyO')
     } else {
+      function axis(value,negative,positive) {
+        if (value <= -.42) codes.push(negative)
+        if (value >= .42) codes.push(positive)
+      }
       axis(values[1],'KeyW','KeyS')
       axis(values[0],'KeyA','KeyD')
       axis(values[2],'KeyZ','KeyC')
     }
-    const next = codes.join('+')
+    const next = codes.length ? (target || codes).join('+') : ''
     if (last === next) return
     last = next
-    if (!set(codes)) {cancel();set([])}
+    if (!set(codes, target)) {cancel();set([])}
   }
   function disablePad() {
     if (state.selected === null) return

@@ -184,12 +184,12 @@ class DashboardTest(LoopbackCase):
     def test_continuous_attitude_levels_are_absolute_and_bounded(self):
         configs = self.request("/api/ui")["poses"]
         self.assertEqual(configs, {
-            "fine": {"step": 1, "limit": 8, "interval": 70},
-            "normal": {"step": 3, "limit": 12, "interval": 50},
-            "brisk": {"step": 4, "limit": 16, "interval": 45},
+            "fine": {"step": 0.4, "limit": 8, "interval": 25},
+            "normal": {"step": 1, "limit": 12, "interval": 25},
+            "brisk": {"step": 1.25, "limit": 16, "interval": 25},
         })
         self.enable()
-        levels = [(-1, 0), (-2, 1), (-8, 8), (0, 8), (8, -8), (-12, 12), (-16, 16), (16, -16), (0, 0)]
+        levels = [(-0.37, 1.25), (-1, 0), (-2, 1), (-8, 8), (0, 8), (8, -8), (-12, 12), (-16, 16), (16, -16), (0, 0)]
         self.check_euler(("/live/attitude", dict(pitch=p, yaw=y), (0, p/100, y/100)) for p, y in levels)
 
     def reject_stale(self, path, body):
@@ -203,7 +203,8 @@ class DashboardTest(LoopbackCase):
         self.request(path, valid, expected=403)
         self.enable()
         for bad in ([], {}, {"pitch": 0}, dict(valid, roll=0), dict(valid, yaw=17),
-                    dict(valid, pitch=-17), dict(valid, yaw=True), dict(valid, yaw=0.5)):
+                    dict(valid, pitch=-17), dict(valid, yaw=True), dict(valid, yaw=16.01),
+                    dict(valid, pitch="1"), dict(valid, yaw=float("inf"))):
             self.request(path, bad, expected=400)
         self.reject_stale(path, valid)
         for mode, progress in [(23, 0), (15, 1)]:
@@ -1059,9 +1060,9 @@ class DashboardTest(LoopbackCase):
             self.app.session.attach(self.conn)
             self.enable()
             self.assertFalse(self.conn.sent)
-            result = self.request("/live/attitude", {"pitch": -2, "yaw": 5})
+            result = self.request("/live/attitude", {"pitch": -2.5, "yaw": 5})
             self.assertFalse(result["confirmed"])
-            self.assertEqual(self.conn.parameters(self, 1007), {"x": 0, "y": -.02, "z": .05})
+            self.assertEqual(self.conn.parameters(self, 1007), {"x": 0, "y": -.025, "z": .05})
             self.assertFalse(self.conn.sent)
             self.assertEqual(len(self.conn.calls), 1)
             self.assertAlmostEqual(self.conn.calls[0][1], MAX_AGE)

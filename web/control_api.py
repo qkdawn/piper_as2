@@ -6,7 +6,7 @@ from as2_live import request_lease
 from as2_shortcuts import KEYS
 from fastapi import APIRouter, HTTPException, Request
 from local_http import result
-from pydantic import BaseModel, TypeAdapter, ValidationError
+from pydantic import BaseModel, FiniteFloat, TypeAdapter, ValidationError
 from server import Token, command, jog, posture
 
 router = APIRouter()
@@ -24,8 +24,8 @@ class Enable(BaseModel, extra="forbid"):
 
 
 class Attitude(BaseModel, extra="forbid"):
-    pitch: int
-    yaw: int
+    pitch: FiniteFloat
+    yaw: FiniteFloat
 
 
 class Steer(BaseModel):

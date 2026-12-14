@@ -28,7 +28,6 @@ from webrtc_server import Session
 MAX_AGE = 0.65  # seconds since the last sport frame
 WAITING_FEEDBACK = "等待运动状态更新"
 ATTITUDE_LIMIT = max(profile["limit"] for profile in POSE_PROFILES.values())
-ATTITUDE_LEVELS = {step: step / 100 for step in range(-ATTITUDE_LIMIT, ATTITUDE_LIMIT + 1)}
 LOWSTATE_MAX_AGE = 3.0  # ~1 Hz on the AS2 WebRTC bridge
 LEASE = 1.5  # Input heartbeat only. Ownership is scoped to this connection.
 request_lease = ContextVar("request_lease", default=None)
@@ -720,11 +719,11 @@ class LiveControl(Control):
         return super().command(name)
 
     def attitude(self, pitch, yaw):
-        if any(type(v) is not int or v not in ATTITUDE_LEVELS for v in (pitch, yaw)):
+        if any(type(v) not in (int, float) or not -ATTITUDE_LIMIT <= v <= ATTITUDE_LIMIT for v in (pitch, yaw)):
             return 400, {"error": "无效的姿态调节幅度"}
         if not self._input_ready():
             return 403, {"error": "姿态输入已失效"}
-        angles = (0.0, ATTITUDE_LEVELS[pitch], ATTITUDE_LEVELS[yaw])
+        angles = (0.0, pitch / 100, yaw / 100)
         action = replace(self.actions["euler-neutral"], args=angles)
         return self._execute_action(action, timeout=MAX_AGE)
 
@@ -749,7 +748,7 @@ class LiveControl(Control):
                     self.jog_permit = permit
             elif method == "Euler":
                 valid = (mode in self.actions["euler-neutral"].modes and len(args) == 3
-                         and args[0] == 0 and all(v in ATTITUDE_LEVELS.values() for v in args[1:]))
+                         and args[0] == 0 and all(abs(v) <= ATTITUDE_LIMIT / 100 for v in args[1:]))
             else:
                 valid = any(a.method == method and a.args == args and mode in a.modes
                             for a in self.actions.values())
