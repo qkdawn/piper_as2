@@ -1,20 +1,16 @@
 """Read-only WebRTC integration, with no network or robot required."""
 import json
 from pathlib import Path
-import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
-try:
+from tests.as2_fixture import webrtc_imports
+
+with webrtc_imports():
     import webrtc_server as rtc
     import as2_config
     import browser_rtc
-except ModuleNotFoundError as exc:
-    if exc.name not in {"unitree_webrtc_sdk", "unitree_webrtc_connect"}:
-        raise
-    raise unittest.SkipTest("Optional WebRTC packages not installed")
 
 
 class LocalConnectionTests(unittest.TestCase):

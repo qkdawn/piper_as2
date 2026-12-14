@@ -1,4 +1,3 @@
-import importlib.metadata
 import json
 import sys
 import unittest
@@ -7,24 +6,21 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-try:
-    if importlib.metadata.version("cyclonedds") != "0.10.2" or not (ROOT / ".cache/sdk2py").exists():
-        raise unittest.SkipTest("Use the dedicated DDS 3.10 environment")
-except importlib.metadata.PackageNotFoundError:
-    raise unittest.SkipTest("Use the dedicated DDS 3.10 environment")
+from tests.as2_fixture import require_dds, bag_db
+
+ROOT = require_dds()
 sys.path.insert(0, str(ROOT / "web"))
 import numpy as np
 from rosbags.rosbag2 import Reader, Writer
-from sensors.collector import CdrSource, locators
+from sensors.collector import CdrSource, Capture, LASER_IMU, locators
 from sensors.console import Center, topic_rows
 from sensors.quality import Metric, validity
 from sensors.record import capacity, RESERVE
 from sensors.replay import DATA, recording, preview_cloud
-from sensors.schema import CLOUD, ROBOT, ROS
+from sensors.schema import CLOUD, ROBOT, ROS, ros_name
 from sensors.standard import standard_messages
 from sensors.transport import config
-from sensors.adapters import RECORDABLE
+from sensors.adapters import RECORDABLE, BrowserPreview, VIDEO_KEY
 
 
 class SensorTests(unittest.TestCase):
@@ -75,7 +71,6 @@ class SensorTests(unittest.TestCase):
             self.assertFalse(center.snapshot()['error'])
 
     def test_wifi_reader_recovers_from_jitter_but_backs_off_during_backlog(self):
-        from sensors.collector import Capture, LASER_IMU
         with patch("sensors.collector.DDS") as factory, patch("sensors.collector.time.perf_counter") as now:
             dds = factory.return_value
             dds.active = {}
@@ -128,8 +123,6 @@ class SensorTests(unittest.TestCase):
         self.assertEqual(source.metrics[topic].bad, 0)
 
     def test_topic_metadata_preserves_transport_specific_visibility(self):
-        from sensors.adapters import BrowserPreview, VIDEO_KEY
-        from sensors.collector import Capture
         from sensors.schema import name
 
         dds = Capture.__new__(Capture)
@@ -146,15 +139,13 @@ class SensorTests(unittest.TestCase):
         self.assertEqual(next(r["type"] for r in rows if r["topic"] == VIDEO_KEY), "WebRTC Video")
 
     def test_browser_preview_is_session_bound_and_read_only(self):
-        from sensors.adapters import BrowserPreview, VIDEO_KEY
         import time
 
         rtc = BrowserPreview("robot", owner="tab")
         topic = "rt/lf/lowstate"
-        with self.assertRaises(ValueError):
-            rtc.receive("old", [])
-        with self.assertRaises(ValueError):
-            rtc.receive("tab", [["rt/api/sport/request", 0, {}]])
+        for owner, frames in [("old", []), ("tab", [["rt/api/sport/request", 0, {}]])]:
+            with self.subTest(owner=owner), self.assertRaises(ValueError):
+                rtc.receive(owner, frames)
         rtc.receive("tab", [[topic, 25, {"tick": 1}], [topic, 0, {"tick": 2}],
                             [VIDEO_KEY, 0, {"width": 640, "height": 360, "bytes": 123}]])
         rtc.update({topic, VIDEO_KEY})
@@ -188,14 +179,14 @@ class SensorTests(unittest.TestCase):
 
     def test_lidar_requires_continuous_cloud_and_imu_but_not_battery(self):
         from sensors.console import stream_health
-        from sensors.collector import LASER_IMU
         cloud = dict(topic=CLOUD, frames=2, valid_run=2, fresh=True, sample={"valid_points": 500})
         imu = dict(topic=LASER_IMU, frames=2, valid_run=2, fresh=True)
         wanted = {CLOUD, LASER_IMU, "rt/lf/bmsstate"}
         self.assertTrue(stream_health([imu], wanted)["雷达点云"])
         self.assertFalse(any(stream_health([cloud, imu], wanted).values()))
         for update in (dict(fresh=False), dict(valid_run=1), dict(sample={"valid_points": 0})):
-            self.assertTrue(stream_health([dict(cloud, **update), imu], wanted)["雷达点云"])
+            with self.subTest(**update):
+                self.assertTrue(stream_health([dict(cloud, **update), imu], wanted)["雷达点云"])
         self.assertEqual(stream_health([imu], {LASER_IMU}), {"雷达 IMU": ""})
 
     def test_valid_run_resets_after_gap_or_invalid_cloud(self):
@@ -308,26 +299,18 @@ class SensorTests(unittest.TestCase):
                     read(name)
 
     def test_library_preview_reads_only_first_cloud(self):
-        import sqlite3
-        from contextlib import closing
-        from sensors.schema import ros_name
 
         name = "as2-20261212T140421-856784Z"
         with TemporaryDirectory() as tmp, patch("sensors.replay.DATA", Path(tmp)):
             folder = Path(tmp) / name
             folder.mkdir()
             path = folder / (name + ".db3")
-            with closing(sqlite3.connect(path)) as db:
-                db.execute("CREATE TABLE topics(id, name, type, serialization_format)")
-                db.execute("CREATE TABLE messages(id, topic_id, timestamp, data)")
-                db.execute("INSERT INTO topics VALUES(1, ?, ?, 'cdr')", (CLOUD[2:], ros_name(ROBOT[CLOUD])))
-                db.commit()
+            with bag_db(path, [(1, CLOUD[2:], ros_name(ROBOT[CLOUD]))]) as db:
                 with self.assertRaises(ValueError):
                     preview_cloud(name)
                 (folder / "metadata.yaml").touch()
                 self.assertEqual(preview_cloud(name), b"")
                 db.executemany("INSERT INTO messages VALUES(?, 1, ?, ?)", [(1, 20, b"last"), (2, 10, b"first")])
-                db.commit()
             before = list(folder.iterdir())
             with patch("sensors.replay.decode") as decode, patch("sensors.replay.cloud_values") as points:
                 points.return_value.tobytes.return_value = b"xyz"
@@ -345,10 +328,7 @@ class SensorTests(unittest.TestCase):
                 decode.assert_called_once_with(ROBOT[CLOUD], b"last")
 
     def test_split_orin_bag(self):
-        import sqlite3
-        from contextlib import closing
         from sensors.bags import catalog
-        from sensors.schema import ros_name
         name = "record-123456789abc"
         with TemporaryDirectory() as tmp, patch("sensors.replay.DATA", Path(tmp)):
             folder = Path(tmp)/name
@@ -357,12 +337,9 @@ class SensorTests(unittest.TestCase):
                 "rosbag2_bagfile_information:\n    duration: {nanoseconds: 1000000}\n"
                 "    message_count: 2\n    relative_file_paths: [x_2.db3, x_10.db3]\n")
             for i in (2, 10):
-                with closing(sqlite3.connect(folder/f"x_{i}.db3")) as db:
-                    db.execute("CREATE TABLE topics(id, name, type, serialization_format)")
-                    db.execute("CREATE TABLE messages(id, topic_id, timestamp, data)")
-                    db.execute("INSERT INTO topics VALUES(?, ?, ?, 'cdr')", (i, CLOUD[2:], ros_name(ROBOT[CLOUD])))
-                    db.execute("INSERT INTO messages VALUES(1, ?, ?, ?)", (i, i, bytes([i])))
-                    db.commit()
+                topics = [(i, CLOUD[2:], ros_name(ROBOT[CLOUD]))]
+                with bag_db(folder/f"x_{i}.db3", topics, [(i, i, bytes([i]))]):
+                    pass
             self.assertEqual(catalog(Path(tmp), None)[0]["count"], 2)
             with patch("sensors.replay.decode", side_effect=lambda _, raw:raw), \
                  patch("sensors.replay.preview", side_effect=lambda _, raw:({},raw)):
@@ -374,7 +351,6 @@ class SensorTests(unittest.TestCase):
                 recording(name)
 
     def test_local_replay_timeline(self):
-        from sensors.collector import LASER_IMU
 
         for file in DATA.glob("as2-*/*.db3"):
             if file.stat().st_size > 64 * 1024**2 or not (file.parent / "metadata.yaml").exists():
@@ -438,7 +414,7 @@ class SensorTests(unittest.TestCase):
             ("select", {"topic": "rt/lowcmd", "enabled": True}),
             ("record", {}),
         ]:
-            with self.assertRaises(ValueError):
+            with self.subTest(op=op), self.assertRaises(ValueError):
                 server.action(op, data)
         self.assertEqual(server.snapshot()["rows"], [])
 

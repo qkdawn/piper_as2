@@ -1,11 +1,9 @@
 import json
 import sys
 import time
-import unittest
-from http.client import HTTPConnection
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Thread
+from tests.as2_fixture import LoopbackCase
 from unittest.mock import Mock
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"web"))
@@ -13,7 +11,7 @@ from navigation import Console
 from lab.mission import MissionRunner
 
 
-class NavigationTests(unittest.TestCase):
+class NavigationTests(LoopbackCase):
     def test_outdated_page_does_not_start_a_simulation(self):
         with TemporaryDirectory() as folder:
             runner=MissionRunner(Path(folder))
@@ -24,23 +22,14 @@ class NavigationTests(unittest.TestCase):
             self.assertEqual(runner.revision,0)
 
     def test_navigation_page_has_no_manual_lease_panel(self):
-        with Console(0) as server:
-            Thread(target=server.serve_forever,daemon=True).start()
-            try:
-                client = HTTPConnection("127.0.0.1",server.server_port)
-                client.request("GET","/")
-                response = client.getresponse()
-                self.assertEqual(response.status,200)
-                html = response.read().decode()
-                for name in ("go","plan","replay","map","space"):
-                    self.assertIn(f'id="{name}"',html)
-                for name in ("lease","owner","handoff","identity","acquire","release","other"):
-                    self.assertNotIn(f'id="{name}"',html)
-                self.assertNotIn("合成地图",html)
-                self.assertIsNone(server.navigation.worker)
-                client.close()
-            finally:
-                server.shutdown()
+        self.serve(Console(0))
+        html = self.request("/").decode()
+        for name in ("go", "plan", "replay", "map", "space"):
+            self.assertIn(f'id="{name}"', html)
+        for name in ("lease", "owner", "handoff", "identity", "acquire", "release", "other"):
+            self.assertNotIn(f'id="{name}"', html)
+        self.assertNotIn("合成地图", html)
+        self.assertIsNone(self.app.navigation.worker)
 
     def test_manual_takeover_is_local_and_versioned(self):
         with TemporaryDirectory() as folder:
@@ -100,14 +89,7 @@ class NavigationTests(unittest.TestCase):
             runner.worker.stdin.write.assert_not_called()
 
     def test_loopback_only(self):
-        with Console(0) as app:
-            Thread(target=app.serve_forever,daemon=True).start()
-            try:
-                for path,origin in (("/api/control","https://example.org"),("/live/enable","")):
-                    c=HTTPConnection("127.0.0.1",app.server_port)
-                    c.request("POST",path,headers={"Origin":origin})
-                    self.assertEqual(c.getresponse().status,403)
-                    c.close()
-                self.assertIsNone(app.navigation.worker)
-            finally:
-                app.shutdown()
+        self.serve(Console(0))
+        self.request("/api/control", b"", Origin="https://example.org", expected=403)
+        self.request("/live/enable", b"", Origin="", expected=403)
+        self.assertIsNone(self.app.navigation.worker)

@@ -5,17 +5,16 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
+from tests.as2_fixture import require_dds
+
+ROOT = require_dds()
 sys.path[:0] = [str(ROOT/d) for d in ("script","web","onboard")]
-try:
-    from body_inventory import inspect
-    from sensors import record
-    from sensors.body_record import body_store
-    from sensors.schema import ROBOT, ros_name
-    from unitree_sdk2py.idl import default
-    from rosbags.rosbag2 import Reader
-except ModuleNotFoundError as exc:
-    raise unittest.SkipTest("Requires DDS environment") from exc
+from body_inventory import inspect
+from sensors import record
+from sensors.body_record import body_store
+from sensors.schema import ROBOT, ros_name
+from unitree_sdk2py.idl import default
+from rosbags.rosbag2 import Reader
 import profile_as2
 
 

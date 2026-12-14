@@ -1,8 +1,11 @@
 """Loopback clients and simulated AS2 protocol responses. No device access."""
 import asyncio
+from contextlib import closing, contextmanager
 from http.client import HTTPConnection
 import itertools
 import json
+from pathlib import Path
+import sys
 from threading import Event, Thread
 import unittest
 from unittest.mock import Mock
@@ -17,24 +20,46 @@ class LoopbackCase(unittest.TestCase):
         thread.start()
         self.addCleanup(thread.join, 1)
         self.addCleanup(app.shutdown)
+        return app
 
-    def http(self, path, data=None, **extra):
-        conn = HTTPConnection("127.0.0.1", self.app.server_port, timeout=3)
-        headers = {"Origin": self.origin, "Content-Type": "application/json", **extra}
+    def http(self, path, data=None, *, server=None, timeout=3, with_headers=False, **extra):
+        port = (server or self.app).server_port
+        headers = {"Origin": f"http://127.0.0.1:{port}", **extra}
+        if headers["Origin"] is None:
+            del headers["Origin"]
+        body = data
+        if data is not None and not isinstance(data, bytes):
+            headers.setdefault("Content-Type", "application/json")
+            body = json.dumps(data)
+        conn = HTTPConnection("127.0.0.1", port, timeout=timeout)
         try:
-            conn.request("GET" if data is None else "POST", path, None if data is None else json.dumps(data), headers)
+            conn.request("GET" if body is None else "POST", path, body, headers)
             response = conn.getresponse()
             result = response.read()
         finally:
             conn.close()
         if response.getheader("Content-Type", "").startswith("application/json"):
             result = json.loads(result)
+        if with_headers:
+            result = result, response.headers
         return response.status, result
 
     def request(self, path, data=None, *, expected=200, **headers):
         code, body = self.http(path, data, **headers)
         self.assertEqual(code, expected, (path, body))
         return body
+
+    def assert_control_boundary(self):
+        """The point-cloud proxy and direct controller must reject the same invalid commands."""
+        command = "/api/command/stand-up"
+        self.request("/api/status")
+        self.request("/api/status", Host="evil.test", expected=403)
+        self.request(command, expected=404)
+        self.request(command, {}, Origin="http://evil.test", expected=403)
+        self.request(command, b"x" * 257, expected=400)
+        for path in ("/api/unknown", "/api/command/front-flip", command + "?x=1", "/api/command/stand%2Dup"):
+            with self.subTest(path=path):
+                self.request(path, {}, expected=404)
 
 
 # SDK2 b7fec602, include both WebRTC spellings of the aliases.
@@ -113,3 +138,41 @@ class FakeAS2:
         case.assertEqual(topic, f"rt/api/{service}/request")
         case.assertEqual(packet["header"]["identity"]["api_id"], api)
         return json.loads(packet["parameter"])
+
+
+@contextmanager
+def webrtc_imports():
+    web = str(Path(__file__).resolve().parents[1] / "web")
+    if web not in sys.path:
+        sys.path.insert(0, web)
+    try:
+        yield
+    except ModuleNotFoundError as exc:
+        if exc.name not in {"unitree_webrtc_sdk", "unitree_webrtc_connect"}:
+            raise
+        raise unittest.SkipTest("Optional WebRTC packages not installed") from exc
+
+
+def require_dds():
+    from importlib.metadata import PackageNotFoundError, version
+
+    root = Path(__file__).resolve().parents[1]
+    try:
+        if version("cyclonedds") == "0.10.2" and (root / ".cache/sdk2py").exists():
+            return root
+    except PackageNotFoundError:
+        pass
+    raise unittest.SkipTest("Use the dedicated DDS 3.10 environment")
+
+
+@contextmanager
+def bag_db(path, topics, rows=()):
+    """Create a minimal rosbag2 SQLite fixture in insertion order, visible to live readers."""
+    import sqlite3
+
+    with closing(sqlite3.connect(path, isolation_level=None)) as db:
+        db.execute("CREATE TABLE topics(id INTEGER PRIMARY KEY, name, type, serialization_format)")
+        db.execute("CREATE TABLE messages(id INTEGER PRIMARY KEY, topic_id, timestamp, data)")
+        db.executemany("INSERT INTO topics VALUES (?, ?, ?, 'cdr')", topics)
+        db.executemany("INSERT INTO messages(topic_id, timestamp, data) VALUES (?, ?, ?)", rows)
+        yield db

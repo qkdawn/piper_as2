@@ -1,5 +1,4 @@
 """Offline and simulated live data, without a device connection or persistent map writes."""
-import importlib.metadata
 from io import BytesIO
 from pathlib import Path
 import sys
@@ -10,13 +9,9 @@ import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
-ROOT = Path(__file__).resolve().parents[1]
-try:
-    if importlib.metadata.version("cyclonedds") != "0.10.2" or not (ROOT/".cache/sdk2py").exists():
-        raise unittest.SkipTest("Use the DDS 3.10 environment")
-except importlib.metadata.PackageNotFoundError:
-    raise unittest.SkipTest("Use the DDS 3.10 environment")
+from tests.as2_fixture import require_dds
 
+ROOT = require_dds()
 sys.path.insert(0, str(ROOT/"web"))
 import numpy as np
 from sensors.mapping import Builder, segments, bag_scans
@@ -73,7 +68,7 @@ class MapTest(unittest.TestCase):
         self.assertAlmostEqual(b.pose[0, 3], .015, delta=.006)
         self.assertEqual(set(b.grid()["pixels"]), {0, 127, 254})
         for stamp in (.4, .1, 2, float("nan")):
-            with self.assertRaises(ValueError):
+            with self.subTest(stamp=stamp), self.assertRaises(ValueError):
                 b.add(stamp, points, UP)
         self.assertEqual(len(b.poses), 3)
 
@@ -115,7 +110,7 @@ class MapTest(unittest.TestCase):
         self.assertEqual(len(cloud), api.status()["points"]*12)
         for bad in [dict(op="start", mode="live", resolution=.1),
                     dict(op="discard", id="other"), dict(op="save", id=key, name=" ")]:
-            with self.assertRaises(ValueError):
+            with self.subTest(**bad), self.assertRaises(ValueError):
                 api.action(bad)
         with patch("sensors.map_jobs.write_map", side_effect=OSError):
             with self.assertRaises(OSError):
@@ -126,7 +121,7 @@ class MapTest(unittest.TestCase):
         self.assertEqual(reopened.catalog()[0]["name"], "室内")
         self.assertEqual(reopened.cloud(key), cloud)
         for field in ("pixels", "cells", "track", "origin", "resolution"):
-            self.assertEqual(reopened.grid(key)[field], grid[field])
+            self.assertEqual(reopened.grid(key)[field], grid[field], field)
         with ZipFile(BytesIO(reopened.export(key))) as archive:
             self.assertEqual(set(archive.namelist()), set(FILES))
             self.assertIsNone(archive.testzip())

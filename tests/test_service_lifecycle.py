@@ -25,12 +25,10 @@ class ServiceLifecycleTests(unittest.TestCase):
         self.assertEqual(calls, ["second", "first"])
 
     def test_failed_cleanup_still_closes_socket_and_other_resources_once(self):
-        server = LocalServer(0, [])
         close = Mock()
-        server.cleanup.callback(close)
-        server.cleanup.callback(Mock(side_effect=RuntimeError("cleanup")))
-        with self.assertRaisesRegex(RuntimeError, "cleanup"):
-            server.server_close()
+        with self.assertRaisesRegex(RuntimeError, "cleanup"), LocalServer(0, []) as server:
+            server.cleanup.callback(close)
+            server.cleanup.callback(Mock(side_effect=RuntimeError("cleanup")))
         self.assertEqual(server.socket.fileno(), -1)
         server.server_close()
         close.assert_called_once_with()

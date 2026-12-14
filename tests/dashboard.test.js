@@ -5,9 +5,16 @@ const fs = require('node:fs')
 const path = require('node:path')
 const vm = require('node:vm')
 
-const vue = new vm.Script(fs.readFileSync(path.join(__dirname, '../.cache/sensors/assets/node_modules/vue/dist/vue.runtime.global.prod.js'), 'utf8'))
-
-const views = new vm.Script(fs.readFileSync(path.join(__dirname, '../.cache/views.js'), 'utf8'))
+function script(file) {
+  const filename = path.join(__dirname, '..', file)
+  return new vm.Script(fs.readFileSync(filename, 'utf8'), {filename})
+}
+const vue = script('.cache/sensors/assets/node_modules/vue/dist/vue.runtime.global.prod.js')
+const views = script('.cache/views.js')
+const keyboard = script('web/as2.js')
+const live = [script('web/live.js'), script('web/shortcuts.js'), keyboard]
+const joystick = script('web/drive-sticks.js')
+const preview = script('web/as2-camera.js')
 
 function camera(live = true) {
   const elements = {}, subscriptions = [], events = {}, saved = new Map()
@@ -31,7 +38,7 @@ function camera(live = true) {
       }
     },
   }
-  const load = () => vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../web/as2-camera.js'), 'utf8'), {
+  const load = () => preview.runInNewContext({
     window, document, AbortController,
     setTimeout(fn, delay){timers.set(delay, fn); return delay},
     clearTimeout(delay){timers.delete(delay)},
@@ -100,7 +107,7 @@ test('standalone DDS preview keeps using JPEG and stops polling when hidden', as
   assert.equal(timers.size, 0)
 })
 
-async function setup(real, telemetry = {}, clock = performance, sticks = null) {
+async function setup(telemetry = {}, {real = true, clock = performance, sticks} = {}) {
   const handlers = {}, elements = {}, buttons = [], calls = []
   const timers = new Set()
   const make = () => ({
@@ -172,10 +179,8 @@ async function setup(real, telemetry = {}, clock = performance, sticks = null) {
   })
   vue.runInContext(ctx)
   views.runInContext(ctx)
-  if (sticks) vm.runInContext(fs.readFileSync(path.join(__dirname,'../web/drive-sticks.js'),'utf8'),ctx)
-  for (const file of real ? ['live.js','shortcuts.js','as2.js'] : ['as2.js']) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '../web', file), 'utf8'), ctx)
-  }
+  if (sticks) joystick.runInContext(ctx)
+  for (const file of real ? live : [keyboard]) file.runInContext(ctx)
   // Synchronous dispatch lets tests overlap key events. Await only when a reply should arrive.
   const fire = (name, code, props = {}) => {
     for (const fn of handlers[name]) fn({code, target: el('device-controls'), preventDefault(){}, ...props})
@@ -188,7 +193,19 @@ async function setup(real, telemetry = {}, clock = performance, sticks = null) {
     }
   }
   await tick()
-  return {window, el, calls, fire, document, runTimers, poll: window.as2Live?.poll, button: name => buttons.find(b => b.dataset.command === name)}
+  const button = name => buttons.find(b => b.dataset.command === name)
+  function controls(expected) {
+    for (const [name, enabled] of Object.entries(expected))
+      assert.equal(button(name).disabled, !enabled, name)
+  }
+  const text = (...ids) => ids.map(id => el(id).textContent)
+  const keys = type => (...codes) => Promise.all(codes.map(code => fire(type, code)))
+  function poll(update) {
+    Object.assign(telemetry, update)
+    return window.as2Live.poll()
+  }
+  return {window, el, calls, fire, document, runTimers, poll, button,
+    text, controls, down: keys('keydown'), up: keys('keyup')}
 }
 const jogPhases = calls => calls.filter(c => c.url.includes('/jog/')).map(c => c.body.phase)
 const tick = () => new Promise(resolve => setImmediate(resolve))
@@ -201,14 +218,14 @@ async function enableControl(el, notify = false) {
 }
 
 async function enabledPanel(data = {}, sticks = null) {
-  const panel = await setup(true, data, performance, sticks)
+  const panel = await setup(data, {sticks})
   await enableControl(panel.el)
   return panel
 }
 
 test('driving sticks use one leased jog, steer it, and stop on pointer release', async () => {
   const sticks = {}
-  const {el,calls,fire} = await setup(true,{allowed:['forward','left','turn-left','stop']},performance,sticks)
+  const {el, calls, down} = await setup({allowed:['forward','left','turn-left','stop']}, {sticks})
   assert.equal(el('stick-toggle').disabled,true)
   await enableControl(el)
   el('stick-toggle').click()
@@ -217,7 +234,7 @@ test('driving sticks use one leased jog, steer it, and stop on pointer release',
   const event = {button:0,clientX:25,clientY:25,pointerId:1,preventDefault(){}}
   left.onpointerdown(event)
   await tick()
-  fire('keydown','KeyZ')
+  down('KeyZ')
   right.onpointerdown({...event,pointerId:2})
   await tick()
   right.onpointerup({pointerId:2})
@@ -255,24 +272,21 @@ test('live gamepad must be enabled at neutral and cannot resume after a disconne
 })
 
 test('Shift actions require confirmation, never jog, and cancel on stale input', async () => {
-  const data = {shortcuts: ['Heart', 'HandStand', 'GetVolume']}
-  const {el, calls, fire, poll} = await setup(true, data)
+  const {el, calls, down, fire, poll} = await setup({shortcuts: ['Heart', 'HandStand', 'GetVolume']})
   const shift = code => fire('keydown', code, {shiftKey: true})
   shift('KeyW')
   assert.ok(!el('sdk-dialog').open)
   await enableControl(el, true)
   shift('KeyW')
   assert.equal(el('sdk-title').textContent, '比心')
-  fire('keydown', 'KeyW')
+  down('KeyW')
   el('sdk-cancel').click()
   shift('Digit3')
   assert.ok(el('sdk-dialog').open)
-  data.input_epoch = 1
-  await poll()
+  await poll({input_epoch: 1})
   assert.ok(!el('sdk-dialog').open)
   assert.deepEqual(calls.filter(c => c.url.includes('/api/')), [])
-  data.state = {fsm_id: 8, process_state: 0}
-  await poll()
+  await poll({state: {fsm_id: 8, process_state: 0}})
   shift('Digit3')
   assert.equal(el('sdk-title').textContent, '退出前腿倒立')
   await el('sdk-form').onsubmit({preventDefault(){}})
@@ -282,14 +296,13 @@ test('Shift actions require confirmation, never jog, and cancel on stale input',
   assert.equal(sent[0].url, '/live/api/shortcut/HandStand')
   assert.equal(sent[0].options.headers['X-AS2-Confirm'], 'HandStand')
   assert.deepEqual(sent[0].body, {enter: false})
-  shift('KeyG')
-  await tick()
+  await shift('KeyG')
   assert.ok(calls.some(c => c.url === '/live/api/shortcut/GetVolume'))
 })
 
 test('connected panel replaces the credentials form and keeps lock and disconnect separate', async () => {
   const data = {connected:false, state:{fsm_id:3, process_state:0, rpy_deg:[-0.78, 0.14, -0.38]}}
-  const {el, calls, window} = await setup(true, data)
+  const {el, text, window, calls} = await setup(data)
   const key = 'a'.repeat(32)
   const rtc = window.as2RTC = {
     connect: test.mock.fn(async () => Object.assign(data, {connected:true})),
@@ -302,14 +315,11 @@ test('connected panel replaces the credentials form and keeps lock and disconnec
   assert.deepEqual(rtc.connect.mock.calls.map(call => ({...call.arguments[0]})), [{target:'192.168.1.96', source:'', key}])
   assert.equal(el('key').value, '')
   assert.equal(el('live-form').hidden, true)
-  assert.equal(el('robot-address').textContent, '192.168.1.96')
-  assert.equal(el('link-state').textContent, '已连接')
-  assert.equal(el('sport-roll').textContent, '-0.78°')
+  assert.deepEqual(text('robot-address', 'link-state', 'sport-roll'), ['192.168.1.96', '已连接', '-0.78°'])
   assert.equal(el('disconnect').disabled, false)
   await enableControl(el, true)
   assert.equal(el('disconnect').disabled, true)
-  assert.equal(el('enable').textContent, '锁定控制')
-  assert.equal(el('permission').textContent, '真机控制已启用')
+  assert.deepEqual(text('enable', 'permission'), ['锁定控制', '真机控制已启用'])
   await el('enable').onclick()
   assert.equal(el('disconnect').disabled, false)
   assert.equal(rtc.close.mock.callCount(), 0)
@@ -327,8 +337,8 @@ test('live rates use distinct frame arrivals and the server interruption window'
   let now = 1000
   const low = {source:'webrtc', frames:60, age_ms:50, fresh:true}
   const data = {sport_frames:1200, age_ms:10, lowstate:low, timing:{interruptions_60s:0}}
-  const {el, poll} = await setup(true, data, {now: () => now})
-  const rates = () => ['sport-rate','low-rate','sport-interruptions'].map(id => el(id).textContent)
+  const {text, poll} = await setup(data, {clock:{now: () => now}})
+  const rates = () => text('sport-rate','low-rate','sport-interruptions')
   assert.deepEqual(rates(), ['—','—','0 次'])
   for (const [elapsed, sport, lowstate, expected] of [
     [360, {sport_frames:1207, age_ms:20}, {age_ms:410}, ['20 Hz','—','0 次']],
@@ -338,19 +348,16 @@ test('live rates use distinct frame arrivals and the server interruption window'
     [0, {failPoll:true}, {}, ['—','—','—']],
   ]) {
     now += elapsed
-    Object.assign(data, sport)
-    Object.assign(low, lowstate)
-    await poll()
+    await poll({...sport, lowstate:Object.assign(low, lowstate)})
     assert.deepEqual(rates(), expected)
   }
 })
 
 test('low state distinguishes missing frames, valid zero angles and stale data', async () => {
   const show = async lowstate => {
-    const {el} = await setup(true, {sport_frames: 240, lowstate})
+    const {el, text} = await setup({sport_frames: 240, lowstate})
     assert.equal(el('live-warning').textContent, '')
-    return ['sport-rate','low-rate','low-age','joint-count','low-roll','low-pitch','low-yaw']
-      .map(id => el(id).textContent).join(' ')
+    return text('sport-rate','low-rate','low-age','joint-count','low-roll','low-pitch','low-yaw').join(' ')
   }
   assert.match(await show({frames: 0}), /^— — — —/)
   const packet = {frames: 1, fresh: true, age_ms: 24, joint_positions: 12, rpy_deg: [0, 0, 0]}
@@ -363,58 +370,19 @@ test('low state distinguishes missing frames, valid zero angles and stale data',
   assert.doesNotMatch(paused, /12\/12|°|已过期/)
 })
 
-test('blur retires a held jog and focus requires a new press with the same lease', async () => {
-  const data = {}
-  const {el, calls, fire, button, poll} = await setup(true, data)
-  assert.equal(button('forward').disabled, true)
-  fire('keydown', 'KeyW')
-  assert.deepEqual(calls.map(c => c.url), ['/live/status'])
-  await enableControl(el, true)
-  assert.equal(button('forward').disabled, false)
-  assert.equal(button('body-forward'), undefined)
-  await fire('keydown', 'KeyW')
-  const start = calls.at(-1)
-  assert.equal(start.url, '/live/api/jog/forward')
-  assert.equal(start.options.headers['X-AS2-Lease'], 'test-key')
-  assert.equal(start.body.phase, 'start')
-  await fire('blur')
-  assert.ok(calls.some(c => c.url === '/live/pause'))
-  assert.ok(!calls.some(c => c.url === '/live/disable'))
-  assert.ok(calls.some(c => c.url.endsWith('/jog/forward') && c.body.phase === 'stop'))
-  assert.equal(button('forward').disabled, true)
-  data.timing = {interruptions_60s: 3}
-  await poll()
-  assert.equal(el('sport-interruptions').textContent, '3 次')
-  assert.equal(calls.at(-1).options.headers['X-AS2-Background'], '1')
-  assert.equal(calls.find(c => c.options.headers?.['X-AS2-Background'])?.options.headers['X-AS2-Reset-Input'], '1')
-  assert.equal(button('forward').disabled, true)
-  Object.assign(data, {input_epoch:1, input_reason:'focus'})
-  fire('focus')
-  assert.equal(button('forward').disabled, true)
-  await tick()
-  assert.equal(calls.at(-1).options.headers['X-AS2-Background'], undefined)
-  assert.equal(button('forward').disabled, false)
-  fire('keydown', 'KeyW', {repeat:true})
-  assert.equal(calls.filter(c => c.url.endsWith('/jog/forward')).length, 2)
-  fire('keyup', 'KeyW')
-  await fire('keydown', 'KeyW')
-  assert.equal(calls.at(-1).options.headers['X-AS2-Input-Epoch'], '1')
-  assert.equal(calls.filter(c => c.url === '/live/enable').length, 1)
-})
-
 test('a hidden tab keeps settings and ignores a status reply that arrives after blur', async () => {
-  const {el, calls, fire, document, poll, button} = await enabledPanel()
+  const {el, controls, calls, fire, poll, document} = await enabledPanel()
   el('drive-normal').click()
   const delayed = poll()
   document.hidden = true
   fire('visibilitychange')
   fire('blur')
   await delayed
-  assert.equal(button('forward').disabled, true)
+  controls({forward: false})
   assert.equal(calls.filter(c => c.url === '/live/pause').length, 1)
   document.hidden = false
   await fire('visibilitychange')
-  assert.equal(button('forward').disabled, false)
+  controls({forward: true})
   assert.equal(el('drive-vx').textContent, '0.30')
   assert.equal(el('enable').textContent, '锁定控制')
   assert.ok(!calls.some(c => c.url === '/live/disable'))
@@ -425,22 +393,20 @@ test('a hidden tab keeps settings and ignores a status reply that arrives after 
 })
 
 test('drive speed changes no hardware until a new press, stays fixed while held and resets on lock', async () => {
-  const {el, calls, fire, runTimers} = await enabledPanel()
+  const {el, text, calls, down, up, runTimers} = await enabledPanel()
   assert.equal(el('drive-vx').textContent,'0.12')
   const before = calls.length
   el('drive-normal').click()
   assert.equal(calls.length,before)
-  assert.equal(el('drive-vx').textContent,'0.30')
-  assert.equal(el('drive-vy').textContent,'0.16')
-  assert.equal(el('drive-yaw').textContent,'31.5')
-  await fire('keydown','KeyW')
+  assert.deepEqual(text('drive-vx', 'drive-vy', 'drive-yaw'), ['0.30', '0.16', '31.5'])
+  await down('KeyW')
   assert.equal(calls.at(-1).body.profile,'normal')
   assert.equal(el('drive-brisk').disabled,true)
   el('drive-brisk').click()
   assert.equal(el('drive-vx').textContent,'0.30')
   await runTimers(90)
   assert.equal(calls.at(-1).body.profile,undefined)
-  await fire('keyup','KeyW')
+  await up('KeyW')
   el('drive-brisk').click()
   assert.equal(el('drive-vx').textContent,'0.48')
   await el('enable').onclick()
@@ -449,77 +415,84 @@ test('drive speed changes no hardware until a new press, stays fixed while held 
 })
 
 test('W + Z steers a single live hold and releasing either key preserves the other', async () => {
-  const data = {}
-  const {calls, fire, poll, button, runTimers} = await enabledPanel(data)
-  await fire('keydown','KeyW')
+  const {controls, calls, down, up, fire, poll, runTimers} = await enabledPanel()
+  await down('KeyW')
   const token = calls.at(-1).body.token
-  data.allowed = ['stop']
-  await poll()
-  assert.equal(button('turn-left').disabled, false)
-  assert.equal(button('stand-down').disabled, true)
-  fire('keydown','KeyZ')
+  await poll({allowed:['stop']})
+  controls({'turn-left': true, 'stand-down': false})
+  down('KeyZ')
   await fire('keydown','KeyZ',{repeat:true})
   assert.equal(calls.at(-1).url, '/live/steer')
   assert.deepEqual(calls.at(-1).body,{token,revision:1,direction:'forward+turn-left'})
   await runTimers(90)
   assert.equal(calls.at(-1).url, '/live/api/jog/forward+turn-left')
   assert.deepEqual(calls.at(-1).body,{token,phase:'renew'})
-  await fire('keyup','KeyZ')
+  await up('KeyZ')
   assert.deepEqual(calls.at(-1).body,{token,revision:2,direction:'forward'})
-  fire('keydown','KeyZ')
-  await fire('keyup','KeyW')
+  down('KeyZ')
+  await up('KeyW')
   assert.deepEqual(calls.at(-1).body,{token,revision:4,direction:'turn-left'})
-  await fire('keyup','KeyZ')
+  await up('KeyZ')
   const movement = calls.filter(c=>c.url.includes('/jog/'))
   assert.deepEqual(movement.map(c=>c.url),['/live/api/jog/forward','/live/api/jog/forward+turn-left','/live/api/jog/turn-left'])
   assert.deepEqual(movement.at(-1).body,{phase:'stop',token})
 })
 
-test('rapid changes coalesce behind start, releasing before the reply discards a pending turn', async () => {
-  for (const release of [false,true]) {
-    const {calls, fire} = await enabledPanel()
-    fire('keydown','KeyW')
-    fire('keydown','KeyA')
-    fire('keydown','KeyC')
-    if (release) for (const key of ['KeyC','KeyA','KeyW']) fire('keyup',key)
+for (const release of [false, true]) {
+  test(`a pending turn is ${release ? 'discarded on release' : 'coalesced behind start'}`, async () => {
+    const {calls, down, up, fire} = await enabledPanel()
+    down('KeyW', 'KeyA', 'KeyC')
+    if (release) up('KeyC', 'KeyA', 'KeyW')
     await tick()
-    const changes = calls.filter(c=>c.url.endsWith('/steer'))
-    assert.equal(changes.length,release ? 0 : 1)
-    if (!release) assert.equal(changes[0].body.direction,'forward+left+turn-right')
+    const changes = calls.filter(c => c.url.endsWith('/steer')).map(c => c.body.direction)
+    assert.deepEqual(changes, release ? [] : ['forward+left+turn-right'])
     await fire('blur')
     assert.equal(calls.filter(c=>c.url.includes('/jog/')&&c.body.phase==='stop').length,1)
+  })
+}
+
+function touch(button, pointerId) {
+  const event = {pointerId, button:0, isPrimary:pointerId === 1}
+  button.onpointerdown(event)
+  return ({cancel = false} = {}) => {
+    if (cancel) button.onpointercancel(event)
+    button.onpointerup(event)
+    if (!cancel) button.onlostpointercapture(event)
+    button.onclick({detail:1})
+    return tick()
   }
-})
+}
 
 test('two touch contacts steer independently, cancellation never becomes a tap', async () => {
-  const {calls,button,runTimers} = await enabledPanel({allowed:['forward','turn-left']})
-  const w = button('forward'), z = button('turn-left')
-  const first = {pointerId:11,button:0,isPrimary:true}, second = {pointerId:12,button:0,isPrimary:false}
-  w.onpointerdown(first)
-  z.onpointerdown(second)
+  const {button, calls, runTimers} = await enabledPanel({allowed:['forward','turn-left']})
+  const release = touch(button('forward'), 1)
+  const releaseTurn = touch(button('turn-left'), 2)
   await runTimers(90)
   assert.equal(calls.at(-1).body.direction,'forward+turn-left')
-  w.onpointerup(first)
-  w.onlostpointercapture(first)
-  w.onclick({detail:1})
-  await tick()
+  await release()
   assert.equal(calls.at(-1).body.direction,'turn-left')
-  z.onpointercancel(second)
-  z.onpointerup(second)
-  z.onclick({detail:1})
+  await releaseTurn({cancel:true})
+  assert.deepEqual(jogPhases(calls), ['start','stop'])
+})
+
+test('attitude contacts compose and released axes stay clear through delayed replies', async () => {
+  const {button, commands} = await attitudePanel()
+  const releaseYaw = touch(button('yaw-right'), 1)
+  const releasePitch = touch(button('pitch-down'), 2)
   await tick()
-  assert.deepEqual(jogPhases(calls),['start','stop'])
+  releaseYaw()
+  await releasePitch()
+  assert.deepEqual(commands(), [[0,-3],[3,-3],[3,0],[0,0]])
 })
 
 test('opposing keys cancel all held axes and cannot resume on release', async () => {
-  const {calls, fire} = await enabledPanel()
-  await fire('keydown','KeyW')
-  await fire('keydown','KeyZ')
-  await fire('keydown','KeyS')
-  fire('keyup','KeyS')
+  const {calls, down, up, fire} = await enabledPanel()
+  await down('KeyW')
+  await down('KeyZ')
+  await down('KeyS')
+  up('KeyS')
   fire('keydown','KeyW',{repeat:true})
-  fire('keyup','KeyW')
-  await fire('keyup','KeyZ')
+  await up('KeyW', 'KeyZ')
   assert.deepEqual(jogPhases(calls),['start','stop'])
   assert.equal(calls.filter(c=>c.url.endsWith('/steer')).length,1)
 })
@@ -528,93 +501,85 @@ async function attitudePanel() {
   const data = {allowed:['pitch-up','pitch-down','yaw-left','yaw-right',
     'euler-neutral','body-reset','forward','raise-body'], acknowledged:true}
   const panel = await enabledPanel(data)
-  const commands = () => panel.calls.filter(c=>c.url.includes('/api/command/') || c.url === '/live/attitude')
-    .map(c => {
-      if (c.url !== '/live/attitude') return c.url.split('/').at(-1)
-      return [c.body.pitch,c.body.yaw]
-    })
+  const commands = () => panel.calls
+    .filter(c => c.url.includes('/api/command/') || c.url === '/live/attitude')
+    .map(c => c.url === '/live/attitude' ? [c.body.pitch, c.body.yaw] : c.url.split('/').at(-1))
   return {...panel, data, commands}
 }
 
 test('V remaps WASD to pitch and yaw, keeps combinations, and blocks all driving', async () => {
-  const {el, fire, button, calls, commands, data, poll} = await attitudePanel()
-  data.allowed.push('back','left','right','turn-left','turn-right')
-  await poll()
+  const {el, controls, calls, commands, down, up, fire, poll, data} = await attitudePanel()
+  await poll({allowed:[...data.allowed,'back','left','right','turn-left','turn-right']})
   fire('keydown','KeyV',{shiftKey:true})
   fire('keydown','KeyV',{isComposing:true})
-  assert.equal(button('forward').disabled,false)
-  fire('keydown','KeyV')
+  controls({forward: true})
+  down('KeyV')
   fire('keydown','KeyV',{repeat:true})
   assert.equal(el('device-controls').dataset.mode,'pose')
-  assert.equal(button('forward').disabled,true)
+  controls({forward: false})
   assert.deepEqual(commands(),[])
   for (const code of ['KeyZ','KeyC']) {
-    fire('keydown',code)
-    fire('keyup',code)
+    down(code)
+    up(code)
   }
-  fire('keydown','KeyW')
-  await fire('keydown','KeyA')
-  fire('keydown','KeyV')
+  await down('KeyW', 'KeyA')
+  down('KeyV')
   el('mode-walk').click()
   assert.equal(el('device-controls').dataset.mode,'pose')
-  await fire('keyup','KeyW')
-  await fire('keyup','KeyA')
-  fire('keydown','KeyD')
-  await fire('keydown','KeyS')
-  await fire('keyup','KeyD')
-  await fire('keyup','KeyS')
+  await up('KeyW')
+  await up('KeyA')
+  await down('KeyD', 'KeyS')
+  await up('KeyD')
+  await up('KeyS')
   assert.deepEqual(commands(),[[-3,0],[-3,3],[0,3],[0,0],[0,-3],[3,-3],[3,0],[0,0]])
   assert.equal(calls.some(c => c.url.includes('/jog/')),false)
 })
 
 test('mode changes wait for released keys, including a pending pointer tap', async () => {
-  const {el, button, fire, commands, calls} = await attitudePanel()
+  const {el, button, calls, commands, down, up, fire} = await attitudePanel()
   const w = button('forward')
   w.onpointerdown({button:0,pointerId:4})
   el('mode-pose').click()
   assert.equal(w.disabled,false)
   w.onpointercancel({pointerId:4})
-  fire('keydown','KeyW')
-  await fire('keydown','KeyV')
-  await fire('keyup','KeyW')
+  await down('KeyW', 'KeyV')
+  await up('KeyW')
   assert.equal(w.disabled,false)
   el('mode-pose').click()
   assert.equal(el('device-controls').dataset.mode,'pose')
   fire('keydown','KeyW',{repeat:true})
-  await fire('keyup','KeyW')
+  await up('KeyW')
   assert.deepEqual(commands(),[])
   assert.deepEqual(jogPhases(calls),['start','stop'])
 })
 
-test('exiting Euler via V or R requires confirmed reset and never sends a movement', async () => {
-  for (const code of ['KeyV','KeyR']) {
-    const {el, fire, calls, data, poll, commands} = await attitudePanel()
+for (const code of ['KeyV','KeyR']) {
+  test(`${code} leaves Euler only after confirmed reset and never sends movement`, async () => {
+    const {el, calls, commands, down, poll, data} = await attitudePanel()
     el('mode-pose').click()
-    data.state = {fsm_id:15,process_state:0}
-    await poll()
+    await poll({state:{fsm_id:15, process_state:0}})
     assert.equal(el('mode-walk').textContent,'复位后切回行走')
     data.confirmed = false
-    fire('keydown',code)
-    await fire('keydown','KeyW')
+    await down(code, 'KeyW')
     assert.equal(el('device-controls').dataset.mode,'pose')
     data.confirmed = true
-    await fire('keydown',code)
+    await down(code)
     assert.equal(el('device-controls').dataset.mode,'walk')
     assert.deepEqual(commands(),['body-reset','body-reset'])
     assert.equal(calls.some(c=>c.url.includes('/jog/')),false)
-  }
-})
+  })
+}
 
 test('normal and brisk pose ramps are bounded, lock during use and reset on page exit', async () => {
-  const {fire, el, runTimers, commands, button} = await attitudePanel()
-  fire('keydown','KeyV')
+  const {el, button, commands, down, up, fire, runTimers} = await attitudePanel()
+  down('KeyV')
   assert.equal(el('pose-picker').hidden,false)
   assert.equal(el('pose-limit').textContent,'每轴 ±6.9°')
-  await fire('keydown','KeyW')
+  await down('KeyW')
   assert.equal(el('pose-brisk').disabled,true)
   el('pose-brisk').click()
   await runTimers(50, 5)
-  await fire('keyup','KeyW')
+  await up('KeyW')
   el('pose-brisk').click()
   assert.equal(el('pose-limit').textContent,'每轴 ±9.2°')
   assert.deepEqual(commands(),[[-3,0],[-6,0],[-9,0],[-12,0],[0,0]])
@@ -629,173 +594,169 @@ test('normal and brisk pose ramps are bounded, lock during use and reset on page
 })
 
 test('fine WASD ramps independently, saturates, and sends no stale steps after release', async () => {
-  const {fire, runTimers, commands, el} = await attitudePanel()
-  fire('keydown','KeyV')
+  const {el, commands, down, up, runTimers} = await attitudePanel()
+  down('KeyV')
   el('pose-fine').click()
-  await fire('keydown','KeyW')
+  await down('KeyW')
   await runTimers(70, 2)
-  await fire('keydown','KeyA')
+  await down('KeyA')
   await runTimers(70)
   assert.deepEqual(commands(),[[-1,0],[-2,0],[-3,0],[-3,1],[-4,2]])
-  await fire('keyup','KeyW')
+  await up('KeyW')
   await runTimers(70, 12)
   assert.deepEqual(commands().slice(5),[[0,2],[0,3],[0,4],[0,5],[0,6],[0,7],[0,8]])
-  await fire('keyup','KeyA')
+  await up('KeyA')
   await runTimers(70)
   assert.deepEqual(commands().slice(12),[[0,0]])
 })
 
 test('a slow reply cannot queue ramp ticks, and stale input cancels the next tick', async () => {
-  const {fire, runTimers, commands, data, poll} = await attitudePanel()
-  fire('keydown','KeyJ')
+  const {commands, down, up, poll, runTimers} = await attitudePanel()
+  down('KeyJ')
   runTimers(70)
-  fire('keydown','KeyU')
-  fire('keyup','KeyU')
-  await fire('keyup','KeyJ')
+  down('KeyU')
+  await up('KeyU', 'KeyJ')
   assert.deepEqual(commands(),[[-3,0],[0,0]])
-  await fire('keydown','KeyL')
-  data.input_epoch = 1
-  await poll()
+  await down('KeyL')
+  await poll({input_epoch: 1})
   await runTimers(100)
   assert.deepEqual(commands(),[[-3,0],[0,0],[3,0]])
 })
 
 test('pitch and yaw coalesce and return to zero on final release without leaving Euler', async () => {
-  const {fire, button, commands} = await attitudePanel()
-  fire('keydown','KeyJ')
-  fire('keydown','KeyU')
+  const {controls, commands, down, up, fire} = await attitudePanel()
+  down('KeyJ', 'KeyU')
   await fire('keydown','KeyU',{repeat:true})
-  assert.equal(button('forward').disabled,true)
-  assert.equal(button('raise-body').disabled,true)
-  assert.equal(button('yaw-right').disabled,false)
-  await fire('keyup','KeyJ')
-  await fire('keyup','KeyU')
+  controls({forward: false, 'raise-body': false, 'yaw-right': true})
+  await up('KeyJ')
+  await up('KeyU')
   assert.deepEqual(commands(),[[-3,0],[-3,3],[0,3],[0,0]])
-  assert.equal(button('body-reset').disabled,false)
-})
-
-test('attitude touch contacts compose, released axes do not reappear on delayed replies', async () => {
-  const {button,commands} = await attitudePanel()
-  const first = {pointerId:1,button:0}, second = {pointerId:2,button:0}
-  const pitch = button('pitch-down'), yaw = button('yaw-right')
-  yaw.onpointerdown(first)
-  pitch.onpointerdown(second)
-  await tick()
-  yaw.onpointerup(first)
-  yaw.onlostpointercapture(first)
-  yaw.onclick({detail:1})
-  pitch.onpointerup(second)
-  await tick()
-  assert.deepEqual(commands(),[[0,-3],[3,-3],[3,0],[0,0]])
+  controls({'body-reset': true})
 })
 
 test('R exits a held attitude and opposite keys center without reviving the old key', async () => {
-  const {fire, commands} = await attitudePanel()
-  fire('keydown','KeyU')
-  await fire('keydown','KeyO')
-  fire('keyup','KeyO')
-  fire('keyup','KeyU')
-  fire('keydown','KeyJ')
-  fire('keydown','KeyR')
-  await fire('keyup','KeyJ')
+  const {commands, down, up} = await attitudePanel()
+  await down('KeyU', 'KeyO')
+  up('KeyO', 'KeyU')
+  down('KeyJ', 'KeyR')
+  await up('KeyJ')
   assert.deepEqual(commands(),[[0,3],[0,0],[-3,0],'body-reset'])
 })
 
 test('blur drops queued attitude changes and late releases', async () => {
-  const {fire, commands} = await attitudePanel()
-  fire('keydown','KeyU')
-  fire('keydown','KeyJ')
+  const {commands, down, up, fire} = await attitudePanel()
+  down('KeyU', 'KeyJ')
   await fire('blur')
-  fire('keyup','KeyU')
-  fire('keyup','KeyJ')
+  up('KeyU', 'KeyJ')
   assert.deepEqual(commands(),[[0,3]])
 })
 
 test('background stop blocks new movement but keeps status and stop available', async () => {
   const data = {}
-  const {el, calls, fire, poll, button} = await enabledPanel(data)
-  await fire('keydown','KeyW')
+  const {el, controls, calls, down, up, poll} = await enabledPanel(data)
+  await down('KeyW')
   data.stop_pending = true
-  await fire('keyup','KeyW')
-  assert.equal(button('forward').disabled, true)
-  assert.equal(button('stop').disabled, false)
+  await up('KeyW')
+  controls({forward: false, stop: true})
   assert.equal(el('live-warning').textContent, '正在停止移动')
-  fire('keydown','KeyW')
-  data.stop_pending = false
-  await poll()
-  assert.equal(button('forward').disabled, false)
+  down('KeyW')
+  await poll({stop_pending:false})
+  controls({forward: true})
   assert.equal(el('live-warning').textContent, '')
   assert.deepEqual(jogPhases(calls), ['start','stop'])
 })
 
 for (const [reason, gap] of Object.entries({
+  focus: {timing:{interruptions_60s:3}},
   heartbeat: {failPoll:true},
   feedback: {paused:true, armed:false, input_epoch:1, state:null, allowed:[], timing:{last_interruption_ms:781}},
 })) {
   test(`${reason} gap stops held input and requires a fresh press with the same lease`, async () => {
     const data = {sport_frames:1500, lowstate:{frames:1201, fresh:true, age_ms:1120}}
-    const {el, calls, fire, button, poll} = await enabledPanel(data)
-    assert.equal(el('low-rate').textContent, '—')
-    assert.equal(el('low-age').textContent, '1120 ms 前')
-    await fire('keydown', 'KeyW')
-    Object.assign(data, gap)
-    await poll()
+    const {el, text, controls, calls, down, up, fire, poll} = await enabledPanel(data)
+    assert.deepEqual(text('low-rate','low-age'), ['—','1120 ms 前'])
+    await down('KeyW')
+    const start = calls.at(-1)
+    assert.equal(start.url, '/live/api/jog/forward')
+    assert.equal(start.options.headers['X-AS2-Lease'], 'test-key')
+    if (reason === 'focus') {
+      await fire('blur')
+      controls({forward:false})
+    }
+    await poll(gap)
     await tick()
-    assert.equal(el('permission').textContent, '控制已保留 · 动作暂停')
-    assert.equal(button('forward').disabled, true)
-    assert.equal(button('stop').disabled, false)
-    assert.deepEqual(jogPhases(calls), ['start', 'stop'])
+    assert.deepEqual(jogPhases(calls), ['start','stop'])
     Object.assign(data, {failPoll:false, paused:false, armed:true, input_epoch:1, input_reason:reason,
       state:{fsm_id:3, process_state:0}, allowed:['forward']})
-    await poll()
+    if (reason === 'focus') {
+      controls({forward:false})
+      assert.ok(calls.some(c => c.url === '/live/pause'))
+      assert.equal(el('sport-interruptions').textContent, '3 次')
+      assert.equal(calls.at(-1).options.headers['X-AS2-Background'], '1')
+      assert.equal(calls.find(c => c.options.headers?.['X-AS2-Background']).options.headers['X-AS2-Reset-Input'], '1')
+      fire('focus')
+      controls({forward:false})
+      await tick()
+    } else {
+      assert.equal(el('permission').textContent, '控制已保留 · 动作暂停')
+      controls({forward:false, stop:true})
+      await poll()
+    }
     const headers = calls.at(-1).options.headers
     assert.equal(headers['X-AS2-Lease'], 'test-key')
+    assert.equal(headers['X-AS2-Background'], undefined)
     if (gap.failPoll) assert.equal(headers['X-AS2-Reset-Input'], '1')
     assert.ok(!el('notice').textContent)
-    assert.equal(button('forward').disabled, false)
-    assert.equal(calls.some(c => c.url === '/live/disable'), false)
-    assert.deepEqual(jogPhases(calls), ['start', 'stop'])
-    fire('keyup','KeyW')
-    await fire('keydown','KeyW')
+    controls({forward:true})
+    fire('keydown', 'KeyW', {repeat:true})
+    assert.equal(calls.filter(c => c.url === '/live/api/jog/forward').length, 2)
+    assert.deepEqual(jogPhases(calls), ['start','stop'])
+    up('KeyW')
+    await down('KeyW')
     assert.equal(calls.at(-1).options.headers['X-AS2-Input-Epoch'], '1')
-    assert.deepEqual(jogPhases(calls), ['start', 'stop', 'start'])
-    Object.assign(data, {connected:false, armed:false, state:null})
-    await poll()
+    assert.deepEqual(jogPhases(calls), ['start','stop','start'])
+    assert.equal(calls.filter(c => c.url === '/live/enable').length, 1)
+    assert.ok(!calls.some(c => c.url === '/live/disable'))
+    await poll({connected:false, armed:false, state:null})
     assert.equal(el('permission').textContent, '控制已锁定')
   })
 }
 
 test('live controls omit body translation and roll even with a valid lease', async () => {
-  const {el, calls, fire, button} = await enabledPanel()
+  const {el, button, controls, calls, down, up, fire} = await setup()
+  controls({forward: false})
+  down('KeyW')
+  assert.deepEqual(calls.map(c => c.url), ['/live/status'])
+  await enableControl(el, true)
+  controls({forward: true})
   assert.deepEqual(calls.find(c => c.url === '/live/enable').body, {seat_only:false})
   for (const command of ['body-forward','body-back','body-left','body-right','roll-left','roll-right'])
     assert.equal(button(command), undefined)
   for (const code of ['KeyT','KeyG','KeyF','KeyH','KeyI','KeyK']) {
-    fire('keydown', code)
-    fire('keyup', code)
+    down(code)
+    up(code)
   }
   await tick()
   assert.equal(calls.some(c => c.url.includes('/api/')), false)
   await fire('pagehide')
   assert.equal(el('consent').checked, false)
-  assert.equal(button('forward').disabled, true)
+  controls({forward: false})
 })
 
 test('Esc uses the current exit once while Space never stands the robot up', async () => {
   const data = {state: {fsm_id: 23, process_state: 0}, allowed:['exit-sit'],
     escape:{kind:'exit',mode:23,version:8,label:'退出坐姿',sdk:'Sit(False)'}}
-  const {el, calls, fire, button} = await setup(true, data)
-  fire('keydown','Escape')
+  const {el, button, calls, down, fire} = await setup(data)
+  down('Escape')
   assert.ok(!calls.some(c => c.url === '/live/escape'))
   await enableControl(el)
   assert.equal(el('escape-label').textContent, '退出坐姿')
   assert.equal(button('emergency-stop').title, 'Sit(False)')
-  fire('keydown','Space')
+  down('Space')
   fire('keydown','Escape',{repeat:true})
   fire('keydown','Escape',{target:{closest(){return true}}})
   assert.ok(!calls.some(c => c.url === '/live/escape' || c.url.endsWith('/command/stop')))
-  fire('keydown','Escape')
-  await fire('keydown','Escape')
+  await down('Escape', 'Escape')
   const exits = calls.filter(c => c.url === '/live/escape')
   assert.equal(exits.length,1)
   assert.deepEqual(exits[0].body, {mode:23,version:8})
@@ -804,78 +765,69 @@ test('Esc uses the current exit once while Space never stands the robot up', asy
   assert.equal(el('permission').textContent,'真机控制已启用')
 })
 
-test('Esc locks during gestures and stops walking, Space only stops walking', async () => {
-  for (const [kind,key,stop,lock] of [['lock','Escape',false,true],['stop','Escape',true,false],['stop','Space',true,false]]) {
-    const {calls, fire} = await enabledPanel({escape:{kind,label:'测试'}})
-    await fire('keydown',key)
-    assert.equal(calls.some(c => c.url.endsWith('/command/stop')),stop)
-    assert.equal(calls.some(c => c.url.endsWith('/disable')),lock)
-    assert.ok(!calls.some(c => c.url === '/live/escape'))
-  }
-})
+for (const [kind,key] of [['lock','Escape'],['stop','Escape'],['stop','Space']]) {
+  test(`${key} issues only ${kind} when instructed by the current mode`, async () => {
+    const {calls, down} = await enabledPanel({escape:{kind,label:'测试'}})
+    await down(key)
+    const sent = calls.map(c => c.url).filter(url => !['/live/status','/live/enable'].includes(url))
+    assert.deepEqual(sent, [kind === 'stop' ? '/live/api/command/stop' : '/live/disable'])
+  })
+}
 
 test('a persistent sit exposes limited authorization and M takes the checked exit path', async () => {
   const data = {state:{fsm_id:23,process_state:1,sit_phase:'held'}, check_sit:true, allowed:['stop'], acknowledged:false,
     error:'坐姿查询超时（450 ms），未发送起身指令',
     seat_only:true, escape:{kind:'exit',mode:23,version:7,label:'退出坐姿',sdk:'Sit(False)'}}
-  const {el, calls, fire, button} = await setup(true,data)
+  const {el, controls, calls, down} = await setup(data)
   assert.equal(el('enable').textContent,'授权退出坐姿')
   await enableControl(el)
   assert.equal(calls.find(c=>c.url==='/live/enable').body.seat_only,true)
-  assert.equal(button('forward').disabled,true)
-  assert.equal(button('exit-sit').disabled,false)
+  controls({forward: false, 'exit-sit': true})
   assert.equal(el('posture').textContent,'坐姿')
   assert.equal(el('live-warning').textContent, '')
-  await fire('keydown','KeyM')
+  await down('KeyM')
   assert.equal(calls.filter(c=>c.url==='/live/escape').length,1)
   assert.match(el('notice').textContent,/坐姿查询超时/)
   assert.ok(!calls.some(c=>c.url==='/live/disable'))
   assert.equal(el('permission').textContent,'仅限退出坐姿')
-  assert.equal(button('forward').disabled,true)
+  controls({forward: false})
   data.acknowledged = true
-  await fire('keydown','KeyM')
+  await down('KeyM')
   assert.equal(calls.filter(c=>c.url==='/live/escape').length,2)
   assert.ok(calls.some(c=>c.url==='/live/disable'))
   assert.ok(!calls.some(c=>c.url.endsWith('/command/stop')))
 })
 
 test('a held sit stays distinct from entering, unverified and exiting without automatic commands', async () => {
-  const data = {state:{fsm_id:23,process_state:1,sit_phase:'entering'}, allowed:['stop']}
-  const {el,calls,button,poll} = await setup(true,data)
+  const seated = sit_phase => ({state:{fsm_id:23, process_state:1, sit_phase}, allowed:['stop']})
+  const {el, controls, calls, poll} = await setup(seated('entering'))
   assert.equal(el('posture').textContent,'坐下中')
-  assert.equal(button('exit-sit').disabled,true)
+  controls({'exit-sit': false})
   for (const [phase,label] of [['unverified','坐姿 · 待核实'],['held','坐姿'],['exiting','已请求退出坐姿']]) {
-    data.state.sit_phase = phase
-    await poll()
+    await poll(seated(phase))
     assert.equal(el('posture').textContent,label)
   }
   assert.ok(calls.every(c=>c.url==='/live/status'))
 })
 
 test('sit and rise use separate keys and never invoke lie down', async () => {
-  const data = {allowed: ['sit', 'stand-down']}
-  const {el, calls, fire, button, poll} = await setup(true, data)
-  assert.equal(button('sit').disabled, true)
+  const {el, controls, calls, down, poll} = await setup({allowed:['sit','stand-down']})
+  controls({sit: false})
   await enableControl(el, true)
-  assert.equal(button('sit').disabled, false)
-  assert.equal(button('exit-sit').disabled, true)
-  await fire('keydown', 'KeyN')
-  Object.assign(data, {allowed: ['exit-sit'], state: {fsm_id: 23, process_state: 0}})
-  await poll()
+  controls({sit: true, 'exit-sit': false})
+  await down('KeyN')
+  await poll({allowed: ['exit-sit'], state: {fsm_id: 23, process_state: 0}})
   assert.equal(el('posture').textContent, '坐姿')
-  assert.equal(button('sit').disabled, true)
-  assert.equal(button('exit-sit').disabled, false)
-  fire('keydown', 'Digit2')
-  await fire('keydown', 'KeyM')
+  controls({sit: false, 'exit-sit': true})
+  await down('Digit2', 'KeyM')
   assert.deepEqual(calls.filter(c => c.url.includes('/api/')).map(c => c.url),
     ['/live/api/command/sit', '/live/api/command/exit-sit'])
-  data.state.fsm_id = 1
-  await poll()
+  await poll({state:{fsm_id:1, process_state:0}})
   assert.equal(el('posture').textContent, '趴下')
 })
 
 test('offline keyboard never calls WebRTC', async () => {
-  const {calls, fire} = await setup(false)
-  await fire('keydown', 'Digit2')
+  const {calls, down} = await setup({}, {real:false})
+  await down('Digit2')
   assert.deepEqual(calls.map(c => c.url), ['/api/status','/api/command/stand-down'])
 })
