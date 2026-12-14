@@ -68,13 +68,16 @@ def verify():
     p.add_argument("--browser", action="store_true", help="also test local Chrome and both sample bags")
     p.add_argument("--ros", action="store_true", help="rebuild WSL experiment and refresh derived ROS results")
     p.add_argument("--replay-child", action="store_true", help=argparse.SUPPRESS)
+    p.add_argument("--dashboard-child", action="store_true", help=argparse.SUPPRESS)
     args = p.parse_args()
     if args.replay_child:
         return replay()
-    for env, path, options in (("webrtc", "tests", ()),
-                               ("dds310", "tests", ("-p", "test_as2_sensors.py")),
-                               ("sim", "tests/sim", ())):
-        python(env, "-m", "unittest", "discover", "-s", path, *options)
+    if args.dashboard_child:
+        return browser_tests(args.ros)
+    python("webrtc", "-m", "unittest", "discover", "-s", "tests")
+    python("sim", "-m", "unittest", "discover", "-s", "tests/sim")
+    python("dds310", "-m", "unittest", "tests.test_as2_sensors", "tests.test_walk",
+           "tests.test_walk_cold", "tests.test_body_capture")
     run("node", "--test", "tests/dashboard.test.js", "tests/as2-twin.test.mjs")
     if args.ros:
         for mode in ("check", "build", "cdr", "mapping", "localization"):
@@ -82,7 +85,7 @@ def verify():
                 mode, *(BAGS if mode == "cdr" else ()))
     if args.browser:
         python("dds310", "script/verify-offline.py", "--replay-child")
-        browser_tests(args.ros)
+        python("webrtc", "script/verify-offline.py", "--dashboard-child", *(["--ros"] if args.ros else []))
     print("Selected offline checks passed.", flush=True)
 
 
