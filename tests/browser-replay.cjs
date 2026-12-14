@@ -17,6 +17,10 @@ offlineBrowser({
   await p.locator('#checks').filter({hasText:'等待首帧'}).waitFor()
   assert.match(await p.innerText('#checks'), /雷达 IMU\s+正常/)
   assert.equal(await p.innerText('#link'), '等待数据')
+  Object.assign(state, {wireless_bridge:true, checks:{'无线 DDS 发现':'等待设备回应'}})
+  await p.locator('#checks').filter({hasText:'等待设备回应'}).waitFor()
+  assert.equal(await p.innerText('#source option:checked'), 'Zenoh Bridge（无线）')
+  assert.match(await p.textContent('#note'), /等待设备回应/)
   Object.assign(state, {source:'',status:'offline',error:'请打开连接详情检查无线 DDS 路由',
                         checks:{'无线 DDS 路由':'缺少临时路由'}})
   await p.locator('#checks').filter({hasText:'缺少临时路由'}).waitFor()

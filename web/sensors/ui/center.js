@@ -250,10 +250,20 @@ function render(){
   const sources=[...new Set(active.flatMap(r=>r.origin).map(s=>s.replace(/^tcp\//,'').split(':')[0]))]
   txt('origin',connected?[state.interface,state.ip,state.domain!=null?'域 '+state.domain:null,
       state.upstream?.length?'设备 '+state.upstream.join(' / '):'',sources.length?'来源 '+sources.join(' / '):'等待传感器','本机查询 '+fmt(rtt,0)+' ms'].filter(Boolean).join('　·　'):'')
-  txt('note',state.error||notice||(missing.length?'中断 '+missing.map(r=>r.topic).join(' · '):''))
-  txt('link',({live:'接收中',waiting:'等待数据',offline:'未连接',connecting:'连接中'})[state.status])
+  let hint='',link=({live:'接收中',waiting:'等待数据',offline:'未连接',connecting:'连接中'})[state.status]
+  if(state.source==='bridge'&&state.wireless_bridge&&state.status==='waiting'){
+    const scan=state.rows.find(r=>r.selected&&r.topic==='rt/utlidar/cloud_livox_mid360')
+    if(!active.length)hint=state.checks?.['无线 DDS 发现']
+    else if(scan&&!scan.fresh){
+      link='无线已连接'
+      hint=scan.frames?'正在等下一帧点云 · 上次收到于 '+fmt(scan.age_ms/1000,1)+' 秒前':'已收到传感器数据，等待首帧点云'
+    }
+  }
+  txt('note',notice||hint||state.error||(missing.length?'中断 '+missing.map(r=>r.topic).join(' · '):''))
+  txt('link',link)
   el('link').className=state.status
   if(state.sources)for(const opt of el('source').options){
+    if(opt.value==='bridge'&&state.wireless_bridge)opt.textContent='Zenoh Bridge（无线）'
     opt.disabled=!state.sources.includes(opt.value)
     if(opt.disabled&&opt.value!=='replay'&&!opt.textContent.includes('未配置'))opt.textContent+=' · 未配置'
   }
