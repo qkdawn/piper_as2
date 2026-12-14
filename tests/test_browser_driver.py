@@ -38,8 +38,8 @@ class BrowserDriverTests(unittest.TestCase):
         header = b'{"type":"res","data":{}}'
         wire = struct.pack("<QHxx", 123456, len(header)) + header + bytes(range(256))
         with self.assertRaises(InputError):
-            packet_data(wire[:20])
-        packet = packet_data(wire)
+            packet_data(wire[:20], self.conn.datachannel)
+        packet = packet_data(wire, self.conn.datachannel)
         self.assertEqual(packet["time"], 123456)
         self.assertEqual(packet["frames"][0]["data"]["data"], bytes(range(256)))
 

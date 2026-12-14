@@ -6,18 +6,18 @@
   <p>电脑和 AS2 需连接到同一局域网。连接后可查看姿态和相机快照。</p>
   <form id="connect-form" autocomplete="off">
     <label>机械狗 IP 或序列号
-      <input id="target" required maxlength="64" spellcheck="false" placeholder="路由器中的设备地址或机身 SN">
+      <input id="target" value="{sn}" required maxlength="64" spellcheck="false" placeholder="路由器中的设备地址或机身 SN">
     </label>
     <label>AES 密钥
-      <input id="key" type="password" autocomplete="off" pattern="[0-9a-fA-F]{32}" placeholder="留空使用本机 .env">
+      <input id="key" type="password" autocomplete="off" pattern="[0-9a-fA-F]{{32}}" placeholder="留空使用本机 .env">
     </label>
     <button type="button" id="check" disabled>检测地址</button>
     <button class="primary" id="connect" disabled>连接 AS2</button>
   </form>
   <p id="hint">检测地址无需密钥。连接时优先使用手填密钥，留空时读取本机 .env 中匹配该 IP 的密钥。</p>
-  <div id="interface-field" hidden>
+  <div id="interface-field">
     <label>按序列号查找时使用的电脑网卡 IPv4
-      <input id="source" maxlength="15" placeholder="留空使用系统默认路由">
+      <input id="source" value="{source}" maxlength="15" placeholder="留空使用系统默认路由">
     </label>
   </div>
   <p id="checked" role="status"></p>

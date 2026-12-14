@@ -5,9 +5,21 @@ from time import monotonic
 from types import SimpleNamespace
 
 from unitree_webrtc_connect.msgs.pub_sub import WebRTCDataChannelPubSub
+from unitree_webrtc_connect.webrtc_datachannel import WebRTCDataChannel
 from unitree_webrtc_sdk import RobotConnection
 from unitree_webrtc_sdk.as2.sport.sport_api import SPORT_API_ID_MOVE, SPORT_API_ID_STOPMOVE
 from unitree_webrtc_sdk.core import runtime
+
+
+class BrowserChannel(WebRTCDataChannel):
+    """Use Connect's framing and RPC resolver without a second peer or heartbeat."""
+
+    def __init__(self, send):
+        self.channel = SimpleNamespace(readyState="open", send=send)
+        self.data_channel_opened = True
+        self.pub_sub = WebRTCDataChannelPubSub(self.channel)
+        # Browser telemetry and SDK file replies both retain the original bytes.
+        self.decoder = SimpleNamespace(decode=lambda data, metadata: data)
 
 
 class BrowserConnection(RobotConnection):
@@ -15,9 +27,7 @@ class BrowserConnection(RobotConnection):
         super().__init__(ip=ip, method="LocalSTA", robot="As2")
         self.source = self.remote = ""
         self._loop = runtime.background_loop()
-        channel = SimpleNamespace(readyState="open", send=self._send)
-        self._dc = SimpleNamespace(channel=channel, data_channel_opened=True,
-                                   pub_sub=WebRTCDataChannelPubSub(channel))
+        self._dc = BrowserChannel(self._send)
         self._outbox = []
         self._move = None
 

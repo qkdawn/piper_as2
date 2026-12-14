@@ -18,9 +18,12 @@ from unitree_webrtc_sdk.as2.video.video_client import VideoClient
 from as2_camera import Camera, CameraUnavailable
 from as2_config import LAN
 from as2_motion import service_summary
-from as2_page import ASSETS, HTML, JAVASCRIPT, WEB_DIR
+from as2_page import ASSETS, HTML, JAVASCRIPT, template
 from as2_webrtc import SportClient
 from local_http import CONNECTION_HEADERS, LocalHandler, LocalServer
+
+
+SERIAL = re.compile(r"[A-Za-z0-9_-]{6,64}")
 
 
 class InputError(ValueError):
@@ -60,7 +63,7 @@ def discover_on_interface(sn, source):
 
 
 def robot_address(target, source=""):
-    if re.fullmatch(r"[A-Za-z0-9_-]{6,64}", target):
+    if SERIAL.fullmatch(target):
         if source:
             try:
                 target = discover_on_interface(target, str(IPv4Address(source)))
@@ -110,11 +113,10 @@ class Session:
     def attach(self, conn):
         self.conn = conn
         self.sport = SportClient(connection=conn)
-        self.sport.SetTimeout(2)
-        self.sport.Init()
         video = VideoClient(connection=conn)
-        video.SetTimeout(2)
-        video.Init()
+        for client in (self.sport, video):
+            client.SetTimeout(2)
+            client.Init()
         self.camera = Camera("webrtc", client_factory=lambda _: video)
 
     def status(self):
@@ -146,10 +148,8 @@ def connection_post(req):
     if not session.lock.acquire(blocking=False):
         return req.json(409, {"error": "连接正在处理，请稍后重试。"})
     try:
-        target = payload.get("target", "").strip()
-        source = payload.get("source", "").strip()
         if req.path == "/check":
-            ip = robot_address(target, source)
+            ip = robot_address(payload.get("target", "").strip(), payload.get("source", "").strip())
             check_signaling(ip)
             return req.json(200, {"ip": ip})
         if req.path == "/disconnect":
@@ -187,18 +187,11 @@ class WebRTCHandler(LocalHandler):
             return handle(self)
         if path == "/":
             sn = os.getenv("UNITREE_SERIAL_NUMBER", "")
-            if not re.fullmatch(r"[A-Za-z0-9_-]{6,64}", sn):
-                sn = ""
             source = os.getenv("UNITREE_DISCOVERY_IP", "")
-            if source:
-                source = str(IPv4Address(source))
-            content = (WEB_DIR / "webrtc.html").read_text(encoding="utf-8")
-            content = content.replace('id="target"', f'id="target" value="{sn}"')
-            content = content.replace('id="source"', f'id="source" value="{source}"')
-            content = content.replace('id="interface-field" hidden', 'id="interface-field"')
-            page = (WEB_DIR / "index.html").read_text(encoding="utf-8").format(
+            page = template("index.html",
                 control_url="/", tabs='<a href="/" aria-current="page">局域网连接</a>',
-                content=content,
+                content=template("webrtc.html", sn=sn if SERIAL.fullmatch(sn) else "",
+                                 source=str(IPv4Address(source)) if source else ""),
                 script='<link rel="stylesheet" href="/webrtc.css"><script defer src="/rtc.js"></script><script defer src="/webrtc.js"></script>',
             )
             page = page.replace("机械狗控制", "WebRTC").replace("设备配置与测试", "AS2 真机连接")

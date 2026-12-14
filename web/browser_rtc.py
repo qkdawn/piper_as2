@@ -46,15 +46,13 @@ def network(port, candidate=None, *, check_idle=True):
     return info["wifi"]
 
 
-def packet_data(raw):
+def packet_data(raw, channel):
     if isinstance(raw, str):
         return json.loads(raw)
     # Binary SDK replies carry the original Unitree header after the browser timestamp.
-    end = 12 + int.from_bytes(raw[8:10], "little")
-    if end > len(raw):
+    if len(raw) < 12 + int.from_bytes(raw[8:10], "little"):
         raise InputError("浏览器二进制消息头不完整")
-    frame = json.loads(raw[12:end])
-    frame["data"]["data"] = raw[end:]
+    frame = channel.deal_array_buffer_for_normal(raw[8:])
     return dict(time=int.from_bytes(raw[:8], "little"), frames=[frame])
 
 
@@ -67,7 +65,7 @@ def relay(ws, conn, port):
     last = monotonic()
     while conn.is_connected and monotonic() - last < 7:
         raw = ws.receive(timeout=.025)
-        packet = packet_data(raw) if raw else {}
+        packet = packet_data(raw, conn.datachannel) if raw else {}
         if raw:
             last = monotonic()
             if abs(time()*1000 - packet["time"]) > 200:

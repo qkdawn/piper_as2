@@ -1,7 +1,10 @@
 """Per-session ICE candidate selection for the local AS2 control page."""
 
 from ipaddress import IPv4Address
+import re
 import socket
+
+from aiortc.sdp import candidate_from_sdp
 
 
 def local_address(target, source):
@@ -17,33 +20,25 @@ def prefer_address(sdp, address):
     """Keep each media section intact if the requested address isn't offered."""
     if not address:
         return sdp
-    sections = []
-    for line in sdp.splitlines(keepends=True):
-        if not sections or line.startswith("m="):
-            sections.append([])
-        sections[-1].append(line)
-    result = []
-    for lines in sections:
-        candidates = [line for line in lines if line.startswith("a=candidate:")]
-        matches = []
-        for line in candidates:
-            fields = line.split()
-            if len(fields) >= 8 and fields[4] == address and fields[2].lower() == "udp":
-                matches.append(line)
-        # Never strand a component, e.g. an unbundled RTCP transport.
-        if (not matches or any(len(c.split()) < 8 for c in candidates)
-                or {c.split()[1] for c in candidates} != {c.split()[1] for c in matches}):
-            result.extend(lines)
-            continue
-        primary = next((c.split() for c in matches if c.split()[1] == "1"), None)
-        for line in lines:
-            if line in candidates and line not in matches:
-                continue
-            if primary and line.startswith("c=IN IP") and line.split()[-1] not in ("0.0.0.0", "::"):
-                line = "c=IN IP4 " + address + line[len(line.rstrip()):]
-            if primary and line.startswith("m=") and len(line.split()) >= 3:
-                media, port, rest = line.split(" ", 2)
-                if port not in ("0", "9"):
-                    line = f"{media} {primary[5]} {rest}"
-            result.append(line)
-    return "".join(result)
+    # Keep browser-specific SDP extensions and the original line endings.
+    return "".join(_prefer_media(part, address) for part in re.split(r"(?m)(?=^m=)", sdp))
+
+
+def _prefer_media(section, address):
+    lines = section.splitlines(keepends=True)
+    try:
+        candidates = {line: candidate_from_sdp(line.removeprefix("a=candidate:"))
+                      for line in lines if line.startswith("a=candidate:")}
+    except (ValueError, AssertionError):
+        return section
+    selected = {line: c for line, c in candidates.items() if c.ip == address and c.protocol.lower() == "udp"}
+    # Never strand a component, e.g. an unbundled RTCP transport.
+    if not selected or {c.component for c in candidates.values()} != {c.component for c in selected.values()}:
+        return section
+    primary = next((c for c in selected.values() if c.component == 1), None)
+    result = "".join(line for line in lines if line not in candidates or line in selected)
+    if not primary:
+        return result
+    # Preserve inactive and trickle-ICE placeholders, and every unknown attribute.
+    result = re.sub(r"(?m)^c=IN IP[46] (?!0\.0\.0\.0\s|::\s)\S+", f"c=IN IP4 {address}", result)
+    return re.sub(r"(?m)^(m=\S+ )(?![09] )\d+(?= )", rf"\g<1>{primary.port}", result)

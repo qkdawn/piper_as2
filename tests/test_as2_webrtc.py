@@ -34,6 +34,11 @@ class LocalConnectionTests(unittest.TestCase):
         self.assertTrue(prefer_address(remote_sdp + other, robot).endswith(other))
         incomplete = remote_sdp + "a=candidate:3 2 udp 89 10.0.0.1 5002 typ host\r\n"
         self.assertEqual(prefer_address(incomplete, robot), incomplete)
+        malformed = remote_sdp.replace("5001 typ", "65536 typ")
+        self.assertEqual(prefer_address(malformed, robot), malformed)
+        self.assertEqual(prefer_address(remote_sdp, robot), remote_sdp.replace(
+            "a=candidate:1 1 udp 100 169.254.36.226 5000 typ host\r\n", ""
+        ).replace("169.254.36.226", robot).replace("5000", "5001"))
         with patch.object(browser_rtc, "send_sdp_to_local_peer", return_value=json.dumps({"sdp":"v=0\r\n"+remote_sdp})) as send:
             reply = browser_rtc.answer(dict(sdp="v=0\r\n"+local_sdp, target=robot, source=local, key="a"*32))
             self.assertNotIn("169.254.", reply["answer"]["sdp"])
