@@ -9,7 +9,9 @@ offlineBrowser({
   // Keep this test independent of the operator's resource store.
   const writes=[]
   await p.route(base+'/api/archive',route=>{
+    if(route.request().method()==='GET')return route.fallback()
     writes.push(route.request().postDataJSON())
+    if(process.argv.includes('--isolated-store'))return route.continue()
     return route.fulfill({json:{}})
   })
   if(!process.argv.includes('--bench')){
@@ -103,6 +105,12 @@ offlineBrowser({
   assert.equal(writes.at(-1).finish,true)
   assert.ok(writes.every(batch=>batch.id===writes[0].id&&batch.mode==='mujoco'&&batch.full))
   const frames=writes.flatMap(batch=>batch.frames)
+  if(process.argv.includes('--isolated-store')){
+    const saved=await p.evaluate(async id=>(await fetch('/sensors/simulation/read?id='+id)).json(),writes[0].id)
+    assert.equal(saved.info.finished,true)
+    assert.equal(saved.info.frames,frames.length)
+    assert.deepEqual(saved.frames[0],frames[0])
+  }
   assert.equal(frames[0].elapsed,0)
   assert.equal(frames[0].event,'开始实验')
   assert.equal(frames[0].angles.length,12)

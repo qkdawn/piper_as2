@@ -31,7 +31,7 @@ def browser_tests(run_navigation):
         port = str(server.server_port)
         run("node", "tests/browser-drive.cjs", port)
         run("node", "tests/browser-replay.cjs", port, "/sensors")
-        run("node", "tests/browser-simulation.cjs", port)
+        run("node", "tests/browser-simulation.cjs", port, "--isolated-store")
         subprocess.run(["node", "tests/browser-navigation.cjs", *(["--run"] if run_navigation else [])],
                        cwd=ROOT, env=dict(os.environ, NAV_PORT=port, NAV_PATH="/lab"),
                        check=True, timeout=250)
@@ -69,7 +69,7 @@ if __name__ == "__main__":
     try:
         import tempfile
         with tempfile.TemporaryDirectory() as home:
-            os.environ.setdefault("AS2_RESOURCE_HOME", home)
+            os.environ["AS2_RESOURCE_HOME"] = home
             verify()
     except subprocess.CalledProcessError as exc:
         sys.exit(exc.returncode)
