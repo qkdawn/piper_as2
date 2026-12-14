@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, Field
 
 from starlette.exceptions import HTTPException
-from starlette.responses import RedirectResponse, Response
+from starlette.responses import JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
 
 from runtime_config import CAMERA_PORT, CONTROL_PORT
@@ -16,7 +16,7 @@ from local_http import LocalServer, json_body, result
 
 from as2_camera import CAMERA_FRAME, Camera, CameraUnavailable
 from as2_control import Control
-from as2_page import ASSETS, PAGE, PAGE_HEADERS, workspace
+from as2_page import PAGE, PAGE_HEADERS, workspace
 
 
 Token = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{8,80}$")]
@@ -80,7 +80,7 @@ def make_control_server(port, *, camera_only=False):
               endpoint=lambda r: posture(r.app.state.server.control, r.path_params["action"])),
         Route("/api/jog/{action}", methods=["POST"],
               endpoint=lambda r: jog(r.app.state.server.control, r.path_params["action"], r)),
-    ], files=ASSETS, headers=PAGE_HEADERS)
+    ], assets=True, headers=PAGE_HEADERS)
 
 
 def main():

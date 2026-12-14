@@ -368,6 +368,20 @@ class Library:
         )
         return dict(items=items, storage=storage)
 
+    def recordings(self):
+        items = catalog(self.maps).values()
+        bags = [dict(name=r["id"], title=r["name"], count=r["count"], seconds=r["seconds"])
+                for _, r in items if r["type"] == "bag" and not r["deleted"]]
+        return sorted(bags, key=lambda row: row["name"], reverse=True)
+
+    def download(self, key):
+        if re.fullmatch("[a-f0-9]{32}", key) and key not in self.active:
+            for root in roots():
+                file = root / "exports" / (key + ".zip")
+                if file.is_file() and file.resolve() == file:
+                    return file
+        raise ValueError("资源不可用")
+
     def staging(self, key):
         if not re.fullmatch("[a-f0-9]{32}", key):
             raise ValueError("上传编号无效")

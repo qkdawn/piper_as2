@@ -1,13 +1,14 @@
 from pathlib import Path
 import sys
 import tempfile
-import unittest
+from unittest.mock import patch
+from tests.as2_fixture import LoopbackCase
 import json
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
 import walk
 
 
-class OfflineMapTest(unittest.TestCase):
+class OfflineMapTest(LoopbackCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -45,11 +46,38 @@ class OfflineMapTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             walk.read_map(self.root)
 
-    def test_allowlist(self):
-        for name in ("", "index.html"):
-            self.assertEqual(walk.asset("/walk/" + name)[0], 200)
+    def test_planner_entries_and_map_response(self):
+        from local_http import LocalServer
+
+        self.serve(LocalServer(0, walk.routes() + walk.routes("/sensors"), assets=True))
+        html = (walk.DIST / "walk.html").read_bytes()
+        grid = walk.page_data(self.root)
+        for base in ("/walk", "/sensors/walk"):
+            for name in ("", "/", "/index.html"):
+                self.assertEqual(self.request(base + name), html)
+            with patch.object(walk, "page_data", return_value=grid):
+                self.assertEqual(self.request(base + "/data.json"), grid)
+            with patch.object(walk, "page_data", side_effect=ValueError):
+                self.assertIsNone(self.request(base + "/data.json", expected=422))
         for name in ("style.css", "data.js", "planner.js", "ui.js", "../dashboard.py"):
-            self.assertEqual(walk.asset("/walk/" + name)[0], 404)
+            self.request("/walk/" + name, expected=404)
+
+    def test_only_bundle_files_under_assets_are_public(self):
+        from local_http import LocalServer
+
+        bundles = self.root / "assets"
+        bundles.mkdir()
+        for name in ("app.js", ".hidden.js", "app.js.map", ".env"):
+            (bundles / name).write_bytes(b"bundle")
+        (self.root / "outside.js").write_bytes(b"private")
+        with patch("local_http.DIST", self.root):
+            self.serve(LocalServer(0, [], assets=True))
+        script, headers = self.request("/assets/app.js", with_headers=True)
+        self.assertEqual(script, b"bundle")
+        self.assertEqual(headers.get_content_type(), "text/javascript")
+        self.request("/assets/app.js", expected=304, **{"If-None-Match": headers["ETag"]})
+        for name in (".hidden.js", ".env", "app.js.map", "../outside.js", "%2e%2e%5coutside.js"):
+            self.request("/assets/" + name, expected=404)
 
     def test_export_is_self_contained(self):
         target = self.root / "planner.html"

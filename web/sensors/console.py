@@ -10,16 +10,13 @@ import json
 import psutil
 import subprocess
 import sys
-import socket
 import threading
 import time
-from runtime_config import ROOT as root, SENSOR_CACHE as CACHE
 from .schema import CLOUD
-from .collector import Capture, LASER_IMU, NORMAL, load_peers, INTERNAL
-from .adapters import RTC, BRIDGE, VIDEO_KEY, BrowserPreview, BridgeSource, RECORDABLE
+from .collector import BRIDGE_TOPICS, Capture, INTERNAL, LASER_IMU, NORMAL, bridge_peers, load_peers
+from .adapters import RTC, VIDEO_KEY, BrowserPreview, RECORDABLE
 from .record import Recorder
 from .transport import interface_for
-
 from .wireless import WirelessDiscovery
 
 BODY_TOPICS = {"rt/lf/lowstate", "rt/lf/sportmodestate"}
@@ -71,13 +68,13 @@ def stream_health(rows, wanted):
     return checks
 
 
-def topic_rows(adapter, wanted, now):
+def topic_rows(adapter, wanted, now, allowed=None):
     """Build one consistent preview from discovery and the latest selected samples."""
     rows = []
     cloud = None
     pauses = getattr(adapter, "pauses", None)
     for t, endpoints, meta in sorted(adapter.topics()):
-        supported = meta["supported"]
+        supported = meta["supported"] and (allowed is None or t in allowed)
         selected = t in wanted and supported
         row = dict(meta, topic=t, selected=selected, supported=supported,
                    recordable=t in RECORDABLE and adapter.records_cdr,
@@ -95,16 +92,8 @@ def topic_rows(adapter, wanted, now):
     return rows, cloud
 
 
-def stop_relay(child):
-    try:
-        child.stdin.close()
-    except BrokenPipeError:
-        pass
-    try:
-        child.wait(timeout=5)
-    except subprocess.TimeoutExpired:
-        child.terminate()
-        child.wait(timeout=2)
+def supports_body(options):
+    return options.get("mode") == "peer" and not options.get("topics")
 
 
 class Center:
@@ -136,14 +125,13 @@ class Center:
             k: {
                 a: b
                 for a, b in opts.items()
-                if a in ("ip", "robot", "endpoint", "namespace", "domain", "kind")
+                if a in ("ip", "robot", "domain")
             }
             for k, opts in self.options.items()
         }
-        managed = self.options.get("bridge", {}).get("managed", [])
         return dict(result, mapping=self.mapping, incident=self.incident, onboard=self.onboard,
                     sources=list(self.options), settings=settings, record=self.recorder.status(),
-                    body_option=bool(managed and "--topics" not in managed and "--wired" not in managed))
+                    body_option=supports_body(self.options.get("bridge", {})))
 
     def bridge_lowstate(self):
         """Expose only the latest wireless bridge diagnostics, never a replay or wired source."""
@@ -157,7 +145,8 @@ class Center:
                 return {}
             topic = "rt/lf/lowstate"
             row = next((r for r in state["rows"] if r["topic"] == topic), None)
-            if not row or not row["selected"] or not row["fresh"] or row.get("issues"):
+            if (not row or not row["selected"] or not row["fresh"] or row.get("issues")
+                    or {address.partition(":")[0] for address in row.get("origin", [])} != {INTERNAL}):
                 return {}
             elapsed = time.perf_counter() - state["updated"]
             if not 0 <= elapsed <= .8 or row["age_ms"] + elapsed * 1000 > 800:
@@ -179,23 +168,17 @@ class Center:
         if self.thread and self.thread.is_alive():
             raise ValueError("请先断开当前采集")
         opts = self.options[source]
-        managed = opts.get("managed", [])
-        if type(body_only) is not bool or (body_only and (
-                source != "bridge" or not managed or "--topics" in managed or "--wired" in managed)):
+        if type(body_only) is not bool or (body_only and (source != "bridge" or not supports_body(opts))):
             raise ValueError("当前来源不支持仅机身状态")
         self.end.clear()
-        self.selected = (
-            set(RTC) - {VIDEO_KEY}
-            if source == "rtc"
-            else (set(BRIDGE) & NORMAL if source == "bridge" else set(NORMAL))
-        )
-        if body_only:
-            managed = [*managed, "--topics", *sorted(BODY_TOPICS)]
-            opts = dict(opts, managed=managed, body_only=True)
-        if source == "bridge" and "--topics" in managed:
-            self.selected = set(BRIDGE).intersection(managed[managed.index("--topics") + 1:])
-            if not self.selected:
-                raise ValueError("当前桥接配置缺少可用传感器")
+        if source == "bridge":
+            topics = frozenset(BODY_TOPICS if body_only else opts.get("topics") or NORMAL)
+            if not topics <= BRIDGE_TOPICS:
+                raise ValueError("当前桥接配置包含不支持的传感器")
+            opts = dict(opts, topics=topics, body_only=body_only)
+            self.selected = set(topics)
+        else:
+            self.selected = RTC - {VIDEO_KEY} if source == "rtc" else set(NORMAL)
         self.set_idle()
         with self.state_lock:
             self.state.update(source=source, status="connecting", body_only=body_only)
@@ -242,8 +225,8 @@ class Center:
             borrowed = rec["recording"]
             if borrowed and not required.issubset(rec["topics"]):
                 raise ValueError("当前录制缺少点云或雷达 IMU，请先结束录制")
-            managed = self.options.get(active or source, {}).get("managed", [])
-            if "--topics" in managed and not required.issubset(managed):
+            topics = self.options.get(active or source, {}).get("topics")
+            if topics and not required.issubset(topics):
                 raise ValueError("当前桥接配置缺少点云或雷达 IMU")
             if not active:
                 self.start(source)
@@ -342,13 +325,20 @@ class Center:
         last_fresh = None
         incident_saved = False
         adapter = discovery = None
-        child = None
-        session_start = time.time()
         error = ""
         try:
-            dds = source in ("wired", "wifi")
+            dds = source in ("wired", "wifi", "bridge")
+            wireless_bridge = source == "bridge" and opts["mode"] == "peer"
             if dds:
-                peers = load_peers(opts.get("trace")) + opts.get("peers", [])
+                trace = opts.get("trace")
+                if wireless_bridge:
+                    target = self.options.get("rtc", {}).get("robot")
+                    if not target:
+                        raise ValueError("无线桥接需要指定机械狗地址")
+                    check_wifi_route(opts["ip"], target)
+                    peers = bridge_peers(trace)
+                else:
+                    peers = load_peers(trace) + opts.get("peers", [])
                 robot = None
                 if source == "wifi" and not opts.get("peers"):
                     robot = self.options.get("rtc", {}).get("robot")
@@ -361,37 +351,6 @@ class Center:
                                   opts.get("domain", 0), wireless_robot=robot)
             elif source == "rtc":
                 adapter = self.preview
-            elif source == "bridge":
-                if opts.get("managed"):
-                    if "--wired" not in opts["managed"] and "rtc" in self.options and "wifi" in self.options:
-                        check_wifi_route(self.options["wifi"]["ip"], self.options["rtc"]["robot"])
-                    with socket.socket() as sock:
-                        if sock.connect_ex(("127.0.0.1", 7447)) == 0:
-                            raise RuntimeError("本机 7447 已有服务，请使用外部桥接模式")
-                    CACHE.mkdir(parents=True, exist_ok=True)
-                    with (CACHE / "managed-bridge.log").open("ab") as log:
-                        child = subprocess.Popen(
-                            [
-                                sys.executable,
-                                "-X",
-                                "utf8",
-                                "-u",
-                                str(root / "script/as2-relay.py"),
-                                "--supervised",
-                                *opts["managed"],
-                            ],
-                            stdin=subprocess.PIPE,
-                            stdout=log,
-                            stderr=log,
-                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                        )
-                    self.end.wait(2.5)
-                    if self.end.is_set():
-                        return
-                adapter = BridgeSource(opts["endpoint"], opts["namespace"], opts["kind"])
-                if opts.get("managed"):
-                    # A supervised relay can narrow its startup subscription, never expand it.
-                    adapter.allowed = set(self.selected)
             else:
                 raise ValueError("未知采集来源")
             adapter.on_cdr = self.recorder.push
@@ -401,19 +360,13 @@ class Center:
             previous = set()
             began = time.perf_counter()
             last_sys = 0
-            relay = {}
             proc = psutil.Process()
             cpu = proc.cpu_percent()
             net = None
             net_last = None
             while not self.end.is_set():
-                if child and child.poll() is not None:
-                    raise RuntimeError("本机桥接进程已退出，请查看 .cache/sensors/managed-bridge.log")
                 with self.state_lock:
                     wanted = set(self.selected)
-                if child and (CLOUD in previous) != (CLOUD in wanted):
-                    child.stdin.write(b"1" if CLOUD in wanted else b"0")
-                    child.stdin.flush()
                 for t in previous - wanted:
                     adapter.metrics.pop(t, None)
                     adapter.clouds.pop(t, None)
@@ -427,22 +380,7 @@ class Center:
                 last = now
                 if now - last_sys >= 1:
                     cpu = proc.cpu_percent()
-                    relay = {}
-                    if (
-                        source == "bridge"
-                        and opts["endpoint"] == "tcp/127.0.0.1:7447"
-                        and opts["namespace"] == "as2"
-                    ):
-                        try:
-                            candidate = json.loads((CACHE / "relay.json").read_text(encoding="utf8"))
-                            if (
-                                abs(time.time() - candidate["time"]) < 3
-                                and candidate["kind"] == opts["kind"]
-                            ):
-                                relay = candidate
-                        except (OSError, ValueError, KeyError):
-                            pass
-                    counter = psutil.net_io_counters(pernic=True).get(relay.get("interface", nic))
+                    counter = psutil.net_io_counters(pernic=True).get(nic)
                     net = None
                     if counter and net_last is not None:
                         net = round(max(0, counter.bytes_recv - net_last) * 8e-6 / (now - last_sys), 3)
@@ -455,10 +393,9 @@ class Center:
                         nic = interface_for(local) if local else ""
                     except RuntimeError:
                         nic = ""
-                if source == "bridge":
-                    adapter.relay = relay
-                    adapter.pauses = relay.get("cloud_pauses")
-                rows, cloud = topic_rows(adapter, wanted, now)
+                rows, cloud = topic_rows(adapter, wanted, now, opts.get("topics"))
+                upstream = sorted({addr.partition(":")[0] for row in rows if row["present"] and row["selected"]
+                                   for addr in row["origin"]}) if source == "bridge" else []
                 fresh = any(r["fresh"] for r in rows)
                 # A bounded diagnostic trace contains only rates and timing, never controller payloads.
                 history.append(dict(at=time.time(), source=source, dropped=self.recorder.detail.get("dropped",0),
@@ -484,19 +421,11 @@ class Center:
                         browserPending=source == "rtc" and not adapter.owner,
                         body_only=opts.get("body_only", False),
                         rows=rows,
-                        wireless_relay=bool(child and relay.get("time", 0) >= session_start
-                                            and "--wired" not in opts.get("managed", [])),
-                        interface=relay.get("interface", nic),
-                        ip=relay.get("ip", opts.get("ip", getattr(adapter, "local", ""))),
-                        endpoint=opts.get("endpoint"),
-                        upstream=sorted(
-                            {
-                                v.split(":")[0]
-                                for pubs in relay.get("publishers", {}).values()
-                                for p in pubs
-                                for v in p["locators"]
-                            }
-                        ),
+                        wireless_relay=wireless_bridge,
+                        interface=nic,
+                        ip=opts.get("ip", getattr(adapter, "local", "")),
+                        endpoint=None,
+                        upstream=upstream,
                         uptime=round(now - began),
                         cpu=cpu,
                         memory=round(proc.memory_info().rss / 1048576, 1),
@@ -511,7 +440,7 @@ class Center:
                         error=("等待" + "、".join(missing) + "，请查看连接详情"
                                if adapter.ready and missing and now - began > 5 else
                                "未收到机身数据，请核对无线链路和 DDS 发布端口缓存。"
-                               if child and not fresh and now - began > 10 else ""),
+                               if wireless_bridge and not fresh and now - began > 10 else ""),
                     )
         except Exception as exc:
             error = str(exc)[:160] if isinstance(exc, (RuntimeError, ValueError)) else type(exc).__name__
@@ -519,8 +448,6 @@ class Center:
             if error and not self.end.is_set() and not incident_saved:
                 self._save_incident(history, error)
             with ExitStack() as cleanup:
-                if child:
-                    cleanup.callback(stop_relay, child)
                 if discovery:
                     cleanup.callback(discovery.sock.close)
                 if adapter and hasattr(adapter, "close"):

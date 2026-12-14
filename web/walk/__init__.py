@@ -4,11 +4,11 @@ import json
 from pathlib import Path
 
 from file_digest import sha256
+from runtime_config import DIST
 
 
 ROOT = Path(__file__).resolve().parent
 MAP = ROOT.parents[1] / ".cache/as2-nav-walk"
-DIST = ROOT.parents[1] / "frontend/dist"
 
 
 def _grid_source(folder):
@@ -101,27 +101,24 @@ def page_data(folder=MAP):
     return grid
 
 
-def asset(path):
-    if path in ("/walk", "/walk/", "/walk/index.html"):
-        return 200, "text/html; charset=utf-8", (DIST / "walk.html").read_bytes()
-    if path == "/walk/data.json":
-        try:
-            return 200, "application/json", json.dumps(page_data(), allow_nan=False).encode()
-        except (OSError, ValueError, KeyError, TypeError):
-            return 422, "application/json", b"null"
-    return 404, "text/plain", b"Not found"
+def data(request):
+    from starlette.responses import JSONResponse
+
+    try:
+        return JSONResponse(page_data())
+    except (OSError, ValueError, KeyError, TypeError):
+        return JSONResponse(None, 422)
 
 
 def routes(prefix=""):
-    from starlette.responses import Response
+    from starlette.responses import FileResponse
     from starlette.routing import Route
 
-    def serve(request):
-        status, mime, data = asset(request.url.path.removeprefix(prefix))
-        return Response(data, status, media_type=mime)
+    def page(request):
+        return FileResponse(DIST / "walk.html", media_type="text/html")
 
-    return [Route(prefix + path, serve)
-            for path in ("/walk", "/walk/", "/walk/index.html", "/walk/data.json")]
+    base = prefix + "/walk"
+    return [*(Route(base + suffix, page) for suffix in ("", "/", "/index.html")), Route(base + "/data.json", data)]
 
 
 def export(target, folder=MAP):

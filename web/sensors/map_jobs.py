@@ -40,7 +40,7 @@ def live_scan(center):
         state, cloud = center.state, center.cloud
         source = state.get("source")
         if source not in ("bridge", "wifi", "wired") or state.get("body_only"):
-            raise ValueError("请先连接含雷达点云的 Zenoh Bridge 或 CycloneDDS")
+            raise ValueError("请先连接含雷达点云的 DDS 数据源")
         if not cloud or cloud[0] != CLOUD or time.perf_counter()-cloud[2] > .85:
             return None
         rows = {r["topic"]:r for r in state["rows"] if r.get("fresh") and r.get("selected")}

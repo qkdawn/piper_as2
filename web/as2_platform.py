@@ -2,9 +2,9 @@
 from functools import lru_cache
 import gzip
 from pathlib import Path
-from starlette.responses import RedirectResponse, Response
+from starlette.responses import RedirectResponse
 from runtime_config import DASHBOARD_PORT
-from as2_page import ASSETS, workspace
+from as2_page import workspace
 from sensors.bags import catalog, data_root
 from resource_store import roots, labels
 
@@ -13,7 +13,7 @@ UI = WEB / "sensors" / "ui"
 SENSORS = "/sensors"
 DASHBOARD = f"http://127.0.0.1:{DASHBOARD_PORT}"
 
-SENSOR_FILES = ASSETS | {
+SENSOR_FILES = {
     "/as2/rig.json": (UI / "as2/rig.json", "application/json"),
     "/as2/LICENSE": (UI / "as2/LICENSE", "text/plain"),
 }
@@ -31,18 +31,11 @@ SENSOR_HEADERS = {
 }
 
 
-def sensor_view(request, path, *, standalone):
-    """Serve both entry points from the same Vite entry and assets."""
-    if path == "/":
-        if standalone and request.app.state.server.workspace:
-            query = "?" + request.url.query if request.url.query else ""
-            return RedirectResponse(DASHBOARD + SENSORS + "/" + query, status_code=302)
-        return workspace(request)
-    if path.startswith("/walk/"):
-        from walk import asset
-        status, kind, body = asset(path)
-        return Response(body, status, {"Content-Type": kind})
-    return Response(status_code=404)
+def sensor_index(request):
+    if request.app.state.server.workspace:
+        query = "?" + request.url.query if request.url.query else ""
+        return RedirectResponse(DASHBOARD + SENSORS + "/" + query, status_code=302)
+    return workspace(request)
 
 
 def recent_recordings(limit=3):

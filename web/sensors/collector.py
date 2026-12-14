@@ -4,6 +4,7 @@ import re
 import time
 from collections import defaultdict
 from pathlib import Path
+from runtime_config import SENSOR_CACHE
 import numpy as np
 from .transport import DDS
 from .schema import CLOUD, VIDEO, POINT, ROBOT, decode, name
@@ -20,6 +21,13 @@ NORMAL = {
     "rt/lf/mainboardstate",
     "rt/utlidar/lidar_state",
     "rt/uwbstate",
+}
+# The local bridge profile is read-only and cannot expand the initial selection.
+BRIDGE_TOPICS = NORMAL | {
+    "rt/lowstate", "rt/sportmodestate", "rt/secondary_imu", "rt/lf/secondary_imu",
+    "rt/utlidar/robot_pose", "rt/uslam/frontend/odom", "rt/uslam/localization/odom",
+    "rt/odom", "rt/imu", "rt/joint_states", "rt/tf", "rt/tf_static", "rt/scan",
+    "rt/lf/secondary_bmsstate", "rt/lowstate_raw",
 }
 BENCH_PROFILES = {
     "cloud": {CLOUD},
@@ -41,6 +49,15 @@ def locators(data):
 def load_peers(path):
     values = locators(Path(path).read_text(encoding="utf-8-sig")) if path else []
     return [v for v in values if 0 < int(v.split(":")[1]) < 65536]
+
+
+def bridge_peers(trace):
+    peers = load_peers(trace)
+    extra = SENSOR_CACHE / "body-peers.txt"
+    if (trace == SENSOR_CACHE / "jetson-current.txt" and extra.is_file()
+            and extra.stat().st_mtime > trace.stat().st_mtime):
+        return sorted(set(peers + load_peers(extra)))
+    return peers
 
 
 def preview(t, message):
@@ -82,9 +99,8 @@ def preview(t, message):
 
 
 class CdrSource:
-    """Both transports record every frame before throttling expensive UI previews."""
+    """Record every CDR frame before throttling expensive UI previews."""
 
-    decode_message = None
     records_cdr = True
 
     def __init__(self):
@@ -118,7 +134,7 @@ class CdrSource:
         metric.bad += 1
         metric.valid_run = 0
         metric.preview = {}
-        metric.issues = [self.decode_message or f"{type(exc).__name__}: {str(exc)[:120]}"]
+        metric.issues = [f"{type(exc).__name__}: {str(exc)[:120]}"]
 
 
 class Capture(CdrSource):

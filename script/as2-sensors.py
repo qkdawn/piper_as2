@@ -1,7 +1,6 @@
 """Loopback-only Web dashboard for AS2 data acquisition."""
 
 import argparse
-import re
 from anyio import from_thread
 from ipaddress import IPv4Address
 from pathlib import Path
@@ -21,10 +20,11 @@ from runtime_config import SENSOR_PORT, SENSOR_CACHE as CACHE
 from as2_slam import PCD, open_map
 from sensors.console import Center
 from sensors.map_jobs import Maps
-from resource_store import job_list, roots, read_frames
+from resource_store import job_list, read_frames
 from sensors.assets import Library
 from sensors.replay import cloud_frame, recording, preview_cloud, CLOUD
-from as2_platform import UI, SENSOR_FILES, SENSOR_HEADERS, sensor_view
+from as2_platform import UI, SENSOR_FILES, SENSOR_HEADERS, sensor_index
+import walk
 
 BINARY = "application/octet-stream"
 
@@ -137,29 +137,31 @@ def points(request, topic, n, values):
     })
 
 
-def resources(request):
-    server = request.app.state.server
-    path, key = request.url.path, query(request, "id")
+def resource(load):
+    def read(request):
+        try:
+            return JSONResponse(load(request.app.state.server.library, request))
+        except (ValueError, KeyError, OSError, TypeError, OverflowError):
+            return JSONResponse({"error": "本地资源读取失败"}, 400)
+    return read
+
+
+@resource
+def library_items(library, request):
+    return library.recordings()
+
+
+@resource
+def simulation_frames(library, request):
+    return read_frames(query(request, "id"), float(query(request, "at") or 0))
+
+
+def download(request):
     try:
-        if path == "/resources":
-            return JSONResponse(server.library.listing())
-        if path == "/library":
-            items = server.library.listing()["items"]
-            bags = [dict(name=r["id"], title=r["name"], count=r["count"], seconds=r["seconds"])
-                    for r in items if r["type"] == "bag" and not r["deleted"]]
-            return JSONResponse(sorted(bags, key=lambda row: row["name"], reverse=True))
-        if path == "/resources/tasks":
-            return JSONResponse(job_list())
-        if path == "/simulation/read":
-            return JSONResponse(read_frames(key, float(query(request, "at") or 0)))
-        if re.fullmatch("[a-f0-9]{32}", key) and key not in server.library.active:
-            for root in roots():
-                file = root / "exports" / (key + ".zip")
-                if file.is_file() and file.resolve() == file:
-                    return FileResponse(file, filename=f"as2-{key[:8]}.zip")
+        path = request.app.state.server.library.download(query(request, "id"))
+        return FileResponse(path, filename=f"as2-{path.stem[:8]}.zip")
+    except (ValueError, OSError):
         return JSONResponse({"error": "资源不可用"}, 404)
-    except (ValueError, KeyError, OSError, TypeError):
-        return JSONResponse({"error": "本地资源读取失败"}, 400)
 
 
 def task_status(request):
@@ -266,10 +268,6 @@ def write(path, schema, operation, invalid="未知操作", storage_error="无法
     return Route(path, submit, methods=["POST"])
 
 
-def view(request):
-    return sensor_view(request, request.url.path, standalone=True)
-
-
 def browser_info(request):
     server = request.app.state.server
     with server.center.state_lock:
@@ -296,9 +294,13 @@ def make_server(port, opts, *, workspace=False):
         Route("/as2/model.bin", lambda req: FileResponse(UI / "as2/model.bin.gz", media_type=BINARY,
                                                        headers={"Content-Encoding": "gzip"})),
         Route("/favicon.ico", lambda req: Response(status_code=204)),
-        *(Route(path, view) for path in ("/", "/walk/{asset:path}")),
-        *(Route(path, resources) for path in ("/library", "/resources", "/simulation/read",
-                                              "/resources/tasks", "/resources/download")),
+        Route("/", sensor_index),
+        *walk.routes(),
+        Route("/library", library_items),
+        Route("/resources", resource(lambda library, _: library.listing())),
+        Route("/resources/tasks", resource(lambda *_: job_list())),
+        Route("/resources/download", download),
+        Route("/simulation/read", simulation_frames),
         Route("/task-status", task_status),
         Route("/lowstate", lambda req: JSONResponse(req.app.state.server.center.bridge_lowstate())),
         Route("/resources/upload", upload, methods=["POST"]),
@@ -323,7 +325,7 @@ def make_server(port, opts, *, workspace=False):
               "当前任务不支持此操作", "无法保存地图，请检查磁盘空间和目录权限"),
         write("/slam", dict, standalone_slam),
     ]
-    return SensorServer(port, routes, files=SENSOR_FILES, headers=SENSOR_HEADERS, opts=opts, workspace=workspace)
+    return SensorServer(port, routes, assets=True, files=SENSOR_FILES, headers=SENSOR_HEADERS, opts=opts, workspace=workspace)
 
 
 def main():
@@ -335,16 +337,7 @@ def main():
     p.add_argument("--robot", type=IPv4Address)
     p.add_argument("--trace", type=Path, default=CACHE / "jetson-current.txt")
     p.add_argument("--peer", action="append", default=[])
-    p.add_argument("--bridge", type=IPv4Address, help="Explicitly trusted local Zenoh endpoint, port 7447")
-    p.add_argument("--bridge-port", type=int, default=7447)
-    p.add_argument("--namespace", default="as2")
-    p.add_argument("--mapping", choices=["dds", "ros2dds"], default="dds")
-    p.add_argument(
-        "--manage-relay",
-        action="store_true",
-        help="Start and stop a private local bridge with each bridge session",
-    )
-    p.add_argument("--relay-topics", nargs="+", help="Exact upstream whitelist subset for managed mode")
+    p.add_argument("--relay-topics", nargs="+", help="Read-only topic subset for the local bridge profile")
     p.add_argument("--domain", type=int, default=0)
     p.add_argument("--port", type=int, default=SENSOR_PORT)
     p.add_argument("--start", choices=["wired", "wifi", "rtc", "bridge"])
@@ -362,32 +355,11 @@ def main():
         )
     if args.robot and args.robot.is_private:
         opts["rtc"] = dict(robot=str(args.robot))
-    if args.bridge and args.bridge.is_private and 1 <= args.bridge_port <= 65535:
-        opts["bridge"] = dict(
-            endpoint=f"tcp/{args.bridge}:{args.bridge_port}", namespace=args.namespace, kind=args.mapping
-        )
-    if args.manage_relay:
-        if (
-            not (args.wifi or args.wired)
-            or args.namespace != "as2"
-            or args.bridge_port != 7447
-            or str(args.bridge) != "127.0.0.1"
-        ):
-            p.error("Managed relay requires --wifi or --wired, default namespace and --bridge 127.0.0.1")
-        opts["bridge"]["managed"] = [
-            "--ip",
-            str(args.wifi or args.wired),
-            "--domain",
-            str(args.domain),
-            "--trace",
-            str(args.trace),
-            "--kind",
-            args.mapping,
-        ]
-        if not args.wifi:
-            opts["bridge"]["managed"].append("--wired")
-        if args.relay_topics:
-            opts["bridge"]["managed"] += ["--topics", *args.relay_topics]
+    if args.wifi or args.wired:
+        # Use the same trusted peers as the old local bridge, without a second transport.
+        opts["bridge"] = dict(ip=str(args.wifi or args.wired), domain=args.domain,
+                              mode="peer" if args.wifi else "multicast",
+                              trace=opts.get("wifi", {}).get("trace"), topics=args.relay_topics)
     with make_server(args.port, opts, workspace=args.workspace) as server:
         stopfile = CACHE / f"stop-{args.port}"
         if not args.managed:

@@ -214,6 +214,7 @@ class WebControlTests(LoopbackCase):
     def test_http_guardrails_reject_unsafe_requests(self):
         self.serve(make_control_server(0))
         self.app.control = self.control
+        self.assertEqual(self.request("/api/ui"), {"entry": "onboard", "dashboard": False})
         self.assert_control_boundary()
         self.request("/api/jog/forward", {"phase": "tap", "token": "valid-token"}, expected=400,
                      **{"Content-Type": "text/plain"})

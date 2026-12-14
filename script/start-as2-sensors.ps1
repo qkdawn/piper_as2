@@ -5,10 +5,6 @@ param(
     [ipaddress]$Robot='192.168.1.96',
     [ipaddress]$Source,
     [ipaddress]$Wired,
-    [ipaddress]$Bridge,
-    [ValidateRange(1,65535)][int]$BridgePort=7447,
-    [string]$Namespace='as2',
-    [ValidateSet('dds','ros2dds')][string]$Mapping='dds',
     [string[]]$RelayTopics,
     [int]$Domain=0,
     [ValidateRange(1,65535)][int]$Port,
@@ -66,7 +62,7 @@ if ($wirelessIps.Count -eq 1) {
     $cli+=@('--wifi',$ip)
     if (!$ArgumentsOnly) { Write-Host "Wi-Fi: $ip / $($wirelessIps[0].InterfaceAlias)" }
 } elseif ($Mode -eq 'wifi') {throw 'Specify a single physical Wi-Fi IPv4 with -Source.'}
-if ($Mode -eq 'wifi' -or ($Mode -eq 'bridge' -and !$Bridge -and $ip)) {
+if ($Mode -eq 'wifi' -or ($Mode -eq 'bridge' -and $ip)) {
     if (!(Test-Path -LiteralPath $trace) -or !(Select-String -Quiet -LiteralPath $trace -Pattern 'udp/192\.168\.123\.161:\d+@')) {
         throw 'No peer discovery trace. Connect the AS2 cable once and run with -RefreshPeers.'
     }
@@ -75,13 +71,10 @@ if ($Mode -eq 'wired' -and (Get-NetRoute -DestinationPrefix '192.168.123.161/32'
     throw 'Remove the temporary AS2 Wi-Fi route with as2-wifi-route.ps1 -Remove before a wired baseline.'
 }
 $cli+=@('--domain',$Domain)
-if ($Bridge) {
-    $cli+=@('--bridge',$Bridge.IPAddressToString,'--bridge-port',$BridgePort,'--namespace',$Namespace,'--mapping',$Mapping)
-} elseif ($ip -or $direct) {
-    $cli+=@('--bridge','127.0.0.1','--manage-relay','--mapping',$Mapping)
+if ($ip -or $direct) {
     if ($RelayTopics) { $cli+=@('--relay-topics')+$RelayTopics }
 } elseif ($Mode -eq 'bridge') {
-    throw 'A managed relay requires a Wi-Fi or wired address.'
+    throw 'Local DDS bridge mode requires a Wi-Fi or wired address.'
 }
 if ($ArgumentsOnly) { return $cli }
 if ($Port) { $cli+=@('--port',$Port) }

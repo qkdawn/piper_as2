@@ -6,13 +6,13 @@ import uuid
 
 from lab.mission import MissionRunner, NavigationCommand
 from runtime_config import NAVIGATION_PORT, SENSOR_PORT
-from pydantic import JsonValue, TypeAdapter
+from pydantic import BaseModel, Field, JsonValue, TypeAdapter
+from typing import Literal
 
-archive_data = TypeAdapter(dict[str, JsonValue])
 from as2_page import PAGE_HEADERS
 from local_http import LocalServer, json_body, loopback, result
 from resource_store import job_list, roots, write_frames
-from starlette.responses import HTMLResponse, JSONResponse, Response
+from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route
 
 from as2_platform import SENSOR_FILES, WEB, model
@@ -21,20 +21,32 @@ from as2_page import DIST
 CACHE = WEB.parent / ".cache"
 
 
+class ArchiveFrames(BaseModel, strict=True, extra="forbid"):
+    id: str
+    mode: str
+    start: bool = False
+    finish: bool = False
+    full: bool = False
+    frames: list[dict[str, JsonValue]] = Field(default_factory=list, max_length=64)
+
+
+class StorageCommand(BaseModel, strict=True):
+    op: Literal["cancel", "configure", "clear"]
+
+
+archive_data = TypeAdapter(StorageCommand | ArchiveFrames)
+
+
 def archive(request):
     """Record only historical data. Resource jobs remain owned by the sensor service."""
     try:
         if request.method == "GET":
             return JSONResponse({"tasks": job_list(), "path": str(roots()[0])})
         data = json_body(request, archive_data)
-        if not isinstance(data, dict):
-            raise ValueError
-        if data.get("op") in ("cancel", "configure", "clear"):
+        if isinstance(data, StorageCommand):
             status, _, body = loopback(request.app.state.server.sensor_port, "/resources", request.state.body, timeout=4)
             return Response(body, status, media_type="application/json")
-        if "op" in data:
-            raise ValueError
-        return JSONResponse(write_frames(data))
+        return JSONResponse(write_frames(data.model_dump()))
     except (ValueError, TypeError, KeyError, OverflowError, RecursionError):
         return JSONResponse({"error": "仿真记录或存储参数无效"}, 400)
     except (OSError, sqlite3.Error):
@@ -52,14 +64,21 @@ def navigation_post(request):
     return result(response)
 
 
-def resource(request):
+def console_page(request):
+    return FileResponse(DIST / "navigation.html", media_type="text/html")
+
+
+def replay(request):
     try:
-        if request.url.path == "/api/replay":
-            return JSONResponse(request.app.state.server.navigation.artifact("demo.json"))
-        if request.url.path == "/as2/model.bin":
-            return Response(model(), media_type="application/octet-stream")
-        return HTMLResponse((DIST / "navigation.html").read_bytes())
+        return JSONResponse(request.app.state.server.navigation.artifact("demo.json"))
     except (ValueError, OSError, KeyError):
+        return JSONResponse({"error": "本地资源不可用"}, 404)
+
+
+def robot_model(request):
+    try:
+        return Response(model(), media_type="application/octet-stream")
+    except (ValueError, OSError):
         return JSONResponse({"error": "本地资源不可用"}, 404)
 
 
@@ -72,12 +91,12 @@ class Console(LocalServer):
 
     def __init__(self, port, routes=None, *, files=SENSOR_FILES, headers=PAGE_HEADERS, **options):
         if routes is None:
-            routes = [Route("/", resource), Route("/navigation", resource)]
+            routes = [Route("/", console_page), Route("/navigation", console_page)]
         super().__init__(port, [
-            Route("/api/state", state), Route("/api/replay", resource), Route("/as2/model.bin", resource),
+            Route("/api/state", state), Route("/api/replay", replay), Route("/as2/model.bin", robot_model),
             Route("/api/archive", archive, methods=["GET", "POST"]),
             Route("/api/control", navigation_post, methods=["POST"]), *routes,
-        ], files=files, headers=headers, **options)
+        ], assets=True, files=files, headers=headers, **options)
 
     def configure(self):
         self.navigation = MissionRunner()

@@ -19,7 +19,7 @@ from as2_camera import CAMERA_FRAME
 from runtime_config import CAMERA_PORT, CLOUD_PORT, CONTROL_PORT
 from as2_control import ACTIONS, JOGS
 from as2_page import (
-    ASSETS, CAMERA_PAGE, PAGE, PAGE_HEADERS, POINTCLOUD_PAGE,
+    CAMERA_PAGE, PAGE, PAGE_HEADERS, POINTCLOUD_PAGE,
     POINTCLOUD_VIEWER, viewer, workspace,
 )
 
@@ -98,7 +98,7 @@ class CloudServer(LocalServer):
             Route(CAMERA_FRAME, camera_frame),
             *(Route(path, forward_api, methods=["POST"]) for path in CONTROL_POST_ROUTES),
             Route(POINTCLOUD_VIEWER, viewer),
-        ], files=ASSETS)
+        ], assets=True)
         self.topic = topic
         self.control_port = CONTROL_PORT
         self.camera_port = CAMERA_PORT
