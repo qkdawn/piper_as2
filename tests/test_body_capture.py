@@ -73,15 +73,51 @@ class CaptureTests(unittest.TestCase):
             download(state, local, resume, lambda n: None)
         self.assertTrue(recording_path(name, local).exists())
 
+    def test_zenoh_chunk_and_status(self):
+        from sensors.task_link import BLOCK, query, serve, session
+        import socket
+        import subprocess
+        import time
+        interpreter = ROOT/".venv-webrtc"/("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+        if not interpreter.is_file():
+            self.skipTest("Pairing needs the deployment environment")
+        subprocess.run([str(interpreter), "-B", "-c",
+                        "from pathlib import Path;import runpy,sys;"
+                        "runpy.run_path(sys.argv[1])['pair'](Path(sys.argv[2]),['127.0.0.1'])",
+                        str(ROOT/"script/setup-task-link.py"), str(self.root)],check=True)
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        block = bytes(range(256))*(BLOCK//256)
+        def handler(action, *args):
+            if action == "status":
+                return {"phase":"ready"}
+            if action == "read" and args == ("sample",0,BLOCK):
+                return block
+            raise ValueError("invalid range")
+        with session(self.root/"server","127.0.0.1",port=port) as srv:
+            handle = serve(srv,handler)
+            with session(self.root/"client","127.0.0.1","127.0.0.1",port) as client:
+                deadline = time.monotonic()+3
+                while True:
+                    try:
+                        self.assertEqual(json.loads(query(client,"status")),{"phase":"ready"})
+                        break
+                    except ConnectionError:
+                        if time.monotonic() >= deadline:
+                            raise
+                        time.sleep(.05)
+                self.assertEqual(query(client,"read","sample",0,BLOCK),block)
+                with self.assertRaisesRegex(ValueError,"invalid range"):
+                    query(client,"read","sample",0,-1)
+            handle.undeclare()
+
     def test_task_commands_require_wifi_and_typed_arguments(self):
         from sensors.tasks import Tasks
         tasks = Tasks()
         with self.assertRaises(ValueError):
             tasks.action({"action":"start","seconds":10,"body":True})
-        tasks.alias, tasks.wifi = "as2-capture","192.168.1.89"
-        args = tasks.ssh("status")
-        self.assertEqual(args[args.index("-b")+1], tasks.wifi)
-        self.assertIn("StrictHostKeyChecking=yes", args)
+        tasks.paired = True
         with patch.object(tasks, "request") as request:
             for n in (0, True, "10", 3601):
                 with self.assertRaises(ValueError):

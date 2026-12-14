@@ -151,8 +151,8 @@ class Handler(LoopbackHandler):
 
 
 class SensorServer(LocalServer):
-    def configure(self, opts, task_alias=None):
-        self.tasks = Tasks(task_alias, opts.get("wifi", {}).get("ip"))
+    def configure(self, opts, task_host=None):
+        self.tasks = Tasks(task_host, opts.get("wifi", {}).get("ip"))
         self.cleanup.callback(self.tasks.closed.set)
         self.center = Center(opts)
         self.cleanup.callback(self.center.stop)
@@ -160,13 +160,13 @@ class SensorServer(LocalServer):
         self.cleanup.callback(self.maps.close)
 
 
-def make_server(port, opts, task_alias=None):
-    return SensorServer(port, Handler, opts=opts, task_alias=task_alias)
+def make_server(port, opts, task_host=None):
+    return SensorServer(port, Handler, opts=opts, task_host=task_host)
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--task-alias", choices=["as2-capture"])
+    p.add_argument("--task-host", type=IPv4Address, default=IPv4Address("192.168.123.18"))
     p.add_argument("--wired", type=IPv4Address)
     p.add_argument("--onboard", action="store_true", help="Offer the preconfigured as2-edu SSH tunnel")
     p.add_argument("--wifi", type=IPv4Address)
@@ -232,7 +232,7 @@ def main():
             opts["bridge"]["managed"].append("--wired")
         if args.relay_topics:
             opts["bridge"]["managed"] += ["--topics", *args.relay_topics]
-    with make_server(args.port, opts, args.task_alias) as server:
+    with make_server(args.port, opts, args.task_host) as server:
         stopfile = CACHE / f"stop-{args.port}"
         stopfile.unlink(missing_ok=True)
 

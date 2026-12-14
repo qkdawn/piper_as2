@@ -28,7 +28,7 @@ wsl.exe -d AS2-ROS2 --exec bash ros2_ws/run-offline.sh check
 ### 机载采集与同步
 
 - [感知采集](http://127.0.0.1:8780/)在空闲时默认打开机载任务。机载端通过 `python script/deploy-as2.py install` 部署，要求 ROS 2 Foxy 和可在退出登录后继续运行的 systemd 用户服务。任务包含点云和 IMU，可选关节及运动状态。原始点云按负载间歇订阅，不能保证雷达原始帧率。
-- 无线任务需要一条到机载电脑的可达路径。在本机 OpenSSH 配置中设置 `Host as2-capture`，指定机载电脑在无线网络可达的 `HostName`、`User unitree` 和身份密钥，先核对主机指纹。工作台绑定物理 Wi-Fi 的 IPv4 地址。普通的无线雷达发现不能证明机载 SSH 可达。
+- 机载程序安装后，运行 `.\.venv-webrtc\Scripts\python.exe script/setup-task-link.py` 部署配对的 Zenoh 服务。SSH 仅用于部署，命令和录包通过独立的 Zenoh 双向 TLS 会话传输，每块 1 MiB。配对文件位于本机 `.cache/task-link/`，妥善保存，禁止提交或共享私钥。任务连接使用物理 Wi-Fi 的 IPv4 地址。机载 `192.168.123.18:7448` 必须从无线网络可达，原生雷达可用不代表支持该转发。
 - 每次只运行一项任务，5–3600 秒，手动模式也有最长时限。断网时机载继续写盘，剩余空间低于 2 GiB 提前结束。恢复连接后自动续传并校验 SHA-256 和 SQLite，完成前不可开始下一次任务。源文件保留在机载 `~/as2_platform/recordings/`，没有远程删除接口。
 - 默认入库目录是 `sensor-recordings/`。启动工作台前可设置 `$env:AS2_RECORDINGS='D:\AS2\recordings'`，录制、同步、回放和离线地图将读取同一目录。切换目录不会迁移旧文件。超过 64 MiB 的包按需读取点云，IMU 曲线使用抽样数据。
 

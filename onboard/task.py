@@ -124,19 +124,18 @@ def command(action, name="", *args):
                 raise ValueError("invalid range")
             with (folder / (name + ".db3" if index == 0 else "metadata.yaml")).open("rb") as src:
                 src.seek(offset)
-                shutil.copyfileobj(src, sys.stdout.buffer, 1024**2)
-            return
+                return src.read(1024**2)
         elif action == "ack" and state["phase"] == "ready":
             state.update(phase="synced")
             save(state)
         else:
             raise ValueError("当前阶段无法执行此操作")
-    print(json.dumps(status()))
+    return status()
 
 
 if __name__ == "__main__":
     os.umask(0o077)
     try:
-        command(*sys.argv[1:])
+        print(json.dumps(command(*sys.argv[1:])))
     except ValueError as exc:
         print(json.dumps({"error": str(exc)}))

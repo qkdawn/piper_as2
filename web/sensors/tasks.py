@@ -1,12 +1,14 @@
-"""One trusted SSH peer. Only complete, verified bags become visible to the catalog."""
+"""One paired Zenoh peer. Only complete, verified bags become visible to the catalog."""
 from datetime import datetime, timezone
 import hashlib
 import json
 import sqlite3
 from pathlib import Path
 import shutil
-import subprocess
 import threading
+
+import zenoh
+from . import task_link
 
 from .bags import DATA, open_recording, valid_dataset
 
@@ -58,30 +60,24 @@ def download(state, root, read, progress):
 
 
 class Tasks:
-    def __init__(self, alias=None, wifi=None, root=DATA):
+    def __init__(self, host=None, wifi=None, root=DATA):
         self.wifi = wifi
         self.root = Path(root)
-        self.alias = alias
-        self.state = dict(phase="offline", error="请配置可通过无线访问机载电脑的 SSH 连接")
+        self.host = host
+        self.state = dict(phase="offline", error="请检查 Wi-Fi 和机载 Zenoh 配对")
         self.lock = threading.Lock()
         self.closed = threading.Event()
         self.retry = threading.Event()
-        if alias and wifi:
+        self.peer = None
+        self.keys = Path(__file__).resolve().parents[2]/".cache"/"task-link"/"client"
+        self.paired = bool(host and wifi and (self.keys/"key.pem").is_file())
+        if self.paired:
             threading.Thread(target=self.poll, daemon=True).start()
 
-    def ssh(self, *args):
-        return ["ssh", "-4", "-T", "-b", self.wifi, "-o", "ClearAllForwardings=yes",
-                "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
-                "-o", "ForwardAgent=no", "-o", "ConnectTimeout=4", "-o", "ServerAliveInterval=5",
-                "-o", "ServerAliveCountMax=2", self.alias, "python3 -B ~/as2_platform/current/task.py",
-                *map(str, args)]
-
     def request(self, *args):
-        data = subprocess.check_output(self.ssh(*args), timeout=10, stderr=subprocess.DEVNULL)
-        result = json.loads(data)
-        if "phase" not in result:
-            raise ValueError(result["error"])
-        return result
+        if self.peer is None:
+            self.peer = task_link.session(self.keys, self.host, self.wifi)
+        return json.loads(task_link.query(self.peer, *args))
 
     def sync(self):
         state = self.state
@@ -91,19 +87,13 @@ class Tasks:
         self.state = dict(state, phase="syncing", received=0)
 
         def blocks(index, offset):
-            cmd = self.ssh("read", name, index, offset)
-            with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
-                try:
-                    while not self.closed.is_set():
-                        block = proc.stdout.read(1024**2)
-                        if not block:
-                            break
-                        yield block
-                    if self.closed.is_set() or proc.wait(timeout=10):
-                        raise OSError("传输中断")
-                finally:
-                    if proc.poll() is None:
-                        proc.kill()
+            size = state["files"][index][0]
+            while offset < size and not self.closed.is_set():
+                block = task_link.query(self.peer, "read", name, index, offset)
+                if len(block) != min(size - offset, task_link.BLOCK):
+                    raise OSError("分块长度异常")
+                yield block
+                offset += len(block)
 
         download(state, self.root, blocks, lambda n: self.state.update(received=n))
         if state["phase"] == "ready":
@@ -121,15 +111,21 @@ class Tasks:
                     if self.state["phase"] == "ready" or (
                             requested and self.state["phase"] == "synced"):
                         self.sync()
-                except (ValueError, OSError, sqlite3.Error, subprocess.SubprocessError) as exc:
+                except (ValueError, OSError, sqlite3.Error, zenoh.ZError) as exc:
+                    if self.peer is not None:
+                        self.peer.close()
+                        self.peer = None
                     if self.state["phase"] == "syncing":
                         self.state = dict(self.state, phase="retry", error=str(exc))
                     else:
-                        self.state = dict(phase="offline", error="机载连接中断，重连后自动恢复任务状态")
+                        self.state = dict(phase="offline", error=f"Wi-Fi 未连通机载 Zenoh（{self.host}:7448），正在重试")
             self.retry.wait(10 if self.state["phase"] in ("offline", "retry") else 2)
 
+        if self.peer is not None:
+            self.peer.close()
+
     def action(self, data):
-        if not self.alias or not self.wifi:
+        if not self.paired:
             raise ValueError("未配置机载连接")
         if not self.lock.acquire(timeout=1):
             raise ValueError("正在查询或同步，请稍后再试")
@@ -154,7 +150,7 @@ class Tasks:
             else:
                 raise ValueError("任务参数错误")
             return self.state
-        except (OSError, subprocess.SubprocessError) as exc:
+        except (OSError, zenoh.ZError) as exc:
             raise ValueError("机载连接失败，请等待重连并核对任务状态") from exc
         finally:
             self.lock.release()
