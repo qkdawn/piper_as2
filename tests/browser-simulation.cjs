@@ -6,6 +6,12 @@ offlineBrowser({
   port: process.argv[2] || 8875,
   allow: (method, path) => !path.startsWith('/live/') && (method !== 'POST' || path === '/api/simulation')
 }, async (p, base) => {
+  // Keep this test independent of the operator's resource store.
+  const writes=[]
+  await p.route(base+'/api/archive',route=>{
+    writes.push(route.request().postDataJSON())
+    return route.fulfill({json:{}})
+  })
   if(!process.argv.includes('--bench')){
     const feedback={connected:true,ip:'192.168.1.96',mode:3,rpy_deg:[1,2,3],joints_rad:Array(12).fill(.2)}
     await p.route('**/api/overview/live',route=>route.fulfill({json:feedback}))
@@ -72,6 +78,11 @@ offlineBrowser({
     await new Promise(resolve=>process.stdin.once('end',resolve))
     return
   }
+  assert.equal(writes.length,0)
+  const level=p.getByLabel('录制内容')
+  await level.selectOption({label:'完整录制'})
+  await p.click('#capture')
+  assert.ok(await level.isDisabled())
   await click('step')
   await p.waitForFunction(()=>document.getElementById('simFrame').textContent==='第 1 帧')
   assert.equal((await read()).frame,1)
@@ -87,6 +98,16 @@ offlineBrowser({
   await click('reset')
   await p.waitForFunction(()=>document.getElementById('simFrame').textContent==='第 0 帧')
   assert.notEqual((await read()).instance,first.instance)
+  await p.getByText('仿真记录已保存').waitFor()
+  assert.equal(writes[0].start,true)
+  assert.equal(writes.at(-1).finish,true)
+  assert.ok(writes.every(batch=>batch.id===writes[0].id&&batch.mode==='mujoco'&&batch.full))
+  const frames=writes.flatMap(batch=>batch.frames)
+  assert.equal(frames[0].elapsed,0)
+  assert.equal(frames[0].event,'开始实验')
+  assert.equal(frames[0].angles.length,12)
+  assert.ok(frames.length>=3&&frames.every((f,i)=>f.truth.length===3&&f.instance===first.instance&&
+    (!i||f.elapsed>frames[i-1].elapsed)))
   await p.setViewportSize({width:390,height:844})
   await p.screenshot({path:'.cache/sim-narrow.png',fullPage:true})
   assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
@@ -97,5 +118,26 @@ offlineBrowser({
   await waitPhase('stopped')
   assert.equal(await p.locator('#height').innerText(),'—')
   assert.equal((await read()).valid,false)
+  // Simulate Nav2 feedback without starting ROS or issuing motion commands.
+  writes.length=0
+  let frame=0
+  await p.route(base+'/api/state',route=>route.fulfill({json:{
+    active:true,run:'test',revision:1,frame:++frame,t:frame/10,truth:[0,0,0],phase:'ready',
+    scan:[],walls:[],cloud:[[0,0]],local:{},global:{},
+  }}))
+  await p.click('.simTabs a[href="/simulation"]')
+  await p.click('#capture')
+  await p.click('#auto')
+  await p.waitForResponse(r=>r.url().endsWith('/api/state'))
+  await p.waitForResponse(r=>r.url().endsWith('/api/state'))
+  await p.click('#capture')
+  await p.getByText('仿真记录已保存').waitFor()
+  const samples=writes.flatMap(batch=>batch.frames)
+  assert.equal(writes[0].mode,'manual')
+  assert.equal(writes.at(-1).mode,'auto')
+  assert.ok(samples.some(f=>f.event==='切换模式'))
+  assert.ok(samples.every(f=>f.motion&&!('local' in f)&&!('global' in f)&&!('cloud' in f)))
+  await p.click('#recent')
+  await p.locator('#leave').waitFor()
   console.log('PASS: offline navigation, WebGL, step, slow, pause, reset, resume, stop, 1360/390px')
 })

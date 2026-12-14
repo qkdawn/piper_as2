@@ -1,4 +1,5 @@
 <script setup>
+import SimulationRecorder from '../components/SimulationRecorder.vue'
 import SimulationTabs from '../components/SimulationTabs.vue'
 import {computed, shallowRef, ref, watch, onMounted, onBeforeUnmount, useTemplateRef} from 'vue'
 import TwinPanel from '../components/TwinPanel.vue'
@@ -44,6 +45,13 @@ const frame=shallowRef({}), latency=ref(0), error=ref(''), pending=ref(null)
 const active=computed(()=>frame.value.valid)
 const running=computed(()=>frame.value.status==='running')
 const motors=computed(()=>keys.map(k=>({q:frame.value.joints_rad?.[k]})))
+const snapshot=computed(()=>{
+  const s=frame.value
+  if(!s.valid)return s
+  const [w,x,y,z]=s.quaternion_wxyz
+  const yaw=Math.atan2(2*(w*z+x*y),1-2*(y*y+z*z))
+  return {...s,truth:[...s.position_m.slice(0,2),yaw],angles:motors.value.map(m=>m.q),phase:s.status}
+})
 const phase=computed(()=>error.value?'状态过期':pending.value==='start'?'加载中…':
   !active.value?'已停止':running.value?'运行中 · '+frame.value.speed+'×':'已暂停')
 
@@ -100,6 +108,7 @@ onBeforeUnmount(()=>{
   <div class="simModes">
     <SimulationTabs physics/>
     <a class="sample-link" title="点云示例" aria-label="点云示例" href="/pointcloud"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8V4h4m10 0h4v4M3 16v4h4m10 0h4v-4M8 9h.01m4-2h.01m4 3h.01m-7 5h.01m5 1h.01m-2-4h.01"/></svg><span>点云示例</span></a>
+    <SimulationRecorder mode="mujoco" :frame="snapshot" :available="active"/>
   </div>
   <div class="experiment">
     <section class="experiment-view">

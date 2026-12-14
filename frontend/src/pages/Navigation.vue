@@ -1,4 +1,5 @@
 <script setup>
+import SimulationRecorder from '../components/SimulationRecorder.vue'
 import SimulationTabs from '../components/SimulationTabs.vue'
 import {computed, shallowReactive, watch, watchEffect, onMounted, onBeforeUnmount, useTemplateRef} from 'vue'
 import {useRouter, useRoute} from 'vue-router'
@@ -10,6 +11,7 @@ const {standalone=false}=defineProps({standalone:Boolean})
 const router=standalone?null:useRouter()
 const route=standalone?null:useRoute()
 const dashboard=standalone?'http://127.0.0.1:8765':''
+const recorder=useTemplateRef('recorder')
 const mapCanvas=useTemplateRef('mapCanvas')
 const stage=useTemplateRef('stage')
 const inset=useTemplateRef('inset')
@@ -39,12 +41,12 @@ const phases={manual:'遥操作',offline:'待启动',boot:'启动中',mapping:'�
   paused:'已暂停',stopping:'关闭中',error:'运行异常'}
 // Frames and clips contain large grids. Observe replacement, never proxy their samples.
 const session=shallowReactive({live:{},shown:{},pending:null,busy:false,failed:false,restarting:false,notice:''})
-const playback=shallowReactive({recording:null,playing:false,cursor:0,replaying:false,navStart:0,capturing:false,clip:[],demo:null})
+const playback=shallowReactive({recording:null,playing:false,cursor:0,replaying:false,navStart:0,clip:[],demo:null})
 const ui=shallowReactive({manual:!standalone&&route.path!=='/lab'&&route.hash!=='#nav',
   tool:'pick',cursor:'map · m',pace:6,gait:'trot',lens:'follow',
   space:false,world:null,modelHint:'加载 AS2 模型…',preset:'5,0,90',yaw:90,feedback:false,layers:false,selected:[5,0,Math.PI/2]})
 const xy=p=>'X '+n(p[0])+'　Y '+n(p[1])+' m'
-let watchToken=null,polling=false,since=0,recordingId=null,latestFrame='',segmentStart=0
+let watchToken=null,polling=false,since=0,recordingId=null,latestFrame=''
 const lifetime=new AbortController()
 const {signal}=lifetime
 panels(ui,signal)
@@ -86,10 +88,11 @@ function restart(){
   finishCapture()
   act(async()=>{session.restarting=await send('shutdown')})
 }
-function finishCapture(){playback.capturing=false}
-function capture(){
-  if(!playback.capturing){playback.clip=[];playback.duration=null}
-  playback.capturing=!playback.capturing
+function finishCapture(){recorder.value?.stop()}
+function remember(frame,first){
+  if(first)playback.clip=[]
+  playback.clip.push({...frame,map:playback.clip[0]?.map||frame.map})
+  if(playback.clip.length>1800)playback.clip.shift()
 }
 function closeFeedback(){ui.feedback=false;feedbackButton.value.focus()}
 const phaseMessage=computed(()=>{
@@ -109,7 +112,7 @@ const lock=computed(()=>session.busy||!live.value.phase)
 const goalLocked=computed(()=>playback.replaying||running.value||!!session.pending||inflight.value)
 const boxLocked=computed(()=>ui.manual||lock.value||!live.value.active||inflight.value||playback.replaying||live.value.phase==='arrived')
 const goLocked=computed(()=>lock.value||inflight.value||!!session.pending||session.failed||live.value.phase==='manual'||playback.replaying)
-const canReplayClip=computed(()=>!playback.capturing&&!playback.replaying&&playback.clip.length&&
+const canReplayClip=computed(()=>!recorder.value?.active&&!playback.replaying&&playback.clip.length&&
   (!live.value.active||['ready','paused','arrived','blocked'].includes(live.value.phase)))
 const ended=computed(()=>!playback.playing&&playback.cursor===playback.recording?.length-1)
 const source=computed(()=>{
@@ -210,15 +213,7 @@ async function poll(){
     if(next.revision<session.live.revision)return
     if(!session.live.phase&&next.active&&next.phase==='running')switchMode(false)
     if(!session.live.phase&&next.gait)ui.gait=next.gait
-    if(!next.active&&playback.capturing)finishCapture()
-    if(next.active&&next.truth&&next.frame!==session.live.frame&&playback.capturing){
-      if(!playback.clip.length)segmentStart=next.t
-      sample(next,session.live)
-      const {local,global,cloud,...snapshot}=next
-      playback.clip.push({...snapshot,map:playback.clip[0]?.map||next.map,elapsed:next.t-segmentStart})
-      playback.duration=next.t-segmentStart
-      if(playback.clip.length>=1800)finishCapture()
-    }
+    if(recorder.value?.active)sample(next,session.live)
     session.live=next
     if(session.restarting&&!session.live.active&&!session.busy){
       session.restarting=false
@@ -266,6 +261,10 @@ function leave(){
 function replay(frames,start){
   if(!frames||session.live.active&&frames!==playback.clip)return
   session.notice=''
+  if(frames===playback.clip&&frames[0].elapsed){
+    const offset=frames[0].elapsed
+    for(const frame of frames)frame.elapsed-=offset
+  }
   playback.recording=frames
   playback.navStart=start
   if(playback.recording!==playback.clip){ui.selected=[5,0,Math.PI/2];ui.preset='5,0,90'}
@@ -391,7 +390,8 @@ function joints(s){
     <Teleport defer to="#simActions">
     <div class="simActions">
       <button id="restart" :hidden="!live.active||playback.replaying" :disabled="lock||session.restarting||inflight" @click="restart"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 2 8"/></svg>重置场景</button>
-      <button id="capture" :disabled="!playback.capturing&&!movable" :class="{on:playback.capturing}" @click="capture" title="本页保留最近一次录制，最多 1800 帧，刷新后清空"><span id="captureLabel" v-text="!playback.capturing?'开始录制':playback.duration==null?'结束录制':'结束录制 · '+n(playback.duration,1)+' s'"></span></button>
+      <SimulationRecorder ref="recorder" :mode="ui.manual?'manual':'auto'" :frame="live"
+                          :available="movable&&!!live.truth" @sample="remember"/>
       <button id="recent" :disabled="!canReplayClip" @click="replay(playback.clip,0)"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m10 8 6 4-6 4Z"/></svg>本次回放</button>
     </div>
     <button id="power" class="subtle" :hidden="!live.active" :disabled="lock||live.phase==='stopping'" @click="shutdown">结束仿真</button>

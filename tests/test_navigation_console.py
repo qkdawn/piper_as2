@@ -2,19 +2,18 @@ import json
 import re
 import sys
 import time
-import unittest
-from http.client import HTTPConnection
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Thread
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
+from tests.as2_fixture import LoopbackCase
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"web"))
+import resource_store
 from navigation import Console
 from lab.mission import MissionRunner
 
 
-class NavigationTests(unittest.TestCase):
+class NavigationTests(LoopbackCase):
     def test_outdated_page_does_not_start_a_simulation(self):
         with TemporaryDirectory() as folder:
             runner=MissionRunner(Path(folder))
@@ -25,26 +24,32 @@ class NavigationTests(unittest.TestCase):
             self.assertEqual(runner.revision,0)
 
     def test_navigation_page_serves_built_module_without_starting_mission(self):
-        with Console(0) as server:
-            Thread(target=server.serve_forever,daemon=True).start()
-            try:
-                client = HTTPConnection("127.0.0.1",server.server_port)
-                for url in ("/", "/navigation"):
-                    client.request("GET", url)
-                    response = client.getresponse()
-                    self.assertEqual(response.status, 200)
-                    html = response.read().decode()
-                    entry = re.search(r'<script type="module"[^>]* src="(/assets/[^"]+\.js)"', html)
-                    self.assertIsNotNone(entry)
-                    client.request("GET", entry.group(1))
-                    script = client.getresponse()
-                    self.assertEqual(script.status, 200)
-                    self.assertEqual(script.headers.get_content_type(), "text/javascript")
-                    self.assertTrue(script.read())
-                self.assertIsNone(server.navigation.worker)
-                client.close()
-            finally:
-                server.shutdown()
+        server = self.serve(Console(0))
+        for url in ("/", "/navigation"):
+            html = self.request(url).decode()
+            entry = re.search(r'<script type="module"[^>]* src="(/assets/[^"]+\.js)"', html)
+            self.assertIsNotNone(entry)
+            script, headers = self.request(entry.group(1), with_headers=True)
+            self.assertEqual(headers.get_content_type(), "text/javascript")
+            self.assertTrue(script)
+        self.assertIsNone(server.navigation.worker)
+
+    def test_archive_can_recover_partial_recording_without_starting_mission(self):
+        server = self.serve(Console(0))
+        with TemporaryDirectory() as folder, patch.object(resource_store, "HOME", Path(folder)):
+            path = "/api/archive"
+            self.assertEqual(self.request(path), {"tasks": [], "path": folder})
+            key = "sim-" + "1"*32
+            frame = dict(truth=[0, 0, 0], elapsed=0, scan=[0]*150, event="开始实验")
+            batch = dict(id=key, mode="manual", start=True, frames=[frame])
+            self.request(path, batch, Origin="https://example.org", expected=403)
+            self.assertFalse(self.request(path, batch)["finished"])
+            self.assertEqual(resource_store.read_frames(key, 0)["frames"], [frame])
+            final = self.request(path, dict(id=key, mode="auto", finish=True, frames=[]))
+            self.assertEqual(final["mode"], "mixed")
+            self.assertTrue(final["finished"])
+            self.request(path, {"op": "launch"}, expected=400)
+            self.assertIsNone(server.navigation.worker)
 
     def test_manual_takeover_is_local_and_versioned(self):
         with TemporaryDirectory() as folder:
@@ -104,14 +109,7 @@ class NavigationTests(unittest.TestCase):
             runner.worker.stdin.write.assert_not_called()
 
     def test_loopback_only(self):
-        with Console(0) as app:
-            Thread(target=app.serve_forever,daemon=True).start()
-            try:
-                for path,origin in (("/api/control","https://example.org"),("/live/enable","")):
-                    c=HTTPConnection("127.0.0.1",app.server_port)
-                    c.request("POST",path,headers={"Origin":origin})
-                    self.assertEqual(c.getresponse().status,403)
-                    c.close()
-                self.assertIsNone(app.navigation.worker)
-            finally:
-                app.shutdown()
+        app = self.serve(Console(0))
+        for path, origin in (("/api/control", "https://example.org"), ("/live/enable", "")):
+            self.request(path, {}, Origin=origin, expected=403)
+        self.assertIsNone(app.navigation.worker)

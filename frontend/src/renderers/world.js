@@ -61,19 +61,21 @@ export async function world(signal,ui,host,viewport){
     const prev=state
     state=s
     cancelAnimationFrame(animation)
-    if(!s?.motion)return
+    const physical=s?.angles?.length===12&&s.position_m&&s.quaternion_wxyz
+    if(!physical&&!s?.motion)return
     const dt=s.t-prev?.t
-    const duration=!snap&&canvas.parentElement.id==='view'&&prev?.motion&&dt>0&&dt<.6?Math.min(210,1000*dt):0
+    const duration=!physical&&!snap&&canvas.parentElement.id==='view'&&prev?.motion&&dt>0&&dt<.6?Math.min(210,1000*dt):0
     function frame(now){
       const f=duration?Math.min(1,Math.max(0,(now-start)/duration)):1
-      pose=posture(s,duration?prev:s,f)
+      pose=physical?{truth:s.truth,height:s.position_m[2]}:posture(s,duration?prev:s,f)
       const [x,y,a]=pose.truth
-      rig.pose([Math.cos(a/2),0,0,Math.sin(a/2)],pose.joints,[x,y,pose.height+sole])
+      if(physical)rig.pose(s.quaternion_wxyz,s.angles,s.position_m)
+      else rig.pose([Math.cos(a/2),0,0,Math.sin(a/2)],pose.joints,[x,y,pose.height+sole])
       shade.position.set(x,y,.009);shade.rotation.z=a
       draw()
       if(f<1)animation=requestAnimationFrame(frame)
     }
-    if(!walls){s.walls.forEach(b=>add(...b));walls=true}
+    if(!walls&&s.walls){s.walls.forEach(b=>add(...b));walls=true}
     const [x,y,a]=s.truth
 
     crate.visible=!!s.crate
@@ -82,9 +84,10 @@ export async function world(signal,ui,host,viewport){
     if(target)goal.position.set(target[0],target[1],.025)
     route(s.path)
     history(s.trail)
-    const {position}=vertices(signals,s.scan.length)
-    s.scan.forEach((r,i)=>{
-      const d=a-Math.PI+2*Math.PI*i/s.scan.length
+    const scan=s.scan||[]
+    const {position}=vertices(signals,scan.length)
+    scan.forEach((r,i)=>{
+      const d=a-Math.PI+2*Math.PI*i/scan.length
       position.setXYZ(i,x+Math.cos(d)*r,y+Math.sin(d)*r,.36)
     })
     frame(start)

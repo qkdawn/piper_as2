@@ -1,7 +1,7 @@
 """AS2 sport operations not exposed by unitree-webrtc-sdk 1.3.1."""
 from math import isfinite
 
-from unitree_webrtc_sdk.as2.audio.audio_client import AsyncAudioClient, AudioClient
+from .audio.audio_client import AsyncAudioClient, AudioClient
 from unitree_webrtc_sdk.as2.sport.sport_client import AsyncSportClient as _Sport
 from unitree_webrtc_sdk.rpc.client import make_blocking
 
