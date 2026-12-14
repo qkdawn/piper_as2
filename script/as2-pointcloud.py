@@ -3,8 +3,6 @@
 
 import argparse
 from dataclasses import dataclass
-from http.client import HTTPConnection, HTTPException
-import json
 from pathlib import Path
 import socket
 import sys
@@ -15,7 +13,7 @@ from xml.sax.saxutils import quoteattr
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
-from local_http import LoopbackHandler, LocalServer
+from local_http import LoopbackHandler, LocalServer, loopback
 from as2_camera import CAMERA_FRAME, CAMERA_PORT
 from as2_control import ACTIONS, JOGS
 from as2_page import (
@@ -102,10 +100,6 @@ class CloudHandler(LoopbackHandler):
         "/viewer.js": (WEB / "viewer.js", JAVASCRIPT),
     }
 
-    def json_error(self, status, message, headers=None):
-        self.reply(status, json.dumps({"error": message}, ensure_ascii=False).encode(),
-                   "application/json; charset=utf-8", headers)
-
     def get(self, path):
         try:
             if path in {"/", PAGE, POINTCLOUD_PAGE, CAMERA_PAGE}:
@@ -123,76 +117,36 @@ class CloudHandler(LoopbackHandler):
 
     def do_POST(self):
         self.close_connection = True
+        if not self.same_origin():
+            return self.json(403, {"error": "控制请求必须来自机械狗页面"})
+        if self.path not in CONTROL_POST_ROUTES:
+            return self.json(404, {"error": "未知动作指令"})
         try:
-            if not self.same_origin():
-                self.json_error(403, "控制请求必须来自机械狗页面")
-            elif self.path not in CONTROL_POST_ROUTES:
-                self.json_error(404, "未知动作指令")
-            else:
-                lengths = self.headers.get_all("Content-Length", [])
-                length = lengths[0] if lengths else "0"
-                if (self.headers.get("Transfer-Encoding") is not None or len(lengths) > 1
-                        or not length.isascii() or not length.isdecimal() or len(length) > 3
-                        or int(length) > 256):
-                    self.json_error(400, "无效的控制请求长度")
-                    return
-                size = int(length)
-                body = self.rfile.read(size)
-                if len(body) != size:
-                    self.json_error(400, "控制请求不完整")
-                    return
-                self.forward_api(self.path, body)
-        except (BrokenPipeError, ConnectionResetError, TimeoutError):
-            pass
+            body = self.read_body(256)
+        except (TimeoutError, ValueError):
+            return self.json(400, {"error": "无效的控制请求长度"})
+        self.forward_api(self.path, body)
 
     def forward_api(self, path, body=None):
         camera = path == CAMERA_FRAME
         port = self.server.camera_port if camera else self.server.control_port
         service = "机械狗相机服务" if camera else "机械狗控制服务"
         response_headers = {"Cross-Origin-Resource-Policy": "same-origin"} if camera else None
-        upstream = HTTPConnection("127.0.0.1", port, timeout=3 if camera else 11)
-        headers = {}
-        if self.command == "POST":
-            headers["Origin"] = f"http://127.0.0.1:{port}"
-            if self.headers.get("Content-Type"):
-                headers["Content-Type"] = self.headers["Content-Type"]
         try:
-            upstream.request(self.command, path, body=body, headers=headers)
-            response = upstream.getresponse()
-            result = response.read()
+            status, headers, result = loopback(port, path, body, timeout=3 if camera else 11,
+                                                content_type=self.headers.get("Content-Type"))
         except TimeoutError:
-            self.json_error(504, f"{service}未及时返回", response_headers)
-            return
-        except (OSError, HTTPException):
-            self.json_error(502, f"无法连接{service}", response_headers)
-            return
-        finally:
-            upstream.close()
-        self.reply(response.status, result, response.getheader("Content-Type"), response_headers)
+            return self.json(504, {"error": f"{service}未及时返回"}, response_headers)
+        except OSError:
+            return self.json(502, {"error": f"无法连接{service}"}, response_headers)
+        self.reply(status, result, headers.get("Content-Type"), response_headers)
 
     def send_cloud(self):
         frame = self.server.latest
-        headers = {"X-Cloud-Topic": quote(self.server.topic)}
-        if frame is None:
-            self.reply(204, headers={**headers, "X-Cloud-State": "waiting"})
-            return
-
-        age = monotonic() - frame.received_at
-        if age >= STALE_SECONDS:
-            self.reply(204, headers={**headers, "X-Cloud-State": "stale"})
-            return
-
-        tag = f'"{frame.sequence}"'
-        headers.update({
-            "ETag": tag,
-            "X-Cloud-State": "live",
-            "X-Cloud-Sequence": str(frame.sequence),
-            "X-Cloud-Frame": quote(frame.coordinate_frame),
-        })
-        if self.headers.get("If-None-Match") == tag:
-            self.reply(304, headers=headers)
-        else:
-            self.reply(200, frame.payload, "application/octet-stream", headers)
+        topic = quote(self.server.topic)
+        if frame is None or monotonic() - frame.received_at >= STALE_SECONDS:
+            return self.reply(204, headers={"X-Cloud-Topic": topic, "X-Cloud-State": "waiting" if frame is None else "stale"})
+        self.cloud(frame.payload, topic, quote(frame.coordinate_frame), frame.sequence, f'"{frame.sequence}"')
 
 
 def receive_clouds(reader, server, max_points):

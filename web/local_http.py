@@ -11,13 +11,15 @@ from as2_page import PAGE_HEADERS, WEB_DIR
 CONNECTION_HEADERS = {"Cross-Origin-Resource-Policy": "same-origin", "Referrer-Policy": "no-referrer"}
 
 
-def loopback(port, path, payload=None, timeout=2):
-    """Exchange data only between the local dashboard and its isolated DDS worker."""
+def loopback(port, path, payload=None, timeout=2, *, content_type="application/json"):
+    """Relay JSON or opaque control bytes to a fixed local service."""
     conn = HTTPConnection("127.0.0.1", port, timeout=timeout)
     try:
-        body = None if payload is None else json.dumps(payload, ensure_ascii=False).encode()
-        conn.request("GET" if body is None else "POST", path, body,
-                     {"Origin": f"http://127.0.0.1:{port}", "Content-Type": "application/json"})
+        body = payload if payload is None or isinstance(payload, bytes) else json.dumps(payload, ensure_ascii=False).encode()
+        headers = {"Origin": f"http://127.0.0.1:{port}"}
+        if content_type:
+            headers["Content-Type"] = content_type
+        conn.request("GET" if body is None else "POST", path, body, headers)
         response = conn.getresponse()
         return response.status, response.headers, response.read()
     except HTTPException as exc:
@@ -71,17 +73,24 @@ class LoopbackHandler(BaseHTTPRequestHandler):
             allowed = (f"127.0.0.1:{port}", f"localhost:{port}")
         return self.headers.get("Host") in allowed
 
+    def read_body(self, limit):
+        if "Transfer-Encoding" in self.headers or len(self.headers.get_all("Content-Length", [])) > 1:
+            raise ValueError("ambiguous body length")
+        raw = self.headers.get("Content-Length", "0")
+        if len(raw) > len(str(limit)) or not raw.isascii() or not raw.isdecimal():
+            raise ValueError("invalid body length")
+        size = int(raw)
+        if not 0 <= size <= limit:
+            raise ValueError("size")
+        body = self.rfile.read(size)
+        if len(body) != size:
+            raise ValueError("short request")
+        return body
+
     def control_body(self, limit=256):
-        """Read a small control request once, including before an early error reply."""
+        """Control routes consume the body before dispatch, even for early error replies."""
         if not hasattr(self, "_control_body"):
-            if self.headers.get("Transfer-Encoding") or len(self.headers.get_all("Content-Length", [])) > 1:
-                raise ValueError("ambiguous body length")
-            size = int(self.headers.get("Content-Length", "0"))
-            if not 0 <= size <= limit:
-                raise ValueError("size")
-            self._control_body = self.rfile.read(size)
-            if len(self._control_body) != size:
-                raise ValueError("short request")
+            self._control_body = self.read_body(limit)
         return self._control_body
 
     def same_origin(self):
@@ -113,19 +122,19 @@ class LoopbackHandler(BaseHTTPRequestHandler):
             pass
 
     def json_body(self, limit):
-        if (self.headers.get("Transfer-Encoding") or len(self.headers.get_all("Content-Length", [])) != 1
-                or self.headers.get_content_type() != "application/json"):
+        if self.headers.get_content_type() != "application/json":
             raise ValueError("需要本机 JSON 请求")
-        size = int(self.headers["Content-Length"])
-        if not 0 < size <= limit:
-            raise ValueError("需要本机 JSON 请求")
-        data = self.rfile.read(size)
-        if len(data) != size:
-            raise ValueError("short request")
-        return json.loads(data)
+        return json.loads(self.read_body(limit))
 
-    def json(self, status, result):
-        self.reply(status, json.dumps(result, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+    def json(self, status, result, headers=None):
+        self.reply(status, json.dumps(result, ensure_ascii=False).encode(), "application/json; charset=utf-8", headers)
+
+    def cloud(self, payload, topic, frame, sequence, tag):
+        headers = {"X-Cloud-Topic": topic, "X-Cloud-Frame": frame, "X-Cloud-Sequence": sequence,
+                   "X-Cloud-State": "live", "ETag": tag}
+        if self.headers.get("If-None-Match") == tag:
+            return self.reply(304, headers=headers)
+        self.reply(200, payload, "application/octet-stream", headers)
 
     def end_headers(self):
         for name, value in self.response_headers.items():

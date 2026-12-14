@@ -140,18 +140,7 @@ class DashboardHandler(ControlHandler):
             js = (VIEWER / "viewer.js").read_text(encoding="utf-8").replace("实时接收", "静态示例")
             return self.reply(200, js.encode(), JAVASCRIPT)
         if path == "/cloud":
-            self.send_response(304 if self.headers.get("If-None-Match") == '"demo"' else 200)
-            self.send_header("X-Cloud-Topic", "demo/stairs")
-            self.send_header("X-Cloud-Frame", "demo")
-            self.send_header("X-Cloud-Sequence", "1")
-            self.send_header("X-Cloud-State", "live")
-            self.send_header("ETag", '"demo"')
-            self.send_header("Content-Type", "application/octet-stream")
-            self.send_header("Content-Length", str(len(self.server.sample)))
-            self.end_headers()
-            if self.headers.get("If-None-Match") != '"demo"':
-                self.wfile.write(self.server.sample)
-            return
+            return self.cloud(self.server.sample, "demo/stairs", "demo", 1, '"demo"')
         if path == "/favicon.ico":
             return self.reply(204, b"", "image/x-icon")
         self.json(404, {})
