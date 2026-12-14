@@ -1,10 +1,17 @@
 """Local bag catalog and read-only SQLite access. No ROS or DDS runtime required."""
 from contextlib import closing, contextmanager
 from pathlib import Path
+import os
 import re
 import sqlite3
 
-DATA = Path(__file__).resolve().parents[2] / "sensor-recordings"
+
+def data_root(repo):
+    configured = os.environ.get("AS2_RECORDINGS")
+    return Path(configured).resolve() if configured else repo / "sensor-recordings"
+
+
+DATA = data_root(Path(__file__).resolve().parents[2])
 
 
 def valid_dataset(name):

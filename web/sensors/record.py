@@ -34,7 +34,7 @@ class Recorder:
         self.topics = set(topics)
         if self.worker and self.worker.is_alive():
             raise ValueError("请等上一段录制结束")
-        DATA.mkdir(exist_ok=True)
+        DATA.mkdir(parents=True, exist_ok=True)
         limit = capacity(shutil.disk_usage(DATA).free)
         if limit < 8 * 1024**2:
             raise ValueError("磁盘空间不足，至少保留 1 GiB")
@@ -113,7 +113,7 @@ class Recorder:
         )
         if result["recording"]:
             result["seconds"] = round(time.perf_counter() - self.started, 1)
-        result["free"] = shutil.disk_usage(root).free
+        result["free"] = shutil.disk_usage(DATA if DATA.exists() else root).free
         if "dataset" in result:
             result["disk_bytes"] = sum(
                 p.stat().st_size for p in (DATA / result["dataset"]).glob("*") if p.is_file()

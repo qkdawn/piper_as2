@@ -3,7 +3,7 @@
 from functools import lru_cache
 import gzip
 from pathlib import Path
-from sensors.bags import catalog
+from sensors.bags import catalog, data_root
 
 WEB = Path(__file__).resolve().parent
 UI = WEB / "sensors" / "ui"
@@ -87,4 +87,4 @@ def sensor_page(replay):
 
 
 def recent_recordings(limit=3):
-    return catalog(WEB.parent / "sensor-recordings", limit)
+    return catalog(data_root(WEB.parent), limit)

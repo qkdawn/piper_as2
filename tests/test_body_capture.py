@@ -40,6 +40,56 @@ class CaptureTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
 
+    def test_task_transfer_recovers_and_only_publishes_verified_bags(self):
+        from hashlib import sha256
+        from sensors.tasks import download
+        from sensors.bags import recording_path
+
+        name = "as2-20261214T091212-000000Z"
+        bag = paced.Bag(self.root/name, body=True, task=True)
+        for i in range(4):
+            bag.add(i%2, i+100, b"raw")
+        bag.close()
+        local = self.root/"local"
+        files = [(bag.folder/f).read_bytes() for f in (name+".db3", "metadata.yaml")]
+        state = dict(name=name, files=[[len(b), sha256(b).hexdigest()] for b in files])
+        def broken(i, offset):
+            yield files[i][:300]
+            raise ConnectionError()
+        with self.assertRaises(ConnectionError):
+            download(state, local, broken, lambda n: None)
+        self.assertFalse((local/name).exists())
+        offsets = []
+        def resume(i, offset):
+            offsets.append(offset)
+            yield files[i][offset:]
+        download(state, local, resume, lambda n: None)
+        self.assertEqual(offsets, [300, 0])
+        self.assertEqual(recording_path(name, local).read_bytes(), files[0])
+        download(state, local, resume, lambda n: None)
+        self.assertEqual(offsets, [300, 0])
+        state["files"][0][1] = "0"*64
+        with self.assertRaisesRegex(ValueError, "校验"):
+            download(state, local, resume, lambda n: None)
+        self.assertTrue(recording_path(name, local).exists())
+
+    def test_task_commands_require_wifi_and_typed_arguments(self):
+        from sensors.tasks import Tasks
+        tasks = Tasks()
+        with self.assertRaises(ValueError):
+            tasks.action({"action":"start","seconds":10,"body":True})
+        tasks.alias, tasks.wifi = "as2-capture","192.168.1.89"
+        args = tasks.ssh("status")
+        self.assertEqual(args[args.index("-b")+1], tasks.wifi)
+        self.assertIn("StrictHostKeyChecking=yes", args)
+        with patch.object(tasks, "request") as request:
+            for n in (0, True, "10", 3601):
+                with self.assertRaises(ValueError):
+                    tasks.action({"action":"start","seconds":n,"body":True})
+            request.assert_not_called()
+            tasks.action({"action":"start","seconds":10,"body":False})
+            self.assertEqual(request.call_args.args[-2:], (10,0))
+
     def test_web(self):
         raw = samples()
         with patch.object(record,"DATA",self.root):
