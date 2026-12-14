@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>真实地图 · Unitree AS2</title>
+<link rel="stylesheet" href="/walk/style.css">
+</head>
+<body>
+<header><h1>真实地图</h1></header>
+<main id="routePlanner">
+  <article class="mapCard">
+    <div class="bar">
+      <h2>栅格地图</h2><small id="scale"></small>
+      <button id="compare" hidden aria-pressed="false">定位对比</button>
+      <button id="zoom">查看全图</button>
+    </div>
+    <div class="mapArea">
+      <canvas title="点击选点，拖动设置朝向" id="map" aria-label="真实栅格地图，点击设置位置，拖动指定朝向"></canvas>
+      <div id="replay" hidden></div>
+    </div>
+    <div class="legend"><span>障碍物</span><span>未知区域</span><span>膨胀区</span><span>可通行</span><span>规划路径</span></div>
+  </article>
+  <aside>
+    <article>
+      <div class="bar"><h2>路径规划</h2><span class="tag">离线</span></div>
+      <div class="content">
+        <button class="point" id="start" aria-pressed="false">起点 <output></output></button>
+        <button class="point" id="goal" aria-pressed="true">终点 <output></output></button>
+        <label for="pad">单侧余量 <output id="margin"></output></label>
+        <input id="pad" type="range" min="0" max="15" value="3" aria-label="单侧余量厘米">
+        <div class="layers">
+          <label><input type="checkbox" id="inflate" checked>膨胀区域</label>
+          <label><input type="checkbox" id="shape" checked>机体轮廓</label>
+        </div>
+        <div id="result" role="status">地图未加载</div>
+        <div class="row">
+          <button id="reset">恢复示例</button>
+          <button id="save" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>导出路径</button>
+        </div>
+      </div>
+    </article>
+    <article>
+      <div class="bar"><h2>路径预览</h2><output id="motion">待规划</output></div>
+      <div class="content">
+        <label for="step">位姿 <output id="pose"></output></label>
+        <input id="step" type="range" min="0" value="0" disabled aria-label="路径检查">
+        <div class="row"><button id="stop" disabled>回到起点</button><button id="go" disabled>播放路径</button></div>
+      </div>
+    </article>
+  </aside>
+</main>
+<script src="/walk/planner.js"></script>
+<script src="/walk/data.js"></script>
+<script src="/walk/ui.js"></script>
+</body></html>

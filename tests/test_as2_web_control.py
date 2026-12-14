@@ -1,5 +1,7 @@
 """Exercise AS2 web operations without importing an SDK or reaching a robot."""
 
+from email.message import Message
+from io import BytesIO
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 import json
@@ -13,6 +15,25 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
 from as2_control import Control, HOLD_SECONDS
 from server import Handler
+
+
+class LocalRequestTest(unittest.TestCase):
+    def test_json_requires_one_bounded_complete_body(self):
+        req = Handler.__new__(Handler)
+        req.headers = Message()
+        req.headers["Content-Type"] = "application/json"
+        req.headers["Content-Length"] = "2"
+        req.rfile = BytesIO(b"{}")
+        with self.assertRaises(ValueError):
+            req.json_body(1)
+        self.assertEqual(req.json_body(2), {})
+        with self.assertRaises(ValueError):
+            req.json_body(2)
+        req.rfile.seek(0)
+        req.headers["Content-Length"] = "2"
+        with self.assertRaises(ValueError):
+            req.json_body(2)
+        self.assertEqual(req.rfile.tell(), 0)
 
 
 class SimulatedSport:

@@ -11,14 +11,29 @@ from typing import Optional, Tuple
 WALKING = frozenset((3, 4, 5))
 POSE_MODES = frozenset((13, 14, 15))
 STANDING = WALKING | POSE_MODES | {2}
-JOGS = {
-    "forward": (0.12, 0.0, 0.0),
-    "back": (-0.12, 0.0, 0.0),
-    "left": (0.0, 0.08, 0.0),
-    "right": (0.0, -0.08, 0.0),
-    "turn-left": (0.0, 0.0, 0.25),
-    "turn-right": (0.0, 0.0, -0.25),
+# Command magnitudes in m/s, m/s and rad/s. Separate from robot SpeedLevel.
+DRIVE_SPEEDS = {
+    "fine": (0.12, 0.08, 0.25),
+    "normal": (0.30, 0.16, 0.55),
+    "brisk": (0.48, 0.24, 0.85),
 }
+# Absolute pitch/yaw targets in hundredths of a radian. One step per acknowledged update.
+POSE_PROFILES = {
+    "fine": {"step": 1, "limit": 8, "interval": 70},
+    "normal": {"step": 3, "limit": 12, "interval": 50},
+    "brisk": {"step": 4, "limit": 16, "interval": 45},
+}
+
+
+def jog_axes(forward, lateral, yaw):
+    return {
+        "forward": (forward, 0.0, 0.0), "back": (-forward, 0.0, 0.0),
+        "left": (0.0, lateral, 0.0), "right": (0.0, -lateral, 0.0),
+        "turn-left": (0.0, 0.0, yaw), "turn-right": (0.0, 0.0, -yaw),
+    }
+
+
+JOGS = jog_axes(*DRIVE_SPEEDS["fine"])
 HOLD_SECONDS = 0.45
 TAP_SECONDS = 0.22
 MOVE_INTERVAL = 0.10
@@ -35,6 +50,8 @@ class Action:
 ACTIONS = {
     "stand-up": Action("StandUp", frozenset((1,)), target=("fsm_id", 2)),
     "stand-down": Action("StandDown", STANDING, target=("fsm_id", 1)),
+    "sit": Action("Sit", WALKING, (True,), ("fsm_id", 23)),
+    "exit-sit": Action("Sit", frozenset((23,)), (False,), ("fsm_id", 3)),
     "balance-stand": Action("BalanceStand", STANDING, target=("fsm_id", 3)),
     "recovery-stand": Action("RecoveryStand", frozenset((0, 1)), target=("fsm_id", 3)),
     "damp": Action("Damp", frozenset((1,)), target=("fsm_id", 0)),
@@ -60,7 +77,9 @@ ACTIONS = {
 
 
 class ControlError(Exception):
-    pass
+    def __init__(self, message, code=None):
+        super().__init__(message)
+        self.code = code
 
 
 def make_client(interface):
@@ -80,9 +99,27 @@ class Jog:
     expires: float
     renewable: bool
     next_move: float
+    profile: str = "fine"
+    revision: int = 0
+
+    def can_renew(self, token, now):
+        return self.renewable and self.token == token and self.expires > now
+
+    def steer(self, direction, revision, now):
+        self.direction = direction
+        self.revision = revision
+        self.expires = now + HOLD_SECONDS
+        self.next_move = now
 
 
 class Control:
+    actions = ACTIONS
+    jogs = JOGS
+    jog_profiles = {"fine": JOGS}
+    move_interval = MOVE_INTERVAL
+    stop_ack_timeout = 0.30
+    idle_read_confirms_stop = True
+
     def __init__(self, interface, client_factory=make_client):
         self._interface = interface
         self._client_factory = client_factory
@@ -103,13 +140,21 @@ class Control:
         try:
             if self._client is None:
                 self._client = self._client_factory(self._interface)
-            self._client.SetTimeout(timeout)
-            code = getattr(self._client, method)(*args)
+        except Exception as exc:
+            logging.exception("AS2 client initialization failed")
+            raise ControlError("SDK 初始化失败") from exc
+        self._invoke(self._client, method, *args, timeout=timeout)
+
+    @staticmethod
+    def _invoke(client, method, *args, timeout):
+        try:
+            client.SetTimeout(timeout)
+            code = getattr(client, method)(*args)
         except Exception as exc:
             logging.exception("AS2 %s failed", method)
             raise ControlError("{} 未收到有效回执".format(method)) from exc
         if code != 0:
-            raise ControlError("{} 返回 SDK 错误 {}".format(method, code))
+            raise ControlError("{} 返回 SDK 错误 {}".format(method, code), code)
 
     def _read_state(self):
         state = {}
@@ -125,6 +170,7 @@ class Control:
             self._state = state
             # In these modes locomotion cannot be active, even if StopMove had no reply.
             if (self._stop_required and self._stop_attempts and not self._current
+                    and self.idle_read_confirms_stop
                     and state["process_state"] == 0 and state["fsm_id"] in (0, 1, 2)):
                 self._stop_required = False
                 self._stop_attempts = 0
@@ -137,7 +183,7 @@ class Control:
             allowed.append("stop")
         if state and state["process_state"] == 0 and not self._current and not self._stop_required:
             mode = state["fsm_id"]
-            allowed.extend(name for name, action in ACTIONS.items() if mode in action.modes)
+            allowed.extend(name for name, action in self.actions.items() if mode in action.modes)
             if mode in WALKING:
                 allowed.extend(JOGS)
         return {"state": state, "allowed": allowed, **extra}
@@ -175,51 +221,71 @@ class Control:
     def command(self, name):
         if name == "stop":
             return self._stop()
+        return self._execute_action(self.actions[name])
+
+    def _run_motion(self, modes, ready, *, token=None):
+        """Reserve the SDK through state verification, dispatch and acknowledgement."""
         if not self._sdk.acquire(blocking=False):
             return 409, self._payload(error="正在执行其他动作")
         try:
             with self._motion:
-                if self._current or self._stop_required:
-                    return 409, self._payload_locked(error="请先停止移动")
+                if self._current or self._stop_required or (token is not None and token in self._retired):
+                    reason = "请先停止移动" if token is None else "当前无法开启移动"
+                    return 409, self._payload_locked(error=reason)
+                generation = self._stop_generation
             try:
                 state = self._read_state()
             except ControlError as exc:
                 self._invalidate()
                 return 503, self._payload(error=str(exc))
-            action = ACTIONS[name]
-            if state["process_state"] != 0 or state["fsm_id"] not in action.modes:
-                return 409, self._payload(error="当前姿态无法执行此指令")
-            try:
-                self._call(action.method, *action.args, timeout=5.0)
-            except ControlError as exc:
-                self._invalidate()
-                return 502, self._payload(acknowledged=False, error=str(exc))
-            self._invalidate()
-            if action.target is None:
-                try:
-                    self._read_state()
-                except ControlError:
-                    pass
-                return 200, self._payload(acknowledged=True, confirmed=False)
-            deadline = time.monotonic() + 4.0
-            stable = False
-            while time.monotonic() < deadline:
-                try:
-                    state = self._read_state()
-                except ControlError:
-                    self._invalidate()
-                    stable = False
-                else:
-                    if self._matches(state, action.target):
-                        if stable:
-                            return 200, self._payload(acknowledged=True, confirmed=True)
-                        stable = True
-                    else:
-                        stable = False
-                time.sleep(0.16)
-            return 504, self._payload(acknowledged=True, confirmed=False, error="SDK 已接受，尚未确认最终状态")
+            if state["process_state"] != 0 or state["fsm_id"] not in modes:
+                reason = "当前姿态无法执行此指令" if token is None else "请先进入平衡站立或步态模式"
+                return 409, self._payload(error=reason)
+            return ready(generation)
         finally:
             self._sdk.release()
+
+    def _execute_action(self, action, *, timeout=5.0):
+        return self._run_motion(action.modes, lambda generation: self._dispatch_action(action, timeout, generation))
+
+    def _dispatch_action(self, action, timeout, generation):
+        with self._motion:
+            if self._stop_required or generation != self._stop_generation:
+                return 409, self._payload_locked(error="停止请求已取消本次动作")
+        try:
+            self._call(action.method, *action.args, timeout=timeout)
+        except ControlError as exc:
+            self._invalidate()
+            return 502, self._payload(acknowledged=False, error=str(exc))
+        self._invalidate()
+        return self._confirm_action(action.target, generation)
+
+    def _confirm_action(self, target, generation):
+        if target is None:
+            try:
+                self._read_state()
+            except ControlError:
+                pass
+            return 200, self._payload(acknowledged=True, confirmed=False)
+        deadline = time.monotonic() + 4.0
+        stable = False
+        while time.monotonic() < deadline:
+            with self._motion:
+                if generation != self._stop_generation:
+                    return 409, self._payload_locked(acknowledged=True, confirmed=False,
+                                                     error="已请求停止移动，姿态结果未确认")
+            try:
+                state = self._read_state()
+            except ControlError:
+                self._invalidate()
+                stable = False
+            else:
+                matched = self._matches(state, target)
+                if matched and stable:
+                    return 200, self._payload(acknowledged=True, confirmed=True)
+                stable = matched
+            time.sleep(0.16)
+        return 504, self._payload(acknowledged=True, confirmed=False, error="SDK 已接受，尚未确认最终状态")
 
     def _remember_locked(self, token, now):
         self._retired[token] = now
@@ -233,31 +299,37 @@ class Control:
             self._current = None
             self._stop_required = True
 
+    def _record_stop_locked(self, success):
+        self._stop_required = not success
+        self._stop_attempts = 0 if success else self._stop_attempts + 1
+
     def _stop_rpc(self):
         try:
-            self._call("StopMove", timeout=0.30)
+            self._call("StopMove", timeout=self.stop_ack_timeout)
         except ControlError:
-            self._invalidate()
-            # A missing stop acknowledgement prevents further commands until a manual StopMove succeeds.
             with self._motion:
-                self._stop_required = True
-                self._stop_attempts += 1
+                self._state = None
+                self._record_stop_locked(False)
             raise
         with self._motion:
-            self._stop_required = False
-            self._stop_attempts = 0
+            self._record_stop_locked(True)
+
+    def _request_stop_locked(self, token):
+        now = time.monotonic()
+        if token is not None:
+            self._remember_locked(token, now)
+            if not self._current or self._current.token != token:
+                return False
+        else:
+            self._stop_generation += 1
+        self._retire_current_locked(now)
+        self._stop_required = True
+        return True
 
     def _stop(self, token=None):
-        now = time.monotonic()
         with self._motion:
-            if token is not None:
-                self._remember_locked(token, now)
-                if not self._current or self._current.token != token:
-                    return 200, self._payload_locked(acknowledged=False, confirmed=False)
-            else:
-                self._stop_generation += 1
-            self._retire_current_locked(now)
-            self._stop_required = True
+            if not self._request_stop_locked(token):
+                return 200, self._payload_locked(acknowledged=False, confirmed=False)
         if not self._sdk.acquire(timeout=0.40):
             return 409, self._payload(error="已取消后续移动，正在等待停止回执")
         try:
@@ -271,53 +343,50 @@ class Control:
             self._sdk.release()
         return 200, self._payload(acknowledged=True, confirmed=False)
 
-    def jog(self, direction, phase, token):
+    def jog(self, direction, phase, token, profile="fine"):
         now = time.monotonic()
         if phase == "stop":
             return self._stop(token)
+        if not isinstance(profile, str) or profile not in self.jog_profiles:
+            return 400, self._payload(error="无效的遥控速度")
         if phase == "renew":
             with self._motion:
                 current = self._current
-                if (current and current.token == token and current.direction == direction
-                        and current.renewable and current.expires > now):
+                if current and current.can_renew(token, now) and current.direction == direction:
                     current.expires = now + HOLD_SECONDS
                     return 200, self._payload_locked(acknowledged=True, confirmed=False)
                 return 409, self._payload_locked(error="按键续期已失效")
         with self._motion:
             generation = self._stop_generation
-        if not self._sdk.acquire(blocking=False):
-            return 409, self._payload(error="正在执行其他动作")
-        try:
-            with self._motion:
-                if self._current or self._stop_required or token in self._retired:
-                    return 409, self._payload_locked(error="当前无法开启移动")
+        # Capture cancellation before competing for the SDK, not after reading state.
+        return self._run_motion(WALKING, lambda _: self._start_jog(
+            direction, phase, token, profile, now, generation), token=token)
+
+    def _start_jog(self, direction, phase, token, profile, now, generation):
+        with self._motion:
+            issued = time.monotonic()
+            if (token in self._retired or generation != self._stop_generation or self._stop_required
+                    or self._closed.is_set() or issued - now >= HOLD_SECONDS):
+                return 409, self._payload_locked(error="移动按键已松开或超时")
+            duration = HOLD_SECONDS if phase == "start" else TAP_SECONDS
+            # Freeze the speed for this token, including renewals and steering.
+            self._current = Jog(direction, token, issued + duration, phase == "start",
+                                issued + self.move_interval, profile=profile)
+            # Keep issuing Move and recording its cancellation in the same order.
             try:
-                state = self._read_state()
+                self._call("Move", *self.jog_profiles[profile][direction], timeout=0.15)
             except ControlError as exc:
-                self._invalidate()
-                return 503, self._payload(error=str(exc))
-            if state["process_state"] != 0 or state["fsm_id"] not in WALKING:
-                return 409, self._payload(error="请先进入平衡站立或步态模式")
-            with self._motion:
-                issued = time.monotonic()
-                if (token in self._retired or generation != self._stop_generation or self._stop_required
-                        or self._closed.is_set() or issued - now >= HOLD_SECONDS):
-                    return 409, self._payload_locked(error="移动按键已松开或超时")
-                duration = HOLD_SECONDS if phase == "start" else TAP_SECONDS
-                self._current = Jog(direction, token, issued + duration, phase == "start", issued + MOVE_INTERVAL)
-                # Keep issuing Move and recording its cancellation in the same order.
-                try:
-                    self._call("Move", *JOGS[direction], timeout=0.15)
-                except ControlError as exc:
-                    self._retire_current_locked(time.monotonic())
-                    return 502, self._payload_locked(acknowledged=False, error=str(exc))
-                return 200, self._payload_locked(acknowledged=True, confirmed=False)
-        finally:
-            self._sdk.release()
+                self._retire_current_locked(time.monotonic())
+                return 502, self._payload_locked(acknowledged=False, error=str(exc))
+            return 200, self._payload_locked(acknowledged=True, confirmed=False)
 
     def _watch(self):
-        while not self._closed.wait(0.025):
+        delay = 0.025
+        while not self._closed.wait(delay):
+            delay = 0.025
             if not self._sdk.acquire(blocking=False):
+                # WebRTC can retry a stop while another client awaits its reply.
+                self._watch_stop()
                 continue
             try:
                 with self._motion:
@@ -326,21 +395,36 @@ class Control:
                         self._retire_current_locked(now)
                     jog = self._current
                     if jog and jog.next_move <= now:
-                        jog.next_move = now + MOVE_INTERVAL
+                        # Keep the cadence anchored to the previous deadline. If
+                        # the worker was stalled, skip missed ticks, never burst.
+                        jog.next_move += self.move_interval
+                        if jog.next_move < now + self.move_interval / 2:
+                            jog.next_move = now + self.move_interval
                         try:
-                            self._call("Move", *JOGS[jog.direction], timeout=0.15)
+                            self._call("Move", *self.jog_profiles[jog.profile][jog.direction], timeout=0.15)
                         except ControlError as exc:
                             logging.warning("AS2 watchdog: %s", exc)
                             self._retire_current_locked(time.monotonic())
-                    stopping = self._stop_required and self._stop_attempts < 3
-                if stopping:
-                    try:
-                        self._stop_rpc()
-                    except ControlError as exc:
-                        logging.warning("AS2 watchdog: %s", exc)
-                        self._closed.wait(0.25)
+                    if self._current:
+                        due = min(self._current.next_move, self._current.expires)
+                        delay = max(0.001, min(delay, due - time.monotonic()))
             finally:
                 self._sdk.release()
+            self._watch_stop()
+
+    def _watch_stop(self):
+        if not self._sdk.acquire(blocking=False):
+            return
+        try:
+            with self._motion:
+                if not self._stop_required or self._stop_attempts >= 3:
+                    return
+            self._stop_rpc()
+        except ControlError as exc:
+            logging.warning("AS2 watchdog: %s", exc)
+            self._closed.wait(0.25)
+        finally:
+            self._sdk.release()
 
     def close(self):
         self._closed.set()

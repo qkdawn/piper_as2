@@ -1,0 +1,75 @@
+<div class="replayViews ws-switch" role="group" aria-label="数据中心视图">
+  <button id="showLibrary" aria-controls="libraryPanel" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h6l2 2h10v12H3zM3 6V4h6l2 2h9v2"/></svg>资源列表</button>
+  <button id="showRecording" aria-controls="recordingPanel" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m10 8 6 4-6 4z"/></svg>录包回放</button>
+  <button id="showMap" aria-controls="walkPanel" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 5 7-3 6 3 7-3v17l-7 3-6-3-7 3zM9 2v17m6-14v17"/></svg>真实地图</button>
+</div>
+<a id="collectData" href="/">进入采集</a>
+<template id="libraryTemplate">
+  <div class="libraryTools">
+    <div id="resourceTypes" role="group" aria-label="资源类型">
+      <button data-type="all" aria-pressed="true">全部<span></span></button>
+      <button data-type="bag" aria-pressed="false">录制数据<span></span></button>
+      <button data-type="map" aria-pressed="false">地图<span></span></button>
+    </div>
+    <div class="libraryFilters">
+      <label class="librarySearch"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input type="search" id="resourceSearch" aria-label="搜索资源" placeholder="搜索名称或日期"></label>
+      <select id="resourceSort" aria-label="资源排序"><option value="recent">最新优先</option><option value="oldest">最早优先</option><option value="name">按名称</option></select>
+      <div class="ws-switch" id="resourceLayout" role="group" aria-label="显示方式"></div>
+    </div>
+  </div>
+  <div id="libraryStatus" role="status"></div>
+  <div id="resourceList"></div>
+</template>
+<!--MAIN-->
+<div id="libraryPanel" hidden></div>
+<div id="recordingPanel">
+<template id="playbackTemplate">
+  <div id="playback">
+    <div id="playTools"><div id="selectBag">
+<select id="bag" aria-label="本地录包"></select>
+</div><div id="pointOptions">
+{options}
+</div></div>
+    <div id="playScene">
+{cloud}
+<footer id="cloudTopic"></footer>
+<div class="sub"><span id="origin"></span><span id="note" role="status"></span></div>
+</div>
+    <aside id="playSide">
+      <div class="ws-heading"><h2>录包概览</h2><button id="inspectPlayback" disabled>通信质量与话题</button></div>
+      <div id="bagSummary">
+<div class="kpis">
+<section><small>点云帧数</small><strong id="topics">—</strong></section>
+<section><small>雷达 IMU 帧数</small><strong id="throughput">—</strong></section>
+<section><small>点云均值 · Hz</small><strong id="rate">—</strong></section>
+<section><small>录制时长 · s</small><strong id="battery">—</strong></section>
+<section><small>IMU 均值 · Hz</small><strong id="alarm">—</strong></section>
+</div>
+</div>
+      <div id="signals">
+<div id="imuPanel"><div class="bar"><h2 id="imuTitle">雷达 IMU 加速度</h2><div class="legend">独立刻度 · m/s²</div></div>
+<canvas hidden id="imu" width="600" height="140"></canvas><footer id="imuSource"></footer></div>
+</div>
+      <div id="inspection">
+<div class="timing" id="timing" hidden>
+  <b id="continuity"></b><span id="coverage"></span>
+  <select id="issue" aria-label="定位设备时间异常"></select>
+  <button id="jump">跳转并暂停</button>
+  <small id="scanTime"></small>
+</div>
+</div>
+    </aside>
+    <div id="transportBar">
+<button id="play" disabled>播放</button>
+<output id="elapsed">读取中…</output>
+<input id="seek" type="range" min="0" step="1" value="0" disabled aria-label="回放进度">
+<select id="speed" aria-label="播放速度"><option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
+</div>
+    <dialog class="ws-modal" id="replayDiagnostics" aria-labelledby="diagnosticTitle">
+      <div class="ws-heading"><h2 id="diagnosticTitle">通信质量与话题</h2></div>
+      {diagnostics}
+    </dialog>
+  </div>
+</template>
+</div>
+<div id="walkPanel" hidden></div>

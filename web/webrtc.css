@@ -1,0 +1,14 @@
+.control-card { max-width: 1080px; margin-bottom: 18px; padding: clamp(18px, 2.5vw, 32px); }
+.control-card p, details { color: #526074; font-size: 14px; line-height: 1.65; }
+form { display: flex; align-items: end; flex-wrap: wrap; gap: 16px; margin: 22px 0 10px; }
+label { display: grid; gap: 8px; flex: 1 1 250px; font-size: 14px; font-weight: 600; }
+input { font: 15px var(--se-font); min-width: 0; padding: 0 12px; height: 42px; border: 1px solid #c8d3df; border-radius: 6px; }
+input:focus { outline: 2px solid #3157cc; }
+button.primary { min-height: 42px; padding-inline: 24px; }
+button.primary:enabled { background: #3157cc; color: white; border-color: #3157cc; }
+button.primary:enabled:hover { background: #2244ab; }
+summary { cursor: pointer; color: #3157cc; }
+code { display: block; overflow-wrap: anywhere; padding: 12px; background: #f2f5fa; }
+#message { color: #9a2531; margin-bottom: 0; }
+#message:empty { display: none; }
+#photo { max-width: 100%; height: auto; border-radius: 6px; }

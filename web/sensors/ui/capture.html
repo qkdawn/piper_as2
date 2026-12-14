@@ -1,0 +1,75 @@
+<div class="right capture-head"><span id="link">未连接</span><button id="connect" disabled>连接</button></div>
+<!--MAIN-->
+<div id="recordingPanel">
+<div id="captureDesk" hidden>
+  <div class="capture-tools">
+    <div class="ws-switch" role="group" aria-label="采集画面">
+      <button data-view="cloud" aria-pressed="true">实时点云</button>
+      <button data-view="camera" aria-pressed="false">前置相机</button>
+      <button data-view="robot" aria-pressed="false">机身姿态</button>
+    </div>
+    <div id="cloudOptions">
+{options}
+</div>
+  </div>
+  <div id="captureStage">
+    <div id="cameraPane" hidden><span id="cameraMsg">等待视频</span><section class="video" hidden id="video"><div class="bar"><h2>前置相机</h2><small>WebRTC</small></div><img id="picture" alt="实时视频"></section></div>
+    {cloud}
+    {twin}
+  </div>
+  <aside class="capture-side">
+    <div class="ws-heading"><h2>采集配置</h2><button id="openSettings">连接详情</button></div>
+    <div id="captureSource">
+<select id="source" aria-label="连接类型">
+<option value="wifi">CycloneDDS 无线</option><option value="wired">CycloneDDS 有线</option>
+<option value="rtc">WebRTC</option><option value="bridge" selected>Zenoh Bridge</option></select>
+<label id="body-option" hidden><input type="checkbox" id="body-only"> 仅机身状态</label>
+</div>
+    <div class="reading-list">
+      <div data-icon="scan">点云频率<b id="cloudHz">—</b></div>
+      <div data-icon="pulse">IMU 频率<b id="imuHz">—</b></div>
+      <div data-icon="data">实时话题<b id="liveCount">—</b></div>
+      <div data-icon="wifi">接收负载<b id="loadRate">—</b></div>
+    </div>
+    <div class="record-block">
+      <div class="ws-heading"><h2>数据录制</h2><span id="storage"></span></div>
+      <div id="recordChoices"><span>暂无可录制话题</span><div id="recTopics"></div></div>
+      <div id="recordActions">
+<button id="record" disabled>开始录制</button><button id="finish" disabled>结束并保存</button>
+</div>
+      <div id="recordInfo">
+<div id="recStatus"></div><details id="recordDetails"><summary>本地数据集</summary><pre id="datasets"></pre><a class="action" href="/?replay=latest">本地回放</a></details>
+</div>
+    </div>
+    <div id="inspections">
+      <button data-inspect="topics" data-icon="layers">通信与话题</button>
+      <button data-inspect="telemetry" data-icon="joints">关节与传感器</button>
+      <a data-icon="data" href="/?replay=latest#library">数据中心</a>
+    </div>
+  </aside>
+  <div class="capture-foot">
+    <span id="streamLabel">AS2</span><span id="streamInfo"><span id="note" role="status"></span></span>
+    <span id="recordState">未录制</span>
+  </div>
+  <dialog class="ws-modal" id="inspector" aria-labelledby="inspectTitle">
+    <div class="ws-heading"><h2 id="inspectTitle"></h2></div>
+    <div id="channels">
+{diagnostics}
+</div><div id="telemetry">
+<div id="imuPanel"><div class="bar"><h2 id="imuTitle">IMU 加速度</h2><div class="legend">X　<b>Y</b>　<em>Z</em>　m/s²</div></div>
+<canvas id="imu" width="600" height="140"></canvas><footer id="imuSource">等待机身 IMU</footer></div>
+<details class="orientation"><summary>四元数与角速度</summary><div id="orientation"></div></details>
+<div class="grid lower">
+<section><div class="bar"><h2 id="jointTitle">关节与电机</h2><small id="jointSource">—</small></div>
+<div id="joints"></div></section>
+<section><div class="bar"><h2 id="positionTitle">里程计轨迹</h2><small>XY · m</small></div><canvas id="odom" width="600" height="246"></canvas>
+<footer id="odomSource">位置未验证</footer>
+<div class="bar"><h2 id="deviceTitle">设备状态</h2><small>电量 <strong id="battery">—</strong></small></div><div id="device">—</div>
+</section>
+</div>
+</div><div id="connectionInfo">
+<span id="origin"></span><pre id="settings"></pre><footer id="cloudTopic"></footer>
+</div>
+  </dialog>
+</div>
+</div>

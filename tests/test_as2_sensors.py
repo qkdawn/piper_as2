@@ -1,0 +1,403 @@
+import importlib.metadata
+import json
+import re
+import sys
+import time
+import unittest
+from unittest.mock import patch
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+try:
+    if importlib.metadata.version("cyclonedds") != "0.10.2" or not (ROOT / ".cache/sdk2py").exists():
+        raise unittest.SkipTest("Use the dedicated DDS 3.10 environment")
+except importlib.metadata.PackageNotFoundError:
+    raise unittest.SkipTest("Use the dedicated DDS 3.10 environment")
+sys.path.insert(0, str(ROOT / "web"))
+from sensors.collector import CdrSource, NORMAL, locators
+from sensors.console import Center, topic_rows
+from sensors.quality import Metric, validity
+from sensors.record import capacity, RESERVE
+from sensors.replay import DATA, recording, preview_cloud
+from sensors.relay import SENSORS, local_topic, pack, unpack, LOCAL_XML, LOCAL_DOMAIN
+from sensors.schema import CLOUD, ROBOT, ROS
+from sensors.standard import standard_messages
+from sensors.transport import config
+from sensors.adapters import BridgeSource, RECORDABLE
+
+
+class SensorTests(unittest.TestCase):
+    def test_foxy_dds_types_match_original_wire_identifiers(self):
+        from sensors import schema
+        expected = {
+            schema.Imu_: "29bff905feca0421fc4f4e2464d8",
+            schema.JointState_: "23d58e12509dc1052cb7a79e165d",
+            schema.LaserScan_: "0cc79155f5a55e9285932e80e7f0",
+            schema.Transform_: "9c59989248b53543245e23a88b64",
+            schema.TransformStamped_: "10fe79ccc5ad30dbc3640a831098",
+            schema.TFMessage_: "2c0875ed509a9593d8afef28ccb2",
+        }
+        for cls, original in expected.items():
+            with self.subTest(topic_type=cls.__name__):
+                self.assertEqual(cls.__idl__.get_type_id().value.hex(), original)
+
+    def test_preview_rate_limit_does_not_drop_recorded_frames(self):
+        source = CdrSource()
+        recorded = []
+        source.on_cdr = lambda *frame: recorded.append(frame)
+        topic = "rt/lowstate"
+        with patch("sensors.collector.decode", return_value={"tick": 1}) as decode:
+            for index, now in enumerate((1, 1.005, 1.025)):
+                source.consume(topic, bytes([index]), now, index)
+        self.assertEqual(recorded, [(topic, bytes([i]), i) for i in range(3)])
+        self.assertEqual(decode.call_count, 2)
+        self.assertEqual(source.metrics[topic].n, 3)
+        self.assertEqual(source.metrics[topic].bad, 0)
+
+    def test_topic_metadata_preserves_transport_specific_visibility(self):
+        from types import SimpleNamespace
+        from sensors.adapters import RTCSource, VIDEO_KEY
+        from sensors.collector import Capture
+        from sensors.schema import name
+
+        dds = Capture.__new__(Capture)
+        dds.observed = {CLOUD: [dict(type=name(ROBOT[CLOUD]), process="lidar", qos="best", locators=["local"])]}
+        dds.dds = SimpleNamespace(active={}, errors={CLOUD: "offline"})
+        rows, _, _ = topic_rows(dds, set(), False, {}, 1)
+        self.assertFalse(rows[0]["visible"])
+        self.assertTrue(rows[0]["recordable"])
+        self.assertEqual(rows[0]["error"], "offline")
+
+        rtc = RTCSource.__new__(RTCSource)
+        rtc.origin = "camera"
+        rows, _, _ = topic_rows(rtc, set(), False, {}, 1)
+        self.assertTrue(all(not r["recordable"] and r["visible"] is None for r in rows))
+        self.assertEqual(next(r["type"] for r in rows if r["topic"] == VIDEO_KEY), "H264 / JPEG")
+
+        bridge = BridgeSource.__new__(BridgeSource)
+        bridge.origin, bridge.kind, bridge.namespace = "local", "dds", "as2"
+        rows, _, _ = topic_rows(bridge, {CLOUD}, True, {"publishers": dds.observed}, 1)
+        scan = next(r for r in rows if r["topic"] == CLOUD)
+        self.assertTrue(scan["visible"])
+        self.assertFalse(scan["selected"])
+        self.assertEqual(scan["publishers"], ["lidar"])
+
+    def test_reference_map_checks_digest_and_xyz_layout(self):
+        import hashlib
+        from tempfile import TemporaryDirectory
+        from sensors.local_map import encode_map, read_reference_map
+
+        with TemporaryDirectory() as directory:
+            folder = Path(directory)
+            path = folder / "map.ply"
+            points = [[1, -2, 3.5]]
+            raw = encode_map(points)
+            path.write_bytes(raw)
+            meta = dict(map_points=1, map_sha256=hashlib.sha256(raw).hexdigest())
+            self.assertEqual(read_reference_map(folder, meta).tolist(), points)
+            for invalid in (raw[:-1], raw.replace(b"float x", b"float z")):
+                path.write_bytes(invalid)
+                with self.assertRaisesRegex(ValueError, "checksum"):
+                    read_reference_map(folder, meta)
+                with self.assertRaisesRegex(ValueError, "XYZ"):
+                    read_reference_map(folder, dict(meta, map_sha256=hashlib.sha256(invalid).hexdigest()))
+
+    def test_bridge_body_profile_restricts_upstream_and_preserves_normal_settings(self):
+        options = {"bridge": {"managed": ["--ip", "192.168.1.89"]}}
+        center = Center(options)
+        with patch.object(center, "_run") as run:
+            center.start("bridge", True)
+            center.thread.join(1)
+            self.assertEqual(center.selected, {"rt/lf/sportmodestate", "rt/lf/lowstate"})
+            self.assertEqual(run.call_args.args[1]["managed"][-3:],
+                             ["--topics", "rt/lf/lowstate", "rt/lf/sportmodestate"])
+            self.assertNotIn("--topics", options["bridge"]["managed"])
+        with self.assertRaises(ValueError):
+            Center({"wired": {}}).start("wired", True)
+
+    def test_bridge_lowstate_requires_a_live_wireless_source(self):
+        center = Center({"wifi": {"ip": "192.168.1.89"}, "rtc": {"robot": "192.168.1.96"}})
+        row = dict(topic="rt/lf/lowstate", selected=True, fresh=True, age_ms=12, frames=91,
+                   sample=dict(tick=54, imu_state=dict(rpy=[0]*3, quaternion=[1,0,0,0]),
+                               motor_state=[{"q": .25}]*35, wireless_remote=[42]))
+        state = dict(source="bridge", status="live", ip="192.168.1.89", rows=[row],
+                     updated=time.perf_counter(), wireless_relay=True, upstream=["192.168.123.161"])
+        center.state = state
+        low = center.bridge_lowstate()
+        self.assertEqual(low["angles"], [.25]*12)
+        self.assertEqual(low["frames"], 91)
+        self.assertNotIn("wireless_remote", low)
+        for changes in (dict(source="wired"), dict(source="rtc"), dict(wireless_relay=False),
+                        dict(upstream=[]), dict(updated=state["updated"]-3), dict(status="offline"),
+                        dict(rows=[dict(row, fresh=False)]), dict(rows=[dict(row, selected=False)])):
+            center.state = dict(state, **changes)
+            self.assertEqual(center.bridge_lowstate(), {})
+
+    def test_local_registration_and_wrong_map(self):
+        import numpy as np
+        from sensors.local_map import build
+        cloud = np.random.default_rng(1).uniform(-1, 1, (1200, 3))
+        model, poses = build([(1, cloud), (2, cloud), (3, cloud - [.02, 0, 0])], 2)
+        self.assertGreater(len(model), 100)
+        self.assertEqual(poses[-1]["stage"], "localize")
+        self.assertAlmostEqual(poses[-1]["map_T_sensor"][0][3], .02, places=3)
+        frozen, localized = build([(4, cloud - [.01, 0, 0])], 0, model)
+        np.testing.assert_array_equal(frozen, model)
+        self.assertAlmostEqual(localized[0]["map_T_sensor"][0][3], .01, places=3)
+        with self.assertRaisesRegex(ValueError, "overlap"):
+            build([(1, cloud), (2, cloud), (3, cloud + 10)], 2)
+
+    def test_trim_rejects_interior_holes(self):
+        from sensors.lio import aligned_window
+        frames = [dict(index=i, imu_covered=i != 2) for i in (1, 2, 3)]
+        with self.assertRaisesRegex(ValueError, "coverage"):
+            aligned_window({"cloud": {"frames": frames}})
+        frames[1]["imu_covered"] = True
+        with self.assertRaisesRegex(ValueError, "device_gap"):
+            aligned_window({"cloud": {"frames": frames}, "issues": [{"reasons": ["device_gap"]}]})
+
+    def test_lio_cdr_export_and_incomplete_rejection(self):
+        import tempfile
+        import numpy as np
+        import struct
+        from rosbags.rosbag2 import Reader, Writer
+        from sensors.lio import PAIR, CLOUD_TOPIC, IMU_TOPIC, prepare, scan_layout
+        T = ROS.types
+        xyz = T["geometry_msgs/msg/Vector3"](0., 0., 0.)
+        quat = T["geometry_msgs/msg/Quaternion"](0., 0., 0., 1.)
+        field = T["sensor_msgs/msg/PointField"]
+        fields = [field(n, i*4, 7, 1) for i, n in enumerate(("x", "y", "z", "intensity"))]
+        fields += [field("ring", 16, 4, 1), field("timestamp", 18, 8, 1)]
+        with tempfile.TemporaryDirectory() as tmp:
+            for missing in (True, False):
+                src = Path(tmp) / ("src" + str(missing))
+                dst = Path(tmp) / "dst"
+                inputs = []
+                with Writer(src, version=8) as bag:
+                    channels = {k: bag.add_connection(k, v[1], typestore=ROS) for k, v in PAIR.items()}
+                    for ms in range(0, 61, 10):
+                        h = T["std_msgs/msg/Header"](T["builtin_interfaces/msg/Time"](1, ms*10**6), "lidar")
+                        imu = T[PAIR[IMU_TOPIC][1]](h, quat, np.zeros(9), xyz, np.zeros(9), xyz, np.zeros(9))
+                        items = [] if missing and ms == 0 else [(IMU_TOPIC, imu)]
+                        if ms in (0, 20, 40):
+                            raw = b"".join(struct.pack("<ffffHd", 1, 2, 3, 1, 127, 1+t*.001)
+                                           for t in (ms, ms+15))
+                            cloud = T[PAIR[CLOUD_TOPIC][1]](h, 1, 2, fields, False, 26, 52,
+                                                            np.frombuffer(raw, dtype=np.uint8), True)
+                            items.append((CLOUD_TOPIC, cloud))
+                        for topic, msg in items:
+                            data = ROS.serialize_cdr(msg, PAIR[topic][1])
+                            inputs.append((PAIR[topic][0], 10**9+ms*10**6, bytes(data)))
+                            delay = 30 if topic == IMU_TOPIC else 0
+                            bag.write(channels[topic], 5*10**9+(ms+delay)*10**6, data)
+                if missing:
+                    with self.assertRaisesRegex(ValueError, "incomplete"):
+                        prepare(src, dst)
+                    self.assertFalse(dst.exists())
+                    trimmed = Path(tmp) / "trimmed"
+                    result = prepare(src, trimmed, trim_edges=True)
+                    self.assertEqual(result["window"]["dropped"], 1)
+                    with Reader(trimmed) as bag:
+                        retained = [(c.topic, t, bytes(r)) for c, t, r in bag.messages()]
+                        self.assertEqual(retained, inputs[1:])
+                else:
+                    self.assertEqual(prepare(src, dst)["max_ring"], 127)
+                    with Reader(dst) as bag:
+                        self.assertCountEqual([(c.topic, t, bytes(r)) for c, t, r in bag.messages()], inputs)
+                    fields[4].offset = 12
+                    with self.assertRaisesRegex(ValueError, "overlapping"):
+                        scan_layout(cloud)
+
+    def test_segments_keep_boundaries_and_detect_corruption(self):
+        import tempfile
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        from rosbags.rosbag2 import Writer
+        from sensors.segments import split, verify
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "src"
+            dst = Path(tmp) / "parts"
+            with Writer(src, version=8) as w:
+                typename = "std_msgs/msg/String"
+                channel = w.add_connection("/fixture", typename, typestore=ROS)
+                for i, stamp in enumerate([100, 110, 110, 120]):
+                    w.write(channel, stamp, ROS.serialize_cdr(ROS.types[typename](str(i)), typename))
+            summary = split(src, dst, 1024, 10)
+            self.assertEqual(summary["segments"], 3)
+            self.assertEqual(summary, verify(dst))
+            with self.assertRaises(FileExistsError):
+                split(src, dst, 1024, 10)
+            with self.assertRaises(ValueError):
+                split(src, src / "nested", 1024, 10)
+            with patch("sensors.segments.shutil.disk_usage", return_value=SimpleNamespace(free=RESERVE)):
+                with self.assertRaisesRegex(ValueError, "insufficient space"):
+                    split(src, Path(tmp) / "low", 1024, 10)
+            m = json.loads((dst / "manifest.json").read_text())
+            m["parts"][1]["sha256"] = "bad"
+            with self.assertRaisesRegex(ValueError, "segment mismatch"):
+                verify(dst, m)
+
+    def test_local_replay_rejects_paths(self):
+        for name in ("", "..", "../as2-20261212T140421-856784Z", "as2-local.db3"):
+            with self.assertRaises(ValueError):
+                recording(name)
+            with self.assertRaises(ValueError):
+                preview_cloud(name)
+
+    def test_library_preview_reads_only_first_cloud(self):
+        import sqlite3
+        from contextlib import closing
+        from tempfile import TemporaryDirectory
+        from sensors.schema import ros_name
+
+        name = "as2-20261212T140421-856784Z"
+        with TemporaryDirectory() as tmp, patch("sensors.replay.DATA", Path(tmp)):
+            folder = Path(tmp) / name
+            folder.mkdir()
+            path = folder / (name + ".db3")
+            with closing(sqlite3.connect(path)) as db:
+                db.execute("CREATE TABLE topics(id, name, type, serialization_format)")
+                db.execute("CREATE TABLE messages(id, topic_id, timestamp, data)")
+                db.execute("INSERT INTO topics VALUES(1, ?, ?, 'cdr')", (CLOUD[2:], ros_name(ROBOT[CLOUD])))
+                db.commit()
+                with self.assertRaises(ValueError):
+                    preview_cloud(name)
+                (folder / "metadata.yaml").touch()
+                self.assertEqual(preview_cloud(name), b"")
+                db.executemany("INSERT INTO messages VALUES(?, 1, ?, ?)", [(1, 20, b"last"), (2, 10, b"first")])
+                db.commit()
+            before = list(folder.iterdir())
+            with patch("sensors.replay.decode") as decode, patch("sensors.replay.cloud_values") as points:
+                points.return_value.tobytes.return_value = b"xyz"
+                self.assertEqual(preview_cloud(name), b"xyz")
+                decode.assert_called_once_with(ROBOT[CLOUD], b"first")
+                points.assert_called_once_with(decode.return_value, 8000)
+            self.assertCountEqual(before, folder.iterdir())
+
+    def test_local_replay_timeline(self):
+        from rosbags.rosbag2 import Reader
+        from sensors.collector import LASER_IMU
+
+        for file in DATA.glob("as2-*/*.db3"):
+            if file.stat().st_size > 64 * 1024**2 or not (file.parent / "metadata.yaml").exists():
+                continue
+            with Reader(file.parent) as bag:
+                stamps = [stamp for c, stamp, raw in bag.messages()
+                          if "rt" + c.topic in (LASER_IMU, CLOUD)]
+            if not 0 < len(stamps) <= 20000:
+                continue
+            meta, clouds = recording(file.parent.name)
+            json.dumps(meta, allow_nan=False)
+            streams = {s["topic"]: s["events"] for s in meta["streams"]}
+            timeline = sorted(e[0] for events in streams.values() for e in events)
+            self.assertEqual(timeline, [(stamp - stamps[0]) / 1e6 for stamp in sorted(stamps)])
+            self.assertEqual(meta["duration"], timeline[-1])
+            self.assertEqual([len(c) for c in clouds],
+                             [e[2]["valid_points"] for e in streams.get(CLOUD, [])])
+            return
+        self.skipTest("No completed local LiDAR recording")
+
+    def test_isolation(self):
+        self.assertIn("127.0.0.1", LOCAL_XML)
+        self.assertNotIn("192.168.", LOCAL_XML)
+        self.assertNotEqual(LOCAL_DOMAIN, 0)
+        self.assertTrue(NORMAL <= SENSORS <= set(ROBOT))
+        for kind in ["dds", "ros2dds"]:
+            cfg = json.loads((ROOT / f"deploy/zenoh/{kind}.json5").read_text(encoding="utf-8-sig"))
+            self.assertEqual(cfg["listen"]["endpoints"], ["tcp/127.0.0.1:7447"])
+            self.assertEqual(cfg["plugins"][kind]["domain"], LOCAL_DOMAIN)
+            acl = cfg["access_control"]
+            self.assertTrue(acl["enabled"])
+            self.assertEqual(acl["default_permission"], "deny")
+            expected = {"as2/" + (local_topic(t) if kind == "dds" else t[3:]) for t in SENSORS}
+            for rule in acl["rules"]:
+                self.assertEqual(set(rule["key_exprs"]), expected)
+                self.assertIn(
+                    (rule["flows"][0], rule["messages"][0]),
+                    [("ingress", "declare_subscriber"), ("egress", "put")],
+                )
+            if kind == "dds":
+                allow = cfg["plugins"][kind]["allow"][0]
+                for k in expected:
+                    self.assertTrue(re.fullmatch(allow, k))
+                for k in [
+                    "as2/rt/lowcmd",
+                    "as2/rt/api/sport/request",
+                    "as2/rt/arm_sdk",
+                    "as2/rt/lowstate/extra",
+                ]:
+                    self.assertFalse(re.search(allow, k))
+            else:
+                self.assertFalse(cfg["plugins"][kind]["allow"]["subscribers"])
+        self.assertFalse(any("cmd" in k or "/api/" in k for k in ROBOT))
+
+    def test_safe_interface(self):
+        with self.assertRaises(ValueError):
+            config("127.0.0.1", "peer", [])
+        with self.assertRaises(ValueError):
+            config("127.0.0.1", "peer", ["1.1.1.1"])
+        self.assertEqual(
+            locators("udp/192.168.123.161:41235@3 udp/192.168.123.22:555@3"), ["192.168.123.161:41235"]
+        )
+        with self.assertRaises(ValueError):
+            BridgeSource("tcp/127.0.0.1:7447", "**")
+
+    def test_no_stale(self):
+        m = Metric()
+        for i in range(50):
+            m.add(60, i / 10)
+            m.sample("rt/imu", {"stamp": i / 10 + 1})
+        self.assertAlmostEqual(m.report(5)["p99_ms"], 100)
+        self.assertIn("sample", m.report(5))
+        self.assertNotIn("sample", m.report(7))
+        self.assertNotIn("sample", m.report(5, False))
+        m.add(60, 7)
+        m.sample("rt/imu", {"stamp": 6})
+        self.assertFalse(m.report(7)["fresh"])
+        m.add(60, 7.1)
+        m.sample("rt/imu", {"stamp": 5})
+        self.assertEqual(m.backwards, 1)
+        self.assertIsNone(m.report(7.1)["latency_ms"])
+        self.assertFalse(validity("webrtc/video", dict(width=1280, height=720)))
+
+    def test_cdr_roundtrip(self):
+        raw = bytes(range(256))
+        for t in ("rt/lf/sportmodestate", "rt/sportmodestate", CLOUD):
+            self.assertEqual(unpack(t, pack(t, raw)), raw)
+        self.assertIn("rt/lf/lowstate", RECORDABLE)
+        self.assertNotIn("rt/lowcmd", RECORDABLE)
+        self.assertIn(CLOUD, RECORDABLE)
+        self.assertEqual(capacity(RESERVE), 0)
+        self.assertLessEqual(capacity(RESERVE * 9), RESERVE)
+
+    def test_guards(self):
+        server = Center({})
+        for op, data in [
+            ("start", {"source": "bridge"}),
+            ("select", {"topic": "rt/lowcmd", "enabled": True}),
+            ("record", {}),
+        ]:
+            with self.assertRaises(ValueError):
+                server.action(op, data)
+        self.assertEqual(server.snapshot()["rows"], [])
+
+    def test_type_support(self):
+        for k in ["rt/tf", "rt/scan", "rt/joint_states", "rt/imu", "rt/odom"]:
+            ROBOT[k].__idl__.populate()
+
+    def test_saved_robot_samples(self):
+        path = ROOT / ".cache/sensors/wifi-5min.json"
+        if not path.exists():
+            self.skipTest("No local AS2 capture")
+        metrics = json.loads(path.read_text(encoding="utf8"))["metrics"]
+        names = set()
+        for k in ("rt/lf/lowstate", "rt/lf/bmsstate"):
+            for obj in standard_messages(k, metrics[k]["sample"]):
+                names.add(obj.__msgtype__)
+                raw = ROS.serialize_cdr(obj, obj.__msgtype__)
+                restored = ROS.deserialize_cdr(raw, obj.__msgtype__)
+                self.assertEqual(restored.header.stamp.sec, 0)
+                self.assertEqual(restored.header.frame_id, "")
+        self.assertEqual(
+            names, {"sensor_msgs/msg/JointState", "sensor_msgs/msg/Imu", "sensor_msgs/msg/BatteryState"}
+        )

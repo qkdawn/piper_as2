@@ -1,0 +1,36 @@
+<div class="simModes">
+  <div class="ws-switch simTabs" role="group" aria-label="实验模式">
+    <a href="/simulation"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 5h8q4 0 5 6l1 6c.4 3-2.6 4-4.5 2L15 16H9l-2.5 3c-1.9 2-4.9 1-4.5-2l1-6q1-6 5-6ZM6 11h4M8 9v4m7-1h.2m2.3-2.5h.2"/></svg>手动遥操作</a>
+    <a href="/simulation#nav"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m3 10 18-7-7 18-3-8z"/></svg>自主导航</a>
+    <a aria-current="page" href="/simulation?mode=mujoco"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10"/></svg>MuJoCo 物理仿真</a>
+  </div>
+  <a class="sample-link" title="点云示例" aria-label="点云示例" href="/pointcloud"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8V4h4m10 0h4v4M3 16v4h4m10 0h4v-4M8 9h.01m4-2h.01m4 3h.01m-7 5h.01m5 1h.01m-2-4h.01"/></svg><span>点云示例</span></a>
+</div>
+<div class="experiment">
+  <section class="experiment-view">
+    {twin}
+    <div class="transport" id="transport">
+      <button data-op="start" class="go">加载模型</button>
+      <button data-op="resume" class="go" disabled>运行</button>
+      <button data-op="slow" disabled>慢放 0.2×</button>
+      <button data-op="pause" disabled>暂停</button>
+      <button data-op="step" disabled>单步</button>
+      <button data-op="reset" disabled>重置</button>
+      <button data-op="stop" disabled>停止</button>
+    </div>
+  </section>
+  <section class="instrument">
+    <div class="bar"><h2>无驱动落地</h2><span id="phase" role="status">待加载</span></div>
+    <div class="clockline"><div>仿真时间 <b id="simTime">—</b> 秒</div><span id="simFrame">—</span></div>
+    <dl class="readings">
+      <div><dt>机身高度</dt><dd id="height">—</dd></div>
+      <div><dt>接触点</dt><dd id="touches">—</dd></div>
+      <div><dt>时间步长</dt><dd id="dt">—</dd></div>
+      <div><dt>状态往返</dt><dd id="rtt">—</dd></div>
+    </dl>
+    <div class="trace"><span>高度变化 · m</span><canvas id="trace" width="520" height="136"></canvas></div>
+    <table aria-label="仿真关节反馈，单位度"><thead><tr><th>关节 °</th><th>髋</th><th>大腿</th><th>小腿</th></tr></thead><tbody id="jointFeedback"></tbody></table>
+    <div class="run-id" id="runId">MuJoCo · 本地物理进程</div>
+  </section>
+</div>
+<div id="physicsNote" role="status"></div>

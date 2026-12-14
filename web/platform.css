@@ -1,0 +1,142 @@
+/* Shared shell for local controls, overview and data pages. */
+.platform{--ink:#142942;--muted:#62758e;--edge:#dce5ef;--brand:#245ace;--rail:clamp(170px,17.5vw,218px);
+  display:grid;grid-template-columns:var(--rail) minmax(0,1fr);align-items:start;margin:0;
+  background:#f3f6fa;color:var(--ink);min-height:100vh;font:14px/1.5 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+.platform *{box-sizing:border-box}
+.platform a{text-decoration:none}
+.platform :is(a,button,select,summary):focus-visible{outline:2px solid #4386f5;outline-offset:2px}
+.rail{background:#0c1e38;color:#d2dfef;position:sticky;top:0;height:100dvh;overflow:auto;padding:0 12px}
+.rail a{color:inherit;display:flex;align-items:center;gap:12px;white-space:nowrap}
+.rail svg{height:19px;width:19px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round;flex:none}
+.rail .platform-logo{font-weight:650;font-size:19px;letter-spacing:-.45px;color:white;gap:8px;padding-left:7px;height:76px;border-bottom:1px solid #ffffff1a}
+.platform-logo svg{width:30px;height:30px;stroke-width:3;color:#7bb2ff}
+.rail nav{padding:18px 0}
+.rail nav span{display:block;color:#8ca3c2;font-size:12px;padding:24px 13px 6px}
+.rail nav a{border-radius:8px;padding:11px 13px;margin:3px 0;font-size:15px}
+.rail nav a:hover{background:#192f4b;color:white}
+.rail nav a[aria-current]{color:white;background:#245aca;font-weight:600}
+.workspace{min-width:0;width:100%;max-width:1630px;padding:0 clamp(16px,2.5vw,42px) 36px;margin:0 auto}
+.platform .platform-head{background:transparent;min-height:76px;gap:10px;display:flex;align-items:center;flex-wrap:wrap;border:none;padding:14px 0}
+.platform-head h1{font-size:24px;font-weight:650;letter-spacing:-.5px;line-height:1.4;margin:0}
+.platform .main{display:block;width:100%;margin:0;padding:0}
+.platform :is(.control-card,section){border-radius:14px;border:1px solid var(--edge);background:#fff}
+.platform :is(.control-card+.control-card){margin-top:14px}
+.platform-head .primary-action{margin-left:auto;border-radius:8px;background:var(--brand);padding:8px 15px;color:white;font-weight:500}
+.primary-action:hover{background:#1648b5}
+#live-camera{display:grid;grid-template-columns:minmax(0,1fr);align-content:center}
+/* Size live video from the canvas itself. Only the empty preview needs a preset ratio. */
+#live-camera .camera-preview{aspect-ratio:auto;max-height:none;margin-top:10px;background:transparent}
+#live-camera canvas{display:block;width:100%;height:auto}
+#camera-placeholder{display:grid;place-items:center;aspect-ratio:16/9;background:#172337;color:#71859f}
+#live-camera .pill{align-items:center;padding:4px 9px;font-weight:500;margin-left:auto}
+#camera-toggle{border:1px solid #d4deea;border-radius:7px;background:#fff;color:#385572;font-size:13px;min-height:30px;padding:4px 10px;cursor:pointer}
+#camera-toggle:hover{background:#f0f5ff;color:#194db4}
+#camera-status[data-state="stale"]{color:#92400e;background:#fff1d9}
+#live-camera:has(#camera-status[data-state="stale"]) .camera-preview{outline:2px solid #d59224;outline-offset:-2px}
+#camera-status[data-state="online"]::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;margin-right:6px}
+.platform .control-card .keyboard-key{font-family:inherit}
+.platform .pointcloud-viewer{height:calc(100dvh - 100px);min-height:425px}
+.platform .rpy{font-size:13px;padding:11px 5px}
+.platform .views{justify-content:center}
+.platform #twin #poseTitle{font-size:16px}
+.platform #twin:not(.expanded) .bar{gap:5px;padding:11px 14px;min-height:54px}
+.platform .bar h2{font-weight:600}
+.overview-grid{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(238px,1fr);gap:16px}
+.overview #twin:not(.expanded){height:100%}
+.overview #twin:not(.expanded) #robot{height:clamp(320px,32vw,465px);flex:1 0 auto}
+.overview .model-card .views{padding:12px 10px;gap:9px}
+.overview #twin .views :is(button,select){font-size:13px;padding:5px 12px}
+.overview :is(.device-card,.recent){padding:0 18px 12px}
+.overview h2{font-size:16px}
+.device-card .drive-link{display:block;text-align:center;background:var(--brand);color:white;font-weight:600;border-radius:8px;margin:14px 0 4px;padding:9px}
+.device-card .drive-link:hover{background:#184cba}
+.device-card #connection{font-weight:600;color:var(--muted)}
+.device-card #connection.online{color:#0d795e}
+.device-card #connection:before{content:"";display:inline-block;border-radius:50%;width:7px;height:7px;background:currentColor;margin:0 6px 1px 0}
+.overview #jointCount:empty{display:none}
+.device-card dl{padding:0;margin:0}
+.device-card dl div,#legGrid div div{display:flex;justify-content:space-between;color:var(--muted);padding:5px 0;font-size:13px}
+.device-card dd,#legGrid span{font-weight:600;color:var(--ink);margin:0}
+.recent .bar a{font-size:13px;color:var(--brand)}
+#recentList{color:var(--muted)}
+#recentList a{display:flex;align-items:center;color:var(--ink);font-size:14px;gap:8px;padding:13px 0;border-top:1px solid #e9eef5;font-weight:500}
+#recentList a:before{content:"";background:center/15px no-repeat;clip-path:polygon(0 0,100% 50%,0 100%);background-color:#356acc;width:9px;height:11px;margin:0 5px}
+#recentList a:hover{color:var(--brand)}
+#recentList small{margin-left:auto}
+.legs{margin:16px 0 0}
+#legGrid{display:grid;grid-template-columns:repeat(4,1fr);padding:0 0 14px}
+#legGrid>div{padding:0 20px}
+#legGrid>div+div{border-left:1px solid #e5edf6}
+#legGrid b{font-weight:600;color:#295394}
+#legGrid div div{padding:3px 0}
+.sensors-page .platform-head .right{margin-left:auto}
+.sensors-page .sub:has(#origin:empty):has(#note:empty){display:none}
+.sensors-page #link:empty,.sensors-page.replay #link{display:none}
+.replayViews{display:flex;align-items:center;gap:3px;border-radius:10px;padding:3px;background:#e1e9f4;margin-left:10px}
+.replayViews button{display:flex;align-items:center;justify-content:center;gap:7px;background:transparent;border:0;color:var(--muted);font-size:13px;font-weight:600;padding:8px 14px;white-space:nowrap}
+.replayViews button:hover{color:var(--brand)}
+.replayViews button[aria-pressed=true]{background:white;color:var(--brand);box-shadow:0 1px 4px #1e487624}
+.replayViews svg{width:17px;height:17px;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round;fill:none}
+.sensors-page #recordingPanel[hidden],.sensors-page #walkPanel[hidden]{display:none}
+@media(max-width:490px){
+  .replayViews{margin-left:auto}
+  .replayViews button{font-size:12px;padding:7px 9px;gap:5px}
+}
+.timing:not([hidden]){display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;border-top:1px solid #e2eaf3;margin-top:10px;padding-top:10px;font-size:13px}
+.timing select{max-width:100%;margin-left:auto;min-width:0}
+.timing small{width:100%}
+@media(max-width:800px){.timing select{margin-left:0;flex:1;min-width:185px}}
+.sensors-page .sub{min-height:0;padding:9px 2px 12px;color:var(--muted);font-size:12px}
+.sensors-page .kpis,.sensors-page .grid{gap:12px;margin-bottom:12px}
+.sensors-page .grid{grid-template-columns:minmax(0,1.48fr) minmax(325px,1fr)}
+.sensors-page .kpis section{padding:10px 13px}
+.sensors-page .kpis strong{font-size:22px}
+.sensors-page #cloud{min-height:305px}
+.sensors-page .bar{padding:11px 13px}
+.sensors-page .orientation{padding:8px 15px;color:var(--muted);font-size:12px}
+.sensors-page :is(#orientation,#device){font-size:12px}
+.sensors-page #orientation{padding:8px 0 0}
+.sensors-page #twin.expanded #robot{height:auto}
+.sensors-page .kpis section small{overflow-wrap:anywhere}
+@media(min-width:801px) and (max-width:1100px){
+ .sensors-page .grid{grid-template-columns:minmax(0,1fr) 328px}
+ .sensors-page .kpis section{padding:9px}
+ .sensors-page .kpis small{font-size:11px}
+ .sensors-page .bar .right{gap:5px}
+ .platform .keyboard{min-width:595px}
+}
+@media(max-width:900px){
+ .platform{display:block}
+ .rail{height:auto;position:static;display:flex;align-items:center;padding:8px 10px;gap:12px}
+ .rail .platform-logo{height:38px;border:none;font-size:15px;gap:6px;padding:0}
+ .rail .platform-logo svg{width:24px;height:24px}
+ .rail nav{display:flex;gap:4px;overflow-x:auto;padding:0;scrollbar-width:thin}
+ .rail nav span,.rail nav svg{display:none}
+ .rail nav a{font-size:13px;padding:8px 10px;margin:0}
+ .platform .platform-head{min-height:64px}
+ .platform-head h1{font-size:21px}
+ .platform .workspace{padding:0 14px 24px}
+ .sensors-page .kpis section{padding:8px}
+}
+@media(max-width:735px){
+ .rail{display:block}.rail .platform-logo{display:none}
+ .rail nav{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}
+ .rail nav a{justify-content:center;font-size:12px;padding:6px 2px}
+ .platform .overview-grid,.sensors-page .grid{grid-template-columns:1fr}
+ .overview #twin:not(.expanded) #robot{height:clamp(260px,68vw,348px)}
+ .sensors-page .kpis{gap:4px;grid-template-columns:repeat(5,minmax(0,1fr))}
+ .sensors-page .kpis section{padding:6px 2px;font-size:11px;border-radius:8px;text-align:center}
+ .sensors-page .kpis strong{font-size:clamp(13px,3.4vw,19px)}
+ .sensors-page .kpis small{font-size:10px;display:block;min-height:29px}
+ #legGrid{grid-template-columns:1fr 1fr;row-gap:16px}
+ .sensors-page .platform-head{flex-wrap:wrap}
+ .platform .overview-grid{gap:10px}
+ .platform .workspace{padding:0 10px 24px}
+}
+@media(max-width:490px){
+ .overview :is(.device-card,.recent){padding:0 10px 10px}
+ .device-card dl div,#recentList a{font-size:12px}
+ .sensors-page .platform-head .right{margin-left:0;width:100%}
+ .sensors-page .rpy,.overview .rpy{font-size:11px}
+ .platform #twin:not(.expanded) .bar{padding:10px}
+}

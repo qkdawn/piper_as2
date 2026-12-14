@@ -1,0 +1,10 @@
+/utlidar/imu_livox_mid360:
+  history: keep_last
+  depth: 256
+  reliability: best_effort
+  durability: volatile
+/utlidar/cloud_livox_mid360:
+  history: keep_last
+  depth: 5
+  reliability: best_effort
+  durability: volatile

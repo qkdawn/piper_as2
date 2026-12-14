@@ -1,0 +1,220 @@
+"""Bounded on-board benchmarks. Explicit read-only topic lists."""
+import argparse
+from contextlib import contextmanager
+import struct
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import sqlite3
+import subprocess
+import sys
+import time
+import uuid
+
+HERE = Path(__file__).resolve().parent
+TOPICS = ['/utlidar/cloud_livox_mid360', '/utlidar/imu_livox_mid360']
+
+
+BODY = {'/lf/lowstate': 'unitree_hg/msg/LowState',
+        '/lf/sportmodestate': 'unitree_go/msg/SportModeState'}
+OPTIONAL = {'/tf': 'tf2_msgs/msg/TFMessage', '/tf_static': 'tf2_msgs/msg/TFMessage',
+            '/joint_states': 'sensor_msgs/msg/JointState'}
+
+
+@contextmanager
+def ros_node(name):
+    import rclpy
+    rclpy.init()
+    try:
+        node = rclpy.create_node(name, enable_rosout=False, start_parameter_services=False)
+        try:
+            yield node
+        finally:
+            node.destroy_node()
+    finally:
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+def stamp_ns(raw):
+    sec, ns = struct.unpack_from('<iI', raw, 4)
+    if sec < 0 or ns >= 10**9:
+        raise ValueError('unexpected CDR clock')
+    return sec * 10**9 + ns
+
+
+def observe(seen, name, stamp, now, size):
+    row = seen.setdefault(name, dict(start=stamp, first=now, last=stamp, end=now,
+                                    count=0, max_gap_ms=0, max_arrival_gap_ms=0,
+                                    nonincreasing=0, payload_bytes=0, first_plus_one_s=None))
+    row['nonincreasing'] += int(row['count'] > 0 and stamp <= row['last'])
+    row['max_gap_ms'] = max(row['max_gap_ms'], (stamp-row['last'])/1e6)
+    row['max_arrival_gap_ms'] = max(row['max_arrival_gap_ms'], (now-row['end'])/1e6)
+    row['payload_bytes'] += size
+    row.update(count=row['count']+1, last=stamp, end=now)
+    if row['first_plus_one_s'] is None and now-row['first']-(stamp-row['start']) >= 10**9:
+        row['first_plus_one_s'] = (now-row['first'])/1e9
+
+
+def finish_stream(row):
+    wall = (row['end']-row['first'])/1e9
+    sensor = (row['last']-row['start'])/1e9
+    valid = wall > 0 and sensor > 0 and not row['nonincreasing']
+    row['arrival_hz'] = round((row['count']-1)/wall, 2) if wall > 0 else None
+    row['device_hz'] = round((row['count']-1)/sensor, 2) if valid else None
+    row['elapsed_difference_s'] = round(wall-sensor, 6) if valid else None
+    if not valid:
+        row['first_plus_one_s'] = None
+
+
+def sample(group):
+    with open('/proc/meminfo') as f:
+        mem = {k.rstrip(':'): int(v.split()[0]) for k, v in (line.split(None, 1) for line in f)}
+    with open('/proc/stat') as f:
+        ticks = list(map(int, f.readline().split()[1:9]))
+    with open('/proc/net/snmp') as f:
+        udp = [line.split() for line in f if line.startswith('Udp:')]
+    with open('/proc/vmstat') as f:
+        swap = dict(line.split() for line in f if line.startswith(('pswp', 'oom_kill')))
+    record = dict(t=time.monotonic(), avail=mem['MemAvailable'], cache=mem['Cached'],
+                  swap=mem['SwapTotal']-mem['SwapFree'], total=mem['MemTotal'],
+                  cpu=sum(ticks), idle=ticks[3]+ticks[4], rss=0, pss=0, lio_pss=0, proc=0,
+                  rx_errors=int(udp[1][udp[0].index('RcvbufErrors')]),
+                  **{k:int(v) for k,v in swap.items()})
+    if group:
+        for p in Path('/proc').glob('[0-9]*'):
+            try:
+                row = (p/'stat').read_text().rsplit(')', 1)[1].split()
+                if int(row[2]) != group:
+                    continue
+                record['proc'] += int(row[11])+int(row[12])
+                lio = (p/'comm').read_text().strip() == 'fastlio_mapping'
+                for line in (p/'smaps_rollup').read_text().splitlines():
+                    if line.startswith(('Pss:', 'Rss:')):
+                        key, kb, _ = line.split()
+                        record[key[:-1].lower()] += int(kb)
+                        if lio and key=='Pss:':
+                            record['lio_pss'] += int(kb)
+            except (OSError, IndexError):
+                continue
+    return record
+
+
+def summarize(rows):
+    first, last = rows[0], rows[-1]
+    def diff(k):
+        return last.get(k,0)-first.get(k,0)
+    def mib(k, op):
+        return round(op(r[k] for r in rows)/1024, 1)
+    return dict(seconds=round(diff('t'),2), samples=len(rows),
+                total_mib=mib('total',max), min_available_mib=mib('avail',min),
+                end_available_mib=round(last['avail']/1024,1), lio_pss_mib=mib('lio_pss',max),
+                peak_pss_mib=mib('pss',max), peak_rss_mib=mib('rss',max),
+                peak_swap_mib=mib('swap',max), cache_delta_mib=round(diff('cache')/1024,1),
+                swap_in_pages=diff('pswpin'), swap_out_pages=diff('pswpout'),
+                oom=diff('oom_kill'), udp_buffer_errors=diff('rx_errors'),
+                cpu_pct=round(100*(1-diff('idle')/max(1,diff('cpu'))),1),
+                process_cpu_cores=round(max(r['proc'] for r in rows)/os.sysconf('SC_CLK_TCK')/diff('t'),3))
+
+
+def profile(mode, seconds, label, command):
+    output = Path('logs') / label
+    rows = [sample(None)]
+    if rows[0]['avail'] < 2*1024**2:
+        raise RuntimeError('less than 2 GiB available')
+    with output.with_suffix('.log').open('x') as log:
+        child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                                 start_new_session=True) if command else None
+        try:
+            while time.monotonic()-rows[0]['t'] < seconds:
+                time.sleep(.5)
+                if child and child.poll() is not None:
+                    if mode=='replay' and child.returncode==0:
+                        break
+                    raise RuntimeError('process ended early, inspect '+str(log.name))
+                rows.append(sample(child.pid if child else None))
+                if rows[-1]['avail'] < 1536*1024 or shutil.disk_usage('.').free < 3*1024**3:
+                    raise RuntimeError('resource limit reached')
+        finally:
+            if child and child.poll() is None:
+                os.killpg(child.pid, signal.SIGINT)
+                try:
+                    child.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    os.killpg(child.pid, signal.SIGKILL)
+                    child.wait()
+                    raise
+            report = dict(mode=mode, label=label, **summarize(rows)) if len(rows)>1 else {}
+            output.with_suffix('.json').write_text(json.dumps(dict(report=report, samples=rows)))
+            print(json.dumps(report), flush=True)
+    if mode=='replay' and not any(line.startswith('{"odom":') for line in Path(log.name).read_text().splitlines()):
+        raise RuntimeError('no completed replay, inspect '+str(log.name))
+    # Foxy ros2bag returns the caught signal number. Only accept it after a
+    # scheduled stop; early exits fail above, and the DB is checked below.
+    if child and child.returncode not in (0, -signal.SIGINT) and not (mode=='record' and child.returncode in (2,130)):
+        raise RuntimeError('exit %d, check %s'%(child.returncode,log.name))
+    if mode in ('imu', 'cloud', 'pair', 'paced', 'body'):
+        expected = {'imu', 'cloud'} if mode in ('pair', 'paced', 'body') else {mode}
+        for line in reversed(Path(log.name).read_text().splitlines()):
+            if not line.startswith('{'):
+                continue
+            keys = set(json.loads(line))
+            required = expected | set(BODY) if mode == 'body' else expected
+            if required <= keys <= (required | set(OPTIONAL) if mode == 'body' else required):
+                print(line, flush=True)
+                break
+        else:
+            raise RuntimeError('missing stream statistics')
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('mode', choices=['idle','body','paced','imu','cloud','pair','record','lio-idle','replay'])
+    parser.add_argument('--bag')
+    parser.add_argument('seconds', type=int)
+    args = parser.parse_args()
+    mode = args.mode
+    if not 5 <= args.seconds <= (180 if mode == 'replay' else 120):
+        parser.error('duration outside mode limits')
+    label = mode+'-'+uuid.uuid4().hex[:12]
+    command = None
+    if mode in ('pair','imu','cloud'):
+        command = [sys.executable, '-B', HERE/'receive.py',mode]
+    if mode in ('record', 'paced', 'body'):
+        if shutil.disk_usage('.').free < 3*1024**3 + args.seconds*40*1024**2:
+            raise RuntimeError('insufficient free space for recording')
+        bag = Path('recordings')/label
+        command = ['ros2','bag','record','--qos-profile-overrides-path',HERE/'sensors.yaml',
+                   '-o',bag]+TOPICS
+    if mode in ('paced', 'body'):
+        command = [sys.executable, '-B', HERE/'paced.py', bag, mode]
+    if mode in ('lio-idle','replay'):
+        # Foxy injects a conflicting legacy selector with ROS_LOCALHOST_ONLY=1.
+        # Restrict DDS to loopback explicitly instead, using only 127.0.0.1 discovery.
+        os.environ.update(ROS_DOMAIN_ID='74', ROS_LOCALHOST_ONLY='0',
+                          CYCLONEDDS_URI='<CycloneDDS><Domain><General><Interfaces><NetworkInterface name="lo"/></Interfaces><AllowMulticast>false</AllowMulticast></General><Discovery><ParticipantIndex>auto</ParticipantIndex><Peers><Peer Address="127.0.0.1"/></Peers></Discovery></Domain></CycloneDDS>')
+        command = ['ros2_ws/install/fast_lio/lib/fast_lio/fastlio_mapping','--ros-args',
+                   '--params-file','ros2_ws/src/fast_lio/config/jt128.yaml']
+        if mode=='replay':
+            command = [sys.executable,'-B','-u',HERE/'replay.py',args.bag]
+    profile(mode, args.seconds, label, command)
+    if mode in ('record', 'paced', 'body'):
+        import yaml
+        meta = yaml.safe_load((bag/'metadata.yaml').read_text())['rosbag2_bagfile_information']
+        counts = {v['topic_metadata']['name']:v['message_count'] for v in meta['topics_with_message_count']}
+        required = set(TOPICS) | (set(BODY) if mode == 'body' else set())
+        allowed = required | (set(OPTIONAL) if mode == 'body' else set())
+        if not required <= set(counts) <= allowed or any(counts[t] < 2 for t in required):
+            raise RuntimeError('incomplete recording')
+        file, = bag.glob('*.db3')
+        with sqlite3.connect(file.resolve().as_uri()+'?mode=ro&immutable=1',uri=True) as db:
+            query = 'SELECT t.name,count(*) FROM topics t JOIN messages m ON t.id=m.topic_id GROUP BY t.name'
+            if db.execute('PRAGMA quick_check').fetchone()!=('ok',) or dict(db.execute(query))!=counts:
+                raise RuntimeError('invalid recording or metadata mismatch')
+        print(json.dumps(dict(path=str(bag),counts=counts)))
+
+
+if __name__ == '__main__':
+    main()

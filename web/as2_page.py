@@ -23,6 +23,21 @@ PAGE_HEADERS = {
 }
 
 
+def template(name, **slots):
+    return (WEB_DIR / name).read_text(encoding="utf-8-sig").format(**slots)
+
+
+def control_page(**live):
+    tools = template("control-tools.html", switch=template("layout-switch.html") if live else "",
+                     stop="停止移动" if live else "即停")
+    parts = dict(tools=tools, status=template("control-status.html"), keyboard=template("keyboard.html"))
+    if not live:
+        return template("control.html", heading="Python 动作控制", groups="", **parts)
+    groups = template("drive-groups.html", speeds=live.pop("speeds"), poses=live.pop("poses"))
+    controls = template("control.html", heading="动作控制", groups=groups, tools="", status="", keyboard="")
+    return template("live.html", controls=controls, **parts, **live)
+
+
 def render_page(path, *, dashboard=False):
     control_url = "/" if dashboard else PAGE
     active_url = control_url if path in {"/", PAGE} else path
@@ -39,7 +54,7 @@ def render_page(path, *, dashboard=False):
         content = (WEB_DIR / "camera.html").read_text(encoding="utf-8")
         script = '<script defer src="/assets/as2-camera.js"></script>'
     else:
-        content = (WEB_DIR / "control.html").read_text(encoding="utf-8")
+        content = control_page()
         script = '<script defer src="/assets/as2.js"></script>'
     links = []
     for url, label in tabs:
