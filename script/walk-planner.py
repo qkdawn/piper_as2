@@ -5,15 +5,20 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
 import walk
-from local_http import LoopbackHandler, LocalServer
 
 
-class Handler(LoopbackHandler):
-    page_headers = {"Content-Security-Policy": "default-src 'self'; connect-src 'none'; frame-ancestors 'none'"}
+def serve(port):
+    from starlette.responses import Response
+    from starlette.routing import Route
+    from local_http import LocalServer
 
-    def get(self, path):
-        status, mime, data = walk.asset(path)
-        self.reply(status, data, mime)
+    def asset(request):
+        status, mime, data = walk.asset(request.url.path)
+        return Response(data, status, media_type=mime)
+
+    headers = {"Content-Security-Policy": "default-src 'self'; connect-src 'none'; frame-ancestors 'none'"}
+    with LocalServer(port, [Route("/{path:path}", asset)], headers=headers) as server:
+        server.serve("AS2", "/walk/")
 
 
 if __name__ == "__main__":
@@ -24,7 +29,6 @@ if __name__ == "__main__":
     if args.export:
         walk.export(args.export)
     if args.serve:
-        with LocalServer(args.serve, Handler) as server:
-            server.serve("AS2", "/walk/")
+        serve(args.serve)
     elif not args.export:
         parser.error("specify --serve PORT or --export FILE")

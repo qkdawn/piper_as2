@@ -2,6 +2,8 @@
 
 **统一启动**　在项目目录运行 `.\script\start-as2.ps1`，打开[工作台](http://127.0.0.1:8765/)。按 Ctrl+C 停止。启动时不连接设备，不开始采集。仿真和本地回放共用同一套导航，随时可以返回真机控制页。
 
+本地服务共用 Starlette 和 Uvicorn。工作台 8765 提供页面、控制接口和浏览器 WebSocket，只把指定的感知请求转给独立的 DDS 进程 8780。MuJoCo 与 ROS 仍然各自在独立环境中运行。
+
 ## Windows 安装
 
 在仓库根目录打开 PowerShell，准备 Git、uv、Python 和 Node.js 24。WebRTC、DDS 和 MuJoCo 分别使用独立环境。
@@ -15,6 +17,13 @@ python script/setup-dds.py
 uv venv --no-project --python 3.12 .venv-sim
 uv pip install --python .venv-sim/Scripts/python.exe -r requirements-sim.txt
 .\.venv-sim\Scripts\python.exe script/setup-as2-sim.py --fetch
+```
+
+已有环境升级时无需重建，分别在两个环境更新服务依赖。
+
+```powershell
+uv pip install --python .venv-webrtc/Scripts/python.exe -r requirements-webrtc.txt
+uv pip install --python .venv-dds310/Scripts/python.exe -r requirements-http.txt
 ```
 
 仿真导航使用名为 `AS2-ROS2` 的独立 WSL2 Ubuntu 24.04 x86-64 实例。首次安装需要联网，在该实例配置好普通用户后从 Windows 仓库根目录运行以下命令。每个用户同一时间只运行一个本地 ROS 仿真。
@@ -111,4 +120,4 @@ UV_CACHE_DIR="$PWD/.cache/uv" uv run --locked --no-sync python script/as2-pointc
 
 打开[本地点云页](http://127.0.0.1:8765/pointcloud)。默认话题为 `rt/utlidar/cloud_livox_mid360`，可用 `--topic` 和 `--domain` 调整。若发现不到雷达，在机载端运行 `script/inspect-as2-ros.sh`，从 `lidar_driver` 的发现记录中读取当前单播地址，通过 `--peer IP:端口` 指定。设备重启后端口可能变化。
 
-点云可独立使用。动作控制和前置相机另需通过 SSH 将本机回环端口 8766、8767 分别转发到机载同名端口。机载相机服务用 `python3 web/server.py --camera-only --interface eth0` 启动，网口按设备实际配置选择。
+点云可独立使用。动作控制和前置相机另需通过 SSH 将本机回环端口 8766、8767 分别转发到机载同名端口。在机载 SDK 的 Python 3.10 或更高版本环境中先运行 `python3 -m pip install -r requirements-http.txt`。机载相机服务用 `python3 web/server.py --camera-only --interface eth0` 启动，网口按设备实际配置选择。

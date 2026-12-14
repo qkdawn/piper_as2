@@ -10,10 +10,11 @@ from threading import Event, Thread
 from time import monotonic, sleep
 from urllib.parse import quote
 from xml.sax.saxutils import quoteattr
-
+from starlette.responses import JSONResponse, Response
+from starlette.routing import Route
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
-from local_http import LoopbackHandler, LocalServer, loopback
+from local_http import LocalServer, cloud, loopback
 from as2_camera import CAMERA_FRAME, CAMERA_PORT
 from as2_control import ACTIONS, JOGS
 from as2_page import (
@@ -83,7 +84,17 @@ class Frame:
 
 class CloudServer(LocalServer):
     def __init__(self, port, topic):
-        super().__init__(port, CloudHandler)
+        super().__init__(port, [
+            *(Route(path, page) for path in ("/", PAGE, POINTCLOUD_PAGE, CAMERA_PAGE)),
+            Route("/cloud", send_cloud),
+            Route("/favicon.ico", lambda _: Response(status_code=204)),
+            Route("/api/status", forward_api),
+            Route(CAMERA_FRAME, forward_api),
+            *(Route(path, forward_api, methods=["POST"]) for path in CONTROL_POST_ROUTES),
+        ], files=ASSETS | {
+            POINTCLOUD_VIEWER: (WEB / "index.html", HTML),
+            "/viewer.js": (WEB / "viewer.js", JAVASCRIPT),
+        })
         self.topic = topic
         self.control_port = CONTROL_PORT
         self.camera_port = CAMERA_PORT
@@ -91,62 +102,36 @@ class CloudServer(LocalServer):
         self.stopping = Event()
 
 
-class CloudHandler(LoopbackHandler):
-    protocol_version = "HTTP/1.1"
+def page(request):
+    return Response(render_page(request.url.path, dashboard=True), headers=PAGE_HEADERS, media_type=HTML)
 
-    timeout = 5
-    files = ASSETS | {
-        POINTCLOUD_VIEWER: (WEB / "index.html", HTML),
-        "/viewer.js": (WEB / "viewer.js", JAVASCRIPT),
-    }
 
-    def get(self, path):
-        try:
-            if path in {"/", PAGE, POINTCLOUD_PAGE, CAMERA_PAGE}:
-                self.reply(200, render_page(path, dashboard=True), HTML, PAGE_HEADERS)
-            elif path == "/cloud":
-                self.send_cloud()
-            elif path in {"/api/status", CAMERA_FRAME}:
-                self.forward_api(path)
-            elif path == "/favicon.ico":
-                self.reply(204)
-            else:
-                self.reply(404)
-        except (BrokenPipeError, ConnectionResetError, TimeoutError):
-            pass
+def forward_api(request):
+    server = request.app.state.server
+    path = request.url.path
+    body = request.state.body if request.method == "POST" else None
+    camera = path == CAMERA_FRAME
+    port = server.camera_port if camera else server.control_port
+    service = "机械狗相机服务" if camera else "机械狗控制服务"
+    headers = {"Cross-Origin-Resource-Policy": "same-origin"} if camera else None
+    try:
+        status, upstream, payload = loopback(port, path, body, timeout=3 if camera else 11,
+                                             content_type=request.headers.get("Content-Type"))
+    except TimeoutError:
+        return JSONResponse({"error": f"{service}未及时返回"}, 504, headers)
+    except OSError:
+        return JSONResponse({"error": f"无法连接{service}"}, 502, headers)
+    return Response(payload, status, headers, media_type=upstream.get("Content-Type"))
 
-    def do_POST(self):
-        self.close_connection = True
-        if not self.same_origin():
-            return self.json(403, {"error": "控制请求必须来自机械狗页面"})
-        if self.path not in CONTROL_POST_ROUTES:
-            return self.json(404, {"error": "未知动作指令"})
-        try:
-            body = self.read_body(256)
-        except (TimeoutError, ValueError):
-            return self.json(400, {"error": "无效的控制请求长度"})
-        self.forward_api(self.path, body)
 
-    def forward_api(self, path, body=None):
-        camera = path == CAMERA_FRAME
-        port = self.server.camera_port if camera else self.server.control_port
-        service = "机械狗相机服务" if camera else "机械狗控制服务"
-        response_headers = {"Cross-Origin-Resource-Policy": "same-origin"} if camera else None
-        try:
-            status, headers, result = loopback(port, path, body, timeout=3 if camera else 11,
-                                                content_type=self.headers.get("Content-Type"))
-        except TimeoutError:
-            return self.json(504, {"error": f"{service}未及时返回"}, response_headers)
-        except OSError:
-            return self.json(502, {"error": f"无法连接{service}"}, response_headers)
-        self.reply(status, result, headers.get("Content-Type"), response_headers)
-
-    def send_cloud(self):
-        frame = self.server.latest
-        topic = quote(self.server.topic)
-        if frame is None or monotonic() - frame.received_at >= STALE_SECONDS:
-            return self.reply(204, headers={"X-Cloud-Topic": topic, "X-Cloud-State": "waiting" if frame is None else "stale"})
-        self.cloud(frame.payload, topic, quote(frame.coordinate_frame), frame.sequence, f'"{frame.sequence}"')
+def send_cloud(request):
+    server = request.app.state.server
+    frame = server.latest
+    topic = quote(server.topic)
+    if frame is None or monotonic() - frame.received_at >= STALE_SECONDS:
+        state = "waiting" if frame is None else "stale"
+        return Response(status_code=204, headers={"X-Cloud-Topic": topic, "X-Cloud-State": state})
+    return cloud(request, frame.payload, topic, quote(frame.coordinate_frame), frame.sequence, f'"{frame.sequence}"')
 
 
 def receive_clouds(reader, server, max_points):
@@ -211,10 +196,9 @@ def main():
         with CloudServer(args.port, args.topic) as server:
             worker = Thread(target=receive_clouds, args=(reader, server, args.max_points))
             worker.start()
-            print(f"打开 http://127.0.0.1:{server.server_port}", flush=True)
             print(f"在 {args.interface} 等待 {args.topic}，DDS domain {args.domain}", flush=True)
             try:
-                server.serve_forever()
+                server.serve("打开")
             finally:
                 server.stopping.set()
                 worker.join()

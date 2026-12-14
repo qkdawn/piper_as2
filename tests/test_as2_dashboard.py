@@ -1173,29 +1173,25 @@ class DashboardTest(LoopbackCase):
             self.assertAlmostEqual(self.conn.calls[0][1], MAX_AGE)
 
     def test_browser_session_single_owner_and_cleanup(self):
-        from simple_websocket import Client
-        class LocalClient(Client):
-            def handshake(self):
-                # simple-websocket omits the non-default port from Host.
-                self.host += f":{self.port}"
-                super().handshake()
+        from websockets.exceptions import InvalidStatus
+        from websockets.sync.client import connect
         self.app.session.close()
         url = self.origin.replace("http:", "ws:") + "/rtc"
+        with self.assertRaises(InvalidStatus) as denied:
+            connect(url, origin="http://example.org", proxy=None)
+        self.assertEqual(denied.exception.response.status_code, 403)
         with patch("browser_rtc.answer", return_value=dict(ip=self.conn.ip, answer={})):
-            ws = LocalClient.connect(url, headers={"Origin": self.origin})
-            try:
+            with connect(url, origin=self.origin, proxy=None) as ws:
                 ws.send("{}")
-                self.assertEqual(json.loads(ws.receive(2))["ip"], self.conn.ip)
+                self.assertEqual(json.loads(ws.recv(2))["ip"], self.conn.ip)
                 ws.send('{"challenge":"test"}')
-                self.assertIn("response", json.loads(ws.receive(2)))
+                self.assertIn("response", json.loads(ws.recv(2)))
                 ws.send('{"validated":true}')
-                self.assertTrue(json.loads(ws.receive(2))["connected"])
+                self.assertTrue(json.loads(ws.recv(2))["connected"])
                 self.assertFalse(self.live_status()["armed"])
-                second = LocalClient.connect(url, headers={"Origin": self.origin})
-                self.assertIn("error", json.loads(second.receive(2)))
+                with connect(url, origin=self.origin, proxy=None) as second:
+                    self.assertIn("error", json.loads(second.recv(2)))
                 self.assertTrue(self.live_status()["connected"])
-            finally:
-                ws.close()
             for _ in range(50):
                 if not self.live_status()["connected"]:
                     return

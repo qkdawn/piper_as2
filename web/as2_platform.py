@@ -3,7 +3,7 @@
 from functools import lru_cache
 import gzip
 from pathlib import Path
-from urllib.parse import parse_qs
+from starlette.responses import HTMLResponse, RedirectResponse, Response
 from as2_page import VUE, VIEWS
 from sensors.bags import catalog, data_root
 
@@ -73,25 +73,35 @@ SENSOR_FILES = WORKSPACE | assets(UI, "pcd.js mapping.js mapping.css mapping.htm
                                       "replay.js library.js data-center.css")
 
 
-def sensor_view(req, path, *, standalone):
+# Only these data endpoints may pass through the dashboard to the DDS process.
+SENSOR_READS = ("/state", "/cloud", "/replay", "/replay-cloud", "/library", "/library/preview",
+                "/maps/list", "/maps/status", "/maps/grid", "/maps/cloud", "/maps/export")
+SENSOR_WRITES = ("/rtc", "/start", "/stop", "/select", "/record", "/finish", "/maps/action")
+SENSOR_HEADERS = {
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Content-Security-Policy": "default-src 'self'; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; "
+                               "frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+}
+
+
+def sensor_view(request, path, *, standalone):
     """Serve both entry points from the same templates, assets and viewer."""
     if path == "/":
-        if standalone and req.server.workspace:
-            query = "?" + req.url.query if req.url.query else ""
-            return req.redirect(DASHBOARD + SENSORS + "/" + query)
-        ancestor = "'none'" if standalone else "'self'"
-        csp = ("default-src 'self'; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; "
-               f"frame-ancestors {ancestor}; base-uri 'none'; form-action 'none'")
-        replay = bool(parse_qs(req.url.query).get("replay"))
-        html = sensor_page(replay, standalone=standalone)
-        return req.reply(200, html, MIME[".html"] + "; charset=utf-8", {"Content-Security-Policy": csp})
+        if standalone and request.app.state.server.workspace:
+            query = "?" + request.url.query if request.url.query else ""
+            return RedirectResponse(DASHBOARD + SENSORS + "/" + query, status_code=302)
+        csp = SENSOR_HEADERS["Content-Security-Policy"]
+        if not standalone:
+            csp = csp.replace("frame-ancestors 'none'", "frame-ancestors 'self'")
+        replay = any(request.query_params.getlist("replay"))
+        return HTMLResponse(sensor_page(replay, standalone=standalone), headers={"Content-Security-Policy": csp})
     if path == "/PCDLoader.js":
-        return req.reply(200, pcd_loader(), "text/javascript")
+        return Response(pcd_loader(), headers={"Content-Type": "text/javascript", "Cache-Control": "no-cache"})
     if path.startswith("/walk/"):
         from walk import asset
         status, kind, body = asset(path)
-        return req.reply(status, body, kind)
-    return req.not_found()
+        return Response(body, status, {"Content-Type": kind})
+    return Response(status_code=404)
 
 
 def pcd_loader():

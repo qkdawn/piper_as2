@@ -4,7 +4,7 @@ import sys
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
 try:
@@ -42,6 +42,13 @@ class BrowserDriverTests(unittest.TestCase):
         packet = packet_data(wire, self.conn.datachannel)
         self.assertEqual(packet["time"], 123456)
         self.assertEqual(packet["frames"][0]["data"]["data"], bytes(range(256)))
+
+    def test_relay_rejects_stale_feedback(self):
+        from browser_rtc import InputError, relay
+        ws = AsyncMock()
+        ws.receive.return_value = {"type": "websocket.receive", "text": '{"time":0}'}
+        with self.assertRaises(InputError):
+            asyncio.run(relay(ws, self.conn, None))
 
     def test_motion_does_not_backlog(self):
         sport = SportClient(self.conn)

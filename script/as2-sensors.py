@@ -2,156 +2,137 @@
 
 import argparse
 from ipaddress import IPv4Address
-import json
 from pathlib import Path
 import sys
 import time
-import threading
-from urllib.parse import parse_qs
+
+from starlette.responses import FileResponse, JSONResponse, Response
+from starlette.routing import Route
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
-from local_http import LocalServer, LoopbackHandler, loopback
+from local_http import LocalServer, json_body, loopback
 from as2_slam import PCD, read_map
 from sensors.console import Center
 from sensors.map_jobs import Maps
 from sensors.collector import CACHE
 from sensors.replay import recording, preview_cloud, CLOUD
-from as2_platform import UI, SENSOR_FILES, recent_recordings, sensor_view
+from as2_platform import (UI, SENSOR_FILES, SENSOR_HEADERS, SENSOR_READS, SENSOR_WRITES,
+                          recent_recordings, sensor_view)
+
+BINARY = "application/octet-stream"
 
 
-class Handler(LoopbackHandler):
-    page_headers = {
-        "Cross-Origin-Resource-Policy": "same-origin",
-        "Content-Security-Policy": "default-src 'self'; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
-    }
+def query(request, key):
+    # Preserve the original first non-empty value for repeated parameters.
+    return next(filter(None, request.query_params.getlist(key)), "")
 
-    files = SENSOR_FILES
-    reads = {
-        "/browser-info": lambda req: (200, dict(wifi=req.server.wifi, busy=bool(req.server.center.snapshot()["source"]))),
-        "/library": lambda req: (200, recent_recordings(limit=None)),
-        "/state": lambda req: (200, req.server.center.snapshot()),
-    }
 
-    def reply(self, status, body=b"", kind="application/octet-stream", headers=None):
-        cache = "no-cache" if kind == "text/javascript" else "no-store"
-        super().reply(status, body, kind, headers, cache=cache)
+def browser_source(request):
+    """Only accept an unambiguous UDP binding on the configured Wi-Fi interface."""
+    import psutil
+    wifi = request.app.state.server.wifi
+    try:
+        port = int(query(request, "port"))
+        addresses = {item.laddr.ip for item in psutil.net_connections(kind="udp4")
+                     if item.laddr and item.laddr.port == port}
+    except (ValueError, OSError, psutil.Error):
+        addresses = set()
+    return JSONResponse({"wifi": wifi if addresses == {wifi} else ""})
 
-    def json(self, status, obj):
-        self.reply(
-            status,
-            json.dumps(obj, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode(),
-            "application/json",
-        )
 
-    def get(self, path):
-        q = parse_qs(self.url.query)
-        c = self.server.center
-        if path == "/browser-source":
-            # Chrome may hide the selected candidate address. Only accept an
-            # unambiguous UDP binding on the configured physical Wi-Fi interface.
-            import psutil
-            try:
-                port = int(q["port"][0])
-                addresses = {item.laddr.ip for item in psutil.net_connections(kind="udp4")
-                             if item.laddr and item.laddr.port == port}
-                ok = bool(self.server.wifi) and addresses == {self.server.wifi}
-            except (KeyError, ValueError, OSError, psutil.Error):
-                ok = False
-            return self.json(200, {"wifi": self.server.wifi if ok else ""})
-        if path == "/as2/model.bin":
-            return self.reply(200, (UI / "as2/model.bin.gz").read_bytes(),
-                              headers={"Content-Encoding": "gzip"})
-        if path.startswith("/maps/"):
-            maps = self.server.maps
-            key = q.get("id", [""])[0]
-            try:
-                if PCD.fullmatch(key) and path in ("/maps/cloud", "/maps/export"):
-                    raw = read_map(maps.folder, key)
-                    if path == "/maps/cloud":
-                        return self.reply(200, raw, "application/vnd.pointcloud.pcd")
-                    return self.reply(200, raw, headers={"Content-Disposition":
-                                      f'attachment; filename="AS2-{key[4:16]}.pcd"'})
-                if path == "/maps/list":
-                    return self.json(200, maps.catalog())
-                if path == "/maps/status":
-                    return self.json(200, maps.status())
-                if path == "/maps/grid":
-                    return self.json(200, maps.grid(key))
-                if path == "/maps/cloud":
-                    return self.reply(200, maps.cloud(key))
-                if path == "/maps/export":
-                    return self.reply(200, maps.export(key), "application/zip",
-                                      {"Content-Disposition": 'attachment; filename="as2-map.zip"'})
-            except (ValueError, OSError, KeyError, TypeError):
-                return self.json(404, {"error": "本地地图不存在或格式无效"})
-        if path == "/library/preview":
-            try:
-                xyz = preview_cloud(q.get("dataset", [""])[0])
-            except (OSError, ValueError):
-                return self.reply(404)
-            except Exception:
-                return self.reply(422)
-            return self.reply(200 if xyz else 204, xyz)
-        if path in ("/cloud", "/replay", "/replay-cloud"):
-            if path == "/cloud":
-                with c.state_lock:
-                    item = c.cloud
-                if not item or time.perf_counter() - item[2] > 3:
-                    return self.reply(204)
-                topic, n, _, values = item
-            else:
-                try:
-                    meta, clouds = recording(q.get("dataset", [""])[0])
-                    if path == "/replay":
-                        return self.json(200, meta)
-                    n = int(q.get("frame", ["0"])[0])
-                    if not 1 <= n <= len(clouds):
-                        return self.reply(404)
-                    topic, values = CLOUD, clouds[n - 1]
-                except ValueError as exc:
-                    return self.json(400, {"error": str(exc)[:100]})
-                except Exception:
-                    return self.json(422, {"error": "录包解析失败，请检查文件完整性"})
-            if q.get("seen", [""])[0] == str(n):
-                return self.reply(304)
-            step = 1 if q.get("raw", [""])[0] == "1" else max(1, (len(values) + 19999) // 20000)
-            return self.reply(
-                200,
-                values[::step].tobytes(),
-                headers={
-                    "X-Topic": topic,
-                    "X-Sequence": n,
-                    "X-Columns": values.shape[1],
-                    "X-Valid-Points": len(values),
-                },
-            )
-        if path == "/favicon.ico":
-            return self.reply(204)
-        return sensor_view(self, path, standalone=True)
+def map_data(request):
+    maps = request.app.state.server.maps
+    path, key = request.url.path, query(request, "id")
+    try:
+        if path == "/maps/list":
+            return JSONResponse(maps.catalog())
+        if path == "/maps/status":
+            return JSONResponse(maps.status())
+        if path == "/maps/grid":
+            return JSONResponse(maps.grid(key))
+        if PCD.fullmatch(key):
+            raw = read_map(maps.folder, key)
+            if path == "/maps/cloud":
+                return Response(raw, media_type="application/vnd.pointcloud.pcd")
+            return Response(raw, media_type=BINARY, headers={"Content-Disposition":
+                            f'attachment; filename="AS2-{key[4:16]}.pcd"'})
+        if path == "/maps/cloud":
+            return Response(maps.cloud(key), media_type=BINARY)
+        return Response(maps.export(key), media_type="application/zip",
+                        headers={"Content-Disposition": 'attachment; filename="as2-map.zip"'})
+    except (ValueError, OSError, KeyError, TypeError):
+        return JSONResponse({"error": "本地地图不存在或格式无效"}, 404)
 
-    def do_POST(self):
-        if not self.same_origin():
-            return self.reply(403)
+
+def preview(request):
+    try:
+        xyz = preview_cloud(query(request, "dataset"))
+    except (OSError, ValueError):
+        return Response(status_code=404)
+    except Exception:
+        return Response(status_code=422)
+    return Response(xyz, 200 if xyz else 204, media_type=BINARY)
+
+
+def cloud(request):
+    if request.url.path == "/cloud":
+        center = request.app.state.server.center
+        with center.state_lock:
+            item = center.cloud
+        if not item or time.perf_counter() - item[2] > 3:
+            return Response(status_code=204)
+        topic, n, _, values = item
+    else:
         try:
-            self.connection.settimeout(2)
-            data = self.json_body(512 * 1024 if self.path == "/rtc" else 1024)
-            if self.path == "/slam" and isinstance(data, dict):
-                try:
-                    status, _, body = loopback(8765, "/sensors/slam", data)
-                    return self.reply(status, body, "application/json")
-                except OSError:
-                    return self.json(503, {"error":"无法访问本机真机控制服务"})
-            if self.path == "/maps/action" and isinstance(data, dict):
-                try:
-                    return self.json(200, self.server.maps.action(data))
-                except OSError:
-                    return self.json(500, {"error": "无法保存地图，请检查磁盘空间和目录权限"})
-            if not isinstance(data, dict) or self.path not in {"/rtc", "/start", "/stop", "/select", "/record", "/finish"}:
-                raise ValueError("未知操作")
-            result = self.server.center.action(self.path[1:], data)
-        except (TypeError, ValueError, TimeoutError) as exc:
-            return self.json(400, {"error": str(exc)[:120]})
-        return self.json(200, result)
+            meta, clouds = recording(query(request, "dataset"))
+            if request.url.path == "/replay":
+                return JSONResponse(meta)
+            n = int(query(request, "frame") or "0")
+            if not 1 <= n <= len(clouds):
+                return Response(status_code=404)
+            topic, values = CLOUD, clouds[n - 1]
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)[:100]}, 400)
+        except Exception:
+            return JSONResponse({"error": "录包解析失败，请检查文件完整性"}, 422)
+    if query(request, "seen") == str(n):
+        return Response(status_code=304)
+    step = 1 if query(request, "raw") == "1" else max(1, (len(values) + 19999) // 20000)
+    return Response(values[::step].tobytes(), media_type=BINARY, headers={
+        "X-Topic": topic, "X-Sequence": str(n), "X-Columns": str(values.shape[1]),
+        "X-Valid-Points": str(len(values)),
+    })
+
+
+def action(request):
+    server, path = request.app.state.server, request.url.path
+    try:
+        data = json_body(request)
+        if not isinstance(data, dict):
+            raise ValueError("未知操作")
+        if path == "/slam":
+            try:
+                status, _, body = loopback(8765, "/sensors/slam", data)
+                return Response(body, status, media_type="application/json")
+            except OSError:
+                return JSONResponse({"error": "无法访问本机真机控制服务"}, 503)
+        if path == "/maps/action":
+            try:
+                return JSONResponse(server.maps.action(data))
+            except OSError:
+                return JSONResponse({"error": "无法保存地图，请检查磁盘空间和目录权限"}, 500)
+        return JSONResponse(server.center.action(path[1:], data))
+    except (TypeError, ValueError, TimeoutError) as exc:
+        return JSONResponse({"error": str(exc)[:120]}, 400)
+
+
+def browser_info(request):
+    server = request.app.state.server
+    return JSONResponse(dict(wifi=server.wifi, busy=bool(server.center.snapshot()["source"])))
+
+
+def view(request):
+    return sensor_view(request, request.url.path, standalone=True)
 
 
 class SensorServer(LocalServer):
@@ -165,7 +146,21 @@ class SensorServer(LocalServer):
 
 
 def make_server(port, opts, *, workspace=False):
-    return SensorServer(port, Handler, opts=opts, workspace=workspace)
+    reads = {
+        "/state": lambda req: JSONResponse(req.app.state.server.center.snapshot()),
+        "/library": lambda req: JSONResponse(recent_recordings(limit=None)),
+        "/library/preview": preview,
+    }
+    routes = [
+        Route("/browser-info", browser_info), Route("/browser-source", browser_source),
+        Route("/as2/model.bin", lambda req: FileResponse(UI / "as2/model.bin.gz", media_type=BINARY,
+                                                       headers={"Content-Encoding": "gzip"})),
+        Route("/favicon.ico", lambda req: Response(status_code=204)),
+        *(Route(path, view) for path in ("/", "/PCDLoader.js", "/walk/{asset:path}")),
+        *(Route(path, reads.get(path, map_data if path.startswith("/maps/") else cloud)) for path in SENSOR_READS),
+        *(Route(path, action, methods=["POST"]) for path in (*SENSOR_WRITES, "/slam")),
+    ]
+    return SensorServer(port, routes, files=SENSOR_FILES, headers=SENSOR_HEADERS, opts=opts, workspace=workspace)
 
 
 def main():
@@ -197,15 +192,9 @@ def main():
         stopfile = CACHE / f"stop-{args.port}"
         stopfile.unlink(missing_ok=True)
 
-        def watch():
-            while not stopfile.exists():
-                time.sleep(0.5)
-            server.shutdown()
-
-        threading.Thread(target=watch, daemon=True).start()
         if args.start:
             server.center.start(args.start)
-        server.serve("AS2")
+        server.serve("AS2", stop_file=stopfile)
 
 
 if __name__ == "__main__":

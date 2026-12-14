@@ -1,39 +1,39 @@
 """Exercise AS2 web operations without importing an SDK or reaching a robot."""
 
-from email.message import Message
-from io import BytesIO
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 import sys
 from threading import Event, Thread
 import time
 import unittest
+from unittest.mock import AsyncMock
+
+from starlette.requests import Request
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
 from as2_control import Control, HOLD_SECONDS
-from server import Handler
+from local_http import read_body
+from server import make_control_server
 from as2_demo import SimulatedSport
 from tests.as2_fixture import LoopbackCase
 
 
-class LocalRequestTest(unittest.TestCase):
-    def test_json_requires_one_bounded_complete_body(self):
-        req = Handler.__new__(Handler)
-        req.headers = Message()
-        req.headers["Content-Type"] = "application/json"
-        req.headers["Content-Length"] = "2"
-        req.rfile = BytesIO(b"{}")
+class LocalRequestTest(unittest.IsolatedAsyncioTestCase):
+    async def test_requires_one_bounded_complete_body(self):
+        headers = [(b"content-length", b"2")]
+        scope = {"type": "http", "headers": headers}
+        receive = AsyncMock(return_value={"type": "http.request", "body": b"{}"})
         with self.assertRaises(ValueError):
-            req.json_body(1)
-        self.assertEqual(req.json_body(2), {})
+            await read_body(Request(scope, receive), 1)
+        receive.assert_not_called()
+        self.assertEqual(await read_body(Request(scope, receive), 2), b"{}")
+        receive.return_value = {"type": "http.request", "body": b"{"}
         with self.assertRaises(ValueError):
-            req.json_body(2)
-        req.rfile.seek(0)
-        req.headers["Content-Length"] = "2"
+            await read_body(Request(scope, receive), 2)
+        receive.reset_mock()
         with self.assertRaises(ValueError):
-            req.json_body(2)
-        self.assertEqual(req.rfile.tell(), 0)
+            await read_body(Request({**scope, "headers": headers * 2}, receive), 2)
+        receive.assert_not_called()
 
 
 class RecordedSport(SimulatedSport):
@@ -207,13 +207,17 @@ class WebControlTests(LoopbackCase):
         self.assertEqual(self.control.command("stand-up")[0], 200)
 
     def test_http_guardrails_reject_unsafe_requests(self):
-        self.serve(ThreadingHTTPServer(("127.0.0.1", 0), Handler))
+        self.serve(make_control_server(0))
         self.app.control = self.control
         self.request("/api/status")
         self.request("/api/status", Host="evil.test", expected=403)
         self.request("/api/command/stand-up", expected=404)
         self.request("/api/command/stand-up", {}, Origin="http://evil.test", expected=403)
         self.request("/api/command/front-flip", {}, expected=404)
+        self.request("/api/command/stand-up?x=1", {}, expected=404)
+        self.request("/api/command/stand%2Dup", {}, expected=404)
+        self.request("/api/jog/forward", {"phase": "tap", "token": "valid-token"}, expected=400,
+                     **{"Content-Type": "text/plain"})
         self.request("/api/jog/forward", {"phase": "tap", "token": 123}, expected=400)
         self.assertEqual(self.sdk.calls, [])
         self.request("/api/posture/stand-up", {})

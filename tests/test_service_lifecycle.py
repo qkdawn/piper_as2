@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
-from local_http import LocalServer, LoopbackHandler
+from local_http import LocalServer
 from worker_io import stop_worker
 
 
@@ -21,11 +21,11 @@ class ServiceLifecycleTests(unittest.TestCase):
                 raise RuntimeError("startup")
 
         with self.assertRaisesRegex(RuntimeError, "startup"):
-            Failing(0, LoopbackHandler)
+            Failing(0, [])
         self.assertEqual(calls, ["second", "first"])
 
     def test_failed_cleanup_still_closes_socket_and_other_resources_once(self):
-        server = LocalServer(0, LoopbackHandler)
+        server = LocalServer(0, [])
         close = Mock()
         server.cleanup.callback(close)
         server.cleanup.callback(Mock(side_effect=RuntimeError("cleanup")))

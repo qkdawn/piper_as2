@@ -2,88 +2,67 @@
 """Run AS2 controls or the read-only camera service on the onboard computer."""
 
 import argparse
-import json
 import re
 import signal
-from http.server import BaseHTTPRequestHandler
-from local_http import LocalHandler, LocalServer
 
-from as2_camera import CAMERA_FRAME, CAMERA_PORT, Camera
+from starlette.responses import JSONResponse, RedirectResponse, Response
+from starlette.routing import Route
+
+from local_http import LocalServer, json_body, result
+
+from as2_camera import CAMERA_FRAME, CAMERA_PORT, Camera, CameraUnavailable
 from as2_control import Control
-from as2_page import ASSETS, HTML, PAGE, render_page
+from as2_page import ASSETS, HTML, PAGE, PAGE_HEADERS, render_page
 
 
 PHASES = ("tap", "start", "renew", "stop")
 TOKEN = re.compile(r"[A-Za-z0-9_-]{8,80}")
 
 
-class CameraHandler(LocalHandler):
-    response_headers = {"Cross-Origin-Resource-Policy": "same-origin"}
-    forbidden = {"error": "仅允许通过本机端口访问"}
-    missing = {"error": "页面不存在"}
-
-    def get(self, path):
-        if path == CAMERA_FRAME:
-            return self.camera_frame(self.server.camera)
-        return super().get(path)
+def camera_frame(camera):
+    try:
+        return Response(camera.frame(), media_type="image/jpeg")
+    except CameraUnavailable as exc:
+        return JSONResponse({"error": str(exc)}, 503)
 
 
-class ControlHandler(LocalHandler):
-    reads = {"/api/status": lambda req: req.server.control.status()}
-
-    def dispatch_control(self, control, path):
-        prefix, _, action = path.rpartition("/")
-        if prefix == "/api/command" and (action in control.actions or action == "stop"):
-            self.json(*control.command(action))
-        elif prefix == "/api/posture" and action in ("stand-up", "stand-down"):
-            self.json(*control.command(action))
-        elif prefix == "/api/jog" and (action in control.jogs or action == "stop"):
-            self.jog(control, action)
-        else:
-            self.json(404, {"error": "未知动作指令"})
-
-    def jog(self, control, action):
-        try:
-            if self.headers.get_content_type() != "application/json":
-                raise ValueError("type")
-            body = json.loads(self.control_body())
-            phase = body["phase"]
-            token = body["token"]
-            if phase not in PHASES or not isinstance(token, str) or not TOKEN.fullmatch(token):
-                raise ValueError("phase or token")
-            if action == "stop" and phase != "stop":
-                raise ValueError("stop phase")
-            if phase == "renew" and "profile" in body:
-                raise ValueError("speed is fixed until release")
-        except (ValueError, KeyError, TypeError, TimeoutError):
-            self.json(400, {"error": "无效的移动按键请求"})
-            return
-        self.json(*control.jog(action, phase, token, body.get("profile", "fine")))
+def dispatch_control(request, control, path):
+    prefix, _, action = path.rpartition("/")
+    if prefix == "/api/command" and (action in control.actions or action == "stop"):
+        return result(control.command(action))
+    if prefix == "/api/posture" and action in ("stand-up", "stand-down"):
+        return result(control.command(action))
+    if prefix != "/api/jog" or (action not in control.jogs and action != "stop"):
+        return JSONResponse({"error": "未知动作指令"}, 404)
+    try:
+        body = json_body(request)
+        phase, token = body["phase"], body["token"]
+        if phase not in PHASES or not isinstance(token, str) or not TOKEN.fullmatch(token):
+            raise ValueError("phase or token")
+        if action == "stop" and phase != "stop":
+            raise ValueError("stop phase")
+        if phase == "renew" and "profile" in body:
+            raise ValueError("speed is fixed until release")
+    except (ValueError, KeyError, TypeError):
+        return JSONResponse({"error": "无效的移动按键请求"}, 400)
+    return result(control.jog(action, phase, token, body.get("profile", "fine")))
 
 
-class Handler(ControlHandler):
-    files = ASSETS
-    forbidden = CameraHandler.forbidden
-    missing = CameraHandler.missing
-    log_message = BaseHTTPRequestHandler.log_message
+def make_control_server(port, *, camera_only=False):
+    if camera_only:
+        routes = [Route(CAMERA_FRAME, lambda req: camera_frame(req.app.state.server.camera))]
+        return LocalServer(port, routes, headers=PAGE_HEADERS | {"Cross-Origin-Resource-Policy": "same-origin"})
 
-    def get(self, path):
-        if path == "/":
-            return self.redirect(PAGE)
-        if path == PAGE:
-            return self.reply(200, render_page(PAGE), HTML)
-        if path == "/favicon.ico":
-            return self.reply(204, b"", "image/x-icon")
-        return super().get(path)
+    def command(request):
+        return dispatch_control(request, request.app.state.server.control, request.url.path)
 
-    def do_POST(self):
-        if not self.same_origin():
-            return self.json(403, {"error": "控制请求必须来自机械狗页面"})
-        try:
-            self.control_body()
-        except (TimeoutError, ValueError):
-            return self.json(400, {"error": "无效控制请求"})
-        self.dispatch_control(self.server.control, self.path)
+    return LocalServer(port, [
+        Route("/", lambda _: RedirectResponse(PAGE, 302)),
+        Route(PAGE, lambda _: Response(render_page(PAGE), media_type=HTML)),
+        Route("/favicon.ico", lambda _: Response(status_code=204, media_type="image/x-icon")),
+        Route("/api/status", lambda req: result(req.app.state.server.control.status())),
+        Route("/api/{group}/{action}", command, methods=["POST"]),
+    ], files=ASSETS, headers=PAGE_HEADERS)
 
 
 def main():
@@ -98,8 +77,7 @@ def main():
     signal.signal(signal.SIGTERM, stop_server)
     default_port = CAMERA_PORT if args.camera_only else 8766
     port = args.port if args.port is not None else default_port
-    handler = CameraHandler if args.camera_only else Handler
-    with LocalServer(port, handler) as server:
+    with make_control_server(port, camera_only=args.camera_only) as server:
         if args.camera_only:
             server.camera = Camera(args.interface)
             server.serve("AS2 front camera:", CAMERA_FRAME)

@@ -27,7 +27,7 @@ class TestWorker(unittest.TestCase):
         self.addCleanup(server.session.close)
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
-        Thread(target=server.serve_forever, kwargs={"poll_interval": .01}, daemon=True).start()
+        Thread(target=server.serve_forever, daemon=True).start()
         port = server.server_port
         connection = HTTPConnection("127.0.0.1", port)
         connection.request("POST", "/live/enable", headers={"Origin": f"http://127.0.0.1:{port}"})

@@ -2,7 +2,7 @@
 import argparse
 from html import escape
 from as2_shortcuts import KEYS
-from as2_platform import NAV_FILES, SENSORS, SENSOR_FILES, sensor_view, WORKSPACE, assets, model, navigation, recent_recordings
+from as2_platform import NAV_FILES, SENSORS, SENSOR_FILES, sensor_view, WORKSPACE, assets, SENSOR_READS, SENSOR_WRITES, navigation, recent_recordings
 from as2_snapshots import body_snapshots
 from ipaddress import IPv4Address
 import json
@@ -14,11 +14,13 @@ from as2_control import DRIVE_SPEEDS, POSE_PROFILES, Control
 from as2_demo import SimulatedSport, sample_cloud
 from simulation.manager import Simulation
 import robot_state
-from local_http import CONNECTION_HEADERS, loopback
-from navigation import Console, NAVIGATION_READS, navigation_post
-from as2_page import (control_page, ASSETS, CAMERA_PAGE, HTML, JAVASCRIPT, PAGE, POINTCLOUD_PAGE,
+from local_http import CONNECTION_HEADERS, loopback, json_body, result, cloud
+from navigation import Console
+from as2_page import (control_page, ASSETS, CAMERA_PAGE, PAGE_HEADERS, JAVASCRIPT, PAGE, POINTCLOUD_PAGE,
                       POINTCLOUD_VIEWER, WEB_DIR)
-from server import ControlHandler, TOKEN
+from server import dispatch_control, TOKEN
+from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from starlette.routing import Route
 
 VIEWER = WEB_DIR.parent / "script" / "pointcloud"
 STATIC = {
@@ -85,197 +87,158 @@ class InvalidPayload(ValueError):
     pass
 
 
-class DashboardHandler(ControlHandler):
-    response_headers = CONNECTION_HEADERS
-    files = STATIC
-    parse_query = True
-    reads = ControlHandler.reads | NAVIGATION_READS | {
-        "/api/overview": lambda req: (200, dict(recordings=recent_recordings(), sensors=SENSORS)),
-        "/api/overview/live": lambda req: (200, live_observation(req.server.session.control)),
-        "/api/robot-state": lambda req: robot_state.read(
-            req.server, parse_qs(req.url.query, keep_blank_values=True), body_snapshots),
-        "/api/simulation": lambda req: req.server.simulation.request("state"),
-    }
+def payload(request, error, **fields):
+    try:
+        data = json.loads(request.state.body)
+    except ValueError:
+        raise InvalidPayload(error) from None
+    if fields and (not isinstance(data, dict) or any(type(data.get(k)) is not t for k, t in fields.items())):
+        raise InvalidPayload(error)
+    return data
 
-    def payload(self, error, **fields):
-        try:
-            data = json.loads(self.control_body())
-        except ValueError:
-            raise InvalidPayload(error) from None
-        if fields and (not isinstance(data, dict) or any(type(data.get(k)) is not t for k, t in fields.items())):
-            raise InvalidPayload(error)
-        return data
 
-    def get(self, path):
-        if path == "/real" and self.headers.get("Sec-Fetch-Dest") == "document":
-            shell = ('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
-                     '<link rel="stylesheet" href="/dashboard.css"><script defer src="/rtc.js"></script>'
-                     '<iframe data-workbench title="AS2"></iframe>')
-            return self.reply(200, shell.encode(), HTML)
-        if self.headers.get("Sec-Fetch-Dest") == "iframe":
-            self.page_headers = {k:v.replace("frame-ancestors 'none'", "frame-ancestors 'self'")
-                                 for k,v in self.page_headers.items()}
-        if path == "/rtc":
-            from browser_rtc import handle
-            return handle(self)
-        if path == SENSORS:
-            return self.redirect(SENSORS + "/")
-        if path.startswith(SENSORS + "/"):
-            return self.sensor_request(path[len(SENSORS):])
-        if path in ("/walk", "/walk/", CAMERA_PAGE):
-            target = "/real#live-camera" if path == CAMERA_PAGE else SENSORS + "/?replay=latest#map"
-            return self.redirect(target)
-        if path in {"/", "/simulation", "/lab", PAGE, "/real", POINTCLOUD_PAGE}:
-            physics = parse_qs(self.url.query).get("mode") == ["mujoco"]
-            content = page(path, self.server.default_ip, self.server.source, physics=physics)
-            return self.reply(200, content, HTML)
-        if path == "/as2/model.bin":
-            return self.reply(200, model(), "application/octet-stream")
-        if path == POINTCLOUD_VIEWER:
-            self.page_headers = {"Content-Security-Policy":
-                                 "default-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'self'"}
-            return self.reply(200, (VIEWER / "index.html").read_bytes(), HTML)
-        if path == "/viewer.js":
-            js = (VIEWER / "viewer.js").read_text(encoding="utf-8").replace("实时接收", "静态示例")
-            return self.reply(200, js.encode(), JAVASCRIPT)
-        if path == "/cloud":
-            return self.cloud(self.server.sample, "demo/stairs", "demo", 1, '"demo"')
-        if path == "/favicon.ico":
-            return self.reply(204, b"", "image/x-icon")
-        self.json(404, {})
+def workspace(request):
+    path = request.url.path
+    dest = request.headers.get("Sec-Fetch-Dest")
+    if path == "/real" and dest == "document":
+        shell = ('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
+                 '<link rel="stylesheet" href="/dashboard.css"><script defer src="/rtc.js"></script>'
+                 '<iframe data-workbench title="AS2"></iframe>')
+        return HTMLResponse(shell)
+    headers = {}
+    if dest == "iframe":
+        headers = {k: v.replace("frame-ancestors 'none'", "frame-ancestors 'self'") for k, v in PAGE_HEADERS.items()}
+    server = request.app.state.server
+    physics = parse_qs(request.url.query).get("mode") == ["mujoco"]
+    return HTMLResponse(page(path, server.default_ip, server.source, physics=physics), headers=headers)
 
-    def sensor_request(self, route):
-        # Only the data endpoints cross into the isolated DDS Python environment.
-        reads = {"/state", "/cloud", "/replay", "/replay-cloud", "/library",
-                 "/library/preview", "/maps/list", "/maps/status", "/maps/grid", "/maps/cloud", "/maps/export"}
-        writes = {"/rtc", "/start", "/stop", "/select", "/record", "/finish", "/maps/action"}
-        if self.command == "GET" and route not in reads:
-            return sensor_view(self, route, standalone=False)
-        if self.command == "POST" and route not in writes:
-            return self.not_found()
-        data = None
-        try:
-            if self.command == "POST":
-                data = self.json_body(524288 if route == "/rtc" else 1024)
-                if not isinstance(data, dict):
-                    raise ValueError()
-                if route == "/rtc":
-                    peer = self.server.session.conn
-                    if not peer or not peer.is_connected:
-                        return self.json(409, {"error": "浏览器未连接"})
-                    data.update(robot=peer.ip, local=peer.source)
-            status, headers, body = loopback(self.server.sensor_port, self.path[len(SENSORS):], data, timeout=15)
-        except ValueError:
-            return self.json(400, {"error": "无效采集请求"})
-        except OSError:
-            return self.json(503, {"error": "采集服务不可用，请检查本机数据服务"})
-        forwarded = ("X-Topic", "X-Sequence", "X-Columns", "X-Valid-Points", "Content-Disposition")
-        return self.reply(status, body, headers.get("Content-Type"), {k:headers[k] for k in forwarded if k in headers})
 
-    def do_POST(self):
-        if self.path == "/api/control":
-            return navigation_post(self)
-        if self.headers.get("Transfer-Encoding") or len(self.headers.get_all("Content-Length", [])) > 1:
-            return self.json(400, {"error": "无效请求"})
-        if not self.same_origin():
-            return self.json(403, {"error": "仅允许本机控制台操作"})
-        if self.path == "/sensors/slam":
-            from browser_rtc import network
-            try:
-                data = self.json_body(1024)
-                if not isinstance(data, dict) or data.get("action") not in ("start","stop","sync","status"):
-                    raise ValueError("无效建图请求")
-                wifi = network(self.server.sensor_port, check_idle=data["action"] == "start")
-                return self.json(200, self.server.session.map_action(data["action"], wifi))
-            except (ValueError, RuntimeError) as exc:
-                return self.json(409, {"error": str(exc)[:120]})
-            except (OSError, KeyError):
-                return self.json(503, {"error": "采集服务不可用"})
-        # Closing with unread POST bytes can reset a loopback connection on Windows.
-        if self.path.startswith(("/api/", "/live/")):
-            try:
-                limit = 2048 if self.path.startswith("/live/api/shortcut/") else 256
-                self.control_body(limit)
-            except (TimeoutError, ValueError):
-                return self.json(400, {"error": "无效控制请求"})
-        try:
-            if self.path.startswith(SENSORS + "/"):
-                return self.sensor_request(self.path[len(SENSORS):])
-            return self.dispatch_post()
-        except InvalidPayload as exc:
-            return self.json(400, {"error": str(exc)})
+def viewer(request):
+    csp = "default-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'self'"
+    return HTMLResponse((VIEWER / "index.html").read_bytes(), headers={"Content-Security-Policy": csp})
 
-    def dispatch_post(self):
-        if self.path == "/api/simulation":
-            payload = self.payload("无效仿真请求", op=str)
-            return self.json(*self.server.simulation.request(payload["op"], payload.get("instance")))
-        if self.path.startswith("/api/"):
-            return self.dispatch_control(self.server.control, self.path)
-        if not self.path.startswith("/live/"):
-            from webrtc_server import connection_post
-            return connection_post(self)
 
-        control = self.server.session.control
-        if not control:
-            if self.path == "/live/status":
-                return self.json(200, {"connected": False})
-            return self.json(409, {"error": "请先连接 AS2"})
-        lease = self.headers.get("X-AS2-Lease", "")
-        permit = (lease, self.headers.get("X-AS2-Input-Epoch", "0"))
-        path = self.path.removeprefix("/live")
-        if path == "/status":
-            if self.headers.get("X-AS2-Reset-Input") == "1":
-                control.pause(permit)
-            return self.json(200, control.snapshot(lease, background=self.headers.get("X-AS2-Background") == "1"))
-        if path == "/pause":
+def viewer_script(request):
+    js = (VIEWER / "viewer.js").read_text(encoding="utf-8").replace("实时接收", "静态示例")
+    return Response(js, media_type=JAVASCRIPT)
+
+
+def sensors(request):
+    return sensor_view(request, request.url.path.removeprefix(SENSORS), standalone=False)
+
+
+def sensor_request(request):
+    route = request.url.path.removeprefix(SENSORS)
+    target = route + ("?" + request.url.query if request.url.query else "")
+    data = None
+    try:
+        if request.method == "POST":
+            data = json_body(request)
+            if not isinstance(data, dict):
+                raise ValueError()
+            if route == "/rtc":
+                peer = request.app.state.server.session.conn
+                if not peer or not peer.is_connected:
+                    return JSONResponse({"error": "浏览器未连接"}, 409)
+                data.update(robot=peer.ip, local=peer.source)
+        status, headers, body = loopback(request.app.state.server.sensor_port, target, data, timeout=15)
+    except ValueError:
+        return JSONResponse({"error": "无效采集请求"}, 400)
+    except OSError:
+        return JSONResponse({"error": "采集服务不可用，请检查本机数据服务"}, 503)
+    forwarded = ("Content-Type", "X-Topic", "X-Sequence", "X-Columns", "X-Valid-Points", "Content-Disposition")
+    return Response(body, status, {k: headers[k] for k in forwarded if k in headers})
+
+
+def slam(request):
+    from browser_rtc import network
+    try:
+        data = json_body(request)
+        if not isinstance(data, dict) or data.get("action") not in ("start","stop","sync","status"):
+            raise ValueError("无效建图请求")
+        wifi = network(request.app.state.server.sensor_port, check_idle=data["action"] == "start")
+        return JSONResponse(request.app.state.server.session.map_action(data["action"], wifi), 200)
+    except (ValueError, RuntimeError) as exc:
+        return JSONResponse({"error": str(exc)[:120]}, 409)
+    except (OSError, KeyError):
+        return JSONResponse({"error": "采集服务不可用"}, 503)
+
+
+def command(request):
+    server = request.app.state.server
+    try:
+        if request.url.path == "/api/simulation":
+            data = payload(request, "无效仿真请求", op=str)
+            return result(server.simulation.request(data["op"], data.get("instance")))
+        if request.url.path.startswith("/api/"):
+            return dispatch_control(request, server.control, request.url.path)
+        return live_command(request)
+    except InvalidPayload as exc:
+        return JSONResponse({"error": str(exc)}, 400)
+
+
+def live_command(request):
+    control = request.app.state.server.session.control
+    if not control:
+        if request.url.path == "/live/status":
+            return JSONResponse({"connected": False}, 200)
+        return JSONResponse({"error": "请先连接 AS2"}, 409)
+    lease = request.headers.get("X-AS2-Lease", "")
+    permit = (lease, request.headers.get("X-AS2-Input-Epoch", "0"))
+    path = request.url.path.removeprefix("/live")
+    if path == "/status":
+        if request.headers.get("X-AS2-Reset-Input") == "1":
             control.pause(permit)
-            return self.json(200, {})
-        if path == "/disable":
-            control.disable(lease)
-            return self.json(200, {"armed": False})
-        if path == "/api/command/stop":
-            return self.json(*control.command("stop"))
+        return JSONResponse(control.snapshot(lease, background=request.headers.get("X-AS2-Background") == "1"), 200)
+    if path == "/pause":
+        control.pause(permit)
+        return JSONResponse({}, 200)
+    if path == "/disable":
+        control.disable(lease)
+        return JSONResponse({"armed": False}, 200)
+    if path == "/api/command/stop":
+        return result(control.command("stop"))
+    try:
+        age = time.time() * 1000 - int(request.headers.get("X-AS2-Time", "0"))
+    except (ValueError, OverflowError):
+        age = float("inf")
+    if not -100 <= age <= 650:
+        return JSONResponse({"error": "指令已过期，请重试"}, 409)
+    if path == "/enable":
         try:
-            age = time.time() * 1000 - int(self.headers.get("X-AS2-Time", "0"))
-        except (ValueError, OverflowError):
-            age = float("inf")
-        if not -100 <= age <= 650:
-            return self.json(409, {"error": "指令已过期，请重试"})
-        if path == "/enable":
-            try:
-                options = json.loads(self.control_body() or b"{}")
-                if (not isinstance(options, dict) or set(options) - {"seat_only"}
-                        or type(options.get("seat_only", False)) is not bool):
-                    raise ValueError
-            except ValueError:
-                return self.json(400, {"error": "无效控制选项"})
-            return self.json(*control.enable(seat_only=options.get("seat_only", False)))
-        if not control.permitted(lease):
-            return self.json(403, {"error": "真机控制已锁定"})
-        if path == "/steer":
-            data = self.payload("无效的换向请求", token=str, revision=int, direction=str)
-            if not TOKEN.fullmatch(data["token"]):
-                raise InvalidPayload("无效的换向请求")
-            return self.json(*control.steer(permit, data["token"], data["revision"], data["direction"]))
-        if path == "/escape":
-            data = self.payload("无效的姿态退出请求", mode=int, version=int)
-            return self.json(*control.escape_pose(permit, data["mode"], data["version"]))
-        if path.startswith("/api/shortcut/"):
-            method = path.removeprefix("/api/shortcut/")
-            if method not in KEYS:
-                return self.json(404, {"error": "未知快捷键"})
-            if self.headers.get("X-AS2-Confirm") != method:
-                return self.json(403, {"error": "请确认本次快捷键操作"})
-            data = self.payload("无效快捷键参数")
-            return self.json(*control.shortcut(method, data, permit))
-        from as2_live import request_lease
-        marker = request_lease.set(permit)
-        try:
-            if path == "/attitude":
-                return self.json(*control.attitude(self.payload("无效的姿态请求")))
-            self.dispatch_control(control, path)
-        finally:
-            request_lease.reset(marker)
+            options = json.loads(request.state.body or b"{}")
+            if (not isinstance(options, dict) or set(options) - {"seat_only"}
+                    or type(options.get("seat_only", False)) is not bool):
+                raise ValueError
+        except ValueError:
+            return JSONResponse({"error": "无效控制选项"}, 400)
+        return result(control.enable(seat_only=options.get("seat_only", False)))
+    if not control.permitted(lease):
+        return JSONResponse({"error": "真机控制已锁定"}, 403)
+    if path == "/steer":
+        data = payload(request, "无效的换向请求", token=str, revision=int, direction=str)
+        if not TOKEN.fullmatch(data["token"]):
+            raise InvalidPayload("无效的换向请求")
+        return result(control.steer(permit, data["token"], data["revision"], data["direction"]))
+    if path == "/escape":
+        data = payload(request, "无效的姿态退出请求", mode=int, version=int)
+        return result(control.escape_pose(permit, data["mode"], data["version"]))
+    if path.startswith("/api/shortcut/"):
+        method = path.removeprefix("/api/shortcut/")
+        if method not in KEYS:
+            return JSONResponse({"error": "未知快捷键"}, 404)
+        if request.headers.get("X-AS2-Confirm") != method:
+            return JSONResponse({"error": "请确认本次快捷键操作"}, 403)
+        data = payload(request, "无效快捷键参数")
+        return result(control.shortcut(method, data, permit))
+    from as2_live import request_lease
+    marker = request_lease.set(permit)
+    try:
+        if path == "/attitude":
+            return result(control.attitude(payload(request, "无效的姿态请求")))
+        return dispatch_control(request, control, path)
+    finally:
+        request_lease.reset(marker)
 
 
 class Dashboard(Console):
@@ -297,7 +260,33 @@ class Dashboard(Console):
 
 
 def make_server(port, ip="", source=""):
-    return Dashboard(port, DashboardHandler, ip=ip, source=source)
+    from webrtc_server import connection_routes
+
+    pages = ("/", "/simulation", "/lab", PAGE, "/real", POINTCLOUD_PAGE)
+    routes = [
+        *(Route(path, workspace) for path in pages),
+        Route(SENSORS, lambda _: RedirectResponse(SENSORS + "/", 302)),
+        Route(CAMERA_PAGE, lambda _: RedirectResponse("/real#live-camera", 302)),
+        *(Route(path, lambda _: RedirectResponse(SENSORS + "/?replay=latest#map", 302)) for path in ("/walk", "/walk/")),
+        Route(POINTCLOUD_VIEWER, viewer),
+        Route("/viewer.js", viewer_script),
+        Route("/cloud", lambda r: cloud(r, r.app.state.server.sample, "demo/stairs", "demo", 1, '"demo"')),
+        Route("/favicon.ico", lambda _: Response(status_code=204, media_type="image/x-icon")),
+        Route("/api/status", lambda r: result(r.app.state.server.control.status())),
+        Route("/api/overview", lambda _: JSONResponse(dict(recordings=recent_recordings(), sensors=SENSORS))),
+        Route("/api/overview/live", lambda r: JSONResponse(live_observation(r.app.state.server.session.control))),
+        Route("/api/robot-state", lambda r: result(robot_state.read(
+            r.app.state.server, parse_qs(r.url.query, keep_blank_values=True), body_snapshots))),
+        Route("/api/simulation", lambda r: result(r.app.state.server.simulation.request("state"))),
+        Route("/api/{path:path}", command, methods=["POST"]),
+        Route("/live/{path:path}", command, methods=["POST"]),
+        *connection_routes(),
+        *(Route(SENSORS + path, sensors) for path in ("/", "/PCDLoader.js", "/walk/{asset:path}")),
+        *(Route(SENSORS + path, sensor_request) for path in SENSOR_READS),
+        *(Route(SENSORS + path, sensor_request, methods=["POST"]) for path in SENSOR_WRITES),
+        Route(SENSORS + "/slam", slam, methods=["POST"]),
+    ]
+    return Dashboard(port, routes, files=STATIC, headers=PAGE_HEADERS | CONNECTION_HEADERS, ip=ip, source=source)
 
 
 def main():

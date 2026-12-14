@@ -13,7 +13,7 @@ class LoopbackCase(unittest.TestCase):
         self.app = app
         self.origin = f"http://127.0.0.1:{app.server_port}"
         self.addCleanup(app.server_close)
-        thread = Thread(target=app.serve_forever, args=(.02,), daemon=True)
+        thread = Thread(target=app.serve_forever, daemon=True)
         thread.start()
         self.addCleanup(thread.join, 1)
         self.addCleanup(app.shutdown)

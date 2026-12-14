@@ -1,11 +1,12 @@
 """Loopback signaling and SDK messages. Only the browser owns peer connections."""
+import asyncio
 from contextlib import suppress
 from concurrent.futures import ThreadPoolExecutor
 import json
 import re
 from time import monotonic, time
 
-from simple_websocket import Server, ConnectionClosed
+from starlette.websockets import WebSocket, WebSocketDisconnect
 from unitree_webrtc_connect.msgs.validation import WebRTCDataChannelValidaton
 from unitree_webrtc_connect.unitree_auth import send_sdp_to_local_peer
 
@@ -60,11 +61,19 @@ def packet_data(raw, channel):
 _routes = ThreadPoolExecutor(max_workers=1, thread_name_prefix="as2-route")
 
 
-def relay(ws, conn, port):
+async def relay(ws: WebSocket, conn, port):
     binding = lookup = None
     last = monotonic()
     while conn.is_connected and monotonic() - last < 7:
-        raw = ws.receive(timeout=.025)
+        # Drain queued SDK commands even between inbound data frames.
+        try:
+            message = await asyncio.wait_for(ws.receive(), .025)
+        except asyncio.TimeoutError:
+            raw = None
+        else:
+            if message["type"] == "websocket.disconnect":
+                return
+            raw = message.get("bytes") or message.get("text")
         packet = packet_data(raw, conn.datachannel) if raw else {}
         if raw:
             last = monotonic()
@@ -82,56 +91,66 @@ def relay(ws, conn, port):
             with suppress(OSError, ValueError):
                 conn.source = lookup.result()
             lookup = None
-        frames = conn.exchange(packet.get("frames", []))
+        frames = await asyncio.to_thread(conn.exchange, packet.get("frames", []))
         if frames:
-            ws.send(json.dumps(dict(frames=frames, time=round(time()*1000))))
+            await ws.send_json(dict(frames=frames, time=round(time()*1000)))
 
 
-def serve(ws, server):
-    session = server.session
+def attach(session, ip):
     with session.lock:
+        conn = BrowserConnection(ip)
+        session.attach(conn)
+        return conn
+
+
+def release(session):
+    with session.lock:
+        session.connecting = False
+        session.close()
+
+
+async def serve(ws: WebSocket, server):
+    session = server.session
+    # HTTP requests can hold this lock during a blocking SDK operation.
+    if not session.lock.acquire(blocking=False):
+        raise InputError("连接正在处理，请稍后重试。")
+    try:
         if session.connecting or session.conn:
             raise InputError("已有连接，请先断开")
         session.connecting = True
+    finally:
+        session.lock.release()
     try:
-        offer = answer(json.loads(ws.receive(timeout=10)))
-        ws.send(json.dumps(offer))
+        data = await asyncio.wait_for(ws.receive_json(), 10)
+        offer = await asyncio.to_thread(answer, data)
+        await ws.send_json(offer)
         for _ in range(3):
-            message = json.loads(ws.receive(timeout=15))
+            message = await asyncio.wait_for(ws.receive_json(), 15)
             if message.get("validated") is True:
                 break
             challenge = message["challenge"]
             if not isinstance(challenge, str) or not 0 < len(challenge) <= 512:
                 raise InputError("无效的设备握手")
-            ws.send(json.dumps(dict(response=WebRTCDataChannelValidaton.encrypt_key(challenge))))
+            await ws.send_json(dict(response=WebRTCDataChannelValidaton.encrypt_key(challenge)))
         else:
             raise InputError("设备验证失败")
-        conn = BrowserConnection(offer["ip"])
-        with session.lock:
-            session.attach(conn)
-        ws.send(json.dumps(dict(connected=True, ip=conn.ip)))
-        relay(ws, conn, getattr(server, "sensor_port", None))
+        conn = await asyncio.to_thread(attach, session, offer["ip"])
+        await ws.send_json(dict(connected=True, ip=conn.ip))
+        await relay(ws, conn, getattr(server, "sensor_port", None))
     finally:
-        with session.lock:
-            session.connecting = False
-            session.close()
+        await asyncio.to_thread(release, session)
 
 
-def handle(req):
-    if not req.same_origin() or req.headers.get("Upgrade", "").lower() != "websocket":
-        return req.reply(403)
-    env = {"HTTP_" + k.upper().replace("-", "_"): v for k, v in req.headers.items()}
-    req.close_connection = True
-    req.connection.settimeout(None)
-    ws = Server.accept({**env, "werkzeug.socket": req.connection}, max_message_size=1048576)
+async def handle(ws: WebSocket):
+    await ws.accept()
     try:
-        serve(ws, req.server)
-    except ConnectionClosed:
-        pass
+        await serve(ws, ws.app.state.server)
+    except WebSocketDisconnect:
+        return
     except Exception as exc:
         error = str(exc) if isinstance(exc, InputError) else "WebRTC 通信失败，请检查网络、密钥和设备状态"
-        with suppress(ConnectionClosed, OSError):
-            ws.send(json.dumps(dict(error=error)))
+        with suppress(WebSocketDisconnect, OSError):
+            await ws.send_json(dict(error=error))
     finally:
-        with suppress(ConnectionClosed, OSError):
-            ws.close()
+        with suppress(WebSocketDisconnect, OSError, RuntimeError):
+            await ws.close()
