@@ -2,7 +2,14 @@
 
 **统一启动**　在项目目录运行 `.\script\start-as2.ps1`，打开[工作台](http://127.0.0.1:8765/)。按 Ctrl+C 停止。启动时不连接设备，不开始采集。仿真和本地回放共用同一套导航，随时可以返回真机控制页。
 
-本地服务共用 Starlette 和 Uvicorn。工作台 8765 提供页面、控制接口和浏览器 WebSocket，只把指定的感知请求转给独立的 DDS 进程 8780。MuJoCo 与 ROS 仍然各自在独立环境中运行。
+工作台在回环端口 8765 运行 FastAPI，独立工具使用 Starlette，各服务均由 Uvicorn 托管。浏览器持有 WebRTC 连接。工作台通过 HTTPX 向 Python 3.10 的 DDS 进程转发限定的数据请求，直接编排机载任务。MuJoCo 使用独立 Python 环境，ROS 2 和 Nav2 在 WSL 中运行。关闭主站会回收本次启动的本地进程，Orin 上独立执行的采集继续运行。
+
+### 服务状态与恢复
+
+- `GET /health/live` 检查主站响应，`GET /health/ready` 检查服务是否接受请求。未连接 AS2 时仍可使用离线功能。
+- `GET /health/services` 返回设备连接、服务降级、DDS 就绪探测、仿真和导航进程状态与错误。导航空闲时只检查 WSL 启动器，完整依赖由离线验收验证。
+- 主站托管的 DDS 异常退出后，可以从同源页面向 `POST /health/services/dds/start` 提交空对象。只恢复空闲服务，采集、连接和控制均需重新确认。独立启动的 DDS 仍由独立脚本管理。
+- 共享默认配置在 `web/runtime_config.py`。可通过 `AS2_DASHBOARD_PORT`、`AS2_SENSOR_PORT`、`AS2_ROS_DISTRO`、`AS2_RECORDINGS`、`AS2_MAPS` 指定端口、发行版与数据目录。部署在不同环境的服务应使用相同数据目录。
 
 ## Windows 安装
 
@@ -48,6 +55,28 @@ wsl.exe -d AS2-ROS2 --exec bash ros2_ws/run-offline.sh check
 - [WebRTC 只读诊断](http://127.0.0.1:8765/diagnostics)提供地址检测、姿态查询和前置相机快照。诊断与真机控制不能同时连接，切换前先断开。原 8770 诊断服务已移除。
 - [仿真导航](http://127.0.0.1:8765/lab)使用工作台的仿真进程，原 8766 导航服务已移除。[点云示例](http://127.0.0.1:8765/pointcloud)显示静态楼梯数据。实时雷达数据请在感知采集页查看。
 - [路径规划](http://127.0.0.1:8765/walk)进入地图导航。选中栅格地图后打开路径预览。原 `walk-planner.py --serve` 已移除。若有 `.cache/as2-nav-walk` 地图，在构建前端后运行 `python script/walk-planner.py --export preview.html` 即可导出包含该地图的离线页面。
+
+### 感知采集与数据中心
+
+在[感知采集](http://127.0.0.1:8780/)选择数据源并连接。主画面可切换实时点云、前置相机和机身姿态。前置相机通过 WebRTC 接收。选择可录制话题后点击「开始录制」，完成后点击「结束并保存」。
+
+[数据中心](http://127.0.0.1:8780/?replay=latest#library)统一管理录制数据、地图和仿真记录。单击预览，双击在本模块查看，Esc 逐层返回。Ctrl 或 Shift 多选，F2 重命名，Delete 移入回收站。参考地图只读，预览不保存快照。地图查看支持测量，录包与仿真回放支持逐帧、倍速、循环和区间。回放不会控制设备。
+
+- 在「数据与存储」选择新的空目录。默认写入项目下的 `as2-data`，已有 `sensor-recordings`、`sensor-maps` 和以前的存储目录继续原地读取。切换目录不会搬迁数据。回收站仍占用磁盘，永久删除需要单独确认。
+- 支持导入 ROS 2 SQLite 录包（含多分片）、独立 PCD 或 PLY 点云、PGM 或 PNG 配 YAML 地图，以及本站导出的仿真记录。点云可以单独预览，原件导出保留强度、法向量等字段。每个导入包放一项资源。多选可合并导出 ZIP。任务面板显示进度，清理缓存后需要重新导出才能下载。
+- 采集按空间分片，每片原始消息最多约 1 GiB，保留至少 1 GiB 空间。回放首次建立时间索引，长录包按时间窗口读取，点云按帧请求。详情见[交互与验收约定](docs/data-center.md)。
+
+本地从录包建图前，按[环境准备](docs/testing.md)安装 PCL。浏览已有三维地图无需编译，旋转、缩放和平移由随网站提供的 Three.js OrbitControls 处理。
+
+### 地图导航
+
+- [实时建图](http://127.0.0.1:8780/?replay=latest#map/live)点击「开始建图」自动连接并在电脑录制点云和雷达 IMU。连接设置默认收起。任务结束或中断时释放本次新增的连接和订阅。已有手动录制同时包含这两路时复用，结束建图后继续录制。仅机身状态、WebRTC 和缺少所需话题的录制需先手动结束。无线链路的缺帧会进入录包。
+- [机载录制](http://127.0.0.1:8780/?replay=latest#map/onboard)使用已配置的 as2-edu 有线 SSH 连接和现有机载 record 脚本，默认 30 秒，最长 120 秒。关闭电脑采集后点击「录制并建图」。保持有线连接，等待计时、同步、SHA-256 及 SQLite 校验完成，随后在电脑离线融合。传输失败可在当前任务重试同步。录包的 transfer.json 留存机载编号、哈希、时间间隔和新增滞后。机载原件不自动删除。此路径仍需真机联调。
+- 任务状态显示在页面顶部，点击可返回任务。保存地图可选择新地图或基于已有地图另存新版，原图和历史录包保留。版本间不自动合并栅格。采集进程保留约 30 秒速率与时间指标，所有已选流停更至少 4 秒或采集异常退出时在存储目录 diagnostics 写入诊断 JSON，每次连接最多一次，不含原始图像和控制指令。
+- [离线建图](http://127.0.0.1:8780/?replay=latest#map/offline)读取本机已完成的 ROS 2 SQLite 录包，不修改原始文件。根据雷达时间戳选择最长的连续片段，间隔超过 550 ms、时间回退或重复时分段。融合帧数的分母是录包内全部雷达帧数。
+- [地图查看](http://127.0.0.1:8780/?replay=latest#map)可切换二维栅格和三维点云。两种模式均可选择 5 cm 或 10 cm 分辨率，结束后仅在内存中预览。点「保存地图」才写入当前存储目录的 maps 子目录。导出 ZIP 包含 PGM、YAML、PLY、栅格元数据、雷达位姿和任务信息。重启服务会清除未保存的预览。
+
+当前用于室内局部建图。用雷达 IMU 估计初始竖直方向，缺失时按现有安装方向估计，再用地面点校正。逐帧 ICP 配准，至少三帧观测后标记障碍物或空闲区域。配准误差只反映末帧与局部点云的匹配程度。实时点云时间间隔超过 850 ms 或配准中断时会停止融合，已有足够观测的片段仍可保存。暂未实现运动畸变校正和闭环优化。十万格以内的地图可以在本地选点、设置朝向、预览和导出路径，不向机器狗下发导航指令。
 
 ### AS2 机载建图
 
@@ -106,6 +135,56 @@ wsl.exe -d AS2-ROS2 --exec bash ros2_ws/run-offline.sh mission --demo --rebuild
 录包、地图和缓存分别位于 `sensor-recordings/`、`sensor-maps/` 和 `.cache/`，不随仓库分发。机载采集与 FAST-LIO 使用独立的 `onboard/` 环境，部署选项见 `python script/deploy-as2.py --help`。本地仿真不需要 SSH 或机载部署。
 
 ## 独立工具
+
+### AS2 WebRTC 客户端扩展
+
+[扩展包](web/as2_webrtc/) 继承 `unitree-webrtc-sdk==1.3.1`。从仓库根目录运行脚本可按下面的写法复用现有连接。在 `web/` 内运行脚本时改用 `from as2_webrtc import ...`。不会改写虚拟环境或替换第三方模块。
+
+```python
+from web.as2_webrtc import SportClient, AsyncSportClient, AudioClient, AsyncAudioClient
+
+def read_state(connection):
+    sport = SportClient(connection=connection)
+    sport.SetTimeout(2)
+    sport.Init()
+    return sport.GetState()  # (code, state)
+
+async def read_state_async(connection):
+    sport = AsyncSportClient(connection=connection)
+    sport.Init()
+    return await sport.GetState()
+```
+
+对照范围为宇树 [Python SportClient](https://github.com/unitreerobotics/unitree_sdk2_python/blob/814556d15970dd2ecf1c9984e845ca02ab07e206/unitree_sdk2py/as2/sport/sport_client.py)、[C++ SportClient](https://github.com/unitreerobotics/unitree_sdk2/blob/b7fec6020eb93d4c059a6edf19905e12a75a8d3d/include/unitree/robot/as2/sport/sport_client.hpp) 和 [C++ AudioClient](https://github.com/unitreerobotics/unitree_sdk2/blob/b7fec6020eb93d4c059a6edf19905e12a75a8d3d/include/unitree/robot/as2/audio/audio_client.hpp) 的公开业务方法。32 个运动方法和 6 个音频方法的名称、服务和编号见[离线对照测试](tests/test_as2_sdk.py)。保留 WebRTC 调用约定，写操作返回整数码，查询返回二元组，异步客户端的 `Move` 仍为同步入队。
+
+| 服务 | API ID | 扩展或兼容处理 | 真机限制 |
+| --- | --- | --- | --- |
+| sport | 1009 | `BodyPosition(x, y, z, yaw)` | 仅回执，无法确认位移 |
+| sport | 1020 / 1021 | `FrontFlip()` / `BackFlip()` | 组合键逐次确认，WebRTC 支持待验证 |
+| sport | 1027 | `Handshake()` 和 `HandShake()` 共用实现 | 沿用原接口 |
+| sport | 1040 | `SetAutoRecovery(enabled)` 和 `SetAutoRecover(enabled)` 共用实现 | 避免同步别名重复进入事件循环 |
+| voice | 1003 | `PlayStream(app_name, stream_id, pcm_data)` | 仅保留方法登记编号，音频统一走 WebRTC 发送音轨 |
+
+[运动文档](https://legion1581.github.io/unitree_webrtc_sdk/as2/sport/) 把 POSE、FRONT_FLIP 和 BACK_FLIP 列为 API 无法进入的状态。客户端会按 SDK2 协议发出请求并返回实际状态码。注册、离线测试通过或返回 0 均不能证明固件执行了动作。[桥接限制](https://legion1581.github.io/unitree_webrtc_sdk/as2/#not-available-over-webrtc) 还包括低层电机指令、全速状态流和语音识别。voice 1002 在官方头文件中只有编号，没有公开调用方法。
+
+#### 实时音频播放
+
+沿用[宇树 AS2 示例](https://github.com/unitreerobotics/unitree_sdk2/blob/b7fec6020eb93d4c059a6edf19905e12a75a8d3d/example/as2/audio/as2_audio_client_example.cpp)的输入格式，传入 16 kHz 单声道有符号 16 位小端 PCM 字节，不含 WAV 文件头。同一次播放的所有分块使用相同的应用名和流 ID。
+
+```python
+audio = AudioClient(connection=connection)
+audio.Init()
+code = audio.PlayStream("assistant", "reply-1", pcm_chunk)
+# 需要打断时再调用 audio.PlayStop("assistant")
+```
+
+`AsyncAudioClient` 的 `Init()` 仍同步执行，播放和停止分别用 `await audio.PlayStream(...)` 和 `await audio.PlayStop(...)`。无需选择传输方式。客户端直接复用 [AudioPlayer](https://legion1581.github.io/unitree_webrtc_sdk/go2/media/#audioplayer) 的底层音轨类，将音频转换为 48 kHz 双声道并按 20 ms 帧发送。方法不会发送 voice 1003 请求，也不会保存临时文件。
+
+- 每条连接第一次播放默认先发送 9 秒静音，可在构造客户端时用 `warmup` 调整。首次创建音轨的客户端决定预热时长。缩短预热可能截掉开头，AS2 实际需要的时长待真机确认。
+- 返回 `0` 代表已入队。未初始化返回 `3103`，连接或发送音轨不可用返回 `3102`。音频格式错误、另一条流占用或待播放输入超过 30 秒返回 `100`。客户端不会自动重发。
+- `PlayStop(app_name)` 丢弃该应用尚未发送的音频，已发出的声音可能短暂延续。省略应用名会停止当前流。没有活动流时沿用 SDK 的原生停止接口。重连使用新音轨，旧队列不会补播。
+
+
 
 统一平台启动时不需要手动运行以下工具。
 
