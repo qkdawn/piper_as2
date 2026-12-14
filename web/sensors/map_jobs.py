@@ -217,6 +217,7 @@ class Maps:
         grid = builder.grid()
         track = self.track(builder.poses)
         with self.lock:
+            self.state.pop("preview", None)
             self.cloud_preview = builder.xyz
             self.preview = dict(grid, track=track, version=self.state["id"])
             self.state.update(frames=len(builder.poses), points=len(builder.xyz),
@@ -269,10 +270,12 @@ class Maps:
             logging.exception("AS2 map preview")
             with self.lock:
                 self.preview = self.cloud_preview = None
+                self.state.pop("preview", None)
                 self.state.update(phase="error", frames=0, points=0, message="生成栅格失败",
                                   finished_at=datetime.now(timezone.utc).isoformat())
             return
         with self.lock:
+            self.state.pop("preview", None)
             usable = self.state["frames"] >= 3 and (self.state.get("free",0) + self.state.get("occupied",0)) > 0
             self.state.update(phase="ready" if usable else "error", finished_at=datetime.now(timezone.utc).isoformat(),
                               message=problem or ("" if usable else "连续有效点云不足，未生成地图"))

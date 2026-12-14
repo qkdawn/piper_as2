@@ -1,6 +1,8 @@
 <script setup>
-import {shallowReactive,computed,watch,nextTick,toRefs} from 'vue'
+import {shallowReactive,computed,watch,nextTick,toRefs,useTemplateRef} from 'vue'
 import {sensorRequest} from '../workspace.js'
+import {lidar} from '../renderers/scene.js'
+import {previewPoints} from './pcd.js'
 import {useRtc} from '../stores/rtc.js'
 
 const props=defineProps({live:Boolean})
@@ -23,7 +25,7 @@ const note=computed(()=>{
     phase==='synced'?'地图校验通过，已保存到数据中心。':
     phase==='syncing'?'正在无线同步点云，校验通过后自动入库。':
     phase==='processing'?'Orin 正在处理点云与 IMU，原始数据保留在机载端。':
-    '最长采集 '+(limit||120)+' 秒，停止后自动建图并同步点云。')
+    '最长采集 '+(limit||120)+' 秒，录制时回传配准点云，停止后同步完整地图。')
 })
 const info=computed(()=>{
   const {job,seconds,frames,imu,received}=ui.task
@@ -72,6 +74,16 @@ watch(mode,(mode,_,cleanup)=>{
 },{immediate:true})
 
 const {task,opening}=toRefs(ui)
+const host=useTemplateRef('previewHost')
+watch(host,(element,_,cleanup)=>{
+  if(!element)return
+  const scene=lidar(element)
+  const stop=watch(()=>ui.task.preview,encoded=>{
+    const xyz=previewPoints(encoded)
+    if(xyz)scene.paint(xyz,3,false)
+  },{immediate:true})
+  cleanup(()=>{stop();scene.dispose()})
+},{flush:'post'})
 function preview(){
   mode.value=false
   nextTick(()=>window.dispatchEvent(new Event('resize')))
@@ -103,6 +115,9 @@ function preview(){
     <a id="taskMap" :hidden="!task.id" :href="'./?replay=latest#map/'+task.id">查看地图</a>
     <a id="taskConnect" :href="dashboard" :hidden="rtc.connected||opening||task.phase!=='offline'||waiting">连接真机</a>
     <a href="./?replay=latest#library">数据中心</a>
+  </div>
+  <div v-if="mode&&task.preview" class="taskCloud" ref="previewHost">
+    <span>机载配准预览 · {{(task.preview.length/16).toLocaleString()}} 点</span>
   </div>
   <small id="taskInfo" v-text="info"></small>
 </section>

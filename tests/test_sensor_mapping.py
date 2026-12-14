@@ -179,6 +179,38 @@ class MapTest(unittest.TestCase):
                 upstream.sync_bag(key)
             self.assertEqual(set(self.folder.iterdir()),{self.folder/dataset,self.folder/repaired})
 
+    def test_wired_preview_before_recording_ends(self):
+        import base64
+        import hashlib
+        import json
+        from sensors import onboard_capture as upstream
+        received = threading.Event()
+        copying = threading.Event()
+        updates = []
+        def progress(**data):
+            if "preview" in data:
+                updates.append(data)
+                received.set()
+        def fake(cmd, timeout, output):
+            if "cat " in cmd:
+                copying.set()
+                self.assertTrue(received.wait(3))
+                output.write(b"x")
+                return
+            output.write(b'{"sealed":"record-123456789abc_0.db3","size":1}\n')
+            self.assertTrue(copying.wait(3))
+            for raw in (bytes(12),bytes(36)):
+                received.clear()
+                encoded = base64.b64encode(raw).decode()
+                for sha in ('bad',hashlib.sha256(raw).hexdigest()):
+                    output.write((json.dumps(dict(preview=encoded,sha=sha))+'\n').encode())
+                self.assertTrue(received.wait(3))
+            output.write(b'{"path":"recordings/record-123456789abc"}\n')
+        with patch.object(upstream,'remote',side_effect=fake):
+            self.folder.mkdir()
+            upstream.capture(30,self.folder,progress)
+        self.assertEqual(updates,[dict(preview='A'*16),dict(preview='A'*48)])
+
     def test_unsplit_recorder_and_failed_prefetch(self):
         from sensors import onboard_capture as upstream
         key = "record-123456789abc"

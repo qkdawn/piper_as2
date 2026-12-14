@@ -1,6 +1,7 @@
 """Receive the Orin adapter's latest native PCD on an existing AS2 session."""
 import base64
 import hashlib
+from io import BytesIO
 import json
 import re
 from threading import Condition, Event, Thread
@@ -115,6 +116,8 @@ class SlamSession:
         self.last = (0, {})
         self.pending = None
         self.transfer = self.saved = self.failure = None
+        self.preview_transfer = None
+        self.snapshot = (None, None, None)
         self.closed = Event()
         self.unsubscribe = conn.subscribe("rt/uslam/server_log", self.receive)
         self.thread = Thread(target=self.poll, daemon=True, name="as2-map")
@@ -131,7 +134,7 @@ class SlamSession:
             text = text.get("data")
         if not isinstance(text, str):
             return
-        transfer = self.transfer
+        transfer = self.transfer or self.preview_transfer
         if text.startswith("AS2PCD ") and transfer:
             transfer.receive(text)
         elif text.startswith("AS2MAP ") and len(text) < 4096:
@@ -167,12 +170,35 @@ class SlamSession:
             partial.replace(path)
         self.saved = key
 
+    def preview(self, state):
+        job = state.get("job")
+        if not isinstance(job,str) or not re.fullmatch("record-[a-f0-9]{12}", job):
+            return
+        transfer = MapTransfer(state["preview"])
+        if transfer.size != transfer.points*12 or transfer.count > 6 or self.snapshot[:2] == (job,transfer.sha):
+            return
+        digest = hashlib.sha256()
+        output = BytesIO()
+        self.preview_transfer = transfer
+        try:
+            transfer._receive_windows(self.send, output, digest, .45)
+            if digest.hexdigest() == transfer.sha and self.last[1].get("job") == job:
+                self.snapshot = job, transfer.sha, base64.b64encode(output.getvalue()).decode()
+        finally:
+            self.preview_transfer = None
+
     def poll(self):
         while not self.closed.is_set():
             try:
                 self.send("status")
                 self.issue = ""
                 stamp, state = self.last
+                if (monotonic()-stamp < 8 and state.get("phase") == "recording" and state.get("preview")
+                        and not self.pending and not self.motion_busy()):
+                    try:
+                        self.preview(state)
+                    except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+                        pass  # A missed snapshot must never mask Stop or block final sync.
                 if (monotonic()-stamp < 8 and state.get("phase") == "ready"
                         and not self.pending and not self.failure and not self.motion_busy()
                         and self.saved != "pcd-" + str(state.get("sha"))):
@@ -208,6 +234,9 @@ class SlamSession:
             elif self.failure:
                 data.update(phase="retry", error=self.failure)
         if action == "status":
+            job, _, xyz = self.snapshot
+            if job and data.get("job")==job and data["phase"] in ("recording","closing","processing","syncing"):
+                data["preview"] = xyz
             return data
         if action == "sync" and data["phase"] == "retry":
             self.failure = None

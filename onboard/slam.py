@@ -101,7 +101,8 @@ def worker(job):
     try:
         with open('logs/acquire.lock', 'a') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            record(folder, state)
+            with profile_as2.preview_worker(folder):
+                record(folder, state)
             save(state, dict(phase='processing'))
             # Use a fresh process so the capture DDS participant cannot be reused.
             subprocess.run([sys.executable, '-Bu', __file__, 'replay', job], check=True)
@@ -138,6 +139,8 @@ class Adapter:
         self.nonce = secrets.token_hex(8)
         self.latest = json.loads(LATEST.read_text()) if LATEST.exists() else None
         self.block = None
+        self.snapshots = {}
+        self.sending = None
         self.end = 0
         self.last = None
 
@@ -160,6 +163,17 @@ class Adapter:
 
     def report(self, force=False):
         state = self.state()
+        if state['phase'] == 'recording':
+            item = profile_as2.snapshot(self.job)
+            if item:
+                digest, data = item
+                self.snapshots[digest] = data
+                if len(self.snapshots)>4:
+                    del self.snapshots[next(iter(self.snapshots))]
+                state['preview'] = dict(sha=digest, size=len(data), points=len(data)//12, block=BLOCK)
+        else:
+            self.snapshots.clear()
+            self.sending = None
         if force or self.last != state:
             self.last = state
             self.send('AS2MAP ' + json.dumps(dict(state, nonce=self.nonce, limit=LIMIT), separators=(',', ':')))
@@ -190,6 +204,10 @@ class Adapter:
             self.report(True)
         elif cmd == 'as2map/stop/' + self.nonce and self.job and self.proc and self.proc.poll() is None:
             Path('logs/' + self.job + '.stop').touch()
+        elif self.job:
+            match = re.fullmatch('as2map/read/([a-f0-9]{64})/([0-5])', cmd)
+            if match and match[1] in self.snapshots:
+                self.sending = match[1], self.snapshots[match[1]], int(match[2])
         elif self.latest and not self.job:
             m = re.fullmatch('as2map/read/([a-f0-9]{64})/([0-9]+)', cmd)
             if m and m[1] == self.latest['sha'] and int(m[2])*BLOCK < self.latest['size']:
@@ -199,6 +217,13 @@ class Adapter:
     def tick(self):
         if self.job and self.proc and self.proc.poll() is None and time.monotonic()-self.started > LIMIT+240:
             os.killpg(self.proc.pid, signal.SIGKILL)
+        if self.sending:
+            digest, data, i = self.sending
+            chunk = data[i*BLOCK:(i+1)*BLOCK]
+            if chunk:
+                self.send(f'AS2PCD {digest} {i} ' + base64.b64encode(chunk).decode())
+            self.sending = (digest,data,i+1) if (i+1)*BLOCK<len(data) else None
+            return
         if self.block is None:
             return
         i = self.block

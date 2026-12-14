@@ -2,6 +2,8 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
+import base64
+import hashlib
 import json
 import os
 import re
@@ -46,14 +48,34 @@ def capture(seconds, stage, progress):
                    seconds + 90, output)
 
     received = parts = 0
-    key = None
-    with ThreadPoolExecutor(max_workers=1) as pool, os.fdopen(reader, "rb") as events:
+    key = pending = None
+
+    def prefetch(job, file, size):
+        nonlocal received, parts
+        try:
+            fetch_part(f"cd ~/as2_platform/recordings/{job} && ", file, size, 30)
+        except (ValueError, OSError):
+            file.unlink(missing_ok=True)
+            return
+        parts += 1
+        received += file.stat().st_size
+        progress(parts=parts, received=received, remote=job)
+
+    with ThreadPoolExecutor(max_workers=2) as pool, os.fdopen(reader, "rb") as events:
         recording = pool.submit(record)
         last = None
         for line in events:
             try:
                 last = json.loads(line)
             except ValueError:
+                continue
+            if isinstance(last, dict) and isinstance(last.get("preview"), str) and len(last["preview"]) <= 49152:
+                try:
+                    raw = base64.b64decode(last["preview"], validate=True)
+                except ValueError:
+                    continue
+                if raw and len(raw)%12 == 0 and hashlib.sha256(raw).hexdigest() == last.get("sha"):
+                    progress(preview=last["preview"])
                 continue
             if not isinstance(last, dict) or "sealed" not in last or recording.done():
                 continue
@@ -63,18 +85,13 @@ def capture(seconds, stage, progress):
                 continue
             key = match[1]
             file = stage / name
-            if file.exists():
-                continue
-            try:
-                fetch_part(f"cd ~/as2_platform/recordings/{key} && ", file, last.get("size"), 30)
-            except (ValueError, OSError):
-                # An interrupted prefetch must never interrupt the original recording.
-                file.unlink(missing_ok=True)
-                continue
-            parts += 1
-            received += file.stat().st_size
-            progress(parts=parts, received=received, remote=key)
+            # Drain preview events even when a large SQLite copy is slow.
+            # The final manifest catches skipped or interrupted prefetches.
+            if not file.exists() and (not pending or pending.done()):
+                pending = pool.submit(prefetch, key, file, last.get("size"))
         recording.result()
+        if pending:
+            pending.result()
     folder = last.get("path") if isinstance(last, dict) else None
     if not isinstance(folder, str) or not re.fullmatch(r"recordings/record-[0-9a-f]{12}", folder):
         raise ValueError("未收到完整的机载录包报告")

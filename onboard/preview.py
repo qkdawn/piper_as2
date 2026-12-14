@@ -1,0 +1,134 @@
+"""Low-priority local replay of committed rows. Only registered XYZ leaves this process."""
+from contextlib import closing
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+import time
+
+import numpy as np
+from profile_as2 import TOPICS, isolate_replay, ros_node, sample, stamp_ns
+
+
+def batches(folder):
+    index = cursor = 0
+    while True:
+        path = folder / f'{folder.name}_{index}.db3'
+        if path.exists():
+            try:
+                with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro', uri=True, timeout=0)) as db:
+                    rows = db.execute('SELECT m.id,t.name,t.type,m.data FROM messages m JOIN topics t '
+                                      'ON m.topic_id=t.id WHERE m.id>? ORDER BY m.id LIMIT 32', (cursor,)).fetchall()
+                if rows:
+                    cursor = rows[-1][0]
+                    yield rows
+                    continue
+                if (folder / f'{folder.name}_{index+1}.db3').exists():
+                    index += 1
+                    cursor = 0
+                    continue
+            except sqlite3.OperationalError as exc:
+                if not any(x in str(exc) for x in ('locked','busy','no such table')):
+                    raise
+        yield []
+
+
+class Snapshot:
+    def __init__(self, path):
+        self.path = path
+        self.next = 0
+        self.pending = []
+        self.xyz = np.empty((0,3), dtype='<f4')
+
+    def receive(self, msg):
+        now = time.monotonic()
+        if msg.is_bigendian or not msg.width or not msg.height:
+            return
+        fields = {f.name:f for f in msg.fields}
+        axes = []
+        for axis in 'xyz':
+            f = fields[axis]
+            if f.datatype != 7 or f.count != 1 or f.offset + 4 > msg.point_step:
+                raise ValueError('unsupported registered cloud')
+            axes.append(np.ndarray((msg.height,msg.width), '<f4', msg.data, f.offset,
+                                   (msg.row_step,msg.point_step)).ravel())
+        points = np.column_stack(axes)
+        points = points[np.all(np.isfinite(points), axis=1)]
+        if not len(points):
+            return
+        # Keep old coverage and sample the new scan in the same world frame.
+        self.pending.append(points[::max(1, (len(points)+511)//512)].copy())
+        if now < self.next and len(self.pending)<16:
+            return
+        merged = np.vstack([self.xyz, *self.pending])
+        self.pending.clear()
+        _, ids = np.unique(np.floor(merged/.1), axis=0, return_index=True)
+        if len(ids) > 3072:
+            ids = ids[np.linspace(0,len(ids)-1,3072,dtype=int)]
+        self.xyz = merged[ids]
+        temp = self.path.with_suffix('.xyz.tmp')
+        temp.write_bytes(self.xyz.tobytes())
+        temp.replace(self.path)
+        self.next = now + .8
+
+
+def run(folder):
+    isolate_replay()
+    os.nice(10)
+    if sample(None)["avail"] < 2*1024**2:
+        return
+    from replay import BIN, PARAMS, PointCloud2, Imu, rclpy
+    from rclpy.qos import qos_profile_sensor_data
+    with ros_node('as2_record_preview') as node:
+        pubs = {TOPICS[0]:node.create_publisher(PointCloud2,'/lidar_points',5),
+                TOPICS[1]:node.create_publisher(Imu,'/lidar_imu',256)}
+        snapshot = Snapshot(Path('logs') / (folder.name+'.xyz'))
+        node.create_subscription(PointCloud2,'/cloud_registered',snapshot.receive,qos_profile_sensor_data)
+        proc = subprocess.Popen([BIN,'--ros-args','--params-file',PARAMS,
+                                 '-p','publish.scan_publish_en:=true','-p','pcd_save.pcd_save_en:=false'],
+                                env=dict(os.environ,AS2_REPLAY_ONLY='1'))
+        try:
+            origin = None
+            parent = os.getppid()
+            check_memory = 0
+            for rows in batches(folder):
+                if proc.poll() is not None or os.getppid() != parent or parent == 1:
+                    break
+                if time.monotonic() >= check_memory:
+                    if sample(None)["avail"] < 2*1024**2:
+                        break
+                    check_memory = time.monotonic()+.5
+                if not rows:
+                    rclpy.spin_once(node,timeout_sec=.04)
+                    continue
+                if origin is None:
+                    until = time.monotonic()+8
+                    while not all(node.count_subscribers(t) for t in ('/lidar_points','/lidar_imu')):
+                        if proc.poll() is not None or time.monotonic()>until:
+                            raise RuntimeError('preview unavailable')
+                        rclpy.spin_once(node,timeout_sec=.05)
+                    origin = stamp_ns(rows[0][3])
+                    start = time.monotonic()
+                for _, topic, kind, raw in rows:
+                    expected = 'sensor_msgs/msg/'+('Imu' if topic==TOPICS[1] else 'PointCloud2')
+                    if raw[:2] != b'\x00\x01' or topic not in pubs or kind != expected:
+                        raise ValueError('unexpected preview topic')
+                    target = start + (stamp_ns(raw)-origin)*1e-9
+                    if target-time.monotonic()>1:
+                        raise ValueError('preview clock gap')
+                    while target > time.monotonic():
+                        rclpy.spin_once(node,timeout_sec=max(0.,target-time.monotonic()))
+                    pubs[topic].publish(raw)
+                rclpy.spin_once(node,timeout_sec=0.)
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+
+
+if __name__ == '__main__':
+    run(Path(sys.argv[1]))

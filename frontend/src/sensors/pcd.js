@@ -10,3 +10,12 @@ export async function positions(response){
   if(!xyz?.length||!xyz.every(Number.isFinite))throw Error('地图缺少有效的 XYZ 坐标')
   return xyz
 }
+
+export function previewPoints(encoded){
+  if(typeof encoded!=='string'||!encoded.length||encoded.length>49152||encoded.length%16)return null
+  try{
+    const bytes=Uint8Array.from(atob(encoded),c=>c.charCodeAt(0))
+    const xyz=new Float32Array(bytes.buffer)
+    return xyz.length%3===0&&xyz.every(Number.isFinite)?xyz:null
+  }catch{return null}
+}

@@ -2,7 +2,7 @@
 import {computed,shallowReactive,toRefs,onMounted,onBeforeUnmount,ref,watch,defineAsyncComponent,useTemplateRef} from 'vue'
 import {useRouter} from 'vue-router'
 import {SvgIcon,sensorRequest,mapMode} from '../workspace.js'
-import {positions} from './pcd.js'
+import {positions,previewPoints} from './pcd.js'
 import {renderer} from '../renderers/mapRenderer.js'
 
 const dialog=useTemplateRef('dropDialog')
@@ -37,13 +37,14 @@ const pcd=computed(()=>viewMode.value&&(saved.value?.mode==='pcd'||saved.value?.
 const dataset=computed(()=>ui.bags.find(b=>b.name===ui.bag))
 const canStart=computed(()=>!ui.busy&&(ui.mode==='onboard'||!!dataset.value))
 const fixed=computed(()=>running.value&&ui.mode==='onboard'&&['capture','sync'].includes(ui.job.stage))
+const incoming=computed(()=>running.value&&!ui.job.frames&&ui.job.preview)
 const previewOnly=computed(()=>ui.grid&&(ui.grid.yaw||ui.grid.resolution<.025||ui.grid.resolution>.10||ui.grid.mode&&ui.grid.mode!=='trinary'))
 const retryable=computed(()=>own.value&&ui.job.phase==='error'&&ui.job.stage==='sync'&&ui.job.remote)
 const captureLabel=computed(()=>{
   const j=ui.job
-  if(!own.value)return '有线连接 · 机器人保留原件，分片写完后自动传到电脑。'
+  if(!own.value)return '有线连接 · 录制时回传配准点云，原件保留在机器人上。'
   if(j.phase==='error')return retryable.value?'重试只同步已有录包，不会重新录制。':''
-  if(j.stage==='capture')return j.parts?'已接收 '+j.parts+' 个分片 · '+(j.received/1048576).toFixed(1)+' MiB':'等待首个完整分片，短录包将在结束后同步。'
+  if(j.stage==='capture')return j.parts?'已接收 '+j.parts+' 个分片 · '+(j.received/1048576).toFixed(1)+' MiB':'机载录制中，等待首个录包分片。'
   if(j.stage==='sync')return j.part_count?'已校验 '+j.checked+' / '+j.part_count+' 个分片':'正在核对机载录包清单'
   return '录包已校验并保存到数据中心。'
 })
@@ -57,6 +58,7 @@ const message=computed(()=>{
 })
 const stats=computed(()=>{
   const d=data.value,{grid}=ui,rows=[]
+  if(incoming.value)rows.push(['scan','预览点数',fmt(incoming.value.length/16)])
   if(d?.timing){
     rows.push(['clock','点云最大间隔',d.timing.cloud.max_ms+' ms'],['clock','IMU 最大间隔',d.timing.imu.max_ms+' ms'],
       ['pulse','点云新增滞后',d.timing.cloud.lag_ms+' ms'])
@@ -92,6 +94,24 @@ function dimension(dim){
 }
 async function preview(){
   if(!visible)return
+  if(incoming.value){
+    const key='preview/'+ui.job.id
+    if(activeKey!==key){
+      activeKey=key;loaded='';ui.grid=null;ui.hasCloud=false;ui.pending=null
+      view.setGrid(null)
+      ui.dim=3
+      view.dimension(3)
+    }
+    if(loaded!==incoming.value){
+      const xyz=previewPoints(incoming.value)
+      if(xyz){
+        view.renderCloud(xyz)
+        loaded=incoming.value
+        ui.hasCloud=true
+      }
+    }
+    return
+  }
   const id=current()
   if(pcd.value&&ui.dim!==3)return dimension(3)
   if(viewMode.value&&saved.value?.hasCloud===false&&ui.dim!==2)return dimension(2)
@@ -199,8 +219,8 @@ const ready=computed(()=>own.value&&ui.job.phase==='ready')
 const status=computed(()=>viewMode.value?other.value?'建图任务':'':!own.value?'':fixed.value?
   ui.job.stage==='capture'?(ui.job.parts?'录制与同步中':'机载录制中'):'校验同步中':labels[ui.job.phase]||'')
 const empty=computed(()=>ui.grid||ui.hasCloud?'':ui.pending?'加载地图…':viewMode.value?'暂无地图':
-  fixed.value?'录包校验完成后显示地图':running.value?'正在融合点云…':
-  ui.mode==='onboard'?'录制后在此预览地图':'选择已有录包开始建图')
+  fixed.value?'等待机载配准点云…':running.value?'正在融合点云…':
+  ui.mode==='onboard'?'录制时在此查看机载点云':'选择已有录包开始建图')
 const dimensions=computed(()=>ui.grid?(ui.grid.width*ui.grid.resolution).toFixed(2)+' × '+
   (ui.grid.height*ui.grid.resolution).toFixed(2)+' m　·　'+ui.grid.resolution*100+' cm / 格':'')
 const exportUrl=computed(()=>'./maps/export?id='+encodeURIComponent(ui.choice))
@@ -227,7 +247,7 @@ onBeforeUnmount(()=>{
     </div>
     <span v-else>{{ planning ? '离线规划' : '地图查看' }}</span>
     <div class="ws-switch" id="dimensions" role="group" aria-label="地图维度">
-      <button data-dim="2" :aria-pressed="dim===2" @click="dimension(2)" :disabled="pcd">2D</button>
+      <button data-dim="2" :aria-pressed="dim===2" @click="dimension(2)" :disabled="pcd||!!incoming">2D</button>
       <button data-dim="3" :disabled="viewMode&&saved?.hasCloud===false" :aria-pressed="dim===3" @click="dimension(3)">3D</button>
     </div>
     <button id="backMap" @click="leavePlan" :hidden="!planning">返回地图</button>
@@ -235,7 +255,7 @@ onBeforeUnmount(()=>{
   <div ref="mapViewport" id="mapViewport">
     <canvas ref="mapGrid" id="mapGrid" :hidden="dim!==2" aria-label="二维栅格地图"></canvas>
     <div ref="mapCloud" id="mapCloud" :hidden="dim!==3"></div>
-    <div class="map-caption"><b id="mapCaption" v-text="viewMode?saved?.name||'':name.trim()||title"></b><span id="mapBadge" v-text="dim===2?'二维栅格':'三维点云'"></span></div>
+    <div class="map-caption"><b id="mapCaption" v-text="viewMode?saved?.name||'':name.trim()||title"></b><span id="mapBadge" v-text="incoming?'机载配准预览':dim===2?'二维栅格':'三维点云'"></span></div>
     <div id="mapEmpty" v-text="empty"></div>
     <div ref="mapScale" id="mapScale" v-text="scaleLabel"></div>
     <button id="mapCut" :hidden="dim!==3||!(grid||hasCloud)" :aria-pressed="cut" @click="cut=!cut" title="隐藏 1.6 米以上的点云">隐藏顶面</button>

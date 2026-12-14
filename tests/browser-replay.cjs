@@ -31,11 +31,13 @@ offlineBrowser({
   await p.click('#taskMode')
   await p.locator('#taskDesk').waitFor()
   await p.locator('#taskStart:enabled').waitFor()
-  task={phase:'recording',frames:6,imu:400,seconds:2,limit:10}
-  await p.locator('#taskStop').waitFor()
+  task={phase:'recording',frames:6,imu:400,seconds:2,limit:10,preview:'A'.repeat(16)}
+  await p.locator('#taskStop:enabled').waitFor()
+  await p.locator('.taskCloud canvas').waitFor()
   assert.equal(await p.innerText('#taskFrames'),'6')
   task={phase:'syncing',size:100,received:50}
   await p.locator('#taskProgress').waitFor()
+  assert.equal(await p.locator('.taskCloud').count(),0)
   assert.equal(await p.locator('#taskProgress').evaluate(node=>node.value),.5)
   await p.unroute(endpoint)
   const recording = () => p.waitForResponse(r => new URL(r.url()).pathname === prefix + '/replay',{timeout:45000})

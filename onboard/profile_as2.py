@@ -1,7 +1,9 @@
 """Bounded on-board benchmarks. Explicit read-only topic lists."""
 import argparse
+import base64
+import hashlib
 from collections import Counter
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext, suppress
 import struct
 import json
 import os
@@ -131,13 +133,55 @@ def sealed_parts(folder, index):
     return index
 
 
+@contextmanager
+def preview_worker(folder):
+    path = Path('logs') / (folder.name+'.xyz')
+    proc = None
+    try:
+        with path.with_suffix('.preview.log').open('xb') as log:
+            proc = subprocess.Popen([sys.executable,'-B',HERE/'preview.py',folder],
+                                    stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    except OSError as exc:
+        print('preview unavailable:', exc, file=sys.stderr)
+    try:
+        yield
+    finally:
+        if proc:
+            with suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGTERM)
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                pass
+            # The Python reader may exit before its FAST-LIO child.
+            with suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+            for file in (path, path.with_suffix('.xyz.tmp')):
+                with suppress(OSError):
+                    file.unlink()
+
+
+def snapshot(job):
+    try:
+        with (Path('logs') / (job+'.xyz')).open('rb') as f:
+            data = f.read(36865)
+    except OSError:
+        return None
+    if data and len(data)<=36864 and len(data)%12==0:
+        return hashlib.sha256(data).hexdigest(), data
+
+
 def profile(mode, seconds, label, command, split=False):
     published = 0
+    digest = None
+    stream = mode=='record' and os.environ.get('AS2_SPLIT_RECORD')=='1'
     output = Path('logs') / label
     rows = [sample(None)]
     if rows[0]['avail'] < 2*1024**2:
         raise RuntimeError('less than 2 GiB available')
-    with output.with_suffix('.log').open('x') as log:
+    preview = preview_worker(Path('recordings') / label) if stream else nullcontext()
+    with output.with_suffix('.log').open('x') as log, preview:
         child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                                  start_new_session=True) if command else None
         try:
@@ -150,6 +194,10 @@ def profile(mode, seconds, label, command, split=False):
                 rows.append(sample(child.pid if child else None))
                 if split:
                     published = sealed_parts(Path('recordings') / label, published)
+                if stream and (item := snapshot(label)) and item[0] != digest:
+                    digest, data = item
+                    with suppress(BrokenPipeError):
+                        print(json.dumps(dict(preview=base64.b64encode(data).decode(), sha=digest)), flush=True)
                 if rows[-1]['avail'] < 1536*1024 or shutil.disk_usage('.').free < 3*1024**3:
                     raise RuntimeError('resource limit reached')
         finally:

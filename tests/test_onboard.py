@@ -76,6 +76,74 @@ class OnboardTests(unittest.TestCase):
             path.write_bytes(b'PCD')
             replay.save_map(node, client, path)
 
+    def test_committed_batches_and_registered_xyz(self):
+        import sqlite3
+        import numpy as np
+        mod = load_slam()
+        with patch.dict(sys.modules, profile_as2=mod.profile_as2):
+            preview = load('onboard/preview.py')
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            batches = preview.batches(folder)
+            self.assertEqual(next(batches), [])
+            for i in range(2):
+                db = sqlite3.connect(folder/f'{folder.name}_{i}.db3')
+                try:
+                    db.executescript('CREATE TABLE messages(id INTEGER PRIMARY KEY,topic_id,data);'
+                                     'CREATE TABLE topics(id,name,type);'
+                                     'INSERT INTO topics VALUES(1,"cloud","PointCloud2");')
+                    db.execute('INSERT INTO messages VALUES(1,1,?)',(bytes([i]),))
+                    self.assertEqual(next(batches), [])
+                    db.commit()
+                    self.assertEqual(next(batches), [(1,'cloud','PointCloud2',bytes([i]))])
+                finally:
+                    db.close()
+            path = folder/'preview.xyz'
+            snap = preview.Snapshot(path)
+            fields = [SimpleNamespace(name=a,offset=j*4,datatype=7,count=1) for j,a in enumerate('xyz')]
+            msg = SimpleNamespace(width=3,height=1,row_step=48,point_step=16,fields=fields,is_bigendian=False)
+            for i in range(2):
+                snap.next = 0
+                msg.data = np.array([[1,2,3,11],[np.nan,0,0,0],[4+i,5,6,22]],dtype='<f4').tobytes()
+                snap.receive(msg)
+            self.assertEqual(np.fromfile(path,'<f4').tolist(),[1,2,3,4,5,6,5,5,6])
+
+    def test_wireless_preview_is_verified_and_keeps_stop_available(self):
+        import base64
+        import hashlib
+        board = load_slam()
+        mod = load('web/as2_slam.py')
+        conn = Mock(is_connected=True, source='wifi')
+        with patch.object(mod, 'Thread'):
+            session = mod.SlamSession(conn, 'wifi', lambda: False)
+        self.addCleanup(session.close)
+        job = 'record-0123456789ab'
+        with TemporaryDirectory() as tmp:
+            board.LATEST = Path(tmp)/'latest.json'
+            adapter = board.Adapter(lambda text: session.receive(dict(data=text)))
+        adapter.job = job
+        def send(topic, cmd):
+            self.assertEqual(session.action('status')['phase'],'recording')
+            adapter.command(cmd)
+            for _ in range(6):
+                adapter.tick()
+        conn.publish.side_effect = send
+        raw = bytes(6*6144)
+        sha = hashlib.sha256(raw).hexdigest()
+        with patch.object(adapter,'state',side_effect=lambda:dict(job=job, phase='recording')), \
+                patch.object(board.profile_as2,'snapshot',return_value=(sha,raw)):
+            adapter.report()
+            adapter.snapshots[sha] = b'x'*len(raw)
+            session.preview(session.last[1])
+            self.assertNotIn('preview',session.action('status'))
+            adapter.report(True)
+            session.preview(session.last[1])
+            self.assertEqual(base64.b64decode(session.action('status')['preview']),raw)
+            job = 'record-ffffffffffff'
+            adapter.report(True)
+            self.assertNotIn('preview',session.action('status'))
+            self.assertEqual(session.action('stop')['phase'],'closing')
+
     def test_map_transfer_uses_only_current_pcd_and_retries_at_block(self):
         import numpy as np
         mod = load_slam()
@@ -339,7 +407,7 @@ class DeploymentTests(unittest.TestCase):
         activate = terminal.call_args.args[0]
         self.assertIn('command -v systemctl', preflight)
         self.assertIn('sha256sum -c', verify)
-        for name in ('activate-slam.sh', 'as2-onboard.service', 'env.sh', 'slam.py', 'sensors.yaml', 'replay.py'):
+        for name in ('activate-slam.sh', 'as2-onboard.service', 'env.sh', 'slam.py', 'sensors.yaml', 'replay.py', 'preview.py'):
             self.assertIn('  '+name+'\n', verify)
         self.assertIn('bash activate-slam.sh', activate)
 
