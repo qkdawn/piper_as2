@@ -8,7 +8,7 @@ import threading
 from .assets import ROOT
 
 PYTHON = ROOT / ".venv-sim" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-SETUP = "请按 docs/development-progress.md 准备 .venv-sim 和模型资源"
+SETUP = "请按 docs/testing.md 准备 .venv-sim 和模型资源"
 
 
 def _read(stream, replies):
