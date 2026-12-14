@@ -5,6 +5,7 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     "numpy>=2,<3",
     "unitree-sdk2py",
+    "httpx==0.29.0",
     "starlette==1.7.0",
     "uvicorn==0.54.0",
 ]

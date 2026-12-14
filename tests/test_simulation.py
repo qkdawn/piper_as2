@@ -13,6 +13,7 @@ from simulation.manager import PYTHON, Simulation
 class TestWorker(LoopbackCase):
     def test_unavailable(self):
         sim = Simulation(Path("missing/python.exe"))
+        self.assertEqual(sim.health()["status"], "unavailable")
         self.assertEqual(sim.request("start")[0], 503)
         self.assertFalse(sim.request("state")[1]["valid"])
         sim.close()
@@ -65,9 +66,11 @@ class TestWorker(LoopbackCase):
         second = server.simulation.process
         second.kill()
         second.wait(timeout=3)
+        self.assertEqual(server.simulation.health()["status"], "failed")
         self.assertFalse(call(expect=503)["valid"])
         self.assertIsNone(server.session.conn)
         call("start")
+        self.assertEqual(server.simulation.health()["status"], "running")
         third = server.simulation.process
         server.simulation.close()
         self.assertIsNotNone(third.poll())

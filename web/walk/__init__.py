@@ -4,11 +4,16 @@ import json
 from pathlib import Path
 
 from as2_page import VUE
+from file_digest import sha256
 
 ROOT = Path(__file__).resolve().parent
 MAP = ROOT.parents[1] / ".cache/as2-nav-walk"
 JS = "text/javascript; charset=utf-8"
-FILES = {"index.html": "text/html; charset=utf-8", "style.css": "text/css"}
+FILES = {
+    "index.html": (ROOT / "index.html", "text/html; charset=utf-8"),
+    "style.css": (ROOT / "style.css", "text/css"),
+    "vue.js": (VUE["/vue.js"][0], JS),
+}
 
 
 def read_map(folder=MAP, *, max_cells=100000):
@@ -40,7 +45,8 @@ def page_data(folder=MAP):
     grid = read_map(folder)
     try:
         report = json.loads((folder/"relocalization.json").read_bytes())
-        ref = hashlib.sha256((folder/"map.ply").read_bytes()).hexdigest()
+        with (folder / "map.ply").open("rb") as stream:
+            ref = sha256(stream)
         if (report["grid"] != grid["version"] or report["reference"] != ref
                 or not report["offline_only"] or len(report["matches"]) < 9):
             return grid
@@ -56,26 +62,52 @@ def page_data(folder=MAP):
     return grid
 
 
+def data():
+    try:
+        return 200, JS, ("window.walkMap=" + json.dumps(page_data(), allow_nan=False) + ";").encode()
+    except (OSError, ValueError, KeyError, TypeError):
+        return 422, JS, b""
+
+
+def ui():
+    return 200, JS, (ROOT.parents[1]/".cache/walk.js").read_bytes() + (ROOT/"ui.js").read_bytes()
+
+
+def planner():
+    lib = ROOT.parents[1] / ".cache/sensors/assets/node_modules/ngraph.path"
+    if not (lib / "LICENSE").is_file():
+        return 503, JS, b"// Run python script/setup-dds.py"
+    license = b"/*\n" + (lib/"LICENSE").read_bytes() + b"\n*/\n"
+    return 200, JS, license + (lib/"dist/ngraph.path.umd.js").read_bytes() + b"\n" + (ROOT/"planner.js").read_bytes()
+
+
+SCRIPTS = {"data.js": data, "ui.js": ui, "planner.js": planner}
+
+
 def asset(path):
     name = "index.html" if path in ("/walk", "/walk/") else path.removeprefix("/walk/")
-    if name == "data.js":
-        try:
-            return 200, JS, ("window.walkMap=" + json.dumps(page_data(), allow_nan=False) + ";").encode()
-        except (OSError, ValueError, KeyError, TypeError):
-            return 422, JS, b""
-    if name == "vue.js":
-        return 200, JS, VUE["/vue.js"][0].read_bytes()
-    if name == "ui.js":
-        return 200, JS, (ROOT.parents[1]/".cache/walk.js").read_bytes() + (ROOT/name).read_bytes()
-    if name == "planner.js":
-        lib = ROOT.parents[1] / ".cache/sensors/assets/node_modules/ngraph.path"
-        if not (lib / "LICENSE").is_file():
-            return 503, JS, b"// Run python script/setup-dds.py"
-        license = b"/*\n" + (lib/"LICENSE").read_bytes() + b"\n*/\n"
-        return 200, JS, license + (lib/"dist/ngraph.path.umd.js").read_bytes() + b"\n" + (ROOT/name).read_bytes()
     if name in FILES:
-        return 200, FILES[name], (ROOT / name).read_bytes()
-    return 404, "text/plain", b"Not found"
+        file, mime = FILES[name]
+        return 200, mime, file.read_bytes()
+    return SCRIPTS[name]() if name in SCRIPTS else (404, "text/plain", b"Not found")
+
+
+def routes(prefix=""):
+    from starlette.responses import FileResponse, Response
+    from starlette.routing import Route
+
+    base = prefix + "/walk"
+    index = FILES["index.html"]
+    files = {base: index, base + "/": index, **{base + "/" + k: v for k, v in FILES.items()}}
+    def static(request):
+        file, mime = files[request.url.path]
+        return FileResponse(file, media_type=mime)
+
+    def script(request):
+        status, mime, body = SCRIPTS[request.url.path.rsplit("/", 1)[1]]()
+        return Response(body, status, media_type=mime)
+
+    return [*(Route(path, static) for path in files), *(Route(base + "/" + k, script) for k in SCRIPTS)]
 
 
 def export(target):

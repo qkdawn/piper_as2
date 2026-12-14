@@ -1,6 +1,6 @@
 """Sensor allowlist. Import official IDL only in the isolated DDS worker."""
 
-from pathlib import Path
+from runtime_config import ROOT as root
 import sys
 from importlib.metadata import version
 from cyclonedds.idl import make_idl_struct, annotations, types
@@ -8,7 +8,6 @@ from rosbags.typesys import Stores, get_typestore
 
 if version("cyclonedds") != "0.10.2":
     raise RuntimeError("Use the validated Python 3.10 / CycloneDDS 0.10.2 environment")
-root = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(root / ".cache/sdk2py"))
 from unitree_sdk2py.idl import unitree_go, unitree_hg, sensor_msgs, std_msgs, geometry_msgs, nav_msgs
 

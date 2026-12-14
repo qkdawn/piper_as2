@@ -1,16 +1,16 @@
 """Shared layout for the onboard controls and the local test dashboard."""
 
-from pathlib import Path
+from runtime_config import ROOT, SENSOR_CACHE
 
 
-WEB_DIR = Path(__file__).resolve().parent
+WEB_DIR = ROOT / "web"
 PAGE = "/before/arm-test/python"
 POINTCLOUD_PAGE = "/pointcloud"
 POINTCLOUD_VIEWER = "/pointcloud/viewer"
 CAMERA_PAGE = "/camera"
 HTML = "text/html; charset=utf-8"
 JAVASCRIPT = "text/javascript; charset=utf-8"
-UI_ASSETS = WEB_DIR.parent / ".cache/sensors/assets"
+UI_ASSETS = SENSOR_CACHE / "assets"
 VUE = {"/vue.js": (UI_ASSETS / "node_modules/vue/dist/vue.runtime.global.prod.js", JAVASCRIPT)}
 VIEWS = {"/views.js": (WEB_DIR.parent / ".cache/views.js", JAVASCRIPT)}
 ASSETS = {

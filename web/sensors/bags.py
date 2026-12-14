@@ -5,6 +5,8 @@ import os
 import re
 import sqlite3
 
+from runtime_config import ROOT
+
 BAG = r"(?:as2-\d{8}T\d{6}-\d{6}Z|record-[0-9a-f]{12}|rosbag2_[\w.-]+)"
 
 
@@ -47,7 +49,7 @@ def data_root(repo):
     return Path(configured).resolve() if configured else repo / "sensor-recordings"
 
 
-DATA = data_root(Path(__file__).resolve().parents[2])
+DATA = data_root(ROOT)
 
 
 def valid_dataset(name):
