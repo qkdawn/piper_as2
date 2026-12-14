@@ -41,6 +41,14 @@ def browser_tests(run_navigation):
         subprocess.run(["wsl.exe", "-d", "AS2-ROS2", "--exec", "bash", "ros2_ws/run-offline.sh",
                         "mission", "--demo", "--rebuild"], cwd=ROOT, stdout=subprocess.DEVNULL,
                        check=True, timeout=300)
+    from lab.mission import MissionRunner
+    mission = MissionRunner(demo.parent)
+    for name in ("seed.json", "demo.json"):
+        try:
+            mission.artifact(name)
+        except (OSError, ValueError, KeyError) as error:
+            raise SystemExit(f"Navigation replay requires matching {name}, room.yaml and room.pgm "
+                             f"in {demo.parent}: {error}") from error
     with make_server(0) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
