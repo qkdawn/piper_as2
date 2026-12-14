@@ -9,7 +9,7 @@ import shutil
 import sqlite3
 import time
 import zlib
-from sensors.bags import BAG, bag_files, data_root
+from sensors.bags import BAG, data_root
 
 BASE = Path(__file__).resolve().parents[1]
 HOME = Path(os.environ.get("AS2_RESOURCE_HOME", BASE / "as2-data")).resolve()

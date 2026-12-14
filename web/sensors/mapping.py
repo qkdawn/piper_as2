@@ -12,7 +12,8 @@ from .cloud import cloud_values
 from .collector import LASER_IMU
 from .local_map import transform, icp, voxel, pcl, level_basis
 from .record import DATA
-from resource_store import BAG, find, bag_files, BASE
+from resource_store import find, BASE
+from .bags import BAG, bag_files
 from .schema import CLOUD, ROBOT, decode, ros_name
 
 
