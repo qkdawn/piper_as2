@@ -8,6 +8,7 @@ offlineBrowser({
 }, async (p, base) => {
   const prefix = process.argv[3] || ""
   base += prefix
+  await p.route('**/live/status',route=>route.fulfill({json:{connected:false}}))
   let task={phase:'idle'}
   await p.route('**/slam',route=>route.fulfill({json:task}))
   if(prefix)await testMappingChannel(p,base)
@@ -194,6 +195,7 @@ offlineBrowser({
     await p.click('#analysisTabs button:nth-child(3)')
     assert.equal(await p.innerText('#scanTime'),frame)
   }
+  await p.setViewportSize({width:1360,height:840})
   await p.goto(base+'/')
   await p.click('.rail [data-page=map]')
   await p.click('[data-mode=offline]')

@@ -36,6 +36,13 @@ run({port:process.argv[2], allow:method => method === 'GET'}, async (page, base)
     const get = window.fetch
     window.fetch = (url, options) => {
       if (options?.method !== 'POST') return get(url, options)
+      if (url === './slam') {
+        const {action} = JSON.parse(options.body)
+        if (action === 'start') trace.recording = true
+        if (action === 'stop') trace.recording = false
+        return Promise.resolve(Response.json(trace.recording ?
+          {phase:'recording',preview:'A'.repeat(trace.armed ? 32 : 16)} : {phase:'idle'}))
+      }
       const lease = options.headers['X-AS2-Lease']
       const payload = JSON.parse(options.body || '{}')
       if (url !== '/live/status') trace.actions.push([url,payload.phase,lease])
@@ -85,6 +92,23 @@ run({port:process.argv[2], allow:method => method === 'GET'}, async (page, base)
   await page.click('#connect')
   await page.waitForSelector('#consent:enabled')
   assert.deepEqual(await page.evaluate(() => [trace.opened, trace.closed, trace.armed]), [2,1,false])
+  await page.click('.rail [data-page=collect]')
+  await page.click('#taskStart:enabled')
+  await page.waitForSelector('.taskCloud canvas')
+  await page.check('.captureMotion input:enabled')
+  await page.click('.motionAccess')
+  await page.waitForSelector('.motionKeys [data-command=forward]:enabled')
+  await page.keyboard.press('1')
+  await page.keyboard.down('w')
+  await page.waitForFunction(() => trace.actions.filter(([,phase]) => phase === 'start').length === 2)
+  await page.getByText('回传中 · 2 点').waitFor()
+  assert.equal(await page.isDisabled('#browserLink'), true)
+  await page.keyboard.up('w')
+  await page.waitForFunction(() => trace.actions.filter(([,phase]) => phase === 'stop').length === 2)
+  await page.click('#taskStop')
+  await page.waitForSelector('#taskStart:enabled')
+  await page.click('.rail [href="/real"]')
+  await page.waitForFunction(() => !trace.armed)
   await page.click('#disconnect')
   await page.waitForSelector('#connect:enabled')
   assert.equal(await page.evaluate(() => trace.closed), 2)

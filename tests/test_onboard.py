@@ -116,7 +116,9 @@ class OnboardTests(unittest.TestCase):
         mod = load('web/as2_slam.py')
         conn = Mock(is_connected=True, source='wifi')
         with patch.object(mod, 'Thread'):
-            session = mod.SlamSession(conn, 'wifi', lambda: False)
+            session = mod.SlamSession(conn, 'wifi', lambda: True)
+        with self.assertRaisesRegex(ValueError, '暂停同步'):
+            session.send('read/full-map/0')
         self.addCleanup(session.close)
         job = 'record-0123456789ab'
         with TemporaryDirectory() as tmp:

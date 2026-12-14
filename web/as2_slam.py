@@ -1,7 +1,6 @@
 """Receive the Orin adapter's latest native PCD on an existing AS2 session."""
 import base64
 import hashlib
-from io import BytesIO
 import json
 import re
 from threading import Condition, Event, Thread
@@ -147,12 +146,12 @@ class SlamSession:
                 if (pending := self.pending) and state.get("phase") != pending[0]:
                     self.pending = None
 
-    def send(self, command):
+    def send(self, command, *, preview=False):
         if self.closed.is_set() or not self.conn or not self.conn.is_connected:
             raise ValueError("真机已断开")
         if self.conn.source != self.wifi:
             raise ValueError("请通过 Wi-Fi 连接真机后再同步")
-        if command.startswith("read/") and self.motion_busy():
+        if command.startswith("read/") and not preview and self.motion_busy():
             raise ValueError("真机控制占用中，暂停同步")
         self.conn.publish("rt/uslam/client_command", "as2map/" + command)
 
@@ -177,13 +176,17 @@ class SlamSession:
         transfer = MapTransfer(state["preview"])
         if transfer.size != transfer.points*12 or transfer.count > 6 or self.snapshot[:2] == (job,transfer.sha):
             return
-        digest = hashlib.sha256()
-        output = BytesIO()
+        # One bounded window per poll, even while walking. Drop incomplete
+        # previews instead of retrying on the shared control connection.
         self.preview_transfer = transfer
         try:
-            transfer._receive_windows(self.send, output, digest, .45)
-            if digest.hexdigest() == transfer.sha and self.last[1].get("job") == job:
-                self.snapshot = job, transfer.sha, base64.b64encode(output.getvalue()).decode()
+            self.send(f"read/{transfer.sha}/0", preview=True)
+            with transfer.changed:
+                if not transfer.changed.wait_for(lambda: len(transfer.parts) == transfer.count, .45):
+                    return
+                raw = b"".join(transfer.parts[i] for i in range(transfer.count))
+            if hashlib.sha256(raw).hexdigest() == transfer.sha and self.last[1].get("job") == job:
+                self.snapshot = job, transfer.sha, base64.b64encode(raw).decode()
         finally:
             self.preview_transfer = None
 
@@ -194,7 +197,7 @@ class SlamSession:
                 self.issue = ""
                 stamp, state = self.last
                 if (monotonic()-stamp < 8 and state.get("phase") == "recording" and state.get("preview")
-                        and not self.pending and not self.motion_busy()):
+                        and not self.pending):
                     try:
                         self.preview(state)
                     except (OSError, ValueError, KeyError, TypeError, RuntimeError):

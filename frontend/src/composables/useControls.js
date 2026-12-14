@@ -3,7 +3,7 @@ import {useEventListener} from '@vueuse/core'
 import {useShortcuts} from './useShortcuts'
 import {useSticks} from './useSticks'
 
-export function useControls(live, config) {
+export function useControls(live, config, {movementOnly = false} = {}) {
   const keyRows = [
     ['Escape', ...'1234567890'.split('').map(key => `Digit${key}`), 'Minus', 'Equal', 'Backspace'],
     ['Tab', ...'QWERTYUIOP'.split('').map(key => `Key${key}`), 'BracketLeft', 'BracketRight', 'Backslash'],
@@ -591,9 +591,12 @@ export function useControls(live, config) {
       if (shortcuts?.editing) return shortcuts.cancel()
       if (live && escapeAction().kind === 'exit' && (event.isComposing || event.ctrlKey || event.altKey ||
         event.metaKey || event.shiftKey || event.target.closest?.('input,select,textarea,[contenteditable="true"]'))) return
-      handleEscape()
+      if (movementOnly) stopWalking()
+      else handleEscape()
       return
     }
+    if (movementOnly && event.code !== 'Space' &&
+        (event.shiftKey || !jogCommands.has(keyButton(event.code)?.command))) return
     if (shortcuts?.editing) return
     if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey
         || event.target.closest?.('input, select, textarea, [contenteditable]:not([contenteditable="false"])')) return
