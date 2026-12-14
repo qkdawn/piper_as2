@@ -10,3 +10,4 @@ pillow==12.3.0
 ruamel.yaml==0.19.1
 plyfile==1.1.3
 pypcd4==1.5.1
+websockets==16.1.1

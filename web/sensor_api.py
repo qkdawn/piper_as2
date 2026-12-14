@@ -1,11 +1,11 @@
 """Explicit dashboard routes to the isolated data runtime and the browser-owned Orin session."""
-from typing import Literal
+from slam_events import SlamCommand
 
 import httpx
 from as2_platform import SENSORS
 from fastapi import APIRouter, Depends, HTTPException, Request
 from local_http import json_body
-from pydantic import BaseModel, JsonValue, TypeAdapter
+from pydantic import JsonValue, TypeAdapter
 from starlette.responses import StreamingResponse
 
 router = APIRouter(prefix=SENSORS)
@@ -14,10 +14,6 @@ SENSOR_READS = ("/resources", "/resources/tasks", "/resources/download", "/simul
                 "/task-status", "/lowstate", "/state", "/cloud", "/replay", "/replay-cloud", "/library", "/library/preview",
                 "/maps/list", "/maps/status", "/maps/grid", "/maps/cloud", "/maps/export")
 SENSOR_WRITES = ("/resources", "/start", "/stop", "/select", "/record", "/finish", "/maps/action")
-
-
-class SlamCommand(BaseModel):
-    action: Literal["start", "stop", "sync", "status"]
 
 
 sensor_body = TypeAdapter(dict[str, JsonValue])
@@ -39,7 +35,7 @@ class SensorStream(StreamingResponse):
             await self.upstream.aclose()
 
 
-async def forward(request: Request, data=None):
+async def forward(request: Request, data=None, *, upload=False):
     server = request.app.state.server
     if server.worker and not server.worker.running:
         raise HTTPException(503, "采集服务不可用，请检查本机数据服务")
@@ -49,7 +45,7 @@ async def forward(request: Request, data=None):
     client = request.app.state.client
     try:
         headers = {"Origin": origin}
-        if path == "/resources/upload":
+        if upload:
             headers["Content-Length"] = request.headers["content-length"]
             outgoing = client.build_request("POST", url, content=request.stream(), headers=headers, timeout=60)
         else:
@@ -64,7 +60,7 @@ async def forward(request: Request, data=None):
 
 @router.post("/resources/upload")
 async def upload(request: Request):
-    return await forward(request)
+    return await forward(request, upload=True)
 
 
 async def read_sensor(request: Request):

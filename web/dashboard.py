@@ -1,5 +1,7 @@
 """AS2 keyboard console. Simulation and live traffic use distinct URL namespaces."""
 import argparse
+import anyio
+from slam_events import receive_events
 from as2_shortcuts import KEYS
 from as2_platform import SENSORS, SENSOR_FILES, recent_recordings
 import walk
@@ -100,7 +102,12 @@ class Dashboard(Console):
             app.state.client = client
             if self.worker:
                 await self.worker.start(client)
-            yield
+            async with anyio.create_task_group() as tasks:
+                tasks.start_soon(receive_events, self)
+                try:
+                    yield
+                finally:
+                    tasks.cancel_scope.cancel()
 
     def configure(self, ip, source, sensor_port, sensor_args):
         self.default_ip, self.source = ip, source
