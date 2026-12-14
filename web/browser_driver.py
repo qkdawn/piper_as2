@@ -29,6 +29,7 @@ class BrowserConnection(RobotConnection):
         self._loop = runtime.background_loop()
         self._dc = BrowserChannel(self._send)
         self._outbox = []
+        self.wireless_frame = None
         self._move = None
 
     @property
@@ -75,6 +76,8 @@ class BrowserConnection(RobotConnection):
             raise ConnectionError("Browser command expired")
         if move and now - move[0] <= 0.1:
             pending.append(move)
+        if self.wireless_frame and (frame := self.wireless_frame()):
+            pending.append((now, frame))
         return [frame for _, frame in pending] if self.is_connected else []
 
     def close(self):
@@ -86,6 +89,7 @@ class BrowserConnection(RobotConnection):
         # Finish behind already scheduled SDK unsubscribes, never replay queued commands.
         self._dc.channel.readyState = "closed"
         self._outbox.clear()
+        self.wireless_frame = None
         self._move = None
         pub = self._dc.pub_sub
         pub.connection_lost_reason = "Browser disconnected"

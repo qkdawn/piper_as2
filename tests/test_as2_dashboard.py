@@ -74,6 +74,51 @@ class DashboardTest(LoopbackCase):
         self.frame()
         self.lease = self.request("/live/enable", {})["lease"]
 
+    def test_linear_velocity_ramp_and_reversal(self):
+        control = self.control
+        jog = Mock(profile="fine", direction="forward", renewable=True)
+        samples = []
+        for tick in range(12):
+            if tick == 4:
+                jog.direction = "back"
+            now = tick * .05
+            control._velocity = control._ramp_velocity(jog, now)
+            control._last_move = (jog, now)
+            samples.append(round(control._velocity[0], 3))
+        self.assertEqual(samples, [.03, .06, .09, .12, .09, .06, .03, 0, -.03, -.06, -.09, -.12])
+
+    def test_wireless_axes_exclusive_expiring_and_neutral(self):
+        body = dict(token="native-axes", revision=0, axes=[.1, -.2, .3, -.4])
+        self.request("/live/wireless", body, expected=403)
+        self.enable()
+        for axes in ([0, 1], [0, 0, 0, 1.01], [0, 0, False, 0]):
+            self.request("/live/wireless", dict(body, axes=axes), expected=400)
+        self.request("/live/wireless", body)
+        self.assertEqual(self.control.wireless_frame(), {
+            "type": "msg", "topic": "rt/wirelesscontroller",
+            "data": dict(lx=.1, ly=-.2, rx=.3, ry=-.4)})
+        self.assertIsNone(self.control.wireless_frame())
+        self.request("/live/steer", dict(token=body["token"], revision=1, direction="left"), expected=409)
+        update = dict(body, revision=1, axes=[0, 0, .25, 0])
+        self.request("/live/wireless", update)
+        self.request("/live/wireless", update, expected=409)
+        self.control._next_wireless = 0
+        self.assertEqual(self.control.wireless_frame()["data"]["rx"], .25)
+        self.jog_forward("stop", body["token"])
+        self.request("/live/wireless", body, expected=409)
+        for _ in range(4):
+            self.control._next_wireless = 0
+            self.assertFalse(any(self.control.wireless_frame()["data"].values()))
+        self.assertIsNone(self.control.wireless_frame())
+        self.sport.Move.assert_not_called()
+        self.sport.Euler.assert_not_called()
+
+    def test_wireless_watchdog_stops_without_browser_renewal(self):
+        self.enable()
+        self.request("/live/wireless", dict(token="lost-input", revision=0, axes=[0, .4, 0, 0]))
+        self.wait_for_stop()
+        self.assertFalse(any(self.control.wireless_frame()["data"].values()))
+
     def test_workbench_routes_load_one_local_module(self):
         index = self.request("/").decode()
         entry, = re.findall(r'<script type="module"[^>]+src="(/assets/[^"]+.js)"', index)
@@ -686,7 +731,7 @@ class DashboardTest(LoopbackCase):
         self.sport.Move.assert_not_called()
         loop.call_soon_threadsafe.assert_called_once()
         loop.call_soon_threadsafe.call_args.args[0]()
-        self.sport.Move.assert_called_once_with(.12, 0, .25)
+        self.sport.Move.assert_called_once_with(.03, 0, .0625)
         timing = self.control.snapshot()["timing"]
         self.assertGreaterEqual(timing["move_merged"], 3)
         self.assertIsNotNone(timing["move_wait_ms"])
@@ -717,7 +762,9 @@ class DashboardTest(LoopbackCase):
         self.jog_forward("stop", token)
         self.assertTrue(transport.on_loop)
         while transport.sent:
-            self.assertEqual(transport.parameters(self, 1008), {"x": 0, "y": -.08, "z": 0})
+            actual = transport.parameters(self, 1008)
+            self.assertEqual((actual["x"], actual["z"]), (0, 0))
+            self.assertTrue(-.08 <= actual["y"] < 0)
         self.assertGreaterEqual(control.snapshot()["timing"]["move_merged"], 1)
 
     def test_stale_sport_feedback_cancels_callback_already_in_sdk_loop(self):

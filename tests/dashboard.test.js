@@ -204,9 +204,9 @@ async function enabledPanel(data = {}, sticks = null) {
   return panel
 }
 
-test('driving sticks use one leased jog, steer it, and stop on pointer release', async () => {
+test('dual sticks share a leased four-axis stream and stop on final release', async () => {
   const sticks = {}
-  const {el,calls,fire} = await setup({allowed:['forward','left','turn-left','stop']},{sticks})
+  const {el,calls,fire,runTimers} = await setup({allowed:['forward','left','turn-left','stop']},{sticks})
   assert.equal(el('stick-toggle').disabled,true)
   await enableControl(el)
   el('stick-toggle').click()
@@ -218,14 +218,17 @@ test('driving sticks use one leased jog, steer it, and stop on pointer release',
   await tick()
   fire('keydown','KeyZ')
   dispatch(right, 'pointerdown', {...event,pointerId:2})
-  await tick()
+  await runTimers(50)
   dispatch(right, 'pointerup', {pointerId:2})
-  await tick()
+  await runTimers(50)
   dispatch(left, 'pointerup', event)
   await tick()
-  const sent = calls.filter(c=>c.url.includes('jog/') || c.url.endsWith('/steer'))
-  assert.deepEqual(sent.map(c=>c.url),['/live/api/jog/forward+left','/live/steer','/live/steer','/live/api/jog/stop'])
-  assert.equal(sent[1].body.direction,'forward+left+turn-left')
+  const sent = calls.filter(c=>c.url.includes('jog/') || c.url.endsWith('/wireless'))
+  assert.deepEqual(sent.map(c=>c.url),['/live/wireless','/live/wireless','/live/wireless','/live/api/jog/stop'])
+  const v = 1 / Math.sqrt(2)
+  assert.deepEqual(sent.slice(0,3).map(c=>c.body.revision),[0,1,2])
+  assert.deepEqual(sent[1].body.axes,[-v,v,-v,v])
+  assert.deepEqual(sent[2].body.axes,[-v,v,0,0])
   assert.equal(sent[3].body.phase,'stop')
   assert.equal(new Set(sent.map(c=>c.body.token)).size,1)
   assert.ok(sent.every(c=>c.options.headers['X-AS2-Lease']==='test-key'))
@@ -244,12 +247,12 @@ test('live gamepad must be enabled at neutral and cannot resume after a disconne
   pad.axes[1] = -.8
   sticks.frame()
   await tick()
-  assert.deepEqual(jogPhases(calls),['start'])
+  assert.equal(calls.filter(c=>c.url==='/live/wireless').length,1)
   pad.connected = false
   await fire('gamepaddisconnected')
   pad.connected = true
   fire('gamepadconnected')
-  assert.deepEqual(jogPhases(calls),['start','stop'])
+  assert.deepEqual(jogPhases(calls),['stop'])
   assert.equal(sticks.frame,null)
 })
 
@@ -542,13 +545,13 @@ test('V remaps WASD to pitch and yaw, keeps combinations, and blocks all driving
   await tick()
   assert.equal(el('device-controls').dataset.mode,'pose')
   await advance()
-  assert.deepEqual(commands().at(-1),[-1.5,.5])
+  assert.deepEqual(commands().at(-1),[-2,1])
   await up('KeyW','KeyA')
   await advance(20)
   assert.deepEqual(commands().at(-1),[0,0])
   await down('KeyD', 'KeyS')
   await advance()
-  assert.deepEqual(commands().at(-1),[.5,-1.5])
+  assert.deepEqual(commands().at(-1),[1,-2])
   await up('KeyD','KeyS')
   await advance(20)
   assert.deepEqual(commands().at(-1),[0,0])
@@ -596,7 +599,7 @@ function checkRamp(samples, from, to, step) {
   assert.ok(samples.length > 4)
   for (const value of samples) {
     const change = (value - from) * Math.sign(to - from)
-    assert.ok(change > 0 && change <= step + 1e-9, JSON.stringify(samples))
+    assert.ok(Math.abs(change - Math.min(step, Math.abs(to-from))) < 1e-9, JSON.stringify(samples))
     from = value
   }
   assert.equal(from, to)
@@ -623,36 +626,31 @@ for (const [profile, limit, step] of [['fine',8,.4], ['normal',12,1], ['brisk',1
   })
 }
 
-test('gamepad preserves fractional travel, ignores drift and reverses without a jump', async () => {
-  const pad = {index:1,mapping:'standard',connected:true,axes:[0,0,0,-.5]}
+test('native axes ignore gamepad drift and retain fractional travel independently of keyboard mode', async () => {
+  const pad = {index:0,mapping:'standard',connected:true,axes:[0,0,0,-.5]}
   const sticks = {pads:[pad]}
-  const {el, commands, down, advance} = await attitudePanel(sticks)
+  const {el, calls, commands, down, runTimers} = await attitudePanel(sticks)
   await down('KeyV')
   el('pad-toggle').click()
   const move = y => {pad.axes[3]=y;sticks.frame()}
-  move(-.12) // not yet centered
+  const samples = () => calls.filter(c=>c.url==='/live/wireless').map(c=>c.body.axes.map(v=>Number(v.toFixed(8))))
+  move(-.12)
   move(.06)
-  assert.deepEqual(commands(),[])
+  assert.deepEqual(samples(),[])
   move(-.31)
   await tick()
-  await advance(25)
-  assert.deepEqual(commands().at(-1),[-3,0])
-  move(-.54)
-  await advance(25)
-  assert.deepEqual(commands().at(-1),[-6,0])
-  const held = commands().length
   move(.54)
-  await advance(30)
-  checkRamp(commands().slice(held).map(c=>c[0]),-6,6,1)
+  await runTimers(50)
+  assert.deepEqual(samples(),[[0,0,0,.25],[0,0,0,-.5]])
   move(0)
-  await advance(25)
-  assert.deepEqual(commands().at(-1),[0,0])
+  await tick()
+  assert.deepEqual(jogPhases(calls),['stop'])
+  assert.deepEqual(commands(),[])
 })
 
-test('screen stick uses both axes proportionally and coalesces samples during a delayed reply', async () => {
+test('screen stick coalesces samples during a delayed reply, including small deflections', async () => {
   const sticks = {}
-  const {el, commands, down, advance, window} = await attitudePanel(sticks)
-  await down('KeyV')
+  const {el, calls, runTimers, window} = await attitudePanel(sticks)
   el('stick-toggle').click()
   await tick()
   const right = sticks.nodes[1]
@@ -661,19 +659,18 @@ test('screen stick uses both axes proportionally and coalesces samples during a 
   let reply
   const gate = new Promise(resolve=>{reply=resolve})
   window.fetch = async (...args) => {const response = await fetch(...args);await gate;return response}
-  move('pointerdown',0,-1)
+  move('pointerdown',0,-.125)
   move('pointermove',-1,0)
   move('pointermove',.5,-.25)
-  await advance(5)
-  assert.deepEqual(commands(),[[-.5,0]])
+  await runTimers(50)
+  const samples = () => calls.filter(c=>c.url==='/live/wireless').map(c=>c.body.axes.map(v=>Number(v.toFixed(8))))
+  assert.deepEqual(samples(),[[0,0,0,.125]])
   reply()
   await tick()
-  await advance(30)
-  assert.ok(commands().every(([p,y])=>p>=-3 && y<=0))
-  assert.deepEqual(commands().at(-1),[-3,-6])
+  await runTimers(50)
+  assert.deepEqual(samples().at(-1),[0,0,.5,.25])
   move('pointerup',0,0)
-  await advance(30)
-  assert.deepEqual(commands().at(-1),[0,0])
+  assert.deepEqual(jogPhases(calls),['stop'])
 })
 
 test('pressing again during return retargets from the last angle, with no queued zero', async () => {
@@ -686,7 +683,7 @@ test('pressing again during return retargets from the last angle, with no queued
   assert.ok(partial < 0 && partial > -12)
   await down('KeyJ')
   await advance(1)
-  assert.equal(commands().at(-1)[0],partial - .5)
+  assert.equal(commands().at(-1)[0],partial - 1)
   await advance(25)
   assert.ok(commands().every(([pitch])=>pitch<0))
   assert.deepEqual(commands().at(-1),[-12,0])
@@ -700,7 +697,7 @@ test('a failed acknowledgement cancels the remaining return', async () => {
   data.acknowledged = false
   await advance()
   const sent = commands()
-  assert.deepEqual(sent.at(-1),[0,11.5])
+  assert.deepEqual(sent.at(-1),[0,11])
   await advance(30)
   assert.deepEqual(commands(),sent)
 })
@@ -714,7 +711,7 @@ test('expired input cancels a pending return instead of replaying it', async () 
   const sent = commands()
   await advance(25)
   assert.deepEqual(commands(),sent)
-  assert.deepEqual(sent.at(-1),[5.5,0])
+  assert.deepEqual(sent.at(-1),[6,0])
 })
 
 test('pitch and yaw release independently without leaving Euler', async () => {
@@ -743,7 +740,7 @@ test('opposite keys center and R exits without replaying queued angles', async (
   await down('KeyR')
   await up('KeyJ')
   await advance(25)
-  assert.deepEqual(commands().slice(-2),[[-.5,0],'body-reset'])
+  assert.deepEqual(commands().slice(-2),[[-1,0],'body-reset'])
 })
 
 test('blur drops queued attitude changes and late releases', async () => {
@@ -752,7 +749,7 @@ test('blur drops queued attitude changes and late releases', async () => {
   await fire('blur')
   await up('KeyU','KeyJ')
   await advance(25)
-  assert.deepEqual(commands(),[[0,.5]])
+  assert.deepEqual(commands(),[[0,1]])
 })
 
 test('background stop blocks new movement but keeps status and stop available', async () => {

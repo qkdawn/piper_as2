@@ -4,7 +4,7 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from contextlib import suppress
 from contextvars import ContextVar
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from itertools import product
 from math import isfinite, sqrt
 import secrets
@@ -16,7 +16,7 @@ from unitree_webrtc_sdk.as2.sport.sport_state import fsm_name
 from unitree_webrtc_sdk.rpc.internal import RPC_ERR_CLIENT_API_TIMEOUT, RPC_ERR_SERVER_API_NOT_IMPL
 
 from as2_control import (ACTIONS, DRIVE_SPEEDS, POSE_PROFILES, POSE_MODES, WALKING,
-                         Control, ControlError, jog_axes)
+                         Control, ControlError, Jog, jog_axes)
 from as2_motion import SitStability, attitude_degrees, empty_sensor_frame, service_summary
 from as2_feedback import FeedbackTiming
 from as2_webrtc import SportClient
@@ -39,6 +39,16 @@ ESC_EXITS = {
     8: ("退出倒立", "HandStand", (False,)),
     9: ("退出后腿站立", "BipedStand", (False,)),
 }
+
+
+# The relay samples the latest axes. The existing watchdog owns expiry and StopMove.
+@dataclass
+class WirelessHold(Jog):
+    axes: tuple = (0., 0., 0., 0.)
+
+
+WIRELESS_MODES = WALKING | POSE_MODES
+WIRELESS_TIMEOUT = .22
 
 
 def _live_jogs(speed):
@@ -96,9 +106,12 @@ class LiveControl(Control):
         self.input_epoch = 0
         self.input_reason = ""
         self.jog_permit = None
+        self._neutral_ticks = 0
+        self._next_wireless = 0.
         self._move_loop = conn.loop if isinstance(conn.loop, asyncio.AbstractEventLoop) else None
         self._pending_move = None
         self._last_move = None
+        self._velocity = (0., 0., 0.)
         self._move_gap_ms = self._move_wait_ms = None
         self._move_merged = 0
         self.running_key = None
@@ -484,6 +497,79 @@ class LiveControl(Control):
         return (state and not self.issue and not self.running_key and not self._stop_required
                 and not state["process_state"] and state["fsm_id"] in WALKING)
 
+    def _wireless_ready(self, permit):
+        state = self._fresh()
+        return (state and self._valid_input(permit) and not self.running_key and not self._stop_required
+                and not state["process_state"] and state["fsm_id"] in WIRELESS_MODES)
+
+    def wireless(self, permit, token, revision, axes):
+        if not any(axes):
+            return self._stop(token)
+        received = monotonic()
+
+        def accept(generation):
+            with self._motion, self.guard:
+                now = monotonic()
+                if not self._wireless_ready(permit):
+                    return 403, {"error": "当前状态不允许四轴遥控"}
+                current = self._current
+                if token in self._retired or now >= received + WIRELESS_TIMEOUT:
+                    return 409, {"error": "摇杆输入已过期"}
+                if revision == 0:
+                    if current or generation != self._stop_generation:
+                        return 409, {"error": "已有动作或已停止"}
+                    self.jog_permit = permit
+                    self._neutral_ticks = 0
+                    self._next_wireless = now
+                    self._current = WirelessHold("wireless", token, received + WIRELESS_TIMEOUT,
+                                                 True, float("inf"), axes=axes)
+                elif (isinstance(current, WirelessHold) and current.can_renew(token, now)
+                      and permit == self.jog_permit and revision > current.revision):
+                    current.axes = axes
+                    current.revision = revision
+                    current.expires = received + WIRELESS_TIMEOUT
+                else:
+                    return 409, {"error": "摇杆输入已结束或乱序"}
+                return 200, {"acknowledged": True, "confirmed": False}
+
+        return self._run_motion(WIRELESS_MODES, accept, token=token) if revision == 0 else accept(None)
+
+    def _retire_current_locked(self, now):
+        if isinstance(self._current, WirelessHold):
+            self._neutral_ticks = 4
+            self._next_wireless = now
+        super()._retire_current_locked(now)
+
+    def wireless_frame(self):
+        # Called on the SDK loop. Never wait behind an SDK request for its own reply.
+        if not self._motion.acquire(blocking=False):
+            return None
+        try:
+            now = monotonic()
+            if now < self._next_wireless or self._closed.is_set():
+                return None
+            current = self._current
+            if isinstance(current, WirelessHold):
+                if not self.guard.acquire(blocking=False):
+                    return None
+                try:
+                    if now >= current.expires or not self._wireless_ready(self.jog_permit):
+                        self._retire_current_locked(now)
+                finally:
+                    self.guard.release()
+            if self._neutral_ticks:
+                self._neutral_ticks -= 1
+                axes = (0., 0., 0., 0.)
+            elif isinstance(current, WirelessHold):
+                axes = current.axes
+            else:
+                return None
+            self._next_wireless = now + self.move_interval
+            return {"type": "msg", "topic": "rt/wirelesscontroller",
+                    "data": dict(zip(("lx", "ly", "rx", "ry"), axes))}
+        finally:
+            self._motion.release()
+
     def steer(self, permit, token, revision, direction):
         # Only retarget a live hold. Never start, un-retire or queue a jog.
         with self._motion, self.guard:
@@ -493,7 +579,7 @@ class LiveControl(Control):
             current = self._current
             now = monotonic()
             if (not self._can_walk_locked(state) or not current or not current.can_renew(token, now)
-                    or revision <= current.revision or direction not in self.jogs):
+                    or isinstance(current, WirelessHold) or revision <= current.revision or direction not in self.jogs):
                 return 409, {"error": "当前移动已结束或换向请求已过期"}
             current.steer(direction, revision, now)
             if self._move_loop is not None:
@@ -519,6 +605,25 @@ class LiveControl(Control):
             self._pending_move = None
             raise ControlError("WebRTC 发送线程不可用") from exc
 
+    def _ramp_velocity(self, jog, now):
+        target = self.jog_profiles[jog.profile][jog.direction]
+        if not jog.renewable:
+            return target
+        # One preset range in 200 ms. Repeated steering events share the same
+        # time budget, and delayed callbacks never jump multiple steps.
+        previous = (0., 0., 0.)
+        elapsed = self.move_interval
+        if self._last_move and self._last_move[0] is jog:
+            previous = self._velocity
+            elapsed = min(elapsed, max(0., now - self._last_move[1]))
+        # Interpolate along the segment to preserve the diagonal speed envelope.
+        delta = tuple(goal - start for goal, start in zip(target, previous))
+        distance = max(abs(d) / cap for d, cap in zip(delta, DRIVE_SPEEDS[jog.profile]))
+        if distance <= elapsed / .2:
+            return target
+        fraction = elapsed / (.2 * distance)
+        return tuple(start + d * fraction for start, d in zip(previous, delta))
+
     def _dispatch_move(self):
         # Running on the SDK loop makes its no-reply Move publish inline.
         # Never block that loop behind HTTP or a stop request.
@@ -538,7 +643,7 @@ class LiveControl(Control):
                 if not self._can_walk_locked(state) or not self._valid_input(self.jog_permit) or now >= jog.expires:
                     self._retire_current_locked(now)
                     return
-                args = self.jog_profiles[jog.profile][jog.direction]
+                args = self._ramp_velocity(jog, now)
                 try:
                     self._invoke(self.sport, "Move", *args, timeout=.15)
                 except ControlError:
@@ -548,6 +653,7 @@ class LiveControl(Control):
                 self._move_wait_ms = round((now - queued) * 1000)
                 self._move_gap_ms = (round((now - self._last_move[1]) * 1000)
                                      if self._last_move and self._last_move[0] is jog else None)
+                self._velocity = args
                 self._last_move = (jog, now)
                 # Do not immediately repeat a delayed send on the next timer tick.
                 jog.next_move = max(jog.next_move, now + self.move_interval / 2)
@@ -794,6 +900,7 @@ class LiveSession(Session):
     def attach(self, conn):
         super().attach(conn)
         self.control = LiveControl(conn, self.sport)
+        conn.wireless_frame = self.control.wireless_frame
         diagnostic = SportClient(connection=conn)
         diagnostic.Init()
         Thread(target=self.control.diagnose, args=(diagnostic,), daemon=True).start()

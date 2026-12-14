@@ -140,7 +140,7 @@ export function useControls(live, config) {
 
   const shortcuts = live && useShortcuts({live, request, showNotice, postureNames, control, bindings:config.bindings})
   const sticks = live && useSticks({
-    set: setStickDirections, pose: () => control.poseMode,
+    set: setWirelessAxes,
     ready: () => control.grouped && live.canDrive &&
       !control.busy && !control.stopping && !shortcuts.pending && !shortcuts.editing &&
       !pointers.size && (!control.input || control.input.stick),
@@ -263,11 +263,14 @@ export function useControls(live, config) {
   }
 
   function jogRequest(active, phase) {
+    if (active.stick && phase !== 'stop') {
+      return postJSON('/wireless', {token:active.token, revision:active.sequence++, axes:active.axes}, 300)
+    }
     if (phase === 'steer') {
       const {token, revision, command} = active
       return postJSON('/steer', {token, revision, direction: command}, 400)
     }
-    const direction = phase === 'stop' && active.command.includes('+') ? 'stop' : active.command
+    const direction = phase === 'stop' && (active.stick || active.command.includes('+')) ? 'stop' : active.command
     const body = {phase, token: active.token}
     if (live && (phase === 'start' || phase === 'tap')) body.profile = active.profile
     return postJSON('/api/jog/' + direction, body, 2000, phase === 'stop')
@@ -316,11 +319,11 @@ export function useControls(live, config) {
       }
       // While the start or a renewal was in flight, keep only the latest
       // combination. Releasing the last input bypasses this path.
-      if (active.revision !== revision) return sendJog(active, 'steer')
+      if (!active.stick && active.revision !== revision) return sendJog(active, 'steer')
       const elapsed = performance.now() - started
       active.timer = phase === 'tap'
         ? setTimeout(() => finishMotion(active), TAP_SETTLE_MS)
-        : setTimeout(() => sendJog(active, 'renew'), Math.max(0, RENEW_INTERVAL_MS - elapsed))
+        : setTimeout(() => sendJog(active, 'renew'), Math.max(0, (active.stick ? 50 : RENEW_INTERVAL_MS) - elapsed))
     } catch {
       if (active.stopping || control.input !== active) return
       showNotice('移动指令未确认，请刷新状态。')
@@ -329,30 +332,25 @@ export function useControls(live, config) {
   }
 
   function canSteer() {
-    return live?.canSteer && control.input?.held && !control.input.stopping && !control.busy && !control.stopping && !shortcuts?.pending
+    return live?.canSteer && !control.input?.stick && control.input?.held && !control.input.stopping && !control.busy && !control.stopping && !shortcuts?.pending
   }
 
-  // Keyboard and pointer presses add one axis at a time. A stick replaces
-  // all its axes atomically and cannot take over another input source.
-  function pressDirection(button, source, stickInputs = null, target) {
+  function pressDirection(button, source) {
     if (button.disabled || control.busy || !focused()) return
     const pose = Boolean(live && attitudeCommands.has(button.command))
-    const stick = Boolean(stickInputs)
     if (pose && !live.canDrive) return
     if (control.input) {
-      if (control.input.pose !== pose || control.input.stick !== stick || control.input.inputs.has(source)) return
+      if (control.input.pose !== pose || control.input.stick || control.input.inputs.has(source)) return
       if (pose ? control.input.reset : !canSteer() || source === null) return false
-      if (stick) control.input.inputs = shallowReactive(stickInputs)
-      else control.input.inputs.set(source, button)
+      control.input.inputs.set(source, button)
     } else {
       if (pose && !control.result.allowed.has('euler-neutral')) return showNotice('当前无法使用姿态回正，请确认已更新控制台。')
-      const inputs = shallowReactive(stickInputs || new Map([[source, button]]))
+      const inputs = shallowReactive(new Map([[source, button]]))
       control.input = shallowReactive(pose
-        ? {pose, stick, inputs, levels: [0, 0], increments: [0, 0], profile: config.poses[control.pose]}
-        : {pose, stick, inputs, held: source !== null, profile: control.speed, revision: 0,
+        ? {pose, inputs, levels: [0, 0], profile: config.poses[control.pose]}
+        : {pose, inputs, held: source !== null, profile: control.speed, revision: 0,
            token: `${Date.now().toString(36)}-${++tokenCounter}-${Math.random().toString(36).slice(2)}`})
     }
-    if (pose && stick) control.input.target = target
     updateInput()
     return Boolean(control.input && !control.input.stopping)
   }
@@ -380,35 +378,35 @@ export function useControls(live, config) {
     sendJog(control.input, phase)
   }
 
-  function setStickDirections(codes, target) {
-    if (!codes.length) {
-      if (control.input?.stick) {
-        if (control.input.pose) centerAttitude()
-        else stopMotion(control.input)
-      }
+  function setWirelessAxes(axes) {
+    const active = control.input
+    if (!axes.length) {
+      if (active?.stick) stopMotion(active)
       return true
     }
-    const inputs = new Map(codes.map(code => [code, keyButton(code)]))
-    if ([...inputs.values()].some(button => !button || button.disabled)) return false
-    return pressDirection(inputs.values().next().value, 'stick', inputs, target)
+    if (active) {
+      if (!active.stick || active.stopping) return false
+      active.axes = axes
+      return true
+    }
+    control.input = shallowReactive({
+      stick:true, inputs:new Map(), axes, sequence:0,
+      token:`${Date.now().toString(36)}-${++tokenCounter}-${Math.random().toString(36).slice(2)}`,
+    })
+    sendJog(control.input, 'start')
+    return true
   }
 
   function centerAttitude() {
     if (!control.input?.pose) return
     control.input.inputs.clear()
-    control.input.target = null
     syncAttitude(control.input)
   }
 
-  // Levels are hundredths of a radian. Limit each acknowledged step,
-  // ease into the target and finish at exactly zero even after rounding.
-  function nextLevel(current, goal, previous, step) {
+  // Fixed angular increments on both press and release. Never catch up with a burst.
+  function nextLevel(current, goal, step) {
     const delta = goal - current
-    if (Math.abs(delta) <= .02) return goal
-    // Start gently, including on a reversal. Never coast in the old direction.
-    const speed = previous * delta > 0 ? Math.abs(previous) : 0
-    const change = Math.min(step, speed + step / 2, Math.abs(delta) * .4)
-    return Math.round((current + Math.sign(delta) * change) * 100) / 100
+    return Math.abs(delta) <= step ? goal : Math.round((current + Math.sign(delta) * step) * 100) / 100
   }
 
   async function syncAttitude(active) {
@@ -424,7 +422,7 @@ export function useControls(live, config) {
     if (active.timer) return
     const {step, limit, interval} = active.profile
     const held = new Set(Array.from(active.inputs.values(), button => button.command))
-    const target = active.target || attitudeAxes.map(([first, second], i) => {
+    const target = attitudeAxes.map(([first, second], i) => {
       const sign = held.has(first) ? 1 : held.has(second) ? -1 : 0
       return i === 0 ? -sign : sign
     })
@@ -447,20 +445,18 @@ export function useControls(live, config) {
       }, wait)
       return
     }
-    const levels = goals.map((goal, i) => nextLevel(active.levels[i], goal, active.increments[i], step))
+    const levels = goals.map((goal, i) => nextLevel(active.levels[i], goal, step))
     active.sending = true
     active.nextAt = performance.now() + interval
     try {
       const {response, result} = await postJSON('/attitude', {pitch: levels[0], yaw: levels[1]}, 1200)
       if (control.input !== active) return
       if (!response.ok || !result.acknowledged) throw Error(result.error || '姿态指令未确认')
-      active.increments = levels.map((value, i) => value - active.levels[i])
       active.levels = levels
       active.sending = false
       syncAttitude(active)
     } catch (error) {
       if (control.input !== active) return
-      if (active.stick) sticks?.cancel()
       control.input = null
       showNotice((error.message || '姿态指令未确认') + '，请检查姿态，必要时按 R 复位。')
       live.poll()

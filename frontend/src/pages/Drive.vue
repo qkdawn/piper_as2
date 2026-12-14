@@ -118,10 +118,10 @@ onBeforeUnmount(() => lifetime.abort())
       <span>偏航 <b id="hud-yaw">{{ angle(2) }}</b></span>
     </div>
     <div id="sticks" :hidden="!sticks.state.visible">
-      <div v-for="index in [0,1]" :key="index" :data-stick="index" :hidden="index === 0 && control.poseMode"
+      <div v-for="index in [0,1]" :key="index" :data-stick="index"
         @pointerdown="sticks.start" @pointermove="sticks.move" @pointerup="sticks.end"
         @pointercancel="sticks.lost" @lostpointercapture="sticks.lost" @contextmenu.prevent>
-        <span></span><b>{{ !index ? '前后 / 横移' : control.poseMode ? '抬头 / 左右摆' : '转向' }}</b>
+        <span></span><b>{{ !index ? '原生左摇杆' : '原生右摇杆' }}</b>
       </div>
     </div>
     <div id="keyboard-tray"><Keyboard/></div>
@@ -160,7 +160,7 @@ onBeforeUnmount(() => lifetime.abort())
     </section>
     <div class="drive-pad-title">
       <h2>运动控制</h2>
-      <button id="stick-toggle" class="icon-btn" type="button" aria-label="虚拟摇杆" title="虚拟摇杆" :aria-pressed="sticks.state.visible" :disabled="sticks.state.blocked" @click="sticks.toggle">
+      <button id="stick-toggle" class="icon-btn" type="button" aria-label="虚拟摇杆" title="原生四轴摇杆，速度和模式由设备决定" :aria-pressed="sticks.state.visible" :disabled="sticks.state.blocked" @click="sticks.toggle">
         <svg viewBox="0 0 24 24"><path d="M4 16h16l2 5H2zM12 16V9m-4-4a4 4 0 1 0 8 0 4 4 0 1 0-8 0"/></svg>
       </button>
       <button id="pad-toggle" class="icon-btn" type="button" :aria-label="padLabel" :title="padLabel" :aria-pressed="sticks.state.selected !== null" :disabled="sticks.state.blocked" @click="sticks.togglePad" :hidden="!sticks.state.available">

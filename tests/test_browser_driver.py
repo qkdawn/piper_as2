@@ -47,6 +47,12 @@ class BrowserDriverTests(unittest.TestCase):
                 asyncio.run(relay(ws, self.conn, None))
             ws.send_json.assert_not_awaited()
 
+    def test_native_axes_sampled_once_per_exchange_without_replay(self):
+        frame = dict(type="msg", topic="rt/wirelesscontroller", data=dict(lx=.2, ly=.1, rx=0, ry=-.3))
+        self.conn.wireless_frame = iter([frame, None]).__next__
+        self.assertEqual(self.conn.exchange([]), [frame])
+        self.assertEqual(self.conn.exchange([]), [])
+
     def test_motion_does_not_backlog(self):
         sport = SportClient(self.conn)
         sport.Init()

@@ -1,12 +1,13 @@
 """Dashboard control endpoints. The browser may send empty or untyped JSON bodies."""
 from contextlib import contextmanager
 from time import time
+from typing import Annotated
 
 from as2_live import request_lease
 from as2_shortcuts import KEYS
 from fastapi import APIRouter, HTTPException, Request
 from local_http import result
-from pydantic import BaseModel, FiniteFloat, TypeAdapter, ValidationError
+from pydantic import BaseModel, Field, FiniteFloat, TypeAdapter, ValidationError
 from server import Token, command, jog, posture
 
 router = APIRouter()
@@ -21,6 +22,15 @@ class SimulationCommand(BaseModel):
 
 class Enable(BaseModel, extra="forbid"):
     seat_only: bool = False
+
+
+Axis = Annotated[FiniteFloat, Field(ge=-1, le=1)]
+
+
+class WirelessInput(BaseModel, extra="forbid"):
+    token: Token
+    revision: int = Field(ge=0)
+    axes: tuple[Axis, Axis, Axis, Axis]
 
 
 class Attitude(BaseModel, extra="forbid"):
@@ -138,6 +148,14 @@ def authorized(request):
         yield control
     finally:
         request_lease.reset(marker)
+
+
+@live.post("/wireless")
+def wireless(request: Request):
+    with authorized(request) as control:
+        with validation_error("无效的四轴遥控输入"):
+            data = WirelessInput.model_validate_json(request.state.body, strict=True)
+        return result(control.wireless(request_lease.get(), data.token, data.revision, data.axes))
 
 
 @live.post("/steer")
