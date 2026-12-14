@@ -1,5 +1,5 @@
 // Browser-side observer for an already running data center. No recording unless explicitly requested.
-const {chromium}=require('../.cache/ui-test/node_modules/playwright-core')
+const {chromium}=require('../../.cache/ui-test/node_modules/playwright-core')
 const fs=require('node:fs')
 const args=process.argv.slice(2)
 const recording=args.includes('--short-record')

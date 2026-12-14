@@ -27,7 +27,7 @@ def replay():
         server.replay_only = True
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
-            run("node", "tests/browser-replay.cjs", str(server.server_port))
+            run("node", "tests/browser/replay.cjs", str(server.server_port))
         finally:
             server.shutdown()
             server.center.stop()
@@ -45,8 +45,8 @@ def browser_tests(run_navigation):
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             port = str(server.server_port)
-            run("node", "tests/browser-simulation.cjs", port)
-            subprocess.run(["node", "tests/browser-navigation.cjs", *(["--run"] if run_navigation else [])],
+            run("node", "tests/browser/simulation.cjs", port)
+            subprocess.run(["node", "tests/browser/navigation.cjs", *(["--run"] if run_navigation else [])],
                            cwd=ROOT, env=dict(os.environ, NAV_PORT=port, NAV_PATH="/lab"),
                            check=True, timeout=250)
         finally:

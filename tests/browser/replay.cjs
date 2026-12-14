@@ -1,25 +1,7 @@
-// Uses only loopback and existing local test bags. Does not start a DDS participant.
-const {chromium}=require('../.cache/ui-test/node_modules/playwright-core')
+const scenario=require('./scenario.cjs')
 const assert=require('node:assert/strict')
-const base='http://127.0.0.1:'+Number(process.argv[2]||8780)
-async function test(){
-  const browser=await chromium.launch({
-    executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe',
-    headless:true,args:['--enable-unsafe-swiftshader','--use-angle=swiftshader']
-  })
-  try{
-    const p=await browser.newPage({viewport:{width:1360,height:840}})
-    p.setDefaultTimeout(15000)
-    const errors=[]
-    p.on('pageerror',e=>errors.push(e.message))
-    await p.route('**/*',route=>{
-      const r=route.request()
-      if(new URL(r.url()).origin!==base||r.method()!=='GET'){
-        errors.push(r.method()+' '+r.url())
-        return route.abort()
-      }
-      return route.continue()
-    })
+
+scenario({port:process.argv[2]||8780},async(p,base,capture)=>{
     await p.goto(base+'/?replay=latest')
     await p.locator('#jump').waitFor()
     for(const [i,width] of [1360,390].entries()){
@@ -36,11 +18,9 @@ async function test(){
         '点云 #'+document.getElementById('cloud').dataset.frame+'　') &&
         document.getElementById('cloudInfo').textContent.includes('pts'))
       await p.evaluate(()=>window.scrollTo(0,0))
-      await p.screenshot({path:'.cache/replay-'+width+'.png'})
+      await capture('replay-'+width)
       assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
       console.log(width,await p.innerText('#coverage'),await p.innerText('#scanTime'))
     }
-    assert.deepEqual(errors,[])
-  }finally{await browser.close()}
-}
-test().catch(e=>{console.error(e);process.exitCode=1})
+  console.log('PASS replay')
+}).catch(e=>{console.error(e);process.exitCode=1})

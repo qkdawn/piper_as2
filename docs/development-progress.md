@@ -40,11 +40,11 @@ uv pip install --python .venv-sim\Scripts\python.exe -r requirements-sim.txt
 
 A2 提交 `32f63d8`。在 WebRTC 环境用 `python web/dashboard.py --offline --port 8875` 启动，打开 [物理仿真](http://127.0.0.1:8875/simulation?mode=mujoco)，原按键演示保留。离线模式拒绝连接与真机写请求。首次准备三维依赖见原传感器环境说明，浏览器测试使用 `npm install --prefix .cache/ui-test playwright-core@1.66.0` 和本地 Chrome。
 
-执行 `node tests/browser-simulation.cjs 8875`，已在 1360 与 390 像素宽度验证页面、模型加载、控制与停止后读数清空，无外部或真机请求。WebRTC 环境 45 项通过、1 项跳过，Node 单测 6 项通过。下一项 A4 性能对照。
+执行 `node tests/browser/simulation.cjs 8875`，已在 1360 与 390 像素宽度验证页面、模型加载、控制与停止后读数清空，无外部或真机请求。WebRTC 环境 45 项通过、1 项跳过，Node 单测 6 项通过。下一项 A4 性能对照。
 
 ## A4 性能与隔离
 
-A3 提交 `c6359e9`。运行 `.\.venv-sim\Scripts\python.exe -B -X utf8 script/bench-simulation.py`，临时回环端口，预热 1 秒，每组约 5 秒、100 次只读 HTTP 探测。CPU 按单核 100% 计，RSS 为测试进程树的工作集之和，可能重复计共享内存。往返延时不含绘制。下表是本机一次观测，浏览器强制使用 SwiftShader 软件渲染，不代表显卡渲染性能。
+A3 提交 `c6359e9`。运行 `.\.venv-sim\Scripts\python.exe -B -X utf8 script/benchmarks/bench-simulation.py`，临时回环端口，预热 1 秒，每组约 5 秒、100 次只读 HTTP 探测。CPU 按单核 100% 计，RSS 为测试进程树的工作集之和，可能重复计共享内存。往返延时不含绘制。下表是本机一次观测，浏览器强制使用 SwiftShader 软件渲染，不代表显卡渲染性能。
 
 | 场景 | 实时倍率 | CPU | RSS MiB | 往返中位 / P95 毫秒 |
 | --- | ---: | ---: | ---: | ---: |
@@ -66,7 +66,7 @@ A4 提交 `626de3c`。原 `script/check-as2-bag.py` 的 counts、stamps 与 CDR 
 
 ## B1 回放定位
 
-分析器提交 `0165ccf`。DDS 环境启动 `python script/as2-sensors.py --replay-only`，浏览器打开 [回放](http://127.0.0.1:8780/?replay=latest)。在线采集选项与只回放模式互斥，后者拒绝全部 POST。运行 `node tests/browser-replay.cjs 8780`，在两份本地录包上切换并跳转到第 6 帧与第 2 帧，已核对暂停时间、点云实际绘制帧、设备间隔与到达间隔，1360 / 390 像素均通过。无录包时需另备本地样本。下一项 B2–B3 离线盘点测试与分段。
+分析器提交 `0165ccf`。DDS 环境启动 `python script/as2-sensors.py --replay-only`，浏览器打开 [回放](http://127.0.0.1:8780/?replay=latest)。在线采集选项与只回放模式互斥，后者拒绝全部 POST。运行 `node tests/browser/replay.cjs 8780`，在两份本地录包上切换并跳转到第 6 帧与第 2 帧，已核对暂停时间、点云实际绘制帧、设备间隔与到达间隔，1360 / 390 像素均通过。无录包时需另备本地样本。下一项 B2–B3 离线盘点测试与分段。
 
 ## B2 机载只读检查的本机验证
 
@@ -76,7 +76,7 @@ A4 提交 `626de3c`。原 `script/check-as2-bag.py` 的 counts、stamps 与 CDR 
 
 ## B3 本地分段与跨段核验
 
-B2 修正提交 `0f9e2df`。在 DDS 环境运行 `python script/segment-as2-bag.py sensor-recordings/as2-20261212T140115-180748Z --output .cache/bag-parts --seconds 0.5 --mib 4`，输出须为新目录。复验用 `python script/segment-as2-bag.py .cache/bag-parts`。时间按到达时间，大小按原始 CDR，预留 1 GiB 加两倍分段上限。逐段及合并核对话题、类型、到达戳与字节摘要，全部读回验证成功后才写 manifest。无清单的中断输出不可作为完整数据。
+B2 修正提交 `0f9e2df`。在 DDS 环境运行 `python script/experiments/segment-as2-bag.py sensor-recordings/as2-20261212T140115-180748Z --output .cache/bag-parts --seconds 0.5 --mib 4`，输出须为新目录。复验用 `python script/experiments/segment-as2-bag.py .cache/bag-parts`。时间按到达时间，大小按原始 CDR，预留 1 GiB 加两倍分段上限。逐段及合并核对话题、类型、到达戳与字节摘要，全部读回验证成功后才写 manifest。无清单的中断输出不可作为完整数据。
 
 本机两份录包临时分为 6 和 8 段，重读后点云 / IMU 计数、设备时间缺口与覆盖保持一致。DDS 10 项通过，含同时间戳边界、拒绝覆盖、容量不足、摘要损坏。未录制新轨迹，正式 B2 与 B3 需另行实测。下一项 B4 隔离定位验证。
 
@@ -88,7 +88,7 @@ WebRTC 环境执行 `python -m unittest discover -s tests -p test_localization.p
 
 ## FAST-LIO 输入检查
 
-几何与 ICP 提交 `2ef57c1`。在 DDS 环境运行 `python script/prepare-lio.py <录包目录>`，核对[禾赛预处理源码所用字段](https://github.com/HesaiTechnology-Spatial-Perception/FAST_LIO_Hesai/blob/ROS2/src/preprocess.cpp)、时间与 IMU 数值。两份样本均观测到 ring 最大值 127，设备时间不连续，未据此推断雷达型号或写入标定。指定 `--output .cache/lio-input` 时仅为通过连续性检查的录包重映射 /lidar_points、/lidar_imu，按设备头时间写入独立副本，原始 CDR 保持不变。仅准备文件，不发布消息。DDS 11 项通过，含合成 CDR 往返、字段重叠、缺少首帧 IMU 拒绝导出。实际运行 FAST-LIO 前仍须独立确认雷达型号、时间单位、坐标系和外参。
+几何与 ICP 提交 `2ef57c1`。在 DDS 环境运行 `python script/experiments/prepare-lio.py <录包目录>`，核对[禾赛预处理源码所用字段](https://github.com/HesaiTechnology-Spatial-Perception/FAST_LIO_Hesai/blob/ROS2/src/preprocess.cpp)、时间与 IMU 数值。两份样本均观测到 ring 最大值 127，设备时间不连续，未据此推断雷达型号或写入标定。指定 `--output .cache/lio-input` 时仅为通过连续性检查的录包重映射 /lidar_points、/lidar_imu，按设备头时间写入独立副本，原始 CDR 保持不变。仅准备文件，不发布消息。DDS 11 项通过，含合成 CDR 往返、字段重叠、缺少首帧 IMU 拒绝导出。实际运行 FAST-LIO 前仍须独立确认雷达型号、时间单位、坐标系和外参。
 
 ## M3 测试地图与路径规划内核
 
@@ -188,7 +188,7 @@ WebRTC 环境中 `script/test-offline-demo.py` 连续两次启动、拒绝真机
 
 从源代码删除旧二维合成地图、运动学执行器、预览模块、控制权交接、示范录制及其测试服务。导航直接调用 MissionRunner，状态请求携带本次运动的标识时才维持仿真看门狗。保留 Quest 输入处理、历史 JSON 读取和训练数组导出，不修改已有录制。新版平台测试确认旧入口和接口返回 404。
 
-`script/verify-offline.py --browser` 通过，Python 和 Node 共 89 项通过、1 项跳过，另测录包回放、物理仿真和导航页面。使用临时端口的新版平台单独跑 `tests/browser-navigation.cjs --run`，预览、执行、暂停、继续、到达和结束通过。行程 7.09 m，物理终点约 (5.014, −0.080) m，碰撞接触 0。
+`script/verify-offline.py --browser` 通过，Python 和 Node 共 89 项通过、1 项跳过，另测录包回放、物理仿真和导航页面。使用临时端口的新版平台单独跑 `tests/browser/navigation.cjs --run`，预览、执行、暂停、继续、到达和结束通过。行程 7.09 m，物理终点约 (5.014, −0.080) m，碰撞接触 0。
 
 ## 2026-12-13 · D 盘持久化仿真环境
 
@@ -223,7 +223,7 @@ probe02 两路设备时间均单调且无超阈值间隔，累计差仍约 11 s�
 
 ```powershell
 $py = '.\.venv-dds310\Scripts\python.exe'
-& $py -B script/prepare-lio.py .cache/onboard/probe02 --trim-edges --output .cache/probe02-aligned
+& $py -B script/experiments/prepare-lio.py .cache/onboard/probe02 --trim-edges --output .cache/probe02-aligned
 & $py -B script/local-map.py .cache/onboard/probe02 .cache/as2-map --train 12
 & $py -B script/local-map.py .cache/onboard/probe02 .cache/as2-relocalize --reference .cache/as2-map
 ```
@@ -262,8 +262,8 @@ Chrome 在 1360 和 390 像素宽度下通过回放、跳转、俯视、重置�
 
 ```powershell
 $py = '.\.venv-dds310\Scripts\python.exe'
-& $py script/assemble-lio.py .cache/paced-e000a9c4eb29-36ea9cf4 .cache/as2-walk --up -0.712134 9.650927 -1.234397 --until-ns 13226450000000
-& $py script/check-lio-holdout.py .cache/onboard/paced-e000a9c4eb29 .cache/as2-walk .cache/as2-walk/validation.csv --after-ns 13227536116000
+& $py script/experiments/assemble-lio.py .cache/paced-e000a9c4eb29-36ea9cf4 .cache/as2-walk --up -0.712134 9.650927 -1.234397 --until-ns 13226450000000
+& $py script/experiments/check-lio-holdout.py .cache/onboard/paced-e000a9c4eb29 .cache/as2-walk .cache/as2-walk/validation.csv --after-ns 13227536116000
 & $py script/export-map-viewer.py .cache/as2-walk .cache/as2-walk/preview.html
 ```
 
@@ -283,9 +283,8 @@ $py = '.\.venv-dds310\Scripts\python.exe'
 ```powershell
 $py = '.\.venv-dds310\Scripts\python.exe'
 $out = '.cache/as2-nav-walk'
-& $py -B script/refine_walk.py .cache/onboard/paced-e000a9c4eb29 .cache/paced-e000a9c4eb29-36ea9cf4 .cache/as2-walk $out
-& $py -B script/walk_grid.py $out
-& $py -B script/preview_walk_grid.py $out
+& $py -B script/experiments/refine_walk.py .cache/onboard/paced-e000a9c4eb29 .cache/paced-e000a9c4eb29-36ea9cf4 .cache/as2-walk $out
+& $py -B script/experiments/walk_grid.py $out
 & $py -B script/export-map-viewer.py $out "$out/preview.html"
 & $py -B -m unittest discover -s tests -p test_walk.py
 node --test tests/map-viewer.test.mjs
@@ -302,13 +301,13 @@ node --test tests/map-viewer.test.mjs
 - 新启动平台从 /lab 的“真实地图·离线规划”进入同源 /walk。旧进程继续使用独立回环入口 http://127.0.0.1:8771/walk 。独立页不加载机器人 SDK。以下命令在仓库根目录运行，启动前检查端口，前台服务用 Ctrl+C 停止。地图、单文件 HTML 和导出路径留在 .cache。
 
 ~~~powershell
-.\.venv-sim\Scripts\python.exe -B script/walk-footprint.py
+.\.venv-sim\Scripts\python.exe -B script/experiments/walk-footprint.py
 $py = '.\.venv-dds310\Scripts\python.exe'
 & $py -B -m unittest discover -s tests -p 'test_walk*.py'
 .\.venv-webrtc\Scripts\python.exe -B -m unittest discover -s tests -p test_as2_dashboard.py
 node --test tests/walk-planner.test.cjs tests/map-viewer.test.mjs
-& $py -B script/walk-planner.py --export .cache/as2-nav-walk/planner.html
-& $py -B script/walk-planner.py --serve 8771
+& $py -B script/experiments/walk-planner.py --export .cache/as2-nav-walk/planner.html
+& $py -B script/experiments/walk-planner.py --serve 8771
 ~~~
 
 Python 8 + 51、Node 9 通过，失败 0，跳过 0。Chrome 1280、390 宽度及 1024 宽度单文件检查选点、朝向、余量变化、阻塞、路径检查和 JSON 下载。两种平台入口均能进入示例。未连接真机。
@@ -323,11 +322,11 @@ Python 8 + 51、Node 9 通过，失败 0，跳过 0。Chrome 1280、390 宽度�
 
 ~~~powershell
 $py = '.\.venv-dds310\Scripts\python.exe'
-& $py -B script/relocalize_walk.py .cache/onboard/paced-e000a9c4eb29 .cache/as2-nav-walk
-& $py -B script/walk-planner.py --export .cache/as2-nav-walk/tracking.html
+& $py -B script/experiments/relocalize_walk.py .cache/onboard/paced-e000a9c4eb29 .cache/as2-nav-walk
+& $py -B script/experiments/walk-planner.py --export .cache/as2-nav-walk/tracking.html
 & $py -B -m unittest discover -s tests -p 'test_walk*.py'
 node --test tests/walk-planner.test.cjs tests/map-viewer.test.mjs
-& $py -B script/walk-planner.py --serve 8772
+& $py -B script/experiments/walk-planner.py --serve 8772
 ~~~
 
 Python 11 项、Node 11 项通过，失败和跳过均为 0。合成已知位姿、歧义几何、错图、速度限制、跨零转角、非法跳步均已覆盖。Chrome 1280、390 宽度与 1024 单文件均实际选点、暂停、继续、到达 1.462 m 示例终点。运行中改大余量、改到障碍格均取消跟踪。路径页面未请求控制接口。
@@ -359,15 +358,14 @@ Python 11 项、Node 11 项通过，失败和跳过均为 0。合成已知位姿
 $py = '.\.venv-dds310\Scripts\python.exe'
 $out = '.cache/as2-nav-walk'
 $bag = '.cache/onboard/paced-e000a9c4eb29'
-& $py -B script/relocalize_walk.py $bag $out
-& $py -B script/audit_walk_pose.py $bag $out
-& $py -B script/plot_walk_audit.py $out
+& $py -B script/experiments/relocalize_walk.py $bag $out
+& $py -B script/experiments/audit_walk_pose.py $bag $out
 & $py -B -m unittest discover -s tests -p 'test_walk*.py'
 ~~~
 
 输出 relocalization.json、seed-audit.json 和 seed-audit.png，绘图使用微软雅黑。17 项 Python 测试通过，失败和跳过均为 0。外参工具只在合成对应点上验证方向、留出误差、错误单位、重复与退化情况。
 
-后续若有独立测量，可调用 script/walk_extrinsics.py targets.json --tolerance-m 数值。JSON 顶层 parent 为 base_link，child 为 hesai_lidar，units 为 m。fit 和 holdout 数组中每项提供唯一 id 以及 lidar、base 两个三维坐标数组，表示同一物理靶心分别在两个坐标系中的测量。工具使用至少 4 个拟合点和 3 个独立检验点，各组应分布开且不共线。按实测精度指定容差。求解 p_base = R p_lidar + t，若要从地图雷达位姿求机体位姿，使用 map_T_lidar 右乘 base_T_lidar 的逆。仅打印离线候选，不发布 TF。
+后续若有独立测量，可调用 script/experiments/walk_extrinsics.py targets.json --tolerance-m 数值。JSON 顶层 parent 为 base_link，child 为 hesai_lidar，units 为 m。fit 和 holdout 数组中每项提供唯一 id 以及 lidar、base 两个三维坐标数组，表示同一物理靶心分别在两个坐标系中的测量。工具使用至少 4 个拟合点和 3 个独立检验点，各组应分布开且不共线。按实测精度指定容差。求解 p_base = R p_lidar + t，若要从地图雷达位姿求机体位姿，使用 map_T_lidar 右乘 base_T_lidar 的逆。仅打印离线候选，不发布 TF。
 
 ### 2026-12-14 机体状态与雷达联合录制
 

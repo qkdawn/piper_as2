@@ -78,4 +78,4 @@ wsl.exe -d AS2-ROS2 --exec bash ros2_ws/run-offline.sh cdr sensor-recordings/as2
 
 ## 尚未满足的真机条件
 
-[禾赛 FAST-LIO 输入检查](../script/prepare-lio.py)只准备独立文件。真实运动轨迹、雷达型号与外参、连续时基、速度校验和实验室重定位仍需真实数据。两份现有样本均不连续。现有地图和路径只能解释为合成环境的 ROS 运行结果。
+[禾赛 FAST-LIO 输入检查](../script/experiments/prepare-lio.py)只准备独立文件。真实运动轨迹、雷达型号与外参、连续时基、速度校验和实验室重定位仍需真实数据。两份现有样本均不连续。现有地图和路径只能解释为合成环境的 ROS 运行结果。

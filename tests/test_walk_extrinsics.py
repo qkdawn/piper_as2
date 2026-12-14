@@ -3,7 +3,7 @@ from pathlib import Path
 import unittest
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"script"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"script/experiments"))
 from walk_extrinsics import calibrate, floor_observation
 
 

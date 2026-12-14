@@ -8,7 +8,7 @@ if not all(importlib.util.find_spec(name) for name in ("rosbags", "cyclonedds", 
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script/experiments"))
 from refine_walk import floor_frame, fuse, transform
 from walk_grid import votes, classify, FREE, UNKNOWN, OCCUPIED
 

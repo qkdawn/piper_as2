@@ -14,7 +14,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 from rosbags.rosbag2 import Reader
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "web"))
 from sensors.lio import CLOUD_TOPIC, messages, scan_layout, timestamps
 from sensors.cloud import cloud_xyz
 from sensors.local_map import transform, voxel, register

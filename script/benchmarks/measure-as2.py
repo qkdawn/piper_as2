@@ -1,17 +1,15 @@
 """Reproducible, subscriber-only DDS capture report. Stores metadata and one compact sample per sensor."""
 
 import argparse
-import json
-import os
 import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 import psutil
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "web"))
 from sensors.collector import Capture, CLOUD, ROBOT, NORMAL, load_peers
-from sensors.transport import interface_for
+from capture_report import BenchmarkLink, save_report
 
 
 def iso():
@@ -36,18 +34,11 @@ def main():
     p.add_argument("--require-down", help="Reject entire run if this wired interface is ever up")
     p.add_argument("--require-interface")
     args = p.parse_args()
-    nic = interface_for(args.ip)
+    link = BenchmarkLink(args.ip, args.require_down)
+    nic = link.nic
     if args.require_interface and args.require_interface != nic:
         p.error("Interface mismatch")
 
-    def check():
-        stats = psutil.net_if_stats()
-        if args.require_down and stats.get(args.require_down) and stats[args.require_down].isup:
-            raise RuntimeError("Cable connected: " + args.require_down)
-        if interface_for(args.ip) != nic:
-            raise RuntimeError("Network changed")
-
-    check()
     peers = load_peers(args.from_trace) + args.peer
     selected = {"normal": NORMAL, "all": set(ROBOT), "telemetry": set(ROBOT) - {CLOUD}, "cloud": {CLOUD}}[
         args.profile
@@ -73,26 +64,19 @@ def main():
 
     def save():
         out = dict(entry, ended=iso(), **capture.report(full=True))
-        tmp = report.with_suffix(".tmp")
-        tmp.write_text(json.dumps(out, ensure_ascii=False, allow_nan=False, default=str), encoding="utf8")
-        os.replace(tmp, report)
+        save_report(report, out, default=str)
 
     try:
         while True:
             capture.step()
             elapsed = time.perf_counter() - start
             if elapsed - previous >= 1 or elapsed >= args.seconds:
-                check()
+                wired_up = link.check()
                 previous = elapsed
-                stats = psutil.net_if_stats()
                 sample = dict(
                     elapsed=round(elapsed, 3),
                     nic_bytes=psutil.net_io_counters(pernic=True)[nic].bytes_recv - counters.bytes_recv,
-                    wired_up=bool(
-                        args.require_down and stats.get(args.require_down) and stats[args.require_down].isup
-                    )
-                    if args.require_down
-                    else None,
+                    wired_up=wired_up,
                     cloud_pauses=capture.pauses,
                     stamps={t: m.stamp for t, m in capture.metrics.items() if m.stamp is not None},
                     frames={t: m.n for t, m in capture.metrics.items()},

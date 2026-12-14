@@ -1,13 +1,13 @@
 """Time-bounded read-only transport bench. No writes to the robot or control topics."""
 
-import argparse, json, time, sys, statistics, os
+import argparse, json, time, sys, statistics
 from pathlib import Path
 import psutil
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "web"))
 from sensors.adapters import RTC, BridgeSource, RTCSource
 from sensors.collector import CACHE, CLOUD, LASER_IMU, Capture, load_peers, NORMAL
-from sensors.transport import interface_for
+from capture_report import BenchmarkLink, save_report
 
 PROFILES = {
     "cloud": {CLOUD},
@@ -34,7 +34,8 @@ def main():
     p.add_argument("--domain", type=int, default=0)
     args = p.parse_args()
     wanted = PROFILES[args.profile]
-    nic = interface_for(args.ip)
+    link = BenchmarkLink(args.ip, args.require_down)
+    nic = link.nic
     dds = args.source in ("wired", "wifi")
     if dds:
         wifi = args.source == "wifi"
@@ -95,16 +96,7 @@ def main():
         if windows:
             for key in ("cpu_core_pct", "rss_mib", "nic_rx_mbps"):
                 out["mean_" + key] = round(statistics.mean(w[key] for w in windows), 3)
-        tmp = args.report.with_suffix(".tmp")
-        tmp.write_text(json.dumps(out, ensure_ascii=False, allow_nan=False), encoding="utf-8")
-        for i in range(6):
-            try:
-                os.replace(tmp, args.report)
-                break
-            except PermissionError:
-                if i == 5:
-                    raise
-                time.sleep(0.01)
+        save_report(args.report, out)
 
     prev = initial
     try:
@@ -116,9 +108,7 @@ def main():
             now = time.perf_counter()
             if now - last < 1:
                 continue
-            link = psutil.net_if_stats().get(args.require_down)
-            if (link and link.isup) or interface_for(args.ip) != nic:
-                raise RuntimeError("Physical network changed")
+            excluded_up = link.check()
             processes = {}
             for key, proc in monitor.items():
                 try:
@@ -134,7 +124,7 @@ def main():
                 processes=processes,
                 frames={k: m.n for k, m in adapter.metrics.items()},
                 stamps={k: m.stamp for k, m in adapter.metrics.items() if m.stamp},
-                excluded_up=bool(link and link.isup) if args.require_down else None,
+                excluded_up=excluded_up,
             )
             if args.source == "bridge" and "relay" in monitor:
                 try:

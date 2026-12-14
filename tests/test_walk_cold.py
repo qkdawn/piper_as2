@@ -7,7 +7,7 @@ if not all(importlib.util.find_spec(k) for k in ("scipy", "rosbags", "cyclonedds
     raise unittest.SkipTest("Requires DDS environment")
 
 import numpy as np
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"script"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"script/experiments"))
 from relocalize_walk import solve, cKDTree, level_scan, hypotheses
 
 

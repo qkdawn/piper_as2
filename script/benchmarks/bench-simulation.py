@@ -8,7 +8,7 @@ import sys
 import threading
 import time
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def serve():
@@ -48,7 +48,7 @@ def measure(port, viewer):
     browser = None
     try:
         if viewer:
-            browser = launch(['node', 'tests/browser-simulation.cjs', str(port), '--bench'])
+            browser = launch(['node', 'tests/browser/simulation.cjs', str(port), '--bench'])
             if browser.stdout.readline().strip() != 'READY':
                 raise RuntimeError('Viewer not ready')
         query('resume')

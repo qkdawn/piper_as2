@@ -1,28 +1,13 @@
-const {chromium}=require('../.cache/ui-test/node_modules/playwright-core')
+const scenario=require('./scenario.cjs')
 const assert=require('node:assert/strict')
-const url='http://127.0.0.1:'+Number(process.env.NAV_PORT||8766)
-async function test(){
- const browser=await chromium.launch({headless:true,
-   executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe',
-   args:['--enable-unsafe-swiftshader','--use-angle=swiftshader','--disk-cache-size=10485760']})
- try{
-   const page=await browser.newPage({viewport:{width:1440,height:930}})
-   const errors=[]
-   page.on('pageerror',e=>{errors.push(e.message);console.log(e.message)})
-   page.on('console',m=>{if(m.type()==='error')console.log(m.text().slice(0,220))})
-   await page.route('**/*',r=>{
-      const u=new URL(r.request().url())
-      if(u.origin!==url||r.request().method()==='POST'&&u.pathname!=='/api/control'){
-        errors.push(u.href);return r.abort()
-      }
-      return r.continue()
-   })
-   page.setDefaultTimeout(13000)
+
+scenario({port:process.env.NAV_PORT||8766,viewport:{width:1440,height:930},
+    post:process.argv.includes('--run')?'/api/control':undefined},async(page,url,capture)=>{
    await page.goto(url+(process.env.NAV_PATH||'/'))
    assert.equal(await page.locator('#lease,#owner,#identity,#handoff,#acquire,#other').count(),0)
    assert.ok(await page.locator('#scrub').isHidden())
    await page.waitForFunction(()=>!document.querySelector('#space').disabled)
-   await page.screenshot({path:'.cache/console-ready.png',fullPage:true})
+   await capture('console-ready')
    await page.click('#replay')
    await page.locator('#scrub').waitFor()
    await page.click('#play')
@@ -32,20 +17,20 @@ async function test(){
      await page.selectOption('#segment','map')
      await page.locator('#phase[data-phase=mapping]').waitFor()
      await page.click('#play')
-     await page.screenshot({path:'.cache/console-slam.png',fullPage:true})
+     await capture('console-slam')
      await page.selectOption('#segment','nav')
      await page.click('#play')
    }
    await seek.evaluate((e,start)=>{e.value=Math.floor(start+(e.max-start)*.52);e.dispatchEvent(new Event('input'))},navStart)
    await page.locator('#phase[data-phase=running]').waitFor()
    await page.waitForFunction(()=>!document.querySelector('#space').disabled)
-   await page.screenshot({path:'.cache/console-wide.png',fullPage:true})
+   await capture('console-wide')
    await page.click('#space')
    await page.locator('#view #three').waitFor()
-   await page.screenshot({path:'.cache/console-3d.png',fullPage:true})
+   await capture('console-3d')
    await page.click('#flat')
    await page.setViewportSize({width:390,height:844})
-   await page.screenshot({path:'.cache/console-mobile.png',fullPage:true})
+   await capture('console-mobile')
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
    await page.click('#leave')
    await page.setViewportSize({width:1440,height:930})
@@ -82,7 +67,7 @@ async function test(){
      const midway=await state()
      console.log('midway',midway.phase,midway.note,midway.travel,await page.locator('#message').innerText())
      assert.ok(midway.travel>2.7)
-     await page.screenshot({path:'.cache/console-live.png',fullPage:true})
+     await capture('console-live')
      await phase('arrived',45000)
      const f=await state()
      console.log('arrival',f.truth,f.travel,f.contacts,f.amcl,f.replans)
@@ -90,8 +75,5 @@ async function test(){
      await page.click('#power')
      await phase('offline',25000)
    }
-   assert.deepEqual(errors,[])
-   console.log('PASS navigation console')
- }finally{await browser.close()}
-}
-test().catch(e=>{console.error(e);process.exitCode=1})
+  console.log('PASS navigation')
+}).catch(e=>{console.error(e);process.exitCode=1})

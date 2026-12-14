@@ -3,7 +3,7 @@
 import argparse, json, socket, subprocess, sys, time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "web"))
 from sensors.collector import CLOUD, LASER_IMU, NORMAL, CACHE
 from sensors.adapters import RTC
@@ -93,7 +93,7 @@ def main():
                     "-X",
                     "utf8",
                     "-u",
-                    str(ROOT / "script/bench-sensors.py"),
+                    str(ROOT / "script/benchmarks/bench-sensors.py"),
                     "--source",
                     a.source,
                     "--ip",

@@ -57,19 +57,19 @@
 
 ```powershell
 $py = '.\.venv-dds310\Scripts\python.exe'
-& $py script/bench-as2-suite.py --source wifi --ip 192.168.1.89 --require-down "以太网 2"
-& $py script/bench-as2-suite.py --source bridge --ip 192.168.1.89 --require-down "以太网 2"
-& $py script/bench-as2-suite.py --source wired --ip 192.168.123.99
-& $py script/bench-as2-suite.py --source rtc --ip 192.168.1.89 --profiles normal
-& $py script/bench-as2-suite.py --source bridge --ip 192.168.1.89 --profiles normal --restart-local-bridge
-& $py script/bench-as2-suite.py --source bridge --ip 192.168.1.89 --profiles normal --seconds 1800
+& $py script/benchmarks/bench-as2-suite.py --source wifi --ip 192.168.1.89 --require-down "以太网 2"
+& $py script/benchmarks/bench-as2-suite.py --source bridge --ip 192.168.1.89 --require-down "以太网 2"
+& $py script/benchmarks/bench-as2-suite.py --source wired --ip 192.168.123.99
+& $py script/benchmarks/bench-as2-suite.py --source rtc --ip 192.168.1.89 --profiles normal
+& $py script/benchmarks/bench-as2-suite.py --source bridge --ip 192.168.1.89 --profiles normal --restart-local-bridge
+& $py script/benchmarks/bench-as2-suite.py --source bridge --ip 192.168.1.89 --profiles normal --seconds 1800
 ```
 
 套件默认每组 310 秒，按顺序运行 cloud、imu、pair、motion、high，结果在 `.cache/sensors/suite-*`。可用 --profiles normal 指定页面同款组合。--restart-local-bridge 只中断套件自行启动的子进程，不动实际网络。以下页面测试需单独启动采集中心并保持前台页面不切换来源。
 
 ```powershell
 npm install --prefix .cache/ui-test --ignore-scripts --no-audit --no-fund playwright-core@1.66.0
-node script/bench-as2-page.cjs 310
+node script/benchmarks/bench-as2-page.cjs 310
 ```
 
 需要本机 Chrome，其他安装路径通过 CHROME_PATH 提供。只有显式附加 --short-record 才会尝试约 3.5 秒录制。长时录制未执行。完整各场景 5 分钟矩阵、30 分钟稳定性、实体 Wi-Fi 中断、有线重测和 Linux/Jetson 迁移尚未完成，以上命令供后续复现。自动化套件的每个分支未逐一跑完。
@@ -83,6 +83,6 @@ node script/bench-as2-page.cjs 310
 
 ## 扩容后浏览器复测
 
-Windows 本机托管桥，Chrome 开启 Three.js，执行 `node script/bench-as2-page.cjs 310`，日志 `.cache/sensors/page-1797085189354.json`。首末采样相距 309.742 秒，306 次页面检查均处于接收中，无页面异常、接收队列溢出或七路数据解码错误。首末累计数之差为点云 794 帧、雷达 IMU 61,720 帧、低频关节 6,196 帧、运动状态 6,181 帧。点云最长间隔 3.368 秒，雷达 IMU 最长 0.610 秒。这是浏览器场景的独立实测，不能排除日后更高负载产生溢出。
+Windows 本机托管桥，Chrome 开启 Three.js，执行 `node script/benchmarks/bench-as2-page.cjs 310`，日志 `.cache/sensors/page-1797085189354.json`。首末采样相距 309.742 秒，306 次页面检查均处于接收中，无页面异常、接收队列溢出或七路数据解码错误。首末累计数之差为点云 794 帧、雷达 IMU 61,720 帧、低频关节 6,196 帧、运动状态 6,181 帧。点云最长间隔 3.368 秒，雷达 IMU 最长 0.610 秒。这是浏览器场景的独立实测，不能排除日后更高负载产生溢出。
 
 采样时 278 次显示新鲜点云，28 次等待有效点云。其后增加短暂停顿标记，在同一话题仍订阅且其他数据仍活跃时，最多保留 3 秒灰显的已绘制帧并明确标注非实时。单独在浏览器中验证了“上一帧非实时”提示、取消订阅后立即清空和重新勾选后恢复 61,074 点。未将这次短复核计入前述 310 秒数据。

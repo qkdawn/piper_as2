@@ -50,7 +50,7 @@ if ($LASTEXITCODE -ne 0) { throw '仿真未通过' }
 .\.venv-sim\Scripts\python.exe -B -X utf8 -m unittest discover -s tests/sim
 .\.venv-webrtc\Scripts\python.exe -B -X utf8 -m unittest discover -s tests -p test_navigation_console.py
 npm install --prefix .cache/ui-test playwright-core@1.66.0
-node tests/browser-navigation.cjs --run
+node tests/browser/navigation.cjs --run
 ```
 
 本机一次完整实录在建图阶段生成 250 帧扫描，建图巡回 18.05 m。导航行程 7.13 m，物理终点 (5.033, −0.099) m，距目标约 10.4 cm，碰撞接触为零。重跑时 AMCL 采样和进程调度会使结果略有变化。浏览器验收检查预览阶段未移动、两张代价地图已收到、暂停和继续有效、到达误差小于 30 cm、行程超过 5.2 m 且无接触。
