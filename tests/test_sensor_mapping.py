@@ -1,5 +1,4 @@
 """Offline and simulated live data, without a device connection or persistent map writes."""
-import importlib.metadata
 from io import BytesIO
 from pathlib import Path
 import sys
@@ -10,13 +9,9 @@ import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
-ROOT = Path(__file__).resolve().parents[1]
-try:
-    if importlib.metadata.version("cyclonedds") != "0.10.2" or not (ROOT/".cache/sdk2py").exists():
-        raise unittest.SkipTest("Use the DDS 3.10 environment")
-except importlib.metadata.PackageNotFoundError:
-    raise unittest.SkipTest("Use the DDS 3.10 environment")
+from tests.as2_fixture import require_dds
 
+ROOT = require_dds()
 sys.path.insert(0, str(ROOT/"web"))
 import numpy as np
 from sensors.mapping import Builder, segments, bag_scans
@@ -86,6 +81,13 @@ class MapTest(unittest.TestCase):
                 b.add(stamp, points, UP)
         self.assertEqual(len(b.poses), 3)
 
+    def test_moving_room_does_not_drift_sideways(self):
+        points = room()
+        b = Builder(.05)
+        for i in range(15):
+            b.add(i*.2, points-[i*.015, 0, 0], UP)
+        np.testing.assert_allclose(b.pose[:3, 3], [.21, 0, .35], atol=.002)
+
     def test_reject_invalid_data(self):
         self.assertEqual(segments(list(enumerate([0, .2, 1.7, 1.9, 2.1, 1.2]))),
                          [(2, 1.7), (3, 1.9), (4, 2.1)])
@@ -96,7 +98,7 @@ class MapTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             list(bag_scans("../"+BAG))
         with self.assertRaises(ValueError):
-            self.service.export("../maps")
+            self.service.export("../maps", BytesIO())
         with patch("sensors.map_jobs.time.perf_counter", side_effect=[1, 5]):
             self.assertIsNone(live_scan(self.service.center))
 
@@ -128,8 +130,10 @@ class MapTest(unittest.TestCase):
         self.assertEqual(reopened.catalog()[0]["name"], "室内")
         self.assertEqual(reopened.cloud(key), cloud)
         for field in ("pixels", "cells", "track", "origin", "resolution"):
-            self.assertEqual(reopened.grid(key)[field], grid[field])
-        with ZipFile(BytesIO(reopened.export(key))) as archive:
+            self.assertEqual(reopened.grid(key)[field], grid[field], field)
+        output = BytesIO()
+        reopened.export(key, output)
+        with ZipFile(output) as archive:
             self.assertEqual(set(archive.namelist()), set(FILES))
             self.assertIsNone(archive.testzip())
 
@@ -243,9 +247,9 @@ class MapTest(unittest.TestCase):
             c.recorder.start([LASER_IMU, CLOUD])
             try:
                 self.assertFalse(c.begin_mapping(None)["recording"])
-                for cmd in ["finish", "stop", "select"]:
+                for operation in (c.finish, c.stop, lambda: c.select(CLOUD, False)):
                     with self.assertRaises(ValueError):
-                        c.action(cmd, dict(topic=CLOUD, enabled=False))
+                        operation()
                 c.end_mapping()
                 self.assertTrue(c.recorder.detail["recording"])
             finally:

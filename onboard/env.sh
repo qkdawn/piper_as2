@@ -4,6 +4,7 @@ set -eo pipefail
 umask 077
 export AS2_HOME="$HOME/as2_platform"
 export ROS_LOG_DIR="$AS2_HOME/logs"
+release=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
 export PYTHONDONTWRITEBYTECODE=1
 source /opt/ros/foxy/setup.bash
@@ -15,6 +16,24 @@ ldd /opt/ros/foxy/lib/librmw_cyclonedds_cpp.so | grep -F "$HOME/cyclonedds_ws/in
 test "$(basename "$(readlink -f "$HOME/cyclonedds_ws/install/cyclonedds/lib/libddsc.so.0")")" = libddsc.so.0.10.2
 cd "$AS2_HOME"
 ulimit -c 0
+if [[ "$1" == slam-check ]]; then
+    test -r "$release/sensors.yaml"
+    ros2 bag record --help | grep -F -- '--qos-profile-overrides-path' >/dev/null
+    test -r /opt/ros/foxy/lib/libsqlite3_storage_plugin.so || ros2 pkg prefix rosbag2_storage_default_plugins >/dev/null
+    python3 -B -c 'import numpy, yaml, rclpy, sensor_msgs.msg, nav_msgs.msg, std_msgs.msg, std_srvs.srv'
+    bin=ros2_ws/install/fast_lio/lib/fast_lio/fastlio_mapping
+    test -x "$bin" && test -r ros2_ws/src/fast_lio/config/jt128.yaml || exit 1
+    deps=$(ldd "$bin")
+    if grep -q 'not found' <<<"$deps"; then echo "$deps" >&2; exit 1; fi
+    for d in logs recordings maps; do test -w "$d"; done
+    exit 0
+fi
+if [[ "$1" == slam ]]; then
+    until python3 -c 'import socket; socket.socket(socket.AF_INET, socket.SOCK_DGRAM).bind(("192.168.123.18",0))' 2>/dev/null; do
+        sleep 3
+    done
+    exec python3 -Bu "$release/slam.py"
+fi
 exec 8>logs/acquire.lock
 flock -n 8 || { echo 'AS2 acquisition already running' >&2; exit 3; }
 exec python3 -B current/profile_as2.py "$@"

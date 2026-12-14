@@ -5,7 +5,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "web"))
-from sensors.collector import BENCH_PROFILES, CACHE
+from runtime_config import SENSOR_CACHE as CACHE
+from sensors.collector import BENCH_PROFILES
 from sensors.adapters import RTC
 from sensors.transport import interface_for
 
@@ -34,6 +35,8 @@ def main():
     )
     p.add_argument("--smoke", action="store_true", help="Permit a short diagnostic, not an acceptance run")
     a = p.parse_args()
+    if a.seconds <= 0:
+        p.error("Duration must be positive")
     if a.seconds < 300 and not a.smoke:
         p.error("Use --smoke for shorter checks")
     if a.restart_local_bridge and a.source != "bridge":
@@ -45,7 +48,7 @@ def main():
             if s.connect_ex(("127.0.0.1", port)) == 0:
                 p.error("Stop the separate collector or bridge before the isolated suite")
     folder = CACHE / time.strftime("suite-%Y%m%dT%H%M%S")
-    folder.mkdir()
+    folder.mkdir(parents=True)
     print(folder, flush=True)
     for profile in a.profiles:
         if a.source == "rtc" and not BENCH_PROFILES[profile].intersection(RTC):

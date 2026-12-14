@@ -1,12 +1,11 @@
 """Read the two project-local AS2 settings without exporting secrets to child processes."""
-from ipaddress import IPv4Address, IPv4Network
-from pathlib import Path
 import re
+from ipaddress import IPv4Address, IPv4Network
 
 from dotenv import dotenv_values
+from runtime_config import ROOT
 
-
-ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
+ENV_FILE = ROOT / ".env"
 LAN = tuple(map(IPv4Network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
 
 

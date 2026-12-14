@@ -4,7 +4,6 @@ import base64
 import hashlib
 import json
 import math
-import os
 from pathlib import Path
 import queue
 import threading
@@ -23,9 +22,9 @@ from sensor_msgs.msg import Imu
 from rosgraph_msgs.msg import Clock
 
 from .arena import Arena, DT, BINS, WALLS, SURVEY, RADIUS, scene
-from .experiment import Trial, publish_result, require_isolation, revision, save_map
+from .experiment import Trial, publish_result, revision, save_map
 from .geometry import planar
-from .runtime import services
+from .runtime import isolated_ros, services
 from .tracking import configure
 
 ZERO = (0., 0., 0.)
@@ -54,12 +53,9 @@ def raster(grid):
 
 
 def read_pipe(inbox):
-    buf = b""
     try:
-        while chunk := os.read(0, 4096):
-            buf += chunk
-            while b"\n" in buf:
-                line, buf = buf.split(b"\n", 1)
+        with open(0, "rb", closefd=False) as pipe:
+            for line in pipe:
                 inbox.put(json.loads(line))
     finally:
         inbox.put(dict(op="exit"))
@@ -233,31 +229,14 @@ class Mission(Trial):
             if self.iteration > self.phase_at+100:
                 self.stop("blocked","规划超时")
             elif self.iteration >= self.pending:
-                # AMCL publishes sparsely at rest. Require a valid transform and covariance.
-                if not self.sent:
-                    from nav2_msgs.action import ComputePathToPose
-                    req = ComputePathToPose.Goal()
-                    req.planner_id = "GridBased"
-                    req.goal.header.frame_id = "map"
-                    req.goal.header.stamp = self.stamp
-                    req.goal.pose.position.x, req.goal.pose.position.y, heading = map(float,self.goal)
-                    req.goal.pose.orientation.z = math.sin(heading/2)
-                    req.goal.pose.orientation.w = math.cos(heading/2)
-                    self.sent = self.planner.send_goal_async(req)
-                elif self.sent.done() and not self.result:
-                    goal = self.sent.result()
-                    if not goal.accepted:
-                        self.stop("blocked","规划请求被拒绝")
-                    else:
-                        self.result = goal.get_result_async()
-                elif self.result and self.result.done():
-                    resp = self.result.result()
-                    msg = resp.result.path
-                    pts = [[p.pose.position.x, p.pose.position.y] for p in msg.poses]
-                    if resp.status!=4 or msg.header.frame_id!="map" or len(pts)<2 or math.dist(pts[-1],self.goal[:2])>.12:
-                        self.stop("blocked","没有可通行路径，请另选目标")
-                    else:
-                        self.path_msg, self.path_xy, self.phase = msg, pts, "preview"
+                try:
+                    preview = self.path(self.stamp, .12)
+                except ValueError as error:
+                    self.stop("blocked", str(error))
+                else:
+                    if preview:
+                        self.path_msg, self.path_xy = preview
+                        self.phase = "preview"
                         if self.auto:
                             self.execute()
         if self.follow and self.follow.done():
@@ -381,7 +360,11 @@ def main():
     parser.add_argument("--demo", action="store_true")
     parser.add_argument("--rebuild", action="store_true")
     args = parser.parse_args()
-    require_isolation()
+    with isolated_ros():
+        run(args)
+
+
+def run(args):
     work = args.work
     work.mkdir(exist_ok=True)
     inbox = queue.SimpleQueue()
@@ -393,18 +376,11 @@ def main():
     except (KeyError, ValueError, OSError):
         mapped = False
     survey_frames = []
-    rclpy.init()
-    try:
-        for mapping in ([True,False] if args.rebuild or not mapped else [False]):
-            node = Mission(mapping,work)
-            try:
-                with services(node.mode,work,configure) as children:
-                    if not node.loop(children,inbox,args.demo,survey_frames):
-                        return
-            finally:
-                node.destroy_node()
-    finally:
-        rclpy.try_shutdown()
+    for mapping in ([True, False] if args.rebuild or not mapped else [False]):
+        node = Mission(mapping, work)
+        with services(node, work, configure) as children:
+            if not node.loop(children, inbox, args.demo, survey_frames):
+                return
 
 
 if __name__=="__main__":

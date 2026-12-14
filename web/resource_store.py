@@ -2,16 +2,17 @@
 
 from contextlib import closing, contextmanager
 import json
+import os
 from pathlib import Path
 import re
 import shutil
 import sqlite3
 import time
 import zlib
-from bag_manifest import BAG, bag_files
+from sensors.bags import BAG, bag_files, data_root
 
 BASE = Path(__file__).resolve().parents[1]
-HOME = BASE / "as2-data"
+HOME = Path(os.environ.get("AS2_RESOURCE_HOME", BASE / "as2-data")).resolve()
 SIM = r"sim-[0-9a-f]{32}"
 MAP = r"[0-9a-f]{32}"
 
@@ -66,7 +67,7 @@ def configure(path):
 
 
 def folders(kind):
-    old = {"recordings": BASE / "sensor-recordings", "maps": BASE / "sensor-maps"}
+    old = {"recordings": data_root(BASE), "maps": BASE / "sensor-maps"}
     result = [p / kind for p in roots()]
     if kind in old:
         result.append(old[kind])

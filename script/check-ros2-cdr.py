@@ -1,9 +1,7 @@
 """Offline native ROS 2 checks. Read local SQLite files without starting a DDS graph."""
 import argparse
-from contextlib import closing
 import json
 from pathlib import Path
-import sqlite3
 import struct
 import sys
 import unittest
@@ -17,6 +15,7 @@ from as2_localization.fixture import DEFAULT
 
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root / "web"))
+from sensors.bags import open_recording, messages
 from sensors.bag_quality import Timeline, CLOUD_TOPIC, IMU_TOPIC
 
 
@@ -26,12 +25,8 @@ def check(folder):
     paths = list(folder.glob("*.db3"))
     if len(paths) != 1:
         raise ValueError("choose a completed single-file SQLite rosbag")
-    path = paths[0].resolve()
-    with closing(sqlite3.connect(path.as_uri()+"?mode=ro&immutable=1", uri=True)) as db:
-        db.execute("PRAGMA trusted_schema=OFF")
-        rows = db.execute("""SELECT t.name, t.type, t.serialization_format, m.timestamp, m.data
-                            FROM messages m JOIN topics t ON t.id=m.topic_id
-                            WHERE t.name IN (?,?) ORDER BY m.timestamp, m.id""", (CLOUD_TOPIC, IMU_TOPIC))
+    with open_recording(paths[0]) as db:
+        rows = messages(db, (CLOUD_TOPIC, IMU_TOPIC))
         for topic, kind, fmt, at, raw in rows:
             cls = PointCloud2 if topic == CLOUD_TOPIC else Imu
             if fmt != "cdr" or kind != "sensor_msgs/msg/"+cls.__name__:

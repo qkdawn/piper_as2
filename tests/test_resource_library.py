@@ -1,8 +1,6 @@
 """Offline library tests. All imports, recordings and deletions use temporary roots."""
 
-from contextlib import closing
 import io
-import importlib.util
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -11,16 +9,17 @@ from unittest.mock import patch
 from uuid import uuid4
 from zipfile import ZipFile
 
-ROOT = Path(__file__).resolve().parents[1]
-if not importlib.util.find_spec("cyclonedds"):
-    raise unittest.SkipTest("Use the dedicated DDS 3.10 environment")
+from tests.as2_fixture import require_dds
+
+ROOT = require_dds()
 sys.path.insert(0, str(ROOT / "web"))
 import resource_store as store
 from rosbags.rosbag2 import Reader
 from sensors.assets import Library
 from sensors.map_jobs import Maps
 from sensors.record import Recorder
-from sensors.replay import recording, cloud_frame, connect, CLOUD, LASER_IMU
+from sensors.replay import recording, cloud_frame, CLOUD, LASER_IMU
+from sensors.bags import open_recording
 
 
 class LibraryTests(unittest.TestCase):
@@ -124,7 +123,9 @@ class LibraryTests(unittest.TestCase):
             self.assertFalse(item["hasGrid"])
             key = item["id"]
             self.assertEqual(np.frombuffer(self.lib.maps.cloud(key), "<f4").tolist(), [1,2,3,4,5,6])
-            with ZipFile(io.BytesIO(self.lib.maps.export(key))) as archive:
+            output = io.BytesIO()
+            self.lib.maps.export(key, output)
+            with ZipFile(output) as archive:
                 self.assertEqual(archive.read(filename), raw)
         files = {"hall.pgm": b"P2\n# test\n3 1\n255\n0 90 255\n",
                  "survey.yml": b"image: hall.pgm\norigin: [1, 2, 0.4]\nresolution: 0.2\nnegate: 1\nfree_thresh: 0.4\noccupied_thresh: 0.8\n"}
@@ -133,7 +134,9 @@ class LibraryTests(unittest.TestCase):
         grid = self.lib.maps.grid(key)
         self.assertEqual(grid["pixels"], [254,254,0])
         self.assertEqual(grid["yaw"], .4)
-        with ZipFile(io.BytesIO(self.lib.maps.export(key))) as archive:
+        output = io.BytesIO()
+        self.lib.maps.export(key, output)
+        with ZipFile(output) as archive:
             for name, raw in files.items():
                 self.assertEqual(archive.read(name), raw)
 
@@ -169,7 +172,7 @@ class LibraryTests(unittest.TestCase):
         sample = next((ROOT / "sensor-recordings").glob("as2-*/*.db3"), None)
         if not sample:
             self.skipTest("No local lidar fixture")
-        with closing(connect(sample)) as db:
+        with open_recording(sample) as db:
 
             def first(topic):
                 return db.execute(

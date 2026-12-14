@@ -5,14 +5,21 @@ import numpy as np
 ALL = {1: "i1", 2: "u1", 3: "i2", 4: "u2", 5: "i4", 6: "u4", 7: "f4", 8: "f8"}
 
 
+def field_values(message, field):
+    """Zero-copy view using the device layout, including row padding and byte order."""
+    raw = message.data
+    if not isinstance(raw, (bytes, bytearray, np.ndarray, memoryview)):
+        raw = bytes(raw)
+    dtype = (">" if message.is_bigendian else "<") + ALL[field.datatype]
+    return np.ndarray((message.height, message.width), dtype=dtype, buffer=raw,
+                      offset=field.offset, strides=(message.row_step, message.point_step))
+
+
 def point_fields(message):
     """Named NumPy views of scalar PointCloud2 fields, respecting both strides."""
     width, height = message.width, message.height
     step, row = message.point_step, message.row_step
-    raw = message.data
-    if not isinstance(raw, (bytes, bytearray, np.ndarray, memoryview)):
-        raw = bytes(raw)
-    if row < width * step or len(raw) != height * row:
+    if row < width * step or len(message.data) != height * row:
         raise ValueError("PointCloud2 的行宽与数据长度不一致")
     fields = {}
     for f in message.fields:
@@ -21,7 +28,7 @@ def point_fields(message):
         dtype = np.dtype((">" if message.is_bigendian else "<") + ALL[f.datatype])
         if not 0 <= f.offset <= step - dtype.itemsize or f.name in fields:
             raise ValueError(f"PointCloud2 字段布局无效或重复 {f.name}")
-        fields[f.name] = (np.ndarray((height, width), dtype, raw, f.offset, (row, step))
+        fields[f.name] = (field_values(message, f)
                           if width and height else np.empty((height, width), dtype))
     for axis in "xyz":
         if axis not in fields or fields[axis].dtype.kind != "f":
@@ -36,7 +43,8 @@ def coordinates(fields, max_points, intensity=False):
         axes.append("intensity")
     with np.errstate(over="ignore", invalid="ignore"):
         xyz = np.column_stack([fields[k].ravel()[::stride] for k in axes]).astype("<f4", copy=False)
-    return xyz[np.isfinite(xyz[:, :3]).all(axis=1)]
+    valid = np.isfinite(xyz[:, :3]).all(axis=1)
+    return xyz if valid.all() else xyz[valid]
 
 
 def cloud_values(message, max_points, intensity=False):

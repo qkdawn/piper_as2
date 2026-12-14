@@ -4,7 +4,8 @@ import argparse, json, os, subprocess, sys, time, threading
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
-from sensors.collector import Capture, CACHE, NORMAL, load_peers
+from runtime_config import SENSOR_CACHE as CACHE
+from sensors.collector import Capture, NORMAL, load_peers
 from sensors.schema import root, ROBOT, CLOUD
 from sensors.relay import LOCAL_XML, LOCAL_DOMAIN, Mirror, SENSORS
 

@@ -84,6 +84,7 @@ class Metric:
         self.intervals = deque(maxlen=10000)
         self.last_size = 0
         self.last_wall = None
+        self.valid_run = 0
 
     def add(self, nbytes, now):
         self.last_size = nbytes
@@ -96,6 +97,7 @@ class Metric:
             self.longest = max(self.longest, gap)
             if gap > 2.5:
                 self.gaps += 1
+                self.valid_run = 0
         self.last = now
         self.n += 1
         self.size += nbytes
@@ -108,6 +110,9 @@ class Metric:
         self.checked += 1
         self.frame = m.get("header", {}).get("frame_id", "")
         self.issues = validity(t, m)
+        # LiDAR IMUs can provide acceleration and gyro without an orientation estimate.
+        invalid = any(reason != "雷达朝向未提供" for reason in self.issues)
+        self.valid_run = 0 if invalid else self.valid_run + 1
         self.lag = None
         if self.issues:
             self.invalid += 1
@@ -195,6 +200,7 @@ class Metric:
 
         info = dict(
             frames=n,
+            valid_run=self.valid_run,
             bytes=self.size,
             age_ms=round(age * 1000) if n else None,
             last_size=self.last_size,

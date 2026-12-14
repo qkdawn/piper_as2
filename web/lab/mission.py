@@ -3,16 +3,49 @@ import base64
 import hashlib
 import json
 import math
-import subprocess
+import queue
+import shutil
 import threading
 import time
 import uuid
+from typing import Literal
 
-from pathlib import Path
-from . import number
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from runtime_config import ROOT, ROS_DISTRO
+from worker_io import launch, read_lines, send_line, stop_worker, worker_health
 
-ROOT = Path(__file__).resolve().parents[2]
 WORK = ROOT / ".cache/ros-lab/runtime"
+
+
+class NavigationCommand(BaseModel):
+    # Operation-specific arguments are validated after the revision and run checks.
+    model_config = ConfigDict(strict=True, extra="allow")
+    op: str
+
+
+class CommandVersion(BaseModel):
+    model_config = ConfigDict(strict=True, allow_inf_nan=False)
+    revision: int
+    sent_ms: float = Field(ge=0, le=1e15)
+
+
+class Drive(BaseModel):
+    model_config = ConfigDict(strict=True, allow_inf_nan=False)
+    vx: float = Field(ge=-1, le=1)
+    vy: float = Field(ge=-1, le=1)
+    wz: float = Field(ge=-2, le=2)
+    down: bool
+    gait: Literal["walk", "trot", "high"]
+
+
+class Point(BaseModel):
+    model_config = ConfigDict(strict=True, allow_inf_nan=False)
+    x: float = Field(ge=-3, le=7)
+    y: float = Field(ge=-3, le=3)
+
+
+class Goal(Point):
+    yaw: float = Field(ge=-180, le=180)
 
 
 class MissionRunner:
@@ -20,6 +53,7 @@ class MissionRunner:
         self.work = work
         self.guard = threading.RLock()
         self.worker = None
+        self.closed = False
         self.run = None
         self.revision = 0
         self.watch = None
@@ -27,6 +61,11 @@ class MissionRunner:
         self.frame = {}
         self.last = self.touch = time.monotonic()
         self.load()
+
+    def health(self):
+        with self.guard:
+            error = self.frame["note"] if self.frame["phase"] == "error" else ""
+            return worker_health(self.worker, shutil.which("wsl.exe") is not None, error, stopping=self.stopping)
 
     def artifact(self, name):
         path = self.work/name
@@ -55,26 +94,47 @@ class MissionRunner:
 
     def start(self, rebuild):
         with self.guard:
+            if self.closed:
+                raise ValueError("服务已关闭")
             if self.worker:
                 raise ValueError("已有仿真进程")
             self.work.mkdir(parents=True, exist_ok=True)
-            args = ["wsl.exe","-d","AS2-ROS2","--exec","bash","ros2_ws/run-offline.sh","mission"]
+            args = ["wsl.exe", "-d", ROS_DISTRO, "--exec", "bash", "ros2_ws/run-offline.sh", "mission"]
             if rebuild:
                 args.append("--rebuild")
-            with (self.work/"console.log").open("ab") as log:
-                proc = subprocess.Popen(args, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                            stderr=log, creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+            self.load()
+            try:
+                with (self.work / "console.log").open("ab") as log:
+                    proc = launch(args, cwd=ROOT, stderr=log)
+            except OSError:
+                self.frame.update(phase="error", note="无法启动仿真，请检查 WSL")
+                raise
             self.run = uuid.uuid4().hex
             self.worker = proc
-            self.load()
             self.frame.update(phase="boot",note="")
             self.last = self.touch = time.monotonic()
-            threading.Thread(target=self.read, args=(proc,), daemon=True).start()
+            self.reader = threading.Thread(target=self.read, args=(proc,), daemon=True)
+            try:
+                self.reader.start()
+            except RuntimeError:
+                self.worker = None
+                stop_worker(proc)
+                raise
 
     def read(self, proc):
         error = ""
         try:
-            for line in proc.stdout:
+            inbox = read_lines(proc.stdout)
+            while not self.stopping:
+                if time.monotonic() - self.last > 120:
+                    error = "仿真进程超时"
+                    break
+                try:
+                    line = inbox.get(timeout=1)
+                except queue.Empty:
+                    continue
+                if line is None:
+                    break
                 if not line.startswith(b"AS2 "):
                     continue
                 packet = json.loads(line[4:])
@@ -85,18 +145,15 @@ class MissionRunner:
                     self.last = time.monotonic()
                     if self.last-self.touch>180:
                         self.shutdown()
-        except (OSError, ValueError, KeyError):
+        except (OSError, ValueError, KeyError, TypeError):
             error = "仿真数据流中断"
-            self.shutdown()
         finally:
-            proc.stdout.close()
-            proc.stdin.close()
-            code = proc.wait()
+            stop_worker(proc, timeout=8)
             with self.guard:
                 self.worker = None
                 self.watch = None
                 self.load()
-                if error or (code and not self.stopping):
+                if error or not self.stopping:
                     self.frame.update(phase="error", note=error or "启动或运行失败，请检查 WSL 运行日志")
                 self.stopping = False
 
@@ -104,8 +161,7 @@ class MissionRunner:
         if not self.worker or self.stopping:
             return
         try:
-            self.worker.stdin.write((json.dumps(dict(op=op, **payload))+"\n").encode())
-            self.worker.stdin.flush()
+            send_line(self.worker, json.dumps(dict(op=op, **payload)))
         except (OSError, ValueError):
             self.stopping = True
 
@@ -115,17 +171,25 @@ class MissionRunner:
                 self.send("exit")
                 self.stopping = True
 
+    def close(self):
+        with self.guard:
+            self.closed = True
+            if not self.worker:
+                return
+            self.shutdown()
+            reader = self.reader
+        reader.join(timeout=16)
+
     def request(self, data):
         """Serialize changes to the current simulation. Only motion needs a watchdog."""
         with self.guard:
             try:
                 op = data["op"]
-                if type(data.get("revision")) is not int:
-                    raise ValueError("导航页面版本过旧，请刷新页面后重新选点")
-                age = time.time()*1000 - number(data["sent_ms"],0,1e15)
+                version = CommandVersion.model_validate(data)
+                age = time.time() * 1000 - version.sent_ms
                 if not -100 <= age <= 1000 or data.get("run") != self.run:
                     raise ValueError("仿真指令已过期")
-                if data["revision"] != self.revision:
+                if version.revision != self.revision:
                     raise ValueError("任务已变化，请确认当前目标后重试")
                 self.action(data)
                 self.revision += 1
@@ -135,6 +199,12 @@ class MissionRunner:
                 if op != "crate":
                     self.watch = None
                 return 200, {"revision": self.revision}
+            except ValidationError as exc:
+                issue = exc.errors()[0]
+                message = {"revision": "导航页面版本过旧，请刷新页面后重新选点",
+                           "down": "趴下时不能移动", "gait": "无效的模拟步态或速度"}
+                default = "导航参数无效" if issue["type"] == "missing" else "参数超出范围"
+                return 409, {"error": message.get(issue["loc"][0], default)}
             except (ValueError, TypeError, KeyError, OverflowError) as exc:
                 return 409, {"error": str(exc) if isinstance(exc, ValueError) else "导航参数无效"}
 
@@ -151,14 +221,16 @@ class MissionRunner:
             if phase in ("boot","localizing","mapping"):
                 raise ValueError("等待定位完成")
             if op == "drive":
-                vx, vy, wz = number(d["vx"], -1, 1), number(d["vy"], -1, 1), number(d["wz"], -2, 2)
-                if math.hypot(vx, vy) > 1.01 or d["gait"] not in ("walk", "trot", "high"):
+                drive = Drive.model_validate(d)
+                if math.hypot(drive.vx, drive.vy) > 1.01:
                     raise ValueError("无效的模拟步态或速度")
-                if type(d["down"]) is not bool or (d["down"] and any((vx, vy, wz))):
+                velocity = [drive.vx, drive.vy, drive.wz]
+                if drive.down and any(velocity):
                     raise ValueError("趴下时不能移动")
-                return self.send("drive", velocity=[vx, vy, wz], gait=d["gait"], down=d["down"])
+                return self.send("drive", velocity=velocity, gait=drive.gait, down=drive.down)
             if op in ("plan","crate") and not (op=="crate" and d.get("clear") is True):
-                x, y = number(d["x"],-3.,7.), number(d["y"],-3.,3.)
+                point = (Goal if op == "plan" else Point).model_validate(d)
+                x, y = point.x, point.y
                 grid = self.frame["map"]
                 i,j = math.floor((x-grid["x"])/grid["res"]), math.floor((y-grid["y"])/grid["res"])
                 if (not 0 <= i < grid["w"] or not 0 <= j < grid["h"] or
@@ -167,7 +239,7 @@ class MissionRunner:
                 if op=="plan":
                     if phase not in ("ready","paused","preview","arrived","blocked"):
                         raise ValueError("请先暂停当前任务")
-                    return self.send(op, goal=[x,y,math.radians(number(d["yaw"],-180,180))])
+                    return self.send(op, goal=[x,y,math.radians(point.yaw)])
                 return self.send(op, point=[x,y])
             if op not in ("pause","resume","cancel","go","crate"):
                 raise ValueError("不支持的导航操作")

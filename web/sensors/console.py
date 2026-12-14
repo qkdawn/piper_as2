@@ -1,5 +1,6 @@
 """Local control plane for read-only capture. One transport per session."""
 
+from contextlib import ExitStack
 from collections import deque
 from datetime import datetime, timezone
 import gc
@@ -12,11 +13,14 @@ import sys
 import socket
 import threading
 import time
-from .schema import CLOUD, ROBOT, name, root
-from .collector import Capture, LASER_IMU, NORMAL, load_peers, CACHE, INTERNAL
-from .adapters import RTC, BRIDGE, VIDEO_KEY, RTCSource, BridgeSource, RECORDABLE
+from runtime_config import ROOT as root, SENSOR_CACHE as CACHE
+from .schema import CLOUD
+from .collector import Capture, LASER_IMU, NORMAL, load_peers, INTERNAL
+from .adapters import RTC, BRIDGE, VIDEO_KEY, BrowserPreview, BridgeSource, RECORDABLE
 from .record import Recorder
 from .transport import interface_for
+
+from .wireless import WirelessDiscovery
 
 BODY_TOPICS = {"rt/lf/lowstate", "rt/lf/sportmodestate"}
 
@@ -39,31 +43,95 @@ def check_wifi_route(source, robot):
         raise RuntimeError(f"无线 DDS 路由未就绪，请核对 {source} 经 {robot} 到 {INTERNAL}/32 的路由。")
 
 
+STREAM_NAMES = {
+    CLOUD: "雷达点云", LASER_IMU: "雷达 IMU",
+}
+
+
+def stream_health(rows, wanted):
+    """Only the selected task inputs gate readiness. Keep partial previews visible."""
+    required = wanted & {CLOUD, LASER_IMU}
+    observed = {row["topic"]: row for row in rows}
+    checks = {}
+    for topic in sorted(required):
+        row = observed.get(topic, {})
+        if not row.get("frames"):
+            reason = "等待首帧"
+        elif not row.get("fresh"):
+            reason = "数据中断"
+        elif topic == CLOUD and not row.get("sample", {}).get("valid_points"):
+            reason = "无有效点"
+        elif not row["valid_run"] and row.get("issues"):
+            reason = "、".join(row["issues"])
+        elif row["valid_run"] < 2:
+            reason = "等待连续帧"
+        else:
+            reason = ""
+        checks[STREAM_NAMES[topic]] = reason
+    return checks
+
+
+def topic_rows(adapter, wanted, now):
+    """Build one consistent preview from discovery and the latest selected samples."""
+    rows = []
+    cloud = None
+    pauses = getattr(adapter, "pauses", None)
+    for t, endpoints, meta in sorted(adapter.topics()):
+        supported = meta["supported"]
+        selected = t in wanted and supported
+        row = dict(meta, topic=t, selected=selected, supported=supported,
+                   recordable=t in RECORDABLE and adapter.records_cdr,
+                   publishers=sorted({p["process"] for p in endpoints}),
+                   qos=[p["qos"] for p in endpoints], frames=0, hz=0, mbps=0, fresh=False)
+        rows.append(row)
+        if not selected or t not in adapter.metrics:
+            continue
+        row.update(adapter.metrics[t].report(now, row["present"] and adapter.ready))
+        if t == CLOUD and pauses is not None:
+            row["preview_pauses"] = pauses
+        if row["fresh"]:
+            if t in adapter.clouds and (not cloud or t == CLOUD):
+                cloud = (t, *adapter.clouds[t])
+    return rows, cloud
+
+
+def stop_relay(child):
+    try:
+        child.stdin.close()
+    except BrokenPipeError:
+        pass
+    try:
+        child.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        child.terminate()
+        child.wait(timeout=2)
+
+
 class Center:
     def __init__(self, options):
         self.options = options
-        self.control = threading.Lock()
+        self.control = threading.RLock()
+        self.mapping = None
+        self.onboard = False
+        self.incident = None
         self.state_lock = threading.Lock()
         self.thread = None
         self.end = threading.Event()
         self.recorder = Recorder()
-        self.mapping = None
-        self.onboard = False
-        self.incident = None
         self.selected = set()
         self.set_idle()
 
-    def set_idle(self, error=""):
+    def set_idle(self, error="", checks=None):
         with self.state_lock:
-            self.state = {"source": "", "rows": [], "status": "offline", "error": error}
+            self.state = {"source": "", "rows": [], "status": "offline", "error": error, "checks": checks or {}}
             self.cloud = None
-            self.picture = None
+            self.preview = None
 
     def snapshot(self):
         with self.state_lock:
             result = dict(self.state)
         if result.get("updated") and time.perf_counter() - result["updated"] > 2:
-            result.update(rows=[], status="offline", error="采集端无响应")
+            result.update(rows=[], status="offline", checks={}, error="采集端无响应")
         settings = {
             k: {
                 a: b
@@ -73,7 +141,8 @@ class Center:
             for k, opts in self.options.items()
         }
         managed = self.options.get("bridge", {}).get("managed", [])
-        return dict(result, mapping=self.mapping, incident=self.incident, onboard=self.onboard, sources=list(self.options), settings=settings, record=self.recorder.status(),
+        return dict(result, mapping=self.mapping, incident=self.incident, onboard=self.onboard,
+                    sources=list(self.options), settings=settings, record=self.recorder.status(),
                     body_option=bool(managed and "--topics" not in managed and "--wired" not in managed))
 
     def bridge_lowstate(self):
@@ -91,7 +160,7 @@ class Center:
             if not row or not row["selected"] or not row["fresh"] or row.get("issues"):
                 return {}
             elapsed = time.perf_counter() - state["updated"]
-            if not 0 <= elapsed <= .8:
+            if not 0 <= elapsed <= .8 or row["age_ms"] + elapsed * 1000 > 800:
                 return {}
             sample = row["sample"]
             imu = sample.get("imu_state", {})
@@ -100,7 +169,11 @@ class Center:
                         imu={k: imu.get(k) for k in ("quaternion", "rpy")},
                         angles=[m.get("q") for m in sample.get("motor_state", [])[:12]])
 
-    def start(self, source, body_only=False):
+    def start(self, source, owner=None, body_only=False):
+        if self.onboard:
+            raise ValueError("机载录制期间请勿重复采集")
+        if self.mapping:
+            raise ValueError("建图正在使用采集和录制，请先结束建图")
         if source not in self.options:
             raise ValueError("未配置此来源")
         if self.thread and self.thread.is_alive():
@@ -117,15 +190,29 @@ class Center:
             else (set(BRIDGE) & NORMAL if source == "bridge" else set(NORMAL))
         )
         if body_only:
-            self.selected = set(BODY_TOPICS)
-            opts = dict(opts, managed=[*managed, "--topics", *sorted(BODY_TOPICS)], body_only=True)
+            managed = [*managed, "--topics", *sorted(BODY_TOPICS)]
+            opts = dict(opts, managed=managed, body_only=True)
+        if source == "bridge" and "--topics" in managed:
+            self.selected = set(BRIDGE).intersection(managed[managed.index("--topics") + 1:])
+            if not self.selected:
+                raise ValueError("当前桥接配置缺少可用传感器")
         self.set_idle()
         with self.state_lock:
             self.state.update(source=source, status="connecting", body_only=body_only)
+            if source == "rtc":
+                self.preview = BrowserPreview(opts["robot"], owner=owner)
         self.thread = threading.Thread(target=self._run, args=(source, opts), daemon=True)
         self.thread.start()
 
-    def stop(self):
+    def stop(self, owner=None):
+        if self.mapping:
+            raise ValueError("建图正在使用采集和录制，请先结束建图")
+        self._disconnect(owner)
+
+    def _disconnect(self, owner=None):
+        preview = self.preview
+        if owner is not None and (not preview or preview.owner != owner):
+            raise ValueError("采集会话已变更")
         self.end.set()
         self.set_idle()
         if self.thread:
@@ -175,7 +262,7 @@ class Center:
 
     def _restore_mapping(self, disconnect):
         if disconnect:
-            self.stop()
+            self._disconnect()
         else:
             with self.state_lock:
                 self.selected.difference_update(self.map_added)
@@ -196,52 +283,44 @@ class Center:
             finally:
                 self.mapping = None
 
-    def action(self, cmd, data):
-        with self.control:
-            if self.onboard and cmd == "start":
-                raise ValueError("机载录制期间请勿重复采集")
-            if self.mapping:
-                if cmd in ("stop", "start", "record", "finish"):
-                    raise ValueError("建图正在使用采集和录制，请先结束建图")
-                if cmd == "select" and (self.mapping["connection"] or data.get("topic") in (CLOUD, LASER_IMU)):
-                    raise ValueError("建图期间保留当前任务订阅")
-            if (cmd == "select" and data.get("enabled") is False
-                    and self.recorder.detail["recording"] and data.get("topic") in self.recorder.topics):
-                raise ValueError("录制期间不能取消该话题")
-            if cmd == "start":
-                self.start(data.get("source"), data.get("body_only", False))
-            elif cmd == "stop":
-                self.stop()
-            elif cmd == "select":
-                t = data.get("topic")
-                with self.state_lock:
-                    if not any(row["topic"] == t and row["supported"] for row in self.state["rows"]):
-                        raise ValueError("仅可订阅所列传感器")
-                    if type(data.get("enabled")) is not bool:
-                        raise ValueError("订阅参数无效")
-                    if data["enabled"]:
-                        self.selected.add(t)
-                    else:
-                        self.selected.discard(t)
-                        if t == VIDEO_KEY:
-                            self.picture = None
-                        if self.cloud and self.cloud[0] == t:
-                            self.cloud = None
-            elif cmd == "record":
-                available = {
-                    r["topic"]
-                    for r in self.snapshot()["rows"]
-                    if r.get("recordable") and r["selected"] and r["frames"]
-                }
-                topics = data.get("topics", sorted(available))
-                if not isinstance(topics, list) or not set(topics) <= available:
-                    raise ValueError("请先订阅有数据的标准 ROS 2 话题")
-                self.recorder.start(topics)
-            elif cmd == "finish":
-                self.recorder.stop()
+    def rtc(self, owner, frames, robot="", local=""):
+        with self.state_lock:
+            if not self.preview:
+                raise ValueError("浏览器预览已结束")
+            self.preview.receive(owner, frames)
+            self.preview.origin = robot or self.preview.origin
+            self.preview.local = local
+
+    def select(self, topic, enabled):
+        if self.mapping and (self.mapping["connection"] or topic in (CLOUD, LASER_IMU)):
+            raise ValueError("建图期间保留当前任务订阅")
+        if not enabled and self.recorder.detail["recording"] and topic in self.recorder.topics:
+            raise ValueError("录制期间不能取消该话题")
+        with self.state_lock:
+            if not any(row["topic"] == topic and row["supported"] for row in self.state["rows"]):
+                raise ValueError("仅可订阅所列传感器")
+            if enabled:
+                self.selected.add(topic)
             else:
-                raise ValueError("未知操作")
-        return self.snapshot()
+                self.selected.discard(topic)
+                if self.cloud and self.cloud[0] == topic:
+                    self.cloud = None
+
+    def record(self, topics=None):
+        if self.mapping:
+            raise ValueError("建图正在使用采集和录制，请先结束建图")
+        available = {
+            row["topic"] for row in self.snapshot()["rows"]
+            if row.get("recordable") and row["selected"] and row["fresh"]
+        }
+        if topics is not None and not set(topics) <= available:
+            raise ValueError("请先订阅有数据的标准 ROS 2 话题")
+        self.recorder.start(sorted(available) if topics is None else topics)
+
+    def finish(self):
+        if self.mapping:
+            raise ValueError("建图正在使用采集和录制，请先结束建图")
+        self.recorder.stop()
 
     def _save_incident(self, history, reason):
         if not history:
@@ -262,27 +341,34 @@ class Center:
         history = deque(maxlen=151)
         last_fresh = None
         incident_saved = False
-        adapter = None
+        adapter = discovery = None
         child = None
         session_start = time.time()
         error = ""
         try:
             dds = source in ("wired", "wifi")
             if dds:
-                allowed = ROBOT
                 peers = load_peers(opts.get("trace")) + opts.get("peers", [])
-                adapter = Capture(opts["ip"], opts["mode"], peers, self.selected, opts.get("domain", 0))
+                robot = None
+                if source == "wifi" and not opts.get("peers"):
+                    robot = self.options.get("rtc", {}).get("robot")
+                    if robot:
+                        if not peers:
+                            raise ValueError("缺少 DDS 发现记录，请先运行 -RefreshPeers")
+                        discovery = WirelessDiscovery(opts["ip"], robot, peers)
+                        peers = [discovery.peer]
+                adapter = Capture(opts["ip"], opts["mode"], peers, self.selected,
+                                  opts.get("domain", 0), wireless_robot=robot)
             elif source == "rtc":
-                allowed = RTC
-                adapter = RTCSource(opts["robot"])
-            else:
-                allowed = BRIDGE
+                adapter = self.preview
+            elif source == "bridge":
                 if opts.get("managed"):
                     if "--wired" not in opts["managed"] and "rtc" in self.options and "wifi" in self.options:
                         check_wifi_route(self.options["wifi"]["ip"], self.options["rtc"]["robot"])
                     with socket.socket() as sock:
                         if sock.connect_ex(("127.0.0.1", 7447)) == 0:
                             raise RuntimeError("本机 7447 已有服务，请使用外部桥接模式")
+                    CACHE.mkdir(parents=True, exist_ok=True)
                     with (CACHE / "managed-bridge.log").open("ab") as log:
                         child = subprocess.Popen(
                             [
@@ -303,8 +389,14 @@ class Center:
                     if self.end.is_set():
                         return
                 adapter = BridgeSource(opts["endpoint"], opts["namespace"], opts["kind"])
+                if opts.get("managed"):
+                    # A supervised relay can narrow its startup subscription, never expand it.
+                    adapter.allowed = set(self.selected)
+            else:
+                raise ValueError("未知采集来源")
             adapter.on_cdr = self.recorder.push
             nic = interface_for(opts["ip"]) if dds else ""
+            local = ""
             last = 0
             previous = set()
             began = time.perf_counter()
@@ -326,11 +418,9 @@ class Center:
                     adapter.metrics.pop(t, None)
                     adapter.clouds.pop(t, None)
                 previous = wanted
-                if dds:
-                    adapter.selected = wanted
-                    adapter.step()
-                else:
-                    adapter.update(wanted)
+                if discovery:
+                    discovery.step()
+                adapter.update(wanted)
                 now = time.perf_counter()
                 if now - last < 0.2:
                     continue
@@ -358,63 +448,17 @@ class Center:
                         net = round(max(0, counter.bytes_recv - net_last) * 8e-6 / (now - last_sys), 3)
                     net_last = counter.bytes_recv if counter else None
                     last_sys = now
-                if source == "rtc" and adapter.local and not nic:
-                    nic = interface_for(adapter.local)
-                rows = []
-                cloud = None
-                picture = None
-                if dds:
-                    topics = adapter.observed
-                    sources = adapter.dds.active
-                    ready = True
-                else:
-                    topics = allowed
-                    sources = allowed
-                    ready = adapter.ready
-                for t in sorted(topics):
-                    active = t in sources
-                    endpoints = topics[t] if dds else relay.get("publishers", {}).get(t, [])
-                    supported = t in allowed and (not opts.get("body_only") or t in BODY_TOPICS) and (
-                        not dds or any(x["type"] == name(allowed[t]) for x in endpoints)
-                    )
-                    selected = t in wanted and supported
-                    row = dict(
-                        topic=t,
-                        selected=selected,
-                        supported=supported,
-                        present=active,
-                        recordable=t in RECORDABLE and source != "rtc",
-                        visible=active if dds else (bool(endpoints) if relay else None),
-                        key=adapter.key(t) if source == "bridge" else t,
-                        type=endpoints[0]["type"]
-                        if dds
-                        else (
-                            "H264 / JPEG"
-                            if t == VIDEO_KEY
-                            else ("WebRTC JSON" if source == "rtc" else name(allowed[t]))
-                        ),
-                        publishers=sorted(set(x["process"] for x in endpoints)),
-                        origin=sorted(set(e for x in endpoints for e in x["locators"]))
-                        if dds
-                        else [adapter.origin],
-                        qos=[x["qos"] for x in endpoints],
-                        frames=0,
-                        hz=0,
-                        mbps=0,
-                        fresh=False,
-                        error=adapter.dds.errors.get(t, "") if dds else "",
-                    )
-                    if selected and t in adapter.metrics:
-                        row.update(adapter.metrics[t].report(now, active and ready))
-                        if row["fresh"] and t in adapter.clouds and (not cloud or t == CLOUD):
-                            cloud = (t, *adapter.clouds[t])
-                        if t == CLOUD and dds:
-                            row["preview_pauses"] = adapter.pauses
-                        if t == CLOUD and relay:
-                            row["preview_pauses"] = relay["cloud_pauses"]
-                        if row["fresh"] and t == VIDEO_KEY:
-                            picture = adapter.picture
-                    rows.append(row)
+                if source == "rtc" and adapter.local != local:
+                    local = adapter.local
+                    net_last = net = None
+                    try:
+                        nic = interface_for(local) if local else ""
+                    except RuntimeError:
+                        nic = ""
+                if source == "bridge":
+                    adapter.relay = relay
+                    adapter.pauses = relay.get("cloud_pauses")
+                rows, cloud = topic_rows(adapter, wanted, now)
                 fresh = any(r["fresh"] for r in rows)
                 # A bounded diagnostic trace contains only rates and timing, never controller payloads.
                 history.append(dict(at=time.time(), source=source, dropped=self.recorder.detail.get("dropped",0),
@@ -428,13 +472,16 @@ class Center:
                 elif last_fresh and now - last_fresh >= 4 and not incident_saved:
                     self._save_incident(history, "所有已选数据流停更")
                     incident_saved = True
+                streams = stream_health(rows, wanted) if adapter.records_cdr else {}
+                ready = not any(streams.values()) if streams else any(r["fresh"] for r in rows)
+                missing = [name for name, error in streams.items() if error]
                 with self.state_lock:
                     if self.end.is_set():
                         break
                     self.cloud = cloud
-                    self.picture = picture
                     self.state = dict(
                         source=source,
+                        browserPending=source == "rtc" and not adapter.owner,
                         body_only=opts.get("body_only", False),
                         rows=rows,
                         wireless_relay=bool(child and relay.get("time", 0) >= session_start
@@ -456,11 +503,14 @@ class Center:
                         host_ram=psutil.virtual_memory().percent,
                         net=net,
                         overflow=getattr(adapter, "overflow", 0),
+                        checks=streams,
                         reconnects=getattr(adapter, "reconnects", None),
-                        status=("live" if fresh else "waiting") if ready else "connecting",
+                        status=("live" if ready else "waiting") if adapter.ready else "connecting",
                         domain=opts.get("domain", 0) if dds else None,
                         updated=now,
-                        error=("未收到机身数据，请核对无线链路和 DDS 发布端口缓存。"
+                        error=("等待" + "、".join(missing) + "，请查看连接详情"
+                               if adapter.ready and missing and now - began > 5 else
+                               "未收到机身数据，请核对无线链路和 DDS 发布端口缓存。"
                                if child and not fresh and now - began > 10 else ""),
                     )
         except Exception as exc:
@@ -468,15 +518,16 @@ class Center:
         finally:
             if error and not self.end.is_set() and not incident_saved:
                 self._save_incident(history, error)
-            self.set_idle(error)
-            if child:
-                child.stdin.close()
-                try:
-                    child.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    child.terminate()
-            self.recorder.stop()
-            if adapter and hasattr(adapter, "close"):
-                adapter.close()
+            with ExitStack() as cleanup:
+                if child:
+                    cleanup.callback(stop_relay, child)
+                if discovery:
+                    cleanup.callback(discovery.sock.close)
+                if adapter and hasattr(adapter, "close"):
+                    cleanup.callback(adapter.close)
+                cleanup.callback(self.recorder.stop)
+                if self.end.is_set():
+                    error = ""
+                self.set_idle(error)
             del adapter
             gc.collect()

@@ -83,3 +83,14 @@ class QuestTests(unittest.TestCase):
         v = self.read(3,right=dict(squeeze=1,stick=[0,1]),left=dict(squeeze=1,pos=[.1,0,0]))
         self.assertEqual(v,[.5,0,0])
         np.testing.assert_allclose(self.q.arms["piper_1"].xyz,[0,-.1,0])
+
+    def test_focused_again_requires_a_new_neutral_sample(self):
+        self.read(2, left=dict(squeeze=1), right=dict(squeeze=1))
+        with self.assertRaises(ValueError):
+            self.read(3, state="VISIBLE")
+        self.assertFalse(self.q.state()["engaged"])
+        self.assertEqual(self.read(4, left=dict(squeeze=1, stick=[0, 1])), [0]*3)
+        self.assertFalse(self.q.state()["engaged"])
+        self.read(5)
+        self.read(6, left=dict(squeeze=1))
+        self.assertEqual(self.read(7, left=dict(squeeze=1, stick=[0, 1])), [.5, 0, 0])

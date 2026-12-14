@@ -1,6 +1,5 @@
 """One local mapping task. Only an explicit save creates a persistent map."""
 from datetime import datetime, timezone
-from io import BytesIO
 import json
 import logging
 from pathlib import Path
@@ -14,11 +13,13 @@ from zipfile import ZipFile, ZIP_DEFLATED
 import numpy as np
 from walk.grid import save_grid
 import walk
+from runtime_config import ROOT, MAPS
+from as2_slam import PCD
 from resource_store import BAG, folders, find, labels, directories
 from .local_map import encode_map, cloud_file, read_cloud
 from .mapping import Builder, bag_scans
 from .collector import LASER_IMU
-from .schema import CLOUD, root
+from .schema import CLOUD
 
 FILES = ("map.pgm", "map.yaml", "grid.json", "map.ply", "info.json", "poses.json")
 
@@ -61,7 +62,7 @@ def write_map(folder, info, grid, xyz, poses):
 
 
 class Maps:
-    def __init__(self, center, folder=root/"sensor-maps"):
+    def __init__(self, center, folder=MAPS):
         self.center, self.folder = center, folder
         self.lock = threading.RLock()
         self.stop = threading.Event()
@@ -71,7 +72,7 @@ class Maps:
 
     @property
     def managed(self):
-        return self.folder == root/'sensor-maps'
+        return self.folder == ROOT/'sensor-maps'
 
     def directory(self, key, deleted=False):
         if key == "walk":
@@ -106,7 +107,13 @@ class Maps:
 
     def catalog(self, deleted=False):
         entries = self.entries(labels() if self.managed else {}, deleted)
-        return sorted((info for _, info in entries), key=lambda rec:rec.get("created",""), reverse=True)
+        items = [info for _, info in entries]
+        for path in self.folder.glob("*.pcd"):
+            if PCD.fullmatch(path.stem) and not path.is_symlink() and path.is_file():
+                created = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
+                items.append(dict(id=path.stem, mode="pcd", created=created.isoformat(),
+                                  name="机载点云 " + path.stem[4:12]))
+        return sorted(items, key=lambda rec:rec.get("created",""), reverse=True)
 
     def grid(self, key):
         with self.lock:
@@ -122,18 +129,18 @@ class Maps:
 
     def cloud(self, key):
         with self.lock:
-            if key == self.state.get("id") and self.preview and self.state["phase"] != "saved":
-                return self.cloud_preview.tobytes()
-        return read_cloud(cloud_file(self.directory(key))).tobytes()
+            active = key == self.state.get("id") and self.preview and self.state["phase"] != "saved"
+            points = self.cloud_preview if active else None
+        if points is None:
+            points = read_cloud(cloud_file(self.directory(key)))
+        return memoryview(np.ascontiguousarray(points)).cast("B") if points.size else b""
 
-    def export(self, key):
+    def export(self, key, out):
         directory = self.directory(key)
-        out = BytesIO()
         with ZipFile(out,"w",compression=ZIP_DEFLATED) as z:
             for name in map_files(directory):
                 if (directory/name).is_file():
                     z.write(directory/name, name)
-        return out.getvalue()
 
     def status(self):
         with self.lock:
@@ -175,6 +182,7 @@ class Maps:
                 self.builder = builder
                 self.preview = self.cloud_preview = None
                 self.state = dict(id=uuid4().hex, mode=mode, source=source, resolution=resolution,
+                                  started_at=datetime.now(timezone.utc).isoformat(),
                                   phase="running", frames=0, points=0, message="", **extra)
                 self.stop.clear()
                 self.thread = threading.Thread(target=self._run, daemon=mode!="onboard", name="as2-local-map")
@@ -314,11 +322,12 @@ class Maps:
             logging.exception("AS2 map preview")
             with self.lock:
                 self.preview = self.cloud_preview = None
-                self.state.update(phase="error", frames=0, points=0, message="生成栅格失败")
+                self.state.update(phase="error", frames=0, points=0, message="生成栅格失败",
+                                  finished_at=datetime.now(timezone.utc).isoformat())
             return
         with self.lock:
             usable = self.state["frames"] >= 3 and (self.state.get("free",0) + self.state.get("occupied",0)) > 0
-            self.state.update(phase="ready" if usable else "error",
+            self.state.update(phase="ready" if usable else "error", finished_at=datetime.now(timezone.utc).isoformat(),
                               message=problem or ("" if usable else "连续有效点云不足，未生成地图"))
 
     def close(self):

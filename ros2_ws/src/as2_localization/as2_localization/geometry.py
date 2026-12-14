@@ -1,6 +1,7 @@
 """Right-handed transforms. T_parent_child maps child coordinates into parent."""
 from math import atan2, cos, sin, pi
 import numpy as np
+import mujoco as mj
 
 
 def vector(value, size):
@@ -11,15 +12,13 @@ def vector(value, size):
 
 
 def transform(xyz, xyzw):
-    x, y, z, w = q = vector(xyzw, 4)
+    q = vector(xyzw, 4)
     if abs(q @ q - 1) > 1e-4:
         raise ValueError("quaternion not normalized")
-    x, y, z, w = q / np.linalg.norm(q)
+    rotation = np.empty(9)
+    mj.mju_quat2Mat(rotation, np.roll(q, 1) / np.linalg.norm(q))
     m = np.eye(4)
-    m[:3, :3] = [
-        [1-2*(y*y+z*z), 2*(x*y-w*z), 2*(x*z+w*y)],
-        [2*(x*y+w*z), 1-2*(x*x+z*z), 2*(y*z-w*x)],
-        [2*(x*z-w*y), 2*(y*z+w*x), 1-2*(x*x+y*y)]]
+    m[:3, :3] = rotation.reshape(3, 3)
     m[:3, 3] = vector(xyz, 3)
     return m
 

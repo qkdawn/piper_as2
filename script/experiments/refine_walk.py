@@ -17,7 +17,12 @@ from rosbags.rosbag2 import Reader
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "web"))
 from sensors.lio import CLOUD_TOPIC, messages, scan_layout, timestamps
 from sensors.cloud import cloud_xyz
-from sensors.local_map import encode_map, level_basis, read_reference_map, transform, voxel, register
+from sensors.local_map import encode_map, level_basis, read_reference_map, transform, pcl, register
+
+
+def voxel(points, size):
+    # The recorded experiment used a common grid origin across all scans.
+    return pcl().voxel(points, size)
 
 
 def floor_frame(points):
@@ -46,7 +51,7 @@ def fuse(scans, size):
     _, ids, votes = np.unique(
         np.floor(points / size), axis=0, return_inverse=True, return_counts=True
     )
-    means = np.column_stack([np.bincount(ids, weights=x) / votes for x in points.T])
+    means = np.column_stack([np.bincount(ids.ravel(), weights=x) / votes for x in points.T])
     return means[votes >= 2]
 
 

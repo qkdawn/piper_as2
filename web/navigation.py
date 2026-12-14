@@ -1,102 +1,92 @@
 """MuJoCo / Nav2 simulation console. Bound to loopback, no robot connections."""
 import argparse
-import gzip
-from http.server import ThreadingHTTPServer
-import os
-from pathlib import Path
-import threading
+import sqlite3
 import time
-from urllib.parse import urlsplit
 import uuid
 
-from lab.mission import MissionRunner
-from server import LocalHandler
+from lab.mission import MissionRunner, NavigationCommand
+from runtime_config import NAVIGATION_PORT, SENSOR_PORT
+from pydantic import JsonValue, TypeAdapter
 
-WEB = Path(__file__).resolve().parent
+archive_data = TypeAdapter(dict[str, JsonValue])
+from as2_page import PAGE_HEADERS
+from local_http import LocalServer, json_body, loopback, result
+from resource_store import job_list, roots, write_frames
+from starlette.responses import HTMLResponse, JSONResponse, Response
+from starlette.routing import Route
+
+from as2_platform import SENSOR_FILES, WEB, model
+from as2_page import DIST
+
 CACHE = WEB.parent / ".cache"
-UI = WEB / "navigation"
-ASSETS = WEB / "sensors/ui"
-import three_assets
-FILES = {"/archive.js":WEB/"archive.js", "/":UI/"index.html", "/navigation":UI/"index.html", "/style.css":UI/"style.css",
-         "/twin.js":ASSETS/"twin.js", "/scene.js":ASSETS/"scene.js",
-         "/as2/rig.json":ASSETS/"as2/rig.json", "/as2/LICENSE":ASSETS/"as2/LICENSE"}
-FILES.update({"/"+n:WEB/n for n in ("workspace.js","workspace.css")})
-FILES.update({"/"+n:UI/n for n in ("app.js","map.js","world.js","gait.js","teleop.js","input.js")})
-MIME = {".html":"text/html; charset=utf-8", ".js":"text/javascript; charset=utf-8",
-        ".css":"text/css; charset=utf-8", ".json":"application/json"}
 
 
-class Handler(LocalHandler):
-    def log_message(self, *args):
-        pass
-
-    def do_GET(self):
-        return self.navigation_get(self.server.navigation, urlsplit(self.path).path)
-
-    def navigation_get(self, mission, path):
-        if not self.valid_host():
-            return self.json(403,{})
-        try:
-            if path == "/api/state":
-                return self.json(200,mission.snapshot(self.headers.get("X-Simulation-Watch")))
-            if path == "/api/replay":
-                return self.json(200,mission.artifact("demo.json"))
-            if path == "/as2/model.bin":
-                data = gzip.decompress((ASSETS/"as2/model.bin.gz").read_bytes())
-                return self.reply(200,"application/octet-stream",data)
-            if path in three_assets.MODULES:
-                return self.reply(200, MIME[".js"], three_assets.module(path))
-            if path in FILES:
-                f = FILES[path]
-                if f == UI/"index.html":
-                    content = f.read_bytes().replace(b"<!--NAVIGATION-->",(WEB/"lab/index.html").read_bytes())
-                    return self.reply(200,MIME[".html"],content)
-                return self.reply(200,MIME.get(f.suffix,"text/plain"),f.read_bytes())
-        except (ValueError, OSError, KeyError):
-            return self.json(404,{"error":"本地资源不可用"})
-        return self.json(404,{})
-
-    def do_POST(self):
-        return self.navigation_post(self.server.navigation)
-
-    def navigation_post(self, mission):
-        self.close_connection = True
-        if self.path not in ("/api/control", "/api/archive") or not self.valid_origin():
-            return self.json(403, {})
-        try:
-            data = self.json_body(8*1024**2 if self.path == "/api/archive" else 2048)
-            if self.path == "/api/archive":
-                from resource_store import write_frames
-                try:
-                    return self.json(200, write_frames(data))
-                except (KeyError,TypeError,OSError,ValueError):
-                    return self.json(400, {"error":"无法保存仿真记录"})
-            if not isinstance(data,dict) or not isinstance(data.get("op"),str):
-                raise ValueError
-            response = mission.request(data)
-        except (ValueError, TimeoutError, RecursionError):
-            return self.json(400,{"error":"导航参数无效"})
-        except OSError:
-            return self.json(503,{"error":"无法启动仿真，请检查 WSL"})
-        self.json(*response)
+def archive(request):
+    """Record only historical data. Resource jobs remain owned by the sensor service."""
+    try:
+        if request.method == "GET":
+            return JSONResponse({"tasks": job_list(), "path": str(roots()[0])})
+        data = json_body(request, archive_data)
+        if not isinstance(data, dict):
+            raise ValueError
+        if data.get("op") in ("cancel", "configure", "clear"):
+            status, _, body = loopback(request.app.state.server.sensor_port, "/resources", request.state.body, timeout=4)
+            return Response(body, status, media_type="application/json")
+        if "op" in data:
+            raise ValueError
+        return JSONResponse(write_frames(data))
+    except (ValueError, TypeError, KeyError, OverflowError, RecursionError):
+        return JSONResponse({"error": "仿真记录或存储参数无效"}, 400)
+    except (OSError, sqlite3.Error):
+        return JSONResponse({"error": "数据服务或存储不可用，请检查本机服务和存储空间"}, 503)
 
 
-class Console(ThreadingHTTPServer):
-    allow_reuse_address = os.name!="nt"
+def navigation_post(request):
+    try:
+        data = json_body(request, NavigationCommand)
+        response = request.app.state.server.navigation.request(data.model_dump())
+    except (ValueError, TimeoutError, RecursionError):
+        return JSONResponse({"error": "导航参数无效"}, 400)
+    except OSError:
+        return JSONResponse({"error": "无法启动仿真，请检查 WSL"}, 503)
+    return result(response)
 
-    def __init__(self, port):
-        super().__init__(("127.0.0.1",port),Handler)
+
+def resource(request):
+    try:
+        if request.url.path == "/api/replay":
+            return JSONResponse(request.app.state.server.navigation.artifact("demo.json"))
+        if request.url.path == "/as2/model.bin":
+            return Response(model(), media_type="application/octet-stream")
+        return HTMLResponse((DIST / "navigation.html").read_bytes())
+    except (ValueError, OSError, KeyError):
+        return JSONResponse({"error": "本地资源不可用"}, 404)
+
+
+def state(request):
+    return JSONResponse(request.app.state.server.navigation.snapshot(request.headers.get("X-Simulation-Watch")))
+
+
+class Console(LocalServer):
+    sensor_port = SENSOR_PORT
+
+    def __init__(self, port, routes=None, *, files=SENSOR_FILES, headers=PAGE_HEADERS, **options):
+        if routes is None:
+            routes = [Route("/", resource), Route("/navigation", resource)]
+        super().__init__(port, [
+            Route("/api/state", state), Route("/api/replay", resource), Route("/as2/model.bin", resource),
+            Route("/api/archive", archive, methods=["GET", "POST"]),
+            Route("/api/control", navigation_post, methods=["POST"]), *routes,
+        ], files=files, headers=headers, **options)
+
+    def configure(self):
         self.navigation = MissionRunner()
-
-    def server_close(self):
-        if hasattr(self,"navigation"):
-            self.navigation.shutdown()
-        super().server_close()
+        self.cleanup.callback(self.navigation.close)
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--port",type=int,default=8766)
+    parser.add_argument("--port",type=int,default=NAVIGATION_PORT)
     parser.add_argument("--stop",action="store_true")
     args = parser.parse_args()
     marker = CACHE / f"navigation-{args.port}.run"
@@ -115,15 +105,9 @@ def main():
         marker.parent.mkdir(exist_ok=True,parents=True)
         stop = marker.with_name("end-"+token)
         marker.write_text(token,encoding="ascii")
-        threading.Thread(target=app.serve_forever,daemon=True).start()
-        print(f"MuJoCo / Nav2 http://127.0.0.1:{app.server_port}/",flush=True)
         try:
-            while not stop.exists():
-                time.sleep(.2)
-        except KeyboardInterrupt:
-            pass
+            app.serve("MuJoCo / Nav2", stop_file=stop)
         finally:
-            app.shutdown()
             stop.unlink(missing_ok=True)
             marker.unlink(missing_ok=True)
 

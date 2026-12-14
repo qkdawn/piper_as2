@@ -1,0 +1,220 @@
+"""Receive the Orin adapter's latest native PCD on an existing AS2 session."""
+import base64
+import hashlib
+import json
+import re
+from threading import Condition, Event, Thread
+from time import monotonic
+
+from file_digest import sha256
+from runtime_config import MAPS
+
+PCD = re.compile(r"pcd-[0-9a-f]{64}")
+
+
+def open_map(folder, key):
+    """Verify and rewind the same handle that will be streamed to the browser."""
+    if not PCD.fullmatch(key):
+        raise ValueError("无效的地图编号")
+    path = folder / (key + ".pcd")
+    if path.is_symlink():
+        raise ValueError("无效的地图文件")
+    stream = path.open("rb")
+    try:
+        if sha256(stream) != key[4:]:
+            raise ValueError("地图文件校验失败")
+        stream.seek(0)
+        return stream
+    except BaseException:
+        stream.close()
+        raise
+
+
+class MapTransfer:
+    def __init__(self, meta):
+        self.sha = meta["sha"]
+        self.size = meta["size"]
+        self.points = meta["points"]
+        self.block = meta["block"]
+        if (not isinstance(self.sha, str) or not re.fullmatch("[0-9a-f]{64}", self.sha)
+                or any(type(v) is not int for v in (self.size, self.points, self.block))
+                or self.block != 6144 or self.points <= 0
+                or self.size <= 0):
+            raise ValueError("无效的机载地图清单")
+        self.count = (self.size + self.block - 1) // self.block
+        self.parts = {}
+        self.received = self.first = 0
+        self.changed = Condition()
+
+    def receive(self, message):
+        """Called from the WebRTC callback. Ignore stale maps and malformed blocks."""
+        try:
+            tag, sha, index, encoded = message.split(" ", 3)
+            if tag != "AS2PCD" or sha != self.sha or len(encoded) > 8192:
+                return
+            i = int(index)
+            if not 0 <= i < self.count:
+                return
+            data = base64.b64decode(encoded, validate=True)
+        except ValueError:
+            return
+        if len(data) == min(self.block, self.size - i*self.block):
+            with self.changed:
+                if self.first <= i < self.first + 6:
+                    self.parts[i] = data
+                    self.changed.notify_all()
+
+    def download(self, send, partial, timeout=1.4):
+        """Only buffer the current WebRTC window, even for large PCD files."""
+        if partial.is_symlink():
+            raise ValueError("无效的地图临时文件")
+        digest = hashlib.sha256()
+        with partial.open("r+b" if partial.exists() else "x+b") as output:
+            size = output.seek(0, 2)
+            if size > self.size:
+                raise ValueError("临时文件超出地图长度")
+            self.received = size if size == self.size else size - size % self.block
+            self.first = (self.received + self.block - 1) // self.block
+            output.truncate(self.received)
+            output.seek(0)
+            sha256(output, digest)
+            self._receive_windows(send, output, digest, timeout)
+        if digest.hexdigest() != self.sha:
+            partial.unlink(missing_ok=True)
+            raise ValueError("点云 SHA-256 校验失败")
+
+    def _receive_windows(self, send, output, digest, timeout):
+        while self.first < self.count:
+            start = self.first
+            end = min(self.count, start + 6)
+            for _ in range(4):
+                send(f"read/{self.sha}/{start}")
+                with self.changed:
+                    self.changed.wait_for(lambda: all(k in self.parts for k in range(start, end)), timeout)
+                    if start in self.parts:
+                        chunks = []
+                        while self.first in self.parts:
+                            chunks.append(self.parts.pop(self.first))
+                            self.first += 1
+                        break
+            else:
+                raise TimeoutError(f"点云分块 {start} 未收到")
+            for chunk in chunks:
+                output.write(chunk)
+                digest.update(chunk)
+                self.received += len(chunk)
+
+
+class SlamSession:
+    """One subscription per live connection, lazy until the acquisition page opens."""
+
+    def __init__(self, conn, wifi, motion_busy, folder=MAPS):
+        self.conn, self.wifi, self.motion_busy = conn, wifi, motion_busy
+        self.folder = folder
+        self.issue = ""
+        self.last = (0, {})
+        self.pending = None
+        self.transfer = self.saved = self.failure = None
+        self.closed = Event()
+        self.unsubscribe = conn.subscribe("rt/uslam/server_log", self.receive)
+        self.thread = Thread(target=self.poll, daemon=True, name="as2-map")
+        self.thread.start()
+
+    def close(self):
+        self.closed.set()
+        self.unsubscribe()
+        self.thread.join(timeout=2)
+
+    def receive(self, message):
+        text = message.get("data")
+        if isinstance(text, dict):
+            text = text.get("data")
+        if not isinstance(text, str):
+            return
+        transfer = self.transfer
+        if text.startswith("AS2PCD ") and transfer:
+            transfer.receive(text)
+        elif text.startswith("AS2MAP ") and len(text) < 4096:
+            try:
+                state = json.loads(text[7:])
+            except ValueError:
+                return
+            if isinstance(state, dict) and re.fullmatch("[0-9a-f]{16}", str(state.get("nonce"))):
+                self.last = monotonic(), state
+                if (pending := self.pending) and state.get("phase") != pending[0]:
+                    self.pending = None
+
+    def send(self, command):
+        if self.closed.is_set() or not self.conn or not self.conn.is_connected:
+            raise ValueError("真机已断开")
+        if self.conn.source != self.wifi:
+            raise ValueError("请通过 Wi-Fi 连接真机后再同步")
+        if command.startswith("read/") and self.motion_busy():
+            raise ValueError("真机控制占用中，暂停同步")
+        self.conn.publish("rt/uslam/client_command", "as2map/" + command)
+
+    def sync(self, state):
+        transfer = MapTransfer(state)
+        key = "pcd-" + transfer.sha
+        self.folder.mkdir(parents=True, exist_ok=True)
+        path = self.folder / (key + ".pcd")
+        if path.exists():
+            open_map(self.folder, key).close()
+        else:
+            partial = path.with_suffix(".part")
+            self.transfer = transfer
+            transfer.download(self.send, partial)
+            partial.replace(path)
+        self.saved = key
+
+    def poll(self):
+        while not self.closed.is_set():
+            try:
+                self.send("status")
+                self.issue = ""
+                stamp, state = self.last
+                if (monotonic()-stamp < 8 and state.get("phase") == "ready"
+                        and not self.pending and not self.failure and not self.motion_busy()
+                        and self.saved != "pcd-" + str(state.get("sha"))):
+                    try:
+                        self.sync(state)
+                    except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
+                        self.failure = str(exc)[:120]
+                    finally:
+                        self.transfer = None
+            except (ValueError, OSError, RuntimeError) as exc:
+                self.issue = str(exc)[:120]
+            self.closed.wait(2)
+
+    def action(self, action):
+        now = monotonic()
+        stamp, state = self.last
+        phase = state.get("phase")
+        if pending := self.pending:
+            expected, until = pending
+            if phase != expected or now >= until:
+                self.pending = None
+        data = {k:state[k] for k in ("phase","job","limit","seconds","frames","imu","size","points","error") if k in state}
+        transfer = self.transfer
+        if transfer:
+            data.update(phase="syncing", received=transfer.received, size=transfer.size)
+        elif not stamp or now-stamp > 8 or self.issue:
+            data = dict(phase="offline", error=self.issue or "等待 Orin 建图服务响应")
+        elif pending := self.pending:
+            data["phase"] = "starting" if pending[0] != "recording" else "closing"
+        elif phase == "ready":
+            if self.saved == "pcd-" + str(state.get("sha")):
+                data.update(phase="synced", id=self.saved)
+            elif self.failure:
+                data.update(phase="retry", error=self.failure)
+        if action == "status":
+            return data
+        if action == "sync" and data["phase"] == "retry":
+            self.failure = None
+            return dict(phase="ready")
+        if ((action == "start" and data["phase"] in ("idle","failed","synced"))
+                or (action == "stop" and data["phase"] == "recording")):
+            self.send(action + "/" + state["nonce"])
+            self.pending = phase, now+6
+            return dict(phase="starting" if action == "start" else "closing")
+        raise ValueError("当前状态不允许此操作")

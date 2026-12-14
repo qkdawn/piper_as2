@@ -102,6 +102,15 @@ class Jog:
     profile: str = "fine"
     revision: int = 0
 
+    def can_renew(self, token, now):
+        return self.renewable and self.token == token and self.expires > now
+
+    def steer(self, direction, revision, now):
+        self.direction = direction
+        self.revision = revision
+        self.expires = now + HOLD_SECONDS
+        self.next_move = now
+
 
 class Control:
     actions = ACTIONS
@@ -167,12 +176,12 @@ class Control:
                 self._stop_attempts = 0
         return state
 
-    def _payload_locked(self, **extra):
+    def _payload_locked(self, *, stop_only=False, **extra):
         state = self._state
         allowed = []
         if state or self._stop_required or self._current:
             allowed.append("stop")
-        if state and state["process_state"] == 0 and not self._current and not self._stop_required:
+        if not stop_only and state and state["process_state"] == 0 and not self._current and not self._stop_required:
             mode = state["fsm_id"]
             allowed.extend(name for name, action in self.actions.items() if mode in action.modes)
             if mode in WALKING:
@@ -214,59 +223,69 @@ class Control:
             return self._stop()
         return self._execute_action(self.actions[name])
 
-    def _execute_action(self, action, *, timeout=5.0):
+    def _run_motion(self, modes, ready, *, token=None):
+        """Reserve the SDK through state verification, dispatch and acknowledgement."""
         if not self._sdk.acquire(blocking=False):
             return 409, self._payload(error="正在执行其他动作")
         try:
             with self._motion:
-                if self._current or self._stop_required:
-                    return 409, self._payload_locked(error="请先停止移动")
+                if self._current or self._stop_required or (token is not None and token in self._retired):
+                    reason = "请先停止移动" if token is None else "当前无法开启移动"
+                    return 409, self._payload_locked(error=reason)
                 generation = self._stop_generation
             try:
                 state = self._read_state()
             except ControlError as exc:
                 self._invalidate()
                 return 503, self._payload(error=str(exc))
-            if state["process_state"] != 0 or state["fsm_id"] not in action.modes:
-                return 409, self._payload(error="当前姿态无法执行此指令")
-            with self._motion:
-                if self._stop_required or generation != self._stop_generation:
-                    return 409, self._payload_locked(error="停止请求已取消本次动作")
-            try:
-                self._call(action.method, *action.args, timeout=timeout)
-            except ControlError as exc:
-                self._invalidate()
-                return 502, self._payload(acknowledged=False, error=str(exc))
-            self._invalidate()
-            if action.target is None:
-                try:
-                    self._read_state()
-                except ControlError:
-                    pass
-                return 200, self._payload(acknowledged=True, confirmed=False)
-            deadline = time.monotonic() + 4.0
-            stable = False
-            while time.monotonic() < deadline:
-                with self._motion:
-                    if generation != self._stop_generation:
-                        return 409, self._payload_locked(acknowledged=True, confirmed=False,
-                                                         error="已请求停止移动，姿态结果未确认")
-                try:
-                    state = self._read_state()
-                except ControlError:
-                    self._invalidate()
-                    stable = False
-                else:
-                    if self._matches(state, action.target):
-                        if stable:
-                            return 200, self._payload(acknowledged=True, confirmed=True)
-                        stable = True
-                    else:
-                        stable = False
-                time.sleep(0.16)
-            return 504, self._payload(acknowledged=True, confirmed=False, error="SDK 已接受，尚未确认最终状态")
+            if state["process_state"] != 0 or state["fsm_id"] not in modes:
+                reason = "当前姿态无法执行此指令" if token is None else "请先进入平衡站立或步态模式"
+                return 409, self._payload(error=reason)
+            return ready(generation)
         finally:
             self._sdk.release()
+
+    def _execute_action(self, action, *, timeout=5.0):
+        return self._run_motion(action.modes, lambda generation: self._dispatch_action(action, timeout, generation))
+
+    def _dispatch_action(self, action, timeout, generation):
+        with self._motion:
+            if self._stop_required or generation != self._stop_generation:
+                return 409, self._payload_locked(error="停止请求已取消本次动作")
+        try:
+            self._call(action.method, *action.args, timeout=timeout)
+        except ControlError as exc:
+            self._invalidate()
+            return 502, self._payload(acknowledged=False, error=str(exc))
+        self._invalidate()
+        return self._confirm_action(action.target, generation)
+
+    def _confirm_action(self, target, generation):
+        if target is None:
+            try:
+                self._read_state()
+            except ControlError:
+                pass
+            return 200, self._payload(acknowledged=True, confirmed=False)
+        deadline = time.monotonic() + 4.0
+        stable = False
+        while time.monotonic() < deadline:
+            with self._motion:
+                if generation != self._stop_generation:
+                    return 409, self._payload_locked(acknowledged=True, confirmed=False,
+                                                     error="已请求停止移动，姿态结果未确认")
+            try:
+                state = self._read_state()
+            except ControlError:
+                self._invalidate()
+                stable = False
+            else:
+                matched = self._matches(state, target)
+                if matched and stable:
+                    return 200, self._payload(acknowledged=True, confirmed=True)
+                stable = matched
+            time.sleep(0.16)
+        return 504, self._payload(acknowledged=True, confirmed=False, error="SDK 已接受，尚未确认最终状态")
 
     def _remember_locked(self, token, now):
         self._retired[token] = now
@@ -333,44 +352,33 @@ class Control:
         if phase == "renew":
             with self._motion:
                 current = self._current
-                if (current and current.token == token and current.direction == direction
-                        and current.renewable and current.expires > now):
+                if current and current.can_renew(token, now) and current.direction == direction:
                     current.expires = now + HOLD_SECONDS
                     return 200, self._payload_locked(acknowledged=True, confirmed=False)
                 return 409, self._payload_locked(error="按键续期已失效")
         with self._motion:
             generation = self._stop_generation
-        if not self._sdk.acquire(blocking=False):
-            return 409, self._payload(error="正在执行其他动作")
-        try:
-            with self._motion:
-                if self._current or self._stop_required or token in self._retired:
-                    return 409, self._payload_locked(error="当前无法开启移动")
+        # Capture cancellation before competing for the SDK, not after reading state.
+        return self._run_motion(WALKING, lambda _: self._start_jog(
+            direction, phase, token, profile, now, generation), token=token)
+
+    def _start_jog(self, direction, phase, token, profile, now, generation):
+        with self._motion:
+            issued = time.monotonic()
+            if (token in self._retired or generation != self._stop_generation or self._stop_required
+                    or self._closed.is_set() or issued - now >= HOLD_SECONDS):
+                return 409, self._payload_locked(error="移动按键已松开或超时")
+            duration = HOLD_SECONDS if phase == "start" else TAP_SECONDS
+            # Freeze the speed for this token, including renewals and steering.
+            self._current = Jog(direction, token, issued + duration, phase == "start",
+                                issued + self.move_interval, profile=profile)
+            # Keep issuing Move and recording its cancellation in the same order.
             try:
-                state = self._read_state()
+                self._call("Move", *self.jog_profiles[profile][direction], timeout=0.15)
             except ControlError as exc:
-                self._invalidate()
-                return 503, self._payload(error=str(exc))
-            if state["process_state"] != 0 or state["fsm_id"] not in WALKING:
-                return 409, self._payload(error="请先进入平衡站立或步态模式")
-            with self._motion:
-                issued = time.monotonic()
-                if (token in self._retired or generation != self._stop_generation or self._stop_required
-                        or self._closed.is_set() or issued - now >= HOLD_SECONDS):
-                    return 409, self._payload_locked(error="移动按键已松开或超时")
-                duration = HOLD_SECONDS if phase == "start" else TAP_SECONDS
-                # Freeze the speed for this token, including renewals and steering.
-                self._current = Jog(direction, token, issued + duration, phase == "start",
-                                    issued + self.move_interval, profile=profile)
-                # Keep issuing Move and recording its cancellation in the same order.
-                try:
-                    self._call("Move", *self.jog_profiles[profile][direction], timeout=0.15)
-                except ControlError as exc:
-                    self._retire_current_locked(time.monotonic())
-                    return 502, self._payload_locked(acknowledged=False, error=str(exc))
-                return 200, self._payload_locked(acknowledged=True, confirmed=False)
-        finally:
-            self._sdk.release()
+                self._retire_current_locked(time.monotonic())
+                return 502, self._payload_locked(acknowledged=False, error=str(exc))
+            return 200, self._payload_locked(acknowledged=True, confirmed=False)
 
     def _watch(self):
         delay = 0.025

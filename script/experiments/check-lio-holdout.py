@@ -11,7 +11,8 @@ from rosbags.rosbag2 import Reader
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "web"))
 from sensors.lio import CLOUD_TOPIC, messages
 from sensors.cloud import cloud_xyz
-from sensors.local_map import read_reference_map, register, voxel
+from sensors.local_map import read_reference_map, register
+from refine_walk import voxel
 
 
 def evaluate(folder, base, output, after_ns, iterations):

@@ -23,6 +23,17 @@ class OfflineMapTest(unittest.TestCase):
     def test_coordinates(self):
         self.assertEqual(walk.read_map(self.root)["pixels"], [254, 254, 0, 127])
 
+    def test_walk_grid_against_nav2_layout(self):
+        from types import SimpleNamespace as Value
+        import runpy
+
+        check = Path(__file__).resolve().parents[1] / "ros2_ws/check_walk_grid.py"
+        verify = runpy.run_path(str(check))["verify"]
+        info = Value(width=2, height=2, resolution=.05, origin=Value(position=Value(x=-1, y=0)))
+        verify(Value(info=info, data=[0, 0, 100, -1]), self.root)
+        with self.assertRaisesRegex(ValueError, "grid mismatch"):
+            verify(Value(info=info, data=[100, -1, 0, 0]), self.root)
+
     def test_truncated(self):
         (self.root / "map.pgm").write_bytes(b"P5\n2 2\n255\n")
         with self.assertRaises(ValueError):
@@ -35,8 +46,19 @@ class OfflineMapTest(unittest.TestCase):
             walk.read_map(self.root)
 
     def test_allowlist(self):
-        self.assertEqual(walk.asset("/walk/../dashboard.py")[0], 404)
-        self.assertEqual(walk.asset("/walk")[0], 200)
+        for name in ("", "index.html"):
+            self.assertEqual(walk.asset("/walk/" + name)[0], 200)
+        for name in ("style.css", "data.js", "planner.js", "ui.js", "../dashboard.py"):
+            self.assertEqual(walk.asset("/walk/" + name)[0], 404)
+
+    def test_export_is_self_contained(self):
+        target = self.root / "planner.html"
+        data = walk.page_data(self.root)
+        walk.export(target, self.root)
+        html = target.read_text(encoding="utf8")
+        self.assertNotRegex(html, r"<script[^>]+src=|<link[^>]+href=")
+        encoded = html.split('id="grid">', 1)[1].split("</script>", 1)[0]
+        self.assertEqual(json.loads(encoded), data)
 
     def test_replay_bound_to_both_maps(self):
         import hashlib

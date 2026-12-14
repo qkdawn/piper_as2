@@ -2,19 +2,20 @@
 
 from datetime import datetime, timezone
 import queue
-import re
-from resource_store import BAG, folders, BASE
-from ruamel.yaml import YAML
 import shutil
 import threading
 import time
+
 from rosbags.rosbag2 import Writer
+from ruamel.yaml import YAML
+
+from resource_store import folders, BASE
 
 from .schema import root, ROS, ROBOT, ros_name
 from .adapters import RECORDABLE
 from .body_record import BODY_TOPICS, body_store
+from .bags import DATA, valid_dataset
 
-DATA = root / "sensor-recordings"
 RESERVE = 1024**3
 
 
@@ -43,7 +44,8 @@ class Recorder:
         limit = capacity(shutil.disk_usage(self.directory).free)
         if limit < 8 * 1024**2:
             raise ValueError("磁盘空间不足，至少保留 1 GiB")
-        now = datetime.now(timezone.utc).strftime("as2-%Y%m%dT%H%M%S-%fZ")
+        started = datetime.now(timezone.utc)
+        now = started.strftime("as2-%Y%m%dT%H%M%S-%fZ")
         self.topics = set(topics)
         self.jobs = queue.Queue(1024)
         self.pending = 0
@@ -51,6 +53,7 @@ class Recorder:
         self.detail = dict(
             recording=True,
             dataset=now,
+            started_at=started.isoformat(),
             topics=sorted(topics),
             bytes=0,
             limit=limit,
@@ -170,6 +173,7 @@ class Recorder:
             self.detail["error"] = type(exc).__name__
         finally:
             self.detail["recording"] = False
+            self.detail["finished_at"] = datetime.now(timezone.utc).isoformat()
             self.detail["seconds"] = round(time.perf_counter() - self.started, 2)
 
     def status(self):
@@ -179,7 +183,7 @@ class Recorder:
                 [
                     p.name
                     for p in getattr(self, "directory", DATA).glob("*")
-                    if re.fullmatch(BAG, p.name) and (p / "metadata.yaml").is_file()
+                    if valid_dataset(p.name) and (p / "metadata.yaml").is_file()
                 ],
                 reverse=True,
             )[:20],

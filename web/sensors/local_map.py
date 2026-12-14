@@ -1,11 +1,11 @@
 """Short-range 3-D registration of IMU-covered scans. No ROS graph or live input."""
 import hashlib
-
-import numpy as np
+import os
 from functools import lru_cache
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
-import os
+
+import numpy as np
 
 
 def encode_cloud(fields, fmt):
@@ -61,12 +61,12 @@ def read_cloud(path):
     return points
 
 
-def read_reference_map(folder, meta):
+def read_reference_map(folder, meta=None):
     path = cloud_file(folder)
-    if not path or hashlib.sha256(path.read_bytes()).hexdigest() != meta["map_sha256"]:
+    if not path or (meta is not None and hashlib.sha256(path.read_bytes()).hexdigest() != meta["map_sha256"]):
         raise ValueError("reference map checksum mismatch")
     points = read_cloud(path)
-    if len(points) != meta["map_points"]:
+    if meta is not None and len(points) != meta["map_points"]:
         raise ValueError("reference map point count mismatch")
     return points
 
@@ -90,7 +90,9 @@ def pcl():
 
 
 def voxel(points, size=.04):
-    return pcl().voxel(points, size)
+    # Center the first voxel on the cloud minimum to preserve the existing map density.
+    origin = np.min(points, axis=0) - size / 2
+    return pcl().voxel(points - origin, size) + origin
 
 
 def level_basis(z, min_horizontal=.1):

@@ -17,13 +17,16 @@ STEP = .005
 DT = .1
 
 
+def boxes(walls):
+    return "".join(f'<geom type="box" pos="{(x+u)/2} {(y+v)/2} .55" '
+                    f'size="{(u-x)/2} {(v-y)/2} .55"/>' for x, y, u, v in walls)
+
+
 def scene():
-    boxes = "".join(f'<geom type="box" pos="{(x+u)/2} {(y+v)/2} .55" '
-                    f'size="{(u-x)/2} {(v-y)/2} .55"/>' for x, y, u, v in WALLS)
     return f"""<mujoco>
       <option timestep="{STEP}" integrator="implicitfast"/>
       <worldbody>
-        {boxes}
+        {boxes(WALLS)}
         <body mocap="true" name="crate" pos="20 20 .5">
           <geom type="box" size=".34 .34 .5"/>
         </body>
@@ -42,6 +45,18 @@ def scene():
       </actuator>
       <sensor><velocimeter site="imu"/><gyro site="imu"/><accelerometer site="imu"/></sensor>
     </mujoco>"""
+
+
+def beams(angles):
+    return np.column_stack((np.cos(angles), np.sin(angles), np.zeros_like(angles)))
+
+
+def ranges(model, data, origin, directions, exclude=-1):
+    n = len(directions)
+    distances = np.empty(n)
+    mj.mj_multiRay(model, data, origin, directions.ravel(), None, True, exclude,
+                   np.empty(n, np.int32), distances, None, n, 15.)
+    return distances
 
 
 class Arena:
@@ -65,11 +80,8 @@ class Arena:
         mj.mj_forward(self.model, self.d)
 
     def scan(self):
-        a = self.angles+self.d.qpos[2]
-        vec = np.column_stack((np.cos(a), np.sin(a), np.zeros(BINS))).ravel()
-        distances = np.empty(BINS)
-        mj.mj_multiRay(self.model, self.d, self.d.xpos[self.base], vec, None, 1, self.base,
-                       np.empty(BINS, np.int32), distances, None, BINS, 15.)
+        directions = beams(self.angles + self.d.qpos[2])
+        distances = ranges(self.model, self.d, self.d.xpos[self.base], directions, self.base)
         distances[distances < .08] = 15.
         return distances
 

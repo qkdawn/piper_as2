@@ -1,11 +1,12 @@
 // Run with Node 24 after setting up the sensor dashboard's Three.js dependency.
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {readFileSync,existsSync} from 'node:fs'
-import {registerHooks} from 'node:module'
+import {readFileSync} from 'node:fs'
+import {assemble} from '../frontend/src/renderers/twin.js'
+import {dragView} from '../frontend/src/renderers/scene.js'
 import {gunzipSync} from 'node:zlib'
 
-const three=new URL('../.cache/sensors/assets/node_modules/three/build/three.module.min.js',import.meta.url)
+const three=new URL('../frontend/node_modules/three/build/three.module.min.js',import.meta.url)
 const asset=file=>new URL('../web/sensors/ui/as2/'+file,import.meta.url)
 const {links}=JSON.parse(readFileSync(asset('rig.json')))
 const data=gunzipSync(readFileSync(asset('model.bin.gz')))
@@ -24,14 +25,8 @@ test('mesh ranges and named motor mapping',()=>{
   }
   assert.equal(end,data.length)
 })
-test('joint isolation, base orientation, missing data and camera framing',{skip:!existsSync(three)},async()=>{
-  const hook=registerHooks({resolve(name,ctx,next){
-    if(name==='./OrbitControls.js')return {shortCircuit:true,url:new URL('../examples/jsm/controls/OrbitControls.js',three).href}
-    return name==='./three.module.min.js'?{shortCircuit:true,url:three.href}:next(name,ctx)
-  }})
+test('joint isolation, base orientation, missing data and camera framing',async()=>{
   const T=await import(three.href)
-  const {assemble}=await import('../web/sensors/ui/twin.js')
-  hook.deregister()
   const rig=assemble(links,data.buffer.slice(data.byteOffset,data.byteOffset+data.length))
   assert.deepEqual(rig.drives.map(d=>d.node.name),motorNames)
   const angles=Array(4).fill([0,.75,-1.5]).flat(),q=[1,0,0,0]
@@ -77,5 +72,19 @@ test('joint isolation, base orientation, missing data and camera framing',{skip:
         }
       })
     }
+  }
+})
+
+test('view drag ends on release or lost capture, preserving hover and wheel',  async()=>{
+  const events=[], el={setPointerCapture:id=>events.push(id)}
+  dragView(el,(x,y)=>events.push([x,y]),z=>events.push(z),()=>events.push('hover'))
+  for(const end of [el.onpointerup,el.onlostpointercapture]){
+    el.onpointerdown({pointerId:3,clientX:10,clientY:9})
+    el.onpointermove({clientX:13,clientY:5})
+    el.onpointermove({clientX:12,clientY:6})
+    end()
+    el.onpointermove({})
+    el.onwheel({deltaY:-100,preventDefault:()=>events.push('wheel')})
+    assert.deepEqual(events.splice(0),[3,[3,-4],[-1,1],'hover','wheel',-.1])
   }
 })

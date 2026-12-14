@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {posture,sample,solve} from '../web/navigation/gait.js'
+import {posture,sample,solve} from '../frontend/src/renderers/gait.js'
 
 test('IK reconstructs both sides of AS2 at stance and swing',()=>{
   for(const side of [-1,1]){

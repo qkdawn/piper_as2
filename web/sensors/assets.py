@@ -16,7 +16,8 @@ from uuid import uuid4
 from zipfile import ZipFile
 
 import walk
-from bag_manifest import bag_info
+from as2_slam import PCD, open_map
+from .bags import bag_info, manifest, open_recording
 from resource_store import (
     directories,
     child,
@@ -35,7 +36,7 @@ from resource_store import (
 from .map_jobs import FILES, map_files
 from .local_map import cloud_file, read_cloud, encode_cloud
 from .cloud import point_fields
-from .replay import connect, index_for, indexed_messages, recording, CLOUD, LASER_IMU
+from .replay import index_for, indexed_messages, recording, CLOUD, LASER_IMU
 from .record import RESERVE
 
 
@@ -116,6 +117,21 @@ def catalog(maps):
             )
         except (OSError, KeyError, ValueError, TypeError):
             continue
+    # Bridge maps are standalone content-addressed files, outside managed directories.
+    for path in maps.folder.glob("*.pcd"):
+        key = path.stem
+        try:
+            if not PCD.fullmatch(key) or path.is_symlink() or not path.is_file():
+                continue
+            info = path.stat()
+            result[key] = path, dict(
+                id=key, type="map", mode="pcd", name="机载点云 " + key[4:12],
+                created=int(info.st_mtime * 1000), size=info.st_size,
+                format="PCD", hasGrid=False, hasCloud=True, cloudFormat="pcd",
+                readonly=True, deleted=0,
+            )
+        except OSError:
+            continue
     return result
 
 
@@ -141,13 +157,12 @@ def import_map(stage, title):
 
 
 def validate_bag(stage):
-    from bag_manifest import manifest
     doc, files = manifest(stage)
     if "relative_file_paths" not in doc:
         raise ValueError("录包缺少分片清单")
     bag_info(stage)
     for f in files:
-        with closing(connect(f)) as db:
+        with open_recording(f) as db:
             if db.execute("PRAGMA quick_check(1)").fetchone() != ("ok",):
                 raise ValueError("录包损坏")
             for table in ("topics", "messages"):
@@ -228,6 +243,16 @@ def csv_file(z, name, header):
 
 def export_files(z, folder, item, prefix, fmt, check):
     import zlib
+
+    if PCD.fullmatch(item["id"]):
+        if fmt not in ("pcd", "raw"):
+            raise ValueError("机载点云仅支持 PCD")
+        with (
+            open_map(folder.parent, item["id"]) as src,
+            z.open(prefix + folder.name, "w", force_zip64=True) as out,
+        ):
+            stream(src, out, check)
+        return
 
     if item["type"] == "sim":
         with sim_db(folder) as db:

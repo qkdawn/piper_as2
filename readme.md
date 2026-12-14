@@ -2,6 +2,60 @@
 
 **统一启动**　在项目目录运行 `.\script\start-as2.ps1`，打开[工作台](http://127.0.0.1:8765/)。按 Ctrl+C 停止。启动时不连接设备，不开始采集。仿真和本地回放共用同一套导航，随时可以返回真机控制页。
 
+工作台在回环端口 8765 运行 FastAPI，独立工具使用 Starlette，各服务均由 Uvicorn 托管。浏览器持有 WebRTC 连接。工作台通过 HTTPX 向 Python 3.10 的 DDS 进程转发限定的数据请求，直接编排机载任务。MuJoCo 使用独立 Python 环境，ROS 2 和 Nav2 在 WSL 中运行。关闭主站会回收本次启动的本地进程，Orin 上独立执行的采集继续运行。
+
+### 服务状态与恢复
+
+- `GET /health/live` 检查主站响应，`GET /health/ready` 检查服务是否接受请求。未连接 AS2 时仍可使用离线功能。
+- `GET /health/services` 返回设备连接、服务降级、DDS 就绪探测、仿真和导航进程状态与错误。导航空闲时只检查 WSL 启动器，完整依赖由离线验收验证。
+- 主站托管的 DDS 异常退出后，可以从同源页面向 `POST /health/services/dds/start` 提交空对象。只恢复空闲服务，采集、连接和控制均需重新确认。独立启动的 DDS 仍由独立脚本管理。
+- 共享默认配置在 `web/runtime_config.py`。可通过 `AS2_DASHBOARD_PORT`、`AS2_SENSOR_PORT`、`AS2_ROS_DISTRO`、`AS2_RECORDINGS`、`AS2_MAPS` 指定端口、发行版与数据目录。部署在不同环境的服务应使用相同数据目录。
+
+## Windows 安装
+
+在仓库根目录打开 PowerShell，准备 Git、uv、Python 和 Node.js 24。WebRTC、DDS 和 MuJoCo 分别使用独立环境。
+
+```powershell
+uv venv --no-project --python 3.12 .venv-webrtc
+uv pip install --python .venv-webrtc/Scripts/python.exe -r requirements-webrtc.txt
+python script/setup-dds.py
+# 仅电脑端离线配准与完整测试需要 PCL
+# python script/setup-pcl.py
+uv venv --no-project --python 3.12 .venv-sim
+uv pip install --python .venv-sim/Scripts/python.exe -r requirements-sim.txt
+.\.venv-sim\Scripts\python.exe script/setup-as2-sim.py --fetch
+```
+
+已有环境升级时无需重建，分别在两个环境更新服务依赖。
+
+```powershell
+uv pip install --python .venv-webrtc/Scripts/python.exe -r requirements-webrtc.txt
+uv pip install --python .venv-dds310/Scripts/python.exe -r requirements-http.txt
+```
+
+仿真导航使用名为 `AS2-ROS2` 的独立 WSL2 Ubuntu 24.04 x86-64 实例。首次安装需要联网，在该实例配置好普通用户后从 Windows 仓库根目录运行以下命令。每个用户同一时间只运行一个本地 ROS 仿真。
+
+```powershell
+wsl.exe -d AS2-ROS2 --exec python3 ros2_ws/prepare.py --fetch
+wsl.exe -d AS2-ROS2 --exec bash ros2_ws/run-offline.sh check
+```
+
+## 前端开发
+
+前端源码在 `frontend/src`。首次安装运行 `python script/setup-dds.py`，已有环境只更新前端时运行 `python script/setup-dds.py --ui-only`。依赖由 npm 锁文件固定，包含浏览器测试使用的 Playwright Core。
+
+- `script/start-as2.ps1` 先执行 `npm --prefix frontend run build`，随后由 Starlette 从 `frontend/dist` 提供入口和静态资源。安装依赖后，构建和运行无需访问 CDN 或 npm。替换构建产物后重启本机服务以刷新静态资源列表。
+- 热更新开发时先启动本地工作台，再运行 `npm --prefix frontend run dev`，打开 [Vite 开发入口](http://127.0.0.1:5173/)。开发代理转发到本机 8765，包括控制请求。调试时保持设备断开。
+- Vue Router 管理主工作台和旧书签。Pinia 的 `useRtc` 管理浏览器连接、媒体与订阅。控制租约仅属于驾驶页，切出即锁定，返回需要重新授权。设备观测通过只读接口刷新。页面的局部参数、采集状态和仿真反馈由对应组件管理。
+- 独立导航、路径规划和点云查看器与工作台共用渲染模块。导出工具使用 `dist/export` 中的自包含 HTML，插入数据后可在断网环境直接打开。
+
+## 使用平台
+
+- [真机控制](http://127.0.0.1:8765/real)提供局域网 WebRTC、前置相机和控制权管理。连接前核对设备地址。可在本机 `.env` 配置 `UNITREE_ROBOT_IP` 和 `UNITREE_AES_KEY`，不要提交该文件。
+- [WebRTC 只读诊断](http://127.0.0.1:8765/diagnostics)提供地址检测、姿态查询和前置相机快照。诊断与真机控制不能同时连接，切换前先断开。原 8770 诊断服务已移除。
+- [仿真导航](http://127.0.0.1:8765/lab)使用工作台的仿真进程，原 8766 导航服务已移除。[点云示例](http://127.0.0.1:8765/pointcloud)显示静态楼梯数据。实时雷达数据请在感知采集页查看。
+- [路径规划](http://127.0.0.1:8765/walk)进入地图导航。选中栅格地图后打开路径预览。原 `walk-planner.py --serve` 已移除。若有 `.cache/as2-nav-walk` 地图，在构建前端后运行 `python script/walk-planner.py --export preview.html` 即可导出包含该地图的离线页面。
+
 ### 感知采集与数据中心
 
 在[感知采集](http://127.0.0.1:8780/)选择数据源并连接。主画面可切换实时点云、前置相机和机身姿态。前置相机通过 WebRTC 接收。选择可录制话题后点击「开始录制」，完成后点击「结束并保存」。
@@ -24,6 +78,37 @@
 
 当前用于室内局部建图。用雷达 IMU 估计初始竖直方向，缺失时按现有安装方向估计，再用地面点校正。逐帧 ICP 配准，至少三帧观测后标记障碍物或空闲区域。配准误差只反映末帧与局部点云的匹配程度。实时点云时间间隔超过 850 ms 或配准中断时会停止融合，已有足够观测的片段仍可保存。暂未实现运动畸变校正和闭环优化。十万格以内的地图可以在本地选点、设置朝向、预览和导出路径，不向机器狗下发导航指令。
 
+### AS2 机载建图
+
+工作台统一入口为 [感知采集](http://127.0.0.1:8765/sensors/)。统一启动时，原有 8780 页面书签自动转到工作台，并保留录包和地图链接。单独运行 `script/start-as2-sensors.ps1` 时仍可在 8780 独立使用 DDS 页面。地图和点云浏览使用 Three.js。仅电脑端离线点云配准和体素降采样需要 PCL。完成 DDS 环境安装后运行 `python script/setup-pcl.py`。Windows x64 需要 Visual Studio 2022 C++ 工具和支持 AVX 的处理器，Linux 需要 libpcl-dev、C++17 编译器和 pkg-config。
+
+Orin 需已配置 FAST-LIO、JT128、ROS 2 Foxy、rosbag2 SQLite 插件和 CycloneDDS。机载服务由系统级 systemd 以普通用户 unitree 运行。以下命令仅在已授权的设备部署窗口使用，先核实设备空闲和 SSH 主机密钥。
+
+1. 首次运行 `python script/deploy-as2.py prepare-slam`，给 Orin 的 eth0 创建独立静态配置 `as2-internal`，地址为 `192.168.123.18/24`，不设置默认网关和 DNS。旧 DHCP 配置会保留并关闭自动连接。仅在机内专用链路使用此配置，切换时 SSH 可能短暂断开。若仅原 DHCP 地址可达且电脑直连口有 `192.168.3.99/24`，改用 `prepare-slam --via-dhcp`，仍校验原主机密钥。未持有目标地址时用 Orin 的 arping 或 BusyBox arping 做冲突检测。只在 SSH 终端输入 sudo 密码。
+2. 首次从容器迁移时，核对旧实例 as2-slam 的归属、版本和重启策略，确认无采集任务后停用该实例并归档其部署标记。旧实例或旧用户服务仍登记时，安装器会拒绝切换。保留原件与旧版本，失败时先停用新服务再恢复旧实例。不改变其他服务。
+3. 确认直连口能访问机载电脑后执行 `python script/deploy-as2.py install-slam`。安装器核验文件、依赖和独占锁，更新 `onboard-current`，启用 `as2-onboard.service`。独立采集工具使用另一条 `current` 链接。原生更新失败会尝试恢复上一版，首次迁移的旧容器由现场人员单独恢复。
+4. 使用 `python script/deploy-as2.py verify-slam` 检查固定地址、服务开机启用、实际进程和看门狗。安装时先检查三次运行状态，随后 40 秒内五次核验进程及心跳。另行验证开机恢复、传感器输入、录包和地图同步。仅服务存活无法证明数据有效。
+
+在[真机控制](http://127.0.0.1:8765/real)通过 Wi-Fi 连接 AS2，再进入[感知采集](http://127.0.0.1:8765/sensors/) → 机载采集 → 无线建图。请先断开实时预览，等 Orin 就绪后点击「开始采集」，再点击「停止并建图」。最长采集 120 秒。Orin 使用 ROS 2 的 `ros2 bag record` 持续订阅雷达点云和 IMU，按 `onboard/sensors.yaml` 配置 QoS。页面显示已写入 SQLite 的消息数。停止后先检查录包元数据、消息数和时间戳，再由 FAST-LIO 建图。连续录制模式下相邻点云时间差上限为 150 毫秒，IMU 为 20 毫秒，重复或倒退的时间戳也会中止建图。原始录包保留在 `~/as2_platform/recordings/record-*`。
+
+也可在工作台的机载采集页点击「浏览器直连」，使用本机 `.env` 的地址和密钥。若还要切换到真机控制，请从真机控制页发起连接，随后使用侧栏进入采集页。独立的 8780 页面通过工作台查询机载任务，WebRTC 预览请在工作台打开。
+
+FAST-LIO 在隔离回放中使用 PCL 的 5 cm 体素滤波，通过 `/map_save` 把带附加字段的二进制 `fastlio.pcd` 保存到每次任务独立的地图目录。网站按原文件分块同步并校验 SHA-256。地图和缩略图使用 Three.js PCDLoader 读取坐标，下载保留全部点和字段。离线工具 `script/assemble-lio.py` 使用完整的 `fastlio.pcd` 和 `poses.json` 导出 PLY 和轨迹，不再读取旧的分帧 NPY 或支持事后按时间截断地图。
+
+浏览器持有 WebRTC 会话，控制、相机和机载采集共享连接。本机服务负责信令、控制权管理和地图保存。关闭或刷新承载连接的页面会断开会话，Orin 可继续独立采集。电脑通过 uSLAM 话题同步最新 PCD。SHA-256 校验通过后存入 `sensor-maps`，可从[数据中心](http://127.0.0.1:8765/sensors/?replay=latest#library)查看和下载。断线后重新连接并打开机载采集页即可查询最新结果，未完成的文件从已保存的完整分块继续。PCD 仅用于三维查看，原始录包留在 Orin。
+
+本地回放可直接读取录制目录中的 as2-、record- 和 rosbag2_ 录包。保留 metadata.yaml 和清单列出的全部 SQLite 分片，分片无需改成与目录同名。
+
+- 电脑本地录包入库目录是 `sensor-recordings/`。启动工作台前可设置 `$env:AS2_RECORDINGS='D:\AS2\recordings'`，录制、同步、回放和离线地图将读取同一目录。切换目录不会迁移旧文件。超过 64 MiB 的包按需读取点云，IMU 曲线使用抽样数据。
+
+### 实时预览
+
+- 实时点云预览可选 CycloneDDS 无线或有线直连。无线预览通过机器狗 Wi-Fi 地址和本地 DDS 发现记录连接，无需手动添加路由。WebRTC 预览提供相机和机身状态。
+- 首次使用或设备重启后发现端口变化时，接线并确认 `as2-edu` 已配置，关闭工作台后运行 `.\script\start-as2-sensors.ps1 -Mode idle -RefreshPeers`。看到服务地址后可拔线，直接在感知采集页连接。发现记录保存在本机 `.cache/sensors/jetson-current.txt`。
+- 有线连接会复用以太网上已有的 `192.168.123.0/24` 地址。运行 `.\script\as2-ssh.ps1 -ResolveOnly` 可查看识别结果，默认不改网卡。仅在确认网线直连且需要临时配置时，使用 `.\script\as2-ssh.ps1 -ConfigureOnly` 添加 `192.168.123.99/24`。
+- [地图导航](http://127.0.0.1:8765/sensors/?replay=latest#map)支持实时建图、录包离线建图、二维栅格和三维点云。保存后可在[数据中心](http://127.0.0.1:8765/sensors/?replay=latest#library)按分类筛选、搜索、排序和切换缩略图或列表。回放支持逐帧检查、异常定位和从录包直接进入离线建图。路径预览不向设备发送运动指令。
+- [独立物理实验](http://127.0.0.1:8765/simulation?mode=mujoco)支持单步、暂停和重置。模型来源为 [Unitree ROS](https://github.com/unitreerobotics/unitree_ros/tree/42af0795621533717003885bdcbe1c88266a1ce4/robots/as2_description)，保留[模型许可证](web/sensors/ui/as2/LICENSE)。
+
 ### 仿真实验
 
 进入 [仿真实验](http://127.0.0.1:8765/simulation)，点击「启动仿真」，待 AS2-ROS2 中的 MuJoCo 和 Nav2 完成定位。首次启动没有地图时会先扫描建图。手动和导航共用一个平面底盘，物理实验使用独立实例。
@@ -31,138 +116,25 @@
 - W/S 前后，A/D 横移，Q/E 或 Z/C 转向。可以组合按键或长按屏幕按钮，松开停止。Esc 暂停。手动指令超过 420 ms 未续发时，底盘会减速停止。
 - [自主导航](http://127.0.0.1:8765/simulation#nav)支持地图拖动选朝向、预览路线和放置临时障碍。行进时按 W/S、A/D 或 Q/E 接管，回到自主导航后可从当前位置继续。旧地址 /lab 仍可用。
 - 3D 场景的 12 个关节角度由底盘速度、步态和逆运动学计算。碰撞来自平面底盘，足端接触力和腿部动力学不在这套导航模型内。
-- 点击「开始录制」才会写入仿真记录，停止后可在数据中心回放。标准录制保存界面收到的状态，完整录制还保留引擎提供的局部和全局路径、点云等数据。异常离开页面时可回放已经写入的片段，未提交的尾帧可能丢失。页面内的「本次回放」只保留最近 1800 帧，刷新即清空，不影响已经写入的记录。
+- 「开始录制」保存本页最近一次轨迹，最多 1800 帧。停止运动后点击「本次回放」。刷新或离开页面会清空，内置「实录回放」独立保留。重置场景会重新启动仿真并定位，保留地图。
 
+仿真导航使用 Nav2 的 ComputePathToPose 和 FollowPath。数据中心的路径预览使用 ngraph.path 在浏览器本地搜索路径，保留 AS2 机身轮廓和转向扫掠检查。离线查看地图无需启动 ROS 或取得真机控制权。两者不能互相替代现场安全验收。
 
-[环境准备与离线验证](docs/testing.md) · [开发进度](docs/development-progress.md) · [ROS 2 离线复现](docs/ros2-offline.md)
-
-[工程实施计划](docs/implementation-plan.md) · [总体架构](docs/teleoperation.md) · [ROS 2 与 MuJoCo 设计](docs/ros2-integration.md)
-
-打开 [工作台](http://127.0.0.1:8765/) 查看数字孪生和最近录制。工作台只读真机控制会话的当前数据，未连接时显示模型预览，不自动连接或保存机身数据。导航中的「感知采集」「地图导航」「数据中心」由 8780 服务提供。
-
-启动前请准备 WebRTC 和 DDS 两个环境。启动器会一起运行本机控制台和数据服务。
-
-# AS2 数据采集中心
-
-已搭建无线 CycloneDDS、Zenoh Bridge 和 WebRTC 只读采集。当前实验室 Windows 环境可执行
+## 离线验证
 
 ```powershell
-Set-Location D:\EmbodiedAI\piper_as2
-.\script\start-as2-sensors.ps1 -Mode bridge -Source 192.168.1.89 -Robot 192.168.1.96
+.\.venv-webrtc\Scripts\python.exe script/verify-offline.py
 ```
 
-打开 [127.0.0.1:8780](http://127.0.0.1:8780/)。使用 `script/stop-as2-sensors.ps1` 停止。无线段为 AS2 到电脑的 DDS，官方 Zenoh 桥运行在本机。首次安装、IP 或端口变化时请看 [部署与排障](docs/as2-sensors/README.md)。另见 [技术选型](docs/as2-sensors/architecture.md)、[真机测试](docs/as2-sensors/results.md) 和 [话题清单](docs/as2-sensors/topics.csv)。
-
-# 直连机械狗
-直接用网线把机械狗接到电脑上
-```
-ssh unitree@192.168.123.18
-```
-
-# 路由器方式连接
-```
-ssh -b 192.168.123.99 unitree@192.168.123.18
-```
-“192.168.123.99”是我的有线网口
-在 SSH 提示时输入设备密码。
-
-## Windows 有线直连 AS2 EDU
-
-将电脑的有线网卡直接接到 AS2 的 RJ45 开发口，Wi-Fi 可继续联网。在项目目录打开 PowerShell 后运行以下命令。
+添加 `--ros` 可构建 ROS 工作区并检查 CDR、建图与定位，支持用 `--bags` 指定额外录包目录。添加 `--browser` 需要本机 Chrome、两份带约 1.4 秒点云间隔的测试录包以及仿真演示地图。可用以下命令重新生成仿真演示，操作会更新本地仿真地图。
 
 ```powershell
-.\script\as2-ssh.ps1
+wsl.exe -d AS2-ROS2 --exec bash ros2_ws/run-offline.sh mission --demo --rebuild
 ```
 
-该脚本针对机载地址为 `192.168.123.18` 的设备。它使用当前已连接的物理以太网卡，有多张网卡时可通过 `Get-NetAdapter -Physical` 查看编号并指定 `-InterfaceIndex 97`（以实际编号为准）。缺少 `192.168.123.99/24` 时会请求 Windows 管理员权限，临时为直连网卡添加此地址，保留 DHCP，不配置网关。电脑重启或重新插拔网卡后可重新运行。仅检查已配置的连接可用 `.\script\as2-ssh.ps1 -Check`，不会改地址或登录。
+录包、地图和缓存分别位于 `sensor-recordings/`、`sensor-maps/` 和 `.cache/`，不随仓库分发。机载采集与 FAST-LIO 使用独立的 `onboard/` 环境，部署选项见 `python script/deploy-as2.py --help`。本地仿真不需要 SSH 或机载部署。
 
-首次登录核对主机指纹后，在 SSH 窗口输入机载账号的密码。此开发板已安装 ROS 2 Foxy，登录后可在 Bash 中运行 `source /opt/ros/foxy/setup.bash` 和 `ros2 --help`。用 `exit` 退出会话。
-
-## Windows 键盘控制台
-
-在仓库根目录用 PowerShell 首次安装独立环境。
-
-```powershell
-uv venv --python 3.12 .venv-webrtc
-uv pip install --python .venv-webrtc/Scripts/python.exe -r requirements-webrtc.txt
-```
-
-从仓库根目录启动。可省略 `--ip` 和 `--source`，也可替换为当前设备地址和本机网卡地址。这两个参数只预填表单，不发起连接。
-
-```powershell
-.\.venv-webrtc\Scripts\python.exe -X utf8 web\dashboard.py --ip 192.168.1.96 --source 192.168.1.89
-```
-
-- <http://127.0.0.1:8765/> 默认进入平台总览。模拟控制位于 [仿真实验](http://127.0.0.1:8765/simulation)。模拟与 WebRTC 使用独立的接口和状态，原 DDS 启动方式仍可单独使用。同一端口只能运行一个服务，必要时用 `--port` 指定其他端口。
-- <http://127.0.0.1:8765/real> 输入 IP 或序列号，填写 AES 密钥并连接。连接后默认锁定，只有收到有效的运动状态帧、确认现场条件并显式启用控制后，动作键才可用。需要查找密钥时在本机运行 `.\.venv-webrtc\Scripts\python.exe -X utf8 script\as2-bound-devices.py`，勿分享密钥。
-- 真机控制授权属于当前页面和本次 WebRTC 连接。切换窗口或标签页、页面心跳中断达到 1.5 秒、运动反馈（`rt/sportmodestate`）超过 650 毫秒没有更新时，控制台保留授权和档位，取消旧输入并请求停止正在进行的移动。回到原页面且反馈恢复后，重新按键即可操作。其他页面不能续用或抢占授权。累计帧数和 LowState 延迟仅供诊断。单次 GetState 查询不能解锁。短按为定时点动，长按移动需持续续期，松开请求停止。
-- 运动帧缺失字段或传感器全零时暂停输入，收到正常帧后保留原授权。切换到其他窗口后，仍可见的页面继续更新状态。手动锁定、关闭或刷新页面、设备明确报错、WebRTC 断开后需要重新启用。若浏览器异常退出，原页面未能释放授权，请先确认机器狗停稳，再断开并重新连接。
-- 真机页根据最近 2 秒的运动帧和最近 5 秒的底层帧估算接收频率（Hz），并显示近 60 秒的运动反馈中断次数。运动反馈间隔超过 650 毫秒计一次，持续中断只计一次。暂停或样本不足时频率显示为「—」。
-- 真机页默认订阅 `rt/lowstate`（SDK 映射到 `rt/lf/lowstate`）。LowState 收到数据后显示 IMU 姿态和前 12 个关节中带数值角度的数量，超过 3 秒未更新就隐藏旧值。该订阅仅供诊断，不会延长控制权限。
-- 无线连接出现两次运动反馈中断，两次恢复间隔小于 60 秒时，控制台暂时退订 LowState，保留运动状态。自最近一次恢复起连续 90 秒未再中断，且控制已锁定、动作空闲，才重新订阅。降载期间视频预览上限为空闲时 10 帧/秒、移动时 5 帧/秒。
-- `POST /live/status` 返回的 `timing` 包含近 60 秒中断次数、WebRTC 选定的发送路径和 SCTP 接收端等待补齐的数据块数。每 100 毫秒采样一次，最近中断峰值只统计该次帧间隔内的样本。该数值不能直接换算为丢包率。底层库不提供对应信息时返回空值。
-- 在步态模式下停稳后，按 N 坐下。状态显示「坐姿」后，按 M 退出坐姿，恢复普通步态。数字 2 是趴下，和坐下是不同动作。
-- 空格只请求停止行走，不起身。Esc 按页面显示的动作执行。停止和退出姿态后保留完整授权，旧按键失效。仅限退出坐姿的单次授权使用后失效。只有 Esc 显示「锁定控制」时才主动锁定。在步态模式下停止行走，坐姿下退出坐姿，机身调节时恢复平衡站立，侧倾、倒立和后腿站立时退出对应姿态。趴下或阻尼时保持原姿态，表演、跳跃、翻滚期间只取消后续输入并锁定。Esc 不能保证中断动作，也不能替代硬件急停。网络中断时指令可能无法送达。真机测试应有现场人员看护、留出空旷区域并准备独立的物理遥控手段。不要同时用其他客户端操作。
-- 真机可用 V 或页面上的「行走 / 姿态」切换 WASD。切换前先松开所有方向键，切换后重新按键。姿态模式禁用 Z/C 转向。真机已进入机身姿态或高度控制时，切回行走先请求机身复位，确认后才恢复行走键。
-- 行走模式支持键盘和多点触控组合移动。前后（W/S）、横移（A/D）和转向（Z/C）每组可选一个方向。按住 W 和 Z 可边前进边左转，松开 Z 继续前进，松开最后一个键请求停止。斜向平移时两个分量各乘以 1/√2。相反方向同时按下、触控取消或窗口失焦会取消整组输入，松手不会恢复旧动作。
-- 真机连接协商时优先选择当前本机网卡地址和目标 IP。某一媒体通道未提供匹配地址时保留它的原始候选，实际路径见 `timing.ice_route`。
-- 控制台将组合方向合成一条 Move 指令，发送前重新校验控制权和运动反馈。事件循环拥堵时只保留最新方向，松手后丢弃尚未发送的旧输入。页面中的指令间隔和排队时间在本机 SDK 调用端测量，不能推算真机执行延迟。以 20 Hz 为目标发送，按键每 90 毫秒续期，450 毫秒未续期会停止。机身调节模式下先按 R 恢复平衡站立，再移动。
-- 真机动作区「遥控速度」控制下一次移动的前后、横移和转向指令值。精细（默认）为 0.12 m/s、0.08 m/s、0.25 rad/s，标准为 0.30 m/s、0.16 m/s、0.55 rad/s，快速为 0.48 m/s、0.24 m/s、0.85 rad/s。页面将转速换算为度/秒。选择档位不会发出动作，移动中不可改速，锁定控制、断开连接或刷新页面会恢复精细档。9 和 0 仍调用设备的 SpeedLevel，页面数字仅表示指令值。
-- 姿态模式下 W/S 控制抬头或低头，A/D 控制机身左右摆。原有 J/L 和 U/O 快捷键也可用。键盘和触控按钮都支持按住渐调，俯仰和左右摆可同时输入。姿态栏可单独选择灵敏度，锁定控制后恢复标准档。精细、标准、灵敏三档每轴首步与后续增量分别为 0.01、0.03、0.04 弧度，目标间隔分别为 70、50、45 毫秒，达到 0.08、0.12、0.16 弧度后保持。面板显示的是每轴目标上限，实际角度和响应时间取决于设备及通信。上一条指令收到回执后才发送下一条，只处理当时仍按住的方向，不补发错过的中间值。松开一键仅将对应轴归零，松开最后一键或按下相反方向时请求 `Euler(0, 0, 0)`，按 R 通过 `BalanceStand` 退出姿态模式。高度和行走不能与姿态组合。控制被锁定或通信中断时会丢弃待发输入，回正结果以实际机身为准。
-- 只有当前页面已授权、状态新鲜且姿态与按钮一致时，Esc 才能切换姿态。这台 AS2 在保持坐姿时，运动帧的 `progress` 和 GetState 的 `process_state` 都可能持续为 1。控制台保留原始标记，单独识别坐下过程、稳定坐姿和退出请求。恢复连接后会重新采样。
-- 稳定坐姿仅用于确认坐下结果及判断是否可请求退出。模式 23 持续至少 2 秒，最近 1.5 秒内至少有 12 帧覆盖 1 秒、间隔不超过 250 毫秒。要求 IMU 和速度读数有效，陀螺仪有更新，俯仰在 −50° 到 −30° 之间，横滚绝对值不超过 10°，各轴相对首帧变化不超过 1°，各轴速度不超过 0.02 m/s、角速度不超过 0.05 rad/s。这些阈值根据本机静坐采样制定。
-- 若坐姿持续上报忙碌，按 M 或页面显示「退出坐姿」时按 Esc 会先查询 GetState。仅当查询在 450 毫秒内返回坐姿空闲，或状态为 23 / SIT / 1 且上述稳定判定仍有效时，才请求一次 `Sit(False)`。姿态、输入授权、停止状态及数据新鲜度会在发送前再次检查。设备接受与实际起身分开判断。仅限退出坐姿的授权不开放行走，查询失败时保留，发出退出请求时失效。
-- 移动命令没有执行回执，速度档位也无法从此状态流回读。相机页使用当前真机连接按需取帧，点云页为静态示例，实时点云请用下文的 DDS 服务。
-- `timing` 还包含运动帧间隔、WebRTC 事件循环调度延迟及本机单帧转换与 JPEG 编码耗时。前两项的最大值自本次连接起累计。空闲预览上限为 15 帧/秒，动作期间为 10 帧/秒，运动帧间隔达到 300 毫秒或事件循环延迟达到 80 毫秒时降至 5 帧/秒。降帧仅减少本机处理和浏览器传输量。
-- 前置相机由本页的「开启视频」或「关闭视频」控制，连接前可切换自动预览。选择仅保存在本标签页，刷新后仍生效。运动反馈延迟时降低预览帧率，视频通道保持可用。画面中断时保留最后一帧并标为「画面停滞」，收到新帧后立即更新。手动关闭或断开真机连接后隐藏画面。所有页面停止请求后，正常播放中的视频通道约 1.2 秒后关闭。
-
-### 真机键盘速查
-
-真机页的主键盘和组合键共覆盖 31 个运动控制接口、6 个基础音频接口及 9 个 WebRTC 语音扩展。悬停可查看方法名。以下按键按表中顺序对应各项功能。
-
-| 按键 | 功能 |
-| --- | --- |
-| V | 切换行走和姿态模式 |
-| W / S / A / D，Z / C | 行走时前进、后退、左移、右移，左转、右转 |
-| W / S / A / D | 姿态时抬头、低头、机身左摆、机身右摆 |
-| 空格 | 停止行走 |
-| Esc | 按当前状态停止行走、退出姿态或仅锁定控制 |
-| 1 / 2 / 3 / 4 / 5 | 站起、趴下、平衡站立、恢复站立、阻尼 |
-| 6 / 7 / 8，9 / 0 | 普通、跑步、攀爬步态，低速、高速 |
-| N / M | 坐下、退出坐姿 |
-| Q / E / R | 目标机身高度 34 cm、30 cm，机身复位 |
-| J / L，U / O | 抬头低头、机身左右摆 |
-| Shift + 1 / 2 / 3 / 4 | 左倾步态、右倾步态、前腿倒立、后腿站立。进入后用相同组合键退出 |
-| Shift + 5 / 6 / 7 / 8 | 向前跳、原地上跳、前空翻、后空翻 |
-| Shift + 9 / 0 | 设置跌倒自动起身、遥控器摇杆输入 |
-| Shift + Q / W / E / R | 拜年、比心、开心、握手 |
-| Shift + T / Y / U / I / O | 伸懒腰、俯卧撑、舞蹈一、舞蹈二、查询运动状态 |
-| Shift + A / S / D / F | 文字朗读、播放本机音频、播放机载 WAV、停止播放 |
-| Shift + G / H / J | 查询音量、设置音量、设置头灯 RGB |
-| Shift + K / L，Z / X | 查询和设置语音模式，查询和设置唤醒词 |
-| Shift + C / V，B / N | 查询和开关语音识别，查询和开关离线语音指令 |
-
-新增的运动组合键需逐次确认。键盘显示按键只代表控制台有对应接口，设备是否实现取决于当前固件和通信方式。不要在挂载机械臂或其他负载时尝试翻滚、腾空或倒立。特殊姿态期间控制台只允许退出该姿态，不开放行走。停止移动无法保证中断正在执行的动作。
-
-本机播放请先在组合键区选文件（浏览器可解码、最长 30 秒、最大 16 MB），再启用控制。浏览器将其转为 16 kHz 单声道 PCM，首次播放可能需约 9 秒预热。机载播放使用机器狗上的 WAV 绝对路径。音频入队不代表已经外放。语音模式、唤醒词、音量和离线语音指令设置可能在重启后保留。
-
-可在仓库根目录的 `.env` 文件中填写 `UNITREE_ROBOT_IP` 和 `UNITREE_AES_KEY`。密钥以明文保存在本机，Git 已忽略该文件。网页连接时密钥栏留空即可，服务器只对匹配的设备 IP 读取密钥，手填值优先。保存后下次连接生效。
-
-原地抽测会连接真实设备。默认只读取运动状态、IMU 和音量，追加 `--sound` 可播放三声轻提示音。两种方式都不会发运动指令。未配置有效密钥时，本机会弹窗让你选择测试方式。
-
-- `GetState` 超时（3104）时，查看 `ServiceList` 中的 `ai_sport` 状态。0 表示运行，1 表示停止。`CheckMode` 显示 ai 时服务仍可能已停止。工具只读查询，不自动启动或切换服务。
-- `fsm_id=0` 表示 PASSIVE。运动模式、姿态角和传感器有效性分别判断。零角度可以有效。若设备时间戳、四元数及加速度同时全零，控制台保留运动模式显示，锁定控制。抽测会分别检查运动状态帧和低频 `lowstate` 的 IMU 数据。
-
-```powershell
-.\.venv-webrtc\Scripts\python.exe -X utf8 script\as2-smoke.py
-```
-
-离线测试不会连接机械狗。
-
-```powershell
-.\.venv-webrtc\Scripts\python.exe -X utf8 -m unittest discover -s tests
-node --test tests/dashboard.test.js
-```
+## 独立工具
 
 ### AS2 WebRTC 客户端扩展
 
@@ -212,64 +184,27 @@ code = audio.PlayStream("assistant", "reply-1", pcm_chunk)
 - 返回 `0` 代表已入队。未初始化返回 `3103`，连接或发送音轨不可用返回 `3102`。音频格式错误、另一条流占用或待播放输入超过 30 秒返回 `100`。客户端不会自动重发。
 - `PlayStop(app_name)` 丢弃该应用尚未发送的音频，已发出的声音可能短暂延续。省略应用名会停止当前流。没有活动流时沿用 SDK 的原生停止接口。重连使用新音轨，旧队列不会补播。
 
-## Windows 局域网 WebRTC 只读连接
 
-启动或重启服务只需运行下面的命令。已有服务时无需重复启动。
 
-```powershell
-.\.venv-webrtc\Scripts\python.exe -X utf8 web\webrtc_server.py
-```
+统一平台启动时不需要手动运行以下工具。
 
-打开 <http://127.0.0.1:8770/>。服务仅监听本机，使用第三方 [Unitree WebRTC SDK](https://legion1581.github.io/unitree_webrtc_sdk/as2/) 的 LocalSTA 模式。此入口不转发机械狗动作，也不启动 DDS。
+- `script/segment-as2-bag.py` 拆分和校验录包，`script/check-as2-bag.py` 检查完整性和传感器时序。
+- `script/export-demo.py` 将已有仿真轨迹导出为训练数据，`script/export-map-viewer.py` 将地图和轨迹打包为本地查看器。
+- `script/build-as2-twin.py` 从模型源文件重新生成三维资源。仓库已包含显示所需的资源。
 
-1. 确认电脑和 AS2 在同一局域网，输入机器人在路由器上的 IPv4 地址或机身序列号，点击「检测地址」。此操作只检测信令响应，不验证身份。上面的 SSH 地址是否提供 WebRTC 需另行确认。
-   用序列号查找时，可指定电脑连接该路由器的网卡 IPv4，避免组播请求发往虚拟网卡。留空时 SDK 使用默认路由。启动前也可通过进程环境变量 `UNITREE_SERIAL_NUMBER` 和 `UNITREE_DISCOVERY_IP` 预填这两项。
-2. 按[密钥说明](https://legion1581.github.io/unitree_webrtc_sdk/getting-started/#the-aes-key)准备该设备的 32 位十六进制 AES 密钥。可在页面展开「如何找到设备地址和密钥」查看本机命令。获取密钥需要已绑定该设备的宇树账号，SSH 密码不能用于此步骤。请勿分享命令输出。
-3. 填入密钥后点击「连接 AS2」，点击「刷新状态」读取当前姿态，或单独获取前置相机快照。使用完毕点击「断开连接」。关掉网页不会自动终止后台服务或断开设备。
+### macOS 独立点云页
 
-## AS2 实时点云网页（macOS）
+这个工具支持自定义 DDS 话题、单播地址和 SSH 相机转发。默认端口与工作台相同，同时运行时请在下面的启动命令末尾加 `--port 8781`，并访问 `http://127.0.0.1:8781/pointcloud`。
 
-在项目根目录安装依赖。需要 Mac 上已有 `uv`、CMake、Git 和 C 编译工具链。脚本把 Cyclone DDS 及下载缓存放在项目的 `.cache/`，由 uv 把 Python 依赖安装到项目的 `.venv/`。
+准备 uv、CMake、Git 和 C 编译工具链。连接有线网络后，在仓库根目录运行以下命令，先确认到设备的路由确实经过有线网口。若设备地址不同，请替换示例地址。
 
 ```bash
 ./script/setup-pointcloud.sh
+iface=$(route -n get 192.168.123.18 | awk '/interface:/{print $2}')
+UV_CACHE_DIR="$PWD/.cache/uv" uv run --locked --no-sync python script/as2-pointcloud.py --interface "$iface" --list-topics
+UV_CACHE_DIR="$PWD/.cache/uv" uv run --locked --no-sync python script/as2-pointcloud.py --interface "$iface"
 ```
 
-用网线连接 AS2，通过 `route -n get 192.168.123.18` 查看实际有线网口。当前 Mac 使用 `en8`。
+打开[本地点云页](http://127.0.0.1:8765/pointcloud)。默认话题为 `rt/utlidar/cloud_livox_mid360`，可用 `--topic` 和 `--domain` 调整。若发现不到雷达，在机载端运行 `script/inspect-as2-ros.sh`，从 `lidar_driver` 的发现记录中读取当前单播地址，通过 `--peer IP:端口` 指定。设备重启后端口可能变化。
 
-```bash
-UV_CACHE_DIR="$PWD/.cache/uv" uv run --locked --no-sync python script/as2-pointcloud.py \
-  --interface en8 --peer 192.168.123.161:60361
-```
-
-打开 <http://127.0.0.1:8765>，在「机械狗测试」右侧点击「机械狗点云测试」。拖动旋转，滚轮缩放。点云通过 DDS 读取，网页与数据接口只监听 Mac 的回环地址。按 `Ctrl+C` 结束。
-
-首页的动作控制沿用机载控制服务，需要通过 SSH 将 Mac 的 `127.0.0.1:8766` 转发到机载电脑的 `127.0.0.1:8766`。点云可独立于控制隧道使用。
-
-「机械狗相机测试」显示前置相机实时画面。使用机载 SDK 的 Python 在机载电脑启动只读相机服务，将 Mac 的 `127.0.0.1:8767` 通过 SSH 转发到机载电脑的 `127.0.0.1:8767`。
-
-```bash
-python3 web/server.py --camera-only --interface eth0
-```
-
-默认订阅 `rt/utlidar/cloud_livox_mid360`。这台 AS2 的 ROS 2 对应话题为 `/utlidar/cloud_livox_mid360`、类型为 `sensor_msgs/msg/PointCloud2`。真机收到的坐标系名称为 `hesai_lidar`。页面显示点数、坐标系和接收帧号。断流超过 2 秒时清除旧点云并提示。
-
-如果地址或话题有变化，可以扫描当前 DDS 发布者，再用 `--topic` 指定完整 DDS 话题。`--domain` 指定 DDS 域，`--port` 指定本地网页端口。
-
-```bash
-UV_CACHE_DIR="$PWD/.cache/uv" uv run --locked --no-sync python script/as2-pointcloud.py --interface en8 --list-topics
-```
-
-### 重新查询雷达发现地址
-
-`192.168.123.161:60361` 是本次联调查到的运行期 DDS 地址，雷达服务或整机重启后，UDP 端口可能变化。若网页一直显示「等待点云」，先用上面的命令尝试普通发现。若仍未显示点云话题，通过本项目现有方式登录 `192.168.123.18`，在 SSH 会话中执行：
-
-```bash
-source /opt/ros/foxy/setup.bash
-source ~/unitree_ros2/cyclonedds_ws/install/setup.bash
-RMW_IMPLEMENTATION=rmw_cyclonedds_cpp \
-CYCLONEDDS_URI='<CycloneDDS><Domain><Tracing><Verbosity>finest</Verbosity><OutputFile>stderr</OutputFile></Tracing></Domain></CycloneDDS>' \
-timeout 8 ros2 topic list --no-daemon -t 2>&1 | grep -m1 'SPDP ST0.*"lidar_driver"'
-```
-
-找到日志中 `meta` 后的单播地址，例如 `udp/192.168.123.161:60361@3`。取其中的 `192.168.123.161:60361` 替换 Mac 启动命令里的 `--peer` 值。该查询仅用于发现地址，网页点云由 Mac 直接通过 DDS 接收。
+点云可独立使用。动作控制和前置相机另需通过 SSH 将本机回环端口 8766、8767 分别转发到机载同名端口。在机载 SDK 的 Python 3.10 或更高版本环境中先运行 `python3 -m pip install -r requirements-http.txt`。机载相机服务用 `python3 web/server.py --camera-only --interface eth0` 启动，网口按设备实际配置选择。

@@ -6,7 +6,6 @@ from pathlib import Path
 import re
 import signal
 import sqlite3
-import struct
 import subprocess
 import sys
 import time
@@ -17,7 +16,8 @@ import rclpy
 from rclpy.serialization import deserialize_message
 from sensor_msgs.msg import PointCloud2, Imu
 from nav_msgs.msg import Odometry
-from profile_as2 import TOPICS, BODY, OPTIONAL
+from std_srvs.srv import Trigger
+from profile_as2 import TOPICS, BODY, OPTIONAL, ros_node, stamp_ns
 
 BIN = 'ros2_ws/install/fast_lio/lib/fast_lio/fastlio_mapping'
 PARAMS = 'ros2_ws/src/fast_lio/config/jt128.yaml'
@@ -33,15 +33,17 @@ def check(db, paced=False):
             continue  # Never replay body state or transforms to ROS.
         if key not in streams or raw[:2] != b'\x00\x01':
             raise ValueError('unexpected input')
-        sec,ns = struct.unpack_from('<iI',raw,4)
-        if sec<0 or ns>=10**9:
-            raise ValueError('invalid clock')
-        stamp = sec*10**9+ns
+        try:
+            stamp = stamp_ns(raw)
+        except ValueError as exc:
+            raise ValueError('invalid clock') from exc
         rows = streams[key]
         cloud = key == TOPICS[0]
         limit = (650000000 if paced else 150000000) if cloud else 20000000
         if rows and not 0 < stamp-rows[-1][0] <= limit:
-            raise ValueError('gap or backward device clock')
+            delta = (stamp - rows[-1][0]) / 1e6
+            stream = '点云' if cloud else 'IMU'
+            raise ValueError(f'{stream}第 {len(rows)+1} 帧间隔 {delta:.3f} ms，要求大于 0 且不超过 {limit//1000000} ms')
         tp = PointCloud2 if cloud else Imu
         if kind!='sensor_msgs/msg/'+tp.__name__:
             raise ValueError('unexpected sensor type')
@@ -85,35 +87,42 @@ def check(db, paced=False):
     return sorted(imu+clouds)
 
 
+def save_map(node, saver, path):
+    future = saver.call_async(Trigger.Request())
+    rclpy.spin_until_future_complete(node, future, timeout_sec=30.)
+    if not future.done():
+        raise TimeoutError('FAST-LIO /map_save timed out')
+    response = future.result()
+    if not response.success:
+        raise RuntimeError(response.message)
+    if not path.is_file() or not path.stat().st_size:
+        raise RuntimeError('FAST-LIO did not write the requested PCD')
+
+
 def run(db,events,bag):
-    rclpy.init()
-    node=rclpy.create_node('as2_isolated_replay',enable_rosout=False,start_parameter_services=False)
+    with ros_node('as2_isolated_replay') as node:
+        return replay(node, db, events, bag)
+
+
+def replay(node, db, events, bag):
     pubs={TOPICS[0]:node.create_publisher(PointCloud2,'/lidar_points',5),
           TOPICS[1]:node.create_publisher(Imu,'/lidar_imu',256)}
     poses=[]
     output = Path('maps') / (bag+'-'+uuid.uuid4().hex[:8])
     output.mkdir()
-    registered = []
+    saver = node.create_client(Trigger, '/map_save')
     def ros_time_ns(msg):
         return msg.header.stamp.sec*10**9+msg.header.stamp.nanosec
-    def cloud(msg):
-        if msg.header.frame_id != 'camera_init' or msg.is_bigendian or not msg.width:
-            raise ValueError('invalid registered cloud')
-        offsets = {f.name:f.offset for f in msg.fields if f.datatype==7 and f.count==1}
-        points = np.column_stack([np.ndarray((msg.height,msg.width),dtype='<f4',buffer=msg.data,
-                                 offset=offsets[k],strides=(msg.row_step,msg.point_step)).ravel()
-                                 for k in 'xyz'])
-        points = points[np.isfinite(points).all(axis=1)]
-        if len(points):
-            np.save(output/('%d.npy'%ros_time_ns(msg)),points)
-            registered.append(ros_time_ns(msg))
     def receive(msg):
         pos=msg.pose.pose.position
         q=msg.pose.pose.orientation
         poses.append([ros_time_ns(msg),pos.x,pos.y,pos.z,q.x,q.y,q.z,q.w])
     node.create_subscription(Odometry,'/Odometry',receive,100)
-    node.create_subscription(PointCloud2,'/cloud_registered',cloud,10)
-    args = [BIN,'--ros-args','--params-file',PARAMS]
+    pcd = output.resolve() / 'fastlio.pcd'
+    args = [BIN, '--ros-args', '--params-file', PARAMS,
+            '-p', 'publish.scan_publish_en:=false', '-p', 'pcd_save.pcd_save_en:=true',
+            '-p', 'pcd_save.interval:=-1', '-p', 'pcd_save.leaf_size:=0.05',
+            '-p', f'map_file_path:={pcd}']
     proc=subprocess.Popen(args,
                           env=dict(os.environ,AS2_REPLAY_ONLY='1'))
     try:
@@ -122,6 +131,8 @@ def run(db,events,bag):
             if proc.poll()!=None or time.monotonic()>until:
                 raise RuntimeError('FAST-LIO unavailable')
             rclpy.spin_once(node,timeout_sec=.05)
+        if not saver.wait_for_service(timeout_sec=5.0):
+            raise RuntimeError('FAST-LIO /map_save unavailable')
         start=time.monotonic()+.3
         for stamp,key,idx,_ in events:
             raw=db.execute('SELECT data FROM messages WHERE id=?',(idx,)).fetchone()[0]
@@ -134,12 +145,12 @@ def run(db,events,bag):
             rclpy.spin_once(node,timeout_sec=.05)
         if not poses or not np.isfinite(poses).all() or proc.poll()!=None:
             raise RuntimeError('no usable odometry')
-        if not registered:
-            raise RuntimeError('missing registered scans')
+        save_map(node, saver, pcd)
         result=dict(odom=len(poses),last_xyz=poses[-1][1:4],calibrated=False,
-                    output=str(output),scans=len(registered))
-        (output/'poses.json').write_text(json.dumps(dict(**result,poses=poses,registered=registered)))
+                    output=str(output), scans=sum(key==TOPICS[0] for _,key,_,_ in events))
+        (output/'poses.json').write_text(json.dumps(dict(**result,poses=poses)))
         print(json.dumps(result),flush=True)
+        return result
     finally:
         if proc.poll() is None:
             proc.send_signal(signal.SIGINT)
@@ -148,8 +159,6 @@ def run(db,events,bag):
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait()
-        node.destroy_node()
-        rclpy.shutdown()
 
 
 if __name__=='__main__':
@@ -157,11 +166,11 @@ if __name__=='__main__':
             or 'name="lo"' not in os.environ.get('CYCLONEDDS_URI','')):
         raise SystemExit('requires isolated loopback domain 74')
     name=sys.argv[1]
-    if not re.fullmatch('(?:record|paced|body)-[0-9a-f]{12}|probe02',name):
+    if not re.fullmatch('(?:record|paced|paced-body|body)-[0-9a-f]{12}',name):
         raise SystemExit('unexpected bag name')
     folder=Path('recordings')/name
     if not (folder/'metadata.yaml').is_file():
         raise SystemExit('incomplete recording')
     file,=folder.glob('*.db3')
     with sqlite3.connect(file.resolve().as_uri()+'?mode=ro&immutable=1',uri=True) as db:
-        run(db,check(db,name.startswith(('paced-', 'body-'))),name)
+        run(db,check(db, name.startswith(('paced-', 'body-'))),name)

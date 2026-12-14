@@ -1,5 +1,7 @@
 """Bounded on-board benchmarks. Explicit read-only topic lists."""
 import argparse
+from contextlib import closing, contextmanager
+import struct
 import json
 import os
 from pathlib import Path
@@ -19,6 +21,28 @@ BODY = {'/lf/lowstate': 'unitree_hg/msg/LowState',
         '/lf/sportmodestate': 'unitree_go/msg/SportModeState'}
 OPTIONAL = {'/tf': 'tf2_msgs/msg/TFMessage', '/tf_static': 'tf2_msgs/msg/TFMessage',
             '/joint_states': 'sensor_msgs/msg/JointState'}
+
+
+@contextmanager
+def ros_node(name):
+    import rclpy
+    rclpy.init()
+    try:
+        node = rclpy.create_node(name, enable_rosout=False, start_parameter_services=False)
+        try:
+            yield node
+        finally:
+            node.destroy_node()
+    finally:
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+def stamp_ns(raw):
+    sec, ns = struct.unpack_from('<iI', raw, 4)
+    if sec < 0 or ns >= 10**9:
+        raise ValueError('unexpected CDR clock')
+    return sec * 10**9 + ns
 
 
 def observe(seen, name, stamp, now, size):
@@ -129,25 +153,64 @@ def profile(mode, seconds, label, command):
         raise RuntimeError('no completed replay, inspect '+str(log.name))
     # Foxy ros2bag returns the caught signal number. Only accept it after a
     # scheduled stop; early exits fail above, and the DB is checked below.
-    if child and child.returncode not in (0, -signal.SIGINT) and not (mode=='record' and child.returncode in (2,130)):
+    if child and child.returncode not in (0, -signal.SIGINT) and not (mode in ('record', 'body') and child.returncode in (2,130)):
         raise RuntimeError('exit %d, check %s'%(child.returncode,log.name))
-    if mode in ('imu', 'cloud', 'pair', 'paced', 'body'):
-        expected = {'imu', 'cloud'} if mode in ('pair', 'paced', 'body') else {mode}
+    if mode in ('imu', 'cloud', 'pair', 'paced', 'paced-body'):
+        expected = {'imu', 'cloud'} if mode in ('pair', 'paced', 'paced-body') else {mode}
         for line in reversed(Path(log.name).read_text().splitlines()):
             if not line.startswith('{'):
                 continue
             keys = set(json.loads(line))
-            required = expected | set(BODY) if mode == 'body' else expected
-            if required <= keys <= (required | set(OPTIONAL) if mode == 'body' else required):
+            required = expected | set(BODY) if mode == 'paced-body' else expected
+            if required <= keys <= (required | set(OPTIONAL) if mode == 'paced-body' else required):
                 print(line, flush=True)
                 break
         else:
             raise RuntimeError('missing stream statistics')
 
 
+def isolate_replay():
+    # Foxy injects a conflicting legacy selector with ROS_LOCALHOST_ONLY=1.
+    # Restrict DDS to loopback explicitly instead, using only 127.0.0.1 discovery.
+    os.environ.update(ROS_DOMAIN_ID='74', ROS_LOCALHOST_ONLY='0',
+                      CYCLONEDDS_URI='<CycloneDDS><Domain><General><Interfaces><NetworkInterface name="lo"/></Interfaces><AllowMulticast>false</AllowMulticast></General><Discovery><ParticipantIndex>auto</ParticipantIndex><Peers><Peer Address="127.0.0.1"/></Peers></Discovery></Domain></CycloneDDS>')
+
+
+def record_command(bag, body=False):
+    extra = [*BODY, *OPTIONAL] if body else []
+    return ['ros2', 'bag', 'record', '-s', 'sqlite3', '--qos-profile-overrides-path', HERE / 'sensors.yaml',
+            '-o', bag, *TOPICS, *extra]
+
+
+def verify_bag(bag, body=False):
+    import yaml
+    meta = yaml.safe_load((bag/'metadata.yaml').read_text())['rosbag2_bagfile_information']
+    counts = {v['topic_metadata']['name']:v['message_count'] for v in meta['topics_with_message_count']}
+    required = set(TOPICS) | (set(BODY) if body else set())
+    allowed = required | (set(OPTIONAL) if body else set())
+    if not required <= set(counts) <= allowed or any(counts[t] < 2 for t in required):
+        raise RuntimeError('incomplete recording')
+    expected = dict(zip(TOPICS, ('sensor_msgs/msg/PointCloud2', 'sensor_msgs/msg/Imu')))
+    expected.update(BODY)
+    expected.update(OPTIONAL)
+    for row in meta['topics_with_message_count']:
+        topic = row['topic_metadata']
+        if topic['type'] != expected[topic['name']] or topic['serialization_format'] != 'cdr':
+            raise RuntimeError('unexpected recording type for ' + topic['name'])
+    file, = bag.glob('*.db3')
+    if meta['storage_identifier'] != 'sqlite3' or meta['relative_file_paths'] != [file.name]:
+        raise RuntimeError('unexpected bag storage or split recording')
+    with closing(sqlite3.connect(file.resolve().as_uri()+'?mode=ro&immutable=1',uri=True)) as db:
+        query = 'SELECT t.name,count(m.id) FROM topics t LEFT JOIN messages m ON t.id=m.topic_id GROUP BY t.name'
+        if (db.execute('PRAGMA quick_check').fetchone() != ('ok',) or dict(db.execute(query)) != counts
+                or sum(counts.values()) != meta['message_count']):
+            raise RuntimeError('invalid recording or metadata mismatch')
+    return file, counts
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('mode', choices=['idle','body','paced','imu','cloud','pair','record','lio-idle','replay'])
+    parser.add_argument('mode', choices=['idle','paced','paced-body','body','imu','cloud','pair','record','lio-idle','replay'])
     parser.add_argument('--bag')
     parser.add_argument('seconds', type=int)
     args = parser.parse_args()
@@ -158,38 +221,25 @@ def main():
     command = None
     if mode in ('pair','imu','cloud'):
         command = [sys.executable, '-B', HERE/'receive.py',mode]
-    if mode in ('record', 'paced', 'body'):
+    if mode in ('record', 'body', 'paced', 'paced-body'):
         if shutil.disk_usage('.').free < 3*1024**3 + args.seconds*40*1024**2:
             raise RuntimeError('insufficient free space for recording')
         bag = Path('recordings')/label
-        command = ['ros2','bag','record','--qos-profile-overrides-path',HERE/'sensors.yaml',
-                   '-o',bag]+TOPICS
-    if mode in ('paced', 'body'):
-        python = Path.home() / 'as2_platform/bag-venv/bin/python'
-        command = [python if python.is_file() else sys.executable, '-B', HERE/'paced.py', bag, mode]
+        if mode in ('paced', 'paced-body'):
+            python = Path.home() / 'as2_platform/bag-venv/bin/python'
+            command = [python if python.is_file() else sys.executable, '-B', HERE/'paced.py', bag,
+                       'body' if mode == 'paced-body' else 'paced']
+        else:
+            command = record_command(bag, body=mode == 'body')
     if mode in ('lio-idle','replay'):
-        # Foxy injects a conflicting legacy selector with ROS_LOCALHOST_ONLY=1.
-        # Restrict DDS to loopback explicitly instead, using only 127.0.0.1 discovery.
-        os.environ.update(ROS_DOMAIN_ID='74', ROS_LOCALHOST_ONLY='0',
-                          CYCLONEDDS_URI='<CycloneDDS><Domain><General><Interfaces><NetworkInterface name="lo"/></Interfaces><AllowMulticast>false</AllowMulticast></General><Discovery><ParticipantIndex>auto</ParticipantIndex><Peers><Peer Address="127.0.0.1"/></Peers></Discovery></Domain></CycloneDDS>')
+        isolate_replay()
         command = ['ros2_ws/install/fast_lio/lib/fast_lio/fastlio_mapping','--ros-args',
                    '--params-file','ros2_ws/src/fast_lio/config/jt128.yaml']
         if mode=='replay':
             command = [sys.executable,'-B','-u',HERE/'replay.py',args.bag]
     profile(mode, args.seconds, label, command)
-    if mode in ('record', 'paced', 'body'):
-        import yaml
-        meta = yaml.safe_load((bag/'metadata.yaml').read_text())['rosbag2_bagfile_information']
-        counts = {v['topic_metadata']['name']:v['message_count'] for v in meta['topics_with_message_count']}
-        required = set(TOPICS) | (set(BODY) if mode == 'body' else set())
-        allowed = required | (set(OPTIONAL) if mode == 'body' else set())
-        if not required <= set(counts) <= allowed or any(counts[t] < 2 for t in required):
-            raise RuntimeError('incomplete recording')
-        file, = bag.glob('*.db3')
-        with sqlite3.connect(file.resolve().as_uri()+'?mode=ro&immutable=1',uri=True) as db:
-            query = 'SELECT t.name,count(*) FROM topics t JOIN messages m ON t.id=m.topic_id GROUP BY t.name'
-            if db.execute('PRAGMA quick_check').fetchone()!=('ok',) or dict(db.execute(query))!=counts:
-                raise RuntimeError('invalid recording or metadata mismatch')
+    if mode in ('record', 'body', 'paced', 'paced-body'):
+        _, counts = verify_bag(bag, body=mode in ('body', 'paced-body'))
         print(json.dumps(dict(path=str(bag),counts=counts)))
 
 

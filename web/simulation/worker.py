@@ -2,10 +2,10 @@
 import json
 import queue
 import sys
-import threading
 import time
 import uuid
 
+from worker_io import read_lines
 from .physics import Drop
 
 
@@ -54,17 +54,8 @@ class Session:
 
 
 def main():
-    inbox = queue.Queue()
-
-    def read():
-        try:
-            for line in sys.stdin:
-                inbox.put(line.strip())
-        finally:
-            inbox.put(None)
-
     session = Session()
-    threading.Thread(target=read, daemon=True).start()
+    inbox = read_lines(sys.stdin)
     while True:
         try:
             op = inbox.get(timeout=.006 if session.running else None)
@@ -74,7 +65,7 @@ def main():
         if op is None:
             return
         session.tick(time.monotonic())
-        print(json.dumps(session.command(op), allow_nan=False), flush=True)
+        print(json.dumps(session.command(op.strip()), allow_nan=False), flush=True)
 
 
 if __name__ == "__main__":

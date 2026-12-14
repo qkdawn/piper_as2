@@ -1,80 +1,53 @@
-"""Fuse FAST-LIO registered clouds in camera_init without applying body poses twice."""
+"""Reconstruct a historical walk from registered NPY frames in camera_init."""
 import argparse
-import hashlib
 import json
-import sys
 from pathlib import Path
+import sys
 
 import numpy as np
-from scipy.spatial.transform import Rotation
 
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "web"))
-from sensors.local_map import encode_map, level_basis
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from lio_export import export, trajectory
 
 
 def assemble(source, output, up=None, until_ns=None):
-    data = json.loads((source/'poses.json').read_text())
-    frames = set(data['registered'])
-    poses, cells = [], {}
-    basis = np.eye(3)
-    if up is not None:
-        z = np.asarray(up, dtype=float)
-        if not 8 < np.linalg.norm(z) < 12:
-            raise ValueError("expected static specific force in m/s^2")
-        basis = level_basis(z / np.linalg.norm(z))
-    for stamp, x, y, z, *quat in data['poses']:
-        if until_ns is not None and stamp > until_ns:
-            break
-        if stamp not in frames:
-            continue
-        if poses and stamp <= poses[-1]['stamp_ns']:
-            raise ValueError("unordered poses")
-        pose = np.eye(4)
-        pose[:3, :3] = basis @ Rotation.from_quat(quat).as_matrix()
-        pose[:3, 3] = basis @ [x,y,z]
-        if not np.isfinite(pose).all():
-            raise ValueError("invalid pose")
-        points = np.load(source/f'{int(stamp)}.npy', allow_pickle=False)
+    data = json.loads((source / "poses.json").read_bytes())
+    frames = set(data["registered"])
+    matched = [row for row in data["poses"] if row[0] in frames
+               and (until_ns is None or row[0] <= until_ns)]
+    if len(matched) < 10:
+        raise ValueError("insufficient matched output")
+    basis, poses = trajectory({"poses": matched}, up)
+
+    # Match the historical baseline: one first return per cell and scan.
+    # Registered scans are already in camera_init. Only apply gravity alignment.
+    cells = {}
+    for row in poses:
+        stamp = int(row["stamp_ns"])
+        points = np.load(source / f"{stamp}.npy", allow_pickle=False)
         if points.ndim != 2 or points.shape[1] != 3 or not np.isfinite(points).all():
             raise ValueError("invalid points")
         points = points @ basis.T
-        points = points[np.linalg.norm(points-pose[:3,3],axis=1)<20]
-        voxels = np.floor(points/.05).astype(np.int32)
-        keys, ids = np.unique(voxels,axis=0,return_index=True)
-        for key, p in zip(map(tuple,keys),points[ids]):
-            if key not in cells:
-                cells[key] = [p.copy(),1]
-            else:
-                cells[key][0] += p
+        position = np.asarray(row["map_T_sensor"])[:3, 3]
+        points = points[np.linalg.norm(points - position, axis=1) < 20]
+        keys, ids = np.unique(np.floor(points / .05).astype(np.int32), axis=0, return_index=True)
+        for key, point in zip(map(tuple, keys), points[ids]):
+            if key in cells:
+                cells[key][0] += point
                 cells[key][1] += 1
-        poses.append(dict(stamp_ns=stamp,stage="map",map_T_sensor=pose.tolist(),
-                          rmse_m=None,overlap=None))
-    if len(poses) < 10:
-        raise ValueError("insufficient matched output")
-    model = np.asarray([p/n for p,n in cells.values() if n>=2],dtype='<f4')
+            else:
+                cells[key] = [point.copy(), 1]
+    model = np.asarray([total / n for total, n in cells.values() if n >= 2], dtype="<f4")
     if not len(model):
         raise ValueError("no repeated voxels")
-    xyz = np.asarray([p["map_T_sensor"] for p in poses])[:,:3,3]
-    raw = encode_map(model)
-    meta = dict(method="fast_lio",frame="level" if up is not None else "camera_init",
-                basis_from_camera_init=basis.tolist(),child="body",calibrated=False,
-                until_ns=until_ns, source_poses=len(data["poses"]), map_points=len(model),map_scans=len(poses),localized=0,
-                map_sha256=hashlib.sha256(raw).hexdigest(),
-                max_distance_m=float(np.linalg.norm(xyz-xyz[0],axis=1).max()),
-                end_distance_m=float(np.linalg.norm(xyz[-1]-xyz[0])),
-                max_step_m=float(np.linalg.norm(np.diff(xyz,axis=0),axis=1).max()))
-    output.mkdir()
-    (output/'map.ply').write_bytes(raw)
-    (output/'trajectory.json').write_text(json.dumps(dict(**meta,poses=poses),allow_nan=False))
-    print(json.dumps(meta))
+    export(output, basis, poses, model, up=up, scans=len(poses),
+           source_poses=len(data["poses"]), until_ns=until_ns)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("source",type=Path)
-    parser.add_argument("output",type=Path)
-    parser.add_argument('--up',nargs=3,type=float)
-    parser.add_argument('--until-ns',type=int,help="last trusted device time, inclusive")
-    args = parser.parse_args()
-    assemble(args.source,args.output,args.up,args.until_ns)
+    parser.add_argument("source", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--up", nargs=3, type=float)
+    parser.add_argument("--until-ns", type=int, help="last trusted device time, inclusive")
+    assemble(**vars(parser.parse_args()))

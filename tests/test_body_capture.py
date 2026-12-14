@@ -1,24 +1,24 @@
-"""Offline only. Exercise real SDK serialization and both SQLite writers."""
-import json
+"""Offline only. Exercise real SDK serialization and rosbag2 compatibility."""
 from pathlib import Path
 import sys
 import tempfile
-from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
+from tests.as2_fixture import require_dds
+
+ROOT = require_dds()
 sys.path[:0] = [str(ROOT/d) for d in ("script","web","onboard")]
-try:
-    from body_inventory import inspect
-    from sensors import record
-    from sensors.body_record import body_store
-    from sensors.schema import ROBOT, ros_name
-    from unitree_sdk2py.idl import default
-    from rosbags.rosbag2 import Reader
-except ModuleNotFoundError as exc:
-    raise unittest.SkipTest("Requires DDS environment") from exc
+from body_inventory import inspect
+from sensors import record
+from sensors.body_record import body_store
+from sensors.schema import ROBOT, ros_name
+from unitree_sdk2py.idl import default
+from rosbags.rosbag2 import Reader
+import profile_as2
 import paced
+import json
+from types import SimpleNamespace
 
 
 def samples():
@@ -66,6 +66,16 @@ class CaptureTests(unittest.TestCase):
             self.assertEqual(result["streams"]["/lf/sportmodestate"]["invalid_stamps"],1)
             self.assertEqual(result["streams"]["/lf/sportmodestate"]["nonzero_force_samples"],1)
             self.assertFalse(result["clock_alignment_verified"])
+
+    def test_native_body_topics_match_sdk(self):
+        from ruamel.yaml import YAML
+        cmd = profile_as2.record_command(self.root, body=True)
+        qos = YAML(typ="safe").load((ROOT/'onboard/sensors.yaml').read_text())
+        self.assertEqual(set(cmd[cmd.index(self.root)+1:]), set(qos))
+        self.assertEqual(qos['/tf_static']['durability'], 'transient_local')
+        for name in samples():
+            self.assertEqual(profile_as2.BODY[name[2:]], ros_name(ROBOT[name]))
+            self.assertNotIn(name[2:], profile_as2.record_command(self.root))
 
     def test_onboard(self):
         bag = paced.Bag(self.root/"body-test",True)

@@ -1,35 +1,220 @@
-import importlib.metadata
 import json
 import re
-import sys
 import time
+import sys
 import unittest
-from unittest.mock import patch
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-try:
-    if importlib.metadata.version("cyclonedds") != "0.10.2" or not (ROOT / ".cache/sdk2py").exists():
-        raise unittest.SkipTest("Use the dedicated DDS 3.10 environment")
-except importlib.metadata.PackageNotFoundError:
-    raise unittest.SkipTest("Use the dedicated DDS 3.10 environment")
+from tests.as2_fixture import LoopbackCase, require_dds, bag_db
+
+ROOT = require_dds()
 sys.path.insert(0, str(ROOT / "web"))
-from sensors.collector import NORMAL, locators
-from sensors.console import Center
+import numpy as np
+from rosbags.rosbag2 import Reader, Writer
+from sensors.relay import SENSORS, local_topic, pack, unpack, LOCAL_XML, LOCAL_DOMAIN
+from sensors.collector import NORMAL, CdrSource, Capture, LASER_IMU, locators
+from sensors.console import Center, topic_rows
 from sensors.quality import Metric, validity
 from sensors.record import capacity, RESERVE
 from sensors.replay import DATA, recording, preview_cloud
-from sensors.relay import SENSORS, local_topic, pack, unpack, LOCAL_XML, LOCAL_DOMAIN
-from sensors.schema import CLOUD, ROBOT, ROS
+from sensors.schema import CLOUD, ROBOT, ROS, ros_name
 from sensors.standard import standard_messages
 from sensors.transport import config
-from sensors.adapters import BridgeSource, RECORDABLE
+from sensors.adapters import BridgeSource, RECORDABLE, BrowserPreview, VIDEO_KEY
+
+
+class SensorHTTP(LoopbackCase):
+    def setUp(self):
+        from runpy import run_path
+        self.service = run_path(str(ROOT / "script/as2-sensors.py"))
+        self.serve(self.service["make_server"](0, {"rtc": {"robot": "127.0.0.1"}}))
+
+    def test_browser_ownership_and_strict_subscription(self):
+        self.assertEqual(self.request("/slam", {"action": "status"})["phase"], "offline")
+        self.request("/start", {"source": "rtc", "owner": "tab"})
+        self.request("/rtc", {"owner": "tab", "frames": [["rt/lf/lowstate", 12, {"tick": 1}]]})
+        for age in (True, -1, 2001, float("nan")):
+            with self.subTest(age=age):
+                self.request("/rtc", {"owner": "tab", "frames": [[VIDEO_KEY, age, {"bytes": 1}]]}, expected=400)
+        self.request("/stop", {"owner": "other"}, expected=400)
+        self.request("/stop", {"owner": None}, expected=400)
+        self.assertEqual(self.request("/state")["source"], "rtc")
+        for invalid in [1, "true", None]:
+            result = self.request("/select", {"topic": VIDEO_KEY, "enabled": invalid}, expected=400)
+            self.assertEqual(result, {"error": "订阅参数无效"})
+        self.assertEqual(self.request("/stop", {"owner": "tab"})["status"], "offline")
+
+    def test_downloads_and_unmodified_cloud(self):
+        from hashlib import sha256
+        from io import BytesIO
+        import time
+        from zipfile import ZipFile
+        with TemporaryDirectory() as directory:
+            folder = self.app.maps.folder = Path(directory)
+            raw = bytes(range(256)) * 4096
+            key = "pcd-" + sha256(raw).hexdigest()
+            native = folder / (key + ".pcd")
+            native.write_bytes(raw)
+            self.assertEqual(self.request("/maps/cloud?id=" + key), raw)
+            content, headers = self.request("/maps/export?id=" + key, with_headers=True)
+            self.assertEqual(content, raw)
+            self.assertIn(key[4:16] + ".pcd", headers["Content-Disposition"])
+            native.write_bytes(raw[:-1])
+            self.request("/maps/export?id=" + key, expected=404)
+            saved = folder / ("a" * 32)
+            saved.mkdir()
+            (saved / "map.ply").write_bytes(raw)
+            with ZipFile(BytesIO(self.request("/maps/export?id=" + saved.name))) as archive:
+                self.assertEqual(archive.read("map.ply"), raw)
+        values = np.arange(400, dtype="<f4").reshape(-1, 4)
+        self.app.center.cloud = (CLOUD, 8, time.perf_counter(), values)
+        content, headers = self.request("/cloud", with_headers=True)
+        self.assertEqual(content, values.tobytes())
+        self.assertEqual(headers["X-Sequence"], "8")
+        self.assertEqual(headers["X-Valid-Points"], "100")
+        self.request("/cloud?seen=8", expected=304)
 
 
 class SensorTests(unittest.TestCase):
+    def test_wifi_discovery_translates_only_metadata_on_local_announcements(self):
+        import socket
+        import struct
+        from sensors.wireless import WirelessDiscovery, unicast_fields
+
+        local, internal, robot = "192.168.1.89", "192.168.123.161", "192.168.1.96"
+        def announcement(ip, port):
+            params = b"".join(struct.pack("<HHII12x4s", pid, 24, 1, port, socket.inet_aton(ip))
+                              for pid in (0x31, 0x32))
+            return (b"RTPS" + bytes(16) + bytes.fromhex("150500000000100000000000000100c2")
+                    + bytes(8) + bytes.fromhex("00030000") + params + bytes.fromhex("01000000"))
+
+        with patch("sensors.wireless.socket.socket") as factory:
+            sock = factory.return_value
+            sock.getsockname.return_value = (local, 50000)
+            discovery = WirelessDiscovery(local, robot, [internal + ":51001"])
+            data = announcement(local, 50001)
+            sock.recvfrom.side_effect = [
+                (data, (local, 50002)),
+                (announcement(internal, 51001), (internal, 51002)),
+                (announcement(internal, 51003), (internal, 51004)),
+                (data, ("192.168.1.55", 51002)), BlockingIOError()]
+            discovery.step()
+            outbound, inbound = sock.sendto.call_args_list
+            self.assertEqual(outbound.args[1], (robot, 51001))
+            self.assertEqual([p for _, _, p, _ in unicast_fields(outbound.args[0])], [50001, 50000])
+            self.assertEqual(inbound.args, (announcement(robot, 51001), (local, 50001)))
+            self.assertFalse(list(unicast_fields(data[:53])))
+
+    def test_wifi_discovery_feeds_capture_and_closes_with_session(self):
+        opts = dict(ip='192.168.1.89', mode='peer')
+        robot = '192.168.1.96'
+        center = Center(dict(wifi=opts, rtc=dict(robot=robot)))
+        with patch('sensors.console.WirelessDiscovery') as discover, patch('sensors.console.Capture') as capture, \
+                patch('sensors.console.interface_for', return_value='Wi-Fi'), \
+                patch('sensors.console.load_peers', return_value=['192.168.123.161:51001']):
+            discover.return_value.peer = '192.168.1.89:50000'
+            capture.return_value.update.side_effect = lambda _: center.end.set()
+            capture.return_value.topics.return_value = []
+            center._run('wifi', opts)
+            capture.assert_called_once_with(opts['ip'], 'peer', [discover.return_value.peer], set(), 0,
+                                            wireless_robot=robot)
+            discover.return_value.step.assert_called_once()
+            discover.return_value.sock.close.assert_called_once()
+            self.assertFalse(center.snapshot()['error'])
+
+    def test_wifi_reader_recovers_from_jitter_but_backs_off_during_backlog(self):
+        with patch("sensors.collector.DDS") as factory, patch("sensors.collector.time.perf_counter") as now:
+            dds = factory.return_value
+            dds.active = {}
+            dds.readers = {CLOUD: object()}
+            now.return_value = 10
+            capture = Capture("192.168.1.89", "peer", [], {CLOUD, LASER_IMU}, wireless_robot="192.168.1.96")
+            capture.metrics[CLOUD].last = 9.9
+            imu = capture.metrics[LASER_IMU]
+            imu.last, imu.lag = 10, .25
+            capture.step()
+            dds.select.assert_called_with({LASER_IMU})
+            dds.readers = {}
+            now.return_value = 10.6
+            capture.step()
+            self.assertGreater(capture.resume_at, 10.6)
+            now.return_value = 11.1
+            imu.last, imu.lag = 11.1, .9
+            capture.step()
+            self.assertGreater(capture.resume_at, 11.1)
+            now.return_value = 11.4
+            imu.last, imu.lag = 11.4, .25
+            capture.step()
+            dds.select.assert_called_with({LASER_IMU, CLOUD})
+
+    def test_foxy_dds_types_match_original_wire_identifiers(self):
+        from sensors import schema
+        expected = {
+            schema.Imu_: "29bff905feca0421fc4f4e2464d8",
+            schema.JointState_: "23d58e12509dc1052cb7a79e165d",
+            schema.LaserScan_: "0cc79155f5a55e9285932e80e7f0",
+            schema.Transform_: "9c59989248b53543245e23a88b64",
+            schema.TransformStamped_: "10fe79ccc5ad30dbc3640a831098",
+            schema.TFMessage_: "2c0875ed509a9593d8afef28ccb2",
+        }
+        for cls, original in expected.items():
+            with self.subTest(topic_type=cls.__name__):
+                self.assertEqual(cls.__idl__.get_type_id().value.hex(), original)
+
+    def test_preview_rate_limit_does_not_drop_recorded_frames(self):
+        source = CdrSource()
+        recorded = []
+        source.on_cdr = lambda *frame: recorded.append(frame)
+        topic = "rt/lowstate"
+        with patch("sensors.collector.decode", return_value={"tick": 1}) as decode:
+            for index, now in enumerate((1, 1.005, 1.025)):
+                source.consume(topic, bytes([index]), now, index)
+        self.assertEqual(recorded, [(topic, bytes([i]), i) for i in range(3)])
+        self.assertEqual(decode.call_count, 2)
+        self.assertEqual(source.metrics[topic].n, 3)
+        self.assertEqual(source.metrics[topic].bad, 0)
+
+    def test_topic_metadata_preserves_transport_specific_visibility(self):
+        from sensors.schema import name
+
+        dds = Capture.__new__(Capture)
+        dds.observed = {CLOUD: [dict(type=name(ROBOT[CLOUD]), process="lidar", qos="best", locators=["local"])]}
+        dds.dds = SimpleNamespace(active={}, errors={CLOUD: "offline"})
+        rows, _ = topic_rows(dds, set(), 1)
+        self.assertFalse(rows[0]["visible"])
+        self.assertTrue(rows[0]["recordable"])
+        self.assertEqual(rows[0]["error"], "offline")
+
+        rtc = BrowserPreview("camera")
+        rows, _ = topic_rows(rtc, set(), 1)
+        self.assertTrue(all(not r["recordable"] and r["visible"] is None for r in rows))
+        self.assertEqual(next(r["type"] for r in rows if r["topic"] == VIDEO_KEY), "WebRTC Video")
+
+    def test_browser_preview_is_session_bound_and_read_only(self):
+        import time
+
+        rtc = BrowserPreview("robot", owner="tab")
+        topic = "rt/lf/lowstate"
+        for owner, frames in [("old", []), ("tab", [["rt/api/sport/request", 0, {}]])]:
+            with self.subTest(owner=owner), self.assertRaises(ValueError):
+                rtc.receive(owner, frames)
+        rtc.receive("tab", [[topic, 25, {"tick": 1}], [topic, 0, {"tick": 2}],
+                            [VIDEO_KEY, 0, {"width": 640, "height": 360, "bytes": 123}]])
+        rtc.update({topic, VIDEO_KEY})
+        rows, _ = topic_rows(rtc, {topic, VIDEO_KEY}, time.perf_counter())
+        active = {r["topic"]: r for r in rows if r["fresh"]}
+        self.assertEqual(active[topic]["mean_hz"], 40)
+        self.assertEqual(active[VIDEO_KEY]["last_size"], 123)
+        self.assertFalse(any(r["recordable"] for r in rows))
+        rtc.deadline = time.perf_counter() - 1
+        with self.assertRaises(RuntimeError):
+            rtc.update({topic})
+
     def test_reference_map_checks_digest_and_xyz_layout(self):
         import hashlib
-        from tempfile import TemporaryDirectory
         from sensors.local_map import encode_map, read_reference_map
 
         with TemporaryDirectory() as directory:
@@ -47,39 +232,26 @@ class SensorTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "XYZ"):
                     read_reference_map(folder, dict(meta, map_sha256=hashlib.sha256(invalid).hexdigest()))
 
-    def test_bridge_body_profile_restricts_upstream_and_preserves_normal_settings(self):
-        options = {"bridge": {"managed": ["--ip", "192.168.1.89"]}}
-        center = Center(options)
-        with patch.object(center, "_run") as run:
-            center.start("bridge", True)
-            center.thread.join(1)
-            self.assertEqual(center.selected, {"rt/lf/sportmodestate", "rt/lf/lowstate"})
-            self.assertEqual(run.call_args.args[1]["managed"][-3:],
-                             ["--topics", "rt/lf/lowstate", "rt/lf/sportmodestate"])
-            self.assertNotIn("--topics", options["bridge"]["managed"])
-        with self.assertRaises(ValueError):
-            Center({"wired": {}}).start("wired", True)
+    def test_lidar_requires_continuous_cloud_and_imu_but_not_battery(self):
+        from sensors.console import stream_health
+        cloud = dict(topic=CLOUD, frames=2, valid_run=2, fresh=True, sample={"valid_points": 500})
+        imu = dict(topic=LASER_IMU, frames=2, valid_run=2, fresh=True)
+        wanted = {CLOUD, LASER_IMU, "rt/lf/bmsstate"}
+        self.assertTrue(stream_health([imu], wanted)["雷达点云"])
+        self.assertFalse(any(stream_health([cloud, imu], wanted).values()))
+        for update in (dict(fresh=False), dict(valid_run=1), dict(sample={"valid_points": 0})):
+            with self.subTest(**update):
+                self.assertTrue(stream_health([dict(cloud, **update), imu], wanted)["雷达点云"])
+        self.assertEqual(stream_health([imu], {LASER_IMU}), {"雷达 IMU": ""})
 
-    def test_bridge_lowstate_requires_a_live_wireless_source(self):
-        center = Center({"wifi": {"ip": "192.168.1.89"}, "rtc": {"robot": "192.168.1.96"}})
-        row = dict(topic="rt/lf/lowstate", selected=True, fresh=True, age_ms=12, frames=91,
-                   sample=dict(tick=54, imu_state=dict(rpy=[0]*3, quaternion=[1,0,0,0]),
-                               motor_state=[{"q": .25}]*35, wireless_remote=[42]))
-        state = dict(source="bridge", status="live", ip="192.168.1.89", rows=[row],
-                     updated=time.perf_counter(), wireless_relay=True, upstream=["192.168.123.161"])
-        center.state = state
-        low = center.bridge_lowstate()
-        self.assertEqual(low["angles"], [.25]*12)
-        self.assertEqual(low["frames"], 91)
-        self.assertNotIn("wireless_remote", low)
-        for changes in (dict(source="wired"), dict(source="rtc"), dict(wireless_relay=False),
-                        dict(upstream=[]), dict(updated=state["updated"]-3), dict(status="offline"),
-                        dict(rows=[dict(row, fresh=False)]), dict(rows=[dict(row, selected=False)])):
-            center.state = dict(state, **changes)
-            self.assertEqual(center.bridge_lowstate(), {})
+    def test_valid_run_resets_after_gap_or_invalid_cloud(self):
+        metric = Metric()
+        for now, points, run in [(1, 8, 1), (1.1, 9, 2), (5, 6, 1), (5.1, 0, 0)]:
+            metric.add(128, now)
+            metric.sample(CLOUD, dict(valid_points=points))
+            self.assertEqual(metric.report(now)["valid_run"], run)
 
     def test_local_registration_and_wrong_map(self):
-        import numpy as np
         from sensors.local_map import build
         cloud = np.random.default_rng(1).uniform(-1, 1, (1200, 3))
         model, poses = build([(1, cloud), (2, cloud), (3, cloud - [.02, 0, 0])], 2)
@@ -102,10 +274,7 @@ class SensorTests(unittest.TestCase):
             aligned_window({"cloud": {"frames": frames}, "issues": [{"reasons": ["device_gap"]}]})
 
     def test_lio_cdr_export_and_incomplete_rejection(self):
-        import tempfile
-        import numpy as np
         import struct
-        from rosbags.rosbag2 import Reader, Writer
         from sensors.lio import PAIR, CLOUD_TOPIC, IMU_TOPIC, prepare, scan_layout
         T = ROS.types
         xyz = T["geometry_msgs/msg/Vector3"](0., 0., 0.)
@@ -113,7 +282,7 @@ class SensorTests(unittest.TestCase):
         field = T["sensor_msgs/msg/PointField"]
         fields = [field(n, i*4, 7, 1) for i, n in enumerate(("x", "y", "z", "intensity"))]
         fields += [field("ring", 16, 4, 1), field("timestamp", 18, 8, 1)]
-        with tempfile.TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp:
             for missing in (True, False):
                 src = Path(tmp) / ("src" + str(missing))
                 dst = Path(tmp) / "dst"
@@ -154,12 +323,8 @@ class SensorTests(unittest.TestCase):
                         scan_layout(cloud)
 
     def test_segments_keep_boundaries_and_detect_corruption(self):
-        import tempfile
-        from unittest.mock import patch
-        from types import SimpleNamespace
-        from rosbags.rosbag2 import Writer
         from sensors.segments import split, verify
-        with tempfile.TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp:
             src = Path(tmp) / "src"
             dst = Path(tmp) / "parts"
             with Writer(src, version=8) as w:
@@ -184,33 +349,23 @@ class SensorTests(unittest.TestCase):
 
     def test_local_replay_rejects_paths(self):
         for name in ("", "..", "../as2-20261212T140421-856784Z", "as2-local.db3"):
-            with self.assertRaises(ValueError):
-                recording(name)
-            with self.assertRaises(ValueError):
-                preview_cloud(name)
+            for read in (recording, preview_cloud):
+                with self.subTest(name=name, reader=read.__name__), self.assertRaises(ValueError):
+                    read(name)
 
     def test_library_preview_reads_only_first_cloud(self):
-        import sqlite3
-        from contextlib import closing
-        from tempfile import TemporaryDirectory
-        from sensors.schema import ros_name
 
         name = "as2-20261212T140421-856784Z"
         with TemporaryDirectory() as tmp, patch("sensors.replay.DATA", Path(tmp)):
             folder = Path(tmp) / name
             folder.mkdir()
             path = folder / (name + ".db3")
-            with closing(sqlite3.connect(path)) as db:
-                db.execute("CREATE TABLE topics(id, name, type, serialization_format)")
-                db.execute("CREATE TABLE messages(id, topic_id, timestamp, data)")
-                db.execute("INSERT INTO topics VALUES(1, ?, ?, 'cdr')", (CLOUD[2:], ros_name(ROBOT[CLOUD])))
-                db.commit()
+            with bag_db(path, [(1, CLOUD[2:], ros_name(ROBOT[CLOUD]))]) as db:
                 with self.assertRaises(ValueError):
                     preview_cloud(name)
                 (folder / "metadata.yaml").touch()
                 self.assertEqual(preview_cloud(name), b"")
                 db.executemany("INSERT INTO messages VALUES(?, 1, ?, ?)", [(1, 20, b"last"), (2, 10, b"first")])
-                db.commit()
             before = list(folder.iterdir())
             with patch("sensors.replay.decode") as decode, patch("sensors.replay.cloud_values") as points:
                 points.return_value.tobytes.return_value = b"xyz"
@@ -218,10 +373,39 @@ class SensorTests(unittest.TestCase):
                 decode.assert_called_once_with(ROBOT[CLOUD], b"first")
                 points.assert_called_once_with(decode.return_value, 8000)
             self.assertCountEqual(before, folder.iterdir())
+            with patch("sensors.replay.decode") as decode, patch("sensors.replay.preview",return_value=({}, "xyz")):
+                with patch("sensors.replay.EAGER_LIMIT", 0):
+                    meta, scans = recording(name)
+                decode.assert_not_called()
+                self.assertEqual(len(scans), 2)
+                self.assertTrue(meta["indexed"])
+                self.assertEqual(scans[1], "xyz")
+                decode.assert_called_once_with(ROBOT[CLOUD], b"last")
+
+    def test_split_orin_bag(self):
+        from sensors.bags import catalog
+        name = "record-123456789abc"
+        with TemporaryDirectory() as tmp, patch("sensors.replay.DATA", Path(tmp)):
+            folder = Path(tmp)/name
+            folder.mkdir()
+            (folder/"metadata.yaml").write_text(
+                "rosbag2_bagfile_information:\n    duration: {nanoseconds: 1000000}\n"
+                "    message_count: 2\n    relative_file_paths: [x_2.db3, x_10.db3]\n")
+            for i in (2, 10):
+                topics = [(i, CLOUD[2:], ros_name(ROBOT[CLOUD]))]
+                with bag_db(folder/f"x_{i}.db3", topics, [(i, i, bytes([i]))]):
+                    pass
+            self.assertEqual(catalog(Path(tmp), None)[0]["count"], 2)
+            with patch("sensors.replay.decode", side_effect=lambda _, raw:raw), \
+                 patch("sensors.replay.preview", side_effect=lambda _, raw:({},raw)):
+                meta, scans = recording(name)
+                self.assertEqual(meta["name"], name)
+                self.assertEqual([scans[0], scans[1]], [bytes([2]), bytes([10])])
+            (folder/"x_10.db3").unlink()
+            with self.assertRaises(ValueError):
+                recording(name)
 
     def test_local_replay_timeline(self):
-        from rosbags.rosbag2 import Reader
-        from sensors.collector import LASER_IMU
 
         for file in DATA.glob("as2-*/*.db3"):
             if file.stat().st_size > 64 * 1024**2 or not (file.parent / "metadata.yaml").exists():
@@ -241,6 +425,45 @@ class SensorTests(unittest.TestCase):
                              [e[2]["valid_points"] for e in streams.get(CLOUD, [])])
             return
         self.skipTest("No completed local LiDAR recording")
+
+    def test_bridge_body_profile_restricts_upstream_and_preserves_normal_settings(self):
+        options = {"bridge": {"managed": ["--ip", "192.168.1.89"]}}
+        center = Center(options)
+        with patch.object(center, "_run") as run:
+            center.start("bridge", body_only=True)
+            center.thread.join(1)
+            self.assertEqual(center.selected, {"rt/lf/sportmodestate", "rt/lf/lowstate"})
+            self.assertEqual(run.call_args.args[1]["managed"][-3:],
+                             ["--topics", "rt/lf/lowstate", "rt/lf/sportmodestate"])
+            self.assertNotIn("--topics", options["bridge"]["managed"])
+        with self.assertRaises(ValueError):
+            Center({"wired": {}}).start("wired", body_only=True)
+
+    def test_bridge_custom_allowlist_drives_selected_topics(self):
+        center = Center({"bridge": {"managed": ["--wired", "--topics", "rt/lowstate"]}})
+        with patch.object(center, "_run"):
+            center.start("bridge")
+            center.thread.join(1)
+            self.assertEqual(center.selected, {"rt/lowstate"})
+
+    def test_bridge_lowstate_requires_a_live_wireless_source(self):
+        center = Center({"wifi": {"ip": "192.168.1.89"}, "rtc": {"robot": "192.168.1.96"}})
+        row = dict(topic="rt/lf/lowstate", selected=True, fresh=True, age_ms=12, frames=91,
+                   sample=dict(tick=54, imu_state=dict(rpy=[0]*3, quaternion=[1,0,0,0]),
+                               motor_state=[{"q": .25}]*35, wireless_remote=[42]))
+        state = dict(source="bridge", status="live", ip="192.168.1.89", rows=[row],
+                     updated=time.perf_counter(), wireless_relay=True, upstream=["192.168.123.161"])
+        center.state = state
+        low = center.bridge_lowstate()
+        self.assertEqual(low["angles"], [.25]*12)
+        self.assertEqual(low["frames"], 91)
+        self.assertNotIn("wireless_remote", low)
+        for changes in (dict(source="wired"), dict(source="rtc"), dict(wireless_relay=False),
+                        dict(upstream=[]), dict(updated=state["updated"]-3), dict(status="offline"),
+                        dict(rows=[dict(row, fresh=False)]), dict(rows=[dict(row, selected=False)]),
+                        dict(rows=[dict(row, age_ms=850)])):
+            center.state = dict(state, **changes)
+            self.assertEqual(center.bridge_lowstate(), {})
 
     def test_isolation(self):
         self.assertIn("127.0.0.1", LOCAL_XML)
@@ -276,16 +499,47 @@ class SensorTests(unittest.TestCase):
                 self.assertFalse(cfg["plugins"][kind]["allow"]["subscribers"])
         self.assertFalse(any("cmd" in k or "/api/" in k for k in ROBOT))
 
+    def test_bridge_records_before_preview_and_reconnects(self):
+        from unittest.mock import Mock
+
+        session = Mock()
+        session.info.routers_zid.side_effect = [["peer"], [], ["peer"]]
+        session.info.peers_zid.return_value = []
+        sdk = Mock()
+        sdk.open.return_value = session
+        with patch.dict(sys.modules, zenoh=sdk):
+            adapter = BridgeSource("tcp/127.0.0.1:7447")
+        adapter.on_cdr = Mock()
+        topic = "rt/lf/sportmodestate"
+        adapter.allowed = {topic}
+        for connected in (True, False, True):
+            adapter.last_check = 0
+            adapter.enqueue(topic, SimpleNamespace(payload=pack(topic, b"invalid CDR")))
+            adapter.update({topic, CLOUD})
+            self.assertEqual(adapter.ready, connected)
+            self.assertEqual(adapter.pending, 0)
+        self.assertEqual(adapter.reconnects, 1)
+        self.assertEqual(set(adapter.subs), {topic})
+        self.assertEqual(adapter.on_cdr.call_count, 3)
+        self.assertEqual(adapter.on_cdr.call_args.args[:2], (topic, b"invalid CDR"))
+        self.assertEqual(adapter.metrics[topic].bad, 3)
+        adapter.close()
+        session.close.assert_called_once()
+
+    def test_bridge_cdr_roundtrip(self):
+        raw = bytes(range(256))
+        for t in ("rt/lf/sportmodestate", "rt/sportmodestate", CLOUD):
+            self.assertEqual(unpack(t, pack(t, raw)), raw)
+        with self.assertRaises(ValueError):
+            BridgeSource("tcp/127.0.0.1:7447", "**")
+
     def test_safe_interface(self):
-        with self.assertRaises(ValueError):
-            config("127.0.0.1", "peer", [])
-        with self.assertRaises(ValueError):
-            config("127.0.0.1", "peer", ["1.1.1.1"])
+        for peers in ([], ["1.1.1.1"]):
+            with self.subTest(peers=peers), self.assertRaises(ValueError):
+                config("127.0.0.1", "peer", peers)
         self.assertEqual(
             locators("udp/192.168.123.161:41235@3 udp/192.168.123.22:555@3"), ["192.168.123.161:41235"]
         )
-        with self.assertRaises(ValueError):
-            BridgeSource("tcp/127.0.0.1:7447", "**")
 
     def test_no_stale(self):
         m = Metric()
@@ -305,10 +559,7 @@ class SensorTests(unittest.TestCase):
         self.assertIsNone(m.report(7.1)["latency_ms"])
         self.assertFalse(validity("webrtc/video", dict(width=1280, height=720)))
 
-    def test_cdr_roundtrip(self):
-        raw = bytes(range(256))
-        for t in ("rt/lf/sportmodestate", "rt/sportmodestate", CLOUD):
-            self.assertEqual(unpack(t, pack(t, raw)), raw)
+    def test_recordable_topics_and_capacity(self):
         self.assertIn("rt/lf/lowstate", RECORDABLE)
         self.assertNotIn("rt/lowcmd", RECORDABLE)
         self.assertIn(CLOUD, RECORDABLE)
@@ -318,12 +569,12 @@ class SensorTests(unittest.TestCase):
     def test_guards(self):
         server = Center({})
         for op, data in [
-            ("start", {"source": "bridge"}),
-            ("select", {"topic": "rt/lowcmd", "enabled": True}),
-            ("record", {}),
+            (server.start, {"source": "unknown"}),
+            (server.select, {"topic": "rt/lowcmd", "enabled": True}),
+            (server.record, {}),
         ]:
-            with self.assertRaises(ValueError):
-                server.action(op, data)
+            with self.subTest(op=op), self.assertRaises(ValueError):
+                op(**data)
         self.assertEqual(server.snapshot()["rows"], [])
 
     def test_type_support(self):

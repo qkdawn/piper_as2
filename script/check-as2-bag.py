@@ -1,18 +1,19 @@
 """Offline integrity and timing check. Never republishes bag data."""
 
-import sys, json, hashlib, sqlite3, argparse
+import sys, json, hashlib, argparse
 from collections import Counter
 from pathlib import Path
 from rosbags.rosbag2 import Reader
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
+from sensors.bags import open_recording
 from sensors.schema import ROS
 from sensors.bag_quality import Timeline
 
 
 def check(folder):
     for path in folder.glob("*.db3"):
-        with sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True) as db:
+        with open_recording(path, immutable=False) as db:
             if db.execute("PRAGMA integrity_check").fetchone() != ("ok",):
                 raise ValueError("SQLite integrity failure")
     counts = Counter()

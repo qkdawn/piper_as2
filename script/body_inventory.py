@@ -1,13 +1,12 @@
 """Read-only body-state and transform inventory for AS2 ROS 2 SQLite bags."""
 import argparse
-from contextlib import closing
 import json
 import math
 from pathlib import Path
-import sqlite3
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"web"))
+from sensors.bags import open_recording, messages
 from sensors.schema import ROBOT, decode, ros_name
 from sensors.body_record import BODY_TOPICS
 
@@ -16,12 +15,8 @@ def inspect(path):
     topics = {t[2:]: ROBOT[t] for t in BODY_TOPICS | {"rt/tf", "rt/tf_static", "rt/joint_states"}}
     summary = {}
     edges = set()
-    sql = """SELECT t.name,t.type,t.serialization_format,m.timestamp,m.data
-             FROM messages m JOIN topics t ON t.id=m.topic_id
-             WHERE t.name IN (%s) ORDER BY m.id""" % ",".join("?" for _ in topics)
-    with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro", uri=True)) as db:
-        db.execute("PRAGMA trusted_schema=OFF")
-        for name, kind, fmt, arrival, raw in db.execute(sql, tuple(topics)):
+    with open_recording(path, immutable=False) as db:
+        for name, kind, fmt, arrival, raw in messages(db, topics, insertion_order=True):
             if fmt != "cdr" or kind != ros_name(topics[name]):
                 raise ValueError("unexpected type for "+name)
             msg = decode(topics[name], raw)

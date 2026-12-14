@@ -2,21 +2,13 @@
 import json
 import os
 import queue
-import subprocess
 import threading
 
-from .assets import ROOT
+from worker_io import launch, read_lines, send_line, stop_worker, worker_health
+from .assets import CACHE, ROOT
 
 PYTHON = ROOT / ".venv-sim" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-SETUP = "请按 docs/testing.md 准备 .venv-sim 和模型资源"
-
-
-def _read(stream, replies):
-    try:
-        for line in stream:
-            replies.put(line)
-    finally:
-        replies.put(None)
+SETUP = "请按 readme.md 准备 .venv-sim 和模型资源"
 
 
 class Simulation:
@@ -26,34 +18,24 @@ class Simulation:
         self.process = None
         self.instance = None
         self.closed = False
+        self.error = ""
+
+    def health(self):
+        # The exchange lock may be waiting for a cold interpreter for up to 20 s.
+        return worker_health(self.process, self.python.is_file() and CACHE.is_dir(), self.error)
 
     def _start(self):
         if not self.python.is_file():
             raise FileNotFoundError(SETUP)
-        self.process = subprocess.Popen(
-            [str(self.python), "-E", "-s", "-B", "-u", "-X", "utf8", "-m", "simulation.worker"],
-            cwd=ROOT / "web", stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
-            encoding="utf-8", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        self.replies = queue.Queue()
-        self.reader = threading.Thread(target=_read, args=(self.process.stdout, self.replies), daemon=True)
-        self.reader.start()
+        args = [str(self.python), "-E", "-s", "-B", "-u", "-X", "utf8", "-m", "simulation.worker"]
+        self.process = launch(args, cwd=ROOT / "web")
+        self.replies = read_lines(self.process.stdout)
 
     def _stop(self):
         proc, self.process = self.process, None
         self.instance = None
-        if proc is None:
-            return
-        try:
-            proc.stdin.close()
-        except OSError:  # Windows can return EINVAL on a terminated child's pipe.
-            pass
-        try:
-            proc.wait(timeout=2)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait(timeout=2)
-        self.reader.join(timeout=1)
-        proc.stdout.close()
+        if proc:
+            stop_worker(proc, terminate_timeout=0)
 
     def close(self):
         with self.lock:
@@ -78,9 +60,7 @@ class Simulation:
                     if op != "start":
                         return 200, stopped
                     self._start()
-                proc = self.process
-                proc.stdin.write(("state" if op == "start" else op) + "\n")
-                proc.stdin.flush()
+                send_line(self.process, "state" if op == "start" else op)
                 line = self.replies.get(timeout=20 if starting else 2)
                 if line is None:
                     raise OSError("物理进程意外退出")
@@ -90,8 +70,9 @@ class Simulation:
                 if "error" in reply:
                     return 409, reply
                 self.instance = reply["instance"]
+                self.error = ""
                 return 200, reply
-            except (OSError, ValueError, KeyError, queue.Empty) as exc:
+            except (OSError, ValueError, KeyError, TypeError, RuntimeError, queue.Empty) as exc:
                 self._stop()
-                reason = str(exc) or "物理进程超时"
-                return 503, dict(stopped, error=f"{reason}。{SETUP}" if reason != SETUP else reason)
+                self.error = "物理进程超时" if isinstance(exc, queue.Empty) else "物理进程不可用"
+                return 503, dict(stopped, error=f"{self.error}。{SETUP}")

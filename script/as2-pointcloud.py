@@ -3,26 +3,24 @@
 
 import argparse
 from dataclasses import dataclass
-from http.client import HTTPConnection, HTTPException
-from http.server import ThreadingHTTPServer
-import json
 from pathlib import Path
 import socket
 import sys
 from threading import Event, Thread
 from time import monotonic, sleep
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote
 from xml.sax.saxutils import quoteattr
-
+from starlette.responses import JSONResponse, Response
+from starlette.routing import Route
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
-import three_assets
-from local_http import LocalHTTP
-from as2_camera import CAMERA_FRAME, CAMERA_PORT
+from local_http import LocalServer, cloud, loopback
+from as2_camera import CAMERA_FRAME
+from runtime_config import CAMERA_PORT, CLOUD_PORT, CONTROL_PORT
 from as2_control import ACTIONS, JOGS
 from as2_page import (
-    ASSETS, CAMERA_PAGE, HTML, JAVASCRIPT, PAGE, PAGE_HEADERS, POINTCLOUD_PAGE,
-    POINTCLOUD_VIEWER, WEB_DIR, render_page,
+    ASSETS, CAMERA_PAGE, PAGE, PAGE_HEADERS, POINTCLOUD_PAGE,
+    POINTCLOUD_VIEWER, viewer, workspace,
 )
 
 
@@ -32,8 +30,6 @@ DEFAULT_PEERS = (
     "192.168.123.161:7400", "192.168.123.18:7400",
 )
 STALE_SECONDS = 2
-WEB = Path(__file__).with_name("pointcloud")
-CONTROL_PORT = 8766
 CONTROL_POST_ROUTES = {
     *(f"/api/command/{name}" for name in (*ACTIONS, "stop")),
     *(f"/api/jog/{name}" for name in (*JOGS, "stop")),
@@ -85,9 +81,24 @@ class Frame:
     payload: bytes
 
 
-class CloudServer(ThreadingHTTPServer):
+def page(request):
+    response = workspace(request)
+    response.headers.update(PAGE_HEADERS)
+    return response
+
+
+class CloudServer(LocalServer):
     def __init__(self, port, topic):
-        super().__init__(("127.0.0.1", port), CloudHandler)
+        super().__init__(port, [
+            *(Route(path, page) for path in ("/", PAGE, POINTCLOUD_PAGE, CAMERA_PAGE)),
+            Route("/api/ui", lambda _: JSONResponse({"entry": "onboard", "dashboard": True})),
+            Route("/cloud", send_cloud),
+            Route("/favicon.ico", lambda _: Response(status_code=204)),
+            Route("/api/status", forward_api),
+            Route(CAMERA_FRAME, camera_frame),
+            *(Route(path, forward_api, methods=["POST"]) for path in CONTROL_POST_ROUTES),
+            Route(POINTCLOUD_VIEWER, viewer),
+        ], files=ASSETS)
         self.topic = topic
         self.control_port = CONTROL_PORT
         self.camera_port = CAMERA_PORT
@@ -95,121 +106,35 @@ class CloudServer(ThreadingHTTPServer):
         self.stopping = Event()
 
 
-class CloudHandler(LocalHTTP):
-    request_timeout = 5
-    protocol_version = "HTTP/1.1"
+def camera_frame(request):
+    return forward_api(request, camera=True)
 
-    def log_message(self, *args):
-        pass
 
-    def send_data(self, status, body=b"", content_type=None, headers=None):
-        self.reply(status, content_type, body, headers)
+def forward_api(request, *, camera=False):
+    server = request.app.state.server
+    path = request.url.path
+    body = request.state.body if request.method == "POST" else None
+    port = server.camera_port if camera else server.control_port
+    service = "机械狗相机服务" if camera else "机械狗控制服务"
+    headers = {"Cross-Origin-Resource-Policy": "same-origin"} if camera else None
+    try:
+        status, upstream, payload = loopback(port, path, body, timeout=3 if camera else 11,
+                                             content_type=request.headers.get("Content-Type"))
+    except TimeoutError:
+        return JSONResponse({"error": f"{service}未及时返回"}, 504, headers)
+    except OSError:
+        return JSONResponse({"error": f"无法连接{service}"}, 502, headers)
+    return Response(payload, status, headers, media_type=upstream.get("Content-Type"))
 
-    def json_error(self, status, message, headers=None):
-        self.send_data(status, json.dumps({"error": message}, ensure_ascii=False).encode(),
-                   "application/json; charset=utf-8", headers)
 
-    def do_GET(self):
-        if not self.valid_host():
-            self.send_data(403)
-            return
-
-        path = urlsplit(self.path).path
-        try:
-            if path in {"/", PAGE, POINTCLOUD_PAGE, CAMERA_PAGE}:
-                self.send_data(200, render_page(path, dashboard=True), HTML, PAGE_HEADERS)
-            elif path in ASSETS:
-                name, content_type = ASSETS[path]
-                self.send_data(200, (WEB_DIR / name).read_bytes(), content_type)
-            elif path == POINTCLOUD_VIEWER:
-                self.send_data(200, (WEB / "index.html").read_bytes(), HTML)
-            elif path in three_assets.MODULES:
-                self.send_data(200, three_assets.module(path), JAVASCRIPT)
-            elif path == "/viewer.js":
-                self.send_data(200, (WEB / "viewer.js").read_bytes(), JAVASCRIPT)
-            elif path == "/cloud":
-                self.send_cloud()
-            elif path in {"/api/status", CAMERA_FRAME}:
-                self.forward_api(path)
-            elif path == "/favicon.ico":
-                self.send_data(204)
-            else:
-                self.send_data(404)
-        except (BrokenPipeError, ConnectionResetError, TimeoutError):
-            pass
-
-    def do_POST(self):
-        self.close_connection = True
-        try:
-            if not self.valid_origin():
-                self.json_error(403, "控制请求必须来自机械狗页面")
-            elif self.path not in CONTROL_POST_ROUTES:
-                self.json_error(404, "未知动作指令")
-            else:
-                lengths = self.headers.get_all("Content-Length", [])
-                length = lengths[0] if lengths else "0"
-                if (self.headers.get("Transfer-Encoding") is not None or len(lengths) > 1
-                        or not length.isascii() or not length.isdecimal() or len(length) > 3
-                        or int(length) > 256):
-                    self.json_error(400, "无效的控制请求长度")
-                    return
-                size = int(length)
-                body = self.rfile.read(size)
-                if len(body) != size:
-                    self.json_error(400, "控制请求不完整")
-                    return
-                self.forward_api(self.path, body)
-        except (BrokenPipeError, ConnectionResetError, TimeoutError):
-            pass
-
-    def forward_api(self, path, body=None):
-        camera = path == CAMERA_FRAME
-        port = self.server.camera_port if camera else self.server.control_port
-        service = "机械狗相机服务" if camera else "机械狗控制服务"
-        response_headers = {"Cross-Origin-Resource-Policy": "same-origin"} if camera else None
-        upstream = HTTPConnection("127.0.0.1", port, timeout=3 if camera else 11)
-        headers = {}
-        if self.command == "POST":
-            headers["Origin"] = f"http://127.0.0.1:{port}"
-            if self.headers.get("Content-Type"):
-                headers["Content-Type"] = self.headers["Content-Type"]
-        try:
-            upstream.request(self.command, path, body=body, headers=headers)
-            response = upstream.getresponse()
-            result = response.read()
-        except TimeoutError:
-            self.json_error(504, f"{service}未及时返回", response_headers)
-            return
-        except (OSError, HTTPException):
-            self.json_error(502, f"无法连接{service}", response_headers)
-            return
-        finally:
-            upstream.close()
-        self.send_data(response.status, result, response.getheader("Content-Type"), response_headers)
-
-    def send_cloud(self):
-        frame = self.server.latest
-        headers = {"X-Cloud-Topic": quote(self.server.topic)}
-        if frame is None:
-            self.send_data(204, headers={**headers, "X-Cloud-State": "waiting"})
-            return
-
-        age = monotonic() - frame.received_at
-        if age >= STALE_SECONDS:
-            self.send_data(204, headers={**headers, "X-Cloud-State": "stale"})
-            return
-
-        tag = f'"{frame.sequence}"'
-        headers.update({
-            "ETag": tag,
-            "X-Cloud-State": "live",
-            "X-Cloud-Sequence": str(frame.sequence),
-            "X-Cloud-Frame": quote(frame.coordinate_frame),
-        })
-        if self.headers.get("If-None-Match") == tag:
-            self.send_data(304, headers=headers)
-        else:
-            self.send_data(200, frame.payload, "application/octet-stream", headers)
+def send_cloud(request):
+    server = request.app.state.server
+    frame = server.latest
+    topic = quote(server.topic)
+    if frame is None or monotonic() - frame.received_at >= STALE_SECONDS:
+        state = "waiting" if frame is None else "stale"
+        return Response(status_code=204, headers={"X-Cloud-Topic": topic, "X-Cloud-State": state})
+    return cloud(request, frame.payload, topic, quote(frame.coordinate_frame), frame.sequence, f'"{frame.sequence}"')
 
 
 def receive_clouds(reader, server, max_points):
@@ -244,7 +169,7 @@ def main():
     parser.add_argument("--peer", action="append", help="DDS 发现地址，可附加 UDP 端口并重复指定")
     parser.add_argument("--domain", type=int, default=0, help="DDS 域 ID")
     parser.add_argument("--topic", default=DEFAULT_TOPIC, help="完整 DDS 点云话题，包含 rt/ 前缀")
-    parser.add_argument("--port", type=int, default=8765, help="本地网页端口")
+    parser.add_argument("--port", type=int, default=CLOUD_PORT, help="本地网页端口")
     parser.add_argument("--max-points", type=int, default=120_000, help="网页每帧的最大点数")
     parser.add_argument("--list-topics", action="store_true", help="只读扫描 DDS 发布话题 8 秒")
     args = parser.parse_args()
@@ -274,10 +199,9 @@ def main():
         with CloudServer(args.port, args.topic) as server:
             worker = Thread(target=receive_clouds, args=(reader, server, args.max_points))
             worker.start()
-            print(f"打开 http://127.0.0.1:{server.server_port}", flush=True)
             print(f"在 {args.interface} 等待 {args.topic}，DDS domain {args.domain}", flush=True)
             try:
-                server.serve_forever()
+                server.serve("打开")
             finally:
                 server.stopping.set()
                 worker.join()

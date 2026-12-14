@@ -25,8 +25,8 @@ def wait_for_loss(path, clock=time.monotonic, sleep=time.sleep):
 
 
 if __name__ == '__main__':
-    mode = sys.argv[2] if len(sys.argv) == 3 else 'paced'
-    if mode not in ('paced', 'body'):
+    mode = sys.argv[2] if len(sys.argv) == 3 else 'record'
+    if mode not in ('record', 'body', 'paced', 'paced-body'):
         raise SystemExit('invalid mode')
     if not re.fullmatch('logs/link-[A-Za-z0-9]{6}', sys.argv[1]):
         raise SystemExit('invalid session')

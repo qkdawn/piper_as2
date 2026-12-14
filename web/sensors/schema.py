@@ -1,15 +1,13 @@
 """Sensor allowlist. Import official IDL only in the isolated DDS worker."""
 
-from pathlib import Path
+from runtime_config import ROOT as root
 import sys
-from dataclasses import dataclass
 from importlib.metadata import version
-from cyclonedds.idl import IdlStruct, annotations, types
+from cyclonedds.idl import make_idl_struct, annotations, types
 from rosbags.typesys import Stores, get_typestore
 
 if version("cyclonedds") != "0.10.2":
     raise RuntimeError("Use the validated Python 3.10 / CycloneDDS 0.10.2 environment")
-root = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(root / ".cache/sdk2py"))
 from unitree_sdk2py.idl import unitree_go, unitree_hg, sensor_msgs, std_msgs, geometry_msgs, nav_msgs
 
@@ -20,62 +18,41 @@ Header = std_msgs.msg.dds_.Header_
 ROS = get_typestore(Stores.ROS2_FOXY)
 
 
-@dataclass
-@annotations.final
-class Imu_(IdlStruct, typename="sensor_msgs.msg.dds_.Imu_"):
-    header: Header
-    orientation: geom.Quaternion_
-    orientation_covariance: types.array[types.float64, 9]
-    angular_velocity: geom.Vector3_
-    angular_velocity_covariance: types.array[types.float64, 9]
-    linear_acceleration: geom.Vector3_
-    linear_acceleration_covariance: types.array[types.float64, 9]
+# Derive missing DDS declarations from the very same Foxy schema used to decode bags.
+# Only the fixed types below are registered. Never accept a type from a remote peer.
+_named = {"std_msgs/msg/Header": Header, "geometry_msgs/msg/Vector3": geom.Vector3_,
+          "geometry_msgs/msg/Quaternion": geom.Quaternion_}
 
 
-@dataclass
-@annotations.final
-class JointState_(IdlStruct, typename="sensor_msgs.msg.dds_.JointState_"):
-    header: Header
-    name: types.sequence[str]
-    position: types.sequence[types.float64]
-    velocity: types.sequence[types.float64]
-    effort: types.sequence[types.float64]
+def field_type(spec):
+    kind, value = spec
+    if kind.name == "NAME":
+        return _named[value]
+    item, size = value
+    if kind.name == "BASE" and not size:
+        return {"float32": types.float32, "float64": types.float64, "string": str}[item]
+    if kind.name == "ARRAY":
+        return types.array[field_type(item), size]
+    if kind.name == "SEQUENCE" and not size:
+        return types.sequence[field_type(item)]
+    raise ValueError(f"Unsupported DDS field {spec}")
 
 
-@dataclass
-@annotations.final
-class LaserScan_(IdlStruct, typename="sensor_msgs.msg.dds_.LaserScan_"):
-    header: Header
-    angle_min: types.float32
-    angle_max: types.float32
-    angle_increment: types.float32
-    time_increment: types.float32
-    scan_time: types.float32
-    range_min: types.float32
-    range_max: types.float32
-    ranges: types.sequence[types.float32]
-    intensities: types.sequence[types.float32]
+def declare(package, message):
+    ros = f"{package}/msg/{message}"
+    fields = {key: field_type(spec) for key, spec in ROS.fielddefs[ros][1]}
+    cls = make_idl_struct(message + "_", f"{package}.msg.dds_.{message}_", fields)
+    cls.__module__ = __name__
+    _named[ros] = annotations.final(cls)
+    return cls
 
 
-@dataclass
-@annotations.final
-class Transform_(IdlStruct, typename="geometry_msgs.msg.dds_.Transform_"):
-    translation: geom.Vector3_
-    rotation: geom.Quaternion_
-
-
-@dataclass
-@annotations.final
-class TransformStamped_(IdlStruct, typename="geometry_msgs.msg.dds_.TransformStamped_"):
-    header: Header
-    child_frame_id: str
-    transform: Transform_
-
-
-@dataclass
-@annotations.final
-class TFMessage_(IdlStruct, typename="tf2_msgs.msg.dds_.TFMessage_"):
-    transforms: types.sequence[TransformStamped_]
+Imu_ = declare("sensor_msgs", "Imu")
+JointState_ = declare("sensor_msgs", "JointState")
+LaserScan_ = declare("sensor_msgs", "LaserScan")
+Transform_ = declare("geometry_msgs", "Transform")
+TransformStamped_ = declare("geometry_msgs", "TransformStamped")
+TFMessage_ = declare("tf2_msgs", "TFMessage")
 
 
 CLOUD = "rt/utlidar/cloud_livox_mid360"

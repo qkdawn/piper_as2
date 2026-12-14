@@ -1,5 +1,6 @@
 """Provision the read-only acquisition environment without modifying the WebRTC venv."""
 
+import argparse
 import os
 import subprocess
 import shutil
@@ -15,7 +16,19 @@ def run(*cmd):
     subprocess.run(cmd, cwd=BASE, check=True)
 
 
+def setup_ui():
+    npm = shutil.which("npm.cmd" if os.name == "nt" else "npm") or "npm"
+    run(npm, "--prefix", "frontend", "ci", "--no-audit", "--no-fund", "--cache", ".cache/npm")
+    run(npm, "--prefix", "frontend", "run", "build")
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--ui-only", action="store_true", help="Install and compile only local browser assets")
+    args = parser.parse_args()
+    setup_ui()
+    if args.ui_only:
+        return
     os.environ["UV_CACHE_DIR"] = str(BASE / ".cache/uv-sensors")
     os.environ["UV_PYTHON_INSTALL_DIR"] = str(BASE / ".cache/python-sensors")
     if not PYTHON.exists():
@@ -37,22 +50,9 @@ def main():
             "The local SDK checkout has a different revision. Preserve it and restore the pinned checkout."
         )
     run(
-        shutil.which("npm.cmd" if os.name == "nt" else "npm") or "npm",
-        "install",
-        "--prefix",
-        ".cache/sensors/assets",
-        "--ignore-scripts",
-        "--no-audit",
-        "--no-fund",
-        "--cache",
-        ".cache/npm",
-        "--registry=https://registry.npmjs.org",
-        "three@0.180.0",
-    )
-    run(
         str(PYTHON),
         "-c",
-        "import sys;sys.path.insert(0,'web');import sensors.schema,zenoh,av;print('AS2 DDS ready')",
+        "import sys;sys.path.insert(0,'web');import sensors.schema;print('AS2 DDS ready')",
     )
 
 

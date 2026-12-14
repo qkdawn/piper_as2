@@ -1,14 +1,19 @@
 """Per-session ICE candidate selection for the local AS2 control page."""
 
-from ipaddress import IPv4Address
 import json
 import re
 import socket
-from types import SimpleNamespace
+from ipaddress import IPv4Address
+from time import monotonic
 
-from aiortc import RTCSessionDescription
 from aiortc.sdp import candidate_from_sdp
-from unitree_webrtc_sdk import RobotConnection as SDKConnection
+from as2_config import LAN
+from unitree_webrtc_connect import discover_ip_sn
+from unitree_webrtc_connect.multicast_scanner import (
+    FAMILY_GROUPS,
+    MULTICAST_PORT,
+    RECV_PORT,
+)
 
 
 def local_address(target, source):
@@ -24,63 +29,84 @@ def prefer_address(sdp, address):
     """Keep each media section intact if the requested address isn't offered."""
     if not address:
         return sdp
-    # Edit only selected lines. Re-serializing the SDP would lose vendor attributes.
-    return "".join(_prefer_media(section, address) for section in re.split(r"(?m)(?=^m=)", sdp))
+    # Keep browser-specific SDP extensions and the original line endings.
+    return "".join(_prefer_media(part, address) for part in re.split(r"(?m)(?=^m=)", sdp))
 
 
 def _prefer_media(section, address):
-    prefix = "a=candidate:"
     lines = section.splitlines(keepends=True)
     try:
-        candidates = {line: candidate_from_sdp(line[len(prefix):].strip())
-                      for line in lines if line.startswith(prefix)}
-    except (ValueError, AssertionError, IndexError):
+        candidates = {line: candidate_from_sdp(line.removeprefix("a=candidate:"))
+                      for line in lines if line.startswith("a=candidate:")}
+    except (ValueError, AssertionError):
         return section
-    keep = {line: c for line, c in candidates.items() if c.ip == address and c.protocol.lower() == "udp"}
-    if not keep or {c.component for c in candidates.values()} != {c.component for c in keep.values()}:
+    selected = {line: c for line, c in candidates.items() if c.ip == address and c.protocol.lower() == "udp"}
+    # Never strand a component, e.g. an unbundled RTCP transport.
+    if not selected or {c.component for c in candidates.values()} != {c.component for c in selected.values()}:
         return section
-    primary = next((c for c in keep.values() if c.component == 1), None)
-    result = []
-    for line in lines:
-        if line in candidates and line not in keep:
-            continue
-        if primary and line.startswith("c=IN IP") and line.split()[-1] not in ("0.0.0.0", "::"):
-            line = f"c=IN IP4 {address}" + line[len(line.rstrip()):]
-        if primary and line.startswith("m=") and line.count(" ") >= 2:
-            media, port, rest = line.split(" ", 2)
-            if port not in ("0", "9"):
-                line = f"{media} {primary.port} {rest}"
-        result.append(line)
-    return "".join(result)
+    primary = next((c for c in selected.values() if c.component == 1), None)
+    result = "".join(line for line in lines if line not in candidates or line in selected)
+    if not primary:
+        return result
+    # Preserve inactive and trickle-ICE placeholders, and every unknown attribute.
+    result = re.sub(r"(?m)^c=IN IP[46] (?!0\.0\.0\.0\s|::\s)\S+", f"c=IN IP4 {address}", result)
+    return re.sub(r"(?m)^(m=\S+ )(?![09] )\d+(?= )", rf"\g<1>{primary.port}", result)
 
 
-class RobotConnection(SDKConnection):
-    # SDK 1.3.1 creates its driver inside _connect. Install the hook only on
-    # this driver, leaving other sessions and the SDK's loop/cleanup untouched.
-    prefer_control_lan = False
-    control_source = None
+SERIAL = re.compile(r"[A-Za-z0-9_-]{6,64}")
 
-    @property
-    def _raw(self):
-        return self._driver
 
-    @_raw.setter
-    def _raw(self, driver):
-        self._driver = driver
-        if driver is None or not self.prefer_control_lan:
-            return
-        exchange = driver.get_answer_from_local_peer
+class InputError(ValueError):
+    pass
 
-        async def local_answer(pc, ip):
-            offer = pc.localDescription
-            filtered = RTCSessionDescription(
-                sdp=prefer_address(offer.sdp, self.control_source), type=offer.type)
-            reply = await exchange(SimpleNamespace(localDescription=filtered), ip)
-            if not reply:
-                return reply
-            answer = json.loads(reply)
-            if answer.get("sdp") and answer["sdp"] != "reject":
-                answer["sdp"] = prefer_address(answer["sdp"], ip)
-            return json.dumps(answer)
 
-        driver.get_answer_from_local_peer = local_answer
+def discover_on_interface(sn, source):
+    """Send only the targeted AS2 query, restricted to one LAN interface."""
+    interface = socket.inet_aton(source)
+    groups = FAMILY_GROUPS["As2"]
+    query = json.dumps({"name": "unitree_dapengche", "sn": sn}).encode()
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP) as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind(("", RECV_PORT))
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, interface)
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 1)
+        for group in groups:
+            sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP,
+                            socket.inet_aton(group) + interface)
+        for _ in range(3):
+            for group in groups:
+                sock.sendto(query, (group, MULTICAST_PORT))
+            until = monotonic() + 1
+            while (remaining := until - monotonic()) > 0:
+                sock.settimeout(remaining)
+                try:
+                    packet, peer = sock.recvfrom(2048)
+                except socket.timeout:
+                    break
+                try:
+                    reply = json.loads(packet)
+                except ValueError:
+                    continue
+                if isinstance(reply, dict) and str(reply.get("sn")) == sn:
+                    return reply.get("ip") or peer[0]
+    return None
+
+
+def robot_address(target, source=""):
+    if SERIAL.fullmatch(target):
+        if source:
+            try:
+                target = discover_on_interface(target, str(IPv4Address(source)))
+            except (ValueError, OSError):
+                raise InputError("无法使用该网卡。请核对电脑当前的局域网 IPv4 地址。") from None
+        else:
+            target = discover_ip_sn(device_type="As2", sn=target).get(target)
+        if not target:
+            raise InputError("未发现该序列号。请核对序列号，或改填路由器显示的设备 IP。")
+    try:
+        ip = IPv4Address(target)
+        if any(ip in net for net in LAN):
+            return str(ip)
+    except ValueError:
+        pass
+    raise InputError("请填写机械狗的局域网 IPv4 地址或设备序列号。")

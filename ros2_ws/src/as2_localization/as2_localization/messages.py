@@ -3,7 +3,8 @@ import math
 import numpy as np
 from geometry_msgs.msg import TransformStamped
 from nav_msgs.msg import Odometry
-from sensor_msgs.msg import LaserScan
+from sensor_msgs.msg import LaserScan, PointField
+from sensor_msgs_py.point_cloud2 import dtype_from_fields
 
 from .geometry import Odometry as Difference, transform, project, rigid
 
@@ -14,19 +15,17 @@ def cloud_xyz(msg):
         raise ValueError("invalid point dimensions")
     if len(msg.data) != msg.row_step * msg.height:
         raise ValueError("invalid point storage")
-    components, used = [], set()
-    for name in ("x", "y", "z"):
-        fields = [f for f in msg.fields if f.name == name]
-        if len(fields) != 1 or fields[0].datatype != 7 or fields[0].count != 1:
-            raise ValueError("expected one float32 " + name)
-        offset = fields[0].offset
-        block = set(range(offset, offset+4))
-        if offset < 0 or offset+4 > msg.point_step or used & block:
-            raise ValueError("invalid xyz offsets")
-        used.update(block)
-        components.append(np.ndarray((msg.height, msg.width), dtype=">f4" if msg.is_bigendian else "<f4",
-                                     offset=offset, buffer=msg.data, strides=(msg.row_step, msg.point_step)))
-    return np.stack(components, axis=-1).reshape((-1, 3))
+    fields = [f for f in msg.fields if f.name in ("x", "y", "z")]
+    if len(fields) != 3 or {f.name for f in fields} != set("xyz") or any(
+            f.datatype != PointField.FLOAT32 or f.count != 1 for f in fields):
+        raise ValueError("expected one float32 per axis")
+    a, b, c = sorted(f.offset for f in fields)
+    if min(b-a, c-b, msg.point_step-c) < 4:
+        raise ValueError("invalid xyz offsets")
+    dtype = dtype_from_fields(fields, point_step=msg.point_step)
+    points = np.ndarray((msg.height, msg.width), dtype.newbyteorder(">" if msg.is_bigendian else "<"),
+                        buffer=msg.data, strides=(msg.row_step, msg.point_step))
+    return np.stack([points[name] for name in "xyz"], axis=-1).reshape((-1, 3))
 
 
 def planar_messages(stamp, pose, speed):

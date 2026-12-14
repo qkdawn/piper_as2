@@ -1,13 +1,9 @@
-from contextlib import ExitStack
-from http.client import HTTPConnection
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 import runpy
 import struct
 from threading import Event, Thread
 from time import monotonic
 from types import SimpleNamespace
-import unittest
 from unittest.mock import Mock, patch
 
 import numpy as np
@@ -21,7 +17,8 @@ CloudServer = pointcloud["CloudServer"]
 Frame = pointcloud["Frame"]
 
 from as2_camera import CAMERA_FRAME, Camera, CameraUnavailable
-from server import CameraHandler, Handler
+from server import make_control_server
+from tests.as2_fixture import LoopbackCase
 
 
 JPEG = b"\xff\xd8test JPEG\xff\xd9"
@@ -40,7 +37,7 @@ def sample():
     )
 
 
-class CloudTests(unittest.TestCase):
+class CloudTests(LoopbackCase):
     def test_preserves_xyz_across_padded_big_endian_rows(self):
         xyz = cloud_xyz(sample(), max_points=4)
         np.testing.assert_array_equal(xyz, [[1, 2, 3], [4, 5, 6], [7, 8, 9]])
@@ -84,102 +81,62 @@ class CloudTests(unittest.TestCase):
                 thread.join()
         factory.assert_called_once_with("test")
 
-    def test_dashboard_reuses_live_viewer_and_guards_control_forwarding(self):
-        with ExitStack() as cleanup:
-            upstream = cleanup.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), Handler))
-            camera_service = cleanup.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), CameraHandler))
-            dashboard = cleanup.enter_context(CloudServer(0, "test"))
-            upstream.allowed_hosts = {f"127.0.0.1:{upstream.server_port}"}
-            camera_service.allowed_hosts = {f"127.0.0.1:{camera_service.server_port}"}
-            camera_client = Mock()
-            camera_client.GetImageSample.side_effect = [
-                (0, list(JPEG)), (0, b"truncated"), (3102, None), (0, JPEG),
-            ]
-            camera_service.camera = Camera("test", client_factory=Mock(return_value=camera_client))
-            upstream.control = Mock(actions={"stand-up"}, jogs={"forward"})
-            upstream.control.status.return_value = (200, {"state": {"fsm_id": 1}})
-            upstream.control.command.return_value = (409, {"error": "simulated rejection"})
-            upstream.control.jog.return_value = (200, {"accepted": True})
-            dashboard.control_port = upstream.server_port
-            dashboard.camera_port = camera_service.server_port
-            for server in (upstream, camera_service, dashboard):
-                thread = Thread(target=server.serve_forever)
-                thread.start()
-                cleanup.callback(thread.join)
-                cleanup.callback(server.shutdown)
-
-            http = HTTPConnection("127.0.0.1", dashboard.server_port, timeout=3)
-            cleanup.callback(http.close)
-            camera_http = HTTPConnection("127.0.0.1", camera_service.server_port, timeout=3)
-            cleanup.callback(camera_http.close)
-            origin = f"http://127.0.0.1:{dashboard.server_port}"
-
-            def request(method, path, body=None, headers=None, connection=http):
-                connection.request(method, path, body=body, headers=headers or {})
-                response = connection.getresponse()
-                return response.status, response.read(), response.headers
-
-            code, page, _ = request("GET", "/")
-            self.assertEqual(code, 200)
-            page = page.decode()
-            tabs = ["机械狗测试", "机械狗点云测试", "机械狗相机测试"]
-            positions = [page.index(label) for label in tabs]
-            self.assertEqual(positions, sorted(positions))
-            self.assertIn('href="/" aria-current="page"', page)
-            self.assertIn('href="/camera"', page)
-            self.assertNotIn("/assets/as2-camera.js", page)
-            self.assertIn(b'id="device-controls"', request("GET", "/before/arm-test/python")[1])
-            view = request("GET", "/pointcloud")[1]
-            self.assertIn(b'href="/pointcloud" aria-current="page"', view)
-            self.assertIn(b'src="/pointcloud/viewer"', view)
-            self.assertNotIn(b"/assets/as2.js", view)
-            self.assertIn(b'<canvas id="cloud"', request("GET", "/pointcloud/viewer")[1])
-            self.assertEqual(request("GET", "/viewer.js")[0], 200)
-            self.assertEqual(request("GET", "/cloud")[2]["X-Cloud-State"], "waiting")
-            payload = struct.pack("<3f", 1, 2, 3)
-            dashboard.latest = Frame(1, monotonic(), "test", payload)
-            code, points, headers = request("GET", "/cloud")
-            self.assertEqual((code, points, headers["X-Cloud-State"]), (200, payload, "live"))
-
-            preview = request("GET", "/camera")[1]
-            self.assertIn(b'href="/camera" aria-current="page"', preview)
-            self.assertIn(b'id="camera-frame"', preview)
-            self.assertIn(b'/assets/as2-camera.js', preview)
-            self.assertNotIn(b'/assets/as2.js', preview)
-            self.assertEqual(request("GET", "/assets/as2-camera.js")[0], 200)
-            self.assertEqual(request("GET", "/api/status", connection=camera_http)[0], 404)
-            self.assertEqual(request("POST", "/api/command/stand-up", connection=camera_http)[0], 501)
-            self.assertEqual(request("POST", CAMERA_FRAME, headers={"Origin": origin})[0], 404)
-            self.assertEqual(request("GET", CAMERA_FRAME, headers={"Host": "bad.test"})[0], 403)
-            self.assertEqual(request("GET", CAMERA_FRAME, headers={"Host": "bad.test"}, connection=camera_http)[0], 403)
-            camera_client.GetImageSample.assert_not_called()
-            code, image, headers = request("GET", CAMERA_FRAME)
-            self.assertEqual((code, image, headers["Content-Type"]), (200, JPEG, "image/jpeg"))
-            self.assertEqual(headers["Cache-Control"], "no-store")
-            self.assertEqual(headers["Cross-Origin-Resource-Policy"], "same-origin")
-            for _ in range(2):
-                code, error, headers = request("GET", CAMERA_FRAME)
-                self.assertEqual(code, 503)
-                self.assertIn(b'"error"', error)
-                self.assertIn("application/json", headers["Content-Type"])
-            self.assertEqual(request("GET", CAMERA_FRAME)[0], 200)
-            self.assertEqual(request("GET", "/api/status")[0], 200)
-            self.assertEqual(request("GET", "/api/status", headers={"Host": "bad.test"})[0], 403)
-            command = "/api/command/stand-up"
-            self.assertEqual(request("POST", command, headers={"Origin": "http://bad.test"})[0], 403)
-            self.assertEqual(request("POST", command, b"x" * 257, {"Origin": origin})[0], 400)
-            self.assertEqual(request("POST", "/api/unknown", headers={"Origin": origin})[0], 404)
-            upstream.control.command.assert_not_called()
-            code, result, _ = request("POST", command, headers={"Origin": origin})
-            self.assertEqual((code, result), (409, b'{"error": "simulated rejection"}'))
-            upstream.control.command.assert_called_once_with("stand-up")
-            code, _, _ = request(
-                "POST", "/api/jog/forward", b'{"phase":"tap","token":"test-move"}',
-                {"Origin": origin, "Content-Type": "application/json"},
-            )
-            self.assertEqual(code, 200)
-            upstream.control.jog.assert_called_once_with("forward", "tap", "test-move", "fine")
+    def test_dashboard_pages(self):
+        self.serve(CloudServer(0, "test"))
+        home = self.request("/").decode()
+        self.assertIn('type="module"', home)
+        self.assertTrue(self.request("/api/ui")["dashboard"])
+        for path in ("/before/arm-test/python", "/pointcloud", "/camera"):
+            self.assertEqual(self.request(path).decode(), home)
+        self.assertIn(b'type="module"', self.request("/pointcloud/viewer"))
 
 
-if __name__ == "__main__":
-    unittest.main()
+    def test_cloud_cache(self):
+        dashboard = self.serve(CloudServer(0, "test"))
+        _, headers = self.request("/cloud", expected=204, with_headers=True)
+        self.assertEqual(headers["X-Cloud-State"], "waiting")
+        payload = struct.pack("<3f", 1, 2, 3)
+        dashboard.latest = Frame(1, monotonic(), "test", payload)
+        points, headers = self.request("/cloud", with_headers=True)
+        self.assertEqual((points, headers["X-Cloud-State"]), (payload, "live"))
+        self.assertEqual(self.request("/cloud", expected=304, **{"If-None-Match": headers["ETag"]}), b"")
+
+    def test_read_only_camera_and_error_recovery(self):
+        camera = self.serve(make_control_server(0, camera_only=True))
+        client = Mock()
+        client.GetImageSample.side_effect = [(0, list(JPEG)), (0, b"truncated"), (3102, None), (0, JPEG)]
+        camera.camera = Camera("test", client_factory=lambda _: client)
+        self.serve(CloudServer(0, "test")).camera_port = camera.server_port
+        self.request("/api/status", server=camera, expected=404)
+        self.request("/api/command/stand-up", b"", server=camera, Origin=None, expected=403)
+        self.request("/api/command/stand-up", b"", server=camera, expected=404)
+        self.request(CAMERA_FRAME, b"", expected=404)
+        for server in (camera, self.app):
+            self.request(CAMERA_FRAME, server=server, Host="bad.test", expected=403)
+        client.GetImageSample.assert_not_called()
+        image, headers = self.request(CAMERA_FRAME, with_headers=True)
+        self.assertEqual(image, JPEG)
+        self.assertEqual(headers["Content-Type"], "image/jpeg")
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        self.assertEqual(headers["Cross-Origin-Resource-Policy"], "same-origin")
+        for failure in ("truncated", "SDK error"):
+            with self.subTest(failure=failure):
+                error = self.request(CAMERA_FRAME, expected=503)
+                self.assertIsInstance(error, dict)
+                self.assertIn("error", error)
+        self.assertEqual(self.request(CAMERA_FRAME), JPEG)
+
+    def test_control_forwarding(self):
+        upstream = self.serve(make_control_server(0))
+        control = upstream.control = Mock(actions={"stand-up"}, jogs={"forward"})
+        control.status.return_value = (200, {"state": {"fsm_id": 1}})
+        control.command.return_value = (409, {"error": "simulated rejection"})
+        control.jog.return_value = (200, {"accepted": True})
+        self.serve(CloudServer(0, "test")).control_port = upstream.server_port
+        self.assert_control_boundary()
+        control.command.assert_not_called()
+        result = self.request("/api/command/stand-up", b"", expected=409)
+        self.assertEqual(result, {"error": "simulated rejection"})
+        control.command.assert_called_once_with("stand-up")
+        self.request("/api/jog/forward", {"phase": "tap", "token": "test-move"})
+        control.jog.assert_called_once_with("forward", "tap", "test-move", "fine")

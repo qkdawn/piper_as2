@@ -1,4 +1,7 @@
+import json
+import runpy
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 import importlib.util
@@ -10,6 +13,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script/experiments"))
 from refine_walk import floor_frame, fuse, transform
+from sensors.local_map import read_reference_map
 from walk_grid import votes, classify, FREE, UNKNOWN, OCCUPIED
 
 
@@ -46,3 +50,27 @@ class WalkTests(unittest.TestCase):
         _, g, o, u = votes([scan] * 4, 0.05, [[0, 0]] * 4)
         self.assertTrue((classify(g, o, u) == UNKNOWN).all())
         self.assertEqual(u.max(), 4)
+
+    def test_registered_frames_and_native_cloud_are_not_transformed_twice(self):
+        scripts = Path(__file__).resolve().parents[1] / "script"
+        points = np.array([[1.02, 0.02, 0.02], [2.02, 0.02, 0.02]], dtype="<f4")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stamps = list(range(11))
+            data = dict(registered=stamps, scans=11,
+                        poses=[[t, 1, 0, 0, 0, 0, 0, 1] for t in stamps])
+            (root / "poses.json").write_text(json.dumps(data))
+            # Missing frame 10 must not be opened when using a cut-off.
+            for stamp in stamps[:10]:
+                np.save(root / f"{stamp}.npy", np.vstack([points, [1.04, 0.02, 0.02]]))
+            (root / "fastlio.pcd").write_bytes(
+                b"FIELDS x y z\nSIZE 4 4 4\nTYPE F F F\nCOUNT 1 1 1\n"
+                b"POINTS 2\nDATA binary\n" + points.tobytes())
+            for path, options, scans in (("experiments", {"until_ns": 9}, 10), (".", {}, 11)):
+                assemble = runpy.run_path(str(scripts / path / "assemble-lio.py"))["assemble"]
+                output = root / str(scans)
+                assemble(root, output, up=[0, 0, 9.81], **options)
+                record = json.loads((output / "trajectory.json").read_bytes())
+                self.assertEqual(record["map_scans"], scans)
+                self.assertEqual(len(record["poses"]), scans)
+                np.testing.assert_allclose(read_reference_map(output, record), points, atol=1e-5)

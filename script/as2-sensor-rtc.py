@@ -1,6 +1,5 @@
-"""Read-only WebRTC adapter. Runs only in the existing WebRTC environment."""
+"""Read-only SDK subprocess for the CLI transport benchmark. Never used by the dashboard."""
 
-import base64
 import json
 import logging
 import os
@@ -67,26 +66,13 @@ def main():
                 if (VIDEO in wanted) != enabled:
                     enabled = VIDEO in wanted
                     video.Start() if enabled else video.Stop()
-            if enabled and time.monotonic() - last >= 0.125:
+            if enabled and time.monotonic() - last >= 0.01:
                 frame = video.ReadFrame(timeout=0)
                 if frame:
-                    import cv2
-
                     last = time.monotonic()
-                    ok, b = cv2.imencode(
-                        ".jpg", frame.to_ndarray(format="bgr24"), [cv2.IMWRITE_JPEG_QUALITY, 75]
-                    )
-                    if ok:
-                        send(
-                            VIDEO,
-                            dict(
-                                width=frame.width,
-                                height=frame.height,
-                                pts=frame.pts,
-                                time_base=str(frame.time_base),
-                                jpeg=base64.b64encode(b).decode(),
-                            ),
-                        )
+                    send(VIDEO, dict(width=frame.width, height=frame.height, pts=frame.pts,
+                                     time_base=str(frame.time_base),
+                                     bytes=sum(p.buffer_size for p in frame.planes)))
             try:
                 t, m = out.get(timeout=0.01)
                 print(json.dumps([t, m], separators=(",", ":"), allow_nan=False), flush=True)

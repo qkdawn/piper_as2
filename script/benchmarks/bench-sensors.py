@@ -5,8 +5,10 @@ from pathlib import Path
 import psutil
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "web"))
-from sensors.adapters import RTC, BridgeSource, RTCSource
-from sensors.collector import BENCH_PROFILES, CACHE, Capture, load_peers
+from sensors.adapters import RTC, BridgeSource, VIDEO_KEY
+from rtc_source import RTCSource
+from runtime_config import SENSOR_CACHE as CACHE
+from sensors.collector import BENCH_PROFILES, Capture, load_peers
 from capture_report import BenchmarkLink, save_report
 
 
@@ -18,13 +20,15 @@ def main():
     p.add_argument("--robot", default="192.168.1.96")
     p.add_argument("--endpoint", default="tcp/127.0.0.1:7447")
     p.add_argument("--namespace", default="as2")
-    p.add_argument("--profile", choices=BENCH_PROFILES, default="normal")
+    p.add_argument("--profile", choices=[*BENCH_PROFILES, "video"], default="normal")
     p.add_argument("--trace", type=Path, default=CACHE / "jetson-current.txt")
     p.add_argument("--seconds", type=int, default=310)
     p.add_argument("--report", type=Path, required=True)
     p.add_argument("--domain", type=int, default=0)
     args = p.parse_args()
-    wanted = BENCH_PROFILES[args.profile]
+    if args.profile == "video" and args.source != "rtc":
+        p.error("Video metadata requires --source rtc")
+    wanted = {VIDEO_KEY} if args.profile == "video" else BENCH_PROFILES[args.profile]
     link = BenchmarkLink(args.ip, args.require_down)
     nic = link.nic
     dds = args.source in ("wired", "wifi")
@@ -133,9 +137,11 @@ def main():
                 out["complete"] = True
                 break
     finally:
-        save()
-        if hasattr(adapter, "close"):
-            adapter.close()
+        try:
+            save()
+        finally:
+            if hasattr(adapter, "close"):
+                adapter.close()
     print("Saved", args.report)
 
 

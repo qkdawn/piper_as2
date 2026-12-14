@@ -6,11 +6,10 @@ from collections import defaultdict
 from pathlib import Path
 import numpy as np
 from .transport import DDS
-from .schema import CLOUD, VIDEO, POINT, ROBOT, decode, root
+from .schema import CLOUD, VIDEO, POINT, ROBOT, decode, name
 from .quality import Metric, compact
-from .cloud import coordinates, point_fields
+from .cloud import cloud_values, field_values
 
-CACHE = root / ".cache" / "sensors"
 LASER_IMU = "rt/utlidar/imu_livox_mid360"
 NORMAL = {
     CLOUD,
@@ -46,8 +45,7 @@ def load_peers(path):
 
 def preview(t, message):
     if ROBOT[t] is POINT:
-        fields = point_fields(message)
-        values = coordinates(fields, max(1, message.width * message.height), True)
+        values = cloud_values(message, max(1, message.width * message.height), True)
         meta = {
             k: compact(getattr(message, k))
             for k in (
@@ -66,10 +64,11 @@ def preview(t, message):
         )
         if len(values):
             meta.update(min=compact(np.nanmin(values, axis=0)), max=compact(np.nanmax(values, axis=0)))
-        for name in ("timestamp", "ring"):
-            if name in fields and len(values):
-                a = fields[name]
-                meta[name + "_range"] = compact([np.min(a), np.max(a)])
+        for f in message.fields:
+            if (f.name in ("timestamp", "ring") and f.datatype in (4, 8) and f.count == 1
+                    and 0 <= f.offset <= message.point_step - {4: 2, 8: 8}[f.datatype] and len(values)):
+                a = field_values(message, f)
+                meta[f.name + "_range"] = compact([np.min(a), np.max(a)])
         return meta, values
     if t == VIDEO:
         return {
@@ -82,25 +81,82 @@ def preview(t, message):
     return m, None
 
 
-class Capture:
-    def __init__(self, address, mode, peers, selected, domain=0):
-        self.dds = DDS(address, mode, peers, [INTERNAL, JETSON], domain)
+class CdrSource:
+    """Both transports record every frame before throttling expensive UI previews."""
+
+    decode_message = None
+    records_cdr = True
+
+    def __init__(self):
+        self.metrics = defaultdict(Metric)
+        self.clouds = {}
+        self.last_decode = {}
+        self.on_cdr = self.on_sample = None
+
+    def consume(self, topic, raw, now, arrival):
+        metric = self.metrics[topic]
+        metric.add(len(raw), now)
+        if self.on_cdr:
+            self.on_cdr(topic, raw, arrival)
+        if topic in ("rt/lowstate", "rt/lowstate_raw", "rt/sportmodestate"):
+            if now - self.last_decode.get(topic, 0) < 0.02:
+                return
+            self.last_decode[topic] = now
+        try:
+            message = decode(ROBOT[topic], raw)
+            sample, cloud = preview(topic, message)
+            metric.sample(topic, sample)
+            if cloud is not None:
+                self.clouds[topic] = (metric.n, now, cloud)
+            if self.on_sample:
+                self.on_sample(topic, message, sample)
+        except Exception as exc:
+            self.decode_error(topic, exc)
+
+    def decode_error(self, topic, exc):
+        metric = self.metrics[topic]
+        metric.bad += 1
+        metric.valid_run = 0
+        metric.preview = {}
+        metric.issues = [self.decode_message or f"{type(exc).__name__}: {str(exc)[:120]}"]
+
+
+class Capture(CdrSource):
+    ready = True
+
+    def __init__(self, address, mode, peers, selected, domain=0, *, wireless_robot=None):
+        super().__init__()
+        self.dds = DDS(address, mode, peers, [wireless_robot] if wireless_robot else [INTERNAL, JETSON], domain)
         self.mode = mode
         self.domain = domain
         self.address = address
         self.selected = set(selected)
-        self.metrics = defaultdict(Metric)
-        self.clouds = {}
-        self.last_decode = {}
         self.observed = {}
         self.last_poll = 0
         self.start = time.perf_counter()
-        self.on_cdr = None
-        self.on_sample = None
+        self.wireless = bool(wireless_robot)
         self.paced = mode == "peer"
         self.pauses = 0
         self.resume_at = 0
         self.last_pause = 0
+
+    def topics(self):
+        for t, endpoints in self.observed.items():
+            active = t in self.dds.active
+            yield t, endpoints, dict(
+                key=t, type=endpoints[0]["type"], present=active, visible=active,
+                supported=t in ROBOT and any(p["type"] == name(ROBOT[t]) for p in endpoints),
+                origin=sorted({e for p in endpoints for e in p["locators"]}),
+                error=self.dds.errors.get(t, ""),
+            )
+
+    def _cloud_stalled(self, pc, now):
+        lagging = (pc.lag or 0) > 0.28 and pc.last > self.last_pause
+        return lagging or now - max(pc.last, self.last_pause) > 4
+
+    def update(self, wanted):
+        self.selected = wanted
+        self.step()
 
     def step(self):
         now = time.perf_counter()
@@ -113,17 +169,23 @@ class Capture:
         # with BEST_EFFORT. Temporarily release only the cloud reader so the
         # publisher can catch up. Never change the robot's publication settings.
         pc = self.metrics.get(CLOUD)
-        if (
-            self.paced
-            and pc
-            and CLOUD in self.selected
-            and CLOUD in self.dds.readers
-            and not self.resume_at
-            and (
-                ((pc.lag or 0) > 0.28 and pc.last > self.last_pause)
-                or now - max(pc.last, self.last_pause) > 4
-            )
-        ):
+        streaming = self.paced and pc and CLOUD in self.selected and CLOUD in self.dds.readers
+        if self.wireless and CLOUD in self.selected:
+            # A scan is ~2 MB. Do not subscribe continuously on a slow radio.
+            # The small IMU stream gives us a live measure of the sender backlog.
+            imu = self.metrics.get(LASER_IMU)
+            lag = (imu.lag or 0) if imu and now - imu.last < 2 else 0
+            received = pc and pc.last > self.last_pause
+            if CLOUD in self.dds.readers and (received or lag > 1.1):
+                self.pauses += 1
+                self.last_pause = now
+                self.resume_at = now + .2
+                refresh = True
+            # Allow for normal Wi-Fi jitter after one second of recovery.
+            # Keep backing off while the sensor is genuinely falling behind.
+            if self.resume_at and lag > (.45 if now - self.last_pause >= 1 else .15):
+                self.resume_at = now + .1
+        elif streaming and not self.resume_at and self._cloud_stalled(pc, now):
             self.pauses += 1
             self.resume_at = now + 0.85
             self.last_pause = now
@@ -133,34 +195,11 @@ class Capture:
             refresh = True
         if refresh:
             self.dds.select(self.selected - {CLOUD} if self.resume_at else self.selected)
-        count = 0
-        for t, raw, info in self.dds.read():
-            count += 1
-            now = time.perf_counter()
-            metric = self.metrics[t]
-            metric.add(len(raw), now)
-            if self.on_cdr:
-                self.on_cdr(t, raw, info)
-            # Count every CDR sample. Bound UI decoding cost for high-rate JointState sources.
-            if (
-                t in ("rt/lowstate", "rt/lowstate_raw", "rt/sportmodestate")
-                and now - self.last_decode.get(t, 0) < 0.02
-            ):
-                continue
-            self.last_decode[t] = now
-            try:
-                m = decode(ROBOT[t], raw)
-                obj, cloud = preview(t, m)
-                metric.sample(t, obj)
-                if cloud is not None:
-                    self.clouds[t] = (metric.n, now, cloud)
-                if self.on_sample:
-                    self.on_sample(t, m, obj)
-            except Exception as exc:
-                metric.bad += 1
-                metric.issues = [type(exc).__name__ + ": " + str(exc)[:120]]
-                metric.preview = {}
-        if not count:
+        idle = True
+        for topic, raw, info in self.dds.read():
+            idle = False
+            self.consume(topic, raw, time.perf_counter(), info)
+        if idle:
             time.sleep(0.001)
 
     def report(self, full=False):

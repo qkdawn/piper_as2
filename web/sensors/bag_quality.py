@@ -1,10 +1,10 @@
 """Offline continuity checks for the AS2 LiDAR pair. No transport or replay publisher."""
 from bisect import bisect_left, bisect_right
 from collections import Counter
-from contextlib import closing
-import sqlite3
 import struct
 import numpy as np
+from .bags import open_recording
+from .cloud import field_values
 
 CLOUD_TOPIC = "/utlidar/cloud_livox_mid360"
 IMU_TOPIC = "/utlidar/imu_livox_mid360"
@@ -29,7 +29,7 @@ def timing_rows(paths, *, little_endian_only=False):
              WHERE t.name IN (?,?) ORDER BY m.id"""
     types = {CLOUD_TOPIC: "sensor_msgs/msg/PointCloud2", IMU_TOPIC: "sensor_msgs/msg/Imu"}
     for path in paths:
-        with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro", uri=True)) as db:
+        with open_recording(path, immutable=False) as db:
             for name, kind, fmt, arrival, raw in db.execute(sql, tuple(types)):
                 if kind != types[name] or fmt != "cdr" or not isinstance(raw, bytes):
                     raise ValueError(f"{name}: invalid type or CDR header")
@@ -48,11 +48,9 @@ def timestamps(msg):
         raise ValueError("timestamp_layout")
     if not msg.height or not msg.width or msg.row_step < msg.width * msg.point_step:
         raise ValueError("empty_or_short_row")
-    data = msg.data if isinstance(msg.data, (bytes, bytearray, np.ndarray)) else bytes(msg.data)
-    if len(data) != msg.height * msg.row_step:
+    if len(msg.data) != msg.height * msg.row_step:
         raise ValueError("invalid_cloud_length")
-    values = np.ndarray((msg.height, msg.width), dtype=">f8" if msg.is_bigendian else "<f8",
-                        buffer=data, offset=f.offset, strides=(msg.row_step, msg.point_step))
+    values = field_values(msg, f)
     if not np.isfinite(values).all() or np.max(np.abs(values)) > 1e10:
         raise ValueError("timestamp_invalid_seconds")
     return values
@@ -128,7 +126,7 @@ class Timeline:
                 if a < 0 or b >= len(imu):
                     row["issues"].append("imu_unbracketed")
                 else:
-                    gap = float(imu_gaps[a:b].max()) / 1e6
+                    gap = float(imu_gaps[a:b].max(initial=0)) / 1e6
                     row["imu_max_delta_ms"] = gap
                     if gap > LIMIT_MS["imu"]:
                         row["issues"].append("imu_internal_gap")

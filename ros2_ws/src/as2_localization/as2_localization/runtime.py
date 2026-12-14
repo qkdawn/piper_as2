@@ -53,8 +53,39 @@ def settings(mode, work):
     return programs, params
 
 
+def require_isolation():
+    if (os.getenv("ROS_DOMAIN_ID") != "75" or os.getenv("ROS_LOCALHOST_ONLY") != "1"
+            or os.getenv("RMW_IMPLEMENTATION") != "rmw_cyclonedds_cpp"
+            or os.getenv("CYCLONEDDS_URI") != (
+                '<CycloneDDS><Domain><General><AllowMulticast>false</AllowMulticast></General>'
+                '<Discovery><ParticipantIndex>auto</ParticipantIndex><Peers><Peer Address="127.0.0.1"/>'
+                '</Peers></Discovery></Domain></CycloneDDS>')):
+        raise RuntimeError("requires isolated loopback configuration")
+
+
 @contextmanager
-def services(mode, work, configure=None):
+def isolated_ros():
+    import rclpy
+    require_isolation()
+    rclpy.init()
+    try:
+        yield
+    finally:
+        rclpy.try_shutdown()
+
+
+@contextmanager
+def services(node, work, configure=None):
+    """Keep ROS services inside the lifetime of their owning simulation node."""
+    try:
+        with _processes(node.mode, work, configure) as children:
+            yield children
+    finally:
+        node.destroy_node()
+
+
+@contextmanager
+def _processes(mode, work, configure):
     programs, config = settings(mode, work)
     if configure:
         configure(programs, config)

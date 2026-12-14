@@ -67,11 +67,23 @@ class Quest:
         self.tracked = [False, False]
 
     def state(self):
-        return dict(arms=[a.state() for a in self.arms.values()], tracked=self.tracked,
+        return dict(arms=[a.state() for a in self.arms.values()], tracked=self.tracked.copy(),
                     body_delta=self.body.tolist(), base_hand=self.base_hand,
                     engaged=sorted(self.anchors), ready=sorted(self.ready))
 
     def read(self, packet, now):
+        try:
+            return self._read(packet, number(now, 0, 1e20))
+        except (ValueError, KeyError, TypeError) as error:
+            # Keep sequence and time checks across interruptions, but require neutral input again.
+            self.ready.clear()
+            self.anchors.clear()
+            self.tracked = [False, False]
+            if isinstance(error, ValueError):
+                raise
+            raise ValueError("手柄数据不完整") from error
+
+    def _read(self, packet, now):
         frame = packet["frame"]
         if type(frame) is not int or frame <= self.frame:
             raise ValueError("手柄帧号无效")

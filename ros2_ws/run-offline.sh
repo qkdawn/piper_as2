@@ -4,16 +4,20 @@ set -eo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 caller="$PWD"
 lab="$root/.cache/ros-lab"
+# All checkouts share the loopback ROS domain and simulation clock.
 mkdir -p "$lab"
-exec 9>"$lab/runtime.lock"
-flock -n 9 || { echo 'Another isolated run is active' >&2; exit 3; }
+mkdir -p -m 700 "$HOME/.local/share/as2-ros"
+exec 9>"$HOME/.local/share/as2-ros/domain-75.lock"
+flock -n 9 || { echo 'AS2 ROS domain 75 is already in use' >&2; exit 3; }
+exec 8>"$lab/runtime.lock"
+flock -n 8 || { echo 'Another isolated run is active' >&2; exit 3; }
 python3 "$root/ros2_ws/prepare.py"
 candidate="$(readlink -e "$HOME/.local/share/as2-ros/current")"
 [[ "$candidate" == "$HOME"/.local/share/as2-ros/env-* ]] || exit 2
 prefix="$candidate/ros"
 [[ -x "$prefix/bin/python" ]] || { echo 'Humble prefix unavailable' >&2; exit 2; }
 export HOME="$lab/runtime" TMPDIR="$lab/runtime" ROS_HOME="$lab/runtime/.ros"
-export ROS_LOG_DIR="$ROS_HOME/log" ROS_DOMAIN_ID=74 ROS_LOCALHOST_ONLY=1
+export ROS_LOG_DIR="$ROS_HOME/log" ROS_DOMAIN_ID=75 ROS_LOCALHOST_ONLY=1
 export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
 # Humble's rmw_cyclonedds_cpp selects lo itself when ROS_LOCALHOST_ONLY=1.
 export CYCLONEDDS_URI='<CycloneDDS><Domain><General><AllowMulticast>false</AllowMulticast></General><Discovery><ParticipantIndex>auto</ParticipantIndex><Peers><Peer Address="127.0.0.1"/></Peers></Discovery></Domain></CycloneDDS>'
@@ -25,6 +29,11 @@ export PATH="$prefix/bin:$PATH" CONDA_PREFIX="$prefix" AMENT_PREFIX_PATH="$prefi
 export LD_LIBRARY_PATH="$prefix/lib"
 unset PYTHONPATH
 case "$1" in
+    walk-grid)
+        export PYTHONPATH="$root/ros2_ws/src/as2_localization"
+        cd "$caller"
+        exec python "$root/ros2_ws/check_walk_grid.py" "${@:2}"
+        ;;
     mission)
         # Mission uses the live Python source and the ROS prefix above, no colcon overlay.
         export PYTHONPATH="$root/ros2_ws/src/as2_localization"
@@ -46,5 +55,5 @@ case "$1" in
     check)
         python -c 'import rclpy, sensor_msgs, nav2_msgs, tf2_ros, mujoco, numpy, yaml; print("ROS dependencies ready")'
         ;;
-    *) echo 'Use check, build, cdr, mission, mapping or localization' >&2; exit 2;;
+    *) echo 'Use check, build, cdr, walk-grid, mission, mapping or localization' >&2; exit 2;;
 esac

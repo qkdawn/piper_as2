@@ -6,6 +6,7 @@ import numpy as np
 from rosbags.rosbag2 import Reader, Writer
 from .bag_quality import CLOUD_TOPIC, IMU_TOPIC, Timeline, timestamps
 from .schema import ROS
+from .cloud import field_values
 
 PAIR = {CLOUD_TOPIC: ("/lidar_points", "sensor_msgs/msg/PointCloud2"),
         IMU_TOPIC: ("/lidar_imu", "sensor_msgs/msg/Imu")}
@@ -29,8 +30,7 @@ def scan_layout(msg):
         used |= indices
     if msg.is_bigendian:
         raise ValueError("require little endian for this target")
-    ring = np.ndarray((msg.height, msg.width), dtype="<u2", buffer=msg.data,
-                      offset=fields["ring"].offset, strides=(msg.row_step, msg.point_step))
+    ring = field_values(msg, fields["ring"])
     return int(ring.max())
 
 
