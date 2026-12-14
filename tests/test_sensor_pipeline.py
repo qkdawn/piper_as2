@@ -116,6 +116,35 @@ class SensorPipeline(LoopbackCase):
                 (Path(folder) / (key + ".pcd")).write_bytes(b"corrupt")
                 self.request(path, expected=404)
 
+    def test_map_upload_import_and_export(self):
+        from io import BytesIO
+        from zipfile import ZipFile
+
+        root = "/sensors/resources"
+        key = "b" * 32
+        with TemporaryDirectory() as home, patch.dict(os.environ, AS2_RESOURCE_HOME=home):
+            with running(isolated_dashboard()) as self.app:
+                def run(**operation):
+                    task = self.request(root, operation)
+                    for _ in range(100):
+                        job = next(j for j in self.request(root + "/tasks") if j["id"] == task["id"])
+                        if job["phase"] not in ("等待", "处理中"):
+                            self.assertEqual(job["phase"], "已完成", job)
+                            return job
+                        time.sleep(.05)
+                    self.fail("Resource job timed out")
+
+                upload = root + "/upload?id=" + key + "&name="
+                grid = bytes([0, 127, 254, 254])
+                self.request(upload+"floor.pgm", b"P5\n2 2\n255\n" + grid, Origin=None, expected=403)
+                self.request(upload+"floor.pgm", b"P5\n2 2\n255\n" + grid)
+                self.request(upload+"floor.yaml", b"resolution: 0.05\norigin: [0,0,0]\n")
+                run(op="import", upload=key, name="Offline floor")
+                item = next(r for r in self.request(root)["items"] if r["name"] == "Offline floor")
+                job = run(op="export", ids=[item["id"]], format="raw")
+                with ZipFile(BytesIO(self.request("/sensors" + job["download"]))) as archive:
+                    self.assertTrue(archive.read("floor.pgm").endswith(grid))
+
     def test_preview_recording_and_worker_loss(self):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)

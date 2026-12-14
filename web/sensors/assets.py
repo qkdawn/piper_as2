@@ -352,7 +352,7 @@ class Library:
         self.uploads = set()
         for j in job_list():
             if j["phase"] in ("等待", "处理中"):
-                j.update(phase="已中断")
+                j.update(phase="已中断", finished_at=datetime.now(timezone.utc).isoformat())
                 save_job(j)
 
     def listing(self):
@@ -478,7 +478,7 @@ class Library:
     def process(self, j, event, data, entries):
         key = j["id"]
         base = roots()[0]
-        target = base / "exports" / f"{key}.zip"
+        target = base / "exports" / f"{key}.part"
         done = 0
         last = 0
 
@@ -495,10 +495,12 @@ class Library:
                 save_job(j)
 
         try:
-            j.update(phase="处理中")
+            j.update(phase="处理中", started_at=datetime.now(timezone.utc).isoformat())
             check(0)
             if data["op"] == "export":
                 self.export_resource(target, entries, data.get("format", "raw"), check)
+                check(0)
+                target.replace(target.with_suffix(".zip"))
                 j["download"] = "/resources/download?id=" + key
             else:
                 self.import_resource(base, data, check)
@@ -513,14 +515,13 @@ class Library:
                 else "格式有误或存储空间不足",
             )
         finally:
-            if data["op"] == "import":
-                stage = self.staging(data["upload"])
-                if stage.exists():
-                    shutil.rmtree(stage, ignore_errors=True)
-            elif j["phase"] != "已完成":
-                target.unlink(missing_ok=True)
+            j["finished_at"] = datetime.now(timezone.utc).isoformat()
             try:
                 save_job(j)
+                if data["op"] == "import":
+                    shutil.rmtree(self.staging(data["upload"]), ignore_errors=True)
+                else:
+                    target.unlink(missing_ok=True)
             finally:
                 with self.lock:
                     self.active.pop(key, None)
@@ -544,7 +545,8 @@ class Library:
             title = "导出 · " + (entries[0][1]["name"] if len(entries) == 1 else f"{len(entries)} 项")
             resources = ids
         key, event = uuid4().hex, Event()
-        job = dict(id=key, title=title, phase="等待", progress=0, size=amount)
+        job = dict(id=key, title=title, phase="等待", progress=0, size=amount,
+                   created_at=datetime.now(timezone.utc).isoformat())
         save_job(job)
         self.active[key] = (event, resources)
         self.pool.submit(self.process, job, event, data, entries)
