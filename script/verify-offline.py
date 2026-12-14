@@ -6,6 +6,7 @@ import runpy
 import subprocess
 import sys
 import threading
+from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 BAGS = ("sensor-recordings/as2-20261212T140115-180748Z", "sensor-recordings/as2-20261212T140421-856784Z")
@@ -22,14 +23,22 @@ def python(env, *args):
 
 def replay():
     mod = runpy.run_path(str(ROOT / "script/as2-sensors.py"))
-    with mod["ThreadingHTTPServer"](("127.0.0.1", 0), mod["Handler"]) as server:
+    import resource_store
+
+    # Never open the user's catalog: constructing Library can update incomplete jobs.
+    with TemporaryDirectory() as tmp, mod["ThreadingHTTPServer"](("127.0.0.1", 0), mod["Handler"]) as server:
+        resource_store.HOME = Path(tmp)
         server.center = mod["Center"]({})
-        server.replay_only = True
+        server.maps = mod["Maps"](server.center)
+        server.library = mod["Library"](server.maps)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
-            run("node", "tests/browser/replay.cjs", str(server.server_port))
+            for name in ("tasks", "replay"):
+                run("node", f"tests/browser/{name}.cjs", str(server.server_port))
         finally:
             server.shutdown()
+            server.library.pool.shutdown()
+            server.maps.close()
             server.center.stop()
 
 
@@ -76,9 +85,11 @@ def verify():
         return browser_tests(args.ros)
     python("webrtc", "-m", "unittest", "discover", "-s", "tests")
     python("sim", "-m", "unittest", "discover", "-s", "tests/sim")
-    python("dds310", "-m", "unittest", "tests.test_as2_sensors", "tests.test_walk",
-           "tests.test_walk_cold", "tests.test_body_capture")
-    run("node", "--test", "tests/dashboard.test.js", "tests/as2-twin.test.mjs")
+    # Modules skipped in the WebRTC environment need the complete DDS stack.
+    python("dds310", "-m", "unittest", "tests.test_as2_sensors", "tests.test_resource_library",
+           "tests.test_sensor_mapping", "tests.test_walk", "tests.test_walk_cold", "tests.test_body_capture")
+    node_tests = sorted((ROOT / "tests").glob("*.test.*js"))
+    run("node", "--test", *node_tests)
     if args.ros:
         for mode in ("check", "build", "cdr", "mapping", "localization"):
             run("wsl.exe", "-d", "AS2-ROS2", "--exec", "bash", "ros2_ws/run-offline.sh",

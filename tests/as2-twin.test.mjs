@@ -26,6 +26,7 @@ test('mesh ranges and named motor mapping',()=>{
 })
 test('joint isolation, base orientation, missing data and camera framing',{skip:!existsSync(three)},async()=>{
   const hook=registerHooks({resolve(name,ctx,next){
+    if(name==='./OrbitControls.js')return {shortCircuit:true,url:new URL('../examples/jsm/controls/OrbitControls.js',three).href}
     return name==='./three.module.min.js'?{shortCircuit:true,url:three.href}:next(name,ctx)
   }})
   const T=await import(three.href)

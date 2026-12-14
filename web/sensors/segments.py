@@ -65,11 +65,11 @@ def split(source, dest, max_bytes, duration_ns):
     total = hashlib.sha256()
     with Reader(source) as bag, ExitStack() as active:
         dest.mkdir(parents=True, exist_ok=False)
-        writer = None
+        current = None
         for c, t, raw in bag.messages():
             if len(raw) > max_bytes or c.ext.serialization_format != "cdr":
                 raise ValueError("oversized or non-CDR message")
-            if (not writer or t - current["first_ns"] >= duration_ns
+            if (current is None or t - current["first_ns"] >= duration_ns
                     or current["cdr_bytes"] + len(raw) > max_bytes):
                 active.close()
                 if shutil.disk_usage(dest).free < RESERVE + 2*max_bytes:

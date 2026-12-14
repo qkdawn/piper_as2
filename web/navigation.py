@@ -2,7 +2,6 @@
 import argparse
 import gzip
 from http.server import ThreadingHTTPServer
-import json
 import os
 from pathlib import Path
 import threading
@@ -17,12 +16,12 @@ WEB = Path(__file__).resolve().parent
 CACHE = WEB.parent / ".cache"
 UI = WEB / "navigation"
 ASSETS = WEB / "sensors/ui"
-THREE = CACHE / "sensors/assets/node_modules/three/build"
-FILES = {"/":UI/"index.html", "/navigation":UI/"index.html", "/style.css":UI/"style.css",
+import three_assets
+FILES = {"/archive.js":WEB/"archive.js", "/":UI/"index.html", "/navigation":UI/"index.html", "/style.css":UI/"style.css",
          "/twin.js":ASSETS/"twin.js", "/scene.js":ASSETS/"scene.js",
          "/as2/rig.json":ASSETS/"as2/rig.json", "/as2/LICENSE":ASSETS/"as2/LICENSE"}
-FILES.update({"/"+n:UI/n for n in ("app.js","map.js","world.js")})
-FILES.update({"/"+n:THREE/n for n in ("three.module.min.js","three.core.min.js")})
+FILES.update({"/"+n:WEB/n for n in ("workspace.js","workspace.css")})
+FILES.update({"/"+n:UI/n for n in ("app.js","map.js","world.js","gait.js","teleop.js","input.js")})
 MIME = {".html":"text/html; charset=utf-8", ".js":"text/javascript; charset=utf-8",
         ".css":"text/css; charset=utf-8", ".json":"application/json"}
 
@@ -45,6 +44,8 @@ class Handler(LocalHandler):
             if path == "/as2/model.bin":
                 data = gzip.decompress((ASSETS/"as2/model.bin.gz").read_bytes())
                 return self.reply(200,"application/octet-stream",data)
+            if path in three_assets.MODULES:
+                return self.reply(200, MIME[".js"], three_assets.module(path))
             if path in FILES:
                 f = FILES[path]
                 if f == UI/"index.html":
@@ -60,17 +61,16 @@ class Handler(LocalHandler):
 
     def navigation_post(self, mission):
         self.close_connection = True
-        if (self.path!="/api/control" or not self.valid_host() or
-                self.headers.get("Origin")!="http://"+self.headers["Host"]):
-            return self.json(403,{})
+        if self.path not in ("/api/control", "/api/archive") or not self.valid_origin():
+            return self.json(403, {})
         try:
-            if (self.headers.get("Transfer-Encoding") or len(self.headers.get_all("Content-Length",[]))!=1
-                    or self.headers.get_content_type()!="application/json"):
-                raise ValueError
-            n = int(self.headers["Content-Length"])
-            if not 0<n<=2048:
-                raise ValueError
-            data = json.loads(self.rfile.read(n))
+            data = self.json_body(8*1024**2 if self.path == "/api/archive" else 2048)
+            if self.path == "/api/archive":
+                from resource_store import write_frames
+                try:
+                    return self.json(200, write_frames(data))
+                except (KeyError,TypeError,OSError,ValueError):
+                    return self.json(400, {"error":"无法保存仿真记录"})
             if not isinstance(data,dict) or not isinstance(data.get("op"),str):
                 raise ValueError
             response = mission.request(data)
@@ -86,7 +86,6 @@ class Console(ThreadingHTTPServer):
 
     def __init__(self, port):
         super().__init__(("127.0.0.1",port),Handler)
-        self.allowed_hosts = {f"{host}:{self.server_port}" for host in ("127.0.0.1","localhost")}
         self.navigation = MissionRunner()
 
     def server_close(self):

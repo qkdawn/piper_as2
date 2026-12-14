@@ -6,17 +6,8 @@ import psutil
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "web"))
 from sensors.adapters import RTC, BridgeSource, RTCSource
-from sensors.collector import CACHE, CLOUD, LASER_IMU, Capture, load_peers, NORMAL
+from sensors.collector import BENCH_PROFILES, CACHE, Capture, load_peers
 from capture_report import BenchmarkLink, save_report
-
-PROFILES = {
-    "cloud": {CLOUD},
-    "imu": {LASER_IMU},
-    "pair": {LASER_IMU, CLOUD},
-    "motion": {LASER_IMU, CLOUD, "rt/lf/sportmodestate", "rt/lf/lowstate"},
-    "normal": NORMAL,
-    "high": NORMAL | {"rt/lowstate", "rt/sportmodestate"},
-}
 
 
 def main():
@@ -27,13 +18,13 @@ def main():
     p.add_argument("--robot", default="192.168.1.96")
     p.add_argument("--endpoint", default="tcp/127.0.0.1:7447")
     p.add_argument("--namespace", default="as2")
-    p.add_argument("--profile", choices=PROFILES, default="normal")
+    p.add_argument("--profile", choices=BENCH_PROFILES, default="normal")
     p.add_argument("--trace", type=Path, default=CACHE / "jetson-current.txt")
     p.add_argument("--seconds", type=int, default=310)
     p.add_argument("--report", type=Path, required=True)
     p.add_argument("--domain", type=int, default=0)
     args = p.parse_args()
-    wanted = PROFILES[args.profile]
+    wanted = BENCH_PROFILES[args.profile]
     link = BenchmarkLink(args.ip, args.require_down)
     nic = link.nic
     dds = args.source in ("wired", "wifi")

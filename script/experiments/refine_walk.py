@@ -17,7 +17,7 @@ from rosbags.rosbag2 import Reader
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "web"))
 from sensors.lio import CLOUD_TOPIC, messages, scan_layout, timestamps
 from sensors.cloud import cloud_xyz
-from sensors.local_map import transform, voxel, register
+from sensors.local_map import encode_map, level_basis, read_reference_map, transform, voxel, register
 
 
 def floor_frame(points):
@@ -33,12 +33,9 @@ def floor_frame(points):
     if np.linalg.norm(coeff[:2]) > 0.12 or keep.mean() < 0.55:
         raise ValueError("ambiguous floor")
     z = np.array([-coeff[0], -coeff[1], 1.0])
-    z /= np.linalg.norm(z)
-    y = np.cross(z, [1, 0, 0])
-    y /= np.linalg.norm(y)
     frame = np.eye(4)
-    frame[:3, :3] = np.vstack([np.cross(y, z), y, z])
-    frame[2, 3] = -coeff[2] * z[2]
+    frame[:3, :3] = level_basis(z / np.linalg.norm(z))
+    frame[2, 3] = -coeff[2] * frame[2, 2]
     return frame
 
 
@@ -91,7 +88,6 @@ def load_walk(source, baseline):
 
 
 def localize_tail(bag, model, seed, after, coarse):
-    tree = cKDTree(model)
     imu, results, failed, retries = [], [], [], []
     with Reader(bag) as reader:
         for topic, _, _, msg in messages(reader):
@@ -107,13 +103,13 @@ def localize_tail(bag, model, seed, after, coarse):
             p = cloud_xyz(msg, 12000)
             p = voxel(p[np.linalg.norm(p, axis=1) > 0.5], 0.06)
             try:
-                pose, error, overlap = register(p, tree, seed, iterations=90)
+                pose, error, overlap = register(p, model, seed, iterations=90)
                 results.append((end, pose, error, overlap))
             except ValueError as exc:
                 retries.append(end)
                 try:
                     init, _, _ = register(p, coarse, seed, iterations=90)
-                    pose, error, overlap = register(p, tree, init, iterations=90)
+                    pose, error, overlap = register(p, model, init, iterations=90)
                     results.append((end, pose, error, overlap))
                 except ValueError as retry_error:
                     if not results:
@@ -121,7 +117,7 @@ def localize_tail(bag, model, seed, after, coarse):
                         continue
                     try:
                         # Re-estimate against current measurements, never copy the previous pose.
-                        pose, error, overlap = register(p, tree, results[-1][1], iterations=90)
+                        pose, error, overlap = register(p, model, results[-1][1], iterations=90)
                         results.append((end, pose, error, overlap))
                     except ValueError as final_error:
                         failed.append([end, str(exc), str(retry_error), str(final_error)])
@@ -158,15 +154,8 @@ def run(bag, source, baseline, output):
     model = multiscale(scans)
     if quality["after"]["p90_mm"] > quality["before"]["p90_mm"]:
         raise ValueError("held-out reconstruction degraded")
-    raw = (baseline / "map.ply").read_bytes()
-    if (
-        hashlib.sha256(raw).hexdigest()
-        != json.loads((baseline / "trajectory.json").read_text())["map_sha256"]
-    ):
-        raise ValueError("reference map checksum mismatch")
-    coarse = cKDTree(
-        transform(np.frombuffer(raw.split(b"end_header\n", 1)[1], "<f4").reshape(-1, 3), level)
-    )
+    reference = json.loads((baseline / "trajectory.json").read_text())
+    coarse = transform(read_reference_map(baseline, reference), level)
     tail, failed, retries, rest = localize_tail(bag, model, poses[-1], stamps[-1], coarse)
     old = np.array(json.loads((source / "poses.json").read_text())["poses"])
     # FAST-LIO poses use camera_init. Convert before measuring motion in the floor frame.
@@ -209,11 +198,7 @@ def run(bag, source, baseline, output):
         dict(stamp_ns=t, map_T_sensor=p.tolist(), stage="localize", rmse_m=e, overlap=o)
         for t, p, e, o in tail
     ]
-    header = (
-        "ply\nformat binary_little_endian 1.0\nelement vertex %d\n"
-        "property float x\nproperty float y\nproperty float z\nend_header\n"
-    ) % len(model)
-    raw = header.encode("ascii") + model.astype("<f4").tobytes()
+    raw = encode_map(model)
     meta = dict(
         method="fast_lio_icp",
         frame="floor",

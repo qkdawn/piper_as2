@@ -4,7 +4,7 @@
 
 ## 准备环境
 
-1. 按 [WebRTC 安装步骤](../readme.md)创建 `.venv-webrtc`，按 [DDS 和前端资源说明](as2-sensors/README.md)准备 `.venv-dds310` 和网页依赖。仅执行安装步骤即可。
+1. 按 [WebRTC 安装步骤](../readme.md)创建 `.venv-webrtc`，按 [DDS 和前端资源说明](as2-sensors/README.md)准备 `.venv-dds310` 和网页依赖。本地建图与完整回归还需执行 `python script/setup-pcl.py`。Windows 需要 MSVC C++17 工具链和支持 AVX 的处理器，脚本在项目缓存中准备 PCL 1.15.1 并编译扩展。其他平台先安装 PCL 开发包和 pkg-config。
 2. 使用下列命令准备独立 MuJoCo 环境。
 3. 按需准备本地 Chrome 和 Playwright（`npm install --prefix .cache/ui-test playwright-core@1.66.0`），或按 [ROS 2 离线复现](ros2-offline.md)配置 AS2-ROS2。
 
@@ -55,7 +55,7 @@ $py = '.\.venv-dds310\Scripts\python.exe'
 
 | 场景 | 观察结果 |
 | --- | --- |
-| 总览与回放 | 未连接时显示模型预览。检查可否从总览进入回放并返回。 |
+| 总览与数据中心 | 未连接时显示模型预览。打开已有资源可预览、回放，页面切换后能返回列表。 |
 | 物理仿真 | 加载模型、单步、暂停、重置、停止。暂停时仿真时间不变，重置后实例更换，停止后读数失效。 |
 | 历史回放 | 切换录包、拖动时间轴并逐帧检查。点云与帧号一致，能区分设备时间、到达时间与 IMU 覆盖。 |
 | [仿真导航](simulation-navigation.md) | 选点、预览、执行、暂停与恢复，检查预览时位置不变和绕障后的轨迹。 |
@@ -65,6 +65,8 @@ $py = '.\.venv-dds310\Scripts\python.exe'
 ## 复现实测数据分析
 
 以下命令依赖本地保存的原始样本。先定义上文的 `$py`，将输出放在空的临时目录中。示例假定历史输入保留在 `.cache`，路径可按实际位置替换。实验结论和局限见[开发进度](development-progress.md)。
+
+重构建图时，用相同录包、分辨率和连续帧区间对照栅格像素、轨迹及点云字节。PCL 地面法向量重复归一化可能改变体素边界附近的分组，仅比较配准残差会漏掉这类差异。核对录包时序时保留分片和写入顺序，按到达时间重排会掩盖时钟回退。
 
 ### 近静止样本
 

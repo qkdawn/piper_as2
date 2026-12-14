@@ -23,37 +23,48 @@
 .platform :is(.control-card+.control-card){margin-top:14px}
 .platform-head .primary-action{margin-left:auto;border-radius:8px;background:var(--brand);padding:8px 15px;color:white;font-weight:500}
 .primary-action:hover{background:#1648b5}
-.offline-flag{color:#345f97;background:#e3edf9;padding:3px 9px;font-size:12px;border-radius:6px}
-.offline-note{padding:20px}
 .platform.controls-page .keyboard{min-width:630px}
+.platform .main:has(> #live-camera){display:grid;grid-template-columns:minmax(0,1fr);gap:14px;align-items:stretch}
+.platform .main:has(> #live-camera)>.control-card{margin:0;min-width:0;padding:clamp(14px,1.3vw,20px)}
+#live-camera{display:grid;grid-template-columns:minmax(0,1fr);align-content:center}
+/* Size live video from the canvas itself. Only the empty preview needs a preset ratio. */
+#live-camera .camera-preview{aspect-ratio:auto;max-height:none;margin-top:10px;background:transparent}
+#live-camera canvas{display:block;width:100%;height:auto}
+#camera-placeholder{display:grid;place-items:center;aspect-ratio:16/9;background:#172337;color:#71859f}
+#live-camera .pill{align-items:center;padding:4px 9px;font-weight:500;margin-left:auto}
+#camera-toggle{border:1px solid #d4deea;border-radius:7px;background:#fff;color:#385572;font-size:13px;min-height:30px;padding:4px 10px;cursor:pointer}
+#camera-toggle:hover{background:#f0f5ff;color:#194db4}
+#camera-status[data-state="stale"]{color:#92400e;background:#fff1d9}
+#live-camera:has(#camera-status[data-state="stale"]) .camera-preview{outline:2px solid #d59224;outline-offset:-2px}
+#camera-status[data-state="online"]::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;margin-right:6px}
+@media(min-width:960px){
+ .platform .main:has(> #live-camera){grid-template-columns:minmax(0,1fr) minmax(0,1.08fr)}
+ .platform .main>#live{grid-column:1}
+ .platform .main>#live-camera{grid-column:2}
+}
 .platform .control-card .keyboard-key{font-family:inherit}
 .platform .pointcloud-viewer{height:calc(100dvh - 100px);min-height:425px}
-.platform .offlineOnly#snapshot{display:none}
-.platform:is(.overview,.replay) #snapshot{display:inline-block}
 .platform .rpy{font-size:13px;padding:11px 5px}
 .platform .views{justify-content:center}
 .platform #twin #poseTitle{font-size:16px}
 .platform #twin:not(.expanded) .bar{gap:5px;padding:11px 14px;min-height:54px}
-.platform #twin:not(.expanded) #snapshot{font-size:12px}
 .platform .bar h2{font-weight:600}
 .overview-grid{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(238px,1fr);gap:16px}
 .overview #twin:not(.expanded){height:100%}
 .overview #twin:not(.expanded) #robot{height:clamp(320px,32vw,465px);flex:1 0 auto}
 .overview .model-card .views{padding:12px 10px;gap:9px}
 .overview #twin .views :is(button,select){font-size:13px;padding:5px 12px}
-.overview .summary-stack{display:grid;gap:14px;grid-template-rows:auto 1fr;min-width:0}
-.overview :is(.snapshot-card,.recent){padding:0 18px 12px}
-.overview .summary-stack .bar{padding:15px 0 12px}
+.overview :is(.device-card,.recent){padding:0 18px 12px}
 .overview h2{font-size:16px}
-.overview .charge{display:flex;align-items:baseline;gap:10px;line-height:1.3;color:var(--muted)}
-.charge #soc{color:var(--ink);font-size:30px;letter-spacing:-.7px}
-#batteryMeter{display:block;width:100%;height:7px;appearance:none;border:none;margin:9px 0 15px}
-#batteryMeter[hidden]{display:none}
-#batteryMeter::-webkit-meter-bar{background:#e5eef6;border:none;border-radius:7px;height:7px}
-#batteryMeter::-webkit-meter-optimum-value{background:#129978;border-radius:7px}
-.snapshot-card dl{padding:0;margin:0}
-.snapshot-card dl div,#legGrid div div{display:flex;justify-content:space-between;color:var(--muted);padding:5px 0;font-size:13px}
-.snapshot-card dd,#legGrid span{font-weight:600;color:var(--ink);margin:0}
+.device-card .drive-link{display:block;text-align:center;background:var(--brand);color:white;font-weight:600;border-radius:8px;margin:14px 0 4px;padding:9px}
+.device-card .drive-link:hover{background:#184cba}
+.device-card #connection{font-weight:600;color:var(--muted)}
+.device-card #connection.online{color:#0d795e}
+.device-card #connection:before{content:"";display:inline-block;border-radius:50%;width:7px;height:7px;background:currentColor;margin:0 6px 1px 0}
+.overview #jointCount:empty{display:none}
+.device-card dl{padding:0;margin:0}
+.device-card dl div,#legGrid div div{display:flex;justify-content:space-between;color:var(--muted);padding:5px 0;font-size:13px}
+.device-card dd,#legGrid span{font-weight:600;color:var(--ink);margin:0}
 .recent .bar a{font-size:13px;color:var(--brand)}
 #recentList{color:var(--muted)}
 #recentList a{display:flex;align-items:center;color:var(--ink);font-size:14px;gap:8px;padding:13px 0;border-top:1px solid #e9eef5;font-weight:500}
@@ -70,6 +81,17 @@
 .sensors-page .sub:has(#origin:empty):has(#note:empty){display:none}
 .sensors-page #link:empty,.sensors-page.replay #link{display:none}
 .sensors-page .player{margin:0;padding:11px 14px}
+.replayViews{display:flex;align-items:center;gap:3px;border-radius:10px;padding:3px;background:#e1e9f4;margin-left:10px}
+.replayViews button{display:flex;align-items:center;justify-content:center;gap:7px;background:transparent;border:0;color:var(--muted);font-size:13px;font-weight:600;padding:8px 14px;white-space:nowrap}
+.replayViews button:hover{color:var(--brand)}
+.replayViews button[aria-pressed=true]{background:white;color:var(--brand);box-shadow:0 1px 4px #1e487624}
+.replayViews svg{width:17px;height:17px;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round;fill:none}
+.sensors-page.replay .platform-head>.right{display:none}
+.sensors-page #recordingPanel[hidden],.sensors-page #walkPanel[hidden]{display:none}
+@media(max-width:490px){
+  .replayViews{margin-left:auto}
+  .replayViews button{font-size:12px;padding:7px 9px;gap:5px}
+}
 .timing:not([hidden]){display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;border-top:1px solid #e2eaf3;margin-top:10px;padding-top:10px;font-size:13px}
 .timing select{max-width:100%;margin-left:auto;min-width:0}
 .timing small{width:100%}
@@ -97,7 +119,6 @@
 .sensors-page .kpis section small{overflow-wrap:anywhere}
 @media(min-width:801px) and (max-width:1100px){
  .sensors-page .grid{grid-template-columns:minmax(0,1fr) 328px}
- .sensors-page #twin:not(.expanded) #snapshot{max-width:142px}
  .sensors-page .kpis section{padding:9px}
  .sensors-page .kpis small{font-size:11px}
  .sensors-page .bar .right{gap:5px}
@@ -120,10 +141,9 @@
 }
 @media(max-width:735px){
  .rail{display:block}.rail .platform-logo{display:none}
- .rail nav{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}
+ .rail nav{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}
  .rail nav a{justify-content:center;font-size:12px;padding:6px 2px}
  .platform .overview-grid,.sensors-page .grid{grid-template-columns:1fr}
- .overview .summary-stack{grid-template-columns:1fr 1fr;grid-template-rows:auto}
  .overview #twin:not(.expanded) #robot{height:clamp(260px,68vw,348px)}
  .sensors-page .kpis{gap:4px;grid-template-columns:repeat(5,minmax(0,1fr))}
  .sensors-page .kpis section{padding:6px 2px;font-size:11px;border-radius:8px;text-align:center}
@@ -131,18 +151,12 @@
  .sensors-page .kpis small{font-size:10px;display:block;min-height:29px}
  #legGrid{grid-template-columns:1fr 1fr;row-gap:16px}
  .sensors-page .platform-head{flex-wrap:wrap}
- .platform .overview-grid,.overview .summary-stack{gap:10px}
+ .platform .overview-grid{gap:10px}
  .platform .workspace{padding:0 10px 24px}
 }
-.platform .rail a[aria-disabled="true"]{opacity:.48;cursor:not-allowed}
 @media(max-width:490px){
- .overview :is(.snapshot-card,.recent){padding:0 10px 10px}
- .overview .summary-stack .bar{gap:3px;align-items:baseline}
- .summary-stack h2{font-size:14px}
- .summary-stack :is(small,.bar a){font-size:11px}
- .snapshot-card dl div,#recentList a{font-size:12px}
- .snapshot-card .charge{gap:4px;font-size:11px}
- .charge #soc{font-size:24px}
+ .overview :is(.device-card,.recent){padding:0 10px 10px}
+ .device-card dl div,#recentList a{font-size:12px}
  .sensors-page .platform-head .right{margin-left:0;width:100%}
  .sensors-page .rpy,.overview .rpy{font-size:11px}
  .sensors-page .player{padding:8px}

@@ -165,7 +165,8 @@ def main():
         command = ['ros2','bag','record','--qos-profile-overrides-path',HERE/'sensors.yaml',
                    '-o',bag]+TOPICS
     if mode in ('paced', 'body'):
-        command = [sys.executable, '-B', HERE/'paced.py', bag, mode]
+        python = Path.home() / 'as2_platform/bag-venv/bin/python'
+        command = [python if python.is_file() else sys.executable, '-B', HERE/'paced.py', bag, mode]
     if mode in ('lio-idle','replay'):
         # Foxy injects a conflicting legacy selector with ROS_LOCALHOST_ONLY=1.
         # Restrict DDS to loopback explicitly instead, using only 127.0.0.1 discovery.

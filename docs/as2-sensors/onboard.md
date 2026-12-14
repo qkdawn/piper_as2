@@ -72,7 +72,19 @@ $tool = 'script/deploy-as2.py'
 
 本轮 Orin 的 eth0 经 DHCP 获得 192.168.3.4，原 192.168.123.18 不可达。电脑直连网卡临时使用 192.168.3.99 和 192.168.123.99。使用原主机密钥校验新地址，现场通过 sudo 在 Orin eth0 临时增加 192.168.123.18/24。两个现有地址均保留，重启后需重新核实。未持久化网络设置。只选 eth0 实测无 IMU，指定主控同网段地址后恢复。改动只影响本项目进程。
 
-采集由 script/deploy-as2.py 调用。原 record 保留原始全帧订阅。paced --seconds 45 持续读取 IMU，按负载接收部分完整扫描，保留 CDR 与基于单调时钟的到达时间。每次收到扫描退出点云订阅，下一次至少等 55 ms，并限制订阅建立间隔至少 200 ms。IMU 累计落后达到 80 ms 时暂缓下一帧。队列最多 256 条，独立写盘线程每 5 帧点云提交一次。不能用于要求 10 Hz 全帧的场景。若另有客户端同时订阅原始点云，限流可能失效。
+全帧 `record` 直接调用 `ros2 bag record`。仅在使用新版 `paced`、`body` 或对应触发模式时，需要在机载 Foxy 环境中一次性准备独立的 rosbags 依赖。部署脚本不会自动安装它。以下步骤尚未在 Orin 验证。
+
+```bash
+cd ~/as2_platform
+source /opt/ros/foxy/setup.bash
+source ~/cyclonedds_ws/install/local_setup.bash
+source ~/unitree_ros2/cyclonedds_ws/install/local_setup.bash
+python3 -m venv --system-site-packages bag-venv
+bag-venv/bin/python -m pip install 'rosbags==0.9.23'
+PYTHONPATH="current:$PYTHONPATH" bag-venv/bin/python -c 'import rclpy, paced; paced.type_store(True)'
+```
+
+采集由 script/deploy-as2.py 调用。原 record 保留原始全帧订阅。paced --seconds 45 持续读取 IMU，按负载接收部分完整扫描，保留 CDR 与基于单调时钟的到达时间。每次收到扫描退出点云订阅，下一次至少等 55 ms，并限制订阅建立间隔至少 200 ms。IMU 累计落后达到 80 ms 时暂缓下一帧。队列最多 256 条，独立线程用 rosbags 写入，正常关闭后检查必需话题计数。强制终止可能留下不完整录包。不能用于要求 10 Hz 全帧的场景。若另有客户端同时订阅原始点云，限流可能失效。
 
 arm 只准备一次 120 秒录制。SSH 心跳已建立且提示 ARMED 后，连续超过 4 秒没有心跳就启动采集。断线、关闭终端等均可能触发。等待约 4 分钟未断则过期。脱离 SSH 运行，设备需持续供电。每次使用前检查直连、空间、日志和操作现场。无任何运动命令。重新连接后从返回的 logs/link-*.out 确认包名、计数和状态。
 

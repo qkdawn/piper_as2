@@ -20,5 +20,7 @@ credentials.json
 .venv-dds*/
 .venv-webrtc/
 sensor-recordings/
+sensor-maps/
 .venv-sim/
 docs/AS2-development-handbook.html
+as2-data/

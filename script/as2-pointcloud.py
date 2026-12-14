@@ -4,7 +4,7 @@
 import argparse
 from dataclasses import dataclass
 from http.client import HTTPConnection, HTTPException
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 import json
 from pathlib import Path
 import socket
@@ -14,10 +14,10 @@ from time import monotonic, sleep
 from urllib.parse import quote, urlsplit
 from xml.sax.saxutils import quoteattr
 
-import numpy as np
-
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
+import three_assets
+from local_http import LocalHTTP
 from as2_camera import CAMERA_FRAME, CAMERA_PORT
 from as2_control import ACTIONS, JOGS
 from as2_page import (
@@ -95,72 +95,53 @@ class CloudServer(ThreadingHTTPServer):
         self.stopping = Event()
 
 
-class CloudHandler(BaseHTTPRequestHandler):
+class CloudHandler(LocalHTTP):
+    request_timeout = 5
     protocol_version = "HTTP/1.1"
 
     def log_message(self, *args):
         pass
 
-    def setup(self):
-        super().setup()
-        self.connection.settimeout(5)
-
-    def reply(self, status, body=b"", content_type=None, headers=None):
-        self.send_response(status)
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        if self.close_connection:
-            self.send_header("Connection", "close")
-        if status not in {204, 304}:
-            self.send_header("Content-Length", str(len(body)))
-        if content_type:
-            self.send_header("Content-Type", content_type)
-        for name, value in (headers or {}).items():
-            self.send_header(name, value)
-        self.end_headers()
-        if body:
-            self.wfile.write(body)
-
-    def valid_host(self):
-        host = self.headers.get("Host")
-        port = self.server.server_port
-        return host in {f"127.0.0.1:{port}", f"localhost:{port}"}
+    def send_data(self, status, body=b"", content_type=None, headers=None):
+        self.reply(status, content_type, body, headers)
 
     def json_error(self, status, message, headers=None):
-        self.reply(status, json.dumps({"error": message}, ensure_ascii=False).encode(),
+        self.send_data(status, json.dumps({"error": message}, ensure_ascii=False).encode(),
                    "application/json; charset=utf-8", headers)
 
     def do_GET(self):
         if not self.valid_host():
-            self.reply(403)
+            self.send_data(403)
             return
 
         path = urlsplit(self.path).path
         try:
             if path in {"/", PAGE, POINTCLOUD_PAGE, CAMERA_PAGE}:
-                self.reply(200, render_page(path, dashboard=True), HTML, PAGE_HEADERS)
+                self.send_data(200, render_page(path, dashboard=True), HTML, PAGE_HEADERS)
             elif path in ASSETS:
                 name, content_type = ASSETS[path]
-                self.reply(200, (WEB_DIR / name).read_bytes(), content_type)
+                self.send_data(200, (WEB_DIR / name).read_bytes(), content_type)
             elif path == POINTCLOUD_VIEWER:
-                self.reply(200, (WEB / "index.html").read_bytes(), HTML)
+                self.send_data(200, (WEB / "index.html").read_bytes(), HTML)
+            elif path in three_assets.MODULES:
+                self.send_data(200, three_assets.module(path), JAVASCRIPT)
             elif path == "/viewer.js":
-                self.reply(200, (WEB / "viewer.js").read_bytes(), JAVASCRIPT)
+                self.send_data(200, (WEB / "viewer.js").read_bytes(), JAVASCRIPT)
             elif path == "/cloud":
                 self.send_cloud()
             elif path in {"/api/status", CAMERA_FRAME}:
                 self.forward_api(path)
             elif path == "/favicon.ico":
-                self.reply(204)
+                self.send_data(204)
             else:
-                self.reply(404)
+                self.send_data(404)
         except (BrokenPipeError, ConnectionResetError, TimeoutError):
             pass
 
     def do_POST(self):
         self.close_connection = True
         try:
-            if not self.valid_host() or self.headers.get("Origin") != "http://" + self.headers["Host"]:
+            if not self.valid_origin():
                 self.json_error(403, "控制请求必须来自机械狗页面")
             elif self.path not in CONTROL_POST_ROUTES:
                 self.json_error(404, "未知动作指令")
@@ -204,18 +185,18 @@ class CloudHandler(BaseHTTPRequestHandler):
             return
         finally:
             upstream.close()
-        self.reply(response.status, result, response.getheader("Content-Type"), response_headers)
+        self.send_data(response.status, result, response.getheader("Content-Type"), response_headers)
 
     def send_cloud(self):
         frame = self.server.latest
         headers = {"X-Cloud-Topic": quote(self.server.topic)}
         if frame is None:
-            self.reply(204, headers={**headers, "X-Cloud-State": "waiting"})
+            self.send_data(204, headers={**headers, "X-Cloud-State": "waiting"})
             return
 
         age = monotonic() - frame.received_at
         if age >= STALE_SECONDS:
-            self.reply(204, headers={**headers, "X-Cloud-State": "stale"})
+            self.send_data(204, headers={**headers, "X-Cloud-State": "stale"})
             return
 
         tag = f'"{frame.sequence}"'
@@ -226,9 +207,9 @@ class CloudHandler(BaseHTTPRequestHandler):
             "X-Cloud-Frame": quote(frame.coordinate_frame),
         })
         if self.headers.get("If-None-Match") == tag:
-            self.reply(304, headers=headers)
+            self.send_data(304, headers=headers)
         else:
-            self.reply(200, frame.payload, "application/octet-stream", headers)
+            self.send_data(200, frame.payload, "application/octet-stream", headers)
 
 
 def receive_clouds(reader, server, max_points):

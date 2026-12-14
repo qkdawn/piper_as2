@@ -1,5 +1,6 @@
 import * as T from './three.module.min.js'
 import {viewport} from './scene.js'
+import {orbit} from './orbit.js'
 
 const el=id=>document.getElementById(id)
 export const jointName=i=>['右前','左前','右后','左后'][Math.floor(i/3)]+' · '+['髋','大腿','小腿'][i%3]
@@ -61,7 +62,13 @@ export function assemble(links,buffer){
   return {root,drives,feet,pose,fit}
 }
 
-function floor(scene){
+export async function loadRig(){
+  const [info,model]=await Promise.all([fetch('/as2/rig.json'),fetch('/as2/model.bin')])
+  if(!info.ok||!model.ok)throw Error('AS2 模型资源不可用')
+  return assemble((await info.json()).links,await model.arrayBuffer())
+}
+
+export function floor(scene){
   const grid=new T.GridHelper(4,40,0xb0c4d6,0xcbdbe8)
   grid.rotation.x=Math.PI/2
   grid.material.transparent=true;grid.material.opacity=.56
@@ -95,7 +102,7 @@ function floor(scene){
   }
 }
 
-export function body({physical=false}={}){
+export function body({physical=false,previewJoints=null}={}){
   const {dom,scene,camera,draw,renderer}=viewport('robot',[.65,-1,.38],0xecf3fa)
   const surface=renderer.domElement, plane=floor(scene)
   scene.fog=new T.FogExp2(0xecf3fa,.22)
@@ -104,20 +111,21 @@ export function body({physical=false}={}){
   scene.add(key,rim,new T.HemisphereLight(0xffffff,0xaabbd5,1.8))
   const msg=el('robotMsg'),views=el('viewpoint'),markers=el('markers')
   const presets=[[ -.99,.34 ],[0,.04],[-Math.PI/2,.04],[-Math.PI/2,Math.PI/2-.001]]
-  let az,tilt,drag,rig,angles,q,position,zoom=1,focusZ=-.08,chosen=-1,failed=false,show=false
+  let rig,angles,q,position,focusZ=-.08,chosen=-1,failed=false,show=false
+  const orbitView=orbit(surface,view,presets[0],[1/3.8,1/.42],[-1.52,1.57])
   const dots=[],ray=new T.Raycaster()
   function view(){
     const aspect=dom.clientWidth/Math.max(dom.clientHeight,1)
     const target=new T.Vector3(0,0,focusZ)
-    const direction=new T.Vector3(Math.cos(az)*Math.cos(tilt),Math.sin(az)*Math.cos(tilt),Math.sin(tilt))
+    const direction=orbitView.eye.position.clone().normalize()
     camera.position.copy(target).add(direction)
     camera.lookAt(target)
-    const r=(physical?Math.max(1.6,1.28/Math.max(.35,aspect)):(rig?.fit(camera,target,Math.max(.1,aspect))||1))/zoom
+    const r=(physical?Math.max(1.6,1.28/Math.max(.35,aspect)):(rig?.fit(camera,target,Math.max(.1,aspect))||1))*orbitView.controls.getDistance()
     camera.position.copy(target).addScaledVector(direction,r)
     draw()
   }
   function preset(i){
-    views.selectedIndex=i;[az,tilt]=presets[i];zoom=1;view()
+    views.selectedIndex=i;orbitView.reset(presets[i]);view()
   }
   views.onchange=()=>preset(views.selectedIndex)
   el('homeView').onclick=()=>preset(0)
@@ -130,14 +138,6 @@ export function body({physical=false}={}){
   }
   el('enlarge').onclick=()=>expand(!el('twin').classList.contains('expanded'))
   document.addEventListener('keydown',e=>{if(e.key==='Escape')expand(false)})
-  surface.onwheel=e=>{
-    e.preventDefault()
-    zoom=T.MathUtils.clamp(zoom*Math.exp(-e.deltaY*.001),.42,3.8);view()
-  }
-  surface.onpointerdown=e=>{
-    surface.setPointerCapture(e.pointerId);drag=[e.clientX,e.clientY]
-  }
-  surface.onlostpointercapture=surface.onpointerup=()=>{drag=null}
   function highlight(i){
     chosen=angles?i:-1
     dots.forEach((d,n)=>{
@@ -148,11 +148,8 @@ export function body({physical=false}={}){
     el('jointDetail').textContent=chosen<0?'':jointName(chosen)+'　'+(angles[chosen]*180/Math.PI).toFixed(1)+'°'
   }
   surface.onpointermove=e=>{
-    if(drag){
-      az-=(e.clientX-drag[0])*.009
-      tilt=T.MathUtils.clamp(tilt+(e.clientY-drag[1])*.009,-1.52,1.569)
-      drag=[e.clientX,e.clientY];views.selectedIndex=4;view()
-    }else if(show&&angles&&rig){
+    if(e.buttons)views.selectedIndex=4
+    else if(show&&angles&&rig){
       ray.setFromCamera(new T.Vector2(2*e.offsetX/dom.clientWidth-1,1-2*e.offsetY/dom.clientHeight),camera)
       const i=dots.indexOf(ray.intersectObjects(dots,false)[0]?.object)
       if(i!==chosen){highlight(i);draw()}
@@ -164,22 +161,18 @@ export function body({physical=false}={}){
   }
   function apply(){
     if(!rig||failed)return
-    rig.pose(q,angles,position)
-    const z=plane(rig.feet,angles,position)
+    const pose=angles||previewJoints
+    rig.pose(q,pose,position)
+    const z=plane(rig.feet,pose,position)
     focusZ=physical ? .31 : (z+.125)*.5
     highlight(chosen)
-    msg.textContent=!q&&!angles?'等待机身姿态和关节数据':''
-    el('jointCount').textContent=angles?(q?'12 / 12 关节':'12 关节 · 姿态未知'):(q?'仅机身 · 缺关节数据':'')
+    msg.textContent=!q&&!pose?'等待机身姿态和关节数据':''
+    el('jointCount').textContent=angles?(q?'12 / 12 关节':'12 关节 · 姿态未知'):(q?(previewJoints?'关节示意':'仅机身 · 缺关节数据'):'')
     markers.disabled=!angles
     view()
   }
-  async function load(path,json=false){
-    const res=await fetch(path)
-    if(!res.ok)throw Error(path)
-    return json?res.json():res.arrayBuffer()
-  }
-  Promise.all([load('/as2/rig.json',true),load('/as2/model.bin')]).then(([config,data])=>{
-    rig=assemble(config.links,data)
+  loadRig().then(model=>{
+    rig=model
     scene.add(rig.root)
     const sphere=new T.SphereGeometry(.011,16,10)
     for(const {node} of rig.drives){

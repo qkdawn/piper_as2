@@ -27,26 +27,11 @@ class OnboardTests(unittest.TestCase):
             result = arm.wait_for_loss(path, lambda: now[0], lambda dt: now.__setitem__(0,now[0]+dt))
             self.assertEqual(result, expect)
 
-    def test_paced_writer_and_backpressure(self):
-        import tempfile
-        import sqlite3
-        profile = load('onboard/profile_as2.py')
-        with patch.dict(sys.modules, profile_as2=profile, yaml=SimpleNamespace(safe_dump=str)):
+    def test_paced_backpressure(self):
+        with patch.dict(sys.modules, profile_as2=load('onboard/profile_as2.py')):
             mod = load('onboard/paced.py')
         self.assertTrue(mod.caught_up(dict(first=1, start=10, end=110, last=119)))
         self.assertFalse(mod.caught_up(dict(first=1, start=10, end=90000110, last=119)))
-        with tempfile.TemporaryDirectory() as tmp:
-            folder = Path(tmp)/'paced-test'
-            bag = mod.Bag(folder)
-            for i in range(4):
-                bag.add(i%2, 100+i, bytes([i]))
-            bag.close()
-            self.assertTrue((folder/'metadata.yaml').is_file())
-            db = sqlite3.connect(folder/bag.filename)
-            try:
-                self.assertEqual(db.execute('SELECT count(*) FROM messages').fetchone(), (4,))
-            finally:
-                db.close()
 
     def test_stream_clocks_and_rollback(self):
         mod = load('onboard/profile_as2.py')

@@ -1,11 +1,16 @@
-.experiment{display:grid;grid-template-columns:minmax(0,1fr) clamp(290px,28vw,375px);gap:16px}
-.experiment section{min-width:0;overflow:hidden;display:flex;flex-direction:column}
-.experiment #twin{flex:1}
-.physics #twin:not(.expanded) #robot{height:clamp(360px,50vh,690px);flex:1 0 auto}
-.experiment #angles{justify-content:center;color:#53677f;font-family:Consolas,monospace}
+/* MuJoCo keeps its own process and telemetry, sharing the experiment layout. */
+.physics .platform-head .primary-action{display:none}
+.experiment{display:grid;grid-template-columns:minmax(0,1fr) var(--side);height:calc(100dvh - 113px);min-height:490px}
+.platform.physics .experiment section{min-width:0;display:flex;flex-direction:column;border-radius:0;box-shadow:none;border:none;overflow:auto;scrollbar-width:thin}
+.platform.physics .experiment .instrument{border-left:1px solid var(--edge)}
+.experiment #twin{flex:1;min-height:0}
+.physics #twin:not(.expanded) #robot{height:auto;min-height:212px;flex:1}
+.physics #twin:not(.expanded) .bar{min-height:46px;padding:7px var(--pad);border-bottom:1px solid var(--edge)}
+.physics #twin:not(.expanded) .views{padding:8px var(--pad)}
+.experiment #angles{justify-content:center;color:var(--muted);font-size:12px;min-height:34px;display:flex;align-items:center}
 .experiment #mode{font-weight:600;color:#1853a6}
-.experiment .transport{display:flex;align-items:center;gap:8px;border-top:1px solid #e1e9f1;padding:16px;flex-wrap:wrap}
-.experiment .transport button{padding:7px 13px;min-height:38px;font-weight:500}
+.experiment .transport{display:flex;align-items:center;gap:7px;border-top:1px solid var(--edge);padding:12px var(--pad);flex-wrap:wrap}
+.experiment .transport button{padding:6px 10px;min-height:35px;font-size:13px;font-weight:500;border-radius:7px}
 .transport button[hidden]{display:none}
 .transport .go{border-color:#215bcc;background:#215bcc;color:white}
 .transport [data-op=stop]{margin-left:auto;color:#ac3535}
@@ -26,6 +31,24 @@
 .instrument :is(td,th){padding:8px 3px;text-align:right;font-size:13px}
 .instrument :is(td,th):first-child{text-align:left}
 .instrument .run-id{font-size:12px;padding-top:12px;margin-top:auto}
-#physicsNote{padding:14px 2px}
-@media(max-width:1030px){.experiment{grid-template-columns:1fr}.experiment .transport{padding:10px}.physics #twin:not(.expanded) #robot{height:clamp(300px,58vw,450px)}}
-@media(max-width:500px){.experiment .transport{gap:5px}.experiment .transport button{padding:6px 9px;font-size:13px}.experiment #angles{font-size:11px}.experiment .views{gap:5px}.experiment #twin:not(.expanded) #robot{height:280px}}
+
+#physicsNote:empty{display:none}
+#physicsNote.warn{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);z-index:3;background:white;border:1px solid #f3c6cb;box-shadow:0 3px 16px #32190a14;border-radius:7px;padding:10px 15px}
+.instrument .bar{padding:0}
+.instrument h2{font-size:16px;margin:0}
+.instrument .trace,.instrument .readings,.instrument .clockline{flex-shrink:0}
+@media(max-height:730px){
+  .instrument .bar{min-height:44px}
+  .instrument .clockline,.instrument .readings,.instrument .trace{padding:9px 0}
+  .instrument .trace canvas{height:60px}
+  .instrument :is(td,th){padding:6px 2px}
+}
+@media(max-width:700px){
+  .experiment{grid-template-columns:1fr;height:auto}
+  .experiment .transport{padding:10px;gap:5px}
+  .experiment .transport button{font-size:12px;padding:6px 8px}
+  .physics #twin:not(.expanded) #robot{height:clamp(300px,66vw,450px);flex:auto}
+  .experiment #angles{font-size:11px}
+  .experiment .views{gap:5px}
+  .platform.physics .experiment .instrument{border-top:1px solid var(--edge);border-left:0}
+}

@@ -24,6 +24,23 @@ class NavigationTests(unittest.TestCase):
             self.assertIsNone(runner.worker)
             self.assertEqual(runner.revision,0)
 
+    def test_manual_takeover_is_local_and_versioned(self):
+        with TemporaryDirectory() as folder:
+            m = MissionRunner(Path(folder))
+            m.worker = Mock()
+            m.frame = dict(phase="running")
+            m.run, m.watch = "current", "old"
+            req = dict(op="drive", vx=.5, vy=0, wz=0, down=False, gait="trot",
+                       sent_ms=time.time()*1000, run="current", revision=0)
+            for bad in [dict(vx=float("nan")),dict(vx=1,vy=1),dict(down=True),dict(wz=3)]:
+                self.assertEqual(m.request({**req, **bad})[0],409)
+            m.worker.stdin.write.assert_not_called()
+            self.assertEqual(m.request(req),(200,{"revision":1}))
+            self.assertIsNone(m.watch)
+            packet = json.loads(m.worker.stdin.write.call_args.args[0])
+            self.assertEqual(packet["velocity"],[.5,0,0])
+            self.assertEqual(m.request(req)[0],409)
+
     def test_unknown_map_and_stale_run(self):
         with TemporaryDirectory() as folder:
             m = MissionRunner(Path(folder))

@@ -1,5 +1,6 @@
 """Read-only diagnostics for AS2 motion services and attitude samples."""
 
+from collections import deque
 from math import degrees, isfinite
 
 from unitree_webrtc_sdk.as2.robot_state.robot_state_client import RobotStateClient
@@ -57,3 +58,37 @@ def empty_sensor_frame(frame):
     return (isinstance(stamp, dict) and stamp.get("sec") == stamp.get("nanosec") == 0
             and vector(imu, "quaternion", 4) == (0, 0, 0, 0)
             and vector(imu, "accelerometer", 3) == (0, 0, 0))
+
+
+class SitStability:
+    """Recognise the observed AS2 seated hold, never grant movement authority."""
+
+    max_gap = .25
+
+    def __init__(self):
+        self.samples = deque(maxlen=64)
+
+    def reset(self):
+        self.samples.clear()
+
+    def observe(self, frame, angles, now):
+        # This AS2 publishes zero timestamps even on good frames. Use local
+        # monotonic time and require changing samples, not a repeated packet.
+        gyro = vector(frame.get("imu_state"), "gyroscope", 3)
+        velocity = vector(frame, "velocity", 3)
+        if (not angles or not gyro or not velocity or frame.get("error_code") != 0
+                or abs(angles[0]) > 10 or not -50 <= angles[1] <= -30
+                or max(map(abs, gyro)) > .05 or max(map(abs, velocity)) > .02):
+            self.reset()
+            return False
+        if self.samples and now - self.samples[-1][0] > self.max_gap:
+            self.reset()
+        self.samples.append((now, angles, gyro))
+        while now - self.samples[0][0] > 1.5:
+            self.samples.popleft()
+        if len(self.samples) < 12 or now - self.samples[0][0] < 1:
+            return False
+        first = self.samples[0][1]
+        return (any(sample[2] != gyro for sample in self.samples)
+                and all(abs((value - origin + 180) % 360 - 180) <= 1
+                        for _, rpy, _ in self.samples for value, origin in zip(rpy, first)))

@@ -5,9 +5,20 @@
 - [选型、通信边界与后续坐标系](architecture.md)
 - [Orin 机载部署、录包、FAST-LIO 回放和内存实测](onboard.md)
 - [测试口径、性能对照和故障记录](results.md)
+- [运动反馈中断实测与 DDS 控制链路设计](control-links.md)
 - [125 个 ROS 图名称和 DDS 发布者清单](topics.csv)
 - [转发配置及版本清单](../../deploy/zenoh/)
 - [逐项测试与证据索引](evidence.json)
+
+## 无线遥控时查看机身数据
+
+在采集中心选择「Zenoh Bridge」，勾选「仅机身状态」后连接。此选项只用于电脑托管的无线桥，限制上游订阅为 `rt/lf/lowstate` 和 `rt/lf/sportmodestate`。需要同时采集点云时取消勾选再连接。采集中心和真机控制页各自连接、断开，控制台启动时不自动连接设备。
+
+真机页在连接后通过本机采集中心的 `GET /lowstate` 读取同一台设备的 IMU 和前 12 个关节角度，来源显示「Zenoh 底层帧」。帧数是该次采集的计数。12/12 表示 12 个有效角度字段，不能据此推断电机健康状况。此接口仅提供当前托管无线桥的数据，来源不符、已取消订阅、离线或回放时返回空对象。
+
+收到有效桥接数据时，控制台会暂停重复的 WebRTC 底层订阅。连续 3 秒没有新数据时，控制台隐藏陈旧读数，待控制锁定、动作空闲、运动反馈稳定后恢复 WebRTC 底层订阅。运动控制、动作保护和视频仍使用 WebRTC，桥接数据没有控制权限。
+
+无线桥仍依赖机器狗到电脑的 DDS 路由和有效的发布端口。连接时 Windows 只检查现有路由，不自动修改网络设置。若缺少路由或设备重启后端口改变，请查阅下方无线部署步骤。
 
 ## Windows
 
@@ -65,7 +76,7 @@ $bag = (Get-ChildItem sensor-recordings -Directory | Sort-Object Name -Descendin
 .\.venv-dds310\Scripts\python.exe script/check-as2-bag.py $bag
 ```
 
-校验 SQLite、条数、反序列化、点云行宽和 CDR 汇总哈希。消息 header 时间原样保留，bag 时间为本机接收 Unix 纳秒。验证不了未到达的帧。输出为 rosbag2 SQLite3 和 metadata 版本 8，已用 rosbags 回读，未在目标 Foxy CLI 验证元数据兼容性。后续可在**断开机器人网络的独立环境**使用支持该格式的 `ros2 bag info <目录>` 和 `ros2 bag play <目录>`，仅回放已检查的传感器 bag。不要在真机域回放。网页提供[本地回放](http://127.0.0.1:8780/?replay=latest)，从已完成的本机 SQLite3 录包中按接收时间展示雷达点云和雷达 IMU。支持暂停、拖动进度、切换录包和倍速播放。网页只读，不向 DDS 发布消息。为控制内存，单个数据库最多 64 MiB，最多 20,000 条雷达消息。右侧数字孪生可以切换本机的机身快照，与雷达录包不同步。上传仍为预留入口。
+校验 SQLite、条数、反序列化、点云行宽和 CDR 汇总哈希。消息 header 时间原样保留，bag 时间为本机接收 Unix 纳秒。验证不了未到达的帧。输出为 rosbag2 SQLite3 和 metadata 版本 8，已用 rosbags 回读，未在目标 Foxy CLI 验证元数据兼容性。后续可在**断开机器人网络的独立环境**使用支持该格式的 `ros2 bag info <目录>` 和 `ros2 bag play <目录>`，仅回放已检查的传感器 bag。不要在真机域回放。网页提供[本地回放](http://127.0.0.1:8780/?replay=latest)，从已完成的本机 SQLite3 录包中按接收时间展示雷达点云和雷达 IMU。支持暂停、拖动进度、切换录包和倍速播放。网页只读，不向 DDS 发布消息。为控制内存，单个数据库最多 64 MiB，最多 20,000 条雷达消息。上传仍为预留入口。
 
 回滚时停止采集服务与独立桥，按需撤销临时主机路由。程序仅依赖项目内的 `.cache/zenoh`、`.cache/sdk2py`、`.cache/sensors/assets` 和 `.venv-dds310`。卸载可移走这些独立目录。保留采集数据、发现记录、个人 SSH 文件与原 WebRTC 环境。
 
@@ -86,4 +97,4 @@ $bag = (Get-ChildItem sensor-recordings -Directory | Sort-Object Name -Descendin
 
 模型按同版本 MJCF 的 jointpos 顺序将 LowState 前 12 路 motor_state.q 映射到右前、左前、右后、左后，每腿依次为髋、大腿、小腿。角度以弧度表示。优先用 LowState 自带的 wxyz 四元数，缺失时使用有效的 SportModeState 姿态。实时页面沿用约 350 ms 的查询周期。缺少完整有效角度时隐藏腿部，缺少有效姿态时提示朝向未知，两者都不可用时隐藏模型。显示用地面以最低足端估算，模型以机身为中心，不表示全局位置、实际地形或接触力。
 
-回放页的机身快照只来自 .cache/sensors 下指定的无线及有线采集报告，时间是各报告的结束时间。切换快照会一起更新关节表、机身位置和电量，雷达时间轴保持独立。放大后可以按 Esc 收起。启用关节点后悬停可查看关节名与角度。所有交互仅作用于本机画面。
+回放只读取所选录包。工作台的数字孪生和感知采集页的主画面放大后可以按 Esc 收起。启用关节点后悬停可查看关节名与角度。所有交互仅作用于本机画面。

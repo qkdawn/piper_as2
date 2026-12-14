@@ -1,19 +1,24 @@
 <div class="overview-grid">
 <section class="model-card">{twin}</section>
-<div class="summary-stack">
-<section class="snapshot-card">
-<div class="bar"><h2>机身快照</h2><small id="snapDate"></small></div>
-<div class="charge"><strong id="soc">—</strong><span id="voltage"></span></div>
-<meter id="batteryMeter" min="0" max="100" aria-label="快照电量" hidden></meter>
+
+<section class="device-card">
+<div class="bar"><h2>设备状态</h2><small id="connection">—</small></div>
 <dl>
-<div><dt>电池最高温</dt><dd id="bms">—</dd></div>
-<div><dt>主板最高温</dt><dd id="board">—</dd></div>
-<div><dt>位置 Z</dt><dd id="height">—</dd></div>
+<div><dt>设备地址</dt><dd id="address">—</dd></div>
+<div><dt>运动状态</dt><dd id="motionMode">—</dd></div>
+<div><dt>运动反馈</dt><dd id="feedback">—</dd></div>
 </dl>
+<h2 class="sensors-title">传感器</h2>
+<dl>
+<div><dt>横滚</dt><dd id="roll">—</dd></div>
+<div><dt>俯仰</dt><dd id="pitch">—</dd></div>
+<div><dt>偏航</dt><dd id="yaw">—</dd></div>
+<div><dt>关节反馈</dt><dd id="jointReading">—</dd></div>
+</dl>
+<a class="drive-link" href="/real">进入真机控制</a>
 </section>
-<section class="recent"><div class="bar"><h2>最近录制</h2><a href="{data_url}">{data_label} ↗</a></div>
+<section class="recent"><div class="bar"><h2>最近工作</h2><a href="{data_url}">{data_label}</a></div>
 <div id="recentList"></div></section>
 </div>
-</div>
-<section class="legs"><div class="bar"><h2>关节角度</h2><small>单位 °</small></div>
+<section class="legs" hidden><div class="bar"><h2>关节角度</h2><small>单位 °</small></div>
 <div id="legGrid"></div></section>

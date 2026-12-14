@@ -13,6 +13,7 @@ JAVASCRIPT = "text/javascript; charset=utf-8"
 ASSETS = {
     "/assets/as2.css": ("as2.css", "text/css; charset=utf-8"),
     "/assets/sidebar.css": ("sidebar.css", "text/css; charset=utf-8"),
+    "/assets/input.js": ("navigation/input.js", JAVASCRIPT),
     "/assets/as2.js": ("as2.js", JAVASCRIPT),
     "/assets/as2-camera.js": ("as2-camera.js", JAVASCRIPT),
 }
@@ -40,7 +41,7 @@ def render_page(path, *, dashboard=False):
         script = '<script defer src="/assets/as2-camera.js"></script>'
     else:
         content = (WEB_DIR / "control.html").read_text(encoding="utf-8")
-        script = '<script defer src="/assets/as2.js"></script>'
+        script = '<script defer src="/assets/input.js"></script><script defer src="/assets/as2.js"></script>'
     links = []
     for url, label in tabs:
         current = ' aria-current="page"' if url == active_url else ""

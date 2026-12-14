@@ -5,18 +5,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "web"))
-from sensors.collector import CLOUD, LASER_IMU, NORMAL, CACHE
+from sensors.collector import BENCH_PROFILES, CACHE
 from sensors.adapters import RTC
 from sensors.transport import interface_for
-
-GROUPS = {
-    "cloud": {CLOUD},
-    "imu": {LASER_IMU},
-    "pair": {CLOUD, LASER_IMU},
-    "motion": {CLOUD, LASER_IMU, "rt/lf/sportmodestate", "rt/lf/lowstate"},
-    "high": NORMAL | {"rt/lowstate", "rt/sportmodestate"},
-    "normal": NORMAL,
-}
 
 
 def stop(proc):
@@ -35,7 +26,7 @@ def main():
     p.add_argument("--robot", default="192.168.1.96")
     p.add_argument("--require-down")
     p.add_argument(
-        "--profiles", nargs="+", choices=list(GROUPS), default=["cloud", "imu", "pair", "motion", "high"]
+        "--profiles", nargs="+", choices=list(BENCH_PROFILES), default=["cloud", "imu", "pair", "motion", "high"]
     )
     p.add_argument("--seconds", type=int, default=310)
     p.add_argument(
@@ -57,7 +48,7 @@ def main():
     folder.mkdir()
     print(folder, flush=True)
     for profile in a.profiles:
-        if a.source == "rtc" and not GROUPS[profile].intersection(RTC):
+        if a.source == "rtc" and not BENCH_PROFILES[profile].intersection(RTC):
             print("Not supplied via WebRTC:", profile)
             continue
         with (folder / (profile + ".log")).open("ab") as log:
@@ -72,7 +63,7 @@ def main():
                         "--ip",
                         a.ip,
                         "--topics",
-                        *sorted(GROUPS[profile]),
+                        *sorted(BENCH_PROFILES[profile]),
                     ],
                     stdin=subprocess.PIPE,
                     stdout=log,

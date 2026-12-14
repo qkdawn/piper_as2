@@ -90,6 +90,19 @@ class Arena:
             self.contacts += int(d.ncon > 0)
         mj.mj_forward(self.model, d)
 
+    def manual_step(self, command):
+        """Roll back a colliding tick without losing the ROS clock or odometry."""
+        d = self.d
+        pos, odom, travel, contacts = d.qpos.copy(), self.odom.copy(), self.travel, self.contacts
+        self.step(command)
+        if self.contacts == contacts and not d.ncon:
+            return True
+        d.qpos[:] = pos
+        d.qvel[:] = d.ctrl[:] = d.qacc_warmstart[:] = 0.
+        self.odom[:], self.travel, self.contacts = odom, travel, contacts
+        mj.mj_forward(self.model, d)
+        return False
+
     def survey(self, waypoints):
         x, y, yaw = self.odom
         while waypoints:

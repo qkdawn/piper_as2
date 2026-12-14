@@ -17,7 +17,7 @@ from unitree_webrtc_connect import (
     AesKeyRejectedError, AesKeyRequiredError, LocalSignalingPortError, RobotBusyError,
     discover_ip_sn,
 )
-from unitree_webrtc_sdk import RobotConnection
+from as2_webrtc.lan import RobotConnection, local_address
 from unitree_webrtc_connect.multicast_scanner import FAMILY_GROUPS, MULTICAST_PORT, RECV_PORT
 from unitree_webrtc_sdk.as2.video.video_client import VideoClient
 
@@ -101,6 +101,8 @@ def check_signaling(ip):
 
 
 class Session:
+    prefer_control_lan = False
+
     def __init__(self):
         self.lock = Lock()
         self.conn = self.sport = self.camera = None
@@ -121,6 +123,13 @@ class Session:
         self.close()
         check_signaling(ip)
         conn = RobotConnection(ip=ip, method="LocalSTA", robot="As2", aes_key=key)
+        if self.prefer_control_lan:
+            conn.prefer_control_lan = True
+            try:
+                conn.control_source = local_address(ip, source)
+            except (ValueError, OSError):
+                if source:
+                    raise InputError("请核对真机控制使用的本机 IPv4。") from None
         try:
             conn.connect()
             if not conn.is_connected:
@@ -181,7 +190,7 @@ class WebRTCHandler(LocalHandler):
                 content=content,
                 script='<link rel="stylesheet" href="/webrtc.css"><script defer src="/webrtc.js"></script>',
             )
-            page = page.replace("机械狗控制", "WebRTC · 只读").replace("设备配置与测试", "AS2 真机连接")
+            page = page.replace("机械狗控制", "WebRTC").replace("设备配置与测试", "AS2 真机连接")
             return self.reply(200, HTML, page.encode())
         assets = {"/webrtc.js": ("webrtc.js", JAVASCRIPT), "/webrtc.css": ("webrtc.css", "text/css")}
         if self.path in ("/assets/sidebar.css", "/assets/as2.css"):
@@ -192,16 +201,13 @@ class WebRTCHandler(LocalHandler):
         self.json(404, {})
 
     def do_POST(self):
-        if not self.valid_host() or self.headers.get("Origin") != "http://" + self.headers["Host"]:
+        if not self.valid_origin():
             return self.json(403, {})
         if self.path not in ("/check", "/connect", "/disconnect", "/status", "/snapshot"):
             return self.json(404, {})
         session = self.server.session
         try:
-            size = int(self.headers.get("Content-Length", "0"))
-            if not 0 < size <= 512 or self.headers.get_content_type() != "application/json":
-                raise ValueError
-            payload = json.loads(self.rfile.read(size))
+            payload = self.json_body(512)
             if not isinstance(payload, dict) or not all(isinstance(v, str) for v in payload.values()):
                 raise ValueError
         except (ValueError, TimeoutError):
@@ -245,7 +251,6 @@ def main():
     # The transport uses requests for LAN signaling. Keep it off system proxies.
     os.environ["NO_PROXY"] = "*"
     with ThreadingHTTPServer(("127.0.0.1", port), WebRTCHandler) as server:
-        server.allowed_hosts = {f"127.0.0.1:{server.server_port}", f"localhost:{server.server_port}"}
         server.session = Session()
         print(f"AS2 LocalSTA: http://127.0.0.1:{server.server_port}/", flush=True)
         try:

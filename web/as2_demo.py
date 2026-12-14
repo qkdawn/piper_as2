@@ -4,7 +4,8 @@ import numpy as np
 
 class SimulatedSport:
     names = {0: "PASSIVE", 1: "STAND_DOWN", 2: "STAND_UP", 3: "NORMAL_WALK",
-             4: "SPORT_MODE", 5: "CLIMB_MODE", 13: "BASE_HEIGHT", 14: "POSE", 15: "EULER"}
+             4: "SPORT_MODE", 5: "CLIMB_MODE", 13: "BASE_HEIGHT", 14: "POSE", 15: "EULER",
+             23: "SIT"}
     modes = {"Damp": 0, "StandDown": 1, "StandUp": 2, "BalanceStand": 3,
              "RecoveryStand": 3, "BodyHeight": 13, "BodyPosition": 14, "Euler": 15}
 
@@ -13,6 +14,10 @@ class SimulatedSport:
 
     def SetTimeout(self, seconds):
         pass
+
+    def Sit(self, enter):
+        self.mode = 23 if enter else 3
+        return 0
 
     def GetState(self, result):
         result.update(fsm_name=self.names[self.mode], fsm_id=self.mode, process_state=0,

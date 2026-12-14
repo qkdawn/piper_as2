@@ -2,7 +2,6 @@
 import os
 os.environ["OPENBLAS_NUM_THREADS"] = "1"
 import argparse
-import hashlib
 import json
 from pathlib import Path
 
@@ -13,15 +12,11 @@ from scipy.signal import fftconvolve
 from scipy.spatial import cKDTree
 from refine_walk import Reader, messages, timestamps, scan_layout, CLOUD_TOPIC, cloud_xyz, voxel, register
 from walk import read_map
+from sensors.local_map import level_basis, read_reference_map
 
 
 def level_scan(points, accel):
-    z = accel / np.linalg.norm(accel)
-    y = np.cross(z, [1, 0, 0])
-    if np.linalg.norm(y) < .5:
-        raise ValueError("gravity axis")
-    y /= np.linalg.norm(y)
-    rotation = np.vstack([np.cross(y, z), y, z])
+    rotation = level_basis(accel / np.linalg.norm(accel), min_horizontal=.5)
     p = points @ rotation.T
     floor = p[(p[:, 2] > -.55) & (p[:, 2] < -.25), 2]
     if len(floor) < 80 or np.std(floor) > .065:
@@ -99,7 +94,7 @@ def cold_seed(model, tree, scan, accel):
 def solve(model, tree, scan, accel):
     pose, first, second = cold_seed(model, tree, scan, accel)
     score, deg = first[:2]
-    pose, rmse, overlap = register(scan, tree, pose, iterations=100)
+    pose, rmse, overlap = register(scan, model, pose, iterations=100)
     if overlap < .90 or rmse > .035:
         raise ValueError("weak match")
     # Probe local ambiguity without looking at the previous trajectory.
@@ -109,7 +104,7 @@ def solve(model, tree, scan, accel):
             initial = pose.copy()
             initial[axis, 3] += offset
             try:
-                other, error, support = register(scan, tree, initial, iterations=100)
+                other, error, support = register(scan, model, initial, iterations=100)
             except ValueError:
                 continue
             if support >= .90 and error <= .035:
@@ -122,10 +117,7 @@ def solve(model, tree, scan, accel):
 def run(bag, folder):
     grid = read_map(folder)
     meta = json.loads((folder/"trajectory.json").read_bytes())
-    raw = (folder/"map.ply").read_bytes()
-    if hashlib.sha256(raw).hexdigest() != meta["map_sha256"]:
-        raise ValueError("wrong reference")
-    model = np.frombuffer(raw.split(b"end_header\n", 1)[1], "<f4").reshape(-1, 3)
+    model = read_reference_map(folder, meta)
     tree = cKDTree(model)
     cutoff = meta["poses"][meta["map_scans"]-1]["stamp_ns"]
     scans, imu = [], []

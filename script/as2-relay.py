@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
 from sensors.collector import Capture, CACHE, NORMAL, load_peers
-from sensors.schema import root, ROBOT
+from sensors.schema import root, ROBOT, CLOUD
 from sensors.relay import LOCAL_XML, LOCAL_DOMAIN, Mirror, SENSORS
 
 
@@ -41,16 +41,30 @@ def run():
         RUST_LOG=os.environ.get("RUST_LOG", "info"),
     )
     peers = [] if args.wired else load_peers(args.trace)
+    # A newer, confirmed robot locator can supplement the last full ROS trace.
+    extra = CACHE / "body-peers.txt"
+    if (not args.wired and args.trace == CACHE / "jetson-current.txt" and extra.exists()
+            and extra.stat().st_mtime > args.trace.stat().st_mtime):
+        peers = sorted(set(peers + load_peers(extra)))
     topics = set(args.topics or NORMAL)
     if not topics <= SENSORS.intersection(ROBOT):
         p.error("Unsupported sensor")
     mirror = Mirror()
     stop = threading.Event()
+    pause_cloud = threading.Event()
     if args.supervised:
 
         def watch():
-            sys.stdin.buffer.read(1)
-            stop.set()
+            # A supervised session may narrow its startup whitelist, never extend it.
+            while True:
+                flag = sys.stdin.buffer.read(1)
+                if flag == b"0":
+                    pause_cloud.set()
+                elif flag == b"1":
+                    pause_cloud.clear()
+                else:
+                    stop.set()
+                    return
 
         threading.Thread(target=watch, daemon=True).start()
     with subprocess.Popen([str(exe), "-c", str(cfg)], env=env) as proc:
@@ -91,6 +105,12 @@ def run():
             while proc.poll() is None:
                 if stop.is_set():
                     return
+                if pause_cloud.is_set() == (CLOUD in capture.selected) and CLOUD in topics:
+                    capture.selected = topics - {CLOUD} if pause_cloud.is_set() else topics.copy()
+                    capture.last_poll = 0
+                    capture.metrics.pop(CLOUD, None)
+                    capture.clouds.pop(CLOUD, None)
+                    capture.resume_at = 0
                 capture.step()
                 now = time.perf_counter()
                 if now - last >= 1:

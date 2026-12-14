@@ -86,6 +86,9 @@ class Mission(Trial):
         self.auto = False
         self.saved_seed = False
         self.replans = 0
+        self.manual_until = 0.
+        self.gait = "trot"
+        self.down = False
         self.latest_ping = 0.
         self.costs = set()
         if not mapping:
@@ -130,7 +133,11 @@ class Mission(Trial):
 
     def advance(self, drive):
         a = self.plant
-        a.step(drive)
+        if self.phase == "manual":
+            if not a.manual_step(drive):
+                self.stop("paused" if self.goal else "ready", "已到障碍边界，请换方向")
+        else:
+            a.step(drive)
         if a.contacts:
             raise RuntimeError("simulation contact, reset required")
         self.iteration += 1
@@ -161,6 +168,7 @@ class Mission(Trial):
         self.sent = self.result = None
 
     def request_plan(self, goal, auto=False):
+        self.down = False
         self.stop("planning")
         self.auto, self.goal = auto, goal
         self.path_xy = []
@@ -181,6 +189,12 @@ class Mission(Trial):
         op = cmd["op"]
         if op == "ping":
             self.latest_ping = time.monotonic()
+        elif op == "drive":
+            self.stop("manual")
+            self.path_xy = []
+            self.gait, self.down = cmd["gait"], cmd["down"]
+            self.vel = tuple(cmd["velocity"])
+            self.manual_until = time.monotonic() + .42
         elif op in ("pause", "cancel"):
             self.stop("paused" if self.goal else "ready")
             if op == "cancel":
@@ -279,6 +293,7 @@ class Mission(Trial):
             self.history.append(p[:2])
         s = self.plant.d.sensordata
         out = dict(phase=self.phase, note=self.note, frame=self.iteration, t=round(self.plant.d.time,2),
+                   gait=self.gait, down=self.down, velocity=s[[0,1,5]].tolist(),
                    pose=p, truth=self.plant.d.qpos.tolist(), odom=self.plant.odom.tolist(),
                    speed=math.hypot(*s[:2]), yaw_rate=s[5], acceleration=s[6:9].tolist(),
                    scan=np.round(self.rays,3).tolist(), travel=self.plant.travel, tf=self.tf_pose,
@@ -320,6 +335,12 @@ class Mission(Trial):
                         publish_result(self.work, "survey.json", dict(summary, scene=SCENE,
                                        id=revision(self.work), scans=self.iteration, travel=self.plant.travel))
                         return True
+            elif self.phase == "manual":
+                if time.monotonic() > self.manual_until:
+                    self.vel = ZERO
+                drive = self.vel
+                if drive == ZERO and np.linalg.norm(self.plant.d.qvel) < .005:
+                    self.stop("paused" if self.goal else "ready")
             elif self.phase == "running" and self.iteration-self.received < 4:
                 drive = self.vel
             self.advance(drive)
@@ -329,7 +350,7 @@ class Mission(Trial):
                 rclpy.spin_once(self, timeout_sec=.003)
             if not self.mapping:
                 self.update()
-            if self.iteration%2==0 or self.dirty:
+            if not demo or self.iteration%2==0 or self.dirty:
                 layers = self.dirty
                 frame = self.report()
                 if demo:

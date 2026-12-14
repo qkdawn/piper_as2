@@ -1,3 +1,5 @@
+import {request} from './api.js'
+import {capture} from './capture.js'
 import {lidar} from './scene.js'
 import {body,jointName} from './twin.js'
 const el=id=>document.getElementById(id)
@@ -5,9 +7,15 @@ const txt=(id,v)=>{el(id).textContent=v}
 const fmt=(x,d=2)=>Number.isFinite(x)?x.toFixed(d):'—'
 const num=x=>Number.isFinite(x)?x.toLocaleString('en-US'):'—'
 const replay=new URLSearchParams(location.search).get('replay')
+const desk=replay?null:capture()
 let camera,cloud,model
-try{cloud=lidar()}catch{txt('cloudMsg','WebGL 暂不可用')}
-try{model=body()}catch{txt('robotMsg','WebGL 暂不可用')}
+function initCloud(){
+  try{cloud=lidar()}catch{txt('cloudMsg','WebGL 暂不可用')}
+}
+if(!replay){
+  initCloud()
+  try{model=body()}catch{txt('robotMsg','WebGL 暂不可用')}
+}
 let state={rows:[]},openTopic='',seen=0,inflight=false,imageURL='',revision=0,latestCloud,latestPic,notice='',polling=false
 const imu=[],track=[]
 let drawnTopic='',drawnAt=0
@@ -22,7 +30,7 @@ function clearCloud(message='等待真实 PointCloud2'){
   txt('cloudMsg',cloud?message:'WebGL 暂不可用')
 }
 async function refreshCloud(){
-  if(inflight||!latestCloud||!cloud)return
+  if(inflight||!latestCloud||!cloud||desk&&!desk.visible('cloud'))return
   if(replay&&seen===latestCloud.frames)return
   inflight=true
   const token=revision,path=replay?latestCloud.url:'/cloud?seen='+seen
@@ -52,7 +60,7 @@ function pauseCloud(){
   const age=(performance.now()-drawnAt)/1000
   const present=state.rows.some(r=>r.topic===drawnTopic&&r.selected&&r.present&&r.frames)
   if(!drawnTopic||state.status!=='live'||!present||age>3){
-    clearCloud('等待有效点云')
+    clearCloud(state.source?'等待有效点云':'点云未连接')
     return
   }
   if(latestCloud)revision++
@@ -62,14 +70,14 @@ function pauseCloud(){
 }
 el('density').onchange=()=>{seen=0;revision++;refreshCloud()}
 async function picture(){
-  if(camera||!latestPic)return
+  if(camera||!latestPic||!desk?.visible('camera'))return
   const token=revision
   camera=true
   try{
     const res=await fetch('/camera',{signal:AbortSignal.timeout(1400)})
     if(res.status!==200){el('video').hidden=true;return}
     const b=await res.blob()
-    if(token!==revision||!latestPic)return
+    if(token!==revision||!latestPic||!desk.visible('camera'))return
     if(imageURL)URL.revokeObjectURL(imageURL)
     imageURL=URL.createObjectURL(b)
     el('picture').src=imageURL
@@ -112,7 +120,7 @@ function displayRobot(find){
   const values=primary?.sample.imu_state
   txt('orientation',values?'四元数 wxyz　'+values.quaternion.map(x=>fmt(x,3)).join(' / ')+'\n角速度 rad/s　'+(values.gyroscope||[]).map(x=>fmt(x,3)).join(' / '):'四元数、角速度未收到')
   const motors=low?.sample?.motor_state
-  model?.(values?.quaternion,motors)
+  if(desk?.visible('robot'))model?.(values?.quaternion,motors)
   const mode=sport?.sample?.mode
   txt('mode',mode===0?'PASSIVE':mode===3?'NORMAL_WALK':mode===undefined?'FSM —':'FSM '+mode)
   const angles=values?.rpy
@@ -151,6 +159,7 @@ function quality(){
   txt('settings',JSON.stringify(a.settings||{},null,2))
   txt('runtime',a.source?'已连接 '+(a.uptime||0)+' s　'+(a.source==='bridge'?(a.status==='connecting'?'尝试连接中':'Zenoh 重连 '+(a.reconnects||0)+' 次'):a.source==='rtc'?'断开后手动连接':'DDS 自动发现中'):'未连接')
   txt('health',a.source?['网卡接收 '+fmt(a.net,1)+' Mbps','采集进程 CPU '+fmt(a.cpu,1)+'%','内存 '+fmt(a.memory,1)+' MiB','系统内存 '+fmt(a.host_ram,1)+'%','接收队列溢出 '+(a.overflow??'—'),'点云主动暂停 '+(a.rows.find(r=>r.preview_pauses!=null)?.preview_pauses??'—')+' 次','录制丢弃 '+(a.record?.dropped||0)].join('　·　'):'暂无实时统计')
+  if(a.incident)el('health').textContent+='　·　最近回溯 '+a.incident
   const rows=el('quality')
   rows.replaceChildren()
   for(const r of a.rows.filter(r=>r.selected)){
@@ -189,7 +198,7 @@ function browser(){
   const byName=new Map(list.map(r=>[r.topic,r]))
   for(const row of rows.querySelectorAll('tr[data-name]')){
     const r=byName.get(row.dataset.name),c=row.cells,cb=c[0].firstChild
-    cb.disabled=!!replay||!r.supported;cb.checked=r.selected
+    cb.disabled=!!replay||!r.supported||!!state.mapping?.connection||!!state.record?.recording&&state.record?.topics?.includes(r.topic);cb.checked=r.selected
     c[2].textContent=r.publishers.join(', ')||(r.visible===false?'未发现':r.origin.join(', '))
     c[3].textContent=r.error||(!r.present?'发布已离线':!r.supported?'仅发现':!r.selected?'未订阅':r.fresh?
       (r.issues?.length?'字段异常':'实时'):r.frames?'中断':'等待首帧')
@@ -228,6 +237,9 @@ function render(){
   if(connected)el('source').value=state.source
   else if(el('source').selectedOptions[0]?.disabled)el('source').value=state.sources?.[0]||''
   el('source').disabled=connected
+  el('body-option').hidden=!!replay||el('source').value!=='bridge'||!state.body_option
+  el('body-only').disabled=connected
+  if(connected)el('body-only').checked=!!state.body_only
   txt('connect',connected?'断开':'连接')
   el('connect').classList.toggle('on',connected)
   txt('topics',active.length+' / '+state.rows.length)
@@ -247,30 +259,42 @@ function render(){
   txt('rate',fmt(pc?.hz))
   txt('cloudTopic',pc?fmt(pc.last_size/1048576)+' MiB · '+fmt(pc.mbps,1)+' Mbps · 积压 '+fmt(pc.relative_lag_ms,0)+' ms':'')
   displayRobot(find)
-  quality()
-  browser()
+  const dialog=el('inspector')
+  if(dialog.open){
+    quality()
+    if(dialog.dataset.content==='channels')browser()
+  }
   const rec=state.record||{}
   const box=el('recTopics'),candidates=state.rows.filter(r=>r.recordable&&r.selected&&r.frames).map(r=>r.topic).sort()
   const signature=candidates.join('|')+'#'+!!rec.recording
   if(box.dataset.sig!==signature){
+    const previouslyListed=!!box.querySelector('input')
     const chosen=new Set(Array.from(box.querySelectorAll('input:checked'),x=>x.value))
     box.dataset.sig=signature;box.replaceChildren()
     for(const t of candidates){
       const label=document.createElement('label'),cb=document.createElement('input')
-      cb.type='checkbox';cb.value=t;cb.checked=rec.recording?rec.topics.includes(t):!chosen.size||chosen.has(t)
-      cb.disabled=!!rec.recording;label.append(cb,t);box.append(label)
+      cb.type='checkbox';cb.value=t;cb.checked=rec.recording?rec.topics.includes(t):!previouslyListed||chosen.has(t)
+      label.title=t
+      cb.setAttribute('aria-label',t)
+      const caption=({cloud_livox_mid360:'雷达点云',imu_livox_mid360:'雷达 IMU',lowstate:'底层状态',sportmodestate:'运动状态'})[t.split('/').pop()]
+      cb.disabled=!!rec.recording
+      label.append(cb,caption?caption+(t.includes('/lf/')?' · 低频':''):t)
+      box.append(label)
     }
   }
-  el('record').disabled=!!rec.recording||!box.querySelector('input:checked')
-  el('finish').disabled=!rec.recording
-  txt('recStatus',rec.dataset?(rec.recording?'录制中':'录制结束')+' · '+rec.dataset+' · '+rec.written+' 条 · '+fmt(rec.bytes/1048576)+' / '+fmt(rec.limit/1048576)+' MiB · 丢弃 '+rec.dropped+' '+rec.error:'未录制')
-  txt('datasets',rec.datasets?.join('\n')||'尚无数据集')
-  el('recStatus').append('　时长 '+fmt(rec.seconds,1)+' s　文件 '+fmt(rec.disk_bytes/1048576)+' MiB　可用 '+fmt(rec.free/1073741824)+' GiB')
+  if(rec.dataset){
+    txt('recStatus',fmt(rec.seconds,1)+' s · '+num(rec.written)+' 条 · '+fmt(rec.bytes/1048576,1)+' MiB · '+(rec.parts||1)+' 个分片'+(rec.dropped?' · 丢弃 '+rec.dropped:'')+(rec.error?' · '+rec.error:''))
+    txt('datasets',rec.dataset+' · '+fmt(rec.disk_bytes/1048576,1)+' MiB')
+  }
+  desk.update(state,active,pc,busy)
 }
 let busy=false,generation=0
 async function send(cmd,data={}){
   if(busy||replay)return
   busy=true;generation++;notice=''
+  el('record').disabled=el('finish').disabled=el('connect').disabled=true
+  el('source').disabled=el('body-only').disabled=true
+  if(cmd==='start')txt('connect','连接中')
   if(cmd==='stop'){
     revision++
     state={status:'offline',source:'',rows:[],settings:state.settings,sources:state.sources}
@@ -279,10 +303,7 @@ async function send(cmd,data={}){
     txt('connect','断开中')
   }
   try{
-    const res=await fetch('/'+cmd,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal:AbortSignal.timeout(12000)})
-    const response=await res.json()
-    if(!res.ok)throw Error(response.error)
-    state=response
+    state=await request('/'+cmd,data,AbortSignal.timeout(12000),'请求失败')
     if(['start','stop','select'].includes(cmd)){revision++;seen=0}
   }catch(e){notice=e.message}
   finally{busy=false;el('connect').disabled=false;render()}
@@ -293,15 +314,18 @@ async function poll(){
   const saved=generation
   try{
     const begin=performance.now()
-    const res=await fetch('/state',{signal:AbortSignal.timeout(1300)})
-    if(!res.ok)throw Error()
-    const data=await res.json()
+    const data=await request('/state',null,AbortSignal.timeout(1300))
     if(saved===generation){state=data;rtt=performance.now()-begin}
   }catch{
     if(saved===generation)state={status:'offline',error:'本机采集服务未响应',rows:[]}
   }finally{polling=false;render()}
 }
-el('connect').onclick=()=>state.source?send('stop'):send('start',{source:el('source').value})
+el('inspector').addEventListener('beforetoggle',event=>{
+  if(event.newState==='open'){quality();browser()}
+})
+el('source').onchange=()=>render()
+el('connect').onclick=()=>state.source?send('stop'):send('start',{source:el('source').value,
+  body_only:!el('body-option').hidden&&el('body-only').checked})
 el('record').onclick=()=>send('record',{topics:Array.from(el('recTopics').querySelectorAll('input:checked'),x=>x.value)})
 el('finish').onclick=()=>send('finish')
 el('search').oninput=el('only').onchange=el('category').onchange=browser
@@ -309,10 +333,14 @@ if(replay){
   document.body.classList.add('replay')
   import('./replay.js').then(({start})=>start(replay,{
     el,txt,fmt,num,
-    setup(rows,snapshot){
+    clear(){
+      clearCloud('')
+      delete el('cloud').dataset.frame
+      openTopic=''
+    },
+    setup(rows){
+      if(!cloud)initCloud()
       state={rows}
-      displayRobot((...names)=>names.map(topic=>({topic,frames:1,sample:snapshot?.samples[topic]})).find(r=>r.sample))
-      quality()
     },
     draw(pc){
       if(pc?.frames){
@@ -321,8 +349,9 @@ if(replay){
       }else if(latestCloud||!drawnAt){
         clearCloud('片段尚未到第一帧点云')
       }
-      browser()
-    }
+      if(!el('topicPane').hidden)browser()
+    },
+    browser
   })).catch(e=>{txt('note',e.message);txt('elapsed','无法预览')})
 }else{
   setInterval(poll,350);setInterval(picture,160);poll()

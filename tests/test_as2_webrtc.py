@@ -1,9 +1,12 @@
 """Read-only WebRTC integration, with no network or robot required."""
+import asyncio
+import json
 from pathlib import Path
+from types import SimpleNamespace
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
 try:
@@ -16,6 +19,52 @@ except ModuleNotFoundError as exc:
 
 
 class LocalConnectionTests(unittest.TestCase):
+    def test_control_ice_prefers_the_target_per_media_and_keeps_unmatched_candidates(self):
+        from as2_webrtc.lan import prefer_address
+        def section(host, other):
+            return ("m=application 5000 UDP/DTLS/SCTP webrtc-datachannel\r\n"
+                    f"c=IN IP4 {other}\r\n"
+                    f"a=candidate:1 1 udp 100 {other} 5000 typ host\r\n"
+                    f"a=candidate:2 1 udp 99 {host} 5001 typ host\r\n"
+                    "a=end-of-candidates\r\n")
+        robot, local = "192.168.1.96", "192.168.1.89"
+        local_sdp = section(local, "192.168.123.99")
+        remote_sdp = section(robot, "169.254.36.226")
+        other = section("10.0.0.1", "10.0.0.2")
+        self.assertEqual(prefer_address(other, robot), other)
+        self.assertTrue(prefer_address(remote_sdp + other, robot).endswith(other))
+        incomplete = remote_sdp + "a=candidate:3 2 udp 89 10.0.0.1 5002 typ host\r\n"
+        self.assertEqual(prefer_address(incomplete, robot), incomplete)
+        extended = remote_sdp.replace("5001 typ host", "5001 typ host generation 0 network-id 3")
+        extended = extended.replace("5000 UDP", "9 UDP").replace("IP4 169.254.36.226", "IP4 0.0.0.0")
+        expected = "".join(line for line in extended.splitlines(True) if "169.254." not in line)
+        self.assertEqual(prefer_address(extended, robot), expected)
+        malformed = remote_sdp.replace("5001 typ", "invalid typ")
+        self.assertEqual(prefer_address(malformed, robot), malformed)
+        # Exercise the SDK's actual connection lifecycle with only its network driver mocked.
+        exchange = AsyncMock(return_value=json.dumps({"sdp": remote_sdp, "type": "answer"}))
+        conn = rtc.RobotConnection(ip=robot, method="LocalSTA", robot="As2")
+        conn.prefer_control_lan = True
+        conn.control_source = local
+        with patch("unitree_webrtc_sdk.core.connection.UnitreeWebRTCConnection") as factory:
+            driver = factory.return_value
+            driver.get_answer_from_local_peer = exchange
+            driver.datachannel.wait_datachannel_open = AsyncMock()
+            driver.connect = driver.disconnect = AsyncMock()
+            conn.connect()
+            try:
+                pc = SimpleNamespace(localDescription=SimpleNamespace(sdp=local_sdp, type="offer"))
+                answer = json.loads(asyncio.run(driver.get_answer_from_local_peer(pc, robot)))
+                self.assertNotIn("169.254.", answer["sdp"])
+                self.assertIn("m=application 5001 ", answer["sdp"])
+                self.assertIn("c=IN IP4 " + robot, answer["sdp"])
+                self.assertNotIn("192.168.123.99", exchange.call_args.args[0].localDescription.sdp)
+                self.assertEqual(pc.localDescription.sdp, local_sdp)
+                exchange.return_value = '{"sdp":"reject"}'
+                self.assertEqual(json.loads(asyncio.run(driver.get_answer_from_local_peer(pc, robot)))["sdp"], "reject")
+            finally:
+                conn.close()
+
     def test_env_key_is_local_and_bound_to_the_configured_ip(self):
         with tempfile.TemporaryDirectory() as tmp:
             env = Path(tmp) / ".env"

@@ -1,12 +1,11 @@
 """Paired ablation on the same frozen map. No body transform or odometry correction."""
 import argparse
-import hashlib
 import json
 from pathlib import Path
 
 from relocalize_walk import (Reader, messages, scan_layout, timestamps, cloud_xyz, CLOUD_TOPIC,
                              voxel, register, cold_seed, cKDTree, np, read_map)
-from sensors.local_map import transform
+from sensors.local_map import read_reference_map, transform
 from walk_extrinsics import floor_observation
 
 
@@ -14,7 +13,7 @@ def compare(tree, points, seeds, check):
     results = {}
     for key, seed in seeds.items():
         try:
-            pose, rmse, overlap = register(points, tree, seed, iterations=100)
+            pose, rmse, overlap = register(points, tree.data, seed, iterations=100)
         except ValueError as exc:
             results[key] = dict(error=str(exc))
             continue
@@ -36,12 +35,10 @@ def paired(rows, a, b):
 def run(bag, folder):
     grid = read_map(folder)
     meta = json.loads((folder/"trajectory.json").read_bytes())
-    raw = (folder/"map.ply").read_bytes()
     old = json.loads((folder/"relocalization.json").read_bytes())
-    if (hashlib.sha256(raw).hexdigest() != meta["map_sha256"] or old["grid"] != grid["version"]
-            or old["reference"] != meta["map_sha256"]):
+    if old["grid"] != grid["version"] or old["reference"] != meta["map_sha256"]:
         raise ValueError("map mismatch")
-    model = np.frombuffer(raw.split(b"end_header\n", 1)[1], "<f4").reshape(-1, 3)
+    model = read_reference_map(folder, meta)
     tree = cKDTree(model)
     seed = np.array(meta["poses"][meta["map_scans"]-1]["map_T_sensor"])
     tail = [p for p in meta["poses"] if p["stage"] == "localize"]

@@ -1,14 +1,30 @@
 "use strict";
-if(window.walkMap) initPlanner(window.walkMap);
-else document.querySelectorAll("input,button").forEach(el=>el.disabled=true);
+const standalonePlanner=document.getElementById("routePlanner");
+if(standalonePlanner){
+  if(window.walkMap)initPlanner(window.walkMap,document);
+  else standalonePlanner.querySelectorAll("input,button").forEach(el=>el.disabled=true);
+}
 
-function initPlanner(map){
-  const $=id=>document.getElementById(id), canvas=$("map"), ctx=canvas.getContext("2d");
+function initPlanner(map,root){
+  const $=id=>root.getElementById(id), canvas=$("map"), ctx=canvas.getContext("2d");
   const {width:w,height:h,resolution:r,pixels}=map, {body,angle,headings}=WalkPlan;
+  $("scale").textContent=r*100+" cm / 格";
   const example=map.version==="94b751297c79c6004d5a79c9e0dd1e6f95382db7851933f02f64084edac89abb";
   let p, route, points, drag, view, full=!example, active;
   let controller=null, frame=0, playing=false, previous=0, state=null;
   const replay=map.replay;
+  // Cache one pixel per source cell, then scale the grid without interpolation.
+  const grid=document.createElement("canvas");
+  grid.width=w;grid.height=h;
+  function paintGrid(){
+    const bg=grid.getContext("2d"),inflate=$("inflate").checked;
+    root.querySelector(".legend").classList.toggle("plain",!inflate);
+    for(let i=0;i<pixels.length;i++){
+      bg.fillStyle=pixels[i]===0?"#324963":pixels[i]===127?"#cdd9e6":
+        !inflate?"#fff":p.count[i]?"#a0e2d7":"#f6d6a0";
+      bg.fillRect(i%w,h-1-Math.floor(i/w),1,1);
+    }
+  }
   if(replay){
     const diff=Math.hypot(...replay.xy.map((v,k)=>v-replay.prior[k]));
     $("compare").hidden=false;
@@ -22,7 +38,7 @@ function initPlanner(map){
   function halt(){
     playing=false;
     cancelAnimationFrame(frame);
-    $("go").textContent=state?.done?"重新行走":state?"继续行走":"开始行走";
+    $("go").textContent=state?.done?"重新播放":state?"继续播放":"播放路径";
     $("step").disabled=route.path.length<2;
   }
   function rewind(){
@@ -30,7 +46,7 @@ function initPlanner(map){
     controller=state=null;
     $("step").value=0;
     $("go").disabled=route.path.length<2;
-    $("go").textContent="开始行走";
+    $("go").textContent="播放路径";
     $("stop").disabled=true;
     $("motion").textContent=route.path.length>1?"待命":"—";
   }
@@ -44,7 +60,7 @@ function initPlanner(map){
       remaining-=dt;
     }
     $("step").value=state.index;
-    $("motion").textContent=(state.done?"已到达":"模拟中")+" · "+state.distance.toFixed(2)+" m";
+    $("motion").textContent=(state.done?"已完成":"播放中")+" · "+state.distance.toFixed(2)+" m";
     if(state.done)halt();
     else frame=requestAnimationFrame(animate);
     draw();
@@ -63,13 +79,15 @@ function initPlanner(map){
     frame=requestAnimationFrame(animate);
   };
   $("stop").onclick=()=>{rewind();draw();};
-  document.addEventListener("visibilitychange",()=>{if(document.hidden&&playing)$("go").click();});
+  function pause(){if(playing)$("go").click();}
+  document.addEventListener("visibilitychange",()=>{if(document.hidden)pause();});
   function choose(key){
     active=key;
     for(const k of ["start","goal"]) $(k).setAttribute("aria-pressed",String(key===k));
   }
   function rebuild(){
     p=WalkPlan.create(map,+$("pad").value/100);
+    paintGrid();
     $("margin").textContent=$("pad").value+" cm";
     plan();
   }
@@ -94,7 +112,12 @@ function initPlanner(map){
     }
     route=error?{path:[]}:p.search(start.i,goal.i,start.a,goal.a);
     const n=route.path.length;
-    $("result").textContent=n?"路径长度　"+route.length.toFixed(2)+" m":error||"起终点不连通";
+    $("result").textContent=n?"路径长度":error||"起终点不连通";
+    if(n){
+      const value=document.createElement("strong");
+      value.textContent=route.length.toFixed(2)+" m";
+      $("result").append(value);
+    }
     $("result").className=n?"":"error";
     $("save").disabled=!n;
     $("step").disabled=n<2;
@@ -103,30 +126,30 @@ function initPlanner(map){
     draw();
   }
   function draw(){
-    document.querySelector(".legend").classList.toggle("plain",!$("inflate").checked);
     const W=canvas.clientWidth,H=canvas.clientHeight,d=devicePixelRatio;
-    canvas.width=W*d;canvas.height=H*d;ctx.scale(d,d);
+    if(!W||!H)return;
+    if(canvas.width!==Math.round(W*d)||canvas.height!==Math.round(H*d)){
+      canvas.width=Math.round(W*d);canvas.height=Math.round(H*d);
+    }
+    ctx.setTransform(d,0,0,d,0,0);
+    ctx.setLineDash([]);
     const cx=full?w/2:50,cy=full?h/2:85;
     const s=full?Math.min((W-16)/w,(H-16)/h):Math.min(W/50,H/58);
     const ox=W/2-cx*s,oy=H/2+cy*s;
     view={ox,oy,s};
     $("zoom").textContent=full?"放大路径":"查看全图";
     $("zoom").disabled=!example;
-    ctx.fillStyle="#edf1f5";ctx.fillRect(0,0,W,H);
+    ctx.fillStyle="#e7edf5";ctx.fillRect(0,0,W,H);
     const screen=i=>[(i%w+.5)*s+ox,oy-(Math.floor(i/w)+.5)*s];
-    for(let i=0;i<pixels.length;i++){
-      const [x,y]=screen(i);
-      ctx.fillStyle=pixels[i]===0?"#35475a":pixels[i]===127?"#d8dfe6":
-        !$("inflate").checked?"#fff":p.count[i]?"#76d8c7":"#f3cf92";
-      ctx.fillRect(Math.round(x-s/2),Math.round(y-s/2),Math.round(x+s/2)-Math.round(x-s/2),Math.round(y+s/2)-Math.round(y-s/2));
-    }
+    ctx.imageSmoothingEnabled=false;
+    ctx.drawImage(grid,ox,oy-h*s,w*s,h*s);
     const path=route.path, j=+$("step").value, pose=path[j];
     $("pose").textContent=pose?(j+1)+" / "+path.length+" · "+pose.a*360/headings+"°":"—";
     if(pose){
       ctx.beginPath();
       for(const v of path) ctx.lineTo(...screen(v.i));
       ctx.lineJoin="round";
-      for(const [color,width] of [["white",7],["#124ede",4]]){
+      for(const [color,width] of [["white",7],["#245ace",4]]){
         ctx.strokeStyle=color;ctx.lineWidth=width;ctx.stroke();
       }
     }
@@ -165,7 +188,7 @@ function initPlanner(map){
     }
     if($("shape").checked&&pose&&!drag) outline(state?null:pose.i,state?state.yaw/angle:pose.a);
     if(drag&&drag.a!==null) outline(drag.i,drag.a);
-    for(const [k,color,label] of [["start","#008265","起"],["goal","#c44714","终"]]){
+    for(const [k,color,label] of [["start","#06836e","起"],["goal","#cd541e","终"]]){
       if(points[k].i<0)continue;
       const [x,y]=screen(points[k].i);
       ctx.beginPath();ctx.arc(x,y,11,0,Math.PI*2);ctx.fillStyle=color;ctx.fill();
@@ -209,7 +232,8 @@ function initPlanner(map){
   $("zoom").onclick=()=>{full=!full;draw();};
   $("pad").oninput=rebuild;
   $("step").oninput=()=>{const j=$("step").value;rewind();$("step").value=j;draw();};
-  for(const k of ["inflate","shape"])$(k).oninput=draw;
+  $("inflate").oninput=()=>{paintGrid();draw();};
+  $("shape").oninput=draw;
   $("reset").onclick=()=>{full=!example;reset();};
   $("save").onclick=()=>{
     if(!route.path.length)return;
@@ -221,7 +245,9 @@ function initPlanner(map){
     setTimeout(()=>URL.revokeObjectURL(a.href),1000);
   };
   reset();
-  new ResizeObserver(draw).observe(canvas);
+  const observer=new ResizeObserver(draw);
+  observer.observe(canvas);
+  return {pause,dispose(){pause();observer.disconnect();}};
 }
 // Top view in millimetres, nose along +X. Visual gait only, independent of collision geometry.
 function drawAS2(ctx, pixelsPerMetre, state, path){

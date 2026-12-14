@@ -36,8 +36,10 @@ export function chart(select,obstacle){
     ctx.fillStyle='#101f34';ctx.fillRect(0,0,w,h)
     const s=state,g=s?.map
     if(!g)return
-    scale=Math.min((w-(w<500?50:100))/(g.w*g.res),(h-(w<500?86:98))/(g.h*g.res))*zoom
-    ox=(w-32)/2-(g.x+g.w*g.res/2)*scale+panX
+    const mini=canvas.parentElement.id==='world'
+    const mx=mini?24:w<500?86:112,my=mini?24:w<500?86:112
+    scale=Math.min(Math.max(1,w-mx)/(g.w*g.res),Math.max(1,h-my)/(g.h*g.res))*zoom
+    ox=(w-(mini?0:46))/2-(g.x+g.w*g.res/2)*scale+panX
     oy=h/2+(g.y+g.h*g.res/2)*scale+panY
     const p=s.pose,tf=s.tf||[0,0,0]
     function line(pts,color,width,dash=[]){
@@ -124,7 +126,7 @@ export function chart(select,obstacle){
     ctx.beginPath();ctx.moveTo(1,0);ctx.lineTo(-.75,-.63);ctx.lineTo(-.42,0);ctx.lineTo(-.75,.63);ctx.closePath()
     ctx.fillStyle='#2782ff';ctx.fill();ctx.lineWidth=.095;ctx.strokeStyle='#fff';ctx.stroke();ctx.restore()
     line(s.arc?.map(q=>pixel(local(tf,q))),'#ffb137',3)
-    const d=scale>110?.5:1, right=w-20
+    const d=scale>110?.5:1, right=w-(mini?9:20)
     line([[right-d*scale,h-22],[right-d*scale,h-17],[right,h-17],[right,h-22]],'#aec5d8',1.5)
     text(d+' m',right-d*scale/2-10,h-25)
     if(w>500){
@@ -136,7 +138,6 @@ export function chart(select,obstacle){
   function choose(k){
     tool=k;canvas.dataset.tool=k
     for(const id of ['pick','pan','box'])el(id).setAttribute('aria-pressed',id===k)
-    el('hint').textContent=({pick:'点击选目标 · 拖动设置朝向',pan:'拖动平移 · 滚轮缩放',box:'点击放置临时障碍物'})[k]
   }
   for(const id of ['pick','pan','box'])el(id).onclick=()=>choose(id)
   canvas.onpointerdown=e=>{

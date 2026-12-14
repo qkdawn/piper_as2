@@ -3,7 +3,6 @@ import base64
 import hashlib
 import json
 import math
-import os
 import subprocess
 import threading
 import time
@@ -132,10 +131,10 @@ class MissionRunner:
                 self.revision += 1
                 if op in ("go", "resume"):
                     self.watch = uuid.uuid4().hex
-                    return 200, {"watch": self.watch}
+                    return 200, {"watch": self.watch, "revision": self.revision}
                 if op != "crate":
                     self.watch = None
-                return 200, {}
+                return 200, {"revision": self.revision}
             except (ValueError, TypeError, KeyError, OverflowError) as exc:
                 return 409, {"error": str(exc) if isinstance(exc, ValueError) else "导航参数无效"}
 
@@ -151,6 +150,13 @@ class MissionRunner:
             phase = self.frame["phase"]
             if phase in ("boot","localizing","mapping"):
                 raise ValueError("等待定位完成")
+            if op == "drive":
+                vx, vy, wz = number(d["vx"], -1, 1), number(d["vy"], -1, 1), number(d["wz"], -2, 2)
+                if math.hypot(vx, vy) > 1.01 or d["gait"] not in ("walk", "trot", "high"):
+                    raise ValueError("无效的模拟步态或速度")
+                if type(d["down"]) is not bool or (d["down"] and any((vx, vy, wz))):
+                    raise ValueError("趴下时不能移动")
+                return self.send("drive", velocity=[vx, vy, wz], gait=d["gait"], down=d["down"])
             if op in ("plan","crate") and not (op=="crate" and d.get("clear") is True):
                 x, y = number(d["x"],-3.,7.), number(d["y"],-3.,3.)
                 grid = self.frame["map"]

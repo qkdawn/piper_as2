@@ -1,30 +1,24 @@
 """Evaluate withheld scans near the last FAST-LIO pose, without modifying the map."""
 import argparse
 import csv
-import hashlib
 import json
 from pathlib import Path
 import sys
 
 import numpy as np
 from rosbags.rosbag2 import Reader
-from scipy.spatial import cKDTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "web"))
 from sensors.lio import CLOUD_TOPIC, messages
 from sensors.cloud import cloud_xyz
-from sensors.local_map import register, voxel
+from sensors.local_map import read_reference_map, register, voxel
 
 
 def evaluate(folder, base, output, after_ns, iterations):
     meta = json.loads((base/'trajectory.json').read_text())
     if meta['method'] != 'fast_lio' or after_ns <= meta['poses'][-1]['stamp_ns']:
         raise ValueError('need scans held out after mapping')
-    raw_map = (base/'map.ply').read_bytes()
-    if hashlib.sha256(raw_map).hexdigest() != meta['map_sha256']:
-        raise ValueError('reference map checksum mismatch')
-    ref = np.frombuffer(raw_map.split(b'end_header\n',1)[1],dtype='<f4').reshape(-1,3)
-    tree = cKDTree(ref)
+    ref = read_reference_map(base, meta)
     seed = np.array(meta['poses'][-1]['map_T_sensor'])
     results = []
     with Reader(folder) as reader, output.open('x',newline='') as stream:
@@ -39,7 +33,7 @@ def evaluate(folder, base, output, after_ns, iterations):
             points = cloud_xyz(msg,12000)
             points = voxel(points[np.linalg.norm(points,axis=1)>.5],.06)
             try:
-                pose, error, fraction = register(points,tree,seed,iterations=iterations)
+                pose, error, fraction = register(points,ref,seed,iterations=iterations)
             except ValueError as exc:
                 writer.writerow([stamp,str(exc),'','','','',''])
                 continue

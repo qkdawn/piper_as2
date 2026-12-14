@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 def serve():
     sys.path.insert(0, str(ROOT / 'web'))
     from dashboard import make_server
-    with make_server(0, offline=True) as server:
+    with make_server(0) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         print(server.server_port, flush=True)
         try:
@@ -61,7 +61,7 @@ def measure(port, viewer):
         observations = []
         while time.perf_counter() - start < 5:
             tick = time.perf_counter()
-            state = query()
+            query()
             observations.append(1000 * (time.perf_counter() - tick))
             time.sleep(max(0, tick + .05 - time.perf_counter()))
         rtf = (query()['time'] - first) / (time.perf_counter() - start)

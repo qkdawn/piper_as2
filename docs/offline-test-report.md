@@ -2,7 +2,7 @@
 
 2026-12-13 · `qkdawn/as2-local-development` · Windows + WSL2 Ubuntu · 汇总测试 `81ef401` · 浏览器断线复测 `8a22c37`
 
-**先看[仿真导航](http://127.0.0.1:8765/lab)。** 默认展示已保存的地图。主平台和历史回放仅监听本机，离线启动器不需要 IP、AES、SSH 或真实设备。本轮未连接 AS2、Piper、Quest 3 或远端 GPU，未部署机载程序。
+**先看[仿真导航](http://127.0.0.1:8765/lab)。** 默认展示已保存的地图。主平台和历史回放仅监听本机，统一启动器不需要 IP、AES、SSH 或真实设备。本轮未连接 AS2、Piper、Quest 3 或远端 GPU，未部署机载程序。
 
 ## 启动和停止
 
@@ -10,15 +10,10 @@
 
 ```powershell
 Set-Location D:\EmbodiedAI\piper_as2
-.\.venv-webrtc\Scripts\python.exe -B -X utf8 script/offline-demo.py
+.\script\start-as2.ps1
 ```
 
-前台可按 Ctrl+C。后台运行时，在另一个 PowerShell 中停止本项目的演示。
-
-```powershell
-Set-Location D:\EmbodiedAI\piper_as2
-.\.venv-webrtc\Scripts\python.exe -B -X utf8 script/offline-demo.py --stop
-```
+按 Ctrl+C 停止。仿真和本地回放可直接使用，无需连接设备。
 
 若端口被占，启动器报错退出，不抢占其他服务。关闭浏览器不会停止后台服务。停止时结束导航、关闭物理子进程和只读回放。建议等正在运行的 WSL 仿真结束后再关闭，以免中断结果写入。
 
@@ -55,12 +50,6 @@ Set-Location D:\EmbodiedAI\piper_as2
 
 ```powershell
 .\.venv-webrtc\Scripts\python.exe -B -X utf8 script/verify-offline.py --browser --ros
-```
-
-双轮启停测试需要先停止默认演示，运行后不会常驻。
-
-```powershell
-.\.venv-webrtc\Scripts\python.exe -B -X utf8 script/test-offline-demo.py
 ```
 
 本机已配置。新电脑参见 [WebRTC](../readme.md)、[DDS 与前端资源](as2-sensors/README.md)、[固定版本模型和仿真环境](development-progress.md#运行与复查)、[ROS 环境](ros2-offline.md)。浏览器使用本地 Chrome 和 `npm install --prefix .cache/ui-test playwright-core@1.66.0`。原始样本、环境、快照和生成资产均不随 Git 分发。完整回归依赖本机样本。可使用 [统一状态接口](development-progress.md#a2-与-m4-统一只读接口)接入其他离线工具。

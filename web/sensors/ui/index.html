@@ -4,17 +4,67 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title><!--TITLE--> · Unitree AS2</title><link rel="stylesheet" href="/style.css">
 <link rel="stylesheet" href="/platform.css">
+<link rel="stylesheet" href="/workspace.css">
+<link rel="stylesheet" href="/mapping.css">
+<link rel="stylesheet" href="/data-center.css">
+<script type="module" src="/workspace.js"></script>
 </head>
-<body class="platform sensors-page">
+<body class="platform sensors-page <!--MODE-->">
 <!--RAIL--><div class="workspace">
 <header class="platform-head">
-<h1><!--TITLE--></h1><span class="label">只读</span>
-<div class="right"><span id="link">未连接</span><select id="source" aria-label="连接类型">
+<h1><!--TITLE--></h1>
+<!--REPLAY-VIEWS-->
+<div class="right capture-head"><span id="link">未连接</span><select id="source" aria-label="连接类型">
 <option value="wifi">CycloneDDS 无线</option><option value="wired">CycloneDDS 有线</option>
-<option value="rtc">WebRTC</option><option value="bridge">Zenoh Bridge</option></select>
-<button id="connect">连接</button>
+<option value="rtc">WebRTC</option><option value="bridge" selected>Zenoh Bridge</option></select>
+<label id="body-option" hidden><input type="checkbox" id="body-only"> 仅机身状态</label>
+<button id="connect" disabled>连接</button>
 </div></header>
 <main class="main">
+<div id="libraryPanel" hidden></div>
+<div id="recordingPanel">
+<div id="captureDesk" hidden>
+  <div class="capture-tools">
+    <div class="ws-switch" role="group" aria-label="采集画面">
+      <button data-view="cloud" aria-pressed="true">实时点云</button>
+      <button data-view="camera" aria-pressed="false">前置相机</button>
+      <button data-view="robot" aria-pressed="false">机身姿态</button>
+    </div>
+    <div id="cloudOptions"></div>
+  </div>
+  <div id="captureStage">
+    <div id="cameraPane" hidden><span id="cameraMsg">等待视频</span></div>
+  </div>
+  <aside class="capture-side">
+    <div class="ws-heading"><h2>采集配置</h2><button id="openSettings">连接详情</button></div>
+    <div id="captureSource"></div>
+    <div class="reading-list">
+      <div data-icon="scan">点云频率<b id="cloudHz">—</b></div>
+      <div data-icon="pulse">IMU 频率<b id="imuHz">—</b></div>
+      <div data-icon="data">实时话题<b id="liveCount">—</b></div>
+      <div data-icon="wifi">接收负载<b id="loadRate">—</b></div>
+    </div>
+    <div class="record-block">
+      <div class="ws-heading"><h2>数据录制</h2><span id="storage"></span></div>
+      <div id="recordChoices"><span>暂无可录制话题</span></div>
+      <div id="recordActions"></div>
+      <div id="recordInfo"></div>
+    </div>
+    <div id="inspections">
+      <button data-inspect="topics" data-icon="layers">通信与话题</button>
+      <button data-inspect="telemetry" data-icon="joints">关节与传感器</button>
+
+    </div>
+  </aside>
+  <div class="capture-foot">
+    <span id="streamLabel">AS2</span><span id="streamInfo"></span>
+    <span id="recordState">未录制</span>
+  </div>
+  <dialog class="ws-modal" id="inspector" aria-labelledby="inspectTitle">
+    <div class="ws-heading"><h2 id="inspectTitle"></h2></div>
+    <div id="channels"></div><div id="telemetry"></div><div id="connectionInfo"></div>
+  </dialog>
+</div>
 <section class="offlineOnly player">
 <div class="controls">
 <select id="bag" aria-label="本地录包"></select>
@@ -22,12 +72,6 @@
 <input id="seek" type="range" min="0" step="1" value="0" disabled aria-label="回放进度">
 <output id="elapsed">读取中…</output>
 <select id="speed" aria-label="播放速度"><option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
-</div>
-<div class="timing" id="timing" hidden>
-  <b id="continuity"></b><span id="coverage"></span>
-  <select id="issue" aria-label="定位设备时间异常"></select>
-  <button id="jump">跳转并暂停</button>
-  <small id="scanTime"></small>
 </div>
 </section>
 <div class="sub"><span id="origin"></span><span id="note" role="status"></span></div>
@@ -49,8 +93,8 @@
 </section>
 <section class="body"><!--TWIN-->
 <details class="orientation"><summary>四元数与角速度</summary><div id="orientation"></div></details>
-<div class="bar"><h2 id="imuTitle">IMU 加速度</h2><div class="legend">X　<b>Y</b>　<em>Z</em>　m/s²</div></div>
-<canvas id="imu" width="600" height="140"></canvas><footer id="imuSource">等待机身 IMU</footer>
+<div id="imuPanel"><div class="bar"><h2 id="imuTitle">IMU 加速度</h2><div class="legend">X　<b>Y</b>　<em>Z</em>　m/s²</div></div>
+<canvas id="imu" width="600" height="140"></canvas><footer id="imuSource">等待机身 IMU</footer></div>
 </section>
 </div>
 <div class="grid lower">
@@ -74,9 +118,11 @@
 <tbody id="rows"></tbody></table></div>
 <footer>点击话题查看消息和时序。点云主动暂停也会导致跳帧。</footer>
 </section>
-</details><section class="rec"><div class="bar"><h2>数据录制</h2><div class="right"><button id="record">开始录制</button><button id="finish">停止录制</button></div></div>
+</details><section class="rec"><div class="bar"><h2>数据录制</h2><div class="right"><button id="record" disabled>开始录制</button><button id="finish" disabled>结束并保存</button></div></div>
 <div id="recTopics"></div>
 
-<div id="recStatus"></div><details><summary>本地数据集</summary><pre id="datasets"></pre><a class="action" href="/?replay=latest">本地回放</a></details></section>
+<div id="recStatus"></div><details id="recordDetails"><summary>本地数据集</summary><pre id="datasets"></pre></details></section>
+</div>
+<!--REPLAY-MAP-->
 </main></div><script type="module" src="/center.js"></script>
 </body></html>

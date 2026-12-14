@@ -37,8 +37,8 @@
 <header>
   <h1>AS2 点云</h1>
   <div><span id="status" role="status">正在连接</span>
-    <input id="files" type="file" accept=".ply,.json" multiple hidden>
-    <button id="load" title="同时选择 map.ply 和 trajectory.json">导入地图</button>
+    <input id="files" type="file" accept=".ply,.pcd,.json" multiple hidden>
+    <button id="load" title="选择 PCD 或 PLY，可同时加载配套轨迹 JSON">导入地图</button>
     <button id="return" hidden>退出回放</button>
     <button id="reset" type="button">重置视角</button>
   </div>
@@ -63,5 +63,6 @@
     坐标轴 <b class="x">X</b> <b class="y">Y</b> <b class="z">Z</b> ／ 米
   </span>
 </footer>
+<script type="importmap">{"imports":{"three":"/three.core.min.js","ply":"/PLYLoader.js","pcd":"/PCDLoader.js"}}</script>
 <script src="/viewer.js" defer></script>
 </html>

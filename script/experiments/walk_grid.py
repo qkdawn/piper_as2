@@ -1,6 +1,7 @@
 """Conservative floor-evidence occupancy grid. The origin is the lower left pixel corner."""
 
 import argparse
+import sys
 import json
 from pathlib import Path
 
@@ -8,8 +9,10 @@ import numpy as np
 from PIL import Image
 from scipy import ndimage
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "web"))
+from walk.grid import vote, counts, save_grid, classify as classify_grid, FREE, UNKNOWN, OCCUPIED
+
 RES = 0.05
-OCCUPIED, UNKNOWN, FREE = 0, 127, 254
 
 
 def votes(scans, resolution, positions):
@@ -21,41 +24,20 @@ def votes(scans, resolution, positions):
     width, height = np.ceil(upper / resolution).astype(int) - origin + 6
     if min(width, height) < 1 or width * height > 5000000:
         raise ValueError("invalid grid extent")
-    ground, obstacle, uncertain = np.zeros((3, height, width), dtype=np.int32)
+    ground, uncertain = np.zeros((2, height, width), dtype=np.int32)
     heights = np.zeros((23, height, width), dtype=np.int32)
     if len(scans) != len(positions):
         raise ValueError("scan count mismatch")
     for scan, pos in zip(scans, positions):
         x, y = (np.floor(scan[:, :2] / resolution).astype(int) - origin).T
-        z = scan[:, 2]
         inside = (x >= 0) & (y >= 0) & (x < width) & (y < height)
-        # Near-body low returns may be leg/self hits. Require an independent view.
-        near = (np.linalg.norm(scan[:, :2] - pos, axis=1) < 0.70) & (z < 0.25)
-        above = inside & (z >= 0.10) & (z <= 1.20) & ~near
-        band = np.floor((z[above] - 0.10) / 0.05).astype(int)
-        heights.flat[np.unique((band * height + y[above]) * width + x[above])] += 1
-        for layer, mask in [
-            (ground, abs(z) <= 0.055),
-            (uncertain, ((z > 0.055) & ((z < 0.10) | near)) | (z < -0.08)),
-        ]:
-            hit = inside & mask
-            # A dense return in one scan cannot create multiple independent votes.
-            layer.flat[np.unique(y[hit] * width + x[hit])] += 1
+        vote((ground, heights, uncertain), scan[inside], pos, x[inside], y[inside])
     obstacle = heights.max(axis=0)
     return origin * resolution, ground, obstacle, uncertain
 
 
 def classify(ground, obstacle, uncertain):
-    cells = np.full(ground.shape, UNKNOWN, dtype=np.uint8)
-    blocked = obstacle >= 3
-    clear = (
-        (ground >= 3)
-        & ((obstacle == 0) | ((obstacle == 1) & (ground >= 10)))
-        & (uncertain < np.maximum(3, ground))
-    )
-    cells[clear] = FREE
-    cells[blocked] = OCCUPIED
-    return cells
+    return classify_grid(ground, obstacle, uncertain, allow_single_hit=True)
 
 
 def write_grid(folder):
@@ -72,12 +54,6 @@ def write_grid(folder):
     labels, n = ndimage.label(grid == FREE)
     sizes = np.bincount(labels.ravel())[1:]
 
-    def counts(a):
-        return {
-            name: int((a == value).sum())
-            for name, value in [("occupied", OCCUPIED), ("unknown", UNKNOWN), ("free", FREE)]
-        }
-
     stats = dict(
         width=w,
         height=h,
@@ -91,19 +67,7 @@ def write_grid(folder):
         obstacle_band_m=[0.10, 1.20],
         min_scans=3,
     )
-    raw = f"P5\n{w} {h}\n255\n".encode() + grid[::-1].tobytes()
-    (folder / "map.pgm").write_bytes(raw)
-    (folder / "map.yaml").write_text(
-        f"""image: map.pgm
-mode: trinary
-resolution: {RES}
-origin: [{origin[0]:.4f}, {origin[1]:.4f}, 0.0]
-negate: 0
-occupied_thresh: 0.65
-free_thresh: 0.25
-""",
-        encoding="ascii",
-    )
+    save_grid(folder, grid, RES, [f"{v:.4f}" for v in origin])
     (folder / "grid.json").write_text(json.dumps(stats, indent=2))
     colors = np.zeros((256, 3), np.uint8)
     colors[[OCCUPIED, UNKNOWN, FREE]] = [[28, 47, 61], [182, 198, 207], [248, 249, 245]]

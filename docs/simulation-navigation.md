@@ -1,6 +1,6 @@
 # AS2 本地仿真导航
 
-从平台侧栏「导航与遥操作」进入 [仿真导航](http://127.0.0.1:8765/lab)。若只需要独立页面，可在仓库根目录用 PowerShell 运行下方命令并打开 [127.0.0.1:8766](http://127.0.0.1:8766/)。只需使用其中一个服务。打开页面不会登记终端。执行任务的页面通过状态轮询维持仿真运行，断线后暂停。其他页面仅查看状态不会延续任务。
+从平台「仿真实验」进入[自主导航](http://127.0.0.1:8765/simulation#nav)。若只需要独立页面，可在仓库根目录用 PowerShell 运行下方命令并打开 [127.0.0.1:8766](http://127.0.0.1:8766/)。只需使用其中一个服务。打开页面不会登记终端。执行任务的页面通过状态轮询维持仿真运行，断线后暂停。其他页面仅查看状态不会延续任务。
 
 ```powershell
 .\.venv-webrtc\Scripts\python.exe -B -X utf8 web/navigation.py
@@ -21,7 +21,7 @@
 2. 底盘按五个预设点巡回。SLAM Toolbox 用扫描匹配生成 5 cm 栅格，保存 PGM 和 YAML。当前实验关闭回环检测，未实现自主探索。墙体坐标只用于仿真器和三维显示。
 3. 停止建图节点，重新创建原点处的仿真底盘。Map Server 读取刚保存的地图，[AMCL](https://github.com/ros-navigation/navigation2/blob/humble/nav2_amcl/src/amcl_node.cpp) 从原点附近开始定位。二维显示使用 map → odom → base_footprint，三维机身使用 MuJoCo 真值，二者会有小幅差异。
 4. 调用 Nav2 NavFn 的 `ComputePathToPose`，通过 [FollowPath](https://raw.githubusercontent.com/ros-navigation/navigation2/humble/nav2_msgs/action/FollowPath.action) 交给 [Regulated Pure Pursuit](https://github.com/ros-navigation/navigation2/tree/humble/nav2_regulated_pure_pursuit_controller)。控制器发布的 `/cmd_vel` 驱动速度伺服。到达判据同时要求控制器成功且底盘停稳。任务状态机在 `mission.py` 中，未运行 Nav2 的 BT Navigator。
-5. 当前测试对象是 20 kg、半径 0.49 m、有惯性和接触检测的平面底盘。三维 AS2 使用固定关节姿态，只跟随机身位置和偏航。这里不能验证四足步态、平衡、台阶通过性或真机导航精度。
+5. 当前测试对象是 20 kg、半径 0.49 m、有惯性和接触检测的平面底盘。三维 AS2 根据底盘速度、步态和逆运动学计算 12 个关节角，仅用于可视化。这里不能验证四足步态、平衡、台阶通过性或真机导航精度。
 
 ## 复现和验收
 

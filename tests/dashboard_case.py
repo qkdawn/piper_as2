@@ -28,8 +28,10 @@ class DashboardCase(unittest.TestCase):
         self.origin = f"http://127.0.0.1:{self.port}"
         self.conn = Mock(ip="192.168.1.96", is_connected=True)
         self.sport = Mock()
-        self.sport.Move.return_value = self.sport.StopMove.return_value = 0
+        self.sport.Move.return_value = 0
         self.control = LiveControl(self.conn, self.sport)
+        self.stop = self.control.stop_client = Mock()
+        self.stop.StopMove.return_value = 0
         self.app.session.control = self.control
         self.bind_callbacks()
         Thread(target=self.app.serve_forever, args=(0.02,), daemon=True).start()
@@ -49,7 +51,7 @@ class DashboardCase(unittest.TestCase):
         headers = {"Origin": self.origin, "Content-Type": "application/json",
                    "X-AS2-Lease": self.lease, "X-AS2-Time": str(round(time.time()*1000)), **extra}
         conn.request("GET" if data is None else "POST", path,
-                     None if data is None else json.dumps(data), headers)
+                     data if data is None or isinstance(data, bytes) else json.dumps(data), headers)
         response = conn.getresponse()
         result = response.read()
         conn.close()
@@ -57,8 +59,12 @@ class DashboardCase(unittest.TestCase):
             result = json.loads(result)
         return response.status, result
 
-    def enable(self, position=False):
+    def expect(self, status, path, data, **headers):
+        code, body = self.http(path, data, **headers)
+        self.assertEqual(code, status, (path, body))
+        return body
+
+    def enable(self):
         self.frame()
-        code, data = self.http("/live/enable", {"position": position})
-        self.assertEqual(code, 200)
+        data = self.expect(200, "/live/enable", {})
         self.lease = data["lease"]

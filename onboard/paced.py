@@ -3,14 +3,12 @@ from copy import copy
 import json
 from pathlib import Path
 import signal
-import sqlite3
 import struct
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from collections import deque
 
-import yaml
 from profile_as2 import BODY, OPTIONAL, TOPICS, observe, finish_stream
 
 
@@ -19,61 +17,52 @@ def caught_up(imu):
     return (imu['end']-imu['first']) - (imu['last']-imu['start']) < 80000000
 
 
+def type_store(body):
+    from rosbags.typesys import Stores, get_typestore, get_types_from_msg
+    store = get_typestore(Stores.ROS2_FOXY)
+    if body:
+        from ament_index_python.packages import get_package_share_directory
+        definitions = {}
+        for package in {kind.split('/')[0] for kind in BODY.values()}:
+            folder = Path(get_package_share_directory(package)) / 'msg'
+            for path in folder.glob('*.msg'):
+                definitions.update(get_types_from_msg(path.read_text(), f'{package}/msg/{path.stem}'))
+        store.register(definitions)
+    return store
+
+
 class Bag:
+    """Keep paced subscriptions, delegate SQLite and ROS metadata to rosbags."""
     def __init__(self, folder, body=False):
-        folder.mkdir()
+        from inspect import signature
+        from rosbags.rosbag2 import Writer
         self.folder = folder
-        self.filename = folder.name + '_0.db3'
-        self.db = sqlite3.connect(folder / self.filename)
-        self.db.executescript("""
-        CREATE TABLE topics(id INTEGER PRIMARY KEY,name TEXT NOT NULL,type TEXT NOT NULL,
-            serialization_format TEXT NOT NULL,offered_qos_profiles TEXT NOT NULL);
-        CREATE TABLE messages(id INTEGER PRIMARY KEY,topic_id INTEGER NOT NULL,
-            timestamp INTEGER NOT NULL,data BLOB NOT NULL);
-        CREATE INDEX timestamp_idx ON messages(timestamp ASC);
-        """)
-        self.channels = []
-        topics = dict(zip(TOPICS, ['sensor_msgs/msg/PointCloud2', 'sensor_msgs/msg/Imu']))
+        self.store = type_store(body)
+        self.topics = dict(zip(TOPICS, ('sensor_msgs/msg/PointCloud2', 'sensor_msgs/msg/Imu')))
         if body:
-            topics.update(BODY)
-        self.required = len(topics)
+            self.topics.update(BODY)
+        self.required = tuple(self.topics)
         if body:
-            topics.update(OPTIONAL)
-        for i, (topic, kind) in enumerate(topics.items()):
-            meta = dict(name=topic, type=kind,
-                        serialization_format='cdr', offered_qos_profiles='')
-            self.channels.append(dict(topic_metadata=meta, message_count=0))
-            self.db.execute('INSERT INTO topics VALUES(?,?,?,?,?)', (i+1, *meta.values()))
-        self.first = None
-        self.last = None
+            self.topics.update(OPTIONAL)
+        self.names = tuple(self.topics)
+        self.connections = {}
+        # Foxy uses rosbags 0.9, before the metadata version argument.
+        self.writer = Writer(folder, version=8) if "version" in signature(Writer).parameters else Writer(folder)
+        self.writer.open()
 
     def add(self, idx, arrival, raw):
-        if self.first is None:
-            self.first = arrival
-        self.last = arrival
-        self.db.execute('INSERT INTO messages(topic_id,timestamp,data) VALUES(?,?,?)',
-                        (idx+1, arrival, raw))
-        self.channels[idx]['message_count'] += 1
-        if idx == 0 and self.channels[idx]['message_count'] % 5 == 0:
-            self.db.commit()
+        topic = self.names[idx]
+        if topic not in self.connections:
+            self.connections[topic] = self.writer.add_connection(
+                topic, self.topics[topic], typestore=self.store)
+        self.writer.write(self.connections[topic], arrival, raw)
 
     def close(self):
-        for i, channel in enumerate(self.channels, 1):
-            if i > self.required and not channel['message_count']:
-                self.db.execute('DELETE FROM topics WHERE id=?', (i,))
-        self.db.commit()
-        self.db.close()
-        counts = [c['message_count'] for c in self.channels]
-        if not sum(counts):
-            raise ValueError('empty recording')
-        present = [v for v in self.channels if v["message_count"]]
-        info = dict(version=4, storage_identifier='sqlite3', relative_file_paths=[self.filename],
-                    duration=dict(nanoseconds=self.last-self.first),
-                    starting_time=dict(nanoseconds_since_epoch=self.first),
-                    message_count=sum(counts), topics_with_message_count=present,
-                    compression_format='', compression_mode='')
-        (self.folder/'metadata.yaml').write_text(yaml.safe_dump(dict(rosbag2_bagfile_information=info)))
-        if min(counts[:self.required]) < 2:
+        self.writer.close()
+        from rosbags.rosbag2 import Reader
+        with Reader(self.folder) as reader:
+            counts = {c.topic: c.msgcount for c in reader.connections}
+        if any(counts.get(name, 0) < 2 for name in self.required):
             raise ValueError('missing required stream, partial bag retained')
 
 
@@ -105,7 +94,7 @@ def main(folder, body=False):
             observe(seen, ('cloud','imu')[idx], sec*10**9+ns, now, len(raw))
         else:
             # LowState starts with a version, not a ROS Header. Preserve bytes verbatim.
-            topic = bag.channels[idx]['topic_metadata']['name']
+            topic = bag.names[idx]
             observe(seen, topic, now, now, len(raw))
         while pending and pending[0].done():
             pending.popleft().result()

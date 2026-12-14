@@ -43,16 +43,39 @@ function orientation([w,x,y,z]){
     '　俯仰 '+deg(Math.asin(Math.max(-1,Math.min(1,2*(w*y-z*x)))))+
     '　偏航 '+deg(Math.atan2(2*(w*z+x*y),1-2*(y*y+z*z)))
 }
+const record=document.createElement('button')
+record.textContent='开始录制';record.disabled=true
+document.querySelector('.simModes').append(record)
+let origin=null
+const archive=await import('/archive.js').then(m=>m.recorder(record,stopRecord))
+function stopRecord(){
+  archive.stop();origin=null;record.textContent='开始录制'
+}
+record.onclick=()=>{
+  if(origin!==null){stopRecord();return}
+  archive.start('mujoco');origin=last.time;record.textContent='停止录制'
+  saveFrame(last)
+}
+function saveFrame(s){
+  const [w,x,y,z]=s.quaternion_wxyz
+  const yaw=Math.atan2(2*(w*z+x*y),1-2*(y*y+z*z))
+  archive.push({...s,truth:[...s.position_m.slice(0,2),yaw],angles:keys.map(k=>s.joints_rad[k]),elapsed:s.time-origin,phase:s.status},'mujoco')
+}
 function render(s,latency){
   const active=s.valid, running=s.status==='running'
   const changed=last?.instance!==s.instance||last?.frame!==s.frame||last?.valid!==active
   if(!active||last?.instance!==s.instance)trace=[]
+  record.disabled=!active
+  if(origin!==null){
+    if(!active||last?.instance!==s.instance||s.time<origin)stopRecord()
+    else if(changed)saveFrame(s)
+  }
   last=s
   const phase=el('phase')
   phase.dataset.state=persistentError?'error':s.status
   phase.textContent=persistentError?'状态过期':active?(running?'运行中 · '+s.speed+'×':'已暂停'):'已停止'
   el('physicsNote').classList.toggle('warn',!!persistentError)
-  el('physicsNote').textContent=persistentError||(active?'离线实验 · 零驱动力矩，模拟自然落地。重置后可用慢放查看接触过程。':'已停止更新。加载模型后可运行、慢放或单步。')
+  el('physicsNote').textContent=persistentError
   el('rtt').textContent=active?latency.toFixed(0)+' ms':'—'
   if(!changed)return
   const motors=keys.map(k=>({q:s.joints_rad?.[k]}))

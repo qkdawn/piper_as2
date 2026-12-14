@@ -2,7 +2,9 @@ import importlib.metadata
 import json
 import re
 import sys
+import time
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,7 +18,7 @@ from sensors.collector import NORMAL, locators
 from sensors.console import Center
 from sensors.quality import Metric, validity
 from sensors.record import capacity, RESERVE
-from sensors.replay import DATA, recording
+from sensors.replay import DATA, recording, preview_cloud
 from sensors.relay import SENSORS, local_topic, pack, unpack, LOCAL_XML, LOCAL_DOMAIN
 from sensors.schema import CLOUD, ROBOT, ROS
 from sensors.standard import standard_messages
@@ -25,6 +27,57 @@ from sensors.adapters import BridgeSource, RECORDABLE
 
 
 class SensorTests(unittest.TestCase):
+    def test_reference_map_checks_digest_and_xyz_layout(self):
+        import hashlib
+        from tempfile import TemporaryDirectory
+        from sensors.local_map import encode_map, read_reference_map
+
+        with TemporaryDirectory() as directory:
+            folder = Path(directory)
+            path = folder / "map.ply"
+            points = [[1, -2, 3.5]]
+            raw = encode_map(points)
+            path.write_bytes(raw)
+            meta = dict(map_points=1, map_sha256=hashlib.sha256(raw).hexdigest())
+            self.assertEqual(read_reference_map(folder, meta).tolist(), points)
+            for invalid in (raw[:-1], raw.replace(b"float x", b"float z")):
+                path.write_bytes(invalid)
+                with self.assertRaisesRegex(ValueError, "checksum"):
+                    read_reference_map(folder, meta)
+                with self.assertRaisesRegex(ValueError, "XYZ"):
+                    read_reference_map(folder, dict(meta, map_sha256=hashlib.sha256(invalid).hexdigest()))
+
+    def test_bridge_body_profile_restricts_upstream_and_preserves_normal_settings(self):
+        options = {"bridge": {"managed": ["--ip", "192.168.1.89"]}}
+        center = Center(options)
+        with patch.object(center, "_run") as run:
+            center.start("bridge", True)
+            center.thread.join(1)
+            self.assertEqual(center.selected, {"rt/lf/sportmodestate", "rt/lf/lowstate"})
+            self.assertEqual(run.call_args.args[1]["managed"][-3:],
+                             ["--topics", "rt/lf/lowstate", "rt/lf/sportmodestate"])
+            self.assertNotIn("--topics", options["bridge"]["managed"])
+        with self.assertRaises(ValueError):
+            Center({"wired": {}}).start("wired", True)
+
+    def test_bridge_lowstate_requires_a_live_wireless_source(self):
+        center = Center({"wifi": {"ip": "192.168.1.89"}, "rtc": {"robot": "192.168.1.96"}})
+        row = dict(topic="rt/lf/lowstate", selected=True, fresh=True, age_ms=12, frames=91,
+                   sample=dict(tick=54, imu_state=dict(rpy=[0]*3, quaternion=[1,0,0,0]),
+                               motor_state=[{"q": .25}]*35, wireless_remote=[42]))
+        state = dict(source="bridge", status="live", ip="192.168.1.89", rows=[row],
+                     updated=time.perf_counter(), wireless_relay=True, upstream=["192.168.123.161"])
+        center.state = state
+        low = center.bridge_lowstate()
+        self.assertEqual(low["angles"], [.25]*12)
+        self.assertEqual(low["frames"], 91)
+        self.assertNotIn("wireless_remote", low)
+        for changes in (dict(source="wired"), dict(source="rtc"), dict(wireless_relay=False),
+                        dict(upstream=[]), dict(updated=state["updated"]-3), dict(status="offline"),
+                        dict(rows=[dict(row, fresh=False)]), dict(rows=[dict(row, selected=False)])):
+            center.state = dict(state, **changes)
+            self.assertEqual(center.bridge_lowstate(), {})
+
     def test_local_registration_and_wrong_map(self):
         import numpy as np
         from sensors.local_map import build
@@ -133,6 +186,38 @@ class SensorTests(unittest.TestCase):
         for name in ("", "..", "../as2-20261212T140421-856784Z", "as2-local.db3"):
             with self.assertRaises(ValueError):
                 recording(name)
+            with self.assertRaises(ValueError):
+                preview_cloud(name)
+
+    def test_library_preview_reads_only_first_cloud(self):
+        import sqlite3
+        from contextlib import closing
+        from tempfile import TemporaryDirectory
+        from sensors.schema import ros_name
+
+        name = "as2-20261212T140421-856784Z"
+        with TemporaryDirectory() as tmp, patch("sensors.replay.DATA", Path(tmp)):
+            folder = Path(tmp) / name
+            folder.mkdir()
+            path = folder / (name + ".db3")
+            with closing(sqlite3.connect(path)) as db:
+                db.execute("CREATE TABLE topics(id, name, type, serialization_format)")
+                db.execute("CREATE TABLE messages(id, topic_id, timestamp, data)")
+                db.execute("INSERT INTO topics VALUES(1, ?, ?, 'cdr')", (CLOUD[2:], ros_name(ROBOT[CLOUD])))
+                db.commit()
+                with self.assertRaises(ValueError):
+                    preview_cloud(name)
+                (folder / "metadata.yaml").touch()
+                self.assertEqual(preview_cloud(name), b"")
+                db.executemany("INSERT INTO messages VALUES(?, 1, ?, ?)", [(1, 20, b"last"), (2, 10, b"first")])
+                db.commit()
+            before = list(folder.iterdir())
+            with patch("sensors.replay.decode") as decode, patch("sensors.replay.cloud_values") as points:
+                points.return_value.tobytes.return_value = b"xyz"
+                self.assertEqual(preview_cloud(name), b"xyz")
+                decode.assert_called_once_with(ROBOT[CLOUD], b"first")
+                points.assert_called_once_with(decode.return_value, 8000)
+            self.assertCountEqual(before, folder.iterdir())
 
     def test_local_replay_timeline(self):
         from rosbags.rosbag2 import Reader

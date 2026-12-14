@@ -23,21 +23,37 @@ function showStatus(state) {
   notice.hidden = !detail;
 }
 
-async function readLocalMap(buffer, meta) {
+async function parseCloud(buffer, format) {
+  const {PLYLoader, PCDLoader} = await import(format);
+  const asset = PLYLoader ? new PLYLoader().parse(buffer) : new PCDLoader().parse(buffer);
+  return (asset.geometry || asset).getAttribute("position")?.array;
+}
+
+async function readLocalMap(buffer, meta, format="ply", parse=parseCloud) {
+  let points;
+  try {
+    points = await parse(buffer, format);
+    if (!points?.length || points.length%3) throw Error();
+  } catch {
+    throw Error("点云格式不支持，请选择 PLY 或 PCD");
+  }
+  if (!meta) {
+    let n = 0;
+    for (let i=0; i<points.length; i+=3) {
+      if (!Number.isFinite(points[i]+points[i+1]+points[i+2])) continue;
+      points.copyWithin(n, i, i+3);
+      n+=3;
+    }
+    if (!n) throw Error("没有有效点云");
+    return {points:points.subarray(0,n), poses:[], lio:false};
+  }
   const n = meta.map_points;
-  const header = new TextEncoder().encode("ply\nformat binary_little_endian 1.0\nelement vertex " +
-    n + "\nproperty float x\nproperty float y\nproperty float z\nend_header\n");
   const hybrid = meta.method === "fast_lio_icp";
   const lio = meta.method === "fast_lio" || hybrid;
-  if ((!lio && meta.method !== "local_3d_icp") || !Number.isSafeInteger(n) || n < 1 ||
-      buffer.byteLength !== header.length + 12*n ||
-      !header.every((v,i) => v === new Uint8Array(buffer,0,header.length)[i])) {
-    throw Error("地图格式不支持，请选择 AS2 导出的二进制 PLY");
-  }
+  if (!Number.isSafeInteger(n) || n !== points.length/3) throw Error("地图格式或点数不符");
   const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", buffer));
   if (Array.from(hash, b => b.toString(16).padStart(2,"0")).join("") !== meta.map_sha256)
     throw Error("地图与轨迹校验不符，请选择同一目录中的两个文件");
-  const points = new Float32Array(buffer.slice(header.length));
   const poses = meta.poses;
   if (!points.every(Number.isFinite) || !Array.isArray(poses) || !poses.length ||
       !Number.isInteger(meta.map_scans) || meta.map_scans < 0 ||
@@ -58,7 +74,7 @@ async function readLocalMap(buffer, meta) {
 }
 
 
-function start() {
+function start(makeOrbit) {
   const gl = canvas.getContext("webgl", { alpha: false });
   if (!gl) {
     showStatus("error");
@@ -116,11 +132,11 @@ function start() {
   gl.bindBuffer(gl.ARRAY_BUFFER, guideBuffer);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(grid), gl.STATIC_DRAW);
   const pointBuffer = gl.createBuffer();
-  let yaw = 0.78;
-  let pitch = 0.55;
-  let distance = 12;
+  const view = makeOrbit(canvas, scheduleDraw, [.78,.55], [.6,160], [-1.52,Math.PI/2]);
+  view.controls.zoomSpeed = 2.92;
   let pointCount = 0;
   let drawing = false;
+  view.reset(undefined,12);
 
   function draw() {
     drawing = false;
@@ -134,12 +150,13 @@ function start() {
     gl.viewport(0, 0, width, height);
     gl.clearColor(0.07, 0.105, 0.17, 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    const cy = Math.cos(yaw), sy = Math.sin(yaw);
-    const cp = Math.cos(pitch), sp = Math.sin(pitch);
-    gl.uniform3f(uniforms.right, -sy, cy, 0);
-    gl.uniform3f(uniforms.up, -cy * sp, -sy * sp, cp);
-    gl.uniform3f(uniforms.toward, cy * cp, sy * cp, sp);
-    gl.uniform1f(uniforms.distance, distance);
+    // OrbitControls already computed the orthonormal camera basis.
+    view.eye.updateMatrix();
+    const basis = view.eye.matrix.elements;
+    for (const [i, name] of ["right", "up", "toward"].entries()) {
+      gl.uniform3fv(uniforms[name], basis.slice(i*4, i*4+3));
+    }
+    gl.uniform1f(uniforms.distance, view.controls.getDistance());
     gl.uniform1f(uniforms.ceiling, sliced ? 1.2 : 1e6);
     gl.uniform1f(uniforms.aspect, width / height);
     gl.uniform1f(uniforms.pixelScale, 2 * pixelRatio);
@@ -158,7 +175,7 @@ function start() {
       gl.vertexAttribPointer(position, 3, gl.FLOAT, false, 0, 0);
       gl.uniform4f(uniforms.color, 0, 0, 0, 0);
       gl.drawArrays(gl.POINTS, 0, pointCount);
-      if (poses) {
+      if (poses?.length) {
         gl.disable(gl.DEPTH_TEST);
         gl.bindBuffer(gl.ARRAY_BUFFER, trackBuffer);
         gl.vertexAttribPointer(position, 3, gl.FLOAT, false, 0, 0);
@@ -177,33 +194,13 @@ function start() {
   }
 
   function orbit(dx, dy) {
-    yaw -= dx * 0.008;
-    pitch = Math.max(-1.52, Math.min(1.52, pitch + dy * 0.008));
-    scheduleDraw();
+    view.reset([view.azimuth-dx*.008,view.elevation+dy*.008],view.controls.getDistance());
   }
 
   function zoom(delta) {
-    distance = Math.max(0.6, Math.min(160, distance * Math.exp(delta * 0.0015)));
-    scheduleDraw();
+    view.zoom(Math.exp(delta*.0015));
   }
 
-  let pointer;
-  canvas.addEventListener("pointerdown", event => {
-    if (!event.isPrimary || event.button !== 0) return;
-    pointer = {id: event.pointerId, x: event.clientX, y: event.clientY};
-    canvas.setPointerCapture(pointer.id);
-  });
-  canvas.addEventListener("pointermove", event => {
-    if (event.pointerId !== pointer?.id) return;
-    orbit(event.clientX - pointer.x, event.clientY - pointer.y);
-    pointer.x = event.clientX;
-    pointer.y = event.clientY;
-  });
-  canvas.addEventListener("lostpointercapture", () => { pointer = undefined; });
-  canvas.addEventListener("wheel", event => {
-    event.preventDefault();
-    zoom(event.deltaY * (event.deltaMode === 1 ? 20 : 1));
-  }, { passive: false });
   canvas.addEventListener("keydown", event => {
     const actions = {
       ArrowLeft: () => orbit(-30, 0), ArrowRight: () => orbit(30, 0),
@@ -215,10 +212,7 @@ function start() {
     actions[event.key]();
   });
   reset.addEventListener("click", () => {
-    yaw = 0.78;
-    pitch = 0.55;
-    distance = poses && !lio ? 8 : 12;
-    scheduleDraw();
+    view.reset(undefined, poses && !lio ? 8 : 12);
   });
   new ResizeObserver(scheduleDraw).observe(canvas);
 
@@ -260,21 +254,21 @@ function start() {
     if (play.textContent === "暂停") return pause();
     advance(Number(slider.value) === poses.length-1 ? 0 : Number(slider.value));
   };
-  byId("top").onclick = () => { yaw = -Math.PI/2; pitch = Math.PI/2; scheduleDraw(); };
+  byId("top").onclick = () => view.reset([-Math.PI/2,Math.PI/2],view.controls.getDistance());
   byId("return").onclick = () => location.reload();
   byId("load").onclick = () => {
     warning.hidden = false;
-    warning.textContent = "请同时选择同一目录中的 map.ply 和 trajectory.json";
+    warning.textContent = "选择 PCD 或 PLY，可同时加载配套轨迹 JSON";
     byId("files").click();
   };
   async function openMap(files) {
     const request = ++selection;
     try {
-      const map = files.find(f => f.name === "map.ply");
-      const trajectory = files.find(f => f.name === "trajectory.json");
-      if (files.length !== 2 || !map || !trajectory) throw Error("请同时选择 map.ply 和 trajectory.json");
-      if (map.size > 64*1024**2 || trajectory.size > 16*1024**2) throw Error("地图或轨迹超过浏览器预览上限");
-      const local = await readLocalMap(await map.arrayBuffer(), JSON.parse(await trajectory.text()));
+      const map = files.find(f => /\.(ply|pcd)$/i.test(f.name));
+      const trajectory = files.find(f => /\.json$/i.test(f.name));
+      if (!map || files.length !== (trajectory ? 2 : 1)) throw Error("请选择一份点云和可选的轨迹 JSON");
+      const local = await readLocalMap(await map.arrayBuffer(),
+        trajectory ? JSON.parse(await trajectory.text()) : null, map.name.slice(-3).toLowerCase());
       if (request !== selection) return;
       clearTimeout(pollTimer);
       pause();
@@ -289,8 +283,16 @@ function start() {
       statusLabel.dataset.state = "map";
       statusLabel.textContent = "离线地图 · 未标定";
       notice.hidden = warning.hidden = true;
-      byId("replay").hidden = false;
+      byId("replay").hidden = !poses.length;
       byId("return").hidden = Boolean(window.embeddedMap);
+      if (!poses.length) {
+        byId("slice").hidden = true;
+        slice(false);
+        topic.textContent = map.name;
+        stats.textContent = pointCount.toLocaleString()+" 点";
+        scheduleDraw();
+        return;
+      }
       slider.max = poses.length-1;
       topic.textContent = lio ? "青色轨迹为机体估计位置 · 未验证闭环" : "青色标记为雷达位置 · 轨迹按真实比例显示";
       if (local.lio && poses.at(-1).stage === "localize") {
@@ -299,10 +301,9 @@ function start() {
       } else {
         stats.textContent = pointCount.toLocaleString()+(lio ? " 点 · FAST-LIO" : " 点 · 局部 ICP");
       }
-      distance = lio ? 12 : 8;
       byId("slice").hidden = !lio;
       slice(lio);
-      if (lio) { yaw = -Math.PI/2; pitch = Math.PI/2; }
+      view.reset(lio ? [-Math.PI/2,Math.PI/2] : [view.azimuth,view.elevation], lio ? 12 : 8);
       seek(lio ? poses.length-1 : 0);
     } catch (error) {
       if (request !== selection) return;
@@ -315,9 +316,9 @@ function start() {
     event.target.value = "";
   };
   if (window.embeddedMap) {
-    const {ply, json} = window.embeddedMap;
-    openMap([new File([Uint8Array.from(atob(ply), c => c.charCodeAt(0))], "map.ply"),
-             new File([Uint8Array.from(atob(json), c => c.charCodeAt(0))], "trajectory.json")]);
+    const files = Object.entries(window.embeddedMap).map(([ext, data]) =>
+      new File([Uint8Array.from(atob(data), c => c.charCodeAt(0))], "map."+ext));
+    openMap(files);
     return;
   }
 
@@ -369,10 +370,8 @@ function start() {
   poll();
 }
 
-try {
-  start();
-} catch (error) {
+import("/orbit.js").then(({orbit}) => start(orbit)).catch(error => {
   console.error(error);
   showStatus("error");
   reset.disabled = true;
-}
+});

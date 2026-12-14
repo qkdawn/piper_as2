@@ -2,10 +2,15 @@
 import argparse
 import hashlib
 import json
+import sys
 from pathlib import Path
 
 import numpy as np
 from scipy.spatial.transform import Rotation
+
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "web"))
+from sensors.local_map import encode_map, level_basis
 
 
 def assemble(source, output, up=None, until_ns=None):
@@ -17,12 +22,7 @@ def assemble(source, output, up=None, until_ns=None):
         z = np.asarray(up, dtype=float)
         if not 8 < np.linalg.norm(z) < 12:
             raise ValueError("expected static specific force in m/s^2")
-        z /= np.linalg.norm(z)
-        y = np.cross(z, [1.,0.,0.])
-        if np.linalg.norm(y) < .1:
-            raise ValueError("X axis too close to vertical")
-        y /= np.linalg.norm(y)
-        basis = np.vstack([np.cross(y,z), y, z])
+        basis = level_basis(z / np.linalg.norm(z))
     for stamp, x, y, z, *quat in data['poses']:
         if until_ns is not None and stamp > until_ns:
             break
@@ -56,9 +56,7 @@ def assemble(source, output, up=None, until_ns=None):
     if not len(model):
         raise ValueError("no repeated voxels")
     xyz = np.asarray([p["map_T_sensor"] for p in poses])[:,:3,3]
-    header = ("ply\nformat binary_little_endian 1.0\nelement vertex %d\n"
-              "property float x\nproperty float y\nproperty float z\nend_header\n") % len(model)
-    raw = header.encode("ascii")+model.tobytes()
+    raw = encode_map(model)
     meta = dict(method="fast_lio",frame="level" if up is not None else "camera_init",
                 basis_from_camera_init=basis.tolist(),child="body",calibrated=False,
                 until_ns=until_ns, source_poses=len(data["poses"]), map_points=len(model),map_scans=len(poses),localized=0,

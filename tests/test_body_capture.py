@@ -18,8 +18,7 @@ try:
     from rosbags.rosbag2 import Reader
 except ModuleNotFoundError as exc:
     raise unittest.SkipTest("Requires DDS environment") from exc
-with patch.dict(sys.modules, yaml=SimpleNamespace(safe_dump=json.dumps)):
-    import paced
+import paced
 
 
 def samples():
@@ -39,6 +38,9 @@ class CaptureTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
+        types = patch.object(paced, "type_store", return_value=body_store())
+        types.start()
+        self.addCleanup(types.stop)
 
     def test_web(self):
         raw = samples()
@@ -72,10 +74,11 @@ class CaptureTests(unittest.TestCase):
             for idx, raw in enumerate(payloads):
                 bag.add(idx,100+j*10+idx,raw)
         bag.close()
-        info = json.loads((bag.folder/"metadata.yaml").read_text())["rosbag2_bagfile_information"]
-        self.assertEqual(len(info["topics_with_message_count"]),4)
-        self.assertEqual(info["message_count"],8)
-        result = inspect(bag.folder/bag.filename)
+        with Reader(bag.folder) as reader:
+            self.assertEqual(len(reader.connections), 4)
+            self.assertEqual(reader.message_count, 8)
+            self.assertEqual([data for _, _, data in reader.messages()], payloads * 2)
+        result = inspect(next(bag.folder.glob("*.db3")))
         self.assertEqual(result["streams"]["/lf/lowstate"]["tick_discontinuities"],1)
         self.assertEqual(result["streams"]["/lf/sportmodestate"]["invalid_stamps"],2)
 

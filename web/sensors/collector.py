@@ -8,7 +8,7 @@ import numpy as np
 from .transport import DDS
 from .schema import CLOUD, VIDEO, POINT, ROBOT, decode, root
 from .quality import Metric, compact
-from .cloud import cloud_values
+from .cloud import coordinates, point_fields
 
 CACHE = root / ".cache" / "sensors"
 LASER_IMU = "rt/utlidar/imu_livox_mid360"
@@ -21,6 +21,14 @@ NORMAL = {
     "rt/lf/mainboardstate",
     "rt/utlidar/lidar_state",
     "rt/uwbstate",
+}
+BENCH_PROFILES = {
+    "cloud": {CLOUD},
+    "imu": {LASER_IMU},
+    "pair": {LASER_IMU, CLOUD},
+    "motion": {LASER_IMU, CLOUD, "rt/lf/sportmodestate", "rt/lf/lowstate"},
+    "normal": NORMAL,
+    "high": NORMAL | {"rt/lowstate", "rt/sportmodestate"},
 }
 INTERNAL = "192.168.123.161"
 JETSON = "192.168.123.18"
@@ -38,7 +46,8 @@ def load_peers(path):
 
 def preview(t, message):
     if ROBOT[t] is POINT:
-        values = cloud_values(message, max(1, message.width * message.height), True)
+        fields = point_fields(message)
+        values = coordinates(fields, max(1, message.width * message.height), True)
         meta = {
             k: compact(getattr(message, k))
             for k in (
@@ -57,18 +66,10 @@ def preview(t, message):
         )
         if len(values):
             meta.update(min=compact(np.nanmin(values, axis=0)), max=compact(np.nanmax(values, axis=0)))
-        for f in message.fields:
-            if (f.name in ("timestamp", "ring") and f.datatype in (4, 8) and f.count == 1
-                    and 0 <= f.offset <= message.point_step - {4: 2, 8: 8}[f.datatype] and len(values)):
-                fmt = (">" if message.is_bigendian else "<") + {4: "u2", 8: "f8"}[f.datatype]
-                a = np.ndarray(
-                    (message.height, message.width),
-                    dtype=fmt,
-                    buffer=message.data,
-                    offset=f.offset,
-                    strides=(message.row_step, message.point_step),
-                )
-                meta[f.name + "_range"] = compact([np.min(a), np.max(a)])
+        for name in ("timestamp", "ring"):
+            if name in fields and len(values):
+                a = fields[name]
+                meta[name + "_range"] = compact([np.min(a), np.max(a)])
         return meta, values
     if t == VIDEO:
         return {

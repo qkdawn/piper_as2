@@ -2,13 +2,13 @@
 """Run AS2 controls or the read-only camera service on the onboard computer."""
 
 import argparse
-import json
 import re
 import signal
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
+from local_http import LocalHTTP
 
 from as2_camera import CAMERA_FRAME, CAMERA_PORT, Camera, CameraUnavailable
-from as2_control import ACTIONS, JOGS, Control
+from as2_control import Control
 from as2_page import ASSETS, HTML, PAGE, PAGE_HEADERS, WEB_DIR, render_page
 
 
@@ -16,43 +16,8 @@ PHASES = ("tap", "start", "renew", "stop")
 TOKEN = re.compile(r"[A-Za-z0-9_-]{8,80}")
 
 
-class LocalHandler(BaseHTTPRequestHandler):
+class LocalHandler(LocalHTTP):
     page_headers = PAGE_HEADERS
-
-    def setup(self):
-        self.request.settimeout(3)
-        super().setup()
-
-    def reply(self, status, content_type, content):
-        self.send_response(status)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(content)))
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        for name, value in self.page_headers.items():
-            self.send_header(name, value)
-        try:
-            self.end_headers()
-            self.wfile.write(content)
-        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
-            pass
-
-    def json(self, status, result):
-        self.reply(status, "application/json; charset=utf-8", json.dumps(result, ensure_ascii=False).encode())
-
-    def valid_host(self):
-        return self.headers.get("Host") in self.server.allowed_hosts
-
-    def control_body(self):
-        """Read a small control request once, including before an early error reply."""
-        if not hasattr(self, "_control_body"):
-            size = int(self.headers.get("Content-Length", "0"))
-            if not 0 <= size <= 256:
-                raise ValueError("size")
-            self._control_body = self.rfile.read(size)
-            if len(self._control_body) != size:
-                raise ValueError("short request")
-        return self._control_body
 
 
 class CameraHandler(LocalHandler):
@@ -82,10 +47,7 @@ class Handler(LocalHandler):
         if not self.valid_host():
             self.json(403, {"error": "仅允许通过本机端口访问"})
         elif self.path == "/":
-            self.send_response(302)
-            self.send_header("Location", PAGE)
-            self.send_header("Content-Length", "0")
-            self.end_headers()
+            return self.redirect(PAGE)
         elif self.path == "/api/status":
             self.json(*self.server.control.status())
         elif self.path == PAGE:
@@ -99,37 +61,37 @@ class Handler(LocalHandler):
             self.json(404, {"error": "页面不存在"})
 
     def do_POST(self):
-        if not self.valid_host() or self.headers.get("Origin") != "http://" + self.headers.get("Host", ""):
+        if not self.valid_origin():
             self.json(403, {"error": "控制请求必须来自机械狗页面"})
             return
         self.dispatch_control(self.server.control, self.path)
 
     def dispatch_control(self, control, path):
         prefix, _, action = path.rpartition("/")
-        if prefix == "/api/command" and (action in ACTIONS or action == "stop"):
+        if prefix == "/api/command" and (action in control.actions or action == "stop"):
             self.json(*control.command(action))
         elif prefix == "/api/posture" and action in ("stand-up", "stand-down"):
             self.json(*control.command(action))
-        elif prefix == "/api/jog" and (action in JOGS or action == "stop"):
+        elif prefix == "/api/jog" and (action in control.jogs or action == "stop"):
             self.jog(control, action)
         else:
             self.json(404, {"error": "未知动作指令"})
 
     def jog(self, control, action):
         try:
-            if self.headers.get_content_type() != "application/json":
-                raise ValueError("type")
-            body = json.loads(self.control_body())
+            body = self.json_body()
             phase = body["phase"]
             token = body["token"]
             if phase not in PHASES or not isinstance(token, str) or not TOKEN.fullmatch(token):
                 raise ValueError("phase or token")
             if action == "stop" and phase != "stop":
                 raise ValueError("stop phase")
+            if phase == "renew" and "profile" in body:
+                raise ValueError("speed is fixed until release")
         except (ValueError, KeyError, TypeError, TimeoutError):
             self.json(400, {"error": "无效的移动按键请求"})
             return
-        self.json(*control.jog(action, phase, token))
+        self.json(*control.jog(action, phase, token, body.get("profile", "fine")))
 
 
 def main():
@@ -148,7 +110,6 @@ def main():
     with ThreadingHTTPServer(("127.0.0.1", port), handler) as server:
         host = "127.0.0.1:{}".format(server.server_port)
         origin = "http://" + host
-        server.allowed_hosts = {host, "localhost:{}".format(server.server_port)}
         if args.camera_only:
             server.camera = Camera(args.interface)
             print("AS2 front camera: " + origin + CAMERA_FRAME, flush=True)
