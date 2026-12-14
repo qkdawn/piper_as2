@@ -335,9 +335,9 @@ class SensorTests(unittest.TestCase):
                 decode.assert_called_once_with(ROBOT[CLOUD], b"first")
                 points.assert_called_once_with(decode.return_value, 8000)
             self.assertCountEqual(before, folder.iterdir())
-            from sensors.replay import _indexed
             with patch("sensors.replay.decode") as decode, patch("sensors.replay.preview",return_value=({}, "xyz")):
-                meta, scans = _indexed((path,), 0)
+                with patch("sensors.replay.EAGER_LIMIT", 0):
+                    meta, scans = recording(name)
                 decode.assert_not_called()
                 self.assertEqual(len(scans), 2)
                 self.assertTrue(meta["indexed"])
