@@ -1,5 +1,26 @@
-<div class="right capture-head"><span id="link">未连接</span><button id="connect" disabled>连接</button></div>
+<div class="ws-switch" id="captureMode" hidden><button id="taskMode" aria-pressed="true">机载采集</button><button id="previewMode" aria-pressed="false">实时预览</button></div>
+<div class="right capture-head" id="previewHead"><span id="link">未连接</span><button id="connect" disabled>连接</button></div>
 <!--MAIN-->
+<section id="taskDesk" hidden>
+  <div class="ws-heading"><h2>机载采集</h2><strong id="taskPhase" role="status"></strong></div>
+  <p id="taskNote"></p>
+  <div class="taskMetrics">
+    <div>已采集<b id="taskTime">—</b></div><div>点云帧数<b id="taskFrames">—</b></div>
+    <div>数据大小<b id="taskSize">—</b></div><div>机载可用<b id="taskFree">—</b></div>
+  </div>
+  <progress id="taskProgress" hidden max="1"></progress>
+  <fieldset id="taskSetup">
+    <label>停止方式<select id="taskType"><option value="manual">手动停止</option><option value="timer">定时停止</option></select></label>
+    <label><span id="taskLimit">最长时长（秒）</span><input id="taskSeconds" type="number" min="5" max="3600" value="600"></label>
+    <label><input type="checkbox" disabled checked>原始点云与 IMU</label>
+    <label><input type="checkbox" id="taskBody" checked>关节与运动状态</label>
+  </fieldset>
+  <div class="taskActions">
+    <button id="taskStart" disabled>开始采集</button><button id="taskStop" hidden>停止并同步</button>
+    <button id="taskSync" hidden>同步到本机</button><a href="/?replay=latest#library">数据中心</a>
+  </div>
+  <small id="taskInfo"></small>
+</section>
 <div id="recordingPanel">
 <div id="captureDesk" hidden>
   <div class="capture-tools">

@@ -25,6 +25,15 @@ offlineBrowser({
                         checks:{'无线 DDS 路由':'缺少临时路由'}})
   await p.locator('#checks').filter({hasText:'缺少临时路由'}).waitFor()
   assert.equal(await p.innerText('#connect'), '连接')
+  state.task={phase:'idle',free:10*2**30}
+  await p.locator('#taskDesk').waitFor()
+  assert.equal(await p.isEnabled('#taskStart'),true)
+  state.task={phase:'recording',frames:6,imu:400,seconds:2,limit:10}
+  await p.locator('#taskStop').waitFor()
+  assert.equal(await p.innerText('#taskFrames'),'6')
+  state.task={phase:'syncing',size:100,received:50}
+  await p.locator('#taskProgress').waitFor()
+  assert.equal(await p.locator('#taskProgress').evaluate(node=>node.value),.5)
   await p.unroute(endpoint)
   const recording = () => p.waitForResponse(r => new URL(r.url()).pathname === '/replay')
   let response = recording()

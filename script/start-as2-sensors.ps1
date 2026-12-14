@@ -11,6 +11,7 @@ param(
     [int]$Domain=0,
     [int]$Port=8780,
     [string[]]$RelayTopics,
+    [ValidateSet('as2-capture')][string]$TaskAlias,
     [switch]$RefreshPeers,
     [switch]$CheckOnly
 )
@@ -50,6 +51,11 @@ if ($RefreshPeers) {
     Write-Host 'Updated the local peer list from the wired Jetson.'
 }
 $cli=@('-X','utf8','-u',"$PSScriptRoot\as2-sensors.py",'--robot',$Robot.IPAddressToString)
+if (!$TaskAlias -and (Test-Path "$env:SystemRoot\System32\OpenSSH\ssh.exe")) {
+    $target = & "$env:SystemRoot\System32\OpenSSH\ssh.exe" -G as2-capture 2>$null
+    if ($target -match '^hostname ' -and $target -notcontains 'hostname as2-capture') { $TaskAlias='as2-capture' }
+}
+if ($TaskAlias) { $cli+=@('--task-alias',$TaskAlias) }
 if ($direct) {
     $cli+=@('--wired',$direct)
     $sshPath = "$env:SystemRoot\System32\OpenSSH\ssh.exe"

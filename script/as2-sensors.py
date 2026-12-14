@@ -12,12 +12,13 @@ from urllib.parse import parse_qs
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
 from local_http import LocalServer, LoopbackHandler
 from sensors.console import Center
+from sensors.tasks import Tasks
 from sensors.map_jobs import Maps
 from sensors.collector import CACHE
 from sensors.replay import recording, preview_cloud, CLOUD
 from as2_platform import UI, WORKSPACE, assets, recent_recordings, sensor_page
 
-FILES = WORKSPACE | assets(UI, "mapping.js mapping.css mapping.html capture.js center.js "
+FILES = WORKSPACE | assets(UI, "mapping.js mapping.css mapping.html capture.js task.js center.js "
                               "replay.js library.js data-center.css")
 
 
@@ -30,7 +31,7 @@ class Handler(LoopbackHandler):
     files = FILES
     reads = {
         "/library": lambda req: (200, recent_recordings(limit=None)),
-        "/state": lambda req: (200, req.server.center.snapshot()),
+        "/state": lambda req: (200, dict(req.server.center.snapshot(), task=req.server.tasks.state)),
         "/lowstate": lambda req: (200, req.server.center.bridge_lowstate()),
     }
 
@@ -132,6 +133,10 @@ class Handler(LoopbackHandler):
         try:
             self.connection.settimeout(2)
             data = self.json_body(1024)
+            if self.path == "/task" and isinstance(data, dict):
+                if data.get("action") == "start" and self.server.center.snapshot()["source"]:
+                    raise ValueError("请先断开实时预览")
+                return self.json(200, self.server.tasks.action(data))
             if self.path == "/maps/action" and isinstance(data, dict):
                 try:
                     return self.json(200, self.server.maps.action(data))
@@ -146,19 +151,22 @@ class Handler(LoopbackHandler):
 
 
 class SensorServer(LocalServer):
-    def configure(self, opts):
+    def configure(self, opts, task_alias=None):
+        self.tasks = Tasks(task_alias, opts.get("wifi", {}).get("ip"))
+        self.cleanup.callback(self.tasks.closed.set)
         self.center = Center(opts)
         self.cleanup.callback(self.center.stop)
         self.maps = Maps(self.center)
         self.cleanup.callback(self.maps.close)
 
 
-def make_server(port, opts):
-    return SensorServer(port, Handler, opts=opts)
+def make_server(port, opts, task_alias=None):
+    return SensorServer(port, Handler, opts=opts, task_alias=task_alias)
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--task-alias", choices=["as2-capture"])
     p.add_argument("--wired", type=IPv4Address)
     p.add_argument("--onboard", action="store_true", help="Offer the preconfigured as2-edu SSH tunnel")
     p.add_argument("--wifi", type=IPv4Address)
@@ -224,7 +232,7 @@ def main():
             opts["bridge"]["managed"].append("--wired")
         if args.relay_topics:
             opts["bridge"]["managed"] += ["--topics", *args.relay_topics]
-    with make_server(args.port, opts) as server:
+    with make_server(args.port, opts, args.task_alias) as server:
         stopfile = CACHE / f"stop-{args.port}"
         stopfile.unlink(missing_ok=True)
 

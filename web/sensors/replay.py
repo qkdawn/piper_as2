@@ -32,10 +32,68 @@ def preview_cloud(name):
 def recording(name):
     path = recording_path(name, DATA)
     stat = path.stat()
-    if stat.st_size > 64 * 1024**2:
-        raise ValueError("网页预览支持 64 MiB 以内的录包")
     with _lock:
-        return _load(path, stat.st_mtime_ns)
+        loader = _indexed if stat.st_size > 64 * 1024**2 else _load
+        return loader(path, stat.st_mtime_ns)
+
+
+class ScanIndex:
+    def __init__(self, path):
+        self.path = path
+        self.ids = []
+
+    def __len__(self):
+        return len(self.ids)
+
+    def __getitem__(self, index):
+        with open_recording(self.path) as db:
+            row = db.execute("SELECT data FROM messages WHERE id=? AND length(data)<=8388608",
+                             (self.ids[index],)).fetchone()
+        if not row:
+            raise ValueError("点云帧过大或已变更")
+        return preview(CLOUD, decode(ROBOT[CLOUD], row[0]))[1]
+
+
+@lru_cache(maxsize=1)
+def _indexed(path, modified):
+    """Read a timeline without materializing gigabytes of point data."""
+    scans = ScanIndex(path)
+    streams = {}
+    start = None
+    with open_recording(path) as db:
+        channels = {i: "rt"+t for i, t, kind, fmt in db.execute(
+            "SELECT id,name,type,serialization_format FROM topics")
+            if t in (CLOUD[2:], LASER_IMU[2:]) and fmt == "cdr" and kind == ros_name(ROBOT["rt"+t])}
+        count = db.execute("SELECT count(*) FROM messages").fetchone()[0]
+        stride = max(1, (count + 7999) // 8000)
+        imu_count = 0
+        for i, channel, stamp, size in db.execute(
+                "SELECT id,topic_id,timestamp,length(data) FROM messages ORDER BY timestamp,id"):
+            topic = channels.get(channel)
+            if not topic:
+                continue
+            if start is None:
+                start = stamp
+            ms = (stamp - start)/1e6
+            if topic == CLOUD:
+                if size > 8388608 or len(scans) >= 50000:
+                    raise ValueError("超出点云预览上限")
+                scans.ids.append(i)
+                sample = {}
+            else:
+                imu_count += 1
+                if (imu_count-1) % stride:
+                    continue
+                if size > 65536:
+                    raise ValueError("IMU 消息过大")
+                raw = db.execute("SELECT data FROM messages WHERE id=?", (i,)).fetchone()[0]
+                sample = preview(topic, decode(ROBOT[topic], raw))[0]
+            stream = streams.setdefault(topic, dict(topic=topic, type=ros_name(ROBOT[topic]), events=[]))
+            stream["events"].append([ms, size, sample])
+    if not streams:
+        raise ValueError("录包中没有可预览的雷达点云或 IMU")
+    return dict(name=path.stem, start=start/1e6, duration=ms, streams=list(streams.values()),
+                indexed=True, imuCount=imu_count), scans
 
 
 @lru_cache(maxsize=1)

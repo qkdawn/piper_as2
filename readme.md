@@ -25,7 +25,16 @@ wsl.exe -d AS2-ROS2 --exec bash ros2_ws/run-offline.sh check
 ## 使用平台
 
 - [真机控制](http://127.0.0.1:8765/real)提供局域网 WebRTC、前置相机和控制权管理。连接前核对设备地址。可在本机 `.env` 配置 `UNITREE_ROBOT_IP` 和 `UNITREE_AES_KEY`，不要提交该文件。
-- [感知采集](http://127.0.0.1:8780/)默认选择「Zenoh Bridge（无线）」。电脑与 AS2 连接同一 Wi-Fi，在 `.env` 中核对 `UNITREE_ROBOT_IP`，启动工作台后点「连接」。本机桥只转换 DDS 发现地址，点云直接发往电脑，桥接服务只监听本机。无需添加 Windows 路由。原有 CycloneDDS 无线直连仍需要路由。
+### 机载采集与同步
+
+- [感知采集](http://127.0.0.1:8780/)在空闲时默认打开机载任务。机载端通过 `python script/deploy-as2.py install` 部署，要求 ROS 2 Foxy 和可在退出登录后继续运行的 systemd 用户服务。任务包含点云和 IMU，可选关节及运动状态。原始点云按负载间歇订阅，不能保证雷达原始帧率。
+- 无线任务需要一条到机载电脑的可达路径。在本机 OpenSSH 配置中设置 `Host as2-capture`，指定机载电脑在无线网络可达的 `HostName`、`User unitree` 和身份密钥，先核对主机指纹。工作台绑定物理 Wi-Fi 的 IPv4 地址。普通的无线雷达发现不能证明机载 SSH 可达。
+- 每次只运行一项任务，5–3600 秒，手动模式也有最长时限。断网时机载继续写盘，剩余空间低于 2 GiB 提前结束。恢复连接后自动续传并校验 SHA-256 和 SQLite，完成前不可开始下一次任务。源文件保留在机载 `~/as2_platform/recordings/`，没有远程删除接口。
+- 默认入库目录是 `sensor-recordings/`。启动工作台前可设置 `$env:AS2_RECORDINGS='D:\AS2\recordings'`，录制、同步、回放和离线地图将读取同一目录。切换目录不会迁移旧文件。超过 64 MiB 的包按需读取点云，IMU 曲线使用抽样数据。
+
+### 实时预览
+
+- 「实时预览」默认选择「Zenoh Bridge（无线）」。电脑与 AS2 连接同一 Wi-Fi，在 `.env` 中核对 `UNITREE_ROBOT_IP`，启动工作台后点「连接」。本机桥只转换 DDS 发现地址，点云直接发往电脑，桥接服务只监听本机。无需添加 Windows 路由。原有 CycloneDDS 无线直连仍需要路由。
 - 首次使用或设备重启后发现端口变化时，接线并确认 `as2-edu` 已配置，关闭工作台后运行 `.\script\start-as2-sensors.ps1 -Mode idle -RefreshPeers`。看到服务地址后可拔线，直接在感知采集页连接。发现记录保存在本机 `.cache/sensors/jetson-current.txt`。旧环境缺少桥接程序时运行 `.\.venv-dds310\Scripts\python.exe script/setup-zenoh.py`。
 - 有线连接会复用以太网上已有的 `192.168.123.0/24` 地址。运行 `.\script\as2-ssh.ps1 -ResolveOnly` 可查看识别结果，默认不改网卡。仅在确认网线直连且需要临时配置时，使用 `.\script\as2-ssh.ps1 -ConfigureOnly` 添加 `192.168.123.99/24`。
 - 机载桥接首次安装运行 `python script/deploy-as2.py install-bridge`，更新后可用 `rollback-bridge` 切回上一版。服务只监听机载 `127.0.0.1:7447`，通过 SSH 转发。每台电脑需先验证机载主机密钥并配置 `as2-edu` 免密登录。

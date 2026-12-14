@@ -1,11 +1,13 @@
 import {tool,el,text as txt} from '/workspace.js'
 import {capture} from './capture.js'
+import {taskView} from './task.js'
 import {lidar} from './scene.js'
 import {body,jointName} from './twin.js'
 const fmt=(x,d=2)=>Number.isFinite(x)?x.toFixed(d):'—'
 const num=x=>Number.isFinite(x)?x.toLocaleString('en-US'):'—'
 const replay=new URLSearchParams(location.search).getAll('replay').find(Boolean)
 const desk=replay?null:capture()
+const tasks=replay?null:taskView(el)
 let playback
 if(replay){
   const template=el('playbackTemplate')
@@ -319,6 +321,7 @@ function render(){
     el('recordDetails').querySelector('a').href='/?replay='+encodeURIComponent(rec.dataset)
   }
   desk.update(state,active,pc,busy)
+  tasks(state)
 }
 let busy=false,generation=0
 async function send(cmd,data={}){

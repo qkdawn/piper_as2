@@ -131,7 +131,7 @@ async function loadRecording(requested,{el,txt,fmt,num,setup,draw}){
   }
   el('bag').onchange=()=>location.assign(url(el('bag').value))
   const query='?dataset='+encodeURIComponent(name)
-  const {start:epoch,duration,streams,quality}=await read('/replay'+query)
+  const {start:epoch,duration,streams,quality,indexed,imuCount}=await read('/replay'+query)
   history.replaceState(null,'',url(name)+location.hash)
   const rows=streams.map(s=>({...s,frames:0,hz:s.mean_hz,mbps:s.mean_mbps,interval_ms:s.mean_interval_ms,
     selected:true,supported:true,present:true,origin:[name],publishers:['rosbag2']}))
@@ -141,10 +141,10 @@ async function loadRecording(requested,{el,txt,fmt,num,setup,draw}){
   txt('origin','')
   txt('health',name)
   txt('battery',fmt(duration/1000,2))
-  txt('topics',num(pc?.events.length));txt('throughput',num(imu?.events.length))
+  txt('topics',num(pc?.events.length));txt('throughput',num(imuCount??imu?.events.length))
   txt('rate',fmt(pc?.hz));txt('alarm',fmt(imu?.hz))
   set('.quality h2','录包采样间隔')
-  txt('runtime',fmt(duration/1000,3)+' s · '+rows.reduce((sum,r)=>sum+r.events.length,0)+' 条雷达消息')
+  txt('runtime',indexed?'按需回放 · IMU 已抽样，未做全量时序检测':fmt(duration/1000,3)+' s · '+rows.reduce((sum,r)=>sum+r.events.length,0)+' 条雷达消息')
   set('.quality footer','频率和间隔按本机录制时间计算，间隔超过 2.5 秒计作中断。')
   set('.browser footer','频率和负载为全段平均值。')
   el('inspectPlayback').disabled=false

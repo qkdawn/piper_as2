@@ -232,3 +232,19 @@ body.platform:is(.navigation,.physics) .workspace>.main{padding:0;max-width:none
   .platform #inspector .grid{grid-template-columns:1fr}
   .platform .platform-head>.ws-tool{width:29px}
 }
+
+#taskDesk{max-width:760px;margin:clamp(18px,7vh,76px) auto;background:white;border:1px solid var(--edge);padding:clamp(16px,3vw,32px);color:var(--ink)}
+#taskDesk p,#taskDesk small{color:var(--muted);line-height:1.6;overflow-wrap:anywhere}
+#taskDesk small{display:block;margin-top:16px}
+#taskPhase{font-size:14px;color:var(--brand)}
+.taskMetrics,#taskSetup{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;padding:20px 0;margin:0;border:0}
+.taskMetrics{background:#f5f8fc;padding:18px;border-radius:8px;font-size:13px}
+.taskMetrics b{display:block;font-size:21px;margin-top:6px;font-variant-numeric:tabular-nums}
+#taskDesk progress{width:100%;margin-top:12px}
+#taskSetup label{font-size:14px}
+#taskSetup select,#taskSeconds{display:block;width:100%;margin-top:8px;height:38px;border:1px solid var(--edge);border-radius:6px;padding:0 8px;color:inherit;background:white}
+.taskActions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.taskActions a{margin-left:auto;color:var(--brand)}
+#taskStart,#taskStop{background:var(--brand);color:white}
+#taskDesk[hidden],#captureMode[hidden],#previewHead[hidden],#recordingPanel[hidden],.taskActions button[hidden]{display:none}
+@media(max-width:700px){#taskDesk{margin:12px}#captureMode button{font-size:12px;padding:0 6px}.capture:has(#captureMode:not([hidden])) .platform-head h1{display:none}}
