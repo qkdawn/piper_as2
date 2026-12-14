@@ -19,10 +19,10 @@ def caught_up(imu):
 
 
 class Bag:
-    def __init__(self, folder, body=False):
+    def __init__(self, folder, body=False, task=False):
         folder.mkdir()
         self.folder = folder
-        self.filename = folder.name + '_0.db3'
+        self.filename = folder.name + ('.db3' if task else '_0.db3')
         self.db = sqlite3.connect(folder / self.filename)
         self.db.executescript("""
         CREATE TABLE topics(id INTEGER PRIMARY KEY,name TEXT NOT NULL,type TEXT NOT NULL,
@@ -35,8 +35,8 @@ class Bag:
         topics = dict(zip(TOPICS, ['sensor_msgs/msg/PointCloud2', 'sensor_msgs/msg/Imu']))
         if body:
             topics.update(BODY)
-        self.required = len(topics)
-        if body:
+        self.required = 2 if task else len(topics)
+        if body and not task:
             topics.update(OPTIONAL)
         for i, (topic, kind) in enumerate(topics.items()):
             meta = dict(name=topic, type=kind,
@@ -76,12 +76,12 @@ class Bag:
             raise ValueError('missing required stream, partial bag retained')
 
 
-def main(folder, body=False):
+def main(folder, body=False, update=None):
     with ros_node('as2_paced_rx') as node:
-        record(node, folder, body)
+        record(node, folder, body, update)
 
 
-def record(node, folder, body):
+def record(node, folder, body, update=None):
     import rclpy
     from rclpy.qos import qos_profile_sensor_data
     from sensor_msgs.msg import Imu, PointCloud2
@@ -91,7 +91,7 @@ def record(node, folder, body):
         stop = True
     signal.signal(signal.SIGINT, interrupt)
     writer = ThreadPoolExecutor(max_workers=1)
-    bag = writer.submit(Bag, folder, body).result()
+    bag = writer.submit(Bag, folder, body, update is not None).result()
     pending = deque()
     seen = {}
     start = time.monotonic_ns()
@@ -121,7 +121,7 @@ def record(node, folder, body):
             from rclpy.qos import QoSProfile, QoSDurabilityPolicy
             def callback(index):
                 return lambda raw: receive(index, raw)
-            for idx, (topic, kind) in enumerate([*BODY.items(), *OPTIONAL.items()], start=2):
+            for idx, (topic, kind) in enumerate(BODY.items() if update else [*BODY.items(), *OPTIONAL.items()], start=2):
                 settings = qos_profile_sensor_data
                 if topic == '/tf_static':
                     settings = QoSProfile(depth=32, durability=QoSDurabilityPolicy.TRANSIENT_LOCAL)
@@ -131,6 +131,8 @@ def record(node, folder, body):
         due = start + 700000000
         while not stop and rclpy.ok():
             now = time.monotonic_ns()
+            if update and update(seen):
+                break
             if scan is None and now >= due and 'imu' in seen and caught_up(seen['imu']):
                 before = seen.get('cloud', {}).get('count', 0)
                 scan = node.create_subscription(PointCloud2, TOPICS[0], lambda raw: receive(0, raw),

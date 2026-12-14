@@ -15,7 +15,7 @@ import uuid
 ROOT = Path(__file__).resolve().parents[1]
 SSH = ['ssh.exe','-T','-o','StrictHostKeyChecking=yes','-o','BatchMode=yes',
        '-o','ForwardAgent=no','-o','ConnectTimeout=6','as2-edu']
-FILES = ['env.sh','arm.py','profile_as2.py','receive.py','paced.py','replay.py','sensors.yaml','build-lio.sh']
+FILES = ['env.sh','task.py','arm.py','profile_as2.py','receive.py','paced.py','replay.py','sensors.yaml','build-lio.sh']
 SOURCES = [
     ('HesaiTechnology-Spatial-Perception/FAST_LIO_Hesai','2783882405484c0c852eaffc3b07b26d1fff2556'),
     ('hku-mars/ikd-Tree','e2e3f4e9d3b95a9e66b1ba83dc98d4a05ed8a3c4'),

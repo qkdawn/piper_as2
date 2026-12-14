@@ -130,6 +130,39 @@ class OnboardTests(unittest.TestCase):
             self.assertLess(command.index('sha256sum -c'), command.index('bash bridge-ros.sh check'))
             self.assertIn('StrictHostKeyChecking=yes', run.call_args.args[0])
 
+    def test_autonomous_capture_state_and_sync_receipt(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(sys.modules, fcntl=Mock()):
+            task = load("onboard/task.py")
+            task.HOME = Path(tmp)
+            task.STATE = task.HOME/"task.json"
+            task.ROOT = task.HOME/"recordings"
+            task.ROOT.mkdir()
+            (task.HOME/"logs").mkdir()
+            name = "as2-20261214T000000-000001Z"
+            def fake_record(folder, body, progress):
+                folder.mkdir()
+                seen = {"cloud":{"count":5,"payload_bytes":40},"imu":{"count":12,"payload_bytes":30}}
+                self.assertFalse(progress(seen))
+                task.command("stop", name)
+                self.assertTrue(progress(seen))
+                (folder/(name+".db3")).write_bytes(b"bag")
+                (folder/"metadata.yaml").write_text("meta")
+            clock = iter([0.,1.,2.,2.1])
+            with patch.dict(sys.modules, paced=SimpleNamespace(main=fake_record)), \
+                    patch.object(task,"RESERVE",0), patch.object(task.time,"monotonic",side_effect=clock), \
+                    patch.object(task.subprocess,"run",return_value=SimpleNamespace(returncode=0)), \
+                    patch("builtins.print"):
+                task.start(name,10,"0")
+                task.capture(name)
+                ready = task.status()
+                self.assertEqual((ready["phase"],ready["frames"],ready["imu"]),("ready",5,12))
+                with self.assertRaises(ValueError):
+                    task.start("as2-20261214T000000-000002Z",10,"0")
+                task.command("ack",name)
+                self.assertEqual(task.status()["phase"],"synced")
+                self.assertTrue((task.ROOT/name/"metadata.yaml").exists())
+
     def test_upload_allowlist(self):
         mod = load('script/deploy-as2.py')
         self.assertIn('StrictHostKeyChecking=yes',mod.SSH)

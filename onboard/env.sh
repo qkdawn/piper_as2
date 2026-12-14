@@ -17,4 +17,7 @@ cd "$AS2_HOME"
 ulimit -c 0
 exec 8>logs/acquire.lock
 flock -n 8 || { echo 'AS2 acquisition already running' >&2; exit 3; }
+if [[ "$1" == task ]]; then
+    exec python3 -B -c 'import sys; sys.path.insert(0,"current"); import task; task.capture(sys.argv[1])' "$2"
+fi
 exec python3 -B current/profile_as2.py "$@"
