@@ -26,6 +26,8 @@ wsl.exe -d AS2-ROS2 --exec bash ros2_ws/run-offline.sh check
 
 - [真机控制](http://127.0.0.1:8765/real)提供局域网 WebRTC、前置相机和控制权管理。连接前核对设备地址。可在本机 `.env` 配置 `UNITREE_ROBOT_IP` 和 `UNITREE_AES_KEY`，不要提交该文件。
 - [感知采集](http://127.0.0.1:8780/)支持选择数据源和录制话题。使用本机 Zenoh 桥前运行 `.\.venv-dds310\Scripts\python.exe script/setup-zenoh.py`。无线 DDS 还需要与设备匹配的发现记录和路由，检查参数见 `Get-Help .\script\start-as2-sensors.ps1`。
+- 有线连接会复用以太网上已有的 `192.168.123.0/24` 地址。运行 `.\script\as2-ssh.ps1 -ResolveOnly` 可查看识别结果，默认不改网卡。仅在确认网线直连且需要临时配置时，使用 `.\script\as2-ssh.ps1 -ConfigureOnly` 添加 `192.168.123.99/24`。
+- 机载桥接需要已验证的 `as2-edu` SSH 配置和机载本地端口 `7447` 上运行的 Zenoh DDS 服务。接好网线后启动工作台，选择「机载桥接（有线 SSH）」连接。这个选项不会安装服务，录制文件仍保存在电脑上。
 - [地图导航](http://127.0.0.1:8780/?replay=latest#map)支持实时建图、录包离线建图、二维栅格和三维点云。保存后可在[数据中心](http://127.0.0.1:8780/?replay=latest#library)按分类筛选、搜索、排序和切换缩略图或列表。回放支持逐帧检查、异常定位和从录包直接进入离线建图。路径预览不向设备发送运动指令。
 - [独立物理实验](http://127.0.0.1:8765/simulation?mode=mujoco)支持单步、暂停和重置。模型来源为 [Unitree ROS](https://github.com/unitreerobotics/unitree_ros/tree/42af0795621533717003885bdcbe1c88266a1ce4/robots/as2_description)，保留[模型许可证](web/sensors/ui/as2/LICENSE)。
 

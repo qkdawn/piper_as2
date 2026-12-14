@@ -10,7 +10,8 @@ import sys
 import socket
 import threading
 import time
-from worker_io import launch, stop_worker
+from worker_io import launch, read_lines, stop_worker
+from queue import Empty
 from .schema import CLOUD, root
 from .collector import Capture, NORMAL, load_peers, CACHE, INTERNAL, LASER_IMU
 from .adapters import RTC, BRIDGE, VIDEO_KEY, RTCSource, BridgeSource, RECORDABLE
@@ -92,6 +93,39 @@ def bridge_checks(args, options):
         occupied = sock.connect_ex(("127.0.0.1", 7447)) == 0
     checks["本机端口 7447"] = "已被占用，请使用外部桥接模式" if occupied else ""
     return checks
+
+
+def onboard_tunnel(address, stop):
+    """Forward only the on-board loopback DDS bridge, never a browser-provided host."""
+    interface_for(address)
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    args = [
+        "ssh.exe", "-T", "-b", str(IPv4Address(address)),
+        "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ForwardAgent=no",
+        "-o", "ConnectTimeout=5", "-o", "ExitOnForwardFailure=yes",
+        "-o", "ServerAliveInterval=3", "-o", "ServerAliveCountMax=2",
+        "-L", f"127.0.0.1:{port}:127.0.0.1:7447", "as2-edu",
+        "echo AS2_FORWARD_READY && exec cat >/dev/null",
+    ]
+    child = launch(args, stderr=subprocess.DEVNULL)
+    try:
+        lines = read_lines(child.stdout)
+        deadline = time.monotonic() + 8
+        while not stop.is_set() and time.monotonic() < deadline:
+            try:
+                line = lines.get(timeout=.1)
+            except Empty:
+                continue
+            if line is None:
+                break
+            if line.strip() == b"AS2_FORWARD_READY":
+                return child, f"tcp/127.0.0.1:{port}"
+        raise RuntimeError("机载 SSH 未就绪，请检查网线、设备配对和端口转发权限")
+    except BaseException:
+        stop_worker(child, timeout=1)
+        raise
 
 
 def relay_report(opts):
@@ -204,7 +238,7 @@ class Center:
         self.selected = (
             set(RTC) - {VIDEO_KEY}
             if source == "rtc"
-            else (set(BRIDGE) & NORMAL if source == "bridge" else set(NORMAL))
+            else (set(BRIDGE) & NORMAL if source in ("bridge", "onboard") else set(NORMAL))
         )
         if "--topics" in managed:
             self.selected = set(managed[managed.index("--topics") + 1:])
@@ -262,6 +296,7 @@ class Center:
         return self.snapshot()
 
     def _launch_bridge(self, args):
+        CACHE.mkdir(parents=True, exist_ok=True)
         with (CACHE / "managed-bridge.log").open("ab") as log:
             command = [sys.executable, "-X", "utf8", "-u", str(root / "script/as2-relay.py")]
             return launch([*command, "--supervised", *args], stdout=log, stderr=log)
@@ -280,7 +315,11 @@ class Center:
             elif source == "rtc":
                 adapter = RTCSource(opts["robot"])
             else:
-                if opts.get("managed"):
+                if source == "onboard":
+                    child, endpoint = onboard_tunnel(opts["ip"], self.end)
+                    opts = dict(opts, endpoint=endpoint)
+                    checks["机载 SSH"] = ""
+                elif opts.get("managed"):
                     checks = bridge_checks(opts["managed"], self.options)
                     failures = [name for name, reason in checks.items() if reason]
                     if failures:
@@ -292,7 +331,7 @@ class Center:
                         return
                 adapter = BridgeSource(opts["endpoint"], opts["namespace"], opts["kind"])
             adapter.on_cdr = self.recorder.push
-            nic = interface_for(opts["ip"]) if dds else ""
+            nic = interface_for(opts["ip"]) if dds or source == "onboard" else ""
             last = 0
             previous = set()
             began = time.perf_counter()
@@ -304,6 +343,8 @@ class Center:
             net_last = None
             while not self.end.is_set():
                 if child and child.poll() is not None:
+                    if source == "onboard":
+                        raise RuntimeError("机载 SSH 已断开，请检查有线连接后重连")
                     raise RuntimeError("本机桥接进程已退出，请查看 .cache/sensors/managed-bridge.log")
                 with self.state_lock:
                     wanted = set(self.selected)
@@ -332,6 +373,10 @@ class Center:
                 streams = stream_health(rows, wanted, opts.get("body_only")) if source != "rtc" else {}
                 ready = not any(streams.values()) if streams else any(r["fresh"] for r in rows)
                 missing = [name for name, error in streams.items() if error]
+                if source == "onboard":
+                    checks["机载 Zenoh"] = "" if adapter.ready else "等待机载服务 7447"
+                    if not adapter.ready and now - began > 10:
+                        raise RuntimeError("SSH 已连接，但未收到机载 Zenoh 响应，请检查机载桥接服务")
                 with self.state_lock:
                     if self.end.is_set():
                         break
@@ -376,7 +421,9 @@ class Center:
                     cleanup.callback(adapter.close)
                 cleanup.callback(self.recorder.stop)
                 if child:
-                    cleanup.callback(stop_worker, child, timeout=5)
-                self.set_idle(error, checks if error else None)
+                    cleanup.callback(stop_worker, child, timeout=1 if source == "onboard" else 5)
+                if self.end.is_set():
+                    error = ""
+                self.set_idle(error, checks if error and source == "bridge" else None)
             del adapter
             gc.collect()

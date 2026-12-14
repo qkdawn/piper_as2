@@ -46,7 +46,14 @@ if ($RefreshPeers) {
     Write-Host 'Updated the local peer list from the wired Jetson.'
 }
 $cli=@('-X','utf8','-u',"$PSScriptRoot\as2-sensors.py",'--robot',$Robot.IPAddressToString)
-if ($direct) { $cli+=@('--wired',$direct) }
+if ($direct) {
+    $cli+=@('--wired',$direct)
+    $sshPath = "$env:SystemRoot\System32\OpenSSH\ssh.exe"
+    $aliasConfig = if (Test-Path $sshPath) { & $sshPath -G as2-edu 2>$null }
+    if ($aliasConfig -contains 'hostname 192.168.123.18' -and $aliasConfig -contains 'user unitree') {
+        $cli+='--onboard'
+    }
+}
 $wireless=@(Get-NetAdapter -Physical | Where-Object { $_.InterfaceType -eq 71 -and $_.Status -eq 'Up' })
 $wirelessIps=@(foreach ($nic in $wireless) {
     Get-NetIPAddress -InterfaceIndex $nic.ifIndex -AddressFamily IPv4 -AddressState Preferred |

@@ -179,7 +179,7 @@ function quality(){
     txt('settings',JSON.stringify(a.settings||{},null,2))
   }
   const elapsed=(a.uptime||0)+' s'
-  const retries=a.source==='bridge'?'　Zenoh 重连 '+(a.reconnects||0)+' 次':''
+  const retries=['bridge','onboard'].includes(a.source)?'　Zenoh 重连 '+(a.reconnects||0)+' 次':''
   txt('runtime',a.status==='live'?'接收中　会话 '+elapsed+retries:
     a.status==='waiting'?'等待数据'+retries:a.status==='connecting'?'连接中'+retries:'未连接')
   txt('health',a.source?['网卡接收 '+fmt(a.net,1)+' Mbps','采集进程 CPU '+fmt(a.cpu,1)+'%','内存 '+fmt(a.memory,1)+' MiB','系统内存 '+fmt(a.host_ram,1)+'%','接收队列溢出 '+(a.overflow??'—'),'点云主动暂停 '+(a.rows.find(r=>r.preview_pauses!=null)?.preview_pauses??'—')+' 次','录制丢弃 '+(a.record?.dropped||0)].join('　·　'):'暂无实时统计')

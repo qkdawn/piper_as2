@@ -160,6 +160,7 @@ def make_server(port, opts):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--wired", type=IPv4Address)
+    p.add_argument("--onboard", action="store_true", help="Offer the preconfigured as2-edu SSH tunnel")
     p.add_argument("--wifi", type=IPv4Address)
     p.add_argument("--robot", type=IPv4Address)
     p.add_argument("--trace", type=Path, default=CACHE / "jetson-current.txt")
@@ -181,6 +182,10 @@ def main():
     opts = {}
     if args.wired:
         opts["wired"] = dict(ip=str(args.wired), domain=args.domain, mode="multicast")
+    if args.onboard:
+        if not args.wired:
+            p.error("--onboard requires a local Ethernet address")
+        opts["onboard"] = dict(ip=str(args.wired), namespace="as2", kind="dds")
     if args.wifi:
         opts["wifi"] = dict(
             ip=str(args.wifi),

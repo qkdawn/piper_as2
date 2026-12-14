@@ -151,6 +151,39 @@ class SensorTests(unittest.TestCase):
             self.assertIn("连接详情", state["error"])
             launch.assert_not_called()
 
+    def test_tunnel_is_loopback_only_and_requires_ssh_confirmation(self):
+        from io import BytesIO
+        from threading import Event
+        from sensors.console import onboard_tunnel
+        with patch("sensors.console.interface_for"), patch("sensors.console.launch") as launch, \
+                patch("sensors.console.stop_worker") as stop:
+            child = launch.return_value
+            child.stdout = BytesIO(b"AS2_FORWARD_READY\n")
+            proc, endpoint = onboard_tunnel("192.168.123.47", Event())
+            self.assertIs(proc, child)
+            args = launch.call_args.args[0]
+            self.assertIn("StrictHostKeyChecking=yes", args)
+            self.assertIn("BatchMode=yes", args)
+            self.assertEqual(args[-2], "as2-edu")
+            self.assertEqual(args[args.index("-L")+1], endpoint[4:] + ":127.0.0.1:7447")
+            stop.assert_not_called()
+            child.stdout = BytesIO(b"")
+            with self.assertRaisesRegex(RuntimeError, "SSH"):
+                onboard_tunnel("192.168.123.47", Event())
+            stop.assert_called_once_with(child, timeout=1)
+
+    def test_onboard_never_starts_local_relay_or_accepts_endpoint_from_browser(self):
+        center = Center({"onboard": dict(ip="192.168.123.47", namespace="as2", kind="dds")})
+        with patch("sensors.console.onboard_tunnel", return_value=(object(), "tcp/127.0.0.1:55555")), \
+                patch("sensors.console.BridgeSource", side_effect=RuntimeError("test error")) as source, \
+                patch("sensors.console.stop_worker") as stop, patch.object(center, "_launch_bridge") as local:
+            center.action("start", {"source":"onboard", "endpoint":"tcp/other:7447"})
+            center.thread.join(2)
+            source.assert_called_once_with("tcp/127.0.0.1:55555", "as2", "dds")
+            local.assert_not_called()
+            stop.assert_called_once()
+            self.assertEqual(center.snapshot()["error"], "test error")
+
     def test_bridge_lowstate_requires_a_live_wireless_source(self):
         center = Center({"wifi": {"ip": "192.168.1.89"}, "rtc": {"robot": "192.168.1.96"}})
         row = dict(topic="rt/lf/lowstate", selected=True, fresh=True, age_ms=12, frames=91,
