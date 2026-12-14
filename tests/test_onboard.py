@@ -114,6 +114,22 @@ class OnboardTests(unittest.TestCase):
             self.assertIn('BindAddress=192.168.123.47', command)
             self.assertIn('StrictHostKeyChecking=yes', command)
 
+    def test_bridge_release_checks_each_file_before_activation(self):
+        import tempfile
+        mod = load('script/deploy-as2.py')
+        with tempfile.TemporaryDirectory() as directory, patch.object(mod, 'wired_bind', return_value=[]), \
+                patch.object(mod, 'remote') as remote, patch('subprocess.run') as run:
+            files = [Path(directory)/name for name in ('bridge.py', 'dds.json5')]
+            for item in files:
+                item.write_bytes(b'test')
+            with patch.object(mod, 'bridge_package', return_value=files):
+                mod.install_bridge()
+            command = remote.call_args.args[0]
+            manifest = command.split("<<'EOF'\n")[1].split('\nEOF')[0].splitlines()
+            self.assertEqual([line.split()[1] for line in manifest], [p.name for p in files])
+            self.assertLess(command.index('sha256sum -c'), command.index('bash bridge-ros.sh check'))
+            self.assertIn('StrictHostKeyChecking=yes', run.call_args.args[0])
+
     def test_upload_allowlist(self):
         mod = load('script/deploy-as2.py')
         self.assertIn('StrictHostKeyChecking=yes',mod.SSH)

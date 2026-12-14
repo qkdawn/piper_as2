@@ -6,14 +6,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def install(kind, archive):
+def install(kind, archive, linux_arch=None, output=None):
     machine = platform.machine().lower()
     arch = {"amd64": "x86_64", "arm64": "aarch64"}.get(machine, machine)
     target = arch + ("-pc-windows-msvc" if os.name == "nt" else "-unknown-linux-gnu")
+    if linux_arch:
+        target = linux_arch + "-unknown-linux-gnu"
     packages = json.loads((ROOT / "deploy/zenoh/releases.json").read_text(encoding="utf-8-sig"))
     name = f"zenoh-plugin-{kind}-1.10.2-{target}-standalone.zip"
     package = packages[name]
-    dest = ROOT / f".cache/zenoh/{kind}-release"
+    dest = output or ROOT / f".cache/zenoh/{kind}-release"
     dest.mkdir(parents=True, exist_ok=True)
     if archive:
         data = archive.read_bytes()
@@ -33,7 +35,7 @@ def install(kind, archive):
             raise RuntimeError("Unable to retrieve verified " + name)
     if hashlib.sha256(data).hexdigest() != package["sha256"]:
         raise ValueError("Unexpected release SHA-256")
-    executable = "zenoh-bridge-" + kind + (".exe" if os.name == "nt" else "")
+    executable = "zenoh-bridge-" + kind + (".exe" if os.name == "nt" and not linux_arch else "")
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         (member,) = [m for m in z.namelist() if Path(m).name == executable]
         binary = z.read(member)
@@ -43,7 +45,8 @@ def install(kind, archive):
             f.write(binary)
         os.chmod(f.name, 0o755)
         os.replace(f.name, path)
-    subprocess.run([str(path), "--version"], check=True)
+    if not linux_arch:
+        subprocess.run([str(path), "--version"], check=True)
 
 
 if __name__ == "__main__":

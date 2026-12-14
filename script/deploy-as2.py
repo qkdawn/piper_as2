@@ -5,6 +5,8 @@ from functools import lru_cache
 from ipaddress import IPv4Address
 from pathlib import Path
 import re
+import runpy
+import shutil
 import subprocess
 import tempfile
 import time
@@ -23,7 +25,7 @@ SOURCES = [
 @lru_cache(maxsize=1)
 def wired_bind():
     address = subprocess.check_output([
-        'powershell.exe', '-NoProfile', '-File', str(ROOT/'script/as2-ssh.ps1'), '-ResolveOnly'
+        shutil.which('pwsh.exe') or 'powershell.exe', '-NoProfile', '-File', str(ROOT/'script/as2-ssh.ps1'), '-ResolveOnly'
     ], text=True).strip()
     if not address:
         raise SystemExit('No AS2 Ethernet address. Check the cable and IPv4 settings.')
@@ -69,6 +71,44 @@ done""".replace("MODE", "body" if body else "paced")
                 child.stdin.flush()
         except BrokenPipeError:
             pass
+
+
+def bridge_package(folder, arch="aarch64"):
+    folder.mkdir(exist_ok=True, parents=True)
+    files = ("onboard/bridge.py", "onboard/profile_as2.py", "onboard/bridge-ros.sh",
+             "deploy/zenoh/as2-bridge.service", "deploy/zenoh/dds.json5", "deploy/zenoh/loopback.xml")
+    for source in files:
+        (folder/Path(source).name).write_bytes((ROOT/source).read_bytes().replace(b"\r\n", b"\n"))
+    archive = ROOT/'.cache/zenoh/as2-linux'/f'zenoh-plugin-dds-1.10.2-{arch}-unknown-linux-gnu-standalone.zip'
+    install = runpy.run_path(str(ROOT/'script/setup-zenoh.py'))['install']
+    install('dds', archive if archive.exists() else None, linux_arch=arch, output=folder)
+    return [folder/Path(source).name for source in files] + [folder/'zenoh-bridge-dds']
+
+
+def install_bridge():
+    release = 'releases/'+uuid.uuid4().hex[:12]
+    remote(f"""test "$(uname -m)" = aarch64
+test "$(id -un)" = unitree
+test -f /opt/ros/foxy/setup.bash
+ip -o -4 addr show | grep -F '192.168.123.18/' >/dev/null
+systemctl --user show-environment >/dev/null
+mkdir -p ~/as2_platform/bridge/releases
+mkdir ~/as2_platform/bridge/{release}""")
+    with tempfile.TemporaryDirectory() as tmp:
+        paths = bridge_package(Path(tmp))
+        checks = ''.join(hashlib.sha256(p.read_bytes()).hexdigest()+'  '+p.name+'\n' for p in paths)
+        subprocess.run(['scp.exe','-q',*wired_bind(),'-o','BatchMode=yes','-o','StrictHostKeyChecking=yes',
+                        *paths,'as2-edu:as2_platform/bridge/'+release+'/'],check=True)
+    remote(f"""cd ~/as2_platform/bridge/{release}
+sha256sum -c - <<'EOF'
+{checks}EOF
+chmod 700 zenoh-bridge-dds
+./zenoh-bridge-dds --version
+bash bridge-ros.sh check
+cd ../..
+bash -s {release} <<'INSTALL'
+{(ROOT/'onboard/activate-bridge.sh').read_text(encoding="utf8")}
+INSTALL""")
 
 
 def deploy():
@@ -145,14 +185,19 @@ mv -T lio ../../ros2_ws/src/fast_lio
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action',choices=['inspect-bridge','inspect-sensors','install','status','rollback','record','idle','arm','arm-body','body','paced','pair','imu','cloud','lio-idle','stage-lio','build-lio','logs','replay'])
+    parser.add_argument('action',choices=['install-bridge','rollback-bridge','inspect-bridge','inspect-sensors','install','status','rollback','record','idle','arm','arm-body','body','paced','pair','imu','cloud','lio-idle','stage-lio','build-lio','logs','replay'])
     parser.add_argument('--bag')
     parser.add_argument('--seconds',type=int,default=30)
     a = parser.parse_args()
     if not 5 <= a.seconds <= (180 if a.action == 'replay' else 120):
         parser.error('duration must be 5..120 seconds (replay up to 180)')
     cd = 'cd ~/as2_platform\n'
-    if a.action == 'inspect-bridge':
+    if a.action == 'install-bridge':
+        install_bridge()
+    elif a.action == 'rollback-bridge':
+        remote("cd ~/as2_platform/bridge\nset -- \"$(readlink previous)\"\n" +
+               (ROOT/'onboard/activate-bridge.sh').read_text(encoding="utf8"))
+    elif a.action == 'inspect-bridge':
         remote("""id -un
 hostname
 uname -sm
@@ -163,10 +208,10 @@ df -h "$HOME"
 free -m
 for f in /opt/ros/foxy/setup.bash ~/cyclonedds_ws/install/local_setup.bash \
          ~/unitree_ros2/cyclonedds_ws/install/local_setup.bash ~/as2_platform/current/env.sh \
-         ~/piper_as2/.venv-dds310/bin/python ~/piper_as2/.cache/zenoh/dds-release/zenoh-bridge-dds; do
+         ~/as2_platform/bridge/current/zenoh-bridge-dds; do
     if test -r "$f"; then echo "found $f"; else echo "missing $f"; fi
 done
-systemctl --user is-active as2-sensors.service || true
+systemctl --user is-active as2-bridge.service || true
 """)
     elif a.action == 'inspect-sensors':
         remote((ROOT/'onboard'/'inspect-sensors.sh').read_text())

@@ -6,16 +6,12 @@ from cyclonedds.domain import Domain, DomainParticipant
 from cyclonedds.pub import DataWriter, ddspy_write
 from cyclonedds.topic import Topic
 from cyclonedds.qos import Qos, Policy
-from .schema import ROBOT, std_msgs
+from .schema import ROBOT, std_msgs, root
 
 LOCAL_DOMAIN = 67
-LOCAL_XML = """<CycloneDDS><Domain><General>
-<Interfaces><NetworkInterface address="127.0.0.1"/></Interfaces>
-<AllowMulticast>false</AllowMulticast>
-</General><Discovery><ParticipantIndex>auto</ParticipantIndex>
-<MaxAutoParticipantIndex>6</MaxAutoParticipantIndex>
-<Peers><Peer address="127.0.0.1"/></Peers></Discovery>
-<Internal><SocketReceiveBufferSize min="4MB"/></Internal></Domain></CycloneDDS>"""
+LOCAL_XML = (root / "deploy/zenoh/loopback.xml").read_text(encoding="utf-8").strip().replace(
+    "</Domain>", '<Internal><SocketReceiveBufferSize min="4MB"/></Internal></Domain>')
+
 SENSORS = frozenset(
     [
         "rt/utlidar/cloud_livox_mid360",
