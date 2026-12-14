@@ -1,4 +1,5 @@
 # One local console. Acquisition and device connections require explicit user actions.
+param([switch]$Onboard)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $python = Join-Path $root '.venv-webrtc\Scripts\python.exe'
@@ -8,6 +9,15 @@ foreach ($port in 8765,8780) {
     try { $listener.Start() }
     catch { throw "AS2 port $port is in use. Stop the previous instance first." }
     finally { $listener.Stop() }
+}
+
+if ($Onboard) {
+    $config = & "$env:SystemRoot\System32\OpenSSH\ssh.exe" -G as2-edu 2>$null
+    if ($config -notcontains 'hostname 192.168.123.18' -or $config -notcontains 'user unitree') {
+        throw 'Configure the trusted as2-edu SSH alias first.'
+    }
+    & "$PSScriptRoot\as2-ssh.ps1" -ConfigureOnly
+    & "$PSScriptRoot\as2-ssh.ps1" -Check
 }
 
 $sensors = Start-Job -ArgumentList $PSScriptRoot -ScriptBlock {

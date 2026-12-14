@@ -61,7 +61,11 @@ exit ([As2Network.IPHelper]::AddIPAddress($addr,$mask,$idx,[ref]$context,[ref]$i
         -Verb RunAs -WindowStyle Hidden -ArgumentList $argsText -PassThru -Wait
     if ($child.ExitCode -eq 42) { throw 'Ethernet has a gateway. Check the direct cable to the AS2.' }
     if ($child.ExitCode) { throw "Temporary address setup failed ($($child.ExitCode))." }
-    Start-Sleep -Seconds 3
+    $until = [DateTime]::UtcNow.AddSeconds(15)
+    do {
+        Start-Sleep -Milliseconds 500
+        $addr = Get-NetIPAddress -InterfaceIndex $idx -IPAddress $source -ErrorAction SilentlyContinue
+    } until ($addr.AddressState -in 'Preferred','Duplicate' -or [DateTime]::UtcNow -gt $until)
 }
 if (!(Get-NetIPAddress -InterfaceIndex $idx -IPAddress $source -AddressState Preferred -PrefixLength 24 -ErrorAction SilentlyContinue)) {
     throw "The Ethernet address $source/24 is not ready. Check for an address conflict."
