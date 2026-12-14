@@ -3,10 +3,17 @@ const offlineBrowser = require('./offline-browser.cjs')
 
 offlineBrowser({
   port: process.env.NAV_PORT || 8766,
-  viewport: {width:1440, height:930}, timeout: 13000, args: ['--disk-cache-size=10485760'],
+  viewport: {width:1440, height:930}, timeout: 13000, args: ['--disable-accelerated-2d-canvas'],
   allow: (method, path) => method !== 'POST' || path === '/api/control'
 }, async (page, url) => {
   page.on('console', m => { if (m.type() === 'error') console.log(m.text().slice(0, 220)) })
+  let last
+  page.on('request',req=>{
+    if(!req.headers()['x-simulation-watch'])return
+    const now=Date.now()
+    if(last&&now-last>600)console.log('watch gap ms',now-last)
+    last=now
+  })
   await page.goto(url+(process.env.NAV_PATH||'/'))
   assert.equal(await page.locator('#lease,#owner,#identity,#handoff,#acquire,#other').count(),0)
   assert.ok(await page.locator('#scrub').isHidden())
@@ -71,8 +78,9 @@ offlineBrowser({
     const midway=await state()
     console.log('midway',midway.phase,midway.note,midway.travel,await page.locator('#message').innerText())
     assert.ok(midway.travel>2.7)
-    await page.screenshot({path:'.cache/console-live.png',fullPage:true})
     await phase('arrived',45000)
+    // Full-page capture can block software WebGL longer than the motion watchdog.
+    await page.screenshot({path:'.cache/console-live.png',fullPage:true})
     const f=await state()
     console.log('arrival',f.truth,f.travel,f.contacts,f.amcl,f.replans)
     assert.ok(f.contacts===0&&Math.hypot(f.truth[0]-5,f.truth[1])<.3&&f.travel>5.2)

@@ -1,9 +1,10 @@
 const el=id=>document.getElementById(id)
 const PI=Math.PI
 const local=(p,[x,y])=>[p[0]+x*Math.cos(p[2])-y*Math.sin(p[2]),p[1]+y*Math.cos(p[2])+x*Math.sin(p[2])]
-const cache=new WeakMap()
+const cache=new Map()
 function raster(g,style){
-  if(cache.has(g))return cache.get(g)
+  const saved=cache.get(style)
+  if(saved&&saved.width===g.w&&saved.height===g.h&&saved.cells===g.cells)return saved.canvas
   const c=document.createElement('canvas'),ctx=c.getContext('2d')
   c.width=g.w;c.height=g.h
   const pixels=ctx.createImageData(g.w,g.h),data=atob(g.cells)
@@ -16,7 +17,7 @@ function raster(g,style){
     if(color)pixels.data.set(color,4*i)
   }
   ctx.putImageData(pixels,0,0)
-  cache.set(g,c)
+  cache.set(style,{width:g.w,height:g.h,cells:g.cells,canvas:c})
   return c
 }
 

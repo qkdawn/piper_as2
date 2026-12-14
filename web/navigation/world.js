@@ -12,7 +12,7 @@ export async function world(){
   grid.rotation.x=Math.PI/2;scene.add(grid)
   const rig = await loadRig()
   const sole=-rig.feet[0].geometry.boundingBox.min.z
-  let pose,animation
+  let pose,animation,queued,next
   const lens=document.getElementById('lens')
   lens.onchange=draw
   scene.add(rig.root)
@@ -55,14 +55,22 @@ export async function world(){
     obj.geometry=new T.BufferGeometry().setFromPoints(list.map(p=>new T.Vector3(...p)))
     obj.visible=list.length>0
   }
+  // Coalesce telemetry while the previous WebGL frame is still being painted.
   function update(s,t,snap=false){
+    next={s,t,snap}
+    if(queued)return
+    queued=requestAnimationFrame(now=>{
+      queued=null
+      present(next.s,next.t,next.snap,now)
+    })
+  }
+  function present(s,t,snap,start){
     const prev=state
     state=s;target=t
     cancelAnimationFrame(animation)
     if(!s?.motion)return
     const dt=s.t-prev?.t
-    const duration=!snap&&prev?.motion&&dt>0&&dt<.6?Math.min(210,1000*dt):0
-    const start=performance.now()
+    const duration=!snap&&canvas.parentElement.id==='view'&&prev?.motion&&dt>0&&dt<.6?Math.min(210,1000*dt):0
     function frame(now){
       const f=duration?Math.min(1,Math.max(0,(now-start)/duration)):1
       pose=posture(s,duration?prev:s,f)

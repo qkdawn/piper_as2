@@ -206,6 +206,7 @@ async function send(op,params={}){
     if(!result.ok)throw Error(data.error||'操作被拒绝')
     if(data.revision!=null)live.revision=data.revision
     if(op!=='crate')watch=data.watch??null
+    if(watch)poll()
     return true
   }catch(e){fail(e.message);return false}
   finally{busy=false;controls()}
