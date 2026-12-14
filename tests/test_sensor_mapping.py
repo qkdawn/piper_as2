@@ -98,7 +98,7 @@ class MapTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             list(bag_scans("../"+BAG))
         with self.assertRaises(ValueError):
-            self.service.export("../maps")
+            self.service.export("../maps", BytesIO())
         with patch("sensors.map_jobs.time.perf_counter", side_effect=[1, 5]):
             self.assertIsNone(live_scan(self.service.center))
 
@@ -130,8 +130,10 @@ class MapTest(unittest.TestCase):
         self.assertEqual(reopened.catalog()[0]["name"], "室内")
         self.assertEqual(reopened.cloud(key), cloud)
         for field in ("pixels", "cells", "track", "origin", "resolution"):
-            self.assertEqual(reopened.grid(key)[field], grid[field])
-        with ZipFile(BytesIO(reopened.export(key))) as archive:
+            self.assertEqual(reopened.grid(key)[field], grid[field], field)
+        output = BytesIO()
+        reopened.export(key, output)
+        with ZipFile(output) as archive:
             self.assertEqual(set(archive.namelist()), set(FILES))
             self.assertIsNone(archive.testzip())
 
@@ -245,9 +247,9 @@ class MapTest(unittest.TestCase):
             c.recorder.start([LASER_IMU, CLOUD])
             try:
                 self.assertFalse(c.begin_mapping(None)["recording"])
-                for cmd in ["finish", "stop", "select"]:
+                for operation in (c.finish, c.stop, lambda: c.select(CLOUD, False)):
                     with self.assertRaises(ValueError):
-                        c.action(cmd, dict(topic=CLOUD, enabled=False))
+                        operation()
                 c.end_mapping()
                 self.assertTrue(c.recorder.detail["recording"])
             finally:

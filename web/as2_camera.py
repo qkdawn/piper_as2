@@ -6,7 +6,6 @@ from time import monotonic
 
 
 CAMERA_FRAME = "/api/camera/frame"
-CAMERA_PORT = 8767
 
 
 class CameraUnavailable(Exception):

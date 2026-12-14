@@ -1,0 +1,202 @@
+"""Dashboard control endpoints. The browser may send empty or untyped JSON bodies."""
+from contextlib import contextmanager
+from time import time
+
+from as2_live import request_lease
+from as2_shortcuts import KEYS
+from fastapi import APIRouter, HTTPException, Request
+from local_http import result
+from pydantic import BaseModel, TypeAdapter, ValidationError
+from server import Token, command, jog, posture
+
+router = APIRouter()
+live = APIRouter(prefix="/live")
+SHORTCUT = TypeAdapter(dict[str, bool | int | str | None])
+
+
+class SimulationCommand(BaseModel):
+    op: str
+    instance: str | None = None
+
+
+class Enable(BaseModel, extra="forbid"):
+    seat_only: bool = False
+
+
+class Attitude(BaseModel, extra="forbid"):
+    pitch: int
+    yaw: int
+
+
+class Steer(BaseModel):
+    token: Token
+    revision: int
+    direction: str
+
+
+class Escape(BaseModel):
+    mode: int
+    version: int
+
+
+@contextmanager
+def validation_error(message):
+    try:
+        yield
+    except ValidationError:
+        raise HTTPException(400, message) from None
+
+
+@router.post("/api/simulation")
+def simulation(request: Request):
+    with validation_error("无效仿真请求"):
+        data = SimulationCommand.model_validate_json(request.state.body, strict=True)
+    return result(request.app.state.server.simulation.request(data.op, data.instance))
+
+
+@router.post("/api/command/{action}")
+def demo_command(request: Request, action: str):
+    return command(request.app.state.server.control, action)
+
+
+@router.post("/api/posture/{action}")
+def demo_posture(request: Request, action: str):
+    return posture(request.app.state.server.control, action)
+
+
+@router.post("/api/jog/{action}")
+def demo_jog(request: Request, action: str):
+    return jog(request.app.state.server.control, action, request)
+
+
+def connected(request):
+    control = request.app.state.server.session.control
+    if not control:
+        raise HTTPException(409, "请先连接 AS2")
+    return control
+
+
+def permit(request):
+    return request.headers.get("X-AS2-Lease", ""), request.headers.get("X-AS2-Input-Epoch", "0")
+
+
+@live.post("/status")
+def status(request: Request):
+    control = request.app.state.server.session.control
+    if not control:
+        return {"connected": False}
+    identity = permit(request)
+    if request.headers.get("X-AS2-Reset-Input") == "1":
+        control.pause(identity)
+    return control.snapshot(identity[0], background=request.headers.get("X-AS2-Background") == "1")
+
+
+@live.post("/pause")
+def pause(request: Request):
+    connected(request).pause(permit(request))
+    return {}
+
+
+@live.post("/disable")
+def disable(request: Request):
+    connected(request).disable(permit(request)[0])
+    return {"armed": False}
+
+
+# This fixed route must precede the action parameter and remain independent of the lease.
+@live.post("/api/command/stop")
+def stop(request: Request):
+    return result(connected(request).command("stop"))
+
+
+def fresh_control(request):
+    control = connected(request)
+    try:
+        age = time() * 1000 - int(request.headers.get("X-AS2-Time", "0"))
+    except (ValueError, OverflowError):
+        age = float("inf")
+    if not -100 <= age <= 650:
+        raise HTTPException(409, "指令已过期，请重试")
+    return control
+
+
+@live.post("/enable")
+def enable(request: Request):
+    control = fresh_control(request)
+    with validation_error("无效控制选项"):
+        options = Enable.model_validate_json(request.state.body or b"{}", strict=True)
+    return result(control.enable(seat_only=options.seat_only))
+
+
+@contextmanager
+def authorized(request):
+    # Check freshness in the SDK call's own worker, after any thread-pool delay.
+    control = fresh_control(request)
+    identity = permit(request)
+    if not control.permitted(identity[0]):
+        raise HTTPException(403, "真机控制已锁定")
+    marker = request_lease.set(identity)
+    try:
+        yield control
+    finally:
+        request_lease.reset(marker)
+
+
+@live.post("/steer")
+def steer(request: Request):
+    with authorized(request) as control:
+        with validation_error("无效的换向请求"):
+            data = Steer.model_validate_json(request.state.body, strict=True)
+        return result(control.steer(request_lease.get(), data.token, data.revision, data.direction))
+
+
+@live.post("/escape")
+def escape(request: Request):
+    with authorized(request) as control:
+        with validation_error("无效的姿态退出请求"):
+            data = Escape.model_validate_json(request.state.body, strict=True)
+        return result(control.escape_pose(request_lease.get(), data.mode, data.version))
+
+
+@live.post("/api/shortcut/{method}")
+def shortcut(request: Request, method: str):
+    with authorized(request) as control:
+        if method not in KEYS:
+            raise HTTPException(404, "未知快捷键")
+        if request.headers.get("X-AS2-Confirm") != method:
+            raise HTTPException(403, "请确认本次快捷键操作")
+        with validation_error("无效快捷键参数"):
+            data = SHORTCUT.validate_json(request.state.body, strict=True)
+        return result(control.shortcut(method, data, request_lease.get()))
+
+
+@live.post("/attitude")
+def attitude(request: Request):
+    with authorized(request) as control:
+        try:
+            data = Attitude.model_validate_json(request.state.body, strict=True)
+        except ValidationError as exc:
+            malformed = exc.errors()[0]["type"] == "json_invalid"
+            raise HTTPException(400, "无效的姿态请求" if malformed else "无效的姿态调节幅度") from None
+        return result(control.attitude(data.pitch, data.yaw))
+
+
+@live.post("/api/command/{action}")
+def live_command(request: Request, action: str):
+    with authorized(request) as control:
+        return command(control, action)
+
+
+@live.post("/api/posture/{action}")
+def live_posture(request: Request, action: str):
+    with authorized(request) as control:
+        return posture(control, action)
+
+
+@live.post("/api/jog/{action}")
+def live_jog(request: Request, action: str):
+    with authorized(request) as control:
+        return jog(control, action, request)
+
+
+router.include_router(live)

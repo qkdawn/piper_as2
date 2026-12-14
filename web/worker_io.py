@@ -1,8 +1,8 @@
 """Pipe transport for isolated simulation and data acquisition processes."""
-from contextlib import suppress
 import queue
 import subprocess
 import threading
+from contextlib import suppress
 
 
 def launch(args, *, cwd=None, stdout=subprocess.PIPE, stderr=None):
@@ -48,3 +48,19 @@ def stop_worker(process, timeout=2, *, terminate_timeout=4):
     finally:
         if process.stdout:
             process.stdout.close()
+
+
+def worker_health(process, available, error="", *, stopping=False):
+    """Observe a subprocess without sending commands, starting it, or refreshing its watchdog."""
+    running = process is not None and process.poll() is None
+    if process is not None and not running and not stopping:
+        error = error or "工作进程意外退出"
+    if stopping:
+        status = "stopping"
+    elif error:
+        status = "failed"
+    elif running:
+        status = "running"
+    else:
+        status = "idle" if available else "unavailable"
+    return dict(available=available, running=running, status=status, error=error)

@@ -3,13 +3,15 @@ from functools import lru_cache
 import gzip
 from pathlib import Path
 from starlette.responses import RedirectResponse, Response
+from runtime_config import DASHBOARD_PORT
 from as2_page import ASSETS, workspace
 from sensors.bags import catalog, data_root
+from resource_store import roots, labels
 
 WEB = Path(__file__).resolve().parent
 UI = WEB / "sensors" / "ui"
 SENSORS = "/sensors"
-DASHBOARD = "http://127.0.0.1:8765"
+DASHBOARD = f"http://127.0.0.1:{DASHBOARD_PORT}"
 
 SENSOR_FILES = ASSETS | {
     "/as2/rig.json": (UI / "as2/rig.json", "application/json"),
@@ -22,11 +24,6 @@ def model():
     return gzip.decompress((UI / "as2/model.bin.gz").read_bytes())
 
 
-# Only these data endpoints may pass through the dashboard to the DDS process.
-SENSOR_READS = ("/resources", "/resources/tasks", "/resources/download", "/simulation/read",
-                "/task-status", "/lowstate", "/state", "/cloud", "/replay", "/replay-cloud", "/library", "/library/preview",
-                "/maps/list", "/maps/status", "/maps/grid", "/maps/cloud", "/maps/export")
-SENSOR_WRITES = ("/resources", "/resources/upload", "/rtc", "/start", "/stop", "/select", "/record", "/finish", "/maps/action")
 SENSOR_HEADERS = {
     "Cross-Origin-Resource-Policy": "same-origin",
     "Content-Security-Policy": "default-src 'self'; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; "
@@ -49,4 +46,15 @@ def sensor_view(request, path, *, standalone):
 
 
 def recent_recordings(limit=3):
-    return catalog(data_root(WEB.parent), limit)
+    names = labels()
+    recordings = {}
+    for folder in [*(base / "recordings" for base in roots()), data_root(WEB.parent)]:
+        for item in catalog(folder, None):
+            key = item["name"]
+            alias, deleted = names.get(key, (None, 0))
+            if deleted:
+                continue
+            if alias:
+                item["title"] = alias
+            recordings.setdefault(key, item)
+    return sorted(recordings.values(), key=lambda row: (row["created"], row["name"]), reverse=True)[:limit]

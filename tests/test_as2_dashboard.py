@@ -247,7 +247,7 @@ class DashboardTest(LoopbackCase):
 
     def test_keyboard_covers_as2_sdk_and_dispatches_real_serializers(self):
         from as2_shortcuts import KEYS, is_sport
-        from as2_webrtc import AudioClient
+        from as2_live import AudioClient
         from unitree_webrtc_sdk.r1.audio import r1_audio_api
         methods = {a.method for a in self.control.actions.values()} | {"Move", "StopMove"}
         sport = {m for m in KEYS if is_sport(m)}

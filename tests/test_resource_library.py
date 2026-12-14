@@ -123,7 +123,9 @@ class LibraryTests(unittest.TestCase):
             self.assertFalse(item["hasGrid"])
             key = item["id"]
             self.assertEqual(np.frombuffer(self.lib.maps.cloud(key), "<f4").tolist(), [1,2,3,4,5,6])
-            with ZipFile(io.BytesIO(self.lib.maps.export(key))) as archive:
+            output = io.BytesIO()
+            self.lib.maps.export(key, output)
+            with ZipFile(output) as archive:
                 self.assertEqual(archive.read(filename), raw)
         files = {"hall.pgm": b"P2\n# test\n3 1\n255\n0 90 255\n",
                  "survey.yml": b"image: hall.pgm\norigin: [1, 2, 0.4]\nresolution: 0.2\nnegate: 1\nfree_thresh: 0.4\noccupied_thresh: 0.8\n"}
@@ -132,7 +134,9 @@ class LibraryTests(unittest.TestCase):
         grid = self.lib.maps.grid(key)
         self.assertEqual(grid["pixels"], [254,254,0])
         self.assertEqual(grid["yaw"], .4)
-        with ZipFile(io.BytesIO(self.lib.maps.export(key))) as archive:
+        output = io.BytesIO()
+        self.lib.maps.export(key, output)
+        with ZipFile(output) as archive:
             for name, raw in files.items():
                 self.assertEqual(archive.read(name), raw)
 

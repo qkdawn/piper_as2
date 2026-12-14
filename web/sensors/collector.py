@@ -6,11 +6,10 @@ from collections import defaultdict
 from pathlib import Path
 import numpy as np
 from .transport import DDS
-from .schema import CLOUD, VIDEO, POINT, ROBOT, decode, name, root
+from .schema import CLOUD, VIDEO, POINT, ROBOT, decode, name
 from .quality import Metric, compact
 from .cloud import cloud_values, field_values
 
-CACHE = root / ".cache" / "sensors"
 LASER_IMU = "rt/utlidar/imu_livox_mid360"
 NORMAL = {
     CLOUD,

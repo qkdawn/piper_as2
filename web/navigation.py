@@ -4,7 +4,11 @@ import sqlite3
 import time
 import uuid
 
-from lab.mission import MissionRunner
+from lab.mission import MissionRunner, NavigationCommand
+from runtime_config import NAVIGATION_PORT, SENSOR_PORT
+from pydantic import JsonValue, TypeAdapter
+
+archive_data = TypeAdapter(dict[str, JsonValue])
 from as2_page import PAGE_HEADERS
 from local_http import LocalServer, json_body, loopback, result
 from resource_store import job_list, roots, write_frames
@@ -22,11 +26,11 @@ def archive(request):
     try:
         if request.method == "GET":
             return JSONResponse({"tasks": job_list(), "path": str(roots()[0])})
-        data = json_body(request)
+        data = json_body(request, archive_data)
         if not isinstance(data, dict):
             raise ValueError
         if data.get("op") in ("cancel", "configure", "clear"):
-            status, _, body = loopback(request.app.state.server.sensor_port, "/resources", data, timeout=4)
+            status, _, body = loopback(request.app.state.server.sensor_port, "/resources", request.state.body, timeout=4)
             return Response(body, status, media_type="application/json")
         if "op" in data:
             raise ValueError
@@ -39,10 +43,8 @@ def archive(request):
 
 def navigation_post(request):
     try:
-        data = json_body(request)
-        if not isinstance(data, dict) or not isinstance(data.get("op"), str):
-            raise ValueError
-        response = request.app.state.server.navigation.request(data)
+        data = json_body(request, NavigationCommand)
+        response = request.app.state.server.navigation.request(data.model_dump())
     except (ValueError, TimeoutError, RecursionError):
         return JSONResponse({"error": "导航参数无效"}, 400)
     except OSError:
@@ -66,7 +68,7 @@ def state(request):
 
 
 class Console(LocalServer):
-    sensor_port = 8780
+    sensor_port = SENSOR_PORT
 
     def __init__(self, port, routes=None, *, files=SENSOR_FILES, headers=PAGE_HEADERS, **options):
         if routes is None:
@@ -79,12 +81,12 @@ class Console(LocalServer):
 
     def configure(self):
         self.navigation = MissionRunner()
-        self.cleanup.callback(self.navigation.shutdown)
+        self.cleanup.callback(self.navigation.close)
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--port",type=int,default=8766)
+    parser.add_argument("--port",type=int,default=NAVIGATION_PORT)
     parser.add_argument("--stop",action="store_true")
     args = parser.parse_args()
     marker = CACHE / f"navigation-{args.port}.run"

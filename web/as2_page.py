@@ -1,9 +1,9 @@
 """Vite entry and explicit static asset allowlist for loopback services."""
 from starlette.responses import FileResponse
-from pathlib import Path
+from runtime_config import ROOT
 
 
-WEB_DIR = Path(__file__).resolve().parent
+WEB_DIR = ROOT / "web"
 PAGE = "/before/arm-test/python"
 POINTCLOUD_PAGE = "/pointcloud"
 POINTCLOUD_VIEWER = "/pointcloud/viewer"

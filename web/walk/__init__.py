@@ -3,6 +3,8 @@ import hashlib
 import json
 from pathlib import Path
 
+from file_digest import sha256
+
 
 ROOT = Path(__file__).resolve().parent
 MAP = ROOT.parents[1] / ".cache/as2-nav-walk"
@@ -72,10 +74,9 @@ def read_map(folder=MAP, *, max_cells=None, preview=False):
         raise ValueError("无法解析地图图片或 YAML") from exc
     digest = hashlib.sha256(raw)
     with image.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024**2), b""):
-            digest.update(block)
+        version = sha256(stream, digest)
     return dict(width=w, height=h, resolution=res, origin=[x, y], yaw=yaw, mode=mode,
-                version=digest.hexdigest(), pixels=list(data),
+                version=version, pixels=list(data),
                 cells=dict(occupied=data.count(0), unknown=data.count(127), free=data.count(254)))
 
 
@@ -83,7 +84,8 @@ def page_data(folder=MAP):
     grid = read_map(folder)
     try:
         report = json.loads((folder/"relocalization.json").read_bytes())
-        ref = hashlib.sha256((folder/"map.ply").read_bytes()).hexdigest()
+        with (folder / "map.ply").open("rb") as stream:
+            ref = sha256(stream)
         if (report["grid"] != grid["version"] or report["reference"] != ref
                 or not report["offline_only"] or len(report["matches"]) < 9):
             return grid
@@ -108,6 +110,18 @@ def asset(path):
         except (OSError, ValueError, KeyError, TypeError):
             return 422, "application/json", b"null"
     return 404, "text/plain", b"Not found"
+
+
+def routes(prefix=""):
+    from starlette.responses import Response
+    from starlette.routing import Route
+
+    def serve(request):
+        status, mime, data = asset(request.url.path.removeprefix(prefix))
+        return Response(data, status, media_type=mime)
+
+    return [Route(prefix + path, serve)
+            for path in ("/walk", "/walk/", "/walk/index.html", "/walk/data.json")]
 
 
 def export(target, folder=MAP):

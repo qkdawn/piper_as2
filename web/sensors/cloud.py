@@ -43,7 +43,8 @@ def coordinates(fields, max_points, intensity=False):
         axes.append("intensity")
     with np.errstate(over="ignore", invalid="ignore"):
         xyz = np.column_stack([fields[k].ravel()[::stride] for k in axes]).astype("<f4", copy=False)
-    return xyz[np.isfinite(xyz[:, :3]).all(axis=1)]
+    valid = np.isfinite(xyz[:, :3]).all(axis=1)
+    return xyz if valid.all() else xyz[valid]
 
 
 def cloud_values(message, max_points, intensity=False):

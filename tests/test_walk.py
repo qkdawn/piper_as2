@@ -62,7 +62,7 @@ class WalkTests(unittest.TestCase):
             (root / "poses.json").write_text(json.dumps(data))
             # Missing frame 10 must not be opened when using a cut-off.
             for stamp in stamps[:10]:
-                np.save(root / f"{stamp}.npy", points)
+                np.save(root / f"{stamp}.npy", np.vstack([points, [1.04, 0.02, 0.02]]))
             (root / "fastlio.pcd").write_bytes(
                 b"FIELDS x y z\nSIZE 4 4 4\nTYPE F F F\nCOUNT 1 1 1\n"
                 b"POINTS 2\nDATA binary\n" + points.tobytes())

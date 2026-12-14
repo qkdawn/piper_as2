@@ -44,7 +44,8 @@ class Recorder:
         limit = capacity(shutil.disk_usage(self.directory).free)
         if limit < 8 * 1024**2:
             raise ValueError("磁盘空间不足，至少保留 1 GiB")
-        now = datetime.now(timezone.utc).strftime("as2-%Y%m%dT%H%M%S-%fZ")
+        started = datetime.now(timezone.utc)
+        now = started.strftime("as2-%Y%m%dT%H%M%S-%fZ")
         self.topics = set(topics)
         self.jobs = queue.Queue(1024)
         self.pending = 0
@@ -52,6 +53,7 @@ class Recorder:
         self.detail = dict(
             recording=True,
             dataset=now,
+            started_at=started.isoformat(),
             topics=sorted(topics),
             bytes=0,
             limit=limit,
@@ -171,6 +173,7 @@ class Recorder:
             self.detail["error"] = type(exc).__name__
         finally:
             self.detail["recording"] = False
+            self.detail["finished_at"] = datetime.now(timezone.utc).isoformat()
             self.detail["seconds"] = round(time.perf_counter() - self.started, 2)
 
     def status(self):

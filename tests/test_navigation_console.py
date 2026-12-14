@@ -10,6 +10,7 @@ from tests.as2_fixture import LoopbackCase
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"web"))
 import resource_store
 from navigation import Console
+from worker_io import launch
 from lab.mission import MissionRunner
 
 
@@ -51,6 +52,27 @@ class NavigationTests(LoopbackCase):
             self.request(path, {"op": "launch"}, expected=400)
             self.assertIsNone(server.navigation.worker)
 
+    def test_early_exit_releases_pipes_and_allows_manual_restart(self):
+        with TemporaryDirectory() as folder, patch("lab.mission.launch") as start:
+            runner = MissionRunner(Path(folder))
+            start.return_value = failed = launch([sys.executable, "-c", "exit(1)"])
+            runner.start(False)
+            runner.reader.join(5)
+            self.assertEqual(runner.health()["status"], "failed")
+            self.assertTrue(failed.stdin.closed and failed.stdout.closed)
+            start.return_value = child = launch([sys.executable, "-c", "import sys; sys.stdin.read()"])
+            try:
+                runner.start(False)
+                self.assertTrue(runner.health()["running"])
+                with self.assertRaises(ValueError):
+                    runner.start(False)
+            finally:
+                runner.close()
+            self.assertIsNotNone(child.poll())
+            self.assertIsNone(runner.worker)
+            with self.assertRaises(ValueError):
+                runner.start(False)
+
     def test_manual_takeover_is_local_and_versioned(self):
         with TemporaryDirectory() as folder:
             m = MissionRunner(Path(folder))
@@ -59,7 +81,8 @@ class NavigationTests(LoopbackCase):
             m.run, m.watch = "current", "old"
             req = dict(op="drive", vx=.5, vy=0, wz=0, down=False, gait="trot",
                        sent_ms=time.time()*1000, run="current", revision=0)
-            for bad in [dict(vx=float("nan")),dict(vx=1,vy=1),dict(down=True),dict(wz=3)]:
+            for bad in [dict(vx=float("nan")), dict(vx=1, vy=1), dict(down=True), dict(wz=3),
+                        dict(revision=False), dict(vx="0"), dict(vx=True), dict(down=0)]:
                 self.assertEqual(m.request({**req, **bad})[0],409)
             m.worker.stdin.write.assert_not_called()
             self.assertEqual(m.request(req),(200,{"revision":1}))

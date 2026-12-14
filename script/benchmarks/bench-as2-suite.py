@@ -5,7 +5,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "web"))
-from sensors.collector import BENCH_PROFILES, CACHE
+from runtime_config import SENSOR_CACHE as CACHE
+from sensors.collector import BENCH_PROFILES
 from sensors.adapters import RTC
 from sensors.transport import interface_for
 

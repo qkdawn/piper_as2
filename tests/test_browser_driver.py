@@ -40,11 +40,12 @@ class BrowserDriverTests(unittest.TestCase):
 
     def test_relay_rejects_stale_feedback(self):
         from browser_rtc import InputError, relay
-        ws = AsyncMock()
-        ws.receive.side_effect = [asyncio.TimeoutError, {"type": "websocket.receive", "text": '{"time":0}'}]
-        with self.assertRaises(InputError):
-            asyncio.run(relay(ws, self.conn, None))
-        ws.send_json.assert_not_awaited()
+        for stamp in ("0", "NaN", "true", '"123"'):
+            ws = AsyncMock()
+            ws.receive.side_effect = [asyncio.TimeoutError, {"type": "websocket.receive", "text": '{"time":'+stamp+'}'}]
+            with self.subTest(stamp=stamp), self.assertRaises(InputError):
+                asyncio.run(relay(ws, self.conn, None))
+            ws.send_json.assert_not_awaited()
 
     def test_motion_does_not_backlog(self):
         sport = SportClient(self.conn)

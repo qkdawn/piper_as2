@@ -2,6 +2,7 @@
 
 from contextlib import closing, contextmanager
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -11,7 +12,7 @@ import zlib
 from sensors.bags import BAG, bag_files, data_root
 
 BASE = Path(__file__).resolve().parents[1]
-HOME = BASE / "as2-data"
+HOME = Path(os.environ.get("AS2_RESOURCE_HOME", BASE / "as2-data")).resolve()
 SIM = r"sim-[0-9a-f]{32}"
 MAP = r"[0-9a-f]{32}"
 

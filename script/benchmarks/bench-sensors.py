@@ -7,7 +7,8 @@ import psutil
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "web"))
 from sensors.adapters import RTC, BridgeSource, VIDEO_KEY
 from rtc_source import RTCSource
-from sensors.collector import BENCH_PROFILES, CACHE, Capture, load_peers
+from runtime_config import SENSOR_CACHE as CACHE
+from sensors.collector import BENCH_PROFILES, Capture, load_peers
 from capture_report import BenchmarkLink, save_report
 
 

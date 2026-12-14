@@ -6,8 +6,6 @@ import sys
 
 import numpy as np
 
-from refine_walk import fuse
-
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from lio_export import export, trajectory
 
@@ -21,18 +19,25 @@ def assemble(source, output, up=None, until_ns=None):
         raise ValueError("insufficient matched output")
     basis, poses = trajectory({"poses": matched}, up)
 
-    def registered():
-        for row in poses:
-            stamp = int(row["stamp_ns"])
-            points = np.load(source / f"{stamp}.npy", allow_pickle=False)
-            if points.ndim != 2 or points.shape[1] != 3 or not np.isfinite(points).all():
-                raise ValueError("invalid points")
-            # Registered scans are already in camera_init. Only apply gravity alignment.
-            points = points @ basis.T
-            position = np.asarray(row["map_T_sensor"])[:3, 3]
-            yield points[np.linalg.norm(points - position, axis=1) < 20]
-
-    model = fuse(registered(), 0.05)
+    # Match the historical baseline: one first return per cell and scan.
+    # Registered scans are already in camera_init. Only apply gravity alignment.
+    cells = {}
+    for row in poses:
+        stamp = int(row["stamp_ns"])
+        points = np.load(source / f"{stamp}.npy", allow_pickle=False)
+        if points.ndim != 2 or points.shape[1] != 3 or not np.isfinite(points).all():
+            raise ValueError("invalid points")
+        points = points @ basis.T
+        position = np.asarray(row["map_T_sensor"])[:3, 3]
+        points = points[np.linalg.norm(points - position, axis=1) < 20]
+        keys, ids = np.unique(np.floor(points / .05).astype(np.int32), axis=0, return_index=True)
+        for key, point in zip(map(tuple, keys), points[ids]):
+            if key in cells:
+                cells[key][0] += point
+                cells[key][1] += 1
+            else:
+                cells[key] = [point.copy(), 1]
+    model = np.asarray([total / n for total, n in cells.values() if n >= 2], dtype="<f4")
     if not len(model):
         raise ValueError("no repeated voxels")
     export(output, basis, poses, model, up=up, scans=len(poses),

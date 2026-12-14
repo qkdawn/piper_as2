@@ -4,8 +4,8 @@ import os
 import queue
 import threading
 
-from worker_io import launch, read_lines, send_line, stop_worker
-from .assets import ROOT
+from worker_io import launch, read_lines, send_line, stop_worker, worker_health
+from .assets import CACHE, ROOT
 
 PYTHON = ROOT / ".venv-sim" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 SETUP = "请按 readme.md 准备 .venv-sim 和模型资源"
@@ -18,6 +18,11 @@ class Simulation:
         self.process = None
         self.instance = None
         self.closed = False
+        self.error = ""
+
+    def health(self):
+        # The exchange lock may be waiting for a cold interpreter for up to 20 s.
+        return worker_health(self.process, self.python.is_file() and CACHE.is_dir(), self.error)
 
     def _start(self):
         if not self.python.is_file():
@@ -65,8 +70,9 @@ class Simulation:
                 if "error" in reply:
                     return 409, reply
                 self.instance = reply["instance"]
+                self.error = ""
                 return 200, reply
-            except (OSError, ValueError, KeyError, queue.Empty) as exc:
+            except (OSError, ValueError, KeyError, TypeError, RuntimeError, queue.Empty) as exc:
                 self._stop()
-                reason = str(exc) or "物理进程超时"
-                return 503, dict(stopped, error=f"{reason}。{SETUP}" if reason != SETUP else reason)
+                self.error = "物理进程超时" if isinstance(exc, queue.Empty) else "物理进程不可用"
+                return 503, dict(stopped, error=f"{self.error}。{SETUP}")

@@ -1,39 +1,41 @@
 """ASGI transport shared by the loopback tools and both isolated Python runtimes."""
 import asyncio
-from contextlib import ExitStack, suppress
-from http.client import HTTPConnection, HTTPException
-import json
+import os
+import signal
 import socket
+import sys
 import threading
+from contextlib import ExitStack, asynccontextmanager, suppress
 
+import httpx
+import uvicorn
+from as2_page import WEB_DIR
 from starlette.applications import Starlette
 from starlette.datastructures import Headers, MutableHeaders
+from starlette.exceptions import HTTPException
 from starlette.middleware import Middleware
-from starlette.requests import Request, ClientDisconnect
+from starlette.requests import ClientDisconnect, Request
 from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route, WebSocketRoute
-import uvicorn
-
-from as2_page import WEB_DIR
 
 CONNECTION_HEADERS = {"Cross-Origin-Resource-Policy": "same-origin", "Referrer-Policy": "no-referrer"}
 
 
 def loopback(port, path, payload=None, timeout=2, *, content_type="application/json"):
     """Relay JSON or opaque control bytes to a fixed local service."""
-    conn = HTTPConnection("127.0.0.1", port, timeout=timeout)
+    origin = f"http://127.0.0.1:{port}"
+    headers = {"Origin": origin}
+    if content_type:
+        headers["Content-Type"] = content_type
     try:
-        body = payload if payload is None or isinstance(payload, bytes) else json.dumps(payload, ensure_ascii=False).encode()
-        headers = {"Origin": f"http://127.0.0.1:{port}"}
-        if content_type:
-            headers["Content-Type"] = content_type
-        conn.request("GET" if body is None else "POST", path, body, headers)
-        response = conn.getresponse()
-        return response.status, response.headers, response.read()
-    except HTTPException as exc:
+        with httpx.Client(trust_env=False, timeout=timeout) as client:
+            response = client.request("GET" if payload is None else "POST", origin + path,
+                                      content=payload, headers=headers)
+            return response.status_code, response.headers, response.content
+    except httpx.TimeoutException as exc:
+        raise TimeoutError("本机服务超时") from exc
+    except httpx.HTTPError as exc:
         raise OSError("本机服务未响应") from exc
-    finally:
-        conn.close()
 
 
 def result(pair):
@@ -49,10 +51,11 @@ def cloud(request, payload, topic, frame, sequence, tag):
     return Response(payload, media_type="application/octet-stream", headers=headers)
 
 
-def json_body(request):
+def json_body(request, model):
     if request.headers.get("content-type", "").partition(";")[0].strip().lower() != "application/json":
         raise ValueError("需要本机 JSON 请求")
-    return json.loads(request.state.body)
+    validate = getattr(model, "model_validate_json", None) or model.validate_json
+    return validate(request.state.body, strict=True)
 
 
 def body_limit(path):
@@ -73,6 +76,9 @@ async def read_body(request, limit):
     headers = request.headers
     if "transfer-encoding" in headers or len(headers.getlist("content-length")) > 1:
         raise ValueError("ambiguous body length")
+    unique = [key for key in headers if key == "content-type" or key.startswith("x-as2-")]
+    if len(unique) != len(set(unique)):
+        raise ValueError("ambiguous control header")
     raw = headers.get("content-length", "0")
     if not raw.isascii() or not raw.isdecimal() or len(raw) > len(str(limit)) or int(raw) > limit:
         raise ValueError("invalid body length")
@@ -82,7 +88,7 @@ async def read_body(request, limit):
             raise ValueError("oversized request")
         data.extend(chunk)
     if len(data) != int(raw):
-        raise ValueError("short request")
+        raise ValueError("invalid request size")
     return bytes(data)
 
 
@@ -132,68 +138,82 @@ class Loopback:
         await self.app(scope, receive, respond)
 
 
-async def missing(request, exc):
-    return JSONResponse({}, 404)
+async def http_error(request, exc):
+    if exc.status_code in (404, 405) and exc.detail in ("Not Found", "Method Not Allowed"):
+        return JSONResponse({}, 404)
+    return JSONResponse({"error": exc.detail}, exc.status_code)
+
+
+def asset(request):
+    file, mime = request.app.state.files[request.url.path]
+    path = WEB_DIR / file
+    if not path.is_file():
+        raise HTTPException(404)
+    return FileResponse(path, media_type=mime)
+
+
+def ready(request):
+    ok = not request.app.state.server.runner.should_exit
+    return JSONResponse({"ready": ok, "pid": os.getpid(), "parent": os.getppid()}, 200 if ok else 503)
 
 
 class LocalServer:
     """Bind before announcing readiness. Serve sync SDK calls on Starlette worker threads."""
     def __init__(self, port, routes, *, files=None, headers=None, **options):
         self.cleanup = ExitStack()
-        self._stopped = threading.Event()
-        self._stopped.set()
         with ExitStack() as startup:
-            startup.callback(self.server_close)
+            startup.callback(self.cleanup.close)
             self.socket = socket.create_server(("127.0.0.1", port))
             self.cleanup.callback(self.socket.close)
             self.server_port = self.socket.getsockname()[1]
             self.allowed_hosts = {f"{host}:{self.server_port}" for host in ("127.0.0.1", "localhost")}
             self.configure(**options)
 
-            def asset(request):
-                file, mime = files[request.url.path]
-                path = WEB_DIR / file
-                if not path.is_file():
-                    return JSONResponse({}, 404)
-                return FileResponse(path, media_type=mime)
-
             static = [Route(path, asset) for path in files or ()]
-            self.app = Starlette(routes=[*static, *routes], exception_handlers={404: missing, 405: missing},
-                                 middleware=[Middleware(Loopback, server=self, headers=headers or {})])
+            self.app = self.create_app(
+                routes=[*static, *routes, Route("/health/ready", ready)],
+                exception_handlers={HTTPException: http_error},
+                middleware=[Middleware(Loopback, server=self, headers=headers or {})],
+                lifespan=self.lifespan,
+            )
+            self.app.state.files = files
             self.app.router.redirect_slashes = False
             self.app.state.server = self
             ws = "websockets-sansio" if any(isinstance(r, WebSocketRoute) for r in routes) else "none"
             config = uvicorn.Config(self.app, ws=ws, ws_max_size=1048576, ws_per_message_deflate=False,
                                     log_config=None, access_log=False, server_header=False, proxy_headers=False,
-                                    lifespan="off", timeout_graceful_shutdown=5)
+                                    lifespan="on", timeout_graceful_shutdown=5)
             self.runner = uvicorn.Server(config)
             startup.pop_all()
 
     def configure(self):
         pass
 
-    def serve_forever(self):
-        self._stopped.clear()
-        try:
-            self.runner.run(sockets=[self.socket])
-        finally:
-            self._stopped.set()
+    create_app = Starlette
 
-    def shutdown(self):
-        self.runner.should_exit = True
-        self._stopped.wait()
-
-    def server_close(self):
-        self.cleanup.close()
+    @asynccontextmanager
+    async def lifespan(self, app):
+        with self.cleanup:
+            yield
 
     def __enter__(self):
         return self
 
     def __exit__(self, *exc):
-        self.server_close()
+        self.cleanup.close()
 
-    def serve(self, name, path="/", *, stop_file=None):
-        if stop_file is not None:
+    def serve(self, name, path="/", *, stop_file=None, managed=False):
+        if sys.platform == "win32":
+            # Uvicorn replays the signal after shutdown. Treat Ctrl+Break like Ctrl+C.
+            signal.signal(signal.SIGBREAK, signal.default_int_handler)
+        if managed:
+            def watch_parent():
+                # The only writer is the parent. EOF also covers an abnormal exit.
+                os.read(sys.stdin.fileno(), 1)
+                self.runner.should_exit = True
+
+            threading.Thread(target=watch_parent, daemon=True).start()
+        elif stop_file is not None:
             async def check_stop():
                 if stop_file.exists():
                     self.runner.should_exit = True
@@ -202,4 +222,6 @@ class LocalServer:
             self.runner.config.timeout_notify = 1
         print(f"{name} http://127.0.0.1:{self.server_port}{path}", flush=True)
         with suppress(KeyboardInterrupt):
-            self.serve_forever()
+            self.runner.run(sockets=[self.socket])
+            if not self.runner.started:
+                raise RuntimeError("ASGI startup failed")

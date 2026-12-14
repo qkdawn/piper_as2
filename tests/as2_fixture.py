@@ -5,22 +5,49 @@ from http.client import HTTPConnection
 import itertools
 import json
 from pathlib import Path
+import socket
 import sys
+import time
 from threading import Event, Thread
 import unittest
 from unittest.mock import Mock
+
+
+def isolated_dashboard(*args):
+    """Exercise the production worker on a private test port."""
+    from dashboard import make_server
+
+    with socket.create_server(("127.0.0.1", 0)) as probe:
+        port = probe.getsockname()[1]
+    return make_server(0, sensor_port=port, sensor_args=args)
+
+
+@contextmanager
+def running(app):
+    with app:
+        thread = Thread(target=app.runner.run, kwargs={"sockets": [app.socket]}, daemon=True)
+        thread.start()
+        try:
+            deadline = time.monotonic() + 45
+            while not app.runner.started:
+                if not thread.is_alive() or time.monotonic() > deadline:
+                    raise RuntimeError("Loopback service failed to start")
+                time.sleep(.01)
+            yield app
+        finally:
+            app.runner.should_exit = True
+            thread.join(15)
+            if thread.is_alive() or not app.runner.started:
+                raise RuntimeError("Loopback service failed to start or stop")
 
 
 class LoopbackCase(unittest.TestCase):
     def serve(self, app):
         self.app = app
         self.origin = f"http://127.0.0.1:{app.server_port}"
-        self.addCleanup(app.server_close)
-        thread = Thread(target=app.serve_forever, daemon=True)
-        thread.start()
-        self.addCleanup(thread.join, 1)
-        self.addCleanup(app.shutdown)
-        return app
+        ctx = running(app)
+        self.addCleanup(ctx.__exit__, None, None, None)
+        return ctx.__enter__()
 
     def http(self, path, data=None, *, server=None, timeout=3, with_headers=False, **extra):
         port = (server or self.app).server_port
