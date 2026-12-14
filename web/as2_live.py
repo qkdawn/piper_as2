@@ -776,9 +776,11 @@ class LiveControl(Control):
 class LiveSession(Session):
     control = slam = None
 
-    def map_action(self, action, wifi):
+    def map_action(self, action, wifi, *, owner=None, deadline=None):
         from as2_slam import SlamSession
         with self.lock:
+            if owner is not None and (owner is not self.conn or monotonic() > deadline):
+                raise ValueError("建图请求已过期")
             if not self.control or not self.conn or not self.conn.is_connected:
                 return dict(phase="offline", error="请先在真机控制页连接 AS2")
             if not wifi:

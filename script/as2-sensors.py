@@ -11,7 +11,7 @@ import time
 
 from pydantic import Field, StrictBool, TypeAdapter, ValidationError
 from starlette.responses import FileResponse, JSONResponse, Response, StreamingResponse
-from starlette.routing import Route
+from starlette.routing import Route, WebSocketRoute
 from typing_extensions import NotRequired, TypedDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
@@ -25,6 +25,7 @@ from sensors.assets import Library
 from sensors.replay import cloud_frame, recording, preview_cloud, CLOUD
 from as2_platform import UI, SENSOR_FILES, SENSOR_HEADERS, sensor_index
 import walk
+from slam_events import Standalone
 
 BINARY = "application/octet-stream"
 
@@ -247,11 +248,6 @@ def capture(operation):
     return submit
 
 
-def standalone_slam(server, data):
-    # The browser session and Orin commands belong exclusively to the dashboard.
-    return dict(phase="offline", error="请先在真机控制页连接 AS2")
-
-
 def write(path, schema, operation, invalid="未知操作", storage_error="无法保存数据，请检查磁盘空间和目录权限"):
     adapter = TypeAdapter(schema)
 
@@ -288,6 +284,7 @@ class SensorServer(LocalServer):
 
 
 def make_server(port, opts, *, workspace=False):
+    events = Standalone()
     routes = [
         Route("/api/ui", lambda _: JSONResponse({"entry": "sensors"})),
         Route("/browser-info", browser_info), Route("/browser-source", browser_source),
@@ -323,7 +320,8 @@ def make_server(port, opts, *, workspace=False):
         write("/finish", TypedDict("Finish", {}), capture(Center.finish)),
         write("/maps/action", MapAction, lambda server, data: server.maps.action(data),
               "当前任务不支持此操作", "无法保存地图，请检查磁盘空间和目录权限"),
-        write("/slam", dict, standalone_slam),
+        Route("/slam", events.submit, methods=["POST"]),
+        WebSocketRoute("/slam-events", events.listen),
     ]
     return SensorServer(port, routes, assets=True, files=SENSOR_FILES, headers=SENSOR_HEADERS, opts=opts, workspace=workspace)
 

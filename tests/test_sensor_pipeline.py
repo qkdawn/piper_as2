@@ -80,6 +80,19 @@ class SensorPipeline(LoopbackCase):
                 peer = app.session.conn = Orin(threaded=False)
                 app.session.control = Mock(motion_busy=lambda: False)
                 app.session.slam = SlamSession(peer, peer.source, lambda: False, Path(folder))
+                for owner, deadline in ((object(), time.monotonic()+1), (peer, time.monotonic()-1)):
+                    with self.assertRaises(ValueError):
+                        app.session.map_action("start", peer.source, owner=owner, deadline=deadline)
+                self.assertEqual(peer.phase, "idle")
+                import httpx
+                origin = f"http://127.0.0.1:{app.sensor_port}"
+                with httpx.Client(base_url=origin, headers={"Origin": origin}, trust_env=False) as client:
+                    for _ in range(50):
+                        state = client.post("/slam", json={"action": "status"}).raise_for_status().json()
+                        if state["phase"] == "idle":
+                            break
+                        time.sleep(.1)
+                    self.assertEqual(state["phase"], "idle", state)
                 key = "pcd-" + hashlib.sha256(PCD).hexdigest()
                 if os.getenv("AS2_TEST_BROWSER") == "1":
                     subprocess.run(["node", "tests/browser-sensors.cjs", str(app.server_port), key],
