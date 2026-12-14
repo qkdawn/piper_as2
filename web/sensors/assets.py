@@ -17,7 +17,7 @@ from zipfile import ZipFile
 
 import walk
 from as2_slam import PCD, open_map
-from .bags import bag_info, manifest, open_recording
+from .bags import bag_info, bag_files, manifest, open_recording
 from resource_store import (
     directories,
     child,
@@ -29,7 +29,6 @@ from resource_store import (
     sim_db,
     save_job,
     job_list,
-    bag_files,
     SIM_MODES,
     store_frames,
 )

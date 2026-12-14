@@ -8,7 +8,8 @@ import shutil
 import subprocess
 import tempfile
 
-from resource_store import folders, bag_files
+from resource_store import folders
+from .bags import bag_files
 
 SSH = ["ssh.exe", "-T", "-o", "StrictHostKeyChecking=yes", "-o", "BatchMode=yes",
        "-o", "ForwardAgent=no", "-o", "ConnectTimeout=6", "as2-edu"]
