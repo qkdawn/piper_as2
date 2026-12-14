@@ -32,6 +32,17 @@ class BrowserDriverTests(unittest.TestCase):
         self.assertEqual(self.conn.exchange([]), [{"type": "unsubscribe", "topic": sub.topic}])
         self.assertIsNone(self.conn.raw)
 
+    def test_binary_reply_preserves_timestamp_and_payload(self):
+        from browser_rtc import InputError, packet_data
+        import struct
+        header = b'{"type":"res","data":{}}'
+        wire = struct.pack("<QHxx", 123456, len(header)) + header + bytes(range(256))
+        with self.assertRaises(InputError):
+            packet_data(wire[:20])
+        packet = packet_data(wire)
+        self.assertEqual(packet["time"], 123456)
+        self.assertEqual(packet["frames"][0]["data"]["data"], bytes(range(256)))
+
     def test_motion_does_not_backlog(self):
         sport = SportClient(self.conn)
         sport.Init()

@@ -24,6 +24,7 @@
     return new Promise((resolve, reject) => {
       const pc = new RTCPeerConnection({iceServers: [], bundlePolicy: 'max-bundle'})
       const channel = pc.createDataChannel('data')
+      channel.binaryType = 'arraybuffer'
       const audio = pc.addTransceiver('audio', {direction:'sendrecv'})
       pc.addTransceiver('video', {direction: 'recvonly'})
       const ws = new WebSocket('ws://' + location.host + '/rtc')
@@ -118,7 +119,10 @@
           }
           if (!ready || Math.abs(Date.now() - m.time) > 150) return close('指令已过期')
           for (const frame of m.frames) {
-            if (frame.type === 'subscribe') sdk.add(frame.topic)
+            if (frame.type === 'subscribe') {
+              sdk.add(frame.topic)
+              if (listeners.has(frame.topic)) continue
+            }
             if (frame.type === 'unsubscribe') {
               sdk.delete(frame.topic)
               if (listeners.has(frame.topic)) continue
@@ -129,24 +133,26 @@
       }
       channel.onmessage = event => {
         try {
-          let frame
-          if (typeof event.data === 'string') frame = JSON.parse(event.data)
-          else {
-            const bytes = new Uint8Array(event.data)
-            const end = 4 + new DataView(bytes.buffer).getUint16(0, true)
-            frame = JSON.parse(new TextDecoder().decode(bytes.subarray(4, end)))
-            frame.binary = btoa(Array.from(bytes.subarray(end), b => String.fromCharCode(b)).join(''))
-          }
+          if (ws.bufferedAmount > 524288) return close('本机通信拥塞')
+          const binary = typeof event.data !== 'string'
+          const frame = binary ? JSON.parse(new TextDecoder().decode(
+            new Uint8Array(event.data, 4, new DataView(event.data).getUint16(0, true))
+          )) : JSON.parse(event.data)
           const {type, topic, data} = frame
           if (type === 'validation') return post(data === 'Validation Ok.' ? {validated:true} : {challenge:data})
           if (type === 'heartbeat') { last = performance.now(); return }
           if (!ready) return
           if (type === 'msg') {
-            listeners.get(topic)?.(frame)
+            listeners.get(topic)?.forEach(callback => callback(frame))
             if (!sdk.has(topic)) return
           }
-          if (ws.bufferedAmount > 524288) return close('本机通信拥塞')
-          post({frames:[frame], time:Date.now()})
+          if (binary) {
+            const stamp = new DataView(new ArrayBuffer(8))
+            stamp.setBigUint64(0, BigInt(Date.now()), true)
+            return ws.send(new Blob([stamp, event.data]))
+          }
+          // Forward the original JSON without re-encoding large telemetry messages.
+          ws.send(`{"frames":[${event.data}],"time":${Date.now()}}`)
         } catch (e) { fail(e) }
       }
     })
@@ -161,10 +167,15 @@
     video: enabled => current?.send({type:'vid', topic:'', data:enabled ? 'on' : 'off'}),
     subscribe(topic, callback) {
       const {listeners, sdk, send} = current
-      listeners.set(topic, callback)
-      if (!sdk.has(topic)) send({type:'subscribe', topic})
+      if (!listeners.has(topic)) {
+        listeners.set(topic, new Set())
+        if (!sdk.has(topic)) send({type:'subscribe', topic})
+      }
+      const callbacks = listeners.get(topic)
+      callbacks.add(callback)
       return () => {
-        if (current?.listeners !== listeners || !listeners.delete(topic)) return
+        if (current?.listeners !== listeners || !callbacks.delete(callback) || callbacks.size) return
+        listeners.delete(topic)
         if (!sdk.has(topic)) send({type:'unsubscribe', topic})
       }
     }

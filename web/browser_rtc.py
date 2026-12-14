@@ -1,6 +1,6 @@
 """Loopback signaling and SDK messages. Only the browser owns peer connections."""
 from contextlib import suppress
-from http.client import HTTPConnection, HTTPException
+from concurrent.futures import ThreadPoolExecutor
 import json
 import re
 from time import monotonic, time
@@ -12,6 +12,7 @@ from unitree_webrtc_connect.unitree_auth import send_sdp_to_local_peer
 from as2_config import key_for_ip, local_device
 from as2_webrtc.lan import local_address, prefer_address
 from browser_driver import BrowserConnection
+from local_http import loopback
 from webrtc_server import InputError, robot_address
 
 
@@ -32,40 +33,57 @@ def answer(data):
 
 
 def network(port, candidate=None, *, check_idle=True):
-    conn = HTTPConnection("127.0.0.1", port, timeout=2)
+    route = "/browser-info" if candidate is None else f"/browser-source?port={candidate}"
+    status, _, body = loopback(port, route)
     try:
-        route = "/browser-info" if candidate is None else f"/browser-source?port={candidate}"
-        conn.request("GET", route)
-        info = json.loads(conn.getresponse().read())
-        if check_idle and info.get("busy"):
-            raise ValueError("请先断开实时预览")
-        return info["wifi"]
-    except (HTTPException, KeyError, json.JSONDecodeError) as exc:
+        info = json.loads(body)
+        if status != 200 or not isinstance(info.get("wifi"), str):
+            raise OSError("本地采集服务未响应")
+    except (AttributeError, ValueError) as exc:
         raise OSError("本地采集服务未响应") from exc
-    finally:
-        conn.close()
+    if check_idle and info.get("busy"):
+        raise ValueError("请先断开实时预览")
+    return info["wifi"]
+
+
+def packet_data(raw):
+    if isinstance(raw, str):
+        return json.loads(raw)
+    # Binary SDK replies carry the original Unitree header after the browser timestamp.
+    end = 12 + int.from_bytes(raw[8:10], "little")
+    if end > len(raw):
+        raise InputError("浏览器二进制消息头不完整")
+    frame = json.loads(raw[12:end])
+    frame["data"]["data"] = raw[end:]
+    return dict(time=int.from_bytes(raw[:8], "little"), frames=[frame])
+
+
+# Looking up a masked ICE candidate must never stall the control channel.
+_routes = ThreadPoolExecutor(max_workers=1, thread_name_prefix="as2-route")
 
 
 def relay(ws, conn, port):
-    binding = None
+    binding = lookup = None
     last = monotonic()
     while conn.is_connected and monotonic() - last < 7:
         raw = ws.receive(timeout=.025)
-        packet = json.loads(raw) if raw else {}
+        packet = packet_data(raw) if raw else {}
         if raw:
             last = monotonic()
             if abs(time()*1000 - packet["time"]) > 200:
                 raise InputError("浏览器反馈已过期，请重新连接")
-        if "source" in packet and (packet["source"] != binding or not conn.source):
-            source = binding = packet["source"]
-            conn.source = ""
-            if type(source) is int and 0 < source < 65536 and port:
-                with suppress(OSError, ValueError):
-                    conn.source = network(port, source, check_idle=False)
-            elif isinstance(source, str):
-                conn.source = source
-        if "remote" in packet:
-            conn.remote = packet["remote"]
+        if "source" in packet:
+            source = packet["source"]
+            conn.remote = packet.get("remote", "")
+            if source != binding:
+                binding, lookup = source, None
+                conn.source = source if isinstance(source, str) else ""
+            if type(source) is int and 0 < source < 65536 and port and not (lookup or conn.source):
+                lookup = _routes.submit(network, port, source, check_idle=False)
+        if lookup and lookup.done():
+            with suppress(OSError, ValueError):
+                conn.source = lookup.result()
+            lookup = None
         frames = conn.exchange(packet.get("frames", []))
         if frames:
             ws.send(json.dumps(dict(frames=frames, time=round(time()*1000))))

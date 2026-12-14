@@ -120,7 +120,7 @@ async function testMappingChannel(p,base){
     const rtc=window.as2RTC
     const remote=new RTCPeerConnection({iceServers:[]})
     const log=[]
-    let finish
+    let finish, command
     const result=new Promise(resolve=>{finish=resolve})
     remote.ondatachannel=({channel})=>{
       channel.onopen=()=>channel.send(JSON.stringify({type:'validation',data:'test'}))
@@ -157,8 +157,8 @@ async function testMappingChannel(p,base){
       if(req.challenge)return reply({response:'test'})
       if(req.validated){
         reply({connected:true})
-        reply({time:Date.now(),frames:[{type:'subscribe',topic:'rt/uslam/server_log'},
-          {type:'msg',topic:'rt/uslam/client_command',data:'as2map/status'}]})
+        reply({time:Date.now(),frames:[{type:'subscribe',topic:'rt/uslam/server_log'}]})
+        command=()=>reply({time:Date.now(),frames:[{type:'msg',topic:'rt/uslam/client_command',data:'as2map/status'}]})
       }
       if(req.frames?.some(f=>f.data==='AS2MAP {}'))finish('ready')
       }
@@ -168,7 +168,14 @@ async function testMappingChannel(p,base){
       await rtc.connect()
       await rtc.play(new AudioBuffer({length:1600,sampleRate:16000}))
       rtc.stopAudio()
-      return [await result,log]
+      const topic='rt/uslam/server_log', received=[]
+      const off=rtc.subscribe(topic,()=>received.push('removed'))
+      const stop=rtc.subscribe(topic,frame=>received.push(frame.data))
+      off()
+      command()
+      const status=await result
+      stop()
+      return [status,log,received]
     }finally{
       clearTimeout(timeout)
       rtc.close()
@@ -177,6 +184,7 @@ async function testMappingChannel(p,base){
     }
   })
   assert.equal(seen[0],'ready')
-  assert.ok(seen[1].some(([type,topic])=>type==='subscribe'&&topic==='rt/uslam/server_log'))
+  assert.deepEqual(seen[1].filter(([,topic])=>topic==='rt/uslam/server_log'),[['subscribe','rt/uslam/server_log']])
+  assert.deepEqual(seen[2],['AS2MAP {}'])
   assert.ok(seen[1].filter(([type])=>type==='msg').every(([,topic])=>topic==='rt/uslam/client_command'))
 }

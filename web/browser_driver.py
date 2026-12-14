@@ -1,6 +1,5 @@
 """Unitree business messages for a browser-validated DataChannel."""
 
-from base64 import b64decode
 import json
 from time import monotonic
 from types import SimpleNamespace
@@ -54,13 +53,7 @@ class BrowserConnection(RobotConnection):
             raise ConnectionError("Browser disconnected")
         pub = self._dc.pub_sub
         for frame in frames:
-            if "binary" in frame:
-                frame["data"]["data"] = b64decode(frame.pop("binary"), validate=True)
-            if frame["type"] == "msg":
-                callback = pub.subscriptions.get(frame.get("topic"))
-                if callback:
-                    callback(frame)
-            elif frame["type"] == "res":
+            if frame["type"] in ("msg", "res"):
                 pub.run_resolve(frame)
             else:
                 self._on_raw_message(frame)
@@ -75,12 +68,18 @@ class BrowserConnection(RobotConnection):
         return [frame for _, frame in pending] if self.is_connected else []
 
     def close(self):
-        self._dc.data_channel_opened = False
+        if self.is_connected:
+            self._dc.data_channel_opened = False
+            runtime.call_soon(self.loop, self._finish)
+
+    def _finish(self):
+        # Finish behind already scheduled SDK unsubscribes, never replay queued commands.
         self._dc.channel.readyState = "closed"
+        self._outbox.clear()
+        self._move = None
         pub = self._dc.pub_sub
         pub.connection_lost_reason = "Browser disconnected"
-        runtime.call_soon(self.loop, pub.future_resolver.reject_all_pending,
-                          ConnectionError(pub.connection_lost_reason))
+        pub.future_resolver.reject_all_pending(ConnectionError(pub.connection_lost_reason))
 
     async def close_async(self):
         self.close()
