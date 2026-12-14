@@ -2,7 +2,14 @@
 
 **统一启动**　在项目目录运行 `.\script\start-as2.ps1`，打开[工作台](http://127.0.0.1:8765/)。按 Ctrl+C 停止。启动时不连接设备，不开始采集。仿真和本地回放共用同一套导航，随时可以返回真机控制页。
 
-本地服务共用 Starlette 和 Uvicorn。工作台 8765 提供页面、控制接口和浏览器 WebSocket，只把指定的感知请求转给独立的 DDS 进程 8780。MuJoCo 与 ROS 仍然各自在独立环境中运行。
+工作台在回环端口 8765 运行 FastAPI，独立工具使用 Starlette，各服务均由 Uvicorn 托管。浏览器持有 WebRTC 连接。工作台通过 HTTPX 向 Python 3.10 的 DDS 进程转发限定的数据请求，直接编排机载任务。MuJoCo 使用独立 Python 环境，ROS 2 和 Nav2 在 WSL 中运行。关闭主站会回收本次启动的本地进程，Orin 上独立执行的采集继续运行。
+
+### 服务状态与恢复
+
+- `GET /health/live` 检查主站响应，`GET /health/ready` 检查服务是否接受请求。未连接 AS2 时仍可使用离线功能。
+- `GET /health/services` 返回设备连接、服务降级、DDS 就绪探测、仿真和导航进程状态与错误。导航空闲时只检查 WSL 启动器，完整依赖由离线验收验证。
+- 主站托管的 DDS 异常退出后，可以从同源页面向 `POST /health/services/dds/start` 提交空对象。只恢复空闲服务，采集、连接和控制均需重新确认。独立启动的 DDS 仍由独立脚本管理。
+- 共享默认配置在 `web/runtime_config.py`。可通过 `AS2_DASHBOARD_PORT`、`AS2_SENSOR_PORT`、`AS2_ROS_DISTRO`、`AS2_RECORDINGS`、`AS2_MAPS` 指定端口、发行版与数据目录。部署在不同环境的服务应使用相同数据目录。
 
 ## Windows 安装
 
@@ -56,7 +63,7 @@ Orin 需已配置 FAST-LIO、JT128、ROS 2 Foxy、rosbag2 SQLite 插件和 Cyclo
 
 在[真机控制](http://127.0.0.1:8765/real)通过 Wi-Fi 连接 AS2，再进入[感知采集](http://127.0.0.1:8765/sensors/) → 机载采集 → 无线建图。请先断开实时预览，等 Orin 就绪后点击「开始采集」，再点击「停止并建图」。最长采集 120 秒。Orin 使用 ROS 2 的 `ros2 bag record` 持续订阅雷达点云和 IMU，按 `onboard/sensors.yaml` 配置 QoS。页面显示已写入 SQLite 的消息数。停止后先检查录包元数据、消息数和时间戳，再由 FAST-LIO 建图。连续录制模式下相邻点云时间差上限为 150 毫秒，IMU 为 20 毫秒，重复或倒退的时间戳也会中止建图。原始录包保留在 `~/as2_platform/recordings/record-*`。
 
-也可在工作台的机载采集页点击「浏览器直连」，使用本机 `.env` 的地址和密钥。若还要切换到真机控制，请从真机控制页发起连接，随后使用侧栏进入采集页。独立的 8780 页面通过工作台查询机载任务，WebRTC 预览请在工作台打开。
+也可在工作台的机载采集页点击「浏览器直连」，使用本机 `.env` 的地址和密钥。若还要切换到真机控制，请从真机控制页发起连接，随后使用侧栏进入采集页。独立的 8780 页面可用于本机采集和回放。机载任务与 WebRTC 预览请在工作台打开。独立服务的 `/slam` 返回离线提示，工作台的 `/sensors/slam` 管理机载会话。
 
 FAST-LIO 在隔离回放中使用 PCL 的 5 cm 体素滤波，通过 `/map_save` 把带附加字段的二进制 `fastlio.pcd` 保存到每次任务独立的地图目录。网站按原文件分块同步并校验 SHA-256。地图和缩略图使用 Three.js PCDLoader 读取坐标，下载保留全部点和字段。离线工具 `script/assemble-lio.py` 使用完整的 `fastlio.pcd` 和 `poses.json` 导出 PLY 和轨迹，不再读取旧的分帧 NPY 或支持事后按时间截断地图。
 
@@ -85,11 +92,19 @@ FAST-LIO 在隔离回放中使用 PCL 的 5 cm 体素滤波，通过 `/map_save`
 
 仿真导航使用 Nav2 的 ComputePathToPose 和 FollowPath。数据中心的路径预览使用 ngraph.path 在浏览器本地搜索路径，保留 AS2 机身轮廓和转向扫掠检查。离线查看地图无需启动 ROS 或取得真机控制权。两者不能互相替代现场安全验收。
 
+### 数据处理边界
+
+rosbag2 和 rosbags 负责录制及 CDR 读写。回放按 SQLite 分片查询时间戳和指定帧，避免播放时反复解码整个录包。已保存的 PCD 按内容哈希校验，从校验过的文件句柄流式下载。导出 ZIP 使用临时文件，取消后释放。
+
+本机三维配准与体素降采样使用 PCL，保留应用侧对坐标原点、重叠率和残差的约束。Orin 采用 FAST-LIO。WSL 中的二维 ICP 用于独立回归，替换为三维配准前还需要证明二维变换、退化数据拒绝及误差阈值一致。离线规划器使用 ngraph.path 并校验机身扫掠范围，浏览器断网运行时无需 Nav2。Nav2 负责 ROS 仿真导航。
+
 ## 离线验证
 
 ```powershell
 .\.venv-webrtc\Scripts\python.exe script/verify-offline.py
 ```
+
+测试在随机回环端口启动主站和真实 DDS 工作进程，以模拟设备验证预览、临时录包、机载任务、PCD 同步与故障恢复。加入 `--browser` 后还会通过 Chrome 检查这些链路。
 
 添加 `--ros` 可构建 ROS 工作区并检查 CDR、建图与定位，支持用 `--bags` 指定额外录包目录。添加 `--browser` 需要本机 Chrome、两份带约 1.4 秒点云间隔的测试录包以及仿真演示地图。使用 `npm install --prefix .cache/ui-test playwright-core@1.66.0` 安装浏览器测试依赖。可用以下命令重新生成仿真演示，操作会更新本地仿真地图。
 

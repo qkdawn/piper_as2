@@ -6,7 +6,8 @@ param(
     [ipaddress]$Source,
     [ipaddress]$Wired,
     [int]$Domain=0,
-    [int]$Port=8780,
+    [ValidateRange(1,65535)][int]$Port,
+    [switch]$ArgumentsOnly,
     [switch]$Workspace,
     [switch]$RefreshPeers,
     [switch]$CheckOnly
@@ -14,7 +15,7 @@ param(
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $python=Join-Path $root '.venv-dds310\Scripts\python.exe'
-if (!(Test-Path -LiteralPath $python)) { throw 'Run python script/setup-dds.py first.' }
+if (!$ArgumentsOnly -and !(Test-Path -LiteralPath $python)) { throw 'Run python script/setup-dds.py first.' }
 if (!$PSBoundParameters.ContainsKey('Robot') -and (Test-Path "$root\.env") -and (Test-Path "$root\.venv-webrtc\Scripts\python.exe")) {
     $configured = & "$root\.venv-webrtc\Scripts\python.exe" -B -c "import sys; sys.path.insert(0,sys.argv[1]); from as2_config import local_device; print(local_device()[0])" "$root\web"
     if ($configured) { $Robot = [ipaddress]$configured }
@@ -46,7 +47,7 @@ if ($RefreshPeers) {
     Move-Item -LiteralPath $tmp -Destination $trace -Force
     Write-Host 'Updated the local peer list from the wired Jetson.'
 }
-$cli=@('-X','utf8','-u',"$PSScriptRoot\as2-sensors.py",'--robot',$Robot.IPAddressToString)
+$cli=@('--robot',$Robot.IPAddressToString)
 if ($direct) {
     $cli+=@('--wired',$direct)
 }
@@ -58,7 +59,7 @@ $wirelessIps=@(foreach ($nic in $wireless) {
 if ($wirelessIps.Count -eq 1) {
     $ip=$wirelessIps[0].IPAddress
     $cli+=@('--wifi',$ip)
-    Write-Host "Wi-Fi: $ip / $($wirelessIps[0].InterfaceAlias)"
+    if (!$ArgumentsOnly) { Write-Host "Wi-Fi: $ip / $($wirelessIps[0].InterfaceAlias)" }
 } elseif ($Mode -eq 'wifi') {throw 'Specify a single physical Wi-Fi IPv4 with -Source.'}
 if ($Mode -eq 'wifi') {
     if (!(Test-Path -LiteralPath $trace) -or !(Select-String -Quiet -LiteralPath $trace -Pattern 'udp/192\.168\.123\.161:\d+@')) {
@@ -68,8 +69,10 @@ if ($Mode -eq 'wifi') {
 if ($Mode -eq 'wired' -and (Get-NetRoute -DestinationPrefix '192.168.123.161/32' -ErrorAction SilentlyContinue)) {
     throw 'Remove the temporary AS2 Wi-Fi route with as2-wifi-route.ps1 -Remove before a wired baseline.'
 }
-$cli+=@('--port',$Port,'--domain',$Domain)
+$cli+=@('--domain',$Domain)
+if ($ArgumentsOnly) { return $cli }
+if ($Port) { $cli+=@('--port',$Port) }
 if ($Workspace) { $cli+='--workspace' }
 if ($Mode -ne 'idle') { $cli+=@('--start',$Mode) }
 if ($CheckOnly) {Write-Host 'AS2 preflight passed.';return}
-& $python @cli
+& $python -X utf8 -u "$PSScriptRoot\as2-sensors.py" @cli
