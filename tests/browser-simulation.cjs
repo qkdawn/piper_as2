@@ -9,6 +9,7 @@ offlineBrowser({
   // Keep this test independent of the operator's resource store.
   const writes=[]
   await p.route(base+'/api/archive',route=>{
+    if (route.request().method() === 'GET') return route.fallback()
     writes.push(route.request().postDataJSON())
     return route.fulfill({json:{}})
   })

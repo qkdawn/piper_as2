@@ -51,6 +51,9 @@ class AsyncAudioClient(_Audio):
         conn = self.connection
         if not conn.is_connected:
             return RPC_ERR_CLIENT_SEND
+        # Data-channel-only clients have no local WebRTC audio sender.
+        if getattr(conn, "raw", None) is None:
+            return await super().PlayStop(app_name)
         code = await runtime.run_on(conn.loop, stop_stream(conn, conn.raw, app_name))
         if code is None:
             return await super().PlayStop(app_name)
