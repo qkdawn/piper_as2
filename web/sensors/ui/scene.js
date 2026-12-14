@@ -38,78 +38,120 @@ export function stage(id, {fov=48, near=.02, far=240, pixels=1.7, bg}){
   return {dom,canvas,scene,camera,draw,renderer}
 }
 
-export function viewport(id,eye,bg){
-  const view=stage(id,{bg})
-  view.camera.position.fromArray(eye)
-  view.camera.lookAt(0,0,0)
-  new ResizeObserver(()=>view.draw()).observe(view.dom)
-  return view
-}
-
-export function pointLayer(scene,size){
-  const geometry=new T.BufferGeometry()
-  const points=new T.Points(geometry,new T.PointsMaterial({size,sizeAttenuation:false,vertexColors:true}))
-  points.frustumCulled=false
-  scene.add(points)
-  return points
-}
-
-export function lidar() {
-  const {dom,scene,camera,draw}=viewport('cloud',[3,-5,4],0x101d2f)
-  const grid=new T.GridHelper(24,24,0x446281,0x233950)
+export function groundGrid(scene,size,steps,major,minor,z=0){
+  const grid=new T.GridHelper(size,steps,major,minor)
   grid.rotation.x=Math.PI/2
-  grid.position.z=-.31
-  scene.add(grid,new T.AxesHelper(.45))
-  const points=pointLayer(scene,2.2),geometry=points.geometry
-  points.visible=false
-  let data,cols,az=-1.08,el=.58,r=4.2
+  grid.position.z=z
+  scene.add(grid)
+  return grid
+}
+
+// Orbit in the AS2 frame (+Z up). Page-specific framing stays with the view.
+export function orbit(surface,draw,{home,tilt,range,step=.009,vertical=step,hover,pan,rotated}){
+  const [azimuth,elevation,radius]=home
+  const state={
+    azimuth,elevation,radius,
+    reset([az,el,r]=home){state.azimuth=az;state.elevation=el;state.radius=r;draw()},
+    zoom(factor){state.radius=T.MathUtils.clamp(state.radius*factor,...range);draw()},
+    offset(distance=state.radius,heading=0){
+      const a=state.azimuth+heading,h=distance*Math.cos(state.elevation)
+      return new T.Vector3(h*Math.cos(a),h*Math.sin(a),distance*Math.sin(state.elevation))
+    }
+  }
+  dragView(surface,(dx,dy,e)=>{
+    if(pan&&(e.shiftKey||e.buttons===2))pan(dx,dy)
+    else{
+      state.azimuth-=dx*step
+      state.elevation=T.MathUtils.clamp(state.elevation+dy*vertical,...tilt)
+      rotated?.()
+    }
+    draw()
+  },delta=>state.zoom(Math.exp(delta)),hover)
+  return state
+}
+
+// Reuse buffers between frames. Draw only the active vertices after a shorter update.
+export function vertices(object,count){
+  const geo=object.geometry
+  if(!count&&geo.attributes.position){
+    geo.dispose()
+    for(const name of Object.keys(geo.attributes))geo.deleteAttribute(name)
+  }else if(count&&(!geo.attributes.position||geo.attributes.position.count<count)){
+    geo.dispose()
+    const capacity=count>65536?count:T.MathUtils.ceilPowerOfTwo(Math.max(1,count))
+    for(const name of object.material.vertexColors?['position','color']:['position']){
+      geo.setAttribute(name,new T.BufferAttribute(new Float32Array(capacity*3),3))
+    }
+  }
+  for(const attr of Object.values(geo.attributes)){
+    attr.clearUpdateRanges()
+    attr.addUpdateRange(0,count*3)
+    attr.needsUpdate=true
+  }
+  geo.setDrawRange(0,count)
+  object.frustumCulled=false
+  object.visible=count>0
+  return geo.attributes
+}
+
+export function trajectory(scene,color,z,overlay=false){
+  const line=new T.Line(new T.BufferGeometry(),new T.LineBasicMaterial({color,depthTest:!overlay}))
+  if(overlay)line.renderOrder=2
+  scene.add(line)
+  return (path=[])=>{
+    const {position}=vertices(line,path.length)
+    path.forEach(([x,y],i)=>position.setXYZ(i,x,y,z))
+  }
+}
+
+export function pointLayer(scene,size,heightColor){
+  const points=new T.Points(new T.BufferGeometry(),new T.PointsMaterial({size,sizeAttenuation:false,vertexColors:true}))
+  const tint=new T.Color()
+  scene.add(points)
+  return (data,cols=3,intensity=false)=>{
+    const count=data?data.length/cols:0
+    const {position,color}=vertices(points,count)
+    for(let i=0,j=0;i<count;i++,j+=cols){
+      const z=data[j+2]
+      position.setXYZ(i,data[j],data[j+1],z)
+      if(intensity)tint.setHSL(.63-.6*Math.min(1,Math.sqrt(Math.max(0,data[j+3])/255)),.94,.55)
+      else heightColor(tint,z)
+      color.setXYZ(i,tint.r,tint.g,tint.b)
+    }
+  }
+}
+
+export function lidar(){
+  const {dom,scene,camera,draw}=stage('cloud',{bg:0x101d2f})
+  groundGrid(scene,24,24,0x446281,0x233950,-.31)
+  scene.add(new T.AxesHelper(.45))
+  const points=pointLayer(scene,2.2,(c,z)=>c.setHSL(.63-.6*T.MathUtils.clamp((z+.45)/2.1,0,1),.94,.55))
   const focus=new T.Vector3()
+  const controls=orbit(dom,view,{home:[-1.08,.58,4.2],tilt:[-1.5,1.55],range:[.4,95],
+    pan(dx,dy){
+      const k=controls.radius/dom.clientHeight
+      focus.addScaledVector(new T.Vector3().setFromMatrixColumn(camera.matrix,0),-k*dx)
+      focus.addScaledVector(new T.Vector3().setFromMatrixColumn(camera.matrix,1),k*dy)
+    }
+  })
   function view(){
-    camera.position.set(r*Math.cos(az)*Math.cos(el),r*Math.sin(az)*Math.cos(el),r*Math.sin(el))
-    camera.position.add(focus)
+    camera.position.copy(controls.offset()).add(focus)
     camera.lookAt(focus)
     draw()
   }
   dom.oncontextmenu=e=>e.preventDefault()
-  const zoom=factor=>{r=Math.max(.4,Math.min(95,r*factor));view()}
-  dragView(dom,(dx,dy,e)=>{
-    if(e.shiftKey||e.buttons===2){
-      const k=r/dom.clientHeight
-      focus.addScaledVector(new T.Vector3().setFromMatrixColumn(camera.matrix,0),-k*dx)
-      focus.addScaledVector(new T.Vector3().setFromMatrixColumn(camera.matrix,1),k*dy)
-    }else{
-      az-=dx*.009
-      el=Math.max(-1.5,Math.min(1.55,el+dy*.009))
-    }
-    view()
-  },delta=>zoom(Math.exp(delta)))
-  document.getElementById('zoomIn')?.addEventListener('click',()=>zoom(.78))
-  document.getElementById('zoomOut')?.addEventListener('click',()=>zoom(1/.78))
-  document.getElementById('reset').onclick=()=>{az=-1.08;el=.58;r=4.2;focus.set(0,0,0);view()}
+  new ResizeObserver(view).observe(dom)
+  document.getElementById('zoomIn')?.addEventListener('click',()=>controls.zoom(.78))
+  document.getElementById('zoomOut')?.addEventListener('click',()=>controls.zoom(1/.78))
+  document.getElementById('reset').onclick=()=>{focus.set(0,0,0);controls.reset()}
+  let data,cols
+  const color=document.getElementById('color')
   function paint(){
-    if(!data)return
-    const useIntensity=document.getElementById('color').selectedIndex===1 && cols===4
-    const n=data.length/cols
-    if(!geometry.attributes.position || geometry.attributes.position.count<n){
-      geometry.dispose()
-      for(const key of ['position','color'])geometry.setAttribute(key,new T.BufferAttribute(new Float32Array(Math.max(n,65536)*3),3))
-    }
-    const pos=geometry.attributes.position,colour=geometry.attributes.color,c=new T.Color()
-    for(let i=0,j=0;i<n;i++,j+=cols){
-      pos.setXYZ(i,data[j],data[j+1],data[j+2])
-      const v=T.MathUtils.clamp(useIntensity ? Math.sqrt(Math.max(0,data[j+3])/255) : (data[j+2]+.45)/2.1,0,1)
-      c.setHSL(.63-.6*v,.94,.55)
-      colour.setXYZ(i,c.r,c.g,c.b)
-    }
-    pos.needsUpdate=colour.needsUpdate=true
-    points.visible=true;geometry.setDrawRange(0,n)
+    points(data,cols,color.selectedIndex===1&&cols===4)
     draw()
   }
-  document.getElementById('color').onchange=paint
+  color.onchange=paint
+  points(null)
   view()
-  return (array,stride)=>{
-    data=array;cols=stride
-    if(!array){points.visible=false;draw();return}
-    paint()
-  }
+  return (array,stride)=>{data=array;cols=stride;paint()}
 }

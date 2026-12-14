@@ -1,39 +1,33 @@
 import {positions} from './pcd.js'
-import {icon,tool,el as byId,text} from '/workspace.js'
+import {icon,tool,el as byId,text,sensorRequest} from '/workspace.js'
 import * as T from './three.module.min.js'
-import {viewport,dragView,pointLayer} from './scene.js'
+import {stage,dragView,groundGrid,orbit,pointLayer,trajectory} from './scene.js'
 
-async function request(url,payload){
-  const options={cache:'no-store',signal:AbortSignal.timeout(15000)}
-  if(payload)Object.assign(options,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})
-  const response=await fetch(url,options)
-  if(!response.ok)throw Error((await response.json()).error||'请求失败')
-  return url.startsWith('./maps/cloud')?await positions(response):response.json()
-}
+const request=(url,payload)=>sensorRequest(url,payload,15000,url.startsWith('./maps/cloud')?positions:undefined)
 const fmt=n=>n.toLocaleString('zh-CN')
 const date=s=>new Date(s).toLocaleString('zh-CN',{hour12:false,timeZone:'Asia/Shanghai'})
 const show=(key,on)=>{byId(key).hidden=!on}
 function renderer(){
   const canvas=byId('mapGrid'),ctx=canvas.getContext('2d')
   const tile=document.createElement('canvas')
-  let grid,dim=2,ratio=1,tx=0,ty=0,az=-1.08,elev=.8,scene3d,cloud,route,reference
+  let grid,dim=2,tx=0,ty=0,scene3d,cloud,route,reference
+  const controls=orbit(byId('mapCloud'),draw,{home:[-1.08,.8,1],tilt:[.02,1.56],range:[1/12,4],step:.008})
   function draw(){
     const w=canvas.clientWidth,h=canvas.clientHeight
     if(dim===3){
       if(!scene3d)return
-      const {camera,draw,dom}=scene3d
-      const [x,y,r]=reference||[0,0,5],d=r/ratio*Math.max(1,dom.clientHeight/Math.max(1,dom.clientWidth))
-      camera.position.set(x+d*Math.cos(az)*Math.cos(elev),y+d*Math.sin(az)*Math.cos(elev),d*Math.sin(elev))
+      const {camera,dom}=scene3d
+      const [x,y,r]=reference||[0,0,5],d=r*controls.radius*Math.max(1,dom.clientHeight/Math.max(1,dom.clientWidth))
+      camera.position.set(x,y,0).add(controls.offset(d))
       camera.lookAt(x,y,0)
-      draw()
-      return
+      return scene3d.draw()
     }
     if(!w||!h)return
     const dpr=Math.min(2,window.devicePixelRatio)
     canvas.width=w*dpr;canvas.height=h*dpr
     ctx.scale(dpr,dpr)
     const cx=w/2+tx,cy=h/2+ty
-    const scale=ratio*(grid?Math.min((w-64)/grid.width,(h-90)/grid.height):24)
+    const scale=(grid?Math.min((w-64)/grid.width,(h-90)/grid.height):24)/controls.radius
     const step=grid?scale/grid.resolution:48
     const unit=2**Math.floor(Math.log2(90/step)),spacing=unit*step
     ctx.strokeStyle='#dae5f1';ctx.beginPath()
@@ -59,25 +53,10 @@ function renderer(){
     byId('mapScale').style.setProperty('--scale',length*step+'px')
     text('mapScale',length>=1?length+' m':Math.round(length*100)+' cm')
   }
-  function reset(){
-    ratio=1;tx=ty=0;az=-1.08;elev=.8;draw()
-  }
-  function zoom(f){ratio=Math.max(.25,Math.min(12,ratio*f));draw()}
-  for(const el of [canvas,byId('mapCloud')]){
-    dragView(el,(dx,dy)=>{
-      if(dim===2){tx+=dx;ty+=dy}
-      else{az-=dx*.008;elev=Math.max(.02,Math.min(1.56,elev+dy*.008))}
-      draw()
-    },delta=>zoom(Math.exp(-delta)))
-  }
-  byId('mapZoom').append(tool('plus','放大地图',()=>zoom(1.25)),tool('minus','缩小地图',()=>zoom(.8)),tool('reset','重置视角',reset))
+  function reset(){tx=ty=0;controls.reset()}
+  dragView(canvas,(dx,dy)=>{tx+=dx;ty+=dy;draw()},delta=>controls.zoom(Math.exp(delta)))
+  byId('mapZoom').append(tool('plus','放大地图',()=>controls.zoom(.8)),tool('minus','缩小地图',()=>controls.zoom(1.25)),tool('reset','重置视角',reset))
   new ResizeObserver(draw).observe(byId('mapViewport'))
-  function clear3d(){
-    for(const obj of [cloud,route])if(obj){
-      scene3d.scene.remove(obj);obj.geometry.dispose();obj.material.dispose()
-    }
-    cloud=route=reference=null
-  }
   const cut=byId('mapCut')
   const ceiling=new T.Plane(new T.Vector3(0,0,-1),1.6)
   cut.onclick=()=>{
@@ -87,35 +66,28 @@ function renderer(){
     draw()
   }
   function renderCloud(points){
-    clear3d()
     if(!scene3d){
-      scene3d=viewport('mapCloud',[2,-3,4],0x101e32)
-      const grid3=new T.GridHelper(60,60,0x42607e,0x243852)
-      grid3.rotation.x=Math.PI/2
-      grid3.position.z=-.035
-      scene3d.scene.add(grid3)
+      scene3d=stage('mapCloud',{bg:0x101e32})
+      const {scene}=scene3d
+      groundGrid(scene,60,60,0x42607e,0x243852,-.035)
+      cloud=pointLayer(scene,2.25,(c,z)=>c.setHSL(.61-T.MathUtils.clamp(z/2.2,0,1)*.57,.9,.61))
+      route=trajectory(scene,0x57e4ff,.08,true)
     }
-    cloud=pointLayer(scene3d.scene,2.25)
-    const geom=cloud.geometry,colors=new Float32Array(points.length),color=new T.Color()
-    geom.setAttribute('position',new T.BufferAttribute(points,3))
-    for(let i=0;i<points.length;i+=3){
-      color.setHSL(.61-Math.min(1,Math.max(0,points[i+2]/2.2))*.57,.9,.61).toArray(colors,i)
-    }
-    geom.setAttribute('color',new T.BufferAttribute(colors,3))
-    geom.computeBoundingBox()
-    const center=geom.boundingBox.getCenter(new T.Vector3()),size=geom.boundingBox.getSize(new T.Vector3())
+    cloud(points)
+    route(grid?.track)
+    const box=new T.Box3().setFromArray(points)
+    const center=box.getCenter(new T.Vector3()),size=box.getSize(new T.Vector3())
     reference=[center.x,center.y,Math.max(2,size.x,size.y,size.z)*1.56]
-    if(grid?.track?.length>1){
-      route=new T.Line(new T.BufferGeometry().setFromPoints(grid.track.map(([x,y])=>new T.Vector3(x,y,.08))),
-        new T.LineBasicMaterial({color:0x57e4ff,depthTest:false}))
-      route.renderOrder=2
-      scene3d.scene.add(route)
-    }
     draw()
+  }
+  function release(){
+    cloud?.(null)
+    route?.()
+    reference=null
   }
   function setGrid(data){
     grid=data
-    if(!data){clear3d();reset();return}
+    if(!data){release();reset();return}
     tile.width=grid.width;tile.height=grid.height
     const c=tile.getContext('2d'),im=c.createImageData(tile.width,tile.height)
     const pixels=new Uint32Array(im.data.buffer)
@@ -125,7 +97,8 @@ function renderer(){
     }
     c.putImageData(im,0,0);draw()
   }
-  return {setGrid,renderCloud,reset,dimension(n){
+  return {setGrid,renderCloud,release,dimension(n){
+    if(n===2)release()
     dim=n;show('mapGrid',dim===2);show('mapCloud',dim===3)
     byId('mapDesk').classList.toggle('three',dim===3)
     reset()
@@ -239,6 +212,7 @@ export async function mount(host){
   }
 
   async function preview(){
+    if(!visible)return
     const id=current(),pcd=mode==='view'&&catalog.find(m=>m.id===id&&m.mode==='pcd')
     if(pcd&&dim!==3){dim=3;view.dimension(3)}
     const key=id+':'+(mode==='view'?0:job.frames)+':'+dim
@@ -247,20 +221,21 @@ export async function mount(host){
       view.setGrid(null)
     }
     if(!id||pending||key===loaded){render();return}
-    pending=key;render()
+    const requestId=Symbol(key)
+    pending=requestId;render()
     const query='?id='+encodeURIComponent(id)
     try{
       const [data,xyz]=await Promise.all([pcd?null:request('./maps/grid'+query),dim===3?request('./maps/cloud'+query):null])
-      if(pending!==key||current()!==id)return
+      if(pending!==requestId||current()!==id)return
       if(pcd)pcd.points=xyz.length/3
       grid=data
       view.setGrid(data)
       if(xyz)view.renderCloud(xyz)
       loaded=key
     }catch(e){
-      if(pending===key)error=e.message||'地图渲染失败'
+      if(pending===requestId)error=e.message||'地图渲染失败'
     }finally{
-      if(pending===key)pending=''
+      if(pending===requestId)pending=''
       render()
     }
   }
@@ -327,7 +302,7 @@ export async function mount(host){
     }
   }
   for(const b of desk.querySelectorAll('[data-dim]'))b.onclick=()=>{
-    dim=+b.dataset.dim;pending='';error=''
+    dim=+b.dataset.dim;pending='';loaded='';error=''
     view.dimension(dim);preview()
   }
   byId('mapConnect').onclick=()=>action('connect')
@@ -356,12 +331,14 @@ export async function mount(host){
   bag.onchange=()=>{error='';render()}
   name.oninput=render
   function pause(){
-    visible=false;planner?.pause();clearInterval(interval);sequence++
+    visible=false;pending='';view.release()
+    planner?.pause();clearInterval(interval);sequence++
   }
   async function showPage(hash){
     const [,target,dataset]=hash.split('/')
     const token=++sequence
     leavePlan();visible=true;error='';pending='';loaded=''
+    show('mapPlan',false)
     mode=['live','offline'].includes(target)?target:'view'
     if(mode!=='view'&&job.phase==='saved'&&name.value===job.name)name.value=''
     if(!name.value)name.value='室内地图 '+date(Date.now())

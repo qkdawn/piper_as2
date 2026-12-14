@@ -1,6 +1,6 @@
 import * as T from '/three.module.min.js'
 import {posture} from './gait.js'
-import {dragView,stage} from '/scene.js'
+import {stage,groundGrid,orbit,trajectory,vertices} from '/scene.js'
 import {loadRig} from '/twin.js'
 
 export async function world(){
@@ -8,8 +8,7 @@ export async function world(){
   canvas.id='three'
   const sun=new T.DirectionalLight(0xfff9ee,2.35)
   sun.position.set(3,-5,8);scene.add(sun,new T.HemisphereLight(0xfafcff,0xaabdd2,1.9))
-  const grid=new T.GridHelper(32,64,0x9fb4cb,0xbcd0df)
-  grid.rotation.x=Math.PI/2;scene.add(grid)
+  groundGrid(scene,32,64,0x9fb4cb,0xbcd0df)
   const rig = await loadRig()
   const sole=-rig.feet[0].geometry.boundingBox.min.z
   let pose,animation,queued,next
@@ -21,11 +20,11 @@ export async function world(){
   const crate=new T.Mesh(new T.BoxGeometry(.68,.68,1),new T.MeshStandardMaterial({color:0xe7803b}))
   scene.add(crate)
   const signals=new T.Points(new T.BufferGeometry(),new T.PointsMaterial({color:0x00a993,size:.04}))
-  const route=new T.Line(new T.BufferGeometry(),new T.LineBasicMaterial({color:0x125ee4}))
-  const history=new T.Line(new T.BufferGeometry(),new T.LineBasicMaterial({color:0x078ca5}))
+  const route=trajectory(scene,0x125ee4,.032),history=trajectory(scene,0x078ca5,.035)
   const goal=new T.Mesh(new T.RingGeometry(.14,.22,36),new T.MeshBasicMaterial({color:0xf18a18,side:T.DoubleSide}))
-  scene.add(route,history,signals,goal)
-  let walls=false,state,target,az=-2.38,tilt=.59,zoom=1
+  scene.add(signals,goal)
+  const controls=orbit(canvas,draw,{home:[-2.38,.59,1],tilt:[.14,1.35],range:[.38,2],vertical:.008})
+  let walls=false,state
   function add(x,y,u,v){
     const geo=new T.BoxGeometry(u-x,v-y,1.1)
     const mesh=new T.Mesh(geo,new T.MeshStandardMaterial({color:0x839bb6,transparent:true,opacity:.54,depthWrite:false}))
@@ -38,22 +37,16 @@ export async function world(){
   }
   function positionCamera(){
     const [x,y,a]=pose.truth
-    const r=zoom*2.05*Math.max(1,.71/camera.aspect)
-    const theta=az+(lens.value==='follow'?a:0)
+    const r=controls.radius*2.05*Math.max(1,.71/camera.aspect)
     rig.root.visible=shade.visible=lens.value!=='first'
     if(lens.value==='first'){
       camera.position.set(x,y,pose.height+.13)
       camera.lookAt(x+Math.cos(a),y+Math.sin(a),pose.height+.05)
     }else{
       if(lens.value==='top')camera.position.set(x,y-.001,r*2)
-      else camera.position.set(x+r*Math.cos(tilt)*Math.cos(theta),y+r*Math.cos(tilt)*Math.sin(theta),r*Math.sin(tilt))
+      else camera.position.set(x,y,0).add(controls.offset(r,lens.value==='follow'?a:0))
       camera.lookAt(x,y,.24)
     }
-  }
-  function points(obj,list){
-    obj.geometry.dispose()
-    obj.geometry=new T.BufferGeometry().setFromPoints(list.map(p=>new T.Vector3(...p)))
-    obj.visible=list.length>0
   }
   // Coalesce telemetry while the previous WebGL frame is still being painted.
   function update(s,t,snap=false){
@@ -64,9 +57,9 @@ export async function world(){
       present(next.s,next.t,next.snap,now)
     })
   }
-  function present(s,t,snap,start){
+  function present(s,target,snap,start){
     const prev=state
-    state=s;target=t
+    state=s
     cancelAnimationFrame(animation)
     if(!s?.motion)return
     const dt=s.t-prev?.t
@@ -87,19 +80,17 @@ export async function world(){
     if(s.crate)crate.position.set(...s.crate,.5)
     goal.visible=!!target
     if(target)goal.position.set(target[0],target[1],.025)
-    points(route,s.path.map(([i,j])=>[i,j,.032]))
-    points(history,s.trail.map(([i,j])=>[i,j,.035]))
-    points(signals,s.scan.map((r,i)=>{
+    route(s.path)
+    history(s.trail)
+    const {position}=vertices(signals,s.scan.length)
+    s.scan.forEach((r,i)=>{
       const d=a-Math.PI+2*Math.PI*i/s.scan.length
-      return [x+Math.cos(d)*r,y+Math.sin(d)*r,.36]
-    }))
+      position.setXYZ(i,x+Math.cos(d)*r,y+Math.sin(d)*r,.36)
+    })
     frame(start)
   }
-  dragView(canvas,(dx,dy)=>{
-    az-=dx*.009;tilt=T.MathUtils.clamp(tilt+dy*.008,.14,1.35);draw()
-  },delta=>{zoom=T.MathUtils.clamp(zoom*Math.exp(delta),.38,2);draw()})
-  canvas.ondblclick=()=>{az=-2.38;tilt=.59;zoom=1;draw()}
+  canvas.ondblclick=()=>controls.reset()
   const resize=new ResizeObserver(draw)
   resize.observe(dom);resize.observe(document.getElementById('view'))
-  return {update, canvas, toggle(){zoom=1;draw()}}
+  return {update, canvas, toggle(){controls.radius=1;draw()}}
 }

@@ -1,5 +1,5 @@
 import * as T from '/three.module.min.js'
-import {dragView,stage} from '/scene.js'
+import {orbit,stage} from '/scene.js'
 import {loadRig,floor} from '/twin.js'
 import {posture} from '/nav/gait.js'
 
@@ -14,26 +14,19 @@ export async function init(){
   rim.position.set(-2,3,2)
   const placeFloor = floor(scene)
   scene.add(key,rim,new T.HemisphereLight(0xffffff,0xaabbcc,1.45),rig.root)
-  let az = -1, tilt = .33, zoom = 1, last = ''
+  let last = ''
+  const controls = orbit(canvas,draw,{home:[-1,.33,1],tilt:[-1.45,1.55],range:[.55,2.4]})
   function draw(){
     if (!document.hidden) render(positionCamera)
   }
   function positionCamera(){
-    const r = 1.63 * zoom * Math.max(1,1.3/camera.aspect)
-    camera.position.set(r*Math.cos(az)*Math.cos(tilt),r*Math.sin(az)*Math.cos(tilt),r*Math.sin(tilt)-.1)
+    camera.position.copy(controls.offset(1.63*controls.radius*Math.max(1,1.3/camera.aspect)))
+    camera.position.z-=.1
     camera.lookAt(0,0,-.1)
   }
   new ResizeObserver(draw).observe(dom)
   document.addEventListener('visibilitychange',draw)
-  dragView(canvas,(dx,dy)=>{
-    az-=dx*.009
-    tilt=T.MathUtils.clamp(tilt+dy*.009,-1.45,1.55)
-    draw()
-  },delta=>{
-    zoom=T.MathUtils.clamp(zoom*Math.exp(delta),.55,2.4)
-    draw()
-  })
-  document.getElementById('rig-reset').onclick = () => {az=-1;tilt=.33;zoom=1;draw()}
+  document.getElementById('rig-reset').onclick = () => controls.reset()
   return data => {
     const low = data.lowstate
     const joints = data.connected && low?.fresh && !low.paused ? low.joints_rad : null

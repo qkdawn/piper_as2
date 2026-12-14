@@ -1,5 +1,5 @@
 import * as T from './three.module.min.js'
-import {viewport,dragView} from './scene.js'
+import {stage,groundGrid,orbit} from './scene.js'
 
 const el=id=>document.getElementById(id)
 export const jointName=i=>['右前','左前','右后','左后'][Math.floor(i/3)]+' · '+['髋','大腿','小腿'][i%3]
@@ -72,8 +72,7 @@ export function assemble(links,buffer){
 }
 
 export function floor(scene){
-  const grid=new T.GridHelper(4,40,0xb0c4d6,0xcbdbe8)
-  grid.rotation.x=Math.PI/2
+  const grid=groundGrid(scene,4,40,0xb0c4d6,0xcbdbe8)
   grid.material.transparent=true;grid.material.opacity=.56
   const canvas=document.createElement('canvas')
   canvas.width=canvas.height=128
@@ -89,7 +88,6 @@ export function floor(scene){
     return obj
   }
   const main=shadow(.88,.54,.23),pads=Array.from({length:4},()=>shadow(.16,.12,.48))
-  scene.add(grid)
   return (feet,active,position)=>{
     const xyz=feet.map(node=>node.getWorldPosition(new T.Vector3()))
     // Display reference plane at lowest sole. This is not measured terrain or odometry.
@@ -106,28 +104,30 @@ export function floor(scene){
 }
 
 export function body({physical=false,previewJoints=null}={}){
-  const {dom,scene,camera,draw,renderer}=viewport('robot',[.65,-1,.38],0xecf3fa)
-  const surface=renderer.domElement, plane=floor(scene)
+  const {dom,scene,camera,draw,canvas:surface}=stage('robot',{bg:0xecf3fa})
+  const plane=floor(scene)
   scene.fog=new T.FogExp2(0xecf3fa,.22)
   const key=new T.DirectionalLight(0xfffbef,2.4),rim=new T.DirectionalLight(0xc5deff,2.2)
   key.position.set(.8,-1,2);rim.position.set(-2,1,1)
   scene.add(key,rim,new T.HemisphereLight(0xffffff,0xaabbd5,1.8))
   const msg=el('robotMsg'),views=el('viewpoint'),markers=el('markers')
   const presets=[[ -.99,.34 ],[0,.04],[-Math.PI/2,.04],[-Math.PI/2,Math.PI/2-.001]]
-  let az,tilt,rig,angles,q,position,zoom=1,focusZ=-.08,chosen=-1,failed=false,show=false
+  let rig,angles,q,position,focusZ=-.08,chosen=-1,failed=false,show=false
   const dots=[],ray=new T.Raycaster()
+  const controls=orbit(surface,view,{home:[...presets[0],1],tilt:[-1.52,1.569],range:[1/3.8,1/.42],
+    rotated:()=>views.selectedIndex=4,hover})
   function view(){
     const aspect=dom.clientWidth/Math.max(dom.clientHeight,1)
     const target=new T.Vector3(0,0,focusZ)
-    const direction=new T.Vector3(Math.cos(az)*Math.cos(tilt),Math.sin(az)*Math.cos(tilt),Math.sin(tilt))
+    const direction=controls.offset(1)
     camera.position.copy(target).add(direction)
     camera.lookAt(target)
-    const r=(physical?Math.max(1.6,1.28/Math.max(.35,aspect)):(rig?.fit(camera,target,Math.max(.1,aspect))||1))/zoom
+    const r=(physical?Math.max(1.6,1.28/Math.max(.35,aspect)):(rig?.fit(camera,target,Math.max(.1,aspect))||1))*controls.radius
     camera.position.copy(target).addScaledVector(direction,r)
     draw()
   }
   function preset(i){
-    views.selectedIndex=i;[az,tilt]=presets[i];zoom=1;view()
+    views.selectedIndex=i;controls.reset([...presets[i],1])
   }
   views.onchange=()=>preset(views.selectedIndex)
   el('homeView').onclick=()=>preset(0)
@@ -149,19 +149,13 @@ export function body({physical=false,previewJoints=null}={}){
     })
     el('jointDetail').textContent=chosen<0?'':jointName(chosen)+'　'+(angles[chosen]*180/Math.PI).toFixed(1)+'°'
   }
-  dragView(surface,(dx,dy)=>{
-    az-=dx*.009
-    tilt=T.MathUtils.clamp(tilt+dy*.009,-1.52,1.569)
-    views.selectedIndex=4;view()
-  },delta=>{
-    zoom=T.MathUtils.clamp(zoom*Math.exp(-delta),.42,3.8);view()
-  },e=>{
+  function hover(e){
     if(show&&angles&&rig){
       ray.setFromCamera(new T.Vector2(2*e.offsetX/dom.clientWidth-1,1-2*e.offsetY/dom.clientHeight),camera)
       const i=dots.indexOf(ray.intersectObjects(dots,false)[0]?.object)
       if(i!==chosen){highlight(i);draw()}
     }
-  })
+  }
   surface.onpointerleave=()=>{if(chosen!==-1){highlight(-1);draw()}}
   markers.onclick=()=>{
     show=!show;markers.setAttribute('aria-pressed',String(show));highlight(-1);draw()
