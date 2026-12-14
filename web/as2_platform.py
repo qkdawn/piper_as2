@@ -4,14 +4,15 @@ from functools import lru_cache
 import gzip
 from pathlib import Path
 from starlette.responses import HTMLResponse, RedirectResponse, Response
-from as2_page import VUE, VIEWS
+from starlette.routing import Route
+from runtime_config import DASHBOARD_PORT
+from as2_page import VUE, VIEWS, UI_ASSETS, WEB_DIR as WEB
 from sensors.bags import catalog, data_root
 
-WEB = Path(__file__).resolve().parent
 UI = WEB / "sensors" / "ui"
 SENSORS = "/sensors"
-DASHBOARD = "http://127.0.0.1:8765"
-THREE = WEB.parent / ".cache/sensors/assets/node_modules/three/build"
+DASHBOARD = f"http://127.0.0.1:{DASHBOARD_PORT}"
+THREE = UI_ASSETS / "node_modules/three/build"
 MIME = {".css": "text/css", ".js": "text/javascript", ".html": "text/html",
         ".json": "application/json", "": "text/plain"}
 
@@ -73,10 +74,6 @@ SENSOR_FILES = WORKSPACE | assets(UI, "pcd.js mapping.js mapping.css mapping.htm
                                       "replay.js library.js data-center.css")
 
 
-# Only these data endpoints may pass through the dashboard to the DDS process.
-SENSOR_READS = ("/state", "/cloud", "/replay", "/replay-cloud", "/library", "/library/preview",
-                "/maps/list", "/maps/status", "/maps/grid", "/maps/cloud", "/maps/export")
-SENSOR_WRITES = ("/rtc", "/start", "/stop", "/select", "/record", "/finish", "/maps/action")
 SENSOR_HEADERS = {
     "Cross-Origin-Resource-Policy": "same-origin",
     "Content-Security-Policy": "default-src 'self'; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; "
@@ -84,9 +81,10 @@ SENSOR_HEADERS = {
 }
 
 
-def sensor_view(request, path, *, standalone):
-    """Serve both entry points from the same templates, assets and viewer."""
-    if path == "/":
+def sensor_routes(*, standalone):
+    from walk import routes
+
+    def index(request):
         if standalone and request.app.state.server.workspace:
             query = "?" + request.url.query if request.url.query else ""
             return RedirectResponse(DASHBOARD + SENSORS + "/" + query, status_code=302)
@@ -95,13 +93,12 @@ def sensor_view(request, path, *, standalone):
             csp = csp.replace("frame-ancestors 'none'", "frame-ancestors 'self'")
         replay = any(request.query_params.getlist("replay"))
         return HTMLResponse(sensor_page(replay, standalone=standalone), headers={"Content-Security-Policy": csp})
-    if path == "/PCDLoader.js":
+
+    def loader(request):
         return Response(pcd_loader(), headers={"Content-Type": "text/javascript", "Cache-Control": "no-cache"})
-    if path.startswith("/walk/"):
-        from walk import asset
-        status, kind, body = asset(path)
-        return Response(body, status, {"Content-Type": kind})
-    return Response(status_code=404)
+
+    prefix = "" if standalone else SENSORS
+    return [Route(prefix + "/", index), Route(prefix + "/PCDLoader.js", loader), *routes(prefix)]
 
 
 def pcd_loader():

@@ -15,7 +15,8 @@ from starlette.routing import Route
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
 from local_http import LocalServer, cloud, loopback
-from as2_camera import CAMERA_FRAME, CAMERA_PORT
+from as2_camera import CAMERA_FRAME
+from runtime_config import CAMERA_PORT, CLOUD_PORT, CONTROL_PORT
 from as2_control import ACTIONS, JOGS
 from as2_page import (
     ASSETS, CAMERA_PAGE, HTML, JAVASCRIPT, PAGE, PAGE_HEADERS, POINTCLOUD_PAGE,
@@ -30,7 +31,6 @@ DEFAULT_PEERS = (
 )
 STALE_SECONDS = 2
 WEB = Path(__file__).with_name("pointcloud")
-CONTROL_PORT = 8766
 CONTROL_POST_ROUTES = {
     *(f"/api/command/{name}" for name in (*ACTIONS, "stop")),
     *(f"/api/jog/{name}" for name in (*JOGS, "stop")),
@@ -89,7 +89,7 @@ class CloudServer(LocalServer):
             Route("/cloud", send_cloud),
             Route("/favicon.ico", lambda _: Response(status_code=204)),
             Route("/api/status", forward_api),
-            Route(CAMERA_FRAME, forward_api),
+            Route(CAMERA_FRAME, camera_frame),
             *(Route(path, forward_api, methods=["POST"]) for path in CONTROL_POST_ROUTES),
         ], files=ASSETS | {
             POINTCLOUD_VIEWER: (WEB / "index.html", HTML),
@@ -106,11 +106,14 @@ def page(request):
     return Response(render_page(request.url.path, dashboard=True), headers=PAGE_HEADERS, media_type=HTML)
 
 
-def forward_api(request):
+def camera_frame(request):
+    return forward_api(request, camera=True)
+
+
+def forward_api(request, *, camera=False):
     server = request.app.state.server
     path = request.url.path
     body = request.state.body if request.method == "POST" else None
-    camera = path == CAMERA_FRAME
     port = server.camera_port if camera else server.control_port
     service = "机械狗相机服务" if camera else "机械狗控制服务"
     headers = {"Cross-Origin-Resource-Policy": "same-origin"} if camera else None
@@ -166,7 +169,7 @@ def main():
     parser.add_argument("--peer", action="append", help="DDS 发现地址，可附加 UDP 端口并重复指定")
     parser.add_argument("--domain", type=int, default=0, help="DDS 域 ID")
     parser.add_argument("--topic", default=DEFAULT_TOPIC, help="完整 DDS 点云话题，包含 rt/ 前缀")
-    parser.add_argument("--port", type=int, default=8765, help="本地网页端口")
+    parser.add_argument("--port", type=int, default=CLOUD_PORT, help="本地网页端口")
     parser.add_argument("--max-points", type=int, default=120_000, help="网页每帧的最大点数")
     parser.add_argument("--list-topics", action="store_true", help="只读扫描 DDS 发布话题 8 秒")
     args = parser.parse_args()

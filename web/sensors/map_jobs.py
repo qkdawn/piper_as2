@@ -1,6 +1,5 @@
 """One local mapping task. Only an explicit save creates a persistent map."""
 from datetime import datetime, timezone
-from io import BytesIO
 import json
 import logging
 from pathlib import Path
@@ -13,12 +12,12 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 import numpy as np
 import walk
-from as2_slam import PCD
+from as2_slam import MAPS, PCD
 from .local_map import encode_map, read_reference_map
 from .mapping import Builder, bag_scans
 from .bags import valid_dataset
 from .collector import LASER_IMU
-from .schema import CLOUD, root
+from .schema import CLOUD
 
 FILES = ("map.pgm", "map.yaml", "grid.json", "map.ply", "info.json", "poses.json")
 
@@ -56,7 +55,7 @@ def write_map(folder, info, grid, xyz, poses):
 
 
 class Maps:
-    def __init__(self, center, folder=root/"sensor-maps"):
+    def __init__(self, center, folder=MAPS):
         self.center, self.folder = center, folder
         self.lock = threading.RLock()
         self.stop = threading.Event()
@@ -112,16 +111,15 @@ class Maps:
 
     def cloud(self, key):
         preview = self._preview(key)
-        return (preview["xyz"] if preview else read_reference_map(self.directory(key))).tobytes()
+        points = preview["xyz"] if preview else read_reference_map(self.directory(key))
+        return memoryview(np.ascontiguousarray(points)).cast("B") if points.size else b""
 
-    def export(self, key):
+    def export(self, key, out):
         directory = self.directory(key)
-        out = BytesIO()
         with ZipFile(out,"w",compression=ZIP_DEFLATED) as z:
             for name in FILES:
                 if (directory/name).is_file():
                     z.write(directory/name, name)
-        return out.getvalue()
 
     def status(self):
         with self.lock:
@@ -151,6 +149,7 @@ class Maps:
                 builder = Builder(resolution)
                 self.preview = None
                 self.state = dict(id=uuid4().hex, mode=mode, source=source, resolution=resolution,
+                                  started_at=datetime.now(timezone.utc).isoformat(),
                                   phase="running", frames=0, points=0, message="")
                 self.stop.clear()
                 self.thread = threading.Thread(target=self._run, args=(builder, scans), daemon=True,
@@ -241,11 +240,12 @@ class Maps:
             logging.exception("AS2 map preview")
             with self.lock:
                 self.preview = None
-                self.state.update(phase="error", frames=0, points=0, message="生成栅格失败")
+                self.state.update(phase="error", frames=0, points=0, message="生成栅格失败",
+                                  finished_at=datetime.now(timezone.utc).isoformat())
             return
         with self.lock:
             usable = self.state["frames"] >= 3 and (self.state.get("free",0) + self.state.get("occupied",0)) > 0
-            self.state.update(phase="ready" if usable else "error",
+            self.state.update(phase="ready" if usable else "error", finished_at=datetime.now(timezone.utc).isoformat(),
                               message=problem or ("" if usable else "连续有效点云不足，未生成地图"))
 
     def close(self):

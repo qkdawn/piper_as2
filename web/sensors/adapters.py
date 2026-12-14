@@ -40,12 +40,8 @@ class BrowserPreview:
     def receive(self, owner, frames):
         if not isinstance(owner, str) or not owner or self.owner not in (None, owner):
             raise ValueError("采集会话已变更")
-        if not isinstance(frames, list) or len(frames) > 128:
-            raise ValueError("无效的传感器数据")
-        for topic, age, data in frames:
-            if (topic not in RTC or not isinstance(data, dict)
-                    or (topic == VIDEO_KEY and type(data.get("bytes")) is not int)
-                    or not isinstance(age, (int, float)) or not 0 <= age <= 2000):
+        for topic, _, data in frames:
+            if topic not in RTC or (topic == VIDEO_KEY and type(data.get("bytes")) is not int):
                 raise ValueError("无效的传感器消息")
         self.owner = owner
         now = time.perf_counter()

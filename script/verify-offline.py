@@ -2,12 +2,13 @@
 import argparse
 import os
 from pathlib import Path
-import runpy
 import subprocess
 import sys
-import threading
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "web"))
+from runtime_config import ROS_DISTRO
 
 
 def run(*args):
@@ -19,37 +20,20 @@ def python(env, *args):
     run(ROOT/f".venv-{env}/Scripts/python.exe", "-B", "-X", "utf8", *args)
 
 
-def replay():
-    mod = runpy.run_path(str(ROOT / "script/as2-sensors.py"))
-    with mod["make_server"](0, {}) as server:
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        try:
-            python("webrtc", "script/verify-offline.py", "--data-port", str(server.server_port))
-        finally:
-            server.shutdown()
-
-
-def browser_tests(run_navigation, data_port):
-    sys.path.insert(0, str(ROOT/"web"))
-    from dashboard import make_server
+def browser_tests(run_navigation):
+    from tests.as2_fixture import isolated_dashboard, running
     demo = ROOT/".cache/ros-lab/runtime/arena/demo.json"
     if run_navigation and not demo.is_file():
-        subprocess.run(["wsl.exe", "-d", "AS2-ROS2", "--exec", "bash", "ros2_ws/run-offline.sh",
+        subprocess.run(["wsl.exe", "-d", ROS_DISTRO, "--exec", "bash", "ros2_ws/run-offline.sh",
                         "mission", "--demo", "--rebuild"], cwd=ROOT, stdout=subprocess.DEVNULL,
                        check=True, timeout=300)
-    with make_server(0) as server:
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        try:
-            port = str(server.server_port)
-            if data_port:
-                server.sensor_port = data_port
-                return run("node", "tests/browser-replay.cjs", port, "/sensors")
-            run("node", "tests/browser-simulation.cjs", port)
-            subprocess.run(["node", "tests/browser-navigation.cjs", *(["--run"] if run_navigation else [])],
-                           cwd=ROOT, env=dict(os.environ, NAV_PORT=port, NAV_PATH="/lab"),
-                           check=True, timeout=250)
-        finally:
-            server.shutdown()
+    with running(isolated_dashboard()) as server:
+        port = str(server.server_port)
+        run("node", "tests/browser-replay.cjs", port, "/sensors")
+        run("node", "tests/browser-simulation.cjs", port)
+        subprocess.run(["node", "tests/browser-navigation.cjs", *(["--run"] if run_navigation else [])],
+                       cwd=ROOT, env=dict(os.environ, NAV_PORT=port, NAV_PATH="/lab"),
+                       check=True, timeout=250)
 
 
 def verify():
@@ -57,14 +41,12 @@ def verify():
     p.add_argument("--browser", action="store_true", help="also test local Chrome and both sample bags")
     p.add_argument("--ros", action="store_true", help="rebuild WSL experiment and refresh derived ROS results")
     p.add_argument("--bags", nargs="*", default=[], help="optional ROS CDR recording folders")
-    p.add_argument("--replay-child", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--dashboard-child", action="store_true", help=argparse.SUPPRESS)
-    p.add_argument("--data-port", type=int, help=argparse.SUPPRESS)
     args = p.parse_args()
-    if args.dashboard_child or args.data_port:
-        return browser_tests(args.ros, args.data_port)
-    if args.replay_child:
-        return replay()
+    if args.dashboard_child:
+        return browser_tests(args.ros)
+    if args.browser:
+        os.environ["AS2_TEST_BROWSER"] = "1"
     run("node", "script/build-ui.cjs")
     python("webrtc", "-m", "unittest", "discover", "-s", "tests")
     for suite in ("test_as2_sensors", "test_body_capture", "test_sensor_mapping"):
@@ -74,10 +56,9 @@ def verify():
     run("node", "--test", *node_tests)
     if args.ros:
         for mode in ("check", "build", "cdr", "mapping", "localization"):
-            run("wsl.exe", "-d", "AS2-ROS2", "--exec", "bash", "ros2_ws/run-offline.sh",
+            run("wsl.exe", "-d", ROS_DISTRO, "--exec", "bash", "ros2_ws/run-offline.sh",
                 mode, *(args.bags if mode == "cdr" else ()))
     if args.browser:
-        python("dds310", "script/verify-offline.py", "--replay-child")
         python("webrtc", "script/verify-offline.py", "--dashboard-child", *(["--ros"] if args.ros else []))
     print("Selected offline checks passed.", flush=True)
 

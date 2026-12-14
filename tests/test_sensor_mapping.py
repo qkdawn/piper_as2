@@ -89,7 +89,7 @@ class MapTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             list(bag_scans("../"+BAG))
         with self.assertRaises(ValueError):
-            self.service.export("../maps")
+            self.service.export("../maps", BytesIO())
         with patch("sensors.map_jobs.time.perf_counter", side_effect=[1, 5]):
             self.assertIsNone(live_scan(self.service.center))
 
@@ -122,7 +122,9 @@ class MapTest(unittest.TestCase):
         self.assertEqual(reopened.cloud(key), cloud)
         for field in ("pixels", "cells", "track", "origin", "resolution"):
             self.assertEqual(reopened.grid(key)[field], grid[field], field)
-        with ZipFile(BytesIO(reopened.export(key))) as archive:
+        output = BytesIO()
+        reopened.export(key, output)
+        with ZipFile(output) as archive:
             self.assertEqual(set(archive.namelist()), set(FILES))
             self.assertIsNone(archive.testzip())
 

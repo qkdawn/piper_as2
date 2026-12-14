@@ -112,57 +112,46 @@ class Center:
         self.thread = threading.Thread(target=self._run, args=(source, opts), daemon=True)
         self.thread.start()
 
-    def stop(self):
+    def stop(self, owner=None):
+        preview = self.preview
+        if owner is not None and (not preview or preview.owner != owner):
+            raise ValueError("采集会话已变更")
         self.end.set()
         self.set_idle()
         if self.thread:
             self.thread.join(timeout=5)
-        self.recorder.stop()
+        self.finish()
 
-    def action(self, cmd, data):
-        with self.control:
-            if cmd == "start":
-                self.start(data.get("source"), data.get("owner"))
-            elif cmd == "rtc":
-                with self.state_lock:
-                    if not self.preview:
-                        raise ValueError("浏览器预览已结束")
-                    self.preview.receive(data.get("owner"), data.get("frames"))
-                    self.preview.origin = data.get("robot") or self.preview.origin
-                    self.preview.local = data.get("local") or ""
-            elif cmd == "stop":
-                preview = self.preview
-                if "owner" in data and (not preview or preview.owner != data["owner"]):
-                    raise ValueError("采集会话已变更")
-                self.stop()
-            elif cmd == "select":
-                t = data.get("topic")
-                with self.state_lock:
-                    if not any(row["topic"] == t and row["supported"] for row in self.state["rows"]):
-                        raise ValueError("仅可订阅所列传感器")
-                    if type(data.get("enabled")) is not bool:
-                        raise ValueError("订阅参数无效")
-                    if data["enabled"]:
-                        self.selected.add(t)
-                    else:
-                        self.selected.discard(t)
-                        if self.cloud and self.cloud[0] == t:
-                            self.cloud = None
-            elif cmd == "record":
-                available = {
-                    r["topic"]
-                    for r in self.snapshot()["rows"]
-                    if r.get("recordable") and r["selected"] and r["fresh"]
-                }
-                topics = data.get("topics", sorted(available))
-                if not isinstance(topics, list) or not set(topics) <= available:
-                    raise ValueError("请先订阅有数据的标准 ROS 2 话题")
-                self.recorder.start(topics)
-            elif cmd == "finish":
-                self.recorder.stop()
+    def rtc(self, owner, frames, robot="", local=""):
+        with self.state_lock:
+            if not self.preview:
+                raise ValueError("浏览器预览已结束")
+            self.preview.receive(owner, frames)
+            self.preview.origin = robot or self.preview.origin
+            self.preview.local = local
+
+    def select(self, topic, enabled):
+        with self.state_lock:
+            if not any(row["topic"] == topic and row["supported"] for row in self.state["rows"]):
+                raise ValueError("仅可订阅所列传感器")
+            if enabled:
+                self.selected.add(topic)
             else:
-                raise ValueError("未知操作")
-        return self.snapshot()
+                self.selected.discard(topic)
+                if self.cloud and self.cloud[0] == topic:
+                    self.cloud = None
+
+    def record(self, topics=None):
+        available = {
+            row["topic"] for row in self.snapshot()["rows"]
+            if row.get("recordable") and row["selected"] and row["fresh"]
+        }
+        if topics is not None and not set(topics) <= available:
+            raise ValueError("请先订阅有数据的标准 ROS 2 话题")
+        self.recorder.start(sorted(available) if topics is None else topics)
+
+    def finish(self):
+        self.recorder.stop()
 
     def _run(self, source, opts):
         adapter = discovery = None
@@ -260,7 +249,7 @@ class Center:
                     cleanup.callback(discovery.sock.close)
                 if adapter and hasattr(adapter, "close"):
                     cleanup.callback(adapter.close)
-                cleanup.callback(self.recorder.stop)
+                cleanup.callback(self.finish)
                 if self.end.is_set():
                     error = ""
                 self.set_idle(error)

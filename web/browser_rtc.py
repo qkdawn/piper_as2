@@ -1,20 +1,20 @@
 """Loopback signaling and SDK messages. Only the browser owns peer connections."""
 import asyncio
-from contextlib import suppress
-from concurrent.futures import ThreadPoolExecutor
 import json
 import re
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from time import monotonic, time
 
-from starlette.websockets import WebSocket, WebSocketDisconnect
-from unitree_webrtc_connect.msgs.validation import WebRTCDataChannelValidaton
-from unitree_webrtc_connect.unitree_auth import send_sdp_to_local_peer
-
 from as2_config import key_for_ip, local_device
-from as2_webrtc.lan import local_address, prefer_address
+from as2_webrtc.lan import InputError, local_address, prefer_address, robot_address
 from browser_driver import BrowserConnection
 from local_http import loopback
-from webrtc_server import InputError, robot_address
+from pydantic import BaseModel, FiniteFloat, TypeAdapter
+from starlette.websockets import WebSocket, WebSocketDisconnect
+from typing_extensions import NotRequired, TypedDict
+from unitree_webrtc_connect.msgs.validation import WebRTCDataChannelValidaton
+from unitree_webrtc_connect.unitree_auth import send_sdp_to_local_peer
 
 
 def answer(data):
@@ -33,23 +33,41 @@ def answer(data):
     return dict(ip=ip, answer=dict(type="answer", sdp=prefer_address(reply["sdp"], ip)))
 
 
+class NetworkInfo(BaseModel):
+    wifi: str
+    busy: bool | None = None
+
+
 def network(port, candidate=None, *, check_idle=True):
     route = "/browser-info" if candidate is None else f"/browser-source?port={candidate}"
     status, _, body = loopback(port, route)
     try:
-        info = json.loads(body)
-        if status != 200 or not isinstance(info.get("wifi"), str):
-            raise OSError("本地采集服务未响应")
-    except (AttributeError, ValueError) as exc:
+        info = NetworkInfo.model_validate_json(body, strict=True)
+    except ValueError as exc:
         raise OSError("本地采集服务未响应") from exc
-    if check_idle and info.get("busy"):
+    if status != 200 or (check_idle and info.busy is None):
+        raise OSError("本地采集服务未响应")
+    if check_idle and info.busy:
         raise ValueError("请先断开实时预览")
-    return info["wifi"]
+    return info.wifi
+
+
+class Feedback(TypedDict):
+    time: FiniteFloat
+    frames: NotRequired[list[dict]]
+    source: NotRequired[str | int]
+    remote: NotRequired[str]
+
+
+FEEDBACK = TypeAdapter(Feedback)
 
 
 def packet_data(raw, channel):
     if isinstance(raw, str):
-        return json.loads(raw)
+        try:
+            return FEEDBACK.validate_json(raw, strict=True)
+        except ValueError:
+            raise InputError("浏览器反馈无效，请重新连接") from None
     # Binary SDK replies carry the original Unitree header after the browser timestamp.
     if len(raw) < 12 + int.from_bytes(raw[8:10], "little"):
         raise InputError("浏览器二进制消息头不完整")

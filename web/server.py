@@ -2,50 +2,65 @@
 """Run AS2 controls or the read-only camera service on the onboard computer."""
 
 import argparse
-import re
 import signal
+from typing import Annotated, Literal
 
-from starlette.responses import JSONResponse, RedirectResponse, Response
+from pydantic import BaseModel, Field
+
+from starlette.exceptions import HTTPException
+from starlette.responses import RedirectResponse, Response
 from starlette.routing import Route
 
+from runtime_config import CAMERA_PORT, CONTROL_PORT
 from local_http import LocalServer, json_body, result
 
-from as2_camera import CAMERA_FRAME, CAMERA_PORT, Camera, CameraUnavailable
+from as2_camera import CAMERA_FRAME, Camera, CameraUnavailable
 from as2_control import Control
 from as2_page import ASSETS, HTML, PAGE, PAGE_HEADERS, render_page
 
 
-PHASES = ("tap", "start", "renew", "stop")
-TOKEN = re.compile(r"[A-Za-z0-9_-]{8,80}")
+Token = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{8,80}$")]
+
+
+class Jog(BaseModel):
+    phase: Literal["tap", "start", "renew", "stop"]
+    token: Token
+    # Control.jog owns the profile allowlist and returns the current state
+    # on rejection. A stop must work even with a malformed speed selection.
+    profile: object = "fine"
 
 
 def camera_frame(camera):
     try:
         return Response(camera.frame(), media_type="image/jpeg")
     except CameraUnavailable as exc:
-        return JSONResponse({"error": str(exc)}, 503)
+        raise HTTPException(503, str(exc)) from None
 
 
-def dispatch_control(request, control, path):
-    prefix, _, action = path.rpartition("/")
-    if prefix == "/api/command" and (action in control.actions or action == "stop"):
-        return result(control.command(action))
-    if prefix == "/api/posture" and action in ("stand-up", "stand-down"):
-        return result(control.command(action))
-    if prefix != "/api/jog" or (action not in control.jogs and action != "stop"):
-        return JSONResponse({"error": "未知动作指令"}, 404)
+def command(control, action):
+    if action != "stop" and action not in control.actions:
+        raise HTTPException(404, "未知动作指令")
+    return result(control.command(action))
+
+
+def posture(control, action):
+    if action not in ("stand-up", "stand-down"):
+        raise HTTPException(404, "未知动作指令")
+    return result(control.command(action))
+
+
+def jog(control, action, request):
+    if action != "stop" and action not in control.jogs:
+        raise HTTPException(404, "未知动作指令")
     try:
-        body = json_body(request)
-        phase, token = body["phase"], body["token"]
-        if phase not in PHASES or not isinstance(token, str) or not TOKEN.fullmatch(token):
-            raise ValueError("phase or token")
-        if action == "stop" and phase != "stop":
+        body = json_body(request, Jog)
+        if action == "stop" and body.phase != "stop":
             raise ValueError("stop phase")
-        if phase == "renew" and "profile" in body:
+        if body.phase == "renew" and "profile" in body.model_fields_set:
             raise ValueError("speed is fixed until release")
-    except (ValueError, KeyError, TypeError):
-        return JSONResponse({"error": "无效的移动按键请求"}, 400)
-    return result(control.jog(action, phase, token, body.get("profile", "fine")))
+    except ValueError:
+        raise HTTPException(400, "无效的移动按键请求") from None
+    return result(control.jog(action, body.phase, body.token, body.profile))
 
 
 def make_control_server(port, *, camera_only=False):
@@ -53,15 +68,17 @@ def make_control_server(port, *, camera_only=False):
         routes = [Route(CAMERA_FRAME, lambda req: camera_frame(req.app.state.server.camera))]
         return LocalServer(port, routes, headers=PAGE_HEADERS | {"Cross-Origin-Resource-Policy": "same-origin"})
 
-    def command(request):
-        return dispatch_control(request, request.app.state.server.control, request.url.path)
-
     return LocalServer(port, [
         Route("/", lambda _: RedirectResponse(PAGE, 302)),
         Route(PAGE, lambda _: Response(render_page(PAGE), media_type=HTML)),
         Route("/favicon.ico", lambda _: Response(status_code=204, media_type="image/x-icon")),
         Route("/api/status", lambda req: result(req.app.state.server.control.status())),
-        Route("/api/{group}/{action}", command, methods=["POST"]),
+        Route("/api/command/{action}", methods=["POST"],
+              endpoint=lambda r: command(r.app.state.server.control, r.path_params["action"])),
+        Route("/api/posture/{action}", methods=["POST"],
+              endpoint=lambda r: posture(r.app.state.server.control, r.path_params["action"])),
+        Route("/api/jog/{action}", methods=["POST"],
+              endpoint=lambda r: jog(r.app.state.server.control, r.path_params["action"], r)),
     ], files=ASSETS, headers=PAGE_HEADERS)
 
 
@@ -75,7 +92,7 @@ def main():
         raise KeyboardInterrupt
 
     signal.signal(signal.SIGTERM, stop_server)
-    default_port = CAMERA_PORT if args.camera_only else 8766
+    default_port = CAMERA_PORT if args.camera_only else CONTROL_PORT
     port = args.port if args.port is not None else default_port
     with make_control_server(port, camera_only=args.camera_only) as server:
         if args.camera_only:

@@ -141,7 +141,11 @@ class OnboardTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             key = 'pcd-'+sha
             transfer.download(send, Path(tmp)/(key+'.pcd'), timeout=0)
-            self.assertEqual(mod.read_map(Path(tmp), key), raw)
+            with mod.open_map(Path(tmp), key) as stream:
+                self.assertEqual(stream.read(), raw)
+            (Path(tmp)/(key+'.pcd')).write_bytes(raw[:-1])
+            with self.assertRaisesRegex(ValueError, "校验失败"):
+                mod.open_map(Path(tmp), key)
 
     def test_wireless_session_reuses_connection_and_requires_fresh_state(self):
         mod = load('web/as2_slam.py')

@@ -718,13 +718,12 @@ class LiveControl(Control):
             return 403, {"error": "动作输入已失效"}
         return super().command(name)
 
-    def attitude(self, levels):
-        if (not isinstance(levels, dict) or set(levels) != {"pitch", "yaw"}
-                or any(type(v) is not int or v not in ATTITUDE_LEVELS for v in levels.values())):
+    def attitude(self, pitch, yaw):
+        if any(type(v) is not int or v not in ATTITUDE_LEVELS for v in (pitch, yaw)):
             return 400, {"error": "无效的姿态调节幅度"}
         if not self._input_ready():
             return 403, {"error": "姿态输入已失效"}
-        angles = (0.0, ATTITUDE_LEVELS[levels["pitch"]], ATTITUDE_LEVELS[levels["yaw"]])
+        angles = (0.0, ATTITUDE_LEVELS[pitch], ATTITUDE_LEVELS[yaw])
         action = replace(self.actions["euler-neutral"], args=angles)
         return self._execute_action(action, timeout=MAX_AGE)
 

@@ -3,7 +3,8 @@ import argparse
 import time
 import uuid
 
-from lab.mission import MissionRunner
+from lab.mission import MissionRunner, NavigationCommand
+from runtime_config import NAVIGATION_PORT
 from as2_page import PAGE_HEADERS
 from local_http import LocalServer, json_body, result
 from starlette.responses import HTMLResponse, JSONResponse, Response
@@ -18,10 +19,8 @@ FILES = TWIN | assets(UI, NAV_FILES)
 
 def navigation_post(request):
     try:
-        data = json_body(request)
-        if not isinstance(data, dict) or not isinstance(data.get("op"), str):
-            raise ValueError
-        response = request.app.state.server.navigation.request(data)
+        data = json_body(request, NavigationCommand)
+        response = request.app.state.server.navigation.request(data.model_dump())
     except (ValueError, TimeoutError, RecursionError):
         return JSONResponse({"error": "导航参数无效"}, 400)
     except OSError:
@@ -29,16 +28,30 @@ def navigation_post(request):
     return result(response)
 
 
-def resource(request):
-    try:
-        if request.url.path == "/api/replay":
-            return JSONResponse(request.app.state.server.navigation.artifact("demo.json"))
-        if request.url.path == "/as2/model.bin":
-            return Response(model(), media_type="application/octet-stream")
-        return HTMLResponse((UI/"index.html").read_bytes().replace(
-            b"<!--NAVIGATION-->", (WEB/"lab/index.html").read_bytes()))
-    except (ValueError, OSError, KeyError):
-        return JSONResponse({"error": "本地资源不可用"}, 404)
+def resource(load):
+    def endpoint(request):
+        try:
+            return load(request)
+        except (ValueError, OSError, KeyError):
+            return JSONResponse({"error": "本地资源不可用"}, 404)
+
+    return endpoint
+
+
+@resource
+def console_page(request):
+    return HTMLResponse((UI / "index.html").read_bytes().replace(
+        b"<!--NAVIGATION-->", (WEB / "lab/index.html").read_bytes()))
+
+
+@resource
+def replay(request):
+    return JSONResponse(request.app.state.server.navigation.artifact("demo.json"))
+
+
+@resource
+def robot_model(request):
+    return Response(model(), media_type="application/octet-stream")
 
 
 def state(request):
@@ -48,20 +61,20 @@ def state(request):
 class Console(LocalServer):
     def __init__(self, port, routes=None, *, files=FILES, headers=PAGE_HEADERS, **options):
         if routes is None:
-            routes = [Route("/", resource), Route("/navigation", resource)]
+            routes = [Route("/", console_page), Route("/navigation", console_page)]
         super().__init__(port, [
-            Route("/api/state", state), Route("/api/replay", resource), Route("/as2/model.bin", resource),
+            Route("/api/state", state), Route("/api/replay", replay), Route("/as2/model.bin", robot_model),
             Route("/api/control", navigation_post, methods=["POST"]), *routes,
         ], files=files, headers=headers, **options)
 
     def configure(self):
         self.navigation = MissionRunner()
-        self.cleanup.callback(self.navigation.shutdown)
+        self.cleanup.callback(self.navigation.close)
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--port",type=int,default=8766)
+    parser.add_argument("--port",type=int,default=NAVIGATION_PORT)
     parser.add_argument("--stop",action="store_true")
     args = parser.parse_args()
     marker = CACHE / f"navigation-{args.port}.run"

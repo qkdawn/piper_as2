@@ -1,24 +1,46 @@
 """AS2 keyboard console. Simulation and live traffic use distinct URL namespaces."""
 import argparse
-from html import escape
-from as2_shortcuts import KEYS
-from as2_platform import NAV_FILES, SENSORS, SENSOR_FILES, sensor_view, WORKSPACE, assets, SENSOR_READS, SENSOR_WRITES, navigation, recent_recordings
-from as2_snapshots import body_snapshots
-from ipaddress import IPv4Address
 import json
 import os
-import time
+from contextlib import asynccontextmanager
+from html import escape
+from ipaddress import IPv4Address
 from urllib.parse import parse_qs
 
+import httpx
+import robot_state
 from as2_control import DRIVE_SPEEDS, POSE_PROFILES, Control
 from as2_demo import SimulatedSport, sample_cloud
-from simulation.manager import Simulation
-import robot_state
-from local_http import CONNECTION_HEADERS, loopback, json_body, result, cloud
+from as2_page import (
+    ASSETS,
+    CAMERA_PAGE,
+    JAVASCRIPT,
+    PAGE,
+    PAGE_HEADERS,
+    POINTCLOUD_PAGE,
+    POINTCLOUD_VIEWER,
+    WEB_DIR,
+    control_page,
+)
+from as2_platform import (
+    NAV_FILES,
+    SENSOR_FILES,
+    SENSORS,
+    WORKSPACE,
+    assets,
+    navigation,
+    recent_recordings,
+    sensor_routes,
+)
+from as2_shortcuts import KEYS
+from as2_snapshots import body_snapshots
+from fastapi import APIRouter, FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from local_http import CONNECTION_HEADERS, cloud, http_error, result
 from navigation import Console
-from as2_page import (control_page, ASSETS, CAMERA_PAGE, PAGE_HEADERS, JAVASCRIPT, PAGE, POINTCLOUD_PAGE,
-                      POINTCLOUD_VIEWER, WEB_DIR)
-from server import dispatch_control, TOKEN
+from runtime_config import DASHBOARD_PORT, SENSOR_PORT
+from sensor_worker import SensorWorker
+from simulation.manager import Simulation
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
 
@@ -83,20 +105,6 @@ def live_observation(control):
     return control.observation() if control else {"connected": False}
 
 
-class InvalidPayload(ValueError):
-    pass
-
-
-def payload(request, error, **fields):
-    try:
-        data = json.loads(request.state.body)
-    except ValueError:
-        raise InvalidPayload(error) from None
-    if fields and (not isinstance(data, dict) or any(type(data.get(k)) is not t for k, t in fields.items())):
-        raise InvalidPayload(error)
-    return data
-
-
 def workspace(request):
     path = request.url.path
     dest = request.headers.get("Sec-Fetch-Dest")
@@ -123,133 +131,82 @@ def viewer_script(request):
     return Response(js, media_type=JAVASCRIPT)
 
 
-def sensors(request):
-    return sensor_view(request, request.url.path.removeprefix(SENSORS), standalone=False)
+api = APIRouter()
 
 
-def sensor_request(request):
-    route = request.url.path.removeprefix(SENSORS)
-    target = route + ("?" + request.url.query if request.url.query else "")
-    data = None
-    try:
-        if request.method == "POST":
-            data = json_body(request)
-            if not isinstance(data, dict):
-                raise ValueError()
-            if route == "/rtc":
-                peer = request.app.state.server.session.conn
-                if not peer or not peer.is_connected:
-                    return JSONResponse({"error": "浏览器未连接"}, 409)
-                data.update(robot=peer.ip, local=peer.source)
-        status, headers, body = loopback(request.app.state.server.sensor_port, target, data, timeout=15)
-    except ValueError:
-        return JSONResponse({"error": "无效采集请求"}, 400)
-    except OSError:
-        return JSONResponse({"error": "采集服务不可用，请检查本机数据服务"}, 503)
-    forwarded = ("Content-Type", "X-Topic", "X-Sequence", "X-Columns", "X-Valid-Points", "Content-Disposition")
-    return Response(body, status, {k: headers[k] for k in forwarded if k in headers})
+@api.get("/health/live")
+async def live():
+    return {"live": True}
 
 
-def slam(request):
-    from browser_rtc import network
-    try:
-        data = json_body(request)
-        if not isinstance(data, dict) or data.get("action") not in ("start","stop","sync","status"):
-            raise ValueError("无效建图请求")
-        wifi = network(request.app.state.server.sensor_port, check_idle=data["action"] == "start")
-        return JSONResponse(request.app.state.server.session.map_action(data["action"], wifi), 200)
-    except (ValueError, RuntimeError) as exc:
-        return JSONResponse({"error": str(exc)[:120]}, 409)
-    except (OSError, KeyError):
-        return JSONResponse({"error": "采集服务不可用"}, 503)
-
-
-def command(request):
+@api.get("/health/services")
+async def services(request: Request):
     server = request.app.state.server
-    try:
-        if request.url.path == "/api/simulation":
-            data = payload(request, "无效仿真请求", op=str)
-            return result(server.simulation.request(data["op"], data.get("instance")))
-        if request.url.path.startswith("/api/"):
-            return dispatch_control(request, server.control, request.url.path)
-        return live_command(request)
-    except InvalidPayload as exc:
-        return JSONResponse({"error": str(exc)}, 400)
-
-
-def live_command(request):
-    control = request.app.state.server.session.control
-    if not control:
-        if request.url.path == "/live/status":
-            return JSONResponse({"connected": False}, 200)
-        return JSONResponse({"error": "请先连接 AS2"}, 409)
-    lease = request.headers.get("X-AS2-Lease", "")
-    permit = (lease, request.headers.get("X-AS2-Input-Epoch", "0"))
-    path = request.url.path.removeprefix("/live")
-    if path == "/status":
-        if request.headers.get("X-AS2-Reset-Input") == "1":
-            control.pause(permit)
-        return JSONResponse(control.snapshot(lease, background=request.headers.get("X-AS2-Background") == "1"), 200)
-    if path == "/pause":
-        control.pause(permit)
-        return JSONResponse({}, 200)
-    if path == "/disable":
-        control.disable(lease)
-        return JSONResponse({"armed": False}, 200)
-    if path == "/api/command/stop":
-        return result(control.command("stop"))
-    try:
-        age = time.time() * 1000 - int(request.headers.get("X-AS2-Time", "0"))
-    except (ValueError, OverflowError):
-        age = float("inf")
-    if not -100 <= age <= 650:
-        return JSONResponse({"error": "指令已过期，请重试"}, 409)
-    if path == "/enable":
+    dds = server.worker.health() if server.worker else {"status": "external"}
+    if not server.worker or server.worker.running:
         try:
-            options = json.loads(request.state.body or b"{}")
-            if (not isinstance(options, dict) or set(options) - {"seat_only"}
-                    or type(options.get("seat_only", False)) is not bool):
+            response = await request.app.state.client.get(f"http://127.0.0.1:{server.sensor_port}/health/ready",
+                                                          timeout=.75)
+            if not response.is_success or response.json().get("ready") is not True:
                 raise ValueError
-        except ValueError:
-            return JSONResponse({"error": "无效控制选项"}, 400)
-        return result(control.enable(seat_only=options.get("seat_only", False)))
-    if not control.permitted(lease):
-        return JSONResponse({"error": "真机控制已锁定"}, 403)
-    if path == "/steer":
-        data = payload(request, "无效的换向请求", token=str, revision=int, direction=str)
-        if not TOKEN.fullmatch(data["token"]):
-            raise InvalidPayload("无效的换向请求")
-        return result(control.steer(permit, data["token"], data["revision"], data["direction"]))
-    if path == "/escape":
-        data = payload(request, "无效的姿态退出请求", mode=int, version=int)
-        return result(control.escape_pose(permit, data["mode"], data["version"]))
-    if path.startswith("/api/shortcut/"):
-        method = path.removeprefix("/api/shortcut/")
-        if method not in KEYS:
-            return JSONResponse({"error": "未知快捷键"}, 404)
-        if request.headers.get("X-AS2-Confirm") != method:
-            return JSONResponse({"error": "请确认本次快捷键操作"}, 403)
-        data = payload(request, "无效快捷键参数")
-        return result(control.shortcut(method, data, permit))
-    from as2_live import request_lease
-    marker = request_lease.set(permit)
-    try:
-        if path == "/attitude":
-            return result(control.attitude(payload(request, "无效的姿态请求")))
-        return dispatch_control(request, control, path)
-    finally:
-        request_lease.reset(marker)
+            dds.update(available=True, running=True)
+        except (ValueError, AttributeError, httpx.HTTPError):
+            dds.update(available=False, error="数据服务未就绪")
+    workers = {"navigation": server.navigation.health(), "simulation": server.simulation.health(), "dds": dds}
+    return {"services": workers, "connected": bool(server.session.control),
+            "degraded": any(s.get("available") is False or s["status"] == "failed" for s in workers.values())}
+
+
+@api.post("/health/services/dds/start")
+async def start_dds(request: Request):
+    worker = request.app.state.server.worker
+    if not worker or worker.health()["running"]:
+        raise HTTPException(409, "当前数据进程不需要启动")
+    await worker.start(request.app.state.client)
+    if not worker.running:
+        raise HTTPException(503, worker.error)
+    return worker.health()
+
+
+async def invalid_request(request, exc):
+    return JSONResponse({"error": "无效请求"}, 400)
 
 
 class Dashboard(Console):
-    sensor_port = 8780
+    def create_app(self, **options):
+        from control_api import router
+        from sensor_api import router as sensor_router
 
-    def configure(self, ip, source):
+        app = FastAPI(**options, docs_url=None, redoc_url=None, openapi_url=None)
+        app.add_exception_handler(RequestValidationError, invalid_request)
+        app.add_exception_handler(HTTPException, http_error)
+        app.include_router(sensor_router)
+        app.include_router(api)
+        app.include_router(router)
+        return app
+
+    @asynccontextmanager
+    async def lifespan(self, app):
+        async with super().lifespan(app), httpx.AsyncClient(trust_env=False, timeout=15) as client:
+            self.initialize()
+            app.state.client = client
+            if self.worker:
+                await self.worker.start(client)
+            yield
+
+    def configure(self, ip, source, sensor_port, sensor_args):
+        self.default_ip, self.source = ip, source
+        self.sensor_port = sensor_port
+        self.worker = None
+        if sensor_args is not None:
+            self.worker = SensorWorker(sensor_port, sensor_args)
+            self.cleanup.callback(self.worker.close)
+
+    def initialize(self):
         from as2_live import LiveSession
         from webrtc_server import close_session
 
         super().configure()
-        self.default_ip, self.source = ip, source
         self.simulation = Simulation()
         self.cleanup.callback(self.simulation.close)
         self.session = LiveSession()
@@ -259,7 +216,7 @@ class Dashboard(Console):
         self.sample = sample_cloud()
 
 
-def make_server(port, ip="", source=""):
+def make_server(port, ip="", source="", *, sensor_port=SENSOR_PORT, sensor_args=None):
     from webrtc_server import connection_routes
 
     pages = ("/", "/simulation", "/lab", PAGE, "/real", POINTCLOUD_PAGE)
@@ -278,25 +235,22 @@ def make_server(port, ip="", source=""):
         Route("/api/robot-state", lambda r: result(robot_state.read(
             r.app.state.server, parse_qs(r.url.query, keep_blank_values=True), body_snapshots))),
         Route("/api/simulation", lambda r: result(r.app.state.server.simulation.request("state"))),
-        Route("/api/{path:path}", command, methods=["POST"]),
-        Route("/live/{path:path}", command, methods=["POST"]),
         *connection_routes(),
-        *(Route(SENSORS + path, sensors) for path in ("/", "/PCDLoader.js", "/walk/{asset:path}")),
-        *(Route(SENSORS + path, sensor_request) for path in SENSOR_READS),
-        *(Route(SENSORS + path, sensor_request, methods=["POST"]) for path in SENSOR_WRITES),
-        Route(SENSORS + "/slam", slam, methods=["POST"]),
+        *sensor_routes(standalone=False),
     ]
-    return Dashboard(port, routes, files=STATIC, headers=PAGE_HEADERS | CONNECTION_HEADERS, ip=ip, source=source)
+    return Dashboard(port, routes, files=STATIC, headers=PAGE_HEADERS | CONNECTION_HEADERS,
+                     ip=ip, source=source, sensor_port=sensor_port, sensor_args=sensor_args)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--port", type=int, default=DASHBOARD_PORT)
     parser.add_argument("--ip", type=IPv4Address)
     parser.add_argument("--source", type=IPv4Address)
+    parser.add_argument("--sensors", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     os.environ["NO_PROXY"] = "*"
-    with make_server(args.port, str(args.ip or ""), str(args.source or "")) as server:
+    with make_server(args.port, str(args.ip or ""), str(args.source or ""), sensor_args=args.sensors) as server:
         server.serve("AS2 dashboard")
 
 

@@ -1,0 +1,105 @@
+"""Explicit dashboard routes to the isolated data runtime and the browser-owned Orin session."""
+from typing import Literal
+
+import httpx
+from as2_platform import SENSORS
+from fastapi import APIRouter, Depends, HTTPException, Request
+from local_http import json_body
+from pydantic import BaseModel, JsonValue, TypeAdapter
+from starlette.responses import StreamingResponse
+
+router = APIRouter(prefix=SENSORS)
+# Only these data endpoints may pass through the dashboard to the DDS process.
+SENSOR_READS = ("/state", "/cloud", "/replay", "/replay-cloud", "/library", "/library/preview",
+                "/maps/list", "/maps/status", "/maps/grid", "/maps/cloud", "/maps/export")
+SENSOR_WRITES = ("/start", "/stop", "/select", "/record", "/finish", "/maps/action")
+
+
+class SlamCommand(BaseModel):
+    action: Literal["start", "stop", "sync", "status"]
+
+
+sensor_body = TypeAdapter(dict[str, JsonValue])
+FORWARDED = {"content-type", "content-length", "x-topic", "x-sequence", "x-columns",
+             "x-valid-points", "content-disposition", "etag"}
+
+
+class SensorStream(StreamingResponse):
+    """Always release the pooled connection, including ASGI send failures."""
+    def __init__(self, upstream):
+        self.upstream = upstream
+        headers = {k: v for k, v in upstream.headers.items() if k in FORWARDED}
+        super().__init__(upstream.aiter_raw(), upstream.status_code, headers)
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            await self.upstream.aclose()
+
+
+async def forward(request: Request, data=None):
+    server = request.app.state.server
+    if server.worker and not server.worker.running:
+        raise HTTPException(503, "采集服务不可用，请检查本机数据服务")
+    origin = f"http://127.0.0.1:{server.sensor_port}"
+    path = request.url.path.removeprefix(SENSORS)
+    url = httpx.URL(origin + path, query=request.scope["query_string"] or None)
+    client = request.app.state.client
+    try:
+        outgoing = client.build_request(request.method, url, json=data, headers={"Origin": origin})
+        upstream = await client.send(outgoing, stream=True)
+    except ValueError:
+        raise HTTPException(400, "无效采集请求") from None
+    except httpx.HTTPError:
+        raise HTTPException(503, "采集服务不可用，请检查本机数据服务") from None
+    return SensorStream(upstream)
+
+
+async def read_sensor(request: Request):
+    return await forward(request)
+
+
+async def capture_data(request: Request):
+    try:
+        return json_body(request, sensor_body)
+    except ValueError:
+        raise HTTPException(400, "无效采集请求") from None
+
+
+async def write_sensor(request: Request, data=Depends(capture_data)):
+    return await forward(request, data)
+
+
+for path in SENSOR_READS:
+    router.add_api_route(path, read_sensor)
+for path in SENSOR_WRITES:
+    router.add_api_route(path, write_sensor, methods=["POST"])
+
+
+@router.post("/rtc")
+async def preview(request: Request, data=Depends(capture_data)):
+    peer = request.app.state.server.session.conn
+    if not peer or not peer.is_connected:
+        raise HTTPException(409, "浏览器未连接")
+    data.update(robot=peer.ip, local=peer.source)
+    return await forward(request, data)
+
+
+@router.post("/slam")
+def slam(request: Request):
+    from browser_rtc import network
+    server = request.app.state.server
+    try:
+        command = json_body(request, SlamCommand)
+    except ValueError:
+        raise HTTPException(409, "无效建图请求") from None
+    if server.worker and not server.worker.running:
+        raise HTTPException(503, "采集服务不可用")
+    try:
+        wifi = network(server.sensor_port, check_idle=command.action == "start")
+        return server.session.map_action(command.action, wifi)
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(409, str(exc)[:120]) from None
+    except (OSError, KeyError):
+        raise HTTPException(503, "采集服务不可用") from None

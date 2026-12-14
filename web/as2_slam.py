@@ -2,25 +2,32 @@
 import base64
 import hashlib
 import json
-from pathlib import Path
 import re
 from threading import Condition, Event, Thread
 from time import monotonic
 
-MAPS = Path(__file__).resolve().parents[1] / "sensor-maps"
+from file_digest import sha256
+from runtime_config import MAPS
+
 PCD = re.compile(r"pcd-[0-9a-f]{64}")
 
 
-def read_map(folder, key):
+def open_map(folder, key):
+    """Verify and rewind the same handle that will be streamed to the browser."""
     if not PCD.fullmatch(key):
         raise ValueError("无效的地图编号")
     path = folder / (key + ".pcd")
     if path.is_symlink():
         raise ValueError("无效的地图文件")
-    raw = path.read_bytes()
-    if hashlib.sha256(raw).hexdigest() != key[4:]:
-        raise ValueError("地图文件校验失败")
-    return raw
+    stream = path.open("rb")
+    try:
+        if sha256(stream) != key[4:]:
+            raise ValueError("地图文件校验失败")
+        stream.seek(0)
+        return stream
+    except BaseException:
+        stream.close()
+        raise
 
 
 class MapTransfer:
@@ -70,8 +77,7 @@ class MapTransfer:
             self.first = (self.received + self.block - 1) // self.block
             output.truncate(self.received)
             output.seek(0)
-            for data in iter(lambda: output.read(1024*1024), b""):
-                digest.update(data)
+            sha256(output, digest)
             self._receive_windows(send, output, digest, timeout)
         if digest.hexdigest() != self.sha:
             partial.unlink(missing_ok=True)
@@ -111,11 +117,13 @@ class SlamSession:
         self.transfer = self.saved = self.failure = None
         self.closed = Event()
         self.unsubscribe = conn.subscribe("rt/uslam/server_log", self.receive)
-        Thread(target=self.poll, daemon=True, name="as2-map").start()
+        self.thread = Thread(target=self.poll, daemon=True, name="as2-map")
+        self.thread.start()
 
     def close(self):
         self.closed.set()
         self.unsubscribe()
+        self.thread.join(timeout=2)
 
     def receive(self, message):
         text = message.get("data")
@@ -151,7 +159,7 @@ class SlamSession:
         self.folder.mkdir(parents=True, exist_ok=True)
         path = self.folder / (key + ".pcd")
         if path.exists():
-            read_map(self.folder, key)
+            open_map(self.folder, key).close()
         else:
             partial = path.with_suffix(".part")
             self.transfer = transfer

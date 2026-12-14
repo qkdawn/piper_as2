@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from tests.as2_fixture import require_dds, bag_db
+from tests.as2_fixture import LoopbackCase, require_dds, bag_db
 
 ROOT = require_dds()
 sys.path.insert(0, str(ROOT / "web"))
@@ -21,6 +21,58 @@ from sensors.schema import CLOUD, ROBOT, ROS, ros_name
 from sensors.standard import standard_messages
 from sensors.transport import config
 from sensors.adapters import RECORDABLE, BrowserPreview, VIDEO_KEY
+
+
+class SensorHTTP(LoopbackCase):
+    def setUp(self):
+        from runpy import run_path
+        self.service = run_path(str(ROOT / "script/as2-sensors.py"))
+        self.serve(self.service["make_server"](0, {"rtc": {"robot": "127.0.0.1"}}))
+
+    def test_browser_ownership_and_strict_subscription(self):
+        self.assertEqual(self.request("/slam", {"action": "status"})["phase"], "offline")
+        self.request("/start", {"source": "rtc", "owner": "tab"})
+        self.request("/rtc", {"owner": "tab", "frames": [["rt/lf/lowstate", 12, {"tick": 1}]]})
+        for age in (True, -1, 2001, float("nan")):
+            with self.subTest(age=age):
+                self.request("/rtc", {"owner": "tab", "frames": [[VIDEO_KEY, age, {"bytes": 1}]]}, expected=400)
+        self.request("/stop", {"owner": "other"}, expected=400)
+        self.request("/stop", {"owner": None}, expected=400)
+        self.assertEqual(self.request("/state")["source"], "rtc")
+        for invalid in [1, "true", None]:
+            result = self.request("/select", {"topic": VIDEO_KEY, "enabled": invalid}, expected=400)
+            self.assertEqual(result, {"error": "订阅参数无效"})
+        self.assertEqual(self.request("/stop", {"owner": "tab"})["status"], "offline")
+
+    def test_downloads_and_unmodified_cloud(self):
+        from hashlib import sha256
+        from io import BytesIO
+        import time
+        from zipfile import ZipFile
+        with TemporaryDirectory() as directory:
+            folder = self.app.maps.folder = Path(directory)
+            raw = bytes(range(256)) * 4096
+            key = "pcd-" + sha256(raw).hexdigest()
+            native = folder / (key + ".pcd")
+            native.write_bytes(raw)
+            self.assertEqual(self.request("/maps/cloud?id=" + key), raw)
+            content, headers = self.request("/maps/export?id=" + key, with_headers=True)
+            self.assertEqual(content, raw)
+            self.assertIn(key[4:16] + ".pcd", headers["Content-Disposition"])
+            native.write_bytes(raw[:-1])
+            self.request("/maps/export?id=" + key, expected=404)
+            saved = folder / ("a" * 32)
+            saved.mkdir()
+            (saved / "map.ply").write_bytes(raw)
+            with ZipFile(BytesIO(self.request("/maps/export?id=" + saved.name))) as archive:
+                self.assertEqual(archive.read("map.ply"), raw)
+        values = np.arange(400, dtype="<f4").reshape(-1, 4)
+        self.app.center.cloud = (CLOUD, 8, time.perf_counter(), values)
+        content, headers = self.request("/cloud", with_headers=True)
+        self.assertEqual(content, values.tobytes())
+        self.assertEqual(headers["X-Sequence"], "8")
+        self.assertEqual(headers["X-Valid-Points"], "100")
+        self.request("/cloud?seen=8", expected=304)
 
 
 class SensorTests(unittest.TestCase):
@@ -410,12 +462,12 @@ class SensorTests(unittest.TestCase):
     def test_guards(self):
         server = Center({})
         for op, data in [
-            ("start", {"source": "unknown"}),
-            ("select", {"topic": "rt/lowcmd", "enabled": True}),
-            ("record", {}),
+            (server.start, {"source": "unknown"}),
+            (server.select, {"topic": "rt/lowcmd", "enabled": True}),
+            (server.record, {}),
         ]:
             with self.subTest(op=op), self.assertRaises(ValueError):
-                server.action(op, data)
+                op(**data)
         self.assertEqual(server.snapshot()["rows"], [])
 
     def test_type_support(self):
