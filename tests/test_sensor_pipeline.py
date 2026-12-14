@@ -180,6 +180,7 @@ class SensorPipeline(LoopbackCase):
         url = f"/sensors/resources/upload?id={upload}&name="
         files = {"floor.yaml": b"resolution: 0.05\norigin: [0,0,0]\n",
                  "floor.pgm": b"P5\n640 480\n255\n" + b"\x00\xfe" * (320 * 480)}
+        self.request(url + "floor.yaml", b"invalid", Origin=None, expected=403)
         self.request(url + "floor.yaml", b"invalid", Origin="http://example.invalid", expected=403)
         for name, raw in files.items():
             self.request(url + name, raw, timeout=10)
@@ -203,5 +204,4 @@ class SensorPipeline(LoopbackCase):
         raw = self.request("/sensors" + result["download"])
         with ZipFile(BytesIO(raw)) as archive:
             for name, content in files.items():
-                member = next(path for path in archive.namelist() if path.endswith(name))
-                self.assertEqual(archive.read(member), content)
+                self.assertEqual(archive.read(name), content)

@@ -38,6 +38,9 @@ class LibraryTests(unittest.TestCase):
         j = self.lib.action(args)
         self.lib.pool.submit(lambda: None).result(timeout=25)
         self.assertEqual(j["phase"], "已完成" if ok else "失败", j)
+        self.assertLessEqual(j["created_at"], j["started_at"])
+        self.assertLessEqual(j["started_at"], j["finished_at"])
+        self.assertFalse((self.home / "exports" / (j["id"] + ".part")).exists())
         return j["id"]
 
     def upload(self, files):
@@ -83,6 +86,15 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(page["events"], [(0, "启动")])
         with self.assertRaises(ValueError):
             store.write_frames(dict(id=key, mode="manual", frames=[]))
+        def interrupt(path, *args):
+            path.write_bytes(b"incomplete")
+            self.assertFalse(path.with_suffix(".zip").exists())
+            raise OSError("disk full")
+
+        with patch.object(self.lib, "export_resource", interrupt):
+            failed = self.job(False, op="export", ids=[key], format="raw")
+            with self.assertRaises(ValueError):
+                self.lib.download(failed)
         export = self.job(op="export", ids=[key], format="raw")
         path = self.home / "exports" / (export + ".zip")
         with ZipFile(path) as z:
