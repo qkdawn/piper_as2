@@ -12,14 +12,13 @@ window.as2Live = (() => {
   const focused = () => !document.hidden && document.hasFocus()
 
   async function post(path, data = {}, timeout = 1500) {
-    const response = await fetch(path, {
-      method: 'POST', headers: {...headers(), 'Content-Type': 'application/json',
+    const {response, result} = await ui.request(path, {
+      method: 'POST', headers: {'Content-Type': 'application/json',
         ...(path === '/live/status' && background ? {'X-AS2-Background': '1'} : {}),
         ...(path === '/live/status' && resetInput ? {'X-AS2-Reset-Input': '1'} : {})},
-      body: JSON.stringify(data), signal: AbortSignal.timeout(timeout),
+      body: JSON.stringify(data),
       keepalive: path === '/live/disable' || path === '/live/pause',
-    })
-    const result = await response.json()
+    }, timeout, '')
     if (!response.ok) throw new Error(result.error || '请求失败')
     return result
   }
@@ -59,6 +58,7 @@ window.as2Live = (() => {
   const sportRate = rateMeter(2000), lowRate = rateMeter(5000)
   function updateStatus(data) {
     current = data
+    ui.applyResult(data)
     const low = data.lowstate
     const device = data.connected && data.ip
     const source = device && !low?.paused && device + '/' + (low?.source || 'webrtc')
@@ -70,11 +70,16 @@ window.as2Live = (() => {
   }
 
   function render() {
+    const connection = el('connection')
     const connected = Boolean(current.connected)
+    const enabled = Boolean(lease && !current.paused)
+    connection.textContent = current.retrying ? '正在重试' : !connected ? '未连接'
+      : current.paused ? '已连接 · 动作暂停' : enabled ? (current.seat_only ? '仅限退出坐姿' : '控制已启用') : '已连接 · 已锁定'
+    connection.dataset.state = current.retrying ? '' : connected ? 'online' : 'offline'
     window.as2Camera?.setConnected(connected, current.timing)
-    const ready = connected && (current.state?.process_state === 0 || current.check_sit) && !current.warning && !current.stop_pending
+    const ready = connected && current.can_enable && !current.warning && !current.stop_pending
     el('live').dataset.connected = String(connected)
-    el('live').dataset.armed = String(Boolean(lease && !current.paused))
+    el('live').dataset.armed = String(enabled)
     el('live').dataset.paused = String(Boolean(current.paused))
     el('live').dataset.retrying = String(Boolean(current.retrying))
     el('live-form').hidden = connected
@@ -171,7 +176,6 @@ window.as2Live = (() => {
       if (background && lease && data.armed) data.paused = true
       updateStatus(data)
       if (current.ip) el('target').value = current.ip
-      ui.applyResult(data)
       if (lease && (data.paused || data.armed)) {
         const nextEpoch = data.input_epoch ?? 0
         const interrupted = inputEpoch !== nextEpoch
@@ -193,7 +197,6 @@ window.as2Live = (() => {
         resetInput = true
         ui.cancelInput()
       }
-      ui.applyResult({})
     } finally {
       polling = false
       ui.render()
@@ -229,7 +232,6 @@ window.as2Live = (() => {
         if (action === 'check') feedback = data.ip + ' 已响应'
         else {
           updateStatus(data)
-          ui.applyResult(data)
           el('consent').checked = false
         }
       }
@@ -269,8 +271,9 @@ window.as2Live = (() => {
     get seatOnly() { return Boolean(current.seat_only) },
     get stopping() { return Boolean(current.stop_pending) },
     get connected() { return Boolean(current.connected) },
-    get retrying() { return Boolean(current.retrying) },
-    get paused() { return Boolean(current.paused) },
+    get blocked() { return Boolean(current.stop_pending || current.paused || current.retrying) },
+    get canDrive() { return this.connected && this.enabled && !this.blocked && !this.seatOnly },
+    get canSteer() { return this.canDrive && current.can_steer },
     get shortcuts() { return current.shortcuts || [] },
     get unsupportedKeys() { return current.shortcut_unsupported || [] },
     get runningKey() { return current.shortcut_busy },

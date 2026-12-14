@@ -2,9 +2,7 @@
 
 from email.message import Message
 from io import BytesIO
-from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
-import json
 from pathlib import Path
 import sys
 from threading import Event, Thread
@@ -15,6 +13,8 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
 from as2_control import Control, HOLD_SECONDS
 from server import Handler
+from as2_demo import SimulatedSport
+from tests.as2_fixture import LoopbackCase
 
 
 class LocalRequestTest(unittest.TestCase):
@@ -36,59 +36,40 @@ class LocalRequestTest(unittest.TestCase):
         self.assertEqual(req.rfile.tell(), 0)
 
 
-class SimulatedSport:
-    names = {
-        0: "PASSIVE", 1: "STAND_DOWN", 2: "STAND_UP", 3: "NORMAL_WALK",
-        4: "SPORT_MODE", 5: "CLIMB_MODE", 13: "BASE_HEIGHT", 14: "POSE", 15: "EULER",
-    }
+class RecordedSport(SimulatedSport):
+    """Use the console simulator, with deterministic delays and failure injection."""
+    fail = None
 
     def __init__(self):
-        self.mode = 1
-        self.speed = 0
-        self.progress = 0
+        super().__init__()
         self.calls = []
-        self.fail = None
-        self.status_entered = Event()
-        self.status_permitted = Event()
+        self.progress = 0
+        self.status_entered, self.status_permitted = Event(), Event()
         self.status_permitted.set()
-
-    def SetTimeout(self, seconds):
-        pass
 
     def GetState(self, result):
         self.status_entered.set()
         if not self.status_permitted.wait(1):
             return -1
-        result.update(fsm_name=self.names[self.mode], fsm_id=str(self.mode),
-                      process_state=str(self.progress), speed_level=str(self.speed))
+        super().GetState(result)
+        result.update(fsm_id=str(self.mode), process_state=str(self.progress), speed_level=str(self.speed))
         return 0
 
     def __getattr__(self, method):
-        modes = {"Damp": 0, "StandDown": 1, "StandUp": 2, "BalanceStand": 3,
-                 "RecoveryStand": 3, "BodyHeight": 13, "BodyPosition": 14, "Euler": 15}
+        simulate = super().__getattr__(method)
 
         def command(*args):
             self.calls.append((method, args, time.monotonic()))
-            if method == self.fail:
-                return -1
-            if method in modes:
-                self.mode = modes[method]
-            elif method == "SwitchGait":
-                self.mode = 3 + args[0]
-            elif method == "SpeedLevel":
-                self.speed = args[0]
-            return 0
+            return -1 if method == self.fail else simulate(*args)
 
         return command
 
 
-class WebControlTests(unittest.TestCase):
+class WebControlTests(LoopbackCase):
     def setUp(self):
-        self.sdk = SimulatedSport()
+        self.sdk = RecordedSport()
         self.control = Control("test-interface", lambda _: self.sdk)
-
-    def tearDown(self):
-        self.control.close()
+        self.addCleanup(self.control.close)
 
     def test_each_fixed_action_invokes_its_official_sdk_method(self):
         cases = (
@@ -212,18 +193,12 @@ class WebControlTests(unittest.TestCase):
         code, stopped = self.control.command("stop")
         self.assertEqual(code, 502)
         self.assertIs(stopped["acknowledged"], False)
-        code, walking = fresh_status()
-        self.assertEqual(code, 200)
-        self.assertEqual(walking["allowed"], ["stop"])
-        self.assertEqual(self.control.command("stand-down")[0], 409)
-
-        self.sdk.mode = 1
-        self.sdk.progress = 1
-        code, changing = fresh_status()
-        self.assertEqual(code, 200)
-        self.assertEqual(changing["allowed"], ["stop"])
-        self.assertEqual(self.control.command("stand-up")[0], 409)
-
+        for mode, progress, command in [(3, 0, "stand-down"), (1, 1, "stand-up")]:
+            self.sdk.mode, self.sdk.progress = mode, progress
+            code, status = fresh_status()
+            self.assertEqual(code, 200)
+            self.assertEqual(status["allowed"], ["stop"])
+            self.assertEqual(self.control.command(command)[0], 409)
         self.sdk.progress = 0
         code, grounded = fresh_status()
         self.assertEqual(code, 200)
@@ -232,41 +207,14 @@ class WebControlTests(unittest.TestCase):
         self.assertEqual(self.control.command("stand-up")[0], 200)
 
     def test_http_guardrails_reject_unsafe_requests(self):
-        with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
-            host = "127.0.0.1:{}".format(server.server_port)
-            server.allowed_hosts = {host}
-            server.control = self.control
-            thread = Thread(target=server.serve_forever)
-            thread.start()
-            http = HTTPConnection("127.0.0.1", server.server_port, timeout=3)
-            try:
-                def request(method, path, origin=None, body=None, send_host=host):
-                    headers = {"Host": send_host}
-                    if origin:
-                        headers["Origin"] = origin
-                    if body is not None:
-                        headers["Content-Type"] = "application/json"
-                        body = json.dumps(body)
-                    http.request(method, path, body=body, headers=headers)
-                    response = http.getresponse()
-                    response.read()
-                    return response.status
-
-                self.assertEqual(request("GET", "/api/status"), 200)
-                self.assertEqual(request("GET", "/api/status", send_host="evil.test"), 403)
-                self.assertEqual(request("GET", "/api/command/stand-up"), 404)
-                self.assertEqual(request("POST", "/api/command/stand-up", "http://evil.test"), 403)
-                self.assertEqual(request("POST", "/api/command/front-flip", "http://" + host), 404)
-                self.assertEqual(request("POST", "/api/jog/forward", "http://" + host,
-                                         {"phase": "tap", "token": 123}), 400)
-                self.assertEqual(self.sdk.calls, [])
-                self.assertEqual(request("POST", "/api/posture/stand-up", "http://" + host), 200)
-                self.assertEqual([m for m, _, _ in self.sdk.calls], ["StandUp"])
-            finally:
-                http.close()
-                server.shutdown()
-                thread.join()
-
-
-if __name__ == "__main__":
-    unittest.main()
+        self.serve(ThreadingHTTPServer(("127.0.0.1", 0), Handler))
+        self.app.control = self.control
+        self.request("/api/status")
+        self.request("/api/status", Host="evil.test", expected=403)
+        self.request("/api/command/stand-up", expected=404)
+        self.request("/api/command/stand-up", {}, Origin="http://evil.test", expected=403)
+        self.request("/api/command/front-flip", {}, expected=404)
+        self.request("/api/jog/forward", {"phase": "tap", "token": 123}, expected=400)
+        self.assertEqual(self.sdk.calls, [])
+        self.request("/api/posture/stand-up", {})
+        self.assertEqual([m for m, _, _ in self.sdk.calls], ["StandUp"])

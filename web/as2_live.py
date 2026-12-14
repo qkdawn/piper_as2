@@ -333,21 +333,25 @@ class LiveControl(Control):
             return True
         return super()._matches(state, target)
 
+    def _enable_error(self, state, seat_only):
+        if self.issue:
+            return self.issue
+        if seat_only and not self._can_check_sit(state):
+            return "坐姿已变化，请刷新状态"
+        if (not state or (state["process_state"] and not seat_only)
+                or self._stop_required or self._current or self.running_key):
+            return "请等待设备状态恢复且动作结束"
+        if self.owner:
+            return "已有页面正在控制真机"
+
     def enable(self, seat_only=False):
         if not self._sdk.acquire(blocking=False):
             return 409, {"error": "请等待上一个动作结束"}
         try:
             with self._motion, self.guard:
-                state = self._fresh()
-                if self.issue:
-                    return 409, {"error": self.issue}
-                if seat_only and not self._can_check_sit(state):
-                    return 409, {"error": "坐姿已变化，请刷新状态"}
-                if (not state or (state["process_state"] and not seat_only)
-                        or self._stop_required or self._current or self.running_key):
-                    return 409, {"error": "请等待设备状态恢复且动作结束"}
-                if self.owner:
-                    return 409, {"error": "已有页面正在控制真机"}
+                reason = self._enable_error(self._fresh(), seat_only)
+                if reason:
+                    return 409, {"error": reason}
                 self.seat_only = seat_only
                 self.owner = secrets.token_urlsafe(24)
                 self.input_epoch = 0
@@ -614,13 +618,9 @@ class LiveControl(Control):
                 self.until = monotonic() + LEASE
             ready = bool(state and not self.issue and not background)
             self._state = state
-            payload = self._payload_locked()
-            if self.issue or self.running_key or (mine and (self.seat_only or background)):
-                payload["allowed"] = [key for key in payload["allowed"] if key == "stop"]
-            payload["shortcut_busy"] = self.running_key
-            payload["shortcut_unsupported"] = sorted(self.unavailable_keys)
-            payload["shortcuts"] = [method for method in shortcuts.KEYS
-                                    if mine and ready and self._key_ready(method, state)]
+            stop_only = self.issue or self.running_key or (mine and (self.seat_only or background))
+            check_sit = self._can_check_sit(state)
+            keys = [method for method in shortcuts.KEYS if self._key_ready(method, state)] if mine and ready else []
             problem = self.issue
             if mine and not state and self.issue == WAITING_FEEDBACK:
                 problem = f"连接仍在，运动反馈已中断 {round((monotonic() - self.received) * 1000)} ms，动作暂停"
@@ -637,17 +637,22 @@ class LiveControl(Control):
             if isinstance(self.conn.source, str) and self.conn.source and self.conn.remote:
                 timing["ice_route"] = f"{self.conn.source} → {self.conn.remote}"
                 timing["ice_target_match"] = timing["ice_route"].endswith(" → " + self.conn.ip)
-            return dict(payload, connected=bool(self.conn.is_connected), ip=self.conn.ip,
-                        escape=self._escape_locked(state, mine), check_sit=self._can_check_sit(state),
-                        seat_only=mine and self.seat_only,
-                        stop_pending=self._stop_required, stop_failed=bool(self._stop_attempts),
-                        sport_frames=self.sport_count, lowstate=self._low_snapshot(),
-                        timing=timing,
-                        armed=mine and ready, paused=mine and not ready,
-                        input_epoch=self.input_epoch if mine else 0,
-                        input_reason=self.input_reason if mine else "",
-                        warning=problem,
-                        age_ms=round((monotonic()-self.received)*1000) if self.sport_count else None)
+            # The browser projects these checks. Every command rechecks the live state and permit.
+            return self._payload_locked(
+                stop_only=bool(stop_only), connected=bool(self.conn.is_connected), ip=self.conn.ip,
+                can_enable=ready and not self._enable_error(state, check_sit),
+                can_steer=bool(mine and ready and not self.seat_only and self._can_walk_locked(state)),
+                escape=self._escape_locked(state, mine), check_sit=check_sit,
+                shortcuts=keys, shortcut_busy=self.running_key, shortcut_unsupported=sorted(self.unavailable_keys),
+                seat_only=mine and self.seat_only,
+                stop_pending=self._stop_required, stop_failed=bool(self._stop_attempts),
+                sport_frames=self.sport_count, lowstate=self._low_snapshot(),
+                timing=timing,
+                armed=mine and ready, paused=mine and not ready,
+                input_epoch=self.input_epoch if mine else 0,
+                input_reason=self.input_reason if mine else "",
+                warning=problem,
+                age_ms=round((monotonic()-self.received)*1000) if self.sport_count else None)
 
     def _key_ready(self, method, state):
         if not state or self.issue or self.seat_only or method in self.unavailable_keys:

@@ -176,12 +176,12 @@ class Control:
                 self._stop_attempts = 0
         return state
 
-    def _payload_locked(self, **extra):
+    def _payload_locked(self, *, stop_only=False, **extra):
         state = self._state
         allowed = []
         if state or self._stop_required or self._current:
             allowed.append("stop")
-        if state and state["process_state"] == 0 and not self._current and not self._stop_required:
+        if not stop_only and state and state["process_state"] == 0 and not self._current and not self._stop_required:
             mode = state["fsm_id"]
             allowed.extend(name for name, action in self.actions.items() if mode in action.modes)
             if mode in WALKING:

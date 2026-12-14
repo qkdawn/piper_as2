@@ -171,8 +171,10 @@ let state = null
 let allowed = new Set()
 let busy = ''
 let stoppingImmediately = false
-let motion = null
-let attitude = null
+// One gesture owns all axes until its stop or return-to-center completes.
+let input = null
+const walking = () => input && !input.pose
+const focused = () => !document.hidden && document.hasFocus()
 const pointers = new Map()
 let noticeTimer
 let tokenCounter = 0
@@ -246,13 +248,13 @@ function bindProfile(prefix, data, initial, blocked, update) {
 }
 
 const resetPose = bindProfile('pose', drivePanel?.dataset.poses, 'normal',
-  () => !poseMode || attitude, (_, profile) => {
+  () => !poseMode || input?.pose, (_, profile) => {
     poseProfile = profile
     const degrees = (profile.limit / 100 * 180 / Math.PI).toFixed(1)
     document.getElementById('pose-limit').textContent = '每轴 ±' + degrees + '°'
   })
 const resetSpeed = bindProfile('drive', drivePanel?.dataset.speeds, 'fine',
-  () => motion, (name, [vx, vy, yaw]) => {
+  walking, (name, [vx, vy, yaw]) => {
     driveProfile = name
     drivePanel.hidden = false
     document.getElementById('drive-vx').textContent = vx.toFixed(2)
@@ -268,13 +270,13 @@ const shortcuts = live && window.as2Shortcuts?.({live, request, showNotice, post
 const stickControl = live && window.bindDriveSticks?.({
   set: setStickDirections,
   pose: () => poseMode,
-  ready: () => live.enabled && !live.stopping && !live.retrying && !live.seatOnly &&
+  ready: () => live.canDrive &&
     !busy && !stoppingImmediately && !shortcuts?.pending && !shortcuts?.editing &&
-    !pointers.size && (!motion || motion.stick) && (!attitude || attitude.stick),
+    !pointers.size && (!input || input.stick),
 })
 
 function escapeAction() {
-  if (!live?.escape || !live.connected || live.stopping || live.paused || live.retrying || motion) {
+  if (!live?.escape || !live.connected || live.blocked || walking()) {
     return {kind: 'stop', label: '停止移动'}
   }
   if (live.escape.kind === 'exit' && (!live.enabled || busy || shortcuts?.pending)) {
@@ -284,8 +286,8 @@ function escapeAction() {
 }
 
 function render() {
-  connection.textContent = state ? '已连接' : busy ? '查询中' : '未连接'
-  connection.dataset.state = state ? 'online' : busy ? '' : 'offline'
+  const motion = walking() && input
+  const attitude = input?.pose && input
   const pose = state && (postureNames[state.fsm_id] || state.fsm_name)
   if (live && state?.fsm_id === 23) {
     const labels = {entering:'坐下中', held:'坐姿', idle:'坐姿', exiting:'已请求退出坐姿', unverified:'坐姿 · 待核实'}
@@ -297,9 +299,6 @@ function render() {
   refresh.disabled = Boolean(busy || motion || stoppingImmediately)
   emergencyStop.setAttribute('aria-busy', String(stoppingImmediately))
   if (live) {
-    connection.textContent = live.retrying ? '正在重试' : !live.connected ? '未连接'
-      : live.paused ? '已连接 · 动作暂停' : live.enabled ? (live.seatOnly ? '仅限退出坐姿' : '控制已启用') : '已连接 · 已锁定'
-    connection.dataset.state = live.retrying ? '' : live.connected ? 'online' : 'offline'
     const action = escapeAction()
     const esc = keyButton('Escape')
     document.getElementById('escape-label').textContent = keys.get('Escape').hint.textContent = action.label
@@ -313,9 +312,9 @@ function render() {
       setPoseMode(false)
     }
     wasConnected = live.connected
-    const inputBusy = Boolean(motion || attitude || busy || stoppingImmediately)
+    const inputBusy = Boolean(input || busy || stoppingImmediately)
     const layoutLocked = inputBusy || Boolean(shortcuts?.pending)
-    const speedLocked = layoutLocked || Boolean(live.stopping || live.paused || live.retrying)
+    const speedLocked = layoutLocked || live.blocked
     const resetOnExit = poseMode && needsBodyReset()
     const walkLabel = resetOnExit ? '复位后切回行走' : '行走'
     if (walkModeButton.textContent !== walkLabel) walkModeButton.textContent = walkLabel
@@ -327,10 +326,12 @@ function render() {
     groupView.disabled = keyboardView.disabled = layoutLocked
     shortcuts?.update(state, inputBusy || Boolean(live.stopping))
     stickControl?.update()
+  } else {
+    connection.textContent = state ? '已连接' : busy ? '查询中' : '未连接'
+    connection.dataset.state = state ? 'online' : busy ? '' : 'offline'
   }
   const steering = canSteer()
-  const held = new Set(motion && !motion.stopping ? motion.inputs.values() : [])
-  if (attitude) for (const button of attitude.inputs.values()) held.add(button)
+  const held = new Set(input && !input.stopping ? input.inputs.values() : [])
   for (const button of buttons) {
     const command = button.dataset.command
     const isActive = held.has(button)
@@ -360,19 +361,10 @@ function showNotice(message) {
   noticeTimer = setTimeout(() => { notice.textContent = '' }, 7000)
 }
 
-async function request(path, options, timeout = 12000) {
-  if (live) {
-    path = '/live' + path
-    options = { ...options, headers: { ...options?.headers, ...live.headers() } }
-  }
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), timeout)
-  try {
-    const response = await fetch(path, { cache: 'no-store', signal: controller.signal, ...options })
-    return { response, result: await response.json() }
-  } finally {
-    clearTimeout(timer)
-  }
+async function request(path, options, timeout = 12000, prefix = live ? '/live' : '') {
+  const headers = live ? {...options?.headers, ...live.headers()} : options?.headers
+  const response = await fetch(prefix + path, {cache: 'no-store', ...options, headers, signal: AbortSignal.timeout(timeout)})
+  return {response, result: await response.json()}
 }
 
 function applyResult(result) {
@@ -382,24 +374,24 @@ function applyResult(result) {
 
 function refreshState() {
   if (live) return live.poll()
-  if (!busy && !motion && !stoppingImmediately) return runCommand('status')
+  if (!busy && !walking() && !stoppingImmediately) return runCommand('status')
 }
 
 async function executeCommand(button) {
   const command = button.dataset.command
   if (live && command === 'stop') return stopWalking()
   if (command === 'emergency-stop') return handleEscape()
-  if (attitude && command === 'body-reset' && !button.disabled) {
-    attitude.reset = true
+  if (input?.pose && command === 'body-reset' && !button.disabled) {
+    input.reset = true
     return centerAttitude()
   }
   if (command === 'exit-sit' && live?.escape?.mode === 23 && (live.seatOnly || state?.process_state))
     return handleEscape()
   if (command === 'stop') {
-    if (pointers.size || motion) cancelInput()
-    if (motion) return
+    if (pointers.size || walking()) cancelInput()
+    if (walking()) return
   }
-  if (busy || motion || button.disabled) return
+  if (busy || input || button.disabled) return
   return runCommand(command)
 }
 
@@ -451,8 +443,8 @@ function jogRequest(active, phase) {
 
 function finishMotion(active) {
   clearTimeout(active.timer)
-  if (motion !== active) return
-  motion = null
+  if (input !== active) return
+  input = null
   render()
   if (!document.hidden) refreshState()
 }
@@ -466,7 +458,7 @@ function stopMotion(active) {
   render()
   jogRequest(active, 'stop').then(({ response, result }) => {
     if (live && (result.stop_pending || !response.ok)) live.trackStop()
-    else if (live && result.acknowledged && motion === active && live.enabled && !live.stopping) {
+    else if (live?.canDrive && result.acknowledged && input === active) {
       // A poll during a jog only allowed "stop". Use the acknowledged
       // release to restore direction keys without waiting for the next poll.
       for (const name of result.allowed || []) if (jogCommands.has(name)) allowed.add(name)
@@ -479,14 +471,14 @@ function stopMotion(active) {
 }
 
 async function sendJog(active, phase) {
-  if (motion !== active || active.stopping || active.sending) return
+  if (input !== active || active.stopping || active.sending) return
   active.sending = true
   const revision = active.revision
   const started = performance.now()
   try {
     const { response, result } = await jogRequest(active, phase)
     active.sending = false
-    if (active.stopping || motion !== active) return
+    if (active.stopping || input !== active) return
     if (!response.ok) {
       showNotice(result.error || '移动指令未确认。')
       stopMotion(active)
@@ -500,127 +492,91 @@ async function sendJog(active, phase) {
       ? setTimeout(() => finishMotion(active), TAP_SETTLE_MS)
       : setTimeout(() => sendJog(active, 'renew'), Math.max(0, RENEW_INTERVAL_MS - elapsed))
   } catch {
-    if (active.stopping || motion !== active) return
+    if (active.stopping || input !== active) return
     showNotice('移动指令未确认，请刷新状态。')
     stopMotion(active)
   }
 }
 
-function beginMotion(button, phase, source, stickInputs = null) {
-  if (button.disabled || busy || document.hidden || !document.hasFocus()) return
-  if (motion) {
-    if (motion.stick || phase !== 'start' || !canSteer() || motion.inputs.has(source)) return
-    motion.inputs.set(source, button)
-    updateDirection(motion)
-    return
-  }
-  motion = {
-    inputs: stickInputs || new Map([[source, button]]), stick: Boolean(stickInputs),
-    command: stickInputs ? combinedDirection(stickInputs, jogAxes) : button.dataset.command, held: phase === 'start',
-    profile: driveProfile,
-    revision: 0, sending: false,
-    token: `${Date.now().toString(36)}-${++tokenCounter}-${Math.random().toString(36).slice(2)}`,
-    stopping: false,
-  }
-  render()
-  sendJog(motion, phase)
+function canSteer() {
+  return live?.canSteer && input?.held && !input.stopping && !busy && !stoppingImmediately && !shortcuts?.pending
 }
 
-function canSteer() {
-  return live?.enabled && motion?.held && !motion.stopping && !live.stopping && !live.retrying
-    && !busy && !stoppingImmediately && !shortcuts?.pending
-    && state && !state.process_state && [3, 4, 5].includes(state.fsm_id)
+// Keyboard and pointer presses add one axis at a time. A stick replaces
+// all its axes atomically and cannot take over another input source.
+function pressDirection(button, source, stickInputs = null) {
+  if (button.disabled || busy || !focused()) return
+  const pose = Boolean(live && attitudeCommands.has(button.dataset.command))
+  const stick = Boolean(stickInputs)
+  if (pose && !live.canDrive) return
+  if (input) {
+    if (input.pose !== pose || input.stick !== stick || input.inputs.has(source)) return
+    if (pose ? input.reset : !canSteer() || source === null) return false
+    if (stick) input.inputs = stickInputs
+    else input.inputs.set(source, button)
+  } else {
+    if (pose && !allowed.has('euler-neutral')) return showNotice('当前无法使用姿态回正，请确认已更新控制台。')
+    const inputs = stickInputs || new Map([[source, button]])
+    input = pose
+      ? {pose, stick, inputs, levels: [0, 0], profile: poseProfile}
+      : {pose, stick, inputs, held: source !== null, profile: driveProfile, revision: 0,
+         token: `${Date.now().toString(36)}-${++tokenCounter}-${Math.random().toString(36).slice(2)}`}
+  }
+  updateInput()
+  return Boolean(input && !input.stopping)
 }
 
 function releaseDirection(source) {
-  if (!motion || motion.stopping || !motion.inputs.delete(source)) return
-  if (!motion.inputs.size || !canSteer()) return stopMotion(motion)
-  updateDirection(motion)
+  if (!input || input.stick || input.stopping || !input.inputs.delete(source)) return
+  if (walking() && (!input.inputs.size || !canSteer())) return stopMotion(input)
+  updateInput()
 }
 
-function combinedDirection(inputs, axes) {
-  const held = new Set(Array.from(inputs.values(), button => button.dataset.command))
-  if (axes.some(axis => axis.every(name => held.has(name)))) return null
-  return axes.flat().filter(name => held.has(name)).join('+')
-}
-
-function updateDirection(active) {
-  const direction = combinedDirection(active.inputs, jogAxes)
-  if (!direction) {
-    showNotice('方向相反，已请求停止。请松开后重新按键。')
-    return stopMotion(active)
+function updateInput() {
+  const axes = input.pose ? attitudeAxes : jogAxes
+  const held = new Set(Array.from(input.inputs.values(), button => button.dataset.command))
+  if (axes.some(axis => axis.every(name => held.has(name)))) {
+    showNotice(input.pose ? '姿态方向相反，已取消组合并请求回正。' : '方向相反，已请求停止。请松开后重新按键。')
+    return input.pose ? centerAttitude() : stopMotion(input)
   }
-  if (direction === active.command) return
-  clearTimeout(active.timer)
-  active.command = direction
-  active.revision++
+  if (input.pose) return syncAttitude(input)
+  const direction = axes.flat().filter(name => held.has(name)).join('+')
+  if (direction === input.command) return
+  const phase = input.command ? 'steer' : input.held ? 'start' : 'tap'
+  if (phase === 'steer') input.revision++
+  clearTimeout(input.timer)
+  input.command = direction
   render()
-  sendJog(active, 'steer')
+  sendJog(input, phase)
 }
 
-function pressAttitude(button, source, stickInputs = null) {
-  if (!live.enabled || button.disabled || busy || motion || document.hidden || !document.hasFocus()) return
-  if (attitude?.stick && !stickInputs) return
-  if (!attitude && !allowed.has('euler-neutral')) {
-    showNotice('当前无法使用姿态回正，请确认已更新控制台。')
-    return
-  }
-  if (!attitude) attitude = {inputs: new Map(), levels: [0, 0], profile: poseProfile, sending: false, reset: false}
-  if (attitude.reset || attitude.inputs.has(source)) return
-  if (stickInputs) {
-    attitude.stick = true
-    attitude.inputs = stickInputs
-  } else attitude.inputs.set(source, button)
-  if (combinedDirection(attitude.inputs, attitudeAxes) === null) {
-    showNotice('姿态方向相反，已取消组合并请求回正。')
-    return centerAttitude()
-  }
-  syncAttitude(attitude)
-}
-
-function releaseAttitude(source) {
-  if (attitude?.inputs.delete(source)) syncAttitude(attitude)
-}
-
-// Replace all axes together. Stick samples cannot start a second jog or take
-// ownership of a held keyboard/pointer command.
 function setStickDirections(codes) {
   if (!codes.length) {
-    if (motion?.stick) stopMotion(motion)
-    if (attitude?.stick) centerAttitude()
+    if (input?.stick) {
+      if (input.pose) centerAttitude()
+      else stopMotion(input)
+    }
     return true
   }
-  const inputs = new Map(codes.map(code => ['axis-'+code, keyButton(code)]))
+  const inputs = new Map(codes.map(code => [code, keyButton(code)]))
   if ([...inputs.values()].some(button => !button || button.disabled)) return false
-  const first = inputs.values().next().value
-  if (poseMode) {
-    if (motion || (attitude && (!attitude.stick || attitude.reset))) return false
-    pressAttitude(first, 'stick', inputs)
-    return Boolean(attitude?.stick)
-  }
-  if (attitude || (motion && (!motion.stick || !canSteer()))) return false
-  if (motion) {
-    motion.inputs = inputs
-    updateDirection(motion)
-  } else beginMotion(first, 'start', 'stick', inputs)
-  return Boolean(motion?.stick && !motion.stopping)
+  return pressDirection(inputs.values().next().value, 'stick', inputs)
 }
 
 function centerAttitude() {
-  if (!attitude) return
-  attitude.inputs.clear()
-  syncAttitude(attitude)
+  if (!input?.pose) return
+  input.inputs.clear()
+  syncAttitude(input)
 }
 
 async function syncAttitude(active, advance = false) {
-  if (attitude !== active) return
+  if (input !== active) return
   clearTimeout(active.timer)
   if (!advance) render()
   if (active.sending) return
-  if (!live.enabled || live.stopping || live.retrying || document.hidden || !document.hasFocus())
-    return cancelInput()
+  if (!live.canDrive || !focused()) return cancelInput()
   if (active.reset) {
-    attitude = null
+    input = null
     render()
     const reset = keyButton('KeyR')
     if (reset.disabled) return showNotice('暂时无法退出姿态，请待状态恢复后按 R。')
@@ -640,7 +596,7 @@ async function syncAttitude(active, advance = false) {
   })
   if (levels.every((level, i) => level === active.levels[i])) {
     if (!active.inputs.size) {
-      attitude = null
+      input = null
       render()
       live.poll()
     } else if (levels.some(level => level && Math.abs(level) < limit)) {
@@ -654,15 +610,15 @@ async function syncAttitude(active, advance = false) {
   active.nextAt = performance.now() + interval
   try {
     const {response, result} = await postJSON('/attitude', {pitch: levels[0], yaw: levels[1]}, 1200)
-    if (attitude !== active) return
+    if (input !== active) return
     if (!response.ok || !result.acknowledged) throw Error(result.error || '姿态指令未确认')
     active.levels = levels
     active.sending = false
     syncAttitude(active)
   } catch (error) {
-    if (attitude !== active) return
+    if (input !== active) return
     if (active.stick) stickControl?.cancel()
-    attitude = null
+    input = null
     showNotice((error.message || '姿态指令未确认') + '，请检查姿态，必要时按 R 复位。')
     render()
     live.poll()
@@ -677,19 +633,19 @@ function clearPointers() {
 function cancelInput() {
   stickControl?.cancel()
   shortcuts?.cancel()
-  if (attitude) {
-    clearTimeout(attitude.timer)
-    attitude = null
+  if (input?.pose) {
+    clearTimeout(input.timer)
+    input = null
     render()
   }
   clearPointers()
-  stopMotion(motion)
+  if (walking()) stopMotion(input)
 }
 
 function stopWalking() {
   stickControl?.cancel()
-  if (attitude) return centerAttitude()
-  if (motion) return cancelInput()
+  if (input?.pose) return centerAttitude()
+  if (input) return cancelInput()
   if (live.escape && live.escape.kind !== 'stop' && !live.stopping && ![6,7,8,9].includes(state?.fsm_id)) {
     cancelInput()
     showNotice(state?.fsm_id === 23 ? '空格只停止行走，退出坐姿请用 Esc 或 M。' : '当前没有行走指令，保持原姿态。')
@@ -708,7 +664,7 @@ async function handleEscape() {
     showNotice('控制已锁定，未切换姿态。正在执行的动作可能继续。')
     return
   }
-  if (document.hidden || !document.hasFocus()) return
+  if (!focused()) return
   const limited = live.seatOnly
   stoppingImmediately = true
   render()
@@ -754,33 +710,33 @@ function bindMotionButton(button) {
   }
   button.addEventListener('pointerdown', ({button: mouse, pointerId: id, isPrimary}) => {
     if (mouse !== 0 || button.disabled) return
-    if (!pose && (busy || motion?.stick || (motion && !canSteer()) ||
+    if (!pose && (busy || input?.stick || (input && !canSteer()) ||
         (!live && (!isPrimary || pointers.size)) || pointers.has(id))) return
     button.focus({preventScroll:true})
     button.setPointerCapture(id)
-    if (pose) return pressAttitude(button, id)
+    if (pose) return pressDirection(button, id)
     const pending = {button, held:false}
     pointers.set(id, pending)
     const hold = () => {
       if (pointers.get(id) !== pending) return
       pending.held = true
-      beginMotion(button, 'start', id)
+      pressDirection(button, id)
     }
-    if (motion) hold()
+    if (input) hold()
     else pending.timer = setTimeout(hold, HOLD_DELAY_MS)
   })
   button.addEventListener('pointerup', ({pointerId:id}) => {
-    if (pose) return releaseAttitude(id)
+    if (pose) return releaseDirection(id)
     const pending = pointers.get(id)
     if (pending?.button !== button) return
     pointers.delete(id)
     clearTimeout(pending.timer)
     if (pending.held) releaseDirection(id)
-    else if (!motion && !pointers.size) beginMotion(button, 'tap', null)
+    else if (!input && !pointers.size) pressDirection(button, null)
   })
   function cancel({pointerId:id}) {
     if (pose) {
-      if (attitude?.inputs.get(id) === button) centerAttitude()
+      if (input?.pose && input.inputs.get(id) === button) centerAttitude()
     } else if (pointers.get(id)?.button === button) cancelInput()
   }
   button.addEventListener('pointercancel', cancel)
@@ -789,15 +745,15 @@ function bindMotionButton(button) {
   button.addEventListener('click', event => {
     // Pointer taps are consumed on release. Keep keyboard/assistive clicks.
     if (event.detail || event.pointerType) return
-    if (!pose) return beginMotion(button, 'tap', null)
-    pressAttitude(button, 'click')
-    releaseAttitude('click')
+    if (!pose) return pressDirection(button, null)
+    pressDirection(button, 'click')
+    releaseDirection('click')
   })
 }
 for (const button of buttons) bindMotionButton(button)
 
 window.addEventListener('keydown', event => {
-  if (document.hidden || !document.hasFocus()) return
+  if (!focused()) return
   if (live && event.target.closest?.('#live') && event.code !== 'Escape') return
   if (event.code === 'Escape' || event.key === 'Escape') {
     event.preventDefault()
@@ -811,7 +767,7 @@ window.addEventListener('keydown', event => {
   if (shortcuts?.editing) return
   if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey
       || event.target.closest?.('input, select, textarea, [contenteditable]:not([contenteditable="false"])')) return
-  if (event.code === 'Space' && (live || motion)) {
+  if (event.code === 'Space' && (live || input)) {
     event.preventDefault()
     if (!live) return cancelInput()
     if (!event.repeat && live.connected) stopWalking()
@@ -835,23 +791,20 @@ window.addEventListener('keydown', event => {
   event.preventDefault()
   if (event.repeat) return
   if (button.disabled) {
-    if (!poseMode && live?.enabled && !live.stopping && jogCommands.has(button.dataset.command)
+    if (!poseMode && live?.canDrive && jogCommands.has(button.dataset.command)
         && [13, 14, 15].includes(state?.fsm_id) && !state.process_state)
       showNotice('当前正在调节机身，请先按 R 恢复平衡站立，再按方向键。')
     return
   }
-  if (jogCommands.has(button.dataset.command)) beginMotion(button, 'start', event.code)
-  else if (live && attitudeCommands.has(button.dataset.command)) pressAttitude(button, event.code)
+  if (jogCommands.has(button.dataset.command) || (live && attitudeCommands.has(button.dataset.command)))
+    pressDirection(button, event.code)
   else executeCommand(button)
 })
-window.addEventListener('keyup', event => {
-  releaseDirection(event.code)
-  releaseAttitude(event.code)
-})
+window.addEventListener('keyup', ({code}) => releaseDirection(code))
 controlArea.addEventListener('focusout', event => {
   if (shortcuts?.editing || controlArea.contains(event.relatedTarget)) return
-  if (attitude && document.hasFocus() && !document.hidden) {
-    if (!attitude.reset) centerAttitude()
+  if (input?.pose && focused()) {
+    if (!input.reset) centerAttitude()
     return
   }
   cancelInput()
@@ -864,5 +817,5 @@ document.addEventListener('visibilitychange', () => {
 })
 refresh.addEventListener('click', refreshState)
 emergencyStop.addEventListener('click', handleEscape)
-if (live) live.start({applyResult, render, cancelInput, resetDriveSpeed, showNotice})
+if (live) live.start({request, applyResult, render, cancelInput, resetDriveSpeed, showNotice})
 else refreshState()

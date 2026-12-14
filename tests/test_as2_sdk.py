@@ -1,15 +1,12 @@
 """Exercise the actual SDK serializers and blocking wrappers, without a network."""
 import asyncio
 import inspect
-import itertools
-import json
 from pathlib import Path
 import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
 try:
-    from unitree_webrtc_sdk.core.runtime import background_loop
     from as2_webrtc import AsyncAudioClient, AsyncSportClient, AudioClient, SportClient
 except ModuleNotFoundError as exc:
     if exc.name not in {"unitree_webrtc_sdk", "unitree_webrtc_connect"}:
@@ -17,49 +14,7 @@ except ModuleNotFoundError as exc:
     raise unittest.SkipTest("Optional WebRTC packages not installed")
 
 
-# SDK2 b7fec602, include both WebRTC spellings of the aliases.
-SPORT = {
-    "Damp": (1001, ()), "BalanceStand": (1002, ()), "StopMove": (1003, ()),
-    "StandUp": (1004, ()), "StandDown": (1005, ()), "RecoveryStand": (1006, ()),
-    "Euler": (1007, (0, 0, 0)), "Move": (1008, (0, 0, 0)),
-    "BodyPosition": (1009, (0.01, -0.02, 0.03, -0.04)), "SwitchGait": (1011, (0,)),
-    "BodyHeight": (1013, (0.3,)), "SpeedLevel": (1015, (0,)),
-    "LeftSideGait": (1016, (False,)), "RightSideGait": (1017, (False,)),
-    "HandStand": (1018, (False,)), "BipedStand": (1019, (False,)),
-    "FrontFlip": (1020, ()), "BackFlip": (1021, ()), "Greeting": (1022, ()),
-    "Heart": (1023, ()), "Content": (1024, ()), "Dance1": (1025, ()),
-    "Dance2": (1026, ()), "Handshake": (1027, ()), "HandShake": (1027, ()),
-    "Stretch": (1028, ()), "Sit": (1029, (False,)), "FrontJump": (1030, ()),
-    "PushUp": (1031, ()), "UpJump": (1032, ()), "GetState": (1034, ()),
-    "SetAutoRecovery": (1040, (True,)), "SetAutoRecover": (1040, (True,)),
-    "SwitchJoystick": (1041, (True,)),
-}
-AUDIO = {
-    "TtsMaker": (1001, ("test", 1)), "PlayStop": (1004, ("app",)),
-    "GetVolume": (1005, ()), "SetVolume": (1006, (15,)),
-    "LedControl": (1010, (1, 2, 3)),
-}
-
-
-class FakeConnection:
-    request_timeout = 2
-    code = 0
-
-    def __init__(self):
-        self.loop = background_loop()
-        self.next_request_id = itertools.count(1).__next__
-        self.sent = []
-        self.is_connected = True
-
-    def publish_request_noreply(self, topic, packet):
-        self.sent.append((topic, packet))
-
-    async def request(self, topic, packet, timeout):
-        self.sent.append((topic, packet))
-        if self.code is None:
-            raise asyncio.TimeoutError
-        return {"data": {"header": {"identity": packet["header"]["identity"],
-                                    "status": {"code": self.code}}, "data": "{}"}}
+from tests.as2_fixture import SPORT, AUDIO, FakeAS2
 
 
 class SDKTest(unittest.TestCase):
@@ -69,7 +24,7 @@ class SDKTest(unittest.TestCase):
             (AudioClient, AsyncAudioClient, AUDIO, "voice", "1.0.0.0"),
         ):
             for cls in (blocking, async_type):
-                conn = FakeConnection()
+                conn = FakeAS2()
                 client = cls(connection=conn)
                 client.Init()
                 self.assertEqual(client.GetApiVersion(), version)
@@ -84,13 +39,11 @@ class SDKTest(unittest.TestCase):
                             result = asyncio.run(result)
                         self.assertEqual(result, (0, {}) if name in ("GetState", "GetVolume") else 0)
                         self.assertEqual(len(conn.sent), 1)
-                        topic, packet = conn.sent.pop()
-                        self.assertEqual(topic, f"rt/api/{service}/request")
-                        self.assertEqual(packet["header"]["identity"]["api_id"], api)
+                        _, packet = conn.sent[0]
+                        param = conn.parameters(self, api, service)
                         self.assertEqual(packet["header"]["policy"], {
                             "priority": int(name in ("StopMove", "Damp")), "noreply": name == "Move"})
                         self.assertEqual(packet["binary"], [])
-                        param = json.loads(packet["parameter"])
                         if not args:
                             self.assertEqual(param, {})
                         if name == "BodyPosition":
@@ -99,7 +52,7 @@ class SDKTest(unittest.TestCase):
                             self.assertEqual(param, {"data": 1})
 
     def test_errors_and_no_retry(self):
-        conn = FakeConnection()
+        conn = FakeAS2()
         sport = SportClient(conn)
         self.assertEqual(sport.BodyPosition(0, 0, 0, 0), 3103)
         sport.Init()

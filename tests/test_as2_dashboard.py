@@ -1,5 +1,4 @@
 """End-to-end loopback tests with fake WebRTC transport, no robot connection."""
-from http.client import HTTPConnection
 from html import unescape
 import json
 import re
@@ -8,70 +7,49 @@ import sys
 from threading import Event, Thread
 import time
 import unittest
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import Mock, patch
+from tests.as2_fixture import LoopbackCase, SPORT, AUDIO, FakeAS2
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
 try:
     from dashboard import make_server
     from as2_live import LEASE, LOWSTATE_MAX_AGE, MAX_AGE, LiveControl
-    from unitree_webrtc_sdk.core.runtime import background_loop
 except ModuleNotFoundError as exc:
     if exc.name not in {"unitree_webrtc_connect", "unitree_webrtc_sdk"}:
         raise
     raise unittest.SkipTest("Optional WebRTC packages not installed")
 
 
-class DashboardTest(unittest.TestCase):
+class DashboardTest(LoopbackCase):
     def setUp(self):
-        self.app = make_server(0, "192.168.1.96", "192.168.1.89")
-        self.addCleanup(self.app.server_close)
-        self.addCleanup(self.app.control.close)
-        self.addCleanup(self.app.session.close)
-        self.port = self.app.server_port
-        self.origin = f"http://127.0.0.1:{self.port}"
-        self.conn = Mock(ip="192.168.1.96", is_connected=True)
-        self.sport = Mock()
-        self.sport.Move.return_value = 0
+        self.conn = FakeAS2(threaded=False)
+        self.serve(make_server(0, self.conn.ip, self.conn.source))
+        self.sport = Mock(**{"Move.return_value": 0, "Euler.return_value": 0})
         self.control = LiveControl(self.conn, self.sport)
-        self.stop = self.control.stop_client = Mock()
-        self.stop.StopMove.return_value = 0
+        self.stop = self.control.stop_client = Mock(**{"StopMove.return_value": 0})
         self.app.session.control = self.control
-        self.bind_callbacks()
-        Thread(target=self.app.serve_forever, args=(0.02,), daemon=True).start()
-        self.addCleanup(self.app.shutdown)
         self.lease = ""
 
-    def bind_callbacks(self):
-        callbacks = dict(call.args for call in self.conn.subscribe.call_args_list)
-        self.callback = callbacks["rt/lf/sportmodestate"]
-        self.low_callback = callbacks["rt/lf/lowstate"]
+    @property
+    def callback(self):
+        return self.conn.callbacks["rt/lf/sportmodestate"]
+
+    @property
+    def low_callback(self):
+        return self.conn.callbacks["rt/lf/lowstate"]
 
     def frame(self, mode=3, progress=0, error=0):
         self.callback({"data": {"mode": mode, "progress": progress, "error_code": error}})
 
     def http(self, path, data=None, **extra):
-        conn = HTTPConnection("127.0.0.1", self.port, timeout=3)
-        headers = {"Origin": self.origin, "Content-Type": "application/json",
-                   "X-AS2-Lease": self.lease, "X-AS2-Time": str(round(time.time()*1000)), **extra}
-        conn.request("GET" if data is None else "POST", path,
-                     data if data is None or isinstance(data, bytes) else json.dumps(data), headers)
-        response = conn.getresponse()
-        result = response.read()
-        conn.close()
-        if response.getheader("Content-Type", "").startswith("application/json"):
-            result = json.loads(result)
-        return response.status, result
-
-    def request(self, path, data=None, *, expected=200, **headers):
-        code, body = self.http(path, data, **headers)
-        self.assertEqual(code, expected, (path, body))
-        return body
+        headers = {"X-AS2-Lease": self.lease, "X-AS2-Time": str(round(time.time()*1000)), **extra}
+        return super().http(path, data, **headers)
 
     def test_single_origin_sensor_boundary(self):
         for path in ("/sensors/start", "/sensors/rtc", "/sensors/slam"):
             self.request(path, {}, Origin="http://example.org", expected=403)
         self.request("/sensors/unknown", expected=404)
-        self.assertEqual(self.http("/rtc", Origin="http://example.org")[0], 403)
+        self.request("/rtc", Origin="http://example.org", expected=403)
         self.request("/sensors/slam", {"action":"unknown"}, expected=409)
         with patch("browser_rtc.network", return_value="wifi"):
             result = self.request("/sensors/slam", {"action":"status"})
@@ -198,12 +176,17 @@ class DashboardTest(unittest.TestCase):
         self.assertFalse(self.sport.mock_calls)
 
     def test_no_implicit_authority_or_replay(self):
+        self.assertFalse(self.live_status()["can_enable"])
         self.request("/live/enable", {}, expected=409)
         self.frame()
+        self.assertTrue(self.live_status()["can_enable"])
         self.request("/live/enable", {"seat_only": "false"}, expected=400)
         self.request("/live/enable", {}, Origin="http://other", expected=403)
         self.request("/live/api/command/stand-down", {}, expected=403)
         self.enable()
+        self.assertTrue(self.live_status()["can_steer"])
+        other = self.live_status(**{"X-AS2-Lease": "wrong"})
+        self.assertFalse(other["can_steer"] or other["can_enable"])
         self.request("/live/enable", {}, expected=409)
         self.request("/live/api/command/stand-down", {}, expected=409, **{"X-AS2-Time": "1"})
         self.request("/live/api/command/stand-down", {}, expected=403, **{"X-AS2-Lease": "wrong"})
@@ -211,6 +194,18 @@ class DashboardTest(unittest.TestCase):
         self.http("/live/disable", {})
         self.request("/live/api/command/stand-down", {}, expected=403)
         self.assertFalse(self.sport.mock_calls)
+
+    def check_euler(self, steps):
+        for n, (path, body, angles) in enumerate(steps, 1):
+            data = self.request(path, body)
+            self.assertTrue(data["acknowledged"])
+            self.assertFalse(data["confirmed"])
+            self.sport.Euler.assert_called_with(*angles)
+            self.assertEqual(self.sport.Euler.call_count, n)
+            self.frame(15)
+        self.sport.BalanceStand.assert_not_called()
+        self.sport.Move.assert_not_called()
+        self.sport.BodyPosition.assert_not_called()
 
     def test_attitude_presets_are_bounded_and_use_one_euler_per_change(self):
         self.enable()
@@ -221,18 +216,11 @@ class DashboardTest(unittest.TestCase):
         for angles in presets.values():
             self.assertEqual(angles[0], 0)
             self.assertTrue(set(angles) <= {-.08, 0, .08})
-        self.sport.Euler.return_value = 0
-        for name, expected in (("pitch-up+yaw-right", (0, -.08, -.08)),
-                               ("yaw-right", (0, 0, -.08)), ("euler-neutral", (0, 0, 0))):
-            result = self.request(path + name, {})
-            self.assertTrue(result["acknowledged"])
-            self.assertFalse(result["confirmed"])
-            self.sport.Euler.assert_called_with(*expected)
-            self.frame(15)
-        self.assertEqual(self.sport.Euler.call_count, 3)
-        self.sport.BalanceStand.assert_not_called()
-        self.sport.Move.assert_not_called()
-        self.sport.BodyPosition.assert_not_called()
+        self.check_euler([
+            (path + "pitch-up+yaw-right", {}, (0, -.08, -.08)),
+            (path + "yaw-right", {}, (0, 0, -.08)),
+            (path + "euler-neutral", {}, (0, 0, 0)),
+        ])
 
     def test_continuous_attitude_levels_are_absolute_and_bounded(self):
         page = self.request("/real").decode()
@@ -245,17 +233,12 @@ class DashboardTest(unittest.TestCase):
         for key in configs:
             self.assertIn(f'id="pose-{key}"', page)
         self.enable()
-        self.sport.Euler.return_value = 0
         levels = [(-1, 0), (-2, 1), (-8, 8), (0, 8), (8, -8), (-12, 12), (-16, 16), (16, -16), (0, 0)]
-        for pitch, yaw in levels:
-            data = self.request("/live/attitude", {"pitch": pitch, "yaw": yaw})
-            self.assertTrue(data["acknowledged"])
-            self.assertFalse(data["confirmed"])
-            self.sport.Euler.assert_called_with(0, pitch/100, yaw/100)
-            self.frame(15)
-        self.assertEqual(self.sport.Euler.call_count, len(levels))
-        self.sport.Move.assert_not_called()
-        self.sport.BalanceStand.assert_not_called()
+        self.check_euler(("/live/attitude", dict(pitch=p, yaw=y), (0, p/100, y/100)) for p, y in levels)
+
+    def reject_stale(self, path, body):
+        self.request(path, body, expected=403, **{"X-AS2-Input-Epoch": "9"})
+        self.request(path, body, expected=409, **{"X-AS2-Time": "0"})
 
     def test_continuous_attitude_rejects_untrusted_levels_and_expired_control(self):
         path = "/live/attitude"
@@ -265,8 +248,7 @@ class DashboardTest(unittest.TestCase):
         for bad in ([], {}, {"pitch": 0}, dict(valid, roll=0), dict(valid, yaw=17),
                     dict(valid, pitch=-17), dict(valid, yaw=True), dict(valid, yaw=0.5)):
             self.request(path, bad, expected=400)
-        self.request(path, valid, expected=403, **{"X-AS2-Input-Epoch": "5"})
-        self.request(path, valid, expected=409, **{"X-AS2-Time": "0"})
+        self.reject_stale(path, valid)
         self.frame(23)
         self.request(path, valid, expected=409)
         self.frame(15, progress=1)
@@ -282,8 +264,7 @@ class DashboardTest(unittest.TestCase):
         for bad in ("roll-right+roll-left", "pitch-up+pitch-up", "yaw-left+forward", "roll-left+raise-body"):
             self.request(path + bad, {}, expected=404)
         combo = path + "pitch-down+yaw-left"
-        self.request(combo, {}, expected=403, **{"X-AS2-Input-Epoch":"123"})
-        self.request(combo, {}, expected=409, **{"X-AS2-Time":"0"})
+        self.reject_stale(combo, {})
         self.frame(13)
         self.request(combo, {}, expected=409)
         self.request(path + "euler-neutral", {}, expected=409)
@@ -309,15 +290,12 @@ class DashboardTest(unittest.TestCase):
 
     def shortcut(self, method, data=None, *, expected=200, **headers):
         headers.setdefault("X-AS2-Confirm", method)
-        if isinstance(data, bytes):
-            headers["Content-Type"] = "application/octet-stream"
         payload = {} if data is None else data
         return self.request("/live/api/shortcut/" + method, payload, expected=expected, **headers)
 
     def test_keyboard_covers_as2_sdk_and_dispatches_real_serializers(self):
         from as2_shortcuts import KEYS, is_sport
-        from as2_webrtc import SportClient, AudioClient
-        from tests.test_as2_sdk import SPORT, AUDIO, FakeConnection
+        from as2_webrtc import AudioClient
         from unitree_webrtc_sdk.r1.audio import r1_audio_api
         methods = {a.method for a in self.control.actions.values()} | {"Move", "StopMove"}
         sport = {m for m in KEYS if is_sport(m)}
@@ -331,10 +309,9 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual(set(KEYS) - sport, set(voice))
         self.assertTrue({v for k, v in vars(r1_audio_api).items() if k.startswith("ROBOT_API_ID_AUDIO_")}
                         <= set(voice.values()))
-        conn = FakeConnection()
-        self.control.key_sport = SportClient(conn)
+        conn = FakeAS2()
+        self.control.key_sport = conn.sport_client()
         self.control.audio = AudioClient(conn)
-        self.control.key_sport.Init()
         self.control.audio.Init()
         self.enable()
         params = {
@@ -351,11 +328,8 @@ class DashboardTest(unittest.TestCase):
                 if method == "PlayStream":
                     self.assertFalse(conn.sent)
                     continue
-                topic, packet = conn.sent.pop()
-                self.assertEqual(topic, "rt/api/sport/request" if method in sport else "rt/api/voice/request")
-                self.assertEqual(packet["header"]["identity"]["api_id"],
-                                 SPORT[method][0] if method in sport else voice[method])
-                value = json.loads(packet["parameter"])
+                value = (conn.parameters(self, SPORT[method][0]) if method in sport
+                         else conn.parameters(self, voice[method], "voice"))
                 if kind == "stance":
                     self.assertEqual(value, {"data": 1})
                     self.frame(modes[0])
@@ -467,8 +441,7 @@ class DashboardTest(unittest.TestCase):
         self.frame(23)
         key = self.control.snapshot(self.lease)["escape"]
         self.request("/live/escape", key, expected=403, **{"X-AS2-Lease": "other"})
-        self.request("/live/escape", key, expected=403, **{"X-AS2-Input-Epoch": "2"})
-        self.request("/live/escape", key, expected=409, **{"X-AS2-Time": "1"})
+        self.reject_stale("/live/escape", key)
         self.request("/live/escape", {"mode":23}, expected=400)
         self.frame(6)
         self.frame(23)
@@ -663,17 +636,17 @@ class DashboardTest(unittest.TestCase):
         control = self.control
         self.enable()
         self.low_callback({"data": {"motor_state": [{"q": 0}]}})
+        late_frame = self.low_callback
         with patch.object(control.low_sub, "Close", wraps=control.low_sub.Close) as pause, \
              patch.object(control.sub, "Close") as sport_close:
             for i in range(2):
                 control.preview_budget.last_sport = time.monotonic() - 1
                 self.frame()
-                control._sample_link(time.monotonic())
                 self.assertEqual(control.low_paused, bool(i))
             control._sample_link(time.monotonic())
             pause.assert_called_once()
             sport_close.assert_not_called()
-        self.low_callback({"data": {"motor_state": [{"q": 1}]}})
+        late_frame({"data": {"motor_state": [{"q": 1}]}})
         status = control.snapshot(self.lease)
         self.assertTrue(status["armed"])
         self.assertTrue(status["lowstate"]["paused"])
@@ -690,10 +663,9 @@ class DashboardTest(unittest.TestCase):
         control._sample_link(now)
         self.assertFalse(control.low_paused)
         self.assertFalse(control.snapshot()["lowstate"]["fresh"])
-        self.bind_callbacks()
         self.low_callback({"data": {"motor_state": [{"q": 1}]}})
         self.assertEqual(control.snapshot()["lowstate"]["joint_positions"], 1)
-        self.assertEqual(self.conn.subscribe.call_count, 3)
+        self.assertEqual(set(self.conn.callbacks), {"rt/lf/lowstate", "rt/lf/sportmodestate"})
         self.assertFalse(self.sport.mock_calls)
 
     def test_lowstate_counts_only_numeric_joint_fields_and_filters_zero_quaternion(self):
@@ -703,7 +675,7 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual(low["joint_positions"], 1)
         self.assertIsNone(low["rpy_deg"])
         self.app.session.close()
-        self.assertEqual(self.conn.subscribe.return_value.call_count, 2)
+        self.assertFalse(self.conn.callbacks)
 
     def test_zero_sensor_frame_retains_fsm_and_pauses_without_releasing_owner(self):
         self.enable()
@@ -805,22 +777,11 @@ class DashboardTest(unittest.TestCase):
         self.stop.StopMove.assert_called_once()
 
     def test_move_on_actual_sdk_event_loop_does_not_replay_delayed_ticks(self):
-        import asyncio
-        from as2_webrtc import SportClient
-        from tests.test_as2_sdk import FakeConnection
-
-        sent, stalled, resume = Event(), Event(), Event()
-        class Transport(FakeConnection):
-            def publish_request_noreply(self, topic, packet):
-                self.on_loop = asyncio.get_running_loop() is self.loop
-                super().publish_request_noreply(topic, packet)
-                sent.set()
-
-        transport = Transport()
+        stalled, resume = Event(), Event()
+        transport = FakeAS2()
         control = self.control
         control._move_loop = transport.loop
-        control.sport = SportClient(transport)
-        control.sport.Init()
+        control.sport = transport.sport_client()
         self.enable()
         token = "event-loop-test"
         transport.loop.call_soon_threadsafe(lambda: (stalled.set(), resume.wait(2)))
@@ -829,16 +790,14 @@ class DashboardTest(unittest.TestCase):
             self.jog_forward("start", token)
             time.sleep(.11)
             self.request("/live/steer", dict(token=token, revision=1, direction="right"))
-            self.assertFalse(sent.is_set())
+            self.assertFalse(transport.published.is_set())
         finally:
             resume.set()
-        self.assertTrue(sent.wait(.3))
+        self.assertTrue(transport.published.wait(.3))
         self.jog_forward("stop", token)
         self.assertTrue(transport.on_loop)
-        for topic, packet in transport.sent:
-            self.assertEqual(topic, "rt/api/sport/request")
-            self.assertEqual(packet["header"]["identity"]["api_id"], 1008)
-            self.assertEqual(json.loads(packet["parameter"]), {"x": 0, "y": -.08, "z": 0})
+        while transport.sent:
+            self.assertEqual(transport.parameters(self, 1008), {"x": 0, "y": -.08, "z": 0})
         self.assertGreaterEqual(control.snapshot()["timing"]["move_merged"], 1)
 
     def test_stale_sport_feedback_cancels_callback_already_in_sdk_loop(self):
@@ -923,8 +882,7 @@ class DashboardTest(unittest.TestCase):
         self.request("/live/steer", data, expected=403)
         self.jog_forward("start", data["token"])
         self.request("/live/steer", data, expected=403, **{"X-AS2-Lease":"other"})
-        self.request("/live/steer", data, expected=403, **{"X-AS2-Input-Epoch":"9"})
-        self.request("/live/steer", data, expected=409, **{"X-AS2-Time":"0"})
+        self.reject_stale("/live/steer", data)
         self.request("/live/steer", dict(data, token="other-key"), expected=409)
         self.request("/live/steer", dict(data, direction="stand-up"), expected=409)
         self.request("/live/steer", dict(data, revision=True), expected=400)
@@ -1127,25 +1085,20 @@ class DashboardTest(unittest.TestCase):
 
     def test_stop_bypasses_busy_sport_client(self):
         import asyncio
-        from as2_webrtc import SportClient
-        from tests.test_as2_sdk import FakeConnection
-
         entered, release = Event(), Event()
-        packets = []
-        class DelayedTransport(FakeConnection):
+
+        class DelayedTransport(FakeAS2):
             async def request(self, topic, packet, timeout):
-                identity = packet["header"]["identity"]
-                packets.append((identity, timeout))
-                if identity["api_id"] != 1003:
+                result = await super().request(topic, packet, timeout)
+                if packet["header"]["identity"]["api_id"] != 1003:
                     entered.set()
-                    await asyncio.wait_for(asyncio.to_thread(release.wait, 2), 2.5)
-                return await super().request(topic, packet, timeout)
+                    await asyncio.to_thread(release.wait, 2)
+                return result
 
         transport = DelayedTransport()
-        self.control._client = SportClient(transport)
-        self.control.stop_client = SportClient(transport)
-        self.control._client.Init()
-        self.control.stop_client.Init()
+        packets = transport.calls
+        self.control._client = transport.sport_client()
+        self.control.stop_client = transport.sport_client()
         self.enable()
         response = []
         busy = Thread(target=lambda: response.append(self.http("/live/api/command/speed-low", {})))
@@ -1206,25 +1159,18 @@ class DashboardTest(unittest.TestCase):
     @patch("as2_live.service_summary", return_value="ai_sport 运行中")
     def test_attitude_from_http_through_real_sdk_serialization(self, summary):
         self.app.session.close()
-        self.conn.loop = background_loop()
-        self.conn.next_request_id.return_value = 42
-        self.conn.request = AsyncMock(return_value={"data": {"header": {
-            "identity": {"id": 42, "api_id": 1007}, "status": {"code": 0}}}})
+        self.conn = FakeAS2()
         with patch("webrtc_server.VideoClient"), patch("as2_live.SportClient") as diagnostic:
             diagnostic.return_value.GetState.return_value = (3104, None)
             self.app.session.attach(self.conn)
-            self.bind_callbacks()
             self.enable()
-            self.conn.request.assert_not_called()
+            self.assertFalse(self.conn.sent)
             result = self.request("/live/attitude", {"pitch": -2, "yaw": 5})
             self.assertFalse(result["confirmed"])
-            self.conn.request.assert_awaited_once()
-            topic, packet, timeout = self.conn.request.await_args.args
-            self.assertEqual(topic, "rt/api/sport/request")
-            self.assertEqual(packet["header"]["identity"]["api_id"], 1007)
-            self.assertEqual(json.loads(packet["parameter"]), {"x": 0, "y": -.02, "z": .05})
-            self.assertAlmostEqual(timeout, MAX_AGE)
-            self.conn.publish_request_noreply.assert_not_called()
+            self.assertEqual(self.conn.parameters(self, 1007), {"x": 0, "y": -.02, "z": .05})
+            self.assertFalse(self.conn.sent)
+            self.assertEqual(len(self.conn.calls), 1)
+            self.assertAlmostEqual(self.conn.calls[0][1], MAX_AGE)
 
     def test_browser_session_single_owner_and_cleanup(self):
         from simple_websocket import Client
