@@ -4,8 +4,10 @@ import re
 import sys
 import time
 import unittest
-from unittest.mock import patch
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 try:
@@ -14,6 +16,8 @@ try:
 except importlib.metadata.PackageNotFoundError:
     raise unittest.SkipTest("Use the dedicated DDS 3.10 environment")
 sys.path.insert(0, str(ROOT / "web"))
+import numpy as np
+from rosbags.rosbag2 import Reader, Writer
 from sensors.collector import CdrSource, NORMAL, locators
 from sensors.console import Center, topic_rows
 from sensors.quality import Metric, validity
@@ -55,7 +59,6 @@ class SensorTests(unittest.TestCase):
         self.assertEqual(source.metrics[topic].bad, 0)
 
     def test_topic_metadata_preserves_transport_specific_visibility(self):
-        from types import SimpleNamespace
         from sensors.adapters import RTCSource, VIDEO_KEY
         from sensors.collector import Capture
         from sensors.schema import name
@@ -84,7 +87,6 @@ class SensorTests(unittest.TestCase):
 
     def test_reference_map_checks_digest_and_xyz_layout(self):
         import hashlib
-        from tempfile import TemporaryDirectory
         from sensors.local_map import encode_map, read_reference_map
 
         with TemporaryDirectory() as directory:
@@ -134,7 +136,6 @@ class SensorTests(unittest.TestCase):
             self.assertEqual(center.bridge_lowstate(), {})
 
     def test_local_registration_and_wrong_map(self):
-        import numpy as np
         from sensors.local_map import build
         cloud = np.random.default_rng(1).uniform(-1, 1, (1200, 3))
         model, poses = build([(1, cloud), (2, cloud), (3, cloud - [.02, 0, 0])], 2)
@@ -157,10 +158,7 @@ class SensorTests(unittest.TestCase):
             aligned_window({"cloud": {"frames": frames}, "issues": [{"reasons": ["device_gap"]}]})
 
     def test_lio_cdr_export_and_incomplete_rejection(self):
-        import tempfile
-        import numpy as np
         import struct
-        from rosbags.rosbag2 import Reader, Writer
         from sensors.lio import PAIR, CLOUD_TOPIC, IMU_TOPIC, prepare, scan_layout
         T = ROS.types
         xyz = T["geometry_msgs/msg/Vector3"](0., 0., 0.)
@@ -168,7 +166,7 @@ class SensorTests(unittest.TestCase):
         field = T["sensor_msgs/msg/PointField"]
         fields = [field(n, i*4, 7, 1) for i, n in enumerate(("x", "y", "z", "intensity"))]
         fields += [field("ring", 16, 4, 1), field("timestamp", 18, 8, 1)]
-        with tempfile.TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp:
             for missing in (True, False):
                 src = Path(tmp) / ("src" + str(missing))
                 dst = Path(tmp) / "dst"
@@ -209,12 +207,8 @@ class SensorTests(unittest.TestCase):
                         scan_layout(cloud)
 
     def test_segments_keep_boundaries_and_detect_corruption(self):
-        import tempfile
-        from unittest.mock import patch
-        from types import SimpleNamespace
-        from rosbags.rosbag2 import Writer
         from sensors.segments import split, verify
-        with tempfile.TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp:
             src = Path(tmp) / "src"
             dst = Path(tmp) / "parts"
             with Writer(src, version=8) as w:
@@ -239,15 +233,13 @@ class SensorTests(unittest.TestCase):
 
     def test_local_replay_rejects_paths(self):
         for name in ("", "..", "../as2-20261212T140421-856784Z", "as2-local.db3"):
-            with self.assertRaises(ValueError):
-                recording(name)
-            with self.assertRaises(ValueError):
-                preview_cloud(name)
+            for read in (recording, preview_cloud):
+                with self.subTest(name=name, reader=read.__name__), self.assertRaises(ValueError):
+                    read(name)
 
     def test_library_preview_reads_only_first_cloud(self):
         import sqlite3
         from contextlib import closing
-        from tempfile import TemporaryDirectory
         from sensors.schema import ros_name
 
         name = "as2-20261212T140421-856784Z"
@@ -275,7 +267,6 @@ class SensorTests(unittest.TestCase):
             self.assertCountEqual(before, folder.iterdir())
 
     def test_local_replay_timeline(self):
-        from rosbags.rosbag2 import Reader
         from sensors.collector import LASER_IMU
 
         for file in DATA.glob("as2-*/*.db3"):
@@ -332,10 +323,9 @@ class SensorTests(unittest.TestCase):
         self.assertFalse(any("cmd" in k or "/api/" in k for k in ROBOT))
 
     def test_safe_interface(self):
-        with self.assertRaises(ValueError):
-            config("127.0.0.1", "peer", [])
-        with self.assertRaises(ValueError):
-            config("127.0.0.1", "peer", ["1.1.1.1"])
+        for peers in ([], ["1.1.1.1"]):
+            with self.subTest(peers=peers), self.assertRaises(ValueError):
+                config("127.0.0.1", "peer", peers)
         self.assertEqual(
             locators("udp/192.168.123.161:41235@3 udp/192.168.123.22:555@3"), ["192.168.123.161:41235"]
         )
