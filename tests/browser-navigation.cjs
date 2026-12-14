@@ -2,7 +2,7 @@ const assert = require('node:assert/strict')
 const offlineBrowser = require('./offline-browser.cjs')
 
 offlineBrowser({
-  port: process.env.NAV_PORT || 8766,
+  port: process.env.NAV_PORT || 8765,
   viewport: {width:1440, height:930}, timeout: 13000, args: ['--disable-accelerated-2d-canvas'],
   allow: (method, path) => method !== 'POST' || path === '/api/control'
 }, async (page, url) => {
@@ -14,7 +14,8 @@ offlineBrowser({
     if(last&&now-last>600)console.log('watch gap ms',now-last)
     last=now
   })
-  await page.goto(url+(process.env.NAV_PATH||'/'))
+  await page.goto(url+(process.env.NAV_PATH||'/lab'))
+  await page.locator('main[data-v-app]').waitFor()
   assert.equal(await page.locator('#lease,#owner,#identity,#handoff,#acquire,#other').count(),0)
   assert.ok(await page.locator('#scrub').isHidden())
   await page.waitForFunction(()=>!document.querySelector('#space').disabled)

@@ -2,7 +2,8 @@
 import argparse
 from html import escape
 from as2_shortcuts import KEYS
-from as2_platform import NAV_FILES, SENSORS, SENSOR_FILES, sensor_view, WORKSPACE, assets, SENSOR_READS, SENSOR_WRITES, navigation, recent_recordings
+from as2_platform import (SENSORS, SENSOR_FILES, SENSOR_READS, SENSOR_WRITES, WORKSPACE,
+                          assets, model, navigation, recent_recordings, sensor_view)
 from as2_snapshots import body_snapshots
 from ipaddress import IPv4Address
 import json
@@ -14,8 +15,8 @@ from as2_control import DRIVE_SPEEDS, POSE_PROFILES, Control
 from as2_demo import SimulatedSport, sample_cloud
 from simulation.manager import Simulation
 import robot_state
-from local_http import CONNECTION_HEADERS, loopback, json_body, result, cloud
-from navigation import Console
+from local_http import LocalServer, CONNECTION_HEADERS, loopback, json_body, result, cloud
+from lab.mission import MissionRunner
 from as2_page import (control_page, ASSETS, CAMERA_PAGE, PAGE_HEADERS, JAVASCRIPT, PAGE, POINTCLOUD_PAGE,
                       POINTCLOUD_VIEWER, WEB_DIR)
 from server import dispatch_control, TOKEN
@@ -27,10 +28,9 @@ STATIC = {
     **ASSETS, **WORKSPACE,
     **{SENSORS + path: file for path, file in SENSOR_FILES.items()},
     "/as2/rig.json": (WORKSPACE["/as2/rig.json"][0], "application/json"),
-    **assets(WEB_DIR, "dashboard.css rtc.js live.js shortcuts.js drive.css drive.js drive-twin.js "
+    **assets(WEB_DIR, "dashboard.css rtc.js webrtc.js webrtc.css live.js shortcuts.js drive.css drive.js drive-twin.js "
                       "drive-sticks.js physics.js physics.css overview.js"),
-    **assets(WEB_DIR / "navigation", NAV_FILES, "/nav/"),
-    "/lab.js": ("lab/ui.js", JAVASCRIPT),
+    **assets(WEB_DIR / "navigation", "app.js map.js world.js gait.js teleop.js style.css", "/nav/"),
 }
 
 
@@ -51,7 +51,7 @@ def page(path, default_ip, source, *, physics=False):
     elif path == "/lab" or (path == "/simulation" and not physics):
         path = "/simulation"
         title, kind = "仿真实验", "navigation"
-        assets = '<link rel="stylesheet" href="/nav/style.css"><script type="module" src="/lab.js"></script>'
+        assets = '<link rel="stylesheet" href="/nav/style.css"><script type="module" src="/nav/app.js"></script>'
         content = load("lab/index.html")
         actions = '<button id="power" class="subtle" hidden>结束仿真</button>'
     elif path == "/simulation" and physics:
@@ -64,6 +64,15 @@ def page(path, default_ip, source, *, physics=False):
         title = "点云示例"
         actions = '<a class="primary-action" href="/simulation">返回仿真实验</a>'
         content = f'<iframe class="pointcloud-viewer" src="{POINTCLOUD_VIEWER}" title="静态示例点云"></iframe>'
+    elif path == "/diagnostics":
+        from webrtc_server import SERIAL
+        title, kind = "WebRTC 只读诊断", "diagnostics"
+        sn = os.getenv("UNITREE_SERIAL_NUMBER", "")
+        interface = os.getenv("UNITREE_DISCOVERY_IP", source)
+        content = load("webrtc.html").format(sn=sn if SERIAL.fullmatch(sn) else "",
+                                             source=escape(interface))
+        assets += ('<link rel="stylesheet" href="/webrtc.css">'
+                   '<script defer src="/rtc.js"></script><script defer src="/webrtc.js"></script>')
     elif path == "/real":
         title, kind = "真机控制", "driving"
         content = control_page(ip=escape(default_ip), source=escape(source),
@@ -77,6 +86,32 @@ def page(path, default_ip, source, *, physics=False):
         raise ValueError(f"Unknown dashboard page: {path}")
     return load("platform.html").format(title=title, kind=kind, nav=navigation(path),
                                         actions=actions, assets=assets, content=content).encode()
+
+
+def navigation_post(request):
+    try:
+        data = json_body(request)
+        if not isinstance(data, dict) or not isinstance(data.get("op"), str):
+            raise ValueError
+        response = request.app.state.server.navigation.request(data)
+    except (ValueError, TimeoutError, RecursionError):
+        return JSONResponse({"error": "导航参数无效"}, 400)
+    except OSError:
+        return JSONResponse({"error": "无法启动仿真，请检查 WSL"}, 503)
+    return result(response)
+
+
+def navigation_resource(request):
+    try:
+        if request.url.path == "/api/replay":
+            return JSONResponse(request.app.state.server.navigation.artifact("demo.json"))
+        return Response(model(), media_type="application/octet-stream")
+    except (ValueError, OSError, KeyError):
+        return JSONResponse({"error": "本地资源不可用"}, 404)
+
+
+def navigation_state(request):
+    return JSONResponse(request.app.state.server.navigation.snapshot(request.headers.get("X-Simulation-Watch")))
 
 
 def live_observation(control):
@@ -106,7 +141,7 @@ def workspace(request):
                  '<iframe data-workbench title="AS2"></iframe>')
         return HTMLResponse(shell)
     headers = {}
-    if dest == "iframe":
+    if dest == "iframe" and path != "/diagnostics":
         headers = {k: v.replace("frame-ancestors 'none'", "frame-ancestors 'self'") for k, v in PAGE_HEADERS.items()}
     server = request.app.state.server
     physics = parse_qs(request.url.query).get("mode") == ["mujoco"]
@@ -241,18 +276,22 @@ def live_command(request):
         request_lease.reset(marker)
 
 
-class Dashboard(Console):
+class Dashboard(LocalServer):
     sensor_port = 8780
 
     def configure(self, ip, source):
         from as2_live import LiveSession
-        from webrtc_server import close_session
+        from webrtc_server import Session, close_session
 
-        super().configure()
+        self.navigation = MissionRunner()
+        self.cleanup.callback(self.navigation.shutdown)
         self.default_ip, self.source = ip, source
         self.simulation = Simulation()
         self.cleanup.callback(self.simulation.close)
         self.session = LiveSession()
+        # One connection reservation across the read-only and control sessions.
+        self.diagnostics = Session(self.session.lock)
+        self.cleanup.callback(close_session, self.diagnostics)
         self.cleanup.callback(close_session, self.session)
         self.control = Control("demo", lambda _: SimulatedSport())
         self.cleanup.callback(self.control.close)
@@ -262,16 +301,21 @@ class Dashboard(Console):
 def make_server(port, ip="", source=""):
     from webrtc_server import connection_routes
 
-    pages = ("/", "/simulation", "/lab", PAGE, "/real", POINTCLOUD_PAGE)
+    pages = ("/", "/simulation", "/lab", PAGE, "/real", "/diagnostics", POINTCLOUD_PAGE)
     routes = [
         *(Route(path, workspace) for path in pages),
         Route(SENSORS, lambda _: RedirectResponse(SENSORS + "/", 302)),
         Route(CAMERA_PAGE, lambda _: RedirectResponse("/real#live-camera", 302)),
-        *(Route(path, lambda _: RedirectResponse(SENSORS + "/?replay=latest#map", 302)) for path in ("/walk", "/walk/")),
+        *(Route(path, lambda _: RedirectResponse(SENSORS + "/?replay=latest#map/walk", 302)) for path in ("/walk", "/walk/")),
         Route(POINTCLOUD_VIEWER, viewer),
         Route("/viewer.js", viewer_script),
         Route("/cloud", lambda r: cloud(r, r.app.state.server.sample, "demo/stairs", "demo", 1, '"demo"')),
         Route("/favicon.ico", lambda _: Response(status_code=204, media_type="image/x-icon")),
+        Route("/navigation", lambda _: RedirectResponse("/lab", 302)),
+        Route("/api/state", navigation_state),
+        Route("/api/replay", navigation_resource),
+        Route("/as2/model.bin", navigation_resource),
+        Route("/api/control", navigation_post, methods=["POST"]),
         Route("/api/status", lambda r: result(r.app.state.server.control.status())),
         Route("/api/overview", lambda _: JSONResponse(dict(recordings=recent_recordings(), sensors=SENSORS))),
         Route("/api/overview/live", lambda r: JSONResponse(live_observation(r.app.state.server.session.control))),

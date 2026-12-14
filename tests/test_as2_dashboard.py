@@ -80,7 +80,7 @@ class DashboardTest(LoopbackCase):
             "/": "twin recentList",
             "/real": ("live drive-stage stick-toggle rig-view sdk-panel camera-frame device-controls "
                       "sport-rate low-rate joint-count sport-interruptions"),
-            "/simulation": "device-controls launch capture replay plan go cancel map world showLaser showCloud",
+            "/simulation": "device-controls launch capture replay plan go cancel map world space showLaser showCloud",
             "/simulation?mode=mujoco": "robot trace jointFeedback viewpoint markers",
             "/sensors/": "browserLink source connect record finish recTopics inspector cloud video twin",
             "/sensors/?replay=latest": ("showMap showRecording libraryTemplate playbackTemplate "
@@ -118,6 +118,9 @@ class DashboardTest(LoopbackCase):
                 self.assertEqual(ops, set("start resume slow pause step reset stop".split()))
             else:
                 self.assertNotIn('data-op=', html)
+                for name in ("lease", "owner", "handoff", "identity", "acquire", "release", "other"):
+                    self.assertNotIn(f'id="{name}"', html)
+                self.assertNotIn("合成地图", html)
                 self.assertEqual(set(re.findall('data-key="([^"]+)"', html)), set("QWEASD"))
 
     def test_pages_and_strict_simulation_separation(self):
@@ -125,7 +128,7 @@ class DashboardTest(LoopbackCase):
                      "/pointcloud/viewer", "/assets/as2.js", "/viewer.js", "/cloud", "/drive.css",
                      "/drive.js", "/drive-twin.js", "/drive-sticks.js", "/workspace.css", "/workspace.js"):
             self.request(path)
-        for path in ("/walk", "/camera"):
+        for path in ("/walk", "/navigation", "/camera"):
             self.request(path, expected=302)
         self.enable()
         self.assert_control_boundary()
@@ -170,7 +173,9 @@ class DashboardTest(LoopbackCase):
             self.request(route, expected=404)
         self.request("/api/lab", {"op":"join"}, expected=404)
         self.request("/api/control", {"op":"launch"}, Origin="http://other", expected=403)
+        self.request("/live/enable", b"", Origin="", expected=403)
         self.assertFalse(self.request("/api/state")["active"])
+        self.assertIsNone(self.app.navigation.worker)
         self.assertFalse(self.sport.mock_calls)
 
     def test_no_implicit_authority_or_replay(self):
@@ -1108,6 +1113,26 @@ class DashboardTest(LoopbackCase):
             self.assertEqual(len(self.conn.calls), 1)
             self.assertAlmostEqual(self.conn.calls[0][1], MAX_AGE)
 
+    def test_readonly_diagnostics_are_isolated(self):
+        from websockets.sync.client import connect
+        self.app.session.close()
+        self.assertIn(b'id="diagnostics"', self.request("/diagnostics"))
+        url = self.origin.replace("http:", "ws:")
+        with patch("browser_rtc.answer", return_value=dict(ip=self.conn.ip, answer={})):
+            with connect(url + "/diagnostics/rtc", origin=self.origin, proxy=None) as ws:
+                ws.send("{}")
+                self.assertIn("answer", json.loads(ws.recv(2)))
+                ws.send('{"validated":true}')
+                self.assertTrue(json.loads(ws.recv(2))["connected"])
+                self.assertFalse(self.live_status()["connected"])
+                self.request("/live/enable", {}, expected=409)
+                with connect(url + "/rtc", origin=self.origin, proxy=None) as other:
+                    self.assertIn("error", json.loads(other.recv(2)))
+                self.request("/disconnect", {})
+                with patch.object(self.app.diagnostics.camera, "frame", return_value=b"jpeg"):
+                    self.assertEqual(self.request("/diagnostics/snapshot", {}), b"jpeg")
+                self.assertFalse(self.request("/diagnostics/disconnect", {})["connected"])
+
     def test_browser_session_single_owner_and_cleanup(self):
         from websockets.exceptions import InvalidStatus
         from websockets.sync.client import connect
@@ -1125,6 +1150,7 @@ class DashboardTest(LoopbackCase):
                 ws.send('{"validated":true}')
                 self.assertTrue(json.loads(ws.recv(2))["connected"])
                 self.assertFalse(self.live_status()["armed"])
+                self.request("/diagnostics/disconnect", {})
                 with connect(url, origin=self.origin, proxy=None) as second:
                     self.assertIn("error", json.loads(second.recv(2)))
                 self.assertTrue(self.live_status()["connected"])

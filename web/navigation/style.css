@@ -1,6 +1,7 @@
 :root{--ink:#10233f;--muted:#60728b;--edge:#dfe7f0;--brand:#245ace;--pad:18px;--side:330px;font:14px/1.5 "Segoe UI","Microsoft YaHei",sans-serif;color:var(--ink);background:#fff;font-variant-numeric:tabular-nums}
 *{box-sizing:border-box}
 body,h1,p{margin:0}
+.navigation main:not([data-v-app]){visibility:hidden}
 button,input,select{font:inherit;color:inherit;min-width:0;background:#fff;border-radius:7px;border:1px solid #d4dfec;padding:6px 10px}
 button,select{cursor:pointer}
 button{display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;font-size:13px;font-weight:500}
@@ -172,19 +173,4 @@ button.primary:hover:enabled{color:white;background:#174aba}
   .simActions{order:4;flex-basis:100%}
   .simActions button{flex:1}
   .feedback{bottom:50px;top:auto;width:calc(100% - 2 * var(--pad))}
-}
-/* Standalone Nav2 console shares the experiment markup without the platform shell. */
-.standalone :is(header,.brand,.simModes,.ws-switch,.ws-switch a,.sample-link){display:flex;align-items:center;gap:8px}
-.standalone :is(header,.simModes){padding:9px var(--pad);border-bottom:1px solid var(--edge);flex-wrap:wrap}
-.standalone h1,.standalone .brand{font-size:18px;font-weight:600}
-.standalone .brand svg{width:28px;color:var(--brand)}
-.standalone a{text-decoration:none;color:var(--muted)}
-.standalone .ws-switch{padding:3px;background:#edf2f8;border-radius:8px;gap:2px}
-.standalone .ws-switch :is(a,button){background:transparent;border:0;padding:6px 10px;font-size:13px;color:var(--muted)}
-.standalone .ws-switch [aria-pressed=true]{background:white;color:var(--brand)}
-.standalone a svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.7}
-@media(max-width:540px){
-  .standalone{--pad:9px}
-  .standalone .mode,.standalone .ws-switch svg{display:none}
-  .standalone .ws-switch :is(a,button){font-size:12px;padding-inline:6px}
 }

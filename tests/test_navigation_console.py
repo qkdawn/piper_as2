@@ -3,15 +3,14 @@ import sys
 import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from tests.as2_fixture import LoopbackCase
+import unittest
 from unittest.mock import Mock
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"web"))
-from navigation import Console
 from lab.mission import MissionRunner
 
 
-class NavigationTests(LoopbackCase):
+class NavigationTests(unittest.TestCase):
     def test_outdated_page_does_not_start_a_simulation(self):
         with TemporaryDirectory() as folder:
             runner=MissionRunner(Path(folder))
@@ -20,16 +19,6 @@ class NavigationTests(LoopbackCase):
             self.assertIn("刷新页面",reply["error"])
             self.assertIsNone(runner.worker)
             self.assertEqual(runner.revision,0)
-
-    def test_navigation_page_has_no_manual_lease_panel(self):
-        self.serve(Console(0))
-        html = self.request("/").decode()
-        for name in ("go", "plan", "replay", "map", "space"):
-            self.assertIn(f'id="{name}"', html)
-        for name in ("lease", "owner", "handoff", "identity", "acquire", "release", "other"):
-            self.assertNotIn(f'id="{name}"', html)
-        self.assertNotIn("合成地图", html)
-        self.assertIsNone(self.app.navigation.worker)
 
     def test_manual_takeover_is_local_and_versioned(self):
         with TemporaryDirectory() as folder:
@@ -87,9 +76,3 @@ class NavigationTests(LoopbackCase):
             runner.worker.stdin.write.reset_mock()
             runner.snapshot(data["watch"])
             runner.worker.stdin.write.assert_not_called()
-
-    def test_loopback_only(self):
-        self.serve(Console(0))
-        self.request("/api/control", b"", Origin="https://example.org", expected=403)
-        self.request("/live/enable", b"", Origin="", expected=403)
-        self.assertIsNone(self.app.navigation.worker)

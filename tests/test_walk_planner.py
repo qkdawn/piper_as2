@@ -35,8 +35,16 @@ class OfflineMapTest(unittest.TestCase):
             walk.read_map(self.root)
 
     def test_allowlist(self):
-        self.assertEqual(walk.asset("/walk/../dashboard.py")[0], 404)
-        self.assertEqual(walk.asset("/walk")[0], 200)
+        for name in ("", "index.html", "data.js", "../dashboard.py"):
+            self.assertEqual(walk.asset("/walk/" + name)[0], 404)
+        self.assertEqual(walk.asset("/walk/style.css")[0], 200)
+
+    def test_export_embeds_assets_and_map(self):
+        path = self.root / "preview.html"
+        walk.export(path, self.root)
+        html = path.read_text(encoding="utf8")
+        self.assertNotIn('<script src=', html)
+        self.assertIn('initPlanner({"width": 2', html)
 
     def test_replay_bound_to_both_maps(self):
         import hashlib

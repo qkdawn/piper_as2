@@ -8,7 +8,6 @@ from as2_page import VUE
 ROOT = Path(__file__).resolve().parent
 MAP = ROOT.parents[1] / ".cache/as2-nav-walk"
 JS = "text/javascript; charset=utf-8"
-FILES = {"index.html": "text/html; charset=utf-8", "style.css": "text/css"}
 
 
 def read_map(folder=MAP, *, max_cells=100000):
@@ -57,14 +56,9 @@ def page_data(folder=MAP):
 
 
 def asset(path):
-    name = "index.html" if path in ("/walk", "/walk/") else path.removeprefix("/walk/")
-    if name == "data.js":
-        try:
-            return 200, JS, ("window.walkMap=" + json.dumps(page_data(), allow_nan=False) + ";").encode()
-        except (OSError, ValueError, KeyError, TypeError):
-            return 422, JS, b""
-    if name == "vue.js":
-        return 200, JS, VUE["/vue.js"][0].read_bytes()
+    name = path.removeprefix("/walk/")
+    if name == "style.css":
+        return 200, "text/css", (ROOT / name).read_bytes()
     if name == "ui.js":
         return 200, JS, (ROOT.parents[1]/".cache/walk.js").read_bytes() + (ROOT/name).read_bytes()
     if name == "planner.js":
@@ -73,19 +67,18 @@ def asset(path):
             return 503, JS, b"// Run python script/setup-dds.py"
         license = b"/*\n" + (lib/"LICENSE").read_bytes() + b"\n*/\n"
         return 200, JS, license + (lib/"dist/ngraph.path.umd.js").read_bytes() + b"\n" + (ROOT/name).read_bytes()
-    if name in FILES:
-        return 200, FILES[name], (ROOT / name).read_bytes()
     return 404, "text/plain", b"Not found"
 
 
-def export(target):
+def export(target, folder=MAP):
     html = (ROOT / "index.html").read_text(encoding="utf8")
-    css = (ROOT / "style.css").read_text(encoding="utf8")
-    html = html.replace('<link rel="stylesheet" href="/walk/style.css">', f"<style>{css}</style>")
-    for name in ("vue.js", "planner.js", "data.js", "ui.js"):
+    scripts = [VUE["/vue.js"][0].read_text(encoding="utf8")]
+    for name in ("planner.js", "ui.js"):
         status, _, data = asset("/walk/" + name)
         if status != 200:
-            raise ValueError("Map unavailable")
-        html = html.replace(f'<script src="/walk/{name}"></script>',
-                            "<script>" + data.decode() + "</script>")
-    target.write_text(html, encoding="utf8")
+            raise ValueError("Planner unavailable")
+        scripts.append(data.decode())
+    grid = json.dumps(page_data(folder), allow_nan=False)
+    scripts.append(f"initPlanner({grid}, document)")
+    target.write_text(html.format(style=(ROOT/"style.css").read_text(encoding="utf8"),
+                                  scripts="</script>\n<script>".join(scripts)), encoding="utf8")

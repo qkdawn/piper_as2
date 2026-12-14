@@ -46,9 +46,10 @@ const diagnostics=Vue.createApp({
         if(op==='connect'){
           form.key=''
           badge.value='正在连接…'
-          return update(await window.as2RTC.connect({target,source,key}))
+          update(await window.as2RTC.connect({target,source,key}))
+          op='status'
         }
-        const response=await fetch('/'+op,{
+        const response=await fetch(op==='check'?'/check':'/diagnostics/'+op,{
           method:'POST',headers:{'Content-Type':'application/json'},
           body:JSON.stringify(op==='check'?{target,source}:{}),
           signal:AbortSignal.any([lifetime.signal,AbortSignal.timeout(35000)])

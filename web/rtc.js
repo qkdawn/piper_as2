@@ -1,6 +1,7 @@
 // The top-level tab owns ICE and media. Embedded workbench pages borrow the session.
 ;(() => {
-  if (window !== parent && parent.as2RTC) {
+  const diagnostics = location.pathname === '/diagnostics'
+  if (!diagnostics && window !== parent && parent.as2RTC) {
     window.as2RTC = parent.as2RTC
     return
   }
@@ -27,7 +28,8 @@
       channel.binaryType = 'arraybuffer'
       const audio = pc.addTransceiver('audio', {direction:'sendrecv'})
       pc.addTransceiver('video', {direction: 'recvonly'})
-      const ws = new WebSocket('ws://' + location.host + '/rtc')
+      const endpoint = diagnostics ? '/diagnostics/rtc' : '/rtc'
+      const ws = new WebSocket('ws://' + location.host + endpoint)
       const stream = new MediaStream()
       const listeners = new Map(), sdk = new Set()
       const timer = setTimeout(() => close('设备握手超时'), 30000)

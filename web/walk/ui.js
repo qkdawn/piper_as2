@@ -1,9 +1,4 @@
 "use strict";
-const standalonePlanner=document.getElementById("routePlanner");
-if(standalonePlanner){
-  if(window.walkMap)initPlanner(window.walkMap,document);
-  else standalonePlanner.querySelectorAll("input,button").forEach(el=>el.disabled=true);
-}
 
 function initPlanner(map,root){
   const {width:w,height:h,resolution:r,pixels,replay}=map, {body,angle,headings}=WalkPlan;

@@ -110,12 +110,12 @@ def release(session):
 
 
 async def serve(ws: WebSocket, server):
-    session = server.session
+    session = server.diagnostics if ws.url.path == "/diagnostics/rtc" else server.session
     # HTTP requests can hold this lock during a blocking SDK operation.
     if not session.lock.acquire(blocking=False):
         raise InputError("连接正在处理，请稍后重试。")
     try:
-        if session.connecting or session.conn:
+        if any(s.connecting or s.conn for s in (server.session, server.diagnostics)):
             raise InputError("已有连接，请先断开")
         session.connecting = True
     finally:

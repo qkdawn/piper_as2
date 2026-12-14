@@ -4,7 +4,7 @@
     <h2 id="connection-title">WebRTC · LocalSTA</h2>
     <span class="pill" id="connection" role="status" :data-state="connected ? 'online' : ''" v-text="badge"></span>
   </div>
-  <p>电脑和 AS2 需连接到同一局域网。连接后可查看姿态和相机快照。</p>
+  <p>电脑和 AS2 需连接到同一局域网。这里只读取姿态和相机快照，切换到真机控制前请先断开。</p>
   <form id="connect-form" @submit.prevent="connect" autocomplete="off">
     <label>机械狗 IP 或序列号
       <input id="target" :disabled="locked" v-model="form.target" @input="clear" required maxlength="64" spellcheck="false" placeholder="路由器中的设备地址或机身 SN">

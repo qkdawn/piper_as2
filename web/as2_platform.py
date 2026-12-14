@@ -24,7 +24,6 @@ def assets(folder, names, prefix="/"):
 TWIN = VUE | VIEWS | assets(UI, "as2/rig.json as2/LICENSE twin.js scene.js") | assets(
     THREE, "three.module.min.js three.core.min.js")
 WORKSPACE = TWIN | assets(WEB, "workspace.css workspace.js platform.css") | assets(UI, "style.css")
-NAV_FILES = "app.js map.js world.js gait.js teleop.js style.css"
 
 
 @lru_cache(maxsize=1)
@@ -48,8 +47,7 @@ NAV = [
 ]
 
 def navigation(active, *, standalone=False):
-    if active == "/pointcloud":
-        active = "/simulation"
+    active = {"/pointcloud": "/simulation", "/diagnostics": "/real"}.get(active, active)
     console, data = (DASHBOARD, "") if standalone else ("", SENSORS)
     logo = ' title="Unitree AS2" aria-label="Unitree AS2"' if active == "/real" else ""
     html = [f'<aside class="rail"><a class="platform-logo" href="{console}/"{logo}>'

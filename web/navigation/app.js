@@ -22,7 +22,7 @@ function setup(){
   // Frames and clips contain large grids. Observe replacement, never proxy their samples.
   const session=shallowReactive({live:{},shown:{},pending:null,busy:false,failed:false,restarting:false,notice:''})
   const playback=shallowReactive({recording:null,playing:false,cursor:0,replaying:false,navStart:0,capturing:false,clip:[],demo:null})
-  const ui=shallowReactive({manual:!['/lab','/navigation','/'].includes(location.pathname)&&location.hash!=='#nav',
+  const ui=shallowReactive({manual:location.pathname!=='/lab'&&location.hash!=='#nav',
     space:false,world:null,modelHint:'加载 AS2 模型…',preset:'5,0,90',yaw:90,feedback:false,layers:false,selected:[5,0,Math.PI/2]})
   const xy=p=>'X '+n(p[0])+'　Y '+n(p[1])+' m'
   let watchToken=null,polling=false,since=0,recordingId=null,latestFrame='',segmentStart=0
@@ -292,10 +292,6 @@ function setup(){
   onMounted(async()=>{
     power.before(document.querySelector('.simActions'))
     power.addEventListener('click',shutdown,{signal})
-    if(document.body.classList.contains('standalone')){
-      document.querySelector('.sample-link').href='http://127.0.0.1:8765/pointcloud'
-      el('experiment').href='http://127.0.0.1:8765/simulation?mode=mujoco'
-    }
     mapper=chart(point,obstacle)
     clearKeys=teleop({
       available:()=>movable.value,act,signal,
@@ -368,6 +364,10 @@ function feedback(s){
   return {legs,sensor:'髋 / 大腿 / 小腿　腿部高度 '+n(height*100,1)+' cm　最近激光 '+distance+' m'}
 }
 
-const app=createApp({setup,render:AS2Views.navigation})
-app.mount('main')
-window.addEventListener('pagehide',e=>{if(!e.persisted)app.unmount()})
+if(location.hash==='#map'){
+  location.replace('/sensors/?replay=latest#map')
+}else{
+  const app=createApp({setup,render:AS2Views.navigation})
+  app.mount('main')
+  window.addEventListener('pagehide',e=>{if(!e.persisted)app.unmount()})
+}

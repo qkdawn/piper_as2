@@ -1,11 +1,9 @@
-"""Loopback-only, read-only AS2 WebRTC dashboard (separate from DDS/control)."""
+"""LocalSTA signaling, connection checks and read-only workbench diagnostics."""
 
-import argparse
 import base64
 from http.client import HTTPConnection, HTTPException
 from ipaddress import IPv4Address
 import json
-import os
 import re
 import socket
 from threading import Lock
@@ -18,10 +16,9 @@ from unitree_webrtc_sdk.as2.video.video_client import VideoClient
 from as2_camera import Camera, CameraUnavailable
 from as2_config import LAN
 from as2_motion import service_summary
-from as2_page import ASSETS, VUE, VIEWS, PAGE_HEADERS, JAVASCRIPT, template
 from as2_webrtc import SportClient
-from local_http import CONNECTION_HEADERS, LocalServer, json_body
-from starlette.responses import HTMLResponse, JSONResponse, Response
+from local_http import json_body
+from starlette.responses import JSONResponse, Response
 from starlette.routing import Route, WebSocketRoute
 
 
@@ -102,8 +99,8 @@ def check_signaling(ip):
 class Session:
     connecting = False
 
-    def __init__(self):
-        self.lock = Lock()
+    def __init__(self, lock=None):
+        self.lock = lock if lock is not None else Lock()
         self.conn = self.sport = self.camera = None
 
     def close(self):
@@ -138,7 +135,9 @@ class Session:
 
 def connection_post(req):
     """Connection API after the hosting service has checked Host and Origin."""
-    session = req.app.state.server.session
+    server = req.app.state.server
+    session = server.diagnostics if req.url.path.startswith("/diagnostics/") else server.session
+    action = req.url.path.rsplit("/", 1)[1]
     try:
         payload = json_body(req)
         if not isinstance(payload, dict) or not all(isinstance(v, str) for v in payload.values()):
@@ -148,13 +147,13 @@ def connection_post(req):
     if not session.lock.acquire(blocking=False):
         return JSONResponse({"error": "连接正在处理，请稍后重试。"}, 409)
     try:
-        if req.url.path == "/check":
+        if action == "check":
             ip = robot_address(payload.get("target", "").strip(), payload.get("source", "").strip())
             check_signaling(ip)
             return JSONResponse({"ip": ip}, 200)
-        if req.url.path == "/disconnect":
+        if action == "disconnect":
             session.close()
-        elif req.url.path == "/snapshot":
+        elif action == "snapshot":
             if not session.conn or not session.conn.is_connected:
                 raise InputError("请先连接机械狗。")
             return Response(session.camera.frame(), media_type="image/jpeg")
@@ -167,54 +166,18 @@ def connection_post(req):
         session.lock.release()
 
 
-RTC_FILES = {
-    **VUE, **VIEWS,
-    "/rtc.js": ("rtc.js", JAVASCRIPT),
-    "/webrtc.js": ("webrtc.js", JAVASCRIPT),
-    "/webrtc.css": ("webrtc.css", "text/css"),
-    **{key: ASSETS[key] for key in ("/assets/sidebar.css", "/assets/as2.css")},
-}
-
-
 def connection_routes():
     from browser_rtc import handle
     return [
+        WebSocketRoute("/diagnostics/rtc", handle),
         WebSocketRoute("/rtc", handle),
         Route("/rtc", lambda _: Response(status_code=403)),
-        *(Route(path, connection_post, methods=["POST"]) for path in ("/check", "/disconnect", "/status", "/snapshot")),
+        Route("/check", connection_post, methods=["POST"]),
+        *(Route(prefix + path, connection_post, methods=["POST"])
+          for prefix in ("", "/diagnostics") for path in ("/disconnect", "/status", "/snapshot")),
     ]
-
-
-def diagnostics(request):
-    sn = os.getenv("UNITREE_SERIAL_NUMBER", "")
-    source = os.getenv("UNITREE_DISCOVERY_IP", "")
-    page = template("index.html",
-        control_url="/", tabs='<a href="/" aria-current="page">局域网连接</a>',
-        content=template("webrtc.html", sn=sn if SERIAL.fullmatch(sn) else "",
-                         source=str(IPv4Address(source)) if source else ""),
-        script='<link rel="stylesheet" href="/webrtc.css"><script defer src="/rtc.js"></script><script defer src="/webrtc.js"></script>',
-    )
-    page = page.replace("机械狗控制", "WebRTC").replace("设备配置与测试", "AS2 真机连接")
-    return HTMLResponse(page)
 
 
 def close_session(session):
     with session.lock:
         session.close()
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--port", type=int, default=8770)
-    port = parser.parse_args().port
-    # The transport uses requests for LAN signaling. Keep it off system proxies.
-    os.environ["NO_PROXY"] = "*"
-    with LocalServer(port, [Route("/", diagnostics), *connection_routes()],
-                     files=RTC_FILES, headers=PAGE_HEADERS | CONNECTION_HEADERS) as server:
-        server.session = Session()
-        server.cleanup.callback(close_session, server.session)
-        server.serve("AS2 LocalSTA:")
-
-
-if __name__ == "__main__":
-    main()
