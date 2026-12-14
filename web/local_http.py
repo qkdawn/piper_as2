@@ -182,7 +182,10 @@ class LocalServer:
             self.app.router.redirect_slashes = False
             self.app.state.server = self
             ws = "websockets-sansio" if any(isinstance(r, WebSocketRoute) for r in routes) else "none"
-            config = uvicorn.Config(self.app, ws=ws, ws_max_size=1048576, ws_per_message_deflate=False,
+            # On Windows Proactor may skip connection_lost after a browser resets a socket.
+            # Only the local HTTP server uses this loop. Workers use independent subprocess pipes.
+            loop = "asyncio:SelectorEventLoop" if sys.platform == "win32" else "auto"
+            config = uvicorn.Config(self.app, loop=loop, ws=ws, ws_max_size=1048576, ws_per_message_deflate=False,
                                     log_config=None, access_log=False, server_header=False, proxy_headers=False,
                                     lifespan="on", timeout_graceful_shutdown=5)
             self.runner = uvicorn.Server(config)
