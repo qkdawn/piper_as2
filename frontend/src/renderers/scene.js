@@ -61,7 +61,7 @@ export function stage(dom, {fov=48, near=.02, far=240, pixels=1.7, bg}){
     renderer.forceContextLoss()
     canvas.remove()
   }
-  return {dom,canvas,scene,camera,draw,onResize,dispose}
+  return {dom,canvas,scene,camera,renderer,draw,onResize,dispose}
 }
 
 export function groundGrid(scene,size,steps,major,minor,z=0){

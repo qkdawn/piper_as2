@@ -247,3 +247,111 @@ body.platform:is(.navigation,.physics) .workspace>.main{padding:0;max-width:none
 #taskStart,#taskStop{background:var(--brand);color:white}
 #taskDesk[hidden],#captureMode[hidden],#previewHead[hidden],#recordingPanel[hidden],.taskActions button[hidden]{display:none}
 @media(max-width:700px){#taskDesk{margin:12px}#captureMode button{font-size:12px;padding:0 6px}.capture:has(#captureMode:not([hidden])) .platform-head h1{display:none}}
+.platform .taskDialog{width:490px}
+.taskList>div{display:flex;align-items:center;gap:10px;padding:12px 0;border-bottom:1px solid var(--edge);font-size:13px}
+.taskList span{flex:1;overflow-wrap:anywhere}
+.taskList progress{max-width:85px}
+.simActions select,.simModes select{height:34px;border:1px solid #d8e2ef;border-radius:6px;color:#385371;background:white;font-size:13px}
+
+/* Page hierarchy is shared by the dashboard and the sensor console. */
+.platform-head .ws-trail{
+  display:flex;align-items:center;gap:10px;flex:1 1 0;min-width:0;
+  line-height:1.4;white-space:nowrap
+}
+.platform:not(.immersive) .ws-trail::before{
+  content:"";width:1px;height:20px;flex:none;background:var(--edge);margin-right:1px
+}
+.platform-head .ws-trail button.ws-tool{width:32px;height:32px;margin-right:-4px}
+.ws-trail .ws-parent{color:var(--muted);font-size:14px;font-weight:400}
+.ws-trail .ws-slash{color:#a6b5c8;font-size:15px;font-weight:400}
+.platform .platform-head .ws-trail h1{
+  margin:0;color:var(--ink);font-size:18px;font-weight:600;letter-spacing:0;
+  overflow:hidden;text-overflow:ellipsis;min-width:0
+}
+@media(max-width:850px){
+  .platform-head .ws-trail{gap:7px}
+  .platform .platform-head .ws-trail h1{font-size:16px}
+}
+@media(max-width:560px){
+  .platform-head .ws-trail{gap:4px}
+  .platform-head .ws-trail :is(.ws-parent,.ws-slash){display:none}
+  .platform-head .ws-trail button.ws-tool{margin-right:0}
+}
+
+/* Size the controls to the stage, which may share its row with a side panel. */
+#scrub,#playback,#localReview{container:playback / inline-size}
+#scrub{flex:none}
+#transportBar,.trackPane{display:flex;align-items:center;flex-wrap:wrap;min-width:0;gap:10px}
+#transportBar{padding-inline:var(--pad);background:white}
+#transportBar .trackPane .ws-tool{width:32px;height:32px;padding:0}
+#transportBar .rateMenu[hidden],#transportBar .trackPane[hidden]{display:none}
+#transportBar #play svg{width:20px;height:20px}
+#transportBar #playbackRate svg{width:14px;height:14px}
+.trackPane{flex-basis:100%;flex-wrap:wrap}
+.trackPane canvas{position:static;touch-action:manipulation;width:100%;height:55px;cursor:crosshair}
+.trackPane button{font-size:12px}
+#transportBar{border-top:1px solid var(--edge);border-bottom:0;gap:16px;padding-block:10px}
+.transportSteps,.transportOptions{display:flex;align-items:center;gap:6px}
+#transportBar :is(.transportSteps,.transportOptions) button{
+  display:inline-flex;align-items:center;justify-content:center;padding:0;
+  width:34px;height:34px;border:1px solid #dce5ef;border-radius:8px;
+  color:#405975;background:white;box-shadow:0 1px 2px #142b4e06
+}
+#transportBar :is(.transportSteps,.transportOptions) button:enabled:is(:hover,[aria-pressed=true],[aria-expanded=true]){
+  color:var(--brand);background:#edf4ff;border-color:#bcd2fc
+}
+#transportBar button:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+#transportBar button:disabled{cursor:default;opacity:.45;box-shadow:none}
+#transportBar #play{
+  width:38px;height:38px;min-width:0;border:0;border-radius:50%;
+  color:white;background:var(--brand);box-shadow:0 2px 5px #245ace26
+}
+#transportBar #play:enabled:hover{color:white;background:#174bb8}
+#transportBar #play:not([data-state=replay]) svg{fill:currentColor;stroke-width:1}
+#play[data-state=play] svg{transform:translateX(1px)}
+#transportBar #elapsed{font:13px Consolas,monospace;color:#314f76;min-width:0;white-space:nowrap;text-align:center;font-size:13px}
+#transportBar #seek{
+  padding:0;margin:0;cursor:pointer;order:0;min-width:65px;flex:1;appearance:none;height:32px;border:0;
+  background:linear-gradient(to right,var(--brand) var(--progress,0%),#dfe7f1 0) center / 100% 5px no-repeat
+}
+#transportBar #seek::-webkit-slider-thumb{
+  appearance:none;width:14px;height:14px;border-radius:50%;background:var(--brand);
+  border:2px solid white;box-shadow:0 0 0 1px #2358d533,0 1px 4px #16418433
+}
+#transportBar #seek::-moz-range-thumb{width:11px;height:11px;border-radius:50%;background:var(--brand);border:2px solid white}
+.ratePicker{position:relative}
+#transportBar #playbackRate{width:72px;gap:4px;font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
+#playbackRate[aria-expanded=true] svg{transform:rotate(180deg)}
+.rateMenu{
+  position:absolute;z-index:5;bottom:calc(100% + 8px);right:0;display:grid;gap:2px;
+  padding:4px;background:white;border:1px solid var(--edge);border-radius:10px;box-shadow:0 6px 24px #10233f21
+}
+#transportBar .transportOptions .rateMenu button{border:0;box-shadow:none;width:76px;font-size:13px}
+@container playback (max-width:680px){
+  #transportBar{gap:6px;justify-content:space-between;padding-inline:10px}
+  #transportBar #seek{order:-1;flex-basis:100%;height:22px}
+  #transportBar .trackPane{order:-2;gap:5px}
+  #transportBar .trackPane button{padding:4px 6px}
+  #transportBar #elapsed{font-size:12px}
+  .transportSteps,.transportOptions{gap:4px}
+  #transportBar #playbackRate{width:62px;font-size:12px}
+}
+@container playback (max-width:430px){
+  #transportBar{display:grid;grid-template-columns:1fr auto;grid-template-areas:"tracks tracks" "seek clock" "steps options";column-gap:6px;row-gap:4px}
+  #transportBar .trackPane{grid-area:tracks;min-width:0}
+  #transportBar #seek{grid-area:seek;width:100%;min-width:0}
+  #transportBar #elapsed{grid-area:clock;text-align:right}
+  #transportBar .transportSteps{grid-area:steps}
+  #transportBar .transportOptions{grid-area:options;justify-self:end}
+}
+@container playback (max-width:290px){
+  #transportBar :is(.transportSteps,.transportOptions) button{width:30px}
+  #transportBar #playbackRate{width:52px;gap:0}
+}
+
+.platform .task-indicator{display:inline-flex;align-items:center;gap:7px;font-size:12px;font-weight:500;color:#116a55;white-space:nowrap;padding:5px 4px}
+.platform .task-indicator::before{content:'';width:6px;height:6px;border-radius:50%;background:currentColor;flex:none}
+.platform .task-indicator.warning{color:#a34b0a}
+.platform .task-indicator:hover{text-decoration:underline}
+@media(max-width:820px){.platform .task-indicator{max-width:104px;overflow:hidden}.platform #drive-top .task-indicator{max-width:74px}}
+.preferences-modal input:not([type=checkbox]){width:100%;height:34px;margin-bottom:10px}

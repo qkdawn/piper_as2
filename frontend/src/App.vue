@@ -2,7 +2,8 @@
 import {computed, defineAsyncComponent, inject, provide, reactive, ref, watch, watchEffect} from 'vue'
 import {useRouter, useRoute} from 'vue-router'
 import {useEventListener, useMediaQuery, useTitle} from '@vueuse/core'
-import {SvgIcon} from './workspace.js'
+import TaskStatus from './components/TaskStatus.vue'
+import {sensorRequest, SvgIcon} from './workspace.js'
 import Rail from './components/Rail.vue'
 import base from './styles/sensors.css?url'
 import nav from './styles/navigation.css?url'
@@ -43,7 +44,7 @@ const styles = computed(() => [
 
 const compact = useMediaQuery('(max-width:820px)')
 const preference = key => document.cookie.split('; ').includes('as2_'+key+'=1')
-const layout = reactive({folded:false, immersive:false, hideRecent:preference('hideRecent')})
+const layout = reactive({tasks:[], tasksVersion:0, detailTitle:'', storage:'', folded:false, immersive:false, hideRecent:preference('hideRecent')})
 provide('layout', layout)
 const choices = {fold:'默认折叠导航栏', hideRecent:'隐藏最近工作'}
 function save(key, checked) {
@@ -67,11 +68,24 @@ watchEffect(cleanup => {
   document.body.classList.add(...classes)
   cleanup(() => document.body.classList.remove(...classes))
 })
+const path = ref('')
+const message = ref('')
+async function storage(op) {
+  try {
+    await sensorRequest('/api/archive', {op,path:path.value})
+    message.value = '已完成'
+    layout.tasksVersion++
+  } catch (e) { message.value = e.message }
+}
 const modal = ref()
 const sample = ref(false)
 const settings = computed(() => route.name === 'overview' && 'settings' in route.query)
 watch([modal, settings], () => {
-  if (settings.value) modal.value?.showModal()
+  if (settings.value) {
+    path.value = layout.storage
+    message.value = ''
+    modal.value?.showModal()
+  }
   else modal.value?.close()
 }, {flush:'post'})
 function close() {
@@ -108,7 +122,13 @@ useEventListener(document, 'click', event => {
     <header class="platform-head">
       <button v-if="page!=='driving'" id="ws-toggle" class="ws-tool" :title="foldTitle" :aria-label="foldTitle"
               :aria-expanded="!layout.folded" @click="layout.folded=!layout.folded"><SvgIcon name="fold" :size="18"/></button>
-      <h1>{{ title }}</h1>
+      <div v-if="layout.detailTitle" class="ws-trail">
+        <button id="showLibrary" class="ws-tool" aria-label="返回数据中心" @click="router.push({query:route.query,hash:'#library'})"><SvgIcon name="back"/></button>
+        <span class="ws-parent">{{ title }}</span><span class="ws-slash">/</span>
+        <h1 :title="layout.detailTitle">{{ layout.detailTitle }}</h1>
+      </div>
+      <h1 v-else>{{ title }}</h1>
+      <TaskStatus/>
       <div v-if="page==='navigation'" id="simActions"></div>
       <div v-if="route.name==='data'" id="pageActions"></div>
       <RouterLink v-if="page==='physics'||page==='controls-page'" class="primary-action" to="/simulation">返回仿真实验</RouterLink>
@@ -132,6 +152,13 @@ useEventListener(document, 'click', event => {
       <label v-for="(label,key) in choices" :key="key">{{ label }}
         <input type="checkbox" :checked="preference(key)" @change="save(key,$event.target.checked)">
       </label>
+      <div>
+        <h3>数据与存储</h3>
+        <input v-model="path" :placeholder="layout.storage" aria-label="新资源存储目录">
+        <button @click="storage('configure')">保存目录</button>
+        <button @click="storage('clear')">清理缓存</button>
+        <output>{{ message }}</output>
+      </div>
     </template>
     <iframe v-else-if="sample" src="/pointcloud/viewer" title="静态示例点云"></iframe>
   </dialog>

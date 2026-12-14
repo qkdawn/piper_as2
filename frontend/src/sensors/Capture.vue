@@ -33,7 +33,9 @@ const pc=computed(()=>active.value.find(r=>r.sample?.valid_points))
 const imu=computed(()=>active.value.find(r=>r.topic.includes('lidar')&&r.topic.includes('imu'))||
   active.value.find(r=>r.sample?.imu_state?.accelerometer))
 const reading=(value,unit)=>Number.isFinite(value)?value.toFixed(1)+' '+unit:'—'
-const sources={rtc:'WebRTC',wifi:'CycloneDDS 无线',wired:'CycloneDDS 有线'}
+const bodyOnly=ref(false)
+const bodyOption=computed(()=>source.value==='bridge'&&snapshot.value.body_option)
+const sources={bridge:'Zenoh Bridge',rtc:'WebRTC',wifi:'CycloneDDS 无线',wired:'CycloneDDS 有线'}
 const available=key=>!snapshot.value.sources||snapshot.value.sources.includes(key)
 const link={live:'接收中',waiting:'等待数据',offline:'未连接',connecting:'连接中'}
 const captions={cloud_livox_mid360:'雷达点云',imu_livox_mid360:'雷达 IMU',lowstate:'底层状态',sportmodestate:'运动状态'}
@@ -70,13 +72,13 @@ const health=computed(()=>{
 const recStatus=computed(()=>{
   const rec= snapshot.value.record||{}
   if(!rec.dataset)return rec.error
-  return fmt(rec.seconds,1)+' s · '+num(rec.written)+' 条 · '+fmt(rec.bytes/1048576,1)+' / '+fmt(rec.limit/1048576,1)+' MiB'+(rec.dropped?' · 丢弃 '+rec.dropped:'')+(rec.error?' · '+rec.error:'')
+  return fmt(rec.seconds,1)+' s · '+num(rec.written)+' 条 · '+fmt(rec.bytes/1048576,1)+' MiB · '+(rec.parts||1)+' 个分片'+(rec.dropped?' · 丢弃 '+rec.dropped:'')+(rec.error?' · '+rec.error:'')
 })
 let preview,polling=false,closed=false,timer,generation=0
 const video=computed(()=>snapshot.value.source==='rtc'&&view.value==='camera'&&active.value.some(r=>r.topic==='webrtc/video'&&r.sample))
 watch(snapshot,state=>{
   if(taskMode.value===null||state.source)taskMode.value=!state.source
-  if(state.source)source.value=state.source
+  if(state.source){source.value=state.source;bodyOnly.value=!!state.body_only}
   else if(!available(source.value))source.value=state.sources?.[0]||''
   if(!ready.value&&state.sources){
     ready.value=true
@@ -146,7 +148,7 @@ onBeforeUnmount(()=>{
   <div class="right capture-head" id="previewHead" :hidden="!!taskMode">
     <span id="link" :class="snapshot.status">{{ link[snapshot.status]||'未连接' }}</span>
     <button id="connect" :class="{on:connected}" :disabled="busy||rec.recording||(!connected&&(!source||!available(source)))"
-      @click="connected?send('stop'):send('start',{source})">
+      @click="connected?send('stop'):send('start',{source,body_only:!!bodyOption&&bodyOnly})">
       {{ command==='start'?'连接中':command==='stop'?'断开中':connected?'断开':'连接' }}
     </button>
   </div>
@@ -184,6 +186,7 @@ onBeforeUnmount(()=>{
           {{ label }}{{ available(key)?'':' · 未配置' }}
         </option>
       </select>
+      <label id="body-option" :hidden="!bodyOption"><input id="body-only" v-model="bodyOnly" type="checkbox" :disabled="busy||connected">仅连接机身</label>
     </div>
     <div class="reading-list">
       <div><SvgIcon name="scan" :size="17"/>点云频率<b id="cloudHz">{{ reading(pc?.hz,'Hz') }}</b></div>
