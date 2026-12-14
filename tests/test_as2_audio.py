@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
 try:
-    from as2_webrtc import AsyncAudioClient, AudioClient
+    from as2_webrtc.audio.audio_client import AsyncAudioClient, AudioClient
     from unitree_webrtc_sdk.core.runtime import background_loop
     from aiortc import RTCConfiguration, RTCPeerConnection
     from aiortc.mediastreams import MediaStreamError

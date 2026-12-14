@@ -349,7 +349,7 @@ class Library:
         self.lock = RLock()
         self.pool = ThreadPoolExecutor(max_workers=1)
         self.active = {}
-        self.uploads = {}
+        self.uploads = set()
         for j in job_list():
             if j["phase"] in ("等待", "处理中"):
                 j.update(phase="已中断")
@@ -387,20 +387,39 @@ class Library:
             raise ValueError("上传编号无效")
         return child(roots()[0] / "incoming", key)
 
+    def close(self):
+        with self.lock:
+            for event, _ in self.active.values():
+                event.set()
+        self.pool.shutdown()
+
     def upload(self, key, name, length, src):
-        path = self.staging(key)
-        path.mkdir(parents=True, exist_ok=True)
-        if length + RESERVE > shutil.disk_usage(path).free:
-            raise ValueError("存储空间不足")
-        target = path / part_name(name)
-        with target.open("xb") as f:
-            while length:
-                chunk = src.read(min(length, 1024 * 1024))
-                if not chunk:
-                    raise ValueError("上传中断")
-                f.write(chunk)
-                length -= len(chunk)
-        return dict(ok=True)
+        with self.lock:
+            path = self.staging(key)
+            target = path / part_name(name)
+            if self.locked(key) or key in self.uploads:
+                raise ValueError("正在处理此上传")
+            path.mkdir(parents=True, exist_ok=True)
+            if length + RESERVE > shutil.disk_usage(path).free:
+                raise ValueError("存储空间不足")
+            self.uploads.add(key)
+        try:
+            handle = target.open("xb")
+            try:
+                with handle:
+                    while length:
+                        chunk = src.read(min(length, 1024 * 1024))
+                        if not chunk:
+                            raise ValueError("上传中断")
+                        handle.write(chunk)
+                        length -= len(chunk)
+            except BaseException:
+                target.unlink(missing_ok=True)
+                raise
+            return dict(ok=True)
+        finally:
+            with self.lock:
+                self.uploads.remove(key)
 
     def import_resource(self, base, data, check):
         stage = self.staging(data["upload"])
@@ -500,9 +519,11 @@ class Library:
                     shutil.rmtree(stage, ignore_errors=True)
             elif j["phase"] != "已完成":
                 target.unlink(missing_ok=True)
-            save_job(j)
-            with self.lock:
-                self.active.pop(key, None)
+            try:
+                save_job(j)
+            finally:
+                with self.lock:
+                    self.active.pop(key, None)
 
     def locked(self, key):
         return any(key in resources for _, resources in self.active.values())
@@ -510,7 +531,7 @@ class Library:
     def submit(self, data, ids, entries):
         if data["op"] == "import":
             path = self.staging(data["upload"])
-            if not path.is_dir() or self.locked(data["upload"]):
+            if not path.is_dir() or self.locked(data["upload"]) or data["upload"] in self.uploads:
                 raise ValueError("未找到上传文件")
             amount = size(path)
             title = "导入 · " + valid_name(data["name"])
@@ -538,7 +559,7 @@ class Library:
                 return {}
             if op == "configure":
                 if (
-                    self.active
+                    self.active or self.uploads
                     or self.maps.center.recorder.detail["recording"]
                     or self.maps.status()["phase"] in ("running", "stopping", "ready")
                 ):

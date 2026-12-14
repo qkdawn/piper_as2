@@ -19,7 +19,7 @@ if sys.argv[1:] != ["--build"]:
         deps.append("py-rattler==0.30.0")
     subprocess.run(["uv", "pip", "install", "--python", python, *deps], check=True)
     subprocess.run([python, __file__, "--build"], check=True)
-    subprocess.run([python, "-c", "from web.sensors.local_map import pcl; pcl()"], check=True)
+    subprocess.run([python, "-c", "from sensors.local_map import pcl; pcl()"], cwd=base / "web", check=True)
     raise SystemExit()
 
 from pybind11.setup_helpers import Pybind11Extension

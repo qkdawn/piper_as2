@@ -1,7 +1,8 @@
 """Loopback-only Web dashboard for AS2 data acquisition."""
 
 import argparse
-from anyio import from_thread
+from anyio import from_thread, fail_after
+from starlette.requests import ClientDisconnect
 from ipaddress import IPv4Address
 from pathlib import Path
 from tempfile import TemporaryFile
@@ -182,9 +183,13 @@ class Upload:
         self.stream = request.stream()
         self.buffer = b""
 
+    async def chunk(self):
+        with fail_after(60):
+            return await self.stream.__anext__()
+
     def read(self, size):
         if not self.buffer:
-            self.buffer = from_thread.run(self.stream.__anext__)
+            self.buffer = from_thread.run(self.chunk)
         data, self.buffer = self.buffer[:size], self.buffer[size:]
         return data
 
@@ -194,8 +199,24 @@ def upload(request):
         server = request.app.state.server
         return JSONResponse(server.library.upload(query(request, "id"), query(request, "name"),
                                                   int(request.headers["content-length"]), Upload(request)))
-    except (TypeError, ValueError, KeyError, OSError) as exc:
+    except (ClientDisconnect, TimeoutError, StopAsyncIteration):
+        return JSONResponse({"error": "上传中断"}, 400)
+    except OSError:
+        return JSONResponse({"error": "文件已存在或无法保存"}, 400)
+    except (TypeError, ValueError, KeyError) as exc:
         return JSONResponse({"error": str(exc)[:120]}, 400)
+
+
+class ResourceAction(TypedDict):
+    op: Literal["cancel", "configure", "clear", "export", "import", "rename", "trash", "restore", "purge"]
+    ids: NotRequired[list[str]]
+    confirm: NotRequired[list[str]]
+    id: NotRequired[str]
+    path: NotRequired[str]
+    name: NotRequired[str]
+    format: NotRequired[str]
+    upload: NotRequired[str]
+    keep: NotRequired[StrictBool]
 
 
 class Start(TypedDict):
@@ -280,7 +301,7 @@ class SensorServer(LocalServer):
         self.maps = Maps(self.center)
         self.cleanup.callback(self.maps.close)
         self.library = Library(self.maps)
-        self.cleanup.callback(self.library.pool.shutdown)
+        self.cleanup.callback(self.library.close)
 
 
 def make_server(port, opts, *, workspace=False):
@@ -301,7 +322,7 @@ def make_server(port, opts, *, workspace=False):
         Route("/task-status", task_status),
         Route("/lowstate", lambda req: JSONResponse(req.app.state.server.center.bridge_lowstate())),
         Route("/resources/upload", upload, methods=["POST"]),
-        write("/resources", dict, lambda server, data: server.library.action(data)),
+        write("/resources", ResourceAction, lambda server, data: server.library.action(data)),
         Route("/state", lambda req: JSONResponse(req.app.state.server.center.snapshot())),
         Route("/library/preview", preview),
         Route("/cloud", cloud),

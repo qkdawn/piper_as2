@@ -1,5 +1,5 @@
 """Short-range 3-D registration of IMU-covered scans. No ROS graph or live input."""
-import hashlib
+from file_digest import sha256
 import os
 from functools import lru_cache
 from importlib.util import module_from_spec, spec_from_file_location
@@ -63,8 +63,10 @@ def read_cloud(path):
 
 def read_reference_map(folder, meta=None):
     path = cloud_file(folder)
-    if not path or (meta is not None and hashlib.sha256(path.read_bytes()).hexdigest() != meta["map_sha256"]):
-        raise ValueError("reference map checksum mismatch")
+    if path and meta is not None:
+        with path.open("rb") as stream:
+            if sha256(stream) != meta["map_sha256"]:
+                raise ValueError("reference map checksum mismatch")
     points = read_cloud(path)
     if meta is not None and len(points) != meta["map_points"]:
         raise ValueError("reference map point count mismatch")

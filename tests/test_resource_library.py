@@ -32,7 +32,7 @@ class LibraryTests(unittest.TestCase):
         paths.start()
         self.addCleanup(paths.stop)
         self.lib = Library(Maps(None))
-        self.addCleanup(self.lib.pool.shutdown)
+        self.addCleanup(self.lib.close)
 
     def job(self, ok=True, **args):
         j = self.lib.action(args)
@@ -45,6 +45,17 @@ class LibraryTests(unittest.TestCase):
         for name, raw in files.items():
             self.lib.upload(key, name, len(raw), io.BytesIO(raw))
         return key
+
+    def test_interrupted_upload_can_retry_without_overwriting(self):
+        key = uuid4().hex
+        name = "metadata.yaml"
+        with self.assertRaises(ValueError):
+            self.lib.upload(key, name, 4, io.BytesIO(b"ab"))
+        self.lib.upload(key, name, 4, io.BytesIO(b"good"))
+        with self.assertRaises(FileExistsError):
+            self.lib.upload(key, name, 3, io.BytesIO(b"bad"))
+        self.assertEqual((self.lib.staging(key) / name).read_bytes(), b"good")
+        self.assertFalse(self.lib.uploads)
 
     def test_bad_batch_keeps_prior_frames_and_mode(self):
         key = "sim-" + uuid4().hex
