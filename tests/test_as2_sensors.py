@@ -31,6 +31,43 @@ from sensors.adapters import BridgeSource, RECORDABLE
 
 
 class SensorTests(unittest.TestCase):
+    def test_wifi_discovery_translates_only_metadata_on_local_announcements(self):
+        import socket
+        import struct
+        from sensors.wireless import WirelessDiscovery, unicast_fields
+
+        local, internal, robot = "192.168.1.89", "192.168.123.161", "192.168.1.96"
+        def announcement(ip, port):
+            params = b"".join(struct.pack("<HHII12x4s", pid, 24, 1, port, socket.inet_aton(ip))
+                              for pid in (0x31, 0x32))
+            return (b"RTPS" + bytes(16) + bytes.fromhex("150500000000100000000000000100c2")
+                    + bytes(8) + bytes.fromhex("00030000") + params + bytes.fromhex("01000000"))
+
+        with patch("sensors.wireless.socket.socket") as factory:
+            sock = factory.return_value
+            sock.getsockname.return_value = (local, 50000)
+            discovery = WirelessDiscovery(local, robot, [internal + ":51001"])
+            data = announcement(local, 50001)
+            sock.recvfrom.side_effect = [
+                (data, (local, 50002)),
+                (announcement(internal, 51001), (internal, 51002)),
+                (announcement(internal, 51003), (internal, 51004)),
+                (data, ("192.168.1.55", 51002)), BlockingIOError()]
+            discovery.step()
+            outbound, inbound = sock.sendto.call_args_list
+            self.assertEqual(outbound.args[1], (robot, 51001))
+            self.assertEqual([p for _, _, p, _ in unicast_fields(outbound.args[0])], [50001, 50000])
+            self.assertEqual(inbound.args, (announcement(robot, 51001), (local, 50001)))
+            self.assertFalse(list(unicast_fields(data[:53])))
+
+    def test_wireless_bridge_does_not_require_a_windows_route(self):
+        from sensors.console import bridge_checks
+        with patch("sensors.console.interface_for", return_value="WLAN"), patch(
+                "sensors.console.check_wifi_route", side_effect=AssertionError):
+            checks = bridge_checks(["--robot", "192.168.1.96"], {"wifi": {"ip": "192.168.1.89"}})
+            self.assertEqual(checks["无线设备"], "")
+            self.assertNotIn("无线 DDS 路由", checks)
+
     def test_foxy_dds_types_match_original_wire_identifiers(self):
         from sensors import schema
         expected = {

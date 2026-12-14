@@ -74,7 +74,13 @@ def bridge_checks(args, options):
     binary = "zenoh-bridge-" + kind + (".exe" if sys.platform == "win32" else "")
     checks = {}
     if "--wired" not in args:
-        if "rtc" in options and "wifi" in options:
+        if "--robot" in args:
+            checks["无线设备"] = ""
+            try:
+                interface_for(options["wifi"]["ip"])
+            except RuntimeError:
+                checks["无线设备"] = "Wi-Fi 地址已更改，请重启工作台"
+        elif "rtc" in options and "wifi" in options:
             try:
                 check_wifi_route(options["wifi"]["ip"], options["rtc"]["robot"])
                 checks["无线 DDS 路由"] = ""
@@ -197,7 +203,8 @@ class Center:
             for k, opts in self.options.items()
         }
         managed = self.options.get("bridge", {}).get("managed", [])
-        return dict(result, sources=list(self.options), settings=settings, record=self.recorder.status(),
+        return dict(result, sources=list(self.options),
+                    wireless_bridge="--robot" in managed, settings=settings, record=self.recorder.status(),
                     body_option=bool(managed and "--topics" not in managed and "--wired" not in managed))
 
     def bridge_lowstate(self):
@@ -208,7 +215,7 @@ class Center:
             robot = self.options.get("rtc", {}).get("robot")
             if (not wifi or not robot or state.get("source") != "bridge" or state["status"] not in ("live", "waiting")
                     or state.get("ip") != wifi or not state.get("wireless_relay")
-                    or INTERNAL not in state.get("upstream", [])):
+                    or not {robot, INTERNAL}.intersection(state.get("upstream", []))):
                 return {}
             topic = "rt/lf/lowstate"
             row = next((r for r in state["rows"] if r["topic"] == topic), None)
@@ -373,6 +380,11 @@ class Center:
                 streams = stream_health(rows, wanted, opts.get("body_only")) if source != "rtc" else {}
                 ready = not any(streams.values()) if streams else any(r["fresh"] for r in rows)
                 missing = [name for name, error in streams.items() if error]
+                if "--robot" in opts.get("managed", []):
+                    discovered = (relay.get("time", 0) >= session_start
+                                  and any(relay.get("publishers", {}).values()))
+                    checks["无线 DDS 发现"] = "" if discovered else (
+                        "等待设备回应" if now - began < 12 else "请核对机器狗 Wi-Fi 地址，重启后可能需要刷新发现记录")
                 if source == "onboard":
                     checks["机载 Zenoh"] = "" if adapter.ready else "等待机载服务 7447"
                     if not adapter.ready and now - began > 10:

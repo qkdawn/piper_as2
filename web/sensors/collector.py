@@ -117,9 +117,9 @@ class CdrSource:
 class Capture(CdrSource):
     ready = True
 
-    def __init__(self, address, mode, peers, selected, domain=0):
+    def __init__(self, address, mode, peers, selected, domain=0, *, wireless_robot=None):
         super().__init__()
-        self.dds = DDS(address, mode, peers, [INTERNAL, JETSON], domain)
+        self.dds = DDS(address, mode, peers, [wireless_robot] if wireless_robot else [INTERNAL, JETSON], domain)
         self.mode = mode
         self.domain = domain
         self.address = address
@@ -127,6 +127,7 @@ class Capture(CdrSource):
         self.observed = {}
         self.last_poll = 0
         self.start = time.perf_counter()
+        self.wireless = bool(wireless_robot)
         self.paced = mode == "peer"
         self.pauses = 0
         self.resume_at = 0
@@ -162,7 +163,20 @@ class Capture(CdrSource):
         # publisher can catch up. Never change the robot's publication settings.
         pc = self.metrics.get(CLOUD)
         streaming = self.paced and pc and CLOUD in self.selected and CLOUD in self.dds.readers
-        if streaming and not self.resume_at and self._cloud_stalled(pc, now):
+        if self.wireless and CLOUD in self.selected:
+            # A scan is ~2 MB. Do not subscribe continuously on a slow radio.
+            # The small IMU stream gives us a live measure of the sender backlog.
+            imu = self.metrics.get(LASER_IMU)
+            delayed = imu and (imu.lag or 0) > .08
+            received = pc and pc.last > self.last_pause
+            if CLOUD in self.dds.readers and (received or (imu and (imu.lag or 0) > 1.1)):
+                self.pauses += 1
+                self.last_pause = now
+                self.resume_at = now + .2
+                refresh = True
+            if delayed and self.resume_at and now - imu.last < 2:
+                self.resume_at = now + .1
+        elif streaming and not self.resume_at and self._cloud_stalled(pc, now):
             self.pauses += 1
             self.resume_at = now + 0.85
             self.last_pause = now

@@ -21,6 +21,7 @@ def main():
     if not PYTHON.exists():
         run("uv", "venv", "--no-project", "--python", "3.10", str(VENV))
     run("uv", "pip", "install", "--python", str(PYTHON), "-r", "requirements-dds.txt")
+    run(str(PYTHON), "-B", "script/setup-zenoh.py")
     sdk = BASE / ".cache/sdk2py"
     if not sdk.exists():
         run(

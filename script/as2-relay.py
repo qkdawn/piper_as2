@@ -13,6 +13,7 @@ def run():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--kind", choices=["ros2dds", "dds"], default="dds")
     p.add_argument("--ip", required=True)
+    p.add_argument("--robot", help="AS2 Wi-Fi IP for route-free discovery")
     p.add_argument("--wired", action="store_true")
     p.add_argument("--domain", type=int, default=0)
     p.add_argument("--trace", type=Path, default=CACHE / "jetson-current.txt")
@@ -63,7 +64,13 @@ def run():
             time.sleep(1)
             if proc.poll() is not None:
                 raise RuntimeError("Zenoh startup failed")
-            capture = Capture(args.ip, "multicast" if args.wired else "peer", peers, topics, args.domain)
+            discovery = None
+            if args.robot and not args.wired:
+                from sensors.wireless import WirelessDiscovery
+                discovery = WirelessDiscovery(args.ip, args.robot, peers)
+                peers = [discovery.peer]
+            capture = Capture(args.ip, "multicast" if args.wired else "peer", peers, topics, args.domain,
+                              wireless_robot=args.robot if discovery else None)
             capture.on_cdr = mirror.copy
             start = last = time.perf_counter()
 
@@ -96,6 +103,8 @@ def run():
             while proc.poll() is None:
                 if stop.is_set():
                     return
+                if discovery:
+                    discovery.step()
                 capture.step()
                 now = time.perf_counter()
                 if now - last >= 1:

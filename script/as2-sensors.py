@@ -218,7 +218,9 @@ def main():
             "--kind",
             args.mapping,
         ]
-        if not args.wifi:
+        if args.wifi and "rtc" in opts:
+            opts["bridge"]["managed"] += ["--robot", opts["rtc"]["robot"]]
+        elif not args.wifi:
             opts["bridge"]["managed"].append("--wired")
         if args.relay_topics:
             opts["bridge"]["managed"] += ["--topics", *args.relay_topics]
