@@ -29,6 +29,11 @@ export PATH="$prefix/bin:$PATH" CONDA_PREFIX="$prefix" AMENT_PREFIX_PATH="$prefi
 export LD_LIBRARY_PATH="$prefix/lib"
 unset PYTHONPATH
 case "$1" in
+    walk-grid)
+        export PYTHONPATH="$root/ros2_ws/src/as2_localization"
+        cd "$caller"
+        exec python "$root/ros2_ws/check_walk_grid.py" "${@:2}"
+        ;;
     mission)
         # Mission uses the live Python source and the ROS prefix above, no colcon overlay.
         export PYTHONPATH="$root/ros2_ws/src/as2_localization"
@@ -50,5 +55,5 @@ case "$1" in
     check)
         python -c 'import rclpy, sensor_msgs, nav2_msgs, tf2_ros, mujoco, numpy, yaml; print("ROS dependencies ready")'
         ;;
-    *) echo 'Use check, build, cdr, mission, mapping or localization' >&2; exit 2;;
+    *) echo 'Use check, build, cdr, walk-grid, mission, mapping or localization' >&2; exit 2;;
 esac
