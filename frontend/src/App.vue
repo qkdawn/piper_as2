@@ -3,7 +3,7 @@ import {computed, defineAsyncComponent, inject, provide, reactive, ref, watch, w
 import {useRouter, useRoute} from 'vue-router'
 import {useEventListener, useMediaQuery, useTitle} from '@vueuse/core'
 import TaskStatus from './components/TaskStatus.vue'
-import {mapMode, sensorRequest, SvgIcon} from './workspace.js'
+import {sensorRequest, SvgIcon} from './workspace.js'
 import Rail from './components/Rail.vue'
 import base from './styles/sensors.css?url'
 import nav from './styles/navigation.css?url'
@@ -29,18 +29,12 @@ const page = computed(() => {
   }
   return route.name === 'navigation' && route.query.mode === 'mujoco' ? 'physics' : route.name
 })
-const building = computed(() => page.value === 'map' && mapMode(route.hash) !== 'view')
-const navigating = computed(() => page.value === 'navigation' && (route.path === '/lab' || route.hash === '#nav'))
-const titles = {diagnostics:'WebRTC 只读诊断', overview:'驾驶舱', driving:'真机控制', navigation:'仿真遥操作', physics:'MuJoCo 物理仿真',
-  collect:'感知建图', map:'导航规划', replay:'数据中心', 'controls-page':'点云示例'}
-const title = computed(() => building.value ? titles.collect : navigating.value ? '导航仿真' : titles[page.value])
+const titles = {diagnostics:'WebRTC 只读诊断', overview:'工作台', driving:'真机控制', navigation:'仿真实验', physics:'仿真实验',
+  collect:'感知采集', map:'地图导航', replay:'数据中心', 'controls-page':'点云示例'}
+const title = computed(() => titles[page.value])
 useTitle(computed(() => title.value+' · Unitree AS2'))
-const active = computed(() => {
-  if (building.value) return 'collect'
-  if (route.name === 'data') return page.value
-  return navigating.value ? 'map' : '/'
-})
-const dashboard = standalone ? 'http://127.0.0.1:8765' : ''
+const active = computed(() => route.name === 'data' ? page.value :
+  ({diagnostics:'/real', overview:'/', driving:'/real'}[page.value] || '/simulation'))
 const styles = computed(() => [
   ...(page.value === 'diagnostics' ? [sidebar,as2,diagnostics] : []),
   {diagnostics:control,navigation:nav, physics:base, driving:drive, 'controls-page':control}[page.value] || base,
@@ -135,13 +129,6 @@ useEventListener(document, 'click', event => {
         <h1 :title="layout.detailTitle">{{ layout.detailTitle }}</h1>
       </div>
       <h1 v-else>{{ title }}</h1>
-      <a v-if="page==='overview'" class="workspace-link" href="/simulation">仿真遥操作</a>
-      <RouterLink v-else-if="page==='collect'" class="workspace-link"
-                  :to="{query:{...route.query,replay:'latest'},hash:'#map/onboard'}">建图</RouterLink>
-      <RouterLink v-else-if="building" class="workspace-link"
-                  :to="{query:{...route.query,replay:undefined},hash:''}">返回采集</RouterLink>
-      <a v-else-if="page==='map'" class="workspace-link" :href="dashboard+'/simulation#nav'">导航仿真</a>
-      <RouterLink v-else-if="navigating" class="workspace-link" to="/sensors/?replay=latest#map">离线规划</RouterLink>
       <TaskStatus/>
       <div v-if="page==='navigation'" id="simActions"></div>
       <div v-if="route.name==='data'" id="pageActions"></div>
@@ -180,6 +167,4 @@ useEventListener(document, 'click', event => {
 
 <style>
 #pageActions, #simActions { display:contents }
-.platform .workspace-link { color:var(--brand); font-size:13px; font-weight:500; white-space:nowrap; padding:6px 8px; border-radius:6px }
-.platform .workspace-link:hover { background:#edf2f8 }
 </style>

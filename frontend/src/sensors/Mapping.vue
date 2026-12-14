@@ -172,7 +172,7 @@ async function action(op,retry=false){
 }
 function switchMode(mode){
   leavePlan()
-  if(mode!==ui.mode)go('map/'+mode)
+  if(mode!==ui.mode)go(mode==='view'?'map':'map/'+mode)
 }
 function discard(){
   dialog.value.returnValue=''
@@ -241,11 +241,11 @@ onBeforeUnmount(()=>{
 <template>
 <div id="mapDesk" :class="{planning,three:dim===3}">
   <div class="map-tools">
-    <div class="ws-switch" v-if="!viewMode" role="group" aria-label="建图方式">
+    <div class="ws-switch" role="group" aria-label="地图功能">
       <button data-mode="onboard" :aria-pressed="mode==='onboard'" @click="switchMode('onboard')"><SvgIcon name="chip"/>机载录制</button>
       <button data-mode="offline" :aria-pressed="mode==='offline'" @click="switchMode('offline')"><svg-icon name="layers"></svg-icon>已有录包</button>
+      <button data-mode="view" :aria-pressed="mode==='view'" @click="switchMode('view')"><SvgIcon name="map"/>地图查看</button>
     </div>
-    <span v-else>{{ planning ? '离线规划' : '地图查看' }}</span>
     <div class="ws-switch" id="dimensions" role="group" aria-label="地图维度">
       <button data-dim="2" :aria-pressed="dim===2" @click="dimension(2)" :disabled="pcd||!!incoming">2D</button>
       <button data-dim="3" :disabled="viewMode&&saved?.hasCloud===false" :aria-pressed="dim===3" @click="dimension(3)">3D</button>

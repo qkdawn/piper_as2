@@ -195,9 +195,9 @@ offlineBrowser({
     assert.equal(await p.innerText('#scanTime'),frame)
   }
   await p.goto(base+'/')
-  await p.click('.workspace-link[href*="#map/onboard"]')
+  await p.click('.rail [data-page=map]')
   await p.click('[data-mode=offline]')
-  assert.equal(await p.getAttribute('.rail [aria-current=page]','data-page'),'collect')
+  assert.equal(await p.getAttribute('.rail [aria-current=page]','data-page'),'map')
   await p.waitForFunction(()=>document.querySelector('#mapBag')?.options.length>=2)
   await p.locator('#mapStart').waitFor()
   assert.equal(await p.locator('[data-mode=live],#mapSource,#mapConnect').count(),0)
