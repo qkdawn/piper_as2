@@ -60,6 +60,32 @@ class SensorTests(unittest.TestCase):
             self.assertEqual(inbound.args, (announcement(robot, 51001), (local, 50001)))
             self.assertFalse(list(unicast_fields(data[:53])))
 
+    def test_wifi_reader_recovers_from_jitter_but_backs_off_during_backlog(self):
+        from sensors.collector import Capture, LASER_IMU
+        with patch("sensors.collector.DDS") as factory, patch("sensors.collector.time.perf_counter") as now:
+            dds = factory.return_value
+            dds.active = {}
+            dds.readers = {CLOUD: object()}
+            now.return_value = 10
+            capture = Capture("192.168.1.89", "peer", [], {CLOUD, LASER_IMU}, wireless_robot="192.168.1.96")
+            capture.metrics[CLOUD].last = 9.9
+            imu = capture.metrics[LASER_IMU]
+            imu.last, imu.lag = 10, .25
+            capture.step()
+            dds.select.assert_called_with({LASER_IMU})
+            dds.readers = {}
+            now.return_value = 10.6
+            capture.step()
+            self.assertGreater(capture.resume_at, 10.6)
+            now.return_value = 11.1
+            imu.last, imu.lag = 11.1, .9
+            capture.step()
+            self.assertGreater(capture.resume_at, 11.1)
+            now.return_value = 11.4
+            imu.last, imu.lag = 11.4, .25
+            capture.step()
+            dds.select.assert_called_with({LASER_IMU, CLOUD})
+
     def test_wireless_bridge_does_not_require_a_windows_route(self):
         from sensors.console import bridge_checks
         with patch("sensors.console.interface_for", return_value="WLAN"), patch(

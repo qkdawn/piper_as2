@@ -167,14 +167,16 @@ class Capture(CdrSource):
             # A scan is ~2 MB. Do not subscribe continuously on a slow radio.
             # The small IMU stream gives us a live measure of the sender backlog.
             imu = self.metrics.get(LASER_IMU)
-            delayed = imu and (imu.lag or 0) > .08
+            lag = (imu.lag or 0) if imu and now - imu.last < 2 else 0
             received = pc and pc.last > self.last_pause
-            if CLOUD in self.dds.readers and (received or (imu and (imu.lag or 0) > 1.1)):
+            if CLOUD in self.dds.readers and (received or lag > 1.1):
                 self.pauses += 1
                 self.last_pause = now
                 self.resume_at = now + .2
                 refresh = True
-            if delayed and self.resume_at and now - imu.last < 2:
+            # Allow for normal Wi-Fi jitter after one second of recovery.
+            # Keep backing off while the sensor is genuinely falling behind.
+            if self.resume_at and lag > (.45 if now - self.last_pause >= 1 else .15):
                 self.resume_at = now + .1
         elif streaming and not self.resume_at and self._cloud_stalled(pc, now):
             self.pauses += 1
