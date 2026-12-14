@@ -1,5 +1,4 @@
 import json
-import re
 import time
 import sys
 import unittest
@@ -14,8 +13,7 @@ ROOT = require_dds()
 sys.path.insert(0, str(ROOT / "web"))
 import numpy as np
 from rosbags.rosbag2 import Reader, Writer
-from sensors.relay import SENSORS, local_topic, pack, unpack, LOCAL_XML, LOCAL_DOMAIN
-from sensors.collector import NORMAL, CdrSource, Capture, LASER_IMU, locators
+from sensors.collector import BRIDGE_TOPICS, NORMAL, CdrSource, Capture, LASER_IMU, locators
 from sensors.console import Center, topic_rows
 from sensors.quality import Metric, validity
 from sensors.record import capacity, RESERVE
@@ -23,7 +21,7 @@ from sensors.replay import DATA, recording, preview_cloud
 from sensors.schema import CLOUD, ROBOT, ROS, ros_name
 from sensors.standard import standard_messages
 from sensors.transport import config
-from sensors.adapters import BridgeSource, RECORDABLE, BrowserPreview, VIDEO_KEY
+from sensors.adapters import RECORDABLE, BrowserPreview, VIDEO_KEY
 
 
 class SensorHTTP(LoopbackCase):
@@ -427,20 +425,19 @@ class SensorTests(unittest.TestCase):
         self.skipTest("No completed local LiDAR recording")
 
     def test_bridge_body_profile_restricts_upstream_and_preserves_normal_settings(self):
-        options = {"bridge": {"managed": ["--ip", "192.168.1.89"]}}
+        options = {"bridge": {"mode": "peer", "ip": "192.168.1.89"}}
         center = Center(options)
         with patch.object(center, "_run") as run:
             center.start("bridge", body_only=True)
             center.thread.join(1)
             self.assertEqual(center.selected, {"rt/lf/sportmodestate", "rt/lf/lowstate"})
-            self.assertEqual(run.call_args.args[1]["managed"][-3:],
-                             ["--topics", "rt/lf/lowstate", "rt/lf/sportmodestate"])
-            self.assertNotIn("--topics", options["bridge"]["managed"])
+            self.assertEqual(run.call_args.args[1]["topics"], center.selected)
+            self.assertNotIn("topics", options["bridge"])
         with self.assertRaises(ValueError):
             Center({"wired": {}}).start("wired", body_only=True)
 
     def test_bridge_custom_allowlist_drives_selected_topics(self):
-        center = Center({"bridge": {"managed": ["--wired", "--topics", "rt/lowstate"]}})
+        center = Center({"bridge": {"mode": "multicast", "topics": ["rt/lowstate"]}})
         with patch.object(center, "_run"):
             center.start("bridge")
             center.thread.join(1)
@@ -449,6 +446,7 @@ class SensorTests(unittest.TestCase):
     def test_bridge_lowstate_requires_a_live_wireless_source(self):
         center = Center({"wifi": {"ip": "192.168.1.89"}, "rtc": {"robot": "192.168.1.96"}})
         row = dict(topic="rt/lf/lowstate", selected=True, fresh=True, age_ms=12, frames=91,
+                   origin=["192.168.123.161:1234"],
                    sample=dict(tick=54, imu_state=dict(rpy=[0]*3, quaternion=[1,0,0,0]),
                                motor_state=[{"q": .25}]*35, wireless_remote=[42]))
         state = dict(source="bridge", status="live", ip="192.168.1.89", rows=[row],
@@ -461,77 +459,33 @@ class SensorTests(unittest.TestCase):
         for changes in (dict(source="wired"), dict(source="rtc"), dict(wireless_relay=False),
                         dict(upstream=[]), dict(updated=state["updated"]-3), dict(status="offline"),
                         dict(rows=[dict(row, fresh=False)]), dict(rows=[dict(row, selected=False)]),
+                        dict(rows=[dict(row, origin=[])]), dict(rows=[dict(row, origin=["192.168.123.18:1234"])]),
                         dict(rows=[dict(row, age_ms=850)])):
             center.state = dict(state, **changes)
             self.assertEqual(center.bridge_lowstate(), {})
 
     def test_isolation(self):
-        self.assertIn("127.0.0.1", LOCAL_XML)
-        self.assertNotIn("192.168.", LOCAL_XML)
-        self.assertNotEqual(LOCAL_DOMAIN, 0)
-        self.assertTrue(NORMAL <= SENSORS <= set(ROBOT))
-        for kind in ["dds", "ros2dds"]:
-            cfg = json.loads((ROOT / f"deploy/zenoh/{kind}.json5").read_text(encoding="utf-8-sig"))
-            self.assertEqual(cfg["listen"]["endpoints"], ["tcp/127.0.0.1:7447"])
-            self.assertEqual(cfg["plugins"][kind]["domain"], LOCAL_DOMAIN)
-            acl = cfg["access_control"]
-            self.assertTrue(acl["enabled"])
-            self.assertEqual(acl["default_permission"], "deny")
-            expected = {"as2/" + (local_topic(t) if kind == "dds" else t[3:]) for t in SENSORS}
-            for rule in acl["rules"]:
-                self.assertEqual(set(rule["key_exprs"]), expected)
-                self.assertIn(
-                    (rule["flows"][0], rule["messages"][0]),
-                    [("ingress", "declare_subscriber"), ("egress", "put")],
-                )
-            if kind == "dds":
-                allow = cfg["plugins"][kind]["allow"][0]
-                for k in expected:
-                    self.assertTrue(re.fullmatch(allow, k))
-                for k in [
-                    "as2/rt/lowcmd",
-                    "as2/rt/api/sport/request",
-                    "as2/rt/arm_sdk",
-                    "as2/rt/lowstate/extra",
-                ]:
-                    self.assertFalse(re.search(allow, k))
-            else:
-                self.assertFalse(cfg["plugins"][kind]["allow"]["subscribers"])
+        self.assertTrue(NORMAL <= BRIDGE_TOPICS <= set(ROBOT))
         self.assertFalse(any("cmd" in k or "/api/" in k for k in ROBOT))
-
-    def test_bridge_records_before_preview_and_reconnects(self):
-        from unittest.mock import Mock
-
-        session = Mock()
-        session.info.routers_zid.side_effect = [["peer"], [], ["peer"]]
-        session.info.peers_zid.return_value = []
-        sdk = Mock()
-        sdk.open.return_value = session
-        with patch.dict(sys.modules, zenoh=sdk):
-            adapter = BridgeSource("tcp/127.0.0.1:7447")
-        adapter.on_cdr = Mock()
-        topic = "rt/lf/sportmodestate"
-        adapter.allowed = {topic}
-        for connected in (True, False, True):
-            adapter.last_check = 0
-            adapter.enqueue(topic, SimpleNamespace(payload=pack(topic, b"invalid CDR")))
-            adapter.update({topic, CLOUD})
-            self.assertEqual(adapter.ready, connected)
-            self.assertEqual(adapter.pending, 0)
-        self.assertEqual(adapter.reconnects, 1)
-        self.assertEqual(set(adapter.subs), {topic})
-        self.assertEqual(adapter.on_cdr.call_count, 3)
-        self.assertEqual(adapter.on_cdr.call_args.args[:2], (topic, b"invalid CDR"))
-        self.assertEqual(adapter.metrics[topic].bad, 3)
-        adapter.close()
-        session.close.assert_called_once()
-
-    def test_bridge_cdr_roundtrip(self):
-        raw = bytes(range(256))
-        for t in ("rt/lf/sportmodestate", "rt/sportmodestate", CLOUD):
-            self.assertEqual(unpack(t, pack(t, raw)), raw)
         with self.assertRaises(ValueError):
-            BridgeSource("tcp/127.0.0.1:7447", "**")
+            Center({"bridge": {"mode": "peer", "topics": ["rt/lowcmd"]}}).start("bridge")
+        with self.assertRaises(ValueError):
+            Center({"bridge": {"mode": "peer", "topics": ["rt/lowstate"]}}).begin_mapping("bridge")
+
+    def test_local_bridge_checks_route_and_reuses_read_only_capture(self):
+        opts = dict(ip="192.168.1.89", mode="peer", topics=["rt/lowstate"])
+        center = Center({"bridge": opts, "rtc": {"robot": "192.168.1.96"}})
+        with patch("sensors.console.check_wifi_route") as route, patch("sensors.console.Capture") as capture, \
+                patch("sensors.console.interface_for", return_value="Wi-Fi"), \
+                patch("sensors.console.bridge_peers", return_value=["192.168.123.161:51001"]):
+            capture.return_value.update.side_effect = lambda _: center.end.set()
+            capture.return_value.topics.return_value = []
+            center.start("bridge")
+            center.thread.join(2)
+            route.assert_called_once_with(opts["ip"], "192.168.1.96")
+            capture.assert_called_once_with(opts["ip"], "peer", ["192.168.123.161:51001"],
+                                            {"rt/lowstate"}, 0, wireless_robot=None)
+            self.assertEqual(capture.return_value.on_cdr, center.recorder.push)
 
     def test_safe_interface(self):
         for peers in ([], ["1.1.1.1"]):
