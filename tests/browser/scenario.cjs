@@ -10,7 +10,9 @@ module.exports=async function scenario({port,post,viewport={width:1360,height:84
   const errors=[]
   const browser=await chromium.launch({
     executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe',
-    headless:true,args:['--enable-unsafe-swiftshader','--use-angle=swiftshader']
+    headless:true,
+    // Only the CPU benchmark requires software rendering.
+    args:process.argv.includes('--bench')?['--enable-unsafe-swiftshader','--use-angle=swiftshader']:[]
   })
   try{
     const page=await browser.newPage({viewport,serviceWorkers:'block'})
