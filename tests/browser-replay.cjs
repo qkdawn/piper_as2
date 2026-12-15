@@ -18,7 +18,7 @@ offlineBrowser({
   await p.goto(base + '/')
   await p.locator('#cloud canvas').waitFor({state:'attached'})
   await p.click('#openSettings')
-  await p.locator('#link').filter({hasText:'连接中'}).waitFor()
+  await p.locator('#link').filter({hasText:'启动中'}).waitFor()
   assert.doesNotMatch(await p.textContent('#runtime'), /已连接/)
   Object.assign(state, {status:'waiting', checks:{'雷达点云':'等待首帧','雷达 IMU':''}})
   await p.locator('#checks').filter({hasText:'等待首帧'}).waitFor()
@@ -27,11 +27,11 @@ offlineBrowser({
   Object.assign(state, {source:'',status:'offline',error:'请打开连接详情检查无线 DDS 路由',
                         checks:{'无线 DDS 路由':'缺少临时路由'}})
   await p.locator('#checks').filter({hasText:'缺少临时路由'}).waitFor()
-  assert.equal(await p.innerText('#connect'), '连接')
+  assert.equal(await p.innerText('#preview-toggle'), '开始预览')
   await p.keyboard.press('Escape')
   await p.click('#taskMode')
   await p.locator('#taskDesk').waitFor()
-  await p.locator('#taskStart:enabled').waitFor()
+  await p.locator(prefix?'#taskStart:disabled':'#taskStart:enabled').waitFor()
   task={phase:'recording',frames:6,imu:400,seconds:2,limit:10,preview:'A'.repeat(16)}
   await p.locator('#taskStop:enabled').waitFor()
   await p.locator('.taskCloud canvas').waitFor()
@@ -266,7 +266,7 @@ async function testMappingChannel(p,base){
   await p.goto(new URL('/real',base).href)
   await p.locator('#live-form').waitFor({state:'attached'})
   await p.locator('.rail [data-page=collect]').click()
-  await p.locator('#browserLink').waitFor({state:'attached'})
+  await p.locator('#device-link').waitFor({state:'attached'})
   const session=()=>p.evaluate(async()=>{
     // Inspect the same Pinia instance as the UI without adding a production test hook.
     const rtc=document.body.__vue_app__.config.globalProperties.$pinia._s.get('rtc')
@@ -339,7 +339,7 @@ async function testMappingChannel(p,base){
         document.querySelector('.rail [data-page=replay]').click()
         await wait('#resourceTypes')
         document.querySelector('.rail [data-page=collect]').click()
-        await wait('#browserLink')
+        await wait('#device-link')
         if(!rtc.connected)throw Error('route switch dropped WebRTC')
       }
       return [status,log,received]

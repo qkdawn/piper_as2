@@ -37,7 +37,7 @@ const bodyOnly=ref(false)
 const bodyOption=computed(()=>source.value==='bridge'&&snapshot.value.body_option)
 const sources={bridge:'本地 DDS 桥',rtc:'WebRTC',wifi:'CycloneDDS 无线',wired:'CycloneDDS 有线'}
 const available=key=>!snapshot.value.sources||snapshot.value.sources.includes(key)
-const link={live:'接收中',waiting:'等待数据',offline:'未连接',connecting:'连接中'}
+const link={live:'接收中',waiting:'等待数据',offline:'未预览',connecting:'启动中'}
 const captions={cloud_livox_mid360:'雷达点云',imu_livox_mid360:'雷达 IMU',lowstate:'底层状态',sportmodestate:'运动状态'}
 function caption(topic){
   const label=captions[topic.split('/').pop()]
@@ -82,7 +82,8 @@ watch(snapshot,state=>{
   else if(!available(source.value))source.value=state.sources?.[0]||''
   if(!ready.value&&state.sources){
     ready.value=true
-    if(state.source==='rtc')view.value='camera'
+    if(!state.source&&rtc.connected&&available('rtc'))source.value='rtc'
+    if(source.value==='rtc')view.value='camera'
   }
   if(preview&&state.source!=='rtc'){
     preview.close()
@@ -130,6 +131,9 @@ async function poll(){
   }finally{polling=false}
 }
 
+watch(()=>rtc.connected,on=>{
+  if(on&&!connected.value&&!busy.value&&available('rtc')){source.value='rtc';view.value='camera'}
+})
 onMounted(()=>{
   timer=setInterval(poll,350)
   poll()
@@ -146,10 +150,10 @@ onBeforeUnmount(()=>{
 <TaskDesk v-model="taskMode" :live="connected"/>
 <Teleport to="#pageActions" defer>
   <div class="right capture-head" id="previewHead" :hidden="!!taskMode">
-    <span id="link" :class="snapshot.status">{{ link[snapshot.status]||'未连接' }}</span>
-    <button id="connect" :class="{on:connected}" :disabled="busy||rec.recording||(!connected&&(!source||!available(source)))"
+    <span id="link" :class="snapshot.status">{{ link[snapshot.status]||'未预览' }}</span>
+    <button id="preview-toggle" :class="{on:connected}" :disabled="busy||rec.recording||(!connected&&(!source||!available(source)))"
       @click="connected?send('stop'):send('start',{source,body_only:!!bodyOption&&bodyOnly})">
-      {{ command==='start'?'连接中':command==='stop'?'断开中':connected?'断开':'连接' }}
+      {{ command==='start'?'启动中':command==='stop'?'停止中':connected?'停止预览':'开始预览' }}
     </button>
   </div>
 </Teleport>
@@ -168,7 +172,7 @@ onBeforeUnmount(()=>{
   </div>
   <div id="captureStage">
     <div id="cameraPane" :hidden="view!=='camera'">
-      <span id="cameraMsg">{{ source!=='rtc'?'前置相机需 WebRTC':connected?'等待视频':'相机未连接' }}</span>
+      <span id="cameraMsg">{{ source!=='rtc'?'请选择 WebRTC 数据源':connected?'等待视频':'未开始预览' }}</span>
       <section class="video" :hidden="!video" id="video">
         <div class="bar"><h2>前置相机</h2><small>WebRTC</small></div>
         <video ref="picture" id="picture" autoplay muted playsinline aria-label="实时视频"></video>
@@ -180,13 +184,13 @@ onBeforeUnmount(()=>{
   <aside class="capture-side">
     <div class="ws-heading"><h2>采集配置</h2><button id="openSettings" @click="inspect('connectionInfo')">连接详情</button></div>
     <div id="captureSource">
-      <select id="source" v-model="source" :disabled="busy||connected" aria-label="连接类型"
+      <select id="source" v-model="source" :disabled="busy||connected" aria-label="预览数据源"
         @change="view=source==='rtc'?'camera':view==='camera'?'cloud':view">
         <option v-for="(label,key) in sources" :key="key" :value="key" :disabled="!available(key)">
           {{ label }}{{ available(key)?'':' · 未配置' }}
         </option>
       </select>
-      <label id="body-option" :hidden="!bodyOption"><input id="body-only" v-model="bodyOnly" type="checkbox" :disabled="busy||connected">仅连接机身</label>
+      <label id="body-option" :hidden="!bodyOption"><input id="body-only" v-model="bodyOnly" type="checkbox" :disabled="busy||connected">仅预览机身</label>
     </div>
     <div class="reading-list">
       <div><SvgIcon name="scan" :size="17"/>点云频率<b id="cloudHz">{{ reading(pc?.hz,'Hz') }}</b></div>

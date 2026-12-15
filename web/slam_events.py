@@ -47,13 +47,13 @@ class Standalone:
             return JSONResponse({"error": "无效建图请求"}, 409)
         ws = self.socket
         if not ws:
-            return JSONResponse(dict(phase="offline", error="请先在真机控制页连接 AS2"))
+            return JSONResponse(dict(phase="offline", error="请先在工作台顶部连接 AS2"))
         if self.pending:
             return JSONResponse({"error": "建图请求处理中"}, 409)
         server = request.app.state.server
         with server.center.state_lock:
             if command.action == "start" and server.center.state["source"]:
-                return JSONResponse({"error": "请先断开实时预览"}, 409)
+                return JSONResponse({"error": "请先停止实时预览"}, 409)
         self.pending = asyncio.get_running_loop().create_future()
         try:
             await ws.send_json(dict(action=command.action, wifi=server.wifi, deadline=monotonic() + 2))

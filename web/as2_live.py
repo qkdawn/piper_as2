@@ -889,7 +889,7 @@ class LiveSession(Session):
             if owner is not None and (owner is not self.conn or monotonic() > deadline):
                 raise ValueError("建图请求已过期")
             if not self.control or not self.conn or not self.conn.is_connected:
-                return dict(phase="offline", error="请先在真机控制页连接 AS2")
+                return dict(phase="offline", error="请先在工作台顶部连接 AS2")
             if getattr(self.conn, "link_mode", None) == "STA-T":
                 return dict(phase="offline", error="远程控制不提供本机局域网建图，请切换到局域网直连")
             if not wifi:

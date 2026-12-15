@@ -5,8 +5,8 @@ import {useControls} from '../composables/useControls'
 import ControlKey from '../components/ControlKey.vue'
 
 const config=inject('config')
-const live=useLive(config)
-const {panel,ready,connection,warning,operate}=live
+const live=useLive()
+const {panel,ready,connection,warning,toggleControl}=live
 const controls=useControls(live,config,{movementOnly:true})
 provide('controls',controls)
 const {area,focusout,control}=controls
@@ -22,7 +22,7 @@ watch(()=>!!panel.lease||!!panel.pending,value=>inUse.value=value,{immediate:tru
     已确认周围安全且无其他控制端
   </label>
   <button class="motionAccess" :disabled="!!panel.pending||(!panel.lease&&(!ready||!panel.consent||panel.current.check_sit))"
-    @click="operate('enable')">{{ panel.lease?'锁定控制':'启用移动控制' }}</button>
+    @click="toggleControl()">{{ panel.lease?'锁定控制':'启用移动控制' }}</button>
   <div class="motionKeys" ref="area" tabindex="-1" @focusout="focusout">
     <ControlKey v-for="code in ['KeyZ','KeyW','KeyC','KeyA','KeyS','KeyD','Space']" :key="code" :code="code"/>
   </div>

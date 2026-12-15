@@ -2,7 +2,7 @@ import {watch} from 'vue'
 
 export async function browserPreview(rtc,video){
   if(location.pathname!=='/sensors/')throw Error('请在工作台 http://127.0.0.1:8765/sensors/ 使用 WebRTC 预览')
-  if(!rtc.connected)await rtc.connect({})
+  if(!rtc.connected)throw Error('请先在顶部连接 AS2，再开始 WebRTC 预览')
   const owner=crypto.randomUUID(),subs=new Map(),frames=[]
   const media='webrtc/video',session=rtc.stream
   const stop=new URL('./stop',location.href)

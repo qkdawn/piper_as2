@@ -45,7 +45,7 @@ body.platform.immersive{--rail:0px}
 .capture .capture-head{margin:0;flex-wrap:nowrap}
 .capture #link{font-size:13px;font-weight:500}
 .capture #link.offline{color:var(--muted)}
-.capture #connect{min-height:34px;padding:5px 19px;border-radius:6px;font-weight:600}
+.capture #preview-toggle{min-height:34px;padding:5px 19px;border-radius:6px;font-weight:600}
 .capture :is(button,select,input){font-family:inherit;accent-color:var(--brand)}
 #captureDesk{height:calc(100dvh - 58px);min-height:495px;display:grid;grid-template-columns:minmax(0,1fr) var(--side);grid-template-rows:auto minmax(0,1fr) 38px;background:white}
 .capture-tools,.capture-foot{display:flex;align-items:center;gap:10px;padding:8px var(--pad);grid-column:1/-1;min-width:0}
@@ -224,7 +224,7 @@ body.platform:is(.navigation,.physics) .workspace>.main{padding:0;max-width:none
   .platform.replay .replayViews{order:4;width:100%;margin:0}
   .replayViews button{flex:1}
   .ws-modal{padding:0 10px 10px}
-  .capture #connect{padding:4px 11px}
+  .capture #preview-toggle{padding:4px 11px}
   .capture #link{font-size:12px}
   .capture .capture-head{gap:6px}
   .capture .ws-switch button{font-size:12px;padding:0 8px}

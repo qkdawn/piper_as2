@@ -1,10 +1,9 @@
-import {computed, reactive, watch, shallowReactive, onBeforeUnmount, onMounted} from 'vue'
+import {computed, watch, shallowReactive, onBeforeUnmount, onMounted} from 'vue'
 import {useEventListener} from '@vueuse/core'
 import {useRtc} from '../stores/rtc'
 
-export function useLive(config) {
+export function useLive() {
   const rtc = useRtc()
-  const form = reactive({target:config.ip || '', source:config.source || '', key:''})
   let disposed = false
   let ui, polling = false, epoch = 0
   const panel = shallowReactive({lease:'', current:{}, pending:'', feedback:'', consent:false})
@@ -77,7 +76,6 @@ export function useLive(config) {
   }
 
   const connected = computed(() => Boolean(panel.current.connected))
-  const busy = computed(() => connected.value || Boolean(panel.pending))
   const ready = computed(() => connected.value && panel.current.can_enable &&
     !panel.current.warning && !panel.current.stop_pending)
   const connection = computed(() => {
@@ -143,7 +141,6 @@ export function useLive(config) {
       resetInput = false
       if (background && panel.lease && data.armed) data.paused = true
       updateStatus(data)
-      if (panel.current.ip) form.target = panel.current.ip
       if (panel.lease && (data.paused || data.armed)) {
         const nextEpoch = data.input_epoch ?? 0
         const interrupted = inputEpoch !== nextEpoch
@@ -172,35 +169,19 @@ export function useLive(config) {
     }
   }
 
-  async function operate(action) {
+  async function toggleControl() {
     if (panel.pending) return
-    if (action === 'enable' && panel.lease) return lock()
+    if (panel.lease) return lock()
+    if (!focused() || !panel.consent) return
     const generation = ++epoch
-    panel.pending = action
+    panel.pending = 'enable'
     panel.feedback = ''
     try {
-      if (action === 'enable') {
-        if (!focused() || !panel.consent) return
-        const data = await post('/live/enable', {seat_only: Boolean(panel.current.check_sit)})
-        inputEpoch = 0
-        panel.lease = data.lease
-        if (epoch !== generation || !focused()) return lock()
-        ui.focus()
-      } else {
-        const body = {target: form.target.trim(), source: form.source.trim()}
-        if (action === 'connect') {
-          body.key = form.key
-          form.key = ''
-        }
-        const data = action === 'connect' ? await rtc.connect(body) : await post('/' + action, body, 35000)
-        if (action === 'disconnect') rtc.close()
-        if (data.ip) form.target = data.ip
-        if (action === 'check') panel.feedback = data.ip + ' 已响应'
-        else {
-          updateStatus(data)
-          panel.consent = false
-        }
-      }
+      const data = await post('/live/enable', {seat_only: Boolean(panel.current.check_sit)})
+      inputEpoch = 0
+      panel.lease = data.lease
+      if (epoch !== generation || !focused()) return lock()
+      ui.focus()
     } catch (error) {
       panel.feedback = error.name === 'TimeoutError' ? '操作超时，请刷新状态。' : error.message
       ui.showNotice(panel.feedback)
@@ -231,7 +212,7 @@ export function useLive(config) {
   })
 
   return {
-    ...telemetry(), form, busy, ready, operate, warning, connection,
+    ...telemetry(), ready, toggleControl, warning, connection,
     start(callbacks) { ui = callbacks },
     headers, lock, poll, trackStop,
     get escape() { return panel.current.escape },

@@ -4,6 +4,7 @@ import {onBeforeRouteLeave} from 'vue-router'
 import {useControls} from '../composables/useControls'
 import {useLive} from '../composables/useLive'
 import {useVideo} from '../composables/useVideo'
+import DeviceLink from '../components/DeviceLink.vue'
 import ControlPanel from '../components/ControlPanel.vue'
 import ControlTools from '../components/ControlTools.vue'
 import ControlStatus from '../components/ControlStatus.vue'
@@ -12,12 +13,12 @@ import Keyboard from '../components/Keyboard.vue'
 
 const config = inject('config')
 const layout = inject('layout')
-const live = useLive(config)
+const live = useLive()
 const controls = useControls(live, config)
 onBeforeRouteLeave(() => { live.lock() })
 provide('live', live)
 provide('controls', controls)
-const {panel, form, data, low, valid, degrees, age, interruptions, busy, ready, warning, operate} = live
+const {panel, data, low, valid, degrees, age, interruptions, ready, warning, toggleControl} = live
 const {control, sticks} = controls
 const connected = computed(() => live.connected)
 const {visible, state, label, status, toggle} = useVideo(connected)
@@ -69,13 +70,7 @@ onBeforeUnmount(() => lifetime.abort())
     </button>
     <h1>真机控制</h1>
     <div class="fill"></div>
-    <strong>AS2</strong>
-    <span id="link-state" role="status">{{ data.retrying ? '正在重试' : connected ? '已连接' : panel.pending === 'connect' ? '连接中' : '未连接' }}</span>
-    <span id="robot-address" :hidden="!connected">{{ connected ? data.ip || form.target : '' }}</span>
-    <button id="disconnect" type="button" :hidden="!connected" :disabled="!!(panel.pending || panel.lease)"
-      :title="panel.lease ? '请先锁定控制再断开连接' : ''" @click="operate('disconnect')">
-      {{ panel.pending === 'disconnect' ? '断开中…' : '断开连接' }}
-    </button>
+    <DeviceLink :locked="!!(panel.lease || panel.pending || data.stop_pending)" @changed="live.poll"/>
     <button id="immersive" class="icon-btn" type="button" :title="layout.immersive ? '退出沉浸模式' : '沉浸模式'" aria-label="沉浸模式" :aria-pressed="layout.immersive" @click="layout.immersive = !layout.immersive" >
       <svg viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg>
     </button>
@@ -127,19 +122,8 @@ onBeforeUnmount(() => lifetime.abort())
     <div id="keyboard-tray"><Keyboard/></div>
   </div>
   <div class="drive-side" ref="side">
-    <section id="live" aria-label="真机连接" :data-connected="connected" :data-armed="live.enabled"
+    <section id="live" :hidden="!connected" aria-label="控制授权" :data-connected="connected" :data-armed="live.enabled"
       :data-paused="!!data.paused" :data-retrying="!!data.retrying">
-      <form id="live-form" @submit.prevent="!connected && operate('connect')" autocomplete="off" :hidden="connected">
-        <label>IP / 序列号<input id="target" v-model="form.target" @input="panel.feedback = ''" :disabled="busy" required maxlength="64" spellcheck="false"></label>
-        <label>AES 密钥<input id="key" v-model="form.key" @input="$event.target.setCustomValidity('')" @invalid="$event.target.setCustomValidity('请输入 32 位十六进制密钥')" type="password" pattern="[a-fA-F0-9]{32}" autocomplete="off" :disabled="busy"></label>
-        <details id="source-details" :hidden="connected"><summary>网卡设置</summary>
-          <label>本机 IPv4<input id="source" v-model="form.source" :disabled="busy"></label>
-        </details>
-        <div class="connect-actions">
-          <button id="check" @click="operate('check')" type="button" :hidden="connected" :disabled="busy">{{ panel.pending === 'check' ? '检测中…' : '检测地址' }}</button>
-          <button id="connect" :hidden="connected" :disabled="busy">{{ panel.pending === 'connect' ? '连接中…' : '连接 AS2' }}</button>
-        </div>
-      </form>
       <div class="live-actions" id="access-controls" :hidden="!connected">
         <div class="control-consent">
           <label id="consent-label" :hidden="!connected || !!panel.lease">
@@ -152,7 +136,7 @@ onBeforeUnmount(() => lifetime.abort())
             <span id="permission" role="status">{{ !panel.lease ? '控制已锁定' : panel.current.paused ? '控制已保留 · 动作暂停'
                 : panel.current.seat_only ? '仅限退出坐姿' : '真机控制已启用' }}</span>
           </span>
-          <button type="button" id="enable" @click="operate('enable')" :hidden="!connected" :disabled="!!panel.pending || (!panel.lease && (!ready || !panel.consent))">
+          <button type="button" id="enable" @click="toggleControl()" :hidden="!connected" :disabled="!!panel.pending || (!panel.lease && (!ready || !panel.consent))">
             {{ panel.lease ? '锁定控制' : panel.current.check_sit ? '授权退出坐姿' : '启用真机控制' }}
           </button>
         </div>

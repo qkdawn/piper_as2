@@ -2,6 +2,7 @@
 import {computed, defineAsyncComponent, inject, provide, reactive, ref, watch, watchEffect} from 'vue'
 import {useRouter, useRoute} from 'vue-router'
 import {useEventListener, useMediaQuery, useTitle} from '@vueuse/core'
+import DeviceLink from './components/DeviceLink.vue'
 import TaskStatus from './components/TaskStatus.vue'
 import {sensorRequest, SvgIcon} from './workspace.js'
 import Rail from './components/Rail.vue'
@@ -130,6 +131,7 @@ useEventListener(document, 'click', event => {
       </div>
       <h1 v-else>{{ title }}</h1>
       <TaskStatus/>
+      <DeviceLink v-if="page==='overview'"/>
       <div v-if="page==='navigation'" id="simActions"></div>
       <div v-if="route.name==='data'" id="pageActions"></div>
       <RouterLink v-if="page==='physics'||page==='controls-page'" class="primary-action" to="/simulation">返回仿真实验</RouterLink>

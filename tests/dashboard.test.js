@@ -289,40 +289,18 @@ test('Shift actions require confirmation, never jog, and cancel on stale input',
   assert.ok(calls.some(c => c.url === '/live/api/shortcut/GetVolume'))
 })
 
-test('connected panel replaces the credentials form and keeps lock and disconnect separate', async () => {
-  const data = {connected:false, state:{fsm_id:3, process_state:0, rpy_deg:[-0.78, 0.14, -0.38]}}
-  const {el, calls, rtc} = await setup(data)
-  const key = 'a'.repeat(32)
-  Object.assign(rtc, {
-    connect: test.mock.fn(async () => Object.assign(data, {connected:true})),
-    close: test.mock.fn(async () => Object.assign(data, {connected:false, state:null})),
-  })
-  el('target').value = '192.168.1.96'
-  el('key').value = key
-  for (const id of ['key','target']) dispatch(el(id),'input')
-  dispatch(el('live-form'),'submit')
-  await tick()
-  assert.deepEqual(rtc.connect.mock.calls.map(call => ({...call.arguments[0]})), [{target:'192.168.1.96', source:'', key}])
-  assert.equal(el('key').value, '')
-  assert.equal(el('live-form').hidden, true)
-  assert.equal(el('robot-address').textContent, '192.168.1.96')
-  assert.equal(el('link-state').textContent, '已连接')
+test('control permission is page-local and independent of the shared device connection', async () => {
+  const {el, calls, poll} = await setup({connected:false})
+  assert.equal(el('access-controls').hidden,true)
+  await poll({connected:true, state:{fsm_id:3, process_state:0, rpy_deg:[-0.78,0.14,-0.38]}})
   assert.equal(el('sport-roll').textContent, '-0.78°')
-  assert.equal(el('disconnect').disabled, false)
   await enableControl(el)
-  assert.equal(el('disconnect').disabled, true)
   assert.equal(el('enable').textContent, '锁定控制')
   assert.equal(el('permission').textContent, '真机控制已启用')
   el('enable').click()
   await tick()
-  assert.equal(el('disconnect').disabled, false)
-  assert.equal(rtc.close.mock.callCount(), 0)
-  el('disconnect').click()
-  await tick()
-  assert.equal(rtc.close.mock.callCount(), 1)
-  assert.ok(!JSON.stringify(calls).includes(key))
-  assert.equal(el('live-form').hidden, false)
-  assert.equal(el('robot-address').textContent, '')
+  assert.ok(!calls.some(c=>c.url==='/disconnect'))
+  await poll({connected:false,state:null})
   assert.equal(el('telemetry').hidden, true)
   assert.equal(el('access-controls').hidden, true)
 })

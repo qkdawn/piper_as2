@@ -32,18 +32,14 @@ body.driving.immersive{--rail:0px}
 #driver button.icon-btn,#driver #refresh{width:34px;min-width:34px;padding:0;border:none;background:transparent;color:#536983}
 #driver :is(.icon-btn,#refresh) svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round}
 #driver :is(#drive-top,.drive-tools,.drive-pad-title) button:enabled:hover,#driver .drive-pad-title .icon-btn[aria-pressed=true],#driver #immersive[aria-pressed=true]{color:var(--brand);background:#ebf2ff}
-#driver #link-state{font-size:13px;white-space:nowrap}
-#driver:has(#live[data-connected=true]) #link-state{color:#137654}
-#driver:has(#live[data-connected=true]) #link-state:before{background:#18ad7a}
-#driver #robot-address{flex-basis:auto;font:13px 'Segoe UI',sans-serif;color:var(--muted)}
 #driver :is(.segments,.speed-options,.layout-switch){border-radius:7px;gap:2px;padding:3px;background:#edf2f8}
 #driver :is(.segments,.speed-options,.layout-switch) button{min-height:29px;height:29px;flex:1;padding:0 10px;font-size:13px;line-height:1;border:0;background:none;color:#566b85}
 #driver :is(.segments,.speed-options,.layout-switch) button[aria-pressed=true]{color:var(--brand);background:white;box-shadow:0 1px 4px #1b45751c;font-weight:600}
-#driver #emergency-stop:enabled,#driver #connect:enabled,#driver #enable:enabled{background:var(--brand);border-color:transparent;color:white;min-height:35px}
+#driver #emergency-stop:enabled,#driver #enable:enabled{background:var(--brand);border-color:transparent;color:white;min-height:35px}
 #driver #emergency-stop[data-kind=stop]:enabled{background:#be322d}
 #driver #sdk-dialog #sdk-apply{background:var(--brand);color:#fff;border:0}
 #driver #sdk-dialog[data-motion=true] #sdk-apply{background:#b42318}
-#driver #emergency-stop:enabled:hover,#driver #connect:enabled:hover,#driver #enable:enabled:hover{filter:brightness(.94)}
+#driver #emergency-stop:enabled:hover,#driver #enable:enabled:hover{filter:brightness(.94)}
 #driver #emergency-stop kbd{font:12px 'Segoe UI',sans-serif;padding:0 4px;border:1px solid currentColor;border-radius:4px}
 #driver #live[data-armed=true] #enable:enabled{background:#183957}
 #drive-stage{position:relative;display:flex;min-height:0;isolation:isolate;overflow:hidden}
@@ -64,15 +60,7 @@ body.driving.immersive{--rail:0px}
 #hud b{font-weight:500}
 #driver .drive-side{padding:var(--pad);border-left:1px solid var(--edge);overflow:auto;scrollbar-width:thin;scrollbar-color:#ced9e8 transparent}
 #driver #live{padding-bottom:13px;border-bottom:1px solid var(--edge);margin-bottom:10px}
-#driver #live-form{display:grid;grid-template-columns:1fr;gap:10px;margin:0;padding:0;border:0}
-#driver #live-form>*{grid-column:1;grid-row:auto;min-width:0}
-#driver #live-form label{gap:5px;font-size:13px}
-#driver #live-form input{height:34px;border-radius:6px}
-#driver #live-form .connect-actions{justify-self:stretch;display:flex;gap:8px}
-#driver #live-form .connect-actions button{flex:1}
-#driver #source-details{margin:0;padding:0}
 #driver summary{cursor:pointer;font-size:13px;color:#455b77}
-#driver #source-details label{margin-top:8px}
 #driver #access-controls{display:grid;gap:6px;margin:0;padding:0;border:none}
 #driver #consent-label{display:flex;align-items:center;font-size:13px;gap:7px;font-weight:500}
 #driver #consent{margin:0;width:15px;height:15px;accent-color:var(--brand)}
@@ -186,17 +174,11 @@ body.driving.immersive{--rail:0px}
   #driver .device-status :is(dd,#connection),#driver #metrics{font-size:11px}
   #driver #metrics{min-height:22px}
   #driver #drive-tools-slot{margin-left:auto}
-  #driver #drive-top #disconnect{padding-inline:7px}
   #driver .drive-pad-title{margin-bottom:4px}
   #driver .speed-values{flex-wrap:wrap}
   #driver .drive-side{padding:10px 12px}
   #driver .directions .rotation small{font-size:12px}
   #driver .directions .rotation kbd{top:0;line-height:12px;font-size:10px}
-  #driver #live-form{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-  #driver #live-form>label{grid-column:auto}
-  #driver #live-form :is(#source-details,.connect-actions){grid-column:1/-1}
-  #driver #live-form input{padding:0 6px;font-size:13px}
-  #driver #live-form #source-details:not([open]){margin:0}
   #driver #drive-stage[data-view=split]{flex-direction:column}
   #driver #notice:not(:empty),#driver #live-warning{right:8px;left:8px;top:145px;bottom:auto}
   #driver .directions{grid-template-rows:47px 47px 40px}
