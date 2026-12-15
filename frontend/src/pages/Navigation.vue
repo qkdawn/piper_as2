@@ -1,13 +1,19 @@
 <script setup>
+import NavigationMap from '../components/NavigationMap.vue'
+import MapViewTools from '../components/MapViewTools.vue'
+import NavigationPanel from '../components/NavigationPanel.vue'
+import '../styles/navigation-panel.css'
+import {missionHistory} from '../services/missionHistory.js'
+import {saveResult} from '../services/patrolStore.js'
 import SimulationRecorder from '../components/SimulationRecorder.vue'
 import SimulationTabs from '../components/SimulationTabs.vue'
 import SceneChoice from '../components/SceneChoice.vue'
 import MotionPad from '../components/MotionPad.vue'
-import {computed, inject, shallowReactive, watch, watchEffect, onMounted, onBeforeUnmount, useTemplateRef} from 'vue'
+import {computed, inject, ref, shallowReactive, watch, watchEffect, onMounted, onBeforeUnmount, useTemplateRef} from 'vue'
 import {useRoute} from 'vue-router'
 import {sample,posture} from '../renderers/gait.js'
 import {useTeleop} from '../composables/useTeleop.js'
-import {manualSurvey,useSimulationControl} from '../composables/useSimulationControl.js'
+import {manualSurvey,settled,useSimulationControl} from '../composables/useSimulationControl.js'
 import {useSticks} from '../composables/useSticks.js'
 import {chart} from '../renderers/map.js'
 import {arena,laserHit,sceneCatalog,sceneFor,sceneTargets} from '../services/scenes.js'
@@ -27,7 +33,7 @@ const stage=useTemplateRef('stage')
 const inset=useTemplateRef('inset')
 const patrolList=useTemplateRef('patrolList')
 const feedbackButton=useTemplateRef('feedbackButton')
-const options=shallowReactive({showGlobal:true,showLocal:false,showTrail:true,showCloud:false,showLaser:true,showTerrain:false,
+const options=shallowReactive({showGlobal:false,showPlan:true,showLocal:false,showTrail:true,showCloud:false,showLaser:true,showTerrain:false,
   showModel:false,showHistory:true,showRobot:true,followMap:false})
 function panels(ui,signal){
   document.addEventListener('pointerdown',e=>{
@@ -50,11 +56,12 @@ const maxStops=16
 const views={operate:true,capture:true,nav:false,...draft?.views}
 const scenes=shallowReactive({items:[arena],switching:'',error:''})
 const initialGoal=sceneTargets(arena)
-const ui=shallowReactive({task:routeTask(),patrol:false,stops:[],yaw:90,scene:arena,sceneNotice:'',sceneError:false,options,
+const ui=shallowReactive({task:routeTask(),patrol:false,stops:[],loops:1,route:null,yaw:90,scene:arena,sceneNotice:'',sceneError:false,options,
   selected:initialGoal.selected,preset:initialGoal.preset,
   tool:'pick',cursor:'map · m',speed:'fine',gait:'trot',lens:'follow',...draft?.edit,
   space:views[routeTask()],world:null,modelHint:'加载 AS2 模型…',feedback:false,layers:false,inset:true})
 const navigation=computed(()=>ui.task==='nav')
+const floating=computed(()=>ui.task!=='operate')
 const capture=computed(()=>ui.task==='capture')
 const xy=p=>'X '+n(p[0])+'　Y '+n(p[1])+' m'
 let watchToken=null,polling=false,since=0,recordingId=null,latestFrame='',generation=0
@@ -67,11 +74,12 @@ const inflight=computed(()=>['boot','mapping','localizing','planning','starting'
 function matchesTask(s){
   const same=(a,b)=>b&&a.every((v,i)=>Math.abs(v-b[i])<1e-5)
   if(!ui.patrol)return !s.waypoints?.length&&same(ui.selected,s.goal)
-  return ui.stops.length>=2&&ui.stops.length===s.waypoints?.length&&ui.stops.every((p,i)=>
+  return (s.loops||1)===ui.loops&&ui.stops.length>=2&&ui.stops.length===s.waypoints?.length&&ui.stops.every((p,i)=>
     (p[2]===null)===!!s.auto_yaw?.[i]&&same(p[2]===null?p.slice(0,2):p,s.waypoints[i]))
 }
 function restoreTask(s){
   ui.patrol=!!s.waypoints?.length
+  ui.loops=s.loops||1
   if(ui.patrol)ui.stops=s.waypoints.map((p,i)=>s.auto_yaw?.[i]?[p[0],p[1],null]:p)
   else if(s.goal){ui.selected=s.goal;ui.preset='custom'}
 }
@@ -83,7 +91,52 @@ const online=computed(()=>recordable.value&&(surveying.value||!['mapping','local
 const access=useSimulationControl({live,online,act,send,clear:clearInputs,fail,matches:matchesTask,returnRun:draft?.returnRun})
 const {state:control,movable,canEnable,returning}=access
 const manual=computed(()=>!navigation.value||surveying.value||!!control.saving||control.granted||control.waiting?.intent==='hold')
-const autoSurvey=computed(()=>live.value.phase==='mapping'&&!surveying.value&&!control.saving)
+const autoSurvey=computed(()=>live.value.phase==='mapping'&&live.value.autoSurvey!==false&&!surveying.value&&!control.saving)
+const locationStatus=computed(()=>{
+  const s=live.value
+  if(session.failed)return '连接中断'
+  if(playback.replaying)return '只读回放'
+  if(!s.active)return s.map?'未启动':'尚无地图'
+  if(s.phase==='mapping')return s.surveyPaused?'建图暂停':'正在建图'
+  if(s.phase==='localizing'||s.phase==='boot')return '定位中'
+  return s.amcl>0&&s.pose?'已定位':'等待定位'
+})
+const binding=computed(()=>{
+  const s=live.value
+  return !standalone&&s.map&&s.mapFrame==='map'&&/^[0-9a-f]{64}$/.test(s.mapId)&&s.phase!=='mapping'?
+    {kind:'scene',id:ui.scene.id,version:s.mapId,frame:s.mapFrame,name:ui.scene.name}:null
+})
+const places=computed(()=>(ui.patrol?ui.stops:[ui.selected]).map(target=>{
+  const [x,y,a]=target
+  return {x,y,yaw:a===null?null:deg(a),action:'dwell',pointId:target.pointId}
+}))
+const cycles=computed(()=>ui.patrol?ui.loops:1)
+const total=computed(()=>ui.patrol?ui.stops.length*cycles.value:1)
+const result=shallowReactive({record:null})
+const history=missionHistory(saveResult,r=>{result.record=r})
+const executing=computed(()=>!playback.replaying&&matchesTask(live.value)&&(
+  ['running','starting','braking','paused'].includes(live.value.phase)||
+  live.value.phase==='planning'&&live.value.completed>0))
+const canLocate=computed(()=>!!binding.value&&online.value&&!lock.value&&!editingLocked.value&&
+  ['ready','paused','preview','arrived','blocked'].includes(live.value.phase)&&
+  settled(live.value))
+function applyPlaces({patrol,points,loops}){
+  if(goalLocked.value||!binding.value)return
+  const targets=points.map(p=>{
+    const target=[p.x,p.y,p.yaw===null?(patrol?null:0):p.yaw*Math.PI/180]
+    // Keep the point reference attached through reordering. Only the numeric pose goes to Nav2.
+    if(p.pointId)target.pointId=p.pointId
+    return target
+  })
+  setPatrol(patrol)
+  if(patrol)editStops(targets)
+  else {ui.selected=targets[0];ui.preset='custom'}
+  ui.loops=loops
+}
+function pauseSurvey(){
+  if((!autoSurvey.value&&live.value.phase!=='boot')||live.value.surveyPaused)return
+  act(()=>send('pause'))
+}
 function clearInputs(){
   const moving=!!watchToken||session.busy
   generation++
@@ -97,7 +150,8 @@ function clearInputs(){
 }
 function switchMode(task){
   if(ui.task===task)return
-  access.stop()
+  if(autoSurvey.value||live.value.phase==='boot')pauseSurvey()
+  else access.stop()
   views[ui.task]=ui.space
   ui.task=task
   ui.space=views[task]
@@ -107,12 +161,12 @@ function switchMode(task){
 }
 function stop(lock){
   if(control.saving)return
-  // Only the scripted survey needs shutdown. Manual mapping uses normal braking.
-  if(autoSurvey.value&&!playback.replaying)return shutdown()
+  if(autoSurvey.value&&!playback.replaying)return pauseSurvey()
   access.stop(lock)
 }
 function suspend(){
-  if(control.granted||control.waiting||watchToken||session.busy)access.stop()
+  if(autoSurvey.value||live.value.phase==='boot')return pauseSurvey()
+  if(control.granted||control.waiting||watchToken||session.busy||['running','starting','manual'].includes(live.value.phase))access.stop()
   else access.release()
 }
 if(route)watch(()=>route.fullPath,()=>{
@@ -132,6 +186,7 @@ function remember(frame,first){
 function closeFeedback(){ui.feedback=false;feedbackButton.value.focus()}
 const phaseMessage=computed(()=>{
   if(session.notice)return session.notice
+  if(live.value.surveyPaused)return '自动扫描已暂停。点击「继续建图」恢复扫描。'
   if(session.restarting)return session.restarting==='launch'?'正在重置场景并重新定位…':'正在重启仿真并重新建图…'
   if(scenes.switching)return '正在载入场景…'
   if(control.saving)return '正在保存地图，完成后重新定位…'
@@ -139,10 +194,11 @@ const phaseMessage=computed(()=>{
   if(playback.replaying)return ''
   if(control.waiting)return '正在确认仿真已停止…'
   if(navigation.value&&stale.value)return '目标已变化，请重新预览路径。'
-  if(session.live.note)return session.live.note
+  if(session.live.note&&session.live.phase!=='offline')return session.live.note
   if(movable.value)return session.live.down?'已趴下':''
   if(session.pending&&session.live.phase==='offline')return '正在启动本机仿真…'
   if(session.live.phase==='boot')return `正在启动 ROS 2 和 MuJoCo · ${Math.floor(session.live.age||0)} 秒`
+  if(!scenes.error&&navigation.value&&!live.value.active&&!live.value.map)return mine.value?'启动仿真自动建图，或在实时采集中手动扫描。':'点击「启动仿真并建图」完成首次建图与定位。'
   return scenes.error
 })
 const running=computed(()=>live.value.phase==='running')
@@ -203,7 +259,9 @@ function automatic(i){
   return playback.replaying?current.value.auto_yaw?.[i]:ui.stops[i]?.[2]===null
 }
 const activeStop=computed(()=>current.value.waypoint_index??-1)
-const completed=computed(()=>current.value.completed||0)
+const names=ref([])
+const completed=computed(()=>current.value.phase==='arrived'&&!patrol.value&&matchesTask(current.value)?1:current.value.completed||0)
+const roundProgress=computed(()=>completed.value-((current.value.loop||1)-1)*stops.value.length)
 watch([()=>stops.value.length,activeStop],([count,index],[prev])=>{
   const list=patrolList.value
   if(!list)return
@@ -235,14 +293,27 @@ async function send(op,params={}){
   if(session.busy||signal.aborted)return false
   const ticket=generation
   const {run,revision}=session.live
+  const taskBinding=binding.value
+  const linked=['plan','patrol','go','resume','relocalize'].includes(op)&&taskBinding
+  const command=linked?{mapId:taskBinding.version,mapFrame:taskBinding.frame,...params}:params
   session.busy=true
   try{
     const result=await fetch('/api/control',{method:'POST',headers:{'Content-Type':'application/json'},
-      signal:AbortSignal.any([signal,AbortSignal.timeout(2500)]),body:JSON.stringify({op,run,revision,sent_ms:Date.now(),...params})})
+      signal:AbortSignal.any([signal,AbortSignal.timeout(2500)]),body:JSON.stringify({op,run,revision,sent_ms:Date.now(),...command})})
     const data=await result.json()
     if(!result.ok)throw Error(data.error||'操作被拒绝')
     if(data.revision!=null&&session.live.run===run&&data.revision>session.live.revision)session.live.revision=data.revision
     if(ticket!==generation||signal.aborted)return false
+    if(op==='go'||(op==='resume'&&!autoSurvey.value)){
+      result.record=null
+      history.begin(live.value,taskBinding,ui.patrol?ui.route:null,total.value)
+    }
+    if(op==='cancel')history.finish('cancelled')
+    if(op==='shutdown')history.finish('interrupted','已结束仿真')
+    if(op==='plan'||op==='patrol'){
+      result.record=null
+      history.finish('cancelled','已重新规划')
+    }
     if(op!=='crate')watchToken=data.watch??null
     if(watchToken)poll()
     return true
@@ -269,11 +340,12 @@ function plan(){
   if(planLocked.value)return
   leave()
   const pose=([x,y,a])=>({x,y,yaw:a===null?null:deg(a)})
-  const target=ui.patrol?{waypoints:ui.stops.map(pose)}:pose(ui.selected)
+  const target=ui.patrol?{waypoints:ui.stops.map(pose),loops:ui.loops}:pose(ui.selected)
+  const version=binding.value?.version
   act(async()=>{
     if(!session.live.active){
       if(!await send('launch'))return
-      session.pending={target,start:performance.now()}
+      session.pending={target,version,start:performance.now()}
     }else await submit(target)
   })
 }
@@ -298,10 +370,13 @@ function advance(){
     fail('任务未启动，请检查仿真环境状态');return
   }
   // Starting ROS may take minutes. Never queue motion behind startup or planning.
-  if(session.live.phase==='ready'&&navigation.value)submit(session.pending.target)
+  if(session.live.phase==='ready'&&navigation.value){
+    if(session.pending.version&&session.pending.version!==binding.value?.version)
+      return fail('地图已变化，请重新选择目标。')
+    submit(session.pending.target)
+  }
 }
 async function selectScene(id){
-  if(id==='choose')return bench.open(bench.links.plan)
   if(id===ui.scene.id)return
   if(sceneLock.value)return fail(sceneLock.value)
   if(!scenes.items.some(s=>s.id===id))return fail('该场景尚未安装')
@@ -318,6 +393,7 @@ function adoptScene(next,initial){
   const scene=sceneFor(scenes.items,next)||{id,name:id,missing:true}
   const changed=!initial||id!==(draft?.scene||arena.id)||scene.version!==draft?.version
   ui.scene=scene
+  result.record=null
   ui.floor=ui.heights=null
   options.showTerrain=false
   if(changed){
@@ -331,7 +407,7 @@ function adoptScene(next,initial){
     playback.recording=playback.demo=recordingId=null
     playback.clip=[]
     const {selected,preset}=sceneTargetsNow.value
-    Object.assign(ui,{stops:[],patrol:false,tool:'pick',cursor:'map · m',gait:'trot',lens:'follow',
+    Object.assign(ui,{stops:[],patrol:false,route:null,loops:1,tool:'pick',cursor:'map · m',gait:'trot',lens:'follow',
       space:!navigation.value||id!==arena.id,selected,preset})
     ui.yaw=deg(ui.selected[2])
     mapper.fit()
@@ -363,7 +439,18 @@ async function poll(){
       options.showTerrain=false
       playback.loading?.abort()
     }
+    const previous=live.value
+    const prior=initial&&draft?.scene===ui.scene.id?draft.mapVersion:previous.mapId
+    if((prior&&next.mapId&&prior!==next.mapId)||
+        previous.mapId&&!next.mapId&&next.phase==='mapping'){
+      ui.stops=[];ui.patrol=false;ui.loops=1;ui.route=null
+      ui.selected=sceneTargetsNow.value.selected;ui.preset=sceneTargetsNow.value.preset
+      control.returnRun=null
+      fail('地图已更新，已清除旧版目标。')
+    }
     session.live=next
+    bench.simulationActive=!!next.active
+    history.observe(next)
     if(session.restarting&&!session.live.active&&!session.busy){
       const op=session.restarting
       session.restarting=false
@@ -552,17 +639,20 @@ async function playDemo(){
 }
 function releasePage(){
   const {run,revision,phase,active}=session.live
-  if(access.release()&&active&&(surveying.value||!['boot','mapping','localizing','stopping','error'].includes(phase))){
+  const released=access.release()
+  if(active&&((autoSurvey.value||phase==='boot')&&!session.live.surveyPaused||
+      released&&(surveying.value||!['boot','mapping','localizing','stopping','error'].includes(phase)))){
     fetch('/api/control',{method:'POST',headers:{'Content-Type':'application/json'},keepalive:true,
       body:JSON.stringify({op:'pause',run,revision,sent_ms:Date.now()})}).catch(()=>{})
   }
 }
 window.addEventListener('pagehide',releasePage,{signal})
 onBeforeUnmount(()=>{
-  const {patrol,stops,preset,selected,yaw,lens}=ui
+  const {patrol,stops,preset,selected,yaw,lens,loops,route}=ui
+  history.finish('interrupted','离开仿真工作台')
   views[ui.task]=ui.space
   bench.simulationDraft={scene:ui.scene.id,version:ui.scene.version,views,
-    edit:{patrol,stops,preset,selected,yaw,lens},returnRun:control.returnRun}
+    mapVersion:live.value.mapId,edit:{patrol,stops,preset,selected,yaw,lens,loops,route},returnRun:control.returnRun}
   releasePage()
   clearInterval(timer)
   lifetime.abort()
@@ -580,7 +670,7 @@ const permission=computed(()=>{
   if(running.value)return patrol.value?'自动巡检中':'自主导航中'
   return '控制已锁定'
 })
-const remaining=computed(()=>patrol.value?'第 '+(completed.value+1)+' 站起，剩余 '+(stops.value.length-completed.value)+' 站':
+const remaining=computed(()=>patrol.value?'第 '+(live.value.loop||1)+' 圈 · 剩余 '+Math.max(0,total.value-completed.value)+' 站':
   '目标 '+xy(ui.selected))
 const archive=computed(()=>{
   const last=recorder.value?.summary
@@ -626,6 +716,8 @@ function joints(s){
 
 <template>
   <div class="simDesk" :data-task="ui.task" :data-scene="ui.scene.id">
+    <NavigationMap v-if="navigation&&!standalone" scene :version="binding?.version" :state="locationStatus"
+                   :locked="!!control.granted||running||!!control.waiting||inflight||!!session.pending"/>
     <Teleport defer to="#simActions">
     <div class="simActions">
       <span id="simPermission" role="status" :data-granted="control.granted">{{permission}}</span>
@@ -645,39 +737,39 @@ function joints(s){
               @click="access.enable" title="先暂停，确认停止后在本页接管">人工接管</button>
       </template>
       </Teleport>
-      <button id="simStop" :disabled="!!control.saving||!online&&!session.pending&&!autoSurvey" @click="stop(false)"
-              :title="autoSurvey?'停止扫描并结束本次仿真':'空格停止移动，Esc 停止并锁定控制'">
-        <i></i>{{autoSurvey?'停止建图':'停止'}}
+      <button v-if="autoSurvey&&live.surveyPaused" id="resumeSurvey" :disabled="lock" @click="act(()=>send('resume'))">继续建图</button>
+      <button id="simStop" :disabled="!!control.saving||!!live.surveyPaused||!online&&!session.pending&&!autoSurvey" @click="stop(false)"
+              :title="autoSurvey?'暂停自动扫描，保留当前进度':'空格停止移动，Esc 停止并锁定控制'">
+        <i></i>{{autoSurvey?'暂停建图':'停止'}}
       </button>
     </div>
     </Teleport>
-    <div class="simModes" :hidden="capture&&!standalone">
+    <div class="simModes" :hidden="(capture||navigation)&&!standalone">
       <SimulationTabs v-if="standalone" standalone :task="ui.task" @switch="switchMode"/>
       <Teleport defer to="#simSceneChoice" :disabled="standalone">
         <SceneChoice :items="scenes.items" :active="ui.scene.id" :locked="sceneLock"
-                     :navigation="navigation&&!standalone" @pick="selectScene"/>
+                     @pick="selectScene"/>
       </Teleport>
-      <Teleport defer to="#surveyTools" :disabled="!capture">
-      <div class="viewOptions">
-        <div class="ws-switch" role="group" aria-label="主视图">
-          <button id="flat" :aria-pressed="!space" @click="ui.space=false" title="二维地图">{{capture?'2D':'二维地图'}}</button>
-          <button id="space" :aria-pressed="space" @click="ui.space=true" :disabled="!ui.world" title="三维场景">{{capture?'3D':'三维场景'}}</button>
-        </div>
-        <select id="lens" v-model="ui.lens" :hidden="capture&&!space" :disabled="!ui.world" aria-label="三维视角"><option value="follow">跟随</option><option value="free">自由</option><option value="top">俯视</option><option value="first">第一人称</option></select>
-        <button v-if="capture&&!space" id="followMap" :aria-pressed="options.followMap" :disabled="!current.map||!current.pose||overview"
-                title="跟随机器人位置，平移取消跟随" @click="options.followMap=!options.followMap">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></svg>跟随
-        </button>
-        <button id="layers" :aria-expanded="ui.layers" @click="ui.layers=!ui.layers"><svg viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg>图层</button>
-        <button v-if="capture&&space" id="resetView" aria-label="重置视角" title="重置视角" @click="ui.lens='follow';ui.world.reset()">
+      <Teleport defer to="#surveyTools" :disabled="!floating">
+      <MapViewTools class="viewOptions" :space="space" :wide="!floating" :disable3d="!ui.world"
+                    :follow="options.followMap" :disable-follow="!current.map||!current.pose||!!overview"
+                    :layers="ui.layers" @update:space="ui.space=$event" @toggle-follow="options.followMap=!options.followMap"
+                    @toggle-layers="ui.layers=!ui.layers">
+        <template v-if="space||!floating" #lens>
+          <select id="lens" v-model="ui.lens" :disabled="!ui.world" aria-label="三维视角">
+            <option value="follow">跟随</option><option value="free">自由</option>
+            <option value="top">俯视</option><option value="first">第一人称</option>
+          </select>
+        </template>
+        <button v-if="floating&&space" id="resetView" aria-label="重置视角" title="重置视角" @click="ui.lens='follow';ui.world.reset()">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg>
         </button>
-        <button v-if="capture" id="toggleInset" aria-label="副视图" title="副视图" :aria-pressed="ui.inset" @click="ui.inset=!ui.inset">
+        <button v-if="floating" id="toggleInset" aria-label="副视图" title="副视图" :aria-pressed="ui.inset" @click="ui.inset=!ui.inset">
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><rect x="12" y="11" width="7" height="6" rx="1"/></svg>
         </button>
-      </div>
+      </MapViewTools>
       </Teleport>
-      <Teleport defer to="#surveyRecord" :disabled="!capture">
+      <Teleport defer :to="navigation?'#taskArchive':'#surveyRecord'" :disabled="!floating">
       <div class="recordTools">
         <SimulationRecorder ref="recorder" :mode="manual&&(live.phase!=='mapping'||surveying)?'manual':'auto'" :frame="live"
                           :capture="capture" :available="recordable" @sample="remember"/>
@@ -686,9 +778,9 @@ function joints(s){
         </Teleport>
       </div>
       </Teleport>
-      <Teleport defer :to="surveying||control.saving?'#surveyMap':'#surveySession'" :disabled="!capture">
+      <Teleport defer :to="navigation?'#taskSession':surveying||control.saving?'#surveyMap':'#surveySession'" :disabled="!floating">
       <div class="viewOptions">
-        <button id="restart" :hidden="!live.active||playback.replaying||capture&&inflight" :disabled="lock||session.restarting||inflight" @click="restart()"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 2 8"/></svg>重置场景</button>
+        <button id="restart" :hidden="!live.active||playback.replaying||capture&&inflight" :disabled="lock||session.restarting||inflight||running||!!control.granted" @click="restart()"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 2 8"/></svg>重置场景</button>
         <button id="power" class="subtle" :hidden="!live.active" :disabled="lock||live.phase==='stopping'||!!control.saving" @click="shutdown">{{surveying?'结束且不保存':capture&&autoSurvey?'停止建图':'结束仿真'}}</button>
       </div>
       </Teleport>
@@ -697,7 +789,8 @@ function joints(s){
       <article class="stage">
         <div id="view" ref="stage">
           <canvas id="map" ref="mapCanvas" :data-tool="ui.tool==='pick'&&(manual||goalLocked)?'pan':ui.tool" :aria-label="manual?'SLAM 占据栅格，拖动平移，滚轮缩放':'SLAM 占据栅格。点击选目标，拖动设置朝向，滚轮缩放'"></canvas>
-          <div id="surveyTools" :hidden="!capture"></div>
+          <div id="surveyInset"></div>
+          <div id="surveyTools" :hidden="!floating"></div>
           <div class="stageBadge"><span id="source" :data-live="!!live.active&&!session.failed&&!playback.replaying" v-text="overview&&!space?'地形预览':source"></span>
             <small v-if="mine">平面底盘</small>
             <small v-if="capture&&space">二维激光</small><small v-else-if="current.phase==='mapping'||capture">SLAM Toolbox</small><small v-else-if="navigation&&!playback.replaying">Nav2 · Lyrical</small>
@@ -709,9 +802,10 @@ function joints(s){
             <label><input type="checkbox" id="showLaser" v-model="options.showLaser">激光回波</label>
             <label v-if="capture&&space"><input type="checkbox" id="showHistory" v-model="options.showHistory" :disabled="!live.active&&!playback.replaying">累计激光回波</label>
             <label v-if="capture&&space&&(!mine||live.active||playback.replaying)"><input type="checkbox" id="showModel" v-model="options.showModel" :disabled="!current.scan?.length">叠加场景模型</label>
+            <label v-if="navigation"><input type="checkbox" id="showPlan" v-model="options.showPlan">计划路径</label>
             <label><input type="checkbox" id="showTrail" v-model="options.showTrail">实际轨迹</label>
-            <label v-if="capture&&space"><input type="checkbox" id="showRobot" v-model="options.showRobot" :disabled="ui.lens==='first'">机器人位置</label>
-            <template v-if="!capture||!space">
+            <label v-if="floating&&space"><input type="checkbox" id="showRobot" v-model="options.showRobot" :disabled="ui.lens==='first'">机器人位置</label>
+            <template v-if="!navigation&&(!capture||!space)">
               <label><input type="checkbox" id="showGlobal" v-model="options.showGlobal">全局代价地图</label>
               <label><input type="checkbox" id="showLocal" v-model="options.showLocal">局部代价地图</label>
               <label><input type="checkbox" id="showCloud" v-model="options.showCloud">定位不确定性</label>
@@ -739,7 +833,6 @@ function joints(s){
           <span class="robot">机身</span><span class="laser">激光</span><span class="path">全局路径</span><span class="arc">局部轨迹</span><span class="trail">已走轨迹</span>
           <span class="spacer"></span><small id="cursor">{{ui.cursor}}</small>
         </div>
-        <div id="surveyInset"></div>
         <div class="scrub" id="scrub" :hidden="!playback.replaying">
           <template v-if="playback.replaying">
             <select id="segment" aria-label="跳转到实录阶段" :hidden="!playback.navStart" :value="playback.cursor<playback.navStart?'map':'nav'" @change="seek($event.target.value==='map'?0:playback.navStart,true)">
@@ -752,7 +845,7 @@ function joints(s){
           </template>
         </div>
       </article>
-      <aside>
+      <aside v-show="!navigation">
         <article class="surveySettings" :hidden="!capture">
           <div class="bar">
             <b>采集设置</b>
@@ -783,10 +876,13 @@ function joints(s){
             <div id="surveyNotice"></div>
           </div>
         </article>
-        <Teleport defer to="#surveyInset" :disabled="!capture">
-        <article class="twin" :hidden="capture&&(!ui.inset||sticks.state.visible)">
+        <Teleport defer to="#surveyInset" :disabled="!floating">
+        <article class="twin" :hidden="floating&&(!ui.inset||sticks.state.visible)">
           <div class="bar"><b id="twinTitle" v-text="!space?'三维场景':overview?'地形预览':'二维地图'"></b>
-            <small id="twinMode" v-text="space?(overview?'起点 · 0, 0':current.phase==='mapping'?'SLAM Toolbox':'map · AMCL'):(ui.lens==='first'?'模拟第一人称':'AS2 · 运动学')"></small>
+            <small id="twinMode" v-if="!navigation||space" v-text="space?(overview?'起点 · 0, 0':current.phase==='mapping'?'SLAM Toolbox':'map · AMCL'):(ui.lens==='first'?'模拟第一人称':'AS2 · 运动学')"></small>
+            <button v-if="navigation&&!space" id="insetCamera" :aria-pressed="ui.lens==='first'"
+                    :title="ui.lens==='first'?'切回机器人视图':'查看模拟第一人称视角'"
+                    @click="ui.lens=ui.lens==='first'?'follow':'first'">{{ui.lens==='first'?'跟随':'第一人称'}}</button>
             <button id="swapView" :disabled="!ui.world" @click="ui.space=!ui.space" aria-label="交换主副视图" title="交换主副视图"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16l-4-4m4 12H4l4 4"/></svg></button></div>
           <div id="world" ref="inset">
             <span id="modelHint" :hidden="!!ui.world" v-text="ui.modelHint"></span>
@@ -804,11 +900,8 @@ function joints(s){
         <article class="task">
           <div class="bar">
             <b v-if="manual" id="taskTitle">{{capture?'遥控':surveying||control.saving?'手动建图':navigation?'人工接管':'运动控制'}}</b>
-            <div v-else class="ws-switch taskModes" role="group" aria-label="导航任务">
-              <button id="singleMode" :disabled="goalLocked" :aria-pressed="!patrol" @click="setPatrol(false)">单点导航</button>
-              <button id="patrolMode" :disabled="goalLocked" :aria-pressed="patrol" @click="setPatrol(true)">多点巡检</button>
-            </div>
-            <div v-if="manual" class="stickTools">
+            <Teleport v-if="manual" defer to="#navSticks" :disabled="!navigation">
+            <div class="stickTools">
               <button id="stick-toggle" title="虚拟摇杆" aria-label="虚拟摇杆" :aria-pressed="sticks.state.visible"
                       :disabled="sticks.state.blocked" @click="sticks.toggle">
                 <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 16h16l2 5H2zM12 16V9m-4-4a4 4 0 1 0 8 0 4 4 0 1 0-8 0"/></svg>
@@ -818,11 +911,13 @@ function joints(s){
                 <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 5h10q3 0 4 7l1 5q0 4-4 2l-3-3H9l-3 3q-4 2-4-2l1-5q1-7 4-7zM6 10.5h5M8.5 8v5M15 11h.1M18 9h.1"/></svg>
               </button>
             </div>
-            <span id="phase" :data-phase="current.phase">{{phaseLabel}}</span>
+            </Teleport>
+            <span v-if="!navigation" id="phase" :data-phase="current.phase">{{phaseLabel}}</span>
             <span id="surveyAccess" :hidden="playback.replaying"></span>
           </div>
           <div class="form">
-            <div v-if="manual" id="device-controls">
+            <Teleport v-if="manual" defer to="#navDevice" :disabled="!navigation">
+            <div id="device-controls">
               <div v-if="navigation&&!surveying&&!control.saving" class="takeoverTask">
                 <span>{{remaining}}</span>
                 <button id="returnTask" :disabled="!returning" @click="access.returnTask">返回任务</button>
@@ -841,54 +936,11 @@ function joints(s){
                 <select id="gait" v-model="ui.gait" :disabled="controls.active.value" aria-label="步态"><option value="trot">对角小跑</option><option value="walk">慢步</option><option value="high">高抬腿</option></select>
               </div>
             </div>
-            <div id="navForm" :hidden="manual">
-            <div v-if="patrol" class="patrolEditor">
-              <div class="patrolTools">
-                <span id="patrolProgress" :data-completed="completed" aria-live="polite">已到达 {{completed}} / {{stops.length}} 站</span>
-                <button id="patrolExample" :disabled="goalLocked||ui.scene.missing" @click="editStops(sceneTargetsNow.example)" title="用双站示例替换当前列表">双站示例</button>
-                <button id="patrolClear" :disabled="goalLocked||!stops.length" @click="editStops([])">清空</button>
-              </div>
-              <ol id="patrolList" ref="patrolList" aria-label="巡检顺序，坐标单位米">
-                <li v-for="(stop,i) in stops" :key="i" :data-waypoint="i" :aria-current="i===activeStop&&i>=completed?'step':null" :class="{visited:i<completed}">
-                  <span class="stopNumber">{{i+1}}</span>
-                  <span class="stopPosition" :title="xy(stop)">{{n(stop[0])}}, {{n(stop[1])}}</span>
-                  <span class="stopYaw" :data-auto="!!automatic(i)" :title="automatic(i)?'随入站路径自动确定朝向':'手动指定朝向'">{{stop[2]===null?'随路':deg(stop[2])+'°'}}</span>
-                  <button class="move-up" :disabled="goalLocked||!i" title="上移" :aria-label="'上移第 '+(i+1)+' 站'" @click="moveStop(i,-1)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></button>
-                  <button class="move-down" :disabled="goalLocked||i===stops.length-1" title="下移" :aria-label="'下移第 '+(i+1)+' 站'" @click="moveStop(i,1)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
-                  <button class="remove-stop" :disabled="goalLocked" title="删除" :aria-label="'删除第 '+(i+1)+' 站'" @click="editStops(ui.stops.filter((_,j)=>j!==i))"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
-                </li>
-              </ol>
-              <div v-if="!stops.length" class="patrolEmpty">在二维地图点选 2–{{maxStops}} 站，默认随路，拖动指定朝向</div>
-            </div>
-            <div v-else class="fields"><label>目标点<select id="goal" :disabled="goalLocked||ui.scene.missing" :value="ui.preset" @change="chooseGoal">
-              <option v-for="p in sceneTargetsNow.presets" :key="p.value" :value="p.value">{{p.label}}</option>
-              <option value="custom">地图选点</option></select></label>
-            <label>朝向 °<input id="yaw" :disabled="goalLocked" v-model="ui.yaw" @change="changeYaw" type="number" min="-180" max="180" step="1"></label></div>
-            <div class="meta">
-              <span v-if="!patrol" id="target">{{xy(playback.replaying&&goal?goal:ui.selected)}}</span>
-              <span v-else-if="stops.length===1">再添加至少 1 站</span>
-              <span v-else-if="completed && completed===stops.length && current.phase==='arrived'">巡检完成</span>
-              <span v-else-if="activeStop>=0">目标站 {{activeStop+1}}</span>
-              <span v-else>坐标 X, Y · m</span>
-              <span v-if="patrol && current.route_ids?.length" id="routeIds" :title="current.route_ids.join(' → ')">含起点 {{current.route_ids.length}} 节点</span>
-              <span id="distance" v-text="length?'路径 '+n(length)+' m':''"></span>
-            </div>
-            <div v-if="control.confirmation" class="resumeTask" role="group" aria-label="确认返回任务">
-              <p>从当前位置重新规划并继续{{patrol?'巡检':'导航'}}。{{remaining}}</p>
-              <div class="action">
-                <button id="confirmResume" :disabled="lock" @click="access.confirm" class="primary">确认并继续</button>
-                <button id="stayPaused" @click="control.confirmation=null">保持暂停</button>
-              </div>
-            </div>
-            <div v-else class="action">
-              <button id="plan" :disabled="planLocked" @click="plan" v-text="session.pending||live.phase==='planning'?'规划中…':patrol&&completed?'从首站预览':'预览路径'"></button>
-              <button id="go" :data-pause="running" :disabled="goLocked" @click="go" v-text="goLabel" class="primary"></button>
-              <button id="cancel" :hidden="playback.replaying||!session.pending&&(!live.active||!live.goal||live.phase==='arrived')" :disabled="lock||!!control.waiting" @click="cancel" title="取消任务">取消</button>
-            </div>
-            </div>
-            <Teleport defer to="#surveyNotice" :disabled="!capture">
+            </Teleport>
+            <Teleport defer :to="navigation?'#navNotice':'#surveyNotice'" :disabled="!capture&&!navigation">
               <p id="message" :hidden="!phaseMessage" :data-error="!!session.notice||['error','blocked'].includes(live.phase)" v-text="phaseMessage" role="status"></p>
             </Teleport>
+            <Teleport defer to="#navExtras" :disabled="!navigation">
             <div class="extras">
               <SimulationTabs :dashboard="dashboard"/>
               <a class="sample-link" title="点云示例" aria-label="点云示例" :href="dashboard+'/pointcloud'" @click="suspend">点云示例</a>
@@ -905,15 +957,107 @@ function joints(s){
               </Teleport>
               <button id="clear" :disabled="playback.replaying||lock||inflight||editingLocked" :hidden="!live.crate" @click="act(()=>send('crate',{clear:true}))">移除障碍</button>
             </div>
+            </Teleport>
           </div>
         </article>
       </aside>
+      <NavigationPanel v-show="navigation" :binding="binding" :points="places" :patrol="patrol"
+                       :locked="!!goalLocked" :executing="executing" :manual="manual" :progress="completed"
+                       :total="total" v-model:loops="ui.loops" :route="ui.route"
+                       @route="ui.route=$event" @names="names=$event" @apply="applyPlaces" @mode="setPatrol">
+        <template #status><span v-if="navigation" id="phase" :data-phase="current.phase">{{phaseLabel}}</span></template>
+        <template #caption>
+          <div id="taskSession">
+            <button id="relocalize" v-if="binding&&live.active" :disabled="!canLocate" @click="act(()=>send('relocalize'))"
+                    title="停稳后以当前位置重新初始化 AMCL">重新定位</button>
+          </div>
+          <div id="navNotice"></div>
+        </template>
+        <template #editor>
+          <div id="navForm">
+            <div v-if="patrol" class="patrolEditor">
+              <div class="patrolTools">
+                <span :id="executing?null:'patrolProgress'" :data-completed="completed" aria-live="polite">已到达 {{completed}} / {{total}} 站</span>
+                <button id="patrolExample" :disabled="goalLocked||ui.scene.missing" @click="editStops(sceneTargetsNow.example)" title="用双站示例替换当前列表">双站示例</button>
+                <button id="patrolClear" :disabled="goalLocked||!stops.length" @click="editStops([])">清空</button>
+              </div>
+              <ol id="patrolList" ref="patrolList" aria-label="巡检顺序，坐标单位米">
+                <li v-for="(stop,i) in stops" :key="i" :data-waypoint="i" :aria-current="i===activeStop&&i>=roundProgress?'step':null" :class="{visited:i<roundProgress}">
+                  <span class="stopNumber">{{i+1}}</span>
+                  <span class="stopPosition" :title="xy(stop)">{{names[i]||n(stop[0])+', '+n(stop[1])}}</span>
+                  <span class="stopYaw" :data-auto="!!automatic(i)" :title="automatic(i)?'随入站路径自动确定朝向':'手动指定朝向'">{{stop[2]===null?'随路':deg(stop[2])+'°'}}</span>
+                  <button class="move-up" :disabled="goalLocked||!i" title="上移" :aria-label="'上移第 '+(i+1)+' 站'" @click="moveStop(i,-1)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></button>
+                  <button class="move-down" :disabled="goalLocked||i===stops.length-1" title="下移" :aria-label="'下移第 '+(i+1)+' 站'" @click="moveStop(i,1)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+                  <button class="remove-stop" :disabled="goalLocked" title="删除" :aria-label="'删除第 '+(i+1)+' 站'" @click="editStops(ui.stops.filter((_,j)=>j!==i))"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+                </li>
+              </ol>
+              <div v-if="!stops.length" class="patrolEmpty">在二维地图点选 2–{{maxStops}} 站，默认随路，拖动指定朝向</div>
+              <small v-if="stops.length" class="dwellSetting">到站动作 · 每站停留 0.25 秒</small>
+            </div>
+            <div v-else class="fields"><label>目标点<select id="goal" :disabled="goalLocked||ui.scene.missing" :value="ui.preset" @change="chooseGoal">
+              <option v-for="p in sceneTargetsNow.presets" :key="p.value" :value="p.value">{{p.label}}</option>
+              <option value="custom">地图选点</option></select></label>
+            <label>朝向 °<input id="yaw" :disabled="goalLocked" v-model="ui.yaw" @change="changeYaw" type="number" min="-180" max="180" step="1"></label></div>
+            <div class="meta">
+              <span v-if="!patrol" id="target">{{xy(playback.replaying&&goal?goal:ui.selected)}}</span>
+              <span v-else-if="stops.length===1">再添加至少 1 站</span>
+              <span v-else-if="completed && completed===total && current.phase==='arrived'">巡检完成</span>
+              <span v-else-if="activeStop>=0">目标站 {{activeStop+1}}</span>
+              <span v-else>坐标 X, Y · m</span>
+              <span v-if="patrol && current.route_ids?.length" id="routeIds" :title="current.route_ids.join(' → ')">含起点 {{current.route_ids.length}} 节点</span>
+              <span id="distance" v-text="length?'路径 '+n(length)+' m':''"></span>
+            </div>
+          </div>
+        </template>
+        <template #manual>
+          <div id="navSticks"></div>
+          <div id="navDevice"></div>
+        </template>
+        <template #execution>
+          <span v-if="patrol" id="patrolProgress" :data-completed="completed">
+            第 {{live.loop||1}} / {{cycles}} 圈 · {{names[activeStop]||'目标站 '+(activeStop+1)}}
+          </span>
+          <span v-else>目标 {{xy(ui.selected)}}</span>
+          <span v-if="current.path?.length">路径 {{n(length)}} m</span>
+        </template>
+        <template #actions>
+            <div v-if="control.confirmation" class="resumeTask" role="group" aria-label="确认返回任务">
+              <p>从当前位置重新规划并继续{{patrol?'巡检':'导航'}}。{{remaining}}</p>
+              <div class="action">
+                <button id="confirmResume" :disabled="lock" @click="access.confirm" class="primary">确认并继续</button>
+                <button id="stayPaused" @click="control.confirmation=null">保持暂停</button>
+              </div>
+            </div>
+            <div v-else class="action">
+              <button id="plan" :disabled="planLocked" @click="plan" v-text="session.pending||live.phase==='planning'?'规划中…':patrol&&completed?'从首站预览':'预览路径'"></button>
+              <button id="go" :data-pause="running" :disabled="goLocked" @click="go" v-text="goLabel" class="primary"></button>
+              <button id="cancel" :hidden="playback.replaying||!session.pending&&(!live.active||!live.goal||live.phase==='arrived')" :disabled="lock||!!control.waiting" @click="cancel" title="取消任务">取消</button>
+            </div>
+          <div class="taskResult" v-if="result.record" role="status">
+            <span v-if="result.record.error">{{result.record.error}}</span>
+            <template v-else>
+              <span>{{result.record.status==='arrived'?'已完成':result.record.status==='cancelled'?'已取消':'任务中止'}} · {{result.record.completed}} / {{result.record.total}} 站</span>
+              <a :href="records+'patrol/results/'+result.record.id">查看轨迹</a>
+            </template>
+          </div>
+          <div id="taskArchive"></div>
+          <div id="navExtras"></div>
+        </template>
+        <template #advanced>
+          <div v-if="navigation" class="advancedLayers">
+            <label><input type="checkbox" id="showGlobal" v-model="options.showGlobal">全局代价地图</label>
+            <label><input type="checkbox" id="showLocal" v-model="options.showLocal">局部代价地图</label>
+            <label><input type="checkbox" id="showCloud" v-model="options.showCloud">定位不确定性</label>
+          </div>
+          <div id="navMetrics"></div>
+        </template>
+      </NavigationPanel>
     </div>
     <div class="simStrip">
     <div v-if="capture" id="survey" aria-label="仿真感知预览">
       <span v-for="[label,value] in survey" :key="label">{{label}} <b>{{value}}</b></span>
     </div>
-    <Teleport defer to="#surveyMetrics" :disabled="!capture">
+    <Teleport defer :to="navigation?'#navMetrics':'#surveyMetrics'" :disabled="!floating">
     <section id="metrics" aria-label="运行指标" :hidden="!metricsVisible">
       <div v-for="[id,label,value] in metrics" :key="id"><small v-text="label"></small><strong :id="id" v-text="metricsVisible?value:'—'"></strong></div>
     </section>

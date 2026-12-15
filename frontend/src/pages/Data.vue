@@ -9,14 +9,16 @@ import ResourceDialog from '../sensors/ResourceDialog.vue'
 const TaskDesk=defineAsyncComponent(()=>import('../sensors/TaskDesk.vue'))
 const Playback=defineAsyncComponent(()=>import('../sensors/Playback.vue'))
 const Mapping=defineAsyncComponent(()=>import('../sensors/Mapping.vue'))
+const PatrolLibrary=defineAsyncComponent(()=>import('../sensors/PatrolLibrary.vue'))
 const MapReview=defineAsyncComponent(()=>import('../sensors/MapReview.vue'))
 const SimReview=defineAsyncComponent(()=>import('../sensors/SimReview.vue'))
 const route=useRoute(),router=useRouter(),layout=inject('layout')
 const requested=computed(()=>[route.query.replay].flat().find(Boolean))
 const map=computed(()=>route.hash==='#map'||route.hash.startsWith('#map/'))
 const library=computed(()=>route.hash==='#library'||route.hash==='#trash')
+const patrol=computed(()=>/^#patrol(?:\/|$)/.test(route.hash))
 const trash=computed(()=>route.hash==='#trash')
-const review=computed(()=>!!requested.value&&!map.value&&!library.value)
+const review=computed(()=>!!requested.value&&!map.value&&!library.value&&!patrol.value)
 const items=shallowRef([]),storage=shallowRef({}),error=ref(''),toast=ref(''),dialog=ref()
 const available=computed(()=>items.value.filter(x=>!x.deleted))
 const bags=computed(()=>available.value.filter(x=>x.type==='bag'))
@@ -34,8 +36,8 @@ function notify(message){
 }
 let sequence=0
 async function refresh(){
-  if(!requested.value||map.value)return
   const token=++sequence
+  if(!requested.value||map.value||patrol.value)return
   error.value=''
   try{
     const result=await sensorRequest('./resources')
@@ -48,8 +50,8 @@ async function refresh(){
     }
   }catch(e){if(token===sequence)error.value=e.message}
 }
-watch([requested,map,library,()=>layout.tasksVersion],refresh,{immediate:true})
-watch([item,trash],()=>{layout.detailTitle=trash.value?'回收站':item.value?.name||''},{immediate:true})
+watch([requested,map,library,patrol,()=>layout.tasksVersion],refresh,{immediate:true})
+watch([item,trash,patrol],()=>{layout.detailTitle=patrol.value?'巡检管理':trash.value?'回收站':item.value?.name||''},{immediate:true})
 onBeforeUnmount(()=>{sequence++;layout.detailTitle=''})
 useEventListener(document,'keydown',event=>{
   if(event.key==='Escape'&&review.value&&!event.defaultPrevented&&!layout.immersive&&
@@ -61,7 +63,7 @@ useEventListener(document,'keydown',event=>{
 <TaskDesk v-if="!requested"/>
 <template v-else>
   <Teleport to="#pageActions" defer>
-    <div id="resourceHeader" v-if="!map">
+    <div id="resourceHeader" v-if="!map&&!patrol">
       <button v-if="library" id="resourceImport" :class="trash?'warn':'dcPrimary'"
         @click="trash?dialog.open('purge',items.filter(x=>x.deleted)):dialog.open('import')">
         <SvgIcon v-if="!trash" name="upload"/>{{ trash?'清空回收站':'导入数据' }}
@@ -73,7 +75,8 @@ useEventListener(document,'keydown',event=>{
     @refresh="refresh" @show="show" @action="(op,rows)=>dialog.open(op,rows)" @notify="notify"/>
   <ResourceDialog ref="dialog" :storage="storage" @refresh="refresh" @notify="notify"/>
   <div id="dcToast" role="status" v-if="toast">{{ toast }}</div>
-  <div id="walkPanel" v-if="map"><Mapping :hash="route.hash"/></div>
+  <PatrolLibrary v-if="patrol" :hash="route.hash" @show="show" @notify="notify"/>
+  <div id="walkPanel" v-else-if="map"><Mapping :hash="route.hash"/></div>
   <div id="recordingPanel" v-else-if="item?.type==='bag'||item?.mode==='grid'">
     <Playback :key="item.id" :item="item" :bags="bags" :positions="positions" @show="show"/>
   </div>

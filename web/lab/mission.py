@@ -4,6 +4,7 @@ import hashlib
 import json
 import math
 import queue
+import re
 import shutil
 import threading
 import time
@@ -63,6 +64,27 @@ class Station(Point):
 
 class Patrol(BaseModel, strict=True):
     waypoints: list[Station] = Field(min_length=2, max_length=16)
+    loops: int = Field(default=1, ge=1, le=8)
+
+
+def navigation_map(scene, frame):
+    """Bind map coordinates to both the persisted occupancy files and the physical scene."""
+    if not frame.get("map") or frame["phase"] in ("mapping", "error"):
+        return None
+    # Older indoor seed files used 'scene' for the SHA-256 of the arena MJCF.
+    version = frame.get("sceneVersion") or frame.get("scene")
+    digest = frame.get("id")
+    if not all(isinstance(v, str) and re.fullmatch("[0-9a-f]{64}", v) for v in (version, digest)):
+        return None
+    if scene.get("version", version) != version:
+        return None
+    # room.yaml covers scale and origin. The scene hash also covers the mesh transform.
+    key = f"map/{scene['id']}/{version}/{digest}"
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+def stationary(frame):
+    return abs(frame.get("speed", math.inf)) < .02 and abs(frame.get("yaw_rate", math.inf)) < .02
 
 
 def check_positions(grid, points):
@@ -145,8 +167,10 @@ class MissionRunner:
                 self.send("ping")
             self.touch = time.monotonic()
             age = self.touch-self.last
+            map_id = navigation_map(self.scene, self.frame)
             return dict(self.frame, run=self.run, revision=self.revision, replay_available=self.replay_available,
                         scene=self.scene["id"], sceneVersion=self.scene.get("version"),
+                        mapId=map_id, mapFrame="map" if map_id else None,
                         active=bool(self.worker), age=round(age, 3),
                         phase="stopping" if self.stopping else self.frame["phase"])
 
@@ -258,7 +282,7 @@ class MissionRunner:
                     raise ValueError("任务已变化，请确认当前目标后重试")
                 self.action(data)
                 self.revision += 1
-                if op in ("go", "resume"):
+                if op in ("go", "resume") and self.frame["phase"] != "mapping":
                     self.watch = uuid.uuid4().hex
                     return 200, {"watch": self.watch, "revision": self.revision}
                 if op != "crate":
@@ -267,6 +291,7 @@ class MissionRunner:
             except ValidationError as exc:
                 issue = exc.errors()[0]
                 message = {"revision": "导航页面版本过旧，请刷新页面后重新选点",
+                           "loops": "巡检圈数必须为 1 至 8 的整数",
                            "down": "趴下时不能移动", "gait": "无效的模拟步态或速度"}
                 default = "导航参数无效" if issue["type"] == "missing" else "参数超出范围"
                 if issue["loc"][0] == "waypoints":
@@ -291,6 +316,18 @@ class MissionRunner:
             if op=="shutdown":
                 return self.shutdown()
             phase = self.frame["phase"]
+            # A page switch can precede the first ROS packet. Queue a brake
+            # even then. A localized startup ignores it and never starts moving.
+            if op == "pause" and phase == "boot":
+                return self.send(op)
+            if phase == "mapping" and self.frame.get("autoSurvey"):
+                if op == "pause" or (op == "resume" and self.frame.get("surveyPaused")):
+                    return self.send(op)
+                raise ValueError("请先完成自动扫描或结束仿真")
+            if op in ("plan", "patrol", "go", "resume", "relocalize") and ("mapId" in d or "mapFrame" in d):
+                expected = navigation_map(self.scene, self.frame)
+                if not expected or d.get("mapId") != expected or d.get("mapFrame") != "map":
+                    raise ValueError("地图版本或坐标系不匹配，请重新选择巡检任务")
             if phase == "mapping" and self.frame.get("manualMapping"):
                 if op == "save_map":
                     if not self.frame.get("map"):
@@ -302,7 +339,16 @@ class MissionRunner:
                     raise ValueError("请先保存地图并定位")
             elif phase in ("boot","localizing","mapping"):
                 raise ValueError("等待定位完成")
+            if op == "relocalize":
+                if phase not in ("ready", "arrived", "paused", "blocked", "preview") or not stationary(self.frame):
+                    raise ValueError("请先暂停任务并等待机器人停稳")
+                if not navigation_map(self.scene, self.frame):
+                    raise ValueError("请先建图并保存地图")
+                return self.send(op)
             if op == "drive":
+                if phase not in ("manual", "mapping") and (
+                        phase not in ("ready", "arrived", "paused") or not stationary(self.frame)):
+                    raise ValueError("请先暂停任务并等待机器人停稳")
                 drive = Drive.model_validate(d)
                 if math.hypot(drive.vx, drive.vy) > 1.01:
                     raise ValueError("无效的模拟步态或速度")
@@ -313,10 +359,11 @@ class MissionRunner:
             if op in ("plan", "patrol"):
                 if phase not in ("ready", "paused", "preview", "arrived", "blocked"):
                     raise ValueError("请先暂停当前任务")
-                goals = Patrol.model_validate(d).waypoints if op == "patrol" else [Goal.model_validate(d)]
+                patrol = Patrol.model_validate(d) if op == "patrol" else None
+                goals = patrol.waypoints if patrol else [Goal.model_validate(d)]
                 check_positions(self.frame.get("map"), goals)
-                if op == "patrol":
-                    return self.send(op, waypoints=[goal.pose() for goal in goals])
+                if patrol:
+                    return self.send(op, waypoints=[goal.pose() for goal in goals], loops=patrol.loops)
                 return self.send(op, goal=goals[0].pose())
             if op == "crate" and d.get("clear") is not True:
                 point = Point.model_validate(d)

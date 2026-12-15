@@ -85,7 +85,7 @@ export function chart(canvas,ui,options,select,obstacle){
     scale=Math.min(Math.max(1,w-mx)/(g.w*g.res),Math.max(1,h-my)/(g.h*g.res))*zoom
     const p=s.pose,tf=s.tf||[0,0,0]
     const cx=g.x+g.w*g.res/2,cy=g.y+g.h*g.res/2
-    const follow=!mini&&ui.task==='capture'&&options.followMap&&p
+    const follow=!mini&&options.followMap&&p
     offsetX=follow?(cx-p[0])*scale:panX
     offsetY=follow?(p[1]-cy)*scale:panY
     ox=(w-(mini?0:46))/2-cx*scale+offsetX
@@ -105,7 +105,7 @@ export function chart(canvas,ui,options,select,obstacle){
     }
     function station(point,i){
       const [x,y]=pixel(point),r=mini?7:11,a=point[2]
-      const done=i<s.completed,active=!done&&i===s.waypoint_index
+      const done=i<s.completed-((s.loop||1)-1)*stops.length,active=!done&&i===s.waypoint_index
       const color=done?'#54edc4':active?'#ffbe54':'#ffdf9e'
       if(a!=null)line([[x,y],[x+(r+8)*Math.cos(a),y-(r+8)*Math.sin(a)]],color,3)
       if(active)dot([x,y],r+4,'#ffbe5433',color,1)
@@ -164,7 +164,7 @@ export function chart(canvas,ui,options,select,obstacle){
       if(s.uncertainty)dot(pc,s.uncertainty*scale*2,'#b49aff33','#e0c0ff',1.5)
       for(const xy of s.cloud||[])dot(pixel(xy),1.6,'#f4c3ff')
     }
-    const path=s.path?.map(pixel)
+    const path=options.showPlan===false?null:s.path?.map(pixel)
     line(path,'#071f4aa6',7);line(path,'#70a6ff',3.5)
     path?.forEach((v,i)=>{if(i%25===0)dot(v,2.2,'#dbeaff')})
     if(options.showTrail)line(s.trail?.map(pixel),'#48e4ff',3,[6,4])
@@ -192,7 +192,7 @@ export function chart(canvas,ui,options,select,obstacle){
     ctx.scale(Math.max(10,radius*.56),Math.max(10,radius*.56))
     ctx.beginPath();ctx.moveTo(1,0);ctx.lineTo(-.75,-.63);ctx.lineTo(-.42,0);ctx.lineTo(-.75,.63);ctx.closePath()
     ctx.fillStyle='#2782ff';ctx.fill();ctx.lineWidth=.095;ctx.strokeStyle='#fff';ctx.stroke();ctx.restore()
-    line(s.arc?.map(q=>pixel(local(tf,q))),'#ffb137',3)
+    if(options.showPlan!==false)line(s.arc?.map(q=>pixel(local(tf,q))),'#ffb137',3)
     const d=scale>110?.5:scale>24?1:scale>9?2:5, right=w-(mini?9:20)
     line([[right-d*scale,h-22],[right-d*scale,h-17],[right,h-17],[right,h-22]],'#aec5d8',1.5)
     text(d+' m',right-d*scale/2-10,h-25)
@@ -218,7 +218,7 @@ export function chart(canvas,ui,options,select,obstacle){
     if(!drag)return
     const dx=q[0]-drag.start[0],dy=q[1]-drag.start[1]
     if(drag.pan){
-      if(ui.task==='capture'&&(dx||dy))options.followMap=false
+      if(dx||dy)options.followMap=false
       panX=drag.px+dx;panY=drag.py+dy
     }
     else if(Math.hypot(dx,dy)>7)drag.goal[2]=Math.atan2(-dy,dx)
@@ -238,7 +238,7 @@ export function chart(canvas,ui,options,select,obstacle){
   }
   canvas.onwheel=e=>{e.preventDefault();magnify(Math.exp(-e.deltaY*.001)) }
   function fit(){
-    if(ui.task==='capture')options.followMap=false
+    options.followMap=false
     zoom=1;panX=panY=0;drag=null;draw()
   }
   const observer=new ResizeObserver(draw)

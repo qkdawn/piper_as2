@@ -1,0 +1,47 @@
+.navigationPanel{
+  --nav-accent:#2259ca;--nav-line:#dfe7f1;--nav-ink:#132c4c;--nav-muted:#5a708c;
+  background:#fff;color:var(--nav-ink);font-size:13px;line-height:1.45;min-width:0;min-height:0;
+  text-align:left;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;
+  border-left:1px solid var(--nav-line);padding:0 18px 16px;display:flex;flex-direction:column;gap:14px
+}
+.navigationPanel>*{flex:none;min-width:0}
+.navigationPanel [hidden]{display:none!important}
+.navigationPanel .navPanelTitle,.navigationPanel .navField,.navigationPanel .navCatalog,
+.navigationPanel .patrolNaming>div{display:flex;align-items:center;gap:9px;min-width:0}
+.navigationPanel .navPanelTitle{padding-top:17px;justify-content:space-between}
+.navigationPanel .navPanelTitle strong{font-size:16px;font-weight:650}
+.navigationPanel .navPanelTitle>:last-child:not(:first-child){font-size:12px;color:#255ab1;background:#edf4ff;padding:3px 8px;border-radius:6px}
+.navigationPanel .navSetup,.navigationPanel .navSaved,.navigationPanel .navManual{display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+.navigationPanel .taskModes{display:flex;padding:3px;border-radius:8px;background:#edf2f8}
+.navigationPanel .taskModes button{font:inherit;font-weight:500;color:#49627f;background:none;border:0;flex:1;padding:0 6px;height:30px;border-radius:6px}
+.navigationPanel .taskModes [aria-pressed=true]{background:white;box-shadow:0 1px 4px #15335820;color:var(--nav-accent);font-weight:600}
+.navigationPanel .navSaved{gap:9px}
+.navigationPanel .navField label{min-width:56px;color:var(--nav-muted);font-size:13px;padding:0;margin:0}
+.navigationPanel .navField select,.navigationPanel #patrolName{
+  font:inherit;background:white;border:1px solid #d9e3f0;color:var(--nav-ink);height:34px;
+  padding:0 8px;border-radius:7px;flex:1;min-width:0;text-overflow:ellipsis
+}
+.navigationPanel .navText{font-size:12px;color:var(--nav-accent);border:0;background:transparent;padding:3px;height:auto;min-height:auto;white-space:nowrap}
+.navigationPanel .navText:hover:enabled{text-decoration:underline;background:none}
+.navigationPanel .navCatalog{font-size:12px;color:var(--nav-muted);margin-top:-4px}
+.navigationPanel .navCatalog>span{margin-right:auto;overflow-wrap:anywhere}
+.navigationPanel .navCatalog .navError{color:#b24520}
+.navigationPanel .navExecution{padding:12px 0;display:grid;gap:8px}
+.navigationPanel .navExecution b{font-size:15px;overflow-wrap:anywhere}
+.navigationPanel .navExecution progress{accent-color:var(--nav-accent);width:100%;height:8px}
+.navigationPanel .navExecutionControls{border-top:1px solid var(--nav-line);padding-top:14px;display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}
+.navigationPanel .navCycles button,.navigationPanel .patrolNaming button{font:inherit;font-weight:500;background:white;color:var(--nav-accent);border:1px solid #d9e3f0;padding:0 11px;height:34px;border-radius:7px}
+.navigationPanel .patrolNaming{display:grid;gap:9px;padding:12px;background:#f3f7fc;border-radius:8px}
+.navigationPanel #patrolName{box-sizing:border-box;width:100%}
+.navigationPanel .patrolNaming .navPrimary{background:var(--nav-accent);color:#fff;border-color:transparent}
+.navigationPanel .navAdvanced{border-top:1px solid var(--nav-line);padding-top:10px}
+.navigationPanel .navAdvanced>summary{cursor:pointer;color:#405b7a;font-size:13px;padding:4px 0;list-style:none;font-weight:500}
+.navigationPanel .navAdvanced>summary:after{content:'⌄';float:right}
+.navigationPanel .navAdvanced[open]>summary:after{transform:rotate(180deg)}
+.navigationPanel .navAdvanced[open]>summary{margin-bottom:10px}
+.navigationPanel :is(button,select):disabled{opacity:.52;cursor:default}
+@media(max-height:815px){
+  .navigationPanel{gap:10px;padding-left:16px;padding-right:16px}
+  .navigationPanel .navPanelTitle{padding-top:12px}
+  .navigationPanel .navSetup{gap:10px}
+}

@@ -5,7 +5,8 @@ export const actions = {arrive:'仅到达', wait:'停留 5 秒', snapshot:'地�
 
 export function draftKey(map) {
   if (!map.version) return null
-  return 'as2:patrol:'+JSON.stringify([map.version,map.origin,map.resolution,map.width,map.height])
+  return 'as2:patrol:'+JSON.stringify([map.version,map.origin,map.resolution,map.width,map.height,
+    ...(map.id||map.frame&&map.frame!=='map'?[map.id||'',map.frame||'map']:[])])
 }
 
 export function readDraft(raw,map) {
@@ -15,23 +16,57 @@ export function readDraft(raw,map) {
       (point.a===null || Number.isInteger(point.a) && point.a>=0 && point.a<headings)
     if (!saved || saved.key!==draftKey(map) || !saved.key || !valid(saved.start) ||
         !Number.isInteger(saved.pad) || saved.pad<0 || saved.pad>15 || typeof saved.patrol!=='boolean' ||
-        !Array.isArray(saved.goals) || !saved.goals.length || saved.goals.length>maxGoals ||
+        saved.loops!=null && !validLoops(saved.loops) || !Array.isArray(saved.goals) || !saved.goals.length || saved.goals.length>maxGoals ||
         !saved.goals.every(p=>valid(p) && Object.hasOwn(actions,p.action))) return null
     return saved
   } catch { return null }
 }
 
-// Keep the exact arrival heading at the leg boundary, even when the station
-// didn't request one. An independent search would allow an unchecked turn.
-export function planPatrol(planner,start,goals) {
-  const path=[],stops=[]
+const validLoops = loops => Number.isInteger(loops) && loops>=1 && loops<=8
+
+// Assets are in the map frame. Only this adapter knows the planner's cell and
+// heading lattice. An invalid coordinate must never wrap into an adjacent row.
+export function gridTarget(map, point) {
+  if (!point) return {i:-1,a:null,action:'arrive'}
+  const {x,y,yaw,action='arrive'}=point
+  if (![x,y].every(Number.isFinite) || !(yaw===null || Number.isFinite(yaw) && Math.abs(yaw)<=180) ||
+      !Object.hasOwn(actions,action)) throw Error('巡检点格式或到站动作无效')
+  const col=Math.floor((x-map.origin[0])/map.resolution),row=Math.floor((y-map.origin[1])/map.resolution)
+  if (col<0 || row<0 || col>=map.width || row>=map.height) throw Error('巡检点超出当前地图范围')
+  return {i:col+row*map.width,a:yaw===null?null:(Math.round(yaw/360*headings)+headings)%headings,
+    action,...(point.pointId?{pointId:point.pointId}:{})}
+}
+
+export function gridPlace(map,{i,a,action,pointId}) {
+  if (i<0) return null
+  return {x:map.origin[0]+(i%map.width+.5)*map.resolution,
+    y:map.origin[1]+(Math.floor(i/map.width)+.5)*map.resolution,
+    yaw:a===null?null:(a>headings/2?a-headings:a)*360/headings,action,...(pointId?{pointId}:{})}
+}
+
+// Keep the exact arrival heading at the leg boundary, including across loops.
+// The map and clearance are fixed during this call, so identical legs may be
+// reused, but a takeover must plan from its new start and elapsed stop count.
+export function planPatrol(planner,start,goals,loops=1,offset=0) {
+  const total=goals.length*loops
+  if(!validLoops(loops)||goals.length>maxGoals||!Number.isInteger(offset)||offset<0||offset>=total)
+    return {path:[],error:'巡检圈数或进度无效'}
+  const path=[],stops=[],legs=new Map()
   let from=start,length=0
-  for (const [k,goal] of goals.entries()) {
-    const leg=planner.search(from.i,goal.i,from.a,goal.a)
-    if (!leg.path.length || leg.path.length===1)
-      return {path:[],error:'第 '+(k+1)+' 站'+(leg.path.length?'与上一位置重合':'不可达')}
+  for (let k=offset;k<total;k++) {
+    const index=k%goals.length,goal=goals[index]
+    const key=JSON.stringify([from.i,from.a,goal.i,goal.a])
+    if(!legs.has(key)){
+      const {path,length}=planner.search(from.i,goal.i,from.a,goal.a)
+      legs.set(key,{path,length})
+    }
+    const leg=legs.get(key)
+    // Shared endpoints are legitimate at a loop seam or after manual parking.
+    const coincident=leg.path.length===1
+    if (!leg.path.length || coincident && !(k>0&&index===0 || k===offset&&start?.manual))
+      return {path:[],error:'第 '+(index+1)+' 站'+(coincident?'与上一位置重合':'不可达')}
     length+=leg.length
-    for (let j=k?1:0;j<leg.path.length;j++) path.push(leg.path[j])
+    for (let j=path.length?1:0;j<leg.path.length;j++) path.push(leg.path[j])
     from=path.at(-1)
     stops.push({index:path.length-1,action:goal.action})
   }
@@ -40,13 +75,14 @@ export function planPatrol(planner,start,goals) {
 
 export function patrolTracker(planner,route) {
   const tracker=walkTracker(planner,route.path)
-  let completed=0,wait=0
+  let completed=0,wait=0,index=0
   const snapshot=()=>({...tracker.snapshot(),completed,wait,done:completed===route.stops.length&&!wait})
   function tick(dt) {
     if (wait>0) wait=Math.max(0,wait-dt)
     else if (completed<route.stops.length) {
       const next=route.stops[completed]
-      if (tracker.tick(dt).index===next.index) {
+      if(index<next.index)index=tracker.tick(dt).index
+      if(index===next.index){
         completed++
         if (next.action==='wait') wait=5
       }

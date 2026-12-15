@@ -147,7 +147,7 @@ export async function world(signal,ui,host,viewport){
     const [x,y,a]=pose.truth,z=pose.ground
     const scanning=ui.task==='capture'&&ui.space&&state.scan?.length
     const r=controls.radius*(scanning?(terrain?5.6:7.6):2.05)*Math.max(1,.71/camera.aspect)
-    rig.root.visible=shade.visible=ui.lens!=='first'&&(ui.task!=='capture'||ui.options.showRobot)
+    rig.root.visible=shade.visible=ui.lens!=='first'&&(ui.task==='operate'||ui.options?.showRobot!==false)
     if(ui.lens==='first'){
       const dx=Math.cos(a),dy=Math.sin(a)
       camera.position.set(x,y,z+pose.height+.13)
@@ -213,7 +213,7 @@ export async function world(signal,ui,host,viewport){
     const goalZ=target?floor(...target):null
     goal.visible=goalZ!=null
     if(goal.visible)goal.position.set(target[0],target[1],goalZ+.045)
-    route(s.path)
+    route(ui.options?.showPlan===false?[]:s.path)
     history(ui.options?.showTrail===false?[]:s.trail)
     const scan=!capture&&ui.options?.showLaser===false?[]:s.scan||[]
     const {position}=vertices(signals,scan.length)

@@ -7,7 +7,7 @@ const offlineBrowser=require('./offline-browser.cjs')
 // every command in this block inside Playwright, including the reset cycle.
 async function manualMapping(page,url,state){
   const events=[]
-  const frame={...state,active:false,map:null,phase:'offline',frame:0,age:0,revision:state.revision+1}
+  const frame={...state,active:false,map:null,phase:'offline',frame:0,age:0,speed:0,yaw_rate:0,revision:state.revision+1}
   const status=route=>route.fulfill({json:{...frame,frame:++frame.frame,t:frame.frame/10}})
   const commands=route=>{
     const op=route.request().postDataJSON().op

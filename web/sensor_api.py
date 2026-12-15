@@ -10,10 +10,10 @@ from starlette.responses import StreamingResponse
 
 router = APIRouter(prefix=SENSORS)
 # Only these data endpoints may pass through the dashboard to the DDS process.
-SENSOR_READS = ("/resources", "/resources/tasks", "/resources/download", "/simulation/read",
+SENSOR_READS = ("/patrols", "/resources", "/resources/tasks", "/resources/download", "/simulation/read",
                 "/task-status", "/lowstate", "/state", "/cloud", "/replay", "/replay-cloud", "/library", "/library/preview",
                 "/maps/list", "/maps/status", "/maps/grid", "/maps/cloud", "/maps/export")
-SENSOR_WRITES = ("/resources", "/start", "/stop", "/select", "/record", "/finish", "/maps/action")
+SENSOR_WRITES = ("/patrols", "/resources", "/start", "/stop", "/select", "/record", "/finish", "/maps/action")
 
 
 sensor_body = TypeAdapter(dict[str, JsonValue])

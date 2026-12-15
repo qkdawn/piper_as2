@@ -151,7 +151,7 @@ test('proportional sticks keep their signs and stop without retaining old input'
 })
 
 function patrol(){
-  const live=Vue.shallowRef({phase:'running',run:'sim',frame:12,revision:4,speed:.2,goal:[2,0,0],completed:1})
+  const live=Vue.shallowRef({phase:'running',run:'sim',frame:12,revision:4,speed:.2,yaw_rate:0,goal:[2,0,0],completed:1})
   const online=Vue.ref(true)
   const tasks=[],ops=[],errors=[]
   const access=useSimulationControl({live,online,act:fn=>tasks.push(fn),clear:()=>{},matches:s=>s.goal[0]===2,
@@ -170,7 +170,9 @@ test('takeover awaits a stationary paused frame, then confirms replanning only t
   await run()
   snapshot({phase:'running'})
   assert.equal(access.movable.value,false)
-  snapshot({phase:'paused',speed:.05})
+  snapshot({phase:'paused',speed:0,yaw_rate:undefined})
+  assert.equal(access.movable.value,false)
+  snapshot({speed:.05,yaw_rate:0})
   assert.equal(access.movable.value,false)
   snapshot({speed:0})
   assert.equal(access.movable.value,true)

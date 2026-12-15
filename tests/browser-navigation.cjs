@@ -16,6 +16,12 @@ offlineBrowser({
     owner=watch
     last=now
   })
+  const state=async()=>await (await page.request.get(url+'/api/state')).json()
+  const initial=await state()
+  const binding={kind:'scene',id:initial.scene,version:initial.mapId,frame:initial.mapFrame}
+  const points=['outbound','return'].map(id=>({id,name:id,binding,x:0,y:.8,yaw:null}))
+  await page.route(url+'/sensors/patrols',route=>route.fulfill({json:
+    route.request().method()==='GET'?{points,routes:[],results:[],revision:0}:{id:'test'}}))
   await page.goto(url+(process.env.NAV_PATH||'/lab'))
   await page.waitForSelector('#space')
   assert.equal(await page.locator('#go,#plan,#replay,#map,#space').count(),5)
@@ -24,8 +30,6 @@ offlineBrowser({
   assert.ok(await page.locator('#scrub').isHidden())
   await page.waitForFunction(()=>!document.querySelector('#space').disabled)
   await page.screenshot({path:'.cache/console-ready.png',fullPage:true})
-  const state=async()=>await (await page.request.get(url+'/api/state')).json()
-  const initial=await state()
   if(initial.replay_available){
     await page.click('#replay')
     await page.locator('#scrub').waitFor()
@@ -69,12 +73,21 @@ offlineBrowser({
   await page.click('#patrolClear')
   assert.equal(await stops.count(),0)
   if(initial.map){
+    // Two named stops can share a pose but have different uses and references.
+    if(initial.mapId&&await page.locator('.rail').count()){
+      await page.selectOption('#savedPoint','return')
+      await page.selectOption('#savedPoint','outbound')
+      assert.deepEqual(await stops.locator('.stopPosition').allTextContents(),['return','outbound'])
+      await stops.last().locator('.move-up').click()
+      assert.deepEqual(await stops.locator('.stopPosition').allTextContents(),['outbound','return'])
+      await page.click('#patrolClear')
+    }
     const rect=await page.locator('#map').boundingBox()
     const x=rect.x+rect.width*.5,y=rect.y+rect.height*.275
     await page.mouse.click(x,y)
     assert.equal(await stops.count(),1)
     await page.click('#singleMode')
-    await page.click('#layers');await page.check('#showLocal');await page.click('#layers')
+    await page.click('.navAdvanced summary');await page.check('#showLocal');await page.click('.navAdvanced summary')
     await page.mouse.move(x,y)
     await page.mouse.down()
     await page.mouse.move(x+25,y+25)
@@ -107,7 +120,20 @@ offlineBrowser({
     assert.ok(s.travel<.001&&s.path.length>60&&s.local&&s.global)
     await page.click('#go');await phase('running')
     await page.waitForFunction(()=>Number(document.querySelector('#travel').textContent)>.32)
-    await page.click('#go');await phase('paused')
+    if(await page.locator('.rail').count()){
+      const active=await state()
+      for(const mode of ['operate','collect','map']){
+        await page.click('.rail [data-page='+mode+']')
+        await phase('paused')
+        const paused=await state()
+        assert.equal(paused.run,active.run)
+        assert.equal(paused.mapId,active.mapId)
+        assert.equal(paused.phase,'paused')
+        assert.deepEqual(paused.goal,active.goal)
+      }
+    }else{
+      await page.click('#go');await phase('paused')
+    }
     await page.click('#go');await phase('running')
     await page.waitForFunction(()=>Number(document.querySelector('#travel').textContent)>2.8||
       document.querySelector('#phase').dataset.phase!=='running',null,{timeout:25000})

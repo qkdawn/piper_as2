@@ -8,6 +8,8 @@ offlineBrowser({
 }, async (p, base) => {
   const prefix = process.argv[3] || ""
   base += prefix
+  await p.route(base+'/patrols',route=>route.request().method()==='GET'?route.fallback():
+    route.fulfill({json:{id:'test'}}))
   await p.route('**/live/status',route=>route.fulfill({json:{connected:false}}))
   let task={phase:'idle'}
   await p.route('**/slam',route=>route.fulfill({json:task}))
@@ -292,7 +294,7 @@ offlineBrowser({
     await p.locator('#mapDesk.planning').waitFor()
     assert.equal(await p.getAttribute('.rail [aria-current=page]','data-page'),'map')
     assert.equal(await p.locator('#planMapChoice option[value=points]').count(),0)
-    await p.click('#routePlanner summary')
+    await p.click('#routePlanner #layers')
     await p.locator('#routePlanner #inflate').uncheck()
     assert.equal(await p.locator('#routePlanner .legend.plain').count(),1)
     await p.click('#backMap')

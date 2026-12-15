@@ -179,8 +179,6 @@ button.primary:hover:enabled{color:white;background:#174aba}
 #surveyTools:not([hidden])~#empty{background:#152b45c9;color:white;border-radius:8px;width:fit-content;margin:auto;padding:8px 12px}
 #surveyInset,#surveyAccess{display:contents}
 #surveyInset .twin{bottom:15px;right:16px;width:clamp(204px,24%,278px);height:clamp(160px,29%,232px);overflow:hidden}
-.stage:has(#view>#map) #surveyInset .twin{bottom:46px}
-.stage:has(#scrub:not([hidden])) #surveyInset .twin{bottom:94px}
 #surveyInset .bar{padding:0 7px 0 11px;min-height:32px}
 #surveyInset .bar b{font-size:12px}
 #surveyInset #world{margin:0 4px;border-radius:6px;background:#101f34}
@@ -312,3 +310,40 @@ button.primary:hover:enabled{color:white;background:#174aba}
   .standalone .ws-switch :is(a,button){font-size:12px;padding-inline:6px}
 }
 .standalone #simActions{display:contents}
+
+/* Match the capture canvas and the grid rehearsal panel. */
+.simDesk[data-task=nav]{--side:clamp(336px,26vw,390px)}
+.simDesk[data-task=nav] .simStrip{justify-content:space-between}
+.simDesk[data-task=nav] #mapTools{z-index:1}
+.navigationPanel #taskSession,.navigationPanel #taskArchive .recordTools,.advancedLayers,.taskResult{
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap
+}
+.navigationPanel #taskSession:not(:has(button:not([hidden]))),.navigationPanel #navNotice:not(:has(#message:not([hidden]))){display:none}
+.navigationPanel #taskSession .viewOptions{display:contents}
+.navigationPanel #taskSession button{flex:1;padding:5px;font-size:12px}
+.navigationPanel #taskSession button svg{width:13px}
+.navigationPanel #navNotice #message{margin:0;padding:8px 10px;border-radius:7px;background:#f3f6fa}
+.navigationPanel .action{margin-top:0}
+.navigationPanel #navForm .meta{margin-top:8px}
+.navigationPanel .dwellSetting{display:block;margin-top:7px}
+.navigationPanel #taskArchive .recordTools{padding-top:9px;border-top:1px solid var(--edge);gap:6px}
+.navigationPanel #taskArchive :is(select,button){height:30px;padding:0 7px;font-size:12px}
+.navigationPanel #taskArchive select{flex:1}
+.navigationPanel #taskArchive #recent svg{display:none}
+.navigationPanel .extras{margin-top:0;padding-top:0;border:0}
+.navigationPanel #navMetrics #metrics{grid-template-columns:1fr 1fr;gap:8px}
+.navigationPanel #navMetrics #metrics div{border:none;justify-content:space-between}
+.navigationPanel #navMetrics #metrics strong{font-size:13px}
+.navigationPanel .advancedLayers label{display:flex;align-items:center;font-size:12px}
+.navigationPanel .taskResult{justify-content:space-between;background:#f0f6ff;border-radius:7px;padding:9px}
+.navigationPanel .taskResult a{color:var(--brand)}
+.navigationPanel #patrolList .stopPosition{white-space:nowrap;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.navigationPanel #device-controls{margin:0}
+#resumeSurvey{color:#2259ca}
+@media(max-width:1450px){
+  .platform-head:has(.navMapSelect) #simPermission{display:none}
+  .platform-head:has(.navMapSelect) .sceneChoice select{max-width:147px}
+}
+#surveyInset #insetCamera{padding:3px 6px;font-size:11px;color:white;border:none;background:#ffffff17}
+#surveyInset #insetCamera[aria-pressed=true]{color:#1c4ca2;background:white}
+.simModes .viewOptions :is(#flat,#space)[aria-pressed=true]{color:var(--brand);background:#eef4fc}

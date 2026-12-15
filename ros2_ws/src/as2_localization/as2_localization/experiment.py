@@ -80,6 +80,7 @@ class Trial(Node):
         self.map_count = 0
         self.pose_count = 0
         self.last_scan = None
+        self.seed_pose = (.42, .25, 0.)
         self.seeded = False
         qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.create_subscription(OccupancyGrid, "/map", self.map_update, qos)
@@ -116,11 +117,13 @@ class Trial(Node):
             seed = PoseWithCovarianceStamped()
             seed.header.frame_id = "map"
             seed.header.stamp = stamp
-            seed.pose.pose.position.x, seed.pose.pose.position.y = getattr(self, "seed_xy", (.42, .25))
-            seed.pose.pose.orientation.w = 1.
+            seed.pose.pose.position.x, seed.pose.pose.position.y, heading = self.seed_pose
+            seed.pose.pose.orientation.z = math.sin(heading/2)
+            seed.pose.pose.orientation.w = math.cos(heading/2)
             for i in (0, 7, 35):
                 seed.pose.covariance[i] = .01
             self.initial.publish(seed)
+            self.seed_time = stamp.sec + stamp.nanosec / 1e9
             self.seeded = True
 
     def path(self, stamp, tolerance):

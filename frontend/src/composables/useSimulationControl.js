@@ -1,6 +1,6 @@
 import {computed, shallowReactive} from 'vue'
 
-const settled=frame=>Math.abs(frame.speed??0)<.02&&Math.abs(frame.yaw_rate??0)<.02
+export const settled=frame=>[frame.speed,frame.yaw_rate].every(v=>Number.isFinite(v)&&Math.abs(v)<.02)
 const autonomous=phase=>['planning','starting','running'].includes(phase)
 export const manualSurvey=s=>s.phase==='mapping'&&s.manualMapping===true
 const controllable=s=>manualSurvey(s)||['ready','arrived','paused','manual'].includes(s.phase)

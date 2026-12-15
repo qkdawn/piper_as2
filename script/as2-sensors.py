@@ -21,6 +21,7 @@ from runtime_config import SENSOR_PORT, SENSOR_CACHE as CACHE
 from as2_slam import PCD, open_map
 from sensors.console import Center
 from sensors.map_jobs import Maps
+from sensors import patrol_store
 from resource_store import job_list, read_frames
 from sensors.assets import Library
 from sensors.replay import cloud_frame, recording, preview_cloud, CLOUD
@@ -326,6 +327,8 @@ def make_server(port, opts, *, workspace=False):
         Route("/resources/tasks", resource(lambda *_: job_list())),
         Route("/resources/download", download),
         Route("/simulation/read", simulation_frames),
+        Route("/patrols", resource(lambda _, req: patrol_store.read(query(req, "id")))),
+        write("/patrols", patrol_store.Command, lambda _, data: patrol_store.apply(data), "巡检数据无效，请检查地图版本、坐标和任务配置"),
         Route("/task-status", task_status),
         Route("/lowstate", lambda req: JSONResponse(req.app.state.server.center.bridge_lowstate())),
         Route("/resources/upload", upload, methods=["POST"]),

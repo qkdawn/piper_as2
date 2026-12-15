@@ -51,8 +51,9 @@ watch(current, ({active, page, env}) => {
   if (active==='map' && env==='sim') site.value=page==='map'
 }, {immediate:true})
 const bench = reactive({
-  page,active,blocked,env:computed(()=>current.value.env),mapId:'',mapName:'',drafts:new Map(),
-  links:computed(()=>workspaceLinks(current.value.env,standalone,bench.mapId,site.value)),
+  navigationQuery:computed(()=>route.fullPath.split('#')[0].split('?')[1]||''),
+  page,active,blocked,simulationActive:false,env:computed(()=>current.value.env),mapId:'',mapName:'',drafts:new Map(),
+  links:computed(()=>workspaceLinks(current.value.env,standalone,bench.mapId,site.value&&!bench.simulationActive)),
   open(url) {
     if (url.startsWith('http')) location.assign(url)
     else router.push(url)
@@ -168,6 +169,7 @@ useEventListener(document, 'click', event => {
       </div>
       <h1 v-else>{{ title }}</h1>
       <Environment v-if="!['diagnostics','physics','controls-page'].includes(page)"/>
+      <div id="navigationSource"></div>
       <nav v-if="active==='collect'" class="captureTabs" aria-label="采集建图方式">
         <a v-for="(name,key) in modes" :key="key" :href="mode===key?route.fullPath:bench.links[key]"
            :data-mode="key" :aria-current="mode===key?'page':null">{{ name }}</a>
@@ -212,5 +214,5 @@ useEventListener(document, 'click', event => {
 </template>
 
 <style>
-#pageActions, #simActions { display:contents }
+#pageActions, #simActions, #navigationSource { display:contents }
 </style>

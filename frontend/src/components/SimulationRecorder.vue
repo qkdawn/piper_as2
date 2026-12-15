@@ -88,14 +88,16 @@ function append(frame){
     frame.collision&&!s.collision?'发生碰撞':frame.replans>s.replans?'重新规划':
     frame.phase!==s.phase?(physics&&frame.phase==='running'?'开始运行':labels[frame.phase]||''):''
   // The occupancy grid changes during SLAM. Store each version once and carry
-  // only the known SHA-256 of room.yaml + room.pgm on localized frames.
+  // the version and coordinate frame on localized samples only.
   if(map&&(!s.map||['cells','x','y','w','h','res'].some(k=>s.map[k]!==map[k]))){
     snapshot.map=s.map=map
   }
-  if(!physics&&map&&frame.phase!=='mapping'&&/^[a-f0-9]{64}$/.test(frame.id)&&
+  const fingerprint=Object.hasOwn(frame,'mapId')?frame.mapId:frame.id
+  if(map&&props.mode!=='grid'){delete snapshot.mapId;delete snapshot.mapFrame}
+  if(!physics&&map&&!['boot','mapping','localizing'].includes(frame.phase)&&/^[a-f0-9]{64}$/.test(fingerprint)&&
     [frame.pose,frame.tf].every(p=>p?.length===3&&p.every(Number.isFinite))){
     snapshot.mapFrame='map'
-    snapshot.mapId=frame.id
+    snapshot.mapId=fingerprint
   }
   if(!physics)emit('sample',snapshot,!s.started)
   const record=s.full?{...snapshot,local,global,cloud}:snapshot

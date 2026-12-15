@@ -4,7 +4,6 @@ body.platform.mapping .workspace>.main{padding:0;max-width:none}
 .map-tools,#mapBottom,#mapLegend,.map-caption,.map-pair{display:flex;align-items:center;gap:10px}
 .map-tools,#mapBottom{grid-column:1/-1;padding:8px var(--pad);min-height:38px}
 .map-tools{border-bottom:1px solid var(--edge);flex-wrap:wrap;min-height:54px;color:var(--muted);font-size:13px}
-#planMapChoice{width:min(380px,44vw);height:34px;color:var(--ink)}
 #backMap,.map-pair a{margin-left:auto}
 #dimensions{position:absolute;top:16px;right:18px;background:#e5ebf4f5;box-shadow:0 2px 7px #233c5814}
 #mapCloud:has(.cloudViews)~#dimensions{top:auto;bottom:145px}
@@ -113,8 +112,7 @@ body.platform.mapping .workspace>.main{padding:0;max-width:none}
 #dropDialog form{display:flex;gap:10px;justify-content:flex-end;margin-top:24px}
 #mapDesk.planning{display:block;height:auto;min-height:calc(100dvh - var(--bench-top,58px));background:#f3f6fa}
 #mapDesk.planning>:is(#mapSide,#mapViewport,#mapBottom){display:none}
-#mapDesk.planning .map-tools{background:white}
-#mapPlanner{--planner-height:calc(100dvh - var(--bench-top,58px) - 84px);padding:15px}
+#mapPlanner{--planner-height:calc(100dvh - var(--bench-top,58px));padding:0}
 .mapChooser{margin:clamp(28px,8vh,80px) auto 0;width:min(580px,90%);padding-bottom:40px}
 .mapChooser h2{margin:0 0 18px;font-size:18px}
 .mapChooser p{color:#935215}

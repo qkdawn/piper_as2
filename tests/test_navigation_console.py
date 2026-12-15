@@ -94,6 +94,97 @@ class NavigationTests(LoopbackCase):
             runner.load()
             self.assertFalse(runner.snapshot()["replay_available"])
 
+    def test_map_binding_survives_relaunch_but_not_changed_scene_or_grid(self):
+        with TemporaryDirectory() as folder:
+            work = Path(folder)
+            (work / "room.yaml").write_bytes(b"origin: [0, 0, 0]")
+            (work / "room.pgm").write_bytes(b"cells")
+
+            def seed(scene):
+                digest = hashlib.sha256((work / "room.yaml").read_bytes()+(work / "room.pgm").read_bytes())
+                data = dict(id=digest.hexdigest(), scene=scene, map={"w": 1})
+                (work / "seed.json").write_text(json.dumps(data))
+                return MissionRunner(work).snapshot()
+
+            self.assertIsNone(MissionRunner(work).snapshot()["mapId"])
+            offline = seed("a"*64)
+            key = offline["mapId"]
+            self.assertRegex(key, "[0-9a-f]{64}$")
+            self.assertNotEqual(key, offline["id"])
+            self.assertEqual(offline["mapFrame"], "map")
+            current = MissionRunner(work)
+            current.frame.update(phase="ready", sceneVersion="a"*64)
+            self.assertEqual(current.snapshot()["mapId"], key)
+            current.frame.update(phase="mapping")
+            self.assertIsNone(current.snapshot()["mapId"])
+            self.assertNotEqual(seed("b"*64)["mapId"], key)
+            (work / "room.pgm").write_bytes(b"changed")
+            self.assertIsNone(MissionRunner(work).snapshot()["mapFrame"])
+            self.assertNotEqual(seed("a"*64)["mapId"], key)
+            (work / "room.pgm").write_bytes(b"cells")
+            (work / "room.yaml").write_bytes(b"origin: [0, 1, 0]")
+            self.assertNotEqual(seed("a"*64)["mapId"], key)
+
+    def test_versioned_patrol_and_relocalization_use_current_stopped_instance(self):
+        with TemporaryDirectory() as folder:
+            runner = MissionRunner(Path(folder))
+            runner.worker = Mock()
+            runner.run = "same"
+            runner.frame = dict(phase="ready", id="1"*64, sceneVersion="2"*64, speed=0., yaw_rate=0.,
+                                map=dict(w=4, h=1, x=0, y=0, res=1, cells="ABj/ZA=="))
+            key = runner.snapshot()["mapId"]
+            station = dict(x=.5, y=.5, yaw=0)
+            route = dict(waypoints=[station, dict(station, x=1.5)])
+
+            def call(op, **extra):
+                payload = dict(op=op, run="same", revision=runner.revision, sent_ms=time.time()*1000,
+                               mapId=key, mapFrame="map", **station, **route)
+                return runner.request({**payload, **extra})[0]
+
+            for op, phase in (("plan","ready"), ("patrol","ready"), ("go","preview"),
+                              ("resume","paused"), ("relocalize","paused")):
+                runner.frame["phase"] = phase
+                self.assertEqual(call(op, mapId="3"*64), 409)
+                self.assertEqual(call(op, mapFrame="odom"), 409)
+            for loops in (0, 9, True, 1.5, "2"):
+                self.assertEqual(call("patrol", loops=loops), 409)
+            runner.frame.update(phase="running")
+            self.assertEqual(call("relocalize"), 409)
+            runner.frame.update(phase="paused", yaw_rate=.1)
+            self.assertEqual(call("relocalize"), 409)
+            runner.worker.stdin.write.assert_not_called()
+            runner.frame.update(yaw_rate=0.)
+            self.assertEqual(call("relocalize"), 200)
+            self.assertEqual(json.loads(runner.worker.stdin.write.call_args.args[0]), {"op": "relocalize"})
+            self.assertEqual(runner.snapshot()["mapId"], key)
+            self.assertEqual(call("patrol", loops=8), 200)
+            self.assertEqual(json.loads(runner.worker.stdin.write.call_args.args[0])["loops"], 8)
+
+    def test_only_explicit_resume_restarts_automatic_survey(self):
+        with TemporaryDirectory() as folder:
+            runner = MissionRunner(Path(folder))
+            runner.worker = Mock()
+            runner.run = "survey"
+            runner.frame = dict(phase="boot")
+
+            def call(op):
+                return runner.request(dict(op=op, run="survey", revision=runner.revision, sent_ms=time.time()*1000))
+
+            self.assertEqual(call("pause")[0], 200)
+            runner.frame.update(phase="mapping", autoSurvey=True, surveyPaused=False)
+            self.assertEqual(call("resume")[0], 409)
+            self.assertEqual(call("pause")[0], 200)
+            runner.frame.update(surveyPaused=True)
+            self.assertTrue(runner.snapshot()["surveyPaused"])
+            self.assertEqual(call("save_map")[0], 409)
+            self.assertEqual(call("drive")[0], 409)
+            self.assertEqual(call("pause")[0], 200)
+            self.assertEqual(call("resume"), (200, {"revision": 4}))
+            runner.frame.update(autoSurvey=False, manualMapping=True)
+            self.assertEqual(call("resume")[0], 409)
+            self.assertEqual([json.loads(c.args[0])["op"] for c in runner.worker.stdin.write.call_args_list],
+                             ["pause", "pause", "pause", "resume"])
+
     def test_patrol_validates_the_entire_route_before_preview(self):
         runner = self.serve(Console(0)).navigation
         runner.frame = dict(phase="ready", map=dict(w=4, h=1, x=0, y=0, res=1, cells="ABj/ZA=="))
@@ -131,7 +222,8 @@ class NavigationTests(LoopbackCase):
             self.request("/api/state", **{"X-Simulation-Watch": "old"})
             worker.stdin.write.assert_called_once()
             poses = [[.5, .5, -math.pi/2], [1.5, .5, math.pi], [.5, .5, None], [1.5, .5, 0.]]*4
-            self.assertEqual(json.loads(worker.stdin.write.call_args.args[0]), {"op": "patrol", "waypoints": poses})
+            self.assertEqual(json.loads(worker.stdin.write.call_args.args[0]), {"op": "patrol", "waypoints": poses,
+                                                                              "loops": 1})
             runner.frame.update(phase="preview", waypoints=poses, waypoint_index=0, completed=0, route_ids=[1, 2])
             self.assertEqual(self.request("/api/state")["waypoints"], poses)
             reply = self.request("/api/control", dict(op="go", run="current", revision=1, sent_ms=time.time()*1000))
@@ -142,10 +234,14 @@ class NavigationTests(LoopbackCase):
         with TemporaryDirectory() as folder:
             m = MissionRunner(Path(folder))
             m.worker = Mock()
-            m.frame = dict(phase="running")
+            m.frame = dict(phase="running", speed=0., yaw_rate=0.)
             m.run, m.watch = "current", "old"
             req = dict(op="drive", vx=.5, vy=0, wz=0, down=False, gait="trot",
                        sent_ms=time.time()*1000, run="current", revision=0)
+            self.assertEqual(m.request(req)[0], 409)
+            m.frame.update(phase="paused", speed=.05)
+            self.assertEqual(m.request(req)[0], 409)
+            m.frame.update(speed=0.)
             for bad in [dict(vx=float("nan")), dict(vx=1, vy=1), dict(down=True), dict(wz=3),
                         dict(revision=False), dict(vx="0"), dict(vx=True), dict(down=0)]:
                 self.assertEqual(m.request({**req, **bad})[0],409)

@@ -70,7 +70,8 @@ class Mission(Trial):
     def __init__(self, mapping, work, terrain=None, manual_mapping=False):
         super().__init__("mapping" if mapping else "localization", None, frames=[None])
         self.work = work
-        self.seed_xy = (0., 0.)
+        self.seed_pose = ZERO
+        self.reseed_at = None
         self.plant = Arena(terrain)
         self.terrain = terrain
         self.version = terrain.version if terrain else SCENE
@@ -92,7 +93,8 @@ class Mission(Trial):
         # Nav2 lifecycle work runs on the host clock. It can lag accelerated
         # simulator ticks, particularly when software WebGL shares the CPU.
         self.startup_deadline = time.monotonic()+45
-        self.survey_start = None
+        self.survey_ticks = 0
+        self.survey_paused = False
         self.note = ""
         self.survey = list(terrain.survey if terrain else SURVEY)
         self.manual_mapping = mapping and manual_mapping
@@ -220,11 +222,36 @@ class Mission(Trial):
 
     def clear_task(self):
         self.waypoints, self.route_ids, self.completed = [], [], 0
+        self.loop_number = self.loops = 1
         self.auto_yaw = []
         self.goal, self.path_xy, self.replans = None, [], 0
 
+    def relocalize(self):
+        if self.phase not in ("ready", "arrived", "paused", "blocked", "preview") or not self.stationary():
+            return
+        if self.phase not in ("paused", "blocked"):
+            self.clear_task()
+        self.stop("localizing", "正在重新定位")
+        # The map and integrated odometry share their spawn pose.
+        # Re-seed AMCL here, without resetting the plant or using ground truth.
+        self.seed_pose = tuple(map(float, self.plant.odom))
+        self.seeded = False
+        self.pose = self.tf_pose = self.last_scan = None
+        self.path_xy, self.particles = [], []
+        self.reseed_at = self.iteration
+        self.startup_deadline = time.monotonic()+15
+
+    def stationary(self):
+        s = self.plant.d.sensordata
+        return math.hypot(*s[:2]) < .02 and abs(s[5]) < .02
+
     def process(self, cmd):
         op = cmd["op"]
+        if self.mapping and not self.manual_mapping:
+            if op in ("pause", "resume"):
+                self.survey_paused = op == "pause"
+                self.note = "自动扫描已暂停" if self.survey_paused else ""
+            return
         if self.manual_mapping:
             if op == "save_map" and self.grid:
                 self.vel, self.saving, self.note = ZERO, True, "正在停车并保存地图"
@@ -236,8 +263,14 @@ class Mission(Trial):
             return
         if op == "ping":
             self.latest_ping = time.monotonic()
+        elif self.phase == "localizing":
+            return
+        elif op == "relocalize":
+            self.relocalize()
         elif op == "drive":
-            if self.phase in ("arrived", "braking"):
+            if self.phase != "manual" and (self.phase not in ("ready", "arrived", "paused") or not self.stationary()):
+                return
+            if self.phase == "arrived":
                 self.clear_task()
             self.stop("manual")
             self.path_xy = []
@@ -253,6 +286,7 @@ class Mission(Trial):
                 "ready","preview","arrived","paused","blocked"):
             self.clear_task()
             if op == "patrol":
+                self.loops = cmd.get("loops", 1)
                 self.auto_yaw = [p[2] is None for p in cmd["waypoints"]]
                 self.waypoints = [[x, y, a if a is not None else 0.] for x, y, a in cmd["waypoints"]]
             self.request_plan(self.waypoints[0] if self.waypoints else cmd["goal"])
@@ -279,10 +313,16 @@ class Mission(Trial):
     def update(self):
         if self.phase == "localizing":
             if (self.grid and self.tf_pose and self.pose and self.planner.server_is_ready()
-                    and self.ready() and len(self.costs)==2 and self.iteration>36):
-                self.phase = "ready"
+                    and self.ready() and len(self.costs)==2 and self.iteration>36
+                    and (self.reseed_at is None or (self.seeded and self.pose_time >= self.seed_time
+                                                   and self.iteration >= self.reseed_at+10))):
+                self.phase = "paused" if self.goal else "ready"
+                self.note = "重新定位完成" if self.reseed_at is not None else ""
+                self.reseed_at = None
             elif time.monotonic() > self.startup_deadline:
-                raise RuntimeError(f"localization failed: map={self.map_count} amcl={self.pose_count} costs={self.costs}")
+                if self.reseed_at is None:
+                    raise RuntimeError(f"localization failed: map={self.map_count} amcl={self.pose_count} costs={self.costs}")
+                self.stop("blocked", "未收到新的定位结果，请重新定位")
         elif self.phase == "planning":
             if self.iteration > self.phase_at+100:
                 self.stop("blocked","规划超时")
@@ -312,10 +352,17 @@ class Mission(Trial):
                 response = self.done.result()
                 if (response.status == 4 and not getattr(response.result, "error_code", 0)
                         and not (self.waypoints and response.result.missed_waypoints)):
-                    self.completed = len(self.waypoints)
-                    if self.waypoints:
-                        self.goal = self.waypoints[-1]
-                    self.stop("braking")
+                    if self.loop_number < self.loops:
+                        # Each lap gets its own Nav2 route graph and Smac preview
+                        # from the current pose. Station indices remain lap-local.
+                        self.loop_number += 1
+                        self.completed, self.route_ids = 0, []
+                        self.request_plan(self.waypoints[0], True)
+                    else:
+                        self.completed = len(self.waypoints)
+                        if self.waypoints:
+                            self.goal = self.waypoints[-1]
+                        self.stop("braking")
                 else:
                     self.stop("blocked","路径跟踪中断，请重新规划")
             elif self.iteration-self.received > 12:
@@ -338,10 +385,11 @@ class Mission(Trial):
 
     def report(self):
         p = self.position()
-        if not self.history or math.dist(p[:2], self.history[-1]) > .063:
+        if self.phase != "localizing" and (not self.history or math.dist(p[:2], self.history[-1]) > .063):
             self.history.append(p[:2])
         s = self.plant.d.sensordata
         out = dict(phase=self.phase, note=self.note, frame=self.iteration, t=round(self.plant.d.time,2),
+                   autoSurvey=self.mapping and not self.manual_mapping, surveyPaused=self.survey_paused,
                    gait=self.gait, down=self.down, velocity=s[[0,1,5]].tolist(),
                    pose=p, truth=self.plant.d.qpos.tolist(), odom=self.plant.odom.tolist(),
                    speed=math.hypot(*s[:2]), yaw_rate=s[5], acceleration=s[6:9].tolist(),
@@ -351,11 +399,13 @@ class Mission(Trial):
                    contacts=self.plant.contacts, goal=self.goal, cmd=self.vel, walls=[] if self.terrain else WALLS, radius=RADIUS,
                    body=dict(length=LENGTH, width=WIDTH, height=HEIGHT, mass=MASS, speed_max=SPEED_MAX),
                    auto_yaw=self.auto_yaw, lateral=bool(self.navigator and self.navigator.lateral),
-                   waypoints=self.waypoints, completed=self.completed, route_ids=self.route_ids,
+                   waypoints=self.waypoints, loop=self.loop_number, loops=self.loops, route_ids=self.route_ids,
+                   completed=(self.loop_number-1)*len(self.waypoints)+self.completed,
                    waypoint_index=min(self.completed, len(self.waypoints)-1) if self.waypoints else 0,
                    uncertainty=math.sqrt(max(self.pose.covariance[0],self.pose.covariance[7])) if self.pose else None)
         if self.map_id:
             out["id"] = self.map_id
+            out["sceneVersion"] = self.version
         if self.terrain:
             z, slope = self.terrain.surface(self.plant.d.qpos[:2])
             out.update(scene=self.terrain.key,sceneVersion=self.version,ground=z,slope=slope,lidarHeight=HEIGHT/2,
@@ -376,8 +426,7 @@ class Mission(Trial):
                     cmd = inbox.get()
                     if cmd["op"] == "exit":
                         return False
-                    if not self.mapping or self.manual_mapping:
-                        self.process(cmd)
+                    self.process(cmd)
                 if (not self.mapping and time.monotonic()-self.latest_ping > 1.2 and
                         (self.phase in ("starting","running") or self.auto)):
                     self.stop("paused","控制心跳中断")
@@ -389,11 +438,16 @@ class Mission(Trial):
                     if self.grid and time.monotonic() <= self.manual_until:
                         drive = self.vel
                     complete = self.saving and np.linalg.norm(self.plant.d.qvel)<.005
+                elif self.survey_paused:
+                    # Keep the clock and stationary scans alive without advancing
+                    # the script, consuming its travel budget or saving on pause.
+                    surveyed = None
+                    complete = False
                 else:
                     if self.iteration>40 and self.grid:
-                        self.survey_start = self.survey_start or self.iteration
+                        self.survey_ticks += 1
                         drive = self.plant.survey(self.survey)
-                    if self.survey_start and self.iteration-self.survey_start>650:
+                    if self.survey_ticks > 650:
                         raise RuntimeError("survey timeout")
                     complete = not self.survey
                 if complete:
@@ -419,7 +473,7 @@ class Mission(Trial):
             elif self.phase == "running" and self.iteration-self.received < 4:
                 drive = self.vel
             self.advance(drive)
-            fast = (self.mapping and not self.manual_mapping) or self.phase=="localizing" or (demo and not LYRICAL)
+            fast = (self.mapping and not self.manual_mapping and not self.survey_paused) or self.phase=="localizing" or (demo and not LYRICAL)
             deadline = time.monotonic()+(.032 if fast else .064 if demo else DT)
             while time.monotonic()<deadline:
                 rclpy.spin_once(self, timeout_sec=.003)

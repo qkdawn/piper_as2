@@ -7,6 +7,11 @@ offlineBrowser({
   allow: (method, path) => !path.startsWith('/live/') && (method !== 'POST' || path === '/api/simulation')
 }, async (p, base) => {
   // Keep this test independent of the operator's resource store.
+  await p.route(base+'/sensors/patrols',route=>{
+    if(route.request().method()==='GET')return route.fallback()
+    if(process.argv.includes('--isolated-store'))return route.continue()
+    return route.fulfill({json:{id:'test'}})
+  })
   const writes=[]
   await p.route(base+'/api/archive',route=>{
     if (route.request().method() === 'GET') return route.fallback()
@@ -50,6 +55,9 @@ offlineBrowser({
   if(!process.argv.includes('--bench')){
     await p.waitForURL(base+'/simulation')
     await p.goto(base+'/lab?source=bookmark')
+    await p.waitForURL(base+'/simulation?source=bookmark#nav')
+    await p.goto(base+'/lab')
+    await p.waitForURL(base+'/simulation#nav')
     await p.waitForSelector('.simDesk[data-task=nav]')
     await p.click('.rail [data-page=operate]')
     await p.waitForURL(base+'/simulation')
@@ -64,7 +72,8 @@ offlineBrowser({
     await p.waitForURL(base+'/simulation#capture')
     await p.click('.rail [data-page=map]')
     await p.waitForURL(base+'/simulation#nav')
-    await p.selectOption('select[aria-label="导航场景"]','choose')
+    await p.selectOption('#planMapChoice','@local')
+    await p.waitForURL(base+'/sensors/?replay=latest&env=sim#map/plan')
     await p.locator('#planMapChoice').waitFor()
     assert.equal(await p.getAttribute('.envSwitch [aria-pressed=true]','data-env'),'sim')
     await p.click('.rail [href="/simulation"]')

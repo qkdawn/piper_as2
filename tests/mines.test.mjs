@@ -53,7 +53,7 @@ test('manual mapping brakes before saving and never transfers a grant to navigat
   }
   assert.equal(control.canEnable.value,false)
   assert.equal(control.canSave.value,false)
-  frame({map:{}})
+  frame({map:{},speed:0,yaw_rate:0})
   control.enable()
   assert.ok(control.movable.value)
   control.stop(false)

@@ -138,6 +138,7 @@ useEventListener(document,'keydown',e=>{
   </div>
   <div class="libraryTools" :hidden="chosen.length>=2">
     <label class="librarySearch"><SvgIcon name="find" :size="17"/><input type="search" id="resourceSearch" v-model="query" aria-label="搜索资源" placeholder="搜索名称或日期"></label>
+    <button v-if="!trash" id="patrolAssets" class="compareRuns" @click="$emit('show','#patrol/routes')"><SvgIcon name="trail"/>巡检管理</button>
     <button v-if="!trash" class="compareRuns" @click="compare"><SvgIcon name="layers"/>运行对比</button>
     <button class="ws-tool" title="刷新资源" aria-label="刷新资源" @click="$emit('refresh')"><SvgIcon name="reset"/></button>
     <select id="resourceSort" v-model="sort" aria-label="资源排序">

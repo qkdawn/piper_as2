@@ -1,4 +1,5 @@
 <script setup>
+import NavigationMap, {navigable} from '../components/NavigationMap.vue'
 import {computed,inject,shallowReactive,shallowRef,toRefs,onMounted,onBeforeUnmount,ref,watch,defineAsyncComponent,useTemplateRef} from 'vue'
 import {useRouter} from 'vue-router'
 import {SvgIcon,sensorRequest,mapMode} from '../workspace.js'
@@ -51,7 +52,7 @@ const locked=computed(()=>['running','stopping','ready'].includes(ui.job.phase))
 const other=computed(()=>locked.value&&!own.value)
 const running=computed(()=>own.value&&['running','stopping'].includes(ui.job.phase))
 const saved=computed(()=>ui.catalog.find(m=>m.id===ui.choice))
-const candidates=computed(()=>ui.catalog.filter(m=>m.mode!=='pcd'&&m.hasGrid!==false&&m.plannable!==false&&!m.planIssue))
+const candidates=computed(()=>ui.catalog.filter(navigable))
 const pcd=computed(()=>viewMode.value&&(saved.value?.mode==='pcd'||saved.value?.hasGrid===false))
 const dataset=computed(()=>ui.bags.find(b=>b.name===ui.bag))
 const canStart=computed(()=>!ui.busy&&!locked.value&&(ui.mode==='onboard'?real.value&&(!build.value||!auto.value||!!ui.name.trim()):
@@ -329,14 +330,8 @@ onBeforeUnmount(()=>{
 
 <template>
 <div id="mapDesk" :class="{planning,wired,three:dim===3,building:!viewMode}">
-  <div v-if="planning" class="map-tools">
-    <label for="planMapChoice">导航栅格</label>
-    <select id="planMapChoice" :value="canPlan?choice:''" :disabled="loading||!candidates.length" @change="go('map/plan/'+$event.target.value)">
-      <option value="" disabled>选择地图</option>
-      <option v-for="item in candidates" :key="item.id" :value="item.id">{{ item.name }}</option>
-    </select>
-    <button v-if="choice" id="backMap" @click="go('map/'+choice)">返回地图</button>
-  </div>
+  <NavigationMap v-if="planning" :maps="candidates" :choice="choice" :version="grid?.version" :locked="loading"
+                 :state="!real?'本地预演':'真机定位未接入'" @choose="go('map/plan/'+$event)" @back="go('map/'+choice)"/>
   <div ref="mapViewport" id="mapViewport">
     <CaptureStage v-if="livePreview">
       <CumulativeCloud capture :key="job.id" :frame="incoming?registered:null" :track="job.track"/>
@@ -455,16 +450,13 @@ onBeforeUnmount(()=>{
     <div id="mapLegend" v-if="viewMode"><span>障碍物</span><span>空闲</span><span>未知</span><span id="trackKey" :hidden="!grid?.track?.length">雷达轨迹</span></div>
     <span id="mapSize" v-text="dimensions"></span>
   </div>
-  <Walk v-if="planning&&canPlan" id="mapPlanner" :key="choice" :map="grid"/>
+  <Walk v-if="planning&&canPlan" id="mapPlanner" :key="choice" :map="grid" :map-id="choice" :map-name="saved?.name"/>
   <section v-else-if="planning" class="mapChooser" aria-label="选择导航栅格">
     <p v-if="loading" role="status">正在读取导航栅格…</p>
     <template v-else>
       <p v-if="message" role="status">{{ message }}</p>
       <h2>{{ candidates.length?'选择用于规划的地图':'暂无可用的导航栅格' }}</h2>
-      <button v-for="item in candidates" :key="item.id" @click="go('map/plan/'+item.id)">
-        <SvgIcon name="map" :size="19"/><b>{{ item.name }}</b>
-        <small v-if="item.resolution">{{ item.resolution*100 }} cm / 格</small><SvgIcon name="next"/>
-      </button>
+      <p v-if="candidates.length">请在顶部「地图」中选取一张栅格地图。</p>
       <div><a :href="bench.links.offline">从录包建图</a><a :href="bench.links.replay">到数据中心导入地图</a></div>
     </template>
   </section>
