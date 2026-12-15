@@ -134,6 +134,41 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(bag_details(folder)["origin"], "unknown")
         self.assertEqual(self.lib.listing(key)["mapId"], "a"*64)
 
+    def test_offline_mapping_uses_recorded_beams_and_pose_without_truth_or_map(self):
+        key = "sim-" + uuid4().hex
+        frames = [dict(elapsed=i * .1, truth=[99, 99, 0], pose=[25, -1, 0],
+                       scan=[1.5] * 90 + [15.] + [1.5] * 89) for i in range(4)]
+        store.write_frames(dict(id=key, mode="manual", start=True, frames=frames))
+        self.assertFalse(any(r["name"] == key for r in self.lib.recordings(simulation=True)))
+        store.write_frames(dict(id=key, mode="manual", finish=True))
+        self.assertEqual(self.lib.recordings(simulation=True)[0]["name"], key)
+        self.assertFalse(any(r["name"] == key for r in self.lib.recordings()))
+        maps = self.lib.maps
+        job = maps.action(dict(op="start", mode="offline", dataset=key, resolution=.1))
+        maps.thread.join(5)
+        self.assertEqual(maps.status()["phase"], "ready", maps.status())
+        saved = maps.action(dict(op="save", id=job["id"], name="仿真激光"))
+        grid = maps.grid(saved["id"])
+        self.assertEqual(grid["track"][-1], [25, -1])
+        self.assertGreater(grid["cells"]["free"], 100)
+        self.assertGreater(grid["cells"]["occupied"], 40)
+        self.assertEqual(saved["origin"], "sim")
+        self.assertEqual(saved["points"], grid["cells"]["occupied"])
+        self.assertTrue(maps.cloud(saved["id"]))
+        self.assertEqual(store.read_frames(key, 0)["frames"], frames)
+
+    def test_offline_mapping_rejects_missing_pose_and_scene_changes(self):
+        for broken in [dict(pose=None), dict(scan=[2.] * 10), dict(scene="another")]:
+            key = "sim-" + uuid4().hex
+            frames = [dict(elapsed=i * .1, truth=[0, 0, 0], pose=[0, 0, 0],
+                           scan=[1.] * 180) for i in range(4)]
+            frames[-1].update(broken)
+            store.write_frames(dict(id=key, mode="manual", start=True, finish=True, frames=frames))
+            maps = self.lib.maps
+            maps.action(dict(op="start", mode="offline", dataset=key, resolution=.05))
+            maps.thread.join(5)
+            self.assertEqual(maps.status()["phase"], "error", maps.status())
+
     def test_simulation_persistence_and_import(self):
         key = "sim-" + uuid4().hex
         for n in range(3):

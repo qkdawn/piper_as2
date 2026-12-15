@@ -1,7 +1,9 @@
 """Low-priority replay. Publish independent PCL octrees of the registered map."""
+from collections import deque
 from contextlib import closing
 import ctypes
 from functools import lru_cache
+import hashlib
 import os
 from pathlib import Path
 import sqlite3
@@ -66,8 +68,54 @@ class Snapshot:
         self.pending = []
         self.xyz = np.empty((0,3), dtype='<f4')
         self.voxel = .06
+        self.poses = deque(maxlen=2048)
+        self.waiting = None
+
+    def odometry(self, msg):
+        if msg.header.frame_id != 'camera_init' or msg.child_frame_id != 'body':
+            return
+        stamp = msg.header.stamp
+        t = stamp.sec * 10**9 + stamp.nanosec
+        p = msg.pose.pose.position
+        xyz = (p.x, p.y, p.z)
+        if not np.isfinite(xyz).all() or (self.poses and t <= self.poses[-1][0]):
+            return
+        self.poses.append((t, xyz))
+        if self.waiting and self.waiting[0] == t:
+            self.publish(*self.waiting)
+
+    def publish(self, stamp, data):
+        self.waiting = None
+        # At most one point per second across the 120 s capture, plus the
+        # exact pose of the last registered scan. Never extrapolate a pose.
+        trace = deque(maxlen=128)
+        if stamp is not None:
+            next_sample = 0
+            for t, xyz in self.poses:
+                if t == stamp:
+                    trace.append(xyz)
+                    break
+                if t >= next_sample:
+                    trace.append(xyz)
+                    next_sample = t + 10**9
+            else:
+                trace.clear()
+        # Preserve the native PCL byte stream. A reader racing either rename
+        # can omit the track, but cannot attach it to a different snapshot.
+        track = self.path.with_suffix('.track')
+        if trace or track.exists():
+            tmp = track.with_suffix('.track.tmp')
+            tmp.write_bytes(hashlib.sha256(data).digest() + np.asarray(trace, dtype='<f4').tobytes())
+            tmp.replace(track)
+        temp = self.path.with_suffix('.oct.tmp')
+        temp.write_bytes(data)
+        temp.replace(self.path)
 
     def receive(self, msg):
+        # The two DDS callbacks may arrive in either order. Wait for at most
+        # one scan, then show the cloud even if odometry was dropped.
+        if self.waiting:
+            self.publish(*self.waiting)
         now = time.monotonic()
         if msg.is_bigendian or not msg.width or not msg.height:
             return
@@ -104,9 +152,14 @@ class Snapshot:
             cells //= 2
             self.voxel *= 2
         self.xyz = centers
-        temp = self.path.with_suffix('.oct.tmp')
-        temp.write_bytes(data)
-        temp.replace(self.path)
+        header = getattr(msg, 'header', None)
+        stamp = None
+        if header and header.frame_id == 'camera_init':
+            stamp = header.stamp.sec * 10**9 + header.stamp.nanosec
+        if stamp is not None and (not self.poses or self.poses[-1][0] < stamp):
+            self.waiting = stamp, data
+        else:
+            self.publish(stamp, data)
         self.next = now + 1.5
 
 
@@ -115,12 +168,13 @@ def run(folder):
     os.nice(10)
     if sample(None)["avail"] < 2*1024**2:
         return
-    from replay import BIN, PARAMS, PointCloud2, Imu, rclpy
+    from replay import BIN, PARAMS, PointCloud2, Imu, Odometry, rclpy
     from rclpy.qos import qos_profile_sensor_data
     with ros_node('as2_record_preview') as node:
         pubs = {TOPICS[0]:node.create_publisher(PointCloud2,'/lidar_points',5),
                 TOPICS[1]:node.create_publisher(Imu,'/lidar_imu',256)}
         snapshot = Snapshot(Path('logs') / (folder.name+'.oct'))
+        node.create_subscription(Odometry,'/Odometry',snapshot.odometry,qos_profile_sensor_data)
         node.create_subscription(PointCloud2,'/cloud_registered',snapshot.receive,qos_profile_sensor_data)
         proc = subprocess.Popen([BIN,'--ros-args','--params-file',PARAMS,
                                  '-p','publish.scan_publish_en:=true','-p','pcd_save.pcd_save_en:=false'],

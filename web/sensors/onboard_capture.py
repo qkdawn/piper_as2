@@ -75,7 +75,7 @@ def capture(seconds, stage, progress):
                 except ValueError:
                     continue
                 if payload := preview_payload(last, raw):
-                    progress(preview=payload)
+                    progress(**payload)
                 continue
             if not isinstance(last, dict) or "sealed" not in last or recording.done():
                 continue

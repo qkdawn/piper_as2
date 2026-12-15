@@ -16,10 +16,11 @@ import walk
 from runtime_config import ROOT, MAPS
 from as2_slam import PCD, RECORD, open_map
 from file_digest import sha256
-from resource_store import BAG, folders, find, labels, directories
+from resource_store import BAG, SIM, folders, find, labels, directories
 from .bags import manifest, transfer_receipt
 from .local_map import encode_map, cloud_file, read_cloud
 from .mapping import Builder, bag_scans
+from .scan_map import ScanMap, scan_frames
 
 FILES = ("map.pgm", "map.yaml", "grid.json", "map.ply", "info.json", "poses.json")
 
@@ -244,14 +245,15 @@ class Maps:
                 if mode not in ("offline","onboard"):
                     raise ValueError("请选择建图模式")
                 source = data.get("dataset")
-                builder = Builder(resolution)
+                simulated = mode == "offline" and isinstance(source, str) and re.fullmatch(SIM, source)
+                builder = ScanMap(resolution) if simulated else Builder(resolution)
                 extra = {}
                 if mode == "onboard":
                     seconds = data.get("seconds")
                     if type(seconds) is not int or not 5 <= seconds <= 120:
                         raise ValueError("机载录制支持 5 至 120 秒")
                     name = data.get("name", "")
-                    if data.get("auto") and (not isinstance(name, str) or not 1 <= len(name.strip()) <= 50):
+                    if data.get("build", True) and data.get("auto") and (not isinstance(name, str) or not 1 <= len(name.strip()) <= 50):
                         raise ValueError("地图名称需要 1 至 50 个字符")
                     source = "onboard"
                     if data.get("retry"):
@@ -262,8 +264,12 @@ class Maps:
                     else:
                         self.center.reserve_onboard()
                         extra = dict(seconds=seconds, stage="capture")
-                    if data.get("auto"):
+                    if not data.get("build", True):
+                        extra["recordOnly"] = True
+                    elif data.get("auto"):
                         extra.update(auto=True, name=name.strip())
+                elif simulated:
+                    extra.update(origin="sim", dataset=source)
                 elif not isinstance(source, str) or not re.fullmatch(BAG,source):
                     raise ValueError("请选择录包")
                 self._start(builder, mode, source, **extra)
@@ -296,7 +302,7 @@ class Maps:
                     info["message"] = state.get("planIssue", "")
                 if state.get("remote") or state.get("mode") == "onboard":
                     info["origin"] = "real"
-                elif self.managed:
+                elif self.managed and info.get("origin") != "sim":
                     from .assets import bag_details
                     try:
                         info["origin"] = bag_details(find("recordings", state["source"]))["origin"]
@@ -326,6 +332,7 @@ class Maps:
         track = self.track(builder.poses)
         with self.lock:
             self.state.pop("preview", None)
+            self.state.pop("track", None)
             self.cloud_preview = builder.xyz
             self.preview = dict(grid, track=track, version=self.state["id"])
             self.state.update(frames=len(builder.poses), points=len(builder.xyz),
@@ -335,6 +342,7 @@ class Maps:
     def _run(self):
         problem = ""
         quality = None
+        failed = False
         try:
             if self.state["mode"] == "onboard":
                 from .onboard_capture import sync_bag
@@ -355,19 +363,29 @@ class Maps:
                 quality = verify_recording(dataset, self.state["remote"])
             if quality is not None:
                 with self.lock:
-                    self.state.update(stage="build", source=dataset, dataset=dataset, timing=quality)
+                    self.state.update(stage="verify" if self.state.get("recordOnly") else "build",
+                                      source=dataset, dataset=dataset, timing=quality)
                 if not {"imu", "cloud"} <= quality.keys():
                     problem = "缺少点云或 IMU 时序校验"
                 elif any(s["gaps"] or s["lag_ms"] > 280 for s in quality.values()):
                     problem = "录包存在时间缺口或积压，请在数据中心复核"
-            scans = bag_scans(self.state["source"])
+            if self.state.get("recordOnly"):
+                with self.lock:
+                    self.state.pop("preview", None)
+                    self.state.pop("track", None)
+                    self.state.update(phase="recorded", stage="done", message=problem,
+                                      dataset=dataset, source=dataset, finished_at=datetime.now(timezone.utc).isoformat())
+                    self.builder = None
+                return
+            loader = scan_frames if isinstance(self.builder, ScanMap) else bag_scans
+            scans = loader(self.state["source"])
             published = 0
-            for stamp, points, gravity, total, original in scans:
+            for stamp, points, reference, total, original in scans:
                 if self.stop.is_set():
                     break
-                if self.state.get("auto") and (gravity is None or not 7 < np.linalg.norm(gravity) < 12):
+                if self.state.get("auto") and (reference is None or not 7 < np.linalg.norm(reference) < 12):
                     problem = "缺少可靠的初始 IMU 重力方向，请复核录包"
-                self.builder.add(stamp, points, gravity)
+                self.builder.add(stamp, points, reference)
                 with self.lock:
                     self.state.update(total=total, original=original)
                 if time.monotonic()-published >= .35:
@@ -377,8 +395,10 @@ class Maps:
                     problem = "已达到本次局部建图容量"
                     break
         except ValueError as exc:
+            failed = True
             problem = str(exc)[:120]
         except Exception:
+            failed = True
             logging.exception("AS2 mapping")
             problem = "点云读取或配准失败"
         try:
@@ -389,12 +409,17 @@ class Maps:
             with self.lock:
                 self.preview = self.cloud_preview = None
                 self.state.pop("preview", None)
+                self.state.pop("track", None)
                 self.state.update(phase="error", frames=0, points=0, message="生成栅格失败",
                                   finished_at=datetime.now(timezone.utc).isoformat())
             return
         with self.lock:
             self.state.pop("preview", None)
+            self.state.pop("track", None)
             usable = self.state["frames"] >= 3 and (self.state.get("free",0) + self.state.get("occupied",0)) > 0
+            # A malformed or mixed-scene laser archive is not a valid map source.
+            if failed and isinstance(self.builder, ScanMap):
+                usable = False
             self.state.update(phase="ready" if usable else "error", finished_at=datetime.now(timezone.utc).isoformat(),
                               message=problem or ("" if usable else "连续有效点云不足，未生成地图"))
             if not usable or not self.state.get("auto"):

@@ -45,8 +45,8 @@ body.platform.immersive{--rail:0px}
 .platform #lockMotion,#driver #drive-top #lockMotion{white-space:nowrap;color:#b5262a;background:#fff0f0;border:1px solid #f4c8cc;min-height:32px;padding:0 10px;border-radius:7px;font-size:13px}
 .platform #lockMotion:disabled,#driver #drive-top #lockMotion:disabled{background:white;color:#8693a5;border-color:var(--edge)}
 .platform #lockMotion:enabled:hover,#driver #drive-top #lockMotion:enabled:hover{background:#c12529;color:white}
-.platform .captureTabs{box-sizing:border-box;display:flex;align-items:center;gap:6px;min-height:48px;padding:6px var(--pad);background:white;border-bottom:1px solid var(--edge);overflow:auto}
-.platform .captureTabs a{display:inline-flex;align-items:center;justify-content:center;height:32px;white-space:nowrap;color:#47617f;font-size:13px;border-radius:7px;padding:0 13px;text-decoration:none}
+.platform .captureTabs{display:inline-flex;align-items:center;gap:3px;padding-left:12px;border-left:1px solid var(--edge)}
+.platform .captureTabs a{display:inline-flex;align-items:center;justify-content:center;height:32px;white-space:nowrap;color:#47617f;font-size:13px;border-radius:7px;padding:0 11px;text-decoration:none}
 .platform .captureTabs a:hover{background:#f4f7fa}
 .platform .captureTabs a[aria-current]{background:#eaf1ff;color:#1c55c8;font-weight:600}
 @media(max-width:1170px){
@@ -182,16 +182,19 @@ body.platform:is(.navigation,.physics) .workspace>.main{padding:0;max-width:none
   .platform .platform-head>.ws-tool{width:29px}
 }
 
-#taskDesk{border:0;border-radius:0;display:grid;grid-template-columns:minmax(0,1fr) clamp(320px,27vw,390px);height:calc(100dvh - var(--bench-top,106px));min-height:520px;color:var(--ink);background:white}
-#taskDesk aside{overflow:auto;overscroll-behavior:contain}
+.platform :is(#taskDesk,#mapDesk){--side:clamp(326px,26vw,390px)}
+#taskDesk{border:0;border-radius:0;display:grid;grid-template-columns:minmax(0,1fr) var(--side);grid-template-rows:minmax(0,1fr) auto;height:calc(100dvh - var(--bench-top,58px));min-height:440px;color:var(--ink);background:white}
+#taskDesk aside{min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
 .captureTask,.captureMotion{padding:16px var(--pad);font-size:13px}
-#taskDesk .captureMotion{border:0;border-top:1px solid var(--edge);border-radius:0}
-#taskDesk :is(p,small){color:var(--muted);line-height:1.5;overflow-wrap:anywhere}
+#taskDesk .captureMotion,#mapDesk .captureMotion{border:0;border-top:1px solid var(--edge);border-radius:0}
+#taskDesk p,#mapDesk .motionNote{color:var(--muted);line-height:1.5;overflow-wrap:anywhere}
 #taskDesk p{margin:8px 0}
-#taskInfo{display:block;margin-top:10px}
-#taskPhase,.captureMotion span{font-size:13px;color:var(--brand)}
-.taskMetrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;background:#f5f8fc;padding:12px;border-radius:8px;font-size:12px}
-.taskMetrics b{display:block;font-size:16px;margin-top:3px;font-variant-numeric:tabular-nums}
+#taskPhase,.captureMotion .ws-heading span{font-size:13px;color:var(--brand)}
+#taskPhase{font-weight:550}
+.captureQuality,.captureOutputs{display:flex;align-items:center;flex-wrap:wrap;gap:6px 20px;color:var(--muted);font-size:12px}
+.captureQuality{grid-column:1/-1;border-top:1px solid var(--edge);padding:10px var(--pad);min-height:44px}
+.captureQuality b,.captureOutputs b{margin-left:4px;font-weight:550;color:var(--ink);font-variant-numeric:tabular-nums}
+.captureOutputs{justify-content:space-between;gap:5px 10px}
 #taskDesk progress{width:100%;margin-top:12px}
 .taskActions{margin-top:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .taskActions a{color:var(--brand)}
@@ -206,13 +209,8 @@ body.platform:is(.navigation,.physics) .workspace>.main{padding:0;max-width:none
 .cloudBar button{margin-left:auto;pointer-events:auto;color:white;background:#172c46cc;border-color:#ffffff44}
 .captureMotion label{display:flex;gap:6px;align-items:center;margin-top:10px}
 .motionAccess{width:100%;margin:10px 0}
-.motionKeys{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;outline:none}
-.motionKeys button{display:flex;justify-content:center;align-items:center;gap:6px;height:44px;touch-action:none;user-select:none;background:#f3f7fc;color:var(--brand)}
-.motionKeys svg{display:none}
-.motionKeys kbd{font:600 14px monospace}
-.motionKeys [data-command=stop]{grid-column:1/-1;color:#ad292c;background:#fff2f2;border-color:#f0c2c4}
-.motionKeys button.pressed{background:var(--brand);color:white}
-#taskDesk .motionKeys small{font-size:12px;color:inherit}
+.motionNote:empty{display:none}
+@media(max-height:800px){.captureTask,.captureMotion{padding-block:11px}}
 #recordingPanel[hidden],.taskActions button[hidden]{display:none}
 @media(max-width:700px){#taskDesk{grid-template-columns:minmax(0,1fr);grid-template-rows:40vh auto;height:auto}}
 .platform .taskDialog{width:490px}

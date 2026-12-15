@@ -426,11 +426,19 @@ class Library:
         )
         return dict(items=items, storage=storage)
 
-    def recordings(self):
+    def recordings(self, *, simulation=False):
         items = catalog(self.maps).values()
-        bags = [dict(name=r["id"], title=r["name"], count=r["count"], seconds=r["seconds"])
+        bags = [dict(name=r["id"], title=r["name"], count=r["count"], seconds=r["seconds"],
+                     origin=r["origin"], mappingReason=r.get("mappingReason"))
                 for _, r in items if r["type"] == "bag" and not r["deleted"]]
-        return sorted(bags, key=lambda row: row["name"], reverse=True)
+        bags.sort(key=lambda row: row["name"], reverse=True)
+        if simulation:
+            runs = [dict(name=r["id"], title=r["name"], count=r["frames"], seconds=r["seconds"],
+                         origin="sim", laser=True, created=r["created"])
+                    for _, r in items if r["type"] == "sim" and not r["deleted"] and r["finished"]
+                    and r["mode"] in ("manual", "auto", "mixed") and r["frames"] >= 3]
+            return sorted(runs, key=lambda row: row["created"], reverse=True) + bags
+        return bags
 
     def download(self, key):
         if re.fullmatch("[a-f0-9]{32}", key) and key not in self.active:

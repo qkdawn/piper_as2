@@ -159,7 +159,7 @@ def preview_worker(folder):
             with suppress(ProcessLookupError):
                 os.killpg(proc.pid, signal.SIGKILL)
             proc.wait()
-            for file in (path, path.with_suffix('.oct.tmp')):
+            for file in (path, path.with_suffix('.oct.tmp'), path.with_suffix('.track'), path.with_suffix('.track.tmp')):
                 with suppress(OSError):
                     file.unlink()
 
@@ -183,9 +183,21 @@ def snapshot(job):
         return hashlib.sha256(data).hexdigest(), data
 
 
+def preview_meta(job, digest, data):
+    meta = dict(sha=digest, encoding=PREVIEW_CODEC, points=preview_count(data))
+    # Float32 XYZ keeps the complete AS2MAP manifest under the 4096-byte
+    # bridge limit without increasing the six-block point cloud window.
+    with suppress(OSError):
+        with (Path('logs') / (job+'.track')).open('rb') as f:
+            sha, track = f.read(32), f.read(128*12+1)
+        if sha.hex() == digest and track and len(track)%12 == 0:
+            meta['track'] = base64.b64encode(track).decode()
+    return meta
+
+
 def profile(mode, seconds, label, command, split=False):
     published = 0
-    digest = None
+    sent = None
     stream = mode=='record' and os.environ.get('AS2_SPLIT_RECORD')=='1'
     output = Path('logs') / label
     rows = [sample(None)]
@@ -205,11 +217,12 @@ def profile(mode, seconds, label, command, split=False):
                 rows.append(sample(child.pid if child else None))
                 if split:
                     published = sealed_parts(Path('recordings') / label, published)
-                if stream and (item := snapshot(label)) and item[0] != digest:
-                    digest, data = item
-                    with suppress(BrokenPipeError):
-                        print(json.dumps(dict(preview=base64.b64encode(data).decode(), sha=digest,
-                                              encoding=PREVIEW_CODEC, points=preview_count(data))), flush=True)
+                if stream and (item := snapshot(label)):
+                    meta = preview_meta(label, *item)
+                    if meta != sent:
+                        sent = meta
+                        with suppress(BrokenPipeError):
+                            print(json.dumps(dict(preview=base64.b64encode(item[1]).decode(), **meta)), flush=True)
                 if rows[-1]['avail'] < 1536*1024 or shutil.disk_usage('.').free < 3*1024**3:
                     raise RuntimeError('resource limit reached')
         finally:

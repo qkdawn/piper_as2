@@ -1,7 +1,6 @@
-// Order matches the two rows on the operator's keyboard.
-export const motionKeys = ['Z','W','C','A','S','D']
 export const motionAxes = [['W','S'],['A','D'],['Z','C']]
 export const speedProfiles = {fine:[.12,.08,.25], normal:[.30,.16,.55], brisk:[.48,.24,.85]}
+// The order here defines both rows on every control surface.
 export const directions = {
   Z:{command:'turn-left',label:'左转',path:'M4 5v6h6M4 11a8 8 0 1 1 2 7'},
   W:{command:'forward',label:'前进',path:'M12 20V4M5 11l7-7 7 7'},
@@ -10,3 +9,11 @@ export const directions = {
   S:{command:'back',label:'后退',path:'M12 4v16M5 13l7 7 7-7'},
   D:{command:'right',label:'右移',path:'M4 12h16m-7-7 7 7-7 7'},
 }
+
+export const motionButtons = Object.fromEntries([
+  ...Object.entries(directions).map(([key,action])=>['Key'+key,{...action, key, group:'translation'}]),
+  ['Space',{command:'stop',label:'停止移动',group:'gripper'}],
+])
+
+export const motionCodes = Object.keys(motionButtons)
+export const keyCap = code => code==='Space'?'空格':code.replace(/^(Key|Digit)/,'')

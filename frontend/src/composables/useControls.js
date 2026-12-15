@@ -2,7 +2,8 @@ import {computed, ref, shallowReactive, watch, onBeforeUnmount, onMounted} from 
 import {useEventListener} from '@vueuse/core'
 import {useShortcuts} from './useShortcuts'
 import {useSticks} from './useSticks'
-import {directions, motionAxes} from '../services/motion'
+import {keyTarget, typing, useMotionInput} from './useMotionInput.js'
+import {directions, keyCap, motionAxes, motionButtons} from '../services/motion.js'
 
 export function useControls(live, config, {movementOnly = false} = {}) {
   const keyRows = [
@@ -16,7 +17,7 @@ export function useControls(live, config, {movementOnly = false} = {}) {
     Escape: 'Esc', Minus: '−', Equal: '=', Backspace: '⌫', Tab: 'Tab',
     BracketLeft: '[', BracketRight: ']', Backslash: '\\', CapsLock: 'Caps',
     Semicolon: ';', Quote: "'", Enter: 'Enter', ShiftLeft: 'Shift', ShiftRight: 'Shift',
-    Space: '空格', Comma: ',', Period: '.', Slash: '/',
+    Comma: ',', Period: '.', Slash: '/',
   }
   const keyActions = {
     Escape: ['emergency-stop', live ? '停止移动' : '即停', 'gripper', 'StopMove()'],
@@ -32,8 +33,8 @@ export function useControls(live, config, {movementOnly = false} = {}) {
     Digit8: ['gait-climb', '攀爬步态', 'workflow', 'SwitchGait()'],
     Digit9: ['speed-low', live ? '设备低速' : '低速档', 'workflow', 'SpeedLevel()'],
     Digit0: ['speed-high', live ? '设备高速' : '高速档', 'workflow', 'SpeedLevel()'],
-    ...Object.fromEntries(Object.entries(directions).map(([key,{command,label}])=>
-      ['Key'+key,[command,label,'translation','Move()']])),
+    ...Object.fromEntries(Object.entries(motionButtons).map(([code,{command,label,group,key}])=>
+      [code,[command,label,group,key?'Move()':'StopMove()']])),
     KeyQ: ['raise-body', '高 34 cm', 'rotation', 'BodyHeight(0.34)'],
     KeyE: ['lower-body', '高 30 cm', 'rotation', 'BodyHeight(0.30)'],
     KeyR: ['body-reset', '机身复位', 'rotation', 'BalanceStand()'],
@@ -41,7 +42,6 @@ export function useControls(live, config, {movementOnly = false} = {}) {
     KeyL: ['pitch-down', '低头', 'rotation', 'Euler()'],
     KeyU: ['yaw-left', '机身左摆', 'rotation', 'Euler()'],
     KeyO: ['yaw-right', '机身右摆', 'rotation', 'Euler()'],
-    Space: ['stop', '停止移动', 'gripper', 'StopMove()'],
   }
   if (!live) Object.assign(keyActions, {
     KeyT: ['body-forward', '机身前移', 'rotation', 'BodyPosition()'],
@@ -63,7 +63,6 @@ export function useControls(live, config, {movementOnly = false} = {}) {
     22: '伸懒腰', 23: '坐姿', 24: '向前跳', 25: '俯卧撑', 26: '原地上跳',
   }
 
-  const paths = Object.fromEntries(Object.entries(directions).map(([key,{path}])=>['Key'+key,path]))
   const poseKeys = new Map([['KeyW','KeyJ'], ['KeyS','KeyL'], ['KeyA','KeyU'], ['KeyD','KeyO']])
   const control = shallowReactive({
     poseMode:false, busy:'', stopping:false, input:null, result:{allowed:new Set()},
@@ -72,7 +71,7 @@ export function useControls(live, config, {movementOnly = false} = {}) {
   const area = ref(null)
   const focus = () => area.value?.focus({preventScroll:true})
   const keys = new Map(Object.entries(keyActions).map(([code, [command, name, group, sdk]]) => [code, {
-    code, command, group, path:paths[code],
+    code, command, group, key:motionButtons[code]?.key, path:motionButtons[code]?.path,
     get label() { return code === 'Escape' && live ? escapeAction().label : name },
     get sdk() { return code === 'Escape' && live ? escapeSdk.value : sdk },
     get disabled() { return isDisabled(command, this.pressed) },
@@ -82,7 +81,7 @@ export function useControls(live, config, {movementOnly = false} = {}) {
     },
   }]))
   const keyButton = code => keys.get(code)
-  const cap = code => keyNames[code] || code.replace(/^(Key|Digit)/, '')
+  const cap = code => keyNames[code] || keyCap(code)
   const label = code => {
     if (control.poseMode) for (const [from, to] of poseKeys) if (code === to) return cap(from)
     return cap(code)
@@ -93,31 +92,40 @@ export function useControls(live, config, {movementOnly = false} = {}) {
     return poseKeys.get(code) || code
   }
 
-  const HOLD_DELAY_MS = live ? 90 : 160
   const RENEW_INTERVAL_MS = live ? 90 : 120
   const TAP_SETTLE_MS = 330
   // One gesture owns all axes until its stop or return-to-center completes.
   const walking = () => control.input && !control.input.pose
   const focused = () => !document.hidden && document.hasFocus()
-  const pointers = new Map()
+  const input = useMotionInput({
+    press:pressDirection, release:releaseDirection, cancel:cancelInput, execute:executeCommand,
+    active:()=>control.input, holdDelay:live?90:160,
+    canStart:({isPrimary})=>!control.busy && !control.input?.stick && (!control.input || canSteer())
+      && (live || (isPrimary && !input.pointers.size)),
+    isPose:button=>live && attitudeCommands.has(button.command),
+    cancelPose(button,id) {
+      if (control.input?.pose && control.input.inputs.get(id) === button) centerAttitude()
+    },
+  })
+  const {pointers, clearPointers} = input
   let noticeTimer
   let tokenCounter = 0
 
-  const layoutLocked = computed(() => Boolean(control.input || control.busy || control.stopping || shortcuts?.pending))
-  const speedLocked = computed(() => layoutLocked.value || live.blocked)
+  const layoutLocked = computed(() => Boolean(pointers.size || control.input || control.busy || control.stopping || shortcuts?.pending))
+  const speedLocked = computed(() => layoutLocked.value || !!live?.blocked)
   const resetOnExit = computed(() => control.poseMode && needsBodyReset())
   const modeLocked = computed(() => speedLocked.value || Boolean(live.runningKey || live.seatOnly ||
     (resetOnExit.value && !control.result.allowed.has('body-reset'))))
 
   function changeMode(next) {
-    if (modeLocked.value || pointers.size || next === control.poseMode) return
+    if (modeLocked.value || next === control.poseMode) return
     focus()
     if (!next && needsBodyReset()) return executeCommand(keyButton('KeyR'))
     control.poseMode = next
   }
 
   function pick(type, name) {
-    if (speedLocked.value || pointers.size || (type === 'pose' && !control.poseMode)) return
+    if (speedLocked.value || (type === 'pose' && !control.poseMode)) return
     control[type] = name
     focus()
   }
@@ -456,11 +464,6 @@ export function useControls(live, config, {movementOnly = false} = {}) {
     }
   }
 
-  function clearPointers() {
-    for (const pending of pointers.values()) clearTimeout(pending.timer)
-    pointers.clear()
-  }
-
   function cancelInput() {
     sticks?.cancel()
     shortcuts?.cancel()
@@ -529,61 +532,16 @@ export function useControls(live, config, {movementOnly = false} = {}) {
     }
   }
 
-
-  function pointerDown(button, event) {
-    const {button: mouse, pointerId: id, isPrimary} = event
-    const pose = live && attitudeCommands.has(button.command)
-    if (!pose && !jogCommands.has(button.command)) return
-    if (mouse !== 0 || button.disabled) return
-    if (!pose && (control.busy || control.input?.stick || (control.input && !canSteer()) ||
-        (!live && (!isPrimary || pointers.size)) || pointers.has(id))) return
-    event.currentTarget.focus({preventScroll:true})
-    event.currentTarget.setPointerCapture(id)
-    if (pose) return pressDirection(button, id)
-    const pending = {button, held:false}
-    pointers.set(id, pending)
-    const hold = () => {
-      if (pointers.get(id) !== pending) return
-      pending.held = true
-      pressDirection(button, id)
-    }
-    if (control.input) hold()
-    else pending.timer = setTimeout(hold, HOLD_DELAY_MS)
-  }
-  function pointerUp(button, {pointerId:id}) {
-    const pose = live && attitudeCommands.has(button.command)
-    if (pose) return releaseDirection(id)
-    const pending = pointers.get(id)
-    if (pending?.button !== button) return
-    pointers.delete(id)
-    clearTimeout(pending.timer)
-    if (pending.held) releaseDirection(id)
-    else if (!control.input && !pointers.size) pressDirection(button, null)
-  }
-  function pointerCancel(button, {pointerId:id}) {
-    const pose = live && attitudeCommands.has(button.command)
-    if (pose) {
-      if (control.input?.pose && control.input.inputs.get(id) === button) centerAttitude()
-    } else if (pointers.get(id)?.button === button) cancelInput()
-  }
-  function click(button, event) {
-    const pose = live && attitudeCommands.has(button.command)
-    if (!pose && !jogCommands.has(button.command)) return executeCommand(button)
-    // Pointer taps are consumed on release. Keep keyboard/assistive clicks.
-    if (event.detail || event.pointerType) return
-    if (!pose) return pressDirection(button, null)
-    pressDirection(button, 'click')
-    releaseDirection('click')
-  }
   useEventListener(window, 'keydown', event => {
     if (!focused()) return
-    if (live && event.target.closest?.('#live') && event.code !== 'Escape') return
+    const target = keyTarget(event)
+    if (live && target.closest?.('#live') && event.code !== 'Escape') return
     if (event.code === 'Escape' || event.key === 'Escape') {
       event.preventDefault()
       if (event.repeat) return
       if (shortcuts?.editing) return shortcuts.cancel()
       if (live && escapeAction().kind === 'exit' && (event.isComposing || event.ctrlKey || event.altKey ||
-        event.metaKey || event.shiftKey || event.target.closest?.('input,select,textarea,[contenteditable="true"]'))) return
+        event.metaKey || event.shiftKey || target.closest?.('input,select,textarea,[contenteditable="true"]'))) return
       if (movementOnly) stopWalking()
       else handleEscape()
       return
@@ -591,15 +549,14 @@ export function useControls(live, config, {movementOnly = false} = {}) {
     if (movementOnly && event.code !== 'Space' &&
         (event.shiftKey || !jogCommands.has(keyButton(event.code)?.command))) return
     if (shortcuts?.editing) return
-    if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey
-        || event.target.closest?.('input, select, textarea, [contenteditable]:not([contenteditable="false"])')) return
+    if (typing(event)) return
     if (event.code === 'Space' && (live || control.input)) {
       event.preventDefault()
       if (!live) return cancelInput()
       if (!event.repeat && live.connected) stopWalking()
       return
     }
-    if (event.code === 'Enter' || (event.code === 'Space' && event.target.closest?.('button'))) return
+    if (event.code === 'Enter' || (event.code === 'Space' && target.closest?.('button'))) return
     if (event.shiftKey && event.code !== 'Space') {
       if (shortcuts?.has(event.code)) {
         event.preventDefault()
@@ -614,6 +571,7 @@ export function useControls(live, config, {movementOnly = false} = {}) {
     }
     const button = keyButton(control.poseMode ? poseKeys.get(event.code) ?? event.code : event.code)
     if (!button) return
+    if (button.key && !button.disabled) return input.keyDown(button,event)
     event.preventDefault()
     if (event.repeat) return
     if (button.disabled) {
@@ -622,11 +580,10 @@ export function useControls(live, config, {movementOnly = false} = {}) {
         showNotice('当前正在调节机身，请先按 R 恢复平衡站立，再按方向键。')
       return
     }
-    if (jogCommands.has(button.command) || (live && attitudeCommands.has(button.command)))
-      pressDirection(button, event.code)
+    if (live && attitudeCommands.has(button.command)) pressDirection(button, event.code)
     else executeCommand(button)
   })
-  useEventListener(window, 'keyup', ({code}) => releaseDirection(code))
+  useEventListener(window, 'keyup', input.keyUp)
   function focusout(event) {
     if (shortcuts?.editing || event.currentTarget.contains(event.relatedTarget)) return
     if (control.input?.pose && focused()) {
@@ -658,6 +615,6 @@ export function useControls(live, config, {movementOnly = false} = {}) {
   return {
     control, area, keyRows, keyButton, cap, slot, label, changeMode, pick, shortcuts, sticks, posture,
     escape, escapeSdk, layoutLocked, speedLocked, modeLocked, resetOnExit, walking,
-    refreshState, handleEscape, pointerDown, pointerUp, pointerCancel, click, focusout,
+    refreshState, handleEscape, ...input, focusout, profiles:config?.speeds,
   }
 }

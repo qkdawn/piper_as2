@@ -1,13 +1,34 @@
 <script setup>
-import {shallowReactive,useTemplateRef,watch} from 'vue'
+import {shallowReactive,shallowRef,useTemplateRef,watch} from 'vue'
+import {onClickOutside} from '@vueuse/core'
 import {lidar} from '../renderers/scene.js'
+import {displayTrack,projectTrack} from '../renderers/cloudTrack.js'
+import {SvgIcon,paths} from '../workspace.js'
 
 // AS2 registered previews and the final FAST-LIO PCD share camera_init.
 // The frame's cell size only determines whether to paint boxes or points.
-const props=defineProps({frame:Object,externalReset:Boolean})
+const props=defineProps({frame:Object,externalReset:Boolean,capture:Boolean,track:Array})
 const host=useTemplateRef('host')
+const menu=useTemplateRef('menu')
 const view=shallowReactive({min:0,max:0,cut:null,roof:false,inside:false,blocked:false})
+const overlay=shallowRef({})
+const tools=shallowReactive({
+  flat:false,cloud:true,grid:true,follow:false,trail:true,robot:true,layers:false,track:[],
+  project(camera,width,height){overlay.value=projectTrack(tools.track,camera,width,height)}
+})
+onClickOutside(menu,()=>tools.layers=false)
 let scene
+function dimension(flat){
+  tools.flat=flat
+  if(view.inside)changeView(false)
+  else scene?.refresh()
+}
+function follow(){
+  if(view.inside)changeView(false)
+  tools.follow=!tools.follow
+  if(tools.follow)tools.robot=true
+  scene.refresh()
+}
 function syncView(){
   view.min=Math.floor(scene.bounds.min.z*10)/10
   view.max=Math.ceil(scene.bounds.max.z*10)/10
@@ -21,30 +42,65 @@ function cut(z){
 }
 function changeView(inside){
   if(!scene)return
+  tools.follow=false
   view.blocked=false
   if(inside)view.blocked=!scene.inside()
   else scene.reset()
   syncView()
 }
-watch(host,(element,_,cleanup)=>{
+watch([host,()=>props.capture],([element,capture],_,cleanup)=>{
   if(!element)return
-  scene=lidar(element,{cumulative:true})
-  const stop=watch(()=>props.frame,frame=>{
+  scene=lidar(element,{cumulative:true,capture:capture?tools:null})
+  const stop=watch([()=>props.frame,()=>props.track],([frame,track],previous)=>{
     if(!frame)return
-    scene.paint(frame)
+    tools.track=capture?displayTrack(frame.track??track,frame):[]
+    if(!tools.track.length)tools.follow=false
+    if(previous?.[0]===frame)scene.refresh()
+    else scene.paint(frame)
     syncView()
   },{immediate:true})
-  cleanup(()=>{stop();scene.dispose();scene=null;view.blocked=false})
+  cleanup(()=>{
+    stop();scene.dispose();scene=null
+    tools.track=[];tools.follow=false;view.blocked=false;view.inside=false
+  })
 },{flush:'post'})
 defineExpose({zoom:factor=>scene?.zoom(factor),reset:()=>changeView(false)})
 </script>
 
 <template>
 <div v-if="frame" class="taskCloud" ref="host"></div>
+<svg v-if="capture&&frame&&tools.track.length" class="cloudTrace" role="img" aria-label="FAST-LIO 机器人位置与轨迹">
+  <g v-if="tools.trail" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path :d="overlay.path" stroke="#0a253f" stroke-width="5"/>
+    <path :d="overlay.path" stroke="#64efff" stroke-width="2.5"/>
+  </g>
+  <g v-if="tools.robot&&overlay.last" class="cloudRobot" :transform="'translate('+overlay.last+')'">
+    <circle r="17" fill="#145acc" stroke="white" stroke-width="2"/>
+    <path :d="paths.dog" transform="translate(-12,-12)" fill="none" stroke="white" stroke-width="2" stroke-linejoin="round"/>
+  </g>
+</svg>
 <div class="cloudBar">
+  <div v-if="capture" class="cloudTools" role="group" aria-label="点云视图">
+    <button :aria-pressed="tools.flat" title="二维俯视" @click="dimension(true)">2D</button>
+    <button :aria-pressed="!tools.flat" title="三维点云" @click="dimension(false)">3D</button>
+    <button :aria-pressed="tools.follow" :disabled="!tools.track.length" @click="follow"
+      :title="tools.track.length?'跟随机器人位置，平移取消跟随':'等待与点云同步的 FAST-LIO 位置'">
+      <SvgIcon name="scan"/>跟随
+    </button>
+    <div ref="menu" class="cloudOptions" @keydown.esc.stop="tools.layers=false">
+      <button :aria-expanded="tools.layers" @click="tools.layers=!tools.layers"><SvgIcon name="layers"/>图层</button>
+      <div v-if="tools.layers" class="cloudMenu">
+        <label><input v-model="tools.cloud" type="checkbox" @change="scene?.refresh()">点云</label>
+        <label><input v-model="tools.grid" type="checkbox" @change="scene?.refresh()">参考网格</label>
+        <label><input v-model="tools.trail" type="checkbox" :disabled="!tools.track.length">轨迹</label>
+        <label><input v-model="tools.robot" type="checkbox" :disabled="!tools.track.length">机器人位置</label>
+        <span>{{tools.track.length?'FAST-LIO 里程计':'尚未收到同步位置'}}</span>
+      </div>
+    </div>
+  </div>
   <slot/>
   <div v-if="frame" class="cloudViews">
-    <button v-if="frame.cameraInit||frame.step" :title="view.inside?'返回地图全景':'从空旷处观察，拖动环视，滚轮缩放'" @click="changeView(!view.inside)">{{ view.inside?'外部视角':'内部视角' }}</button>
+    <button v-if="!tools.flat&&(frame.cameraInit||frame.step)" :title="view.inside?'返回地图全景':'从空旷处观察，拖动环视，滚轮缩放'" @click="changeView(!view.inside)">{{ view.inside?'外部视角':'内部视角' }}</button>
     <button v-if="!externalReset" title="恢复默认取景和自动去顶" @click="changeView(false)">重置视角</button>
   </div>
   <span v-if="view.blocked" class="cloudNotice" role="status">暂未找到足够的内部空间，已保留当前视角</span>
@@ -58,6 +114,22 @@ defineExpose({zoom:factor=>scene?.zoom(factor),reset:()=>changeView(false)})
 </template>
 
 <style scoped>
+.cloudTrace{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.cloudTools,.cloudMenu{display:flex;gap:3px;padding:4px;border:1px solid #ffffff30;border-radius:10px;pointer-events:auto;
+  background:#13253ceb;box-shadow:0 2px 6px #08162638}
+.cloudTools button{display:flex;align-items:center;gap:5px;background:transparent;border:0;min-height:30px;
+  padding:5px 10px;font-size:13px;line-height:1;color:white}
+.cloudTools button:hover:enabled,.cloudTools button[aria-expanded=true]{background:#ffffff22}
+.cloudTools button[aria-pressed=true]{background:#f5f9ff;color:#194caa;font-weight:600}
+.cloudOptions{position:relative}
+.cloudMenu{position:absolute;z-index:2;top:calc(100% + 10px);right:0;flex-direction:column;min-width:160px;
+  padding:6px;color:white}
+.cloudMenu label{display:flex;align-items:center;gap:8px;min-height:32px;padding:0 8px;cursor:pointer;white-space:nowrap}
+.cloudMenu label:hover{background:#ffffff18;border-radius:5px}
+.cloudMenu input{margin:0;accent-color:#3074eb}
+.cloudMenu label:has(:disabled){opacity:.55;cursor:default}
+.cloudMenu span{font-size:12px;line-height:1.5;color:#bccee8;padding:6px 8px 3px;border-top:1px solid #ffffff26}
+.captureInset .cloudTools{display:none}
 .cloudBar{flex-wrap:wrap;color:white}
 .cloudViews{display:flex;margin-left:auto;gap:8px}
 .cloudNotice{width:100%;text-align:right}

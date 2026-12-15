@@ -60,6 +60,7 @@ function raster(g,style){
 export function chart(canvas,ui,options,select,obstacle){
   const ctx=canvas.getContext('2d')
   let state,target,preview,stops=[],editable=false,drag,scale=1,ox=0,oy=0,zoom=1,panX=0,panY=0
+  let offsetX=0,offsetY=0
   const pixel=([x,y])=>[ox+scale*x,oy-scale*y]
   const meter=([x,y])=>[(x-ox)/scale,(oy-y)/scale]
   const pos=e=>{const r=canvas.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top]}
@@ -82,9 +83,13 @@ export function chart(canvas,ui,options,select,obstacle){
     const mini=canvas.parentElement.id==='world'
     const mx=mini?24:w<500?86:112,my=mini?24:w<500?86:112
     scale=Math.min(Math.max(1,w-mx)/(g.w*g.res),Math.max(1,h-my)/(g.h*g.res))*zoom
-    ox=(w-(mini?0:46))/2-(g.x+g.w*g.res/2)*scale+panX
-    oy=h/2+(g.y+g.h*g.res/2)*scale+panY
     const p=s.pose,tf=s.tf||[0,0,0]
+    const cx=g.x+g.w*g.res/2,cy=g.y+g.h*g.res/2
+    const follow=!mini&&ui.task==='capture'&&options.followMap&&p
+    offsetX=follow?(cx-p[0])*scale:panX
+    offsetY=follow?(p[1]-cy)*scale:panY
+    ox=(w-(mini?0:46))/2-cx*scale+offsetX
+    oy=h/2+cy*scale+offsetY
     function line(pts,color,width,dash=[]){
       if(!pts?.length)return
       ctx.strokeStyle=color;ctx.lineWidth=width;ctx.lineJoin='round';ctx.lineCap='round';ctx.setLineDash(dash)
@@ -201,7 +206,7 @@ export function chart(canvas,ui,options,select,obstacle){
     if(!state?.map||options.showTerrain)return
     canvas.setPointerCapture(e.pointerId)
     const start=pos(e),pt=meter(start)
-    drag={start,px:panX,py:panY,goal:[...pt,ui.patrol?null:target?.[2]||0],
+    drag={start,px:offsetX,py:offsetY,goal:[...pt,ui.patrol?null:target?.[2]||0],
       pan:ui.tool==='pan'||ui.tool==='pick'&&!editable||e.button===2||e.shiftKey}
   }
   canvas.oncontextmenu=e=>e.preventDefault()
@@ -212,7 +217,10 @@ export function chart(canvas,ui,options,select,obstacle){
     ui.cursor=x.toFixed(2)+' , '+y.toFixed(2)+' m'+(z==null?'':' · 地面 '+z.toFixed(2)+' m')
     if(!drag)return
     const dx=q[0]-drag.start[0],dy=q[1]-drag.start[1]
-    if(drag.pan){panX=drag.px+dx;panY=drag.py+dy}
+    if(drag.pan){
+      if(ui.task==='capture'&&(dx||dy))options.followMap=false
+      panX=drag.px+dx;panY=drag.py+dy
+    }
     else if(Math.hypot(dx,dy)>7)drag.goal[2]=Math.atan2(-dy,dx)
     draw()
   }
@@ -229,7 +237,10 @@ export function chart(canvas,ui,options,select,obstacle){
     zoom=Math.min(4,Math.max(.7,zoom*k));draw()
   }
   canvas.onwheel=e=>{e.preventDefault();magnify(Math.exp(-e.deltaY*.001)) }
-  function fit(){zoom=1;panX=panY=0;drag=null;draw()}
+  function fit(){
+    if(ui.task==='capture')options.followMap=false
+    zoom=1;panX=panY=0;drag=null;draw()
+  }
   const observer=new ResizeObserver(draw)
   observer.observe(canvas)
   watch(options,draw)

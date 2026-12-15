@@ -5,6 +5,45 @@ import {attitude,loadTerrain} from './terrain.js'
 import {arena,laserHit} from '../services/scenes.js'
 import {loadRig} from './twin.js'
 
+// Accumulate only measured returns in the simulation world frame. Keep a
+// bounded tail even during long surveys, and never mix runs or future frames.
+function captureSweep(scene){
+  const dots=new T.Points(new T.BufferGeometry(),new T.PointsMaterial({
+    color:0x45b1dc,size:2.2,sizeAttenuation:false,transparent:true,opacity:.64,depthWrite:false,
+  }))
+  const rays=new T.LineSegments(new T.BufferGeometry(),new T.LineBasicMaterial({
+    color:0x54e1d0,transparent:true,opacity:.13,depthWrite:false,
+  }))
+  dots.visible=rays.visible=false
+  scene.add(dots,rays)
+  let buffer,count=0,cursor=0,last
+  return (s,position,hits,options)=>{
+    const time=s?.elapsed??s?.t
+    if(!last||!s||s.run!==last.run||s.active!==last.active||s.scene!==last.scene||s.sceneVersion!==last.sceneVersion||
+        (s.elapsed==null)!==(last.elapsed==null)||time<(last.elapsed??last.t))cursor=count=0
+    if(hits&&(s.active||s.elapsed!=null)&&(!count||time!==(last?.elapsed??last?.t))){
+      buffer??=vertices(dots,32768).position
+      for(let i=0;i<hits;i++){
+        buffer.copyAt(cursor,position,i)
+        cursor=(cursor+1)%buffer.count
+      }
+      count=Math.min(buffer.count,count+hits)
+      buffer.needsUpdate=true
+      dots.geometry.setDrawRange(0,count)
+    }
+    last=s
+    dots.visible=!!(count&&options.showHistory)
+    rays.visible=!!(hits&&options.showLaser)
+    if(!rays.visible)return
+    const [x,y]=s.truth,z=(s.ground??0)+(s.lidarHeight??.2285)
+    const segments=vertices(rays,Math.ceil(hits/4)*2).position
+    for(let i=0,j=0;i<hits;i+=4){
+      segments.setXYZ(j++,x,y,z)
+      segments.copyAt(j++,position,i)
+    }
+  }
+}
+
 export async function world(signal,ui,host,viewport){
   signal.throwIfAborted()
   const rig = await loadRig()
@@ -16,6 +55,10 @@ export async function world(signal,ui,host,viewport){
   const room=new T.Group()
   scene.add(room)
   groundGrid(room,32,64,0x9fb4cb,0xbcd0df)
+  const grid=groundGrid(scene,32,64,0x34526d,0x213950)
+  grid.visible=false
+  const sweep=captureSweep(scene)
+  const scanBackground=new T.Color(0x101f34),mineBackground=new T.Color(0x263445)
   const sole=-rig.feet[0].geometry.boundingBox.min.z
   let pose,animation,queued,next
   scene.add(rig.root)
@@ -66,7 +109,7 @@ export async function world(signal,ui,host,viewport){
     ui.floor=ui.heights=null
     room.visible=item.id===arena.id
     renderer.localClippingEnabled=!room.visible
-    scene.background=room.visible?null:new T.Color(0x263445)
+    scene.background=room.visible?null:mineBackground
     scene.fog=room.visible?null:new T.Fog(0x263445,8,32)
     camera.fov=room.visible?41:55
     camera.far=room.visible?80:32
@@ -102,8 +145,9 @@ export async function world(signal,ui,host,viewport){
   }
   function positionCamera(){
     const [x,y,a]=pose.truth,z=pose.ground
-    const r=controls.radius*2.05*Math.max(1,.71/camera.aspect)
-    rig.root.visible=shade.visible=ui.lens!=='first'
+    const scanning=ui.task==='capture'&&ui.space&&state.scan?.length
+    const r=controls.radius*(scanning?(terrain?5.6:7.6):2.05)*Math.max(1,.71/camera.aspect)
+    rig.root.visible=shade.visible=ui.lens!=='first'&&(ui.task!=='capture'||ui.options.showRobot)
     if(ui.lens==='first'){
       const dx=Math.cos(a),dy=Math.sin(a)
       camera.position.set(x,y,z+pose.height+.13)
@@ -153,7 +197,15 @@ export async function world(signal,ui,host,viewport){
       if(terrain&&canvas.dataset.scene!==item.id)canvas.dataset.scene=item.id
       if(f<1)animation=requestAnimationFrame(frame)
     }
-    if(!walls&&room.visible&&s.walls?.length){s.walls.forEach(b=>add(...b));walls=true}
+    const indoor=item.id===arena.id
+    // A mine's projected height is unknown until its terrain is ready.
+    const capture=ui.task==='capture'&&s.scan?.length&&(indoor||!!terrain)
+    const isolated=capture&&!ui.options.showModel&&(indoor||s.active||s.elapsed!=null)
+    scene.background=isolated?scanBackground:indoor?null:mineBackground
+    room.visible=indoor&&!isolated
+    if(terrain)terrain.root.visible=!isolated
+    grid.visible=!!(isolated&&indoor)
+    if(!walls&&indoor&&s.walls?.length){s.walls.forEach(b=>add(...b));walls=true}
     const [x,y,a]=s.truth
 
     crate.visible=!!s.crate
@@ -163,7 +215,7 @@ export async function world(signal,ui,host,viewport){
     if(goal.visible)goal.position.set(target[0],target[1],goalZ+.045)
     route(s.path)
     history(ui.options?.showTrail===false?[]:s.trail)
-    const scan=ui.options?.showLaser===false?[]:s.scan||[]
+    const scan=!capture&&ui.options?.showLaser===false?[]:s.scan||[]
     const {position}=vertices(signals,scan.length)
     let hits=0
     scan.forEach((r,i)=>{
@@ -174,9 +226,13 @@ export async function world(signal,ui,host,viewport){
       position.setXYZ(hits++,u,v,z+(s.lidarHeight??.2285))
     })
     signals.geometry.setDrawRange(0,hits)
+    signals.visible=hits>0&&ui.options?.showLaser!==false
+    signals.material.color.setHex(isolated?0x42f9ce:0x00a993)
+    signals.material.size=capture?.058:.04
+    sweep(capture?s:null,position,capture?hits:0,ui.options)
     frame(start)
   }
-  canvas.ondblclick=()=>controls.reset(room.visible?home:mineHome)
+  canvas.ondblclick=()=>controls.reset(spec?.id===arena.id?home:mineHome)
   onResize(draw,viewport)
   function dispose(){
     pending?.abort()
@@ -185,5 +241,5 @@ export async function world(signal,ui,host,viewport){
     cancelAnimationFrame(queued)
     release()
   }
-  return {draw,update,canvas,dispose,retry:()=>switchScene(spec),toggle(){controls.radius=1;draw()}}
+  return {draw,update,canvas,dispose,reset:canvas.ondblclick,retry:()=>switchScene(spec),toggle(){controls.radius=1;draw()}}
 }

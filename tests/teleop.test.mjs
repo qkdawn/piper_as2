@@ -18,29 +18,78 @@ function teleop(t,speeds){
     stop:lock=>stops.push(lock),
     drive:async value=>{moves.push(value);return true}}))
   const key=(code,props={})=>win.dispatchEvent(Object.assign(new Event('keydown',{cancelable:true}),{code,...props}))
-  return {ui,allowed,controls,tick,tasks,moves,stops,key}
+  const up=code=>win.dispatchEvent(Object.assign(new Event('keyup'),{code}))
+  const pointer=(code,pointerId=1)=>{
+    const button=controls.keyButton(code)
+    const event={currentTarget:{focus(){},setPointerCapture(){}},button:0,pointerId}
+    controls.pointerDown(button,event)
+    return cancel=>cancel?controls.pointerCancel(button,event):controls.pointerUp(button,event)
+  }
+  return {ui,allowed,controls,tick,tasks,moves,stops,key,up,pointer}
 }
 
 test('manual takeover coalesces input while navigation is busy',async t=>{
-  const {controls,tick,tasks,moves}=teleop(t)
-  const button={dataset:{key:'W'},setPointerCapture(){}}
-  const press=()=>controls.pointer({currentTarget:button,button:0,pointerId:1})
-  press()
+  t.mock.timers.enable({apis:['setTimeout']})
+  const {pointer,tick,tasks,moves}=teleop(t)
+  const release=pointer('KeyW')
+  t.mock.timers.tick(90)
   await Vue.nextTick()
   tick.mock.calls[0].arguments[0]()
   assert.equal(tasks.length,1)
   await tasks.shift()()
   assert.equal(moves[0].vx,.30)
-  controls.release('W')
-  press()
-  controls.release('W')
+  release()
+  pointer('KeyW')()
+  t.mock.timers.tick(100)
   assert.equal(tasks.length,1)
   await tasks.shift()()
   assert.deepEqual(moves.map(m=>m.vx),[.30,0])
 })
 
+test('mixed pointer and keyboard holds keep each source until release, stop retires pending taps',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const {pointer,controls,key,up,ui,tasks,moves,stops}=teleop(t)
+  const forward=controls.keyButton('KeyW')
+  const release=pointer('KeyW')
+  controls.pick('speed','brisk')
+  assert.equal(ui.speed,'normal')
+  t.mock.timers.tick(90)
+  assert.equal(forward.pressed,true)
+  key('KeyW')
+  release()
+  assert.equal(forward.pressed,true)
+  await tasks.shift()()
+  up('KeyW')
+  assert.equal(forward.pressed,false)
+  await tasks.shift()()
+  controls.pick('speed','brisk')
+  assert.equal(ui.speed,'brisk')
+  const late=pointer('KeyW')
+  controls.click(controls.keyButton('Space'),{})
+  late()
+  t.mock.timers.tick(200)
+  assert.deepEqual(moves.map(m=>m.vx),[.30,0])
+  assert.equal(tasks.length,0)
+  assert.deepEqual(stops,[false])
+})
+
+test('retargeted field edits and cancelled pointers cannot launch delayed motion',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const {pointer,key,tasks,stops}=teleop(t)
+  const field={composedPath:()=>[{closest:()=>true}]}
+  key('KeyW',field)
+  key('Space',field)
+  key('KeyW',{shiftKey:true})
+  assert.equal(tasks.length,0)
+  assert.deepEqual(stops,[])
+  pointer('KeyW')(true)
+  t.mock.timers.tick(200)
+  assert.equal(tasks.length,0)
+  assert.deepEqual(stops,[false])
+})
+
 test('WASD and Z/C use the configured speed profile, never Q/E or an unarmed command',async t=>{
-  const {controls,key,tasks,moves,allowed}=teleop(t,{normal:[.27,.13,.48]})
+  const {controls,key,up,tasks,moves,allowed}=teleop(t,{normal:[.27,.13,.48]})
   allowed.value=false
   key('KeyZ')
   controls.posture(true)
@@ -51,7 +100,7 @@ test('WASD and Z/C use the configured speed profile, never Q/E or an unarmed com
   for(const code of ['W','S','A','D','Z','C']){
     key('Key'+code)
     await tasks.shift()()
-    controls.release(code)
+    up('Key'+code)
   }
   await tasks.shift()()
   assert.deepEqual(moves.map(({vx,vy,wz})=>[vx,vy,wz]),[
@@ -89,9 +138,9 @@ test('Space stops and Escape, blur or a hidden document revoke queued input',asy
 })
 
 test('proportional sticks keep their signs and stop without retaining old input',async t=>{
-  const {controls,tasks,moves}=teleop(t)
+  const {controls,tasks,moves,key}=teleop(t)
   controls.steer([.5,.25,-.4,0])
-  controls.press('W')
+  key('KeyW')
   await tasks.shift()()
   assert.equal(moves[0].vx,.075)
   assert.equal(moves[0].vy,-.08)

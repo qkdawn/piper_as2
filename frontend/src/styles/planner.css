@@ -50,6 +50,10 @@ summary{cursor:pointer;color:#4b6889;padding:11px 0;font-size:13px}
 #mapHint{position:absolute;bottom:12px;right:12px;background:#162b43dc;color:white;padding:5px 9px;border-radius:6px;pointer-events:none;font-size:12px}
 p,.content small{font-size:12px;line-height:1.65;color:var(--muted);margin:10px 0 5px}
 #returnTask{margin-top:16px}
+.captureMotion .ws-heading{display:flex;align-items:center;justify-content:space-between;margin:14px 0 10px;font-size:12px;color:var(--muted)}
+.captureMotion .ws-heading h2{color:#142942}
+.motionAccess{width:100%;margin:10px 0}
+.captureMotion .motionNote:empty{display:none}
 .content a{color:var(--blue);padding-top:8px}
 output{font-size:12px;font-weight:500;margin-left:auto;white-space:normal;text-align:right}
 label{font-size:13px;font-weight:550}

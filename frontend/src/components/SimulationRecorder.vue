@@ -13,6 +13,7 @@ const session=shallowRef(null)
 const active=computed(()=>!!session.value)
 const full=ref(false)
 const duration=ref(0)
+const summary=shallowRef(null)
 const message=ref('')
 const banner=useTimeoutFn(()=>{message.value=''},3500,{immediate:false})
 const labels={running:'开始导航',arrived:'到达目标',blocked:'路径受阻',paused:'暂停',planning:'规划路径',manual:'手动控制',
@@ -39,7 +40,10 @@ function flush(s,finish=false){
       signal:AbortSignal.timeout(15000),keepalive:finish&&new Blob([body]).size<60000,
     })
     if(!result.ok)throw Error((await result.json()).error||'保存失败')
-    if(finish&&!s.interrupted)notify('仿真记录已保存')
+    if(finish&&!s.interrupted){
+      if(summary.value?.id===s.id)summary.value={...summary.value,saved:true}
+      notify('仿真记录已保存')
+    }
   }).catch(error=>{
     s.failed=true
     if(session.value===s)session.value=null
@@ -53,10 +57,10 @@ function stop(){
   if(s.started)flush(s,true)
 }
 function start(){
-  if(!props.available)return
+  if(!props.available||active.value)return
   session.value={
     id:'sim-'+crypto.randomUUID().replaceAll('-',''),mode:props.mode,full:full.value,
-    batch:[],size:0,pending:0,chain:Promise.resolve(),
+    batch:[],size:0,pending:0,chain:Promise.resolve(),frames:0,
   }
   duration.value=0
   append(props.frame)
@@ -107,30 +111,32 @@ function append(frame){
     collision:frame.collision,replans:frame.replans})
   s.batch.push(record)
   s.size+=bytes
+  summary.value={id:s.id,scene:frame.scene,version:frame.sceneVersion,duration:duration.value,frames:++s.frames}
   if(!s.started||s.batch.length>=6||s.size>500000)flush(s)
 }
 
 watch(()=>props.frame,append)
 useEventListener(window,'pagehide',stop)
 onBeforeUnmount(()=>{closed=true;stop()})
-defineExpose({active,stop})
+defineExpose({active,stop,summary})
 </script>
 
 <template>
   <select v-if="mode!=='grid'" v-model="full" :disabled="active" aria-label="录制内容">
-    <option :value="false">标准录制</option>
-    <option :value="true">完整录制</option>
+    <option :value="false">{{capture?'激光、位姿和地图':'标准录制'}}</option>
+    <option :value="true">{{capture?'加录代价图和定位粒子':'完整录制'}}</option>
   </select>
   <button id="capture" :class="{on:active}" :disabled="!active&&!available" @click="active?stop():start()"
-          title="结束后保存到数据中心">
+          :title="capture&&!available&&!active?'启动仿真后可采集':'结束后保存到数据中心'">
     <span id="captureLabel">{{ !active?(capture?'开始采集':'开始录制'):mode==='mujoco'?'停止录制':
-      (capture?'结束采集':'结束录制')+' · '+duration.toFixed(1)+' s' }}</span>
+      capture?'结束采集':'结束录制 · '+duration.toFixed(1)+' s' }}</span>
   </button>
-  <Teleport to="body"><div v-if="message" class="archiveTip" role="status">{{message}}</div></Teleport>
+  <Teleport to="body"><div v-if="message" class="archiveTip" :class="{surveyTip:capture}" role="status">{{message}}</div></Teleport>
 </template>
 
 <style scoped>
 .archiveTip{position:fixed;top:65px;right:20px;z-index:200;padding:10px 16px;background:#112946;color:white;border-radius:8px}
+.surveyTip{inset:auto auto 65px 50%;transform:translateX(-50%);pointer-events:none;box-shadow:0 2px 14px #0002}
 @media(max-width:700px){
   select{font-size:12px;padding:4px;min-width:0}
   #capture{font-variant-numeric:tabular-nums}

@@ -27,6 +27,7 @@ const details=computed(()=>{
     <button :disabled="!item.hasCloud" :aria-pressed="dimension===3" @click="dimension=3">三维点云</button>
   </div>
   <div class="mapReviewActions" role="group" aria-label="地图工具">
+    <a :href="'#map/'+item.id"><SvgIcon name="map"/>地图详情</a>
     <button v-if="dimension===2&&grid?.track?.length" :aria-pressed="track" @click="track=!track"><SvgIcon name="trail"/>轨迹</button>
     <button v-if="dimension===2" :disabled="!grid" :aria-pressed="measure" @click="measure=!measure"><SvgIcon name="ruler"/>测距</button>
     <button title="重置视角" :disabled="dimension===2&&!grid" @click="view.reset()"><SvgIcon name="reset"/>复位</button>

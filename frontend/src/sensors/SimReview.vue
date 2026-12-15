@@ -123,6 +123,8 @@ onBeforeUnmount(()=>{
   <select v-model="ui.lens" :hidden="flat" aria-label="视角">
     <option value="follow">跟随</option><option value="free">自由视角</option><option value="top">俯视</option>
   </select>
+  <RouterLink v-if="item.finished&&item.frames>=3&&['manual','auto','mixed'].includes(item.mode)"
+    :to="{query:{replay:'latest',env:'sim'},hash:'#map/offline/'+item.id}" class="mapLink">离线建图</RouterLink>
   <span class="historySource">仿真 · 只读回放</span>
 </div>
 <div id="view" ref="viewport"><div id="world" ref="host" :hidden="flat"></div><canvas ref="canvas" id="simMap" :hidden="!flat"></canvas></div>

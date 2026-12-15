@@ -150,7 +150,7 @@ def resource(load):
 
 @resource
 def library_items(library, request):
-    return library.recordings()
+    return library.recordings(simulation=query(request, "simulation") == "1")
 
 
 @resource
@@ -259,6 +259,7 @@ class MapAction(TypedDict):
     seconds: NotRequired[int]
     retry: NotRequired[StrictBool]
     auto: NotRequired[StrictBool]
+    build: NotRequired[StrictBool]
     parent: NotRequired[str]
 
 

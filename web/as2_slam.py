@@ -2,7 +2,9 @@
 import base64
 import hashlib
 import json
+import math
 import re
+import struct
 from threading import Condition, Event, Thread
 from time import monotonic
 
@@ -55,6 +57,16 @@ class CaptureGrid:
             self.result = result
 
 
+def preview_track(encoded):
+    if not isinstance(encoded, str) or not 0 < len(encoded) <= 128 * 16:
+        return []
+    try:
+        path = list(struct.iter_unpack("<fff", base64.b64decode(encoded, validate=True)))
+    except (ValueError, struct.error):
+        return []
+    return path if all(math.isfinite(x) for p in path for x in p) else []
+
+
 def preview_payload(meta, raw):
     """Keep the PCL frame compressed through the local HTTP/WebSocket hops."""
     if not raw or len(raw) > 6*6144 or hashlib.sha256(raw).hexdigest() != meta.get("sha"):
@@ -63,10 +75,10 @@ def preview_payload(meta, raw):
         if (len(raw) < 1140 or not raw.startswith(b"<PCL-OCT-COMPRESSED>") or raw[24:27] != b"\x01\x01\x00"
                 or int.from_bytes(raw[27:35], "little") != meta.get("points")):
             return None
-        return "pcl:" + base64.b64encode(raw).decode("ascii")
+        return dict(preview="pcl:" + base64.b64encode(raw).decode("ascii"), track=preview_track(meta.get("track")))
     # Older wired tools and controllers send dense little-endian float32 XYZ.
     if "encoding" not in meta and len(raw)%12 == 0 and meta.get("points", len(raw)//12) == len(raw)//12:
-        return base64.b64encode(raw).decode("ascii")
+        return dict(preview=base64.b64encode(raw).decode("ascii"))
     return None
 
 
@@ -245,7 +257,14 @@ class SlamSession:
             return
         meta = state["preview"]
         transfer = MapTransfer(meta)
-        if transfer.count > 6 or self.snapshot[:2] == (job,transfer.sha):
+        if transfer.count > 6:
+            return
+        if self.snapshot[:2] == (job,transfer.sha):
+            # Moving through known cells can leave the compressed octree
+            # unchanged. Refresh its position without another block request.
+            payload = self.snapshot[2]
+            if "track" in payload:
+                self.snapshot = job, transfer.sha, dict(payload, track=preview_track(meta.get("track")))
             return
         # One bounded window per snapshot, even while walking. Drop incomplete
         # previews instead of retrying on the shared control connection.
@@ -321,9 +340,9 @@ class SlamSession:
             elif self.failure:
                 data.update(phase="retry", error=self.failure)
         if action == "status":
-            job, _, xyz = self.snapshot
+            job, _, payload = self.snapshot
             if job and data.get("job")==job and data["phase"] in ("recording","closing","processing","syncing"):
-                data["preview"] = xyz
+                data.update(payload)
             return data
         if action == "sync" and data["phase"] == "retry":
             self.failure = None

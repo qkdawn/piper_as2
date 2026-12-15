@@ -12,7 +12,8 @@ export function workspaceRoute({name, path, query, hash}) {
     if (![query.replay].flat().some(Boolean)) return {env,page:'collect',active:'collect'}
     if (/^#map(?:\/|$)/.test(hash)) {
       const planning = /^#map\/plan(?:\/|$)/.test(hash)
-      return {env,page:'map',active:planning?'map':'collect'}
+      const building = /^#map\/(live|onboard|offline)(?:\/|$)/.test(hash)
+      return {env,page:'map',active:planning?'map':building?'collect':'replay'}
     }
     return {env,page:'replay',active:'replay'}
   }

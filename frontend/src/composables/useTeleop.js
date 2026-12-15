@@ -1,18 +1,41 @@
 import {computed, reactive, shallowRef, watchEffect} from 'vue'
-import {motionKeys, motionAxes, speedProfiles} from '../services/motion.js'
+import {keyCap, motionButtons, motionAxes, speedProfiles} from '../services/motion.js'
+import {typing, useMotionInput} from './useMotionInput.js'
 
 export function useTeleop({ui,speeds=speedProfiles,available,act,drive,stop,suspend=()=>stop(true),signal}){
   const keys=reactive(new Set())
+  const sources=new Map()
   const axes=shallowRef(null)
   const active=computed(()=>!!keys.size||!!axes.value)
-  let queued=false,down=false,generation=0
+  const ready=()=>!signal?.aborted&&!document.hidden&&available()
+  const input=useMotionInput({
+    press,release,active:()=>active.value,canStart:()=>ready()&&!axes.value,
+    execute:()=>brake(false),cancel:()=>brake(false),
+  })
+  const speedLocked=computed(()=>active.value||!!input.pointers.size)
+  const buttons=new Map(Object.entries(motionButtons).map(([code,button])=>[code,{
+    ...button,code,
+    get pressed(){return keys.has(button.key)},
+    get disabled(){return !!button.key&&(!ready()||!!axes.value)},
+  }]))
+  function pick(type,id){
+    if(type==='speed'&&!speedLocked.value&&Object.hasOwn(speeds,id))ui.speed=id
+  }
+  let queued=false,down=false,generation=0,tap
   const held=k=>Number(keys.has(k))
   function clear(){
     generation++
     queued=false
+    clearTimeout(tap)
+    input.clearPointers()
+    sources.clear()
     axes.value=null
     keys.clear()
     down=false
+  }
+  function brake(lock){
+    clear()
+    stop(lock)
   }
   function flush(){
     if(queued)return
@@ -22,7 +45,7 @@ export function useTeleop({ui,speeds=speedProfiles,available,act,drive,stop,susp
       // A released control or an old gesture must never run after reacquisition.
       if(ticket!==generation)return
       queued=false
-      if(!available())return clear()
+      if(!ready())return clear()
       const [x,y,turn]=axes.value||motionAxes.map(([positive,negative])=>held(positive)-held(negative))
       const [forward,lateral,yaw]=speeds[ui.speed]
       const scale=Math.max(1,Math.hypot(x,y))
@@ -30,21 +53,29 @@ export function useTeleop({ui,speeds=speedProfiles,available,act,drive,stop,susp
       if(!sent&&ticket===generation)clear()
     })
   }
-  function press(key){
-    if(!motionKeys.includes(key)||!available()||keys.has(key)||axes.value)return
+  function press({key},source){
+    if(!key||!ready()||axes.value||sources.has(source))return
+    if(source===null){
+      if(active.value)return
+      // A tap is shorter than one renewal interval. Cancelling discards it
+      // even if the transport queue has not yet delivered the first command.
+      tap=setTimeout(()=>release(null),100)
+    }
+    sources.set(source,key)
+    if(keys.has(key))return
     down=false
     keys.add(key)
-    if(motionAxes.some(axis=>axis.every(k=>keys.has(k)))){
-      clear()
-      return stop(false)
-    }
+    if(motionAxes.some(axis=>axis.every(k=>keys.has(k))))return brake(false)
     flush()
   }
-  function release(key){
-    if(keys.delete(key))flush()
+  function release(source){
+    const key=sources.get(source)
+    if(!sources.delete(source)||[...sources.values()].includes(key))return
+    keys.delete(key)
+    flush()
   }
   function steer(values){
-    if(!available()||keys.size)return false
+    if(!ready()||keys.size||input.pointers.size)return false
     // useSticks gives positive forward and right. Nav2 uses left-positive y/yaw.
     const [right,forward,turn]=values
     const wasActive=!!axes.value
@@ -56,16 +87,8 @@ export function useTeleop({ui,speeds=speedProfiles,available,act,drive,stop,susp
     return true
   }
   function posture(value){
-    if(!available()||active.value)return
+    if(!ready()||speedLocked.value)return
     down=value;flush()
-  }
-  function pointer(event){
-    if(event.button!==0||!available())return
-    event.currentTarget.setPointerCapture(event.pointerId)
-    press(event.currentTarget.dataset.key)
-  }
-  function key(e){
-    return e.code?.startsWith('Key')&&motionKeys.includes(e.code.slice(3))?e.code.slice(3):null
   }
   function blur(){
     clear()
@@ -74,20 +97,16 @@ export function useTeleop({ui,speeds=speedProfiles,available,act,drive,stop,susp
   window.addEventListener('keydown',e=>{
     if(e.isComposing||document.querySelector('dialog[open]'))return
     if(e.code==='Escape'||e.code==='Space'){
+      if(e.code==='Space'&&!active.value&&typing(e))return
       e.preventDefault()
       if(e.code==='Space')e.stopPropagation()
-      if(!e.repeat){
-        clear()
-        stop(e.code==='Escape')
-      }
+      if(!e.repeat)brake(e.code==='Escape')
       return
     }
-    if(e.ctrlKey||e.altKey||e.metaKey||!key(e)||!available()||
-      e.target.closest?.('input,textarea,select,[contenteditable]'))return
-    e.preventDefault()
-    if(!e.repeat)press(key(e))
+    const button=buttons.get(e.code)
+    if(button&&!button.disabled)input.keyDown(button,e)
   },{signal,capture:true})
-  window.addEventListener('keyup',e=>release(key(e)),{signal})
+  window.addEventListener('keyup',input.keyUp,{signal})
   window.addEventListener('blur',blur,{signal})
   document.addEventListener('visibilitychange',()=>{if(document.hidden)blur()},{signal})
   signal?.addEventListener('abort',clear,{once:true})
@@ -96,5 +115,6 @@ export function useTeleop({ui,speeds=speedProfiles,available,act,drive,stop,susp
     const timer=setInterval(flush,130)
     cleanup(()=>clearInterval(timer))
   })
-  return {keys, active, pointer, press, release, clear, posture, steer}
+  return {keys,active,clear,posture,steer,control:ui,keyButton:code=>buttons.get(code),
+    label:keyCap,pick,speedLocked,profiles:speeds,...input}
 }

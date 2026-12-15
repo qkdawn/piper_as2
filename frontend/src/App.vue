@@ -38,9 +38,8 @@ useTitle(computed(() => title.value+' · Unitree AS2'))
 const device = useDevice()
 const controlHeader = shallowRef(null)
 provide('controlHeader',controlHeader)
-const top = ref(), tabs = ref()
+const top = ref()
 const {height:barHeight} = useElementSize(top,undefined,{box:'border-box'})
-const {height:tabHeight} = useElementSize(tabs,undefined,{box:'border-box'})
 const blocked = computed(() => {
   const live = controlHeader.value?.live
   if (live?.panel.pending || device.panel.pending || live?.stopping) return '请等待设备响应'
@@ -69,10 +68,8 @@ const bench = reactive({
   },
 })
 provide('bench',bench)
-const modes = computed(() => bench.env==='sim'
-  ? {collect:'实时采集',offline:'已有录包',view:'地图查看'}
-  : {collect:'实时采集',onboard:'机载录制',offline:'已有录包',view:'地图查看'})
-const mode = computed(()=>page.value==='map'?mapMode(route.hash):'collect')
+const modes = {collect:'实时采集',offline:'离线建图'}
+const mode = computed(()=>page.value==='map'&&mapMode(route.hash)==='offline'?'offline':'collect')
 const styles = computed(() => [
   ...(page.value === 'diagnostics' ? [sidebar,as2,diagnostics] : []),
   {diagnostics:control,navigation:nav, physics:base, driving:drive, 'controls-page':control}[page.value] || base,
@@ -160,7 +157,7 @@ useEventListener(document, 'click', event => {
     <link v-for="url in styles" :key="url" rel="stylesheet" :href="url">
   </Teleport>
   <Rail :active="active" :standalone="standalone"/>
-  <div class="workspace" :data-env="bench.env" :style="{'--bench-top':(barHeight||58)+(active==='collect'?(tabHeight||48):0)+'px'}">
+  <div class="workspace" :data-env="bench.env" :style="{'--bench-top':(barHeight||58)+'px'}">
     <header v-if="page!=='driving'" ref="top" class="platform-head">
       <button v-if="page!=='driving'" id="ws-toggle" class="ws-tool" :title="foldTitle" :aria-label="foldTitle"
               :aria-expanded="!layout.folded" @click="layout.folded=!layout.folded"><SvgIcon name="fold" :size="18"/></button>
@@ -171,6 +168,10 @@ useEventListener(document, 'click', event => {
       </div>
       <h1 v-else>{{ title }}</h1>
       <Environment v-if="!['diagnostics','physics','controls-page'].includes(page)"/>
+      <nav v-if="active==='collect'" class="captureTabs" aria-label="采集建图方式">
+        <a v-for="(name,key) in modes" :key="key" :href="mode===key?route.fullPath:bench.links[key]"
+           :data-mode="key" :aria-current="mode===key?'page':null">{{ name }}</a>
+      </nav>
       <div class="headSpace"></div>
       <TaskStatus/>
       <DeviceLink v-if="page==='overview'"/>
@@ -181,10 +182,6 @@ useEventListener(document, 'click', event => {
       <button v-if="page!=='driving'" id="ws-focus" class="ws-tool" :title="focusTitle" :aria-label="focusTitle"
               :aria-pressed="layout.immersive" @click="layout.immersive=!layout.immersive"><SvgIcon name="focus" :size="18"/></button>
     </header>
-    <nav v-if="active==='collect'" ref="tabs" class="captureTabs" aria-label="采集建图方式">
-      <a v-for="(name,key) in modes" :key="key" :href="bench.links[key]" :data-mode="key"
-        :aria-current="mode===key?'page':null">{{ name }}</a>
-    </nav>
     <main class="main">
       <RouterView v-slot="{Component}">
         <Physics v-if="page==='physics'"/>

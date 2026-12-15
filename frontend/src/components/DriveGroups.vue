@@ -29,23 +29,16 @@ const {poses} = inject('config')
     <span><kbd>W</kbd> 抬头</span><span><kbd>S</kbd> 低头</span>
     <span><kbd>A</kbd> 左摆</span><span><kbd>D</kbd> 右摆</span>
   </div>
-  <MotionPad speeds-only/>
 </div>
-<div id="action-groups" data-layout="grouped" :hidden="!control.grouped">
-  <div class="action-group movement-group" role="group" aria-labelledby="move-title">
-    <h3 id="move-title">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/></svg>
-      <span id="direction-title">{{ control.poseMode ? '机身调节' : '移动与控制' }}</span>
-    </h3>
-    <MotionPad full/>
-  </div>
-  <div class="action-group stance-group" role="group" aria-labelledby="stance-title">
+<div id="action-groups" data-layout="grouped">
+  <MotionPad/>
+  <div class="action-group stance-group" :hidden="!control.grouped" role="group" aria-labelledby="stance-title">
     <h3 id="stance-title">快捷动作</h3>
     <div class="action-grid paired">
       <ControlKey v-for="code in ('Digit1 Digit2 KeyN KeyM Digit3 Digit4').split(' ').filter(Boolean)" :key="code" :code="code"/>
     </div>
   </div>
-  <details class="extra action-group">
+  <details class="extra action-group" :hidden="!control.grouped">
     <summary>步态与机身调节</summary>
     <div class="action-grid paired">
       <ControlKey v-for="code in ('Digit6 Digit7 Digit8 Digit9 Digit0').split(' ').filter(Boolean)" :key="code" :code="code"/>

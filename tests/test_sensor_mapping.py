@@ -251,6 +251,20 @@ class MapTest(unittest.TestCase):
             self.assertEqual(record.call_args.args[0],30)
         self.assertEqual(api.status()["phase"],"ready")
 
+    def test_record_only_finishes_after_sync_without_consuming_the_bag(self):
+        from sensors.console import Center
+        api = self.service
+        api.center = Center({})
+        with patch("sensors.onboard_capture.sync_bag", return_value=(BAG, {})), \
+             patch("sensors.map_jobs.bag_scans") as scans:
+            api.action(dict(op="start", mode="onboard", seconds=15, build=False, resolution=.1))
+            api.thread.join(4)
+        self.assertEqual(api.status()["phase"], "recorded")
+        self.assertEqual(api.status()["dataset"], BAG)
+        self.assertFalse(api.center.onboard)
+        scans.assert_not_called()
+        self.assertFalse(self.folder.exists())
+
     def test_timed_onboard_capture(self):
         from sensors.console import Center
         api = Maps(Center({}), self.folder)

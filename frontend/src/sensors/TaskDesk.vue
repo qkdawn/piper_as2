@@ -1,9 +1,9 @@
 <script setup>
-import DeviceLink from '../components/DeviceLink.vue'
+import CaptureStage from './CaptureStage.vue'
+import CaptureSource from './CaptureSource.vue'
 import CaptureMotion from './CaptureMotion.vue'
 import {ref,shallowRef,shallowReactive,computed,inject,watch,onMounted,onBeforeUnmount,toRefs} from 'vue'
-import {sensorRequest,SvgIcon} from '../workspace.js'
-import {useVideo} from '../composables/useVideo.js'
+import {sensorRequest} from '../workspace.js'
 import CumulativeCloud from './CumulativeCloud.vue'
 import {previewPoints} from './pcd.js'
 import {collecting, useDevice} from '../stores/device.js'
@@ -12,11 +12,9 @@ const device=useDevice()
 const motionInUse=ref(false)
 const pointCount=ref(0),stale=ref(false)
 const frame=shallowRef(null)
-const standalone=location.pathname!=='/sensors/'
+const standalone=inject('config').entry==='sensors'
 const bench=inject('bench',{env:'real'})
 const real=computed(()=>bench.env==='real')
-const cameraMain=ref(false)
-const {visible,state,label,status,toggle}=useVideo(computed(()=>!standalone&&real.value&&device.connected))
 const labels={offline:'未连接',idle:'就绪',starting:'正在启动',recording:'采集中',closing:'正在封包',
   processing:'FAST-LIO 建图中',ready:'等待同步',syncing:'同步中',retry:'同步暂停',synced:'已同步',failed:'采集异常'}
 const ui=shallowReactive({pending:'', task:{}, error:''})
@@ -38,11 +36,10 @@ const note=computed(()=>{
     phase==='ready'?'等待移动结束后同步三维点云。':
     '最长采集 '+(limit||120)+' 秒，结束后同步机载点云。')
 })
-const info=computed(()=>{
-  const {job,seconds,frames,imu,received}=ui.task
-  return [job?'任务 '+job:'',seconds>0&&frames!=null&&imu!=null?'平均点云 '+(frames/seconds).toFixed(1)+' Hz · IMU '+(imu/seconds).toFixed(1)+' Hz':'',
-    received!=null?'已传输 '+size(received):''].filter(Boolean).join(' · ')
-})
+const rate=key=>{
+  const n=ui.task[key],s=ui.task.seconds
+  return s>0&&n!=null?(n/s).toFixed(1)+' Hz':'—'
+}
 let revision=0
 async function send(action){
   if(!real.value||busy.value||action==='status'&&ui.pending)return
@@ -62,8 +59,8 @@ async function send(action){
     const sameJob=ui.task.job&&ui.task.job===data.job
     if(action==='stop'&&data.phase==='closing')ui.task={...ui.task,...data}
     else if(sameJob&&['closing','processing','ready','syncing','synced','retry'].includes(data.phase)){
-      const {preview,seconds,limit,frames,imu}=ui.task
-      ui.task={preview,seconds,limit,frames,imu,...data}
+      const {preview,track,seconds,limit,frames,imu}=ui.task
+      ui.task={preview,track:data.preview?data.track:track,seconds,limit,frames,imu,...data}
     }else ui.task=data
   }catch(e){
     if(token!==revision)return
@@ -120,12 +117,12 @@ watch(()=>ui.task.phase==='synced'?[ui.task.id,ui.task.job,ui.task.grid?.id,ui.t
   })
 watch(()=>ui.task.preview?(ui.task.job??''):null,(job,_,cleanup)=>{
   if(job===null)return
-  const stop=watch(()=>ui.task.preview,(encoded,_,invalidate)=>{
+  const stop=watch([()=>ui.task.preview,()=>JSON.stringify(ui.task.track)],([encoded],_,invalidate)=>{
     const xyz=previewPoints(encoded)
     if(!xyz){stale.value=true;return}
     pointCount.value=xyz.length/3
     stale.value=false
-    frame.value={xyz,cameraInit:encoded.startsWith('pcl:')}
+    frame.value={xyz,cameraInit:encoded.startsWith('pcl:'),track:ui.task.track}
     const timer=setTimeout(()=>stale.value=true,6500)
     invalidate(()=>clearTimeout(timer))
   },{immediate:true})
@@ -134,39 +131,21 @@ watch(()=>ui.task.preview?(ui.task.job??''):null,(job,_,cleanup)=>{
 </script>
 
 <template>
-<Teleport to="#pageActions" defer>
-  <DeviceLink v-if="real&&!standalone" :locked="motionInUse||active||busy" @changed="send('status')"/>
-</Teleport>
 <section v-if="real" id="taskDesk">
-  <div id="captureStage" :data-main="cameraMain?'camera':'cloud'">
-  <div class="reconstruction" :class="{captureInset:cameraMain}">
-    <CumulativeCloud :key="task.job" :frame="frame">
-      <strong>累计重建点云</strong>
+  <CaptureStage>
+    <CumulativeCloud :key="task.job" capture :frame="frame" :track="frame?.track">
       <span v-if="pointCount">{{ task.phase!=='recording'?'最后一次预览':stale?'等待更新':'回传中' }} · {{ pointCount.toLocaleString() }} 点</span>
     </CumulativeCloud>
     <div v-if="!pointCount" class="cloudIdle" role="status">
-      {{ task.preview?'点云预览不可用':task.phase==='recording'?'等待 Orin 回传首帧':task.phase==='synced'?'机载点云已保存':active?phaseLabel:cameraMain?'等待点云':'开始采集后显示机载重建点云' }}
+      {{ task.preview?'点云预览不可用':task.phase==='recording'?'等待 Orin 回传首帧':task.phase==='synced'?'机载点云已保存':active?phaseLabel:'开始采集后显示机载重建点云' }}
     </div>
-    <button v-if="cameraMain" class="captureSwap" aria-label="将采集点云切换为主视图" title="将采集点云切换为主视图" @click="cameraMain=false"><SvgIcon name="expand"/></button>
-  </div>
-  <div v-if="!standalone" class="captureCamera" :class="{captureInset:!cameraMain}">
-    <video autoplay muted playsinline id="camera-frame" ref="video" aria-label="机械狗前置相机画面" aria-describedby="camera-status" :hidden="!visible"></video>
-    <div class="cameraEmpty" v-if="!visible"><SvgIcon name="cam" :size="36"/></div>
-    <span id="camera-status" role="status" :data-state="state">前置相机 · {{ status }}</span>
-    <button v-if="cameraMain" id="camera-toggle" @click="toggle">{{ label }}</button>
-    <button v-else class="captureSwap" aria-label="将前置相机切换为主视图" title="将前置相机切换为主视图" @click="cameraMain=true"><SvgIcon name="expand"/></button>
-  </div>
-  </div>
+  </CaptureStage>
   <aside>
     <div class="captureTask">
-      <div class="ws-heading"><h2>机载采集</h2><strong id="taskPhase" role="status" v-text="phaseLabel"></strong></div>
+      <div class="ws-heading"><h2>采集设置</h2><strong id="taskPhase" role="status" v-text="phaseLabel"></strong></div>
+      <CaptureSource :locked="motionInUse||active||busy"/>
+      <div class="captureOutputs"><span>原始录包 <b>保留在机载端</b></span><span>点云 <b>FAST-LIO</b></span></div>
       <p id="taskNote" v-text="note"></p>
-      <div class="taskMetrics" v-if="task.phase!=='synced'||task.seconds!=null||task.points">
-        <div>已采集<b id="taskTime" v-text="task.seconds==null?'—':Math.floor(task.seconds)+' / '+task.limit+' s'"></b></div>
-        <div>点云帧数<b id="taskFrames" v-text="task.frames??'—'"></b></div>
-        <div>数据大小<b id="taskSize" v-text="size(task.size)"></b></div>
-        <div>地图点数<b id="taskFree" v-text="task.points?.toLocaleString()??'—'"></b></div>
-      </div>
       <progress id="taskProgress" :hidden="task.phase!=='syncing'" :value="task.size&&task.received?task.received/task.size:0" max="1"></progress>
       <dl v-if="task.phase==='synced'&&task.id" class="captureResults">
         <dt>原始录包</dt>
@@ -184,50 +163,29 @@ watch(()=>ui.task.preview?(ui.task.job??''):null,(job,_,cleanup)=>{
         <button id="taskStart" :hidden="active" :disabled="!canStart" @click="send('start')">开始采集</button>
         <button id="taskStop" :hidden="task.phase!=='recording'" :disabled="busy" @click="send('stop')">结束采集</button>
         <button id="taskSync" :hidden="task.phase!=='retry'" :disabled="busy" @click="send('sync')">同步到本机</button>
-        <a v-if="result?.plannable" id="taskPlan" :href="'./?replay=latest#map/plan/'+result.id">导航规划</a>
-        <a v-else-if="task.phase==='synced'&&!result?.id" href="./?replay=latest#map/offline">已有录包建图</a>
+        <a v-if="result?.plannable" id="taskPlan" :href="'./?replay=latest#map/plan/'+result.id">用于导航</a>
+        <a v-if="task.phase==='synced'" :href="bench.links.offline+(recording?'/'+recording:'')">{{ recording?'重新建图':'离线建图' }}</a>
         <a v-if="standalone&&task.phase==='offline'" href="http://127.0.0.1:8765/sensors/">打开工作台</a>
         <a href="./?replay=latest#library">数据中心</a>
       </div>
-      <small id="taskInfo" v-if="info" v-text="info"></small>
     </div>
-    <CaptureMotion v-if="!standalone" v-model:in-use="motionInUse"/>
+    <CaptureMotion v-if="!standalone" v-model:in-use="motionInUse" :locked="active||busy" @changed="send('status')"/>
   </aside>
+  <div class="captureQuality" aria-label="采集时长与质量">
+    <span>时长 <b id="taskTime">{{ task.seconds==null?'—':Math.floor(task.seconds)+' / '+(task.limit||120)+' s' }}</b></span>
+    <span>点云帧数 <b id="taskFrames">{{ task.frames??'—' }}</b></span>
+    <span>点云 <b>{{ rate('frames') }}</b></span>
+    <span>IMU <b>{{ rate('imu') }}</b></span>
+    <span v-if="task.points">地图点数 <b id="taskFree">{{ task.points.toLocaleString() }}</b></span>
+    <span v-if="task.received!=null">已传输 <b>{{ size(task.received) }}</b></span>
+    <span>数据量 <b id="taskSize">{{ size(task.size) }}</b></span>
+  </div>
 </section>
 </template>
 
 <style scoped>
-#taskDesk{height:calc(100dvh - var(--bench-top,106px));min-height:430px}
-#taskDesk aside{min-height:0}
-#taskDesk :deep(.motionRates span){font-size:inherit;color:inherit}
-#taskDesk :deep(.motionRates .speed-values){font-size:11px}
-#captureStage{position:relative;overflow:hidden;background:#101d2f;container-type:inline-size}
-#captureStage>div{position:absolute;inset:0}
-#captureStage>.captureInset{inset:auto 16px 70px auto;z-index:1;width:clamp(198px,30cqw,340px);
-  aspect-ratio:16/9;border:1px solid #ffffff50;border-radius:12px;box-shadow:0 6px 24px #07122266;overflow:hidden}
-.captureCamera{background:#0b1729;color:white}
-.captureCamera video,.cameraEmpty{width:100%;height:100%;object-fit:contain}
-.cameraEmpty{display:grid;place-items:center;color:#7e97b9}
-#camera-status,#camera-toggle{position:absolute;top:14px;right:16px}
-#camera-status{right:auto;left:16px;padding:6px 9px;border-radius:7px;background:#13253ceb;color:white;font-size:13px}
-#camera-status[data-state=stale]{background:#9b4512}
-#camera-status[data-state=online]::before{display:inline-block;background:#49e1ae}
-#captureStage .captureSwap{position:absolute;inset:0;display:flex;align-items:start;justify-content:end;
-  padding:11px;color:white;background:transparent;border:none;cursor:pointer}
-#captureStage .captureSwap:hover{box-shadow:inset 0 0 0 2px #70b8ff;border-radius:11px}
-#captureStage .captureSwap:focus-visible{outline:3px solid #70b8ff;outline-offset:-4px}
-.captureInset #camera-status,.captureInset :deep(.cloudBar){left:10px;top:9px;font-size:12px;padding:2px 4px}
-#taskDesk .captureInset .cloudBar strong{font-size:12px}
-.captureInset :deep(.cloudViews),.captureInset :deep(.cloudCut),.captureInset :deep(.cloudNotice),.captureInset :deep(.cloudBar span){display:none}
 .captureResults{display:grid;grid-template-columns:1fr auto;gap:9px;margin:12px 0 4px;padding-top:12px;border-top:1px solid var(--edge)}
 .captureResults dd{margin:0;text-align:right}
 .captureResults a{color:var(--brand)}
 .captureResults .captureNote{grid-column:1/-1;color:var(--muted);text-align:left;line-height:1.5}
-@media(max-height:800px){
-  #taskDesk :is(.captureTask,.captureMotion){padding-block:12px}
-  #taskDesk .taskMetrics{padding:9px 12px;row-gap:6px}
-  #taskDesk :deep(.motionKeys button){height:39px}
-  #taskDesk :deep(.motionRates){margin-block:5px 9px}
-}
-@media(max-width:700px){#taskDesk{height:auto}}
 </style>

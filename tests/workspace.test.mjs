@@ -7,6 +7,16 @@ import {draftKey, readDraft, planPatrol, patrolTracker, manualStep} from '../fro
 const map={width:28,height:28,resolution:.1,origin:[0,0],pixels:new Uint8Array(28*28).fill(254),version:'v1'}
 const point=(x,y,a=null,action='arrive')=>({i:x+y*map.width,a,action})
 
+test('capture has two work pages, historical maps stay under data and old bookmarks still open',()=>{
+  for(const env of ['real','sim']) {
+    const query={replay:'latest',env}
+    for(const [suffix,active] of Object.entries({'':'replay','/my-map':'replay','/live':'collect',
+      '/onboard':'collect','/offline/recording':'collect','/plan/office':'map'})){
+      assert.deepEqual(workspaceRoute({name:'data',query,hash:'#map'+suffix}),{env,page:'map',active})
+    }
+  }
+})
+
 test('all four destinations keep the active environment, including site rehearsals',()=>{
   for(const env of ['real','sim'])for(const site of [false,true]){
     const links=workspaceLinks(env,false,'office',site)

@@ -171,8 +171,8 @@ class Adapter:
                 self.snapshots[digest] = data
                 if len(self.snapshots)>4:
                     del self.snapshots[next(iter(self.snapshots))]
-                state['preview'] = dict(sha=digest, size=len(data), block=BLOCK,
-                                        encoding=profile_as2.PREVIEW_CODEC, points=profile_as2.preview_count(data))
+                state['preview'] = dict(size=len(data), block=BLOCK,
+                                        **profile_as2.preview_meta(self.job, digest, data))
         else:
             self.snapshots.clear()
             self.sending = None

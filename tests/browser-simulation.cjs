@@ -158,12 +158,13 @@ offlineBrowser({
   let frame=0
   await p.route(base+'/api/state',route=>route.fulfill({json:{
     active:true,run:'test',revision:1,frame:++frame,t:frame/10,truth:[0,0,0],phase:'ready',
-    scan:[],walls:[],cloud:[[0,0]],local:{},global:{},
+    pose:[0,0,0],scan:Array(180).fill(2),walls:[],cloud:[[0,0]],local:{},global:{},
   }}))
   await p.click('.simTabs a[href="/simulation"]')
   await p.setViewportSize({width:1360,height:840})
   await p.click('#capture')
   await p.click('.rail [data-page=map]')
+  await p.waitForResponse(r=>r.url().endsWith('/api/state'))
   await p.waitForResponse(r=>r.url().endsWith('/api/state'))
   await p.waitForResponse(r=>r.url().endsWith('/api/state'))
   await p.click('#capture')
@@ -175,6 +176,30 @@ offlineBrowser({
   assert.ok(samples.every(f=>f.motion&&!('local' in f)&&!('global' in f)&&!('cloud' in f)))
   await p.click('#recent')
   await p.locator('#leave').waitFor()
+  if(process.argv.includes('--isolated-store')){
+    const key=writes[0].id
+    await p.route(base+'/sensors/maps/action',r=>{
+      const {op,mode}=r.request().postDataJSON()
+      return op==='save'||op==='start'&&mode==='offline'?r.continue():r.fallback()
+    })
+    await p.goto(base+'/simulation#capture')
+    await p.locator('#surveyTools').waitFor()
+    assert.deepEqual(await p.locator('.captureTabs a').allTextContents(),['实时采集','离线建图'])
+    await p.click('.captureTabs [data-mode=offline]')
+    await p.locator('#mapBag option[value="'+key+'"]').waitFor({state:'attached'})
+    await p.selectOption('#mapBag',key)
+    assert.equal(await p.inputValue('#mapResolution'),'0.1')
+    assert.equal(await p.locator('.motionPad,#device-link').count(),0)
+    await p.click('#mapStart')
+    await p.click('#mapSave:enabled')
+    await p.locator('#mapTitle').filter({hasText:'建图完成'}).waitFor()
+    assert.equal(await p.innerText('#mapStart'),'重新建图')
+    await p.click('#mapPlan:enabled')
+    await p.locator('#routePlanner #scale').waitFor()
+    await p.click('#backMap')
+    await p.locator('#mapChoice').waitFor()
+    assert.equal(await p.locator('.captureTabs').count(),0)
+  }
   // A field-map rehearsal is a real archive of the planar controller, not
   // Nav2 feedback. It must retain the exact map fingerprint on every sample.
   writes.length=0

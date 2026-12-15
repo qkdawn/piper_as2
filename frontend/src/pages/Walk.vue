@@ -4,6 +4,7 @@ import {useEventListener, useResizeObserver} from '@vueuse/core'
 import {body, angle, headings, create} from '../services/planner.js'
 import {actions, draftKey, readDraft, manualStep, maxGoals, patrolTracker, planPatrol} from '../services/patrol.js'
 import {useTeleop} from '../composables/useTeleop'
+import CaptureMotion from '../sensors/CaptureMotion.vue'
 import MotionPad from '../components/MotionPad.vue'
 import SimulationRecorder from '../components/SimulationRecorder.vue'
 import css from '../styles/planner.css?inline'
@@ -14,6 +15,7 @@ const bench=inject('bench',null)
 const simulated=computed(()=>bench?.env==='sim')
 const config=inject('config',null)
 const profiles=config?.speeds
+const liveManual=shallowRef(false)
 const canArchive=computed(()=>simulated.value && bench && config?.entry!=='sensors' && /^[a-f0-9]{64}$/.test(map.version))
 const recorder=useTemplateRef('recorder'), sample=shallowRef({})
 let elapsed=0,frameId=0,manualAt=0
@@ -63,7 +65,7 @@ const motion=computed(()=>{
   return label+" · "+ui.state.distance.toFixed(2)+" m";
 });
 watch(()=>ui.pad,rebuild)
-watch(simulated,()=>{if(p){drag=null;plan()}})
+watch(simulated,()=>{liveManual.value=false;if(p){drag=null;plan()}})
 watch(()=>ui.inflate,()=>{paintGrid();draw()})
 watch(()=>[ui.shape,ui.full,ui.compare],draw)
 
@@ -365,7 +367,7 @@ function draw(){
   ctx.fillStyle="white";ctx.fillRect(20,H-19,.25*s/r,2);ctx.font="12px sans-serif";ctx.textAlign="left";ctx.fillText("25 cm",20,H-25);
 }
 function startDrag(e){
-  if(!view||ui.manual||!e.isPrimary||e.button!==0)return;
+  if(!view||ui.manual||liveManual.value||!e.isPrimary||e.button!==0)return;
   const {ox,oy,s}=view, i=p.cell(Math.floor((e.offsetX-ox)/s),Math.floor((oy-e.offsetY)/s));
   if(i<0)return;
   pause();
@@ -508,12 +510,20 @@ function drawAS2(ctx, pixelsPerMetre, state, path){
             <canvas ref="surface" @pointerdown="startDrag" @pointermove="moveDrag"
               @pointercancel="cancelDrag" @pointerup="finishDrag" title="点击选点，拖动设置朝向" id="map" aria-label="真实栅格地图，点击设置位置，拖动指定朝向"></canvas>
             <div id="replay" v-if="ui.compare">{{ comparison }}</div>
-            <div id="mapHint">{{ ui.manual?'接管中 · 仅在已验证栅格内移动':ui.playing?'正在'+(simulated?'预演':'预览')+' · 空格暂停':'点击设置位置，拖动指定朝向' }}</div>
+            <div id="mapHint">{{ liveManual?'真机遥控 · 地图未接入实时定位':ui.manual?'接管中 · 仅在已验证栅格内移动':ui.playing?'正在'+(simulated?'预演':'预览')+' · 空格暂停':'点击设置位置，拖动指定朝向' }}</div>
           </div>
           <div class="legend" :class="{plain:!ui.inflate}"><span>障碍物</span><span>未知区域</span><span>膨胀区</span><span>可通行</span><span>规划路径</span></div>
         </article>
         <aside>
-          <article v-if="!ui.manual">
+          <article v-if="liveManual&&!simulated">
+            <div class="bar"><h2>人工接管</h2><span class="tag">真机</span></div>
+            <div class="content">
+              <p>路径预览已暂停。遥控直接作用于真机，地图不显示实时位置。</p>
+              <CaptureMotion/>
+              <button id="returnTask" @click="liveManual=false">锁定并返回规划</button>
+            </div>
+          </article>
+          <article v-else-if="!ui.manual">
             <div class="bar"><h2>路径规划</h2><span class="tag">{{ simulated?'本地平面仿真':'真机 · 离线规划' }}</span></div>
             <div class="content">
               <div class="row taskType">
@@ -561,12 +571,12 @@ function drawAS2(ctx, pixelsPerMetre, state, path){
             <div class="bar"><h2>人工接管</h2><span class="tag">本地平面仿真</span></div>
             <div class="content">
               <p>从最近通过的栅格接管。返回时从当前位置重新规划剩余站点。</p>
-              <MotionPad :sim="controls" v-model:speed="ui.speed" @stop="controls.clear()"/>
+              <MotionPad :sim="controls"/>
               <output role="status">{{ ui.failure || locationOf(ui.manual) }}</output>
               <button id="returnTask" @click="rejoin">返回任务并重新规划</button>
             </div>
           </article>
-          <article>
+          <article v-if="!liveManual">
             <div class="bar"><h2>{{ simulated?'任务预演':'路径预览' }} · {{ progress }} / {{ goals.length }} 站</h2><output id="motion" v-text="motion"></output></div>
             <div class="content" v-if="!ui.manual">
               <label for="step">位姿 <output id="pose" v-text="ui.pose"></output></label>
@@ -574,6 +584,7 @@ function drawAS2(ctx, pixelsPerMetre, state, path){
               <div class="row">
                 <button id="stop" :disabled="!ui.state&&!ui.returning" @click="plan()">回到起点</button>
                 <button v-if="simulated" id="takeover" :disabled="!count||ui.state?.done||!!ui.state?.wait" @click="takeover">人工接管</button>
+                <button v-else-if="bench&&config.entry!=='sensors'" id="manualControl" @click="pause();drag=null;liveManual=true">人工接管</button>
                 <button id="go" :disabled="count<2" @click="play">{{ button }}</button>
               </div>
               <p v-if="ui.returning&&!ui.state&&count" role="status">已重新规划剩余 {{ goals.length-progress }} 站，请核对路径。</p>

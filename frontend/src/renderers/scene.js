@@ -25,16 +25,16 @@ export function stage(dom, {fov=48, near=.02, far=240, pixels=1.7, bg}){
   if(bg!=null)renderer.setClearColor(bg)
   dom.prepend(canvas)
   camera.up.set(0,0,1)
-  function draw(position){
+  function draw(position,lens=camera){
     if(!canvas.parentElement)return
     const {clientWidth:w,clientHeight:h}=canvas.parentElement
     if(!w||!h)return
     const scale=renderer.getPixelRatio()
     if(canvas.width!==Math.floor(w*scale)||canvas.height!==Math.floor(h*scale))renderer.setSize(w,h,false)
-    camera.aspect=w/h
-    camera.updateProjectionMatrix()
+    if(lens.isPerspectiveCamera)lens.aspect=w/h
+    lens.updateProjectionMatrix()
     position?.()
-    renderer.render(scene,camera)
+    renderer.render(scene,lens)
   }
   let observer, frame
   function onResize(redraw, extra) {
@@ -74,7 +74,7 @@ export function groundGrid(scene,size,steps,major,minor,z=0){
 }
 
 // Orbit in the AS2 frame (+Z up). Page-specific framing stays with the view.
-export function orbit(surface,draw,{home,tilt,range,step=.009,vertical=step,hover,pan,rotated}){
+export function orbit(surface,draw,{home,tilt,range,step=.009,vertical=step,hover,pan,panOnly,rotated}){
   const [azimuth,elevation,radius]=home
   const state={
     azimuth,elevation,radius,
@@ -86,7 +86,7 @@ export function orbit(surface,draw,{home,tilt,range,step=.009,vertical=step,hove
     }
   }
   dragView(surface,(dx,dy,e)=>{
-    if(pan&&(e.shiftKey||e.buttons===2))pan(dx,dy)
+    if(pan&&(e.shiftKey||e.buttons===2||panOnly?.()))pan(dx,dy)
     else{
       state.azimuth-=dx*step
       state.elevation=T.MathUtils.clamp(state.elevation+dy*vertical,...tilt)
@@ -148,11 +148,17 @@ export function pointLayer(scene,size,heightColor){
   }
 }
 
-export function lidar(host,{cumulative=false}={}){
+export function lidar(host,{cumulative=false,capture}={}){
   const {dom,scene,camera,renderer,draw,onResize,dispose}=stage(host,{bg:0x101d2f})
   const grid=groundGrid(scene,24,24,0x446281,0x233950,-.31)
   const axes=new T.AxesHelper(.45)
   scene.add(axes)
+  const top=capture?new T.OrthographicCamera():null
+  if(capture){
+    // Layer zero contains the returns, regardless of the preview encoding.
+    grid.layers.set(1)
+    axes.layers.set(1)
+  }
   function tint(c,z){
     if(layout?.cameraInit){
       // Match the preview legend (orange below, violet above) across the
@@ -172,16 +178,32 @@ export function lidar(host,{cumulative=false}={}){
     dom.addEventListener('wheel',manual,{passive:true})
   }
   const controls=orbit(dom,view,{home:[-1.08,.58,4.2],tilt:[-1.5,1.55],range:[.4,95],
+    panOnly:()=>capture?.flat,
     pan(dx,dy){
       if(inside)return
+      if(capture)capture.follow=false
+      const lens=capture?.flat?top:camera
       const k=controls.radius/dom.clientHeight
-      focus.addScaledVector(new T.Vector3().setFromMatrixColumn(camera.matrix,0),-k*dx)
-      focus.addScaledVector(new T.Vector3().setFromMatrixColumn(camera.matrix,1),k*dy)
+      focus.addScaledVector(new T.Vector3().setFromMatrixColumn(lens.matrix,0),-k*dx)
+      focus.addScaledVector(new T.Vector3().setFromMatrixColumn(lens.matrix,1),k*dy)
     }
   })
   function view(){
+    const lens=capture?.flat?top:camera
+    if(capture){
+      if(capture.follow&&capture.track.length)focus.fromArray(capture.track.at(-1))
+      lens.layers.disableAll()
+      if(capture.cloud)lens.layers.enable(0)
+      if(capture.grid)lens.layers.enable(1)
+    }
     grid.visible=axes.visible=!inside
-    if(inside){
+    if(lens===top){
+      top.top=controls.radius/2
+      top.bottom=-top.top
+      top.right=top.top*dom.clientWidth/Math.max(1,dom.clientHeight)
+      top.left=-top.right
+      top.position.set(focus.x,focus.y,focus.z+100)
+    }else if(inside){
       camera.near=.12
       controls.radius=T.MathUtils.clamp(controls.radius,1,7.2)
       camera.fov=T.MathUtils.radToDeg(2*Math.atan(controls.radius/5.5))
@@ -193,7 +215,8 @@ export function lidar(host,{cumulative=false}={}){
       camera.position.copy(controls.offset()).add(focus)
       camera.lookAt(focus)
     }
-    draw()
+    draw(null,lens)
+    capture?.project(lens,dom.clientWidth,dom.clientHeight)
   }
   function clip(z){
     renderer.clippingPlanes=z==null?[]:[new T.Plane(new T.Vector3(0,0,-1),z)]
@@ -203,6 +226,10 @@ export function lidar(host,{cumulative=false}={}){
     if(!autoFit||!layout)return view()
     const aspect=dom.clientWidth/Math.max(1,dom.clientHeight)
     const pose=exteriorView(layout,cutZ(),aspect)
+    if(capture?.flat){
+      const {hi,lo}=layout
+      pose.orbit[2]=Math.max(1,(hi[0]-lo[0])/Math.max(.1,aspect),hi[1]-lo[1])*1.12
+    }
     focus.fromArray(pose.focus)
     controls.reset(pose.orbit)
   }
@@ -231,7 +258,7 @@ export function lidar(host,{cumulative=false}={}){
   view()
   const viewer={zoom(factor){autoFit=false;controls.zoom(factor)},reset,dispose}
   if(cumulative)return {
-    ...viewer,bounds,inside:enter,
+    ...viewer,bounds,inside:enter,refresh:frame,
     get interior(){return inside},
     get cutZ(){return cutZ()},
     get autoCut(){return layout?.cut??null},
