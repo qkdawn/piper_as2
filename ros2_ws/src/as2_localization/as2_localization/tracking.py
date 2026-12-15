@@ -1,5 +1,8 @@
 """Nav2 configuration for the isolated planar MuJoCo plant."""
 from copy import deepcopy
+import os
+from pathlib import Path
+
 from .arena import RADIUS
 from .runtime import LYRICAL
 
@@ -53,3 +56,50 @@ def configure(programs, params):
                  resolution=.05, rolling_window=True, width=5, height=5,
                  plugins=["obstacle_layer", "inflation_layer"], **deepcopy(common))
     params["local_costmap"] = {"local_costmap":{"ros__parameters":local}}
+    if LYRICAL:
+        configure_lyrical(programs, params)
+
+
+def configure_lyrical(programs, params):
+    share = Path(os.environ["CONDA_PREFIX"]) / "share"
+    lattice = share / "nav2_smac_planner/sample_primitives/5cm_resolution/0.5m_turning_radius/omni/output.json"
+    params["planner_server"]["ros__parameters"]["GridBased"] = dict(
+        plugin="nav2_smac_planner::SmacPlannerLattice", allow_unknown=False,
+        tolerance=.12, lattice_filepath=str(lattice))
+    params["controller_server"]["ros__parameters"]["FollowPath"] = dict(
+        plugin="nav2_mppi_controller::MPPIController", motion_model="omni",
+        omni=dict(plugin="mppi::OmniMotionModel"), model_dt=.1, time_steps=24, batch_size=500,
+        publish_optimal_trajectory=True,
+        vx_max=.5, vy_max=.5, wz_max=1.4, vy_std=.3, transform_tolerance=.5,
+        critics=["ConstraintCritic", "CostCritic", "GoalCritic", "GoalAngleCritic",
+                 "PathAlignCritic", "PathFollowCritic", "PathAngleCritic"])
+
+    def add(package, name, **settings):
+        programs.insert(-1, (package, name))
+        params["lifecycle_manager"]["ros__parameters"]["node_names"].append(name)
+        params[name] = {"ros__parameters": dict(use_sim_time=True, **settings)}
+
+    # The smoother defaults clamp lateral acceleration to zero, even with vy enabled.
+    add("nav2_velocity_smoother", "velocity_smoother", smoothing_frequency=10., velocity_timeout=.5,
+        max_velocity=[.55, .55, 1.5], min_velocity=[-.55, -.55, -1.5],
+        max_accel=[1.5, 1.5, 2.5], max_decel=[-1.5, -1.5, -2.5])
+    add("nav2_collision_monitor", "collision_monitor", base_frame_id="base_footprint", odom_frame_id="odom",
+        cmd_vel_in_topic="cmd_vel_smoothed", cmd_vel_out_topic="cmd_vel", transform_tolerance=.5,
+        source_timeout=1., observation_sources=["scan"], scan=dict(type="scan", topic="scan"),
+        polygons=["CheckBase"], CheckBase=dict(type="circle", radius=.56, action_type="stop",
+                                               min_points=2, visualize=False))
+    add("nav2_behaviors", "behavior_server", robot_base_frame="base_footprint")
+    add("nav2_route", "route_server", base_frame="base_footprint",
+        edge_cost_functions=["DistanceScorer"], DistanceScorer=dict(plugin="nav2_route::DistanceScorer"))
+    add("nav2_bt_navigator", "bt_navigator", robot_base_frame="base_footprint",
+        transform_tolerance=.5, default_cancel_timeout=500, navigators=["navigate_to_pose"],
+        navigate_to_pose=dict(plugin="nav2_bt_navigator::NavigateToPoseNavigator"),
+        default_nav_to_pose_bt_xml=str(share / "nav2_bt_navigator/behavior_trees/navigate_w_replanning_time.xml"))
+    add("nav2_waypoint_follower", "waypoint_follower", stop_on_failure=True,
+        waypoint_task_executor_plugin="wait_at_waypoint",
+        wait_at_waypoint=dict(plugin="nav2_waypoint_follower::WaitAtWaypoint",
+                              enabled=True, waypoint_pause_duration=250))
+    # Only the monitor publishes the final velocity consumed by the synthetic plant.
+    for i, (package, name) in enumerate(programs):
+        if name in ("controller_server", "behavior_server", "velocity_smoother"):
+            programs[i] = (package, name, "-r", "cmd_vel:=cmd_vel_nav")

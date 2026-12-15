@@ -39,6 +39,7 @@ canvas{display:block;width:100%;height:100%;touch-action:none;position:absolute;
 #view:has(#three) #empty{color:var(--muted)}
 .stageBadge{position:absolute;left:16px;top:15px;display:flex;align-items:center;gap:12px;pointer-events:none;padding:8px 12px;border-radius:7px;color:var(--ink);background:#fffffff0;box-shadow:0 2px 7px #233c5814}
 .stageBadge b{font-weight:600}
+.stageBadge small{padding-left:10px;border-left:1px solid var(--edge)}
 #source{font-size:12px;color:var(--muted)}
 #source:before{content:"";display:inline-block;border-radius:50%;width:7px;height:7px;margin-right:6px;background:#8b9db4}
 #source[data-live=true]:before{background:#0caf84}
@@ -89,6 +90,28 @@ canvas{display:block;width:100%;height:100%;touch-action:none;position:absolute;
 #brake{color:#bb383d;background:#fff7f7;border-color:#f4cecf}
 #brake i{width:8px;height:8px;background:currentColor;border-radius:2px}
 #launch{margin-top:10px;width:100%;height:39px}
+.task .taskModes button{height:27px;padding:0 8px}
+.taskModes button[aria-pressed=true]:disabled{opacity:1}
+.patrolEditor,.patrolEditor button{font-size:12px}
+.patrolTools,#patrolList li{display:flex;align-items:center;gap:4px}
+.patrolTools{margin:1px 0 5px}
+#patrolProgress{margin-right:auto;font-weight:600}
+.patrolEditor button{color:var(--muted);border:0;background:none;border-radius:5px;padding:4px 5px}
+#patrolExample{color:var(--brand)}
+#patrolList{padding:0;margin:0;list-style:none;max-height:clamp(102px,15vh,170px);overflow-y:auto;scrollbar-width:thin}
+#patrolList:not(:empty){min-height:68px}
+#patrolList li{height:34px;padding:0 3px;border-radius:6px}
+#patrolList li[aria-current=step]{background:#edf4ff}
+.stopNumber{display:grid;place-items:center;width:21px;height:21px;border-radius:50%;background:#fff1d5;color:#884705;font-weight:600}
+[aria-current=step] .stopNumber{background:#ffbe54;color:#553002}
+.visited .stopNumber{background:#d9f7ee;color:#07664f}
+.stopPosition{margin-left:3px;white-space:nowrap}
+.stopYaw{margin-left:auto;width:36px;text-align:right;color:var(--muted)}
+#patrolList button{width:25px;padding:4px}
+#patrolList .remove-stop:enabled:hover,#patrolClear:enabled:hover{background:#fff1f2;color:#b72b39}
+#patrolList button:disabled{opacity:.3}
+.patrolEmpty{display:grid;place-items:center;height:68px;background:#f5f8fc;color:var(--muted);border-radius:6px}
+#navForm:has(.patrolEditor) .meta{margin:5px 0 10px}
 .fields label{font-size:12px;display:grid;gap:5px;color:var(--muted);width:78px}
 .fields label:first-child{flex:1}
 .fields :is(input,select){width:100%;font-size:14px;color:var(--ink);padding:8px}
@@ -124,6 +147,7 @@ button.primary:hover:enabled{color:white;background:#174aba}
   #cursor{display:none}
 }
 @container lab (max-width:810px){
+  .stageBadge small{display:none}
   .simModes .simTabs :is(a,button){padding:0 9px}
   .simModes .simTabs svg{display:none}
   #angles{grid-template-columns:1fr}

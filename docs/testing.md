@@ -37,9 +37,9 @@ python script/verify-offline.py --browser --ros
 
 按需选择一条命令。每种模式均先执行 Vite 生产构建，再运行 Python 和 Node 测试。测试在项目的 `.cache` 下使用临时资源目录，正常结束后自动清理。请为录制和导入测试预留至少 1 GiB 余量。
 
-- `--browser` 在临时回环端口启动服务。准备本地回放样本、仿真模型和[导航演示数据](simulation-navigation.md)。回放目录 `.cache/ros-lab/runtime/arena/` 需包含同一张地图的 `seed.json`、`demo.json`、`room.yaml` 和 `room.pgm`。非默认 Chrome 路径可用 `$env:CHROME_PATH` 指定。需要截图时设置 `$env:AS2_TEST_SCREENSHOTS = '1'`，输出目录见终端。
+- `--browser` 在临时回环端口启动服务。准备本地回放样本和仿真模型。导航页读取 `.cache/ros-lab/lyrical/runtime/arena/`，有[同一张地图的实录](simulation-navigation.md)时还会复查回放。非默认 Chrome 路径可用 `$env:CHROME_PATH` 指定。需要截图时设置 `$env:AS2_TEST_SCREENSHOTS = '1'`，输出目录见终端。
 - `--ros` 在 WSL 内检查环境、编译、复核 CDR、建图并定位。运行会刷新 `.cache/ros-lab/runtime` 的派生结果，避免同时从网页请求规划。
-- 两者组合会额外运行仿真导航。下列短录包用于数据质量和回放复查，ROS 复核也会读取它们。
+- 两者组合会额外运行 Lyrical 单点导航与双站巡检。缺少匹配实录时会先重新建图和录制。下列短录包用于数据质量和回放复查，ROS 复核也会读取它们。
 
 ```powershell
 $py = '.\.venv-dds310\Scripts\python.exe'

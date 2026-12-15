@@ -21,11 +21,10 @@ def python(env, *args):
 
 
 def browser_tests(run_navigation):
+    from lab.mission import MISSION, MissionRunner
     from tests.as2_fixture import isolated_dashboard, running
-    demo = ROOT/".cache/ros-lab/runtime/arena/demo.json"
-    if run_navigation and not demo.is_file():
-        subprocess.run(["wsl.exe", "-d", ROS_DISTRO, "--exec", "bash", "ros2_ws/run-offline.sh",
-                        "mission", "--demo", "--rebuild"], cwd=ROOT, stdout=subprocess.DEVNULL,
+    if run_navigation and not MissionRunner().replay_available:
+        subprocess.run([*MISSION, "--demo", "--rebuild"], cwd=ROOT, stdout=subprocess.DEVNULL,
                        check=True, timeout=300)
     with running(isolated_dashboard()) as server:
         port = str(server.server_port)

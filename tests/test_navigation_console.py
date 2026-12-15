@@ -1,7 +1,10 @@
+import hashlib
 import json
+import math
 import re
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
@@ -26,6 +29,8 @@ class NavigationTests(LoopbackCase):
 
     def test_navigation_page_serves_built_module_without_starting_mission(self):
         server = self.serve(Console(0))
+        self.assertEqual(server.navigation.work.relative_to(Path(__file__).resolve().parents[1]),
+                         Path(".cache/ros-lab/lyrical/runtime/arena"))
         for url in ("/", "/navigation"):
             html = self.request(url).decode()
             entry = re.search(r'<script type="module"[^>]* src="(/assets/[^"]+\.js)"', html)
@@ -55,14 +60,17 @@ class NavigationTests(LoopbackCase):
     def test_early_exit_releases_pipes_and_allows_manual_restart(self):
         with TemporaryDirectory() as folder, patch("lab.mission.launch") as start:
             runner = MissionRunner(Path(folder))
+            self.assertFalse(runner.snapshot()["replay_available"])
             start.return_value = failed = launch([sys.executable, "-c", "exit(1)"])
             runner.start(False)
+            self.assertEqual(start.call_args.args[0][-2:], ["--lyrical", "mission"])
             runner.reader.join(5)
             self.assertEqual(runner.health()["status"], "failed")
             self.assertTrue(failed.stdin.closed and failed.stdout.closed)
             start.return_value = child = launch([sys.executable, "-c", "import sys; sys.stdin.read()"])
             try:
-                runner.start(False)
+                runner.start(True)
+                self.assertEqual(start.call_args.args[0][-3:], ["--lyrical", "mission", "--rebuild"])
                 self.assertTrue(runner.health()["running"])
                 with self.assertRaises(ValueError):
                     runner.start(False)
@@ -72,6 +80,63 @@ class NavigationTests(LoopbackCase):
             self.assertIsNone(runner.worker)
             with self.assertRaises(ValueError):
                 runner.start(False)
+
+    def test_replay_availability_tracks_the_current_map(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder)
+            (path/"room.yaml").write_bytes(b"map")
+            (path/"room.pgm").write_bytes(b"cells")
+            demo = dict(id=hashlib.sha256(b"mapcells").hexdigest(), frames=[{"phase": "ready"}])
+            (path/"demo.json").write_text(json.dumps(demo), encoding="utf8")
+            runner = MissionRunner(path)
+            self.assertTrue(runner.snapshot()["replay_available"])
+            (path/"room.pgm").write_bytes(b"updated")
+            runner.load()
+            self.assertFalse(runner.snapshot()["replay_available"])
+
+    def test_patrol_validates_the_entire_route_before_preview(self):
+        runner = self.serve(Console(0)).navigation
+        runner.frame = dict(phase="ready", map=dict(w=4, h=1, x=0, y=0, res=1, cells="ABj/ZA=="))
+        runner.run, runner.watch = "current", "old"
+        first = dict(x=.5, y=.5, yaw=-90)
+        last = dict(x=1.5, y=.5, yaw=180)
+
+        def patrol(points, **overrides):
+            data = dict(op="patrol", waypoints=points, run="current", revision=0, sent_ms=time.time()*1000)
+            data.update(overrides)
+            return data
+
+        with patch.object(runner, "worker", Mock()) as worker:
+            for invalid in ([], [first], [first]*17, [first, []], [first, dict(x=1, y=.5)]):
+                self.request("/api/control", patrol(invalid), expected=409)
+            for bad in (dict(x=2.5), dict(x=3.5), dict(x=4.5), dict(y=-.1), dict(yaw=181),
+                        dict(x=True), dict(y="0"), dict(yaw=float("nan"))):
+                error = self.request("/api/control", patrol([first, {**last, **bad}]), expected=409)
+                self.assertIn("第 2 个巡检点", error["error"])
+            for stale in (dict(run="old"), dict(sent_ms=0), dict(revision=1)):
+                self.request("/api/control", patrol([first, last], **stale), expected=409)
+            runner.frame["phase"] = "running"
+            self.request("/api/control", patrol([first, last]), expected=409)
+            self.assertEqual((runner.revision, runner.watch), (0, "old"))
+            worker.stdin.write.assert_not_called()
+
+            runner.frame["phase"] = "paused"
+            request = patrol([first, last]*8)
+            with ThreadPoolExecutor(2) as clients:
+                attempts = [clients.submit(self.http, "/api/control", request) for _ in range(2)]
+                replies = dict(attempt.result() for attempt in attempts)
+            self.assertEqual(replies.get(200), {"revision": 1})
+            self.assertIn(409, replies)
+            self.assertIsNone(runner.watch)
+            self.request("/api/state", **{"X-Simulation-Watch": "old"})
+            worker.stdin.write.assert_called_once()
+            poses = [[.5, .5, -math.pi/2], [1.5, .5, math.pi]]*8
+            self.assertEqual(json.loads(worker.stdin.write.call_args.args[0]), {"op": "patrol", "waypoints": poses})
+            runner.frame.update(phase="preview", waypoints=poses, waypoint_index=0, completed=0, route_ids=[1, 2])
+            self.assertEqual(self.request("/api/state")["waypoints"], poses)
+            reply = self.request("/api/control", dict(op="go", run="current", revision=1, sent_ms=time.time()*1000))
+            self.assertTrue(reply["watch"])
+            self.assertEqual(json.loads(worker.stdin.write.call_args.args[0]), {"op": "go"})
 
     def test_manual_takeover_is_local_and_versioned(self):
         with TemporaryDirectory() as folder:

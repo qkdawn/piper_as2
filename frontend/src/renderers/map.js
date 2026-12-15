@@ -23,7 +23,7 @@ function raster(g,style){
 
 export function chart(canvas,ui,options,select,obstacle){
   const ctx=canvas.getContext('2d')
-  let state,target,drag,scale=1,ox=0,oy=0,zoom=1,panX=0,panY=0
+  let state,target,stops=[],editable=false,drag,scale=1,ox=0,oy=0,zoom=1,panX=0,panY=0
   const pixel=([x,y])=>[ox+scale*x,oy-scale*y]
   const meter=([x,y])=>[(x-ox)/scale,(oy-y)/scale]
   const pos=e=>{const r=canvas.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top]}
@@ -56,6 +56,19 @@ export function chart(canvas,ui,options,select,obstacle){
       ctx.font='11px "Segoe UI","Microsoft YaHei",sans-serif'
       ctx.fillStyle=color;ctx.fillText(t,x,y)
     }
+    function station(point,i){
+      const [x,y]=pixel(point),r=mini?7:11,a=point[2]
+      const done=i<s.completed,active=!done&&i===s.waypoint_index
+      const color=done?'#54edc4':active?'#ffbe54':'#ffdf9e'
+      line([[x,y],[x+(r+8)*Math.cos(a),y-(r+8)*Math.sin(a)]],color,3)
+      if(active)dot([x,y],r+4,'#ffbe5433',color,1)
+      dot([x,y],r,color,'#14293e',1.6)
+      ctx.save()
+      ctx.fillStyle='#122a40';ctx.textAlign='center';ctx.textBaseline='middle'
+      ctx.font=mini?'700 9px "Segoe UI"':'700 12px "Segoe UI"'
+      ctx.fillText(String(i+1),x,y)
+      ctx.restore()
+    }
     function layer(grid,name){
       if(!grid)return
       ctx.save();ctx.imageSmoothingEnabled=false
@@ -81,7 +94,7 @@ export function chart(canvas,ui,options,select,obstacle){
       const y=oy-i*gap*scale
       line([[0,y],[w,y]],(i*gap)%1===0?'#a8c9e322':'#a8c9e311',1)
     }
-    if(!p)return
+    if(!p){stops.forEach(station);return}
     if(s.crate){
       const [x,y]=pixel(s.crate),r=scale*.34
       ctx.fillStyle='#ef8558';ctx.fillRect(x-r,y-r,2*r,2*r)
@@ -108,7 +121,8 @@ export function chart(canvas,ui,options,select,obstacle){
     line(path,'#071f4aa6',7);line(path,'#70a6ff',3.5)
     path?.forEach((v,i)=>{if(i%25===0)dot(v,2.2,'#dbeaff')})
     if(options.showTrail)line(s.trail?.map(pixel),'#48e4ff',3,[6,4])
-    const goal=drag?.start&&ui.tool==='pick'&&!drag.pan?drag.goal:target
+    stops.forEach(station)
+    const goal=drag?.start&&ui.tool==='pick'&&!drag.pan?drag.goal:stops.length?null:target
     if(goal){
       const [x,y]=pixel(goal)
       dot([x,y],11,'#ffb24633','#ffc564',2);dot([x,y],4,'#ffd176')
@@ -140,7 +154,8 @@ export function chart(canvas,ui,options,select,obstacle){
     if(!state?.map)return
     canvas.setPointerCapture(e.pointerId)
     const start=pos(e),pt=meter(start)
-    drag={start,px:panX,py:panY,goal:[...pt,target?.[2]||0],pan:ui.tool==='pan'||e.button===2||e.shiftKey}
+    drag={start,px:panX,py:panY,goal:[...pt,ui.patrol?0:target?.[2]||0],
+      pan:ui.tool==='pan'||ui.tool==='pick'&&!editable||e.button===2||e.shiftKey}
   }
   canvas.oncontextmenu=e=>e.preventDefault()
   canvas.onpointermove=e=>{
@@ -167,5 +182,7 @@ export function chart(canvas,ui,options,select,obstacle){
   observer.observe(canvas)
   watch(options,draw)
   onScopeDispose(()=>{observer.disconnect();cache.clear()})
-  return {fit,magnify,update(s,goal){state=s;target=goal;draw()}}
+  return {fit,magnify,update(s,goal,waypoints,canPick){
+    state=s;target=goal;stops=waypoints;editable=canPick;draw()
+  }}
 }

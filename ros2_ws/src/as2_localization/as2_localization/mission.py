@@ -27,6 +27,9 @@ from .geometry import planar
 from .runtime import LYRICAL, isolated_ros, services
 from .tracking import configure
 
+if LYRICAL:
+    from .patrol import Navigator
+
 ZERO = (0., 0., 0.)
 SCENE = hashlib.sha256(scene().encode()).hexdigest()
 
@@ -74,6 +77,10 @@ class Mission(Trial):
         self.iteration = 0
         self.pending = None
         self.follow = self.follow_handle = self.done = None
+        self.cancel_sent = False
+        self.navigator = None
+        self.waypoints, self.route_ids, self.completed = [], [], 0
+        self.preview = None
         self.dirty = {}
         self.path_msg = None
         self.phase = "mapping" if mapping else "localizing"
@@ -88,9 +95,13 @@ class Mission(Trial):
         self.latest_ping = 0.
         self.costs = set()
         if not mapping:
-            self.tracker = ActionClient(self, FollowPath, "/follow_path")
+            if LYRICAL:
+                self.navigator = Navigator(self)
+                self.create_subscription(RosPath, "/plan", self.new_plan, 5)
+            else:
+                self.tracker = ActionClient(self, FollowPath, "/follow_path")
+                self.create_subscription(RosPath, "/lookahead_collision_arc", self.arc, 5)
             self.create_subscription(TwistStamped if LYRICAL else Twist, "/cmd_vel", self.command, 10)
-            self.create_subscription(RosPath, "/lookahead_collision_arc", self.arc, 5)
             self.create_subscription(ParticleCloud, "/particle_cloud", self.cloud, qos_profile_sensor_data)
             for key in ("global", "local"):
                 self.create_subscription(OccupancyGrid, f"/{key}_costmap/costmap",
@@ -116,6 +127,10 @@ class Mission(Trial):
 
     def arc(self, msg):
         self.local_xy = [[p.pose.position.x, p.pose.position.y] for p in msg.poses]
+
+    def new_plan(self, msg):
+        if self.phase == "running" and msg.header.frame_id == "map" and msg.poses:
+            self.path_xy = [[p.pose.position.x, p.pose.position.y] for p in msg.poses]
 
     def command(self, msg):
         if self.phase == "running":
@@ -156,11 +171,9 @@ class Mission(Trial):
         self.stamp = stamp
 
     def stop(self, phase, note=""):
-        if self.follow_handle and self.done and not self.done.done():
-            self.follow_handle.cancel_goal_async()
         self.phase, self.note = phase, note
         self.vel, self.received = ZERO, -100
-        self.path_msg = None
+        self.preview = self.path_msg = None
         self.auto = False
         self.local_xy = []
         self.sent = self.result = None
@@ -172,34 +185,52 @@ class Mission(Trial):
         self.path_xy = []
         self.phase_at = self.iteration
         self.pending = self.iteration+6
+        if self.waypoints:
+            self.preview = self.navigator.preview()
 
     def execute(self):
-        if self.path_msg is None or not self.tracker.server_is_ready():
+        if self.path_msg is None or not self.ready():
             self.stop("paused", "路径失效，请重新规划")
             return
-        req = FollowPath.Goal()
-        req.path, req.controller_id, req.goal_checker_id = self.path_msg, "FollowPath", "goal_checker"
-        self.follow = self.tracker.send_goal_async(req)
+        if self.navigator:
+            self.follow = self.navigator.execute()
+        else:
+            req = FollowPath.Goal()
+            req.path, req.controller_id, req.goal_checker_id = self.path_msg, "FollowPath", "goal_checker"
+            self.follow = self.tracker.send_goal_async(req)
         self.phase = "starting"
         self.phase_at = self.iteration
+
+    def ready(self):
+        return self.navigator.ready() if self.navigator else self.tracker.server_is_ready()
+
+    def clear_task(self):
+        self.waypoints, self.route_ids, self.completed = [], [], 0
+        self.goal, self.path_xy, self.replans = None, [], 0
 
     def process(self, cmd):
         op = cmd["op"]
         if op == "ping":
             self.latest_ping = time.monotonic()
         elif op == "drive":
+            if self.phase in ("arrived", "braking"):
+                self.clear_task()
             self.stop("manual")
             self.path_xy = []
             self.gait, self.down = cmd["gait"], cmd["down"]
             self.vel = tuple(cmd["velocity"])
             self.manual_until = time.monotonic() + .42
-        elif op in ("pause", "cancel"):
+        elif op == "cancel":
+            self.clear_task()
+            self.stop("ready")
+        elif op == "pause" and self.phase not in ("arrived", "braking"):
             self.stop("paused" if self.goal else "ready")
-            if op == "cancel":
-                self.goal, self.path_xy, self.phase = None, [], "ready"
-        elif op == "plan" and self.phase in ("ready","preview","arrived","paused","blocked"):
-            self.replans = 0
-            self.request_plan(cmd["goal"])
+        elif (op == "plan" or (op == "patrol" and self.navigator)) and self.phase in (
+                "ready","preview","arrived","paused","blocked"):
+            self.clear_task()
+            if op == "patrol":
+                self.waypoints = cmd["waypoints"]
+            self.request_plan(self.waypoints[0] if self.waypoints else cmd["goal"])
         elif op == "go" and self.phase == "preview":
             # A fresh owner command starts the same watchdog window as a ping.
             self.latest_ping = time.monotonic()
@@ -223,16 +254,16 @@ class Mission(Trial):
     def update(self):
         if self.phase == "localizing":
             if (self.grid and self.tf_pose and self.pose and self.planner.server_is_ready()
-                    and self.tracker.server_is_ready() and len(self.costs)==2 and self.iteration>36):
+                    and self.ready() and len(self.costs)==2 and self.iteration>36):
                 self.phase = "ready"
             elif self.iteration > 320:
                 raise RuntimeError(f"localization failed: map={self.map_count} amcl={self.pose_count} costs={self.costs}")
         elif self.phase == "planning":
             if self.iteration > self.phase_at+100:
                 self.stop("blocked","规划超时")
-            elif self.iteration >= self.pending:
+            elif self.iteration >= self.pending and self.follow is None and (not self.done or self.done.done()):
                 try:
-                    preview = self.path(self.stamp, .12)
+                    preview = next(self.preview) if self.preview else self.path(self.stamp, .12)
                 except ValueError as error:
                     self.stop("blocked", str(error))
                 else:
@@ -244,17 +275,21 @@ class Mission(Trial):
         if self.follow and self.follow.done():
             handle = self.follow.result()
             self.follow = None
-            if self.phase != "starting":
-                if handle.accepted:
-                    handle.cancel_goal_async()
-            elif handle.accepted:
+            if handle.accepted:
                 self.follow_handle, self.done = handle, handle.get_result_async()
-                self.phase, self.received = "running", self.iteration
-            else:
+                self.cancel_sent = False
+                if self.phase == "starting":
+                    self.phase, self.received = "running", self.iteration
+            elif self.phase == "starting":
                 self.stop("blocked", "控制器拒绝跟踪")
         if self.phase == "running":
             if self.done.done():
-                if self.done.result().status == 4:
+                response = self.done.result()
+                if (response.status == 4 and not getattr(response.result, "error_code", 0)
+                        and not (self.waypoints and response.result.missed_waypoints)):
+                    self.completed = len(self.waypoints)
+                    if self.waypoints:
+                        self.goal = self.waypoints[-1]
                     self.stop("braking")
                 else:
                     self.stop("blocked","路径跟踪中断，请重新规划")
@@ -267,6 +302,12 @@ class Mission(Trial):
         if self.phase in ("running","starting","planning") and (
                 not self.pose or any(not 0 <= self.pose.covariance[i]<.12 for i in (0,7,35))):
             self.stop("blocked","定位不确定，请重新定位")
+        if self.phase != "running" and self.done and not self.done.done():
+            if self.navigator and self.navigator.following:
+                self.navigator.stop_station()
+            elif not self.cancel_sent:
+                self.follow_handle.cancel_goal_async()
+                self.cancel_sent = True
 
     def report(self):
         p = self.position()
@@ -281,6 +322,8 @@ class Mission(Trial):
                    path=self.path_xy, arc=self.local_xy, trail=self.history[-600:], cloud=self.particles,
                    crate=self.plant.crate, amcl=self.pose_count, maps=self.map_count, replans=self.replans,
                    contacts=self.plant.contacts, goal=self.goal, cmd=self.vel, walls=WALLS, radius=RADIUS,
+                   waypoints=self.waypoints, completed=self.completed, route_ids=self.route_ids,
+                   waypoint_index=min(self.completed, len(self.waypoints)-1) if self.waypoints else 0,
                    uncertainty=math.sqrt(max(self.pose.covariance[0],self.pose.covariance[7])) if self.pose else None)
         emit(**out, **self.dirty)
         self.dirty = {}
@@ -325,8 +368,8 @@ class Mission(Trial):
             elif self.phase == "running" and self.iteration-self.received < 4:
                 drive = self.vel
             self.advance(drive)
-            fast = self.mapping or self.phase=="localizing" or demo
-            deadline = time.monotonic()+(.032 if fast else DT)
+            fast = self.mapping or self.phase=="localizing" or (demo and not LYRICAL)
+            deadline = time.monotonic()+(.032 if fast else .064 if demo else DT)
             while time.monotonic()<deadline:
                 rclpy.spin_once(self, timeout_sec=.003)
             if not self.mapping:

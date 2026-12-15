@@ -14,7 +14,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from runtime_config import ROOT, ROS_DISTRO
 from worker_io import launch, read_lines, send_line, stop_worker, worker_health
 
-WORK = ROOT / ".cache/ros-lab/runtime"
+WORK = ROOT / ".cache/ros-lab/lyrical/runtime"
+MISSION = ("wsl.exe", "-d", ROS_DISTRO, "--exec", "bash", "ros2_ws/run-offline.sh", "--lyrical", "mission")
 
 
 class NavigationCommand(BaseModel):
@@ -47,6 +48,29 @@ class Point(BaseModel):
 class Goal(Point):
     yaw: float = Field(ge=-180, le=180)
 
+    def pose(self):
+        return [self.x, self.y, math.radians(self.yaw)]
+
+
+class Patrol(BaseModel, strict=True):
+    waypoints: list[Goal] = Field(min_length=2, max_length=16)
+
+
+def check_positions(grid, points):
+    """Check every target against the same occupancy grid before writing to the pipe."""
+    if not grid or grid["res"] <= 0:
+        raise ValueError("请等待地图加载完成")
+    width, height = grid["w"], grid["h"]
+    cells = base64.b64decode(grid["cells"], validate=True)
+    if len(cells) != width * height:
+        raise ValueError("地图数据不完整")
+    for index, point in enumerate(points, 1):
+        i = math.floor((point.x - grid["x"]) / grid["res"])
+        j = math.floor((point.y - grid["y"]) / grid["res"])
+        if not 0 <= i < width or not 0 <= j < height or cells[j * width + i] > 24:
+            prefix = f"第 {index} 个巡检点无效，" if len(points) > 1 else ""
+            raise ValueError(prefix + "请选择地图内的已知空闲位置")
+
 
 class MissionRunner:
     def __init__(self, work=WORK/"arena"):
@@ -73,11 +97,18 @@ class MissionRunner:
             raise ValueError("invalid simulation artifact")
         item = json.loads(path.read_text("utf8"))
         expected = hashlib.sha256((self.work/"room.yaml").read_bytes()+(self.work/"room.pgm").read_bytes())
-        if item["id"] != expected.hexdigest():
+        if not isinstance(item, dict) or item.get("id") != expected.hexdigest():
             raise ValueError("地图已更新，请重新运行演示")
         return item
 
+    def has_replay(self):
+        try:
+            return bool(self.artifact("demo.json")["frames"])
+        except (OSError, KeyError, ValueError):
+            return False
+
     def load(self):
+        self.replay_available = self.has_replay()
         try:
             self.frame = dict(self.artifact("seed.json"), phase="offline", note="")
         except (OSError, KeyError, ValueError):
@@ -89,7 +120,8 @@ class MissionRunner:
                 self.send("ping")
             self.touch = time.monotonic()
             age = self.touch-self.last
-            return dict(self.frame, run=self.run, revision=self.revision, active=bool(self.worker), age=round(age, 3),
+            return dict(self.frame, run=self.run, revision=self.revision, replay_available=self.replay_available,
+                        active=bool(self.worker), age=round(age, 3),
                         phase="stopping" if self.stopping else self.frame["phase"])
 
     def start(self, rebuild):
@@ -99,7 +131,7 @@ class MissionRunner:
             if self.worker:
                 raise ValueError("已有仿真进程")
             self.work.mkdir(parents=True, exist_ok=True)
-            args = ["wsl.exe", "-d", ROS_DISTRO, "--exec", "bash", "ros2_ws/run-offline.sh", "mission"]
+            args = list(MISSION)
             if rebuild:
                 args.append("--rebuild")
             self.load()
@@ -141,6 +173,7 @@ class MissionRunner:
                 with self.guard:
                     if (self.frame["phase"] == "mapping") != (packet["phase"] == "mapping"):
                         self.frame = {}
+                        self.replay_available = False
                     self.frame.update(packet)
                     self.last = time.monotonic()
                     if self.last-self.touch>180:
@@ -204,6 +237,10 @@ class MissionRunner:
                 message = {"revision": "导航页面版本过旧，请刷新页面后重新选点",
                            "down": "趴下时不能移动", "gait": "无效的模拟步态或速度"}
                 default = "导航参数无效" if issue["type"] == "missing" else "参数超出范围"
+                if issue["loc"][0] == "waypoints":
+                    if len(issue["loc"]) == 1:
+                        return 409, {"error": "请选择 2 至 16 个巡检点"}
+                    return 409, {"error": f"第 {issue['loc'][1] + 1} 个巡检点的坐标或朝向无效"}
                 return 409, {"error": message.get(issue["loc"][0], default)}
             except (ValueError, TypeError, KeyError, OverflowError) as exc:
                 return 409, {"error": str(exc) if isinstance(exc, ValueError) else "导航参数无效"}
@@ -228,19 +265,18 @@ class MissionRunner:
                 if drive.down and any(velocity):
                     raise ValueError("趴下时不能移动")
                 return self.send("drive", velocity=velocity, gait=drive.gait, down=drive.down)
-            if op in ("plan","crate") and not (op=="crate" and d.get("clear") is True):
-                point = (Goal if op == "plan" else Point).model_validate(d)
-                x, y = point.x, point.y
-                grid = self.frame["map"]
-                i,j = math.floor((x-grid["x"])/grid["res"]), math.floor((y-grid["y"])/grid["res"])
-                if (not 0 <= i < grid["w"] or not 0 <= j < grid["h"] or
-                        base64.b64decode(grid["cells"])[j*grid["w"]+i] > 24):
-                    raise ValueError("请选择地图内的已知空闲位置")
-                if op=="plan":
-                    if phase not in ("ready","paused","preview","arrived","blocked"):
-                        raise ValueError("请先暂停当前任务")
-                    return self.send(op, goal=[x,y,math.radians(point.yaw)])
-                return self.send(op, point=[x,y])
+            if op in ("plan", "patrol"):
+                if phase not in ("ready", "paused", "preview", "arrived", "blocked"):
+                    raise ValueError("请先暂停当前任务")
+                goals = Patrol.model_validate(d).waypoints if op == "patrol" else [Goal.model_validate(d)]
+                check_positions(self.frame.get("map"), goals)
+                if op == "patrol":
+                    return self.send(op, waypoints=[goal.pose() for goal in goals])
+                return self.send(op, goal=goals[0].pose())
+            if op == "crate" and d.get("clear") is not True:
+                point = Point.model_validate(d)
+                check_positions(self.frame.get("map"), [point])
+                return self.send(op, point=[point.x, point.y])
             if op not in ("pause","resume","cancel","go","crate"):
                 raise ValueError("不支持的导航操作")
             if op=="go" and phase!="preview":
