@@ -5,6 +5,7 @@ import time
 import uuid
 
 from lab.mission import MissionRunner, NavigationCommand
+from lab.scenes import ASSETS, asset, catalog
 from runtime_config import NAVIGATION_PORT, SENSOR_PORT
 from pydantic import BaseModel, Field, JsonValue, TypeAdapter
 from typing import Literal
@@ -86,6 +87,15 @@ def state(request):
     return JSONResponse(request.app.state.server.navigation.snapshot(request.headers.get("X-Simulation-Watch")))
 
 
+def scene_asset(request):
+    name = request.path_params["file"]
+    try:
+        path = asset(request.path_params["scene"], name, request.query_params.get("v"))
+        return FileResponse(path, media_type=ASSETS[name])
+    except (OSError, ValueError):
+        return JSONResponse({"error": "场景资源不存在或版本已更新"}, 404)
+
+
 class Console(LocalServer):
     sensor_port = SENSOR_PORT
 
@@ -93,6 +103,8 @@ class Console(LocalServer):
         if routes is None:
             routes = [Route("/", console_page), Route("/navigation", console_page)]
         super().__init__(port, [
+            Route("/api/scenes", lambda _: JSONResponse({"scenes":catalog()})),
+            Route("/api/scenes/{scene}/{file}", scene_asset),
             Route("/api/state", state), Route("/api/replay", replay), Route("/as2/model.bin", robot_model),
             Route("/api/archive", archive, methods=["GET", "POST"]),
             Route("/api/control", navigation_post, methods=["POST"]), *routes,

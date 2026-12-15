@@ -1,6 +1,68 @@
 # AS2 本地仿真导航
 
-在仓库根目录运行 `.\script\start-as2.ps1`，打开「导航巡检」并切换到「仿真」，选择[室内实验场](http://127.0.0.1:8765/simulation#nav)。这里使用本机 ROS 2 Lyrical 和 MuJoCo，打开页面不会连接设备。没有缓存地图时，首次启动会先自动建图。自动扫描期间点「停止」或按空格会结束本次仿真。现场栅格使用独立的本地平面预演，不能直接加载到室内实验场。
+在仓库根目录运行 `.\script\start-as2.ps1`，打开[仿真导航](http://127.0.0.1:8765/simulation#nav)。在「操作」「采集建图」「导航巡检」顶部的仿真场景菜单中选择室内实验场或已安装的矿井。打开页面不会连接设备。现场栅格仍使用独立的本地平面预演。
+
+## 矿井场景
+
+切换时先结束正在运行的仿真。待机时即可查看三维模型，未建图时二维窗展示连通地面。启动后仅在已观测的 SLAM 地图上选点。「重置」重启当前场景，从原点重新定位。旧场景的目标、控制权和巡检草稿不会带到新场景。
+
+- **自动扫描**。没有当前版本的地图时，启动会沿入口的短路线往返扫描，保存地图后在起点加载 AMCL。已有地图可点「重新建图」。自动扫描时按空格会结束仿真。
+- **手动建图**。在矿井待机时点「手动建图」，等待首张栅格，启用仿真控制后沿需要探索的巷道移动。空格停车。点「保存地图并定位」会先等车辆停稳，再保存最后的扫描结果并从起点定位。结束且不保存会保留上一次的地图。保存会更新本场景当前地图，需要保留旧版本时先备份下述目录。
+- **导航和录制**。选「巷道目标」或「双站示例」，预览后执行。实录和数据页里的录制记录按场景版本匹配，缺少对应版本时数据页保留二维回放。仿真场景目录和导航地图缓存与真机数据目录分离。
+
+### 安装与来源
+
+使用项目已有的 Python 3.12 仿真环境。导入依赖单独安装，ROS 进程不加载这些包。在仓库根目录运行以下命令。下载只在主动运行安装脚本时发生，已有原件校验通过时复用。
+
+```powershell
+uv pip install --python .venv-sim/Scripts/python.exe --target .cache/sim-scenes/packages -r requirements-scenes.txt
+.\.venv-sim\Scripts\python.exe -X utf8 script/setup-mines.py
+.\.venv-sim\Scripts\python.exe -X utf8 script/setup-mines.py --offline niosh-ex
+```
+
+默认按下表顺序安装。可用数据集名或场景编号选择子集，`--fetch-only` 仅取原件，`--offline` 仅重建本地派生物。重新运行安装脚本可补下载缺失或损坏的文件。每个数据集在 `.cache/sim-scenes/raw/<数据集>/source.json` 记录固定版本、上游链接和摘要。模型与许可保留在同目录或原始压缩包中。大型资源、编译缓存和运行结果均由 Git 忽略。
+
+| 数据集 | 工作台场景 | 资源版本和来源 |
+| --- | --- | --- |
+| minexplore | 智利铜矿 | [MineXplore](https://github.com/Buildmachineslab/MineXplore/tree/5dd035ae8cdd240ba17b871168c9e74282b4cef8)，MIT。使用原生 MJCF 的 1,186 块岩体、地面、5° 倾斜变换和原始贴图。入口位于原坐标 (82, 79.4)，上游训练锚点 (82, 92) 在岩体内。 |
+| persephone | 标准、狭窄、落石、变形、变形与落石 | [PERSEPHONE Koutzi](https://github.com/LTU-RAI/PERSEPHONE-WORLDS/tree/e19f36f687ea1561bbb274582c43b4ed00ca495c)，Frantzis、Patel、Viswanathan 与 Grecian Magnesite，CC BY 4.0。保留 SDF、OBJ 和纹理，应用模型位姿并从原贴图采样顶点色。 |
+| niosh | EX、SR | [SubT NIOSH](https://github.com/osrf/subt/tree/083c6a8acb0c25aa1a35e34517e628cd3b52ae77/subt_ign/worlds) 的 A/B 原始配置、路网和 31 个 Fuel 模型。运行 A 配置的静态几何，按 SDF 与 COLLADA 变换组装，保留 B 原件。Apache-2.0、CC BY 4.0、CC0 的归属逐项见清单。 |
+
+### 几何和物理范围
+
+[MuJoCo 碰撞模型](https://mujoco.readthedocs.io/en/stable/computation/index.html#collision-detection)会对整块非凸网格取凸包。导入器从出生点跟踪连续地面，处理交叠地皮，检查坡度和 56 cm 净高，将障碍边界合并为一组矩形碰撞体。三维模型与地面栅格共用以出生点为原点的米制坐标。底盘碰撞和 180 束激光均查询同一组 MuJoCo 几何体，地图由 SLAM Toolbox 从扫描和里程计生成。地形真值只供仿真、显示和选取示例路径。
+
+导航采用单层地面的 2.5D 近似。智利、希腊、NIOSH 的边界采样间距分别为 11、5、7 cm，ROS 地图分辨率为 5 cm。机身显示跟随局部坡面，平面速度按坡度投影。激光量程为水平投影距离。窄缝、同一位置的多层巷道、摩擦变化、动态落石和完整三维激光遮挡均超出此模型范围。没有执行 Gazebo 插件。
+
+派生物在 `.cache/sim-scenes/built/<场景编号>/`。清单包含坐标变换、分辨率、示例路线、模型与地形摘要。版本变化后旧地图无法直接复用。扩展数据集时，在 `script/mines/` 提供场景编号、校验下载和米制三角网格导入，在 `script/setup-mines.py` 注册来源，工作台自动读取安装目录。
+
+### 矿井验收记录
+
+每个场景执行一次入口往返建图、一次约 6 m 的单点任务，再关闭并重载地图，短距离遥控后执行同一巷道的双站任务。下表记录 2026-12-16 的本机结果。重载耗时从发起启动到地图、AMCL、两张代价地图和规划服务就绪。定位误差是地图估计位置与仿真真值的平面距离，终点误差是真值与目标点的平面距离。每行两次任务均完成，运动过程中底盘接触计数均为 0。
+
+| 场景编号 | 重载至就绪 s | 重定位初始误差 cm | 单点 / 巡检末帧定位误差 cm | 单点 / 巡检终点误差 cm |
+| --- | ---: | ---: | ---: | ---: |
+| minexplore | 6.75 | 1.87 | 3.79 / 8.23 | 8.35 / 1.58 |
+| persephone | 6.38 | 1.64 | 11.69 / 15.48 | 3.71 / 10.76 |
+| persephone-narrow | 5.41 | 1.77 | 26.02 / 24.77 | 16.11 / 18.08 |
+| persephone-rockfall | 6.73 | 1.32 | 4.76 / 8.09 | 10.40 / 4.99 |
+| persephone-deformed | 6.14 | 0.75 | 20.32 / 21.09 | 11.21 / 16.40 |
+| persephone-combined | 5.31 | 1.55 | 6.76 / 9.16 | 3.55 / 2.94 |
+| niosh-ex | 6.88 | 0.75 | 8.66 / 1.15 | 3.53 / 4.60 |
+| niosh-sr | 5.69 | 3.01 | 21.20 / 18.10 | 12.49 / 11.14 |
+
+短路线单点 8/8，双站 8/8。额外在 `persephone-combined` 载入已存地图，从原点向 (14.00, 0.65) m、朝向 0° 发起单点导航。正前方激光在 11.23 m 处遇阻，Nav2 从落石北侧绕行，实际行程 14.86 m，最大 Y 坐标 2.20 m，终点误差 5.95 cm，接触 0 次。以上均为指定路线，不能推断全矿成功率。
+
+另用 AS2 的 12 关节 MuJoCo 模型，在每个原点的实际高程片区做 3 秒固定姿态站立。8 次末帧均有四足支撑，全程无其他机身部位触地。尚未做四足行走、爬坡巡航或真机验证。
+
+```powershell
+# 重新建图并验证，会更新各场景的本机地图和实录
+.\.venv-webrtc\Scripts\python.exe -X utf8 script/check-mines.py minexplore persephone persephone-narrow persephone-rockfall persephone-deformed persephone-combined niosh-ex niosh-sr
+# 仅在本机进行接触测试
+.\.venv-sim\Scripts\python.exe -X utf8 script/check-mine-physics.py
+```
+
+导航验收结果在 `.cache/ros-lab/lyrical/runtime/mines/<场景编号>/acceptance.json`，同目录保留 `room.pgm`、`room.yaml`、`survey.json`、`seed.json` 和 `demo.json`。只重测重载与巡检时使用 `--reuse-demo`。四足结果在各场景的 `built/<场景编号>/standing.json`。安装全部场景后，使用 `node tests/browser-mines.cjs <独立工作台端口>` 检查三维预览、切换、目标点与手动建图交互。此项使用模拟回执，不启动 ROS。
 
 ## 单点导航和多点巡检
 

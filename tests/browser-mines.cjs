@@ -1,0 +1,135 @@
+// Run on an isolated loopback dashboard with the scene library installed.
+// Only the offline scene selector may write. This check never launches ROS.
+const assert=require('node:assert/strict')
+const offlineBrowser=require('./offline-browser.cjs')
+
+// Exercise the browser interlocks with synthetic supervisor feedback. Keep
+// every command in this block inside Playwright, including the reset cycle.
+async function manualMapping(page,url,state){
+  const events=[]
+  const frame={...state,active:false,map:null,phase:'offline',frame:0,age:0,revision:state.revision+1}
+  const status=route=>route.fulfill({json:{...frame,frame:++frame.frame,t:frame.frame/10}})
+  const commands=route=>{
+    const op=route.request().postDataJSON().op
+    events.push(op)
+    if(op==='survey')Object.assign(frame,{active:true,run:'mock-survey',phase:'mapping',manualMapping:true})
+    if(op==='save_map')frame.manualMapping=false
+    if(op==='shutdown')Object.assign(frame,{active:false,phase:'offline'})
+    if(op==='launch')Object.assign(frame,{active:true,phase:'ready',run:'mock-reset'})
+    return route.fulfill({json:{revision:++frame.revision}})
+  }
+  await page.route(url+'/api/state',status)
+  await page.route(url+'/api/control',commands)
+  try{
+    await page.click('#manualSurvey')
+    await page.locator('#saveMap:disabled').waitFor()
+    assert.equal(await page.locator('#stand,#down').count(),0)
+    assert.ok(await page.isDisabled('.sceneChoice select'))
+    frame.map=state.map||{w:4,h:4,x:-2,y:-2,res:1,cells:Buffer.alloc(16).toString('base64')}
+    frame.radius=.48
+    await page.click('#simEnable:enabled')
+    await page.locator('.pad [data-key=W]:enabled').waitFor()
+    await Promise.all([
+      page.waitForRequest(r=>r.url()===url+'/api/control'&&r.postDataJSON().op==='drive'),
+      page.keyboard.down('w')
+    ])
+    await page.keyboard.press('Space')
+    await page.keyboard.up('w')
+    await page.locator('.pad [data-key=W]:enabled').waitFor()
+    assert.equal(events.at(-1),'pause')
+    await page.click('#saveMap')
+    await page.getByText('正在保存…',{exact:true}).waitFor()
+    assert.deepEqual(events.slice(-2),['pause','save_map'])
+    frame.phase='ready'
+    await page.locator('#phase[data-phase=ready]').waitFor()
+    assert.equal(await page.locator('.pad [data-key]:enabled').count(),0)
+    await Promise.all([
+      page.waitForResponse(r=>r.url()===url+'/api/control'&&r.request().postDataJSON().op==='launch'),
+      page.click('#restart')
+    ])
+    assert.deepEqual(events.slice(-2),['shutdown','launch'])
+    await page.locator('#phase[data-phase=ready]').waitFor()
+    await page.click('#power')
+    await page.locator('#launch').waitFor()
+  }catch(e){
+    console.error(events.join(' '),await page.locator('#phase,#message,#saveMap,#simPermission').allTextContents())
+    throw e
+  }finally{
+    await page.unroute(url+'/api/control',commands)
+    await page.unroute(url+'/api/state',status)
+  }
+}
+
+offlineBrowser({
+  port:process.argv[2],viewport:{width:1440,height:900},timeout:30000,
+  allow:(method,path)=>method==='GET'&&!path.startsWith('/live/'),
+},async (page,url)=>{
+  const errors=[]
+  page.on('console',message=>{if(message.type()==='error')errors.push(message.text())})
+  const get=async endpoint=>(await page.request.get(url+'/api/'+endpoint)).json()
+  const initial=await get('state')
+  assert.equal(initial.active,false,'Use an idle, isolated dashboard')
+  const {scenes}=await get('scenes')
+  const ids=scenes.map(s=>s.id)
+  for(const id of ['arena','minexplore','persephone','niosh-ex','niosh-sr'])assert.ok(ids.includes(id),id)
+  const choice=page.getByRole('combobox',{name:'导航场景'})
+  const option=id=>id==='arena'?'lab':id
+  await page.route(url+'/api/control',route=>{
+    if(route.request().postDataJSON().op==='scene')return route.continue()
+    return route.fallback()
+  })
+  await page.goto(url+'/simulation')
+  const select=async id=>{
+    const start=performance.now()
+    await choice.selectOption(option(id))
+    await page.locator('.simDesk[data-scene="'+id+'"] #three[data-scene="'+id+'"]').waitFor()
+    const state=await get('state')
+    assert.equal(state.scene,id)
+    assert.equal(state.active,false)
+    assert.equal(await choice.inputValue(),option(id))
+    assert.equal(await page.locator('.sceneNotice').count(),0)
+    console.log('Preview',id,Math.round(performance.now()-start),'ms')
+  }
+  try{
+    for(const item of scenes.filter(s=>s.id!=='arena')){
+      await select(item.id)
+      await page.locator('#view #three').waitFor()
+      assert.ok(await page.isEnabled('#launch'))
+      if(process.argv.includes('--screens')&&['minexplore','persephone','niosh-ex','niosh-sr'].includes(item.id)){
+        await page.screenshot({path:'.cache/mine-'+item.id+'.png'})
+        await page.selectOption('#lens','first')
+        await page.screenshot({path:'.cache/mine-'+item.id+'-first.png'})
+        await page.selectOption('#lens','top')
+        await page.screenshot({path:'.cache/mine-'+item.id+'-top.png'})
+        await page.selectOption('#lens','follow')
+      }
+      await page.click('.rail [data-page=collect]')
+      assert.equal(await choice.inputValue(),item.id)
+      await page.click('.rail [data-page=map]')
+      await page.locator('.simDesk[data-task=nav]').waitFor()
+      assert.equal(await choice.inputValue(),item.id)
+      assert.equal(await page.inputValue('#goal'),item.goal.join(','))
+      await page.click('#patrolMode')
+      const stops=page.locator('#patrolList [data-waypoint]')
+      assert.equal(await stops.count(),0)
+      await page.click('#patrolExample')
+      assert.equal(await stops.count(),item.patrol.length)
+      assert.deepEqual(await stops.locator('.stopPosition').allTextContents(),
+        item.patrol.map(p=>p.map(n=>n.toFixed(2)).join(', ')))
+      await page.click('.rail [data-page=operate]')
+    }
+    await manualMapping(page,url,await get('state'))
+    await page.reload()
+    await select('arena')
+    await page.click('.rail [data-page=map]')
+    await page.locator('.simDesk[data-task=nav]').waitFor()
+    assert.equal(await page.inputValue('#goal'),'5,0,90')
+    assert.deepEqual(errors,[])
+  }finally{
+    if((await get('state')).scene!==initial.scene){
+      await page.reload()
+      await select(initial.scene)
+    }
+  }
+  console.log('PASS underground scene selection, 3D previews, per-scene goals and patrols')
+})

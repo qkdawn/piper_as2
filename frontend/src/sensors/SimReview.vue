@@ -2,12 +2,13 @@
 import {computed,ref,shallowRef,reactive,watch,onMounted,onBeforeUnmount} from 'vue'
 import {useResizeObserver} from '@vueuse/core'
 import {world} from '../renderers/world.js'
+import {arena,laserHit,sceneCatalog,sceneFor} from '../services/scenes.js'
 import {fields} from './library.js'
 import Timeline from './Timeline.vue'
 
 const {item,positions}=defineProps({item:Object,positions:Map})
 const host=ref(),viewport=ref(),canvas=ref(),player=ref(),flat=ref(false),failed=ref(false)
-const ui=reactive({lens:'follow'})
+const ui=reactive({lens:'follow',scene:arena})
 const frame=shallowRef(),events=shallowRef([]),position=ref(positions.get(item.id)||0),error=ref('')
 const tracks=computed(()=>[['事件',events.value.map(e=>e[0]),'#e69932']])
 const controller=new AbortController()
@@ -32,7 +33,11 @@ function paint(canvas,s){
   }
   ctx.translate(x,y);ctx.rotate(yaw)
   ctx.fillStyle='#3edccb'
-  s.scan.forEach((r,i)=>{const t=2*Math.PI*i/s.scan.length-Math.PI;ctx.fillRect(r*Math.cos(t),r*Math.sin(t),.04,.04)})
+  s.scan.forEach((r,i)=>{
+    if(!laserHit(r))return
+    const t=2*Math.PI*i/s.scan.length-Math.PI
+    ctx.fillRect(r*Math.cos(t),r*Math.sin(t),.04,.04)
+  })
   ctx.fillStyle='white';ctx.beginPath();ctx.moveTo(.32,0);ctx.lineTo(-.19,.19);ctx.lineTo(-.12,0);ctx.lineTo(-.19,-.19);ctx.fill()
 }
 
@@ -42,7 +47,8 @@ const details=computed(()=>{
   const [x,y,a]=s.truth
   const velocity=item.mode!=='mujoco'&&Number.isFinite(s.speed)?s.speed:
     [s.motion?.vx,s.motion?.vy].every(Number.isFinite)?Math.hypot(s.motion.vx,s.motion.vy):null
-  return {实验类型:fields(item)['实验类型'],帧序号:s.frame,仿真时间:s.elapsed.toFixed(2)+' s',
+  return {实验类型:fields(item)['实验类型'],...(s.scene&&{仿真场景:ui.scene.name,场景版本:s.sceneVersion?.slice(0,12)}),
+    帧序号:s.frame,仿真时间:s.elapsed.toFixed(2)+' s',
     'X / Y':x.toFixed(2)+' / '+y.toFixed(2)+' m',航向:(a*180/Math.PI).toFixed(1)+'°',
     速度:velocity==null?'—':velocity.toFixed(2)+' m/s',
     姿态来源:s.angles?'物理反馈':'运动学估计',接触数:s.contacts,录制模式:item.format}
@@ -67,7 +73,18 @@ async function update(ms){
       const res=await fetch('./simulation/read?id='+encodeURIComponent(item.id)+'&at='+ms,{signal:controller.signal})
       const data=await res.json()
       if(!data.frames?.length)throw Error(data.error||'暂无可回放的仿真数据')
-      if(!page)events.value=data.events||[]
+      if(!page){
+        events.value=data.events||[]
+        const first=data.frames[0]
+        if(first.scene&&first.scene!==arena.id){
+          const catalog=await sceneCatalog(controller.signal).catch(()=>[])
+          ui.scene=sceneFor(catalog,first)||{id:first.scene,name:first.scene,missing:true}
+          if(ui.scene.missing){
+            error.value='未安装录制时的场景版本，已切换到二维回放。'
+            failed.value=flat.value=true
+          }
+        }
+      }
       page=data
       for(const s of page.frames){
         for(const key of ['walls','path','trail','scan'])if(!Array.isArray(s[key]))s[key]=[]
@@ -109,7 +126,9 @@ onBeforeUnmount(()=>{
   <span class="historySource">仿真 · 只读回放</span>
 </div>
 <div id="view" ref="viewport"><div id="world" ref="host" :hidden="flat"></div><canvas ref="canvas" id="simMap" :hidden="!flat"></canvas></div>
-<aside><h2>实验状态</h2><p v-if="error">{{ error }}</p>
+<aside><h2>实验状态</h2><p v-if="error||ui.sceneNotice">{{ error||ui.sceneNotice }}
+    <button v-if="ui.sceneError&&!failed" @click="scene.retry()">重试</button>
+  </p>
   <dl><template v-for="(value,label) in details" :key="label"><dt>{{ label }}</dt><dd>{{ value??'—' }}</dd></template></dl>
   <h2>事件</h2><div class="simEvents"><button v-for="[at,name] in events" :key="at+name" class="event" @click="player.seek(at)">{{ (at/1000).toFixed(2) }} s　{{ name }}</button></div>
 </aside>

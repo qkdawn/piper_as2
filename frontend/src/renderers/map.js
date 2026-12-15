@@ -1,7 +1,43 @@
 import {onScopeDispose, watch} from 'vue'
+import {laserHit} from '../services/scenes.js'
 const PI=Math.PI
 const local=(p,[x,y])=>[p[0]+x*Math.cos(p[2])-y*Math.sin(p[2]),p[1]+y*Math.cos(p[2])+x*Math.sin(p[2])]
 const cache=new Map()
+// The connected floor is a preview only. No pixels from this layer go to
+// SLAM, point selection or Nav2. Replace it as soon as the run starts.
+function floorPreview({w,h,x,y,res},z){
+  let left=w,right=0,top=0,bottom=h,lo=Infinity,hi=-Infinity
+  for(let k=0;k<z.length;k++){
+    if(!Number.isFinite(z[k]))continue
+    const i=k%w,j=Math.floor(k/w)
+    left=Math.min(left,i);right=Math.max(right,i)
+    bottom=Math.min(bottom,j);top=Math.max(top,j)
+    lo=Math.min(lo,z[k]);hi=Math.max(hi,z[k])
+  }
+  if(hi<lo)return
+  const width=right-left+1,height=top-bottom+1,step=Math.max(1,Math.ceil(Math.max(width,height)/1600))
+  const canvas=document.createElement('canvas')
+  canvas.width=Math.ceil(width/step);canvas.height=Math.ceil(height/step)
+  const ctx=canvas.getContext('2d'),image=ctx.createImageData(canvas.width,canvas.height)
+  for(let j=bottom;j<=top;j++)for(let i=left;i<=right;i++){
+    const value=z[j*w+i]
+    if(!Number.isFinite(value))continue
+    const t=hi===lo?.5:(value-lo)/(hi-lo)
+    const k=(Math.floor((top-j)/step)*canvas.width+Math.floor((i-left)/step))*4
+    image.data[k]=65+t*165;image.data[k+1]=170+t*59;image.data[k+2]=252-t*117;image.data[k+3]=255
+  }
+  ctx.putImageData(image,0,0)
+  return (c,w,h)=>{
+    const scale=Math.min((w-32)/width,(h-56)/height)
+    if(scale<=0)return
+    const ox=(w-width*scale)/2,oy=(h-height*scale)/2-7
+    c.drawImage(canvas,ox,oy,width*scale,height*scale)
+    c.beginPath();c.arc(ox-(x/res+left)*scale,oy+(y/res+top+1)*scale,4,0,2*PI)
+    c.fillStyle='#2b75ed';c.fill();c.lineWidth=2;c.strokeStyle='white';c.stroke()
+    c.fillStyle='#b8cde1';c.font='12px "Segoe UI","Microsoft YaHei",sans-serif'
+    c.fillText('相对高程 '+lo.toFixed(1)+' 至 '+hi.toFixed(1)+' m',12,h-12)
+  }
+}
 function raster(g,style){
   const saved=cache.get(style)
   if(saved&&saved.width===g.w&&saved.height===g.h&&saved.cells===g.cells)return saved.canvas
@@ -23,7 +59,7 @@ function raster(g,style){
 
 export function chart(canvas,ui,options,select,obstacle){
   const ctx=canvas.getContext('2d')
-  let state,target,stops=[],editable=false,drag,scale=1,ox=0,oy=0,zoom=1,panX=0,panY=0
+  let state,target,preview,stops=[],editable=false,drag,scale=1,ox=0,oy=0,zoom=1,panX=0,panY=0
   const pixel=([x,y])=>[ox+scale*x,oy-scale*y]
   const meter=([x,y])=>[(x-ox)/scale,(oy-y)/scale]
   const pos=e=>{const r=canvas.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top]}
@@ -36,7 +72,13 @@ export function chart(canvas,ui,options,select,obstacle){
     ctx.setTransform(dpr,0,0,dpr,0,0)
     ctx.fillStyle='#101f34';ctx.fillRect(0,0,w,h)
     const s=state,g=s?.map
-    if(!g)return
+    if(!g||options.showTerrain){
+      if(ui.heights&&!s?.active){
+        preview??=floorPreview(ui.scene.terrain,ui.heights)
+        preview?.(ctx,w,h)
+      }
+      return
+    }
     const mini=canvas.parentElement.id==='world'
     const mx=mini?24:w<500?86:112,my=mini?24:w<500?86:112
     scale=Math.min(Math.max(1,w-mx)/(g.w*g.res),Math.max(1,h-my)/(g.h*g.res))*zoom
@@ -85,7 +127,7 @@ export function chart(canvas,ui,options,select,obstacle){
     layer(g,'map')
     if(options.showGlobal)layer(s.global,'global')
     if(options.showLocal)layer(s.local,'local')
-    const gap=scale>85?.25:.5
+    const gap=scale>85?.25:scale>32?.5:scale>16?1:scale>6?2:5
     for(let i=Math.floor(-ox/(gap*scale));i*gap*scale+ox<w;i++){
       const x=ox+i*gap*scale
       line([[x,0],[x,h]],(i*gap)%1===0?'#a8c9e322':'#a8c9e311',1)
@@ -110,7 +152,7 @@ export function chart(canvas,ui,options,select,obstacle){
       ctx.closePath();ctx.fillStyle='#2bdac313';ctx.fill()
       rays.forEach((q,i)=>{
         if(i%6===0)line([pc,q],'#58ffe724',1)
-        dot(q,w<500?1.05:1.85,'#45efd3')
+        if(laserHit(s.scan[i]))dot(q,w<500?1.05:1.85,'#45efd3')
       })
     }
     if(options.showCloud){
@@ -146,7 +188,7 @@ export function chart(canvas,ui,options,select,obstacle){
     ctx.beginPath();ctx.moveTo(1,0);ctx.lineTo(-.75,-.63);ctx.lineTo(-.42,0);ctx.lineTo(-.75,.63);ctx.closePath()
     ctx.fillStyle='#2782ff';ctx.fill();ctx.lineWidth=.095;ctx.strokeStyle='#fff';ctx.stroke();ctx.restore()
     line(s.arc?.map(q=>pixel(local(tf,q))),'#ffb137',3)
-    const d=scale>110?.5:1, right=w-(mini?9:20)
+    const d=scale>110?.5:scale>24?1:scale>9?2:5, right=w-(mini?9:20)
     line([[right-d*scale,h-22],[right-d*scale,h-17],[right,h-17],[right,h-22]],'#aec5d8',1.5)
     text(d+' m',right-d*scale/2-10,h-25)
     if(w>500){
@@ -156,7 +198,7 @@ export function chart(canvas,ui,options,select,obstacle){
     }
   }
   canvas.onpointerdown=e=>{
-    if(!state?.map)return
+    if(!state?.map||options.showTerrain)return
     canvas.setPointerCapture(e.pointerId)
     const start=pos(e),pt=meter(start)
     drag={start,px:panX,py:panY,goal:[...pt,ui.patrol?null:target?.[2]||0],
@@ -164,8 +206,10 @@ export function chart(canvas,ui,options,select,obstacle){
   }
   canvas.oncontextmenu=e=>e.preventDefault()
   canvas.onpointermove=e=>{
+    if(!state?.map||options.showTerrain)return
     const q=pos(e),[x,y]=meter(q)
-    ui.cursor=x.toFixed(2)+' , '+y.toFixed(2)+' m'
+    const z=ui.floor?.(x,y)
+    ui.cursor=x.toFixed(2)+' , '+y.toFixed(2)+' m'+(z==null?'':' · 地面 '+z.toFixed(2)+' m')
     if(!drag)return
     const dx=q[0]-drag.start[0],dy=q[1]-drag.start[1]
     if(drag.pan){panX=drag.px+dx;panY=drag.py+dy}
@@ -180,12 +224,16 @@ export function chart(canvas,ui,options,select,obstacle){
     drag=null;draw()
   }
   canvas.onpointercancel=()=>{drag=null;draw()}
-  function magnify(k){zoom=Math.min(4,Math.max(.7,zoom*k));draw()}
+  function magnify(k){
+    if(!state?.map||options.showTerrain)return
+    zoom=Math.min(4,Math.max(.7,zoom*k));draw()
+  }
   canvas.onwheel=e=>{e.preventDefault();magnify(Math.exp(-e.deltaY*.001)) }
-  function fit(){zoom=1;panX=panY=0;draw()}
+  function fit(){zoom=1;panX=panY=0;drag=null;draw()}
   const observer=new ResizeObserver(draw)
   observer.observe(canvas)
   watch(options,draw)
+  watch(()=>ui.heights,()=>{preview=null;draw()})
   onScopeDispose(()=>{observer.disconnect();cache.clear()})
   return {fit,magnify,update(s,goal,waypoints,canPick){
     state=s;target=goal;stops=waypoints;editable=canPick;draw()

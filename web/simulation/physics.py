@@ -10,13 +10,27 @@ from robot_state import JOINTS
 from .assets import CACHE, MANIFEST, ROOT, REV, verify
 
 
-def load_model(folder=CACHE):
+def load_model(folder=CACHE, *, ground=None):
     verify(folder)
     root = ET.parse(folder / "as2.xml").getroot()
     root.find("compiler").set("meshdir", ".")
-    ET.SubElement(root.find("worldbody"), "geom", type="plane", name="floor", size="0 0 0.05")
+    if ground is None:
+        ET.SubElement(root.find("worldbody"), "geom", type="plane", name="floor", size="0 0 0.05")
+    else:
+        heights, spacing = ground
+        if not np.isfinite(heights).all() or spacing <= 0:
+            raise ValueError("起点缺少连续地面")
+        h,w = heights.shape
+        bottom = float(heights.min())
+        span = max(.01,float(heights.max())-bottom)
+        ET.SubElement(root.find("asset"),"hfield",name="surface",nrow=str(h),ncol=str(w),
+                      size=f"{(w-1)*spacing/2} {(h-1)*spacing/2} {span} 0.1")
+        ET.SubElement(root.find("worldbody"),"geom",type="hfield",name="floor",hfield="surface",
+                      pos=f"0 0 {bottom}")
     assets = {n: (folder / n).read_bytes() for n in MANIFEST["sha256"] if n.endswith(".STL")}
     model = mj.MjModel.from_xml_string(ET.tostring(root, encoding="unicode"), assets=assets)
+    if ground is not None:
+        model.hfield_data[:] = ((heights-bottom)/span).ravel()
     rig = json.loads((ROOT / "web/sensors/ui/as2/rig.json").read_text())
     if rig["revision"] != REV or (model.nu, model.nq, model.nv) != (12, 19, 18):
         raise ValueError("模型版本、自由度或电机数量不符")

@@ -22,12 +22,12 @@ def boxes(walls):
                     f'size="{(u-x)/2} {(v-y)/2} .55"/>' for x, y, u, v in walls)
 
 
-def scene():
+def scene(terrain=None):
     return f"""<mujoco>
       <option timestep="{STEP}" integrator="implicitfast"/>
       <worldbody>
-        {boxes(WALLS)}
-        <body mocap="true" name="crate" pos="20 20 .5">
+        {boxes(WALLS if terrain is None else terrain.boxes)}
+        <body mocap="true" name="crate" pos="{'20 20' if terrain is None else '4000 4000'} .5">
           <geom type="box" size=".34 .34 .5"/>
         </body>
         <body name="base" pos="0 0 {HEIGHT/2}">
@@ -60,8 +60,9 @@ def ranges(model, data, origin, directions, exclude=-1):
 
 
 class Arena:
-    def __init__(self):
-        self.model = mj.MjModel.from_xml_string(scene())
+    def __init__(self, terrain=None):
+        self.terrain = terrain
+        self.model = mj.MjModel.from_xml_string(scene(terrain))
         self.d = mj.MjData(self.model)
         self.base = self.model.body("base").id
         self.odom = np.zeros(3)
@@ -72,17 +73,19 @@ class Arena:
         mj.mj_forward(self.model, self.d)
 
     def obstacle(self, point):
-        if point is not None and (not (-2.6 < point[0] < 6.6 and -2.6 < point[1] < 2.6)
-                                  or hypot(*(point-self.d.qpos[:2])) < 1.1):
-            raise ValueError("obstacle too close or outside room")
+        if point is not None:
+            inside = (self.terrain.fits(point,.34) if self.terrain else
+                      -2.6 < point[0] < 6.6 and -2.6 < point[1] < 2.6)
+            if not inside or hypot(*(point-self.d.qpos[:2])) < 1.1:
+                raise ValueError("obstacle too close or outside room")
         self.crate = point
-        self.d.mocap_pos[0, :2] = point if point is not None else [20., 20.]
+        self.d.mocap_pos[0, :2] = point if point is not None else (4000. if self.terrain else 20.)
         mj.mj_forward(self.model, self.d)
 
     def scan(self):
         directions = beams(self.angles + self.d.qpos[2])
         distances = ranges(self.model, self.d, self.d.xpos[self.base], directions, self.base)
-        distances[distances < .08] = 15.
+        distances[(distances < .08) | (distances > 15.)] = 15.
         return distances
 
     def step(self, command):
@@ -90,6 +93,12 @@ class Arena:
         if not np.isfinite(command).all() or hypot(vx, vy)>1.2 or abs(omega)>2.5:
             raise ValueError("invalid simulated twist")
         d = self.d
+        if self.terrain and (vx or vy):
+            _, (gx,gy) = self.terrain.surface(d.qpos[:2])
+            a = d.qpos[2]
+            dz = gx*(cos(a)*vx-sin(a)*vy) + gy*(sin(a)*vx+cos(a)*vy)
+            scale = hypot(vx,vy)/hypot(vx,vy,dz)
+            vx,vy = vx*scale,vy*scale
         for _ in range(round(DT/STEP)):
             a = d.qpos[2]
             d.ctrl[:] = [cos(a)*vx-sin(a)*vy, sin(a)*vx+cos(a)*vy, omega]

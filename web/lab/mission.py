@@ -12,6 +12,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from runtime_config import ROOT, ROS_DISTRO
+from .scenes import metadata
 from worker_io import launch, read_lines, send_line, stop_worker, worker_health
 
 WORK = ROOT / ".cache/ros-lab/lyrical/runtime"
@@ -41,8 +42,8 @@ class Drive(BaseModel):
 
 class Point(BaseModel):
     model_config = ConfigDict(strict=True, allow_inf_nan=False)
-    x: float = Field(ge=-3, le=7)
-    y: float = Field(ge=-3, le=3)
+    x: float = Field(ge=-3000, le=3000)
+    y: float = Field(ge=-3000, le=3000)
 
 
 class Goal(Point):
@@ -82,6 +83,8 @@ def check_positions(grid, points):
 
 class MissionRunner:
     def __init__(self, work=WORK/"arena"):
+        self.indoor = work
+        self.scene = metadata("arena")
         self.work = work
         self.guard = threading.RLock()
         self.worker = None
@@ -101,12 +104,14 @@ class MissionRunner:
 
     def artifact(self, name):
         path = self.work/name
-        if path.is_symlink() or path.stat().st_size > 16*1024**2:
+        if path.is_symlink() or path.stat().st_size > (16 if self.scene["id"]=="arena" else 128)*1024**2:
             raise ValueError("invalid simulation artifact")
         item = json.loads(path.read_text("utf8"))
         expected = hashlib.sha256((self.work/"room.yaml").read_bytes()+(self.work/"room.pgm").read_bytes())
         if not isinstance(item, dict) or item.get("id") != expected.hexdigest():
             raise ValueError("地图已更新，请重新运行演示")
+        if self.scene["id"] != "arena" and item.get("sceneVersion") != self.scene["version"]:
+            raise ValueError("场景已更新，请重新建图")
         return item
 
     def has_replay(self):
@@ -121,6 +126,18 @@ class MissionRunner:
             self.frame = dict(self.artifact("seed.json"), phase="offline", note="")
         except (OSError, KeyError, ValueError):
             self.frame = dict(phase="offline", note="首次启动将自动建图")
+        if self.scene["id"] != "arena":
+            self.frame.setdefault("truth", [0., 0., 0.])
+            self.frame.setdefault("pose", [0., 0., 0.])
+            self.frame.setdefault("walls", [])
+
+    def select(self, key):
+        if self.worker or self.stopping or self.closed:
+            raise ValueError("请先结束当前仿真")
+        self.scene = metadata(key)
+        self.work = self.indoor if key == "arena" else self.indoor.parent/"mines"/key
+        self.run = self.watch = None
+        self.load()
 
     def snapshot(self, watch=None):
         with self.guard:
@@ -129,10 +146,11 @@ class MissionRunner:
             self.touch = time.monotonic()
             age = self.touch-self.last
             return dict(self.frame, run=self.run, revision=self.revision, replay_available=self.replay_available,
+                        scene=self.scene["id"], sceneVersion=self.scene.get("version"),
                         active=bool(self.worker), age=round(age, 3),
                         phase="stopping" if self.stopping else self.frame["phase"])
 
-    def start(self, rebuild):
+    def start(self, rebuild, manual=False):
         with self.guard:
             if self.closed:
                 raise ValueError("服务已关闭")
@@ -140,8 +158,14 @@ class MissionRunner:
                 raise ValueError("已有仿真进程")
             self.work.mkdir(parents=True, exist_ok=True)
             args = list(MISSION)
+            if self.scene["id"] != "arena":
+                if metadata(self.scene["id"])["version"] != self.scene["version"]:
+                    raise ValueError("场景已更新，请重新选择")
+                args.extend(["--scene", self.scene["id"], "--version", self.scene["version"]])
             if rebuild:
                 args.append("--rebuild")
+            if manual:
+                args.append("--manual-survey")
             self.load()
             try:
                 with (self.work / "console.log").open("ab") as log:
@@ -256,6 +280,10 @@ class MissionRunner:
     def action(self, d):
         with self.guard:
             op = d["op"]
+            if op == "scene":
+                return self.select(d["scene"])
+            if op == "survey" and self.scene["id"] != "arena":
+                return self.start(True, manual=True)
             if op in ("launch","rebuild"):
                 return self.start(op=="rebuild")
             if not self.worker or d.get("run")!=self.run or self.stopping:
@@ -263,7 +291,16 @@ class MissionRunner:
             if op=="shutdown":
                 return self.shutdown()
             phase = self.frame["phase"]
-            if phase in ("boot","localizing","mapping"):
+            if phase == "mapping" and self.frame.get("manualMapping"):
+                if op == "save_map":
+                    if not self.frame.get("map"):
+                        raise ValueError("请等待首张地图")
+                    return self.send(op)
+                if op == "pause":
+                    return self.send(op)
+                if op != "drive" or d.get("down") is not False:
+                    raise ValueError("请先保存地图并定位")
+            elif phase in ("boot","localizing","mapping"):
                 raise ValueError("等待定位完成")
             if op == "drive":
                 drive = Drive.model_validate(d)

@@ -25,6 +25,7 @@ from .arena import Arena, DT, BINS, WALLS, SURVEY, scene
 from .as2 import LENGTH, WIDTH, HEIGHT, MASS, RADIUS, SPEED_MAX
 from .experiment import Trial, publish_result, revision, save_map
 from .geometry import planar
+from .mines import Terrain
 from .runtime import LYRICAL, isolated_ros, services
 from .tracking import configure
 
@@ -66,11 +67,14 @@ def read_pipe(inbox):
 
 
 class Mission(Trial):
-    def __init__(self, mapping, work):
+    def __init__(self, mapping, work, terrain=None, manual_mapping=False):
         super().__init__("mapping" if mapping else "localization", None, frames=[None])
         self.work = work
         self.seed_xy = (0., 0.)
-        self.plant = Arena()
+        self.plant = Arena(terrain)
+        self.terrain = terrain
+        self.version = terrain.version if terrain else SCENE
+        self.map_id = None if mapping else revision(work)
         self.imu = self.create_publisher(Imu, "/imu", qos_profile_sensor_data)
         self.tf_pose = None
         self.path_xy, self.local_xy, self.history, self.particles = [], [], [], []
@@ -85,8 +89,14 @@ class Mission(Trial):
         self.dirty = {}
         self.path_msg = None
         self.phase = "mapping" if mapping else "localizing"
+        # Nav2 lifecycle work runs on the host clock. It can lag accelerated
+        # simulator ticks, particularly when software WebGL shares the CPU.
+        self.startup_deadline = time.monotonic()+45
+        self.survey_start = None
         self.note = ""
-        self.survey = list(SURVEY)
+        self.survey = list(terrain.survey if terrain else SURVEY)
+        self.manual_mapping = mapping and manual_mapping
+        self.saving = False
         self.auto = False
         self.saved_seed = False
         self.manual_until = 0.
@@ -146,7 +156,11 @@ class Mission(Trial):
 
     def advance(self, drive):
         a = self.plant
-        if self.phase == "manual":
+        if self.manual_mapping:
+            if not a.manual_step(drive):
+                self.vel = ZERO
+                self.note = "已到障碍边界，请换方向"
+        elif self.phase == "manual":
             if not a.manual_step(drive):
                 self.stop("paused" if self.goal else "ready", "已到障碍边界，请换方向")
         else:
@@ -211,6 +225,15 @@ class Mission(Trial):
 
     def process(self, cmd):
         op = cmd["op"]
+        if self.manual_mapping:
+            if op == "save_map" and self.grid:
+                self.vel, self.saving, self.note = ZERO, True, "正在停车并保存地图"
+            elif op == "pause":
+                self.vel = ZERO
+            elif op == "drive" and not self.saving:
+                self.vel, self.gait = tuple(cmd["velocity"]), cmd["gait"]
+                self.manual_until, self.note = time.monotonic()+.42, ""
+            return
         if op == "ping":
             self.latest_ping = time.monotonic()
         elif op == "drive":
@@ -258,7 +281,7 @@ class Mission(Trial):
             if (self.grid and self.tf_pose and self.pose and self.planner.server_is_ready()
                     and self.ready() and len(self.costs)==2 and self.iteration>36):
                 self.phase = "ready"
-            elif self.iteration > 320:
+            elif time.monotonic() > self.startup_deadline:
                 raise RuntimeError(f"localization failed: map={self.map_count} amcl={self.pose_count} costs={self.costs}")
         elif self.phase == "planning":
             if self.iteration > self.phase_at+100:
@@ -325,12 +348,18 @@ class Mission(Trial):
                    scan=np.round(self.rays,3).tolist(), travel=self.plant.travel, tf=self.tf_pose,
                    path=self.path_xy, arc=self.local_xy, trail=self.history[-600:], cloud=self.particles,
                    crate=self.plant.crate, amcl=self.pose_count, maps=self.map_count, replans=self.replans,
-                   contacts=self.plant.contacts, goal=self.goal, cmd=self.vel, walls=WALLS, radius=RADIUS,
+                   contacts=self.plant.contacts, goal=self.goal, cmd=self.vel, walls=[] if self.terrain else WALLS, radius=RADIUS,
                    body=dict(length=LENGTH, width=WIDTH, height=HEIGHT, mass=MASS, speed_max=SPEED_MAX),
                    auto_yaw=self.auto_yaw, lateral=bool(self.navigator and self.navigator.lateral),
                    waypoints=self.waypoints, completed=self.completed, route_ids=self.route_ids,
                    waypoint_index=min(self.completed, len(self.waypoints)-1) if self.waypoints else 0,
                    uncertainty=math.sqrt(max(self.pose.covariance[0],self.pose.covariance[7])) if self.pose else None)
+        if self.map_id:
+            out["id"] = self.map_id
+        if self.terrain:
+            z, slope = self.terrain.surface(self.plant.d.qpos[:2])
+            out.update(scene=self.terrain.key,sceneVersion=self.version,ground=z,slope=slope,lidarHeight=HEIGHT/2,
+                       manualMapping=self.manual_mapping and not self.saving)
         emit(**out, **self.dirty)
         self.dirty = {}
         return out
@@ -347,22 +376,38 @@ class Mission(Trial):
                     cmd = inbox.get()
                     if cmd["op"] == "exit":
                         return False
-                    if not self.mapping:
+                    if not self.mapping or self.manual_mapping:
                         self.process(cmd)
                 if (not self.mapping and time.monotonic()-self.latest_ping > 1.2 and
                         (self.phase in ("starting","running") or self.auto)):
                     self.stop("paused","控制心跳中断")
             drive = ZERO
             if self.mapping:
-                if self.iteration>40 and self.grid:
-                    drive = self.plant.survey(self.survey)
-                if self.iteration>650:
-                    raise RuntimeError("survey timeout")
-                if not self.survey:
+                if not self.grid and time.monotonic() > self.startup_deadline:
+                    raise RuntimeError("SLAM did not publish a map")
+                if self.manual_mapping:
+                    if self.grid and time.monotonic() <= self.manual_until:
+                        drive = self.vel
+                    complete = self.saving and np.linalg.norm(self.plant.d.qvel)<.005
+                else:
+                    if self.iteration>40 and self.grid:
+                        self.survey_start = self.survey_start or self.iteration
+                        drive = self.plant.survey(self.survey)
+                    if self.survey_start and self.iteration-self.survey_start>650:
+                        raise RuntimeError("survey timeout")
+                    complete = not self.survey
+                if complete:
                     surveyed = surveyed or self.iteration
                     if self.iteration>surveyed+18:
-                        summary = save_map(self.work,self.grid)
-                        publish_result(self.work, "survey.json", dict(summary, scene=SCENE,
+                        try:
+                            summary = save_map(self.work,self.grid)
+                        except ValueError:
+                            if not self.manual_mapping:
+                                raise
+                            surveyed, self.saving = None, False
+                            self.note = "观测不足，请继续扫描后再保存"
+                            continue
+                        publish_result(self.work, "survey.json", dict(summary, scene=self.version,
                                        id=revision(self.work), scans=self.iteration, travel=self.plant.travel))
                         return True
             elif self.phase == "manual":
@@ -374,7 +419,7 @@ class Mission(Trial):
             elif self.phase == "running" and self.iteration-self.received < 4:
                 drive = self.vel
             self.advance(drive)
-            fast = self.mapping or self.phase=="localizing" or (demo and not LYRICAL)
+            fast = (self.mapping and not self.manual_mapping) or self.phase=="localizing" or (demo and not LYRICAL)
             deadline = time.monotonic()+(.032 if fast else .064 if demo else DT)
             while time.monotonic()<deadline:
                 rclpy.spin_once(self, timeout_sec=.003)
@@ -390,18 +435,19 @@ class Mission(Trial):
                     if not self.saved_seed:
                         self.saved_seed = True
                         publish_result(self.work,"seed.json",dict(frame, map=raster(self.grid),
-                                       id=revision(self.work),scene=SCENE))
+                                       id=revision(self.work),scene=self.terrain.key if self.terrain else SCENE))
                     if demo:
-                        self.request_plan([5.,0.,math.pi/2], True)
+                        self.request_plan(self.terrain.goal if self.terrain else [5.,0.,math.pi/2], True)
                 if demo and self.phase in ("arrived","blocked"):
                     heading = self.plant.d.qpos[2]-self.goal[2]
                     if (self.phase!="arrived" or math.dist(self.plant.d.qpos[:2],self.goal[:2])>.28
-                            or math.cos(heading)<math.cos(.22) or self.plant.travel<5.1):
+                            or math.cos(heading)<math.cos(.22)
+                            or self.plant.travel < (math.hypot(*self.goal[:2])-.3 if self.terrain else 5.1)):
                         raise RuntimeError(f"trial failed: {self.phase} {self.note} at {self.position()}")
                     publish_result(self.work,"demo.json",dict(id=revision(self.work), survey=survey_frames,
-                                                               frames=recording))
+                                                               frames=recording, sceneVersion=self.version))
                     return True
-            if demo and (self.iteration>750 or time.monotonic()-begin>90):
+            if demo and time.monotonic()-begin>90:
                 raise RuntimeError("demo timeout")
 
 
@@ -410,25 +456,33 @@ def main():
     parser.add_argument("--work",type=Path,required=True)
     parser.add_argument("--demo", action="store_true")
     parser.add_argument("--rebuild", action="store_true")
+    parser.add_argument("--scene", default="arena")
+    parser.add_argument("--version")
+    parser.add_argument("--manual-survey", action="store_true")
     args = parser.parse_args()
+    if args.manual_survey and (args.demo or args.scene == "arena"):
+        parser.error("Manual survey requires an interactive mine")
     with isolated_ros():
         run(args)
 
 
 def run(args):
     work = args.work
-    work.mkdir(exist_ok=True)
+    terrain = Terrain(args.scene, args.version) if args.scene != "arena" else None
+    if terrain:
+        work = work.parent/"mines"/terrain.key
+    work.mkdir(parents=True, exist_ok=True)
     inbox = queue.SimpleQueue()
     if not args.demo:
         threading.Thread(target=read_pipe,args=(inbox,),daemon=True).start()
     try:
         previous=json.loads((work/"survey.json").read_text())
-        mapped = previous["scene"]==SCENE and previous["id"]==revision(work)
+        mapped = previous["scene"]==(terrain.version if terrain else SCENE) and previous["id"]==revision(work)
     except (KeyError, ValueError, OSError):
         mapped = False
     survey_frames = []
-    for mapping in ([True, False] if args.rebuild or not mapped else [False]):
-        node = Mission(mapping, work)
+    for mapping in ([True, False] if args.rebuild or args.manual_survey or not mapped else [False]):
+        node = Mission(mapping, work, terrain, args.manual_survey)
         with services(node, work, configure) as children:
             if not node.loop(children, inbox, args.demo, survey_frames):
                 return

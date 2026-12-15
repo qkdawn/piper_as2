@@ -35,7 +35,9 @@ def viewer(request):
 
 
 PAGE_HEADERS = {
+    # Three's GLTFLoader uses object URLs for images embedded in local GLBs.
     "Content-Security-Policy": (
-        "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+        "default-src 'self'; connect-src 'self' blob:; img-src 'self' blob:; "
+        "frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
     ),
 }
