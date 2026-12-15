@@ -20,7 +20,9 @@ from resource_store import BAG, SIM, folders, find, labels, directories
 from .bags import manifest, transfer_receipt
 from .local_map import encode_map, cloud_file, read_cloud
 from .mapping import Builder, bag_scans
-from .scan_map import ScanMap, scan_frames
+from .scan_map import BEAMS, ScanMap, scan_frames
+from .activities import record_mapping
+from .asset_metadata import check_revision, source_metadata
 
 FILES = ("map.pgm", "map.yaml", "grid.json", "map.ply", "info.json", "poses.json")
 
@@ -46,9 +48,7 @@ def map_reason(folder, info):
     if info.get("hasGrid") is False:
         return plan_reason(None)
     try:
-        path = folder / "grid.json"
-        grid = json.loads(path.read_bytes()) if path.is_file() else walk.read_map(folder, preview=True)
-        return plan_reason(grid)
+        return plan_reason(walk.read_map(folder, preview=True, include_pixels=False))
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return "导航栅格不可读"
 
@@ -101,6 +101,8 @@ def write_map(folder, info, grid, xyz, poses):
     meta = grid.copy()
     pixels = np.asarray(meta.pop("pixels"), dtype=np.uint8).reshape(meta["height"], meta["width"])
     save_grid(folder, pixels, meta["resolution"], meta["origin"])
+    digest = walk.read_map(folder, max_cells=Builder.size**2, include_pixels=False)["version"]
+    info.update(frame="map", version=digest)
     (folder/"map.ply").write_bytes(encode_map(xyz))
     for filename, obj in (("grid.json", meta), ("info.json", info), ("poses.json", poses)):
         (folder/filename).write_text(json.dumps(obj, ensure_ascii=False, allow_nan=False), encoding="utf8")
@@ -217,10 +219,19 @@ class Maps:
                         stage="verify", pcd=pcd, remote=job, dataset=dataset)
             return self.status()
 
+    def _record(self, phase):
+        if self.managed:
+            record_mapping(dict(self.state, phase=phase))
+
     def _start(self, builder, mode, source, **extra):
         self.builder = builder
         self.preview = self.cloud_preview = None
+        simulated = isinstance(builder, ScanMap)
+        params = dict(resolution=builder.resolution, gridSize=builder.size)
+        if simulated:
+            params["beams"] = BEAMS
         self.state = dict(id=uuid4().hex, mode=mode, source=source, resolution=builder.resolution,
+                          algorithm="二维激光射线投票" if simulated else "PCL ICP · 局部栅格融合", params=params,
                           started_at=datetime.now(timezone.utc).isoformat(),
                           phase="running", frames=0, points=0, message="", **extra)
         self.stop.clear()
@@ -281,6 +292,8 @@ class Maps:
                 state["phase"] = "stopping"
                 self.stop.set()
             elif op == "discard" and state["phase"] in ("ready","error","saved"):
+                if state["phase"] == "ready":
+                    self._record("cancelled")
                 self.state = dict(phase="idle")
                 self.builder = self.preview = self.cloud_preview = None
             elif op == "save" and state["phase"] == "ready":
@@ -293,6 +306,8 @@ class Maps:
                     previous = next((m for m in self.catalog() if m["id"] == parent and parent != "walk"), None)
                     if not previous:
                         raise ValueError("原地图已移除，请重新选择")
+                    if self.managed:
+                        check_revision(previous, state)
                     version = dict(parent=parent, scene=previous.get("scene", parent),
                                    revision=previous.get("revision", 1) + 1)
                 folder=folders("maps")[0] if self.managed else self.folder
@@ -302,20 +317,14 @@ class Maps:
                     info["message"] = state.get("planIssue", "")
                 if state.get("remote") or state.get("mode") == "onboard":
                     info["origin"] = "real"
-                elif self.managed and info.get("origin") != "sim":
-                    from .assets import bag_details
-                    try:
-                        info["origin"] = bag_details(find("recordings", state["source"]))["origin"]
-                    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-                        pass
                 # Publish only a complete set of files. A failed save retains the in-memory preview.
                 with tempfile.TemporaryDirectory(dir=folder) as tmp:
                     stage = Path(tmp)/"map"
                     stage.mkdir()
                     write_map(stage, info, self.preview, self.builder.xyz, self.builder.poses)
-                    walk.read_map(stage, max_cells=Builder.size**2)
                     stage.rename(folder/state["id"])
                 self.state = info
+                self._record("saved")
             else:
                 raise ValueError("当前任务不支持此操作")
             return self.status()
@@ -377,7 +386,12 @@ class Maps:
                                       dataset=dataset, source=dataset, finished_at=datetime.now(timezone.utc).isoformat())
                     self.builder = None
                 return
-            loader = scan_frames if isinstance(self.builder, ScanMap) else bag_scans
+            simulated = isinstance(self.builder, ScanMap)
+            if self.managed and self.state["mode"] == "offline":
+                fields = source_metadata(self.state["source"], simulated)
+                with self.lock:
+                    self.state.update(fields)
+            loader = scan_frames if simulated else bag_scans
             scans = loader(self.state["source"])
             published = 0
             for stamp, points, reference, total, original in scans:
@@ -412,6 +426,7 @@ class Maps:
                 self.state.pop("track", None)
                 self.state.update(phase="error", frames=0, points=0, message="生成栅格失败",
                                   finished_at=datetime.now(timezone.utc).isoformat())
+                self._record("error")
             return
         with self.lock:
             self.state.pop("preview", None)
@@ -422,7 +437,10 @@ class Maps:
                 usable = False
             self.state.update(phase="ready" if usable else "error", finished_at=datetime.now(timezone.utc).isoformat(),
                               message=problem or ("" if usable else "连续有效点云不足，未生成地图"))
-            if not usable or not self.state.get("auto"):
+            if not usable:
+                self._record("cancelled" if self.stop.is_set() and not failed else "error")
+                return
+            if not self.state.get("auto"):
                 return
             if self.stop.is_set() or self.state["frames"] != self.state["original"]:
                 problem = problem or "未融合完整录包，仅保留预览"

@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {missionHistory} from '../frontend/src/services/missionHistory.js'
+import {missionHistory,plannedPath} from '../frontend/src/services/missionHistory.js'
 
 const binding={kind:'scene',id:'arena',name:'室内',frame:'map',version:'a'.repeat(64)}
 const seed={run:'one',mapFrame:'map',mapId:binding.version,active:true,phase:'preview',
@@ -37,4 +37,38 @@ test('trajectory never crosses a different run, map revision or frame',()=>{
     assert.equal(results[0].status,'interrupted')
     assert.deepEqual(results[0].track,[[0,0]])
   }
+})
+
+test('history preserves initial plan and linked archive, with task-local measured deltas',()=>{
+  const results=[]
+  const history=missionHistory(async r=>{results.push(r);return {}},()=>{})
+  const plan=[[0,0],[2,0]]
+  history.begin({...seed,path:plan,t:3,travel:10,speed:0,uncertainty:.07,contacts:4},binding,null,2,'invalid')
+  plan[1][0]=99
+  history.observe({...seed,phase:'running',path:[[1,0]],t:4,travel:11,speed:.43,contacts:6,
+    uncertainty:.05,pose:[1,0,0]},'sim-'+'a'.repeat(32))
+  history.observe({...seed,phase:'arrived',t:8,travel:12,speed:0,contacts:6,pose:[2,0,0]},'sim-'+'b'.repeat(32))
+  const [run]=results
+  assert.deepEqual(run.plan,[[0,0],[2,0]])
+  assert.deepEqual(run.telemetry,[[0,0,.07,0],[1,.43,.05,2],[5,0,null,2]])
+  assert.equal(run.source,'sim-'+'a'.repeat(32))
+  assert.equal(run.travel,2)
+  assert.equal(run.speedMax,.43)
+  assert.equal(run.uncertaintyMax,.07)
+  assert.equal(run.contacts,2)
+})
+
+test('decimation keeps the same positions and measurements, missing values are not zeroes',()=>{
+  const {mission,results}=setup()
+  for(let n=1;n<=4120;n++)mission.observe({...seed,phase:'running',speed:n*.001,pose:[n,0,0]})
+  mission.finish('interrupted')
+  const [run]=results
+  assert.ok(run.track.length<=4096)
+  assert.equal(run.track.length,run.telemetry.length)
+  assert.ok(run.track.slice(1).every(([x],i)=>x*.001===run.telemetry[i+1][1]))
+  assert.deepEqual(run.telemetry[0],[null,null,null,null])
+  assert.equal(run.contacts,undefined)
+  const plan=plannedPath(Array.from({length:5000},(_,i)=>[0,i]))
+  assert.equal(plan.length,4096)
+  assert.deepEqual(plan.at(-1),[0,4999])
 })

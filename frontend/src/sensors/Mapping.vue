@@ -170,7 +170,7 @@ async function preview(){
     if(ui.pending!==ticket||current()!==id)return
     ui.grid=grid
     view.setGrid(grid)
-    if(canPlan.value){
+    if(planning.value&&canPlan.value){
       bench.mapId=id
       bench.mapName=data.value.name
     }

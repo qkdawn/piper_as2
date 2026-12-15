@@ -1,18 +1,26 @@
 <script setup>
-import {computed} from 'vue'
+import {computed,inject} from 'vue'
 import {SvgIcon} from '../workspace.js'
 
 const {item}=defineProps({item:Object})
 defineEmits(['show'])
-const bag=computed(()=>item.type==='bag')
+const bench=inject('bench')
+const bag=computed(()=>item.type==='bag'||item.type==='sim')
 const reason=computed(()=>bag.value?item.mappingReason:item.planReason||
   (item.hasGrid===false||item.mode==='pcd'?'缺少导航栅格，三维点云不能直接规划路径':
     item.plannable===false?'当前地图不支持路径规划':''))
+function openScene(){
+  bench.requestedScene=item.sceneId
+  bench.open(bench.links.lab)
+}
 </script>
 
 <template>
   <span class="mapLinkReason" v-if="reason">{{ reason }}</span>
+  <button v-else-if="item.mode==='slam'" class="mapLink" @click="openScene"><SvgIcon name="trail"/>在仿真导航中打开</button>
+  <RouterLink v-else-if="item.type==='sim'" class="mapLink"
+    :to="{query:{replay:'latest',env:'sim'},hash:'#map/offline/'+item.id}"><SvgIcon name="map"/>离线建图</RouterLink>
   <button v-else class="mapLink" @click="$emit('show',(bag?'#map/offline/':'#map/plan/')+item.id)">
-    <SvgIcon :name="bag?'map':'trail'"/>{{ bag?'离线建图':'离线路径规划' }}
+    <SvgIcon :name="bag?'map':'trail'"/>{{ bag?'离线建图':'用于导航' }}
   </button>
 </template>

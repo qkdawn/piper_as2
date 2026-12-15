@@ -40,7 +40,7 @@ watch([visible,()=>props.dimension],async([active,dimension],_,cleanup)=>{
     }
     view??=surface(host.value,canvas.value,label,props.interactive)
     if(light.value){
-      grid??=await read('./maps/grid?id='+id,signal)
+      grid??=await read((row.mode==='slam'?'./scene-maps?id=':'./maps/grid?id=')+id,signal)
       if(signal.aborted)return
       view.grid(grid)
       view.dimension(2)

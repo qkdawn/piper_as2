@@ -12,8 +12,28 @@ export function sameBinding(a,b){
     !!a.id&&a.id===b.id&&/^[a-f0-9]{64}$/.test(a.version)&&a.version===b.version
 }
 
-export const loadPatrols=()=>request()
+export const loadPatrols=(deleted=false)=>request(undefined,deleted?'?deleted=1':'')
 export const savePatrol=(kind,item,revision)=>request({op:kind,item,revision})
-export const removePatrol=(kind,id,revision)=>request({op:'delete',kind,id,revision})
 export const saveResult=item=>request({op:'result',item})
-export const loadResult=id=>request(undefined,'?id='+encodeURIComponent(id))
+export const loadResult=(id,deleted=false)=>request(undefined,'?id='+encodeURIComponent(id)+(deleted?'&deleted=1':''))
+
+export function patrolLink(item,bench){
+  if(!item?.binding||item.deleted||!['route','point'].includes(item.type))return ''
+  const b=item.binding
+  const url=new URL(b.kind==='scene'?bench.links.lab:bench.links.plan+'/'+encodeURIComponent(b.id),location.href)
+  url.searchParams.set(item.type==='point'?'patrolPoint':'patrolRoute',item.id)
+  return url.href
+}
+
+export async function patrolAction(op,rows,revision,name){
+  const result=await request({op,revision,name:op==='rename'?name:undefined,rows:rows.map(({id,type})=>({id,type}))})
+  if(op==='export'){
+    const file=new Blob([JSON.stringify(result,null,2)],{type:'application/json'})
+    const a=document.createElement('a')
+    a.href=URL.createObjectURL(file)
+    a.download='AS2-patrol-'+rows[0].id.slice(0,8)+'.json'
+    a.click()
+    setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+  }
+  return result
+}

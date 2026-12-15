@@ -25,6 +25,9 @@ def database():
             "CREATE TABLE IF NOT EXISTS labels(id TEXT PRIMARY KEY,name TEXT,deleted INTEGER DEFAULT 0)"
         )
         db.execute(
+            "CREATE TABLE IF NOT EXISTS resource_tags(id TEXT PRIMARY KEY,scene_id TEXT,scene TEXT,origin TEXT)"
+        )
+        db.execute(
             "CREATE TABLE IF NOT EXISTS storage(path TEXT PRIMARY KEY,active INTEGER)"
         )
         db.execute(
@@ -141,6 +144,7 @@ def valid_frame(f):
 
 
 SIM_MODES = ("manual", "auto", "mujoco", "grid")
+SCAN_BEAMS = 180
 
 
 def localized_map(frame):
@@ -153,6 +157,57 @@ def localized_map(frame):
             and all(type(v) in (int, float) and -1e12 < v < 1e12 for v in pose)):
         return digest
     return None
+
+
+def scene_key(value):
+    # Old indoor snapshots sometimes put an MJCF checksum in the scene field.
+    if (isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value)
+            and not re.fullmatch(r"[0-9a-fA-F]{64}", value)):
+        return value
+    return None
+
+
+def recorded_scene(frame):
+    key = scene_key(frame.get("scene"))
+    version = frame.get("sceneVersion")
+    if version is not None and (not isinstance(version, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", version)):
+        key = None
+    return key, version if key else None
+
+
+def scan_issue(pose, ranges):
+    if not isinstance(pose, list) or len(pose) != 3 or not isinstance(ranges, list) or len(ranges) != SCAN_BEAMS:
+        return f"记录缺少平面位姿或 {SCAN_BEAMS} 束激光数据"
+    if any(type(x) not in (int, float) or not -1e6 < x < 1e6 for x in pose + ranges):
+        return "激光或位姿数据无效"
+    if min(ranges) < .08 or max(ranges) > 15:
+        return "激光数据超出仿真量程"
+    return ""
+
+
+def observe_frame(info, frame, first):
+    """Compute catalog evidence from the same frames used for reconstruction."""
+    key, version = recorded_scene(frame)
+    run = frame.get("run") if isinstance(frame.get("run"), str) else None
+    if first:
+        info.update(sceneId=key, sceneVersion=version, run=run, hasLidar=False)
+    elif "hasLidar" not in info:
+        return  # In-progress legacy archive. Analyze the entire file when listed.
+    elif (key, version, run) != (info["sceneId"], info["sceneVersion"], info["run"]):
+        info["mappingReason"] = "仿真场景或运行实例发生变化，不可混合建图"
+        if (key, version) != (info["sceneId"], info["sceneVersion"]):
+            info["sceneId"] = info["sceneVersion"] = None
+    # A grid ID alone must never establish map compatibility. Keep it only
+    # alongside the independently verified, full-recording fingerprint.
+    if first and "sourceMapId" in frame:
+        info["sourceMapId"] = scene_key(frame["sourceMapId"])
+    elif not first and frame.get("sourceMapId") != info.get("sourceMapId"):
+        info["sourceMapId"] = None
+    issue = scan_issue(frame.get("pose"), frame.get("scan"))
+    if issue:
+        info.setdefault("mappingReason", issue)
+    else:
+        info["hasLidar"] = True
 
 
 def store_frames(folder, info, frames, *, importing=False):
@@ -191,6 +246,7 @@ def store_frames(folder, info, frames, *, importing=False):
                     info["mapId"] = digest
                 elif info.get("mapId") != digest:
                     info["mapId"] = None
+                observe_frame(info, frame, not info["frames"])
                 info["frames"] += 1
                 info["seconds"] = frame["elapsed"] if importing else ms / 1000
                 yield info["frames"], ms, str(frame.get("event", ""))[:100], zlib.compress(dump(frame), -1 if importing else 1)

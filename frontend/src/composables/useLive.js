@@ -1,9 +1,11 @@
 import {computed, watch, shallowReactive, onBeforeUnmount, onMounted} from 'vue'
 import {useEventListener} from '@vueuse/core'
 import {useRtc} from '../stores/rtc'
+import {liveActivity} from '../services/activities'
 
 export function useLive() {
   const rtc = useRtc()
+  const activity = liveActivity()
   let disposed = false
   let ui, polling = false, epoch = 0
   const panel = shallowReactive({lease:'', current:{}, pending:'', feedback:'', consent:false})
@@ -100,6 +102,7 @@ export function useLive() {
       ui.resetDriveSpeed()
       post('/live/disable').catch(() => ui.showNotice('锁定请求无回执，请确认设备已停止。'))
       panel.lease = ''
+      activity.finish(!panel.current.connected || panel.current.retrying)
     }
   }
 
@@ -114,6 +117,7 @@ export function useLive() {
     // browser suspended this request. Both target the same input epoch.
     resetInput = true
     post('/live/pause').catch(() => {})
+    activity.finish(true)
   }
 
   function resume() {
@@ -145,7 +149,10 @@ export function useLive() {
         const nextEpoch = data.input_epoch ?? 0
         const interrupted = inputEpoch !== nextEpoch
         inputEpoch = nextEpoch
-        if (interrupted || data.paused) ui.cancelInput()
+        if (interrupted || data.paused) {
+          ui.cancelInput()
+          activity.finish(true)
+        }
       } else if (panel.lease) {
         lock()
         ui.showNotice(data.connected ? '真机控制已锁定，恢复后请重新启用。' :
@@ -214,6 +221,7 @@ export function useLive() {
   return {
     ...telemetry(), ready, toggleControl, warning, connection,
     start(callbacks) { ui = callbacks },
+    trackManual() { if (this.enabled) activity.accepted() },
     headers, lock, poll, trackStop,
     get escape() { return panel.current.escape },
     get seatOnly() { return Boolean(panel.current.seat_only) },

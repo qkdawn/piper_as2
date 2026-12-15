@@ -318,6 +318,7 @@ export function useControls(live, config, {movementOnly = false} = {}) {
         stopMotion(active)
         return
       }
+      if (result.acknowledged) live?.trackManual()
       // While the start or a renewal was in flight, keep only the latest
       // combination. Releasing the last input bypasses this path.
       if (!active.stick && active.revision !== revision) return sendJog(active, 'steer')

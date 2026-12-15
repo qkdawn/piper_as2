@@ -3,7 +3,7 @@ import {computed,onMounted,ref,shallowReactive,watch} from 'vue'
 import {SvgIcon} from '../workspace.js'
 import {alignmentIssue,sampleAt,sourceLabel,stepTime,readTrace,channel,metrics} from './archive.js'
 import {fmt,num} from './format.js'
-import {types} from './library.js'
+import {kind} from './library.js'
 import Timeline from './Timeline.vue'
 import RunChart from './RunChart.vue'
 
@@ -40,7 +40,7 @@ for(const i of [0,1])watch(()=>items.value[i]?.id,async(id,_,cleanup)=>{
   const controller=new AbortController()
   cleanup(()=>controller.abort())
   try{
-    const data=await readTrace(id,controller.signal)
+    const data=await readTrace(id,controller.signal,items.value[i]?.type==='result')
     if(!controller.signal.aborted)records[i]=data
   }catch(e){
     if(!controller.signal.aborted)error.value[i]=e.message
@@ -55,7 +55,7 @@ onMounted(()=>dialog.value.showModal())
       <h2>运行对比</h2><span>只读 · 各自从录制起点计时</span>
       <button class="ws-tool" aria-label="关闭运行对比" @click="dialog.close()"><SvgIcon name="close"/></button>
     </div>
-    <p v-if="runs.length<2" role="status">需要两份录包或仿真记录。请先录制或导入数据。</p>
+    <p v-if="runs.length<2" role="status">需要两份含采样数据的录包、仿真记录或任务结果。</p>
     <template v-else>
       <div class="runPair">
         <div v-for="(item,i) in items" :key="i">
@@ -69,7 +69,7 @@ onMounted(()=>dialog.value.showModal())
           </label>
           <span v-if="!item">此记录已不可用，请重新选择</span>
           <template v-else>
-            <div class="runInfo" :title="item.id">{{ types[item.type] }} · {{ item.originNote }} · {{ item.id }}</div>
+            <div class="runInfo" :title="item.id">{{ kind(item) }} · {{ item.originNote }} · {{ item.id }}</div>
             <span v-if="error[i]" role="alert">{{ error[i] }}</span>
             <span v-else-if="!records[i]" role="status">读取记录…</span>
             <div v-else class="runInfo" :title="records[i].mapId">

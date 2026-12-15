@@ -168,7 +168,7 @@ useEventListener(document, 'click', event => {
         <h1 :title="layout.detailTitle">{{ layout.detailTitle }}</h1>
       </div>
       <h1 v-else>{{ title }}</h1>
-      <Environment v-if="!['diagnostics','physics','controls-page'].includes(page)"/>
+      <Environment v-if="active!=='replay'&&!['diagnostics','physics','controls-page'].includes(page)"/>
       <div id="navigationSource"></div>
       <nav v-if="active==='collect'" class="captureTabs" aria-label="采集建图方式">
         <a v-for="(name,key) in modes" :key="key" :href="mode===key?route.fullPath:bench.links[key]"

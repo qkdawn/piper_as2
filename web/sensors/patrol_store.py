@@ -12,6 +12,12 @@ from resource_store import database, dump
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80, pattern=r"^[^\x00-\x1f]+$")]
 Key = Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")]
 Coord = Annotated[float, Field(ge=-1e7, le=1e7)]
+Magnitude = Annotated[float, Field(ge=0, le=1e9)]
+Counter = Annotated[int, Field(ge=0, le=10**12)]
+Samples = Annotated[list[tuple[Coord, Coord]], Field(max_length=4096)]
+# [elapsed seconds, linear m/s, max XY standard deviation in m, contact steps]
+Telemetry = tuple[Magnitude | None, Magnitude | None, Magnitude | None, Counter | None]
+Kind = Literal["point", "route", "result"]
 
 
 class Model(BaseModel):
@@ -61,9 +67,16 @@ class Result(Model):
     completed: int = Field(ge=0, le=128)
     total: int = Field(ge=1, le=128)
     started: int | None = Field(default=None, ge=0, le=10**15)
-    duration: float | None = Field(default=None, ge=0, le=1e9)
+    duration: Magnitude | None = None
     message: str = Field(default="", max_length=500)
-    track: list[tuple[Coord, Coord]] = Field(max_length=4096)
+    track: Samples
+    plan: Samples | None = None
+    telemetry: list[Telemetry] | None = Field(default=None, max_length=4096)
+    travel: Magnitude | None = None
+    speedMax: Magnitude | None = None
+    uncertaintyMax: Magnitude | None = None
+    contacts: Counter | None = None
+    source: str | None = Field(default=None, pattern=r"^sim-[0-9a-f]{32}$")
 
 
 class Change(Model):
@@ -82,8 +95,19 @@ class SaveRoute(Change):
 
 class Delete(Change):
     op: Literal["delete"]
-    kind: Literal["point", "route", "result"]
+    kind: Kind
     id: Key
+
+
+class Ref(Model):
+    type: Kind
+    id: Key
+
+
+class Batch(Change):
+    op: Literal["rename", "trash", "restore", "purge", "export"]
+    rows: list[Ref] = Field(min_length=1, max_length=10000)
+    name: Name | None = None
 
 
 class Append(Model):
@@ -91,7 +115,7 @@ class Append(Model):
     item: Result
 
 
-Command = Annotated[SavePoint | SaveRoute | Delete | Append, Field(discriminator="op")]
+Command = Annotated[SavePoint | SaveRoute | Delete | Batch | Append, Field(discriminator="op")]
 
 
 @contextmanager
@@ -113,19 +137,36 @@ def plan(db):
     return (row[0], json.loads(row[1])) if row else (0, {"point": {}, "route": {}})
 
 
-def catalog(db, revision, items):
-    return dict(revision=revision, points=list(items["point"].values()), routes=list(items["route"].values()),
-                results=[json.loads(raw) for raw, in db.execute("SELECT doc FROM patrol_results ORDER BY rowid DESC")])
+def catalog(db, revision, items, deleted=False):
+    def visible(rows):
+        return [dict(row, deleted=row.get("deleted", 0)) if deleted else row
+                for row in rows if deleted or not row.get("deleted")]
+
+    results = (json.loads(raw) for raw, in db.execute("SELECT doc FROM patrol_results ORDER BY rowid DESC"))
+    return dict(revision=revision, points=visible(items["point"].values()),
+                routes=visible(items["route"].values()), results=visible(results))
 
 
-def read(key=""):
+def result_data(db, key, *, detail=False, deleted=False):
+    query = "SELECT doc,track" if detail else "SELECT doc"
+    row = db.execute(query + " FROM patrol_results WHERE id=?", (key,)).fetchone()
+    if not row:
+        raise ValueError("找不到任务结果")
+    data = json.loads(row[0])
+    if data.get("deleted") and not deleted:
+        raise ValueError("任务结果已移入回收站")
+    if detail:
+        # Earlier runs stored a bare XY array in the track column.
+        series = json.loads(row[1])
+        data.update({"track": series} if isinstance(series, list) else series)
+    return data
+
+
+def read(key="", deleted=False):
     with transaction() as db:
-        if not key:
-            return catalog(db, *plan(db))
-        row = db.execute("SELECT doc,track FROM patrol_results WHERE id=?", (key,)).fetchone()
-        if not row:
-            raise ValueError("找不到任务结果")
-        return dict(json.loads(row[0]), track=json.loads(row[1]))
+        if key:
+            return result_data(db, key, detail=True, deleted=deleted)
+        return catalog(db, *plan(db), deleted=deleted)
 
 
 def same_map(a, b):
@@ -136,10 +177,10 @@ def save(items, kind, data, *, inline=False):
     records = items[kind]
     key = data.get("id") or uuid4().hex
     binding = data["binding"]
-    if data.get("id") and (key not in records or not same_map(binding, records[key]["binding"])):
+    if data.get("id") and (key not in records or records[key].get("deleted") or not same_map(binding, records[key]["binding"])):
         raise ValueError("原资产已移除，或地图版本和坐标系不匹配")
     names = {row["name"].casefold() for row in records.values()
-             if key != row["id"] and same_map(row["binding"], binding)}
+             if key != row["id"] and not row.get("deleted") and same_map(row["binding"], binding)}
     if data["name"].casefold() in names:
         if not inline:
             raise ValueError("当前地图已有同名的" + ("巡检点" if kind == "point" else "路线") + "，请修改名称或直接选用")
@@ -161,23 +202,75 @@ def save(items, kind, data, *, inline=False):
                 # Inline points are committed with their route, never left behind on failure.
                 stop["pointId"] = save(items, "point", dict(new, binding=binding), inline=True)["id"]
             point = items["point"].get(stop["pointId"])
-            if not point or not same_map(point["binding"], binding):
+            if not point or point.get("deleted") or not same_map(point["binding"], binding):
                 raise ValueError("巡检点不存在，或与路线的地图版本和坐标系不一致")
-    records[key] = dict(data, id=key, updated=int(time.time()*1000))
+    stamp = int(time.time()*1000)
+    old = records.get(key, {})
+    records[key] = dict(data, id=key, created=old.get("created", old.get("updated", stamp)), updated=stamp)
     return records[key]
 
 
-def remove(db, items, change):
-    if change.kind == "result":
-        if not db.execute("DELETE FROM patrol_results WHERE id=?", (change.id,)).rowcount:
-            raise ValueError("任务结果已删除")
-        return
-    if change.kind == "point":
-        for route in items["route"].values():
-            if any(s["pointId"] == change.id for s in route["stops"]):
-                raise ValueError(f"请先从路线「{route['name']}」中移除此巡检点")
-    if not items[change.kind].pop(change.id, None):
-        raise ValueError("原资产已删除")
+def validate_plan(items):
+    # Check the final state of the whole selection, independent of row order.
+    for group in items.values():
+        names = set()
+        for row in group.values():
+            binding = row["binding"]
+            if not row.get("deleted"):
+                label = (binding["kind"], binding["id"], binding["version"], binding["frame"], row["name"].casefold())
+                if label in names:
+                    raise ValueError(f"当前地图已有「{row['name']}」，请先重命名")
+                names.add(label)
+    for route in items["route"].values():
+        for stop in route["stops"]:
+            point = items["point"].get(stop["pointId"])
+            if not point:
+                raise ValueError(f"路线「{route['name']}」仍在引用此点，请先移除关联")
+            if not route.get("deleted") and point.get("deleted"):
+                raise ValueError(f"巡检点「{point['name']}」与路线「{route['name']}」关联，请一起操作")
+
+
+def batch(db, items, change):
+    op = change.op
+    if op == "rename" and (len(change.rows) != 1 or not change.name):
+        raise ValueError("请选择一个巡检项并输入新名称")
+    stamp = int(time.time()*1000)
+    selected = {"point": {}, "route": {}, "result": {}}
+    for ref in change.rows:
+        key, kind = ref.id, ref.type
+        if key in selected[kind]:
+            raise ValueError("巡检选择重复，请刷新")
+        if kind == "result":
+            row = result_data(db, key, detail=op == "export", deleted=True)
+        else:
+            row = items[kind].get(key)
+        if not row or bool(row.get("deleted")) != (op in ("purge", "restore")):
+            raise ValueError("所选巡检数据状态已变化，请刷新")
+        selected[kind][key] = row
+        if op == "export":
+            continue
+        if op == "purge":
+            if kind == "result":
+                db.execute("DELETE FROM patrol_results WHERE id=?", (key,))
+            else:
+                del items[kind][key]
+            continue
+        if op == "rename":
+            row.setdefault("created", row.get("updated", stamp))
+            row.update(name=change.name, updated=stamp)
+        elif op == "trash":
+            row["deleted"] = stamp
+        else:
+            row.pop("deleted")
+        if kind == "result":
+            db.execute("UPDATE patrol_results SET doc=? WHERE id=?", (dump(row), key))
+    if op == "export":
+        for route in selected["route"].values():
+            for stop in route["stops"]:
+                key = stop["pointId"]
+                selected["point"][key] = items["point"][key]
+        return {"format": "as2-patrol-v1", **{k+"s": list(v.values()) for k, v in selected.items()}}
+    validate_plan(items)
 
 
 def append(db, items, result):
@@ -188,9 +281,24 @@ def append(db, items, result):
     route = items["route"].get(result.routeId)
     if route and not same_map(route["binding"], result.binding.model_dump()):
         raise ValueError("执行记录与路线的地图版本不一致")
-    data = result.model_dump(exclude={"track"}, exclude_none=True)
+    if result.telemetry is not None and len(result.track) != len(result.telemetry):
+        raise ValueError("轨迹与测量样本数量不一致")
+    if result.source and result.environment != "sim":
+        raise ValueError("离线路径预览不可引用仿真录制")
+    series = {"track": result.track}
+    if result.plan is not None:
+        series["plan"] = result.plan
+    if result.telemetry is not None:
+        series["telemetry"] = result.telemetry
+    data = result.model_dump(exclude={"track", "plan", "telemetry"}, exclude_none=True)
+    if result.plan:
+        data["planned"] = len(result.plan)
+    if result.telemetry:
+        times = [s[0] for s in result.telemetry]
+        data["timed"] = (len(times) >= 2 and None not in times and times[0] < times[-1]
+                         and all(a <= b for a, b in zip(times, times[1:])))
     data.update(id=uuid4().hex, created=int(time.time()*1000), samples=len(result.track))
-    db.execute("INSERT INTO patrol_results VALUES(?,?,?)", (data["id"], dump(data), dump(result.track)))
+    db.execute("INSERT INTO patrol_results VALUES(?,?,?)", (data["id"], dump(data), dump(series)))
     return data
 
 
@@ -202,12 +310,19 @@ def apply(change):
             return append(db, items, change.item)
         if change.revision != revision:
             raise ValueError("巡检点或路线已更新，请刷新后重新选择")
+        legacy = isinstance(change, Delete)
+        if legacy:
+            # Older clients used a single delete request. Keep it recoverable.
+            change = Batch(op="trash", revision=revision, rows=[Ref(type=change.kind, id=change.id)])
         saved = None
-        if isinstance(change, Delete):
-            remove(db, items, change)
+        if isinstance(change, Batch):
+            exported = batch(db, items, change)
+            if exported is not None:
+                return exported
         else:
             saved = save(items, change.op, change.item.model_dump())
-        if not isinstance(change, Delete) or change.kind != "result":
-            revision += 1
-            db.execute("INSERT OR REPLACE INTO patrol_plan VALUES(1,?,?)", (revision, dump(items)))
+        revision += 1
+        db.execute("INSERT OR REPLACE INTO patrol_plan VALUES(1,?,?)", (revision, dump(items)))
+        if isinstance(change, Batch) and not legacy:
+            return dict(revision=revision)
         return dict(catalog(db, revision, items), saved=saved)

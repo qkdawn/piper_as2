@@ -1,6 +1,8 @@
 """Offline library tests. All imports, recordings and deletions use temporary roots."""
 
 import io
+import json
+import sqlite3
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -15,6 +17,7 @@ ROOT = require_dds()
 sys.path.insert(0, str(ROOT / "web"))
 import resource_store as store
 from rosbags.rosbag2 import Reader
+from sensors import activities
 from sensors.assets import Library
 from sensors.map_jobs import Maps
 from sensors.record import Recorder
@@ -48,6 +51,55 @@ class LibraryTests(unittest.TestCase):
         for name, raw in files.items():
             self.lib.upload(key, name, len(raw), io.BytesIO(raw))
         return key
+
+    def row(self, key):
+        return next(r for r in self.lib.listing()["items"] if r["id"] == key)
+
+    def test_legacy_frames_are_classified_only_from_consistent_evidence(self):
+        for middle, expected in [("arena", "arena"), (None, None), ("different", None)]:
+            key = "sim-" + uuid4().hex
+            frame = dict(truth=[0, 0, 0], pose=[0, 0, 0], scan=[2.] * 180, scene="arena")
+            data = [dict(frame, elapsed=0), dict(frame, elapsed=1, scene=middle), dict(frame, elapsed=2)]
+            store.write_frames(dict(id=key, mode="manual", frames=data, start=True, finish=True))
+            path = store.find("simulations", key) / "frames.db"
+            with sqlite3.connect(path) as db:
+                info = json.loads(db.execute("SELECT doc FROM info").fetchone()[0])
+                for field in ("sceneId", "sceneVersion", "hasLidar", "mappingReason", "run"):
+                    info.pop(field, None)
+                db.execute("UPDATE info SET doc=?", (store.dump(info),))
+            db.close()
+            before = path.read_bytes()
+            item = self.row(key)
+            self.assertEqual(item["sceneId"], expected)
+            self.assertEqual(item["scene"], "室内实验场" if expected else "")
+            self.assertEqual(item["sceneLocked"], bool(expected))
+            self.assertTrue(item["hasLidar"])
+            self.assertEqual(bool(item.get("mappingReason")), not bool(expected))
+            self.assertEqual(path.read_bytes(), before)
+
+    def test_manual_assignment_protects_native_fields_and_readonly_files(self):
+        from hashlib import sha256
+
+        bridge = self.base / "maps"
+        bridge.mkdir()
+        cloud = b"archived PCD"
+        key = "pcd-" + sha256(cloud).hexdigest()
+        path = bridge / (key + ".pcd")
+        path.write_bytes(cloud)
+        registration = dict(op="classify", ids=[key], sceneId="site-3", scene="三楼", origin="sim")
+        with patch.object(self.lib.maps, "folder", bridge):
+            self.lib.action(registration)
+            row = self.row(key)
+            self.assertTrue(row["readonly"] and row["originLocked"])
+            self.assertFalse(row["sceneLocked"])
+            self.assertEqual((row["sceneId"], row["scene"], row["origin"]), ("site-3", "三楼", "real"))
+            with self.assertRaises(ValueError):
+                self.lib.action(dict(op="classify", ids=[key], origin="sim"))
+            with self.assertRaises(ValueError):
+                self.lib.action(dict(registration, sceneId="../../bad"))
+            self.lib.action(dict(registration, sceneId="", scene=""))
+            self.assertFalse(self.row(key)["sceneId"])
+            self.assertEqual(path.read_bytes(), cloud)
 
     def test_interrupted_upload_can_retry_without_overwriting(self):
         key = uuid4().hex
@@ -120,6 +172,7 @@ class LibraryTests(unittest.TestCase):
         folder = store.find("recordings", key)
         self.assertEqual(bag_details(folder)["origin"], "real")
         self.assertFalse(bag_details(folder)["hasLidar"])
+        self.assertEqual(self.row(key)["topicsList"], [dict(name=topic[2:], type=kind, count=2)])
         run = self.lib.listing(key)
         self.assertEqual([s["ms"] for s in run["samples"]], [0, 100])
         self.assertEqual(run["samples"][0]["pose"], [3., 4., 0.])
@@ -133,10 +186,17 @@ class LibraryTests(unittest.TestCase):
         yaml.dump(meta, path)
         self.assertEqual(bag_details(folder)["origin"], "unknown")
         self.assertEqual(self.lib.listing(key)["mapId"], "a"*64)
+        self.lib.action(dict(op="classify", ids=[key], sceneId="mine-A", scene="甲矿", origin="real"))
+        row = self.row(key)
+        self.assertEqual((row["origin"], row["originNote"], row["scene"]), ("real", "手动标注", "甲矿"))
+        self.assertEqual(bag_details(folder)["origin"], "unknown")
+        self.lib.action(dict(op="classify", ids=[key], origin="unknown"))
+        self.assertEqual(self.row(key)["origin"], "unknown")
 
     def test_offline_mapping_uses_recorded_beams_and_pose_without_truth_or_map(self):
         key = "sim-" + uuid4().hex
         frames = [dict(elapsed=i * .1, truth=[99, 99, 0], pose=[25, -1, 0],
+                       scene="minexplore", sceneVersion="b"*64, run="test-1",
                        scan=[1.5] * 90 + [15.] + [1.5] * 89) for i in range(4)]
         store.write_frames(dict(id=key, mode="manual", start=True, frames=frames))
         self.assertFalse(any(r["name"] == key for r in self.lib.recordings(simulation=True)))
@@ -156,6 +216,60 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(saved["points"], grid["cells"]["occupied"])
         self.assertTrue(maps.cloud(saved["id"]))
         self.assertEqual(store.read_frames(key, 0)["frames"], frames)
+        self.assertEqual(self.row(key)["sceneId"], "minexplore")
+        row = self.row(saved["id"])
+        self.assertEqual((row["source"], row["origin"], row["sceneId"], row["sceneVersion"]),
+                         (key, "sim", "minexplore", "b"*64))
+        self.assertEqual((row["frame"], row["version"]), ("map", grid["version"]))
+        self.assertTrue(row["hasGrid"] and row["hasCloud"] and row["algorithm"])
+        self.assertEqual((row["params"]["resolution"], row["params"]["beams"]), (.1, 180))
+        job2 = maps.action(dict(op="start", mode="offline", dataset=key, resolution=.05))
+        maps.thread.join(5)
+        maps.action(dict(op="save", id=job2["id"], name="重建", parent=saved["id"]))
+        rebuilt = self.row(job2["id"])
+        self.assertEqual((rebuilt["parent"], rebuilt["revision"]), (saved["id"], 2))
+        self.assertEqual(rebuilt["source"], key)
+        self.assertNotEqual(rebuilt["version"], row["version"])
+        self.assertEqual(self.row(saved["id"])["version"], grid["version"])
+        self.assertEqual(rebuilt["sceneId"], "minexplore")
+        records = activities.read()["items"]
+        self.assertEqual([r["mapId"] for r in records], [rebuilt["id"], row["id"]])
+        self.assertEqual(records[0]["version"], rebuilt["version"])
+        self.assertEqual(records[0]["source"], key)
+        self.lib.action(dict(op="trash", ids=[key]))
+        self.assertEqual(self.row(job2["id"])["source"], key)
+        self.assertFalse(self.row(job2["id"])["deleted"])
+
+    def test_scene_annotation_flows_from_capture_to_map_and_cancel_keeps_original(self):
+        key = "sim-" + uuid4().hex
+        frames = [dict(elapsed=i / 10, truth=[0, 0, 0], pose=[0, 0, 0], scan=[2.] * 180) for i in range(4)]
+        store.write_frames(dict(id=key, mode="manual", start=True, finish=True, frames=frames))
+        maps = self.lib.maps
+        for op in ("save", "discard"):
+            job = maps.action(dict(op="start", mode="offline", dataset=key, resolution=.1))
+            maps.thread.join(5)
+            maps.action(dict(op=op, id=job["id"], name="重建"))
+        cancelled, saved = activities.read()["items"]
+        self.assertEqual(cancelled["status"], "cancelled")
+        self.assertNotIn("mapId", cancelled)
+        k = saved["mapId"]
+        self.assertFalse(self.row(k)["sceneId"])
+        for scene in ("site-1", "site-2"):
+            self.lib.action(dict(op="classify", ids=[key], sceneId=scene, scene=scene))
+            self.assertEqual(self.row(k)["sceneId"], scene)
+            self.assertTrue(self.row(k)["sceneLocked"])
+            self.assertFalse(self.row(key)["sceneLocked"])
+        self.assertEqual(store.read_frames(key, 0)["frames"], frames)
+        other = "sim-" + uuid4().hex
+        store.write_frames(dict(id=other, mode="manual", start=True, finish=True, frames=frames))
+        self.lib.action(dict(op="classify", ids=[other], sceneId="site-3", scene="三楼"))
+        job = maps.action(dict(op="start", mode="offline", dataset=other, resolution=.1))
+        maps.thread.join(5)
+        with self.assertRaisesRegex(ValueError, "所属场景不同"):
+            maps.action(dict(op="save", id=job["id"], name="错误的版本", parent=k))
+        self.assertEqual(maps.status()["phase"], "ready")
+        maps.action(dict(op="save", id=job["id"], name="独立地图"))
+        self.assertEqual(self.row(job["id"])["sceneId"], "site-3")
 
     def test_offline_mapping_rejects_missing_pose_and_scene_changes(self):
         for broken in [dict(pose=None), dict(scan=[2.] * 10), dict(scene="another")]:
@@ -168,6 +282,9 @@ class LibraryTests(unittest.TestCase):
             maps.action(dict(op="start", mode="offline", dataset=key, resolution=.05))
             maps.thread.join(5)
             self.assertEqual(maps.status()["phase"], "error", maps.status())
+            self.assertEqual(activities.read()["items"][0]["status"], "failed")
+            self.assertTrue(self.row(key)["mappingReason"])
+            self.assertNotIn(key, [r["name"] for r in self.lib.recordings(simulation=True)])
 
     def test_simulation_persistence_and_import(self):
         key = "sim-" + uuid4().hex
@@ -206,6 +323,26 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(copy["origin"], "sim")
         self.assertEqual(store.read_frames(copy["id"], 6000)["frames"], page["frames"])
 
+    def test_grid_origin_requires_matching_id_and_version(self):
+        files = {"floor.pgm": b"P5\n2 2\n255\n\x00\x7f\xfe\xfe",
+                 "floor.yaml": b"resolution: 0.05\norigin: [0,0,0]\n"}
+        for name in ("甲区", "乙区"):
+            self.job(op="import", upload=self.upload(files), name=name)
+        a = next(row for row in self.lib.listing()["items"] if row["name"] == "甲区")
+        self.lib.action(dict(op="classify", ids=[a["id"]], sceneId="site-a", scene="甲区", origin="real"))
+
+        def record(**frame):
+            key = "sim-" + uuid4().hex
+            pose = [0, 0, 0]
+            samples = [dict(elapsed=0, truth=pose, pose=pose, mapFrame="map", **frame)]
+            store.write_frames(dict(id=key, mode="grid", start=True, finish=True, frames=samples))
+            return self.row(key)
+
+        self.assertFalse(record(mapId=a["version"]).get("source"))
+        self.assertFalse(record(mapId="f"*64, sourceMapId=a["id"]).get("source"))
+        match = record(mapId=a["version"], sourceMapId=a["id"])
+        self.assertEqual((match["source"], match["sceneId"], match["origin"]), (a["id"], "site-a", "sim"))
+
     def test_import_grid_trash_restore_and_purge(self):
         files = {
             "floor.pgm": b"P5\n2 2\n255\n\x00\x7f\xfe\xfe",
@@ -217,12 +354,18 @@ class LibraryTests(unittest.TestCase):
         self.assertTrue(item["plannable"])
         k = item["id"]
         self.assertEqual(self.lib.maps.grid(k)["pixels"], [254, 254, 0, 127])
+        self.lib.action(dict(op="classify", ids=[k], sceneId="site-2", scene="二楼", origin="real"))
+        self.assertEqual(self.row(k)["version"], self.lib.maps.grid(k)["version"])
+        (store.find("maps", k)/"floor.yaml").write_bytes(files["floor.yaml"] + b"# changed\n")
+        self.assertNotEqual(self.row(k)["version"], item["version"])
+        self.assertEqual(self.row(k)["version"], self.lib.maps.grid(k)["version"])
         self.job(False, op="import", upload=self.upload(files), name="二楼")
         self.lib.action(dict(op="rename", ids=[k], name="会议室"))
         self.lib.action(dict(op="trash", ids=[k]))
         with self.assertRaises(ValueError):
             store.find("maps", k)
         self.lib.action(dict(op="restore", ids=[k]))
+        self.assertEqual((self.row(k)["origin"], self.row(k)["scene"]), ("real", "二楼"))
         self.assertEqual(
             next(i for i in self.lib.listing()["items"] if i["id"] == k)["name"],
             "会议室",

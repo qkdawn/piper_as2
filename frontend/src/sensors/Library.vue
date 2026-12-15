@@ -1,46 +1,63 @@
 <script setup>
-import {computed,defineAsyncComponent,nextTick,ref,watch} from 'vue'
+import {computed,defineAsyncComponent,inject,nextTick,ref,watch} from 'vue'
 import {useEventListener,onClickOutside} from '@vueuse/core'
 import {SvgIcon} from '../workspace.js'
-import {fields,bytes,types,glyph,columns} from './library.js'
+import {fields,bytes,types,glyph,columns,category,filtered,canClassify,rawSim} from './library.js'
 import {origins,originOf,sourceLabel,isRun,pairFor} from './archive.js'
-import ResourcePreview from './ResourcePreview.vue'
+import ResourceCard from './ResourceCard.vue'
+import ResourceFacts from './ResourceFacts.vue'
+import {patrolLink} from '../services/patrolStore.js'
 import MapLink from './MapLink.vue'
 
 const RunCompare=defineAsyncComponent(()=>import('./RunCompare.vue'))
 
-const props=defineProps({items:Array,visible:Boolean,storage:Object,trash:Boolean,error:String})
+const props=defineProps({items:Array,visible:Boolean,storage:Object,trash:Boolean,error:String,scenes:Array,pending:Boolean,tab:String})
 const emit=defineEmits(['show','action','refresh','notify'])
 const scroll=ref(),list=ref(),menu=ref(),popup=ref(),detailWidth=ref(340)
 const filter=ref('all'),query=ref(''),sort=ref('recent'),mode=ref('list')
-const origin=ref('all'),pair=ref(null)
+const bench=inject('bench')
+const origin=ref('all'),scene=ref('all'),time=ref('all'),pair=ref(null),collapsed=ref(false)
+const times={all:'全部时间',today:'今天',7:'最近 7 天',30:'最近 30 天',90:'最近 90 天',unknown:'时间未知'}
+const sceneOptions=computed(()=>props.scenes.filter(s=>props.items.some(r=>r.sceneId===s.id&&!r.deleted)))
+const tabRow={points:'point',routes:'route',results:'result'}
+const focusedType=ref('')
+watch(()=>props.tab,tab=>{
+  if(!tab)return
+  focusedType.value=tabRow[tab]||''
+  filter.value=tab==='results'?'sim':'patrol'
+  scene.value=origin.value=time.value='all'
+  query.value=''
+},{immediate:true})
 const selected=ref(new Set())
 let anchor='',focus='',saved,top=0
 const runs=computed(()=>props.items.filter(isRun).sort((a,b)=>b.created-a.created))
-const subset=computed(()=>props.items.filter(x=>!!x.deleted===props.trash&&
-  (props.trash||origin.value==='all'||originOf(x)===origin.value)))
-const count=kind=>subset.value.filter(x=>kind==='all'||x.type===kind).length
-const shown=computed(()=>{
-  const q=query.value.trim().replaceAll('/','-').toLowerCase()
-  const time=x=>(props.trash?x.deleted:x.created)||0
-  return subset.value.filter(x=>(props.trash||filter.value==='all'||filter.value===x.type)&&
-    (!q||[x.name,x.id,types[x.type],fields(x)['创建时间']].join(' ').toLowerCase().includes(q)))
-    .sort((a,b)=>sort.value==='name'?a.name.localeCompare(b.name,'zh-CN'):
-      sort.value==='size'?b.size-a.size:sort.value==='duration'?(b.seconds||0)-(a.seconds||0):
-      (time(b)-time(a))*(sort.value==='oldest'?-1:1))
-})
+const subset=computed(()=>filtered(props.items,{trash:props.trash,origin:origin.value,scene:scene.value,
+  time:time.value,query:query.value,sort:sort.value}))
+const count=kind=>subset.value.filter(r=>category(r,kind)).length
+const shown=computed(()=>subset.value.filter(r=>props.trash||category(r,filter.value)&&(!focusedType.value||r.type===focusedType.value)))
+const filteredBy=computed(()=>scene.value!=='all'||origin.value!=='all'||time.value!=='all'||query.value||focusedType.value)
+function reset(){
+  query.value=focusedType.value=''
+  origin.value=time.value=scene.value='all'
+}
+function changeTab(id){
+  filter.value=id
+  focusedType.value=''
+  if(props.tab)emit('show','#library')
+  clear()
+}
 const cols=computed(()=>columns[props.trash?'trash':filter.value])
-const template=computed(()=>'18px minmax(164px,2fr) '+cols.value.map(k=>k.endsWith('时间')?'150px':'minmax(83px,1fr)').join(' ')+' 36px')
+const template=computed(()=>'18px minmax(220px,2fr) '+cols.value.map(k=>k.endsWith('时间')?'145px':k==='场景'?'minmax(100px,1.35fr)':'minmax(80px,.85fr)').join(' ')+' 36px')
 const chosen=computed(()=>shown.value.filter(x=>selected.value.has(x.id)))
 const single=computed(()=>chosen.value.length===1?chosen.value[0]:null)
 const readonly=computed(()=>chosen.value.some(x=>x.readonly))
-const details=computed(()=>{
-  if(!single.value)return {}
-  const labels=fields(single.value)
-  const keys=props.trash?columns.trash:[...columns[single.value.type],'文件大小','格式','消息数量','来源录包','帧数']
-  return {来源:sourceLabel(single.value),来源依据:single.value.originNote||'—',
-    ...Object.fromEntries(keys.filter(k=>labels[k]!=null).map(k=>[k,labels[k]]))}
-})
+const openTitle=r=>({map:'查看地图',route:'查看路线',point:'查看巡检点',result:'查看结果',activity:'查看记录'})[r.type]||'开始回放'
+const eligible=computed(()=>chosen.value.filter(canClassify))
+const href=computed(()=>patrolLink(single.value,bench))
+function openPatrol(){
+  const b=single.value?.binding
+  if(b?.kind==='scene')bench.requestedScene=b.id
+}
 function compare(){
   pair.value=pairFor(runs.value,chosen.value)
 }
@@ -50,7 +67,7 @@ function clear(){
 }
 function action(op){
   popup.value=null
-  emit('action',op,chosen.value)
+  emit('action',op,op==='classify'?eligible.value:chosen.value)
 }
 function open(row){
   popup.value=null
@@ -68,6 +85,7 @@ function pick(id,event={},toggle=false){
     else ids.add(id)
     anchor=id
   }
+  collapsed.value=false
   focus=id
 }
 function all(){selected.value=new Set(shown.value.map(x=>x.id))}
@@ -84,7 +102,10 @@ async function copy(){
 function resize(e){
   if(e.currentTarget.hasPointerCapture(e.pointerId))detailWidth.value=Math.max(285,Math.min(540,innerWidth-e.clientX))
 }
-watch([query,sort,filter,origin],()=>{scroll.value.scrollTop=0})
+watch([query,sort,filter,origin,scene,time,focusedType],()=>{if(scroll.value)scroll.value.scrollTop=0})
+watch(sceneOptions,options=>{
+  if(scene.value!=='all'&&scene.value!=='@none'&&!options.some(s=>s.id===scene.value))scene.value='all'
+})
 watch(shown,items=>{
   const ids=new Set(items.map(x=>x.id))
   for(const id of selected.value)if(!ids.has(id))selected.value.delete(id)
@@ -124,22 +145,35 @@ useEventListener(document,'keydown',e=>{
 
 <template>
 <div id="libraryPanel" :hidden="!visible">
-  <div class="libraryFilters" :hidden="trash">
-    <div id="resourceTypes" role="group" aria-label="资源类型">
-      <button v-for="(title,id) in types" :key="id" :data-type="id" :aria-pressed="filter===id"
-        @click="filter=id;clear()">{{ title }}<small>{{ count(id) }}</small></button>
-    </div>
-    <div class="originFilter">来源
-      <div id="resourceOrigins" role="group" aria-label="资源来源" class="ws-switch">
-        <button v-for="(title,id) in origins" :key="id" :data-origin="id" :aria-pressed="origin===id"
-          @click="origin=id;clear()">{{ title }}</button>
+  <Teleport to="#navigationSource" defer>
+    <div v-if="visible&&!trash" id="libraryScope">
+      <label class="sceneFilter">
+        <SvgIcon name="map" :size="17"/>
+        <select v-model="scene" aria-label="资源场景" id="resourceScene">
+          <option value="all">全部场景</option>
+          <option v-for="s in sceneOptions" :key="s.id" :value="s.id">{{ s.name }}</option>
+          <option value="@none">未归属</option>
+        </select>
+      </label>
+      <div class="originFilter">来源
+        <div id="resourceOrigins" role="group" aria-label="资源来源" class="ws-switch">
+          <button v-for="(title,id) in origins" :key="id" :data-origin="id" :aria-pressed="origin===id"
+            @click="origin=id;clear()">{{ title }}</button>
+        </div>
       </div>
     </div>
-  </div>
-  <div class="libraryTools" :hidden="chosen.length>=2">
-    <label class="librarySearch"><SvgIcon name="find" :size="17"/><input type="search" id="resourceSearch" v-model="query" aria-label="搜索资源" placeholder="搜索名称或日期"></label>
-    <button v-if="!trash" id="patrolAssets" class="compareRuns" @click="$emit('show','#patrol/routes')"><SvgIcon name="trail"/>巡检管理</button>
-    <button v-if="!trash" class="compareRuns" @click="compare"><SvgIcon name="layers"/>运行对比</button>
+  </Teleport>
+  <div class="libraryBar">
+    <div id="resourceTypes" role="group" aria-label="资源类型" v-if="!trash">
+      <button v-for="(title,id) in types" :key="id" :data-type="id" :aria-pressed="filter===id"
+        @click="changeTab(id)">{{ title }}<small>{{ count(id) }}</small></button>
+    </div>
+    <div class="libraryTools" :hidden="chosen.length>=2">
+      <label class="librarySearch"><SvgIcon name="find" :size="16"/><input type="search" id="resourceSearch" v-model="query" aria-label="搜索资源" placeholder="搜索名称、版本或日期"></label>
+      <select v-if="!trash" id="resourceTime" v-model="time" aria-label="资源时间">
+        <option v-for="(name,id) in times" :key="id" :value="id">{{ name }}</option>
+      </select>
+      <button v-if="!trash" class="compareRuns" @click="compare" title="运行对比"><SvgIcon name="layers"/>对比</button>
     <button class="ws-tool" title="刷新资源" aria-label="刷新资源" @click="$emit('refresh')"><SvgIcon name="reset"/></button>
     <select id="resourceSort" v-model="sort" aria-label="资源排序">
       <option value="recent">最新优先</option><option value="oldest">最早优先</option><option value="name">按名称</option>
@@ -151,11 +185,13 @@ useEventListener(document,'keydown',e=>{
     </div>
   </div>
   <div id="bulk" :hidden="chosen.length<2">
-    <b>已选 {{ chosen.length }} 项　{{ bytes(chosen.reduce((n,x)=>n+x.size,0)) }}</b>
+    <b>已选 {{ chosen.length }} 项</b>
+    <button v-if="!trash&&eligible.length" @click="action('classify')">批量归类</button>
     <button v-if="chosen.length===2&&chosen.every(isRun)" @click="compare">运行对比</button>
     <button @click="action(trash?'restore':'export')">{{ trash?'恢复':'批量导出' }}</button>
     <button v-if="!readonly" class="warn" @click="action(trash?'purge':'trash')">{{ trash?'永久删除':'移入回收站' }}</button>
     <button aria-label="取消选择" class="ws-tool" @click="clear"><SvgIcon name="close"/></button>
+  </div>
   </div>
   <div id="resourceDesk">
     <div id="libraryScroll" ref="scroll" tabindex="0" aria-label="资源" :data-layout="mode" :style="{'--cols':template}"
@@ -167,47 +203,58 @@ useEventListener(document,'keydown',e=>{
       </div>
       <div id="resourceList" ref="list">
         <article v-for="row in shown" :key="row.id" :class="['resource',row.type,{chosen:selected.has(row.id)}]"
-          :data-id="row.id" :data-grid="row.hasGrid" :data-mode="row.mode" @click="pick(row.id,$event)" @contextmenu.prevent="context($event,row)"
+          :data-id="row.id" :data-type="row.type" :data-scene="row.sceneId" :data-grid="row.hasGrid" :data-mode="row.mode" @click="pick(row.id,$event)" @contextmenu.prevent="context($event,row)"
           @dblclick="!$event.target.closest('input,button')&&open(row)">
-          <ResourcePreview v-if="visible&&mode==='cards'&&!trash" class="thumbnail" :item="row"/>
+          <ResourceCard :items="items" v-if="visible&&mode==='cards'&&!trash" class="thumbnail" :item="row"/>
           <input type="checkbox" :aria-label="'选择 '+row.name" :checked="selected.has(row.id)" @click.stop="pick(row.id,$event,true)">
           <div class="resourceMain" :title="row.name">
             <SvgIcon :name="glyph[row.type]" :size="19"/><b>{{ row.name }}</b>
             <small class="resourceOrigin" :data-origin="originOf(row)" :title="row.originNote">{{ sourceLabel(row) }}</small>
           </div>
-          <span v-for="k in mode==='cards'?['文件大小',trash?'删除时间':'创建时间']:cols" :key="k" class="dcCell">{{ fields(row)[k]??'—' }}</span>
+          <span v-for="k in mode==='cards'?['类型',trash?'删除时间':'创建时间']:cols" :key="k" class="dcCell" :title="String(fields(row)[k]??'')">{{ fields(row)[k]??'—' }}</span>
           <button class="ws-tool" title="更多操作" aria-label="更多操作" @click.stop="context($event,row)"><SvgIcon name="more"/></button>
         </article>
       </div>
-      <div id="libraryStatus" role="status">{{ error||(shown.length?'':query?'未找到匹配的资源':trash?'回收站为空':
-        origin!=='all'?'此类型下暂无'+origins[origin]+'来源的资源':'暂无资源') }}</div>
+      <div v-if="error||pending||!shown.length" id="libraryStatus" role="status">
+        {{ error||(pending?'正在读取本地资源…':trash?'回收站中没有匹配的资源':filteredBy?'没有符合条件的资源':'暂无资源') }}
+        <button v-if="!trash&&filteredBy&&!pending" @click="reset">清除筛选</button>
+      </div>
     </div>
-    <aside id="resourceDetail" v-if="single" :style="{width:detailWidth+'px'}">
+    <aside id="resourceDetail" v-if="single&&!collapsed" :key="single.id" :style="{width:detailWidth+'px'}">
       <div id="divider" @pointerdown="$event.currentTarget.setPointerCapture($event.pointerId)" @pointermove="resize"></div>
-      <div class="ws-heading"><h2>资源详情</h2><button class="ws-tool" aria-label="关闭资源详情" @click="clear"><SvgIcon name="close"/></button></div>
-      <ResourcePreview id="quickView" v-if="visible&&!trash" :key="single.id" :item="single" interactive/>
+      <div class="ws-heading"><h2>资源详情</h2><button class="ws-tool" aria-label="收起资源详情" @click="collapsed=true"><SvgIcon name="close"/></button></div>
+      <ResourceCard id="quickView" :items="items" v-if="visible&&!trash" :key="single.id" :item="single" interactive/>
       <div class="ws-heading"><h2 id="detailName">{{ single.name }}{{ readonly?'（只读）':'' }}</h2>
         <button class="ws-tool" aria-label="重命名" v-if="!trash&&!readonly" @click="action('rename')"><SvgIcon name="edit"/></button>
       </div>
       <div id="detailActions">
-        <button class="dcPrimary" @click="open(single)">{{ trash?'恢复':single.type==='map'?'查看地图':'开始回放' }}</button>
+        <button class="dcPrimary" @click="open(single)">{{ trash?'恢复':openTitle(single) }}</button>
         <button v-if="!trash" class="ws-tool" aria-label="导出" @click="action('export')"><SvgIcon name="download"/></button>
         <button class="ws-tool" aria-label="更多操作" @click="context($event,single)"><SvgIcon name="more"/></button>
       </div>
-      <MapLink v-if="!trash&&single.type!=='sim'" :item="single" @show="$emit('show',$event)"/>
-      <dl id="detailFields"><template v-for="(v,k) in details" :key="k"><dt>{{ k }}</dt><dd>{{ v }}</dd></template></dl>
+      <template v-if="!trash">
+        <MapLink v-if="['bag','map'].includes(single.type)||rawSim(single)" :item="single" @show="$emit('show',$event)"/>
+        <a v-else-if="href" class="mapLink" :href="href" @click="openPatrol"><SvgIcon name="trail"/>在导航中打开</a>
+        <button v-if="eligible.length" class="assignResource" @click="action('classify')">归类场景与来源</button>
+      </template>
+      <ResourceFacts :item="single" :items="items" @select="$emit('show','#view/'+$event)"/>
     </aside>
   </div>
-  <div id="libraryFoot"><span id="resourceCount">共 {{ shown.length }} 项{{ chosen.length?'　已选 '+chosen.length+' 项':'' }}</span>
+  <div id="libraryFoot">
+    <button v-if="single" class="togglePreview" :aria-expanded="!collapsed" @click="collapsed=!collapsed"><SvgIcon name="fold"/>{{ collapsed?'展开详情':'收起详情' }}</button>
+    <button v-if="!trash&&focusedType" @click="changeTab(filter)">{{ {point:'只看巡检点',route:'只看路线',result:'只看执行结果'}[focusedType] }} ×</button>
+    <button v-if="!trash&&filteredBy" @click="reset">清除筛选</button>
+    <span id="resourceCount">共 {{ shown.length }} 项{{ chosen.length?'　已选 '+chosen.length+' 项':'' }}</span>
     <button id="storage" @click="$emit('action','configure')">存储空间　{{ bytes(storage.used) }}　/　可用 {{ bytes(storage.free) }}</button>
     <button id="trash" :hidden="trash" @click="$emit('show','#trash')"><SvgIcon name="trash"/>回收站 {{ items.filter(x=>x.deleted).length }}</button>
   </div>
   <div v-if="popup" ref="menu" class="dcMenu" role="menu" :style="popup">
     <template v-if="single&&!trash">
-      <button @click="open(single)">{{ single.type==='map'?'查看地图':'回放' }}</button>
+      <button @click="open(single)">{{ openTitle(single) }}</button>
       <button v-if="!readonly" @click="action('rename')">重命名</button>
       <button @click="copy">复制资源名称</button>
     </template>
+    <button v-if="!trash&&eligible.length" @click="action('classify')">归类场景与来源</button>
     <button @click="action(trash?'restore':'export')">{{ trash?'恢复':'导出' }}</button>
     <button v-if="!readonly" class="warn" @click="action(trash?'purge':'trash')">{{ trash?'永久删除':'移入回收站' }}</button>
   </div>

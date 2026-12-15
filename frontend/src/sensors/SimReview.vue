@@ -5,8 +5,10 @@ import {world} from '../renderers/world.js'
 import {arena,laserHit,sceneCatalog,sceneFor} from '../services/scenes.js'
 import {fields} from './library.js'
 import Timeline from './Timeline.vue'
+import ResourceFacts from './ResourceFacts.vue'
 
-const {item,positions}=defineProps({item:Object,positions:Map})
+const {item,items,positions}=defineProps({item:Object,items:Array,positions:Map})
+defineEmits(['select'])
 const host=ref(),viewport=ref(),canvas=ref(),player=ref(),flat=ref(false),failed=ref(false)
 const ui=reactive({lens:'follow',scene:arena})
 const frame=shallowRef(),events=shallowRef([]),position=ref(positions.get(item.id)||0),error=ref('')
@@ -51,7 +53,9 @@ const details=computed(()=>{
     帧序号:s.frame,仿真时间:s.elapsed.toFixed(2)+' s',
     'X / Y':x.toFixed(2)+' / '+y.toFixed(2)+' m',航向:(a*180/Math.PI).toFixed(1)+'°',
     速度:velocity==null?'—':velocity.toFixed(2)+' m/s',
-    姿态来源:s.angles?'物理反馈':'运动学估计',接触数:s.contacts,录制模式:item.format}
+    定位:s.pose&&s.mapId?('地图 · '+s.mapId.slice(0,8)):'不可用',
+    到站进度:s.completed!=null&&s.waypoints?.length?s.completed+' / '+s.waypoints.length*(s.loops||1):'不可用',
+    姿态来源:s.angles?'物理反馈':'运动学估计',接触数:s.contacts??'不可用',录制模式:item.format}
 })
 function draw(){
   if(!frame.value)return
@@ -123,7 +127,7 @@ onBeforeUnmount(()=>{
   <select v-model="ui.lens" :hidden="flat" aria-label="视角">
     <option value="follow">跟随</option><option value="free">自由视角</option><option value="top">俯视</option>
   </select>
-  <RouterLink v-if="item.finished&&item.frames>=3&&['manual','auto','mixed'].includes(item.mode)"
+  <RouterLink v-if="item.hasLidar&&!item.mappingReason"
     :to="{query:{replay:'latest',env:'sim'},hash:'#map/offline/'+item.id}" class="mapLink">离线建图</RouterLink>
   <span class="historySource">仿真 · 只读回放</span>
 </div>
@@ -132,6 +136,7 @@ onBeforeUnmount(()=>{
     <button v-if="ui.sceneError&&!failed" @click="scene.retry()">重试</button>
   </p>
   <dl><template v-for="(value,label) in details" :key="label"><dt>{{ label }}</dt><dd>{{ value??'—' }}</dd></template></dl>
+  <ResourceFacts :item="item" :items="items" links-only @select="$emit('select',$event)"/>
   <h2>事件</h2><div class="simEvents"><button v-for="[at,name] in events" :key="at+name" class="event" @click="player.seek(at)">{{ (at/1000).toFixed(2) }} s　{{ name }}</button></div>
 </aside>
 <Timeline ref="player" v-model="position" :duration="item.seconds*1000" :tracks="tracks" @step="step"

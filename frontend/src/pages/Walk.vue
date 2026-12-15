@@ -4,6 +4,7 @@ import {useEventListener, useResizeObserver} from '@vueuse/core'
 import {body, angle, headings, create} from '../services/planner.js'
 import {actions, draftKey, gridPlace, gridTarget, readDraft, manualStep, maxGoals, patrolTracker, planPatrol} from '../services/patrol.js'
 import {saveResult} from '../services/patrolStore.js'
+import {linkRecording,plannedPath} from '../services/missionHistory.js'
 import {gridView,gridWalls} from '../renderers/gridView.js'
 import {useTeleop} from '../composables/useTeleop'
 import {useVideo} from '../composables/useVideo'
@@ -113,7 +114,8 @@ function startReport(){
   trail=[]
   ui.report=''
   report={started:Date.now(),binding:binding.value,environment:simulated.value?'sim':'real',
-    route:routeAsset.value,total:total.value}
+    route:routeAsset.value,total:total.value,plan:plannedPath(ui.route.path.map(p=>p.xy)),
+    telemetry:[],travel:0,at:0}
   recordPose('running',true)
 }
 function finishReport(status){
@@ -125,7 +127,8 @@ function finishReport(status){
   const name=(done.route?.name||done.binding.name).slice(0,36)+' · '+label
   saveResult({name,binding:done.binding,...(done.route?.id?{routeId:done.route.id}:{}),
     environment:done.environment,status,total:done.total,completed:progress.value,started:done.started,
-    track:trail,duration:elapsed,message:label+'，仅在本机栅格上运行。'})
+    track:trail,duration:elapsed,plan:done.plan,source:done.source,telemetry:done.telemetry,
+    travel:done.travel,speedMax:done.speedMax,message:label+'，仅在本机栅格上运行。'})
     .catch(e=>{ui.report='未能保存任务结果 · '+e.message})
 }
 function pause(){
@@ -138,14 +141,27 @@ function recordPose(phase,force=false){
   if(!pose){sample.value={};return}
   if(!force&&elapsed-lastSample<.1)return
   lastSample=elapsed
-  if(report&&(!trail.length||pose.xy.some((v,k)=>v!==trail.at(-1)[k]))){
-    if(trail.length===4096)trail=trail.filter((_,i)=>i%2===0)
-    trail.push([...pose.xy])
+  if(report){
+    if(recorder.value?.active)linkRecording(report,recorder.value.summary?.id)
+    const last=trail.at(-1)
+    const delta=last?Math.hypot(pose.xy[0]-last[0],pose.xy[1]-last[1]):0
+    if(!last||delta>0){
+      if(trail.length===4096){
+        trail=trail.filter((_,i)=>i%2===0)
+        report.telemetry=report.telemetry.filter((_,i)=>i%2===0)
+      }
+      const speed=last&&phase!=='manual'&&elapsed>report.at?delta/(elapsed-report.at):null
+      if(speed!==null)report.speedMax=Math.max(report.speedMax??0,speed)
+      report.travel+=delta
+      trail.push([...pose.xy])
+      report.telemetry.push([elapsed,speed,null,null])
+    }
+    report.at=elapsed
   }
   if(!canArchive.value)return
   const xyh=[...pose.xy,pose.yaw]
   sample.value={active:true,run:map.version,frame:++frameId,t:elapsed,phase,truth:xyh,pose:xyh,
-    mapFrame:'map',mapId:map.version,completed:progress.value,stations:total.value}
+    mapFrame:'map',mapId:map.version,sourceMapId:mapId,completed:progress.value,stations:total.value}
 }
 function seek(step){
   pause()

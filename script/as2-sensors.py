@@ -21,7 +21,7 @@ from runtime_config import SENSOR_PORT, SENSOR_CACHE as CACHE
 from as2_slam import PCD, open_map
 from sensors.console import Center
 from sensors.map_jobs import Maps
-from sensors import patrol_store
+from sensors import activities, patrol_store, scene_maps
 from resource_store import job_list, read_frames
 from sensors.assets import Library
 from sensors.replay import cloud_frame, recording, preview_cloud, CLOUD
@@ -209,7 +209,10 @@ def upload(request):
 
 
 class ResourceAction(TypedDict):
-    op: Literal["cancel", "configure", "clear", "export", "import", "rename", "trash", "restore", "purge"]
+    op: Literal["cancel", "configure", "clear", "export", "import", "rename", "trash", "restore", "purge", "classify"]
+    sceneId: NotRequired[str]
+    scene: NotRequired[str]
+    origin: NotRequired[Literal["real", "sim", "unknown"]]
     ids: NotRequired[list[str]]
     confirm: NotRequired[list[str]]
     id: NotRequired[str]
@@ -327,7 +330,10 @@ def make_server(port, opts, *, workspace=False):
         Route("/resources/tasks", resource(lambda *_: job_list())),
         Route("/resources/download", download),
         Route("/simulation/read", simulation_frames),
-        Route("/patrols", resource(lambda _, req: patrol_store.read(query(req, "id")))),
+        Route("/scene-maps", scene_maps.get),
+        Route("/activities", resource(lambda *_: activities.read())),
+        write("/activities", activities.Command, lambda _, data: activities.change(data), "运行记录无效，请检查记录内容"),
+        Route("/patrols", resource(lambda _, req: patrol_store.read(query(req, "id"), query(req, "deleted") == "1"))),
         write("/patrols", patrol_store.Command, lambda _, data: patrol_store.apply(data), "巡检数据无效，请检查地图版本、坐标和任务配置"),
         Route("/task-status", task_status),
         Route("/lowstate", lambda req: JSONResponse(req.app.state.server.center.bridge_lowstate())),

@@ -7,11 +7,19 @@ const offlineBrowser=require('./offline-browser.cjs')
 // every command in this block inside Playwright, including the reset cycle.
 async function manualMapping(page,url,state){
   const events=[]
+  const summaries=[]
+  let acknowledge
+  const stopped=new Promise(resolve=>{acknowledge=resolve})
+  const save=route=>{
+    summaries.push(route.request().postDataJSON().item)
+    return route.fulfill({json:{}})
+  }
   const frame={...state,active:false,map:null,phase:'offline',frame:0,age:0,speed:0,yaw_rate:0,revision:state.revision+1}
   const status=route=>route.fulfill({json:{...frame,frame:++frame.frame,t:frame.frame/10}})
-  const commands=route=>{
+  const commands=async route=>{
     const op=route.request().postDataJSON().op
     events.push(op)
+    if(op==='drive')await stopped
     if(op==='survey')Object.assign(frame,{active:true,run:'mock-survey',phase:'mapping',manualMapping:true})
     if(op==='save_map')frame.manualMapping=false
     if(op==='shutdown')Object.assign(frame,{active:false,phase:'offline'})
@@ -20,6 +28,7 @@ async function manualMapping(page,url,state){
   }
   await page.route(url+'/api/state',status)
   await page.route(url+'/api/control',commands)
+  await page.route(url+'/sensors/activities',save)
   try{
     await page.click('#manualSurvey')
     await page.locator('#saveMap:disabled').waitFor()
@@ -33,7 +42,9 @@ async function manualMapping(page,url,state){
       page.waitForRequest(r=>r.url()===url+'/api/control'&&r.postDataJSON().op==='drive'),
       page.keyboard.down('w')
     ])
+    // Stop while the drive is in flight. An accepted command still belongs in history.
     await page.keyboard.press('Space')
+    acknowledge()
     await page.keyboard.up('w')
     await page.locator('.pad [data-key=W]:enabled').waitFor()
     assert.equal(events.at(-1),'pause')
@@ -41,6 +52,8 @@ async function manualMapping(page,url,state){
     await page.getByText('正在保存…',{exact:true}).waitFor()
     assert.deepEqual(events.slice(-2),['pause','save_map'])
     frame.phase='ready'
+    frame.mapId='d'.repeat(64)
+    frame.mapFrame='map'
     await page.locator('#phase[data-phase=ready]').waitFor()
     assert.equal(await page.locator('.pad [data-key]:enabled').count(),0)
     await Promise.all([
@@ -51,11 +64,17 @@ async function manualMapping(page,url,state){
     await page.locator('#phase[data-phase=ready]').waitFor()
     await page.click('#power')
     await page.locator('#launch').waitFor()
+    assert.deepEqual(summaries.map(s=>s.mode),['manual','mapping'])
+    assert.equal(summaries[1].sceneId,state.scene)
+    assert.equal(summaries[1].version,frame.mapId)
+    assert.equal(summaries[1].status,'completed')
   }catch(e){
     console.error(events.join(' '),await page.locator('#phase,#message,#saveMap,#simPermission').allTextContents())
     throw e
   }finally{
+    acknowledge()
     await page.unroute(url+'/api/control',commands)
+    await page.unroute(url+'/sensors/activities',save)
     await page.unroute(url+'/api/state',status)
   }
 }

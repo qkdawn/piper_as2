@@ -5,6 +5,7 @@ from contextlib import closing, contextmanager
 import csv
 from io import TextIOWrapper
 from datetime import datetime, timezone
+from functools import lru_cache
 import json
 from pathlib import Path
 import re
@@ -16,6 +17,7 @@ from uuid import uuid4
 from zipfile import ZipFile
 
 import walk
+from file_digest import sha256
 from as2_slam import PCD, open_map
 from .bags import bag_info, bag_files, manifest, open_recording, transfer_receipt
 from resource_store import (
@@ -38,6 +40,7 @@ from .cloud import point_fields
 from .replay import index_for, indexed_messages, recording, CLOUD, LASER_IMU
 from .record import RESERVE
 from .comparison import compare_run
+from .asset_metadata import annotate, bag_details, classify, simulation_info
 
 
 def stamp():
@@ -56,49 +59,23 @@ def size(path):
     )
 
 
-def bag_details(folder):
-    doc, paths = manifest(folder)
-    info = bag_info(folder, (doc, paths))
-    custom = doc.get("custom_data")
-    origin = custom.get("as2_origin") if isinstance(custom, dict) else None
-    remote, _ = transfer_receipt(folder, paths)
-    if remote and origin == "sim":
-        info.update(origin="unknown", originNote="机载同步清单与录包来源冲突")
-    elif remote:
-        info.update(origin="real", originNote="机载同步 · " + remote)
-    elif origin in ("real", "sim"):
-        way = {"wired": "有线 DDS", "wifi": "无线 DDS", "bridge": "DDS 桥接"}
-        note = way.get(str(custom.get("as2_source"))) if origin == "real" else None
-        info.update(origin=origin, originNote=note or "录包元数据 · as2_origin")
-    else:
-        info.update(origin="unknown", originNote="录包未注明来源")
-    rows = doc.get("topics_with_message_count")
-    if rows and all(isinstance(row, dict) and isinstance(row.get("topic_metadata"), dict)
-                    and type(row.get("message_count")) is int for row in rows):
-        def count(topic, msg_type):
-            return sum(r["message_count"] for r in rows
-                       if r["topic_metadata"].get("name") == topic[2:]
-                       and r["topic_metadata"].get("type") == msg_type
-                       and r["topic_metadata"].get("serialization_format") == "cdr")
-
-        clouds = count(CLOUD, "sensor_msgs/msg/PointCloud2")
-        info["hasLidar"] = bool(clouds or count(LASER_IMU, "sensor_msgs/msg/Imu"))
-        if clouds < 3:
-            info["mappingReason"] = "离线建图至少需要 3 帧 MID-360 点云"
-    return info
-
-
 def map_origin(info, resources):
     source = info.get("source")
     if info["mode"] == "onboard":
         return "real", "机载录制建图"
     if info["mode"] == "offline" and isinstance(source, str):
         bag = resources.get(source)
-        if bag and bag[1]["type"] == "bag":
+        if bag and bag[1]["type"] in ("bag", "sim"):
             return bag[1]["origin"], "来源录包 · " + bag[1]["originNote"]
         if info.get("origin") in ("real", "sim"):
             return info["origin"], "建图时保存的录包来源"
     return "unknown", "缺少可追溯的采集来源"
+
+
+@lru_cache(maxsize=128)
+def cloud_digest(path, mtime_ns, size):
+    with path.open("rb") as stream:
+        return sha256(stream)
 
 
 def catalog(maps):
@@ -117,15 +94,9 @@ def catalog(maps):
                 if tag == "bag":
                     info = bag_details(folder)
                 else:
-                    with sim_db(folder) as db:
-                        info = json.loads(db.execute("SELECT doc FROM info").fetchone()[0])
+                    info = simulation_info(folder)
                     if not info["frames"]:
                         continue
-                    info.update(origin="sim", originNote="仿真帧存档")
-                    if info["mode"] == "grid":
-                        info["scene"] = "现场栅格 · " + (info.get("mapId") or "未标明")[:8]
-                    else:
-                        info["scene"] = "物理实验场" if info["mode"] == "mujoco" else "室内实验场"
                     info["format"] = "完整录制" if info["full"] else "标准录制"
                 when = datetime.fromtimestamp(info["created"] / 1000)
                 add(folder, tag, f"{label} {when:%Y-%m-%d %H:%M:%S}", info)
@@ -135,15 +106,18 @@ def catalog(maps):
     for p, m in maps.entries(names, deleted=True):
         try:
             grid = m.get("hasGrid", True)
-            g = {}
-            if grid:
-                g = (json.loads(safe_file(p / "grid.json")) if (p / "grid.json").is_file()
-                     else walk.read_map(p, preview=True))
+            # The planner validates the original YAML and grid. Do not trust a stale grid.json.
+            g = walk.read_map(p, preview=True, include_pixels=False) if grid else {}
             res = g.get("resolution")
             cloud = cloud_file(p)
             if not grid and not cloud:
                 continue
             ext = cloud.suffix[1:].lower() if cloud else None
+            if grid:
+                version = g["version"]
+            else:
+                stat = cloud.stat()
+                version = cloud_digest(cloud, stat.st_mtime_ns, stat.st_size)
             reason = m.get("planIssue") or plan_reason(g)
             origin, note = map_origin(m, result)
             when = (
@@ -160,7 +134,14 @@ def catalog(maps):
                     created=when,
                     resolution=res,
                     dimensions=f"{g['width'] * res:g} × {g['height'] * res:g} m" if grid else "—",
-                    source=m.get("source"),
+                    source=m.get("source") if isinstance(m.get("source"), str) else None,
+                    version=version,
+                    frame="map" if grid else None,
+                    parent=m.get("parent"), revision=m.get("revision", 1),
+                    sceneId=m.get("sceneId"), sceneName=m.get("sceneName"), sceneVersion=m.get("sceneVersion"),
+                    algorithm=m.get("algorithm"), params=m.get("params"),
+                    pcd=m.get("pcd"), remote=m.get("remote"),
+                    frames=m.get("frames"), points=m.get("points"), rmse=m.get("rmse"),
                     origin=origin, originNote=note, plannable=not reason, planReason=reason,
                     format=walk.grid_sources(p)[1].suffix[1:].upper()+" / YAML" if grid else ext.upper(),
                     hasGrid=grid, cloudFormat=ext, hasCloud=bool(cloud),
@@ -179,12 +160,13 @@ def catalog(maps):
             result[key] = path, dict(
                 id=key, type="map", mode="pcd", name="机载点云 " + key[4:12],
                 created=int(info.st_mtime * 1000), size=info.st_size,
-                format="PCD", hasGrid=False, hasCloud=True, cloudFormat="pcd",
+                format="PCD", version=key[4:], frame=None, hasGrid=False, hasCloud=True, cloudFormat="pcd",
                 origin="real", originNote="机载建图同步", plannable=False, planReason=plan_reason(None),
                 readonly=True, deleted=0,
             )
         except OSError:
             continue
+    annotate({key: row for key, (_, row) in result.items()})
     return result
 
 
@@ -201,8 +183,7 @@ def import_map(stage, title):
     if grid:
         if sum(p.suffix.lower() in (".pgm", ".png") for p in stage.iterdir()) != 1:
             raise ValueError("请为每份地图选择一张原图")
-        data = walk.read_map(stage, preview=True)
-        data.pop("pixels")
+        data = walk.read_map(stage, preview=True, include_pixels=False)
         info["resolution"] = data["resolution"]
         (stage / "grid.json").write_bytes(dump(data))
     (stage / "info.json").write_bytes(dump(info))
@@ -435,8 +416,8 @@ class Library:
         if simulation:
             runs = [dict(name=r["id"], title=r["name"], count=r["frames"], seconds=r["seconds"],
                          origin="sim", laser=True, created=r["created"])
-                    for _, r in items if r["type"] == "sim" and not r["deleted"] and r["finished"]
-                    and r["mode"] in ("manual", "auto", "mixed") and r["frames"] >= 3]
+                    for _, r in items if r["type"] == "sim" and not r["deleted"]
+                    and r.get("hasLidar") and not r.get("mappingReason")]
             return sorted(runs, key=lambda row: row["created"], reverse=True) + bags
         return bags
 
@@ -665,6 +646,8 @@ class Library:
             entries = [items[k] for k in ids]
             if op in ("export", "import"):
                 return self.submit(data, ids, entries)
+            if op == "classify":
+                return classify(data, [row for _, row in entries])
             if op not in ("rename", "restore", "trash", "purge"):
                 raise ValueError("未知操作")
             remove = {}
@@ -706,6 +689,7 @@ class Library:
                             file.unlink()
                         folder.rmdir()
                         db.execute("DELETE FROM labels WHERE id=?", (key,))
+                        db.execute("DELETE FROM resource_tags WHERE id=?", (key,))
                     elif op == "rename":
                         db.execute(
                             "INSERT OR REPLACE INTO labels(id,name) VALUES(?,?)",

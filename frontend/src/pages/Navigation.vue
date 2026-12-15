@@ -4,6 +4,7 @@ import MapViewTools from '../components/MapViewTools.vue'
 import NavigationPanel from '../components/NavigationPanel.vue'
 import '../styles/navigation-panel.css'
 import {missionHistory} from '../services/missionHistory.js'
+import {simulationActivity} from '../services/activities.js'
 import {saveResult} from '../services/patrolStore.js'
 import SimulationRecorder from '../components/SimulationRecorder.vue'
 import SimulationTabs from '../components/SimulationTabs.vue'
@@ -112,8 +113,11 @@ const places=computed(()=>(ui.patrol?ui.stops:[ui.selected]).map(target=>{
 }))
 const cycles=computed(()=>ui.patrol?ui.loops:1)
 const total=computed(()=>ui.patrol?ui.stops.length*cycles.value:1)
-const result=shallowReactive({record:null})
-const history=missionHistory(saveResult,r=>{result.record=r})
+// A detour through the library releases motion but keeps the same mission log.
+const result=bench.missionReport??=shallowReactive({record:null})
+const history=bench.missionHistory??=missionHistory(saveResult,r=>{result.record=r})
+const activity=standalone?null:(bench.simulationActivity??=simulationActivity())
+const sourceRecording=()=>recorder.value?.active?recorder.value.summary?.id:undefined
 const executing=computed(()=>!playback.replaying&&matchesTask(live.value)&&(
   ['running','starting','braking','paused'].includes(live.value.phase)||
   live.value.phase==='planning'&&live.value.completed>0))
@@ -298,15 +302,20 @@ async function send(op,params={}){
   const command=linked?{mapId:taskBinding.version,mapFrame:taskBinding.frame,...params}:params
   session.busy=true
   try{
-    const result=await fetch('/api/control',{method:'POST',headers:{'Content-Type':'application/json'},
+    const response=await fetch('/api/control',{method:'POST',headers:{'Content-Type':'application/json'},
       signal:AbortSignal.any([signal,AbortSignal.timeout(2500)]),body:JSON.stringify({op,run,revision,sent_ms:Date.now(),...command})})
-    const data=await result.json()
-    if(!result.ok)throw Error(data.error||'操作被拒绝')
+    const data=await response.json()
+    if(!response.ok)throw Error(data.error||'操作被拒绝')
     if(data.revision!=null&&session.live.run===run&&data.revision>session.live.revision)session.live.revision=data.revision
-    if(ticket!==generation||signal.aborted)return false
+    if(signal.aborted)return false
+    // A quick stop can revoke the controls before the drive acknowledgement arrives.
+    // Keep its receipt in the same run, without restoring the cancelled watch token.
+    if(ticket===generation||op==='drive'&&live.value.active&&live.value.run===run)
+      activity?.accepted(op,command,live.value,ui.scene,sourceRecording())
+    if(ticket!==generation)return false
     if(op==='go'||(op==='resume'&&!autoSurvey.value)){
       result.record=null
-      history.begin(live.value,taskBinding,ui.patrol?ui.route:null,total.value)
+      history.begin(live.value,taskBinding,ui.patrol?ui.route:null,total.value,sourceRecording())
     }
     if(op==='cancel')history.finish('cancelled')
     if(op==='shutdown')history.finish('interrupted','已结束仿真')
@@ -450,7 +459,8 @@ async function poll(){
     }
     session.live=next
     bench.simulationActive=!!next.active
-    history.observe(next)
+    history.observe(next,sourceRecording())
+    activity?.observe(next,ui.scene,sourceRecording())
     if(session.restarting&&!session.live.active&&!session.busy){
       const op=session.restarting
       session.restarting=false
@@ -637,7 +647,7 @@ async function playDemo(){
   }catch(e){if(!task.aborted)fail(e.message)}
   finally{if(playback.loading===request)playback.loading=null}
 }
-function releasePage(){
+function releasePage(event){
   const {run,revision,phase,active}=session.live
   const released=access.release()
   if(active&&((autoSurvey.value||phase==='boot')&&!session.live.surveyPaused||
@@ -645,11 +655,12 @@ function releasePage(){
     fetch('/api/control',{method:'POST',headers:{'Content-Type':'application/json'},keepalive:true,
       body:JSON.stringify({op:'pause',run,revision,sent_ms:Date.now()})}).catch(()=>{})
   }
+  if(event)activity?.close()
+  else activity?.leave(session.live)
 }
 window.addEventListener('pagehide',releasePage,{signal})
 onBeforeUnmount(()=>{
   const {patrol,stops,preset,selected,yaw,lens,loops,route}=ui
-  history.finish('interrupted','离开仿真工作台')
   views[ui.task]=ui.space
   bench.simulationDraft={scene:ui.scene.id,version:ui.scene.version,views,
     mapVersion:live.value.mapId,edit:{patrol,stops,preset,selected,yaw,lens,loops,route},returnRun:control.returnRun}

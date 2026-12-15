@@ -11,11 +11,11 @@ ROOT = Path(__file__).resolve().parent
 MAP = ROOT.parents[1] / ".cache/as2-nav-walk"
 
 
-def _grid_source(folder):
+def _grid_source(folder, *, scene=False):
     from ruamel.yaml import YAML
     from ruamel.yaml.error import YAMLError
 
-    files = list(folder.iterdir())
+    files = [folder/"room.yaml", folder/"room.pgm"] if scene else list(folder.iterdir())
     configs = [p for p in files if p.suffix.lower() in (".yaml", ".yml")]
     images = [p for p in files if p.suffix.lower() in (".pgm", ".png")]
     if len(configs) != 1 or configs[0].is_symlink() or configs[0].stat().st_size > 4 * 1024**2:
@@ -39,11 +39,11 @@ def grid_sources(folder):
     return _grid_source(folder)[:2]
 
 
-def read_map(folder=MAP, *, max_cells=None, preview=False):
+def read_map(folder=MAP, *, max_cells=None, preview=False, scene=False, include_pixels=True):
     import math
     from PIL import Image
 
-    _, image, raw, meta = _grid_source(folder)
+    _, image, raw, meta = _grid_source(folder, scene=scene)
     try:
         res = float(meta["resolution"])
         x, y, yaw = map(float, meta["origin"])
@@ -75,9 +75,11 @@ def read_map(folder=MAP, *, max_cells=None, preview=False):
     digest = hashlib.sha256(raw)
     with image.open("rb") as stream:
         version = sha256(stream, digest)
-    return dict(width=w, height=h, resolution=res, origin=[x, y], yaw=yaw, mode=mode,
-                version=version, pixels=list(data),
-                cells=dict(occupied=data.count(0), unknown=data.count(127), free=data.count(254)))
+    result = dict(width=w, height=h, resolution=res, origin=[x, y], yaw=yaw, mode=mode, version=version,
+                  cells=dict(occupied=data.count(0), unknown=data.count(127), free=data.count(254)))
+    if include_pixels:
+        result["pixels"] = list(data)
+    return result
 
 
 def page_data(folder=MAP):

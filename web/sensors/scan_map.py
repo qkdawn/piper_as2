@@ -5,10 +5,9 @@ import zlib
 
 import numpy as np
 
-from resource_store import find, sim_db
+from resource_store import SCAN_BEAMS as BEAMS, find, scan_issue, sim_db
 from .mapping import Builder
 
-BEAMS = 180
 ANGLES = np.arange(BEAMS) * (2 * math.pi / BEAMS) - math.pi
 
 
@@ -23,7 +22,7 @@ def scan_frames(key):
         reference = None
         for (raw,) in db.execute("SELECT raw FROM frames ORDER BY n"):
             sample = json.loads(zlib.decompress(raw))
-            scene = sample.get("scene", "arena"), sample.get("sceneVersion"), sample.get("run")
+            scene = sample.get("scene"), sample.get("sceneVersion"), sample.get("run")
             if reference is not None and scene != reference:
                 raise ValueError("仿真场景或运行实例发生变化，不可混合建图")
             reference = scene
@@ -44,13 +43,10 @@ class ScanMap(Builder):
             raise ValueError("仿真时间发生回退")
         if stamp == self.stamp:
             return
-        if not isinstance(pose, list) or len(pose) != 3 or not isinstance(ranges, list) or len(ranges) != BEAMS:
-            raise ValueError("记录缺少平面位姿或 180 束激光数据")
-        if any(type(x) not in (int, float) or not -1e6 < x < 1e6 for x in pose + ranges):
-            raise ValueError("激光或位姿数据无效")
+        issue = scan_issue(pose, ranges)
+        if issue:
+            raise ValueError(issue)
         distances = np.asarray(ranges, dtype=float)
-        if (distances < .08).any() or (distances > 15).any():
-            raise ValueError("激光数据超出仿真量程")
         x, y, yaw = pose
         if not self.poses:
             self.offset = np.floor(np.array([x, y]) / self.resolution) * self.resolution

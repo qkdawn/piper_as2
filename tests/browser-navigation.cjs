@@ -22,6 +22,11 @@ offlineBrowser({
   const points=['outbound','return'].map(id=>({id,name:id,binding,x:0,y:.8,yaw:null}))
   await page.route(url+'/sensors/patrols',route=>route.fulfill({json:
     route.request().method()==='GET'?{points,routes:[],results:[],revision:0}:{id:'test'}}))
+  const summaries=[]
+  await page.route(url+'/sensors/activities',route=>{
+    summaries.push(route.request().postDataJSON().item)
+    return route.fulfill({json:{}})
+  })
   await page.goto(url+(process.env.NAV_PATH||'/lab'))
   await page.waitForSelector('#space')
   assert.equal(await page.locator('#go,#plan,#replay,#map,#space').count(),5)
@@ -104,6 +109,7 @@ offlineBrowser({
     await page.selectOption('#goal','5,0,90')
     assert.equal(await page.inputValue('#yaw'),'90')
   }else await page.click('#singleMode')
+  assert.equal(summaries.length,0,'read-only replay and planning do not generate activity logs')
   if(process.argv.includes('--run')){
     await page.click('#plan')
     const phase=async (name,timeout=30000)=>{

@@ -5,8 +5,9 @@ import {fields} from './library.js'
 import {sourceLabel} from './archive.js'
 import ResourcePreview from './ResourcePreview.vue'
 import MapLink from './MapLink.vue'
+import ResourceFacts from './ResourceFacts.vue'
 
-const {item}=defineProps({item:Object})
+const {item,items}=defineProps({item:Object,items:Array})
 defineEmits(['show'])
 const view=ref(),grid=shallowRef(),dimension=ref(item.hasGrid===false?3:2)
 const track=ref(true),measure=ref(false),error=ref('')
@@ -27,7 +28,7 @@ const details=computed(()=>{
     <button :disabled="!item.hasCloud" :aria-pressed="dimension===3" @click="dimension=3">三维点云</button>
   </div>
   <div class="mapReviewActions" role="group" aria-label="地图工具">
-    <a :href="'#map/'+item.id"><SvgIcon name="map"/>地图详情</a>
+    <a v-if="item.mode!=='slam'" :href="'#map/'+item.id"><SvgIcon name="map"/>地图详情</a>
     <button v-if="dimension===2&&grid?.track?.length" :aria-pressed="track" @click="track=!track"><SvgIcon name="trail"/>轨迹</button>
     <button v-if="dimension===2" :disabled="!grid" :aria-pressed="measure" @click="measure=!measure"><SvgIcon name="ruler"/>测距</button>
     <button title="重置视角" :disabled="dimension===2&&!grid" @click="view.reset()"><SvgIcon name="reset"/>复位</button>
@@ -39,5 +40,6 @@ const details=computed(()=>{
 <aside><h2>地图信息</h2><p v-if="error">{{ error }}</p>
   <MapLink :item="item" @show="$emit('show',$event)"/>
   <dl><template v-for="(v,k) in details" :key="k"><dt>{{ k }}</dt><dd>{{ v??'—' }}</dd></template></dl>
+  <ResourceFacts :item="item" :items="items" links-only @select="$emit('show','#view/'+$event)"/>
 </aside>
 </template>

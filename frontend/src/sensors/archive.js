@@ -1,12 +1,27 @@
 export const origins={all:'全部',real:'真机',sim:'仿真',unknown:'未标明'}
 export const originOf=item=>['real','sim'].includes(item.origin)?item.origin:'unknown'
 export const sourceLabel=item=>origins[originOf(item)]
-export const isRun=item=>!item.deleted&&['sim','bag'].includes(item.type)
+export const isRun=item=>!item.deleted&&(['sim','bag'].includes(item.type)||item.type==='result'&&item.timed)
 export const metrics={pose:'平面轨迹 · X / Y（m）',speed:'平面速度 · m/s',wz:'Z 轴角速度 · rad/s',
   ax:'X 轴加速度 · m/s²',ay:'Y 轴加速度 · m/s²',az:'Z 轴加速度 · m/s²',height:'高度 · m',
-  contacts:'接触点数',size:'消息大小 · B'}
+  sigma:'定位标准差 · m',steps:'碰撞接触步数',contacts:'接触计数',size:'消息大小 · B'}
 
-export async function readTrace(id,signal){
+// Keep recorded sample times. Older position-only logs can still be inspected individually.
+export function taskTrace(data){
+  const {track,telemetry,binding}=data
+  if(!telemetry||track?.length!==telemetry.length||track.length<2||!telemetry.every(([t],i)=>
+    Number.isFinite(t)&&t>=0&&(i===0||t>=telemetry[i-1][0]))||telemetry.at(-1)[0]<=telemetry[0][0])
+    throw Error('缺少可用于对比的时间样本')
+  const samples=telemetry.map(([t,speed,sigma,steps],i)=>({ms:(t-telemetry[0][0])*1000,pose:track[i],speed,sigma,steps}))
+  return {samples,topic:'任务轨迹',frameId:binding.frame,mapId:binding.version,total:samples.length,duration:samples.at(-1).ms}
+}
+
+export async function readTrace(id,signal,task=false){
+  if(task){
+    const response=await fetch('./patrols?id='+encodeURIComponent(id),{signal,cache:'no-store'})
+    if(!response.ok)throw Error('无法读取任务结果')
+    return taskTrace(await response.json())
+  }
   const response=await fetch('./resources?compare='+encodeURIComponent(id),
     {signal:AbortSignal.any([signal,AbortSignal.timeout(20000)]),cache:'no-store'})
   const data=await response.json()

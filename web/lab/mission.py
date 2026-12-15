@@ -14,6 +14,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from runtime_config import ROOT, ROS_DISTRO
 from .scenes import metadata
+from .map_archive import navigation_map, preserve
 from worker_io import launch, read_lines, send_line, stop_worker, worker_health
 
 WORK = ROOT / ".cache/ros-lab/lyrical/runtime"
@@ -65,22 +66,6 @@ class Station(Point):
 class Patrol(BaseModel, strict=True):
     waypoints: list[Station] = Field(min_length=2, max_length=16)
     loops: int = Field(default=1, ge=1, le=8)
-
-
-def navigation_map(scene, frame):
-    """Bind map coordinates to both the persisted occupancy files and the physical scene."""
-    if not frame.get("map") or frame["phase"] in ("mapping", "error"):
-        return None
-    # Older indoor seed files used 'scene' for the SHA-256 of the arena MJCF.
-    version = frame.get("sceneVersion") or frame.get("scene")
-    digest = frame.get("id")
-    if not all(isinstance(v, str) and re.fullmatch("[0-9a-f]{64}", v) for v in (version, digest)):
-        return None
-    if scene.get("version", version) != version:
-        return None
-    # room.yaml covers scale and origin. The scene hash also covers the mesh transform.
-    key = f"map/{scene['id']}/{version}/{digest}"
-    return hashlib.sha256(key.encode()).hexdigest()
 
 
 def stationary(frame):
@@ -187,6 +172,7 @@ class MissionRunner:
                     raise ValueError("场景已更新，请重新选择")
                 args.extend(["--scene", self.scene["id"], "--version", self.scene["version"]])
             if rebuild:
+                preserve(self.work, self.scene)
                 args.append("--rebuild")
             if manual:
                 args.append("--manual-survey")

@@ -61,7 +61,7 @@ def json_body(request, model):
 def body_limit(path):
     if path == "/api/archive":
         return 8 * 1024**2
-    if path in ("/resources", "/sensors/resources", "/patrols", "/sensors/patrols"):
+    if path in ("/resources", "/sensors/resources", "/patrols", "/sensors/patrols", "/activities", "/sensors/activities"):
         return 1024**2
     if path in ("/rtc", "/sensors/rtc"):
         return 524288

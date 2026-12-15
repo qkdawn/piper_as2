@@ -5,7 +5,7 @@ run({port:process.argv[2], allow:method => method === 'GET'}, async (page, base)
   // No traffic to a device or a control endpoint. Exercise the production router,
   // transport, camera and keyboard with a deterministic local peer.
   await page.addInitScript(() => {
-    const trace = window.trace = {opened:0, closed:0, videos:[], actions:[], armed:false}
+    const trace = window.trace = {opened:0, closed:0, videos:[], actions:[], activities:[], armed:false}
     window.RTCPeerConnection = class {
       iceGatheringState = 'complete'
       createDataChannel() {
@@ -37,6 +37,10 @@ run({port:process.argv[2], allow:method => method === 'GET'}, async (page, base)
     window.fetch = (url, options) => {
       if (['./state','./start','./stop','./rtc'].includes(url)) trace.previewRequested = true
       if (options?.method !== 'POST') return get(url, options)
+      if (url === '/sensors/activities') {
+        trace.activities.push(JSON.parse(options.body).item)
+        return Promise.resolve(Response.json({}))
+      }
       if (url === './slam') {
         const {action} = JSON.parse(options.body)
         if (action === 'start') trace.recording = true
@@ -77,6 +81,7 @@ run({port:process.argv[2], allow:method => method === 'GET'}, async (page, base)
   await page.check('#consent')
   await page.click('#enable')
   await page.waitForSelector('#live[data-armed=true]')
+  assert.deepEqual(await page.evaluate(() => trace.activities), [])
   assert.ok(await page.isDisabled('#device-link'))
   assert.ok(await page.isDisabled('.envSwitch [data-env=sim]'))
   const pad=()=>page.locator('.motionPad [data-command]').evaluateAll(rows=>rows.map(b=>b.dataset.command))
@@ -99,6 +104,11 @@ run({port:process.argv[2], allow:method => method === 'GET'}, async (page, base)
   assert.equal(log.opened, 1)
   assert.equal(log.closed, 0)
   assert.equal(log.armed, false)
+  assert.equal(log.activities.length, 1)
+  assert.equal(log.activities[0].mode, 'manual')
+  assert.equal(log.activities[0].origin, 'real')
+  assert.equal(log.activities[0].speedMax, undefined)
+  assert.ok(!JSON.stringify(log.activities).includes('offline-lease'))
   assert.deepEqual(log.actions.filter(([,phase]) => phase !== 'renew').map(([url,phase,lease]) =>
     [url, phase, lease]), [
     ['/live/enable',undefined,''],
@@ -112,6 +122,8 @@ run({port:process.argv[2], allow:method => method === 'GET'}, async (page, base)
   await page.click('#disconnect')
   await page.waitForSelector('#device-link:not(.online):enabled')
   await page.click('.rail [data-page=collect]')
+  // The outgoing operation page has its own dialog until the capture route mounts.
+  await page.waitForSelector('#taskDesk')
   await page.click('#device-link')
   assert.equal(await page.inputValue('#target'),'192.0.2.1')
   await page.click('#connect')
