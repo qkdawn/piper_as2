@@ -147,12 +147,19 @@ export function pointLayer(scene,size,heightColor){
   }
 }
 
-export function lidar(host){
+export function lidar(host,{cumulative=false}={}){
   const {dom,scene,camera,draw,onResize,dispose}=stage(host,{bg:0x101d2f})
   groundGrid(scene,24,24,0x446281,0x233950,-.31)
   scene.add(new T.AxesHelper(.45))
-  const points=pointLayer(scene,2.2,(c,z)=>c.setHSL(.63-.6*T.MathUtils.clamp((z+.45)/2.1,0,1),.94,.55))
+  const points=pointLayer(scene,cumulative?1.45:2.2,(c,z)=>c.setHSL(.63-.6*T.MathUtils.clamp((z+.45)/2.1,0,1),.94,.55))
   const focus=new T.Vector3()
+  const bounds=cumulative?new T.Box3():null
+  let autoFit=cumulative
+  if(cumulative){
+    const manual=()=>{autoFit=false}
+    dom.addEventListener('pointerdown',manual)
+    dom.addEventListener('wheel',manual,{passive:true})
+  }
   const controls=orbit(dom,view,{home:[-1.08,.58,4.2],tilt:[-1.5,1.55],range:[.4,95],
     pan(dx,dy){
       const k=controls.radius/dom.clientHeight
@@ -165,14 +172,30 @@ export function lidar(host){
     camera.lookAt(focus)
     draw()
   }
+  function reset(){
+    if(bounds&&!bounds.isEmpty()){
+      autoFit=true
+      bounds.getCenter(focus)
+      const size=bounds.getSize(new T.Vector3())
+      const span=Math.max(size.x,size.y,size.z)/Math.min(1,camera.aspect)
+      controls.reset([-.94,.82,T.MathUtils.clamp(1.5*span,4.2,95)])
+    }else{focus.set(0,0,0);controls.reset()}
+  }
   dom.oncontextmenu=e=>e.preventDefault()
   onResize(view)
   points(null)
   view()
   return {
     zoom:controls.zoom,
-    reset(){focus.set(0,0,0);controls.reset()},
-    paint(data,cols,intensity){points(data,cols,intensity&&cols===4);draw()},
+    reset,
+    paint(data,cols,intensity){
+      points(data,cols,intensity&&cols===4)
+      if(bounds&&data?.length&&cols===3){
+        bounds.setFromArray(data)
+        if(autoFit)return reset()
+      }
+      draw()
+    },
     dispose
   }
 }

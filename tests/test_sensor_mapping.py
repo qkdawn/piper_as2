@@ -199,17 +199,22 @@ class MapTest(unittest.TestCase):
                 return
             output.write(b'{"sealed":"record-123456789abc_0.db3","size":1}\n')
             self.assertTrue(copying.wait(3))
-            for raw in (bytes(12),bytes(36)):
+            octree = (b'<PCL-OCT-COMPRESSED>' + bytes(4) + b'\x01\x01\x00' +
+                      (12000).to_bytes(8, 'little')).ljust(1451, b'\0')
+            for raw in (bytes(12),bytes(36),octree):
                 received.clear()
                 encoded = base64.b64encode(raw).decode()
+                extra = dict(encoding='pcl-octree',points=12000) if raw==octree else {}
                 for sha in ('bad',hashlib.sha256(raw).hexdigest()):
-                    output.write((json.dumps(dict(preview=encoded,sha=sha))+'\n').encode())
+                    output.write((json.dumps(dict(preview=encoded,sha=sha,**extra))+'\n').encode())
                 self.assertTrue(received.wait(3))
             output.write(b'{"path":"recordings/record-123456789abc"}\n')
         with patch.object(upstream,'remote',side_effect=fake):
             self.folder.mkdir()
             upstream.capture(30,self.folder,progress)
-        self.assertEqual(updates,[dict(preview='A'*16),dict(preview='A'*48)])
+        self.assertEqual(updates[:2],[dict(preview='A'*16),dict(preview='A'*48)])
+        self.assertEqual(len(updates),3)
+        self.assertTrue(updates[2]['preview'].startswith('pcl:'))
 
     def test_unsplit_recorder_and_failed_prefetch(self):
         from sensors import onboard_capture as upstream

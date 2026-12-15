@@ -77,7 +77,7 @@ class OnboardTests(unittest.TestCase):
             path.write_bytes(b'PCD')
             replay.save_map(node, client, path)
 
-    def test_committed_batches_and_registered_xyz(self):
+    def test_committed_batches_and_cumulative_preview(self):
         import sqlite3
         import numpy as np
         mod = load_slam()
@@ -99,15 +99,25 @@ class OnboardTests(unittest.TestCase):
                     self.assertEqual(next(batches), [(1,'cloud','PointCloud2',bytes([i]))])
                 finally:
                     db.close()
-            path = folder/'preview.xyz'
+            path = folder/'preview.oct'
             snap = preview.Snapshot(path)
             fields = [SimpleNamespace(name=a,offset=j*4,datatype=7,count=1) for j,a in enumerate('xyz')]
             msg = SimpleNamespace(width=3,height=1,row_step=48,point_step=16,fields=fields,is_bigendian=False)
-            for i in range(2):
-                snap.next = 0
-                msg.data = np.array([[1,2,3,11],[np.nan,0,0,0],[4+i,5,6,22]],dtype='<f4').tobytes()
+            with patch.object(preview, 'compress', side_effect=[b'first', None, b'coarser']) as encode:
+                for i in range(2):
+                    snap.next = 0
+                    msg.data = np.array([[-1,2,3,11],[np.nan,0,0,0],[4+i,5,6,22]],dtype='<f4').tobytes()
+                    snap.receive(msg)
+            self.assertEqual([c.args[1] for c in encode.call_args_list], [.06,.06,.12])
+            self.assertEqual(path.read_bytes(), b'coarser')
+            np.testing.assert_allclose(np.sort(snap.xyz[:,0]), [-1.02,4.02,4.98], atol=1e-5)
+            points = np.zeros((4096,4), dtype='<f4')
+            points[:,:2] = np.indices((64,64)).reshape(2,-1).T
+            msg.width, msg.row_step, msg.data = len(points), points.nbytes, points.tobytes()
+            snap.next = 0
+            with patch.object(preview, 'compress', return_value=b'large'):
                 snap.receive(msg)
-            self.assertEqual(np.fromfile(path,'<f4').tolist(),[1,2,3,4,5,6,5,5,6])
+            self.assertEqual(len(snap.xyz), 4099)
 
     def test_wireless_preview_is_verified_and_keeps_stop_available(self):
         import base64
@@ -131,7 +141,8 @@ class OnboardTests(unittest.TestCase):
             for _ in range(6):
                 adapter.tick()
         conn.publish.side_effect = send
-        raw = bytes(6*6144)
+        raw = (b'<PCL-OCT-COMPRESSED>' + bytes(4) + b'\x01\x01\x00' +
+               (86692).to_bytes(8, 'little')).ljust(6*6144-1, b'\0')
         sha = hashlib.sha256(raw).hexdigest()
         with patch.object(adapter,'state',side_effect=lambda:dict(job=job, phase='recording')), \
                 patch.object(board.profile_as2,'snapshot',return_value=(sha,raw)):
@@ -141,7 +152,8 @@ class OnboardTests(unittest.TestCase):
             self.assertNotIn('preview',session.action('status'))
             adapter.report(True)
             session.preview(session.last[1])
-            self.assertEqual(base64.b64decode(session.action('status')['preview']),raw)
+            self.assertEqual(session.last[1]['preview']['points'], 86692)
+            self.assertEqual(session.action('status')['preview'],'pcl:'+base64.b64encode(raw).decode())
             job = 'record-ffffffffffff'
             adapter.report(True)
             self.assertNotIn('preview',session.action('status'))
@@ -420,7 +432,7 @@ class DeploymentTests(unittest.TestCase):
         for name in self.deploy.FILES:
             path = ROOT/'onboard'/name
             self.assertTrue(path.is_file() and not path.is_symlink())
-            self.assertIn(path.suffix,('.py','.sh','.yaml'))
+            self.assertIn(path.suffix,('.py','.sh','.yaml','.cpp'))
 
     def test_paced_capture_and_replay(self):
         self.assertIn('paced.py', self.deploy.FILES)

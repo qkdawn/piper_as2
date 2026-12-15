@@ -40,6 +40,8 @@ $tool = 'script/deploy-as2.py'
 
 工作台使用的常驻服务由 `& $python $tool install-slam` 单独更新，指向 `onboard-current`。仅在确认设备空闲后部署。运行 `& $python $tool verify-slam` 可检查固定地址、自启配置、主进程与持续心跳。现用 Orin 已移除 Docker 和旧 Zenoh 用户服务。录包与地图独立保存在 `recordings/` 和 `maps/`，更新服务不会替换这些目录。
 
+两种安装命令均在 Orin 上用 C++17、pkg-config、PCL 1.10 和 Eigen 编译 `preview.cpp`，先试编码再切换版本。预览进程在隔离域接收 FAST-LIO 的 `/cloud_registered`，以固定原点累积体素中心。每次发送一幅无颜色的 [PCL 八叉树独立帧](https://pointclouds.org/documentation/tutorials/compression.html)，携带分辨率和坐标边界。传输清单的 `encoding` 为 `pcl-octree`，`size` 是压缩字节数，`points` 是解码后的体素数。两条链路均校验 SHA-256，浏览器直接解码。预览采用有损量化，录包和最终 PCD 不经过预览编码器。
+
 `stage-lio` 从 Windows 上的 Git 对象导出锁定的 [Hesai FAST-LIO ROS2](https://github.com/HesaiTechnology-Spatial-Perception/FAST_LIO_Hesai/tree/2783882405484c0c852eaffc3b07b26d1fff2556) 和 [ikd-Tree](https://github.com/hku-mars/ikd-Tree/tree/e2e3f4e9d3b95a9e66b1ba83dc98d4a05ed8a3c4)，包含原始许可声明。不会覆盖现有源码。根据本机 Foxy 环境调整 tf2_ros、PCL filters、Trigger 回调和隔离回放的订阅可靠性。单线程低优先级构建，限制编译进程虚拟地址空间。首次部署先手工上传同版本源码，之后补充了自动打包命令，已在电脑上验证归档生成。
 
 ## 测量方法和限制

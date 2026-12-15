@@ -73,12 +73,12 @@ const {task}=toRefs(ui)
 const host=useTemplateRef('previewHost')
 watch(host,(element,_,cleanup)=>{
   if(!element)return
-  scene=lidar(element)
+  scene=lidar(element,{cumulative:true})
   const stop=watch(()=>ui.task.preview,(encoded,_,invalidate)=>{
     const xyz=previewPoints(encoded)
-    pointCount.value=xyz?xyz.length/3:0
+    if(!xyz){stale.value=true;return}
+    pointCount.value=xyz.length/3
     stale.value=false
-    if(!xyz)return scene.paint(null,3,false)
     scene.paint(xyz,3,false)
     const timer=setTimeout(()=>stale.value=true,6500)
     invalidate(()=>clearTimeout(timer))
@@ -95,8 +95,8 @@ watch(host,(element,_,cleanup)=>{
   <div class="reconstruction">
     <div v-if="task.preview" class="taskCloud" ref="previewHost" :key="task.job"></div>
     <div class="cloudBar">
-      <strong>机载重建点云</strong>
-      <span v-if="pointCount">{{ task.phase!=='recording'?'最后一帧':stale?'等待更新':'回传中' }} · {{ pointCount.toLocaleString() }} 点</span>
+      <strong>累计重建点云</strong>
+      <span v-if="pointCount">{{ task.phase!=='recording'?'最后一次预览':stale?'等待更新':'回传中' }} · {{ pointCount.toLocaleString() }} 点</span>
       <button v-if="pointCount" @click="scene.reset()">重置视角</button>
     </div>
     <div v-if="!pointCount" class="cloudIdle" role="status">

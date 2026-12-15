@@ -15,7 +15,7 @@ import uuid
 ROOT = Path(__file__).resolve().parents[1]
 SSH = ['ssh.exe','-T','-o','StrictHostKeyChecking=yes','-o','BatchMode=yes',
        '-o','ForwardAgent=no','-o','ConnectTimeout=6','as2-edu']
-FILES = ['env.sh','arm.py','paced.py','profile_as2.py','receive.py','replay.py','preview.py','sensors.yaml','build-lio.sh']
+FILES = ['env.sh','arm.py','paced.py','profile_as2.py','receive.py','replay.py','preview.py','preview.cpp','sensors.yaml','build-lio.sh']
 SOURCES = [
     ('HesaiTechnology-Spatial-Perception/FAST_LIO_Hesai','2783882405484c0c852eaffc3b07b26d1fff2556'),
     ('hku-mars/ikd-Tree','e2e3f4e9d3b95a9e66b1ba83dc98d4a05ed8a3c4'),
@@ -101,7 +101,9 @@ done""".replace("MODE", mode)
 
 CHECK_SCRIPTS = """sed -i 's/\\r$//' *.sh
 for f in *.sh; do bash -n "$f"; done
-python3 -B -c 'import ast,glob; [ast.parse(open(p).read()) for p in glob.glob("*.py")]'"""
+python3 -B -c 'import ast,glob; [ast.parse(open(p).read()) for p in glob.glob("*.py")]'
+nice -n 10 c++ -std=c++17 -O2 -fPIC -shared -Wl,-z,defs preview.cpp -o libpreview.so $(pkg-config --cflags --libs pcl_octree-1.10 eigen3)
+python3 -B -c 'from preview import compress, np; assert compress(np.array([[.03,.03,.03]], dtype="<f4"), .06)'"""
 
 
 def upload(paths, release):
@@ -113,7 +115,7 @@ def upload(paths, release):
 
 def install_slam():
     release = 'slam-' + uuid.uuid4().hex[:12]
-    names = ('env.sh', 'profile_as2.py', 'sensors.yaml', 'replay.py', 'preview.py', 'slam.py',
+    names = ('env.sh', 'profile_as2.py', 'sensors.yaml', 'replay.py', 'preview.py', 'preview.cpp', 'slam.py',
              'as2-onboard.service', 'activate-slam.sh', 'verify-slam.sh')
     files = [ROOT/'onboard'/name for name in names]
     remote(f"""cd ~/as2_platform

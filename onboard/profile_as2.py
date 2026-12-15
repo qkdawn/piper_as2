@@ -18,6 +18,8 @@ import uuid
 
 HERE = Path(__file__).resolve().parent
 TOPICS = ['/utlidar/cloud_livox_mid360', '/utlidar/imu_livox_mid360']
+PREVIEW_BYTES = 6 * 6144
+PREVIEW_CODEC = 'pcl-octree'
 
 
 BODY = {'/lf/lowstate': 'unitree_hg/msg/LowState',
@@ -135,7 +137,7 @@ def sealed_parts(folder, index):
 
 @contextmanager
 def preview_worker(folder):
-    path = Path('logs') / (folder.name+'.xyz')
+    path = Path('logs') / (folder.name+'.oct')
     proc = None
     try:
         with path.with_suffix('.preview.log').open('xb') as log:
@@ -157,18 +159,27 @@ def preview_worker(folder):
             with suppress(ProcessLookupError):
                 os.killpg(proc.pid, signal.SIGKILL)
             proc.wait()
-            for file in (path, path.with_suffix('.xyz.tmp')):
+            for file in (path, path.with_suffix('.oct.tmp')):
                 with suppress(OSError):
                     file.unlink()
 
 
+def preview_count(data):
+    # PCL frame tag, uint32 frame id, I-frame / voxel grid / colour flags, uint64 leaves.
+    # 108-byte header, 257 uint32 frequencies and at least 4 bytes of range data.
+    if (1140 <= len(data) <= PREVIEW_BYTES and data.startswith(b'<PCL-OCT-COMPRESSED>')
+            and data[24:27] == b'\x01\x01\x00'):
+        return struct.unpack_from('<Q', data, 27)[0]
+    return 0
+
+
 def snapshot(job):
     try:
-        with (Path('logs') / (job+'.xyz')).open('rb') as f:
-            data = f.read(36865)
+        with (Path('logs') / (job+'.oct')).open('rb') as f:
+            data = f.read(PREVIEW_BYTES + 1)
     except OSError:
         return None
-    if data and len(data)<=36864 and len(data)%12==0:
+    if preview_count(data):
         return hashlib.sha256(data).hexdigest(), data
 
 
@@ -197,7 +208,8 @@ def profile(mode, seconds, label, command, split=False):
                 if stream and (item := snapshot(label)) and item[0] != digest:
                     digest, data = item
                     with suppress(BrokenPipeError):
-                        print(json.dumps(dict(preview=base64.b64encode(data).decode(), sha=digest)), flush=True)
+                        print(json.dumps(dict(preview=base64.b64encode(data).decode(), sha=digest,
+                                              encoding=PREVIEW_CODEC, points=preview_count(data))), flush=True)
                 if rows[-1]['avail'] < 1536*1024 or shutil.disk_usage('.').free < 3*1024**3:
                     raise RuntimeError('resource limit reached')
         finally:

@@ -3,7 +3,6 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 import base64
-import hashlib
 import json
 import os
 import re
@@ -11,6 +10,7 @@ import shutil
 import subprocess
 import tempfile
 
+from as2_slam import preview_payload
 from file_digest import sha256
 from resource_store import folders
 from .bags import bag_files
@@ -74,8 +74,8 @@ def capture(seconds, stage, progress):
                     raw = base64.b64decode(last["preview"], validate=True)
                 except ValueError:
                     continue
-                if raw and len(raw)%12 == 0 and hashlib.sha256(raw).hexdigest() == last.get("sha"):
-                    progress(preview=last["preview"])
+                if payload := preview_payload(last, raw):
+                    progress(preview=payload)
                 continue
             if not isinstance(last, dict) or "sealed" not in last or recording.done():
                 continue

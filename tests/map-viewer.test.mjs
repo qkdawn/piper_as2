@@ -1,6 +1,33 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readLocalMap as read} from '../frontend/src/services/localMap.js'
+import {previewPoints} from '../frontend/src/sensors/pcd.js'
+
+test('Orin PCL 1.10 voxel I-frame decodes independently on both sides of the origin',()=>{
+  // Three occupied voxels encoded on the AS2. Expand the cumulative frequency table.
+  const frame=Buffer.alloc(1158)
+  frame.write('<PCL-OCT-COMPRESSED>')
+  frame.writeUInt32LE(1,20)
+  frame[24]=frame[25]=1
+  frame.writeBigUInt64LE(3n,27)
+  frame.writeDoubleLE(.06,35)
+  frame.writeDoubleLE(Math.fround(.001),44)
+  for(let i=0;i<6;i++)frame.writeDoubleLE((i<3?-1:1)*1966.08,52+8*i)
+  frame.writeBigUInt64LE(32n,100)
+  for(let i=0;i<=256;i++)frame.writeUInt32LE(i+(i>=2?13:0)+(i>=129?12:0),108+4*i)
+  frame.write('8cc73a9dc80bfa8f969dc3ea2940d1510d7986ff51de',1136,'hex')
+  const readFrame=data=>previewPoints('pcl:'+data.toString('base64'))
+  const xyz=new Float32Array([-.09,-.15,-.21,.03,.03,.03,.09,.15,.21])
+  assert.deepEqual(readFrame(frame),xyz)
+  assert.equal(readFrame(frame.subarray(0,-1)),null)
+  for(const index of [0,24,25,26,34,107,108,1135]){
+    const bad=Buffer.from(frame)
+    bad[index]^=255
+    assert.equal(readFrame(bad),null)
+  }
+  assert.deepEqual(readFrame(frame),xyz)
+  assert.deepEqual(previewPoints('A'.repeat(16)),new Float32Array(3))
+})
 
 async function fixture() {
   const header = new TextEncoder().encode("ply\nformat binary_little_endian 1.0\nelement vertex 1\n" +

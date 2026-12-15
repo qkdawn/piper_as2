@@ -1,5 +1,7 @@
-"""Low-priority local replay of committed rows. Only registered XYZ leaves this process."""
+"""Low-priority replay. Publish independent PCL octrees of the registered map."""
 from contextlib import closing
+import ctypes
+from functools import lru_cache
 import os
 from pathlib import Path
 import sqlite3
@@ -8,7 +10,7 @@ import sys
 import time
 
 import numpy as np
-from profile_as2 import TOPICS, isolate_replay, ros_node, sample, stamp_ns
+from profile_as2 import PREVIEW_BYTES, TOPICS, isolate_replay, preview_count, ros_node, sample, stamp_ns
 
 
 def batches(folder):
@@ -34,12 +36,36 @@ def batches(folder):
         yield []
 
 
+@lru_cache(maxsize=1)
+def compressor():
+    fn = ctypes.CDLL(str(Path(__file__).with_name('libpreview.so'))).encode_preview
+    fn.argtypes = (np.ctypeslib.ndpointer(dtype='<f4', ndim=2, flags='C_CONTIGUOUS'),
+                   ctypes.c_int, ctypes.c_double, ctypes.c_void_p, ctypes.c_int)
+    fn.restype = ctypes.c_int
+    return fn
+
+
+def compress(xyz, voxel):
+    # Bound decoded browser memory as well as on-air bytes for very dense grids.
+    if len(xyz) > 1024**2:
+        return None
+    out = ctypes.create_string_buffer(PREVIEW_BYTES)
+    size = compressor()(xyz, len(xyz), voxel, out, len(out))
+    if not size:
+        return None  # Retry the entire extent at a coarser resolution.
+    data = out.raw[:size]
+    if size < 0 or preview_count(data) != len(xyz):
+        raise ValueError('invalid PCL preview')
+    return data
+
+
 class Snapshot:
     def __init__(self, path):
         self.path = path
         self.next = 0
         self.pending = []
         self.xyz = np.empty((0,3), dtype='<f4')
+        self.voxel = .06
 
     def receive(self, msg):
         now = time.monotonic()
@@ -57,20 +83,31 @@ class Snapshot:
         points = points[np.all(np.isfinite(points), axis=1)]
         if not len(points):
             return
-        # Keep old coverage and sample the new scan in the same world frame.
-        self.pending.append(points[::max(1, (len(points)+511)//512)].copy())
+        self.pending.append(points)
         if now < self.next and len(self.pending)<16:
             return
         merged = np.vstack([self.xyz, *self.pending])
         self.pending.clear()
-        _, ids = np.unique(np.floor(merged/.1), axis=0, return_index=True)
-        if len(ids) > 3072:
-            ids = ids[np.linspace(0,len(ids)-1,3072,dtype=int)]
-        self.xyz = merged[ids]
-        temp = self.path.with_suffix('.xyz.tmp')
-        temp.write_bytes(self.xyz.tobytes())
+        # The origin is fixed. Doubling cell width always merges whole cells,
+        # including at negative coordinates. Never resample a subset of the map.
+        extent = np.abs(merged).max()
+        while extent >= 32768*self.voxel:
+            self.voxel *= 2
+        cells = np.floor(merged.astype(np.float64)/self.voxel).astype('<i2')
+        while True:
+            # Treat an XYZ index as one record instead of sorting three columns.
+            cells = np.unique(cells.view('V6')).view('<i2').reshape(-1,3)
+            centers = ((cells + .5)*self.voxel).astype('<f4')
+            data = compress(centers, self.voxel)
+            if data:
+                break
+            cells //= 2
+            self.voxel *= 2
+        self.xyz = centers
+        temp = self.path.with_suffix('.oct.tmp')
+        temp.write_bytes(data)
         temp.replace(self.path)
-        self.next = now + .8
+        self.next = now + 1.5
 
 
 def run(folder):
@@ -83,7 +120,7 @@ def run(folder):
     with ros_node('as2_record_preview') as node:
         pubs = {TOPICS[0]:node.create_publisher(PointCloud2,'/lidar_points',5),
                 TOPICS[1]:node.create_publisher(Imu,'/lidar_imu',256)}
-        snapshot = Snapshot(Path('logs') / (folder.name+'.xyz'))
+        snapshot = Snapshot(Path('logs') / (folder.name+'.oct'))
         node.create_subscription(PointCloud2,'/cloud_registered',snapshot.receive,qos_profile_sensor_data)
         proc = subprocess.Popen([BIN,'--ros-args','--params-file',PARAMS,
                                  '-p','publish.scan_publish_en:=true','-p','pcd_save.pcd_save_en:=false'],

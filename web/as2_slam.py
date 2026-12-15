@@ -12,6 +12,21 @@ from runtime_config import MAPS
 PCD = re.compile(r"pcd-[0-9a-f]{64}")
 
 
+def preview_payload(meta, raw):
+    """Keep the PCL frame compressed through the local HTTP/WebSocket hops."""
+    if not raw or len(raw) > 6*6144 or hashlib.sha256(raw).hexdigest() != meta.get("sha"):
+        return None
+    if meta.get("encoding") == "pcl-octree":
+        if (len(raw) < 1140 or not raw.startswith(b"<PCL-OCT-COMPRESSED>") or raw[24:27] != b"\x01\x01\x00"
+                or int.from_bytes(raw[27:35], "little") != meta.get("points")):
+            return None
+        return "pcl:" + base64.b64encode(raw).decode("ascii")
+    # Older wired tools and controllers send dense little-endian float32 XYZ.
+    if "encoding" not in meta and len(raw)%12 == 0 and meta.get("points", len(raw)//12) == len(raw)//12:
+        return base64.b64encode(raw).decode("ascii")
+    return None
+
+
 def open_map(folder, key):
     """Verify and rewind the same handle that will be streamed to the browser."""
     if not PCD.fullmatch(key):
@@ -173,8 +188,9 @@ class SlamSession:
         job = state.get("job")
         if not isinstance(job,str) or not re.fullmatch("record-[a-f0-9]{12}", job):
             return
-        transfer = MapTransfer(state["preview"])
-        if transfer.size != transfer.points*12 or transfer.count > 6 or self.snapshot[:2] == (job,transfer.sha):
+        meta = state["preview"]
+        transfer = MapTransfer(meta)
+        if transfer.count > 6 or self.snapshot[:2] == (job,transfer.sha):
             return
         # One bounded window per poll, even while walking. Drop incomplete
         # previews instead of retrying on the shared control connection.
@@ -185,8 +201,9 @@ class SlamSession:
                 if not transfer.changed.wait_for(lambda: len(transfer.parts) == transfer.count, .45):
                     return
                 raw = b"".join(transfer.parts[i] for i in range(transfer.count))
-            if hashlib.sha256(raw).hexdigest() == transfer.sha and self.last[1].get("job") == job:
-                self.snapshot = job, transfer.sha, base64.b64encode(raw).decode()
+            payload = preview_payload(meta, raw)
+            if payload and self.last[1].get("job") == job:
+                self.snapshot = job, transfer.sha, payload
         finally:
             self.preview_transfer = None
 
