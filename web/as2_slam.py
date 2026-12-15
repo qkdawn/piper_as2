@@ -133,12 +133,14 @@ class SlamSession:
         self.preview_transfer = None
         self.snapshot = (None, None, None)
         self.closed = Event()
+        self.wake = Event()
         self.unsubscribe = conn.subscribe("rt/uslam/server_log", self.receive)
         self.thread = Thread(target=self.poll, daemon=True, name="as2-map")
         self.thread.start()
 
     def close(self):
         self.closed.set()
+        self.wake.set()
         self.unsubscribe()
         self.thread.join(timeout=2)
 
@@ -159,9 +161,16 @@ class SlamSession:
             if (isinstance(state, dict) and isinstance(state.get("nonce"), str)
                     and re.fullmatch("[0-9a-f]{16}", state["nonce"])
                     and state.get("phase") in ("idle", "starting", "recording", "processing", "ready", "failed")):
+                previous = self.last[1]
                 self.last = monotonic(), state
                 if (pending := self.pending) and state.get("phase") != pending[0]:
                     self.pending = None
+                # The callback also delivers the blocks. Never wait for a
+                # transfer here. The worker reads only the newest manifest.
+                if (state["phase"] == "recording" and state.get("preview")
+                        and (previous.get("job") != state.get("job")
+                             or previous.get("preview") != state["preview"])):
+                    self.wake.set()
 
     def send(self, command, *, preview=False):
         if self.closed.is_set() or not self.conn or not self.conn.is_connected:
@@ -192,7 +201,7 @@ class SlamSession:
         transfer = MapTransfer(meta)
         if transfer.count > 6 or self.snapshot[:2] == (job,transfer.sha):
             return
-        # One bounded window per poll, even while walking. Drop incomplete
+        # One bounded window per snapshot, even while walking. Drop incomplete
         # previews instead of retrying on the shared control connection.
         self.preview_transfer = transfer
         try:
@@ -208,10 +217,17 @@ class SlamSession:
             self.preview_transfer = None
 
     def poll(self):
+        next_status = 0
         while not self.closed.is_set():
             try:
-                self.send("status")
-                self.issue = ""
+                # Preview notifications do not increase the robot heartbeat rate.
+                if monotonic() >= next_status:
+                    next_status = monotonic() + 2
+                    self.send("status")
+                    self.issue = ""
+                self.wake.clear()
+                if self.closed.is_set():
+                    break
                 stamp, state = self.last
                 if (monotonic()-stamp < 8 and state.get("phase") == "recording" and state.get("preview")
                         and not self.pending):
@@ -230,7 +246,7 @@ class SlamSession:
                         self.transfer = None
             except (ValueError, OSError, RuntimeError) as exc:
                 self.issue = str(exc)[:120]
-            self.closed.wait(2)
+            self.wake.wait(max(0, next_status - monotonic()))
 
     def action(self, action):
         now = monotonic()

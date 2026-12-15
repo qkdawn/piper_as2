@@ -59,15 +59,13 @@ async function send(action){
     else ui.error=e.message
   }finally{if(token===revision){ui.pending=''}}
 }
-let timer
-onMounted(()=>{
-  send('status')
-  timer=setInterval(()=>send('status'),1200)
-})
-onBeforeUnmount(()=>{
-  clearInterval(timer)
-  revision++
-})
+onMounted(()=>send('status'))
+// Status reads the dashboard cache. Only capture needs a low-latency preview.
+watch(()=>ui.task.phase==='recording',(recording,_,cleanup)=>{
+  const timer=setInterval(()=>send('status'),recording?150:1200)
+  cleanup(()=>clearInterval(timer))
+},{immediate:true})
+onBeforeUnmount(()=>{revision++})
 
 const {task}=toRefs(ui)
 const host=useTemplateRef('previewHost')

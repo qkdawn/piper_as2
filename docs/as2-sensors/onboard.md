@@ -60,6 +60,12 @@ sysctl net.core.rmem_max net.core.rmem_default net.ipv4.ipfrag_high_thresh
 
 `stage-lio` 从 Windows 上的 Git 对象导出锁定的 [Hesai FAST-LIO ROS2](https://github.com/HesaiTechnology-Spatial-Perception/FAST_LIO_Hesai/tree/2783882405484c0c852eaffc3b07b26d1fff2556) 和 [ikd-Tree](https://github.com/hku-mars/ikd-Tree/tree/e2e3f4e9d3b95a9e66b1ba83dc98d4a05ed8a3c4)，包含原始许可声明。不会覆盖现有源码。根据本机 Foxy 环境调整 tf2_ros、PCL filters、Trigger 回调和隔离回放的订阅可靠性。单线程低优先级构建，限制编译进程虚拟地址空间。首次部署先手工上传同版本源码，之后补充了自动打包命令，已在电脑上验证归档生成。
 
+### 累计地图预览延迟
+
+采集期间，Orin 沿用约 1.5 秒的快照生成间隔。建图服务利用已有的 45 ms 分块定时器检查快照文件是否更新，更新后立即报告清单。电脑收到新清单就唤醒后台线程，按摘要读取和校验快照，保留 2 秒一次的状态请求。采集页面仅在录制时每 150 ms 读取本机缓存，其他阶段每 1.2 秒读取一次。
+
+测量时用快照 SHA-256 匹配生成、通知、请求与校验事件，再关联浏览器显示。2026-12-15 静止有线测试中，两轮各生成 19 张快照，页面显示数由 14 增至 19，生成至显示的中位耗时从 1.90 秒降至 0.25 秒，显示更新间隔中位数从 2.37 秒降至 1.52 秒。测试通过 SSH 转接机载 uSLAM 消息，未覆盖无线链路。该耗时从累计快照生成后开始计量，不含此前的扫描、建图和编码。
+
 ## 测量方法和限制
 
 每隔约 0.5 s 读取 /proc/meminfo、/proc/stat、/proc/vmstat、/proc/net/snmp 和测试进程组各进程的 smaps_rollup。PSS 按比例计入共享内存，RSS 包含共享页。两个峰值独立取最大值。统计不含监测脚本自身，整机 MemAvailable 含可回收内存的估算值。CPU 百分比按六核合计，采样峰值可能漏掉短暂尖峰。编译单独每秒采一次 MemAvailable 和 SwapFree。不同项目分次运行，不能直接推断整套导航同时运行的余量。

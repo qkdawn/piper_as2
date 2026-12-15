@@ -119,6 +119,49 @@ class OnboardTests(unittest.TestCase):
                 snap.receive(msg)
             self.assertEqual(len(snap.xyz), 4099)
 
+    def test_preview_file_change_notifies_once_between_status_reports(self):
+        board = load_slam()
+        with TemporaryDirectory() as tmp:
+            board.LATEST = Path(tmp) / 'latest.json'
+            adapter = board.Adapter(Mock())
+            adapter.job = 'record-0123456789ab'
+            adapter.last = dict(phase='recording')
+            with patch.object(board, 'Path', return_value=Path(tmp)), patch.object(adapter, 'report') as report:
+                adapter.tick()
+                report.assert_not_called()
+                path = Path(tmp) / (adapter.job + '.oct')
+                path.write_bytes(b'new')
+                adapter.tick()
+                adapter.tick()
+                report.assert_called_once_with()
+                adapter.last = dict(phase='processing')
+                adapter.preview_stamp = None
+                adapter.tick()
+                report.assert_called_once_with()
+
+    def test_preview_notification_wakes_reader_without_extra_status(self):
+        from threading import Event, current_thread
+        mod = load('web/as2_slam.py')
+        conn = Mock(is_connected=True)
+        heartbeat, received = Event(), Event()
+        conn.publish.side_effect = lambda *_: heartbeat.set()
+        session = mod.SlamSession(conn, lambda: False)
+        self.addCleanup(session.close)
+        self.assertTrue(heartbeat.wait(1))
+        callers = []
+        def preview(state):
+            callers.append(current_thread())
+            received.set()
+        session.preview = preview
+        state = dict(nonce='0'*16, phase='recording', job='record-0123456789ab', preview=dict(sha='a'*64))
+        message = dict(data='AS2MAP ' + json.dumps(state))
+        session.receive(message)
+        self.assertTrue(received.wait(1))
+        self.assertEqual(callers, [session.thread])
+        session.receive(message)
+        self.assertFalse(session.wake.is_set())
+        conn.publish.assert_called_once_with('rt/uslam/client_command', 'as2map/status')
+
     def test_wireless_preview_is_verified_and_keeps_stop_available(self):
         import base64
         import hashlib

@@ -140,6 +140,7 @@ class Adapter:
         self.latest = json.loads(LATEST.read_text()) if LATEST.exists() else None
         self.block = None
         self.snapshots = {}
+        self.preview_stamp = None
         self.sending = None
         self.end = 0
         self.last = None
@@ -218,6 +219,17 @@ class Adapter:
     def tick(self):
         if self.job and self.proc and self.proc.poll() is None and time.monotonic()-self.started > LIMIT+240:
             os.killpg(self.proc.pid, signal.SIGKILL)
+        # The encoder replaces the file atomically. Only open and hash it on
+        # change here, leaving the normal one-second status timer intact.
+        if self.job and self.last and self.last.get('phase') == 'recording':
+            try:
+                stamp = self.job, (Path('logs') / (self.job + '.oct')).stat().st_mtime_ns
+            except OSError:
+                pass  # First snapshot pending. Never delay outgoing blocks.
+            else:
+                if stamp != self.preview_stamp:
+                    self.preview_stamp = stamp
+                    self.report()
         if self.sending:
             digest, data, i = self.sending
             chunk = data[i*BLOCK:(i+1)*BLOCK]
