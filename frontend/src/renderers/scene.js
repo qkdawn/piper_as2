@@ -153,7 +153,16 @@ export function lidar(host,{cumulative=false}={}){
   const grid=groundGrid(scene,24,24,0x446281,0x233950,-.31)
   const axes=new T.AxesHelper(.45)
   scene.add(axes)
-  const points=pointLayer(scene,cumulative?1.45:2.2,(c,z)=>c.setHSL(.63-.6*T.MathUtils.clamp((z+.45)/2.1,0,1),.94,.55))
+  function tint(c,z){
+    if(layout?.cameraInit){
+      // Match the preview legend (orange below, violet above) across the
+      // room's height range, independent of the current display cut.
+      const h=(z-layout.lo[2])/Math.max(.01,layout.hi[2]-layout.lo[2])
+      return c.setHSL(.04+.73*T.MathUtils.clamp(h,0,1),.94,.55)
+    }
+    return c.setHSL(.63-.6*T.MathUtils.clamp((z+.45)/2.1,0,1),.94,.55)
+  }
+  const points=pointLayer(scene,cumulative?1.45:2.2,tint)
   const focus=new T.Vector3()
   const bounds=cumulative?new T.Box3():null
   let autoFit=cumulative,inside=false,layout,cutMode='auto'
@@ -220,7 +229,7 @@ export function lidar(host,{cumulative=false}={}){
   onResize(frame)
   points(null)
   view()
-  const viewer={zoom:controls.zoom,reset,dispose}
+  const viewer={zoom(factor){autoFit=false;controls.zoom(factor)},reset,dispose}
   if(cumulative)return {
     ...viewer,bounds,inside:enter,
     get interior(){return inside},

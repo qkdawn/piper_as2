@@ -6,11 +6,12 @@ body.platform.mapping .workspace>.main{padding:0;max-width:none}
 .map-tools{border-bottom:1px solid var(--edge);flex-wrap:wrap}
 #dimensions,#backMap,#mapSize,.map-pair a{margin-left:auto}
 #mapViewport{position:relative;overflow:hidden;background:#eff4fa}
-#mapViewport :is(canvas,#mapCloud){position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
+#mapViewport :is(canvas,#mapCloud,.mapScene){position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
 #mapViewport canvas:active{cursor:grabbing}
 .map-caption{position:absolute;top:16px;left:18px;max-width:calc(100% - 36px);border-radius:7px;background:#ffffffed;color:#1c3452;box-shadow:0 2px 7px #233c5814;padding:9px 13px;pointer-events:none}
 .map-caption b{white-space:nowrap;text-overflow:ellipsis;overflow:hidden;font-size:14px;font-weight:600}
 .map-caption span{color:var(--muted);font-size:12px;white-space:nowrap}
+#mapCloud:has(.cloudViews)~.map-caption{max-width:calc(100% - 138px)}
 #mapEmpty{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);color:#506988;background:#ffffffed;padding:9px 16px;box-shadow:0 2px 7px #233c580e;border-radius:7px;text-align:center;pointer-events:none}
 #mapScale{position:absolute;bottom:17px;left:18px;background:#ffffffd9;border-radius:6px;padding:6px 12px 10px;color:#324963;font-size:12px;text-align:center;pointer-events:none}
 #mapScale:after{content:'';display:block;height:5px;border:solid #47617e;border-width:0 1.5px 1.5px;width:var(--scale)}

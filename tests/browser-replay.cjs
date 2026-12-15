@@ -204,10 +204,22 @@ offlineBrowser({
   await p.locator('[data-mode=onboard][aria-pressed=true]').waitFor()
   // Exercise the real PCD decoder and planner even when no maps are installed.
   const walk=await p.locator('#mapChoice option[value="walk"]').count()
+  const onboardId='pcd-'+'a'.repeat(64)
   await p.route(base+'/maps/list',r=>r.fulfill({json:[
     {id:'points',mode:'pcd',name:'离线测试'},
+    {id:onboardId,mode:'pcd',name:'机载室内点云'},
     {id:'walk',mode:'reference',name:'栅格地图'},
   ]}))
+  // Two horizontal planes in AS2 camera_init, where +Y is approximately up.
+  const room=[]
+  for(let x=-20;x<=20;x++)for(let z=-10;z<=10;z++){
+    for(const y of [-.4,2.6])room.push([x/10,y,z/10].join(' '))
+  }
+  await p.route(base+'/maps/cloud?id='+onboardId,r=>r.fulfill({
+    contentType:'application/vnd.pointcloud.pcd',
+    body:'VERSION 0.7\nFIELDS x y z\nSIZE 4 4 4\nTYPE F F F\nCOUNT 1 1 1\nWIDTH '+room.length+
+      '\nHEIGHT 1\nPOINTS '+room.length+'\nDATA ascii\n'+room.join('\n')+'\n',
+  }))
   await p.route(base+'/maps/cloud?id=points',r=>r.fulfill({
     contentType:'application/vnd.pointcloud.pcd',
     body:'VERSION 0.7\nFIELDS x y z\nSIZE 4 4 4\nTYPE F F F\nCOUNT 1 1 1\nWIDTH 2\nHEIGHT 1\nPOINTS 2\nDATA ascii\n0 0 0\n1 1 1\n',
@@ -222,6 +234,16 @@ offlineBrowser({
   await p.locator('#mapStats b',{hasText:'2'}).waitFor()
   await p.click('#mapCut')
   assert.equal(await p.getAttribute('#mapCut','aria-pressed'),'true')
+  await p.selectOption('#mapChoice',onboardId)
+  const showAll=p.getByRole('button',{name:'显示全部',exact:true})
+  await showAll.waitFor()
+  assert.ok(await p.locator('#mapCut').isHidden())
+  await showAll.click()
+  await p.getByRole('button',{name:'自动去顶',exact:true}).waitFor()
+  await p.getByRole('button',{name:'内部视角',exact:true}).click()
+  await p.getByRole('button',{name:'外部视角',exact:true}).waitFor()
+  await p.click('#mapZoom [aria-label="重置视角"]')
+  await showAll.waitFor()
   await p.selectOption('#mapChoice','walk')
   await p.waitForURL(base+'/?replay=latest#map/walk')
   await p.click('[data-dim="2"]')

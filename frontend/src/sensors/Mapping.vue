@@ -1,14 +1,17 @@
 <script setup>
-import {computed,shallowReactive,toRefs,onMounted,onBeforeUnmount,ref,watch,defineAsyncComponent,useTemplateRef} from 'vue'
+import {computed,shallowReactive,shallowRef,toRefs,onMounted,onBeforeUnmount,ref,watch,defineAsyncComponent,useTemplateRef} from 'vue'
 import {useRouter} from 'vue-router'
 import {SvgIcon,sensorRequest,mapMode} from '../workspace.js'
 import {positions,previewPoints} from './pcd.js'
 import {renderer} from '../renderers/mapRenderer.js'
+import CumulativeCloud from './CumulativeCloud.vue'
 
 const dialog=useTemplateRef('dropDialog')
 const side=useTemplateRef('mapSide')
 const canvas=useTemplateRef('mapGrid')
 const cloudHost=useTemplateRef('mapCloud')
+const registered=shallowRef(null),registeredView=useTemplateRef('registeredView')
+const activeViewer=()=>registeredView.value??view
 const viewport=useTemplateRef('mapViewport')
 const scale=useTemplateRef('mapScale')
 const Walk=defineAsyncComponent(()=>import('../pages/Walk.vue'))
@@ -97,6 +100,7 @@ async function preview(){
   if(incoming.value){
     const key='preview/'+ui.job.id
     if(activeKey!==key){
+      registered.value=null
       activeKey=key;loaded='';ui.grid=null;ui.hasCloud=false;ui.pending=null
       view.setGrid(null)
       ui.dim=3
@@ -105,7 +109,8 @@ async function preview(){
     if(loaded!==incoming.value){
       const xyz=previewPoints(incoming.value)
       if(xyz){
-        view.renderCloud(xyz)
+        if(incoming.value.startsWith('pcl:'))registered.value={xyz,cameraInit:true}
+        else{registered.value=null;view.renderCloud(xyz)}
         loaded=incoming.value
         ui.hasCloud=true
       }
@@ -117,6 +122,7 @@ async function preview(){
   if(viewMode.value&&saved.value?.hasCloud===false&&ui.dim!==2)return dimension(2)
   const key=id+':'+(viewMode.value?0:ui.job.frames)+':'+ui.dim
   if(activeKey!==id){
+    registered.value=null
     activeKey=id;loaded='';ui.grid=null;ui.hasCloud=false;ui.pending=null
     view.setGrid(null)
   }
@@ -128,7 +134,11 @@ async function preview(){
     if(ui.pending!==ticket||current()!==id)return
     ui.grid=grid
     view.setGrid(grid)
-    if(xyz)view.renderCloud(xyz)
+    // Only the Orin sync store uses pcd-<SHA256>. Imported PCD/PLY files
+    // and levelled maps have their own coordinate systems.
+    if(xyz&&pcd.value&&saved.value.mode==='pcd'&&/^pcd-[0-9a-f]{64}$/.test(id)){
+      registered.value={xyz,cameraInit:true}
+    }else if(xyz)view.renderCloud(xyz)
     if(pcd.value){saved.value.points=xyz.length/3;ui.hasCloud=true}
     loaded=key
   }catch(e){
@@ -254,15 +264,18 @@ onBeforeUnmount(()=>{
   </div>
   <div ref="mapViewport" id="mapViewport">
     <canvas ref="mapGrid" id="mapGrid" :hidden="dim!==2" aria-label="二维栅格地图"></canvas>
-    <div ref="mapCloud" id="mapCloud" :hidden="dim!==3"></div>
+    <div id="mapCloud" :hidden="dim!==3">
+      <div ref="mapCloud" class="mapScene" :hidden="!!registered"></div>
+      <CumulativeCloud v-if="registered" ref="registeredView" :frame="registered" :key="activeKey" external-reset/>
+    </div>
     <div class="map-caption"><b id="mapCaption" v-text="viewMode?saved?.name||'':name.trim()||title"></b><span id="mapBadge" v-text="incoming?'机载配准预览':dim===2?'二维栅格':'三维点云'"></span></div>
     <div id="mapEmpty" v-text="empty"></div>
     <div ref="mapScale" id="mapScale" v-text="scaleLabel"></div>
-    <button id="mapCut" :hidden="dim!==3||!(grid||hasCloud)" :aria-pressed="cut" @click="cut=!cut" title="隐藏 1.6 米以上的点云">隐藏顶面</button>
+    <button id="mapCut" :hidden="!!registered||dim!==3||!(grid||hasCloud)" :aria-pressed="cut" @click="cut=!cut" title="隐藏 1.6 米以上的点云">隐藏顶面</button>
     <div id="mapZoom" class="stage-zoom">
-      <button class="ws-tool" aria-label="放大地图" title="放大地图" @click="view.zoom(.8)"><SvgIcon name="plus" :size="18"/></button>
-      <button class="ws-tool" aria-label="缩小地图" title="缩小地图" @click="view.zoom(1.25)"><SvgIcon name="minus" :size="18"/></button>
-      <button class="ws-tool" aria-label="重置视角" title="重置视角" @click="view.reset()"><SvgIcon name="reset" :size="18"/></button>
+      <button class="ws-tool" aria-label="放大地图" title="放大地图" @click="activeViewer().zoom(.8)"><SvgIcon name="plus" :size="18"/></button>
+      <button class="ws-tool" aria-label="缩小地图" title="缩小地图" @click="activeViewer().zoom(1.25)"><SvgIcon name="minus" :size="18"/></button>
+      <button class="ws-tool" aria-label="重置视角" title="重置视角" @click="activeViewer().reset()"><SvgIcon name="reset" :size="18"/></button>
     </div>
   </div>
   <aside ref="mapSide" id="mapSide">
