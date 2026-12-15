@@ -16,16 +16,16 @@ const raw=computed(()=>items.find(r=>!r.deleted&&r.id===item.source))
   <div id="localReview" class="activityReview">
     <div class="reviewTools">
       <b>{{ kind(item) }}</b><span class="historySource">运行摘要 · 只读</span>
-      <button v-if="raw" class="mapLink" @click="$emit('select',raw.id)"><SvgIcon name="play"/>查看原始记录</button>
+      <button v-if="raw&&(map||item.track?.length)" class="mapLink" @click="$emit('select',raw.id)"><SvgIcon name="play"/>查看原始记录</button>
       <button v-if="map" class="mapLink" @click="$emit('select',map.id)"><SvgIcon name="map"/>查看地图</button>
     </div>
     <div id="activityStage">
       <PatrolTrack v-if="item.track?.length" :points="item.track" trace/>
       <ResourcePreview v-else-if="map" :item="map" interactive class="mapReview"/>
       <div v-else class="noActivityTrack">
-        <SvgIcon name="clock" :size="40"/><h2>{{ item.name }}</h2>
-        <p>{{ item.message||'这次操作没有可显示的定位轨迹。' }}</p>
-        <p>{{ raw?'可打开关联原件复查记录。':'未关联完整录制。' }}</p>
+        <SvgIcon name="clock" :size="36"/><h2>未记录定位轨迹</h2>
+        <p v-if="item.message" role="status">{{ item.message }}</p>
+        <button v-if="raw" @click="$emit('select',raw.id)">查看原始记录</button>
       </div>
     </div>
     <aside><h2>运行详情</h2><ResourceFacts :item="item" :items="items" @select="$emit('select',$event)"/></aside>

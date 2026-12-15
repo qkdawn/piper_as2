@@ -32,6 +32,7 @@ offlineBrowser({
     await p.locator('#connection.online').waitFor()
     assert.equal(await p.locator('#legGrid span').count(),12)
     assert.equal(await p.innerText('#yaw'),'3.00°')
+    assert.ok(await p.locator('#legGrid').evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight))
     await p.locator('#markers:enabled').waitFor()
     await p.click('#markers')
     assert.equal(await p.getAttribute('#markers','aria-pressed'),'true')
@@ -104,11 +105,18 @@ offlineBrowser({
   const waitPhase=async state=>p.locator('#phase[data-state="'+state+'"]').waitFor()
   if(!process.argv.includes('--bench')){
     await waitPhase('stopped')
+    await p.click('.sample-link')
+    const sample=p.frameLocator('.sample-dialog iframe')
+    await sample.locator('#status[data-state=live]').waitFor()
+    await p.click('.sample-dialog button')
+    await waitPhase('stopped')
     await click('start')
   }
   await waitPhase('paused')
   await p.locator('#robot canvas').waitFor()
   await p.waitForFunction(()=>document.getElementById('jointCount').textContent.includes('12 / 12'))
+  assert.equal(await p.locator('#jointFeedback span').count(),12)
+  assert.ok(await p.locator('#physicsActions #capture').evaluate(el=>el.getBoundingClientRect().right<=innerWidth))
   const first=await read()
   if(process.argv.includes('--bench')){
     console.log('READY')

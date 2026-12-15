@@ -1,10 +1,12 @@
 <script setup>
+import '../styles/foundation.css'
 import {computed, ref, shallowRef, useTemplateRef, watchEffect, onMounted, onBeforeUnmount} from 'vue'
 import {useResizeObserver} from '@vueuse/core'
 import {pointViewer} from '../renderers/pointViewer.js'
 import {readLocalMap} from '../services/localMap.js'
 
 const {embedded} = defineProps({embedded: Object})
+const framed = window.self !== window.top
 const canvas = useTemplateRef('canvas')
 const files = useTemplateRef('files')
 const local = shallowRef(null)
@@ -17,10 +19,10 @@ const topic = ref('')
 const stats = ref('')
 const sample = ref(false)
 const status = computed(() => ({
-  waiting: ['等待点云', '尚未收到机械狗点云，请检查有线连接和 DDS 发现地址'],
+  waiting: sample.value?['读取示例','正在加载示例点云…']:['等待点云', '尚未收到点云，请检查连接和 DDS 发现地址'],
   live: [sample.value ? '静态示例' : '实时接收', ''],
   stale: ['点云已中断', '已超过 2 秒未收到新帧'],
-  offline: ['网页服务失联', '正在重连本地服务'],
+  offline: ['服务不可用', '正在重连本机服务'],
   error: ['浏览器无法绘制', '请启用 WebGL 后刷新'],
   map: ['离线地图 · 未标定', ''],
 })[state.value] ?? ['正在连接', ''])
@@ -65,7 +67,7 @@ function toggle() {
   advance(frame.value === local.value.poses.length-1 ? 0 : frame.value)
 }
 function choose() {
-  warning.value = '请同时选择同一目录中的 map.ply 和 trajectory.json'
+  warning.value = ''
   files.value.click()
 }
 function select(event) {
@@ -138,14 +140,15 @@ async function poll(signal, tag) {
       renderer.upload(points)
       const sequence = response.headers.get('X-Cloud-Sequence')
       const label = decodeURIComponent(response.headers.get('X-Cloud-Frame') || '')
-      stats.value = [label, (points.length/3).toLocaleString()+' 点', '第 '+sequence+' 帧'].filter(Boolean).join(' ／ ')
+      const count=(points.length/3).toLocaleString()+' 点'
+      stats.value = sample.value?count:[label,count,sequence&&'第 '+sequence+' 帧'].filter(Boolean).join(' · ')
       tag = response.headers.get('ETag')
     } else if (response.status === 204) {
       tag = null
       stats.value = ''
       renderer.clear()
     }
-    topic.value = source
+    topic.value = sample.value&&source==='demo/stairs'?'台阶示例':source
     if (next) state.value = next
     if (sample.value && response.status === 200) return
   } catch {
@@ -177,8 +180,9 @@ onBeforeUnmount(() => {
 
 <template>
   <header>
-    <h1>AS2 点云</h1>
-    <div><span id="status" role="status" :data-state="state">{{ status[0] }}</span>
+    <h1 v-if="!framed">AS2 点云</h1>
+    <span id="status" role="status" :data-state="state">{{ status[0] }}</span>
+    <div>
       <input id="files" ref="files" @change="select" type="file" accept=".ply,.json" multiple hidden>
       <button id="load" :disabled="state==='error'" @click="choose" title="同时选择 map.ply 和 trajectory.json">导入地图</button>
       <button id="return" :hidden="!local||!!embedded" @click="resume">退出回放</button>
@@ -204,16 +208,16 @@ onBeforeUnmount(() => {
     <span id="topic">{{ topic }}</span>
     <span id="stats">{{ stats }}</span>
     <span id="legend" aria-label="坐标轴，X 红，Y 绿，Z 蓝">
-      坐标轴 <b class="x">X</b> <b class="y">Y</b> <b class="z">Z</b> ／ 米
+      坐标轴 <b class="x">X</b> <b class="y">Y</b> <b class="z">Z</b> · m
     </span>
   </footer>
 </template>
 
 <style>
-  :root { color-scheme: dark; font: 14px system-ui, sans-serif; background: #111b2b; color: #e7edf8; }
+  :root { color-scheme: dark; font: 14px/1.5 var(--ui-font); background: #111b2b; color: #e7edf8; }
   * { box-sizing: border-box; }
   body { margin: 0; min-height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
-  header, footer { display: flex; align-items: center; justify-content: space-between; gap: 8px 22px; flex-wrap: wrap; padding: 12px clamp(12px, 3vw, 36px); background: #172337; }
+  header, footer { display: flex; align-items: center; justify-content: space-between; gap: 8px 22px; flex-wrap: wrap; padding: 9px clamp(14px, 1.55vw, 24px); background: #172337; }
   header { border-bottom: 1px solid #36465a; }
   h1 { font-size: 18px; margin: 0; font-weight: 650; white-space: nowrap; }
   header div, #replay { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
@@ -227,8 +231,11 @@ onBeforeUnmount(() => {
   #status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #efbf7c; }
   #status[data-state="live"]::before { background: #78d7b6; }
   #status[data-state="error"]::before, #status[data-state="stale"]::before { background: #f29e98; }
-  button { min-height: 36px; padding: 0 12px; border: 1px solid #485e76; background: #24364d; color: inherit; border-radius: 6px; font: inherit; cursor: pointer; }
-  button:hover { background: #344c66; }
+  button { min-height: var(--control-height); padding: 0 12px; border: 1px solid #485e76; background: #24364d; color: inherit; border-radius: var(--control-radius); font: 500 13px var(--ui-font); cursor: pointer; }
+  button:enabled:hover { background: #344c66; }
+  button:disabled { color:#a0afc3;cursor:default;opacity:.7 }
+  #status { margin-right:auto;font-size:13px }
+  #warning { font-size:13px;overflow-wrap:anywhere }
   :focus-visible { outline: 2px solid #7edadb; outline-offset: -2px; }
   main { position: relative; min-height: 260px; display: grid; }
   canvas { position: absolute; width: 100%; height: 100%; touch-action: none; cursor: grab; }
@@ -236,6 +243,7 @@ onBeforeUnmount(() => {
   #notice { margin: auto; z-index: 1; max-width: 85%; pointer-events: none; padding: .6em .9em; background: #172337; color: #ebd4ae; }
   footer { border-top: 1px solid #36465a; color: #bcc9d9; font-size: 12px; font-variant-numeric: tabular-nums; }
   #topic { overflow-wrap: anywhere; }
-  #legend { white-space: nowrap; }
+  #legend { white-space: nowrap; margin-left:auto }
+  #progress { min-width:155px;text-align:right }
   .x { color: #f3a0a6; } .y { color: #95debb; } .z { color: #9bc4ff; }
 </style>

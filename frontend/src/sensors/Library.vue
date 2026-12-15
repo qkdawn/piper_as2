@@ -35,9 +35,16 @@ const subset=computed(()=>filtered(props.items,{trash:props.trash,origin:origin.
   time:time.value,query:query.value,sort:sort.value}))
 const count=kind=>subset.value.filter(r=>category(r,kind)).length
 const shown=computed(()=>subset.value.filter(r=>props.trash||category(r,filter.value)&&(!focusedType.value||r.type===focusedType.value)))
-const filteredBy=computed(()=>scene.value!=='all'||origin.value!=='all'||time.value!=='all'||query.value||focusedType.value)
+const filteredBy=computed(()=>query.value||!props.trash&&(scene.value!=='all'||origin.value!=='all'||time.value!=='all'||focusedType.value))
+const emptyTitle=computed(()=>{
+  if(filteredBy.value)return '没有符合条件的资源'
+  if(props.trash)return '回收站为空'
+  return filter.value==='all'?'暂无资源':'暂无'+types[filter.value]
+})
 function reset(){
-  query.value=focusedType.value=''
+  query.value=''
+  if(props.trash)return
+  focusedType.value=''
   origin.value=time.value=scene.value='all'
 }
 function changeTab(id){
@@ -47,11 +54,11 @@ function changeTab(id){
   clear()
 }
 const cols=computed(()=>columns[props.trash?'trash':filter.value])
-const template=computed(()=>'18px minmax(220px,2fr) '+cols.value.map(k=>k.endsWith('时间')?'145px':k==='场景'?'minmax(100px,1.35fr)':'minmax(80px,.85fr)').join(' ')+' 36px')
+const template=computed(()=>'18px minmax(216px,2.35fr) '+cols.value.map(k=>k.endsWith('时间')?'145px':k==='场景'?'minmax(118px,1.45fr)':'minmax(80px,.85fr)').join(' ')+' 36px')
 const chosen=computed(()=>shown.value.filter(x=>selected.value.has(x.id)))
 const single=computed(()=>chosen.value.length===1?chosen.value[0]:null)
 const readonly=computed(()=>chosen.value.some(x=>x.readonly))
-const openTitle=r=>({map:'查看地图',route:'查看路线',point:'查看巡检点',result:'查看结果',activity:'查看记录'})[r.type]||'开始回放'
+const openTitle=r=>({map:'查看地图',route:'查看路线',point:'查看巡检点',result:'查看结果',activity:'查看记录'})[r.type]||'查看回放'
 const eligible=computed(()=>chosen.value.filter(canClassify))
 const href=computed(()=>patrolLink(single.value,bench))
 function openPatrol(){
@@ -89,9 +96,23 @@ function pick(id,event={},toggle=false){
   focus=id
 }
 function all(){selected.value=new Set(shown.value.map(x=>x.id))}
-function context(e,row){
+async function context(e,row){
   if(!selected.value.has(row.id))pick(row.id)
-  popup.value={left:Math.max(4,Math.min(e.clientX,innerWidth-190))+'px',top:Math.max(4,Math.min(e.clientY,innerHeight-214))+'px'}
+  const button=e.currentTarget.getBoundingClientRect()
+  const x=e.detail||e.type==='contextmenu'?e.clientX:button.left
+  const y=e.detail||e.type==='contextmenu'?e.clientY:button.bottom
+  popup.value={left:'0px',top:'0px'}
+  await nextTick()
+  if(!menu.value)return
+  const rect=menu.value.getBoundingClientRect()
+  const edge=(offset,size)=>'clamp(6px, '+offset+'px, calc(100% - '+(size+6)+'px))'
+  popup.value={left:edge(x,rect.width),top:edge(y,rect.height)}
+  menu.value.querySelector('button')?.focus({preventScroll:true})
+}
+function moveMenu(event){
+  const items=[...menu.value.querySelectorAll('button')]
+  const i=items.indexOf(event.target)
+  items[(i+(event.key==='ArrowDown'?1:-1)+items.length)%items.length].focus()
 }
 onClickOutside(menu,()=>{popup.value=null})
 async function copy(){
@@ -112,7 +133,7 @@ watch(shown,items=>{
   popup.value=null
 })
 watch(()=>props.visible,on=>{
-  if(on)nextTick(()=>{scroll.value.scrollTop=top})
+  if(on)nextTick(()=>{if(scroll.value)scroll.value.scrollTop=top})
   else{top=scroll.value.scrollTop;popup.value=null;pair.value=null}
 })
 watch(()=>props.trash,bin=>{
@@ -125,7 +146,7 @@ useEventListener(document,'keydown',e=>{
   if(!props.visible||e.defaultPrevented||document.querySelector('dialog[open]')||
     e.target.closest('input:not([type=checkbox]),textarea,select,[contenteditable]'))return
   if(e.key==='Escape'){
-    if(popup.value)popup.value=null
+    if(popup.value){popup.value=null;scroll.value.focus({preventScroll:true})}
     else if(chosen.value.length)clear()
     else if(props.trash)emit('show','#library')
     else return
@@ -193,11 +214,14 @@ useEventListener(document,'keydown',e=>{
     <button aria-label="取消选择" class="ws-tool" @click="clear"><SvgIcon name="close"/></button>
   </div>
   </div>
-  <div id="resourceDesk">
+  <div v-if="error&&!pending" class="dataError" role="alert">
+    <SvgIcon name="warning"/><span>{{ error }}</span><button @click="$emit('refresh')">重试</button>
+  </div>
+  <div id="resourceDesk" :aria-busy="pending">
     <div id="libraryScroll" ref="scroll" tabindex="0" aria-label="资源" :data-layout="mode" :style="{'--cols':template}"
       @scroll="popup=null" @click="!$event.target.closest('article,#columns')&&clear()">
       <div id="columns" :hidden="mode!=='list'">
-        <input type="checkbox" aria-label="全选" :checked="!!chosen.length&&chosen.length===shown.length"
+        <input type="checkbox" aria-label="全选" :disabled="!shown.length" :checked="!!chosen.length&&chosen.length===shown.length"
           :indeterminate="!!chosen.length&&chosen.length!==shown.length" @change="$event.target.checked?all():clear()">
         <span>名称</span><span v-for="col in cols" :key="col">{{ col }}</span><span>操作</span>
       </div>
@@ -215,22 +239,30 @@ useEventListener(document,'keydown',e=>{
           <button class="ws-tool" title="更多操作" aria-label="更多操作" @click.stop="context($event,row)"><SvgIcon name="more"/></button>
         </article>
       </div>
-      <div v-if="error||pending||!shown.length" id="libraryStatus" role="status">
-        {{ error||(pending?'正在读取本地资源…':trash?'回收站中没有匹配的资源':filteredBy?'没有符合条件的资源':'暂无资源') }}
-        <button v-if="!trash&&filteredBy&&!pending" @click="reset">清除筛选</button>
+      <div v-if="!shown.length&&(pending||!error)" id="libraryStatus" class="dataState" role="status">
+        <template v-if="pending">正在读取资源…</template>
+        <template v-else>
+          <SvgIcon :name="filteredBy?'find':trash?'trash':'data'" :size="36"/>
+          <b>{{ emptyTitle }}</b>
+          <button v-if="filteredBy" @click="reset">清除筛选</button>
+          <button v-else-if="trash" @click="$emit('show','#library')">返回资源库</button>
+          <button v-else-if="filter!=='all'" @click="changeTab('all')">查看全部资源</button>
+        </template>
       </div>
     </div>
-    <aside id="resourceDetail" v-if="single&&!collapsed" :key="single.id" :style="{width:detailWidth+'px'}">
+    <aside id="resourceDetail" v-if="single&&!collapsed" aria-label="资源详情" :key="single.id" :style="{width:detailWidth+'px'}">
       <div id="divider" @pointerdown="$event.currentTarget.setPointerCapture($event.pointerId)" @pointermove="resize"></div>
-      <div class="ws-heading"><h2>资源详情</h2><button class="ws-tool" aria-label="收起资源详情" @click="collapsed=true"><SvgIcon name="close"/></button></div>
-      <ResourceCard id="quickView" :items="items" v-if="visible&&!trash" :key="single.id" :item="single" interactive/>
-      <div class="ws-heading"><h2 id="detailName">{{ single.name }}{{ readonly?'（只读）':'' }}</h2>
-        <button class="ws-tool" aria-label="重命名" v-if="!trash&&!readonly" @click="action('rename')"><SvgIcon name="edit"/></button>
+      <div class="ws-heading">
+        <h2 id="detailName" :title="single.name">{{ single.name }}</h2>
+        <small v-if="readonly">只读</small>
+        <button class="ws-tool" title="重命名" aria-label="重命名" v-if="!trash&&!readonly" @click="action('rename')"><SvgIcon name="edit"/></button>
+        <button class="ws-tool" title="收起资源详情" aria-label="收起资源详情" @click="collapsed=true"><SvgIcon name="close"/></button>
       </div>
+      <ResourceCard id="quickView" :items="items" v-if="visible&&!trash" :item="single" interactive/>
       <div id="detailActions">
         <button class="dcPrimary" @click="open(single)">{{ trash?'恢复':openTitle(single) }}</button>
-        <button v-if="!trash" class="ws-tool" aria-label="导出" @click="action('export')"><SvgIcon name="download"/></button>
-        <button class="ws-tool" aria-label="更多操作" @click="context($event,single)"><SvgIcon name="more"/></button>
+        <button v-if="!trash" class="ws-tool" title="导出" aria-label="导出" @click="action('export')"><SvgIcon name="download"/></button>
+        <button class="ws-tool" title="更多操作" aria-label="更多操作" @click="context($event,single)"><SvgIcon name="more"/></button>
       </div>
       <template v-if="!trash">
         <MapLink v-if="['bag','map'].includes(single.type)||rawSim(single)" :item="single" @show="$emit('show',$event)"/>
@@ -243,12 +275,12 @@ useEventListener(document,'keydown',e=>{
   <div id="libraryFoot">
     <button v-if="single" class="togglePreview" :aria-expanded="!collapsed" @click="collapsed=!collapsed"><SvgIcon name="fold"/>{{ collapsed?'展开详情':'收起详情' }}</button>
     <button v-if="!trash&&focusedType" @click="changeTab(filter)">{{ {point:'只看巡检点',route:'只看路线',result:'只看执行结果'}[focusedType] }} ×</button>
-    <button v-if="!trash&&filteredBy" @click="reset">清除筛选</button>
-    <span id="resourceCount">共 {{ shown.length }} 项{{ chosen.length?'　已选 '+chosen.length+' 项':'' }}</span>
+    <button v-if="filteredBy&&shown.length" @click="reset">清除筛选</button>
+    <span id="resourceCount" role="status">{{ pending?(shown.length?'正在刷新…':''):'共 '+shown.length+' 项' }}{{ single?'　已选 1 项':'' }}</span>
     <button id="storage" @click="$emit('action','configure')">存储空间　{{ bytes(storage.used) }}　/　可用 {{ bytes(storage.free) }}</button>
     <button id="trash" :hidden="trash" @click="$emit('show','#trash')"><SvgIcon name="trash"/>回收站 {{ items.filter(x=>x.deleted).length }}</button>
   </div>
-  <div v-if="popup" ref="menu" class="dcMenu" role="menu" :style="popup">
+  <div v-if="popup" ref="menu" class="dcMenu" role="group" aria-label="资源操作" :style="popup" @keydown.down.stop.prevent="moveMenu" @keydown.up.stop.prevent="moveMenu">
     <template v-if="single&&!trash">
       <button @click="open(single)">{{ openTitle(single) }}</button>
       <button v-if="!readonly" @click="action('rename')">重命名</button>

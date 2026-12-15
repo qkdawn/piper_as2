@@ -13,7 +13,7 @@ const {item,bags,positions}=defineProps({item:Object,bags:Array,positions:Map})
 defineEmits(['show'])
 const canvas=ref(),point=shallowRef(),player=ref(),side=ref()
 const record=shallowRef(),snapshot=shallowRef({rows:[]})
-const origin=ref('读取本机 rosbag2…'),note=ref(''),tab=ref(0),wide=ref(false),more=ref(false)
+const note=ref(''),retryAt=ref(0),tab=ref(0),wide=ref(false),more=ref(false)
 const position=ref(positions.get(item.id)??0),scan=shallowRef(),frame=ref(0)
 const query='?dataset='+encodeURIComponent(item.id)
 const controller=new AbortController()
@@ -108,13 +108,17 @@ async function readAt(ms){
   if(!res.ok)throw Error(data.error||'录包读取失败')
   return data
 }
+function retry(){
+  note.value=''
+  if(!record.value||position.value===retryAt.value)update(retryAt.value)
+  else player.value.seek(retryAt.value)
+}
 function install(data){
   record.value=data
-  snapshot.value={rows:data.streams.map(s=>({...s,frames:0,hz:s.mean_hz,mbps:s.mean_mbps,interval_ms:s.mean_interval_ms,
-    selected:true,supported:true,present:true,origin:[item.id],publishers:['rosbag2']}))}
+  snapshot.value={rows:data.streams.map(s=>({...s,frames:0,origin:[item.id],publishers:['rosbag2']}))}
   cursor=imu.value?.events.length?traces(canvas.value,imu.value.events,duration.value):null
   if(!cursor)imuSource.value='当前片段无雷达 IMU'
-  origin.value=note.value=''
+  note.value=''
 }
 async function update(ms){
   if(controller.signal.aborted||waiting)return
@@ -129,9 +133,11 @@ async function update(ms){
       install(result)
       if(!page&&!positions.has(item.id))position.value=pc.value?.events[0]?.[0]||0
     }catch(e){
-      note.value=e.message
-      origin.value=''
-      if(page)player.value.seek(page.begin)
+      if(!controller.signal.aborted){
+        retryAt.value=ms
+        note.value=e.message
+        player.value?.seek(page?.begin||0)
+      }
       return
     }finally{waiting=false}
     return update(position.value)
@@ -182,35 +188,41 @@ onBeforeUnmount(()=>{
 <div id="playback" :class="{wide}">
   <div id="playTools">
     <div v-if="item.mode==='grid'" id="selectBag"><SvgIcon name="map"/>现场栅格 · 平面预演</div>
-    <div v-else id="selectBag"><SvgIcon name="data"/>
-      <select id="bag" aria-label="本地录包" :value="item.id" @change="$emit('show','#view/'+$event.target.value)">
-        <option v-for="bag in bags" :key="bag.id" :value="bag.id">{{ bag.name }}</option>
-      </select>
+    <div v-else id="selectBag">
+      <label class="bagPicker" :title="item.name">
+        <SvgIcon name="data"/>切换录包<SvgIcon name="up" :size="14" style="transform:rotate(180deg)"/>
+        <select id="bag" aria-label="本地录包" :value="item.id" @change="$emit('show','#view/'+$event.target.value)">
+          <option v-for="bag in bags" :key="bag.id" :value="bag.id">{{ bag.name }}</option>
+        </select>
+      </label>
     </div>
     <span class="historySource" :title="item.originNote">{{ sourceLabel(item) }} · 只读回放</span>
     <div id="pointOptions">
     <MapLink v-if="item.type==='bag'" :item="item" @show="$emit('show',$event)"/>
-    <button class="ws-tool" title="切换分析面板" aria-label="切换分析面板" @click="wide=!wide"><SvgIcon name="fold"/></button>
+    <button class="ws-tool" :title="wide?'显示分析面板':'收起分析面板'" aria-label="切换分析面板" :aria-expanded="!wide" @click="wide=!wide"><SvgIcon name="fold"/></button>
     </div>
   </div>
   <TraceReview v-if="item.hasLidar===false || item.mode==='grid'" :id="item.id" v-model="position"/>
   <template v-else>
   <div id="playScene">
-    <Cloud replay visible :point="point"/>
+    <Cloud replay :visible="!!record" :point="point"/>
     <footer id="cloudTopic">{{ cloudTopic }}</footer>
-    <div class="sub"><span id="origin">{{ origin }}</span><span id="note" role="status">{{ note }}</span></div>
+    <div v-if="note||!record" class="sub" role="status">
+      <template v-if="note"><span id="note">{{ note }}</span> <button @click="retry">重试</button></template>
+      <span v-else id="origin">正在读取录包…</span>
+    </div>
   </div>
   <aside id="playSide" ref="side">
-    <div class="ws-switch" id="analysisTabs">
-      <button v-for="(label,i) in ['数据','话题','质量']" :key="label" :aria-pressed="tab===i" @click="tab=i">{{ label }}</button>
+    <div class="ws-switch" id="analysisTabs" role="group" aria-label="录包分析">
+      <button v-for="(label,i) in ['数据','话题','质量']" :key="label" :aria-pressed="tab===i" :disabled="!record" @click="tab=i">{{ label }}</button>
     </div>
       <div id="bagSummary" :hidden="tab!==0">
 <div class="kpis">
 <section><small>点云帧数</small><strong id="topics">{{ num(pc?.total) }}</strong></section>
 <section><small>雷达 IMU 帧数</small><strong id="throughput">{{ num(imu?.total) }}</strong></section>
-<section><small>点云均值 · Hz</small><strong id="rate">{{ fmt(pc?.hz) }}</strong></section>
+<section><small>点云均值 · Hz</small><strong id="rate">{{ fmt(pc?.mean_hz) }}</strong></section>
 <section><small>录制时长 · s</small><strong id="battery">{{ fmt(record?.duration/1000) }}</strong></section>
-<section><small>IMU 均值 · Hz</small><strong id="alarm">{{ fmt(imu?.hz) }}</strong></section>
+<section><small>IMU 均值 · Hz</small><strong id="alarm">{{ fmt(imu?.mean_hz) }}</strong></section>
 </div>
 </div>
       <div id="signals" :hidden="tab!==0">
@@ -219,12 +231,12 @@ onBeforeUnmount(()=>{
 </div>
 
     <div id="topicPane" :hidden="tab!==1">
-      <Diagnostics replay :state="snapshot" :health="item.name" :runtime="runtime"/>
+      <Diagnostics :state="snapshot" :runtime="runtime"/>
     </div>
     <div id="inspection" :hidden="tab!==2">
       <div id="timing" v-if="quality">
         <div class="qHeading">
-          <strong id="continuity" :class="quality.continuous?'good':'bad'">
+          <strong id="continuity" :data-state="!quality.sufficient?'unknown':quality.continuous?'good':'warn'">
             <SvgIcon :name="!quality.sufficient?'clock':quality.continuous?'checked':'warning'"/>
             {{ !quality.sufficient?'样本不足':quality.continuous?'设备时间连续':'设备时间不连续' }}
           </strong>
@@ -274,6 +286,7 @@ onBeforeUnmount(()=>{
   <Timeline ref="player" v-if="record" v-model="position" :duration="duration" :tracks="tracks" @step="step"
     :previous-disabled="position<=(frames[0]?.[0]??0)&&record.prev==null"
     :next-disabled="position>=(frames.at(-1)?.[0]??duration)&&record.next==null"/>
+  <div v-else class="transportPending">{{ item.seconds!=null?'录制时长 '+fmt(item.seconds)+' s':'' }}</div>
   </template>
 </div>
 </template>

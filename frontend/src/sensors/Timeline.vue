@@ -10,6 +10,7 @@ const playing=ref(false),rate=ref(1),loop=ref(false),zoom=ref(1),expanded=ref(fa
 const from=ref(0),to=ref(props.duration),canvas=ref(),picker=ref(),menu=ref(false)
 const state=computed(()=>playing.value?'pause':position.value>=to.value?'replay':'play')
 const title=computed(()=>({pause:'暂停',replay:'重播',play:'播放'})[state.value])
+const clockWidth=computed(()=>((props.duration/1000).toFixed(2).length*2+5)+'ch')
 const span=computed(()=>props.duration/zoom.value)
 const offset=computed(()=>Math.min(props.duration-span.value,Math.max(0,position.value-span.value/2)))
 function seek(ms){
@@ -82,17 +83,19 @@ defineExpose({seek})
 <div id="transportBar">
   <div class="trackPane" :hidden="!expanded">
     <canvas ref="canvas" @click="seek(offset+Math.max(0,(2*$event.offsetX-100)/(canvas.width-110))*span)"></canvas>
-    <button class="ws-tool" aria-label="缩小时间轴" @click="zoom=Math.max(1,zoom/2)"><SvgIcon name="minus"/></button>
-    <button class="ws-tool" aria-label="放大时间轴" @click="zoom=Math.min(128,zoom*2)"><SvgIcon name="plus"/></button>
-    <button @click="position<to&&(from=position)">设为起点</button><button @click="position>from&&(to=position)">设为终点</button>
+    <button class="ws-tool" aria-label="缩小时间轴" :disabled="zoom===1" @click="zoom=Math.max(1,zoom/2)"><SvgIcon name="minus"/></button>
+    <button class="ws-tool" aria-label="放大时间轴" :disabled="zoom===128" @click="zoom=Math.min(128,zoom*2)"><SvgIcon name="plus"/></button>
+    <button :disabled="position>=to" @click="from=position">设为起点</button>
+    <button :disabled="position<=from" @click="to=position">设为终点</button>
     <button @click="reset">全部区间</button>
+    <span v-if="from||to!==duration">{{ (from/1000).toFixed(2) }} – {{ (to/1000).toFixed(2) }} s</span>
   </div>
   <div class="transportSteps" role="group" aria-label="回放控制">
     <button id="previousScan" class="ws-tool" aria-label="上一帧" title="上一帧" :disabled="previousDisabled" @click="step(-1)"><SvgIcon name="prevFrame"/></button>
     <button id="play" class="ws-tool" :aria-label="title" :title="title" :data-state="state" :disabled="!duration" @click="playing=!playing"><SvgIcon :name="state" :size="20"/></button>
     <button id="nextScan" class="ws-tool" aria-label="下一帧" title="下一帧" :disabled="nextDisabled" @click="step(1)"><SvgIcon name="nextFrame"/></button>
   </div>
-  <output id="elapsed">{{ (position/1000).toFixed(2) }} / {{ (duration/1000).toFixed(2) }} s</output>
+  <output id="elapsed" :style="{width:clockWidth}">{{ (position/1000).toFixed(2) }} / {{ (duration/1000).toFixed(2) }} s</output>
   <input id="seek" type="range" min="0" :max="duration" step="any" :value="position" aria-label="回放进度"
     :style="{'--progress':(duration?100*position/duration:0)+'%'}" @input="seek(+$event.target.value)">
   <div class="transportOptions">

@@ -2,6 +2,8 @@
 import SimulationRecorder from '../components/SimulationRecorder.vue'
 import SimulationTabs from '../components/SimulationTabs.vue'
 import {computed, shallowRef, ref, watch, onMounted, onBeforeUnmount, useTemplateRef} from 'vue'
+import JointTable from '../components/JointTable.vue'
+import {SvgIcon} from '../workspace.js'
 import TwinPanel from '../components/TwinPanel.vue'
 
 const plot=useTemplateRef('plot')
@@ -52,14 +54,11 @@ const snapshot=computed(()=>{
   const yaw=Math.atan2(2*(w*z+x*y),1-2*(y*y+z*z))
   return {...s,truth:[...s.position_m.slice(0,2),yaw],angles:motors.value.map(m=>m.q),phase:s.status}
 })
-const phase=computed(()=>error.value?'状态过期':pending.value==='start'?'加载中…':
-  !active.value?'已停止':running.value?'运行中 · '+frame.value.speed+'×':'已暂停')
+const requests={start:'正在加载',step:'单步执行中',reset:'正在重置',stop:'正在停止',resume:'正在启动',slow:'正在切换',pause:'正在暂停'}
+const phase=computed(()=>error.value?'状态待确认':requests[pending.value]||(!frame.value.status?'正在读取':
+  !active.value?'已停止':running.value?'运行中 · '+frame.value.speed+'×':'已暂停'))
 
 const disabled=op=>!!pending.value||(running.value?['step','resume','slow'].includes(op):op==='pause')
-function joint(i){
-  const q=motors.value[i].q
-  return active.value&&Number.isFinite(q)?(q*180/Math.PI).toFixed(1):'—'
-}
 watch(frame,(s,last)=>{
   if(last.instance===s.instance&&last.frame===s.frame&&last.valid===s.valid)return
   if(!s.valid||last.instance!==s.instance)trace=[]
@@ -88,7 +87,7 @@ async function exchange(op=null){
     frame.value=state
   }catch(e){
     if(current.signal.aborted)return
-    error.value=e.message
+    error.value=e.name==='TimeoutError'?'仿真请求超时，请检查本机服务':e.message
     frame.value={status:'stopped',valid:false}
   }finally{
     if(!current.signal.aborted){
@@ -105,23 +104,41 @@ onBeforeUnmount(()=>{
 </script>
 
 <template>
-  <div class="simModes">
-    <SimulationTabs physics/>
-    <a class="sample-link" title="点云示例" aria-label="点云示例" href="/pointcloud"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8V4h4m10 0h4v4M3 16v4h4m10 0h4v-4M8 9h.01m4-2h.01m4 3h.01m-7 5h.01m5 1h.01m-2-4h.01"/></svg><span>点云示例</span></a>
-    <SimulationRecorder mode="mujoco" :frame="snapshot" :available="active"/>
-  </div>
+  <Teleport to="#physicsActions" defer>
+    <div class="simModes">
+      <SimulationTabs physics/>
+      <a class="sample-link" title="点云示例" aria-label="点云示例" href="/pointcloud">
+        <SvgIcon name="scan"/><span>点云示例</span>
+      </a>
+      <div class="physicsRecorder">
+        <SimulationRecorder mode="mujoco" :frame="snapshot" :available="active"/>
+      </div>
+    </div>
+  </Teleport>
   <div class="experiment">
     <section class="experiment-view">
-      <TwinPanel home-label="视角复位" title="AS2 · 物理仿真" mode="MuJoCo" ref="twin" physical
-        :angles="active?orientation(frame.quaternion_wxyz):'无有效反馈'" />
+      <TwinPanel home-label="视角复位" title="AS2 · MuJoCo" :mode="active?'动力学反馈':'模型预览'" ref="twin" physical
+        :angles="active?orientation(frame.quaternion_wxyz):'横滚 —　俯仰 —　偏航 —'" />
       <div class="transport" id="transport">
-        <button data-op="start" :hidden="!!active" :disabled="disabled('start')" @click="exchange('start')" class="go">加载模型</button>
-        <button data-op="resume" :hidden="!active" :disabled="disabled('resume')" @click="exchange('resume')" class="go">运行</button>
-        <button data-op="slow" :hidden="!active" :disabled="disabled('slow')" @click="exchange('slow')">慢放 0.2×</button>
-        <button data-op="pause" :hidden="!active" :disabled="disabled('pause')" @click="exchange('pause')">暂停</button>
-        <button data-op="step" :hidden="!active" :disabled="disabled('step')" @click="exchange('step')">单步</button>
-        <button data-op="reset" :hidden="!active" :disabled="disabled('reset')" @click="exchange('reset')">重置</button>
-        <button data-op="stop" :hidden="!active" :disabled="disabled('stop')" @click="exchange('stop')">停止</button>
+        <button v-if="!active" data-op="start" :disabled="disabled('start')" @click="exchange('start')" class="ws-action primary">
+          <SvgIcon name="lab"/>{{ pending==='start'?'加载中…':'加载模型' }}
+        </button>
+        <template v-else>
+          <button data-op="resume" :disabled="disabled('resume')" @click="exchange('resume')" class="ws-action" :class="{primary:!running}">
+            <SvgIcon name="play"/>运行
+          </button>
+          <button class="ws-action" data-op="slow" :disabled="disabled('slow')" @click="exchange('slow')">慢放 0.2×</button>
+          <button data-op="pause" :disabled="disabled('pause')" @click="exchange('pause')" class="ws-action" :class="{primary:running}">
+            <SvgIcon name="pause"/>暂停
+          </button>
+          <button class="ws-action" data-op="step" :disabled="disabled('step')" @click="exchange('step')">
+            <SvgIcon name="nextFrame"/>单步
+          </button>
+          <button class="ws-action" data-op="reset" :disabled="disabled('reset')" @click="exchange('reset')">
+            <SvgIcon name="reset"/>重置
+          </button>
+          <button class="ws-action" data-op="stop" :disabled="disabled('stop')" @click="exchange('stop')">停止</button>
+        </template>
       </div>
     </section>
     <section class="instrument">
@@ -133,13 +150,12 @@ onBeforeUnmount(()=>{
         <div><dt>时间步长</dt><dd id="dt" v-text="active?(frame.step*1000).toFixed(1)+' ms':'—'"></dd></div>
         <div><dt>状态往返</dt><dd id="rtt" v-text="active?latency.toFixed(0)+' ms':'—'"></dd></div>
       </dl>
-      <div class="trace"><span>高度变化 · m</span><canvas ref="plot" id="trace" width="520" height="136"></canvas></div>
-      <table aria-label="仿真关节反馈，单位度"><thead><tr><th>关节 °</th><th>髋</th><th>大腿</th><th>小腿</th></tr></thead><tbody id="jointFeedback">
-        <tr v-for="(leg,i) in ['右前','左前','右后','左后']" :key="leg">
-          <td v-text="leg"></td><td v-for="j in 3" :key="j" v-text="joint(i*3+j-1)"></td>
-        </tr>
-      </tbody></table>
-      <div class="run-id" id="runId" v-text="active?'实例  '+frame.instance.slice(0,12)+'   ·   Z 轴向上':'MuJoCo · 本地物理进程'"></div>
+      <div class="trace">
+        <div>高度变化 · m <span>最近 3 秒</span></div>
+        <canvas ref="plot" id="trace" width="520" height="136" aria-label="近三秒机身高度变化"></canvas>
+      </div>
+      <JointTable physical :angles="active?snapshot.angles:undefined"/>
+      <div class="run-id" id="runId" v-text="active?'实例  '+frame.instance.slice(0,12)+'   ·   Z 轴向上':'平地实验 · Z 轴向上'"></div>
     </section>
   </div>
   <div id="physicsNote" :class="{warn:!!error}" role="status" v-text="error"></div>

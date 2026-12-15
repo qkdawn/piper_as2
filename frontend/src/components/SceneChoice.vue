@@ -39,6 +39,6 @@ function change(event){
 
 <style scoped>
 .sceneChoice svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-linejoin:round;stroke-width:1.65}
-.sceneChoice select:enabled:hover{background:#eef4fc;color:#245ace}
+.sceneChoice select:enabled:hover{background:#eef4fc;color:var(--brand)}
 .sceneChoice select:disabled{color:inherit;opacity:1;cursor:default}
 </style>

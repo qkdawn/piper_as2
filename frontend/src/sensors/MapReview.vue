@@ -14,9 +14,9 @@ const track=ref(true),measure=ref(false),error=ref('')
 watch(dimension,()=>{measure.value=false;error.value=''})
 const details=computed(()=>{
   const g=grid.value,f=fields(item)
-  return {地图名称:item.name,来源:sourceLabel(item),来源依据:item.originNote,格式:item.format,建图方式:f['建图方式'],文件大小:f['文件大小'],创建时间:f['创建时间'],...(g&&{
-    分辨率:g.resolution*100+' cm',地图尺寸:f['地图尺寸'],
-    偏航角:+((g.yaw||0)*180/Math.PI).toFixed(3)+'°',原点:g.origin.map(n=>+n.toFixed(4)).join(' , ')+' m',来源录包:item.source
+  return {场景:f.场景,来源:sourceLabel(item),格式:item.format,建图方式:f.建图方式,文件大小:f.文件大小,创建时间:f.创建时间,...(g&&{
+    分辨率:+(g.resolution*100).toFixed(3)+' cm',地图尺寸:f.地图尺寸,
+    偏航角:+((g.yaw||0)*180/Math.PI).toFixed(3)+'°',原点:g.origin.map(n=>+n.toFixed(4)).join(', ')+' m'
   })}
 })
 </script>
@@ -37,9 +37,9 @@ const details=computed(()=>{
 </div>
 <ResourcePreview ref="view" class="mapReview" :item="item" interactive :track="track" :measure="measure"
   :dimension="dimension" @grid="grid=$event" @error="error=$event"/>
-<aside><h2>地图信息</h2><p v-if="error">{{ error }}</p>
+<aside><h2>{{ item.hasGrid===false?'点云信息':'地图信息' }}</h2><p v-if="error" role="alert">{{ error }} <button @click="view.retry()">重试</button></p>
   <MapLink :item="item" @show="$emit('show',$event)"/>
-  <dl><template v-for="(v,k) in details" :key="k"><dt>{{ k }}</dt><dd>{{ v??'—' }}</dd></template></dl>
+  <dl><template v-for="(v,k) in details" :key="k"><dt>{{ k }}</dt><dd :title="k==='来源'?item.originNote:undefined">{{ v??'—' }}</dd></template></dl>
   <ResourceFacts :item="item" :items="items" links-only @select="$emit('show','#view/'+$event)"/>
 </aside>
 </template>

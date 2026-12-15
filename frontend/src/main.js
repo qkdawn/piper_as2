@@ -1,3 +1,4 @@
+import './styles/foundation.css'
 import {createApp} from 'vue'
 import {createPinia} from 'pinia'
 import {createRouter, createWebHistory} from 'vue-router'

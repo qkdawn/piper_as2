@@ -11,7 +11,7 @@ const props=defineProps({locked:Boolean,takeover:Boolean})
 defineEmits(['changed'])
 const config=inject('config')
 const live=useLive()
-const {panel,ready,connection,warning,toggleControl}=live
+const {panel,ready,warning,toggleControl}=live
 // The live protocol reports active actions and pending stops, not certified
 // base velocity. A takeover also requires a fresh visual confirmation.
 const eligible=computed(()=>ready.value&&!panel.current.check_sit&&
@@ -33,16 +33,30 @@ watch(()=>!!panel.lease||!!panel.pending||!!panel.current.stop_pending,value=>in
   <DeviceLink :locked="locked||inUse" @changed="live.poll();$emit('changed')"/>
 </Teleport>
 <section class="captureMotion" aria-label="移动控制">
-  <div class="ws-heading"><h2>运动遥控</h2><span role="status">{{ connection }}</span></div>
+  <div class="ws-heading">
+    <h2>运动遥控</h2>
+    <button class="motionAccess" :disabled="!!panel.pending||(!panel.lease&&(!eligible||!panel.consent))"
+      @click="toggleControl()">{{ panel.pending?'授权中…':panel.lease?'锁定控制':'启用控制' }}</button>
+  </div>
   <label v-if="!panel.lease">
     <input type="checkbox" v-model="panel.consent" :disabled="!eligible||!!panel.pending">
     {{ takeover?'已确认设备静止、周围安全且无其他控制端':'已确认周围安全且无其他控制端' }}
   </label>
-  <button class="motionAccess" :disabled="!!panel.pending||(!panel.lease&&(!eligible||!panel.consent))"
-    @click="toggleControl()">{{ panel.lease?'锁定控制':'启用移动控制' }}</button>
-  <div ref="area" tabindex="-1" @focusout="focusout">
+  <span v-else class="motionLimit">仅限移动与转向</span>
+  <div ref="area" role="group" aria-label="遥控按键" tabindex="-1" @focusout="focusout">
     <MotionPad/>
   </div>
-  <p class="motionNote" role="status">{{ warning || control.notice || (panel.current.check_sit?'请先在真机控制页退出坐姿。':'') }}</p>
+  <p class="motionNote" role="status">{{ warning || control.notice || (panel.current.check_sit?'请在「操作」页退出坐姿。':'') }}</p>
 </section>
 </template>
+
+<style scoped>
+.captureMotion .ws-heading .motionAccess{width:auto;margin:0;min-height:32px;padding:0 12px;font-size:13px}
+.captureMotion .motionAccess:enabled{background:var(--brand);border-color:var(--brand);color:white}
+.captureMotion .motionAccess:enabled:hover{filter:brightness(.93)}
+.captureMotion :is(label,.motionLimit){display:flex;align-items:center;gap:7px;margin:8px 0 12px;line-height:20px}
+.captureMotion input{margin:0;width:15px;height:15px;accent-color:var(--brand)}
+.captureMotion .motionLimit{color:var(--muted)}
+.captureMotion [tabindex="-1"]:focus{outline:none}
+.captureMotion [tabindex="-1"]:focus-visible{outline:2px solid var(--brand);outline-offset:3px;border-radius:7px}
+</style>

@@ -1,6 +1,7 @@
 <script setup>
 import {ref, computed, reactive, onMounted, onUnmounted, useTemplateRef, inject} from 'vue'
 import {useDiagnosticRtc, useRtc} from '../stores/rtc'
+import {SvgIcon} from '../workspace.js'
 import DeviceLayout from '../components/DeviceLayout.vue'
 
 const config = inject('config')
@@ -43,7 +44,7 @@ async function request(op){
   action.value=op
   clear()
   if(op==='snapshot')clearPhoto()
-  if(op==='check')checked.value='正在检测 WebRTC 地址…'
+  if(op==='check')checked.value='等待握手响应…'
   try{
     const {target,source,key}=form
     if(op==='connect'){
@@ -62,7 +63,7 @@ async function request(op){
     if(op==='disconnect')rtc.close()
     const data=await response.json()
     if(op==='check'){
-      checked.value=data.ip+' 已返回 WebRTC 握手响应，尚未认证。'
+      checked.value=data.ip+' 已响应，尚未认证'
       form.target=data.ip
     }else update(data)
   }catch(error){
@@ -71,7 +72,7 @@ async function request(op){
       update({})
       badge.value='状态待确认'
     }
-    message.value=error.name==='TimeoutError'?'请求超时，请稍后刷新状态。':error.message
+    message.value=error.name==='TimeoutError'?'请求超时，请刷新状态':error instanceof TypeError?'服务不可用，请检查本机服务并刷新状态':error.message
   }finally{action.value=''}
 }
 function prefill(){
@@ -94,54 +95,71 @@ onUnmounted(()=>lifetime.abort())
 <template>
 <component :is="standalone ? DeviceLayout : 'div'" :diagnostic="standalone || undefined">
 <div id="diagnostics">
-<section class="control-card" aria-labelledby="connection-title">
-  <div class="section-head">
-    <h2 id="connection-title">WebRTC · LocalSTA</h2>
-    <span class="pill" id="connection" role="status" :data-state="connected ? 'online' : ''" v-text="badge"></span>
-  </div>
-  <p>电脑和 AS2 需连接到同一局域网。这里只读取姿态和相机快照，切换到真机控制前请先断开。</p>
-  <form id="connect-form" @submit.prevent="request('connect')"  autocomplete="off">
-    <label>机械狗 IP 或序列号
-      <input id="target" :disabled="locked" v-model="form.target" @input="clear" required maxlength="64" spellcheck="false" placeholder="路由器中的设备地址或机身 SN">
-    </label>
-    <label>AES 密钥
-      <input id="key" :disabled="locked" v-model="form.key" type="password" autocomplete="off" pattern="[0-9a-fA-F]{32}" placeholder="留空使用本机 .env">
-    </label>
-    <button type="button" id="check" :disabled="locked" @click="request('check')">检测地址</button>
-    <button class="primary" id="connect" :disabled="locked">连接 AS2</button>
-  </form>
-  <p id="hint">检测地址无需密钥。连接时优先使用手填密钥，留空时读取本机 .env 中匹配该 IP 的密钥。</p>
-  <div id="interface-field">
-    <label>按序列号查找时使用的电脑网卡 IPv4
-      <input id="source" :disabled="locked" v-model="form.source" @input="clear" maxlength="15" placeholder="留空使用系统默认路由">
-    </label>
-  </div>
-  <p id="checked" v-text="checked" role="status"></p>
-  <details>
-    <summary>如何找到设备地址和密钥？</summary>
-    <p>查看路由器的在线设备列表，填写 AS2 在当前局域网的 IPv4 地址。也可填写机身序列号，SDK 会在局域网内查找该设备。</p>
-    <p>如果没有密钥，在项目目录打开 PowerShell，使用下方命令。将邮箱和序列号替换为自己的信息，按提示输入密码。此第三方 SDK 会向宇树云登录并查询绑定设备的密钥。国际区账号将 cn 改成 global。</p>
-    <code>.\.venv-webrtc\Scripts\unitree-fetch-aes-key.exe --device-type As2 --region cn --email "绑定邮箱" --sn "设备序列号" --quiet</code>
-  </details>
-  <p role="alert" id="message" v-text="message"></p>
-</section>
-<section class="control-card" aria-labelledby="state-title">
-  <div class="section-head">
-    <h2 id="state-title">真机状态</h2>
-    <div class="control-header-actions">
-      <button id="refresh" :disabled="busy" @click="request('status')">刷新状态</button>
-      <button id="disconnect" :disabled="busy || !connected" @click="request('disconnect')">断开连接</button>
+  <section class="control-card" aria-labelledby="connection-title">
+    <div class="section-head">
+      <h2 id="connection-title">局域网连接</h2>
+      <span class="pill" id="connection" role="status" :data-state="connected?'online':''">{{ badge }}</span>
     </div>
-  </div>
-  <dl class="device-status">
-    <div><dt>设备 IP</dt><dd id="ip" v-text="state.ip || '—'"></dd></div>
-    <div><dt>运动状态</dt><dd id="mode" v-text="state.mode ? state.mode + ' · FSM ' + state.fsm : '—'"></dd></div>
-    <div><dt>上次查询</dt><dd id="time" v-text="time"></dd></div>
-  </dl>
-  <button id="snapshot" :disabled="busy || !connected" @click="request('snapshot')">获取前置相机快照</button>
-  <p id="stamp" :hidden="!stamp" v-text="stamp"></p>
-  <canvas id="photo" ref="photo" :hidden="!stamp"></canvas>
-</section>
+    <p id="hint">仅读取姿态和相机快照。使用真机控制前请先断开诊断连接。</p>
+    <form id="connect-form" @submit.prevent="request('connect')" autocomplete="off">
+      <label>设备 IP 或序列号
+        <input class="ws-field" id="target" :disabled="locked" v-model="form.target" @input="clear" required
+               maxlength="64" spellcheck="false" placeholder="同一局域网内的 AS2">
+      </label>
+      <label>AES 密钥
+        <input class="ws-field" id="key" :disabled="locked" v-model="form.key" type="password" autocomplete="off"
+               pattern="[0-9a-fA-F]{32}" placeholder="留空使用本机配置" title="32 位十六进制密钥"/>
+      </label>
+      <details id="interface-field">
+        <summary>网卡设置</summary>
+        <label>按序列号查找时使用的本机 IPv4
+          <input class="ws-field" id="source" :disabled="locked" v-model="form.source" @input="clear" maxlength="15" placeholder="留空使用默认路由">
+        </label>
+      </details>
+      <div class="diagnosticActions">
+        <button class="ws-action" type="button" id="check" :disabled="locked||!form.target?.trim()" @click="request('check')">
+          {{ action==='check'?'检测中…':'检测地址' }}
+        </button>
+        <button class="ws-action primary" id="connect" :disabled="locked">{{ action==='connect'?'连接中…':'连接 AS2' }}</button>
+      </div>
+    </form>
+    <p id="checked" v-text="checked" role="status"></p>
+    <p role="alert" id="message" v-text="message"></p>
+    <details class="help">
+      <summary>地址与密钥</summary>
+      <p>在路由器的在线设备中查找 AS2 的 IPv4 地址，或输入机身序列号。检测地址无需密钥。连接时优先使用输入的密钥，留空时读取本机 .env 中与 IP 匹配的密钥。</p>
+      <p>如需查询密钥，在项目目录的 PowerShell 中运行下方命令，替换邮箱和序列号。第三方 SDK 将登录宇树云并查询绑定设备。国际账号将 cn 改为 global。</p>
+    <code>.\.venv-webrtc\Scripts\unitree-fetch-aes-key.exe --device-type As2 --region cn --email "绑定邮箱" --sn "设备序列号" --quiet</code>
+    </details>
+  </section>
+  <section class="control-card" aria-labelledby="state-title">
+    <div class="section-head">
+      <h2 id="state-title">设备状态</h2>
+      <div class="control-header-actions">
+        <button class="ws-action" id="refresh" :disabled="busy" @click="request('status')"><SvgIcon name="reset"/>{{ action==='status'?'刷新中…':'刷新状态' }}</button>
+        <button class="ws-action" id="disconnect" :disabled="busy || !connected" @click="request('disconnect')">{{ action==='disconnect'?'断开中…':'断开连接' }}</button>
+      </div>
+    </div>
+    <dl class="device-status">
+      <div><dt>设备 IP</dt><dd id="ip">{{ state.ip || '—' }}</dd></div>
+      <div><dt>运动状态</dt><dd id="mode">{{ state.mode ? state.mode + ' · FSM ' + state.fsm : '—' }}</dd></div>
+      <div><dt>上次查询</dt><dd id="time">{{time}}</dd></div>
+    </dl>
+    <div class="section-head">
+      <h2>前置相机</h2>
+      <button class="ws-action" :class="{primary:connected}" id="snapshot" :disabled="busy || !connected" @click="request('snapshot')">
+        <SvgIcon name="cam"/>{{ action==='snapshot'?'获取中…':'获取快照' }}
+      </button>
+    </div>
+    <div class="diagnostic-preview">
+      <div v-if="!stamp" role="status">
+        <SvgIcon name="cam" :size="30"/>
+        {{ action==='snapshot'?'正在获取快照':connected?'尚未获取快照':'连接后可获取快照' }}
+      </div>
+      <canvas id="photo" ref="photo" :hidden="!stamp" aria-label="前置相机快照"></canvas>
+      <span id="stamp" :hidden="!stamp" v-text="stamp"></span>
+    </div>
+  </section>
 </div>
 </component>
 </template>

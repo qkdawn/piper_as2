@@ -70,6 +70,16 @@ offlineBrowser({
   await bags.first().click()
   await p.locator('#resourceDetail #quickView canvas').waitFor()
   assert.ok(p.url().endsWith('#library'))
+  if(prefix){
+    const preview=await p.waitForSelector('#resourceDetail #quickView canvas')
+    await p.click('.preferences')
+    await p.locator('dialog.preferences-modal[open]').waitFor()
+    await p.keyboard.press('Escape')
+    await p.locator('dialog.preferences-modal[open]').waitFor({state:'hidden'})
+    assert.equal(await p.inputValue('#resourceSearch'),dataset)
+    assert.equal(await p.getAttribute('#resourceList .chosen','data-id'),dataset)
+    assert.ok(await preview.evaluate(el=>el.isConnected))
+  }
   await p.locator('#resourceDetail details').filter({hasText:'传感器话题'}).locator('summary').click()
   assert.ok(await p.locator('#resourceDetail details[open] small').count()>0)
   await p.click('[aria-label=收起资源详情]')

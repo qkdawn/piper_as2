@@ -17,19 +17,21 @@ const planar=row.type==='sim'&&row.mode==='grid'
 const run=shallowRef()
 const id=encodeURIComponent(row.id)
 const light=ref(false)
+const attempts=ref(0),loading=ref(false)
 let view,grid,cloudReady=false
 async function read(url,signal,decode=res=>res.json()){
   const res=await fetch(url,{signal})
   if(!res.ok||res.status===204)throw Error('预览不可用')
   return decode(res)
 }
-watch([visible,()=>props.dimension],async([active,dimension],_,cleanup)=>{
+watch([visible,()=>props.dimension,attempts],async([active,dimension],_,cleanup)=>{
   if(!active)return
   const controller=new AbortController()
   const signal=controller.signal
   cleanup(()=>controller.abort())
   light.value=planar||row.type==='map'&&row.hasGrid!==false&&dimension!==3
   failed.value=false
+  loading.value=true
   try{
     if(planar){
       if(run.value)return
@@ -63,19 +65,27 @@ watch([visible,()=>props.dimension],async([active,dimension],_,cleanup)=>{
     }
   }catch(e){
     if(!signal.aborted){failed.value=true;emit('error',e.message)}
+  }finally{
+    if(!signal.aborted)loading.value=false
   }
 })
 watch(()=>props.track,on=>view?.track(on))
 watch(()=>props.measure,on=>view?.measure(on))
 onBeforeUnmount(()=>view?.dispose())
-defineExpose({reset:()=>view?.reset()})
+function retry(){
+  emit('error','')
+  attempts.value++
+}
+defineExpose({reset:()=>view?.reset(),retry})
 </script>
 
 <template>
 <div ref="host" :class="{light}">
   <canvas v-if="!planar" ref="canvas" :hidden="failed"></canvas>
   <RunChart v-if="run" :channels="[channel(run,'pose','#2260ce')]" :ms="run.duration" :duration="run.duration"/>
-  <output v-if="interactive">{{ label }}</output>
-  <SvgIcon v-if="failed" :name="glyph[item.type]" :size="44"/>
+  <output v-if="interactive&&!failed&&!loading">{{ label }}</output>
+  <button v-if="failed&&interactive&&!dimension" class="retryPreview" @click="retry">重新预览</button>
+  <SvgIcon v-else-if="failed" :name="glyph[item.type]" :size="44"/>
+  <span v-else-if="loading&&interactive" class="previewPending" role="status">正在加载…</span>
 </div>
 </template>

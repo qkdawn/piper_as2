@@ -63,18 +63,20 @@ onMounted(()=>dialog.value.showModal())
             <b :style="{color:colors[i]}">{{ letters[i] }}</b>
             <select v-model="ids[i]" :aria-label="'对比记录 '+letters[i]">
               <option v-for="r in runs" :key="r.id" :value="r.id" :disabled="r.id===ids[1-i]">
-                {{ sourceLabel(r) }} · {{ r.name }}
+                {{ sourceLabel(r) }} · {{ r.name }}{{ r.scene?' · '+r.scene:'' }}
               </option>
             </select>
           </label>
           <span v-if="!item">此记录已不可用，请重新选择</span>
           <template v-else>
-            <div class="runInfo" :title="item.id">{{ kind(item) }} · {{ item.originNote }} · {{ item.id }}</div>
+            <div class="runInfo" :title="[item.originNote,item.id].filter(Boolean).join(' · ')">
+              {{ kind(item) }} · {{ item.scene||'未归属' }}
+              <span v-if="records[i]?.mapId" :title="records[i].mapId"> · 地图 {{ records[i].mapId.slice(0,10) }}</span>
+            </div>
             <span v-if="error[i]" role="alert">{{ error[i] }}</span>
             <span v-else-if="!records[i]" role="status">读取记录…</span>
             <div v-else class="runInfo" :title="records[i].mapId">
               {{ records[i].topic }} · {{ records[i].frameId||'坐标系未标明' }}
-              {{ records[i].mapId?' · 地图 '+records[i].mapId.slice(0,12):'' }}
               · {{ seconds(records[i].duration) }} · {{ num(records[i].total) }} 帧
               {{ records[i].total>records[i].samples.length?'（抽取 '+records[i].samples.length+' 帧）':'' }}
             </div>
@@ -101,8 +103,10 @@ onMounted(()=>dialog.value.showModal())
           <dl v-for="(s,i) in current" :key="i">
             <dt>{{ letters[i] }} · 样本时间</dt>
             <dd>{{ s?seconds(s.ms):ms>records[i].duration?'记录已结束':'等待首帧' }}</dd>
-            <dt>位置 X / Y · m</dt><dd>{{ s?.pose?s.pose.slice(0,2).map(v=>fmt(v,3)).join(' / '):'—' }}</dd>
-            <dt>航向 · rad</dt><dd>{{ fmt(s?.pose?.[2],3) }}</dd>
+            <template v-if="channels.some(c=>c.options.includes('pose'))">
+              <dt>位置 X / Y · m</dt><dd>{{ s?.pose?s.pose.slice(0,2).map(v=>fmt(v,3)).join(' / '):'—' }}</dd>
+              <dt>航向 · rad</dt><dd>{{ fmt(s?.pose?.[2],3) }}</dd>
+            </template>
             <template v-for="key in fields" :key="key">
               <dt>{{ metrics[key] }}</dt><dd>{{ key==='size'||key==='contacts'?num(s?.[key]):fmt(s?.[key],4) }}</dd>
             </template>

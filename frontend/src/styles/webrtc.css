@@ -1,14 +1,39 @@
-.control-card { max-width: 1080px; margin-bottom: 18px; padding: clamp(18px, 2.5vw, 32px); }
-.control-card p, details { color: #526074; font-size: 14px; line-height: 1.65; }
-form { display: flex; align-items: end; flex-wrap: wrap; gap: 16px; margin: 22px 0 10px; }
-label { display: grid; gap: 8px; flex: 1 1 250px; font-size: 14px; font-weight: 600; }
-input { font: 15px var(--se-font); min-width: 0; padding: 0 12px; height: 42px; border: 1px solid #c8d3df; border-radius: 6px; }
-input:focus { outline: 2px solid #3157cc; }
-button.primary { min-height: 42px; padding-inline: 24px; }
-button.primary:enabled { background: #3157cc; color: white; border-color: #3157cc; }
-button.primary:enabled:hover { background: #2244ab; }
-summary { cursor: pointer; color: #3157cc; }
-code { display: block; overflow-wrap: anywhere; padding: 12px; background: #f2f5fa; }
-#message { color: #9a2531; margin-bottom: 0; }
-#message:empty { display: none; }
-#photo { max-width: 100%; height: auto; border-radius: 6px; }
+/* Keep diagnostic form rules out of the shell and settings dialog. */
+#diagnostics{
+  display:grid;grid-template-columns:minmax(340px,36%) minmax(0,1fr);
+  gap:16px;min-height:clamp(480px,calc(100dvh - var(--bench-top,58px) - var(--pad,24px)*2),900px);
+  width:100%;max-width:1500px;margin:auto;color:var(--ink);
+}
+#diagnostics .control-card{display:flex;grid-column:auto;flex-direction:column;min-width:0;border:1px solid var(--edge);padding:20px}
+#diagnostics .control-card:first-child{align-self:start;max-height:calc(100dvh - var(--bench-top,58px) - 2 * var(--pad,24px));overflow:auto;scrollbar-width:thin}
+#diagnostics .section-head{min-height:32px;gap:12px}
+#diagnostics h2{font-size:16px;font-weight:600}
+#diagnostics #connection{font-size:13px;font-weight:500;align-items:center;color:var(--muted);background:none;padding:0}
+#diagnostics #connection[data-state=online]{color:var(--positive)}
+#diagnostics #connection::before{content:'';width:7px;height:7px;background:currentColor;border-radius:50%;margin-right:6px}
+#diagnostics :is(p,details){color:var(--muted);font-size:13px;line-height:1.6;overflow-wrap:anywhere}
+#diagnostics p{margin:10px 0 0}
+#diagnostics :is(#checked,#message):empty{display:none}
+#diagnostics #message,#diagnostics #disconnect:enabled{color:var(--danger)}
+#diagnostics #checked{color:var(--positive)}
+#diagnostics form{display:grid;gap:16px;margin:20px 0 0}
+#diagnostics label{display:grid;gap:6px;font-size:13px;font-weight:550}
+#diagnostics .diagnosticActions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#diagnostics button{min-height:34px}
+#diagnostics #connect:enabled{background:var(--brand);border-color:transparent;box-shadow:none}
+#diagnostics #connect:enabled:hover{background:#194aa8}
+#diagnostics #connect:disabled{background:var(--surface);color:#68768a}
+#diagnostics summary{cursor:pointer}
+#diagnostics summary:hover{color:var(--brand)}
+#diagnostics #interface-field label{margin-top:8px}
+#diagnostics .help{padding-top:14px;margin-top:20px;border-top:1px solid var(--edge)}
+#diagnostics code{display:block;margin-top:10px;padding:10px;font-size:12px;background:var(--surface);border-radius:7px;white-space:pre-wrap}
+#diagnostics .device-status{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;border-bottom:1px solid var(--edge);margin:20px 0;padding-bottom:20px}
+#diagnostics .device-status>div{display:block}
+#diagnostics dt{font-size:13px;color:var(--muted);font-weight:400}
+#diagnostics dd{margin:4px 0 0;font-size:15px;color:var(--ink);font-weight:550}
+.diagnostic-preview{position:relative;display:grid;place-items:center;background:#eef2f6;margin-top:12px;border-radius:9px;flex:1;min-height:210px;overflow:hidden}
+.diagnostic-preview>div{display:grid;justify-items:center;gap:10px;color:var(--muted);font-size:14px}
+#diagnostics #photo{position:absolute;width:100%;height:100%;object-fit:contain;background:#101d2f}
+#diagnostics #stamp{position:absolute;left:12px;bottom:12px;color:white;background:#091426cc;border-radius:6px;padding:4px 8px;font-size:12px}
+@media(max-width:940px){#diagnostics{grid-template-columns:minmax(0,1fr)}}

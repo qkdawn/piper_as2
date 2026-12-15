@@ -129,7 +129,7 @@ defineExpose({active,stop,summary})
     <option :value="true">{{capture?'加录代价图和定位粒子':'完整录制'}}</option>
   </select>
   <button id="capture" :class="{on:active}" :disabled="!active&&!available" @click="active?stop():start()"
-          :title="capture&&!available&&!active?'启动仿真后可采集':'结束后保存到数据中心'">
+          :title="capture&&!available&&!active?'启动仿真后可采集':'结束后保存到数据'">
     <span id="captureLabel">{{ !active?(capture?'开始采集':'开始录制'):mode==='mujoco'?'停止录制':
       capture?'结束采集':'结束录制 · '+duration.toFixed(1)+' s' }}</span>
   </button>
@@ -137,8 +137,8 @@ defineExpose({active,stop,summary})
 </template>
 
 <style scoped>
-.archiveTip{position:fixed;top:65px;right:20px;z-index:200;padding:10px 16px;background:#112946;color:white;border-radius:8px}
-.surveyTip{inset:auto auto 65px 50%;transform:translateX(-50%);pointer-events:none;box-shadow:0 2px 14px #0002}
+.archiveTip{position:fixed;bottom:58px;left:50%;transform:translateX(-50%);z-index:200;padding:10px 16px;background:#112946;color:white;border-radius:8px;max-width:min(460px,80%);overflow-wrap:anywhere;pointer-events:none}
+.surveyTip{bottom:65px}
 @media(max-width:700px){
   select{font-size:12px;padding:4px;min-width:0}
   #capture{font-variant-numeric:tabular-nums}

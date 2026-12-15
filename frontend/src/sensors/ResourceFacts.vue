@@ -22,7 +22,7 @@ const labels={gridSize:'网格边长 (格)',beams:'每帧激光束数',resolutio
     <p v-if="item.source&&!related.some(r=>r.id===item.source)">原始资源不可用 · {{ item.source }}</p>
   </div>
   <dl v-if="!linksOnly" id="detailFields">
-    <template v-for="(v,k) in details(item)" :key="k"><dt>{{ k }}</dt><dd :title="String(v)">{{ v }}</dd></template>
+    <template v-for="(v,k) in details(item)" :key="k"><dt>{{ k==='接触计数'?'碰撞接触步数':k }}</dt><dd :title="String(v)">{{ v }}</dd></template>
   </dl>
   <details v-if="item.topicsList?.length" class="resourceInfo">
     <summary>传感器话题 · {{ item.topicsList.length }}</summary>

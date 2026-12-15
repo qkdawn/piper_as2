@@ -39,9 +39,9 @@ test('trajectory never crosses a different run, map revision or frame',()=>{
   }
 })
 
-test('history preserves initial plan and linked archive, with task-local measured deltas',()=>{
-  const results=[]
-  const history=missionHistory(async r=>{results.push(r);return {}},()=>{})
+test('history preserves initial plan and linked archive, with task-local measured deltas',async()=>{
+  const results=[],reports=[]
+  const history=missionHistory(async r=>{results.push(r);return {}},r=>reports.push(r))
   const plan=[[0,0],[2,0]]
   history.begin({...seed,path:plan,t:3,travel:10,speed:0,uncertainty:.07,contacts:4},binding,null,2,'invalid')
   plan[1][0]=99
@@ -53,6 +53,8 @@ test('history preserves initial plan and linked archive, with task-local measure
   assert.deepEqual(run.telemetry,[[0,0,.07,0],[1,.43,.05,2],[5,0,null,2]])
   assert.equal(run.source,'sim-'+'a'.repeat(32))
   assert.equal(run.travel,2)
+  await Promise.resolve()
+  assert.equal(reports[0].travel,run.travel)
   assert.equal(run.speedMax,.43)
   assert.equal(run.uncertaintyMax,.07)
   assert.equal(run.contacts,2)

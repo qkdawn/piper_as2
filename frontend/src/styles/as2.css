@@ -1,7 +1,8 @@
 :root {
-  font-family: var(--se-font);
-  color: #17243b;
-  background: #f2f5fa;
+  font: 14px/1.5 var(--ui-font);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  background: var(--surface);
 }
 * { box-sizing: border-box; }
 body { margin: 0; }
@@ -9,25 +10,23 @@ button, a { font: inherit; }
 button:focus-visible, a:focus-visible { outline: 2px solid #3157cc; outline-offset: 3px; }
 .layout { display: flex; min-height: 100vh; }
 .sidebar.se-sidebar { position: sticky; top: 0; }
-.main { flex: 1; min-width: 0; padding: 32px clamp(24px, 4vw, 64px); }
+.layout .main { flex: 1; min-width: 0; padding: 0 20px 20px; }
+.layout .topbar { margin:0 -20px 20px; padding:8px 20px; background:white; border-bottom:1px solid var(--edge); min-height:58px }
+.layout .topbar .device-label { background:#fff6e5; color:#8b4906; border:none; font-weight:550; font-size:13px; padding:4px 10px }
+.layout .control-card { border-color:var(--edge); padding:20px; border-radius:10px }
+.layout .device-status dt { color:var(--muted); font-weight:500 }
+.layout .device-status dd { font-weight:550 }
+.layout .notice:not(:empty) { top:auto; bottom:16px; pointer-events:none }
 .topbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; }
-.topbar h1 { font-size: 28px; margin: 0; line-height: 32px; }
-.device-label {
-  color: #17243b;
-  background: #fff;
-  border: 1px solid #d9d9d9;
-  border-radius: 6px;
-  padding: 7px 12px;
-  font-size: 14px;
-}
+.topbar h1 { font-size: 20px; margin: 0; line-height: 32px; }
 .tabs {
   display: flex;
   flex-wrap: wrap;
   column-gap: clamp(16px, 3vw, 32px);
-  margin: 22px 0;
+  margin: 12px 0;
   border-bottom: 1px solid #d8e1ed;
 }
-.tabs a { padding: 15px 0; border-bottom: 3px solid transparent; color: #526074; font-weight: 700; text-decoration: none; white-space: nowrap; }
+.tabs a { padding: 8px 0; border-bottom: 3px solid transparent; color: #526074; font-weight: 700; text-decoration: none; white-space: nowrap; }
 .tabs a:is(:hover, [aria-current="page"]) { color: #3157cc; }
 .tabs a[aria-current="page"] { border-bottom-color: #3157cc; }
 .pointcloud-viewer { display: block; width: 100%; height: max(420px, calc(100dvh - 200px)); border: 0; border-radius: 8px; }

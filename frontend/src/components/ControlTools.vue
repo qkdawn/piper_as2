@@ -5,7 +5,7 @@ const {control, layoutLocked, walking, refreshState, handleEscape, escape, escap
 
 <template>
 <div class="control-header-actions">
-  <div class="layout-switch" id="layout-switch" role="group" aria-label="控制布局" v-if="control.live">
+  <div class="layout-switch ws-switch" id="layout-switch" role="group" aria-label="控制布局" v-if="control.live">
   <button type="button" id="group-view" :aria-pressed="control.grouped" :disabled="layoutLocked" @click="control.grouped = true">
     <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
     分组

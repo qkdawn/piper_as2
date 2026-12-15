@@ -49,7 +49,7 @@ export function missionHistory(save, report) {
     task=null
     const duration=(Date.now()-entry.started)/1000
     save({...entry,status,duration:Math.max(0,duration),message:message.slice(0,160)})
-      .then(saved=>report({id:saved.id,status,completed:entry.completed,total:entry.total}))
+      .then(saved=>report({id:saved.id,status,completed:entry.completed,total:entry.total,travel:entry.travel}))
       .catch(e=>report({error:'未能保存任务结果 · '+e.message}))
   }
   return {

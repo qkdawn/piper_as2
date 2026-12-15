@@ -1,5 +1,6 @@
 <script setup>
 import {computed, inject, onBeforeUnmount, onMounted, provide, ref, useTemplateRef, watchEffect} from 'vue'
+import {SvgIcon} from '../workspace'
 import {onBeforeRouteLeave} from 'vue-router'
 import {useControls} from '../composables/useControls'
 import {useLive} from '../composables/useLive'
@@ -71,8 +72,8 @@ onBeforeUnmount(() => lifetime.abort())
 <template>
 <div id="driver">
   <div id="drive-top">
-    <button class="icon-btn" type="button" id="rail-toggle" :aria-label="foldLabel" :title="foldLabel" :aria-expanded="!layout.folded" @click="layout.folded = !layout.folded">
-      <svg viewBox="0 0 24 24"><path d="M3 4h18v16H3zM9 4v16m7-10-2 2 2 2"/></svg>
+    <button class="ws-tool" type="button" id="rail-toggle" :aria-label="foldLabel" :title="foldLabel" :aria-expanded="!layout.folded" @click="layout.folded = !layout.folded">
+      <SvgIcon name="fold" :size="18"/>
     </button>
     <h1>操作</h1>
     <Environment v-if="bench"/>
@@ -80,18 +81,18 @@ onBeforeUnmount(() => lifetime.abort())
     <TaskStatus v-if="bench"/>
     <DeviceLink :locked="!!(panel.lease || panel.pending || data.stop_pending)" @changed="live.poll"/>
     <LiveStop :live="live"/>
-    <button id="immersive" class="icon-btn" type="button" :title="layout.immersive ? '退出沉浸模式' : '沉浸模式'" aria-label="沉浸模式" :aria-pressed="layout.immersive" @click="layout.immersive = !layout.immersive" >
-      <svg viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg>
+    <button id="immersive" class="ws-tool" type="button" :title="layout.immersive ? '退出沉浸模式' : '沉浸模式'" :aria-label="layout.immersive ? '退出沉浸模式' : '沉浸模式'" :aria-pressed="layout.immersive" @click="layout.immersive = !layout.immersive" >
+      <SvgIcon name="focus" :size="18"/>
     </button>
   </div>
   <div class="drive-tools">
-    <div class="segments" id="drive-views" role="group" aria-label="主视图">
+    <div class="segments ws-switch" id="drive-views" role="group" aria-label="主视图">
       <button data-view="video" id="camera-heading" type="button" :aria-pressed="view === 'video'" @click="manual = 'video'">前置相机</button>
       <button data-view="model" type="button" :aria-pressed="view === 'model'" @click="manual = 'model'">三维姿态</button>
       <button data-view="split" type="button" :aria-pressed="view === 'split'" @click="manual = 'split'">分屏</button>
     </div>
     <div class="fill"></div>
-    <button id="camera-toggle" type="button" @click="toggle">{{ label }}</button>
+    <button id="camera-toggle" type="button" :title="connected ? label : '连接设备后自动预览前置相机'" @click="toggle">{{ label }}</button>
     <button class="icon-btn" type="button" id="hud-toggle" title="姿态读数" aria-label="姿态读数" :aria-pressed="hud" @click="hud = !hud">
       <svg viewBox="0 0 24 24"><path d="M2 12q10-16 20 0-10 16-20 0M9 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0"/></svg>
     </button>
@@ -113,7 +114,7 @@ onBeforeUnmount(() => lifetime.abort())
       <div ref="rigHost" id="rig-view"></div>
       <span id="rig-source" role="status">{{ source }}</span>
       <button id="rig-reset" @click="resetView" type="button" class="icon-btn" title="重置视角" aria-label="重置视角">
-        <svg viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 4v7h7"/></svg>
+        <SvgIcon name="reset" :size="18"/>
       </button>
     </div>
     <div id="hud" :hidden="!connected || !hud">
@@ -134,25 +135,23 @@ onBeforeUnmount(() => lifetime.abort())
     <section id="live" :hidden="!connected" aria-label="控制授权" :data-connected="connected" :data-armed="live.enabled"
       :data-paused="!!data.paused" :data-retrying="!!data.retrying">
       <div class="live-actions" id="access-controls" :hidden="!connected">
-        <div class="control-consent">
+        <div class="access-row">
           <label id="consent-label" :hidden="!connected || !!panel.lease">
             <input type="checkbox" id="consent" v-model="panel.consent" :disabled="!ready || !!panel.lease || !!panel.pending">已确认周围安全且无其他控制端
           </label>
-        </div>
-        <div class="access-row">
-          <span class="access-state">
+          <span class="access-state" :hidden="!panel.lease">
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0M12 14v3"/><path class="lock-bar" d="M16 7v3"/></svg>
             <span id="permission" role="status">{{ !panel.lease ? '控制已锁定' : panel.current.paused ? '控制已保留 · 动作暂停'
                 : panel.current.seat_only ? '仅限退出坐姿' : '真机控制已启用' }}</span>
           </span>
           <button type="button" id="enable" @click="toggleControl()" :hidden="!connected" :disabled="!!panel.pending || (!panel.lease && (!ready || !panel.consent))">
-            {{ panel.lease ? '锁定控制' : panel.current.check_sit ? '授权退出坐姿' : '启用真机控制' }}
+            {{ panel.pending ? '授权中…' : panel.lease ? '锁定控制' : panel.current.check_sit ? '授权退出坐姿' : '启用控制' }}
           </button>
         </div>
       </div>
     </section>
     <div class="drive-pad-title">
-      <h2>运动控制</h2>
+      <h2>运动遥控</h2>
       <button id="stick-toggle" class="icon-btn" type="button" aria-label="虚拟摇杆" title="原生四轴摇杆，速度和模式由设备决定" :aria-pressed="sticks.state.visible" :disabled="sticks.state.blocked" @click="sticks.toggle">
         <svg viewBox="0 0 24 24"><path d="M4 16h16l2 5H2zM12 16V9m-4-4a4 4 0 1 0 8 0 4 4 0 1 0-8 0"/></svg>
       </button>
@@ -187,7 +186,7 @@ onBeforeUnmount(() => lifetime.abort())
   </div>
   <div class="drive-bottom">
     <div id="drive-state"><ControlStatus/></div><div class="fill"></div>
-    <button id="metrics" type="button" @click="metrics" :hidden="!connected">运动反馈 <span id="frame-age">{{ data.age_ms == null ? '—' : data.age_ms + ' ms' }}</span></button>
+    <button id="metrics" type="button" aria-controls="instruments" @click="metrics" :hidden="!connected">运动反馈 <span id="frame-age">{{ data.age_ms == null ? '—' : data.age_ms + ' ms' }}</span></button>
   </div>
   <p id="live-warning" role="alert">{{ warning }}</p>
 </div>

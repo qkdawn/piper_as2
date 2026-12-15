@@ -5,9 +5,9 @@ defineEmits(['update:space','toggle-follow','toggle-layers'])
 </script>
 
 <template>
-  <div role="group" aria-label="地图工具">
-    <button id="flat" :aria-pressed="!space" @click="$emit('update:space',false)" title="二维地图">{{wide?'二维地图':'2D'}}</button>
-    <button id="space" :aria-pressed="space" @click="$emit('update:space',true)" :disabled="disable3d" title="三维场景">{{wide?'三维场景':'3D'}}</button>
+  <div role="group" class="mapToolbar" aria-label="地图工具">
+    <button id="flat" :aria-pressed="!space" @click="$emit('update:space',false)" title="二维地图" aria-label="二维地图">{{wide?'二维地图':'2D'}}</button>
+    <button id="space" :aria-pressed="space" @click="$emit('update:space',true)" :disabled="disable3d" title="三维场景" aria-label="三维场景">{{wide?'三维场景':'3D'}}</button>
     <slot name="lens">
       <button id="followMap" :aria-pressed="follow" :disabled="disableFollow" title="跟随机器人位置，平移取消跟随" @click="$emit('toggle-follow')">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></svg>跟随

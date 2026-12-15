@@ -9,10 +9,10 @@ const label = computed(() => live ? live.connection.value : connected.value ? '�
 
 <template>
 <dl class="device-status">
-  <div><dt>连接状态</dt><dd><span class="pill" id="connection" role="status" :data-state="state">{{ label }}</span></dd></div>
+  <div :hidden="!!live && connected && !live.panel.current.retrying"><dt>连接状态</dt><dd><span class="pill" id="connection" role="status" :data-state="state">{{ label }}</span></dd></div>
   <div>
     <dt>当前姿态</dt>
-    <dd aria-live="polite"><span id="posture">{{ posture }}</span><small id="posture-hint" :hidden="control.live || control.result.state?.fsm_id !== 2 || !control.result.allowed.has('balance-stand')">按 3 平衡站立后可移动</small></dd>
+    <dd aria-live="polite"><span id="posture">{{ live && !connected ? '—' : posture }}</span><small id="posture-hint" :hidden="control.live || control.result.state?.fsm_id !== 2 || !control.result.allowed.has('balance-stand')">按 3 平衡站立后可移动</small></dd>
   </div>
 </dl>
 </template>

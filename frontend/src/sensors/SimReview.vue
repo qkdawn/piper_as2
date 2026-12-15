@@ -12,9 +12,11 @@ defineEmits(['select'])
 const host=ref(),viewport=ref(),canvas=ref(),player=ref(),flat=ref(false),failed=ref(false)
 const ui=reactive({lens:'follow',scene:arena})
 const frame=shallowRef(),events=shallowRef([]),position=ref(positions.get(item.id)||0),error=ref('')
+const readError=ref('')
 const tracks=computed(()=>[['事件',events.value.map(e=>e[0]),'#e69932']])
 const controller=new AbortController()
-let page,scene,busy=false
+const busy=ref(false)
+let page,scene
 function paint(canvas,s){
   const w=canvas.width=canvas.clientWidth*1.5,h=canvas.height=canvas.clientHeight*1.5
   if(!w||!h)return
@@ -55,7 +57,7 @@ const details=computed(()=>{
     速度:velocity==null?'—':velocity.toFixed(2)+' m/s',
     定位:s.pose&&s.mapId?('地图 · '+s.mapId.slice(0,8)):'不可用',
     到站进度:s.completed!=null&&s.waypoints?.length?s.completed+' / '+s.waypoints.length*(s.loops||1):'不可用',
-    姿态来源:s.angles?'物理反馈':'运动学估计',接触数:s.contacts??'不可用',录制模式:item.format}
+    姿态来源:s.angles?'物理反馈':'运动学估计',碰撞接触步数:s.contacts??'不可用',录制模式:item.format}
 })
 function draw(){
   if(!frame.value)return
@@ -70,9 +72,10 @@ watch([frame,flat],draw,{flush:'post'})
 watch(()=>ui.lens,()=>scene?.draw())
 useResizeObserver(canvas,()=>{if(flat.value)draw()})
 async function update(ms){
-  if(busy||controller.signal.aborted)return
+  if(busy.value||controller.signal.aborted)return
   if(!page||ms<page.frames[0].elapsed*1000||ms>page.frames.at(-1).elapsed*1000&&page.start+page.frames.length<=item.frames){
-    busy=true
+    busy.value=true
+    readError.value=''
     try{
       const res=await fetch('./simulation/read?id='+encodeURIComponent(item.id)+'&at='+ms,{signal:controller.signal})
       const data=await res.json()
@@ -93,8 +96,14 @@ async function update(ms){
       for(const s of page.frames){
         for(const key of ['walls','path','trail','scan'])if(!Array.isArray(s[key]))s[key]=[]
       }
-    }catch(e){error.value=e.message;return}
-    finally{busy=false}
+    }catch(e){
+      if(!controller.signal.aborted){
+        readError.value=e.message
+        player.value?.seek(ms)
+      }
+      return
+    }
+    finally{busy.value=false}
     if(ms!==position.value)return update(position.value)
   }
   frame.value=page.frames.findLast(f=>f.elapsed*1000<=ms+.0001)||page.frames[0]
@@ -109,7 +118,10 @@ onMounted(async()=>{
     scene=await world(controller.signal,ui,host.value,viewport.value)
     if(controller.signal.aborted)return scene.dispose()
     draw()
-  }catch{failed.value=flat.value=true}
+  }catch{
+    error.value='三维场景不可用，已切换到二维回放。'
+    failed.value=flat.value=true
+  }
 })
 onBeforeUnmount(()=>{
   positions.set(item.id,position.value)
@@ -120,7 +132,7 @@ onBeforeUnmount(()=>{
 
 <template>
 <div class="reviewTools">
-  <div class="ws-switch">
+  <div class="ws-switch" role="group" aria-label="回放视图">
     <button :aria-pressed="flat" @click="flat=true">二维地图</button>
     <button :aria-pressed="!flat" :disabled="failed" @click="flat=false">三维场景</button>
   </div>
@@ -132,13 +144,19 @@ onBeforeUnmount(()=>{
   <span class="historySource">仿真 · 只读回放</span>
 </div>
 <div id="view" ref="viewport"><div id="world" ref="host" :hidden="flat"></div><canvas ref="canvas" id="simMap" :hidden="!flat"></canvas></div>
-<aside><h2>实验状态</h2><p v-if="error||ui.sceneNotice">{{ error||ui.sceneNotice }}
+<aside><h2>仿真状态</h2>
+  <p v-if="readError" role="alert">{{ readError }} <button @click="update(position)">重试</button></p>
+  <p v-else-if="!frame" role="status">正在读取仿真记录…</p>
+  <p v-if="error||ui.sceneNotice" role="status">{{ error||ui.sceneNotice }}
     <button v-if="ui.sceneError&&!failed" @click="scene.retry()">重试</button>
   </p>
   <dl><template v-for="(value,label) in details" :key="label"><dt>{{ label }}</dt><dd>{{ value??'—' }}</dd></template></dl>
   <ResourceFacts :item="item" :items="items" links-only @select="$emit('select',$event)"/>
-  <h2>事件</h2><div class="simEvents"><button v-for="[at,name] in events" :key="at+name" class="event" @click="player.seek(at)">{{ (at/1000).toFixed(2) }} s　{{ name }}</button></div>
+  <div v-if="events.length" class="simEvents">
+    <h3>事件</h3>
+    <button v-for="[at,name] in events" :key="at+name" class="event" @click="player.seek(at)">{{ (at/1000).toFixed(2) }} s　{{ name }}</button>
+  </div>
 </aside>
 <Timeline ref="player" v-model="position" :duration="item.seconds*1000" :tracks="tracks" @step="step"
-  :previous-disabled="!frame||position<=0" :next-disabled="!frame||position>=item.seconds*1000"/>
+  :previous-disabled="busy||!frame||position<=0" :next-disabled="busy||!frame||position>=item.seconds*1000"/>
 </template>

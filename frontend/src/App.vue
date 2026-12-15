@@ -8,7 +8,9 @@ import Environment from './components/Environment.vue'
 import LiveStop from './components/LiveStop.vue'
 import DeviceLink from './components/DeviceLink.vue'
 import TaskStatus from './components/TaskStatus.vue'
-import {mapMode, sensorRequest, SvgIcon} from './workspace.js'
+import Preferences from './components/Preferences.vue'
+import DialogHeading from './components/DialogHeading.vue'
+import {mapMode, SvgIcon} from './workspace.js'
 import Rail from './components/Rail.vue'
 import base from './styles/sensors.css?url'
 import nav from './styles/navigation.css?url'
@@ -21,7 +23,6 @@ import center from './styles/data-center.css?url'
 import diagnostics from './styles/webrtc.css?url'
 import sidebar from './styles/sidebar.css?url'
 import as2 from './styles/as2.css?url'
-import control from './styles/dashboard.css?url'
 
 const Physics = defineAsyncComponent(() => import('./pages/Physics.vue'))
 const router = useRouter()
@@ -72,9 +73,8 @@ provide('bench',bench)
 const modes = {collect:'实时采集',offline:'离线建图'}
 const mode = computed(()=>page.value==='map'&&mapMode(route.hash)==='offline'?'offline':'collect')
 const styles = computed(() => [
-  ...(page.value === 'diagnostics' ? [sidebar,as2,diagnostics] : []),
-  {diagnostics:control,navigation:nav, physics:base, driving:drive, 'controls-page':control}[page.value] || base,
-  ...(page.value === 'physics' ? [physics] : []), platform, workspace,
+  ...({diagnostics:[sidebar,as2,diagnostics],navigation:[nav],physics:[base,physics],driving:[drive]}[page.value]||[base]),
+  platform, workspace,
   ...(route.name === 'data' ? [mapping, center] : []),
 ])
 
@@ -82,9 +82,10 @@ const compact = useMediaQuery('(max-width:820px)')
 const preference = key => document.cookie.split('; ').includes('as2_'+key+'=1')
 const layout = reactive({tasks:[], tasksVersion:0, detailTitle:'', storage:'', folded:false, immersive:false, hideRecent:preference('hideRecent')})
 provide('layout', layout)
-const choices = {fold:'默认折叠导航栏', hideRecent:'隐藏最近工作'}
+const defaultFold = ref(preference('fold'))
 function save(key, checked) {
-  layout[key === 'fold' ? 'folded' : key] = checked
+  if (key === 'fold') layout.folded = defaultFold.value = checked
+  else layout.hideRecent = checked
   document.cookie = 'as2_'+key+'='+Number(checked)+'; Max-Age=31536000; Path=/; SameSite=Strict'
 }
 const foldTitle = computed(() => layout.folded ? '展开导航' : '收起导航')
@@ -104,30 +105,20 @@ watchEffect(cleanup => {
   document.body.classList.add(...classes)
   cleanup(() => document.body.classList.remove(...classes))
 })
-const path = ref('')
-const message = ref('')
-async function storage(op) {
-  try {
-    await sensorRequest('/api/archive', {op,path:path.value})
-    message.value = '已完成'
-    layout.tasksVersion++
-  } catch (e) { message.value = e.message }
-}
 const modal = ref()
 const sample = ref(false)
-const settings = computed(() => route.name === 'overview' && 'settings' in route.query)
+const localSettings = ref(false)
+const saving = ref(false)
+const settings = computed(() => localSettings.value || route.name==='overview' && 'settings' in route.query)
 let settingsReturn=''
 watch([modal, settings], () => {
-  if (settings.value) {
-    path.value = layout.storage
-    message.value = ''
-    modal.value?.showModal()
-  }
+  if(settings.value)modal.value?.showModal()
   else modal.value?.close()
 }, {flush:'post'})
 function close() {
-  sample.value = false
-  if (settings.value) router.replace(settingsReturn || '/?overview')
+  sample.value = saving.value = false
+  if (localSettings.value) localSettings.value = false
+  else if (settings.value) router.replace(settingsReturn || '/?overview')
   settingsReturn=''
 }
 useEventListener(document, 'keydown', event => {
@@ -147,7 +138,14 @@ useEventListener(document, 'click', event => {
     modal.value.showModal()
   } else if (!(link.hash && link.pathname === '/real') && router.getRoutes().some(r => r.path === link.pathname)) {
     event.preventDefault()
-    if (link.classList.contains('preferences')) settingsReturn=route.fullPath
+    if (link.classList.contains('preferences')) {
+      // Keep the read-only viewer mounted. Motion pages still release control on departure.
+      if (active.value==='replay'||page.value==='overview') {
+        localSettings.value=true
+        return
+      }
+      settingsReturn=route.fullPath
+    }
     router.push(link.pathname+link.search+link.hash)
   }
 })
@@ -178,9 +176,10 @@ useEventListener(document, 'click', event => {
       <TaskStatus/>
       <DeviceLink v-if="page==='overview'"/>
       <div v-if="page==='navigation'" id="simActions"></div>
+      <div v-if="page==='physics'" id="physicsActions"></div>
       <div v-if="route.name==='data'" id="pageActions"></div>
       <LiveStop v-if="controlHeader" :live="controlHeader.live"/>
-      <RouterLink v-if="page==='controls-page'" class="primary-action" to="/simulation">返回仿真操作</RouterLink>
+      <RouterLink v-if="page==='controls-page'" class="ws-action" to="/simulation"><SvgIcon name="back"/>返回仿真操作</RouterLink>
       <button v-if="page!=='driving'" id="ws-focus" class="ws-tool" :title="focusTitle" :aria-label="focusTitle"
               :aria-pressed="layout.immersive" @click="layout.immersive=!layout.immersive"><SvgIcon name="focus" :size="18"/></button>
     </header>
@@ -192,27 +191,15 @@ useEventListener(document, 'click', event => {
     </main>
   </div>
   <dialog ref="modal" class="ws-modal" :class="settings?'preferences-modal':'sample-dialog'"
-          :aria-label="settings?'系统设置':'点云示例'" @close="close">
-    <div class="ws-heading">
-      <h2>{{ settings?'系统设置':'点云示例' }}</h2>
-      <button class="ws-tool" title="关闭" :aria-label="settings?'关闭':'关闭点云示例'" @click="modal.close()"><SvgIcon name="close" :size="18"/></button>
-    </div>
-    <template v-if="settings">
-      <label v-for="(label,key) in choices" :key="key">{{ label }}
-        <input type="checkbox" :checked="preference(key)" @change="save(key,$event.target.checked)">
-      </label>
-      <div>
-        <h3>数据与存储</h3>
-        <input v-model="path" :placeholder="layout.storage" aria-label="新资源存储目录">
-        <button @click="storage('configure')">保存目录</button>
-        <button @click="storage('clear')">清理缓存</button>
-        <output>{{ message }}</output>
-      </div>
-    </template>
+          :aria-label="settings?'系统设置':'点云示例'" @cancel="saving&&$event.preventDefault()" @close="close">
+    <DialogHeading :title="settings?'系统设置':'点云示例'" :busy="saving"
+                   :close-label="settings?'关闭':'关闭点云示例'" @close="modal.close()"/>
+    <Preferences v-if="settings" :fold="defaultFold" @save="save" @busy="saving=$event"/>
     <iframe v-else-if="sample" src="/pointcloud/viewer" title="静态示例点云"></iframe>
   </dialog>
 </template>
 
 <style>
-#pageActions, #simActions, #navigationSource { display:contents }
+#pageActions, #simActions, #navigationSource, #physicsActions { display:contents }
+.platform .preferences-modal { width:480px }
 </style>

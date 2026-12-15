@@ -120,7 +120,7 @@ export function body(host,ui,{physical,previewJoints}){
     const direction=controls.offset(1)
     camera.position.copy(target).add(direction)
     camera.lookAt(target)
-    const r=(physical?Math.max(1.6,1.28/Math.max(.35,aspect)):(rig?.fit(camera,target,Math.max(.1,aspect))||1))*controls.radius
+    const r=(physical&&position?Math.max(1.6,1.28/Math.max(.35,aspect)):(rig?.fit(camera,target,Math.max(.1,aspect))||1))*controls.radius
     camera.position.copy(target).addScaledVector(direction,r)
     draw()
   }
@@ -151,7 +151,7 @@ export function body(host,ui,{physical,previewJoints}){
     const pose=angles||previewJoints
     rig.pose(q,pose,position)
     const z=plane(rig.feet,pose,position)
-    focusZ=physical ? .31 : (z+.125)*.5
+    focusZ=physical&&position ? .31 : (z+.125)*.5
     highlight(chosen)
     ui.message=!q&&!pose?'等待机身姿态和关节数据':''
     ui.count=angles?(q?'12 / 12 关节':'12 关节 · 姿态未知'):(q?(previewJoints?'关节示意':'仅机身 · 缺关节数据'):'')

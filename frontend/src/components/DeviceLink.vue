@@ -1,7 +1,7 @@
 <script setup>
 import {computed, ref, onBeforeUnmount} from 'vue'
 import {useDevice} from '../stores/device'
-import {SvgIcon} from '../workspace'
+import DialogHeading from './DialogHeading.vue'
 
 const props = defineProps({locked:Boolean})
 const emit = defineEmits(['changed'])
@@ -41,12 +41,9 @@ async function operate(action) {
   <Teleport to="body">
     <dialog ref="modal" id="device-dialog" class="ws-modal" aria-label="设备连接" @close="clear" @keydown.stop
       @cancel="busy&&!remote&&$event.preventDefault()">
-      <div class="ws-heading">
-        <h2>设备连接</h2>
-        <button type="button" class="ws-tool" aria-label="关闭设备连接窗口" :disabled="busy&&!remote" @click="modal.close()"><SvgIcon name="close"/></button>
-      </div>
+      <DialogHeading title="设备连接" close-label="关闭设备连接窗口" :busy="busy&&!remote" @close="modal.close()"/>
       <form id="live-form" @submit.prevent="panel.devices ? device.selectDevice() : !connected && operate('connect')" autocomplete="off" :hidden="connected">
-        <div class="segments" role="group" id="link-modes" aria-label="连接方式">
+        <div class="ws-switch" role="group" id="link-modes" aria-label="连接方式">
           <button v-for="(name, mode) in modes" :key="mode" type="button" :title="mode" :disabled="busy"
             :aria-pressed="form.mode === mode" @click="switchLink(mode)">{{ name }}</button>
         </div>
@@ -69,7 +66,7 @@ async function operate(action) {
         </template>
         <template v-else>
           <label v-if="form.mode === 'AP'">热点 IP<input id="ap-target" v-model="form.ap" :disabled="busy" required maxlength="15"></label>
-          <label v-else>IP / 序列号<input id="target" v-model="form.target" @input="panel.feedback = ''" :disabled="busy" maxlength="64" spellcheck="false" placeholder="留空使用本机已配置的地址"></label>
+          <label v-else>IP / 序列号<input id="target" v-model="form.target" @input="panel.feedback = ''" :disabled="busy" maxlength="64" spellcheck="false" placeholder="留空使用本机配置"></label>
           <label :key="form.mode">AES 密钥<input id="key" v-model="form.key" @input="$event.target.setCustomValidity('')" @invalid="$event.target.setCustomValidity('请输入 32 位十六进制密钥')" type="password" pattern="[a-fA-F0-9]{32}" autocomplete="off" :disabled="busy" :placeholder="form.mode === 'AP' ? '请先连接 AS2 热点' : ''"></label>
           <details id="device-network" :hidden="connected"><summary>网卡设置</summary>
             <label>本机 IPv4<input id="device-source" v-model="form.source" :disabled="busy"></label>
@@ -78,7 +75,7 @@ async function operate(action) {
         <div class="device-actions">
           <button v-if="!remote" id="check" @click="operate('check')" type="button" :hidden="connected" :disabled="busy||!(form.mode==='AP'?form.ap:form.target).trim()">{{ panel.pending === 'check' ? '检测中…' : '检测地址' }}</button>
           <button v-else-if="panel.pending" type="button" @click="device.cancelRemote">取消</button>
-          <button id="connect" :hidden="connected" :disabled="panel.devices ? !form.serial : busy">
+          <button class="ws-action primary" id="connect" :hidden="connected" :disabled="panel.devices ? !form.serial : busy">
             {{ panel.pending === 'connect' ? '连接中…' : panel.pending === 'login' ? '登录中…' : remote && !panel.devices ? '登录并获取设备' : '连接 AS2' }}
           </button>
         </div>
@@ -86,7 +83,7 @@ async function operate(action) {
       <div v-if="connected" class="connected-device">
         <b>AS2 · {{ modes[form.mode] }}</b>
         <span id="robot-address">{{ panel.identity }}</span>
-        <button id="disconnect" :disabled="locked||busy" @click="operate('disconnect')">{{ busy?'断开中…':'断开连接' }}</button>
+        <button class="ws-action" id="disconnect" :disabled="locked||busy" @click="operate('disconnect')">{{ busy?'断开中…':'断开连接' }}</button>
       </div>
       <p v-if="panel.feedback" role="status">{{ panel.feedback }}</p>
     </dialog>
@@ -108,7 +105,7 @@ async function operate(action) {
 #device-link .link-detail{color:#43675f;max-width:230px;overflow:hidden;text-overflow:ellipsis}
 @media(max-width:1250px){#device-link .link-detail{display:none}}
 #device-dialog{width:410px;box-sizing:border-box;background:white;font-size:14px}
-#device-dialog #live-form:not([hidden]),#device-dialog .connected-device{display:grid;grid-template-columns:minmax(0,1fr);gap:15px;margin:0;padding:0;border:0}
+#device-dialog #live-form:not([hidden]),#device-dialog .connected-device{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;margin:0;padding:0;border:0}
 #device-dialog #live-form[hidden]{display:none}
 #device-dialog #live-form>*{grid-column:1;grid-row:auto;min-width:0;justify-self:stretch}
 #device-dialog #live-form label{display:grid;gap:6px;font-size:13px;color:#304761}
@@ -116,13 +113,11 @@ async function operate(action) {
 #device-dialog details{padding:0;margin:0}
 #device-dialog summary{cursor:pointer;color:#526882;font-size:13px}
 #device-dialog details label{margin-top:8px}
-#device-dialog :is(#link-modes,.device-actions){display:flex;gap:8px}
-#device-dialog button:not(.ws-tool){flex:1;padding:0 8px;min-height:36px;border-radius:7px;font:inherit;cursor:pointer;background:white;color:#28486a;border:1px solid #d2dfed}
-#device-dialog #link-modes{padding:3px;background:#edf2f8;border-radius:8px;gap:2px}
-#device-dialog #link-modes button{white-space:nowrap;background:transparent;border:0;min-height:30px;font-size:13px}
-#device-dialog #link-modes button[aria-pressed=true]{background:white;color:#245ace;box-shadow:0 1px 4px #16345319}
-#device-dialog button#connect{color:white;background:#245ace;border-color:transparent}
-#device-dialog button#disconnect{color:#b42318}
+#device-dialog .device-actions{display:flex;gap:8px}
+#device-dialog :is(.connected-device,.device-actions) button{flex:1;padding:0 8px;min-height:36px;border-radius:7px;font:inherit;cursor:pointer;background:white;color:#28486a;border:1px solid #d2dfed}
+#device-dialog #link-modes button{flex:1;min-width:0;line-height:1.4}
+#device-dialog button#connect{color:white;background:var(--brand);border-color:transparent}
+#device-dialog button#disconnect{color:var(--danger)}
 #device-dialog button:disabled{opacity:.55;cursor:default}
 #device-dialog p{margin:12px 0 0;line-height:1.5;overflow-wrap:anywhere}
 </style>

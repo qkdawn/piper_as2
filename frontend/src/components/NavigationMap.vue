@@ -40,9 +40,9 @@ export const navigable=m=>m.mode!=='pcd'&&m.hasGrid!==false&&m.plannable!==false
       <label for="planMapChoice">地图</label>
       <select id="planMapChoice" :value="selected" :disabled="locked||!!bench.blocked"
               @change="choose" @focus="load">
-        <option v-if="!scene&&!choice" value="" disabled>请选择地图</option>
+        <option v-if="!scene&&!choice" value="" disabled>选择地图</option>
         <optgroup v-if="sceneMap" label="当前仿真场景">
-          <option value="@scene">{{scene&&!version?'场景地图':'SLAM 地图'}}{{scene&&version?' · '+version.slice(0,7):''}}</option>
+          <option value="@scene">{{scene&&version?'SLAM · '+version.slice(0,7):'场景地图'}}</option>
         </optgroup>
         <optgroup v-if="items.length" :label="sceneMap?'本地栅格预演':'本地导航栅格'">
           <option v-for="item in items" :key="item.id" :value="item.id">{{item.name}}{{item.revision?' · v'+item.revision:''}}</option>
@@ -57,12 +57,13 @@ export const navigable=m=>m.mode!=='pcd'&&m.hasGrid!==false&&m.plannable!==false
 </template>
 
 <style scoped>
-.navMapSelect,.navLocator{display:flex;align-items:center;gap:6px;font-size:13px;color:#476382;white-space:nowrap}
-.navMapSelect{margin-left:9px;padding-left:12px;border-left:1px solid #dde6ef}
-.navMapSelect select{width:clamp(122px,11vw,202px);height:32px;min-width:0;border:1px solid #dbe4f0;background:white;color:#153c6d;font:inherit;border-radius:7px;text-overflow:ellipsis;padding:0 6px}
-.navMapSelect #backMap{background:none;border:0;padding:2px;color:#456689;display:flex;height:auto}
-.navLocator{font-size:12px;margin-left:10px}
+.navMapSelect,.navLocator{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--muted);white-space:nowrap}
+.navMapSelect{margin-left:9px;padding-left:12px;border-left:1px solid var(--edge)}
+.navMapSelect select{width:clamp(152px,12vw,230px);height:32px;min-width:0;border:1px solid var(--edge);background:white;color:var(--ink);font:inherit;border-radius:7px;text-overflow:ellipsis;padding:0 6px}
+.navMapSelect #backMap{background:none;border:0;padding:2px;color:var(--muted);display:flex;height:auto}
+.navMapSelect select:disabled{opacity:1;color:var(--muted);background:var(--surface,#f3f5f8)}
+.navLocator{font-size:13px;margin-left:8px}
 .navLocator:before{content:'';width:6px;height:6px;border-radius:50%;background:#ce8e30}
 .navLocator.located:before{background:#16a576}
-@media(max-width:1370px){.navMapSelect select{width:122px}.navMapSelect label{position:absolute;clip-path:inset(50%)}}
+@media(max-width:1450px){.navMapSelect{margin-left:0;padding-left:8px}.navLocator{margin-left:0}.navMapSelect select{width:150px}.navMapSelect label{position:absolute;clip-path:inset(50%)}}
 </style>

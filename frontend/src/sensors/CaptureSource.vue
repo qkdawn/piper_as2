@@ -18,5 +18,5 @@ defineProps({wired:Boolean,locked:Boolean})
 <style scoped>
 .sourceField{display:flex;gap:12px;align-items:center;margin:12px 0}
 .sourceField label{flex:none;font-size:13px;color:var(--muted)}
-.sourceField #captureSource{min-width:0;flex:1;font-size:13px;height:34px}
+.sourceField #captureSource{min-width:0;flex:1;font-size:13px;height:32px}
 </style>

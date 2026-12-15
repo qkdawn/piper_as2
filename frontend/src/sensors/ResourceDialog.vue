@@ -19,6 +19,13 @@ const related=computed(()=>{
 })
 const labels={classify:'归类场景与来源',rename:'重命名',import:'导入数据',export:'导出数据',trash:'移入回收站',restore:'恢复',purge:'永久删除',configure:'数据与存储'}
 const accept=computed(()=>({classify:'保存归类',import:'确认导入',export:'导出',configure:'保存',rename:'保存'})[op.value]||labels[op.value])
+const canSubmit=computed(()=>{
+  if(busy.value)return false
+  if(op.value==='import')return !!groups.value.size
+  if(op.value==='rename'||op.value==='configure')return !!value.value.trim()
+  if(op.value==='classify')return sceneId.value==='@new'?!!site.value.trim():!!(origin.value||sceneId.value)
+  return true
+})
 const name=computed(()=>rows.value.length>1?rows.value.length+' 项资源':rows.value[0]?.name)
 const total=list=>bytes(list.reduce((sum,x)=>sum+(x.size||0),0))
 const formats=computed(()=>{
@@ -133,7 +140,7 @@ async function apply(operation){
   if(operation!=='export'&&!groups.has('file'))emit('refresh')
 }
 async function submit(operation){
-  if(busy.value)return
+  if(!canSubmit.value)return
   busy.value=true
   error.value=''
   try{
@@ -165,7 +172,7 @@ async function submit(operation){
   </div>
   <template v-if="op==='import'">
     <div class="dcDrop" @dragover.prevent @drop.prevent="add($event.dataTransfer.files)">
-      <div>{{ progress||'拖放录包、地图或仿真记录到这里' }}</div>
+      <div role="status">{{ progress||(groups.size?'已选择 '+groups.size+' 组资源':'拖入录包、地图、点云或仿真记录') }}</div>
       <input type="file" hidden multiple ref="files" @change="add(files.files);files.value=''">
       <input type="file" hidden multiple webkitdirectory ref="folders" @change="add(folders.files);folders.value=''">
       <button :disabled="busy" @click="files.click()">选择文件</button>
@@ -175,7 +182,7 @@ async function submit(operation){
       <span>{{ key }} · {{ list.length }} 个文件</span><small>{{ total(list) }}</small>
       <button class="ws-tool" aria-label="移除" :disabled="busy" @click="groups.delete(key)"><SvgIcon name="close"/></button>
     </div>
-    <label><input type="checkbox" v-model="keep"> 同名时保留两份</label>
+    <label class="dcDuplicate"><input type="checkbox" v-model="keep" :disabled="busy"> 同名时保留两份</label>
   </template>
   <template v-else-if="op==='configure'">
     <b>新资源存储目录</b><input ref="input" aria-label="存储目录" v-model="value">
@@ -198,7 +205,7 @@ async function submit(operation){
         <option value="">保持原样</option><option value="real">真机</option><option value="sim">仿真</option><option value="unknown">移除手动标注</option>
       </select>
     </label>
-    <p class="historySource">仅更新可编辑的标注。原始文件、设备记录和地图版本保持不变。</p>
+    <p class="historySource">仅修改标注，原件和地图版本保持不变。</p>
   </template>
   <input v-else-if="op==='rename'" ref="input" v-model="value" maxlength="100" aria-label="显示名称" @keydown.enter="!$event.isComposing&&submit(op)">
   <template v-else-if="op==='export'">
@@ -215,6 +222,6 @@ async function submit(operation){
   </template>
   <div class="error" role="alert">{{ error }}</div>
   <div class="dcActions"><button :disabled="busy" @click="dialog.close()">取消</button>
-    <button class="dcPrimary" :disabled="busy" @click="submit(op)">{{ accept }}</button></div>
+    <button class="dcPrimary" :class="{destructive:op==='purge'}" :disabled="!canSubmit" @click="submit(op)">{{ busy?'处理中…':accept }}</button></div>
 </dialog>
 </template>

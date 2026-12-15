@@ -35,7 +35,7 @@ const fmt=n=>n.toLocaleString('zh-CN')
 const date=s=>new Date(s).toLocaleString('zh-CN',{hour12:false,timeZone:'Asia/Shanghai'})
 const ui=shallowReactive({
   mode:'view',dim:2,job:{phase:'idle'},catalog:[],bags:[],grid:null,hasCloud:false,
-  name:'',choice:'',bag:'',resolution:.05,pending:null,error:'',busy:false
+  name:'',choice:'',bag:'',resolution:.05,pending:null,error:'',busy:''
 })
 let view,sequence=0,reading=false,activeKey='',loaded='',timer,visible=false
 const seconds=ref(30),parent=ref('')
@@ -44,6 +44,7 @@ const labels={running:'建图中',stopping:'结束中',ready:'待保存',saved:'
 const viewMode=computed(()=>ui.mode==='view')
 const wired=computed(()=>ui.mode==='onboard'&&real.value)
 const own=computed(()=>ui.mode===ui.job.mode&&(ui.mode!=='onboard'||wired.value)&&
+  (ui.mode!=='offline'||ui.job.phase!=='error'||!ui.job.source||ui.job.source===ui.bag)&&
   (!['saved','recorded'].includes(ui.job.phase)||ui.job.id===resultId.value))
 const completed=computed(()=>own.value&&ui.job.phase==='saved')
 const livePreview=computed(()=>wired.value&&(!own.value||!ui.job.frames))
@@ -75,11 +76,11 @@ const canPlan=computed(()=>showMap.value&&!!data.value&&!!ui.grid&&!planReason.v
 const retryable=computed(()=>own.value&&ui.job.phase==='error'&&ui.job.stage==='sync'&&ui.job.remote)
 const captureLabel=computed(()=>{
   const j=ui.job
-  if(!own.value)return '按时长结束，校验后将原始录包同步到本机。'
-  if(j.phase==='error')return retryable.value?'重试只同步已有录包，不会重新录制。':''
+  if(!own.value)return ''
+  if(j.phase==='error')return retryable.value?'可重试同步，无需重新录制。':''
   if(j.stage==='capture')return j.parts?'已接收 '+j.parts+' 个分片 · '+(j.received/1048576).toFixed(1)+' MiB':'机载录制中，等待首个录包分片。'
   if(j.stage==='sync')return j.part_count?'已校验 '+j.checked+' / '+j.part_count+' 个分片':'正在核对机载录包清单'
-  return '录包已校验并保存到数据中心。'
+  return '原始录包已校验并保存。'
 })
 const data=computed(()=>viewMode.value?saved.value:own.value?ui.job:null)
 const jobProgress=computed(()=>ui.job.total?Math.min(1,(ui.job.frames||0)/ui.job.total):null)
@@ -113,13 +114,13 @@ const stats=computed(()=>{
   }
   if(viewMode.value&&d?.source)rows.push(['data','来源',d.mode==='onboard'?'机载录制':d.mode==='offline'?'本地录包':({bridge:'本地 DDS 桥',wifi:'无线 DDS',wired:'有线 DDS'})[d.source]])
   if(d?.frames){
-    rows.push(['layers','融合帧数',fmt(d?.frames||0)+(d?.original?' / '+d.original:'')])
+    if(viewMode.value)rows.push(['layers','融合帧数',fmt(d?.frames||0)+(d?.original?' / '+d.original:'')])
     rows.push(['scan','点云数量',fmt(d?.points||0)])
   }
   if(grid){
     rows.push(['grid','已观测面积',((grid.cells.free+grid.cells.occupied)*grid.resolution**2).toFixed(2)+' m²'])
     rows.push(['map','栅格尺寸',grid.width+' × '+grid.height])
-    if(d?.rmse!=null)rows.push(['pulse','末帧配准误差',(d.rmse*100).toFixed(1)+' cm'])
+    if(viewMode.value&&d?.rmse!=null)rows.push(['pulse','末帧配准误差',(d.rmse*100).toFixed(1)+' cm'])
   }
   if(d?.created)rows.push(['clock','保存时间',date(d.created)])
   return rows
@@ -215,7 +216,7 @@ async function tick(){
 }
 async function action(op,retry=false){
   if(ui.busy||planning.value||viewMode.value||op!=='start'&&!own.value||(ui.mode==='onboard'&&!real.value)||op==='start'&&!canStart.value)return
-  ui.busy=true;ui.error=''
+  ui.busy=op;ui.error=''
   const token=++sequence
   try{
     const job=await request('./maps/action',{op,id:ui.job.id,mode:ui.mode,retry,seconds:seconds.value,
@@ -232,7 +233,7 @@ async function action(op,retry=false){
     }
     await preview()
   }catch(e){if(token===sequence)fail(e)}
-  finally{ui.busy=false}
+  finally{ui.busy=''}
 }
 function changeSource(){
   if(dataset.value?.laser)ui.resolution=.1
@@ -288,7 +289,7 @@ async function showPage(hash){
     if(!records.some(r=>r.name===ui.bag))ui.bag=records.find(r=>!r.mappingReason)?.name||records[0]?.name||''
     if(ui.mode==='offline'&&dataset){
       ui.bag=records.some(r=>r.name===dataset)?dataset:''
-      if(!ui.bag)ui.error='所选录包已不可用'
+      if(!ui.bag)ui.error='录包已移除，请重新选择。'
     }
     if(records.find(r=>r.name===ui.bag)?.laser)ui.resolution=.1
     side.value.scrollTop=0
@@ -306,11 +307,25 @@ async function showPage(hash){
 const {mode,dim,job,catalog,bags,grid,hasCloud,name,choice,bag,resolution,error,busy}=toRefs(ui)
 const title=computed(()=>completed.value?'建图完成':titles[ui.mode])
 const ready=computed(()=>own.value&&ui.job.phase==='ready')
-const status=computed(()=>viewMode.value?other.value?'建图任务':'':!own.value?'':ui.job.stage==='verify'&&running.value?'校验原包':fixed.value?
-  ui.job.stage==='capture'?(ui.job.parts?'录制与同步中':'机载录制中'):'校验同步中':labels[ui.job.phase]||'')
-const empty=computed(()=>ui.grid||ui.hasCloud?'':ui.pending||loading.value?'加载地图…':viewMode.value?'暂无地图':
-  fixed.value?'等待机载配准点云…':running.value?'正在融合点云…':
-  ui.mode==='onboard'?(ui.job.phase==='recorded'?'原始录包已保存':'开始录制后显示机载重建点云'):!ui.bags.length?'暂无本地录包，可从数据页导入':'选择录包后开始建图')
+const requests={start:'正在提交',stop:'正在请求停止',save:'正在保存',discard:'正在放弃预览'}
+const status=computed(()=>requests[ui.busy]|| (viewMode.value?other.value?'建图任务':'':!own.value?'':ui.job.stage==='verify'&&running.value?'校验原包':fixed.value?
+  ui.job.stage==='capture'?(ui.job.parts?'录制与同步中':'机载录制中'):'校验同步中':labels[ui.job.phase]||''))
+const hasMap=computed(()=>!!ui.grid||ui.hasCloud)
+const empty=computed(()=>{
+  if(hasMap.value)return ''
+  if(loading.value)return ui.mode==='offline'?'正在读取录包…':'正在加载…'
+  if(ui.pending)return '正在加载地图…'
+  if(viewMode.value)return ui.error?'无法读取地图':'暂无地图'
+  if(other.value)return '另一项建图任务尚未结束'
+  if(own.value&&ui.job.phase==='error')return retryable.value?'同步暂停':'任务已中断'
+  if(fixed.value)return '等待机载点云…'
+  if(running.value)return '正在融合点云…'
+  if(wired.value)return ui.job.phase==='recorded'?'录包已保存':'等待录制'
+  if(!ui.bags.length)return ui.error?'录包不可用':'暂无本地录包'
+  if(!dataset.value)return '请选择录包'
+  if(dataset.value.mappingReason)return '此录包无法建图'
+  return '等待建图'
+})
 const dimensions=computed(()=>ui.grid?(ui.grid.width*ui.grid.resolution).toFixed(2)+' × '+
   (ui.grid.height*ui.grid.resolution).toFixed(2)+' m　·　'+ui.grid.resolution*100+' cm / 格':'')
 const exportUrl=computed(()=>'./maps/export?id='+encodeURIComponent(ui.choice))
@@ -342,15 +357,18 @@ onBeforeUnmount(()=>{
       <div ref="mapCloud" class="mapScene" :hidden="!!registered"></div>
       <CumulativeCloud v-if="registered&&!livePreview" ref="registeredView" :frame="registered" :key="activeKey" external-reset/>
     </div>
-    <div class="map-caption" v-if="!livePreview"><b id="mapCaption" v-text="viewMode?saved?.name||'':name.trim()||title"></b><span id="mapBadge" v-text="incoming?'机载配准预览':dim===2?'二维栅格':'三维点云'"></span></div>
-    <div id="mapEmpty" v-text="empty"></div>
+    <div class="map-caption" v-if="viewMode&&hasMap"><b id="mapCaption" v-text="saved?.name"></b><span id="mapBadge" v-text="dim===2?'二维栅格':'三维点云'"></span></div>
+    <div id="mapEmpty" v-if="empty&&!livePreview" role="status">
+      <SvgIcon :name="error||(mode==='offline'&&dataset?.mappingReason)?'warning':'map'" :size="28"/>
+      {{ empty }}
+    </div>
     <div ref="mapScale" id="mapScale" v-text="scaleLabel"></div>
     <button id="mapCut" :hidden="!!registered||dim!==3||!(grid||hasCloud)" :aria-pressed="cut" @click="cut=!cut" title="隐藏 1.6 米以上的点云">隐藏顶面</button>
-    <div v-if="!livePreview" class="ws-switch" id="dimensions" role="group" aria-label="地图维度">
+    <div v-if="!livePreview&&hasMap" class="ws-switch" id="dimensions" role="group" aria-label="地图维度">
       <button data-dim="2" :aria-pressed="dim===2" @click="dimension(2)" :disabled="pcd||!!incoming">2D</button>
       <button data-dim="3" :disabled="viewMode&&saved?.hasCloud===false" :aria-pressed="dim===3" @click="dimension(3)">3D</button>
     </div>
-    <div id="mapZoom" class="stage-zoom">
+    <div v-if="hasMap&&!livePreview" id="mapZoom" class="stage-zoom">
       <button class="ws-tool" aria-label="放大地图" title="放大地图" @click="activeViewer().zoom(.8)"><SvgIcon name="plus" :size="18"/></button>
       <button class="ws-tool" aria-label="缩小地图" title="缩小地图" @click="activeViewer().zoom(1.25)"><SvgIcon name="minus" :size="18"/></button>
       <button class="ws-tool" aria-label="重置视角" title="重置视角" @click="activeViewer().reset()"><SvgIcon name="reset" :size="18"/></button>
@@ -358,9 +376,9 @@ onBeforeUnmount(()=>{
   </div>
   <aside ref="mapSide" id="mapSide">
     <div class="mapSettings">
-      <div class="ws-heading"><h2 id="mapTitle" v-text="title"></h2><span id="taskState" v-text="status"></span></div>
+      <div class="ws-heading"><h2 id="mapTitle" v-text="title"></h2><span id="taskState" role="status" :data-phase="own&&!busy?job.phase:null" v-text="status"></span></div>
       <div v-if="wired" id="mapOnboard">
-        <CaptureSource wired :locked="motionInUse||busy||locked"/>
+        <CaptureSource wired :locked="motionInUse||!!busy||locked"/>
         <div class="map-field">
           <label for="mapSeconds">录制时长</label>
           <select id="mapSeconds" v-model.number="seconds" :disabled="busy||locked">
@@ -370,13 +388,16 @@ onBeforeUnmount(()=>{
         <label class="map-auto"><input id="buildAfter" v-model="build" :disabled="busy||locked" type="checkbox">同步后生成导航栅格与点云</label>
       </div>
       <div id="mapOffline" :hidden="mode!=='offline'">
-        <label for="mapBag">数据来源</label><select id="mapBag" v-model="bag" :disabled="busy||locked" @change="changeSource">
-          <option v-if="!bag" value="" disabled>选择录包</option>
+        <label for="mapBag">原始录包</label><select id="mapBag" v-model="bag" :title="dataset?.title||bag" :disabled="busy||locked||!bags.length" @change="changeSource">
+          <option v-if="!bag" value="" disabled>{{ bags.length?'选择录包':'暂无录包' }}</option>
           <option v-for="item in bags" :key="item.name" :value="item.name">{{ item.laser?'仿真激光 · ':item.origin==='real'?'真机 · ':item.origin==='sim'?'仿真录包 · ':'' }}{{ item.title||date(item.created) }}</option>
         </select>
-        <div class="map-pair"><span id="bagInfo" v-text="dataset?dataset.seconds.toFixed(2)+' s · '+fmt(dataset.count)+(dataset.laser?' 帧':' 条消息'):'暂无可选录包'"></span><a :href="bench.links.replay">数据中心</a></div>
+        <div class="map-pair">
+          <span id="bagInfo" v-if="dataset">{{ dataset.seconds.toFixed(2) }} s · {{ fmt(dataset.count) }}{{ dataset.laser?' 帧':' 条消息' }}</span>
+          <a :href="bench.links.replay">{{ bags.length?'查看数据':'前往数据页导入' }}</a>
+        </div>
       </div>
-      <p v-if="mode==='offline'&&dataset?.laser" class="map-pair">按记录的平面位姿与激光重建栅格，点云为单层回波。</p>
+      <p v-if="mode==='offline'&&dataset?.laser" class="map-pair" title="按录制的平面位姿和激光重建栅格">单层激光点云 · 平面重建</p>
       <div id="mapSaved" :hidden="!viewMode">
         <label for="mapChoice">已保存的地图</label><select id="mapChoice" :value="choice" @change="go('map/'+$event.target.value)">
           <option v-if="!choice" value="" disabled>选择地图</option>
@@ -427,7 +448,7 @@ onBeforeUnmount(()=>{
       <a v-if="pcd" :href="bench.links.offline">离线建图</a>
       <a id="mapExport" :hidden="!viewMode||!(grid||hasCloud)" :href="exportUrl" v-text="pcd?'下载 '+(saved?.format||'PCD'):'导出地图'" download></a>
     </div>
-    <CaptureMotion v-if="wired&&!standalone" v-model:in-use="motionInUse" :locked="busy||running"/>
+    <CaptureMotion v-if="wired&&!standalone" v-model:in-use="motionInUse" :locked="!!busy||running"/>
   </aside>
   <div id="mapBottom">
     <div v-if="!viewMode" id="mapProgress" aria-label="建图进度">
@@ -442,7 +463,8 @@ onBeforeUnmount(()=>{
         <span v-if="own&&job.timing?.cloud">点云最大间隔 <b>{{ job.timing.cloud.max_ms }} ms</b></span>
       </template>
       <template v-else>
-        <span>已融合 <b>{{ own?fmt(job.frames||0):0 }} / {{ own&&job.total?fmt(job.total):'—' }} 帧</b></span>
+        <span v-if="own">已融合 <b>{{ fmt(job.frames||0) }} / {{ job.total?fmt(job.total):'—' }} 帧</b></span>
+        <span v-else>建图进度</span>
         <progress aria-label="融合进度" max="1" :value="own?jobProgress??(running?undefined:0):0"></progress>
         <span v-if="own&&job.rmse!=null">配准误差 <b>{{ (job.rmse*100).toFixed(1) }} cm</b></span>
       </template>
@@ -455,11 +477,10 @@ onBeforeUnmount(()=>{
     <p v-if="loading" role="status">正在读取导航栅格…</p>
     <template v-else>
       <p v-if="message" role="status">{{ message }}</p>
-      <h2>{{ candidates.length?'选择用于规划的地图':'暂无可用的导航栅格' }}</h2>
-      <p v-if="candidates.length">请在顶部「地图」中选取一张栅格地图。</p>
-      <div><a :href="bench.links.offline">从录包建图</a><a :href="bench.links.replay">到数据中心导入地图</a></div>
+      <h2>{{ candidates.length?'请在顶部选择导航地图':'暂无可用的导航栅格' }}</h2>
+      <div><a :href="bench.links.offline">从录包建图</a><a :href="bench.links.replay">导入地图</a></div>
     </template>
   </section>
-  <dialog ref="dropDialog" id="dropDialog" @close="onDrop" class="ws-modal"><h2>放弃未保存的地图？</h2><form method="dialog"><button value="cancel">取消</button><button value="drop">放弃预览</button></form></dialog>
+  <dialog ref="dropDialog" id="dropDialog" @close="onDrop" class="ws-modal" aria-labelledby="dropTitle"><h2 id="dropTitle">放弃未保存的地图？</h2><form method="dialog"><button value="cancel">取消</button><button value="drop">放弃预览</button></form></dialog>
 </div>
 </template>

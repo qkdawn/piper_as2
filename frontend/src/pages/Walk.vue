@@ -74,6 +74,7 @@ const ui=shallowReactive({route:{path:[]},pad:3,compare:false,inflate:true,shape
   speed:'fine',manual:null,returning:false,images:[]})
 const camera=workspace?useVideo(computed(()=>hasVideo.value&&ui.camera)):null
 const count=computed(()=>ui.route.path.length)
+const incomplete=computed(()=>draft.start.i<0||goals.value.some(g=>g.i<0)||draft.patrol&&goals.value.length<2)
 const executing=computed(()=>!!ui.state&&!ui.state.done||ui.returning&&!ui.state)
 const manual=computed(()=>!!ui.manual||liveManual.value)
 const button=computed(()=>ui.playing?'暂停':ui.state?.done?'重新播放':ui.state?'继续播放':
@@ -314,7 +315,7 @@ function reorder(index,delta){
 }
 function locationOf(point){
   const place=gridPlace(map,point)
-  if(!place)return '点击地图选择'
+  if(!place)return '未选择'
   return place.x.toFixed(2)+', '+place.y.toFixed(2)+' m · '+(place.yaw===null?'自动':place.yaw+'°')
 }
 function cancel(){
@@ -663,7 +664,7 @@ function drawAS2(ctx, pixelsPerMetre, state, path){
               <template #pan><button :aria-pressed="ui.pan" @click="ui.pan=!ui.pan" title="也可按住右键拖动">平移</button></template>
               <button v-if="hasVideo" :aria-pressed="ui.camera" @click="ui.camera=!ui.camera">相机</button>
             </MapViewTools>
-            <div class="gridLayers" v-show="ui.layers" @keydown.esc="ui.layers=false">
+            <div class="mapLayerMenu" v-show="ui.layers" @keydown.esc="ui.layers=false">
               <label><input type="checkbox" v-model="ui.showPlan">计划路径</label>
               <label><input type="checkbox" v-model="ui.showTrack">预演轨迹</label>
               <label><input type="checkbox" id="shape" v-model="ui.shape">机体轮廓</label>
@@ -674,7 +675,7 @@ function drawAS2(ctx, pixelsPerMetre, state, path){
               <span v-if="ui.space">3D 栅格 · 障碍高度为示意值</span>
               <span v-if="ui.compare">{{ comparison }}</span>
             </div>
-            <div class="gridZoom" role="group" aria-label="地图缩放">
+            <div class="mapZoom" role="group" aria-label="地图缩放">
               <button aria-label="放大地图" @click="magnify(1.35)">＋</button>
               <button aria-label="缩小地图" @click="magnify(1/1.35)">−</button>
               <button aria-label="查看全图" id="zoom" @click="fit">⌖</button>
@@ -684,8 +685,8 @@ function drawAS2(ctx, pixelsPerMetre, state, path){
               <video ref="video" autoplay muted playsinline aria-label="真机前置相机" v-show="camera.visible.value"></video>
               <span>前置相机 · {{ camera.status.value }}</span><button @click="camera.toggle">{{ camera.label.value }}</button>
             </div>
-            <div id="mapHint">{{ liveManual?'真机遥控 · 未接入实时定位':ui.manual?'栅格接管 · 仅在已验证区域移动':ui.playing?'正在'+(simulated?'预演':'预览')+' · 空格暂停':
-              executing?'已暂停 · 等待确认':ui.pan?'拖动画布平移':'点击选点，拖动设置朝向' }}</div>
+            <div id="mapHint" v-if="manual||executing||ui.pan">{{ liveManual?'真机遥控 · 未接入实时定位':ui.manual?'栅格接管 · 仅在已验证区域移动':ui.playing?'正在'+(simulated?'预演':'预览')+' · 空格暂停':
+              executing?'已暂停 · 等待确认':'平移模式' }}</div>
           </div>
           <div class="legend" :class="{plain:!ui.inflate}">
             <span>障碍物</span><span>未知</span><span>膨胀区</span><span>可通行</span>
@@ -700,12 +701,12 @@ function drawAS2(ctx, pixelsPerMetre, state, path){
           <template #status><output role="status" id="motion">{{ motion }}</output></template>
           <template #manual>
             <template v-if="liveManual&&!simulated">
-              <p>路径预览已暂停。遥控作用于真机，地图不显示实时位置。确认设备已静止后再申请控制权。</p>
+              <p class="manualWarning">遥控将作用于真机。地图无实时位置，请先确认设备已静止。</p>
               <CaptureMotion takeover/>
               <button id="returnTask" @click="liveManual=false">锁定并返回规划</button>
             </template>
             <template v-else-if="ui.manual">
-              <p>已暂停预演。返回时从当前位置重新规划剩余站点。</p>
+              <p>预演已暂停，返回时从当前位置重新规划。</p>
               <MotionPad :sim="controls"/>
               <output role="status">{{ ui.failure || locationOf(ui.manual) }}</output>
               <button id="returnTask" @click="rejoin">返回任务并重新规划</button>
@@ -719,7 +720,7 @@ function drawAS2(ctx, pixelsPerMetre, state, path){
                   <button class="point" :id="k?'goal'+k:'goal'" :aria-pressed="ui.active===k+1" @click="ui.active=k+1">
                     {{ draft.patrol?'站点 '+(k+1):'终点' }} <output>{{ locationOf(goal) }}</output>
                   </button>
-                  <div class="stationTools">
+                  <div class="stationTools"><span>到站动作</span>
                     <select v-model="goal.action" :aria-label="'第 '+(k+1)+' 站到站动作'" @change="plan()">
                       <option v-for="(label,id) in actions" :key="id" :value="id">{{ label }}</option>
                     </select>
@@ -739,7 +740,7 @@ function drawAS2(ctx, pixelsPerMetre, state, path){
             <output id="pose">{{ui.pose}}</output>
           </template>
           <template #actions>
-            <div id="result" role="status" :class="{error:!count}">
+            <div id="result" role="status" :class="{error:!count&&!incomplete}">
               {{ count?'路径长度':ui.error }}<strong v-if="count">{{ ui.route.length.toFixed(2) }} m</strong>
             </div>
             <div class="row">
@@ -749,14 +750,14 @@ function drawAS2(ctx, pixelsPerMetre, state, path){
               <button id="go" :disabled="!count" @click="play">{{ button }}</button>
             </div>
             <p v-if="ui.returning&&!ui.state&&count" role="status">已重新规划剩余 {{ total-progress }} 站，请核对路径。</p>
-            <p>{{ simulated?'本地栅格预演，仅检查平面轮廓和通行空间。':'真机定位和自主执行尚未接入。路径预览仅在本机运行。' }}</p>
+            <p v-if="!simulated">仅本机预览，真机自主导航未接入。</p>
             <div v-if="!executing" class="row utility">
               <button id="reset" @click="reset">{{ example?'恢复示例':'重置' }}</button>
               <button id="saveTask" :disabled="!key" @click="saveTask">保存草稿</button>
               <button id="save" :disabled="!count" @click="save">导出路径</button>
             </div>
             <small v-if="ui.saved||ui.report" role="status">{{ ui.saved||ui.report }}</small>
-            <button v-if="bench&&!simulated&&!executing" id="rehearse" @click="bench.switchTo('sim')">用这张地图仿真预演</button>
+            <button v-if="bench&&!simulated&&!executing" id="rehearse" @click="bench.switchTo('sim')">在仿真中预演</button>
             <a v-for="image in ui.images" :key="image.url" :href="image.url" :download="'station-'+image.station+'.png'">下载第 {{ image.station }} 站地图快照</a>
           </template>
           <template #advanced>
@@ -764,6 +765,7 @@ function drawAS2(ctx, pixelsPerMetre, state, path){
             <input id="pad" type="range" min="0" max="15" :disabled="executing" v-model.number="ui.pad" aria-label="单侧余量厘米">
             <label for="step">路径检查 <output>{{ ui.pose }}</output></label>
             <input id="step" type="range" min="0" :value="ui.step" :max="Math.max(0,count-1)" :disabled="executing||count<2" @input="seek(+$event.target.value)" aria-label="路径检查">
+            <p v-if="simulated">栅格预演仅检查平面轮廓与通行空间。</p>
             <p>地图 {{ map.version?.slice(0,12) }} · {{ scale }} · 朝向步长 {{ 360/headings }}°</p>
           </template>
         </NavigationPanel>

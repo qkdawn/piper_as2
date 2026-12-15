@@ -97,17 +97,17 @@ onBeforeUnmount(()=>{
 
 <template>
 <Teleport :to="options" defer>
-  <select id="color" v-model="intensity" aria-label="着色方式">
+  <select id="color" :disabled="replay&&!visible" v-model="intensity" aria-label="着色方式">
     <option :value="false">高度着色</option><option :disabled="!hasIntensity" :value="true">强度着色</option>
   </select>
-  <select id="density" v-model="raw" aria-label="采样">
+  <select id="density" :disabled="replay&&!visible" v-model="raw" aria-label="采样">
     <option :value="0">降采样</option><option :value="1">原始点</option>
   </select>
 </Teleport>
 <div class="plot" id="cloud" ref="host" :class="{paused}" :data-frame="frame" :hidden="!visible">
   <span id="cloudMsg">{{ message }}</span><div id="cloudInfo">{{ info }}</div>
   <Teleport to="#playScene" :disabled="!replay" defer>
-    <div class="stage-zoom">
+    <div v-show="visible" class="stage-zoom">
       <button v-for="[icon,id,text] in controls" :id="id" :key="id" class="ws-tool"
         :title="label(text)" :aria-label="label(text)" @click="icon==='reset'?cloud?.reset():cloud?.zoom(icon==='plus' ? .78 : 1/.78)">
         <SvgIcon :name="icon" :size="18"/>

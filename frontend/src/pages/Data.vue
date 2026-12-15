@@ -104,6 +104,12 @@ useEventListener(document,'keydown',event=>{
     <MapReview v-if="item.type==='map'" :item="item" :items="items" @show="show"/>
     <SimReview v-else :item="item" :items="items" :positions="positions" @select="select"/>
   </div>
-  <p v-else-if="review&&error" role="alert">{{ error }} <button @click="show('#library')">返回资源库</button></p>
+  <div v-else-if="review" class="dataState" role="status">
+    <template v-if="pending">正在读取资源…</template>
+    <template v-else-if="error">
+      <p>{{ error }}</p>
+      <div><button @click="show('#library')">返回资源库</button> <button @click="refresh">重试</button></div>
+    </template>
+  </div>
 </template>
 </template>

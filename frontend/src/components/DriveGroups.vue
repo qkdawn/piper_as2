@@ -10,7 +10,7 @@ const {poses} = inject('config')
 <div class="drive-speed" id="drive-speed">
   <div class="mode-picker" role="group" aria-label="WASD 控制模式">
     <strong>WASD</strong>
-    <div class="speed-options">
+    <div class="speed-options ws-switch">
       <button type="button" id="mode-walk" :disabled="modeLocked" :aria-pressed="!control.poseMode" @click="changeMode(false)">{{ resetOnExit ? '复位后切回行走' : '行走' }}</button>
       <button type="button" id="mode-pose" :disabled="modeLocked" :aria-pressed="control.poseMode" @click="changeMode(true)">姿态</button>
     </div>
@@ -18,7 +18,7 @@ const {poses} = inject('config')
   </div>
   <div id="pose-picker" role="group" aria-label="姿态灵敏度" :hidden="!control.poseMode">
     <strong>灵敏度</strong>
-    <div class="speed-options">
+    <div class="speed-options ws-switch">
       <button v-for="(name, id) in {fine:'精细', normal:'标准', brisk:'灵敏'}" :key="id"
         type="button" :id="'pose-' + id" :disabled="speedLocked" :aria-pressed="control.pose === id"
         @click="pick('pose', id)">{{ name }}</button>

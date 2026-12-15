@@ -1,5 +1,6 @@
 <script setup>
 import {computed, inject} from 'vue'
+const live = inject('live')
 const {choices, dialog, file, resultText, errorText, applying, operation, cancel, choose, submit} = inject('controls').shortcuts
 const draft = computed(() => operation.draft)
 const colors = [['r', '红', 25], ['g', '绿', 118], ['b', '蓝', 255]]
@@ -33,7 +34,7 @@ const colors = [['r', '红', 25], ['g', '绿', 118], ['b', '蓝', 255]]
   </section>
 </details>
 <Teleport defer to="#driver">
-  <dialog id="sdk-dialog" ref="dialog" :data-motion="draft?.moving" aria-labelledby="sdk-title" @cancel="cancel">
+  <dialog class="ws-modal" id="sdk-dialog" ref="dialog" :data-motion="draft?.moving" aria-labelledby="sdk-title" @cancel="cancel">
     <form v-if="draft" id="sdk-form" autocomplete="off" @submit.prevent="submit">
       <small id="sdk-method">Shift + {{ draft.key }} · {{ draft.method }}</small>
       <h2 id="sdk-title">{{ draft.label }}</h2>
@@ -64,6 +65,7 @@ const colors = [['r', '红', 25], ['g', '绿', 118], ['b', '蓝', 255]]
       </div>
       <p id="sdk-error" role="alert">{{ errorText }}</p>
       <div class="sdk-actions">
+        <button type="button" id="sdk-lock" v-if="live.panel.lease" @click="cancel();live.lock()">停止并锁定</button>
         <button type="button" id="sdk-cancel" autofocus @click="cancel">取消</button>
         <button type="submit" id="sdk-apply" :disabled="applying">{{ draft.moving ? '确认' + draft.label : '确认发送' }}</button>
       </div>

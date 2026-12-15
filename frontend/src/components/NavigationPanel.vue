@@ -4,7 +4,7 @@ import {sameBinding, loadPatrols, savePatrol} from '../services/patrolStore.js'
 
 const props=defineProps({
   grid:Boolean, binding:Object, points:{type:Array,default:()=>[]}, patrol:Boolean,
-  locked:Boolean, executing:Boolean, manual:Boolean, progress:Number, total:Number,
+  locked:Boolean, executing:Boolean, manual:Boolean, review:Boolean, progress:Number, total:Number,
   status:String, active:{type:Number,default:-1}, route:Object
 })
 const emit=defineEmits(['mode','apply','route','names'])
@@ -52,7 +52,7 @@ function update(patrol,places,cycles=1,at=0){
 function chooseRoute(id){
   if(locked.value)return
   const route=routes.value.find(r=>r.id===id)
-  if(!route)return note('该路线与当前地图版本或坐标系不匹配，请切换至保存路线时使用的场景和地图。',true)
+  if(!route)return note('路线与地图版本或坐标系不匹配，请切换至原地图。',true)
   const places=route.stops.map(s=>{
     const p=points.value.find(a=>a.id===s.pointId)
     return p?{...p,pointId:p.id,action:s.action}:null
@@ -66,7 +66,7 @@ function chooseRoute(id){
 function choosePoint(id,append=false){
   if(locked.value)return
   const p=points.value.find(a=>a.id===id)
-  if(!p)return note('该点与当前地图版本或坐标系不匹配，请切换地图。',true)
+  if(!p)return note('巡检点与地图版本或坐标系不匹配，请切换至原地图。',true)
   const list=props.patrol?[...props.points]:[]
   let at=props.patrol&&append?list.length:Math.max(0,index.value)
   const vacant=list.findIndex(place=>!complete(place))
@@ -165,14 +165,17 @@ const manage=()=>bench.open(bench.links.replay.replace('#library','#patrol/'+(pr
 </script>
 
 <template>
-  <aside class="navigationPanel" aria-label="导航任务">
+  <aside class="navigationPanel" :class="{activeTask:manual||executing}" aria-label="导航任务">
     <div class="navPanelTitle">
-      <strong>{{manual?'人工接管':executing?'任务执行':'任务设置'}}</strong>
+      <strong>{{review?'回放详情':manual?'人工接管':executing?'任务执行':'任务设置'}}</strong>
+      <button v-if="enabled&&!executing&&!manual&&!review" class="navText" @click="manage"
+        :title="points.length+' 个巡检点 · '+routes.length+' 条路线'">管理巡检</button>
       <slot name="status"><span role="status">{{status}}</span></slot>
     </div>
     <slot name="caption"/>
     <div v-show="manual" class="navManual"><slot name="manual"/></div>
-    <div v-show="!manual&&!executing" class="navSetup">
+    <div v-if="$slots.review" v-show="review"><slot name="review"/></div>
+    <div v-show="!manual&&!executing&&!review" class="navSetup">
       <div class="taskModes" role="group" aria-label="导航任务类型">
         <button :id="grid?'single':'singleMode'" :disabled="locked" :aria-pressed="!patrol" @click="emit('mode',false)">单点导航</button>
         <button :id="grid?'patrol':'patrolMode'" :disabled="locked" :aria-pressed="patrol" @click="emit('mode',true)">多点巡检</button>
@@ -180,7 +183,7 @@ const manage=()=>bench.open(bench.links.replay.replace('#library','#patrol/'+(pr
       <div v-if="enabled" class="navSaved">
         <div v-if="patrol" class="navField">
           <label for="savedRoute">巡检路线</label>
-          <select id="savedRoute" :disabled="locked" :value="routeId" @change="chooseRoute($event.target.value)">
+          <select id="savedRoute" :disabled="locked||!routes.length" :value="routeId" @change="chooseRoute($event.target.value)">
             <option value="" disabled>{{routes.length?'选择已存路线':'新路线'}}</option>
             <option v-for="r in routes" :key="r.id" :value="r.id">{{r.name}} · {{r.stops.length}} 站</option>
           </select>
@@ -192,7 +195,7 @@ const manage=()=>bench.open(bench.links.replay.replace('#library','#patrol/'+(pr
             <option value="" disabled>{{!points.length?'尚无已存点':patrol?'选择并添加到路线':'选择已存点'}}</option>
             <option v-for="p in points" :key="p.id" :value="p.id">{{p.name}}</option>
           </select>
-          <button class="navText" :disabled="locked||!complete(selected)" id="namePoint" @click="edit('point')">存点</button>
+          <button class="navText" :disabled="locked||!complete(selected)" id="namePoint" :aria-expanded="form==='point'" @click="edit('point')">保存点</button>
         </div>
       </div>
       <slot name="editor"/>
@@ -201,7 +204,7 @@ const manage=()=>bench.open(bench.links.replay.replace('#library','#patrol/'+(pr
         <select id="patrolLoops" :disabled="locked" v-model.number="loops">
           <option v-for="n in 8" :key="n" :value="n">{{n}} 圈</option>
         </select>
-        <button v-if="enabled" id="nameRoute" :disabled="locked||!valid" @click="edit('route')">保存路线</button>
+        <button v-if="enabled" id="nameRoute" :disabled="locked||!valid" :aria-expanded="form==='route'" @click="edit('route')">保存路线</button>
       </div>
       <form v-if="form&&enabled" class="patrolNaming" @submit.prevent="save(false)">
         <label v-if="patrol&&form==='point'" class="navField">保存站点
@@ -218,20 +221,20 @@ const manage=()=>bench.open(bench.links.replay.replace('#library','#patrol/'+(pr
           <button type="button" @click="form=''">取消</button>
         </div>
       </form>
-      <div v-if="enabled" class="navCatalog">
-        <span v-if="notice" role="status" :class="{navError:error}">{{notice}}</span>
-        <span v-else>{{points.length}} 个点 · {{routes.length}} 条路线</span>
+      <div v-if="enabled&&notice" class="navCatalog">
+        <span role="status" :class="{navError:error}">{{notice}}</span>
         <button v-if="error" class="navText" @click="refresh">刷新</button>
-        <button class="navText" @click="manage">管理巡检</button>
       </div>
     </div>
     <div v-if="executing&&!manual" class="navExecution">
-      <b>{{routeMatch?.name||route?.name||(patrol?'多点巡检':'单点导航')}}</b>
-      <div>已到达 {{progress||0}} / {{total}} 站</div>
-      <progress :max="total||1" :value="progress||0" aria-label="任务进度"></progress>
+      <div class="navSummary">
+        <b>{{routeMatch?.name||route?.name||(patrol?'多点巡检':'单点导航')}}</b>
+        <span v-if="patrol">已到达 {{progress||0}} / {{total}} 站</span>
+      </div>
+      <progress v-if="patrol" :max="total||1" :value="progress||0" aria-label="任务进度"></progress>
       <slot name="execution"/>
     </div>
-    <div v-show="!manual" class="navExecutionControls"><slot name="actions"/></div>
+    <div v-show="!manual&&!review" class="navExecutionControls"><slot name="actions"/></div>
     <details v-if="$slots.advanced" v-show="!manual" class="navAdvanced">
       <summary>高级设置</summary><slot name="advanced"/>
     </details>

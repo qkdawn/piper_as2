@@ -1,4 +1,4 @@
-:root{--ink:#10233f;--muted:#60728b;--edge:#dfe7f0;--brand:#245ace;--pad:18px;--side:330px;font:14px/1.5 "Segoe UI","Microsoft YaHei",sans-serif;color:var(--ink);background:#fff;font-variant-numeric:tabular-nums}
+:root{--ink:#1d2939;--muted:#526276;--edge:#dce3ec;--brand:#225bc5;--pad:18px;--side:330px;font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;color:var(--ink);background:#fff;font-variant-numeric:tabular-nums}
 *{box-sizing:border-box}
 body,h1,p{margin:0}
 button,input,select{font:inherit;color:inherit;min-width:0;background:#fff;border-radius:7px;border:1px solid #d4dfec;padding:6px 10px}
@@ -13,8 +13,12 @@ input[type=checkbox],input[type=range]{accent-color:var(--brand)}
 small,.meta,.caption,footer,.legend,.scrub{font-size:12px;color:var(--muted)}
 .spacer{flex:1}
 .simActions,.viewOptions,.recordTools,.bar,.legend,.caption,.fields,.meta,.action,.extras,footer,.scrub,.simStrip,.takeoverTask{display:flex;align-items:center;gap:8px}
-.simActions{gap:7px}
-.simActions button,.simModes :is(button,select){height:34px;font-size:13px}
+.simActions{gap:8px}
+#operateSession:has(button:not([hidden])){padding-right:12px;border-right:1px solid var(--edge);margin-right:4px}
+#operateSession:not(:has(button:not([hidden]))){display:none}
+:is(#operateSession,#taskSession) #power{border-color:var(--edge);color:var(--ink);background:white}
+:is(#operateSession,#taskSession) #power:hover:enabled{color:var(--danger,#b32630);background:#fff4f2}
+.simActions button,.simModes :is(button,select){height:32px;font-size:13px}
 #simPermission{font-size:13px;color:var(--muted);white-space:nowrap;display:inline-flex;align-items:center;gap:6px;margin-right:4px}
 #simPermission:before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
 #simPermission[data-granted=true]{color:#08715b}
@@ -52,19 +56,17 @@ canvas{display:block;width:100%;height:100%;touch-action:none;position:absolute;
 .sceneNotice button{margin-left:6px;padding:2px 7px;color:var(--brand)}
 #terrainReadout{left:16px;bottom:16px;pointer-events:none}
 #view:has(#map) #terrainReadout{color:#cfdef3;background:#0f223bcc}
-.stageBadge{position:absolute;left:16px;top:15px;display:flex;align-items:center;gap:12px;pointer-events:none;padding:8px 12px;border-radius:7px;color:var(--ink);background:#fffffff0;box-shadow:0 2px 7px #233c5814}
+.stageBadge{position:absolute;right:16px;top:14px;display:flex;align-items:center;gap:10px;pointer-events:none;padding:6px 10px;border-radius:7px;}
 .stageBadge b{font-weight:600}
-.stageBadge small{padding-left:10px;border-left:1px solid var(--edge)}
-#source{font-size:12px;color:var(--muted)}
+.stageBadge small{padding-left:10px;border-left:1px solid #ffffff44;color:inherit}
+#source{font-size:12px;color:inherit}
 #source:before{content:"";display:inline-block;border-radius:50%;width:7px;height:7px;margin-right:6px;background:#8b9db4}
 #source[data-live=true]:before{background:#0caf84}
-#mapTools{position:absolute;top:15px;right:15px;display:grid;background:#fffffff2;padding:3px;border-radius:8px;box-shadow:0 3px 12px #01163325}
-#mapTools button{padding:0;width:32px;height:34px;font-size:19px;color:#45617e;border:none;background:transparent;border-radius:5px}
-#mapTools button[aria-pressed=true],#mapTools button:hover:enabled{color:var(--brand);background:#dfebff}
-#mapTools #plus{border-top:1px solid var(--edge);border-radius:0}
-#layerMenu{position:absolute;top:15px;right:65px;z-index:2;background:#fff;border-radius:9px;box-shadow:0 6px 22px #08172d40;padding:10px 14px}
-#layerMenu label{display:flex;gap:7px;padding:5px 0;cursor:pointer;font-size:13px}
-.legend,.scrub{min-height:38px;padding:7px var(--pad);gap:15px;border-top:1px solid var(--edge);flex-wrap:wrap}
+.stage>.legend,.scrub{min-height:38px;padding:7px var(--pad);border-top:1px solid var(--edge);flex-wrap:wrap}
+.legend{gap:16px}
+#cursor{margin-left:auto;min-width:140px;text-align:right;white-space:nowrap}
+#navLegend{flex:1}
+#navLegend:empty{display:none}
 .legend span:not(.spacer){display:inline-flex;align-items:center;gap:6px}
 .legend span:not(.spacer):before{content:"";width:14px;height:3px;background:var(--key);border-radius:4px}
 .legend :is(.laser,.robot):before{width:8px!important;height:8px!important}
@@ -78,7 +80,7 @@ canvas{display:block;width:100%;height:100%;touch-action:none;position:absolute;
 #world{margin:0 16px;border-radius:8px}
 .bar,.caption,.meta,footer{justify-content:space-between}
 .bar{padding:0 16px;min-height:46px}
-.bar b{font-size:15px;font-weight:600}
+.bar b{font-size:16px;font-weight:600}
 #twinMode{margin-left:auto}
 #swapView,#closeFeedback{padding:5px;border:0;color:var(--muted)}
 .caption{padding:9px 16px 12px}
@@ -88,8 +90,6 @@ canvas{display:block;width:100%;height:100%;touch-action:none;position:absolute;
 #phase:is([data-phase=running],[data-phase=manual],[data-phase=arrived],[data-phase=ready]){background:#e2f7f0;color:#08715b}
 #phase:is([data-phase=blocked],[data-phase=error]){background:#fff0df;color:#aa450f}
 .form{padding:0 16px}
-#view:has(#map) .stageBadge{top:10px;padding:6px 10px}
-#view:has(#map) .stageBadge b{font-size:13px}
 .stickTools{display:flex;align-items:center;gap:4px;margin-right:auto}
 .stickTools button{padding:5px;border:0;color:var(--muted)}
 .stickTools button[aria-pressed=true]{background:#eaf1ff;color:var(--brand)}
@@ -104,11 +104,10 @@ canvas{display:block;width:100%;height:100%;touch-action:none;position:absolute;
 .takeoverTask button{color:var(--brand);border:0;background:transparent;padding:3px 0}
 #gait{color:var(--ink);padding:7px;font-size:13px}
 #device-controls .action button{flex:1;padding:7px 6px}
-.task .taskModes button{height:27px;padding:0 8px}
 .taskModes button[aria-pressed=true]:disabled{opacity:1}
 .patrolEditor,.patrolEditor button{font-size:12px}
 .patrolTools,#patrolList li{display:flex;align-items:center;gap:4px}
-.patrolTools{margin:1px 0 5px}
+.patrolTools{margin:0 0 4px}
 #patrolProgress{margin-right:auto;font-weight:600}
 .patrolEditor button{color:var(--muted);border:0;background:none;border-radius:5px;padding:4px 5px}
 #patrolExample{color:var(--brand)}
@@ -125,31 +124,34 @@ canvas{display:block;width:100%;height:100%;touch-action:none;position:absolute;
 #patrolList .remove-stop:enabled:hover,#patrolClear:enabled:hover{background:#fff1f2;color:#b72b39}
 #patrolList button:disabled{opacity:.3}
 .patrolEmpty{display:grid;place-items:center;height:68px;background:#f5f8fc;color:var(--muted);border-radius:6px}
-#navForm:has(.patrolEditor) .meta{margin:5px 0 10px}
-.fields label{font-size:12px;display:grid;gap:5px;color:var(--muted);width:78px}
+#navForm:has(.patrolEditor) .meta{margin:4px 0 0}
+.patrolEditor:has(.patrolEmpty)+.meta{display:none}
+.fields label{font-size:13px;display:grid;gap:5px;color:var(--muted);width:78px}
 .fields label:first-child{flex:1}
-.fields :is(input,select){width:100%;font-size:14px;color:var(--ink);padding:8px}
-.meta{margin:10px 0 14px}
-.action button{padding:9px}
+.fields :is(input,select){width:100%;font-size:13px;height:32px;color:var(--ink);padding:0 8px;min-width:0}
+.meta{margin:8px 0 0}
+.action button{padding:7px 10px}
+.navigationPanel .action button{flex:1;height:36px}
+.navigationPanel .action #cancel{flex:none}
 .primary{flex:1;background:var(--brand);border-color:var(--brand);color:#fff;font-weight:600}
 button.primary:hover:enabled{color:white;background:#174aba}
 .primary[data-pause=true]{background:#b55619;border-color:#b55619}
 #message{margin-top:9px;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
 #message[data-error=true]{color:#ba4522}
-.extras{gap:4px;justify-content:space-between;margin-top:11px;padding-top:8px;border-top:1px solid var(--edge);flex-wrap:wrap}
-.extras :is(button,a){border:0;background:transparent;color:#415e82;padding:4px 3px;font-size:12px;height:28px}
+.extras{gap:4px;justify-content:space-between;margin-top:8px;padding-top:8px;border-top:1px solid var(--edge);flex-wrap:wrap}
+.extras :is(button,a){border:0;background:transparent;color:var(--muted);padding:4px 3px;font-size:12px;height:28px}
 .extras a{display:inline-flex;align-items:center;gap:4px}
 .extras a:hover{color:var(--brand)}
 #experiment svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.6}
 .extras #clear{color:#b04c13;flex-basis:100%}
-.simStrip{grid-row:3;padding:0 var(--pad);min-height:42px;border-top:1px solid var(--edge)}
-#showFeedback{margin-left:auto;border:none;padding:6px;color:var(--brand)}
+.simStrip{grid-row:3;padding:0 var(--pad);min-height:44px;border-top:1px solid var(--edge)}
+#showFeedback{margin-left:auto;border:none;padding:6px;color:var(--muted)}
 #metrics{border:0;flex:1;display:grid;grid-template-columns:repeat(6,1fr);padding:10px 0}
 #metrics div{display:flex;gap:8px;align-items:baseline;justify-content:center;white-space:nowrap}
 #metrics div+div{border-left:1px solid var(--edge)}
 #metrics strong{font-weight:600;font-size:15px}
 #metrics:not([hidden])+#resolution{display:none}
-.feedback{position:absolute;top:112px;left:var(--pad);z-index:4;max-height:55%;overflow:auto;width:min(460px,100% - var(--side) - 2 * var(--pad));border:1px solid var(--edge);border-radius:10px;background:white;padding:0 16px 14px;box-shadow:0 10px 35px #13284426}
+.feedback{position:absolute;bottom:52px;right:var(--pad);z-index:4;max-height:55%;overflow:auto;width:min(460px,100% - var(--side) - 2 * var(--pad));border:1px solid var(--edge);border-radius:10px;background:white;padding:0 16px 14px;box-shadow:0 10px 35px #13284426}
 .feedback .bar{padding:0}
 #angles{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:13px 0;font-size:13px;border-top:1px solid var(--edge)}
 #angles span{color:var(--muted)}
@@ -160,29 +162,19 @@ button.primary:hover:enabled{color:white;background:#174aba}
 /* The capture inspector owns the right column. Both canvases stay mounted
    when moving the secondary view in or out of the scene. */
 .simDesk[data-task=capture]{--side:clamp(326px,26vw,390px)}
-#surveyTools,#surveyInset .twin{position:absolute;z-index:1}
-#surveyTools,#surveyInset .twin,#surveyTools:not([hidden])~:is(.stageBadge,#layerMenu){
+#surveyTools{display:contents}
+#surveyInset .twin{position:absolute;z-index:1}
+#surveyInset .twin,.stageBadge{
   color:white;background:#13253ceb;border:1px solid #ffffff30;box-shadow:0 2px 6px #08162638;border-radius:10px
 }
-#surveyTools{top:14px;left:16px;padding:4px}
-#surveyTools .viewOptions{gap:3px}
-#surveyTools :is(select,button){height:30px;padding:0 9px;border:0;background:transparent;color:white;font-size:13px;line-height:1.3}
-#surveyTools .ws-switch{padding:0;background:transparent}
-#surveyTools #lens{width:92px;color-scheme:dark}
-#surveyTools :is(button,select):hover,#surveyTools [aria-expanded=true]{background:#ffffff22}
-#surveyTools button[aria-pressed=true]{background:#f5f9ff;color:#194caa;font-weight:600}
-#surveyTools:not([hidden])~.stageBadge{top:15px;left:auto;right:16px}
-#surveyTools:not([hidden])~.stageBadge :is(#source,small){color:white;border-color:#ffffff44}
-#surveyTools:not([hidden])~:is(#mapTools,#layerMenu){top:62px}
-#surveyTools:not([hidden])~#layerMenu{left:69px;right:auto}
-#surveyTools:not([hidden])~#layerMenu label:has(:disabled){opacity:.55;cursor:default}
+#surveyTools #lens{width:92px}
 #surveyTools:not([hidden])~#empty{background:#152b45c9;color:white;border-radius:8px;width:fit-content;margin:auto;padding:8px 12px}
 #surveyInset,#surveyAccess{display:contents}
 #surveyInset .twin{bottom:15px;right:16px;width:clamp(204px,24%,278px);height:clamp(160px,29%,232px);overflow:hidden}
 #surveyInset .bar{padding:0 7px 0 11px;min-height:32px}
 #surveyInset .bar b{font-size:12px}
 #surveyInset #world{margin:0 4px;border-radius:6px;background:#101f34}
-#surveyInset .caption{padding:5px 10px;font-size:11px}
+#surveyInset .caption{padding:5px 10px;font-size:12px}
 #surveyInset :is(#swapView,.caption,#twinMode){color:#cfdded}
 #surveyInset #swapView{background:transparent}
 #surveyInset #swapView:hover{background:#ffffff22;color:white}
@@ -190,7 +182,7 @@ button.primary:hover:enabled{color:white;background:#174aba}
 .surveySettings :is(a,#recent,#useSurveyMap){display:inline-flex;align-items:center;padding:2px 0;border:0;color:var(--brand);background:transparent;font-size:12px;text-decoration:none}
 .surveySettings :is(a:hover,button:enabled:hover){filter:brightness(.94)}
 .surveySettings :is(.recordTools,.viewOptions){margin:0;flex:1}
-.surveySettings :is(button,select){height:34px;font-size:13px;line-height:1.35;padding:5px 9px}
+.surveySettings :is(button,select){height:32px;font-size:13px;line-height:1.35;padding:5px 9px}
 .surveySettings :is(#launch,.viewOptions button,select,#surveyMap button){flex:1}
 .surveySettings #launch{width:100%}
 .surveySettings #capture:enabled:not(.on){color:var(--brand);background:#eff5ff;border-color:#dbe7ff}
@@ -224,9 +216,7 @@ button.primary:hover:enabled{color:white;background:#174aba}
 @container lab (max-width:840px){
   #surveyTools:not([hidden])~.stageBadge{top:auto;bottom:10px;left:9px;right:auto}
   #surveyTools:not([hidden])~#terrainReadout{bottom:54px;left:9px}
-  #surveyTools{left:9px}
   #surveyTools #lens{width:80px}
-  #surveyTools :is(button,select){padding:0 6px}
   #survey{grid-template-columns:repeat(3,1fr);row-gap:6px}
   #survey span:nth-child(4){border:0}
 }
@@ -239,7 +229,6 @@ button.primary:hover:enabled{color:white;background:#174aba}
 
 @container lab (max-width:1160px){
   #metrics div{flex-direction:column;align-items:center;gap:1px}
-  .feedback{top:115px}
   .legend{gap:10px}
   #cursor{display:none}
 }
@@ -254,7 +243,7 @@ button.primary:hover:enabled{color:white;background:#174aba}
   .scrub :is(button,select){padding:5px}
   #position{font-size:11px}
 }
-@media(max-height:760px) and (min-width:701px){
+@media(max-height:810px) and (min-width:701px){
   .twin{flex-basis:174px}
   .bar{min-height:39px}
   .caption{padding-block:6px}
@@ -280,10 +269,6 @@ button.primary:hover:enabled{color:white;background:#174aba}
   .simStrip{flex-wrap:wrap;padding-block:5px}
   #metrics{grid-template-columns:repeat(3,1fr);row-gap:10px;flex-basis:100%}
   #metrics div:nth-child(4){border:none}
-  .stageBadge{left:9px;top:9px;padding:6px 9px;font-size:12px}
-  #mapTools{top:9px;right:9px}
-  #mapTools button{height:30px;width:30px}
-  #layerMenu{top:9px;right:52px}
   .scrub{flex-wrap:wrap}
   .scrub #seek{order:5;flex-basis:100%}
   #leave{margin-left:auto}
@@ -313,27 +298,39 @@ button.primary:hover:enabled{color:white;background:#174aba}
 
 /* Match the capture canvas and the grid rehearsal panel. */
 .simDesk[data-task=nav]{--side:clamp(336px,26vw,390px)}
-.simDesk[data-task=nav] .simStrip{justify-content:space-between}
+.simDesk[data-task=nav] .simStrip{gap:20px;justify-content:space-between}
 .simDesk[data-task=nav] #mapTools{z-index:1}
-.navigationPanel #taskSession,.navigationPanel #taskArchive .recordTools,.advancedLayers,.taskResult{
+.navigationPanel.activeTask #taskSession{order:1;padding-top:10px;border-top:1px solid var(--edge)}
+.navigationPanel .navAdvanced{order:2}
+.executionStats{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:12px 0;border-top:1px solid var(--edge)}
+.executionStats strong{display:block;font-size:18px;font-weight:600}
+#navSticks:empty{display:none}
+.navigationPanel #taskSession,.recordTools,.advancedLayers,.taskResult{
   display:flex;align-items:center;gap:8px;flex-wrap:wrap
 }
 .navigationPanel #taskSession:not(:has(button:not([hidden]))),.navigationPanel #navNotice:not(:has(#message:not([hidden]))){display:none}
 .navigationPanel #taskSession .viewOptions{display:contents}
-.navigationPanel #taskSession button{flex:1;padding:5px;font-size:12px}
+.navigationPanel #taskSession button{flex:1;padding:5px 6px;font-size:13px;height:32px}
 .navigationPanel #taskSession button svg{width:13px}
 .navigationPanel #navNotice #message{margin:0;padding:8px 10px;border-radius:7px;background:#f3f6fa}
 .navigationPanel .action{margin-top:0}
-.navigationPanel #navForm .meta{margin-top:8px}
-.navigationPanel .dwellSetting{display:block;margin-top:7px}
-.navigationPanel #taskArchive .recordTools{padding-top:9px;border-top:1px solid var(--edge);gap:6px}
-.navigationPanel #taskArchive :is(select,button){height:30px;padding:0 7px;font-size:12px}
-.navigationPanel #taskArchive select{flex:1}
-.navigationPanel #taskArchive #recent svg{display:none}
+#operateRecord:not(:empty){margin-top:12px}
+:is(#taskArchive,#operateRecord) .recordTools{padding-top:10px;border-top:1px solid var(--edge);gap:6px;flex-wrap:nowrap}
+:is(#taskArchive,#operateRecord) :is(select,button){height:32px;padding:0 7px;font-size:13px}
+:is(#taskArchive,#operateRecord) select{flex:1;min-width:98px}
+:is(#taskArchive,#operateRecord) #capture{width:139px;font-variant-numeric:tabular-nums}
+:is(#taskArchive,#operateRecord) #recent{width:32px;flex:none}
+:is(#taskArchive,#operateRecord) #recent span{display:none}
+:is(#taskArchive,#operateRecord) #recent svg{flex:none}
+.navReplay .meta{font-size:13px}
+.navReplay .meta span+span{color:var(--ink)}
+.navReplay #metrics{margin-top:14px;border-top:1px solid var(--edge)}
+#operateRecord:not(:empty)+.extras{border:0;padding-top:0}
+#navExtras:not(:has(a,button:not([hidden]))){display:none}
 .navigationPanel .extras{margin-top:0;padding-top:0;border:0}
-.navigationPanel #navMetrics #metrics{grid-template-columns:1fr 1fr;gap:8px}
-.navigationPanel #navMetrics #metrics div{border:none;justify-content:space-between}
-.navigationPanel #navMetrics #metrics strong{font-size:13px}
+.navigationPanel :is(#navMetrics,#replayMetrics) #metrics{grid-template-columns:1fr 1fr;gap:8px}
+.navigationPanel :is(#navMetrics,#replayMetrics) #metrics div{border:none;justify-content:space-between}
+.navigationPanel :is(#navMetrics,#replayMetrics) #metrics strong{font-size:13px}
 .navigationPanel .advancedLayers label{display:flex;align-items:center;font-size:12px}
 .navigationPanel .taskResult{justify-content:space-between;background:#f0f6ff;border-radius:7px;padding:9px}
 .navigationPanel .taskResult a{color:var(--brand)}
@@ -341,9 +338,13 @@ button.primary:hover:enabled{color:white;background:#174aba}
 .navigationPanel #device-controls{margin:0}
 #resumeSurvey{color:#2259ca}
 @media(max-width:1450px){
-  .platform-head:has(.navMapSelect) #simPermission{display:none}
-  .platform-head:has(.navMapSelect) .sceneChoice select{max-width:147px}
+  .platform-head:has(.navMapSelect) .simActions{gap:6px}
+  .platform-head:has(.navMapSelect) .sceneChoice select{max-width:152px}
 }
-#surveyInset #insetCamera{padding:3px 6px;font-size:11px;color:white;border:none;background:#ffffff17}
-#surveyInset #insetCamera[aria-pressed=true]{color:#1c4ca2;background:white}
+@media(max-width:1280px){
+  .platform-head:has(.navMapSelect) #simPermission:not([data-granted=true]){display:none}
+}
+#insetCamera{padding:3px 6px;font-size:12px}
+#surveyInset #insetCamera{color:white;border:none;background:#ffffff17}
+#insetCamera[aria-pressed=true]{color:#1c4ca2;background:white}
 .simModes .viewOptions :is(#flat,#space)[aria-pressed=true]{color:var(--brand);background:#eef4fc}

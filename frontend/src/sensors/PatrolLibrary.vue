@@ -113,12 +113,11 @@ watch([()=>item.id,()=>map.value?.id],async ([,id],_,onCleanup)=>{
         <dt>{{trace?'记录时间':'修改时间'}}</dt><dd>{{stamp((!trace&&item.updated)||item.created)}}</dd>
       </dl>
       <p v-if="mapFailed||!map" role="status">缺少可用的同版本栅格，仅显示地图坐标。</p>
-      <a v-if="link&&!invalid" :href="link" class="dcPrimary" id="openPatrol" @click="scene&&(bench.requestedScene=item.binding.id)">在{{scene?'仿真':''}}导航中打开</a>
-      <p v-if="link&&scene">地图版本匹配后可加载，需手动开始任务。</p>
+      <a v-if="link&&!invalid" :href="link" class="dcPrimary" id="openPatrol" title="核对地图版本后加载，需手动启动任务" @click="scene&&(bench.requestedScene=item.binding.id)">在{{scene?'仿真':''}}导航中打开</a>
       <template v-if="item.type==='route'&&!invalid">
         <h3>巡检顺序</h3>
         <button v-for="(stop,i) in stations" :key="i" class="reference" @click="emit('select',stop.id)">
-          <span>{{i+1}}　{{stop.name}}</span><small>{{stationActions[stop.action]}}</small><SvgIcon name="next" :size="13"/>
+          <span :title="stop.name">{{i+1}}　{{stop.name}}</span><small>{{stationActions[stop.action]}}</small><SvgIcon name="next" :size="13"/>
         </button>
       </template>
       <template v-if="others.length">
@@ -134,19 +133,17 @@ watch([()=>item.id,()=>map.value?.id],async ([,id],_,onCleanup)=>{
 </template>
 
 <style scoped>
-#patrolDesk{height:calc(100dvh - var(--bench-top,58px));min-height:400px;display:grid;grid-template-columns:minmax(0,1fr) clamp(310px,26vw,398px);background:white;color:var(--ink)}
+#patrolDesk{min-height:400px}
 .waiting{display:grid;place-items:center;background:#12253b;color:#bdcde2}
-aside{padding:16px var(--pad);overflow:auto;border-left:1px solid var(--edge)}
 .ws-heading{gap:6px}
 h2{flex:1;font-size:16px}
 h3{margin:18px 0 6px;font-size:14px}
-dl{display:grid;grid-template-columns:auto 1fr;gap:9px 12px;padding-top:14px;margin:14px 0;border-top:1px solid var(--edge);font-size:13px}
-dd{overflow-wrap:anywhere;margin:0;text-align:right}
 p,small{color:var(--muted);font-size:12px}
 p{margin:10px 0;overflow-wrap:anywhere}
 .outcome strong{font-size:22px}
 .outcome{display:flex;align-items:center;justify-content:space-between;margin-top:12px;font-size:13px}
-#openPatrol{display:block;padding:9px;text-align:center}
+#openPatrol{display:block;padding:7px;text-align:center;margin-top:16px;font-size:13px}
 .reference{display:flex;align-items:center;gap:8px;padding:9px 0;background:white;border:0;border-radius:0;border-bottom:1px solid #edf1f6;color:var(--brand);width:100%}
+.reference:hover{background:#f5f8fc}
 .reference span{flex:1;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 </style>

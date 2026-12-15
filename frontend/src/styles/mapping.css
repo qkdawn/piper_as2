@@ -7,7 +7,6 @@ body.platform.mapping .workspace>.main{padding:0;max-width:none}
 #backMap,.map-pair a{margin-left:auto}
 #dimensions{position:absolute;top:16px;right:18px;background:#e5ebf4f5;box-shadow:0 2px 7px #233c5814}
 #mapCloud:has(.cloudViews)~#dimensions{top:auto;bottom:145px}
-#mapDesk #dimensions button{height:30px}
 #mapSize{margin-left:auto}
 
 #mapViewport{position:relative;overflow:hidden;background:#eff4fa}
@@ -17,24 +16,24 @@ body.platform.mapping .workspace>.main{padding:0;max-width:none}
 .map-caption b{white-space:nowrap;text-overflow:ellipsis;overflow:hidden;font-size:14px;font-weight:600}
 .map-caption span{color:var(--muted);font-size:12px;white-space:nowrap}
 #mapCloud:has(.cloudViews)~.map-caption{max-width:calc(100% - 138px)}
-#mapEmpty{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);color:#506988;background:#ffffffed;padding:9px 16px;box-shadow:0 2px 7px #233c580e;border-radius:7px;text-align:center;pointer-events:none}
+#mapEmpty{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;color:#455a72;background:#f5f8fcad;pointer-events:none}
+#mapEmpty svg{color:#76899e}
+.three #mapEmpty{color:#c4d4e7;background:#101e32cc}
+.three #mapEmpty svg{color:#94aac2}
 #mapScale{position:absolute;bottom:17px;left:18px;background:#ffffffd9;border-radius:6px;padding:6px 12px 10px;color:#324963;font-size:12px;text-align:center;pointer-events:none}
 #mapScale:after{content:'';display:block;height:5px;border:solid #47617e;border-width:0 1.5px 1.5px;width:var(--scale)}
-#mapEmpty:empty,#mapScale:empty,#mapMessage:empty,.map-caption:has(b:empty){display:none}
+#mapScale:empty,#mapMessage:empty,.map-caption:has(b:empty){display:none}
 #mapSide{border-left:1px solid var(--edge);padding:0;min-width:0;overflow:auto;scrollbar-width:thin}
 #mapSide .mapSettings{padding:16px var(--pad) 0}
 #mapSide .mapSettings>.ws-heading{margin-bottom:12px}
 #mapSide .map-field{display:flex;align-items:center;gap:10px;margin-top:12px}
 #mapSide .mapSettings .map-field label,#mapSide .mapSettings .sourceField label{margin:0;white-space:nowrap}
 #mapSide .map-field label{width:70px;flex:none}
-#mapSide .map-field :is(input,select){flex:1;height:34px;font-size:13px}
+#mapSide .map-field :is(input,select){flex:1;min-width:0;height:32px;font-size:13px}
 #mapSide .map-field input#mapName{width:0}
 #mapSide :is(.mapSettings,.map-field){min-width:0}
-#mapSide .captureMotion label{display:flex;align-items:center;gap:6px;margin:8px 0 0}
-#mapSide .captureMotion .ws-heading{margin-bottom:0}
-#mapSide .captureMotion input{margin:0}
 #mapProgress{display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px}
-#mapProgress b{font-weight:550;color:var(--ink);margin-left:3px}
+#mapProgress b{display:inline-block;min-width:5em;font-weight:550;color:var(--ink);margin-left:3px}
 #mapProgress progress{width:clamp(75px,11vw,200px);accent-color:var(--brand)}
 #mapViewport>#captureStage{position:absolute;inset:0;z-index:1}
 #mapViewport:has(>#captureStage)>:not(#captureStage){visibility:hidden}
@@ -54,11 +53,11 @@ body.platform.mapping .workspace>.main{padding:0;max-width:none}
   #mapDesk.wired .mapSettings label.map-auto{margin:8px 0 4px}
   #mapDesk.wired .map-field :is(input,select){height:30px}
 }
-#mapSide .mapSettings label{display:block;color:var(--muted);font-size:13px;margin:14px 0 6px}
-#mapSide .mapSettings > div > :is(select,input:not([type=checkbox])){display:block;width:100%;font-size:14px;min-width:0;height:38px;border-radius:7px}
+#mapSide .mapSettings label{display:block;color:var(--muted);font-size:13px;margin:12px 0 6px}
+#mapSide .mapSettings > div > :is(select,input:not([type=checkbox])){display:block;width:100%;font-size:13px;min-width:0;height:32px;border-radius:7px;text-overflow:ellipsis}
 #mapDesk input:not([type=checkbox]){cursor:text}
 #mapSide .mapSettings label.map-auto{display:flex;align-items:center;gap:6px;color:var(--ink);line-height:1.45}
-#mapAuto{accent-color:var(--brand);margin:0}
+#mapSide input[type=checkbox]{width:15px;height:15px;accent-color:var(--brand);margin:0}
 #mapDesk button,#mapDesk input,#mapDesk select{font-family:inherit}
 #mapSteps{display:flex;align-items:center;list-style:none;margin:0;gap:4px;padding:0;font-size:12px;color:var(--muted)}
 #mapSteps li{display:flex;align-items:center;white-space:nowrap}
@@ -68,7 +67,9 @@ body.platform.mapping .workspace>.main{padding:0;max-width:none}
 #onboardInfo{line-height:1.6}
 .map-pair{font-size:12px;color:var(--muted);margin:9px 0 0;flex-wrap:wrap}
 .map-pair a{color:var(--brand);white-space:nowrap}
-#taskState{font-size:12px;background:#eaf1fb;color:#275bc7;border-radius:5px;padding:3px 8px}
+#taskState{font-size:13px;color:var(--muted);font-weight:500}
+#taskState:is([data-phase=saved],[data-phase=recorded]){color:#087358}
+#taskState[data-phase=error]{color:#ad4217}
 #taskState:empty{display:none}
 #mapResults{display:grid;grid-template-columns:1fr auto;align-items:center;gap:10px;font-size:13px;margin:16px 0 0;border-top:1px solid var(--edge);padding:13px 0 0}
 #mapResults dd{margin:0;text-align:right}
@@ -78,7 +79,7 @@ body.platform.mapping .workspace>.main{padding:0;max-width:none}
 #mapStats>div{display:flex;align-items:center;gap:7px;min-height:34px;font-size:13px;color:var(--muted)}
 #mapStats svg{flex:none}
 #mapStats b{margin-left:auto;max-width:57%;font-size:13px;font-weight:550;color:var(--ink);overflow-wrap:anywhere;text-align:right;font-variant-numeric:tabular-nums}
-#mapMessage{font-size:13px;color:#a35a12;margin:12px 0;line-height:1.65;overflow-wrap:anywhere}
+#mapMessage{font-size:13px;color:#93430c;margin:12px 0;padding:8px 10px;border-radius:7px;background:#fff5e7;line-height:1.5;overflow-wrap:anywhere}
 #mapActions{display:grid;gap:9px;position:sticky;bottom:-1px;background:#fff;padding:12px var(--pad) 15px;border-top:1px solid var(--edge);margin-top:auto}
 #mapActions:has(#mapSave:not([hidden])){grid-template-columns:1fr 1fr}
 #mapSide{padding-bottom:0;display:flex;flex-direction:column}
@@ -94,27 +95,28 @@ body.platform.mapping .workspace>.main{padding:0;max-width:none}
   #mapSide :is(select,input:not([type=checkbox])){height:34px}
   #mapStats{padding-top:7px;margin:12px 0 8px}
   #mapStats>div{min-height:29px}
-  #mapMessage{margin:0 0 8px}
+  #mapMessage{margin:8px 0}
 }
-#mapActions :is(button,a),#dropDialog button{display:flex;align-items:center;justify-content:center;font-weight:600;border:1px solid var(--edge);padding:8px 14px;border-radius:7px;color:#315276;min-height:40px}
+#mapActions :is(button,a),#dropDialog button{display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:550;border:1px solid var(--edge);padding:6px 12px;border-radius:7px;color:var(--ink);min-height:36px}
 #mapActions .map-primary{background:var(--brand);border-color:var(--brand);color:white}
 #mapActions .map-primary:hover:enabled{background:#174aba}
 #mapActions #mapEnd,#dropDialog button[value=drop]{border-color:#f1ccc8;color:#bc3731;background:#fff9f8}
-#mapActions a:hover{background:#ecf3ff}
-#mapBottom{border-top:1px solid var(--edge);font-size:12px;color:var(--muted);flex-wrap:wrap}
+#mapActions :is(a,button:not(.map-primary):enabled):hover{background:#ecf3ff}
+#mapBottom{border-top:1px solid var(--edge);font-size:13px;color:var(--muted);flex-wrap:wrap}
 #mapLegend{gap:16px}
 #mapLegend span:before{content:'';display:inline-block;width:10px;height:10px;background:#314c6b;border-radius:3px;margin-right:6px;vertical-align:middle}
 #mapLegend span:nth-child(2):before{background:#fff;border:1px solid #bfcddd}
 #mapLegend span:nth-child(3):before{background:#cdd9e6}
 #mapLegend span:nth-child(4):before{background:#2562d0;border-radius:2px;height:3px;width:13px}
 #mapDesk.three #mapLegend span:not(#trackKey),#mapDesk.three #mapScale{display:none}
-#dropDialog{width:340px;padding:22px}
+#dropDialog{width:340px;padding:20px}
+#dropTitle{font-size:16px;margin:0}
 #dropDialog form{display:flex;gap:10px;justify-content:flex-end;margin-top:24px}
 #mapDesk.planning{display:block;height:auto;min-height:calc(100dvh - var(--bench-top,58px));background:#f3f6fa}
 #mapDesk.planning>:is(#mapSide,#mapViewport,#mapBottom){display:none}
 #mapPlanner{--planner-height:calc(100dvh - var(--bench-top,58px));padding:0}
-.mapChooser{margin:clamp(28px,8vh,80px) auto 0;width:min(580px,90%);padding-bottom:40px}
-.mapChooser h2{margin:0 0 18px;font-size:18px}
+.mapChooser{margin:clamp(28px,8vh,80px) auto 0;width:min(540px,90%);padding:24px}
+.mapChooser h2{margin:0;font-size:16px}
 .mapChooser p{color:#935215}
 #mapDesk .mapChooser button{display:flex;align-items:center;gap:12px;width:100%;padding:14px;background:white;border:1px solid var(--edge);box-shadow:none;border-radius:9px;color:var(--brand);margin-bottom:8px}
 #mapDesk .mapChooser button:hover{border-color:#9ab6ea}
