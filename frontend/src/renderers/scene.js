@@ -1,4 +1,5 @@
 import * as T from 'three'
+import {previewLayout,exteriorView,interiorView,eyeBlocked} from './previewView.js'
 
 export function dragView(surface, move, zoom, hover) {
   let last
@@ -148,13 +149,14 @@ export function pointLayer(scene,size,heightColor){
 }
 
 export function lidar(host,{cumulative=false}={}){
-  const {dom,scene,camera,draw,onResize,dispose}=stage(host,{bg:0x101d2f})
-  groundGrid(scene,24,24,0x446281,0x233950,-.31)
-  scene.add(new T.AxesHelper(.45))
+  const {dom,scene,camera,renderer,draw,onResize,dispose}=stage(host,{bg:0x101d2f})
+  const grid=groundGrid(scene,24,24,0x446281,0x233950,-.31)
+  const axes=new T.AxesHelper(.45)
+  scene.add(axes)
   const points=pointLayer(scene,cumulative?1.45:2.2,(c,z)=>c.setHSL(.63-.6*T.MathUtils.clamp((z+.45)/2.1,0,1),.94,.55))
   const focus=new T.Vector3()
   const bounds=cumulative?new T.Box3():null
-  let autoFit=cumulative
+  let autoFit=cumulative,inside=false,layout,cutMode='auto'
   if(cumulative){
     const manual=()=>{autoFit=false}
     dom.addEventListener('pointerdown',manual)
@@ -162,40 +164,88 @@ export function lidar(host,{cumulative=false}={}){
   }
   const controls=orbit(dom,view,{home:[-1.08,.58,4.2],tilt:[-1.5,1.55],range:[.4,95],
     pan(dx,dy){
+      if(inside)return
       const k=controls.radius/dom.clientHeight
       focus.addScaledVector(new T.Vector3().setFromMatrixColumn(camera.matrix,0),-k*dx)
       focus.addScaledVector(new T.Vector3().setFromMatrixColumn(camera.matrix,1),k*dy)
     }
   })
   function view(){
-    camera.position.copy(controls.offset()).add(focus)
-    camera.lookAt(focus)
+    grid.visible=axes.visible=!inside
+    if(inside){
+      camera.near=.12
+      controls.radius=T.MathUtils.clamp(controls.radius,1,7.2)
+      camera.fov=T.MathUtils.radToDeg(2*Math.atan(controls.radius/5.5))
+      camera.position.copy(focus)
+      camera.lookAt(controls.offset(1).add(focus))
+    }else{
+      camera.near=.02
+      camera.fov=48
+      camera.position.copy(controls.offset()).add(focus)
+      camera.lookAt(focus)
+    }
     draw()
   }
+  function clip(z){
+    renderer.clippingPlanes=z==null?[]:[new T.Plane(new T.Vector3(0,0,-1),z)]
+  }
+  function cutZ(){return cutMode==='auto'?layout?.cut??null:cutMode}
+  function frame(){
+    if(!autoFit||!layout)return view()
+    const aspect=dom.clientWidth/Math.max(1,dom.clientHeight)
+    const pose=exteriorView(layout,cutZ(),aspect)
+    focus.fromArray(pose.focus)
+    controls.reset(pose.orbit)
+  }
   function reset(){
-    if(bounds&&!bounds.isEmpty()){
-      autoFit=true
-      bounds.getCenter(focus)
-      const size=bounds.getSize(new T.Vector3())
-      const span=Math.max(size.x,size.y,size.z)/Math.min(1,camera.aspect)
-      controls.reset([-.94,.82,T.MathUtils.clamp(1.5*span,4.2,95)])
-    }else{focus.set(0,0,0);controls.reset()}
+    if(!cumulative){focus.set(0,0,0);controls.reset();return}
+    inside=false
+    autoFit=true
+    cutMode='auto'
+    clip(cutZ())
+    frame()
+  }
+  function enter(){
+    const pose=layout&&interiorView(layout)
+    if(!pose)return false
+    inside=true
+    autoFit=false
+    cutMode=null
+    clip(null)
+    focus.fromArray(pose.position)
+    controls.reset([pose.heading,-.18,4.8])
+    return true
   }
   dom.oncontextmenu=e=>e.preventDefault()
-  onResize(view)
+  onResize(frame)
   points(null)
   view()
+  const viewer={zoom:controls.zoom,reset,dispose}
+  if(cumulative)return {
+    ...viewer,bounds,inside:enter,
+    get interior(){return inside},
+    get cutZ(){return cutZ()},
+    get autoCut(){return layout?.cut??null},
+    cut(z){cutMode=z;clip(cutZ());frame()},
+    paint({xyz,step=0,cameraInit}){
+      layout=previewLayout(xyz,step,cameraInit)
+      points(layout.xyz)
+      bounds.setFromArray(layout.xyz).expandByScalar(step/2)
+      grid.position.z=layout.lo[2]-.02
+      if(typeof cutMode==='number'&&(cutMode<=bounds.min.z||cutMode>=bounds.max.z))cutMode='auto'
+      clip(cutZ())
+      if(inside&&(!layout.cameraInit||eyeBlocked(layout,focus.toArray()))){
+        if(!enter())reset()
+        return
+      }
+      frame()
+    }
+  }
   return {
-    zoom:controls.zoom,
-    reset,
+    ...viewer,
     paint(data,cols,intensity){
       points(data,cols,intensity&&cols===4)
-      if(bounds&&data?.length&&cols===3){
-        bounds.setFromArray(data)
-        if(autoFit)return reset()
-      }
       draw()
-    },
-    dispose
+    }
   }
 }

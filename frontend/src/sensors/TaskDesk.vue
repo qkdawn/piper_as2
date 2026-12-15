@@ -10,7 +10,25 @@ import {collecting, useDevice} from '../stores/device.js'
 const device=useDevice()
 const motionInUse=ref(false)
 const pointCount=ref(0),stale=ref(false)
+const view=shallowReactive({min:0,max:0,cut:null,roof:false,inside:false,blocked:false})
 let scene
+function syncView(){
+  view.min=Math.floor(scene.bounds.min.z*10)/10
+  view.max=Math.ceil(scene.bounds.max.z*10)/10
+  view.cut=scene.cutZ
+  view.roof=scene.autoCut!==null
+  view.inside=scene.interior
+}
+function cut(z){
+  scene.cut(typeof z==='number'&&z>=view.max?null:z)
+  syncView()
+}
+function changeView(inside){
+  view.blocked=false
+  if(inside)view.blocked=!scene.inside()
+  else scene.reset()
+  syncView()
+}
 const standalone=location.pathname!=='/sensors/'
 const labels={offline:'未连接',idle:'就绪',starting:'正在启动',recording:'采集中',closing:'正在封包',
   processing:'FAST-LIO 建图中',ready:'等待同步',syncing:'同步中',retry:'同步暂停',synced:'已同步',failed:'采集异常'}
@@ -72,12 +90,14 @@ const host=useTemplateRef('previewHost')
 watch(host,(element,_,cleanup)=>{
   if(!element)return
   scene=lidar(element,{cumulative:true})
+  view.blocked=false
   const stop=watch(()=>ui.task.preview,(encoded,_,invalidate)=>{
     const xyz=previewPoints(encoded)
     if(!xyz){stale.value=true;return}
     pointCount.value=xyz.length/3
     stale.value=false
-    scene.paint(xyz,3,false)
+    scene.paint({xyz,cameraInit:encoded.startsWith('pcl:')})
+    syncView()
     const timer=setTimeout(()=>stale.value=true,6500)
     invalidate(()=>clearTimeout(timer))
   },{immediate:true})
@@ -95,7 +115,17 @@ watch(host,(element,_,cleanup)=>{
     <div class="cloudBar">
       <strong>累计重建点云</strong>
       <span v-if="pointCount">{{ task.phase!=='recording'?'最后一次预览':stale?'等待更新':'回传中' }} · {{ pointCount.toLocaleString() }} 点</span>
-      <button v-if="pointCount" @click="scene.reset()">重置视角</button>
+      <div v-if="pointCount" class="cloudViews">
+        <button v-if="task.preview?.startsWith('pcl:')" :title="view.inside?'返回地图全景':'从空旷处观察，拖动环视，滚轮缩放'" @click="changeView(!view.inside)">{{ view.inside?'外部视角':'内部视角' }}</button>
+        <button title="恢复默认取景和自动去顶" @click="changeView(false)">重置视角</button>
+      </div>
+      <span v-if="view.blocked" class="cloudNotice" role="status">暂未找到足够的内部空间，已保留当前视角</span>
+    </div>
+    <div v-if="pointCount&&view.max-view.min>.2" class="cloudCut">
+      <button v-if="view.roof" :title="view.cut===null?'根据地图高度隐藏顶层':'取消剖切，显示包括顶层在内的全部点云'" @click="cut(view.cut===null?'auto':null)">{{ view.cut===null?'自动去顶':'显示全部' }}</button>
+      <span v-else>高度剖切</span>
+      <input type="range" aria-label="高度剖切" :min="view.min" :max="view.max" step="0.1" :value="view.cut??view.max" @input="cut($event.target.valueAsNumber)">
+      <output>{{ view.cut===null?'全部':view.cut.toFixed(1)+' m' }}</output>
     </div>
     <div v-if="!pointCount" class="cloudIdle" role="status">
       {{ task.preview?'点云数据无效':task.phase==='recording'?'等待 Orin 回传首帧':task.phase==='synced'?'完整地图已保存':active?phaseLabel:'开始采集后显示机载重建点云' }}
@@ -126,3 +156,16 @@ watch(host,(element,_,cleanup)=>{
   </aside>
 </section>
 </template>
+
+<style scoped>
+.cloudBar{flex-wrap:wrap}
+.cloudViews{display:flex;margin-left:auto;gap:8px}
+.cloudNotice{width:100%;text-align:right}
+.cloudCut{position:absolute;bottom:14px;display:flex;align-items:center;gap:10px;
+  padding:6px 12px;background:#13253ceb;border-radius:10px;font-size:13px;font-variant-numeric:tabular-nums}
+.cloudCut{right:16px}
+.cloudCut button{background:transparent;border:0;color:#8de3ff;padding:2px 0;font-size:inherit}
+.cloudCut button:hover{text-decoration:underline}
+.cloudCut input{width:clamp(85px,10vw,185px);accent-color:#53cdef}
+.cloudCut output{min-width:4.2em;text-align:right}
+</style>
