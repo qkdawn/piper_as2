@@ -1,6 +1,6 @@
 # AS2 EDU 机载采集和 FAST-LIO 回放
 
-2026-12-13 在机载 Orin Nano 上部署。Windows 使用已核对主机密钥的 `as2-edu` SSH 别名。机载端使用普通用户目录 `~/as2_platform`，权限 0700。没有开机启动项。原厂服务、默认路由、系统时钟和 ROS 登录环境保持原状。
+机载 Orin Nano 通过系统级 `as2-onboard.service` 以普通用户 `unitree` 开机待命，按任务启动采集和建图。工作目录为 `~/as2_platform`，权限 0700。Windows 使用已核对主机密钥的 `as2-edu` SSH 别名。机载 eth0 的 `as2-internal` 固定为 `192.168.123.18/24`，不接管默认路由。
 
 ## 使用
 
@@ -36,7 +36,9 @@ $tool = 'script/deploy-as2.py'
 & $python $tool build-lio
 ```
 
-`install` 仅上传允许列表中的脚本和配置，核对 SHA-256、语法，再切换 `current`。脚本更新重复执行 `install`，`rollback` 将脚本指针切回上一版。回滚不改变第三方构建产物、录包或系统。依赖现有 Foxy、PCL、Eigen、rosbag2、NumPy、colcon、宇树工作区和 CycloneDDS。Docker 服务在运行，普通用户无套接字权限，本次没有启用容器或授予额外权限。
+`install` 仅更新独立命令行工具，核对允许列表中的脚本和配置的 SHA-256、语法，再切换 `current`。`rollback` 只将该指针切回上一版。依赖现有 Foxy、PCL、Eigen、rosbag2、NumPy、colcon、宇树工作区和 CycloneDDS。
+
+工作台使用的常驻服务由 `& $python $tool install-slam` 单独更新，指向 `onboard-current`。仅在确认设备空闲后部署。运行 `& $python $tool verify-slam` 可检查固定地址、自启配置、主进程与持续心跳。现用 Orin 已移除 Docker 和旧 Zenoh 用户服务。录包与地图独立保存在 `recordings/` 和 `maps/`，更新服务不会替换这些目录。
 
 `stage-lio` 从 Windows 上的 Git 对象导出锁定的 [Hesai FAST-LIO ROS2](https://github.com/HesaiTechnology-Spatial-Perception/FAST_LIO_Hesai/tree/2783882405484c0c852eaffc3b07b26d1fff2556) 和 [ikd-Tree](https://github.com/hku-mars/ikd-Tree/tree/e2e3f4e9d3b95a9e66b1ba83dc98d4a05ed8a3c4)，包含原始许可声明。不会覆盖现有源码。根据本机 Foxy 环境调整 tf2_ros、PCL filters、Trigger 回调和隔离回放的订阅可靠性。单线程低优先级构建，限制编译进程虚拟地址空间。首次部署先手工上传同版本源码，之后补充了自动打包命令，已在电脑上验证归档生成。
 

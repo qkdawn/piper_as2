@@ -142,7 +142,7 @@ test "$(uname -m)" = aarch64
 test -f /opt/ros/foxy/setup.bash
 mkdir -p ~/as2_platform
 cd ~/as2_platform
-mkdir -p ros2_ws/src releases logs maps recordings config models docker
+mkdir -p ros2_ws/src releases logs maps recordings config models
 mkdir {release}
 """)
     paths = [ROOT/'onboard'/f for f in FILES]

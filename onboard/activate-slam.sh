@@ -12,13 +12,15 @@ bash env.sh slam-check
 systemd-analyze verify "$PWD/$unit"
 exec 8>"$root/logs/acquire.lock"
 flock -n 8 || { echo 'Acquisition in progress' >&2; exit 1; }
-if systemctl --user is-active --quiet as2-slam.service || systemctl --user is-enabled --quiet as2-slam.service; then
-    echo 'Disable the legacy user service before migration' >&2
-    exit 1
-fi
+for legacy in as2-slam.service as2-bridge.service as2-task-link.service; do
+    if systemctl --user is-active --quiet "$legacy" || systemctl --user is-enabled --quiet "$legacy"; then
+        echo "Disable the legacy user service $legacy before migration" >&2
+        exit 1
+    fi
+done
 # A legacy deployment must be retired explicitly before the first native install.
 if [[ -e $root/docker/slam-active ]]; then
-    echo 'Legacy deployment still registered. Check ownership, stop and archive it first.' >&2
+    echo 'Legacy deployment still registered. Verify ownership and retire it first.' >&2
     exit 1
 fi
 previous=
