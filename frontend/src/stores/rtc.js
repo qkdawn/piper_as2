@@ -7,7 +7,7 @@ export const useDiagnosticRtc = defineStore('diagnosticRtc', () => session('/dia
 
 function session(endpoint) {
   const current = shallowRef(null)
-  function connect(options = {}) {
+  function connect(options = {}, onDevices) {
     if (current.value) return Promise.reject(Error('请先断开当前连接'))
     return new Promise((resolve, reject) => {
       const pc = new RTCPeerConnection({iceServers: [], bundlePolicy: 'max-bundle'})
@@ -18,7 +18,13 @@ function session(endpoint) {
       const ws = new WebSocket(new URL(endpoint, location.href).href.replace(/^http/, 'ws'))
       const stream = new MediaStream()
       const listeners = new Map(), sdk = new Set()
-      const timer = setTimeout(() => close('设备握手超时'), 30000)
+      const remote = options.mode === 'STA-T'
+      let timer
+      function timeout(ms) {
+        clearTimeout(timer)
+        timer = setTimeout(() => close('连接超时，请重试'), ms)
+      }
+      timeout(remote ? 35000 : 30000)
       let heartbeat, last, ready = false, context, output, next = 0, warm = 0
       const playing = new Set()
       function stopAudio() {
@@ -85,13 +91,18 @@ function session(endpoint) {
         triggerRef(current)
       }
       ws.onerror = ws.onclose = channel.onerror = channel.onclose = fail
+      async function sendOffer(fields) {
+        await pc.setLocalDescription(await pc.createOffer())
+        if (pc.iceGatheringState !== 'complete') await new Promise(done => {
+          pc.onicegatheringstatechange = () => { if (pc.iceGatheringState === 'complete') done() }
+        })
+        if (current.value?.close === close) post({...fields, sdp:pc.localDescription.sdp})
+      }
       ws.onopen = async () => {
         try {
-          await pc.setLocalDescription(await pc.createOffer())
-          if (pc.iceGatheringState !== 'complete') await new Promise(done => {
-            pc.onicegatheringstatechange = () => { if (pc.iceGatheringState === 'complete') done() }
-          })
-          post({...options, sdp:pc.localDescription.sdp})
+          if (!remote) return await sendOffer(options)
+          post(options)
+          options.password = ''
         } catch (e) { fail(e) }
       }
       ws.onmessage = async event => {
@@ -99,6 +110,19 @@ function session(endpoint) {
           if (current.value?.close !== close) return
           const m = JSON.parse(event.data)
           if (m.error) return close(m.error)
+          if (remote && m.devices) {
+            timeout(120000)
+            onDevices(m.devices, serial => {
+              if (current.value?.close !== close) return
+              timeout(70000)
+              post({serial})
+            })
+            return
+          }
+          if (remote && m.iceServer) {
+            pc.setConfiguration({iceServers:[m.iceServer], bundlePolicy:'max-bundle'})
+            return await sendOffer({})
+          }
           if (m.answer) return await pc.setRemoteDescription(m.answer)
           if (m.response) return send({type:'validation', topic:'', data:m.response})
           if (m.connected) {

@@ -23,8 +23,11 @@ class BrowserChannel(WebRTCDataChannel):
 
 
 class BrowserConnection(RobotConnection):
-    def __init__(self, ip):
-        super().__init__(ip=ip, method="LocalSTA", robot="As2")
+    def __init__(self, ip, mode="STA-L", serial=None):
+        # The browser owns ICE. This SDK adapter only encodes messages and
+        # must never open a second cloud session or retain account credentials.
+        super().__init__(ip=ip, serial_number=serial, method="LocalAP" if mode == "AP" else "LocalSTA", robot="As2")
+        self.link_mode = mode
         self.source = self.remote = ""
         self._loop = runtime.background_loop()
         self._dc = BrowserChannel(self._send)

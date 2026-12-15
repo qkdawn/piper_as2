@@ -14,6 +14,60 @@ with webrtc_imports():
 
 
 class LocalConnectionTests(LoopbackCase):
+    @patch.object(browser_rtc, "send_sdp_to_local_peer")
+    def test_ap_handshake_selects_direct_offer(self, send):
+        sdp = "v=0\r\nm=application 9"
+        send.return_value = json.dumps({"sdp": sdp})
+        browser_rtc.answer(dict(sdp=sdp, target="192.168.12.1", mode="AP",
+                                source="192.168.12.2", key="a"*32))
+        self.assertEqual(send.call_args.args[0], "192.168.12.1")
+        self.assertEqual(json.loads(send.call_args.args[1])["id"], "abcd")
+        send.side_effect = browser_rtc.AesKeyRejectedError("abcdef01"*4)
+        with self.assertRaisesRegex(rtc.InputError, "AES") as error:
+            browser_rtc.answer(dict(sdp=sdp, target="192.168.12.1", mode="AP",
+                                    source="192.168.12.2", key="abcdef01"*4))
+        self.assertNotIn("abcdef01", str(error.exception))
+
+    def test_cloud_session_filters_devices_and_keeps_token_local(self):
+        from websockets.sync.client import connect
+        from as2_webrtc import remote
+        app = rtc.LocalServer(0, rtc.connection_routes())
+        app.session = rtc.Session()
+        app.diagnostics = rtc.Session(app.session.lock)
+        self.serve(app)
+        url = self.origin.replace("http:", "ws:") + "/rtc"
+        login = json.dumps(dict(mode="STA-T", region="cn", email="owner@example.org", password="fake"))
+        sdp = "v=0\r\nm=application 9"
+        turn = dict(realm="turn:example.org", user="turn-user", passwd="temporary")
+        with (patch.object(remote, "UnitreeCloud") as factory,
+              patch.object(remote, "rsa_load_public_key", return_value="pub"),
+              patch.object(remote, "fetch_turn_server_info", return_value=turn) as fetch,
+              patch.object(remote, "send_sdp_to_remote_peer", return_value=json.dumps({"sdp": sdp})) as send):
+            cloud = factory.return_value
+            cloud.region = "cn"
+            cloud.access_token = "private-token"
+            cloud.list_devices.return_value = [Mock(series="A2", sn="AS200001", alias="Test", online=True),
+                                               Mock(series="G1", sn="G1000001")]
+            for serial in ("G1000001", "AS200001"):
+                with connect(url, origin=self.origin, proxy=None) as ws:
+                    ws.send(login)
+                    self.assertEqual(json.loads(ws.recv(2)), {"devices":[dict(sn="AS200001", name="Test", online=True)]})
+                    ws.send(json.dumps({"serial":serial}))
+                    result = json.loads(ws.recv(2))
+                    if serial == "G1000001":
+                        self.assertIn("error", result)
+                        fetch.assert_not_called()
+                        continue
+                    self.assertEqual(result, {"iceServer":dict(urls=turn["realm"], username="turn-user", credential="temporary")})
+                    ws.send(json.dumps({"sdp":sdp}))
+                    answer = json.loads(ws.recv(2))
+                    self.assertNotIn("private-token", str(answer))
+                    self.assertEqual(answer["answer"]["sdp"], sdp)
+                    self.assertEqual(json.loads(send.call_args.args[1])["turnserver"], turn)
+                    ws.send('{"validated":true}')
+                    self.assertEqual(json.loads(ws.recv(2)), dict(connected=True, ip="", serial=serial, link_mode="STA-T"))
+            factory.assert_called_with(region="cn", device_type="As2")
+
     def test_control_ice_prefers_the_target_per_media_and_keeps_unmatched_candidates(self):
         from as2_webrtc.lan import prefer_address
         def section(host, other):
@@ -37,6 +91,7 @@ class LocalConnectionTests(LoopbackCase):
         ).replace("169.254.36.226", robot).replace("5000", "5001"))
         with patch.object(browser_rtc, "send_sdp_to_local_peer", return_value=json.dumps({"sdp":"v=0\r\n"+remote_sdp})) as send:
             reply = browser_rtc.answer(dict(sdp="v=0\r\n"+local_sdp, target=robot, source=local, key="a"*32))
+            self.assertEqual(json.loads(send.call_args.args[1])["id"], "STA_localNetwork")
             self.assertNotIn("169.254.", reply["answer"]["sdp"])
             self.assertNotIn("192.168.123.99", send.call_args.args[1])
             self.assertNotIn("a"*32, str(reply))

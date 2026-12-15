@@ -710,7 +710,7 @@ class LiveControl(Control):
             low = self._low_snapshot()
             if not low["fresh"] or low["paused"]:
                 low = {}
-            return dict(connected=True, ip=self.conn.ip,
+            return dict(connected=True, ip=self.conn.ip or self.conn.serial_number,
                         mode=sport["fsm_id"] if sport else None,
                         age_ms=round(age * 1000) if sport else None,
                         rpy_deg=(sport or {}).get("rpy_deg") or low.get("rpy_deg"),
@@ -742,10 +742,12 @@ class LiveControl(Control):
                           move_merged=self._move_merged)
             if isinstance(self.conn.source, str) and self.conn.source and self.conn.remote:
                 timing["ice_route"] = f"{self.conn.source} → {self.conn.remote}"
-                timing["ice_target_match"] = timing["ice_route"].endswith(" → " + self.conn.ip)
+                if self.conn.ip:
+                    timing["ice_target_match"] = timing["ice_route"].endswith(" → " + self.conn.ip)
             # The browser projects these checks. Every command rechecks the live state and permit.
             return self._payload_locked(
                 stop_only=bool(stop_only), connected=bool(self.conn.is_connected), ip=self.conn.ip,
+                link_mode=getattr(self.conn, "link_mode", "STA-L"), serial=getattr(self.conn, "serial_number", None),
                 can_enable=ready and not self._enable_error(state, check_sit),
                 can_steer=bool(mine and ready and not self.seat_only and self._can_walk_locked(state)),
                 escape=self._escape_locked(state, mine), check_sit=check_sit,
@@ -888,6 +890,8 @@ class LiveSession(Session):
                 raise ValueError("建图请求已过期")
             if not self.control or not self.conn or not self.conn.is_connected:
                 return dict(phase="offline", error="请先在真机控制页连接 AS2")
+            if getattr(self.conn, "link_mode", None) == "STA-T":
+                return dict(phase="offline", error="远程控制不提供本机局域网建图，请切换到局域网直连")
             if not wifi:
                 return dict(phase="offline", error="未检测到 Wi-Fi，请检查无线网络")
             if self.slam and self.slam.wifi != wifi:

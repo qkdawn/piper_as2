@@ -12,12 +12,15 @@ from browser_driver import BrowserConnection
 from local_http import loopback
 from pydantic import BaseModel, Field, FiniteFloat, TypeAdapter, ValidationError
 from starlette.websockets import WebSocket, WebSocketDisconnect
-from typing_extensions import NotRequired, TypedDict
+from typing_extensions import Literal, NotRequired, TypedDict
 from unitree_webrtc_connect.msgs.validation import WebRTCDataChannelValidaton
-from unitree_webrtc_connect.unitree_auth import send_sdp_to_local_peer
+from unitree_webrtc_connect.unitree_auth import (
+    AesKeyRejectedError, LocalSignalingPortError, RobotBusyError, send_sdp_to_local_peer,
+)
 
 
-class Offer(BaseModel, strict=True):
+class Offer(BaseModel, strict=True, extra="forbid"):
+    mode: Literal["STA-L", "AP"] = "STA-L"
     sdp: str
     target: str = Field(default_factory=lambda: local_device()[0])
     source: str = ""
@@ -42,11 +45,20 @@ def answer(data):
     key = request.key.strip() or key_for_ip(ip)
     if not re.fullmatch("[a-fA-F0-9]{32}", key):
         raise InputError("请输入 32 位十六进制密钥，或核对 .env 中的设备 IP 和密钥。")
-    offer = dict(id="STA_localNetwork", type="offer", token="", sdp=prefer_address(sdp, local_address(ip, source)))
-    reply = json.loads(send_sdp_to_local_peer(ip, json.dumps(offer), aes_128_key=key))
+    offer = dict(id="abcd" if request.mode == "AP" else "STA_localNetwork", type="offer", token="",
+                 sdp=prefer_address(sdp, local_address(ip, source)))
+    try:
+        reply = json.loads(send_sdp_to_local_peer(ip, json.dumps(offer), aes_128_key=key))
+    except LocalSignalingPortError:
+        hint = "请先连接 AS2 热点，并核对热点 IP" if request.mode == "AP" else "请检查局域网和设备地址"
+        raise InputError(f"无法访问 {ip}，{hint}") from None
+    except AesKeyRejectedError:
+        raise InputError("设备拒绝了 AES 密钥，请核对该台 AS2 的密钥") from None
+    except RobotBusyError:
+        raise InputError("已有其他客户端连接 AS2，请断开后重试") from None
     if not isinstance(reply, dict) or not str(reply.get("sdp")).startswith("v=0"):
         raise InputError("设备未接受 WebRTC 会话")
-    return dict(ip=ip, answer=dict(type="answer", sdp=prefer_address(reply["sdp"], ip)))
+    return dict(ip=ip, mode=request.mode, answer=dict(type="answer", sdp=prefer_address(reply["sdp"], ip)))
 
 
 class NetworkInfo(BaseModel):
@@ -139,10 +151,10 @@ def require_owner(session, owner):
         raise InputError("连接已取消")
 
 
-def attach(session, owner, ip):
+def attach(session, owner, offer):
     with session.lock:
         require_owner(session, owner)
-        conn = BrowserConnection(ip)
+        conn = BrowserConnection(offer["ip"], offer.get("mode", "STA-L"), offer.get("serial"))
         session.attach(conn)
         return conn
 
@@ -168,7 +180,14 @@ async def serve(ws: WebSocket, server, session):
     try:
         data = await asyncio.wait_for(ws.receive_json(), 10)
         require_owner(session, owner)
-        offer = await asyncio.to_thread(answer, data)
+        if isinstance(data, dict) and data.get("mode") == "STA-T":
+            if session is not server.session:
+                raise InputError("请在工作台顶部选择远程连接")
+            from as2_webrtc.remote import negotiate
+            offer = await negotiate(ws, data, lambda: require_owner(session, owner))
+        else:
+            offer = await asyncio.to_thread(answer, data)
+        del data
         require_owner(session, owner)
         await ws.send_json(offer)
         for _ in range(3):
@@ -184,8 +203,8 @@ async def serve(ws: WebSocket, server, session):
             await ws.send_json(dict(response=WebRTCDataChannelValidaton.encrypt_key(message.challenge)))
         else:
             raise InputError("设备验证失败")
-        conn = await asyncio.to_thread(attach, session, owner, offer["ip"])
-        await ws.send_json(dict(connected=True, ip=conn.ip))
+        conn = await asyncio.to_thread(attach, session, owner, offer)
+        await ws.send_json(dict(connected=True, ip=conn.ip, link_mode=conn.link_mode, serial=conn.serial_number))
         await relay(ws, conn, getattr(server, "sensor_port", None))
     finally:
         await asyncio.to_thread(release, session, owner)
