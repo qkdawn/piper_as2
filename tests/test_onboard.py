@@ -126,7 +126,7 @@ class OnboardTests(unittest.TestCase):
         mod = load('web/as2_slam.py')
         conn = Mock(is_connected=True, source='wifi')
         with patch.object(mod, 'Thread'):
-            session = mod.SlamSession(conn, 'wifi', lambda: True)
+            session = mod.SlamSession(conn, lambda: True)
         with self.assertRaisesRegex(ValueError, '暂停同步'):
             session.send('read/full-map/0')
         self.addCleanup(session.close)
@@ -234,8 +234,11 @@ class OnboardTests(unittest.TestCase):
         mod = load('web/as2_slam.py')
         conn = Mock(is_connected=True, source='wifi')
         with patch.object(mod, "Thread"):
-            session = mod.SlamSession(conn, "wifi", lambda: False)
+            session = mod.SlamSession(conn, lambda: False)
         self.addCleanup(session.close)
+        for state in (dict(phase="idle", nonce=1234567890123456), dict(phase="synced", nonce="0"*16)):
+            session.receive({"data": "AS2MAP " + json.dumps(state)})
+            self.assertEqual(session.action("status")["phase"], "offline")
         with self.assertRaises(ValueError):
             session.action("start")
         for phase, action, nonce in [("idle", "start", "0"*16), ("recording", "stop", "1"*16)]:
@@ -247,9 +250,13 @@ class OnboardTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 session.action(action)
         conn.source = "ethernet"
-        with self.assertRaisesRegex(ValueError, "Wi-Fi"):
-            session.send("read/test/0")
-        self.assertEqual(conn.publish.call_count, 2)
+        session.send("status")
+        conn.publish.assert_called_with("rt/uslam/client_command", "as2map/status")
+        with patch.object(mod, "monotonic", return_value=session.last[0] + 9):
+            self.assertEqual(session.action("status")["phase"], "offline")
+            with self.assertRaises(ValueError):
+                session.action("stop")
+        self.assertEqual(conn.publish.call_count, 3)
 
     def test_ros_node_releases_graph_on_failure(self):
         profile = load('onboard/profile_as2.py')

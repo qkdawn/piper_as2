@@ -53,7 +53,7 @@ class DashboardTest(LoopbackCase):
         self.request("/sensors/unknown", expected=404)
         self.request("/rtc", Origin="http://example.org", expected=403)
         self.request("/sensors/slam", {"action":"unknown"}, expected=409)
-        with patch("browser_rtc.network", return_value="wifi"):
+        with patch("browser_rtc.network", side_effect=AssertionError("status must not consult Wi-Fi")):
             result = self.request("/sensors/slam", {"action":"status"})
             self.assertEqual(result["phase"], "offline")
         self.assertFalse(self.sport.mock_calls)

@@ -123,8 +123,8 @@ class MapTransfer:
 class SlamSession:
     """One subscription per live connection, lazy until the acquisition page opens."""
 
-    def __init__(self, conn, wifi, motion_busy, folder=MAPS):
-        self.conn, self.wifi, self.motion_busy = conn, wifi, motion_busy
+    def __init__(self, conn, motion_busy, folder=MAPS):
+        self.conn, self.motion_busy = conn, motion_busy
         self.folder = folder
         self.issue = ""
         self.last = (0, {})
@@ -156,7 +156,9 @@ class SlamSession:
                 state = json.loads(text[7:])
             except ValueError:
                 return
-            if isinstance(state, dict) and re.fullmatch("[0-9a-f]{16}", str(state.get("nonce"))):
+            if (isinstance(state, dict) and isinstance(state.get("nonce"), str)
+                    and re.fullmatch("[0-9a-f]{16}", state["nonce"])
+                    and state.get("phase") in ("idle", "starting", "recording", "processing", "ready", "failed")):
                 self.last = monotonic(), state
                 if (pending := self.pending) and state.get("phase") != pending[0]:
                     self.pending = None
@@ -164,8 +166,6 @@ class SlamSession:
     def send(self, command, *, preview=False):
         if self.closed.is_set() or not self.conn or not self.conn.is_connected:
             raise ValueError("真机已断开")
-        if self.conn.source != self.wifi:
-            raise ValueError("请通过 Wi-Fi 连接真机后再同步")
         if command.startswith("read/") and not preview and self.motion_busy():
             raise ValueError("真机控制占用中，暂停同步")
         self.conn.publish("rt/uslam/client_command", "as2map/" + command)

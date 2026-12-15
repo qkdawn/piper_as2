@@ -27,7 +27,7 @@ PCD = (b"VERSION .7\nFIELDS x y z\nSIZE 4 4 4\nTYPE F F F\nCOUNT 1 1 1\n"
 
 class Orin(FakeAS2):
     phase = "idle"
-    source = "127.0.0.1"
+    source = ""  # Browser did not expose the selected ICE address.
 
     def publish(self, topic, packet):
         command = packet.removeprefix("as2map/")
@@ -75,14 +75,14 @@ class SensorPipeline(LoopbackCase):
     def test_orin_sync_and_verified_download(self):
         from as2_slam import SlamSession
         with TemporaryDirectory() as folder, patch.dict(os.environ, AS2_MAPS=folder):
-            with running(isolated_dashboard("--wifi", Orin.source)) as app:
+            with running(isolated_dashboard()) as app:
                 self.app = app
                 peer = app.session.conn = Orin(threaded=False)
                 app.session.control = Mock(motion_busy=lambda: False)
-                app.session.slam = SlamSession(peer, peer.source, lambda: False, Path(folder))
+                app.session.slam = SlamSession(peer, lambda: False, Path(folder))
                 for owner, deadline in ((object(), time.monotonic()+1), (peer, time.monotonic()-1)):
                     with self.assertRaises(ValueError):
-                        app.session.map_action("start", peer.source, owner=owner, deadline=deadline)
+                        app.session.map_action("start", owner=owner, deadline=deadline)
                 self.assertEqual(peer.phase, "idle")
                 import httpx
                 origin = f"http://127.0.0.1:{app.sensor_port}"

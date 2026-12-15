@@ -883,7 +883,7 @@ class LiveControl(Control):
 class LiveSession(Session):
     control = slam = None
 
-    def map_action(self, action, wifi, *, owner=None, deadline=None):
+    def map_action(self, action, *, owner=None, deadline=None):
         from as2_slam import SlamSession
         with self.lock:
             if owner is not None and (owner is not self.conn or monotonic() > deadline):
@@ -892,13 +892,8 @@ class LiveSession(Session):
                 return dict(phase="offline", error="请先在工作台顶部连接 AS2")
             if getattr(self.conn, "link_mode", None) == "STA-T":
                 return dict(phase="offline", error="远程控制不提供本机局域网建图，请切换到局域网直连")
-            if not wifi:
-                return dict(phase="offline", error="未检测到 Wi-Fi，请检查无线网络")
-            if self.slam and self.slam.wifi != wifi:
-                self.slam.close()
-                self.slam = None
             if not self.slam:
-                self.slam = SlamSession(self.conn, wifi, self.control.motion_busy)
+                self.slam = SlamSession(self.conn, self.control.motion_busy)
             return self.slam.action(action)
 
     def attach(self, conn):

@@ -17,7 +17,6 @@ class SlamCommand(BaseModel):
 
 
 class Event(SlamCommand):
-    wifi: str
     deadline: float
 
 
@@ -56,7 +55,7 @@ class Standalone:
                 return JSONResponse({"error": "请先停止实时预览"}, 409)
         self.pending = asyncio.get_running_loop().create_future()
         try:
-            await ws.send_json(dict(action=command.action, wifi=server.wifi, deadline=monotonic() + 2))
+            await ws.send_json(dict(action=command.action, deadline=monotonic() + 2))
             return await asyncio.wait_for(self.pending, 3)
         except (WebSocketDisconnect, OSError, asyncio.TimeoutError):
             return JSONResponse({"error": "控制连接已断开"}, 503)
@@ -88,7 +87,7 @@ async def receive_events(server):
                         continue
                     event = Event.model_validate_json(raw, strict=True)
                     try:
-                        data = await asyncio.to_thread(session.map_action, event.action, event.wifi,
+                        data = await asyncio.to_thread(session.map_action, event.action,
                                                        owner=owner, deadline=event.deadline)
                         reply = dict(status=200, data=data)
                     except (RuntimeError, ValueError) as exc:

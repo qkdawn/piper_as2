@@ -101,11 +101,14 @@ def slam(request: Request):
         command = json_body(request, SlamCommand)
     except ValueError:
         raise HTTPException(409, "无效建图请求") from None
-    if server.worker and not server.worker.running:
-        raise HTTPException(503, "采集服务不可用")
     try:
-        wifi = network(server.sensor_port, check_idle=command.action == "start")
-        return server.session.map_action(command.action, wifi)
+        # Only start conflicts with a separate sensor preview. Status and stop
+        # travel on the existing robot connection even if the worker is down.
+        if command.action == "start":
+            if server.worker and not server.worker.running:
+                raise HTTPException(503, "采集服务不可用")
+            network(server.sensor_port, check_idle=True)
+        return server.session.map_action(command.action)
     except (ValueError, RuntimeError) as exc:
         raise HTTPException(409, str(exc)[:120]) from None
     except (OSError, KeyError):
