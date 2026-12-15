@@ -21,7 +21,8 @@ from nav2_msgs.msg import ParticleCloud
 from sensor_msgs.msg import Imu
 from rosgraph_msgs.msg import Clock
 
-from .arena import Arena, DT, BINS, WALLS, SURVEY, RADIUS, scene
+from .arena import Arena, DT, BINS, WALLS, SURVEY, scene
+from .as2 import LENGTH, WIDTH, HEIGHT, MASS, RADIUS, SPEED_MAX
 from .experiment import Trial, publish_result, revision, save_map
 from .geometry import planar
 from .runtime import LYRICAL, isolated_ros, services
@@ -79,7 +80,7 @@ class Mission(Trial):
         self.follow = self.follow_handle = self.done = None
         self.cancel_sent = False
         self.navigator = None
-        self.waypoints, self.route_ids, self.completed = [], [], 0
+        self.clear_task()
         self.preview = None
         self.dirty = {}
         self.path_msg = None
@@ -88,7 +89,6 @@ class Mission(Trial):
         self.survey = list(SURVEY)
         self.auto = False
         self.saved_seed = False
-        self.replans = 0
         self.manual_until = 0.
         self.gait = "trot"
         self.down = False
@@ -206,6 +206,7 @@ class Mission(Trial):
 
     def clear_task(self):
         self.waypoints, self.route_ids, self.completed = [], [], 0
+        self.auto_yaw = []
         self.goal, self.path_xy, self.replans = None, [], 0
 
     def process(self, cmd):
@@ -229,7 +230,8 @@ class Mission(Trial):
                 "ready","preview","arrived","paused","blocked"):
             self.clear_task()
             if op == "patrol":
-                self.waypoints = cmd["waypoints"]
+                self.auto_yaw = [p[2] is None for p in cmd["waypoints"]]
+                self.waypoints = [[x, y, a if a is not None else 0.] for x, y, a in cmd["waypoints"]]
             self.request_plan(self.waypoints[0] if self.waypoints else cmd["goal"])
         elif op == "go" and self.phase == "preview":
             # A fresh owner command starts the same watchdog window as a ping.
@@ -299,6 +301,8 @@ class Mission(Trial):
             self.phase = "arrived"
         if self.phase == "starting" and self.iteration-self.phase_at>35:
             self.stop("blocked","跟踪请求超时")
+        if self.navigator and self.phase in ("planning","starting","running"):
+            self.navigator.update_lateral()
         if self.phase in ("running","starting","planning") and (
                 not self.pose or any(not 0 <= self.pose.covariance[i]<.12 for i in (0,7,35))):
             self.stop("blocked","定位不确定，请重新定位")
@@ -322,6 +326,8 @@ class Mission(Trial):
                    path=self.path_xy, arc=self.local_xy, trail=self.history[-600:], cloud=self.particles,
                    crate=self.plant.crate, amcl=self.pose_count, maps=self.map_count, replans=self.replans,
                    contacts=self.plant.contacts, goal=self.goal, cmd=self.vel, walls=WALLS, radius=RADIUS,
+                   body=dict(length=LENGTH, width=WIDTH, height=HEIGHT, mass=MASS, speed_max=SPEED_MAX),
+                   auto_yaw=self.auto_yaw, lateral=bool(self.navigator and self.navigator.lateral),
                    waypoints=self.waypoints, completed=self.completed, route_ids=self.route_ids,
                    waypoint_index=min(self.completed, len(self.waypoints)-1) if self.waypoints else 0,
                    uncertainty=math.sqrt(max(self.pose.covariance[0],self.pose.covariance[7])) if self.pose else None)
@@ -350,7 +356,7 @@ class Mission(Trial):
             if self.mapping:
                 if self.iteration>40 and self.grid:
                     drive = self.plant.survey(self.survey)
-                if self.iteration>430:
+                if self.iteration>650:
                     raise RuntimeError("survey timeout")
                 if not self.survey:
                     surveyed = surveyed or self.iteration

@@ -59,11 +59,12 @@ const inflight=computed(()=>['boot','mapping','localizing','planning','starting'
 function matchesTask(s){
   const same=(a,b)=>b&&a.every((v,i)=>Math.abs(v-b[i])<1e-5)
   if(!ui.patrol)return !s.waypoints?.length&&same(ui.selected,s.goal)
-  return ui.stops.length>=2&&ui.stops.length===s.waypoints?.length&&ui.stops.every((p,i)=>same(p,s.waypoints[i]))
+  return ui.stops.length>=2&&ui.stops.length===s.waypoints?.length&&ui.stops.every((p,i)=>
+    (p[2]===null)===!!s.auto_yaw?.[i]&&same(p[2]===null?p.slice(0,2):p,s.waypoints[i]))
 }
 function restoreTask(s){
   ui.patrol=!!s.waypoints?.length
-  if(ui.patrol)ui.stops=s.waypoints
+  if(ui.patrol)ui.stops=s.waypoints.map((p,i)=>s.auto_yaw?.[i]?[p[0],p[1],null]:p)
   else if(s.goal){ui.selected=s.goal;ui.preset='custom'}
 }
 const movable=computed(()=>!session.restarting&&session.live.active&&!session.failed&&!playback.replaying&&!['boot','mapping','localizing','stopping','error'].includes(session.live.phase))
@@ -159,7 +160,15 @@ const phaseLabel=computed(()=>{
   return (playback.replaying?'回放 · ':'')+(phases[phase]||'—')
 })
 const patrol=computed(()=>playback.replaying?!!current.value.waypoints?.length:ui.patrol)
-const stops=computed(()=>playback.replaying?current.value.waypoints||[]:ui.stops)
+const stops=computed(()=>{
+  const s=current.value
+  if(playback.replaying)return s.waypoints||[]
+  if(!ui.patrol||!matchesTask(s)||!['preview','starting','running','paused','braking','arrived'].includes(s.phase))return ui.stops
+  return s.waypoints
+})
+function automatic(i){
+  return playback.replaying?current.value.auto_yaw?.[i]:ui.stops[i]?.[2]===null
+}
 const activeStop=computed(()=>current.value.waypoint_index??-1)
 const completed=computed(()=>current.value.completed||0)
 watch([()=>stops.value.length,activeStop],([count,index],[prev])=>{
@@ -217,7 +226,7 @@ function act(task){
 function plan(execute){
   if(execute?goLocked.value:planLocked.value)return
   leave()
-  const pose=([x,y,a])=>({x,y,yaw:deg(a)})
+  const pose=([x,y,a])=>({x,y,yaw:a===null?null:deg(a)})
   const target=ui.patrol?{waypoints:ui.stops.map(pose)}:pose(ui.selected)
   act(async()=>{
     if(execute&&resumable.value)await send(session.live.phase==='preview'?'go':'resume')
@@ -313,7 +322,7 @@ function point(goal){
     fail('请在地图空闲区域选点');return
   }
   leave();session.notice=''
-  const pose=[x,y,deg(goal[2])*Math.PI/180]
+  const pose=[x,y,goal[2]===null?null:deg(goal[2])*Math.PI/180]
   if(ui.patrol){editStops([...ui.stops,pose]);return}
   ui.selected=pose
   ui.preset='custom'
@@ -545,20 +554,20 @@ function joints(s){
             <div v-if="patrol" class="patrolEditor">
               <div class="patrolTools">
                 <span id="patrolProgress" :data-completed="completed" aria-live="polite">已到达 {{completed}} / {{stops.length}} 站</span>
-                <button id="patrolExample" :disabled="goalLocked" @click="editStops([[0,.85,0],[0,1.65,0]])" title="用双站示例替换当前列表">双站示例</button>
+                <button id="patrolExample" :disabled="goalLocked" @click="editStops([[0,.85,null],[0,1.65,null]])" title="用双站示例替换当前列表">双站示例</button>
                 <button id="patrolClear" :disabled="goalLocked||!stops.length" @click="editStops([])">清空</button>
               </div>
               <ol id="patrolList" ref="patrolList" aria-label="巡检顺序，坐标单位米">
                 <li v-for="(stop,i) in stops" :key="i" :data-waypoint="i" :aria-current="i===activeStop&&i>=completed?'step':null" :class="{visited:i<completed}">
                   <span class="stopNumber">{{i+1}}</span>
                   <span class="stopPosition" :title="xy(stop)">{{n(stop[0])}}, {{n(stop[1])}}</span>
-                  <span class="stopYaw">{{deg(stop[2])}}°</span>
+                  <span class="stopYaw" :data-auto="!!automatic(i)" :title="automatic(i)?'随入站路径自动确定朝向':'手动指定朝向'">{{stop[2]===null?'随路':deg(stop[2])+'°'}}</span>
                   <button class="move-up" :disabled="goalLocked||!i" title="上移" :aria-label="'上移第 '+(i+1)+' 站'" @click="moveStop(i,-1)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></button>
                   <button class="move-down" :disabled="goalLocked||i===stops.length-1" title="下移" :aria-label="'下移第 '+(i+1)+' 站'" @click="moveStop(i,1)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
-                  <button class="remove-stop" :disabled="goalLocked" title="删除" :aria-label="'删除第 '+(i+1)+' 站'" @click="editStops(stops.filter((_,j)=>j!==i))"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+                  <button class="remove-stop" :disabled="goalLocked" title="删除" :aria-label="'删除第 '+(i+1)+' 站'" @click="editStops(ui.stops.filter((_,j)=>j!==i))"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
                 </li>
               </ol>
-              <div v-if="!stops.length" class="patrolEmpty">在二维地图点选 2–{{maxStops}} 站，拖动设置朝向</div>
+              <div v-if="!stops.length" class="patrolEmpty">在二维地图点选 2–{{maxStops}} 站，默认随路，拖动指定朝向</div>
             </div>
             <div v-else class="fields"><label>目标点<select id="goal" :disabled="goalLocked" :value="ui.preset" @change="chooseGoal"><option value="5,0,90">东侧工位</option><option value="-1.4,0,180">西侧入口</option><option value="3.25,2,0">北侧通道</option><option value="0,0,0">初始位置</option><option value="custom">地图选点</option></select></label>
             <label>朝向 °<input id="yaw" :disabled="goalLocked" v-model="ui.yaw" @change="changeYaw" type="number" min="-180" max="180" step="1"></label></div>
@@ -594,6 +603,11 @@ function joints(s){
     <article class="feedback" id="feedback" :hidden="!ui.feedback">
       <div class="bar"><b>关节角度 · 运动学估算</b><button id="closeFeedback" @click="closeFeedback" aria-label="关闭关节反馈"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></div>
       <div id="angles"><span v-for="(angles,leg) in feedback.legs" :key="leg"><strong v-text="leg"></strong>{{angles}}</span></div>
+      <div v-if="current.body && current.velocity">
+        <small id="bodyVelocity">机身速度　前向 {{n(current.velocity[0])}}　横向 {{n(current.velocity[1])}} m/s</small>
+        <small v-if="current.phase==='running'"> · {{current.lateral?'允许横移':'前向巡航'}}</small>
+        <div><small>AS2 EDU 站立外形　{{[current.body.length,current.body.width,current.body.height].map(v=>Math.round(v*1000)).join(' × ')}} mm　约 {{current.body.mass}} kg</small></div>
+      </div>
       <small id="sensor" v-text="feedback.sensor"></small>
       <footer><span id="stack">MuJoCo · ROS 2 Lyrical · SLAM Toolbox · AMCL · Nav2</span><span v-if="patrol&&!ui.manual">Route Server · Waypoint Follower</span><span>AS2 · 平面底盘与四足逆运动学</span></footer>
     </article>

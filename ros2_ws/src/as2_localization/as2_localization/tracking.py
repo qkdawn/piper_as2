@@ -3,7 +3,7 @@ from copy import deepcopy
 import os
 from pathlib import Path
 
-from .arena import RADIUS
+from .as2 import RADIUS, CRUISE, SIDESTEP, STOP_RADIUS, TURN
 from .runtime import LYRICAL
 
 
@@ -70,9 +70,13 @@ def configure_lyrical(programs, params):
         plugin="nav2_mppi_controller::MPPIController", motion_model="omni",
         omni=dict(plugin="mppi::OmniMotionModel"), model_dt=.1, time_steps=24, batch_size=500,
         publish_optimal_trajectory=True,
-        vx_max=.5, vy_max=.5, wz_max=1.4, vy_std=.3, transform_tolerance=.5,
+        vx_max=CRUISE, vx_min=-.10, vy_max=0., wz_max=TURN, vy_std=.14, transform_tolerance=.5,
+        ax_max=1.5, ax_min=-1.5, ay_max=1.5, az_max=2.5,
+        PathAngleCritic=dict(mode=0, cost_weight=6., max_angle_to_furthest=.20, threshold_to_consider=.40),
+        GoalAngleCritic=dict(threshold_to_consider=.40),
+        PreferForwardCritic=dict(cost_weight=12., threshold_to_consider=.40),
         critics=["ConstraintCritic", "CostCritic", "GoalCritic", "GoalAngleCritic",
-                 "PathAlignCritic", "PathFollowCritic", "PathAngleCritic"])
+                 "PathAlignCritic", "PathFollowCritic", "PathAngleCritic", "PreferForwardCritic"])
 
     def add(package, name, **settings):
         programs.insert(-1, (package, name))
@@ -81,12 +85,12 @@ def configure_lyrical(programs, params):
 
     # The smoother defaults clamp lateral acceleration to zero, even with vy enabled.
     add("nav2_velocity_smoother", "velocity_smoother", smoothing_frequency=10., velocity_timeout=.5,
-        max_velocity=[.55, .55, 1.5], min_velocity=[-.55, -.55, -1.5],
+        max_velocity=[CRUISE, SIDESTEP, TURN], min_velocity=[-.10, -SIDESTEP, -TURN],
         max_accel=[1.5, 1.5, 2.5], max_decel=[-1.5, -1.5, -2.5])
     add("nav2_collision_monitor", "collision_monitor", base_frame_id="base_footprint", odom_frame_id="odom",
         cmd_vel_in_topic="cmd_vel_smoothed", cmd_vel_out_topic="cmd_vel", transform_tolerance=.5,
         source_timeout=1., observation_sources=["scan"], scan=dict(type="scan", topic="scan"),
-        polygons=["CheckBase"], CheckBase=dict(type="circle", radius=.56, action_type="stop",
+        polygons=["CheckBase"], CheckBase=dict(type="circle", radius=STOP_RADIUS, action_type="stop",
                                                min_points=2, visualize=False))
     add("nav2_behaviors", "behavior_server", robot_base_frame="base_footprint")
     add("nav2_route", "route_server", base_frame="base_footprint",

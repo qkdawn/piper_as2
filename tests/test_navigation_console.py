@@ -121,7 +121,7 @@ class NavigationTests(LoopbackCase):
             worker.stdin.write.assert_not_called()
 
             runner.frame["phase"] = "paused"
-            request = patrol([first, last]*8)
+            request = patrol([first, last, dict(first, yaw=None), dict(last, yaw=0)]*4)
             with ThreadPoolExecutor(2) as clients:
                 attempts = [clients.submit(self.http, "/api/control", request) for _ in range(2)]
                 replies = dict(attempt.result() for attempt in attempts)
@@ -130,7 +130,7 @@ class NavigationTests(LoopbackCase):
             self.assertIsNone(runner.watch)
             self.request("/api/state", **{"X-Simulation-Watch": "old"})
             worker.stdin.write.assert_called_once()
-            poses = [[.5, .5, -math.pi/2], [1.5, .5, math.pi]]*8
+            poses = [[.5, .5, -math.pi/2], [1.5, .5, math.pi], [.5, .5, None], [1.5, .5, 0.]]*4
             self.assertEqual(json.loads(worker.stdin.write.call_args.args[0]), {"op": "patrol", "waypoints": poses})
             runner.frame.update(phase="preview", waypoints=poses, waypoint_index=0, completed=0, route_ids=[1, 2])
             self.assertEqual(self.request("/api/state")["waypoints"], poses)

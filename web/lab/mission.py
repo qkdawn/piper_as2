@@ -52,8 +52,16 @@ class Goal(Point):
         return [self.x, self.y, math.radians(self.yaw)]
 
 
+class Station(Point):
+    # An explicit null selects the incoming path tangent. Zero is a fixed eastward heading.
+    yaw: float | None = Field(ge=-180, le=180)
+
+    def pose(self):
+        return [self.x, self.y, None if self.yaw is None else math.radians(self.yaw)]
+
+
 class Patrol(BaseModel, strict=True):
-    waypoints: list[Goal] = Field(min_length=2, max_length=16)
+    waypoints: list[Station] = Field(min_length=2, max_length=16)
 
 
 def check_positions(grid, points):

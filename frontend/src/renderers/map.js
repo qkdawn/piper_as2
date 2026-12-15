@@ -60,7 +60,7 @@ export function chart(canvas,ui,options,select,obstacle){
       const [x,y]=pixel(point),r=mini?7:11,a=point[2]
       const done=i<s.completed,active=!done&&i===s.waypoint_index
       const color=done?'#54edc4':active?'#ffbe54':'#ffdf9e'
-      line([[x,y],[x+(r+8)*Math.cos(a),y-(r+8)*Math.sin(a)]],color,3)
+      if(a!=null)line([[x,y],[x+(r+8)*Math.cos(a),y-(r+8)*Math.sin(a)]],color,3)
       if(active)dot([x,y],r+4,'#ffbe5433',color,1)
       dot([x,y],r,color,'#14293e',1.6)
       ctx.save()
@@ -127,7 +127,7 @@ export function chart(canvas,ui,options,select,obstacle){
       const [x,y]=pixel(goal)
       dot([x,y],11,'#ffb24633','#ffc564',2);dot([x,y],4,'#ffd176')
       const a=goal[2]
-      line([[x,y],[x+22*Math.cos(a),y-22*Math.sin(a)]],'#ffce74',2.5)
+      if(a!=null)line([[x,y],[x+22*Math.cos(a),y-22*Math.sin(a)]],'#ffce74',2.5)
       if(w>500)text('目标',x+15,y-12,'#ffde9e')
     }
     if(s.trail?.length&&s.travel>.55){
@@ -137,6 +137,11 @@ export function chart(canvas,ui,options,select,obstacle){
     ctx.save();ctx.translate(...pc);ctx.rotate(-p[2])
     const radius=scale*s.radius
     dot([0,0],radius,'#3887ff2c','#87c2ff',1.4)
+    if(s.body){
+      const length=scale*s.body.length,width=scale*s.body.width
+      ctx.strokeStyle='#b3deffb0';ctx.lineWidth=1.25
+      ctx.strokeRect(-length/2,-width/2,length,width)
+    }
     ctx.scale(Math.max(10,radius*.56),Math.max(10,radius*.56))
     ctx.beginPath();ctx.moveTo(1,0);ctx.lineTo(-.75,-.63);ctx.lineTo(-.42,0);ctx.lineTo(-.75,.63);ctx.closePath()
     ctx.fillStyle='#2782ff';ctx.fill();ctx.lineWidth=.095;ctx.strokeStyle='#fff';ctx.stroke();ctx.restore()
@@ -154,7 +159,7 @@ export function chart(canvas,ui,options,select,obstacle){
     if(!state?.map)return
     canvas.setPointerCapture(e.pointerId)
     const start=pos(e),pt=meter(start)
-    drag={start,px:panX,py:panY,goal:[...pt,ui.patrol?0:target?.[2]||0],
+    drag={start,px:panX,py:panY,goal:[...pt,ui.patrol?null:target?.[2]||0],
       pan:ui.tool==='pan'||ui.tool==='pick'&&!editable||e.button===2||e.shiftKey}
   }
   canvas.oncontextmenu=e=>e.preventDefault()

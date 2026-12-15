@@ -3,6 +3,7 @@ from math import atan2, cos, sin, pi, hypot
 import mujoco as mj
 import numpy as np
 
+from .as2 import CRUISE, HEIGHT, LENGTH, MASS, TURN, WIDTH
 
 # Axis-aligned extents in metres. The mapper and planner receive none of these boxes.
 WALLS = [(-3.1, -3.2, 7.1, -3.), (-3.1, 3., 7.1, 3.2),
@@ -11,7 +12,6 @@ WALLS = [(-3.1, -3.2, 7.1, -3.), (-3.1, 3., 7.1, 3.2),
          (-2.4, 1.18, -1.04, 1.92), (-2.35, -2.42, -1.65, -1.08),
          (5.85, 1.02, 7., 1.62), (5.93, -2.14, 7., -1.28)]
 SURVEY = [(0., -2.), (5., -2.), (5., 2.), (0., 2.), (0., 0.)]
-RADIUS = .49
 BINS = 180
 STEP = .005
 DT = .1
@@ -30,11 +30,11 @@ def scene():
         <body mocap="true" name="crate" pos="20 20 .5">
           <geom type="box" size=".34 .34 .5"/>
         </body>
-        <body name="base" pos="0 0 .36">
+        <body name="base" pos="0 0 {HEIGHT/2}">
           <joint name="x" type="slide" axis="1 0 0"/>
           <joint name="y" type="slide" axis="0 1 0"/>
           <joint name="yaw" type="hinge" axis="0 0 1"/>
-          <geom type="cylinder" size="{RADIUS} .21" mass="20"/>
+          <geom type="box" size="{LENGTH/2} {WIDTH/2} {HEIGHT/2}" mass="{MASS}"/>
           <site name="imu" size=".01"/>
         </body>
       </worldbody>
@@ -121,8 +121,9 @@ class Arena:
             dx, dy = waypoints[0][0]-x, waypoints[0][1]-y
             distance = hypot(dx, dy)
             if distance > .065:
-                speed = min(1., distance*4.)
                 angle = atan2(dy, dx)-yaw
-                return speed*cos(angle), speed*sin(angle), 0.
+                error = atan2(sin(angle), cos(angle))
+                speed = min(CRUISE, distance*3.) if abs(error) < .35 else 0.
+                return speed, 0., max(-TURN, min(TURN, 3.*error))
             waypoints.pop(0)
         return 0., 0., 0.
