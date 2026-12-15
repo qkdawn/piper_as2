@@ -50,7 +50,28 @@ wsl.exe -d AS2-ROS2 --exec bash -lc 'set -e; for mode in check build cdr mapping
 
 - `humble-linux-64.lock` 锁定归档 URL 与 SHA-256，下载缓存放在 `.cache/ros-lab/flat`。首次安装或重建需要额外 6 GiB 可用空间。无 `--fetch` 时缺包即报错，损坏的包不会被覆盖。
 - 在 WSL 内，`~/.local/share/as2-ros/current` 指向已验证的安装目录。启动只核对锁文件、MuJoCo 版本指纹和关键文件。WSL 停止后可直接复用。依赖变更或关键文件缺失时才重新安装，新环境通过检查后才切换，旧目录保留。colcon 如提示跳过字节码，这是主动关闭 pyc 的结果。
-- 实验只使用本机回环，ROS_DOMAIN_ID=74，ROS_LOCALHOST_ONLY=1，CycloneDDS 禁用组播且只添加本机发现地址。请勿把真实数据桥接进此域。运行锁防止本项目同时启动两套 map → odom 发布者。节点结束时自动回收，前台可用 Ctrl+C 中止。
+- 两个环境共用 ROS 域 75 和运行锁，同一时间只运行一个实验。Humble 使用 `ROS_LOCALHOST_ONLY=1`，Lyrical 在这台 WSL 上显式绑定 IPv6 回环 `lo` 和 `::1`。两者都禁用组播。请勿把真实数据桥接进此域。
+
+### Lyrical 双站巡检
+
+网页和默认命令继续使用 Humble。加上 `--lyrical` 可单独运行 [Nav2 1.5.2](../ros2_ws/lyrical-linux-64.lock)。安装目录为 `~/.local/share/as2-ros/lyrical/current/ros`，实验目录为 `.cache/ros-lab/lyrical/runtime`。两个版本共享已校验的下载包，分别保存地图、实录和构建结果。
+
+```powershell
+# 首次安装或缺少归档时执行
+wsl.exe -d AS2-ROS2 --exec python3 ros2_ws/prepare.py --lyrical --fetch
+wsl.exe -d AS2-ROS2 --exec bash ros2_ws/run-offline.sh --lyrical check
+
+# 首次生成仿真地图，或场景变化后重建。此命令会更新 Lyrical 的实录
+wsl.exe -d AS2-ROS2 --exec bash ros2_ws/run-offline.sh --lyrical mission --demo --rebuild > $null
+if ($LASTEXITCODE -ne 0) { throw 'Lyrical 仿真未通过' }
+
+# 已有对应地图时可以直接运行
+wsl.exe -d AS2-ROS2 --exec bash ros2_ws/run-offline.sh --lyrical check-patrol
+```
+
+普通 `mission` 使用 NavFn 和 RPP。[巡检检查](../ros2_ws/check_patrol.py)使用同一平面场景，由 Route Server 在三节点图上计算路线，再将起点之后的两站交给 Waypoint Follower。BT Navigator 调用 Smac State Lattice 和全向 MPPI，速度经过 Velocity Smoother 与 Collision Monitor 后驱动 MuJoCo。测试显式设置横向速度和加减速范围，以免平滑器默认抑制横移。
+
+成功后查看 `patrol/result.json`，其中包含路线、到站反馈、漏站数、接触次数、终点误差和三段横向速度峰值。测试使用随包附带的全向运动基元和到站等待任务，仅验证仿真链路。真机运动基元、避障停止距离和拍照任务需另行验证。
 
 ## 可验证的结果
 

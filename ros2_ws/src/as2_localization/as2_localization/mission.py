@@ -14,7 +14,7 @@ import rclpy
 from rclpy.action import ActionClient
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
-from geometry_msgs.msg import Twist
+from geometry_msgs.msg import Twist, TwistStamped
 from nav_msgs.msg import OccupancyGrid, Path as RosPath
 from nav2_msgs.action import FollowPath
 from nav2_msgs.msg import ParticleCloud
@@ -24,7 +24,7 @@ from rosgraph_msgs.msg import Clock
 from .arena import Arena, DT, BINS, WALLS, SURVEY, RADIUS, scene
 from .experiment import Trial, publish_result, revision, save_map
 from .geometry import planar
-from .runtime import isolated_ros, services
+from .runtime import LYRICAL, isolated_ros, services
 from .tracking import configure
 
 ZERO = (0., 0., 0.)
@@ -89,7 +89,7 @@ class Mission(Trial):
         self.costs = set()
         if not mapping:
             self.tracker = ActionClient(self, FollowPath, "/follow_path")
-            self.create_subscription(Twist, "/cmd_vel", self.command, 10)
+            self.create_subscription(TwistStamped if LYRICAL else Twist, "/cmd_vel", self.command, 10)
             self.create_subscription(RosPath, "/lookahead_collision_arc", self.arc, 5)
             self.create_subscription(ParticleCloud, "/particle_cloud", self.cloud, qos_profile_sensor_data)
             for key in ("global", "local"):
@@ -119,6 +119,8 @@ class Mission(Trial):
 
     def command(self, msg):
         if self.phase == "running":
+            if LYRICAL:
+                msg = msg.twist
             self.vel = (msg.linear.x, msg.linear.y, msg.angular.z)
             self.received = self.iteration
 

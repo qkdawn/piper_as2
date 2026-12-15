@@ -1,4 +1,4 @@
-"""Parameters and process supervision for local Humble integration tests."""
+"""Parameters and process supervision for isolated ROS integration tests."""
 from contextlib import contextmanager
 import os
 from pathlib import Path
@@ -8,6 +8,8 @@ import time
 import yaml
 
 from .fixture import validate
+
+LYRICAL = os.getenv("ROS_DISTRO") == "lyrical"
 
 
 def settings(mode, work):
@@ -23,6 +25,11 @@ def settings(mode, work):
                        transform_publish_period=.05, use_map_saver=False,
                        solver_plugin="solver_plugins::CeresSolver"))
         programs = [("slam_toolbox", "async_slam_toolbox_node")]
+        if LYRICAL:
+            # Newer slam_toolbox nodes start unconfigured when launched directly.
+            configs["lifecycle_manager"] = dict(**common, autostart=True, bond_timeout=0.,
+                                                node_names=["slam_toolbox"])
+            programs.append(("nav2_lifecycle_manager", "lifecycle_manager"))
     else:
         if not (work/"room.yaml").exists():
             raise ValueError("run mapping first")
@@ -35,7 +42,8 @@ def settings(mode, work):
                       update_min_a=.01, min_particles=400, max_particles=1200,
                       laser_min_range=.08, laser_max_range=15., transform_tolerance=.3),
             planner_server=dict(**common, planner_plugins=["GridBased"],
-                                GridBased=dict(plugin="nav2_navfn_planner/NavfnPlanner",
+                                GridBased=dict(plugin=("nav2_navfn_planner::NavfnPlanner" if LYRICAL
+                                                       else "nav2_navfn_planner/NavfnPlanner"),
                                                tolerance=.25, use_astar=True, allow_unknown=False)),
             lifecycle_manager=dict(**common, autostart=True, bond_timeout=0.,
                                    node_names=["map_server", "amcl", "planner_server"]))
@@ -54,11 +62,17 @@ def settings(mode, work):
 
 
 def require_isolation():
-    if (os.getenv("ROS_DOMAIN_ID") != "75" or os.getenv("ROS_LOCALHOST_ONLY") != "1"
+    interfaces = ('<Transport>udp6</Transport><Interfaces><NetworkInterface name="lo"/></Interfaces>'
+                  if LYRICAL else "")
+    peer = "::1" if LYRICAL else "127.0.0.1"
+    if (os.getenv("ROS_DOMAIN_ID") != "75"
+            or (not LYRICAL and os.getenv("ROS_LOCALHOST_ONLY") != "1")
+            or (LYRICAL and (os.getenv("ROS_AUTOMATIC_DISCOVERY_RANGE") != "SYSTEM_DEFAULT"
+                             or os.getenv("ROS_STATIC_PEERS")))
             or os.getenv("RMW_IMPLEMENTATION") != "rmw_cyclonedds_cpp"
             or os.getenv("CYCLONEDDS_URI") != (
-                '<CycloneDDS><Domain><General><AllowMulticast>false</AllowMulticast></General>'
-                '<Discovery><ParticipantIndex>auto</ParticipantIndex><Peers><Peer Address="127.0.0.1"/>'
+                f'<CycloneDDS><Domain><General>{interfaces}<AllowMulticast>false</AllowMulticast></General>'
+                f'<Discovery><ParticipantIndex>auto</ParticipantIndex><Peers><Peer Address="{peer}"/>'
                 '</Peers></Discovery></Domain></CycloneDDS>')):
         raise RuntimeError("requires isolated loopback configuration")
 
@@ -93,11 +107,11 @@ def _processes(mode, work, configure):
     params.write_text(yaml.safe_dump(config), encoding="utf8")
     children = []
     try:
-        for package, exe in programs:
+        for package, exe, *args in programs:
             binary = Path(os.environ["CONDA_PREFIX"]) / "lib" / package / exe
             with (work/(exe+".log")).open("w") as log:
                 debug = ["--log-level", "amcl:=debug"] if exe == "amcl" and os.getenv("AS2_DEBUG") else []
-                child = subprocess.Popen([str(binary), "--ros-args", "--params-file", str(params), *debug],
+                child = subprocess.Popen([str(binary), "--ros-args", "--params-file", str(params), *args, *debug],
                                          stdout=log, stderr=subprocess.STDOUT)
                 children.append(child)
         yield children

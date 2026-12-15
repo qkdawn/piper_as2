@@ -25,7 +25,7 @@
 
 ## 复现和验收
 
-依赖 Windows、[D 盘 WSL2 发行版 AS2-ROS2](ros2-offline.md)、已有 Windows Python 环境和 Node.js。使用 ROS 2 Humble、Cyclone DDS 回环通信、域 74，禁用组播。无需机器人账号、AES、SSH 或外部 ROS 主机。网页只监听本机，仿真一次限一个实例。先关闭运行中的环境再构建或生成实录。
+依赖 Windows、[D 盘 WSL2 发行版 AS2-ROS2](ros2-offline.md)、已有 Windows Python 环境和 Node.js。网页使用 ROS 2 Humble，另有独立的 [Lyrical 双站巡检检查](ros2-offline.md#lyrical-双站巡检)。两者共用 Cyclone DDS 回环通信域 75，禁用组播。无需机器人账号、AES、SSH 或外部 ROS 主机。网页只监听本机，仿真一次限一个实例。先关闭运行中的环境再构建或生成实录。
 
 ```powershell
 # 停止控制台

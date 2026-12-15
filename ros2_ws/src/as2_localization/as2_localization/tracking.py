@@ -1,6 +1,7 @@
-"""Nav2 Humble configuration for the isolated planar MuJoCo plant."""
+"""Nav2 configuration for the isolated planar MuJoCo plant."""
 from copy import deepcopy
 from .arena import RADIUS
+from .runtime import LYRICAL
 
 
 def configure(programs, params):
@@ -21,7 +22,6 @@ def configure(programs, params):
         min_x_velocity_threshold=.001, min_y_velocity_threshold=.001,
         min_theta_velocity_threshold=.001,
         controller_plugins=["FollowPath"], goal_checker_plugins=["goal_checker"],
-        progress_checker_plugin="progress_checker",
         progress_checker=dict(plugin="nav2_controller::SimpleProgressChecker",
                               required_movement_radius=.16, movement_time_allowance=12.),
         goal_checker=dict(plugin="nav2_controller::SimpleGoalChecker", xy_goal_tolerance=.13,
@@ -33,6 +33,11 @@ def configure(programs, params):
                         use_collision_detection=True, max_allowed_time_to_collision_up_to_carrot=.75,
                         use_cost_regulated_linear_velocity_scaling=True, cost_scaling_dist=.65,
                         inflation_cost_scaling_factor=4., regulated_linear_scaling_min_speed=.18))}
+    controller = params["controller_server"]["ros__parameters"]
+    if LYRICAL:
+        controller["progress_checker_plugins"] = ["progress_checker"]
+    else:
+        controller["progress_checker_plugin"] = "progress_checker"
     obstacle = dict(plugin="nav2_costmap_2d::ObstacleLayer", enabled=True,
                     observation_sources="scan", scan=dict(
                         topic="/scan", data_type="LaserScan", clearing=True, marking=True,
