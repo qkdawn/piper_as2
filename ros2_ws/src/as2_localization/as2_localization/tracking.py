@@ -95,8 +95,10 @@ def configure_lyrical(programs, params):
     add("nav2_behaviors", "behavior_server", robot_base_frame="base_footprint")
     add("nav2_route", "route_server", base_frame="base_footprint",
         edge_cost_functions=["DistanceScorer"], DistanceScorer=dict(plugin="nav2_route::DistanceScorer"))
+    # A cold FollowPath acknowledgement in WSL can take several hundred ms, past Nav2's 20 ms default.
     add("nav2_bt_navigator", "bt_navigator", robot_base_frame="base_footprint",
-        transform_tolerance=.5, default_cancel_timeout=500, navigators=["navigate_to_pose"],
+        transform_tolerance=.5, default_server_timeout=750, default_cancel_timeout=500,
+        navigators=["navigate_to_pose"],
         navigate_to_pose=dict(plugin="nav2_bt_navigator::NavigateToPoseNavigator"),
         default_nav_to_pose_bt_xml=str(share / "nav2_bt_navigator/behavior_trees/navigate_w_replanning_time.xml"))
     add("nav2_waypoint_follower", "waypoint_follower", stop_on_failure=True,
