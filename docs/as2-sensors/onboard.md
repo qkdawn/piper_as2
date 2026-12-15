@@ -29,6 +29,22 @@ $tool = 'script/deploy-as2.py'
 
 ## 部署维护
 
+### Orin 接收缓冲
+
+本机已将 [99-as2-dds.conf](../../onboard/99-as2-dds.conf) 安装到 `/etc/sysctl.d/`，由 `systemd-sysctl` 在开机时加载。参数沿用 [AS2 现场修复记录](https://github.com/yaochenseu/unitree_dog/blob/29934eafa6d83ee510874ac9080263d627bf60e4/as2_nav/docs/b_mode_fixes_2026-12-04.md#L9-L15)。接收缓冲上限为 25 MiB，新建套接字默认值为 8 MiB，IPv4 分片重组高水位为 64 MiB。作用范围为整台 Orin，已有套接字的缓冲大小不会随默认值更新。
+
+重装系统时单独部署这份主机配置。将文件传到 Orin 的 `~/as2_platform/`，在 Orin 上执行以下命令。日常升级建图服务不需要重复安装。
+
+```bash
+sudo install -o root -g root -m 0644 ~/as2_platform/99-as2-dds.conf /etc/sysctl.d/99-as2-dds.conf
+sudo sysctl -p /etc/sysctl.d/99-as2-dds.conf
+sysctl net.core.rmem_max net.core.rmem_default net.ipv4.ipfrag_high_thresh
+```
+
+新建采集进程后，比较采集前后 `/proc/net/snmp` 的 UDP `RcvbufErrors` 增量和点云时间戳间隔。2026-12-15 在 Orin Nano 8 GB 上静止验证，三次独立订阅合计 1,206 帧，约 10 Hz，接收缓冲错误增量为零。此前百兆链路导致的持续积压在重新插紧短网线后已经消失。两类问题应分开排查。
+
+### 建图服务
+
 ```powershell
 & $python $tool install
 # 仅在新板没有 fast_lio 源码时
