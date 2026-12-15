@@ -60,7 +60,7 @@ wsl.exe -d AS2-ROS2 --exec bash ros2_ws/run-offline.sh check
 
 ### 感知采集与数据中心
 
-在[感知采集](http://127.0.0.1:8780/)选择数据源并连接。主画面可切换实时点云、前置相机和机身姿态。前置相机通过 WebRTC 接收。选择可录制话题后点击「开始录制」，完成后点击「结束并保存」。
+[感知采集](http://127.0.0.1:8765/sensors/)只提供机载采集。采集时可查看机载重建点云、采集时长和帧数，结束后自动同步地图。查看前置相机和三维姿态请进入[真机控制](http://127.0.0.1:8765/real)。
 
 [数据中心](http://127.0.0.1:8780/?replay=latest#library)统一管理录制数据、地图和仿真记录。单击预览，双击在本模块查看，Esc 逐层返回。Ctrl 或 Shift 多选，F2 重命名，Delete 移入回收站。参考地图只读，预览不保存快照。地图查看支持测量，录包与仿真回放支持逐帧、倍速、循环和区间。回放不会控制设备。
 
@@ -83,7 +83,7 @@ wsl.exe -d AS2-ROS2 --exec bash ros2_ws/run-offline.sh check
 
 ### AS2 机载建图
 
-工作台统一入口为 [感知采集](http://127.0.0.1:8765/sensors/)。统一启动时，原有 8780 页面书签自动转到工作台，并保留录包和地图链接。单独运行 `script/start-as2-sensors.ps1` 时仍可在 8780 独立使用 DDS 页面。地图和点云浏览使用 Three.js。仅电脑端离线点云配准和体素降采样需要 PCL。完成 DDS 环境安装后运行 `python script/setup-pcl.py`。Windows x64 需要 Visual Studio 2022 C++ 工具和支持 AVX 的处理器，Linux 需要 libpcl-dev、C++17 编译器和 pkg-config。
+工作台统一入口为 [感知采集](http://127.0.0.1:8765/sensors/)。统一启动时，原有 8780 页面书签自动转到工作台，并保留录包和地图链接。单独运行 `script/start-as2-sensors.ps1` 时仍可在 8780 独立访问本地数据中心和地图导航。地图和点云浏览使用 Three.js。仅电脑端离线点云配准和体素降采样需要 PCL。完成 DDS 环境安装后运行 `python script/setup-pcl.py`。Windows x64 需要 Visual Studio 2022 C++ 工具和支持 AVX 的处理器，Linux 需要 libpcl-dev、C++17 编译器和 pkg-config。
 
 Orin 需已配置 FAST-LIO、JT128、ROS 2 Foxy、rosbag2 SQLite 插件和 CycloneDDS。机载服务由系统级 systemd 以普通用户 unitree 运行。以下命令仅在已授权的设备部署窗口使用，先核实设备空闲和 SSH 主机密钥。
 
@@ -92,13 +92,13 @@ Orin 需已配置 FAST-LIO、JT128、ROS 2 Foxy、rosbag2 SQLite 插件和 Cyclo
 3. 确认直连口能访问机载电脑后执行 `python script/deploy-as2.py install-slam`。安装器核验文件、依赖和独占锁，更新 `onboard-current`，启用 `as2-onboard.service`。独立采集工具使用另一条 `current` 链接。原生更新失败会尝试恢复上一版，首次迁移的旧容器由现场人员单独恢复。
 4. 使用 `python script/deploy-as2.py verify-slam` 检查固定地址、服务开机启用、实际进程和看门狗。安装时先检查三次运行状态，随后 40 秒内五次核验进程及心跳。另行验证开机恢复、传感器输入、录包和地图同步。仅服务存活无法证明数据有效。
 
-在工作台、真机控制或[感知采集](http://127.0.0.1:8765/sensors/)顶部点击「连接 AS2」。同一标签页内通过侧栏切换时共用设备连接，运动授权随页面释放。机载采集使用局域网直连。停止实时预览，等 Orin 就绪后点击「开始采集」。确认周围安全并启用移动控制后，用 WASD 平移、Z/C 转向，松键或按空格停止移动。离开采集页会释放控制权。点击「结束采集」结束录制，移动控制单独锁定。
+在工作台、真机控制或[感知采集](http://127.0.0.1:8765/sensors/)顶部点击「连接 AS2」。同一标签页内通过侧栏切换时共用设备连接，运动授权随页面释放。机载采集使用局域网直连。等 Orin 就绪后点击「开始采集」。确认周围安全并启用移动控制后，用 WASD 平移、Z/C 转向，松键或按空格停止移动。离开采集页会释放控制权。点击「结束采集」结束录制，移动控制单独锁定。
 
 采集过程中，Orin 用 FAST-LIO 处理已写入录包的点云和 IMU。电脑约每两秒请求一次最新的机载配准快照（最多 3072 点），校验后更新三维视图。移动时仍接收预览，缺块时跳过该帧。完整地图在停止移动后同步。
 
 最长采集 120 秒。Orin 使用 ROS 2 的 `ros2 bag record` 持续订阅雷达点云和 IMU，按 `onboard/sensors.yaml` 配置 QoS。页面显示已写入 SQLite 的消息数。停止后先检查录包元数据、消息数和时间戳，再由 FAST-LIO 建图。连续录制模式下相邻点云时间差上限为 150 毫秒，IMU 为 20 毫秒，重复或倒退的时间戳也会中止建图。原始录包保留在 `~/as2_platform/recordings/record-*`。
 
-局域网模式下留空时使用本机 `.env` 的地址和密钥。主站在控制会话有效时向 8780 打开本机 WebSocket，接收独立页面的建图请求。断线或会话变更后不重放请求，WebRTC 预览请在工作台打开。
+局域网模式下留空时使用本机 `.env` 的地址和密钥。主站在控制会话有效时向 8780 打开本机 WebSocket，接收独立页面的建图请求。断线或会话变更后不重放请求。
 
 FAST-LIO 在隔离回放中使用 PCL 的 5 cm 体素滤波，通过 `/map_save` 把带附加字段的二进制 `fastlio.pcd` 保存到每次任务独立的地图目录。网站按原文件分块同步并校验 SHA-256。地图和缩略图使用 Three.js PCDLoader 读取坐标，下载保留全部点和字段。离线工具 `script/assemble-lio.py` 使用完整的 `fastlio.pcd` 和 `poses.json` 导出 PLY 和轨迹，不再读取旧的分帧 NPY 或支持事后按时间截断地图。
 
@@ -108,10 +108,8 @@ FAST-LIO 在隔离回放中使用 PCL 的 5 cm 体素滤波，通过 `/map_save`
 
 - 电脑本地录包入库目录是 `sensor-recordings/`。启动工作台前可设置 `$env:AS2_RECORDINGS='D:\AS2\recordings'`，录制、同步、回放和离线地图将读取同一目录。切换目录不会迁移旧文件。超过 64 MiB 的包按需读取点云，IMU 曲线使用抽样数据。
 
-### 实时预览
+### 有线连接与地图查看
 
-- 实时点云预览可选 CycloneDDS 无线或有线直连。无线预览通过机器狗 Wi-Fi 地址和本地 DDS 发现记录连接，无需手动添加路由。WebRTC 预览提供相机和机身状态。
-- 首次使用或设备重启后发现端口变化时，接线并确认 `as2-edu` 已配置，关闭工作台后运行 `.\script\start-as2-sensors.ps1 -Mode idle -RefreshPeers`。看到服务地址后可拔线，直接在感知采集页连接。发现记录保存在本机 `.cache/sensors/jetson-current.txt`。
 - 有线连接会复用以太网上已有的 `192.168.123.0/24` 地址。运行 `.\script\as2-ssh.ps1 -ResolveOnly` 可查看识别结果，默认不改网卡。仅在确认网线直连且需要临时配置时，使用 `.\script\as2-ssh.ps1 -ConfigureOnly` 添加 `192.168.123.99/24`。
 - [地图导航](http://127.0.0.1:8765/sensors/?replay=latest#map)支持二维栅格、三维点云和离线路径预览。保存后可在[数据中心](http://127.0.0.1:8765/sensors/?replay=latest#library)按分类筛选、搜索、排序和切换缩略图或列表。回放支持逐帧检查、异常定位和从录包直接进入离线建图。路径预览不向设备发送运动指令。
 - [独立物理实验](http://127.0.0.1:8765/simulation?mode=mujoco)支持单步、暂停和重置。模型来源为 [Unitree ROS](https://github.com/unitreerobotics/unitree_ros/tree/42af0795621533717003885bdcbe1c88266a1ce4/robots/as2_description)，保留[模型许可证](web/sensors/ui/as2/LICENSE)。

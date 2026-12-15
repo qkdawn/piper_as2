@@ -12,24 +12,8 @@ offlineBrowser({
   let task={phase:'idle'}
   await p.route('**/slam',route=>route.fulfill({json:task}))
   if(prefix)await testMappingChannel(p,base)
-  const state = {status:'connecting', source:'wifi', sources:['wifi'], rows:[], settings:{}}
-  const endpoint = base + '/state'
-  await p.route(endpoint, route => route.fulfill({json:state}))
   await p.goto(base + '/')
-  await p.locator('#cloud canvas').waitFor({state:'attached'})
-  await p.click('#openSettings')
-  await p.locator('#link').filter({hasText:'启动中'}).waitFor()
-  assert.doesNotMatch(await p.textContent('#runtime'), /已连接/)
-  Object.assign(state, {status:'waiting', checks:{'雷达点云':'等待首帧','雷达 IMU':''}})
-  await p.locator('#checks').filter({hasText:'等待首帧'}).waitFor()
-  assert.match(await p.innerText('#checks'), /雷达 IMU\s+正常/)
-  assert.equal(await p.innerText('#link'), '等待数据')
-  Object.assign(state, {source:'',status:'offline',error:'请打开连接详情检查无线 DDS 路由',
-                        checks:{'无线 DDS 路由':'缺少临时路由'}})
-  await p.locator('#checks').filter({hasText:'缺少临时路由'}).waitFor()
-  assert.equal(await p.innerText('#preview-toggle'), '开始预览')
-  await p.keyboard.press('Escape')
-  await p.click('#taskMode')
+  assert.equal(await p.locator('#captureMode,#previewHead,#captureDesk').count(),0)
   await p.locator('#taskDesk').waitFor()
   await p.locator(prefix?'#taskStart:disabled':'#taskStart:enabled').waitFor()
   task={phase:'recording',frames:6,imu:400,seconds:2,limit:10,preview:'A'.repeat(16)}
@@ -40,7 +24,6 @@ offlineBrowser({
   await p.locator('#taskProgress').waitFor()
   assert.equal(await p.locator('.taskCloud').count(),0)
   assert.equal(await p.locator('#taskProgress').evaluate(node=>node.value),.5)
-  await p.unroute(endpoint)
   const recording = () => p.waitForResponse(r => new URL(r.url()).pathname === prefix + '/replay',{timeout:45000})
   await p.goto(base+'/?replay=latest#library')
   const bags=p.locator('.resource.bag')

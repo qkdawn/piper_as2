@@ -94,7 +94,7 @@ function close() {
   if (settings.value) router.replace('/')
 }
 useEventListener(document, 'keydown', event => {
-  if (event.key !== 'Escape' || page.value === 'driving' || document.querySelector('dialog[open],#twin.expanded,.max-stage')) return
+  if (event.key !== 'Escape' || page.value === 'driving' || document.querySelector('dialog[open],#twin.expanded')) return
   if (compact.value && !layout.folded) layout.folded = true
   else layout.immersive = false
 })

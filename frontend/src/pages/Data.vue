@@ -6,7 +6,7 @@ import {sensorRequest,SvgIcon} from '../workspace.js'
 import Library from '../sensors/Library.vue'
 import ResourceDialog from '../sensors/ResourceDialog.vue'
 
-const Capture=defineAsyncComponent(()=>import('../sensors/Capture.vue'))
+const TaskDesk=defineAsyncComponent(()=>import('../sensors/TaskDesk.vue'))
 const Playback=defineAsyncComponent(()=>import('../sensors/Playback.vue'))
 const Mapping=defineAsyncComponent(()=>import('../sensors/Mapping.vue'))
 const MapReview=defineAsyncComponent(()=>import('../sensors/MapReview.vue'))
@@ -58,7 +58,7 @@ useEventListener(document,'keydown',event=>{
 </script>
 
 <template>
-<Capture v-if="!requested"/>
+<TaskDesk v-if="!requested"/>
 <template v-else>
   <Teleport to="#pageActions" defer>
     <div id="resourceHeader" v-if="!map">

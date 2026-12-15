@@ -1,25 +1,23 @@
 <script setup>
 import DeviceLink from '../components/DeviceLink.vue'
 import CaptureMotion from './CaptureMotion.vue'
-import {ref,shallowReactive,computed,watch,nextTick,toRefs,useTemplateRef} from 'vue'
+import {ref,shallowReactive,computed,watch,onMounted,onBeforeUnmount,toRefs,useTemplateRef} from 'vue'
 import {sensorRequest} from '../workspace.js'
 import {lidar} from '../renderers/scene.js'
 import {previewPoints} from './pcd.js'
 import {collecting, useDevice} from '../stores/device.js'
 
-const props=defineProps({live:Boolean})
 const device=useDevice()
 const motionInUse=ref(false)
 const pointCount=ref(0),stale=ref(false)
 let scene
-const mode=defineModel()
 const standalone=location.pathname!=='/sensors/'
 const labels={offline:'未连接',idle:'就绪',starting:'正在启动',recording:'采集中',closing:'正在封包',
   processing:'FAST-LIO 建图中',ready:'等待同步',syncing:'同步中',retry:'同步暂停',synced:'已同步',failed:'采集异常'}
 const ui=shallowReactive({pending:'', task:{}, error:''})
 const busy=computed(()=>!!ui.pending&&ui.pending!=='status')
 const active=computed(()=>collecting(ui.task.phase))
-const canStart=computed(()=>(standalone||device.connected)&&['idle','synced','failed'].includes(ui.task.phase)&&!props.live&&!busy.value)
+const canStart=computed(()=>(standalone||device.connected)&&['idle','synced','failed'].includes(ui.task.phase)&&!busy.value)
 const size=n=>n==null?'—':(n/1048576).toFixed(1)+' MiB'
 const waiting=computed(()=>ui.task.phase==='offline'&&ui.task.error?.includes('Orin'))
 const phaseLabel=computed(()=>busy.value?'正在确认':waiting.value?'Orin 未响应':
@@ -61,13 +59,15 @@ async function send(action){
     else ui.error=e.message
   }finally{if(token===revision){ui.pending=''}}
 }
-watch(mode,(mode,_,cleanup)=>{
-  if(!mode)return
-  const poll=()=>send('status')
-  poll()
-  const timer=setInterval(poll,1200)
-  cleanup(()=>clearInterval(timer))
-},{immediate:true})
+let timer
+onMounted(()=>{
+  send('status')
+  timer=setInterval(()=>send('status'),1200)
+})
+onBeforeUnmount(()=>{
+  clearInterval(timer)
+  revision++
+})
 
 const {task}=toRefs(ui)
 const host=useTemplateRef('previewHost')
@@ -85,23 +85,15 @@ watch(host,(element,_,cleanup)=>{
   },{immediate:true})
   cleanup(()=>{stop();scene.dispose();pointCount.value=0})
 },{flush:'post'})
-function preview(){
-  mode.value=false
-  nextTick(()=>window.dispatchEvent(new Event('resize')))
-}
 </script>
 
 <template>
 <Teleport to="#pageActions" defer>
-  <div class="ws-switch" id="captureMode" :hidden="mode===null">
-    <button id="taskMode" :aria-pressed="!!mode" :disabled="live" :title="live?'请先停止实时预览':''" @click="mode=true">机载采集</button>
-    <button id="previewMode" :aria-pressed="!mode" :disabled="motionInUse||active||busy" @click="preview">实时预览</button>
-  </div>
-  <DeviceLink v-if="!standalone" :locked="motionInUse||active||busy||live" @changed="mode&&send('status')"/>
+  <DeviceLink v-if="!standalone" :locked="motionInUse||active||busy" @changed="send('status')"/>
 </Teleport>
-<section id="taskDesk" :hidden="!mode">
+<section id="taskDesk">
   <div class="reconstruction">
-    <div v-if="mode&&task.preview" class="taskCloud" ref="previewHost" :key="task.job"></div>
+    <div v-if="task.preview" class="taskCloud" ref="previewHost" :key="task.job"></div>
     <div class="cloudBar">
       <strong>机载重建点云</strong>
       <span v-if="pointCount">{{ task.phase!=='recording'?'最后一帧':stale?'等待更新':'回传中' }} · {{ pointCount.toLocaleString() }} 点</span>
@@ -132,7 +124,7 @@ function preview(){
       </div>
       <small id="taskInfo" v-if="info" v-text="info"></small>
     </div>
-    <CaptureMotion v-if="mode&&!standalone" v-model:in-use="motionInUse"/>
+    <CaptureMotion v-if="!standalone" v-model:in-use="motionInUse"/>
   </aside>
 </section>
 </template>

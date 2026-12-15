@@ -35,12 +35,7 @@ run({port:process.argv[2], allow:method => method === 'GET'}, async (page, base)
     }
     const get = window.fetch
     window.fetch = (url, options) => {
-      if (['./state','./start','./stop','./rtc'].includes(url)) {
-        if (url === './start') trace.preview = JSON.parse(options.body).source
-        if (url === './stop') trace.preview = ''
-        return Promise.resolve(Response.json({status:trace.preview?'waiting':'offline',
-          source:trace.preview||'', sources:['rtc','wifi'],rows:[],settings:{}}))
-      }
+      if (['./state','./start','./stop','./rtc'].includes(url)) trace.previewRequested = true
       if (options?.method !== 'POST') return get(url, options)
       if (url === './slam') {
         const {action} = JSON.parse(options.body)
@@ -119,13 +114,9 @@ run({port:process.argv[2], allow:method => method === 'GET'}, async (page, base)
   await page.waitForSelector('#consent:enabled')
   assert.deepEqual(await page.evaluate(() => [trace.opened, trace.closed, trace.armed]), [2,1,false])
   await page.click('.rail [data-page=collect]')
-  await page.click('#previewMode')
-  await page.click('#preview-toggle')
-  await page.waitForFunction(() => trace.preview === 'rtc')
-  await page.getByRole('button',{name:'停止预览'}).click()
-  await page.waitForFunction(() => trace.preview === '')
+  await page.waitForSelector('#taskDesk')
+  assert.equal(await page.locator('#captureMode,#preview-toggle,#captureDesk').count(),0)
   assert.deepEqual(await page.evaluate(() => [trace.opened, trace.closed]), [2,1])
-  await page.click('#taskMode')
   await page.click('#taskStart:enabled')
   await page.waitForSelector('.taskCloud canvas')
   await page.check('.captureMotion input:enabled')
@@ -138,6 +129,7 @@ run({port:process.argv[2], allow:method => method === 'GET'}, async (page, base)
   assert.equal(await page.isDisabled('#device-link'), true)
   await page.keyboard.up('w')
   await page.waitForFunction(() => trace.actions.filter(([,phase]) => phase === 'stop').length === 2)
+  assert.ok(!await page.evaluate(() => trace.previewRequested))
   await page.click('#taskStop')
   await page.waitForSelector('#taskStart:enabled')
   await page.click('.rail [href="/real"]')
