@@ -258,7 +258,13 @@ class MapAction(TypedDict):
     source: NotRequired[str]
     seconds: NotRequired[int]
     retry: NotRequired[StrictBool]
+    auto: NotRequired[StrictBool]
     parent: NotRequired[str]
+
+
+class CaptureResult(TypedDict):
+    job: str
+    pcd: str
 
 
 def capture(operation):
@@ -315,7 +321,7 @@ def make_server(port, opts, *, workspace=False):
         Route("/", sensor_index),
         *walk.routes(),
         Route("/library", library_items),
-        Route("/resources", resource(lambda library, _: library.listing())),
+        Route("/resources", resource(lambda library, req: library.listing(query(req, "compare")))),
         Route("/resources/tasks", resource(lambda *_: job_list())),
         Route("/resources/download", download),
         Route("/simulation/read", simulation_frames),
@@ -341,6 +347,8 @@ def make_server(port, opts, *, workspace=False):
         write("/finish", TypedDict("Finish", {}), capture(Center.finish)),
         write("/maps/action", MapAction, lambda server, data: server.maps.action(data),
               "当前任务不支持此操作", "无法保存地图，请检查磁盘空间和目录权限"),
+        # Local dashboard callback. Not in the browser's dashboard proxy allowlist.
+        write("/maps/derive", CaptureResult, lambda server, data: server.maps.derive(**data)),
         Route("/slam", events.submit, methods=["POST"]),
         WebSocketRoute("/slam-events", events.listen),
     ]

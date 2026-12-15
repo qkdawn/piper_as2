@@ -881,7 +881,7 @@ class LiveControl(Control):
 
 
 class LiveSession(Session):
-    control = slam = None
+    control = slam = capture_grid = None
 
     def map_action(self, action, *, owner=None, deadline=None):
         from as2_slam import SlamSession
@@ -893,7 +893,7 @@ class LiveSession(Session):
             if getattr(self.conn, "link_mode", None) == "STA-T":
                 return dict(phase="offline", error="远程控制不提供本机局域网建图，请切换到局域网直连")
             if not self.slam:
-                self.slam = SlamSession(self.conn, self.control.motion_busy)
+                self.slam = SlamSession(self.conn, self.control.motion_busy, capture_grid=self.capture_grid)
             return self.slam.action(action)
 
     def attach(self, conn):

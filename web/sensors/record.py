@@ -32,7 +32,7 @@ class Recorder:
         self.pending = 0
         self.lock = threading.Lock()
 
-    def start(self, topics):
+    def start(self, topics, *, source=None):
         if not topics or not set(topics) <= RECORDABLE:
             raise ValueError("请选择可录制的 ROS 2 话题")
         if self.worker and self.worker.is_alive():
@@ -64,7 +64,7 @@ class Recorder:
             error="",
         )
         self.worker = threading.Thread(
-            target=self._write, args=(self.directory / now,), daemon=False
+            target=self._write, args=(self.directory / now, source), daemon=False
         )
         self.worker.start()
 
@@ -89,7 +89,7 @@ class Recorder:
         if self.worker:
             self.worker.join(timeout=8)
 
-    def _write(self, path):
+    def _write(self, path, source):
         try:
             path.mkdir()
             writer = None
@@ -144,6 +144,8 @@ class Recorder:
             close_part()
             if parts:
                 meta = parts[0].copy()
+                if source in ("wired", "wifi", "bridge"):
+                    meta["custom_data"] = dict(as2_origin="real", as2_source=source)
                 meta["files"] = [f for part in parts for f in part["files"]]
                 meta["relative_file_paths"] = [f["path"] for f in meta["files"]]
                 meta["message_count"] = self.detail["written"]

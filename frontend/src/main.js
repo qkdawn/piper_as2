@@ -30,8 +30,17 @@ async function start() {
     ]
     const router = createRouter({history:createWebHistory(), routes})
     router.beforeEach(to => {
+      if (to.name === 'overview' && !('overview' in to.query || 'settings' in to.query)) {
+        return {name:'driving',query:to.query,replace:true}
+      }
+      if (to.name === 'data' && to.query.env === 'sim' &&
+          (![to.query.replay].flat().some(Boolean) || /^#map\/(live|onboard)(\/|$)/.test(to.hash))) {
+        return config.entry === 'sensors'
+          ? {name:'data',query:{replay:'latest',env:'sim'},hash:'#map/offline',replace:true}
+          : {name:'navigation',hash:'#capture',replace:true}
+      }
       if (to.name === 'navigation' && to.hash === '#map') {
-        return {name:'data', query:{replay:'latest'}, hash:'#map', replace:true}
+        return {name:'data', query:{replay:'latest',env:'sim'}, hash:'#map', replace:true}
       }
     })
     app.use(router)

@@ -17,7 +17,7 @@ from zipfile import ZipFile
 
 import walk
 from as2_slam import PCD, open_map
-from .bags import bag_info, bag_files, manifest, open_recording
+from .bags import bag_info, bag_files, manifest, open_recording, transfer_receipt
 from resource_store import (
     directories,
     child,
@@ -32,11 +32,12 @@ from resource_store import (
     SIM_MODES,
     store_frames,
 )
-from .map_jobs import FILES, map_files
+from .map_jobs import FILES, map_files, plan_reason
 from .local_map import cloud_file, read_cloud, encode_cloud
 from .cloud import point_fields
 from .replay import index_for, indexed_messages, recording, CLOUD, LASER_IMU
 from .record import RESERVE
+from .comparison import compare_run
 
 
 def stamp():
@@ -55,6 +56,51 @@ def size(path):
     )
 
 
+def bag_details(folder):
+    doc, paths = manifest(folder)
+    info = bag_info(folder, (doc, paths))
+    custom = doc.get("custom_data")
+    origin = custom.get("as2_origin") if isinstance(custom, dict) else None
+    remote, _ = transfer_receipt(folder, paths)
+    if remote and origin == "sim":
+        info.update(origin="unknown", originNote="机载同步清单与录包来源冲突")
+    elif remote:
+        info.update(origin="real", originNote="机载同步 · " + remote)
+    elif origin in ("real", "sim"):
+        way = {"wired": "有线 DDS", "wifi": "无线 DDS", "bridge": "DDS 桥接"}
+        note = way.get(str(custom.get("as2_source"))) if origin == "real" else None
+        info.update(origin=origin, originNote=note or "录包元数据 · as2_origin")
+    else:
+        info.update(origin="unknown", originNote="录包未注明来源")
+    rows = doc.get("topics_with_message_count")
+    if rows and all(isinstance(row, dict) and isinstance(row.get("topic_metadata"), dict)
+                    and type(row.get("message_count")) is int for row in rows):
+        def count(topic, msg_type):
+            return sum(r["message_count"] for r in rows
+                       if r["topic_metadata"].get("name") == topic[2:]
+                       and r["topic_metadata"].get("type") == msg_type
+                       and r["topic_metadata"].get("serialization_format") == "cdr")
+
+        clouds = count(CLOUD, "sensor_msgs/msg/PointCloud2")
+        info["hasLidar"] = bool(clouds or count(LASER_IMU, "sensor_msgs/msg/Imu"))
+        if clouds < 3:
+            info["mappingReason"] = "离线建图至少需要 3 帧 MID-360 点云"
+    return info
+
+
+def map_origin(info, resources):
+    source = info.get("source")
+    if info["mode"] == "onboard":
+        return "real", "机载录制建图"
+    if info["mode"] == "offline" and isinstance(source, str):
+        bag = resources.get(source)
+        if bag and bag[1]["type"] == "bag":
+            return bag[1]["origin"], "来源录包 · " + bag[1]["originNote"]
+        if info.get("origin") in ("real", "sim"):
+            return info["origin"], "建图时保存的录包来源"
+    return "unknown", "缺少可追溯的采集来源"
+
+
 def catalog(maps):
     names = labels()
     result = {}
@@ -69,13 +115,17 @@ def catalog(maps):
         for folder in directories(kind):
             try:
                 if tag == "bag":
-                    info = bag_info(folder)
+                    info = bag_details(folder)
                 else:
                     with sim_db(folder) as db:
                         info = json.loads(db.execute("SELECT doc FROM info").fetchone()[0])
                     if not info["frames"]:
                         continue
-                    info["scene"] = "物理实验场" if info["mode"] == "mujoco" else "室内实验场"
+                    info.update(origin="sim", originNote="仿真帧存档")
+                    if info["mode"] == "grid":
+                        info["scene"] = "现场栅格 · " + (info.get("mapId") or "未标明")[:8]
+                    else:
+                        info["scene"] = "物理实验场" if info["mode"] == "mujoco" else "室内实验场"
                     info["format"] = "完整录制" if info["full"] else "标准录制"
                 when = datetime.fromtimestamp(info["created"] / 1000)
                 add(folder, tag, f"{label} {when:%Y-%m-%d %H:%M:%S}", info)
@@ -94,6 +144,8 @@ def catalog(maps):
             if not grid and not cloud:
                 continue
             ext = cloud.suffix[1:].lower() if cloud else None
+            reason = m.get("planIssue") or plan_reason(g)
+            origin, note = map_origin(m, result)
             when = (
                 int(datetime.fromisoformat(m["created"]).timestamp() * 1000)
                 if m.get("created")
@@ -109,6 +161,7 @@ def catalog(maps):
                     resolution=res,
                     dimensions=f"{g['width'] * res:g} × {g['height'] * res:g} m" if grid else "—",
                     source=m.get("source"),
+                    origin=origin, originNote=note, plannable=not reason, planReason=reason,
                     format=walk.grid_sources(p)[1].suffix[1:].upper()+" / YAML" if grid else ext.upper(),
                     hasGrid=grid, cloudFormat=ext, hasCloud=bool(cloud),
                     readonly=m["id"] == "walk",
@@ -127,6 +180,7 @@ def catalog(maps):
                 id=key, type="map", mode="pcd", name="机载点云 " + key[4:12],
                 created=int(info.st_mtime * 1000), size=info.st_size,
                 format="PCD", hasGrid=False, hasCloud=True, cloudFormat="pcd",
+                origin="real", originNote="机载建图同步", plannable=False, planReason=plan_reason(None),
                 readonly=True, deleted=0,
             )
         except OSError:
@@ -159,7 +213,7 @@ def validate_bag(stage):
     doc, files = manifest(stage)
     if "relative_file_paths" not in doc:
         raise ValueError("录包缺少分片清单")
-    bag_info(stage)
+    bag_info(stage, (doc, files))
     for f in files:
         with open_recording(f) as db:
             if db.execute("PRAGMA quick_check(1)").fetchone() != ("ok",):
@@ -317,7 +371,10 @@ def export_files(z, folder, item, prefix, fmt, check):
                     check(size)
         return
     if item["type"] == "bag":
-        files = ["metadata.yaml"] + [p.name for p in bag_files(folder)]
+        paths = bag_files(folder)
+        files = ["metadata.yaml"] + [p.name for p in paths]
+        if transfer_receipt(folder, paths)[0]:
+            files.append("transfer.json")
     elif fmt == "grid":
         files = [p.name for p in walk.grid_sources(folder)]
     elif fmt in ("ply", "pcd"):
@@ -354,7 +411,9 @@ class Library:
                 j.update(phase="已中断", finished_at=datetime.now(timezone.utc).isoformat())
                 save_job(j)
 
-    def listing(self):
+    def listing(self, compare=None):
+        if compare:
+            return compare_run(compare)
         items = [r for _, r in catalog(self.maps).values()]
         root = roots()[0]
         used = sum(x["size"] for x in items)
@@ -440,9 +499,11 @@ class Library:
         title = valid_name(data["name"])
         names = {x.name for x in stage.iterdir()}
         if "metadata.yaml" in names and all(
-            x == "metadata.yaml" or x.endswith(".db3") for x in names
+            x in ("metadata.yaml", "transfer.json") or x.endswith(".db3") for x in names
         ):
             kind, uid = validate_bag(stage)
+            if "transfer.json" in names and not transfer_receipt(stage)[0]:
+                raise ValueError("机载同步清单与录包不匹配")
         elif names == {"simulation.json", "frames.jsonl"}:
             kind, uid = import_sim(stage, check)
         elif all(x in FILES or Path(x).suffix.lower() in

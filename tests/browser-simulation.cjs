@@ -46,31 +46,45 @@ offlineBrowser({
     assert.equal(await p.getAttribute('#ws-focus','aria-pressed'),'false')
   }
   if(process.argv.includes('--bench')) await p.goto(base+'/simulation')
-  else await p.click('.rail [href="/simulation"]')
+  else await p.click('.envSwitch [data-env=sim]')
   if(!process.argv.includes('--bench')){
     await p.waitForURL(base+'/simulation')
     await p.goto(base+'/lab?source=bookmark')
-    await p.click('#manual')
-    await p.waitForURL(base+'/simulation?source=bookmark')
-    assert.equal(await p.getAttribute('.rail [aria-current=page]','data-page'),'/simulation')
-    await p.click('#auto')
-    await p.waitForURL(base+'/simulation?source=bookmark#nav')
+    await p.waitForSelector('.simDesk[data-task=nav]')
+    await p.click('.rail [data-page=operate]')
+    await p.waitForURL(base+'/simulation')
+    assert.equal(await p.getAttribute('.rail [aria-current=page]','data-page'),'operate')
+    assert.deepEqual(await p.locator('.pad [data-key]').evaluateAll(keys=>keys.map(k=>k.dataset.key)),['Z','W','C','A','S','D'])
+    assert.equal(await p.locator('.pad [data-key]:enabled').count(),0)
+    await p.click('.rail [data-page=collect]')
+    await p.waitForSelector('.simDesk[data-task=capture]')
+    assert.equal(await p.locator('[data-mode=onboard],#device-link').count(),0)
+    await p.click('.rail .preferences')
+    await p.click('.preferences-modal [aria-label="关闭"]')
+    await p.waitForURL(base+'/simulation#capture')
     await p.click('.rail [data-page=map]')
-    await p.locator('#mapChoice').waitFor()
+    await p.waitForURL(base+'/simulation#nav')
+    await p.selectOption('select[aria-label="导航场景"]','choose')
+    await p.locator('#planMapChoice').waitFor()
+    assert.equal(await p.getAttribute('.envSwitch [aria-pressed=true]','data-env'),'sim')
     await p.click('.rail [href="/simulation"]')
     await p.waitForURL(base+'/simulation')
+    await p.click('.rail [data-page=map]')
+    await p.selectOption('select[aria-label="导航场景"]','lab')
+    await p.waitForURL(base+'/simulation#nav')
+    await p.click('.rail [data-page=operate]')
     const origin=await p.evaluate(()=>performance.timeOrigin)
     for(let i=0;i<2;i++){
       const canvas=await p.waitForSelector('#three')
-      await p.click('#auto')
+      await p.click('.rail [data-page=map]')
       await p.waitForURL(base+'/simulation#nav')
-      assert.equal(await p.getAttribute('.rail [aria-current=page]','data-page'),'/simulation')
+      assert.equal(await p.getAttribute('.rail [aria-current=page]','data-page'),'map')
       await p.click('#experiment')
       await p.waitForSelector('#robot canvas')
       await p.waitForFunction(el=>!el.isConnected&&el.getContext('webgl2').isContextLost(),canvas)
       await canvas.dispose()
       await p.click('.simTabs a[href="/simulation"]')
-      await p.waitForSelector('#manual[aria-pressed=true]')
+      await p.waitForSelector('.simDesk[data-task=operate]')
       assert.equal(await p.locator('#simActions .simActions').count(),1)
       assert.equal(await p.evaluate(()=>performance.timeOrigin),origin)
     }
@@ -147,8 +161,9 @@ offlineBrowser({
     scan:[],walls:[],cloud:[[0,0]],local:{},global:{},
   }}))
   await p.click('.simTabs a[href="/simulation"]')
+  await p.setViewportSize({width:1360,height:840})
   await p.click('#capture')
-  await p.click('#auto')
+  await p.click('.rail [data-page=map]')
   await p.waitForResponse(r=>r.url().endsWith('/api/state'))
   await p.waitForResponse(r=>r.url().endsWith('/api/state'))
   await p.click('#capture')
@@ -160,5 +175,36 @@ offlineBrowser({
   assert.ok(samples.every(f=>f.motion&&!('local' in f)&&!('global' in f)&&!('cloud' in f)))
   await p.click('#recent')
   await p.locator('#leave').waitFor()
+  // A field-map rehearsal is a real archive of the planar controller, not
+  // Nav2 feedback. It must retain the exact map fingerprint on every sample.
+  writes.length=0
+  const gridPath='/sensors/?replay=latest&env=sim#map/plan/room-test'
+  await p.route(base+'/sensors/maps/list',r=>r.fulfill({json:[
+    {id:'room-test',mode:'reference',name:'回归栅格',plannable:true},
+  ]}))
+  await p.route(base+'/sensors/maps/grid?id=room-test',r=>r.fulfill({json:{
+    version:'b'.repeat(64),origin:[0,0],resolution:.1,width:40,height:40,
+    pixels:Array(1600).fill(254),cells:{free:1600,occupied:0},
+  }}))
+  await p.goto(base+gridPath)
+  const grid=p.locator('#routePlanner #map')
+  const {width,height}=await grid.boundingBox()
+  for(const x of [.44,.55])await grid.click({position:{x:width*x,y:height/2}})
+  await p.click('#capture:enabled')
+  await p.click('#routePlanner #go')
+  await p.getByText('仿真记录已保存').waitFor()
+  const poses=writes.flatMap(batch=>batch.frames)
+  assert.equal(writes[0].mode,'grid')
+  assert.ok(poses.length>=5&&poses.every(f=>f.mapId==='b'.repeat(64)&&f.mapFrame==='map'))
+  assert.equal(poses.at(-1).phase,'arrived')
+  if(process.argv.includes('--isolated-store')){
+    const key=writes[0].id
+    await p.goto(base+'/sensors/?replay=latest&env=sim#view/'+key)
+    await p.locator('.traceFields').filter({hasText:'bbbbbbbb'}).waitFor()
+    assert.equal(await p.locator('#takeover,#simEnable,#device-link,#bag,.mapLink').count(),0)
+    await p.click('#showLibrary')
+    await p.locator('.resource.sim[data-mode=grid][data-id="'+key+'"]').click()
+    await p.locator('#quickView .runChart circle').waitFor()
+  }
   console.log('PASS: offline navigation, WebGL, step, slow, pause, reset, resume, stop, 1360/390px')
 })

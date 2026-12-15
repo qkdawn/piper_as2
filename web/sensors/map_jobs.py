@@ -1,4 +1,4 @@
-"""One local mapping task. Only an explicit save creates a persistent map."""
+"""One local mapping task. Publish complete maps without replacing their sources."""
 from datetime import datetime, timezone
 import json
 import logging
@@ -14,12 +14,76 @@ import numpy as np
 from walk.grid import save_grid
 import walk
 from runtime_config import ROOT, MAPS
-from as2_slam import PCD
+from as2_slam import PCD, RECORD, open_map
+from file_digest import sha256
 from resource_store import BAG, folders, find, labels, directories
+from .bags import manifest, transfer_receipt
 from .local_map import encode_map, cloud_file, read_cloud
 from .mapping import Builder, bag_scans
 
 FILES = ("map.pgm", "map.yaml", "grid.json", "map.ply", "info.json", "poses.json")
+
+
+def plan_reason(grid):
+    """Limits of the offline planner, independent of live localization."""
+    if not grid:
+        return "缺少导航栅格，三维点云不能直接规划路径"
+    if grid.get("yaw") or grid.get("mode", "trinary") != "trinary":
+        return "路径规划仅支持无旋转的三值栅格"
+    if not .025 <= grid["resolution"] <= .10:
+        return "路径规划支持 2.5 至 10 cm 分辨率"
+    if grid["width"] * grid["height"] > 100000:
+        return "超出路径规划的 10 万格上限"
+    if not grid["cells"]["free"]:
+        return "栅格中没有已观测的空闲区域"
+    return ""
+
+
+def map_reason(folder, info):
+    if info.get("planIssue"):
+        return info["planIssue"]
+    if info.get("hasGrid") is False:
+        return plan_reason(None)
+    try:
+        path = folder / "grid.json"
+        grid = json.loads(path.read_bytes()) if path.is_file() else walk.read_map(folder, preview=True)
+        return plan_reason(grid)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return "导航栅格不可读"
+
+
+def linked_recording(job):
+    names = labels()
+    match = checksums = None
+    for folder in directories("recordings"):
+        if names.get(folder.name, ("", 0))[1]:
+            continue
+        remote, files = transfer_receipt(folder)
+        if remote == job:
+            if match and checksums != files:
+                raise ValueError("同一任务有多个内容不同的录包，请手动核对")
+            match, checksums = folder.name, files
+    if not match:
+        raise ValueError("本机缺少同次采集的校验原包，无法仅凭 PCD 生成导航栅格")
+    return match
+
+
+def verify_recording(dataset, job):
+    from .onboard_capture import timing
+
+    folder = find("recordings", dataset)
+    doc, parts = manifest(folder)
+    custom = doc.get("custom_data")
+    if isinstance(custom, dict) and custom.get("as2_origin") == "sim":
+        raise ValueError("录包标记为仿真来源，未关联机载点云")
+    remote, files = transfer_receipt(folder, parts)
+    if remote != job:
+        raise ValueError("关联录包缺少有效的同步清单")
+    for name, digest in files.items():
+        with (folder / name).open("rb") as stream:
+            if sha256(stream) != digest:
+                raise ValueError("本地录包与同步清单不符，未生成导航栅格")
+    return timing(folder)
 
 
 def map_files(folder):
@@ -87,11 +151,19 @@ class Maps:
 
     def catalog(self, deleted=False):
         entries = self.entries(labels() if self.managed else {}, deleted)
-        items = [info for _, info in entries]
+        items = []
+        for path, info in entries:
+            reason = map_reason(path, info)
+            try:
+                has_cloud = cloud_file(path) is not None
+            except (OSError, ValueError):
+                has_cloud = False
+            items.append(dict(info, plannable=not reason, planReason=reason, hasCloud=has_cloud))
         for path in self.folder.glob("*.pcd"):
             if PCD.fullmatch(path.stem) and not path.is_symlink() and path.is_file():
                 created = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
-                items.append(dict(id=path.stem, mode="pcd", created=created.isoformat(),
+                items.append(dict(id=path.stem, mode="pcd", created=created.isoformat(), hasGrid=False,
+                                  hasCloud=True, plannable=False, planReason=plan_reason(None),
                                   name="机载点云 " + path.stem[4:12]))
         return sorted(items, key=lambda rec:rec.get("created",""), reverse=True)
 
@@ -126,6 +198,41 @@ class Maps:
         with self.lock:
             return self.state.copy()
 
+    def derive(self, job, pcd):
+        """Dashboard callback after wireless sync. This path cannot start a recorder."""
+        if not RECORD.fullmatch(job) or not PCD.fullmatch(pcd):
+            raise ValueError("无效的机载采集结果")
+        with self.lock:
+            if self.state.get("pcd") == pcd and self.state.get("remote") == job:
+                return self.status()
+            for _, item in self.entries(labels() if self.managed else {}):
+                if item.get("pcd") == pcd and item.get("remote") == job:
+                    return item
+            if (self.state["phase"] in ("running", "stopping", "ready")
+                    or self.state.get("stage") == "sync"):
+                raise ValueError("本机有未结束的建图任务，请稍后从同次录包建图")
+            dataset = linked_recording(job)
+            self._start(Builder(.1), "offline", dataset, auto=True, name="机载地图 " + job[7:],
+                        stage="verify", pcd=pcd, remote=job, dataset=dataset)
+            return self.status()
+
+    def _start(self, builder, mode, source, **extra):
+        self.builder = builder
+        self.preview = self.cloud_preview = None
+        self.state = dict(id=uuid4().hex, mode=mode, source=source, resolution=builder.resolution,
+                          started_at=datetime.now(timezone.utc).isoformat(),
+                          phase="running", frames=0, points=0, message="", **extra)
+        self.stop.clear()
+        self.thread = threading.Thread(target=self._run, daemon=mode!="onboard", name="as2-local-map")
+        try:
+            self.thread.start()
+        except Exception:
+            if extra.get("stage") == "capture":
+                self.center.release_onboard()
+            self.state = dict(phase="idle")
+            self.thread = None
+            raise
+
     def action(self, data):
         op = data.get("op")
         with self.lock:
@@ -143,6 +250,9 @@ class Maps:
                     seconds = data.get("seconds")
                     if type(seconds) is not int or not 5 <= seconds <= 120:
                         raise ValueError("机载录制支持 5 至 120 秒")
+                    name = data.get("name", "")
+                    if data.get("auto") and (not isinstance(name, str) or not 1 <= len(name.strip()) <= 50):
+                        raise ValueError("地图名称需要 1 至 50 个字符")
                     source = "onboard"
                     if data.get("retry"):
                         if (state.get("stage") != "sync" or state["phase"] != "error"
@@ -152,23 +262,11 @@ class Maps:
                     else:
                         self.center.reserve_onboard()
                         extra = dict(seconds=seconds, stage="capture")
+                    if data.get("auto"):
+                        extra.update(auto=True, name=name.strip())
                 elif not isinstance(source, str) or not re.fullmatch(BAG,source):
                     raise ValueError("请选择录包")
-                self.builder = builder
-                self.preview = self.cloud_preview = None
-                self.state = dict(id=uuid4().hex, mode=mode, source=source, resolution=resolution,
-                                  started_at=datetime.now(timezone.utc).isoformat(),
-                                  phase="running", frames=0, points=0, message="", **extra)
-                self.stop.clear()
-                self.thread = threading.Thread(target=self._run, daemon=mode!="onboard", name="as2-local-map")
-                try:
-                    self.thread.start()
-                except Exception:
-                    if mode == "onboard" and not data.get("retry"):
-                        self.center.release_onboard()
-                    self.state = dict(phase="idle")
-                    self.thread = None
-                    raise
+                self._start(builder, mode, source, **extra)
             elif not state.get("id") or data.get("id") != state["id"]:
                 raise ValueError("建图任务已变化，请刷新")
             elif op == "stop" and state["phase"] == "running":
@@ -194,6 +292,16 @@ class Maps:
                 folder=folders("maps")[0] if self.managed else self.folder
                 folder.mkdir(parents=True, exist_ok=True)
                 info = dict(state, name=name.strip(), created=datetime.now(timezone.utc).isoformat(),phase="saved", **version)
+                if state.get("auto"):
+                    info["message"] = state.get("planIssue", "")
+                if state.get("remote") or state.get("mode") == "onboard":
+                    info["origin"] = "real"
+                elif self.managed:
+                    from .assets import bag_details
+                    try:
+                        info["origin"] = bag_details(find("recordings", state["source"]))["origin"]
+                    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                        pass
                 # Publish only a complete set of files. A failed save retains the in-memory preview.
                 with tempfile.TemporaryDirectory(dir=folder) as tmp:
                     stage = Path(tmp)/"map"
@@ -226,6 +334,7 @@ class Maps:
 
     def _run(self):
         problem = ""
+        quality = None
         try:
             if self.state["mode"] == "onboard":
                 from .onboard_capture import sync_bag
@@ -240,15 +349,24 @@ class Maps:
                 finally:
                     if not key:
                         self.center.release_onboard()
+            elif self.state.get("pcd"):
+                open_map(self.folder, self.state["pcd"]).close()
+                dataset = self.state["dataset"]
+                quality = verify_recording(dataset, self.state["remote"])
+            if quality is not None:
                 with self.lock:
                     self.state.update(stage="build", source=dataset, dataset=dataset, timing=quality)
-                if any(s["gaps"] or s["lag_ms"] > 280 for s in quality.values()):
+                if not {"imu", "cloud"} <= quality.keys():
+                    problem = "缺少点云或 IMU 时序校验"
+                elif any(s["gaps"] or s["lag_ms"] > 280 for s in quality.values()):
                     problem = "录包存在时间缺口或积压，请在数据中心复核"
             scans = bag_scans(self.state["source"])
             published = 0
             for stamp, points, gravity, total, original in scans:
                 if self.stop.is_set():
                     break
+                if self.state.get("auto") and (gravity is None or not 7 < np.linalg.norm(gravity) < 12):
+                    problem = "缺少可靠的初始 IMU 重力方向，请复核录包"
                 self.builder.add(stamp, points, gravity)
                 with self.lock:
                     self.state.update(total=total, original=original)
@@ -279,6 +397,19 @@ class Maps:
             usable = self.state["frames"] >= 3 and (self.state.get("free",0) + self.state.get("occupied",0)) > 0
             self.state.update(phase="ready" if usable else "error", finished_at=datetime.now(timezone.utc).isoformat(),
                               message=problem or ("" if usable else "连续有效点云不足，未生成地图"))
+            if not usable or not self.state.get("auto"):
+                return
+            if self.stop.is_set() or self.state["frames"] != self.state["original"]:
+                problem = problem or "未融合完整录包，仅保留预览"
+            reason = problem or plan_reason(self.preview)
+            if reason:
+                self.state.update(planIssue=reason, message=reason + "，未自动保存")
+                return
+            try:
+                self.action(dict(op="save", id=self.state["id"], name=self.state["name"]))
+            except Exception:
+                logging.exception("AS2 automatic map save")
+                self.state["message"] = "自动保存失败，已保留预览，请手动保存"
 
     def close(self):
         self.stop.set()

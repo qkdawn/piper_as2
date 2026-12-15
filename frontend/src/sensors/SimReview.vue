@@ -40,15 +40,21 @@ const details=computed(()=>{
   const s=frame.value
   if(!s)return {}
   const [x,y,a]=s.truth
+  const velocity=item.mode!=='mujoco'&&Number.isFinite(s.speed)?s.speed:
+    [s.motion?.vx,s.motion?.vy].every(Number.isFinite)?Math.hypot(s.motion.vx,s.motion.vy):null
   return {实验类型:fields(item)['实验类型'],帧序号:s.frame,仿真时间:s.elapsed.toFixed(2)+' s',
     'X / Y':x.toFixed(2)+' / '+y.toFixed(2)+' m',航向:(a*180/Math.PI).toFixed(1)+'°',
-    速度:Number.isFinite(s.motion?.vx)?Math.hypot(s.motion.vx,s.motion.vy).toFixed(2)+' m/s':'—',
+    速度:velocity==null?'—':velocity.toFixed(2)+' m/s',
     姿态来源:s.angles?'物理反馈':'运动学估计',接触数:s.contacts,录制模式:item.format}
 })
 function draw(){
   if(!frame.value)return
   if(flat.value)paint(canvas.value,frame.value)
-  else scene?.update(frame.value,frame.value.goal,true)
+  else{
+    const f=frame.value
+    const state=f.motion?f:{...f,motion:{vx:0,vy:0,w:0,phase:0,hz:1,down:0}}
+    scene?.update(state,f.goal,true)
+  }
 }
 watch([frame,flat],draw,{flush:'post'})
 watch(()=>ui.lens,()=>scene?.draw())
@@ -65,7 +71,6 @@ async function update(ms){
       page=data
       for(const s of page.frames){
         for(const key of ['walls','path','trail','scan'])if(!Array.isArray(s[key]))s[key]=[]
-        s.motion??={vx:0,vy:0,w:0,phase:0,hz:1,down:0}
       }
     }catch(e){error.value=e.message;return}
     finally{busy=false}
@@ -101,6 +106,7 @@ onBeforeUnmount(()=>{
   <select v-model="ui.lens" :hidden="flat" aria-label="视角">
     <option value="follow">跟随</option><option value="free">自由视角</option><option value="top">俯视</option>
   </select>
+  <span class="historySource">仿真 · 只读回放</span>
 </div>
 <div id="view" ref="viewport"><div id="world" ref="host" :hidden="flat"></div><canvas ref="canvas" id="simMap" :hidden="!flat"></canvas></div>
 <aside><h2>实验状态</h2><p v-if="error">{{ error }}</p>

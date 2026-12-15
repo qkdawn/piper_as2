@@ -2,6 +2,9 @@
 import {ref,shallowRef,computed,onMounted,onBeforeUnmount,watch} from 'vue'
 import {SvgIcon} from '../workspace.js'
 import {fmt,num} from './format.js'
+import {sourceLabel} from './archive.js'
+import MapLink from './MapLink.vue'
+import TraceReview from './TraceReview.vue'
 import Cloud from './Cloud.vue'
 import Diagnostics from './Diagnostics.vue'
 import Timeline from './Timeline.vue'
@@ -165,8 +168,10 @@ watch(tab,()=>{
   side.value.scrollTop=0
   snapshot.value={rows:snapshot.value.rows}
 })
-watch(position,update)
-onMounted(()=>update(position.value))
+if(item.hasLidar!==false && item.mode!=='grid'){
+  watch(position,update)
+  onMounted(()=>update(position.value))
+}
 onBeforeUnmount(()=>{
   positions.set(item.id,position.value)
   controller.abort()
@@ -176,15 +181,20 @@ onBeforeUnmount(()=>{
 <template>
 <div id="playback" :class="{wide}">
   <div id="playTools">
-    <div id="selectBag"><SvgIcon name="data"/>
+    <div v-if="item.mode==='grid'" id="selectBag"><SvgIcon name="map"/>现场栅格 · 平面预演</div>
+    <div v-else id="selectBag"><SvgIcon name="data"/>
       <select id="bag" aria-label="本地录包" :value="item.id" @change="$emit('show','#view/'+$event.target.value)">
         <option v-for="bag in bags" :key="bag.id" :value="bag.id">{{ bag.name }}</option>
       </select>
     </div>
+    <span class="historySource" :title="item.originNote">{{ sourceLabel(item) }} · 只读回放</span>
     <div id="pointOptions">
+    <MapLink v-if="item.type==='bag'" :item="item" @show="$emit('show',$event)"/>
     <button class="ws-tool" title="切换分析面板" aria-label="切换分析面板" @click="wide=!wide"><SvgIcon name="fold"/></button>
     </div>
   </div>
+  <TraceReview v-if="item.hasLidar===false || item.mode==='grid'" :id="item.id" v-model="position"/>
+  <template v-else>
   <div id="playScene">
     <Cloud replay visible :point="point"/>
     <footer id="cloudTopic">{{ cloudTopic }}</footer>
@@ -264,5 +274,6 @@ onBeforeUnmount(()=>{
   <Timeline ref="player" v-if="record" v-model="position" :duration="duration" :tracks="tracks" @step="step"
     :previous-disabled="position<=(frames[0]?.[0]??0)&&record.prev==null"
     :next-disabled="position>=(frames.at(-1)?.[0]??duration)&&record.next==null"/>
+  </template>
 </div>
 </template>

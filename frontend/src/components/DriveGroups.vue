@@ -1,9 +1,9 @@
 <script setup>
-import {computed, inject} from 'vue'
+import {inject} from 'vue'
+import MotionPad from './MotionPad.vue'
 import ControlKey from './ControlKey.vue'
 const {control, modeLocked, resetOnExit, changeMode, speedLocked, pick} = inject('controls')
-const {poses, speeds} = inject('config')
-const speed = computed(() => speeds[control.speed])
+const {poses} = inject('config')
 </script>
 
 <template>
@@ -29,22 +29,7 @@ const speed = computed(() => speeds[control.speed])
     <span><kbd>W</kbd> 抬头</span><span><kbd>S</kbd> 低头</span>
     <span><kbd>A</kbd> 左摆</span><span><kbd>D</kbd> 右摆</span>
   </div>
-  <div class="speed-picker" role="group" aria-labelledby="speed-label">
-    <span id="speed-label">
-      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3.5 18a10 10 0 1 1 17 0H3.5ZM12 14l5-6"/><circle cx="12" cy="14" r="1.4"/></svg>
-      遥控速度
-    </span>
-    <div class="speed-options">
-      <button v-for="(name, id) in {fine:'精细', normal:'标准', brisk:'快速'}" :key="id"
-        type="button" :id="'drive-' + id" :disabled="speedLocked" :aria-pressed="control.speed === id"
-        @click="pick('speed', id)">{{ name }}</button>
-    </div>
-  </div>
-  <div class="speed-values" aria-live="polite" aria-label="指令速度">
-    <span>前后 <b id="drive-vx" v-text="speed[0].toFixed(2)"></b> m/s</span>
-    <span>横移 <b id="drive-vy" v-text="speed[1].toFixed(2)"></b> m/s</span>
-    <span>转向 <b id="drive-yaw" v-text="(speed[2] * 180 / Math.PI).toFixed(1)"></b> °/s</span>
-  </div>
+  <MotionPad speeds-only/>
 </div>
 <div id="action-groups" data-layout="grouped" :hidden="!control.grouped">
   <div class="action-group movement-group" role="group" aria-labelledby="move-title">
@@ -52,9 +37,7 @@ const speed = computed(() => speeds[control.speed])
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/></svg>
       <span id="direction-title">{{ control.poseMode ? '机身调节' : '移动与控制' }}</span>
     </h3>
-    <div class="action-grid directions">
-      <ControlKey v-for="code in (control.poseMode ? 'KeyQ KeyJ KeyE KeyU KeyL KeyO Space' : 'KeyZ KeyW KeyC KeyA KeyS KeyD Space').split(' ').filter(Boolean)" :key="code" :code="code"/>
-    </div>
+    <MotionPad full/>
   </div>
   <div class="action-group stance-group" role="group" aria-labelledby="stance-title">
     <h3 id="stance-title">快捷动作</h3>

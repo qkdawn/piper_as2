@@ -1,0 +1,27 @@
+.inlineRates{display:contents}
+.motionRates{margin:12px 0}
+.motionRates .speed-picker,.motionRates .speed-options,.motionRates .speed-values{display:flex;align-items:center;gap:6px}
+.motionRates #speed-label{display:flex;align-items:center;gap:5px;font-size:13px;font-weight:500}
+.motionRates .speed-options{flex:1;gap:2px;padding:2px;background:#eff3f9;border-radius:8px}
+.motionRates .speed-options button{flex:1;padding:0 3px;min-height:28px;font-size:12px;box-shadow:none;color:#51677f;border:none;background:transparent}
+.motionRates .speed-options button[aria-pressed=true]{background:white;box-shadow:0 1px 3px #10233f20;color:#245ace;border-radius:6px}
+.motionRates .speed-values{justify-content:space-between;white-space:nowrap;margin:8px 0 0;color:#60728b;font-size:11px;font-variant-numeric:tabular-nums}
+.motionRates .speed-values b{font-weight:550;color:#263e59}
+.motionKeys.pad{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.motionKeys.pad button{touch-action:none;user-select:none;display:flex;justify-content:center;align-items:center;gap:5px;padding:0;min-width:0;border-radius:7px;border:1px solid #d4e1f5;height:44px;background:#f2f6fe;color:#245ace}
+.motionKeys.pad button.pressed{color:white;background:#245ace}
+.motionKeys.pad kbd{font:600 14px monospace}
+.motionKeys.pad small{font-size:12px;color:inherit}
+.motionKeys.pad svg{display:none}
+.motionKeys.pad #brake{grid-column:1/-1;color:#ad292c;background:#fff2f2;border-color:#f0c2c4}
+.simDesk[data-task=operate] #device-controls{display:flex;flex-direction:column}
+.simDesk[data-task=operate] #device-controls .motionRates{order:1;margin:10px 0 0}
+.simDesk[data-task=operate] #speed-label{display:none}
+.simDesk[data-task=operate] #device-controls .poseActions{order:2}
+.simDesk[data-task=operate] .pad button[data-key]{position:relative;height:clamp(44px,6.3vh,68px);background:white;color:#213e64}
+.simDesk[data-task=operate] .pad button[data-key]:disabled{color:#899ab1;background:#f7f9fc;border-color:#e7edf5;opacity:1}
+.simDesk[data-task=operate] .pad [data-key]:enabled:hover{background:#edf3ff;border-color:#acc8f6}
+.simDesk[data-task=operate] .pad [data-key].pressed{color:white;background:#245ace}
+.simDesk[data-task=operate] .pad [data-key] kbd{position:absolute;font:500 11px 'Segoe UI',sans-serif;right:5px;top:3px}
+.simDesk[data-task=operate] .pad [data-key] svg{display:block;width:22px;height:22px;stroke:currentColor;stroke-width:1.8;fill:none;stroke-linecap:round;stroke-linejoin:round}
+.simDesk[data-task=operate] .pad [data-key] small{display:none}

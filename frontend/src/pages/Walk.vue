@@ -1,17 +1,34 @@
 <script setup>
-import {computed, shallowReactive, shallowRef, watch, useTemplateRef, onMounted, onBeforeUnmount} from 'vue'
+import {computed, effectScope, inject, nextTick, reactive, shallowReactive, shallowRef, watch, useTemplateRef, onMounted, onBeforeUnmount} from 'vue'
 import {useEventListener, useResizeObserver} from '@vueuse/core'
-import {body, angle, headings, create, walkTracker} from '../services/planner.js'
+import {body, angle, headings, create} from '../services/planner.js'
+import {actions, draftKey, readDraft, manualStep, maxGoals, patrolTracker, planPatrol} from '../services/patrol.js'
+import {useTeleop} from '../composables/useTeleop'
+import MotionPad from '../components/MotionPad.vue'
+import SimulationRecorder from '../components/SimulationRecorder.vue'
 import css from '../styles/planner.css?inline'
+import motionCss from '../styles/motion.css?inline'
 
 const {map}=defineProps({map:{type:Object,required:true}})
+const bench=inject('bench',null)
+const simulated=computed(()=>bench?.env==='sim')
+const config=inject('config',null)
+const profiles=config?.speeds
+const canArchive=computed(()=>simulated.value && bench && config?.entry!=='sensors' && /^[a-f0-9]{64}$/.test(map.version))
+const recorder=useTemplateRef('recorder'), sample=shallowRef({})
+let elapsed=0,frameId=0,manualAt=0
+const key=draftKey(map)
+const empty=(i=-1)=>({i,a:null,action:'arrive'})
+const draft=reactive({start:empty(),goals:[empty()],patrol:false})
+const goals=computed(()=>draft.patrol?draft.goals:draft.goals.slice(0,1))
+const markers=computed(()=>[draft.start,...goals.value])
 const host=useTemplateRef('host')
 const surface=useTemplateRef('surface')
 const root=shallowRef(null)
 let canvas,ctx
 onMounted(()=>{
   const sheet=new CSSStyleSheet()
-  sheet.replaceSync(css)
+  sheet.replaceSync(css+'\n'+motionCss)
   root.value=host.value.attachShadow({mode:'open'})
   root.value.adoptedStyleSheets=[sheet]
 })
@@ -19,28 +36,34 @@ watch(surface,element=>{
   if(!element)return
   canvas=element
   ctx=canvas.getContext('2d')
-  reset()
+  restore()
 },{flush:'post'})
 useResizeObserver(surface,()=>{if(p)draw()})
 useEventListener(document,'visibilitychange',visibility)
-onBeforeUnmount(pause)
+onBeforeUnmount(()=>{pause();release();clearImages()})
 
 const {width:w,height:h,resolution:r,pixels,replay}=map
 const scale=r*100+' cm / 格'
 const example=map.version==="94b751297c79c6004d5a79c9e0dd1e6f95382db7851933f02f64084edac89abb";
 const comparison=replay?"紫色候选 · 灰色轨迹 · 相差 "+(100*Math.hypot(...replay.xy.map((v,k)=>v-replay.prior[k]))).toFixed(1)+" cm":"";
-let p,points,drag,view,controller,frame,previous;
-const labels={start:"起点",goal:"终点"};
+let p,drag,view,controller,frame,previous;
 const ui=shallowReactive({route:{path:[]},pad:3,compare:false,inflate:true,shape:true,full:!example,
-  playing:false,state:null,step:0,error:"",failure:""});
+  playing:false,state:null,step:0,error:"",failure:"",active:0,saved:'',offset:0,
+  speed:'fine',manual:null,returning:false,images:[]});
 const count=computed(()=>ui.route.path.length);
-const button=computed(()=>ui.playing?"暂停":ui.state?.done?"重新播放":ui.state?"继续播放":"播放路径");
+const button=computed(()=>ui.playing?'暂停':ui.state?.done?'重新播放':ui.state?'继续播放':
+  ui.returning?'确认继续':simulated.value?'开始预演':'播放路径')
+const progress=computed(()=>ui.offset+(ui.state?.completed||0))
+const recordable=computed(()=>!!count.value && !ui.manual && !ui.state?.done && (ui.step===0 || !!ui.state))
 const motion=computed(()=>{
+  if(ui.manual)return '手动接管'
   if(!ui.state)return ui.failure||(count.value>1?"待命":"—");
+  if(ui.state.wait)return '停留 '+Math.ceil(ui.state.wait)+' 秒'
   const label=ui.state.done?"已完成":ui.playing?"播放中":"暂停";
   return label+" · "+ui.state.distance.toFixed(2)+" m";
 });
 watch(()=>ui.pad,rebuild)
+watch(simulated,()=>{if(p){drag=null;plan()}})
 watch(()=>ui.inflate,()=>{paintGrid();draw()})
 watch(()=>[ui.shape,ui.full,ui.compare],draw)
 
@@ -59,12 +82,41 @@ function pause(){
   ui.playing=false;
   cancelAnimationFrame(frame);
 }
+// Only archive the simulated map-frame pose. There is no sensor feed or
+// physics state for a planar rehearsal. Paused time does not advance its clock.
+function recordPose(phase,force=false){
+  if(!canArchive.value)return
+  const pose=ui.manual||ui.state||ui.route.path[ui.step]
+  if(!pose){sample.value={};return}
+  if(!force && elapsed-sample.value.t<.1)return
+  const xyh=[...pose.xy,pose.yaw]
+  sample.value={active:true,run:map.version,frame:++frameId,t:elapsed,phase,truth:xyh,pose:xyh,
+    mapFrame:'map',mapId:map.version,completed:progress.value,stations:goals.value.length}
+}
 function seek(step){
   pause();
+  if(!ui.returning || step!==0){
+    recorder.value?.stop()
+    elapsed=0
+  }
+  release()
   controller=ui.state=null;
   ui.failure="";
   ui.step=step;
   draw();
+  recordPose('preview',true)
+}
+function clearImages(){
+  for(const image of ui.images)URL.revokeObjectURL(image.url)
+  ui.images=[]
+}
+let imageGeneration=0
+function snapshot(station){
+  const generation=imageGeneration
+  canvas.toBlob(blob=>{
+    if(!blob||generation!==imageGeneration||!canvas.isConnected)return
+    ui.images=[...ui.images,{station,url:URL.createObjectURL(blob)}]
+  })
 }
 function animate(now){
   if(!ui.playing)return;
@@ -72,18 +124,33 @@ function animate(now){
   previous=now;
   while(remaining>0&&!ui.state.done){
     const dt=Math.min(remaining,.02);
+    const before=progress.value
     ui.state=controller.tick(dt);
+    elapsed+=dt
+    recordPose(ui.state.done?'arrived':ui.state.wait?'dwell':'running',before!==progress.value||ui.state.done)
+    if(progress.value!==before && goals.value[before].action==='snapshot'){
+      ui.step=ui.state.index
+      draw()
+      snapshot(before+1)
+    }
     remaining-=dt;
   }
   ui.step=ui.state.index;
-  if(ui.state.done)pause();
+  if(ui.state.done){
+    pause()
+    nextTick(()=>recorder.value?.stop())
+  }
   else frame=requestAnimationFrame(animate);
   draw();
 }
 function play(){
-  if(ui.playing)return pause();
+  if(ui.playing){recordPose('paused',true);return pause()}
+  if(ui.manual)return
+  if(ui.state?.done&&ui.returning)plan()
+  if(!ui.state&&ui.step){seek(0)}
   if(!ui.state||ui.state.done){
-    try{controller=walkTracker(p,ui.route.path);}
+    if(!ui.returning){imageGeneration++;clearImages()}
+    try{controller=patrolTracker(p,ui.route);}
     catch(err){seek(0);ui.failure=err.message;return;}
     ui.state=controller.snapshot();
   }
@@ -91,37 +158,134 @@ function play(){
   frame=requestAnimationFrame(animate);
 }
 function visibility(){if(document.hidden)pause()}
+useEventListener(window,'keydown',event=>{
+  if(ui.manual||!ui.playing||event.isComposing||document.querySelector('dialog[open]'))return
+  if(event.code==='Space'||event.code==='Escape'){event.preventDefault();pause()}
+},{capture:true})
 function rebuild(){
   p=create(map,ui.pad/100);
   paintGrid();
   plan();
 }
 function reset(){
-  points={start:{i:example?7044:-1,a:null},goal:{i:example?9847:-1,a:null}};
-  ui.active=example?"goal":"start";
+  draft.start=empty(example?7044:-1)
+  draft.goals=[empty(example?9847:-1)]
+  draft.patrol=false
+  ui.active=example?1:0
   ui.full=!example;
   if(ui.pad===3)rebuild();
   else ui.pad=3;
 }
-function plan(){
-  const {start,goal}=points;
+function restore(){
+  let raw=bench?.drafts?.get(key)
+  try{if(!raw&&key)raw=localStorage.getItem(key)}catch{}
+  const saved=readDraft(raw,map)
+  if(!saved)return reset()
+  Object.assign(draft,{start:saved.start,goals:saved.goals,patrol:saved.patrol})
+  ui.active=draft.start.i<0?0:1
+  if(ui.pad===saved.pad)rebuild()
+  else ui.pad=saved.pad
+}
+function persist(){
+  const raw=JSON.stringify({key,...draft,pad:ui.pad})
+  if(key&&bench)bench.drafts.set(key,raw)
+  return raw
+}
+function saveTask(){
+  try{localStorage.setItem(key,persist());ui.saved='已保存到本机浏览器'}
+  catch{ui.saved='本机浏览器无法保存草稿'}
+}
+function selectMode(patrol){
+  draft.patrol=patrol
+  if(patrol&&draft.goals.length===1&&draft.goals[0].i>=0)draft.goals.push(empty())
+  ui.active=markers.value.findIndex(v=>v.i<0)
+  if(ui.active<0)ui.active=1
+  plan()
+}
+function addStation(){
+  if(goals.value.length>=maxGoals)return
+  draft.goals.push(empty())
+  ui.active=draft.goals.length
+  plan()
+}
+function reorder(index,delta){
+  const [item]=draft.goals.splice(index,1)
+  if(delta)draft.goals.splice(index+delta,0,item)
+  ui.active=Math.min(draft.goals.length,index+delta+1)
+  plan()
+}
+function locationOf({i,a}){
+  if(i<0||!p)return '点击地图选择'
+  return p.world(i).map(v=>v.toFixed(2)).join(', ')+' m · '+(a===null?'自动':a*360/headings+'°')
+}
+function plan(start=draft.start,offset=0){
+  ui.returning=start!==draft.start
+  ui.offset=offset
+  ui.saved=''
+  if(!ui.returning){imageGeneration++;clearImages();persist()}
+  const remaining=goals.value.slice(offset)
   let error="";
-  for(const k of ["start","goal"]){
-    const {i,a}=points[k], name=k==="start"?"起点":"终点";
-    ui[k]=i<0?"待选择":
-      p.world(i).map(v=>v.toFixed(3)).join(", ")+" m"+(a===null?"":" · "+a*360/headings+"°");
-    if(error) continue;
+  for(const [k,{i,a}] of [start,...remaining].entries()){
+    const name=!k?'起点':draft.patrol?'第 '+(k+offset)+' 站':'终点'
     if(i<0) error="请选择"+name;
     else if(pixels[i]!==254) error=name+(pixels[i]===127?"在未知区":"在障碍物上");
     else if(!p.count[i]) error=name+"在膨胀区";
     else if(a!==null&&!p.fits(i,a)) error=name+"朝向受阻，请单击自动选朝向";
+    if(error)break
   }
-  ui.route=error?{path:[]}:p.search(start.i,goal.i,start.a,goal.a);
-  ui.error=error||"起终点不连通";
+  if(!error&&draft.patrol&&goals.value.length<2)error='巡检至少需要两站'
+  ui.route=error?{path:[]}:planPatrol(p,start,remaining);
+  ui.error=error||ui.route.error;
   seek(0);
 }
+
+const controls=shallowRef(null)
+let scope,keys
+function release(){
+  keys?.abort()
+  scope?.stop()
+  scope=keys=null
+  ui.speed='fine'
+  controls.value=ui.manual=null
+}
+function rejoin(){
+  if(!ui.manual)return
+  elapsed+=(performance.now()-manualAt)/1000
+  plan(ui.manual,progress.value)
+}
+function takeover(){
+  if(!simulated.value||ui.manual||!count.value||ui.state?.done)return
+  pause()
+  ui.manual=ui.route.path[ui.state?.index||0]
+  manualAt=performance.now()
+  recordPose('manual',true)
+  ui.step=ui.state?.index||0
+  ui.failure=''
+  draw()
+  keys=new AbortController()
+  scope=effectScope()
+  let last=0
+  controls.value=scope.run(()=>useTeleop({ui,speeds:profiles,available:()=>!!ui.manual&&simulated.value,
+    act:run=>run(),stop:lock=>{if(lock)rejoin()},signal:keys.signal,
+    drive:command=>{
+      const {vx,vy,wz}=command, now=performance.now()
+      if(!vx&&!vy&&!wz){last=0;return true}
+      if(now<last)return true
+      const next=manualStep(p,ui.manual,command)
+      if(!next){ui.failure='前方受阻，已停止';return false}
+      last=now+1000*(wz?angle/Math.abs(wz):Math.hypot(...next.xy.map((x,i)=>x-ui.manual.xy[i]))/Math.hypot(vx,vy))
+      ui.manual=next
+      elapsed+=(now-manualAt)/1000
+      manualAt=now
+      recordPose('manual',true)
+      ui.failure=''
+      draw()
+      return true
+    }}))
+}
 function draw(){
-  const {state,route,full}=ui;
+  const {route,full}=ui;
+  const state=ui.manual?null:ui.state
   const W=canvas.clientWidth,H=canvas.clientHeight,d=devicePixelRatio;
   if(!W||!H)return;
   if(canvas.width!==Math.round(W*d)||canvas.height!==Math.round(H*d)){
@@ -137,7 +301,7 @@ function draw(){
   const screen=i=>[(i%w+.5)*s+ox,oy-(Math.floor(i/w)+.5)*s];
   ctx.imageSmoothingEnabled=false;
   ctx.drawImage(grid,ox,oy-h*s,w*s,h*s);
-  const path=route.path, j=ui.step, pose=path[j];
+  const path=route.path, j=ui.step, pose=ui.manual||path[j];
   ui.pose=pose?(j+1)+" / "+path.length+" · "+pose.a*360/headings+"°":"—";
   if(pose){
     ctx.beginPath();
@@ -182,9 +346,11 @@ function draw(){
   }
   if(ui.shape&&pose&&!drag) outline(state?null:pose.i,state?state.yaw/angle:pose.a);
   if(drag&&drag.a!==null) outline(drag.i,drag.a);
-  for(const [k,color,label] of [["start","#06836e","起"],["goal","#cd541e","终"]]){
-    if(points[k].i<0)continue;
-    const [x,y]=screen(points[k].i);
+  for(const [k,point] of markers.value.entries()){
+    if(point.i<0)continue;
+    const color=k<=progress.value?'#06836e':'#cd541e'
+    const label=!k?'起':draft.patrol?String(k):'终'
+    const [x,y]=screen(point.i);
     ctx.beginPath();ctx.arc(x,y,11,0,Math.PI*2);ctx.fillStyle=color;ctx.fill();
     ctx.strokeStyle="white";ctx.lineWidth=2;ctx.stroke();
     ctx.fillStyle="white";ctx.textAlign="center";ctx.font="bold 12px sans-serif";ctx.fillText(label,x,y+4);
@@ -199,7 +365,7 @@ function draw(){
   ctx.fillStyle="white";ctx.fillRect(20,H-19,.25*s/r,2);ctx.font="12px sans-serif";ctx.textAlign="left";ctx.fillText("25 cm",20,H-25);
 }
 function startDrag(e){
-  if(!view||!e.isPrimary||e.button!==0)return;
+  if(!view||ui.manual||!e.isPrimary||e.button!==0)return;
   const {ox,oy,s}=view, i=p.cell(Math.floor((e.offsetX-ox)/s),Math.floor((oy-e.offsetY)/s));
   if(i<0)return;
   pause();
@@ -218,15 +384,18 @@ function finishDrag(e){
   moveDrag(e);
   const {i,a}=drag;
   drag=null;
-  points[ui.active]={i,a};
-  if(ui.active==="start"&&p.poses(i,a).length)ui.active="goal";
+  Object.assign(markers.value[ui.active],{i,a})
+  if(p.poses(i,a).length){
+    if(!ui.active)ui.active=1
+    else if(draft.patrol&&markers.value[ui.active+1]?.i===-1)ui.active++
+  }
   plan();
 };
 function save(){
   const route=ui.route;
   if(!route.path.length)return;
   const data={offline_only:true,map_sha256:map.version,frame:"map",resolution:r,origin:map.origin,
-    body_m:body,margin_m:p.pad,length_m:route.length,poses:route.path.map(({xy,yaw})=>({xy_m:xy,yaw_rad:yaw}))};
+    body_m:body,margin_m:p.pad,length_m:route.length,stations:route.stops,poses:route.path.map(({xy,yaw})=>({xy_m:xy,yaw_rad:yaw}))};
   const a=document.createElement("a");
   a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:"application/json"}));
   a.download="as2-offline-"+map.version.slice(0,8)+".json";a.click();
@@ -324,45 +493,93 @@ function drawAS2(ctx, pixelsPerMetre, state, path){
 
 <template>
   <div ref="host">
+    <Teleport v-if="canArchive" defer to="#pageActions">
+      <SimulationRecorder ref="recorder" mode="grid" :frame="sample" :available="recordable"/>
+    </Teleport>
     <Teleport v-if="root" :to="root">
       <main id="routePlanner">
         <article class="mapCard">
           <div class="bar">
-            <h2>栅格地图</h2><small id="scale" v-text="scale"></small>
+            <h2>栅格地图</h2><small id="scale">{{ scale }} · {{ map.version?.slice(0,8) }}</small>
             <button id="compare" :hidden="!comparison" :aria-pressed="ui.compare" @click="ui.compare=!ui.compare">定位对比</button>
             <button id="zoom" :disabled="!example" @click="ui.full=!ui.full" v-text="ui.full?'放大路径':'查看全图'"></button>
           </div>
           <div class="mapArea">
             <canvas ref="surface" @pointerdown="startDrag" @pointermove="moveDrag"
               @pointercancel="cancelDrag" @pointerup="finishDrag" title="点击选点，拖动设置朝向" id="map" aria-label="真实栅格地图，点击设置位置，拖动指定朝向"></canvas>
-            <div id="replay" :hidden="!ui.compare" v-text="comparison"></div>
+            <div id="replay" v-if="ui.compare">{{ comparison }}</div>
+            <div id="mapHint">{{ ui.manual?'接管中 · 仅在已验证栅格内移动':ui.playing?'正在'+(simulated?'预演':'预览')+' · 空格暂停':'点击设置位置，拖动指定朝向' }}</div>
           </div>
           <div class="legend" :class="{plain:!ui.inflate}"><span>障碍物</span><span>未知区域</span><span>膨胀区</span><span>可通行</span><span>规划路径</span></div>
         </article>
         <aside>
-          <article>
-            <div class="bar"><h2>路径规划</h2><span class="tag">离线</span></div>
+          <article v-if="!ui.manual">
+            <div class="bar"><h2>路径规划</h2><span class="tag">{{ simulated?'本地平面仿真':'真机 · 离线规划' }}</span></div>
             <div class="content">
-              <button v-for="(name,id) in labels" :key="id" class="point" :id="id" :aria-pressed="ui.active===id" @click="ui.active=id">{{ name }} <output v-text="ui[id]"></output></button>
-              <label for="pad">单侧余量 <output id="margin" v-text="ui.pad+' cm'" ></output></label>
-              <input id="pad" type="range" min="0" max="15" v-model.number="ui.pad" aria-label="单侧余量厘米">
-              <div class="layers">
-                <label><input type="checkbox" id="inflate" v-model="ui.inflate">膨胀区域</label>
-                <label><input type="checkbox" id="shape" v-model="ui.shape">机体轮廓</label>
+              <div class="row taskType">
+                <button :aria-pressed="!draft.patrol" @click="selectMode(false)">单点导航</button>
+                <button id="patrol" :aria-pressed="draft.patrol" @click="selectMode(true)">多点巡检</button>
               </div>
+              <button class="point" id="start" :aria-pressed="!ui.active" @click="ui.active=0">起点 <output>{{ locationOf(draft.start) }}</output></button>
+              <div class="stops">
+                <div v-for="(goal,k) in goals" :key="k" class="station" :class="{arrived:k<progress}">
+                  <button class="point" :id="k?'goal'+k:'goal'" :aria-pressed="ui.active===k+1" @click="ui.active=k+1">
+                    {{ draft.patrol?'站点 '+(k+1):'终点' }} <output>{{ locationOf(goal) }}</output>
+                  </button>
+                  <div class="stationTools">
+                    <select v-model="goal.action" :aria-label="'第 '+(k+1)+' 站到站动作'" @change="plan()">
+                      <option v-for="(label,id) in actions" :key="id" :value="id">{{ label }}</option>
+                    </select>
+                    <template v-if="draft.patrol">
+                      <button :disabled="!k" @click="reorder(k,-1)" :aria-label="'上移站点 '+(k+1)">↑</button>
+                      <button :disabled="k===goals.length-1" @click="reorder(k,1)" :aria-label="'下移站点 '+(k+1)">↓</button>
+                      <button :disabled="goals.length===1" @click="reorder(k,0)" :aria-label="'移除站点 '+(k+1)">移除</button>
+                    </template>
+                  </div>
+                </div>
+              </div>
+              <button id="addStation" v-if="draft.patrol" :disabled="goals.length>=maxGoals" @click="addStation">＋ 添加站点</button>
+              <details>
+                <summary>路径与显示设置 · 余量 {{ ui.pad }} cm</summary>
+                <label for="pad">单侧余量 <output id="margin" v-text="ui.pad+' cm'" ></output></label>
+                <input id="pad" type="range" min="0" max="15" v-model.number="ui.pad" aria-label="单侧余量厘米">
+                <div class="layers">
+                  <label><input type="checkbox" id="inflate" v-model="ui.inflate">膨胀区域</label>
+                  <label><input type="checkbox" id="shape" v-model="ui.shape">机体轮廓</label>
+                </div>
+              </details>
               <div id="result" role="status" :class="{error:!count}">{{ count?'路径长度':ui.error }}<strong v-if="count">{{ ui.route.length.toFixed(2) }} m</strong></div>
               <div class="row">
-                <button id="reset" @click="reset">恢复示例</button>
+                <button id="reset" @click="reset">{{ example?'恢复示例':'重置' }}</button>
+                <button id="saveTask" :disabled="!key" @click="saveTask">保存草稿</button>
                 <button id="save" :disabled="!count" @click="save"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>导出路径</button>
               </div>
+              <small v-if="ui.saved" role="status">{{ ui.saved }}</small>
+            </div>
+          </article>
+          <article v-else>
+            <div class="bar"><h2>人工接管</h2><span class="tag">本地平面仿真</span></div>
+            <div class="content">
+              <p>从最近通过的栅格接管。返回时从当前位置重新规划剩余站点。</p>
+              <MotionPad :sim="controls" v-model:speed="ui.speed" @stop="controls.clear()"/>
+              <output role="status">{{ ui.failure || locationOf(ui.manual) }}</output>
+              <button id="returnTask" @click="rejoin">返回任务并重新规划</button>
             </div>
           </article>
           <article>
-            <div class="bar"><h2>路径预览</h2><output id="motion" v-text="motion"></output></div>
-            <div class="content">
+            <div class="bar"><h2>{{ simulated?'任务预演':'路径预览' }} · {{ progress }} / {{ goals.length }} 站</h2><output id="motion" v-text="motion"></output></div>
+            <div class="content" v-if="!ui.manual">
               <label for="step">位姿 <output id="pose" v-text="ui.pose"></output></label>
               <input id="step" type="range" min="0" :value="ui.step" :max="Math.max(0,count-1)" :disabled="ui.playing||count<2" @input="seek(+$event.target.value)" aria-label="路径检查">
-              <div class="row"><button id="stop" :disabled="!ui.state" @click="seek(0)">回到起点</button><button id="go" :disabled="count<2" @click="play" v-text="button"></button></div>
+              <div class="row">
+                <button id="stop" :disabled="!ui.state&&!ui.returning" @click="plan()">回到起点</button>
+                <button v-if="simulated" id="takeover" :disabled="!count||ui.state?.done||!!ui.state?.wait" @click="takeover">人工接管</button>
+                <button id="go" :disabled="count<2" @click="play">{{ button }}</button>
+              </div>
+              <p v-if="ui.returning&&!ui.state&&count" role="status">已重新规划剩余 {{ goals.length-progress }} 站，请核对路径。</p>
+              <p>{{ simulated?'基于当前栅格和机体轮廓预演，不含动力学与实时避障。':'尚未接入真机定位与自主执行。这里只预览路径，不向设备下发指令。' }}</p>
+              <button v-if="bench&&!simulated" id="rehearse" @click="bench.switchTo('sim')">用这张地图仿真预演</button>
+              <a v-for="image in ui.images" :key="image.url" :href="image.url" :download="'station-'+image.station+'.png'">下载第 {{ image.station }} 站地图快照</a>
             </div>
           </article>
         </aside>

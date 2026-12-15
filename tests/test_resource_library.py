@@ -69,6 +69,71 @@ class LibraryTests(unittest.TestCase):
             store.write_frames(dict(id=key, mode="auto", frames=[dict(frame, elapsed=2), frame]))
         self.assertEqual(store.read_frames(key, 0), before)
 
+    def test_compare_world_truth_and_localized_poses_are_distinct(self):
+        key = "sim-" + uuid4().hex
+        f = dict(truth=[8, 2, 0], elapsed=5, pose=[1, 2, 0], mapId="a"*64, mapFrame="map", speed=1.5)
+        store.write_frames(dict(id=key, mode="auto", start=True, frames=[f, dict(f, elapsed=5.25)]))
+        run = self.lib.listing(key)
+        self.assertEqual((run["frameId"], run["mapId"]), ("map", f["mapId"]))
+        self.assertEqual([s["ms"] for s in run["samples"]], [0, 250])
+        self.assertEqual(run["samples"][0]["pose"], f["pose"])
+        # A single loss of localization between display samples invalidates the overlay.
+        lost = dict(f, elapsed=6, mapFrame=None)
+        store.write_frames(dict(id=key, mode="auto", finish=True, frames=[lost, dict(f, elapsed=7)]))
+        with patch("sensors.comparison.LIMIT", 1):
+            run = self.lib.listing(key)
+        self.assertIsNone(run["mapId"])
+        self.assertEqual(run["samples"][-1]["pose"], f["truth"])
+        self.lib.action(dict(op="trash", ids=[key]))
+        with self.assertRaises(ValueError):
+            self.lib.listing(key)
+
+    def test_physics_multiplier_is_not_linear_velocity(self):
+        key = "sim-" + uuid4().hex
+        f = dict(truth=[0, 0, 0], elapsed=2, speed=.2, position_m=[0, 0, .35])
+        store.write_frames(dict(id=key, mode="mujoco", start=True, finish=True, frames=[f]))
+        sample = self.lib.listing(key)["samples"][0]
+        self.assertIsNone(sample["speed"])
+        self.assertEqual(sample["height"], .35)
+
+    def test_pose_bag_records_capture_source_but_frame_name_does_not_prove_map(self):
+        from sensors.schema import ROS
+        from sensors.assets import bag_details
+        from ruamel.yaml import YAML
+
+        t = ROS.types
+        stamp = t["builtin_interfaces/msg/Time"](1, 0)
+        header = t["std_msgs/msg/Header"](stamp, "map")
+        pose = t["geometry_msgs/msg/Pose"](t["geometry_msgs/msg/Point"](3., 4., 0.),
+                                             t["geometry_msgs/msg/Quaternion"](0., 0., 0., 1.))
+        kind = "geometry_msgs/msg/PoseStamped"
+        raw = ROS.serialize_cdr(t[kind](header, pose), kind)
+        topic = "rt/utlidar/robot_pose"
+        writer = Recorder()
+        writer.start([topic], source="wired")
+        try:
+            for dt in (0, 100000000):
+                writer.push(topic, raw, 1700000000000000000+dt)
+        finally:
+            writer.stop()
+        key = writer.detail["dataset"]
+        folder = store.find("recordings", key)
+        self.assertEqual(bag_details(folder)["origin"], "real")
+        self.assertFalse(bag_details(folder)["hasLidar"])
+        run = self.lib.listing(key)
+        self.assertEqual([s["ms"] for s in run["samples"]], [0, 100])
+        self.assertEqual(run["samples"][0]["pose"], [3., 4., 0.])
+        self.assertEqual(run["frameId"], "map")
+        self.assertIsNone(run["mapId"])
+        path = folder/"metadata.yaml"
+        yaml = YAML(typ="safe")
+        meta = yaml.load(path.read_bytes())
+        meta["rosbag2_bagfile_information"]["custom_data"] = dict(
+            as2_map_sha256="a"*64, as2_map_frame="map")
+        yaml.dump(meta, path)
+        self.assertEqual(bag_details(folder)["origin"], "unknown")
+        self.assertEqual(self.lib.listing(key)["mapId"], "a"*64)
+
     def test_simulation_persistence_and_import(self):
         key = "sim-" + uuid4().hex
         for n in range(3):
@@ -103,6 +168,7 @@ class LibraryTests(unittest.TestCase):
         self.job(op="import", upload=upload, name="仿真副本")
         copy = next(i for i in self.lib.listing()["items"] if i["name"] == "仿真副本")
         self.assertNotEqual(copy["id"], key)
+        self.assertEqual(copy["origin"], "sim")
         self.assertEqual(store.read_frames(copy["id"], 6000)["frames"], page["frames"])
 
     def test_import_grid_trash_restore_and_purge(self):
@@ -112,6 +178,8 @@ class LibraryTests(unittest.TestCase):
         }
         self.job(op="import", upload=self.upload(files), name="二楼")
         item = next(i for i in self.lib.listing()["items"] if i["name"] == "二楼")
+        self.assertEqual(item["origin"], "unknown")
+        self.assertTrue(item["plannable"])
         k = item["id"]
         self.assertEqual(self.lib.maps.grid(k)["pixels"], [254, 254, 0, 127])
         self.job(False, op="import", upload=self.upload(files), name="二楼")
@@ -144,6 +212,7 @@ class LibraryTests(unittest.TestCase):
             self.job(op="import", upload=self.upload({filename: raw}), name=filename)
             item = next(i for i in self.lib.listing()["items"] if i["name"] == filename)
             self.assertFalse(item["hasGrid"])
+            self.assertTrue(item["planReason"])
             key = item["id"]
             self.assertEqual(np.frombuffer(self.lib.maps.cloud(key), "<f4").tolist(), [1,2,3,4,5,6])
             output = io.BytesIO()

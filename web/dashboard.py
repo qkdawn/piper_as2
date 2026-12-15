@@ -119,12 +119,14 @@ class Dashboard(Console):
 
     def initialize(self):
         from as2_live import LiveSession
+        from as2_slam import CaptureGrid
         from webrtc_server import Session, close_session
 
         super().configure()
         self.simulation = Simulation()
         self.cleanup.callback(self.simulation.close)
         self.session = LiveSession()
+        self.session.capture_grid = CaptureGrid(self.sensor_port)
         self.diagnostics = Session(self.session.lock)
         self.cleanup.callback(close_session, self.diagnostics)
         self.cleanup.callback(close_session, self.session)

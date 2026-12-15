@@ -10,6 +10,49 @@ from file_digest import sha256
 from runtime_config import MAPS
 
 PCD = re.compile(r"pcd-[0-9a-f]{64}")
+RECORD = re.compile(r"record-[0-9a-f]{12}")
+
+
+class CaptureGrid:
+    """Forward only a capture seen in progress, never an old Orin 'latest' reply.
+
+    This is owned by the dashboard across reconnects. The data worker can only
+    use an already synchronized local recording, never SSH or a robot command.
+    """
+
+    def __init__(self, port):
+        self.port = port
+        self.job = self.result = None
+        self.retry_at = 0
+
+    def observe(self, state):
+        job = state.get("job")
+        if (state.get("phase") in ("starting", "recording", "processing")
+                and isinstance(job, str) and RECORD.fullmatch(job) and self.job != job):
+            self.job = job
+            self.result = None
+            self.retry_at = 0
+
+    def submit(self, job, pcd):
+        if not job or job != self.job or self.result or monotonic() < self.retry_at:
+            return
+        from local_http import loopback
+
+        payload = json.dumps(dict(job=job, pcd=pcd)).encode()
+        try:
+            status, _, body = loopback(self.port, "/maps/derive", payload, timeout=1)
+            reply = json.loads(body)
+            if status == 200:
+                result = dict(id=reply["id"], dataset=reply["dataset"])
+            elif status == 400:
+                result = dict(message=reply["error"])
+            else:
+                raise OSError
+        except (OSError, ValueError, KeyError, TypeError):
+            self.retry_at = monotonic() + 10
+            return
+        if self.job == job:
+            self.result = result
 
 
 def preview_payload(meta, raw):
@@ -123,8 +166,9 @@ class MapTransfer:
 class SlamSession:
     """One subscription per live connection, lazy until the acquisition page opens."""
 
-    def __init__(self, conn, motion_busy, folder=MAPS):
+    def __init__(self, conn, motion_busy, folder=MAPS, *, capture_grid=None):
         self.conn, self.motion_busy = conn, motion_busy
+        self.capture_grid = capture_grid
         self.folder = folder
         self.issue = ""
         self.last = (0, {})
@@ -162,6 +206,8 @@ class SlamSession:
                     and re.fullmatch("[0-9a-f]{16}", state["nonce"])
                     and state.get("phase") in ("idle", "starting", "recording", "processing", "ready", "failed")):
                 previous = self.last[1]
+                if self.capture_grid:
+                    self.capture_grid.observe(state)
                 self.last = monotonic(), state
                 if (pending := self.pending) and state.get("phase") != pending[0]:
                     self.pending = None
@@ -195,7 +241,7 @@ class SlamSession:
 
     def preview(self, state):
         job = state.get("job")
-        if not isinstance(job,str) or not re.fullmatch("record-[a-f0-9]{12}", job):
+        if not isinstance(job,str) or not RECORD.fullmatch(job):
             return
         meta = state["preview"]
         transfer = MapTransfer(meta)
@@ -244,6 +290,9 @@ class SlamSession:
                         self.failure = str(exc)[:120]
                     finally:
                         self.transfer = None
+                if (self.capture_grid and state.get("phase") == "ready"
+                        and self.saved == "pcd-" + str(state.get("sha"))):
+                    self.capture_grid.submit(state.get("job"), self.saved)
             except (ValueError, OSError, RuntimeError) as exc:
                 self.issue = str(exc)[:120]
             self.wake.wait(max(0, next_status - monotonic()))
@@ -267,6 +316,8 @@ class SlamSession:
         elif phase == "ready":
             if self.saved == "pcd-" + str(state.get("sha")):
                 data.update(phase="synced", id=self.saved)
+                if self.capture_grid and self.capture_grid.job and self.capture_grid.job == data.get("job"):
+                    data["grid"] = self.capture_grid.result or dict(pending=True)
             elif self.failure:
                 data.update(phase="retry", error=self.failure)
         if action == "status":

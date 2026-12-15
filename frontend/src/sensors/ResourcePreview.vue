@@ -1,16 +1,20 @@
 <script setup>
-import {ref,watch,onBeforeUnmount} from 'vue'
+import {ref,shallowRef,watch,onBeforeUnmount} from 'vue'
 import {useElementVisibility} from '@vueuse/core'
 import {SvgIcon} from '../workspace.js'
 import {positions} from './pcd.js'
 import {surface} from './surface.js'
 import {glyph} from './library.js'
+import {channel,readTrace} from './archive.js'
+import RunChart from './RunChart.vue'
 
 const props=defineProps({item:Object,interactive:Boolean,dimension:Number,track:Boolean,measure:Boolean})
 const emit=defineEmits(['grid','error'])
 const host=ref(),canvas=ref(),label=ref(''),failed=ref(false)
 const visible=useElementVisibility(host)
 const row=props.item
+const planar=row.type==='sim'&&row.mode==='grid'
+const run=shallowRef()
 const id=encodeURIComponent(row.id)
 const light=ref(false)
 let view,grid,cloudReady=false
@@ -24,10 +28,17 @@ watch([visible,()=>props.dimension],async([active,dimension],_,cleanup)=>{
   const controller=new AbortController()
   const signal=controller.signal
   cleanup(()=>controller.abort())
-  view??=surface(host.value,canvas.value,label,props.interactive)
-  light.value=row.type==='map'&&row.hasGrid!==false&&dimension!==3
+  light.value=planar||row.type==='map'&&row.hasGrid!==false&&dimension!==3
   failed.value=false
   try{
+    if(planar){
+      if(run.value)return
+      const data=await readTrace(row.id,signal)
+      if(!data.samples.some(s=>s.pose))throw Error('无轨迹数据')
+      if(!signal.aborted)run.value=data
+      return
+    }
+    view??=surface(host.value,canvas.value,label,props.interactive)
     if(light.value){
       grid??=await read('./maps/grid?id='+id,signal)
       if(signal.aborted)return
@@ -62,7 +73,8 @@ defineExpose({reset:()=>view?.reset()})
 
 <template>
 <div ref="host" :class="{light}">
-  <canvas ref="canvas" :hidden="failed"></canvas>
+  <canvas v-if="!planar" ref="canvas" :hidden="failed"></canvas>
+  <RunChart v-if="run" :channels="[channel(run,'pose','#2260ce')]" :ms="run.duration" :duration="run.duration"/>
   <output v-if="interactive">{{ label }}</output>
   <SvgIcon v-if="failed" :name="glyph[item.type]" :size="44"/>
 </div>

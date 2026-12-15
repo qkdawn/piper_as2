@@ -6,6 +6,7 @@ const props=defineProps({
   mode:{type:String,required:true},
   frame:{type:Object,required:true},
   available:Boolean,
+  capture:Boolean,
 })
 const emit=defineEmits(['sample'])
 const session=shallowRef(null)
@@ -14,7 +15,8 @@ const full=ref(false)
 const duration=ref(0)
 const message=ref('')
 const banner=useTimeoutFn(()=>{message.value=''},3500,{immediate:false})
-const labels={running:'开始导航',arrived:'到达目标',blocked:'路径受阻',paused:'暂停',planning:'规划路径',manual:'手动控制'}
+const labels={running:'开始导航',arrived:'到达目标',blocked:'路径受阻',paused:'暂停',planning:'规划路径',manual:'手动控制',
+  mapping:'扫描建图',localizing:'定位中',dwell:'到站停留'}
 let closed=false
 
 function notify(text){
@@ -51,6 +53,7 @@ function stop(){
   if(s.started)flush(s,true)
 }
 function start(){
+  if(!props.available)return
   session.value={
     id:'sim-'+crypto.randomUUID().replaceAll('-',''),mode:props.mode,full:full.value,
     batch:[],size:0,pending:0,chain:Promise.resolve(),
@@ -80,13 +83,30 @@ function append(frame){
   snapshot.event=!s.started?'开始实验':s.mode!==props.mode?'切换模式':
     frame.collision&&!s.collision?'发生碰撞':frame.replans>s.replans?'重新规划':
     frame.phase!==s.phase?(physics&&frame.phase==='running'?'开始运行':labels[frame.phase]||''):''
-  if(!s.started)snapshot.map=map
+  // The occupancy grid changes during SLAM. Store each version once and carry
+  // only the known SHA-256 of room.yaml + room.pgm on localized frames.
+  if(map&&(!s.map||['cells','x','y','w','h','res'].some(k=>s.map[k]!==map[k]))){
+    snapshot.map=s.map=map
+  }
+  if(!physics&&map&&frame.phase!=='mapping'&&/^[a-f0-9]{64}$/.test(frame.id)&&
+    [frame.pose,frame.tf].every(p=>p?.length===3&&p.every(Number.isFinite))){
+    snapshot.mapFrame='map'
+    snapshot.mapId=frame.id
+  }
   if(!physics)emit('sample',snapshot,!s.started)
   const record=s.full?{...snapshot,local,global,cloud}:snapshot
+  const bytes=new Blob([JSON.stringify(record)]).size
+  if(bytes>7*1024**2){
+    s.interrupted=true
+    stop()
+    notify('单帧超过录制容量，已结束录制')
+    return
+  }
+  if(s.batch.length&&s.size+bytes>500000)flush(s)
   Object.assign(s,{run,time,mode:props.mode,frame:frame.frame,phase:frame.phase,
     collision:frame.collision,replans:frame.replans})
   s.batch.push(record)
-  s.size+=JSON.stringify(record).length
+  s.size+=bytes
   if(!s.started||s.batch.length>=6||s.size>500000)flush(s)
 }
 
@@ -97,13 +117,14 @@ defineExpose({active,stop})
 </script>
 
 <template>
-  <select v-model="full" :disabled="active" aria-label="录制内容">
+  <select v-if="mode!=='grid'" v-model="full" :disabled="active" aria-label="录制内容">
     <option :value="false">标准录制</option>
     <option :value="true">完整录制</option>
   </select>
   <button id="capture" :class="{on:active}" :disabled="!active&&!available" @click="active?stop():start()"
           title="结束后保存到数据中心">
-    <span id="captureLabel">{{ !active?'开始录制':mode==='mujoco'?'停止录制':'结束录制 · '+duration.toFixed(1)+' s' }}</span>
+    <span id="captureLabel">{{ !active?(capture?'开始采集':'开始录制'):mode==='mujoco'?'停止录制':
+      (capture?'结束采集':'结束录制')+' · '+duration.toFixed(1)+' s' }}</span>
   </button>
   <Teleport to="body"><div v-if="message" class="archiveTip" role="status">{{message}}</div></Teleport>
 </template>

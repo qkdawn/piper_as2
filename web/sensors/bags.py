@@ -1,5 +1,7 @@
 """Local bag catalog and read-only SQLite access. No ROS or DDS runtime required."""
 from contextlib import closing, contextmanager
+import hashlib
+import json
 from pathlib import Path
 import os
 import re
@@ -33,8 +35,28 @@ def bag_files(folder):
     return manifest(folder)[1]
 
 
-def bag_info(folder):
-    doc, paths = manifest(folder)
+def transfer_receipt(folder, paths=None):
+    """Match an onboard receipt to its metadata. Full shard checks are separate."""
+    try:
+        receipt = folder / "transfer.json"
+        if receipt.is_symlink() or not receipt.is_file() or receipt.stat().st_size > 4 * 1024**2:
+            return None, None
+        doc = json.loads(receipt.read_bytes())
+        job, files = doc["remote"], doc["sha256"]
+        paths = paths or bag_files(folder)
+        if (re.fullmatch(r"record-[a-f0-9]{12}", job)
+                and isinstance(files, dict) and set(files) == {"metadata.yaml", *(p.name for p in paths)}
+                and all(re.fullmatch(job + r"_[0-9]+\.db3", p.name) for p in paths)
+                and all(re.fullmatch("[0-9a-f]{64}", sha) for sha in files.values())
+                and files["metadata.yaml"] == hashlib.sha256((folder / "metadata.yaml").read_bytes()).hexdigest()):
+            return job, files
+    except (OSError, TypeError, ValueError, KeyError):
+        pass
+    return None, None
+
+
+def bag_info(folder, parsed=None):
+    doc, paths = parsed or manifest(folder)
     try:
         return dict(seconds=int(doc["duration"]["nanoseconds"]) / 1e9,
                     count=int(doc["message_count"]), topics=len(doc.get("topics_with_message_count", [])),

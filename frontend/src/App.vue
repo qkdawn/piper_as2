@@ -1,10 +1,14 @@
 <script setup>
-import {computed, defineAsyncComponent, inject, provide, reactive, ref, watch, watchEffect} from 'vue'
+import {computed, defineAsyncComponent, inject, provide, reactive, ref, shallowRef, watch, watchEffect} from 'vue'
 import {useRouter, useRoute} from 'vue-router'
-import {useEventListener, useMediaQuery, useTitle} from '@vueuse/core'
+import {useElementSize, useEventListener, useMediaQuery, useTitle} from '@vueuse/core'
+import {workspaceLinks, workspaceRoute} from './services/workspaceRoutes'
+import {useDevice} from './stores/device'
+import Environment from './components/Environment.vue'
+import LiveStop from './components/LiveStop.vue'
 import DeviceLink from './components/DeviceLink.vue'
 import TaskStatus from './components/TaskStatus.vue'
-import {sensorRequest, SvgIcon} from './workspace.js'
+import {mapMode, sensorRequest, SvgIcon} from './workspace.js'
 import Rail from './components/Rail.vue'
 import base from './styles/sensors.css?url'
 import nav from './styles/navigation.css?url'
@@ -23,19 +27,52 @@ const Physics = defineAsyncComponent(() => import('./pages/Physics.vue'))
 const router = useRouter()
 const route = useRoute()
 const standalone = inject('config').entry === 'sensors'
-const page = computed(() => {
-  if (route.name === 'data') {
-    if (![route.query.replay].flat().some(Boolean)) return 'collect'
-    return route.hash.startsWith('#map') ? 'map' : 'replay'
-  }
-  return route.name === 'navigation' && route.query.mode === 'mujoco' ? 'physics' : route.name
-})
-const titles = {diagnostics:'WebRTC 只读诊断', overview:'工作台', driving:'真机控制', navigation:'仿真实验', physics:'仿真实验',
-  collect:'感知采集', map:'地图导航', replay:'数据中心', 'controls-page':'点云示例'}
-const title = computed(() => titles[page.value])
+const current = computed(() => workspaceRoute(route))
+const page = computed(() => current.value.page)
+const active = computed(() => current.value.active)
+const titles = {diagnostics:'WebRTC 只读诊断',overview:'设备概览',physics:'物理实验','controls-page':'点云示例',
+  operate:'操作',collect:'采集建图',map:'导航巡检',replay:'数据'}
+const title = computed(() => ['diagnostics','overview','physics','controls-page'].includes(page.value)
+  ? titles[page.value] : titles[active.value])
 useTitle(computed(() => title.value+' · Unitree AS2'))
-const active = computed(() => route.name === 'data' ? page.value :
-  ({diagnostics:'/real', overview:'/', driving:'/real'}[page.value] || '/simulation'))
+const device = useDevice()
+const controlHeader = shallowRef(null)
+provide('controlHeader',controlHeader)
+const top = ref(), tabs = ref()
+const {height:barHeight} = useElementSize(top,undefined,{box:'border-box'})
+const {height:tabHeight} = useElementSize(tabs,undefined,{box:'border-box'})
+const blocked = computed(() => {
+  const live = controlHeader.value?.live
+  if (live?.panel.pending || device.panel.pending || live?.stopping) return '请等待设备响应'
+  if (live?.panel.lease) return '请先停止并锁定控制'
+  return ''
+})
+const site = ref(false)
+watch(current, ({active, page, env}) => {
+  if (active==='map' && env==='sim') site.value=page==='map'
+}, {immediate:true})
+const bench = reactive({
+  page,active,blocked,env:computed(()=>current.value.env),mapId:'',mapName:'',drafts:new Map(),
+  links:computed(()=>workspaceLinks(current.value.env,standalone,bench.mapId,site.value)),
+  open(url) {
+    if (url.startsWith('http')) location.assign(url)
+    else router.push(url)
+  },
+  switchTo(env) {
+    if (env===bench.env || bench.blocked) return
+    if (page.value==='replay' || (page.value==='map' && mapMode(route.hash)!=='onboard'
+        && (active.value!=='map' || bench.mapId))) {
+      // Preserve the open file, selected version, and the user's data filter.
+      return router.push({query:{...route.query,env:env==='sim'?'sim':undefined},hash:route.hash})
+    }
+    bench.open(workspaceLinks(env,standalone,bench.mapId,false)[active.value])
+  },
+})
+provide('bench',bench)
+const modes = computed(() => bench.env==='sim'
+  ? {collect:'实时采集',offline:'已有录包',view:'地图查看'}
+  : {collect:'实时采集',onboard:'机载录制',offline:'已有录包',view:'地图查看'})
+const mode = computed(()=>page.value==='map'?mapMode(route.hash):'collect')
 const styles = computed(() => [
   ...(page.value === 'diagnostics' ? [sidebar,as2,diagnostics] : []),
   {diagnostics:control,navigation:nav, physics:base, driving:drive, 'controls-page':control}[page.value] || base,
@@ -81,6 +118,7 @@ async function storage(op) {
 const modal = ref()
 const sample = ref(false)
 const settings = computed(() => route.name === 'overview' && 'settings' in route.query)
+let settingsReturn=''
 watch([modal, settings], () => {
   if (settings.value) {
     path.value = layout.storage
@@ -91,7 +129,8 @@ watch([modal, settings], () => {
 }, {flush:'post'})
 function close() {
   sample.value = false
-  if (settings.value) router.replace('/')
+  if (settings.value) router.replace(settingsReturn || '/?overview')
+  settingsReturn=''
 }
 useEventListener(document, 'keydown', event => {
   if (event.key !== 'Escape' || page.value === 'driving' || document.querySelector('dialog[open],#twin.expanded')) return
@@ -110,6 +149,7 @@ useEventListener(document, 'click', event => {
     modal.value.showModal()
   } else if (!(link.hash && link.pathname === '/real') && router.getRoutes().some(r => r.path === link.pathname)) {
     event.preventDefault()
+    if (link.classList.contains('preferences')) settingsReturn=route.fullPath
     router.push(link.pathname+link.search+link.hash)
   }
 })
@@ -120,8 +160,8 @@ useEventListener(document, 'click', event => {
     <link v-for="url in styles" :key="url" rel="stylesheet" :href="url">
   </Teleport>
   <Rail :active="active" :standalone="standalone"/>
-  <div class="workspace">
-    <header class="platform-head">
+  <div class="workspace" :data-env="bench.env" :style="{'--bench-top':(barHeight||58)+(active==='collect'?(tabHeight||48):0)+'px'}">
+    <header v-if="page!=='driving'" ref="top" class="platform-head">
       <button v-if="page!=='driving'" id="ws-toggle" class="ws-tool" :title="foldTitle" :aria-label="foldTitle"
               :aria-expanded="!layout.folded" @click="layout.folded=!layout.folded"><SvgIcon name="fold" :size="18"/></button>
       <div v-if="layout.detailTitle" class="ws-trail">
@@ -130,14 +170,21 @@ useEventListener(document, 'click', event => {
         <h1 :title="layout.detailTitle">{{ layout.detailTitle }}</h1>
       </div>
       <h1 v-else>{{ title }}</h1>
+      <Environment v-if="!['diagnostics','physics','controls-page'].includes(page)"/>
+      <div class="headSpace"></div>
       <TaskStatus/>
       <DeviceLink v-if="page==='overview'"/>
       <div v-if="page==='navigation'" id="simActions"></div>
       <div v-if="route.name==='data'" id="pageActions"></div>
-      <RouterLink v-if="page==='physics'||page==='controls-page'" class="primary-action" to="/simulation">返回仿真实验</RouterLink>
+      <LiveStop v-if="controlHeader" :live="controlHeader.live"/>
+      <RouterLink v-if="page==='controls-page'" class="primary-action" to="/simulation">返回仿真操作</RouterLink>
       <button v-if="page!=='driving'" id="ws-focus" class="ws-tool" :title="focusTitle" :aria-label="focusTitle"
               :aria-pressed="layout.immersive" @click="layout.immersive=!layout.immersive"><SvgIcon name="focus" :size="18"/></button>
     </header>
+    <nav v-if="active==='collect'" ref="tabs" class="captureTabs" aria-label="采集建图方式">
+      <a v-for="(name,key) in modes" :key="key" :href="bench.links[key]" :data-mode="key"
+        :aria-current="mode===key?'page':null">{{ name }}</a>
+    </nav>
     <main class="main">
       <RouterView v-slot="{Component}">
         <Physics v-if="page==='physics'"/>

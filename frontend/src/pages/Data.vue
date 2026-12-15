@@ -74,11 +74,11 @@ useEventListener(document,'keydown',event=>{
   <ResourceDialog ref="dialog" :storage="storage" @refresh="refresh" @notify="notify"/>
   <div id="dcToast" role="status" v-if="toast">{{ toast }}</div>
   <div id="walkPanel" v-if="map"><Mapping :hash="route.hash"/></div>
-  <div id="recordingPanel" v-else-if="item?.type==='bag'">
+  <div id="recordingPanel" v-else-if="item?.type==='bag'||item?.mode==='grid'">
     <Playback :key="item.id" :item="item" :bags="bags" :positions="positions" @show="show"/>
   </div>
   <div v-else-if="item" :key="item.id" id="localReview">
-    <MapReview v-if="item.type==='map'" :item="item"/>
+    <MapReview v-if="item.type==='map'" :item="item" @show="show"/>
     <SimReview v-else :item="item" :positions="positions"/>
   </div>
   <p v-else-if="review&&error" role="alert">{{ error }}</p>

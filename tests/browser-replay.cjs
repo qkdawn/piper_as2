@@ -20,6 +20,16 @@ offlineBrowser({
   await p.locator('#taskStop:enabled').waitFor()
   await p.locator('.taskCloud canvas').waitFor()
   assert.equal(await p.innerText('#taskFrames'),'6')
+  if(prefix){
+    const camera=await p.waitForSelector('#camera-frame',{state:'attached'})
+    const cloud=await p.waitForSelector('.taskCloud canvas')
+    for(const main of ['camera','cloud']){
+      await p.click('.captureSwap')
+      await p.waitForSelector('#captureStage[data-main='+main+']')
+      assert.ok(await camera.evaluate(el=>el.isConnected))
+      assert.ok(await cloud.evaluate(el=>el.isConnected))
+    }
+  }
   task={phase:'syncing',size:100,received:50}
   await p.locator('#taskProgress').waitFor()
   assert.equal(await p.locator('.taskCloud').count(),0)
@@ -30,6 +40,13 @@ offlineBrowser({
   await bags.first().waitFor()
   const count=await bags.count()
   assert.equal(await p.getAttribute('#libraryScroll','data-layout'),'list')
+  await p.click('#resourceOrigins [data-origin=real]')
+  await p.click('.envSwitch [data-env=sim]')
+  await p.waitForURL(base+'/?replay=latest&env=sim#library')
+  assert.equal(await p.getAttribute('#resourceOrigins [aria-pressed=true]','data-origin'),'real')
+  await p.click('.envSwitch [data-env=real]')
+  await p.waitForURL(base+'/?replay=latest#library')
+  await p.click('#resourceOrigins [data-origin=all]')
   const dataset=await bags.nth(1).getAttribute('data-id')
   await p.fill('#resourceSearch',dataset)
   assert.equal(await bags.count(),1)
@@ -59,10 +76,11 @@ offlineBrowser({
     await p.getByRole('button',{name:'测距',exact:true}).click()
     await p.getByRole('button',{name:'复位',exact:true}).click()
     assert.equal(await p.getAttribute('.rail [data-page=replay]','aria-current'),'page')
-    assert.ok(await p.evaluate(()=>{
+    await p.waitForFunction(()=>{
       const c=document.querySelector('.mapReview canvas')
+      if(!c?.width||!c.height)return false
       return c.getContext('2d').getImageData(0,0,c.width,c.height).data.some(x=>x!==0)
-    }))
+    })
     await p.click('#showLibrary')
     await p.locator('#resourceTypes').waitFor()
     assert.equal(await p.locator('.platform-head .ws-trail,#showLibrary').count(),0)
@@ -72,9 +90,10 @@ offlineBrowser({
   await p.click('#showLibrary')
   await p.click('#resourceTypes [data-type=all]')
   assert.equal(await bags.count(),count)
-  if(await p.locator('.resource.sim').count()){
+  const lab=p.locator('.resource.sim:not([data-mode=grid])')
+  if(await lab.count()){
     const openSim=async(resume=false)=>{
-      await p.locator('.resource.sim').first().dblclick()
+      await lab.first().dblclick()
       await p.locator('#localReview dd').first().waitFor()
       await p.locator('#localReview #world #three').waitFor()
       assert.equal(await p.getAttribute('#localReview #play','aria-label'),resume?'重播':'播放')
@@ -180,9 +199,8 @@ offlineBrowser({
   }
   await p.setViewportSize({width:1360,height:840})
   await p.goto(base+'/')
-  await p.click('.rail [data-page=map]')
   await p.click('[data-mode=offline]')
-  assert.equal(await p.getAttribute('.rail [aria-current=page]','data-page'),'map')
+  assert.equal(await p.getAttribute('.rail [aria-current=page]','data-page'),'collect')
   await p.waitForFunction(()=>document.querySelector('#mapBag')?.options.length>=2)
   await p.locator('#mapStart').waitFor()
   assert.equal(await p.locator('[data-mode=live],#mapSource,#mapConnect').count(),0)
@@ -201,7 +219,7 @@ offlineBrowser({
   await p.locator('#mapRetry').waitFor()
   await p.unroute(base+'/maps/status')
   await p.goto(base+'/?replay=latest#map/live')
-  await p.locator('[data-mode=onboard][aria-pressed=true]').waitFor()
+  await p.locator('[data-mode=onboard][aria-current=page]').waitFor()
   // Exercise the real PCD decoder and planner even when no maps are installed.
   const walk=await p.locator('#mapChoice option[value="walk"]').count()
   const onboardId='pcd-'+'a'.repeat(64)
@@ -209,6 +227,7 @@ offlineBrowser({
     {id:'points',mode:'pcd',name:'离线测试'},
     {id:onboardId,mode:'pcd',name:'机载室内点云'},
     {id:'walk',mode:'reference',name:'栅格地图'},
+    {id:'test-site',mode:'reference',name:'测试场地',plannable:true},
   ]}))
   // Two horizontal planes in AS2 camera_init, where +Y is approximately up.
   const room=[]
@@ -230,7 +249,8 @@ offlineBrowser({
   }}))
   await p.goto(base+'/?replay=latest#map/points')
   await p.locator('#mapCloud canvas').waitFor()
-  assert.equal(await p.getAttribute('.rail [aria-current=page]','data-page'),'map')
+  assert.equal(await p.getAttribute('.rail [aria-current=page]','data-page'),'collect')
+  await p.locator('#mapPlan').waitFor({state:'hidden'})
   await p.locator('#mapStats b',{hasText:'2'}).waitFor()
   await p.click('#mapCut')
   assert.equal(await p.getAttribute('#mapCut','aria-pressed'),'true')
@@ -250,12 +270,50 @@ offlineBrowser({
   for(let i=0;i<2;i++){
     await p.click('#mapPlan')
     await p.locator('#mapDesk.planning').waitFor()
+    assert.equal(await p.getAttribute('.rail [aria-current=page]','data-page'),'map')
+    assert.equal(await p.locator('#planMapChoice option[value=points]').count(),0)
+    await p.click('#routePlanner summary')
     await p.locator('#routePlanner #inflate').uncheck()
     assert.equal(await p.locator('#routePlanner .legend.plain').count(),1)
     await p.click('#backMap')
     await p.locator('#mapPlan').waitFor()
     assert.equal(await p.locator('#routePlanner canvas').count(),0)
   }
+  await p.route(base+'/maps/grid?id=test-site',r=>r.fulfill({json:{
+    version:'a'.repeat(64),origin:[0,0],resolution:.1,width:40,height:40,
+    pixels:Array(1600).fill(254),cells:{free:1600,occupied:0},
+  }}))
+  await p.click('.rail [data-page=map]')
+  await p.selectOption('#planMapChoice','test-site')
+  await p.waitForURL(base+'/?replay=latest#map/plan/test-site')
+  const planner=p.locator('#routePlanner')
+  await planner.locator('#scale').filter({hasText:'aaaaaaaa'}).waitFor()
+  const canvas=planner.locator('#map')
+  const {width,height}=await canvas.boundingBox()
+  const place=(x,y)=>canvas.click({position:{x:width*x,y:height*y}})
+  await place(.38,.55)
+  await place(.47,.55)
+  await planner.locator('#patrol').click()
+  await place(.58,.48)
+  await planner.locator('#saveTask').click()
+  await planner.getByText('已保存到本机浏览器').waitFor()
+  const goals=await planner.locator('.station output').allTextContents()
+  await planner.locator('#rehearse').click()
+  await p.waitForURL(base+'/?replay=latest&env=sim#map/plan/test-site')
+  assert.deepEqual(await planner.locator('.station output').allTextContents(),goals)
+  assert.equal(await planner.locator('#go').innerText(),'开始预演')
+  await planner.locator('#go').click()
+  await planner.locator('#takeover').click()
+  await p.keyboard.press('w')
+  await planner.locator('#returnTask').click()
+  assert.equal(await planner.locator('#go').innerText(),'确认继续')
+  await planner.locator('#go').click()
+  await p.click('.envSwitch [data-env=real]')
+  await planner.locator('#go').filter({hasText:'播放路径'}).waitFor()
+  assert.equal(await planner.locator('#takeover').count(),0)
+  await p.reload()
+  await planner.locator('#goal1').waitFor()
+  assert.deepEqual(await planner.locator('.station output').allTextContents(),goals)
   // The data views share a route, so changing only its hash must close the narrow rail too.
   await p.setViewportSize({width:820,height:680})
   await p.click('#ws-toggle')

@@ -32,7 +32,7 @@ export const useDevice = defineStore('device', () => {
       if (action === 'disconnect' && panel.collecting) {
         const {phase} = await sensorRequest('/sensors/slam', {action:'status'}, 5000)
         panel.collecting = collecting(phase)
-        if (panel.collecting) throw Error('机载任务仍在运行，请先在感知采集页结束任务。')
+        if (panel.collecting) throw Error('机载任务仍在运行，请先在采集建图页结束任务。')
       }
       const target = (form.mode === 'AP' ? form.ap : form.target).trim()
       const body = {target, source:form.source.trim()}

@@ -5,6 +5,10 @@ import {useControls} from '../composables/useControls'
 import {useLive} from '../composables/useLive'
 import {useVideo} from '../composables/useVideo'
 import DeviceLink from '../components/DeviceLink.vue'
+import Environment from '../components/Environment.vue'
+import TaskStatus from '../components/TaskStatus.vue'
+import LiveStop from '../components/LiveStop.vue'
+import {useControlHeader} from '../composables/useControlHeader'
 import ControlPanel from '../components/ControlPanel.vue'
 import ControlTools from '../components/ControlTools.vue'
 import ControlStatus from '../components/ControlStatus.vue'
@@ -13,8 +17,10 @@ import Keyboard from '../components/Keyboard.vue'
 
 const config = inject('config')
 const layout = inject('layout')
+const bench = inject('bench',null)
 const live = useLive()
 const controls = useControls(live, config)
+useControlHeader(live, controls)
 onBeforeRouteLeave(() => { live.lock() })
 provide('live', live)
 provide('controls', controls)
@@ -68,9 +74,12 @@ onBeforeUnmount(() => lifetime.abort())
     <button class="icon-btn" type="button" id="rail-toggle" :aria-label="foldLabel" :title="foldLabel" :aria-expanded="!layout.folded" @click="layout.folded = !layout.folded">
       <svg viewBox="0 0 24 24"><path d="M3 4h18v16H3zM9 4v16m7-10-2 2 2 2"/></svg>
     </button>
-    <h1>真机控制</h1>
+    <h1>操作</h1>
+    <Environment v-if="bench"/>
     <div class="fill"></div>
+    <TaskStatus v-if="bench"/>
     <DeviceLink :locked="!!(panel.lease || panel.pending || data.stop_pending)" @changed="live.poll"/>
+    <LiveStop :live="live"/>
     <button id="immersive" class="icon-btn" type="button" :title="layout.immersive ? '退出沉浸模式' : '沉浸模式'" aria-label="沉浸模式" :aria-pressed="layout.immersive" @click="layout.immersive = !layout.immersive" >
       <svg viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg>
     </button>

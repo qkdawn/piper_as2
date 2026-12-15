@@ -226,13 +226,14 @@ class Center:
                     self.cloud = None
 
     def record(self, topics=None):
+        state = self.snapshot()
         available = {
-            row["topic"] for row in self.snapshot()["rows"]
+            row["topic"] for row in state["rows"]
             if row.get("recordable") and row["selected"] and row["fresh"]
         }
         if topics is not None and not set(topics) <= available:
             raise ValueError("请先订阅有数据的标准 ROS 2 话题")
-        self.recorder.start(sorted(available) if topics is None else topics)
+        self.recorder.start(sorted(available) if topics is None else topics, source=state.get("source"))
 
     def finish(self):
         self.recorder.stop()

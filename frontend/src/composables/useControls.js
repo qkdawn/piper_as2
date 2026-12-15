@@ -2,6 +2,7 @@ import {computed, ref, shallowReactive, watch, onBeforeUnmount, onMounted} from 
 import {useEventListener} from '@vueuse/core'
 import {useShortcuts} from './useShortcuts'
 import {useSticks} from './useSticks'
+import {directions, motionAxes} from '../services/motion'
 
 export function useControls(live, config, {movementOnly = false} = {}) {
   const keyRows = [
@@ -31,12 +32,8 @@ export function useControls(live, config, {movementOnly = false} = {}) {
     Digit8: ['gait-climb', '攀爬步态', 'workflow', 'SwitchGait()'],
     Digit9: ['speed-low', live ? '设备低速' : '低速档', 'workflow', 'SpeedLevel()'],
     Digit0: ['speed-high', live ? '设备高速' : '高速档', 'workflow', 'SpeedLevel()'],
-    KeyW: ['forward', '前进', 'translation', 'Move()'],
-    KeyS: ['back', '后退', 'translation', 'Move()'],
-    KeyA: ['left', '左移', 'translation', 'Move()'],
-    KeyD: ['right', '右移', 'translation', 'Move()'],
-    KeyZ: ['turn-left', '左转', 'translation', 'Move()'],
-    KeyC: ['turn-right', '右转', 'translation', 'Move()'],
+    ...Object.fromEntries(Object.entries(directions).map(([key,{command,label}])=>
+      ['Key'+key,[command,label,'translation','Move()']])),
     KeyQ: ['raise-body', '高 34 cm', 'rotation', 'BodyHeight(0.34)'],
     KeyE: ['lower-body', '高 30 cm', 'rotation', 'BodyHeight(0.30)'],
     KeyR: ['body-reset', '机身复位', 'rotation', 'BalanceStand()'],
@@ -54,7 +51,7 @@ export function useControls(live, config, {movementOnly = false} = {}) {
     KeyI: ['roll-left', '左横滚', 'rotation', 'Euler()'],
     KeyK: ['roll-right', '右横滚', 'rotation', 'Euler()'],
   })
-  const jogAxes = [['forward', 'back'], ['left', 'right'], ['turn-left', 'turn-right']]
+  const jogAxes = motionAxes.map(axis=>axis.map(key=>directions[key].command))
   const jogCommands = new Set(jogAxes.flat())
   const attitudeAxes = [['pitch-up', 'pitch-down'], ['yaw-left', 'yaw-right']]
   const attitudeCommands = new Set(attitudeAxes.flat())
@@ -66,11 +63,7 @@ export function useControls(live, config, {movementOnly = false} = {}) {
     22: '伸懒腰', 23: '坐姿', 24: '向前跳', 25: '俯卧撑', 26: '原地上跳',
   }
 
-  const paths = {
-    KeyW: 'M12 20V4M5 11l7-7 7 7', KeyS: 'M12 4v16M5 13l7 7 7-7',
-    KeyA: 'M20 12H4m7-7-7 7 7 7', KeyD: 'M4 12h16m-7-7 7 7-7 7',
-    KeyZ: 'M4 5v6h6M4 11a8 8 0 1 1 2 7', KeyC: 'M20 5v6h-6m6 0a8 8 0 1 0-2 7',
-  }
+  const paths = Object.fromEntries(Object.entries(directions).map(([key,{path}])=>['Key'+key,path]))
   const poseKeys = new Map([['KeyW','KeyJ'], ['KeyS','KeyL'], ['KeyA','KeyU'], ['KeyD','KeyO']])
   const control = shallowReactive({
     poseMode:false, busy:'', stopping:false, input:null, result:{allowed:new Set()},

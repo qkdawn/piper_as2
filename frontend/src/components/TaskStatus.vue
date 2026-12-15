@@ -4,6 +4,7 @@ import {useIntervalFn} from '@vueuse/core'
 import {sensorRequest, SvgIcon} from '../workspace.js'
 
 const layout = inject('layout')
+const bench = inject('bench',null)
 const standalone = inject('config').entry === 'sensors'
 const prefix = standalone ? '' : '/sensors'
 const dialog = ref()
@@ -58,7 +59,9 @@ useIntervalFn(refresh, 1800, {immediateCallback:true})
 
 <template>
   <RouterLink v-if="label" class="task-indicator" :class="{warning:status.error || status.dropped}"
-    :title="status.error || label" :to="prefix+'/' + (mapping ? '?replay=latest#map/'+status.mode : '')">{{ label }}</RouterLink>
+    :title="status.error || label" :to="prefix+'/' + (mapping ? '?replay=latest'+(bench?.env==='sim'&&status.mode==='offline'?'&env=sim':'')+'#map/'+status.mode : '')">
+    {{ bench?.env==='sim'&&status.mode!=='offline'?'真机 · ':'' }}{{ label }}
+  </RouterLink>
   <button v-if="layout.tasks.length" class="ws-tool" title="后台任务" aria-label="后台任务"
     :class="{working:layout.tasks.some(pending)}" @click="layout.showTasks"><SvgIcon name="tasks"/></button>
   <Teleport to="body">

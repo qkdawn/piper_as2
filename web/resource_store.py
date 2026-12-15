@@ -140,7 +140,19 @@ def valid_frame(f):
     )
 
 
-SIM_MODES = ("manual", "auto", "mujoco")
+SIM_MODES = ("manual", "auto", "mujoco", "grid")
+
+
+def localized_map(frame):
+    """A world truth pose cannot attest to the coordinate system of a map."""
+    digest = frame.get("mapId")
+    pose = frame.get("pose")
+    if (frame.get("mapFrame") == "map" and isinstance(digest, str)
+            and re.fullmatch("[0-9a-f]{64}", digest)
+            and isinstance(pose, list) and len(pose) == 3
+            and all(type(v) in (int, float) and -1e12 < v < 1e12 for v in pose)):
+        return digest
+    return None
 
 
 def store_frames(folder, info, frames, *, importing=False):
@@ -173,6 +185,12 @@ def store_frames(folder, info, frames, *, importing=False):
                     raise ValueError("仿真帧无效")
                 if not importing and ms < info["seconds"] * 1000 - .001:
                     raise ValueError("仿真时间或位置无效")
+                # Remember any change or loss of localization, even between preview samples.
+                digest = localized_map(frame)
+                if not info["frames"]:
+                    info["mapId"] = digest
+                elif info.get("mapId") != digest:
+                    info["mapId"] = None
                 info["frames"] += 1
                 info["seconds"] = frame["elapsed"] if importing else ms / 1000
                 yield info["frames"], ms, str(frame.get("event", ""))[:100], zlib.compress(dump(frame), -1 if importing else 1)

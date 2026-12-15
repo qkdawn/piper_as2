@@ -1,17 +1,24 @@
 <script setup>
-import {computed,nextTick,ref,watch} from 'vue'
+import {computed,defineAsyncComponent,nextTick,ref,watch} from 'vue'
 import {useEventListener,onClickOutside} from '@vueuse/core'
 import {SvgIcon} from '../workspace.js'
 import {fields,bytes,types,glyph,columns} from './library.js'
+import {origins,originOf,sourceLabel,isRun,pairFor} from './archive.js'
 import ResourcePreview from './ResourcePreview.vue'
+import MapLink from './MapLink.vue'
+
+const RunCompare=defineAsyncComponent(()=>import('./RunCompare.vue'))
 
 const props=defineProps({items:Array,visible:Boolean,storage:Object,trash:Boolean,error:String})
 const emit=defineEmits(['show','action','refresh','notify'])
 const scroll=ref(),list=ref(),menu=ref(),popup=ref(),detailWidth=ref(340)
 const filter=ref('all'),query=ref(''),sort=ref('recent'),mode=ref('list')
+const origin=ref('all'),pair=ref(null)
 const selected=ref(new Set())
 let anchor='',focus='',saved,top=0
-const subset=computed(()=>props.items.filter(x=>!!x.deleted===props.trash))
+const runs=computed(()=>props.items.filter(isRun).sort((a,b)=>b.created-a.created))
+const subset=computed(()=>props.items.filter(x=>!!x.deleted===props.trash&&
+  (props.trash||origin.value==='all'||originOf(x)===origin.value)))
 const count=kind=>subset.value.filter(x=>kind==='all'||x.type===kind).length
 const shown=computed(()=>{
   const q=query.value.trim().replaceAll('/','-').toLowerCase()
@@ -31,8 +38,12 @@ const details=computed(()=>{
   if(!single.value)return {}
   const labels=fields(single.value)
   const keys=props.trash?columns.trash:[...columns[single.value.type],'文件大小','格式','消息数量','来源录包','帧数']
-  return Object.fromEntries(keys.filter(k=>labels[k]!=null).map(k=>[k,labels[k]]))
+  return {来源:sourceLabel(single.value),来源依据:single.value.originNote||'—',
+    ...Object.fromEntries(keys.filter(k=>labels[k]!=null).map(k=>[k,labels[k]]))}
 })
+function compare(){
+  pair.value=pairFor(runs.value,chosen.value)
+}
 function clear(){
   selected.value.clear()
   anchor=focus=''
@@ -73,7 +84,7 @@ async function copy(){
 function resize(e){
   if(e.currentTarget.hasPointerCapture(e.pointerId))detailWidth.value=Math.max(285,Math.min(540,innerWidth-e.clientX))
 }
-watch([query,sort,filter],()=>{scroll.value.scrollTop=0})
+watch([query,sort,filter,origin],()=>{scroll.value.scrollTop=0})
 watch(shown,items=>{
   const ids=new Set(items.map(x=>x.id))
   for(const id of selected.value)if(!ids.has(id))selected.value.delete(id)
@@ -81,7 +92,7 @@ watch(shown,items=>{
 })
 watch(()=>props.visible,on=>{
   if(on)nextTick(()=>{scroll.value.scrollTop=top})
-  else{top=scroll.value.scrollTop;popup.value=null}
+  else{top=scroll.value.scrollTop;popup.value=null;pair.value=null}
 })
 watch(()=>props.trash,bin=>{
   if(bin)saved={query:query.value,selected:new Set(selected.value),top:scroll.value.scrollTop}
@@ -113,12 +124,21 @@ useEventListener(document,'keydown',e=>{
 
 <template>
 <div id="libraryPanel" :hidden="!visible">
-  <div id="resourceTypes" role="group" aria-label="资源类型" :hidden="trash">
-    <button v-for="(title,id) in types" :key="id" :data-type="id" :aria-pressed="filter===id"
-      @click="filter=id;clear()">{{ title }}<small>{{ count(id) }}</small></button>
+  <div class="libraryFilters" :hidden="trash">
+    <div id="resourceTypes" role="group" aria-label="资源类型">
+      <button v-for="(title,id) in types" :key="id" :data-type="id" :aria-pressed="filter===id"
+        @click="filter=id;clear()">{{ title }}<small>{{ count(id) }}</small></button>
+    </div>
+    <div class="originFilter">来源
+      <div id="resourceOrigins" role="group" aria-label="资源来源" class="ws-switch">
+        <button v-for="(title,id) in origins" :key="id" :data-origin="id" :aria-pressed="origin===id"
+          @click="origin=id;clear()">{{ title }}</button>
+      </div>
+    </div>
   </div>
   <div class="libraryTools" :hidden="chosen.length>=2">
     <label class="librarySearch"><SvgIcon name="find" :size="17"/><input type="search" id="resourceSearch" v-model="query" aria-label="搜索资源" placeholder="搜索名称或日期"></label>
+    <button v-if="!trash" class="compareRuns" @click="compare"><SvgIcon name="layers"/>运行对比</button>
     <button class="ws-tool" title="刷新资源" aria-label="刷新资源" @click="$emit('refresh')"><SvgIcon name="reset"/></button>
     <select id="resourceSort" v-model="sort" aria-label="资源排序">
       <option value="recent">最新优先</option><option value="oldest">最早优先</option><option value="name">按名称</option>
@@ -131,6 +151,7 @@ useEventListener(document,'keydown',e=>{
   </div>
   <div id="bulk" :hidden="chosen.length<2">
     <b>已选 {{ chosen.length }} 项　{{ bytes(chosen.reduce((n,x)=>n+x.size,0)) }}</b>
+    <button v-if="chosen.length===2&&chosen.every(isRun)" @click="compare">运行对比</button>
     <button @click="action(trash?'restore':'export')">{{ trash?'恢复':'批量导出' }}</button>
     <button v-if="!readonly" class="warn" @click="action(trash?'purge':'trash')">{{ trash?'永久删除':'移入回收站' }}</button>
     <button aria-label="取消选择" class="ws-tool" @click="clear"><SvgIcon name="close"/></button>
@@ -145,16 +166,20 @@ useEventListener(document,'keydown',e=>{
       </div>
       <div id="resourceList" ref="list">
         <article v-for="row in shown" :key="row.id" :class="['resource',row.type,{chosen:selected.has(row.id)}]"
-          :data-id="row.id" :data-grid="row.hasGrid" @click="pick(row.id,$event)" @contextmenu.prevent="context($event,row)"
+          :data-id="row.id" :data-grid="row.hasGrid" :data-mode="row.mode" @click="pick(row.id,$event)" @contextmenu.prevent="context($event,row)"
           @dblclick="!$event.target.closest('input,button')&&open(row)">
           <ResourcePreview v-if="visible&&mode==='cards'&&!trash" class="thumbnail" :item="row"/>
           <input type="checkbox" :aria-label="'选择 '+row.name" :checked="selected.has(row.id)" @click.stop="pick(row.id,$event,true)">
-          <div class="resourceMain" :title="row.name"><SvgIcon :name="glyph[row.type]" :size="19"/><b>{{ row.name }}</b></div>
+          <div class="resourceMain" :title="row.name">
+            <SvgIcon :name="glyph[row.type]" :size="19"/><b>{{ row.name }}</b>
+            <small class="resourceOrigin" :data-origin="originOf(row)" :title="row.originNote">{{ sourceLabel(row) }}</small>
+          </div>
           <span v-for="k in mode==='cards'?['文件大小',trash?'删除时间':'创建时间']:cols" :key="k" class="dcCell">{{ fields(row)[k]??'—' }}</span>
           <button class="ws-tool" title="更多操作" aria-label="更多操作" @click.stop="context($event,row)"><SvgIcon name="more"/></button>
         </article>
       </div>
-      <div id="libraryStatus" role="status">{{ error||(shown.length?'':query?'未找到匹配的资源':trash?'回收站为空':'暂无资源') }}</div>
+      <div id="libraryStatus" role="status">{{ error||(shown.length?'':query?'未找到匹配的资源':trash?'回收站为空':
+        origin!=='all'?'此类型下暂无'+origins[origin]+'来源的资源':'暂无资源') }}</div>
     </div>
     <aside id="resourceDetail" v-if="single" :style="{width:detailWidth+'px'}">
       <div id="divider" @pointerdown="$event.currentTarget.setPointerCapture($event.pointerId)" @pointermove="resize"></div>
@@ -168,6 +193,7 @@ useEventListener(document,'keydown',e=>{
         <button v-if="!trash" class="ws-tool" aria-label="导出" @click="action('export')"><SvgIcon name="download"/></button>
         <button class="ws-tool" aria-label="更多操作" @click="context($event,single)"><SvgIcon name="more"/></button>
       </div>
+      <MapLink v-if="!trash&&single.type!=='sim'" :item="single" @show="$emit('show',$event)"/>
       <dl id="detailFields"><template v-for="(v,k) in details" :key="k"><dt>{{ k }}</dt><dd>{{ v }}</dd></template></dl>
     </aside>
   </div>
@@ -184,5 +210,6 @@ useEventListener(document,'keydown',e=>{
     <button @click="action(trash?'restore':'export')">{{ trash?'恢复':'导出' }}</button>
     <button v-if="!readonly" class="warn" @click="action(trash?'purge':'trash')">{{ trash?'永久删除':'移入回收站' }}</button>
   </div>
+  <RunCompare v-if="pair&&visible&&!trash" :runs="runs" :initial="pair" @close="pair=null"/>
 </div>
 </template>
