@@ -1,5 +1,6 @@
 """FAST-LIO2 ROS interface. Only timed scans and IMU samples enter the estimator."""
 import json
+import os
 from math import atan2, cos, sin
 from pathlib import Path
 import time
@@ -63,7 +64,18 @@ class FastLio:
         self.matched = 0
         self.matches = 0
         self.inertial = None
-        self.map = Survey() if node.mapping else None
+        self.memory = None
+        memory_root = os.getenv("AS2_MEMORY_DIR")
+        if memory_root and not node.mapping:
+            from .memory import Memory
+            from .experiment import revision
+            self.memory = Memory(Path(memory_root)/revision(node.work))
+        self.rtab = node.mapping and os.getenv("AS2_RTAB_SURVEY") == "1"
+        if self.rtab:
+            from .rtab_survey import RtabSurvey
+            self.map = RtabSurvey(MOUNT)
+        else:
+            self.map = Survey() if node.mapping else None
         self.locator = None
         if not node.mapping:
             points = load_cloud(node.work)
@@ -156,13 +168,16 @@ class FastLio:
         converted = time.monotonic()
         self.iteration += 1
         if self.map is not None:
-            if self.map.add(self.odom, level.astype(np.float32), MOUNT):
+            if (self.map.add(self.raw_ns, self.odom, level) if self.rtab else
+                    self.map.add(self.odom, level.astype(np.float32), MOUNT)):
                 self.publish_grid(now)
             self.correction = (0., 0., 0.)
         else:
             if self.inertial is not None:
                 self.inertial.advance(sensor.imu, self.last)
             self.register(level, flat)
+            if self.memory and self.matched == self.iteration and self.correction is not None:
+                self.memory.offer(self.raw_ns, self.odom, xya(planar(*self.correction) @ flat), level)
         registered = time.monotonic()
         tilt[2, 3] = MOUNT
         scan = project(xyz, tilt, height=(.065, .62), distance=(.08, 15.),
@@ -243,3 +258,4 @@ class FastLio:
         msg.info.origin.orientation.w = 1.
         msg.data.frombytes(pixels.tobytes())
         self.grid_pub.publish(msg)
+        return msg

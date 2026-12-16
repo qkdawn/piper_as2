@@ -55,6 +55,12 @@ case "$1" in
     nav-bench)
         [[ "$AS2_NAV_BENCH" == 1 ]] || exit 2
         export PYTHONPATH="$root/ros2_ws/src/as2_localization"
+        if [[ "$2" == --export-candidate ]]; then
+            exec prlimit --core=1:1 -- python -u "$root/ros2_ws/export_candidate.py" "${@:3}"
+        fi
+        if [[ "$2" == --check-registration ]]; then
+            exec prlimit --core=1:1 -- python -u "$root/ros2_ws/check_registration.py" "${@:3}"
+        fi
         exec prlimit --core=1:1 -- python -u "$root/ros2_ws/nav_bench.py" "${@:2}"
         ;;
     check-manipulation)

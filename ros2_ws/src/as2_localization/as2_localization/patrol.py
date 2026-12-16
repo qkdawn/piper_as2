@@ -1,12 +1,13 @@
 """Lyrical actions for an operator-ordered patrol on the current simulated map."""
 import math
+import os
 import time
 
 from action_msgs.srv import CancelGoal
 from geometry_msgs.msg import PoseStamped
 from nav2_msgs.action import ComputePathToPose, ComputePathThroughPoses, ComputeRoute, FollowWaypoints, NavigateToPose
 from nav2_msgs.msg import CollisionMonitorState
-from nav2_msgs.srv import SetRouteGraph
+from nav2_msgs.srv import DynamicEdges, SetRouteGraph
 from nav_msgs.msg import Trajectory
 from rclpy.action import ActionClient
 from rclpy.parameter import Parameter
@@ -16,7 +17,8 @@ from rclpy.qos import DurabilityPolicy, QoSProfile
 from std_msgs.msg import Bool
 
 from .as2 import GOAL_XY, GOAL_YAW
-from .experiment import publish_result
+from .experiment import publish_result, revision
+from .tunnel import Network, OPEN
 
 
 def pose(point):
@@ -61,6 +63,9 @@ def compute(client, request, message):
 class Navigator:
     def __init__(self, node):
         self.node = node
+        file = os.getenv("AS2_TUNNEL_NETWORK")
+        self.network = Network(file, revision(node.work)) if file else None
+        self.dynamic = None
         self.active = False
         if node.lio:
             from nav2_msgs.action import SmoothPath
@@ -103,6 +108,8 @@ class Navigator:
                 xy = await check_start(result.path, self.node, debug)
             else:
                 xy = refine(result.path, self.node.global_grid, check=handle.request.check_for_collisions)
+            if self.network:
+                self.network.check(xy)
         except ValueError as exc:
             if debug is not None:
                 debug.append(dict(tick=self.node.iteration, original=raw, rejected=str(exc)))
@@ -182,6 +189,44 @@ class Navigator:
                     yield result.path, [list(p) for p in xy]
             start = point
 
+    def network_preview(self, target):
+        node, net = self.node, self.network
+        version = net.version
+        start, goal = net.nearest(node.position()), net.nearest(target)
+        if start == goal:
+            raise ValueError("请选择另一拓扑节点")
+        graph_data, opened, closed = net.graph()
+        publish_result(node.work, "graph.geojson", graph_data)
+        request = SetRouteGraph.Request(graph_filepath=str(node.work / "graph.geojson"))
+        loaded = yield from wait_for(self.set_graph.call_async(request))
+        if not loaded.success:
+            raise ValueError("加载隧道网络失败")
+        if not self.dynamic:
+            names = [n for n,t in node.get_service_names_and_types() if "nav2_msgs/srv/DynamicEdges" in t]
+            if len(names) != 1:
+                raise ValueError("未找到唯一的动态道路服务")
+            self.dynamic = node.create_client(DynamicEdges, names[0])
+        while not self.dynamic.service_is_ready():
+            yield
+        reply = yield from wait_for(self.dynamic.call_async(
+            DynamicEdges.Request(opened_edges=opened, closed_edges=closed)))
+        if not reply.success:
+            raise ValueError("设置封路失败")
+        route = yield from compute(self.route, ComputeRoute.Goal(
+            start_id=start, goal_id=goal, use_start=True, use_poses=False), "没有开放的隧道路径")
+        ids = [p.nodeid for p in route.route.nodes]
+        allowed = {(a,b) for a,b,state in net.edges if state in OPEN}
+        if (not ids or ids[0] != start or ids[-1] != goal or version != net.version
+                or any(tuple(sorted(pair)) not in allowed for pair in zip(ids, ids[1:]))):
+            raise ValueError("拓扑路径已失效")
+        publish_result(node.work, "selection.json", dict(nodes=ids, closed=closed, service=self.dynamic.srv_name))
+        node.waypoints = [[*net.nodes[i], 0.] for i in ids[1:-1]] + [list(target)]
+        node.auto_yaw = [True]*(len(ids)-2) + [node.terminal_auto]
+        node.route_ids = list(range(len(ids)))
+        node.completed = 0
+        node.goal = node.waypoints[0]
+        yield from self.preview()
+
     def preview(self):
         node = self.node
         if not node.route_ids:
@@ -208,6 +253,8 @@ class Navigator:
         if (result.last_reached_index != result.ALL_GOALS or path.header.frame_id != "map"
                 or not xy or math.dist(xy[-1], node.waypoints[-1][:2]) > .12):
             raise ValueError("巡检路径不完整，请调整站点")
+        if self.network:
+            self.network.check(xy)
         yield path, xy
 
     def stations(self):

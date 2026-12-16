@@ -1,0 +1,148 @@
+"""Optional, one-way FAST-LIO to RTAB-Map bridge for isolated replay."""
+import json
+import math
+import os
+from pathlib import Path
+import queue
+import struct
+import subprocess
+import threading
+
+import numpy as np
+
+WORKER = Path(__file__).resolve().parents[4]/".cache/ros-lab/lyrical/memory/worker"
+
+
+def near(a, b):
+    return math.dist(a[:2], b[:2]) < .28 and math.cos(a[2]-b[2]) > math.cos(.24)
+
+
+class Memory:
+    """One writer per map revision. No database or pipe I/O on the control thread."""
+
+    def __init__(self, folder, worker=WORKER, mapping=None):
+        self.mapping = mapping
+        self.folder = folder
+        self.worker = worker
+        self.pending = queue.Queue(maxsize=128 if mapping is not None else 8)
+        self.done = threading.Event()
+        self.refresh = threading.Event()
+        self.last = None
+        self.error = None
+        self.dropped = self.sent = self.skipped = 0
+        self.thread = threading.Thread(target=self.run, daemon=True)
+        self.thread.start()
+
+    def offer(self, ns, odom, pose, level):
+        if self.done.is_set() or (self.mapping is None and self.last is not None
+                                 and not self.refresh.is_set() and near(pose, self.last)):
+            return
+        try:
+            self.pending.put_nowait((ns, odom, pose, level))
+            self.last = pose
+            return True
+        except queue.Full:
+            self.dropped += 1
+
+    def close(self):
+        self.done.set()
+        self.thread.join(timeout=30)
+        if self.thread.is_alive():
+            self.error = "RTAB-Map flush still pending"
+
+    def run(self):
+        import fcntl
+        import shutil
+        import sqlite3
+        child = lock = log = None
+        count = 0
+        try:
+            root = self.folder
+            root.mkdir(parents=True, exist_ok=True)
+            lock = (root/"writer.lock").open("a")
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            db = root/"memory.db"
+            initial = db.stat().st_size if db.exists() else 0
+            if initial:
+                with sqlite3.connect(db) as conn:
+                    count = conn.execute("select count(*) from Node").fetchone()[0]
+                    if conn.execute("PRAGMA quick_check").fetchone() != ("ok",):
+                        raise ValueError("RTAB-Map database check failed")
+                conn.close()
+            index = root/"coverage.json"
+            covered = json.loads(index.read_text()) if index.exists() and initial else []
+            fresh = []
+            anchor = overlap = None
+            before = count
+            while not self.done.is_set() or not self.pending.empty():
+                try:
+                    stamp, odom, pose, cloud = self.pending.get(timeout=.1)
+                except queue.Empty:
+                    continue
+                if not child and not self.refresh.is_set() and any(near(pose, p) for p in covered):
+                    overlap = stamp, odom, pose, cloud
+                    self.skipped += 1
+                    continue
+                if shutil.disk_usage(root).free < 512*1024**2:
+                    raise OSError("Insufficient space for memory updates")
+                self.refresh.clear()
+                if child is None:
+                    log = (root/"worker.log").open("wb")
+                    args = [self.worker, db, root/"session.txt"]
+                    if self.mapping is not None:
+                        args.extend([root, str(self.mapping)])
+                    child = subprocess.Popen(args, stdin=subprocess.PIPE,
+                        stdout=log, stderr=log, env=dict(os.environ, LD_LIBRARY_PATH="", OMP_NUM_THREADS="1"))
+                    from .geometry import planar
+                    anchor = planar(*pose) @ np.linalg.inv(planar(*odom))
+                # Seed a new session with the last shared observation for registration.
+                frames = [(stamp, odom, pose, cloud)]
+                if overlap:
+                    frames.insert(0, overlap)
+                    overlap = None
+                for ns, local, location, scan in frames:
+                    mat = anchor @ planar(*local)
+                    xyz = np.ascontiguousarray(scan, dtype="<f4")
+                    child.stdin.write(struct.pack("<5d", ns*1e-9, mat[0,3], mat[1,3],
+                                                  math.atan2(mat[1,0], mat[0,0]), len(xyz)))
+                    child.stdin.write(xyz.tobytes())
+                    child.stdin.flush()
+                    self.sent += 1
+                    if self.mapping is None and not any(near(location, p) for p in covered):
+                        fresh.append(location)
+                if child.poll() is not None:
+                    raise RuntimeError("RTAB-Map ended before flush")
+            if child:
+                child.stdin.close()
+                if child.wait(timeout=20) or not (root/"session.txt").read_text().endswith("closed\n"):
+                    raise RuntimeError("RTAB-Map session did not commit")
+                with sqlite3.connect(db) as conn:
+                    count = conn.execute("select count(*) from Node").fetchone()[0]
+                conn.close()
+                if count <= before:
+                    raise RuntimeError("RTAB-Map saved no keyframes")
+                if count-before != self.sent:
+                    fresh.clear()  # Never claim uncommitted coverage.
+                tmp = index.with_suffix(".new")
+                tmp.write_text(json.dumps(covered+fresh))
+                tmp.replace(index)
+            lines = (root/"session.txt").read_text().splitlines() if child else []
+            self.stats = dict(nodesBefore=before, nodesAfter=count, bytesBefore=initial,
+                joins=sum(s.startswith("join ") for s in lines),
+                proximity=sum(int(s.split()[3]) > 0 for s in lines if s.startswith("frame ")),
+                peakWM=max([int(s.split()[2]) for s in lines if s.startswith("frame ")] or [0]),
+                bytesAfter=db.stat().st_size if db.exists() else 0, sent=self.sent,
+                skipped=self.skipped, dropped=self.dropped)
+            (root/"status.json").write_text(json.dumps(self.stats))
+        except Exception as exc:
+            self.error = str(exc)
+            self.done.set()
+        finally:
+            if child and child.poll() is None:
+                child.kill()
+                child.wait()
+
+            if log:
+                log.close()
+            if lock:
+                lock.close()

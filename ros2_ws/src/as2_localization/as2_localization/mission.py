@@ -103,6 +103,7 @@ class Mission(Trial):
         self.pending = None
         self.follow = self.follow_handle = self.done = None
         self.cancel_sent = False
+        self.explorer = None
         self.navigator = None
         self.clear_task()
         self.nav_params = {}
@@ -130,6 +131,10 @@ class Mission(Trial):
         self.global_grid = None
         if self.mode == "localization":
             self.navigator = Navigator(self)
+            import os
+            if os.getenv("AS2_EXPLORE") == "1":
+                from .frontiers import Explorer
+                self.explorer = Explorer()
             for stage in ("nav", "smoothed"):
                 self.create_subscription(TwistStamped, "/cmd_vel_"+stage,
                                          partial(self.measure, stage), 20)
@@ -140,6 +145,19 @@ class Mission(Trial):
                                          lambda g, k=key:self.layer(k, g), 2)
 
     def destroy_node(self):
+        if self.explorer:
+            self.explorer.close()
+        if self.lio and self.lio.rtab:
+            self.lio.map.close()
+        if self.navigator and self.navigator.network:
+            self.navigator.network.close()
+        if self.lio and self.lio.memory:
+            self.lio.memory.close()
+            mem = self.lio.memory
+            publish_result(self.work, "memory.json", dict(sent=mem.sent, skipped=mem.skipped,
+                dropped=mem.dropped, error=mem.error, stats=getattr(mem, "stats", None)))
+            if self.lio.memory.error:
+                self.get_logger().error(self.lio.memory.error)
         # Action clients are waitables, not ordinary ROS clients. Drop their
         # handles before the next phase claims the same node and logger.
         for item in list(self.waitables):
@@ -207,6 +225,13 @@ class Mission(Trial):
 
     def advance(self, drive):
         a = self.plant
+        if self.phase == "running" and self.navigator and self.navigator.network:
+            here = self.position()
+            try:
+                self.navigator.network.check([here[:2], transform(here, drive[0]*DT, drive[1]*DT)])
+            except ValueError as exc:
+                self.stop("blocked", str(exc))
+                drive = ZERO
         if self.mapping or self.phase in ("manual", "unmapped"):
             if not a.manual_step(drive):
                 self.vel = ZERO
@@ -242,6 +267,12 @@ class Mission(Trial):
             if self.lio.correction is not None:
                 self.lio.publish_tf(stamp)
             self.rays = np.minimum(frame[2]["ranges"], 15.)
+            if self.navigator and self.navigator.network and self.has_localization():
+                net = self.navigator.network
+                version = net.version
+                net.observe(self.position(), frame[2]["ranges"])
+                if version != net.version and self.phase in ("planning", "preview", "starting", "running"):
+                    self.stop("blocked", "道路状态变化，请重新规划")
             self.publish(frame, stamp)
         else:
             # Unmapped manual motion only needs the local display scan.
@@ -272,7 +303,12 @@ class Mission(Trial):
         self.path_xy = []
         self.phase_at = self.iteration
         self.pending = self.iteration+6
-        if self.waypoints:
+        if self.navigator and self.navigator.network:
+            if not self.terminal:
+                self.terminal = list(goal)
+                self.terminal_auto = bool(self.auto_yaw and self.auto_yaw[-1])
+            self.preview = self.navigator.network_preview(self.terminal)
+        elif self.waypoints:
             self.preview = self.navigator.preview()
         elif self.auto_yaw:
             self.preview = self.navigator.resolve_headings()
@@ -293,6 +329,7 @@ class Mission(Trial):
         return self.navigator.ready()
 
     def clear_task(self):
+        self.terminal = None
         self.evaluation = None
         self.waypoints, self.route_ids, self.completed = [], [], 0
         self.loop_number = self.loops = 1
@@ -322,6 +359,15 @@ class Mission(Trial):
 
     def process(self, cmd):
         op = cmd["op"]
+        if self.explorer:
+            if op == "explore":
+                self.explorer.request(self)
+                return
+            if op in ("drive", "plan", "patrol", "cancel", "relocalize"):
+                self.explorer.cancel()
+            if op == "pause" and self.explorer.search:
+                self.explorer.restore(self)
+                return
         if op in ("SwitchGait", "SpeedLevel"):
             manual = self.manual_mapping and not self.saving and self.grid is not None
             allowed = (manual or self.phase in ("ready", "arrived", "paused", "unmapped"))
@@ -384,6 +430,9 @@ class Mission(Trial):
             if self.navigator:
                 self.navigator.show_candidates(cmd.get("candidates") is True)
             if op == "patrol":
+                if self.navigator.network:
+                    self.stop("blocked", "拓扑模式只支持单一目的节点")
+                    return
                 self.loops = cmd.get("loops", 1)
                 self.auto_yaw = [p[2] is None for p in cmd["waypoints"]]
                 self.waypoints = [[x, y, a if a is not None else 0.] for x, y, a in cmd["waypoints"]]
@@ -413,6 +462,8 @@ class Mission(Trial):
                 self.request_plan(self.goal, self.phase == "running")
 
     def update(self):
+        if self.explorer:
+            self.explorer.tick(self)
         if self.phase == "localizing":
             if (self.grid and self.tf_pose and self.pose and self.planner.server_is_ready()
                     and self.ready() and len(self.costs)==2 and self.iteration-self.first_tick>36
@@ -534,13 +585,27 @@ class Mission(Trial):
         with tempfile.TemporaryDirectory(dir=self.work) as folder:
             stage = Path(folder)
             from .lio_map import save_cloud
-            xyz = self.lio.map.cloud()
+            extra = ()
+            if self.lio.rtab:
+                xyz = self.lio.map.finish(stage)
+                self.grid = self.lio.publish_grid(self.stamp)
+                extra = ("memory.db", "session.txt", "status.json")
+            else:
+                xyz = self.lio.map.cloud()
             summary = save_map(stage, self.grid, cloud_sha=save_cloud(stage, xyz))
             summary.update(algorithm="FAST-LIO2", points=len(xyz), odometryFrames=self.lio.iteration)
+            if self.lio.rtab:
+                import os
+                summary.update(backend="RTAB-Map")
+                root = os.environ.get("AS2_MEMORY_DIR")
+                if root:
+                    from .rtab_survey import install
+                    install(stage, Path(root)/revision(stage))
+                    extra = ("session.txt", "status.json")
             publish_result(stage, "survey.json", dict(summary, scene=self.version, id=revision(stage),
                            scans=self.iteration-self.first_tick, travel=self.plant.travel-self.first_travel,
                            draft=not demo))
-            for name in (PCD, "room.pgm", "room.yaml", "grid.json", "survey.json"):
+            for name in (*extra, PCD, "room.pgm", "room.yaml", "grid.json", "survey.json"):
                 (stage / name).replace(self.work / name)
 
         if self.stationary():

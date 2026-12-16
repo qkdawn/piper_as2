@@ -43,7 +43,24 @@ def trial(case, options, work):
 
     terrain = Terrain(case) if case in MINES else None
     plant = handoff = None
-    if case in COURSES:
+    if getattr(options, "candidate_map", None):
+        source = Path(options.candidate_map)
+        points = CASES[case]
+    elif getattr(options, "opening", False):
+        # The wall belongs exclusively to the physical fixture. Its removal is
+        # never reported to the change detector or localization backend.
+        terrain = Course("T08")
+        from as2_localization.arena_scene import WALLS
+        terrain.boxes = [*WALLS, (-1.,-1.82,1.,-1.65)]
+        terrain.version = hashlib.sha256(b"arena-removable-partition-v1").hexdigest()
+        source, _, _ = survey(terrain, [(0.,1.65)], work/"before")
+        if options.opening != "live":
+            terrain.boxes.pop()
+        points = CASES[case]
+    elif getattr(options, "frontier", False):
+        source, plant, handoff = survey(None, [(0.,0.)], work/"boot")
+        points = [[0.,0.,None]]
+    elif case in COURSES:
         terrain = Course(case)
         if options.handoff:
             source, plant, handoff = survey(terrain, terrain.survey, work/"survey")
@@ -58,7 +75,10 @@ def trial(case, options, work):
     if round_trip:
         points = [*points, [0., 0., None], *points]
     files = ["room.pgm", "room.yaml", "survey.json", "fastlio.pcd", "mapping.yaml"]
-    shutil.copyfile(source/"fastlio_mapping.log", work/"survey-fastlio.log")
+    if getattr(options, "candidate_map", None):
+        files.remove("mapping.yaml")
+    else:
+        shutil.copyfile(source/"fastlio_mapping.log", work/"survey-fastlio.log")
     for name in files:
         shutil.copyfile(source/name, work/name)
     meta = json.loads((work/"survey.json").read_text())
@@ -137,6 +157,8 @@ def trial(case, options, work):
                 trace.append([node.iteration, node.phase, *node.plant.d.qpos.tolist(),
                               *node.plant.d.sensordata[[0, 1, 5]].tolist(), *node.position()])
                 if node.phase == "blocked":
+                    if node.explorer and node.explorer.active and node.evaluation is None:
+                        continue  # Explore Lite can request a different unexecuted preview.
                     raise RuntimeError(node.note)
             raise TimeoutError(node.phase)
 
@@ -145,40 +167,107 @@ def trial(case, options, work):
             ready_errors = udp6_errors()
             result.update(registrationSource=node.lio.source, registrationHint=options.hint, initialEstimate=node.position(), initialTruth=node.plant.d.qpos.tolist(),
                           mapPoints=meta["points"], surveyFrames=meta["odometryFrames"])
+            if getattr(options, "opening", False) == "live":
+                # Rebuild only the stationary physical fixture. The estimator,
+                # clocks, registration, memory process and map are not reset.
+                import mujoco
+                from as2_localization.arena import Arena
+                until(node.stationary)
+                old = node.plant
+                terrain.boxes.pop()
+                changed = Arena(terrain)
+                changed.d.time = old.d.time
+                changed.d.qpos[:] = old.d.qpos
+                changed.d.qvel[:] = old.d.qvel
+                changed.travel, changed.contacts = old.travel, old.contacts
+                mujoco.mj_forward(changed.model, changed.d)
+                changed.enable_lidar3d()
+                node.plant = changed
+            if getattr(options, "resume_exploration", False):
+                node.process(dict(op="patrol", waypoints=points))
+                until(lambda: node.phase == "preview")
+                node.process(dict(op="go"))
+                until(lambda: node.phase == "running")
+                node.process(dict(op="pause"))
+                until(lambda: node.stationary() and node.done.done())
+                result.update(total=len(points), startTick=node.iteration)
+                original = [list(p) for p in node.waypoints]
+                node.process(dict(op="explore"))
+                until(lambda: node.phase == "preview" or not node.explorer.active, 100)
+                if node.phase != "preview":
+                    raise RuntimeError(node.note or "No reachable frontier")
+                result["excursion"] = node.goal
+                node.process(dict(op="go"))
+                until(lambda: node.phase == "paused", 700)
+                if not node.explorer.visited or original != node.waypoints:
+                    raise RuntimeError("Interrupted patrol did not restore")
+                result["restored"] = node.waypoints
+                node.process(dict(op="resume"))
+                until(lambda: node.phase == "arrived", 1200)
+            if getattr(options, "loss", False):
+                original = node.lio.locator.locate
+                node.lio.locator.locate = lambda *args, **kwargs: None
+                before = node.plant.travel
+                until(lambda: not node.has_localization(), 35)
+                count = node.lio.memory.sent if node.lio.memory else None
+                node.process(dict(op="plan", goal=points[0]))
+                end = node.iteration+10
+                until(lambda: node.iteration >= end)
+                if (node.phase != "ready" or node.goal or node.plant.travel != before or
+                        (node.lio.memory and node.lio.memory.sent != count)):
+                    raise RuntimeError("Loss lockout failed")
+                node.lio.locator.locate = original
+                start = time.monotonic()
+                node.process(dict(op="relocalize"))
+                until(lambda: node.phase == "ready")
+                result.update(recoveredS=time.monotonic()-start, recoveredPose=node.position())
+            if getattr(options, "gates", None):
+                from check_gates import exercise, check_selection
+                exercise(node, until, options.gates, meta["id"], result)
             if case == "T09":
                 node.process(dict(op="crate", point=[2.25, 0.]))
-            if len(points) > 1:
-                node.process(dict(op="patrol", waypoints=points, candidates=candidates, loops=2 if case == "T12" else 1))
-            else:
-                node.process(dict(op="plan", goal=points[0], candidates=candidates))
-            until(lambda: node.phase == "preview")
-            result["plan"] = node.path_xy
-            (work/"costmaps.json").write_text(json.dumps({
-                key: node.dirty.get(key) for key in ("global", "local")}))
-            result["startTick"] = node.iteration
-            result["total"] = len(points)*node.loops
-            node.process(dict(op="go"))
-            if case in ("T10", "T13"):
-                until(lambda: node.plant.travel-start_travel > .18)
-                if case == "T10":
-                    node.process(dict(op="crate", point=[2.25, 0.]))
-                    if node.plant.crate is None:
-                        raise RuntimeError("Temporary obstacle was rejected")
-                    remove_at = node.iteration + 35
-                    until(lambda: node.iteration >= remove_at and node.phase == "running")
-                    node.process(dict(op="crate", point=None))
+            if not getattr(options, "resume_exploration", False):
+                if getattr(options, "frontier", False):
+                    node.process(dict(op="explore"))
+                    until(lambda: node.phase == "preview" or not node.explorer.active, 100)
+                    if node.phase != "preview":
+                        raise RuntimeError(node.note or "No reachable frontier")
+                    points[0] = list(node.goal)
+                    result["frontier"] = node.goal
+                elif len(points) > 1:
+                    node.process(dict(op="patrol", waypoints=points, candidates=candidates, loops=2 if case == "T12" else 1))
                 else:
-                    node.process(dict(op="pause"))
-                    until(lambda: node.stationary() and node.done.done())
-                    node.process(dict(op="drive", velocity=[.1, 0., 0.], gait="trot", down=False))
-                    if node.phase != "manual":
-                        raise RuntimeError("takeover failed")
-                    stop = node.iteration+3
-                    until(lambda: node.iteration >= stop)
-                    node.process(dict(op="pause"))
-                    until(node.stationary)
-                    node.process(dict(op="resume"))
-            until(lambda: node.phase == "arrived", 1200)
+                    node.process(dict(op="plan", goal=points[0], candidates=candidates))
+                until(lambda: node.phase == "preview")
+                if getattr(options, "gates", None):
+                    check_selection(work, [0,1] if options.gates == "reopen" else [0,2,3,1])
+                result["plan"] = node.path_xy
+                (work/"costmaps.json").write_text(json.dumps({
+                    key: node.dirty.get(key) for key in ("global", "local")}))
+                result["startTick"] = node.iteration
+                result["total"] = len(points)*node.loops
+                node.process(dict(op="go"))
+                if case in ("T10", "T13"):
+                    until(lambda: node.plant.travel-start_travel > .18)
+                    if case == "T10":
+                        node.process(dict(op="crate", point=[2.25, 0.]))
+                        if node.plant.crate is None:
+                            raise RuntimeError("Temporary obstacle was rejected")
+                        remove_at = node.iteration + 35
+                        until(lambda: node.iteration >= remove_at and node.phase == "running")
+                        node.process(dict(op="crate", point=None))
+                    else:
+                        node.process(dict(op="pause"))
+                        until(lambda: node.stationary() and node.done.done())
+                        node.process(dict(op="drive", velocity=[.1, 0., 0.], gait="trot", down=False))
+                        if node.phase != "manual":
+                            raise RuntimeError("takeover failed")
+                        stop = node.iteration+3
+                        until(lambda: node.iteration >= stop)
+                        node.process(dict(op="pause"))
+                        until(node.stationary)
+                        node.process(dict(op="resume"))
+                until(lambda: node.phase == "arrived", 1200)
         except (RuntimeError, TimeoutError) as error:
             result["failure"] = str(error)
         x, y, a = node.plant.d.qpos
@@ -201,6 +290,12 @@ def trial(case, options, work):
         result["passed"] = (node.phase == "arrived" and not result.get("failure") and
                             case != "T14" and not result["contacts"] and result["error"] < .28
                             and (result["yaw"] is None or result["yaw"] < .22))
+        if getattr(options, "opening", False):
+            result["openings"] = node.explorer.changes
+            # Evaluate the detected wall only after motion. No coordinates
+            # from this score go back to exploration or the map.
+            if not any(abs(y+1.65) < .25 and abs(x)<.9 for x,y in result["openings"]):
+                result.update(passed=False, failure=result.get("failure") or "Opening not confirmed")
         if case == "T14":
             result["passed"] = (node.phase == "blocked" and node.plant.travel == start_travel and
                                 result.get("failure") == "没有可通行路径，请另选目标" and not node.plant.contacts)
@@ -245,6 +340,15 @@ def main():
     parser.add_argument("--destination", type=float, nargs=3, metavar=("X", "Y", "YAW"),
                         help="one directed goal in the selected mine map (m, m, rad)")
     parser.add_argument("--round-trip", action="store_true", help="mine patrol via spawn and back to the last station")
+    parser.add_argument("--loss", action="store_true", help="T01 reject registration until loss, then reacquire")
+    parser.add_argument("--resume-exploration",action="store_true",
+                        help="pause a T12 patrol, visit a frontier and resume the patrol")
+    parser.add_argument("--candidate-map", help="validate a separate exported indoor candidate on T01")
+    parser.add_argument("--opening-live", dest="opening", action="store_const", const="live",
+                        help="remove a wall during an already localized T02 session")
+    parser.add_argument("--opening", action="store_true", help="T02 daily patrol past a removed wall")
+    parser.add_argument("--frontier", action="store_true", help="Explore Lite from the initial scan on T01")
+    parser.add_argument("--gates", choices=("detour", "reopen"), help="T02 road change experiment")
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--candidates", action="store_true")
     variables = parser.add_mutually_exclusive_group()
@@ -269,6 +373,29 @@ def main():
             parser.error("invalid local grid resolution")
         if saved.get("timing") in ("0", "1"):
             os.environ["AS2_MPPI_TIMING"] = saved["timing"]
+    if getattr(args, "resume_exploration", False):
+        if args.cases != ["T12"] or os.getenv("AS2_TUNNEL_NETWORK"):
+            parser.error("--resume-exploration requires T12 without a preset network")
+        os.environ["AS2_EXPLORE"] = "1"
+    if getattr(args, "candidate_map", None) and (args.cases != ["T01"] or args.frontier or
+            args.start or args.hint or not Path(args.candidate_map).is_absolute()):
+        parser.error("--candidate-map requires an absolute path and T01 without a prior")
+    if getattr(args, "loss", False) and (args.cases != ["T01"] or args.frontier or args.hint or args.start):
+        parser.error("--loss requires T01 without a prior or exploration")
+    if getattr(args, "opening", False):
+        if (args.cases != ["T02"] or args.gates or args.start or args.hint or
+                os.getenv("AS2_TUNNEL_NETWORK") or os.getenv("AS2_RTAB_SURVEY") != "1"
+                or not os.getenv("AS2_MEMORY_DIR")):
+            parser.error("--opening requires isolated RTAB-Map T02 with memory and no preset")
+        os.environ["AS2_EXPLORE"] = "1"
+    if getattr(args, "frontier", False):
+        if args.cases != ["T01"] or args.gates or args.start or args.hint or os.getenv("AS2_TUNNEL_NETWORK"):
+            parser.error("--frontier requires isolated T01 without a preset, hint or network")
+        if os.getenv("AS2_RTAB_SURVEY") != "1" or not os.getenv("AS2_MEMORY_DIR"):
+            parser.error("--frontier requires RTAB-Map and persistent memory")
+        os.environ["AS2_EXPLORE"] = "1"
+    if getattr(args, "gates", None) and (args.cases != ["T02"] or os.getenv("AS2_TUNNEL_NETWORK")):
+        parser.error("--gates requires T02 without a preset network")
     if args.mapping != "fastlio" or args.profile != "C":
         parser.error("only FAST-LIO2 navigation trials are supported")
     if args.handoff and (args.hint or args.start or any(c not in COURSES for c in args.cases)):
