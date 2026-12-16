@@ -24,6 +24,9 @@
   <exec_depend condition="$ROS_DISTRO != 'lyrical'">nav2_regulated_pure_pursuit_controller</exec_depend>
   <exec_depend condition="$ROS_DISTRO == 'lyrical'">std_msgs</exec_depend>
   <exec_depend condition="$ROS_DISTRO == 'lyrical'">action_msgs</exec_depend>
+  <exec_depend condition="$ROS_DISTRO == 'lyrical'">lifecycle_msgs</exec_depend>
+  <exec_depend condition="$ROS_DISTRO == 'lyrical'">visualization_msgs</exec_depend>
+  <exec_depend condition="$ROS_DISTRO == 'lyrical'">nav2_behavior_tree</exec_depend>
   <exec_depend condition="$ROS_DISTRO == 'lyrical'">nav2_smac_planner</exec_depend>
   <exec_depend condition="$ROS_DISTRO == 'lyrical'">nav2_mppi_controller</exec_depend>
   <exec_depend condition="$ROS_DISTRO == 'lyrical'">nav2_velocity_smoother</exec_depend>
