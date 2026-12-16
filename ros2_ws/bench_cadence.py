@@ -3,11 +3,12 @@ import numpy as np
 
 
 def cadence(log, nav):
-    # Each completed FollowPath publishes one final stop. Never infer a
-    # station boundary from a long delay: it might be a genuine stall.
-    legs = log.split("Reached the goal!")
+    # Each completed or explicitly cancelled FollowPath publishes one stop.
+    # Never infer a station boundary from a delay: it might be a real stall.
+    legs = log.replace("Cancellation was successful. Stopping the robot.",
+                       "Reached the goal!").split("Reached the goal!")
     counts = [leg.count("AS2_MPPI_NS ") for leg in legs[:-1]]
-    if (not counts or not all(counts) or "AS2_MPPI_NS " in legs[-1]
+    if (not counts or not all(counts) or "AS2_MPPI_NS " in legs[-1] or "Received a goal," in legs[-1]
             or any(leg.count("Received a goal,") != 1 for leg in legs[:-1])
             or sum(counts)+len(counts) != len(nav)):
         return None
