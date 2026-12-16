@@ -12,6 +12,7 @@ import tempfile
 import time
 
 import rclpy
+from bench_cadence import cadence, udp6_delta, udp6_errors
 from geometry_msgs.msg import TwistStamped
 
 from bench_courses import Course, WIDTHS, survey
@@ -88,19 +89,21 @@ def trial(case, options, work):
         if node.plant.d.ncon:
             node.destroy_node()
             raise ValueError("Test start intersects an obstacle")
-    trace, commands, cycles, outputs = [], [], [], []
+    trace, commands, cycles, outputs, delivery = [], [], [], [], []
 
-    def observe(msg, topic):
+    def observe(msg, topic, info):
         if topic == "cmd_vel_nav":
             stamp = msg.header.stamp
             outputs.append([node.iteration, time.monotonic(), stamp.sec+stamp.nanosec*1.e-9])
+            delivery.append([info["source_timestamp"], info["received_timestamp"], time.time_ns()])
         v = msg.twist
         commands.append([node.iteration, topic, v.linear.x, v.linear.y, v.angular.z])
 
     for key in ("cmd_vel_nav", "cmd_vel_smoothed", "cmd_vel"):
-        node.create_subscription(TwistStamped, key, lambda m, k=key: observe(m, k), 20)
+        node.create_subscription(TwistStamped, key, lambda m, info, k=key: observe(m, k, info), 20)
     result = dict(case=case, profile=options.profile, mapping=options.mapping, map=meta["id"], scene=meta["scene"],
                   points=points, revision=git("rev-parse", "HEAD").decode().strip())
+    ready_errors = None
     with services(node, work, setup) as children:
         def until(predicate, limit=450):
             for _ in range(limit):
@@ -114,6 +117,11 @@ def trial(case, options, work):
                 advanced = time.monotonic()
                 if node.released is not None:
                     node.spin_to(node.released+.030)
+                    # Give a late control pipeline a bounded chance to drain
+                    # before starting the next scan on the same executor.
+                    if (node.phase == "running" and outputs
+                            and outputs[-1][0] == node.iteration-1):
+                        node.spin_to(node.released+.045)
                 else:
                     end = advanced+.064
                     while time.monotonic() < end:
@@ -134,6 +142,7 @@ def trial(case, options, work):
 
         try:
             until(lambda: node.phase == "ready")
+            ready_errors = udp6_errors()
             result.update(registrationSource=node.lio.source, registrationHint=options.hint, initialEstimate=node.position(), initialTruth=node.plant.d.qpos.tolist(),
                           mapPoints=meta["points"], surveyFrames=meta["odometryFrames"])
             if case == "T09":
@@ -208,12 +217,13 @@ def trial(case, options, work):
         if node.path_diagnostics:
             (work/"paths.json").write_text(json.dumps(node.path_diagnostics))
         if cycles:
-            from bench_cadence import cadence
+            result["udp6ErrorsAfterReady"] = udp6_delta(ready_errors, udp6_errors())
             result["cadence"] = cadence(log, outputs)
             (work/"cadence.json").write_text(json.dumps(dict(
                 columns=["tick", "phase", "steadyS", "sensorMs", "sendMs", "lioWaitMs", "convertMs",
                          "registerMs", "projectMs", "publishIncludingPaceMs", "dispatchMs", "rawNs", "frameNs", "releaseS", "paceMs",
                          "odomArrivalMs", "cloudArrivalMs"], cycles=cycles,
+                delivery=delivery, deliveryColumns=["sourceNs", "receivedNs", "callbackNs"],
                 nav=outputs, navColumns=["tick", "steadyS", "rosStampS"])))
         (work/"trace.json").write_text(json.dumps(dict(trace=trace, commands=commands)))
         return result
@@ -301,6 +311,7 @@ def main():
         for case in args.cases:
             work = batch/f"{len(results):03}-{case}"
             work.mkdir()
+            before = udp6_errors()
             try:
                 with isolated_ros():
                     row = trial(case, args, work)
@@ -312,6 +323,7 @@ def main():
                        for x in ("Segmentation fault", "Aborted (Signal sent"))]
             if crashes:
                 row.update(passed=False, processCrashes=crashes)
+            row["udp6Errors"] = udp6_delta(before, udp6_errors())
             results.append(row)
             print({k: v for k, v in row.items() if k not in ("plan", "candidateSample")})
             completed = sum(r["passed"] for r in results)

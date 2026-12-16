@@ -1,5 +1,25 @@
 """Reconcile timed MPPI calls with observed TwistStamped messages."""
+from pathlib import Path
+
 import numpy as np
+
+
+def udp6_errors(path=Path("/proc/net/snmp6")):
+    """Namespace counter, including unrelated sockets. Missing is not zero."""
+    try:
+        for line in path.read_text().splitlines():
+            fields = line.split()
+            if fields and fields[0] == "Udp6RcvbufErrors":
+                return int(fields[1])
+    except (OSError, ValueError, IndexError):
+        return None
+    return None
+
+
+def udp6_delta(before, after):
+    if before is None or after is None or after < before:
+        return None
+    return after - before
 
 
 def cadence(log, nav):
