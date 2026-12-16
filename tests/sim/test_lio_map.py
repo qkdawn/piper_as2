@@ -12,6 +12,31 @@ from as2_localization.as2 import HEIGHT
 
 
 class CloudMaps(unittest.TestCase):
+    def test_scan_rounding(self):
+        from as2_localization.lio_map import scan_time_ns
+        for error in (-5000000, -3, -2, -1, 0, 1, 2, 3):
+            target = 15295000000
+            self.assertEqual(scan_time_ns(target + error, 14.295),
+                             target if abs(error) <= 2 else target + error)
+
+    def test_stationary_handoff(self):
+        from types import SimpleNamespace
+        from as2_localization.lio_map import SurveyHandoff
+        plant = SimpleNamespace(d=SimpleNamespace(time=20.))
+        pose = (1., 2., .1)
+        for other, scene, digest, stopped in ((None, "a", "x", True), (plant, "b", "x", True),
+                                               (plant, "a", "y", True), (plant, "a", "x", False)):
+            token = SurveyHandoff(plant, "a", "x", pose)
+            self.assertIsNone(token.consume(other, scene, digest, stopped))
+            self.assertIsNone(token.consume(plant, "a", "x", True))
+        token = SurveyHandoff(plant, "a", "x", pose)
+        self.assertEqual(token.consume(plant, "a", "x", True), pose)
+        self.assertIsNone(token.consume(plant, "a", "x", True))
+        token = SurveyHandoff(plant, "a", "x", pose)
+        plant.d.time += .1
+        self.assertIsNone(token.consume(plant, "a", "x", True))
+
+
     def test_visible_space_stops_at_first_hit(self):
         survey = Survey()
         xyz = np.array([[2., 0, .1], [3., 0, .1], [1., 0, -HEIGHT/2]], np.float32)

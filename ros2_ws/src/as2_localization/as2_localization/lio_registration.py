@@ -109,12 +109,33 @@ class Locator:
             return None
         return float(np.maximum(0, 1-d2/.16**2).mean()), (x, y, yaw)
 
+    def _confirm(self, held, best, rival):
+        # Count independent patches, not returns. One movable object, a map
+        # boundary, or a small residual advantage cannot decide a global tie.
+        def residual(pose):
+            query = held.copy()
+            query[:, :2] = held[:, :2] @ _rotation(pose[2]) + pose[:2]
+            return self._nearest(query)[1]
+
+        good, other = residual(best), residual(rival)
+        support = held[(good < .08**2) & (other > .32**2), :2]
+        opposing = held[(other < .08**2) & (good > .32**2), :2]
+        if len(support) < 24 or len(opposing) > len(support)*.05:
+            return False
+        patches, counts = np.unique(np.floor(support/.35), axis=0, return_counts=True)
+        patches = patches[counts >= 2]
+        return len(patches) >= 10 and np.linalg.eigvalsh(np.cov(patches.T))[0] > 4.
+
     def locate(self, scan_xyz, prior=None):
         scan = _thin(scan_xyz, self.min_z)
         if min(len(scan), len(self.points)) < 30:
             return None
+        held = None
         if len(scan) > 480:
-            scan = scan[np.linspace(0, len(scan)-1, 480, dtype=int)]
+            sample = np.linspace(0, len(scan)-1, 480, dtype=int)
+            if prior is None:
+                held = np.delete(scan, sample, axis=0)
+            scan = scan[sample]
         if np.linalg.eigvalsh(np.cov(scan[:, :2].T))[0] < .03:
             return None
         if prior is not None and (len(prior) != 3 or not np.isfinite(prior).all()):
@@ -126,8 +147,10 @@ class Locator:
         score, best = matches[0]
         if score < .55 or (prior is not None and _distinct(best, prior, .35, .15)):
             return None
-        if any(score-v < .06 and _distinct(best, pose, .25, .09) for v, pose in matches[1:]):
-            return None
+        for v, pose in matches[1:]:
+            if score-v < .06 and _distinct(best, pose, .25, .09):
+                if held is None or score-v < .01 or not self._confirm(held, best, pose):
+                    return None
         # A long featureless corridor can slide along its axis even when ICP
         # reports excellent residuals. Probe translations along the principal axis.
         _, axes = np.linalg.eigh(np.cov(scan[:, :2].T))

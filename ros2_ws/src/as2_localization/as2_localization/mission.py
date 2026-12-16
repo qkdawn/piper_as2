@@ -99,7 +99,7 @@ class Mission(Trial):
         self.work = work
         self.plant = plant if plant is not None else Arena(terrain)
         self.terrain = terrain
-        self.lio = None
+        self.lio = self.handoff = None
         if use_lio:
             from .lio_bridge import FastLio
             self.plant.enable_lidar3d()
@@ -116,6 +116,9 @@ class Mission(Trial):
         self.vel, self.received = ZERO, -100
         self.iteration = self.first_tick = round(self.plant.d.time / DT)
         self.first_travel = self.plant.travel
+        self.next_release = None
+        self.released = None
+        self.pacing_ms = 0.
         self.pending = None
         self.follow = self.follow_handle = self.done = None
         self.cancel_sent = False
@@ -212,6 +215,21 @@ class Mission(Trial):
         h = self.tf_pose or ZERO
         return [*transform(h, x, y), a+h[2]]
 
+    def spin_to(self, deadline):
+        while (left := deadline - time.monotonic()) > 0:
+            rclpy.spin_once(self, timeout_sec=min(.005, left))
+
+    def pace(self):
+        # Anchor consecutive publications to the monotonic clock. Charge sensor
+        # and registration time to this tick instead of sleeping a full DT again.
+        begin = time.monotonic()
+        if self.next_release is None or begin-self.next_release >= DT:
+            self.next_release = begin
+        self.spin_to(self.next_release)
+        self.released = time.monotonic()
+        self.pacing_ms = (self.released-begin)*1000.
+        self.next_release += DT
+
     def advance(self, drive):
         a = self.plant
         if self.mapping or self.phase in ("manual", "unmapped"):
@@ -242,16 +260,25 @@ class Mission(Trial):
             # Advance Nav2 to the actual end of the deskewed scan. Advancing
             # ahead of TF blocks Collision Monitor on a future lookup.
             stamp = Time(nanoseconds=self.lio.last).to_msg()
+            if self.mode == "localization" and self.phase != "localizing":
+                self.pace()
+            else:
+                self.next_release = self.released = None
+            if self.lio.correction is not None:
+                self.lio.publish_tf(stamp)
             self.frames[0] = frame
             self.rays = np.minimum(frame[2]["ranges"], 15.)
         else:
             self.legacy_sensors(stamp, s)
+        if self.lio:
+            self.publish(0, stamp)
         self.clock_pub.publish(Clock(clock=stamp))
         self.stamp = stamp
         if self.evaluation and self.phase not in ("arrived", "blocked"):
             self.evaluation.sample(a.d.time, s[[0, 1, 5]].tolist(), self.position(),
                                    self.path_xy if self.phase == "running" else None, self.rays, RADIUS)
-        self.publish(0, stamp)
+        if not self.lio:
+            self.publish(0, stamp)
 
     def legacy_sensors(self, stamp, s):
         a = self.plant
@@ -300,7 +327,7 @@ class Mission(Trial):
         if not self.evaluation:
             self.evaluation = Evaluation(self.plant.d.time, self.plant.d.sensordata[[0, 1, 5]].tolist())
             if hasattr(self, "timing_hz"):
-                self.evaluation.attach_timing(self.work/"controller_server.log", self.timing_hz)
+                self.evaluation.attach_timing(self.controller_log, self.timing_hz)
         self.phase = "starting"
         self.phase_at = self.iteration
 
@@ -572,6 +599,14 @@ class Mission(Trial):
             for name in (*extra, "room.pgm", "room.yaml", "grid.json", "survey.json"):
                 (stage / name).replace(self.work / name)
 
+        if self.lio and self.stationary():
+            from .lio_map import SurveyHandoff
+            self.handoff = SurveyHandoff(self.plant, self.version, revision(self.work), self.lio.odom)
+
+    def resume_survey(self, handoff):
+        if self.lio and handoff and self.mode == "localization":
+            self.lio.continuity = handoff.consume(self.plant, self.version, self.map_id, self.stationary())
+
     def loop(self, children, inbox, demo, survey_frames):
         begin = time.monotonic()
         surveyed = None
@@ -631,9 +666,10 @@ class Mission(Trial):
                 drive = self.vel
             self.advance(drive)
             fast = (self.mapping and not self.manual_mapping and not self.survey_paused) or self.phase=="localizing" or (demo and not LYRICAL)
-            deadline = time.monotonic()+(.032 if fast else .064 if demo else DT)
-            while time.monotonic()<deadline:
-                rclpy.spin_once(self, timeout_sec=.003)
+            if self.released is not None:
+                self.spin_to(self.released+.030)
+            else:
+                self.spin_to(time.monotonic()+(.032 if fast else .064 if demo else DT))
             if not self.mapping:
                 self.update()
             if not demo or self.iteration%2==0 or self.dirty:
@@ -705,13 +741,16 @@ def run(args):
     plant = None
     sport = SportModes()
     survey_frames, history = [], []
+    handoff = None
     while mode:
         node = Mission(mode, work, terrain, plant, sport)
+        node.resume_survey(handoff)
         if not args.demo:
             node.history = history
             plant = node.plant
         with services(node, work, partial(setup, diagnostics=node.nav_params)) as children:
             mode = node.loop(children, inbox, args.demo, survey_frames)
+            handoff = node.handoff
 
 
 if __name__=="__main__":

@@ -84,15 +84,18 @@ def require_isolation():
     interfaces = ('<Transport>udp6</Transport><Interfaces><NetworkInterface name="lo"/></Interfaces>'
                   if LYRICAL else "")
     peer = "::1" if LYRICAL else "127.0.0.1"
+    replay = ('<Internal><HeartbeatInterval minsched="5 ms" max="10 ms">10 ms</HeartbeatInterval></Internal>'
+              if LYRICAL else "")
+    prefix = (f'<CycloneDDS><Domain><General>{interfaces}<AllowMulticast>false</AllowMulticast></General>'
+              f'<Discovery><ParticipantIndex>auto</ParticipantIndex><Peers><Peer Address="{peer}"/>'
+              '</Peers></Discovery>')
     if (os.getenv("ROS_DOMAIN_ID") != ("76" if LYRICAL and os.getenv("AS2_NAV_BENCH") == "1" else "75")
             or (not LYRICAL and os.getenv("ROS_LOCALHOST_ONLY") != "1")
             or (LYRICAL and (os.getenv("ROS_AUTOMATIC_DISCOVERY_RANGE") != "SYSTEM_DEFAULT"
                              or os.getenv("ROS_STATIC_PEERS")))
             or os.getenv("RMW_IMPLEMENTATION") != "rmw_cyclonedds_cpp"
-            or os.getenv("CYCLONEDDS_URI") != (
-                f'<CycloneDDS><Domain><General>{interfaces}<AllowMulticast>false</AllowMulticast></General>'
-                f'<Discovery><ParticipantIndex>auto</ParticipantIndex><Peers><Peer Address="{peer}"/>'
-                '</Peers></Discovery></Domain></CycloneDDS>')):
+            or os.getenv("CYCLONEDDS_URI") not in
+            (prefix+"</Domain></CycloneDDS>", prefix+replay+"</Domain></CycloneDDS>")):
         raise RuntimeError("requires isolated loopback configuration")
 
 
@@ -167,13 +170,18 @@ def _processes(node, work, configure):
         from .lio_bridge import configure_lio
         configure_lio(programs, config)
     controller_env = timing_environment(node, config)
+    # Keep synchronous MPPI stderr writes off the Windows filesystem.
+    import tempfile
+    spool = tempfile.TemporaryDirectory(dir="/tmp") if controller_env else None
+    node.controller_log = (Path(spool.name) if spool else work)/"controller_server.log"
     params = work / (mode+".yaml")
     params.write_text(yaml.safe_dump(config), encoding="utf8")
     children = []
     try:
         for package, exe, *args in programs:
             binary = Path(os.environ["CONDA_PREFIX"]) / "lib" / package / exe
-            with (work/(exe+".log")).open("w") as log:
+            target = node.controller_log if exe == "controller_server" else work/(exe+".log")
+            with target.open("w") as log:
                 debug = ["--log-level", "amcl:=debug"] if exe == "amcl" and os.getenv("AS2_DEBUG") else []
                 env = controller_env if exe == "controller_server" else None
                 if exe == "fastlio_mapping":
@@ -211,6 +219,10 @@ def _processes(node, work, configure):
             except subprocess.TimeoutExpired:
                 child.kill()
                 child.wait()
+        if spool:
+            if node.controller_log.exists():
+                (work/"controller_server.log").write_bytes(node.controller_log.read_bytes())
+            spool.cleanup()
 
 
 def drain_monitor(node):

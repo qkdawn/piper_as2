@@ -45,7 +45,13 @@ if [[ "$ROS_DISTRO" == lyrical ]]; then
     interfaces='<Transport>udp6</Transport><Interfaces><NetworkInterface name="lo"/></Interfaces>'
     peer=::1
 fi
-export CYCLONEDDS_URI='<CycloneDDS><Domain><General>'"$interfaces"'<AllowMulticast>false</AllowMulticast></General><Discovery><ParticipantIndex>auto</ParticipantIndex><Peers><Peer Address="'"$peer"'"/></Peers></Discovery></Domain></CycloneDDS>'
+replay=''
+if [[ "$ROS_DISTRO" == lyrical && ( "$1" == mission || "$1" == nav-bench || "$1" == check-patrol ) ]]; then
+    # A reliable JT128 scan exceeds the loopback socket buffer. Retry a
+    # missing fragment within this scan instead of after the next 100 ms tick.
+    replay='<Internal><HeartbeatInterval minsched="5 ms" max="10 ms">10 ms</HeartbeatInterval></Internal>'
+fi
+export CYCLONEDDS_URI='<CycloneDDS><Domain><General>'"$interfaces"'<AllowMulticast>false</AllowMulticast></General><Discovery><ParticipantIndex>auto</ParticipantIndex><Peers><Peer Address="'"$peer"'"/></Peers></Discovery>'"$replay"'</Domain></CycloneDDS>'
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1
 export MAMBA_ROOT_PREFIX="$lab/flat"
 mkdir -p "$ROS_LOG_DIR"

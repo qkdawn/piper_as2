@@ -68,6 +68,18 @@ class Registration(unittest.TestCase):
             self.assertIsNotNone(guess)
             np.testing.assert_allclose(guess, pose, atol=.05)
 
+    def test_distributed_disambiguation(self):
+        shared = self.rng.uniform([0, 0, 0], [6, 4, .3], size=(1500, 3))
+        markers = np.array([[x, y, z] for x in (.5, 2., 4., 5.5) for y in (.3, 2., 3.7)
+                            for z in np.arange(.9, 1.49, .1)])
+        points = np.vstack([shared, markers])
+        alias = shared + [12, 0, 0]
+        pose = (2., 2., .7)
+        loc = Locator(np.vstack([points, alias]))
+        self.assertIsNone(loc.locate(local(shared, pose)))
+        np.testing.assert_allclose(loc.locate(local(points, pose)), pose, atol=.03)
+        self.assertIsNone(Locator(np.vstack([points, points + [12, 0, 0]])).locate(local(points, pose)))
+
     def test_corridor(self):
         points = np.array([[x, y, .2] for x in np.arange(-8, 8, .08) for y in (-1., 1.)])
         scan = local(points[100:300], (.2, .0, -.25))

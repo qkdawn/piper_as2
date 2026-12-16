@@ -15,7 +15,7 @@ import yaml
 
 from .as2 import HEIGHT
 from .geometry import Odometry as Difference, planar, project, transform
-from .lio_map import Survey, load_cloud, RESOLUTION
+from .lio_map import Survey, load_cloud, RESOLUTION, scan_time_ns
 from .lio_registration import Locator
 from .messages import cloud_xyz
 
@@ -61,9 +61,10 @@ class FastLio:
         self.pairs = {}
         self.last = 0
         self.samples = 0
+        self.marks = ()
         self.iteration = 0
         self.odom = (0., 0., 0.)
-        self.hint = None
+        self.hint = self.continuity = self.source = None
         self.correction = None
         self.matched = 0
         self.matches = 0
@@ -121,10 +122,12 @@ class FastLio:
         return True
 
     def tick(self, sensor, now, bins):
+        begin = time.monotonic()
         if not self.send(sensor):
             if self.last:
                 raise RuntimeError("FAST-LIO subscriptions lost")
             return
+        sent = time.monotonic()
         # Bound the wait; do not silently substitute simulated plant odometry.
         deadline = time.monotonic() + (.45 if self.last else .05)
         cutoff = Time.from_msg(now).nanoseconds-100_000_000
@@ -138,9 +141,12 @@ class FastLio:
                                        f"last={self.last}, pending={[(k,list(map(bool,v))) for k,v in self.pairs.items()]}")
                 return
             rclpy.spin_once(self.node, timeout_sec=.003)
+        received = time.monotonic()
         self.last = max(fresh)
         odom, cloud = self.pairs[self.last]
         self.pairs.clear()
+        self.raw_ns = self.last
+        self.last = scan_time_ns(self.raw_ns, sensor.scan["timestamp"][-1])
         if (odom.header.frame_id, odom.child_frame_id, cloud.header.frame_id) != ("camera_init", "body", "body"):
             raise ValueError("Unexpected FAST-LIO frames")
         p, q = odom.pose.pose.position, odom.pose.pose.orientation
@@ -151,6 +157,7 @@ class FastLio:
         if not len(xyz) or not np.isfinite(xyz).all():
             raise ValueError("Invalid deskewed cloud")
         level = xyz @ tilt[:3, :3].T
+        converted = time.monotonic()
         self.iteration += 1
         if self.map is not None:
             if self.map.add(self.odom, level.astype(np.float32), MOUNT):
@@ -158,11 +165,11 @@ class FastLio:
             self.correction = (0., 0., 0.)
         else:
             self.register(level, flat)
-        if self.correction is not None:
-            self.publish_tf(odom.header.stamp)
+        registered = time.monotonic()
         tilt[2, 3] = MOUNT
         scan = project(xyz, tilt, height=(.065, .62), distance=(.08, 15.),
                        self_box=(-.04, -.04, .04, .04), bins=bins)
+        self.marks = (begin, sent, received, converted, registered, time.monotonic())
         return flat, speed, scan
 
     def register(self, xyz, flat):
@@ -172,6 +179,20 @@ class FastLio:
             return
         prior = xya(planar(*self.correction) @ flat) if self.correction is not None else self.hint
         match = self.locator.locate(xyz, prior)
+        if self.matches == 0:
+            source = "manual" if self.hint is not None else "global"
+            if self.continuity is not None:
+                # Never accept a global alias inconsistent with the just-saved
+                # scan. Refine the previous estimate against the reloaded PCD.
+                from .lio_registration import _distinct
+                refined = self.locator.locate(xyz, self.continuity)
+                if refined is None or (match is not None and _distinct(match, refined, .35, .15)):
+                    return
+                if match is None:
+                    match, source = refined, "continuity"
+            if match is not None:
+                self.source = source
+                self.continuity = None
         if match is None:
             if self.correction is not None and self.iteration-self.matched > 20:
                 self.node.pose = None

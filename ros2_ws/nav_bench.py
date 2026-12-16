@@ -44,9 +44,13 @@ def trial(case, options, work):
 
     terrain = Terrain(case) if case in MINES else None
     source = Path.cwd().parents[1]/"runtime"/"arena"
+    plant = handoff = None
     if case in COURSES:
         terrain = Course(case)
-        source = survey(terrain)
+        if options.handoff:
+            source, plant, handoff = survey(terrain, terrain.survey, work/"survey")
+        else:
+            source = survey(terrain)
         points = [terrain.goal]
     else:
         if terrain:
@@ -90,7 +94,10 @@ def trial(case, options, work):
                         GoalAngleCritic=dict(threshold_to_consider=.40),
                         PreferForwardCritic=dict(cost_weight=12., threshold_to_consider=.40))
 
-    node = Mission("localization", work, terrain)
+    node = Mission("localization", work, terrain, plant) if plant else Mission("localization", work, terrain)
+    if handoff:
+        node.resume_survey(handoff)
+    start_travel = node.plant.travel
     if options.hint:
         node.lio.hint = tuple(options.hint)
     if options.start:
@@ -100,9 +107,12 @@ def trial(case, options, work):
         if node.plant.d.ncon:
             node.destroy_node()
             raise ValueError("Test start intersects an obstacle")
-    trace, commands = [], []
+    trace, commands, cycles, outputs = [], [], [], []
 
     def observe(msg, topic):
+        if topic == "cmd_vel_nav":
+            stamp = msg.header.stamp
+            outputs.append([node.iteration, time.monotonic(), stamp.sec+stamp.nanosec*1.e-9])
         v = msg.twist
         commands.append([node.iteration, topic, v.linear.x, v.linear.y, v.angular.z])
 
@@ -118,11 +128,21 @@ def trial(case, options, work):
                 if any(p.poll() is not None for p in children):
                     raise RuntimeError("Nav2 exited")
                 moving = node.phase == "running" and node.iteration-node.received < 4
+                started = time.monotonic()
                 node.advance(node.vel if moving or node.phase == "manual" else ZERO)
-                end = time.monotonic()+.064
-                while time.monotonic() < end:
-                    rclpy.spin_once(node, timeout_sec=.005)
+                advanced = time.monotonic()
+                if getattr(node, "released", None) is not None:
+                    node.spin_to(node.released+.030)
+                else:
+                    end = advanced+.064
+                    while time.monotonic() < end:
+                        rclpy.spin_once(node, timeout_sec=.005)
                 node.update()
+                if getattr(node, "lio", None) and node.lio.marks:
+                    marks = (started, *node.lio.marks, advanced, time.monotonic())
+                    cycles.append([node.iteration, node.phase, started,
+                                   *[round((b-a)*1000, 4) for a,b in zip(marks, marks[1:])],
+                                   node.lio.raw_ns, node.lio.last, node.released, node.pacing_ms])
                 if candidates and node.candidates and "candidateSample" not in result:
                     result["candidateSample"] = node.candidates
                 trace.append([node.iteration, node.phase, *node.plant.d.qpos.tolist(),
@@ -134,7 +154,7 @@ def trial(case, options, work):
         try:
             until(lambda: node.phase == "ready")
             if options.mapping == "fastlio":
-                result.update(registrationHint=options.hint, initialEstimate=node.position(), initialTruth=node.plant.d.qpos.tolist(),
+                result.update(registrationSource=node.lio.source, registrationHint=options.hint, initialEstimate=node.position(), initialTruth=node.plant.d.qpos.tolist(),
                               mapPoints=meta["points"], surveyFrames=meta["odometryFrames"])
             if case == "T09":
                 node.process(dict(op="crate", point=[2.25, 0.]))
@@ -150,7 +170,7 @@ def trial(case, options, work):
             result["total"] = len(points)*node.loops
             node.process(dict(op="go"))
             if case in ("T10", "T13"):
-                until(lambda: node.plant.travel > .18)
+                until(lambda: node.plant.travel-start_travel > .18)
                 if case == "T10":
                     node.process(dict(op="crate", point=[2.25, 0.]))
                     if node.plant.crate is None:
@@ -175,10 +195,10 @@ def trial(case, options, work):
         x, y, a = node.plant.d.qpos
         result["completed"] = (result["total"] if node.phase == "arrived" else
                                (node.loop_number-1)*len(points)+node.completed)
-        result.update(phase=node.phase, contacts=node.plant.contacts, distance=node.plant.travel,
+        result.update(phase=node.phase, contacts=node.plant.contacts, distance=node.plant.travel-start_travel,
                       error=math.dist((x, y), points[-1][:2]),
                       yaw=None if points[-1][2] is None else abs(math.remainder(a-points[-1][2], math.tau)))
-        log = (work/"controller_server.log").read_text(errors="replace")
+        log = getattr(node, "controller_log", work/"controller_server.log").read_text(errors="replace")
         monitor = (work/"collision_monitor.log").read_text(errors="replace")
         result["monitorStops"] = monitor.count("Robot to stop due to")
         result["invalidSourceStops"] = monitor.count("Robot to stop due to invalid source")
@@ -193,7 +213,7 @@ def trial(case, options, work):
                             case != "T14" and not result["contacts"] and result["error"] < .28
                             and (result["yaw"] is None or result["yaw"] < .22))
         if case == "T14":
-            result["passed"] = (node.phase == "blocked" and not node.plant.travel and
+            result["passed"] = (node.phase == "blocked" and node.plant.travel == start_travel and
                                 result.get("failure") == "没有可通行路径，请另选目标" and not node.plant.contacts)
         if getattr(node, "evaluation", None):
             metrics = node.evaluation.report(node.position(), node.goal, node.plant.contacts)["evaluation"]
@@ -205,6 +225,13 @@ def trial(case, options, work):
         result["integrated"] = dict(lateralM=.1*sum(abs(t[6]) for t in trace),
                                     reverseM=.1*sum(max(-t[5], 0.) for t in trace),
                                     rotationRad=.1*sum(abs(t[7]) for t in trace))
+        if cycles:
+            from bench_cadence import cadence
+            result["cadence"] = cadence(log, outputs)
+            (work/"cadence.json").write_text(json.dumps(dict(
+                columns=["tick", "phase", "steadyS", "sensorMs", "sendMs", "lioWaitMs", "convertMs",
+                         "registerMs", "projectMs", "publishIncludingPaceMs", "dispatchMs", "rawNs", "frameNs", "releaseS", "paceMs"], cycles=cycles,
+                nav=outputs, navColumns=["tick", "steadyS", "rosStampS"])))
         (work/"trace.json").write_text(json.dumps(dict(trace=trace, commands=commands)))
         return result
 
@@ -214,6 +241,7 @@ def main():
     parser.add_argument("cases", nargs="*")
     parser.add_argument("--restore", help="repeat the options of a previous batch in this runtime")
     parser.add_argument("--mapping", choices=("legacy", "fastlio"))
+    parser.add_argument("--handoff", action="store_true", help="fresh round-trip course survey, stationary reload")
     parser.add_argument("--hint", type=float, nargs=3, metavar=("X", "Y", "YAW"),
                         help="optional independent coarse map pose for repetitive geometry, still requires ICP")
     parser.add_argument("--start", type=float, nargs=3, metavar=("X", "Y", "YAW"),
@@ -253,6 +281,9 @@ def main():
         args.mapping = "legacy" if args.profile in ("A", "B") else "fastlio"
     if args.mapping not in ("legacy", "fastlio") or (args.profile == "A" and args.mapping != "legacy"):
         parser.error("historical profile A requires --mapping legacy")
+    if args.handoff and (args.hint or args.start or args.mapping != "fastlio"
+                         or any(c not in COURSES for c in args.cases)):
+        parser.error("--handoff requires FAST-LIO courses without --hint or --start")
     if args.hint and (args.mapping != "fastlio" or not all(map(math.isfinite, args.hint))):
         parser.error("--hint requires fastlio and a finite pose")
     if args.start and (args.mapping != "fastlio" or not all(map(math.isfinite, args.start))):

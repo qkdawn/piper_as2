@@ -11,6 +11,30 @@ HEADER = ("VERSION 0.7\nFIELDS x y z\nSIZE 4 4 4\nTYPE F F F\nCOUNT 1 1 1\nWIDTH
           "HEIGHT 1\nVIEWPOINT 0 0 0 1 0 0 0\nPOINTS {n}\nDATA binary\n")
 
 
+class SurveyHandoff:
+    """Process-local proof of an uninterrupted stationary map reload."""
+
+    def __init__(self, plant, scene, digest, estimate):
+        self.plant, self.at = plant, plant.d.time
+        self.scene, self.digest = scene, digest
+        self.estimate = tuple(estimate)
+
+    def consume(self, plant, scene, digest, stationary):
+        same = (self.plant is plant and self.at == plant.d.time and stationary
+                and self.scene == scene and self.digest == digest)
+        self.plant = None
+        return self.estimate if same else None
+
+
+def scan_time_ns(raw_ns, last_sample_s):
+    """Undo at most 2 ns of double-to-ROS truncation at a known simulation sample.
+
+    Never relabel an earlier return or the next IMU tick as this scan's end.
+    """
+    measured = 1_000_000_000 + round(float(last_sample_s)*1_000_000_000)
+    return measured if abs(raw_ns-measured) <= 2 else raw_ns
+
+
 def save_cloud(work, xyz):
     points = np.asarray(xyz, dtype="<f4")
     if points.ndim != 2 or points.shape[1] != 3 or not np.isfinite(points).all() or len(points) < 100:

@@ -44,7 +44,7 @@ class Course:
         return 0., (0., 0.)
 
 
-def survey(course, via=None):
+def survey(course, via=None, fresh=None):
     from as2_localization.mission import Mission, compatible_map
     from as2_localization.tracking import configure
 
@@ -61,9 +61,9 @@ def survey(course, via=None):
         key += "-fastlio128"
     if via:
         key += "-" + hashlib.sha256(json.dumps(via).encode()).hexdigest()[:16]
-    folder = Path.cwd()/"courses"/key
+    folder = fresh or Path.cwd()/"courses"/key
     folder.mkdir(parents=True, exist_ok=True)
-    if not compatible_map(folder, version):
+    if fresh or not compatible_map(folder, version):
         node = BatchSurvey("rebuild", folder, course)
         if via:
             node.survey = [*via, *via[-2::-1], (0., 0.)]
@@ -72,4 +72,6 @@ def survey(course, via=None):
                 node.loop(children, None, True, [])
     if not compatible_map(folder, version, revision(folder)):
         raise RuntimeError("Incomplete course survey")
+    if fresh:
+        return folder, node.plant, node.handoff
     return folder
