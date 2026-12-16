@@ -10,15 +10,15 @@ const controls = props.sim ?? inject('controls')
 provide('controls',controls)
 const {control, device, keyButton, executeCommand} = controls
 const codes = computed(()=>control.poseMode ? ['KeyQ','KeyJ','KeyE','KeyU','KeyL','KeyO','Space'] : motionCodes)
-const modeNote = computed(()=>!device ? '运动步态与设备速度仅真机支持'
+const modeNote = computed(()=>!device ? '设备未连接'
   : device.movementOnly ? '步态与设备速度请在操作页设置' : device.feedback.value)
 </script>
 
 <template>
   <div class="motionPad" v-if="!control.poseMode || control.grouped">
-    <div v-if="!control.poseMode" class="motionModes">
+    <div v-if="!control.poseMode&&(!sim||device)" class="motionModes">
       <div v-for="group in deviceModes" :key="group.field" class="motionMode" role="group" :aria-label="group.name">
-        <span>{{ group.name }}</span>
+        <span :title="sim&&group.field==='fsm_id'?'平面仿真中的步态为腿部动画，不验证攀爬能力':null">{{ group.name }}</span>
         <div class="motionSegments">
           <button v-for="option in group.options" :key="option.code" type="button" :data-mode-command="option.command"
             :title="!device || device.movementOnly ? modeNote : group.sdk+' · '+keyCap(option.code)"

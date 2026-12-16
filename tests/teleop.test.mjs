@@ -2,11 +2,11 @@ import test from 'node:test'
 import * as Vue from '../frontend/node_modules/vue/index.mjs'
 import assert from 'node:assert/strict'
 import {useTeleop} from '../frontend/src/composables/useTeleop.js'
-import {useSimulationControl} from '../frontend/src/composables/useSimulationControl.js'
+import {useSimulationControl,useSimulationModes} from '../frontend/src/composables/useSimulationControl.js'
 
-function teleop(t,config){
+function teleop(t,config,device){
   const win=new EventTarget(),doc=new EventTarget(),tasks=[],moves=[],stops=[]
-  const ui=Vue.shallowReactive({gait:'walk'})
+  const ui=Vue.shallowReactive({})
   const allowed=Vue.ref(true)
   const scope=Vue.effectScope()
   globalThis.window=win
@@ -14,7 +14,7 @@ function teleop(t,config){
   doc.querySelector=()=>null
   t.after(()=>{scope.stop();delete globalThis.window;delete globalThis.document})
   const tick=t.mock.method(globalThis,'setInterval',()=>{})
-  const controls=scope.run(()=>useTeleop({ui,config,available:()=>allowed.value,act:task=>tasks.push(task),
+  const controls=scope.run(()=>useTeleop({ui,config,device,available:()=>allowed.value,act:task=>tasks.push(task),
     stop:lock=>stops.push(lock),
     drive:async value=>{moves.push(value);return true}}))
   const key=(code,props={})=>win.dispatchEvent(Object.assign(new Event('keydown',{cancelable:true}),{code,...props}))
@@ -87,14 +87,49 @@ test('retargeted field edits and cancelled pointers cannot launch delayed motion
   assert.deepEqual(stops,[false])
 })
 
-test('settings and animation edits stay local and cannot override active motion',async t=>{
+test('simulation mode requests require permission and a matching state frame before the next Move',async t=>{
+  const scope=Vue.effectScope(),calls=[],movable=Vue.ref(false)
+  t.after(()=>scope.stop())
+  const sport={fsm_id:3,speed_level:1,process_state:0,revision:0}
+  const live=Vue.shallowRef({active:true,sport,speed:0,yaw_rate:0,run:'A',revision:8})
+  const device=scope.run(()=>useSimulationModes(live,movable,async(op,data)=>{
+    calls.push([op,data.command])
+    return data.command!=='speed-low'
+  }))
+  const {key,controls,tasks,moves}=teleop(t,undefined,device)
+  key('Digit8')
+  assert.deepEqual(calls,[])
+  movable.value=true
+  key('Digit8')
+  await tasks.shift()()
+  await Vue.nextTick()
+  assert.deepEqual(calls,[['mode','gait-climb']])
+  assert.equal(device.selected.value.fsm_id,3)
+  key('KeyW')
+  assert.equal(tasks.length,0)
+  live.value={...live.value,revision:9,sport:{...sport,revision:9,fsm_id:5}}
+  await Vue.nextTick()
+  assert.equal(device.pending.value,null)
+  assert.equal(device.selected.value.fsm_id,5)
+  controls.executeCommand(controls.keyButton('Digit9'))
+  await tasks.shift()()
+  await Vue.nextTick()
+  assert.equal(device.failed.value,true)
+  assert.equal(device.selected.value.speed_level,1)
+  key('KeyW')
+  key('Digit6')
+  assert.equal(calls.length,2)
+  await tasks.shift()()
+  assert.deepEqual(moves,[{vx:.12,vy:0,wz:0,down:false}])
+})
+
+test('command speed edits stay local and cannot override active motion',async t=>{
   const defaults=[.12,.08,.25], limits=[.4,.2,.6]
-  const {ui,controls,key,up,tasks,moves}=teleop(t,{motion:{defaults,limits}})
+  const {controls,key,up,tasks,moves}=teleop(t,{motion:{defaults,limits}})
   assert.deepEqual(controls.speeds.value,defaults)
   const custom=[.34,.17,.51]
   assert.equal(controls.setSpeeds(custom),true)
   custom[0]=.39
-  ui.gait='high'
   for(const invalid of [[.41,.1,.2],[.2,.21,.2],[.2,.1,.61],[.2,NaN,.2],[.2,0,.2],[.2,.1,'1'],[.2,.1]]){
     assert.equal(controls.setSpeeds(invalid),false)
   }
@@ -104,7 +139,7 @@ test('settings and animation edits stay local and cannot override active motion'
   key('KeyW')
   assert.equal(controls.resetSpeeds(),false)
   await tasks.shift()()
-  assert.deepEqual(moves[0],{vx:.34,vy:0,wz:0,down:false,gait:'high'})
+  assert.deepEqual(moves[0],{vx:.34,vy:0,wz:0,down:false})
   up('KeyW')
   await tasks.shift()()
   assert.equal(controls.resetSpeeds(),true)
@@ -184,7 +219,7 @@ test('proportional sticks keep their signs and stop without retaining old input'
   assert.ok(Math.abs(moves[0].wz-.22)<1e-8)
   controls.steer([])
   await tasks.shift()()
-  assert.deepEqual(moves[1],{vx:0,vy:0,wz:0,down:false,gait:'walk'})
+  assert.deepEqual(moves[1],{vx:0,vy:0,wz:0,down:false})
 })
 
 function patrol(){

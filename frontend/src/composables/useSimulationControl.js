@@ -1,4 +1,4 @@
-import {computed, shallowReactive} from 'vue'
+import {computed, onScopeDispose, shallowReactive, shallowRef, watch} from 'vue'
 
 export const settled=frame=>[frame.speed,frame.yaw_rate].every(v=>Number.isFinite(v)&&Math.abs(v)<.02)
 const autonomous=phase=>['planning','starting','running'].includes(phase)
@@ -118,4 +118,55 @@ export function useSimulationControl({live,online,act,send,clear,fail,matches,re
   return {state,movable,canEnable,canSave,returning,enable,stop,release,observe,ask,confirm,
     save(){if(canSave.value)pause('save')},
     returnTask:()=>pause('return')}
+}
+
+
+// A mode acknowledgement only means the pipe accepted the request. The
+// simulation publishes its own sport state, independently of the Move stream.
+export function useSimulationModes(live,movable,send){
+  const pending=shallowRef(null),error=shallowRef('')
+  const state=computed(()=>live.value.active?live.value.sport:null)
+  const selected=computed(()=>state.value?.process_state===0?state.value:{})
+  const disabled=computed(()=>!movable.value||!!pending.value||![3,4,5].includes(selected.value.fsm_id)||
+    live.value.phase==='manual'||!settled(live.value)||live.value.cmd?.some(Boolean))
+  let timer
+  function finish(message=''){
+    clearTimeout(timer)
+    pending.value=null
+    error.value=message
+  }
+  function observe(){
+    const ticket=pending.value
+    if(!movable.value||ticket&&ticket.run!==live.value.run)return finish()
+    if(!ticket)return
+    const {field,value,label}=ticket.option
+    if(state.value?.revision===ticket.revision)
+      finish(selected.value[field]===value?'':label+'未生效')
+    else if(live.value.revision>ticket.revision)finish('状态已变化，请重新选择')
+  }
+  async function request(option){
+    if(disabled.value||selected.value[option.field]===option.value)return
+    error.value=''
+    const ticket={option,run:live.value.run,revision:live.value.revision+1}
+    pending.value=ticket
+    const sent=await send('mode',{command:option.command})
+    if(pending.value!==ticket)return
+    if(!sent)return finish(option.label+'切换失败')
+    timer=setTimeout(()=>finish('未收到仿真回读，请重试'),3000)
+    observe()
+  }
+  watch([live,movable],observe)
+  onScopeDispose(()=>finish())
+  const feedback=computed(()=>{
+    if(!live.value.active)return '启动仿真并启用控制后可切换'
+    if(!state.value)return live.value.phase==='boot'?'等待仿真就绪':'请更新仿真服务后再切换'
+    if(!movable.value)return '启用仿真控制后可切换'
+    if(error.value)return error.value
+    if(pending.value)return pending.value.option.label+' · 等待仿真回读'
+    if(live.value.down)return '请先站立'
+    if(disabled.value)return '停稳后可切换'
+    const [x,y,w]=state.value.limits||[]
+    return x?'仿真限速 '+x+' / '+y+' m/s · '+(w*180/Math.PI).toFixed(1)+'°/s':'仿真步态 · 采用工作台速度上限'
+  })
+  return {selected,disabled,request,pending,feedback,failed:computed(()=>!!error.value)}
 }

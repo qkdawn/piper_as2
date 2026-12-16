@@ -12,7 +12,7 @@ import uuid
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from as2_control import MOVE_LIMITS
+from as2_control import ACTIONS, MOVE_DEFAULTS, MOVE_LIMITS
 from runtime_config import ROOT, ROS_DISTRO
 from .scenes import WALLS, metadata
 from .map_archive import activate, navigation_map, preserve, read_version, versions
@@ -40,7 +40,7 @@ class Drive(BaseModel):
     vy: float = Field(ge=-MOVE_LIMITS[1], le=MOVE_LIMITS[1])
     wz: float = Field(ge=-MOVE_LIMITS[2], le=MOVE_LIMITS[2])
     down: bool
-    gait: Literal["walk", "trot", "high"]
+    gait: Literal["walk", "trot", "high"] | None = None  # legacy dashboards
 
 
 class Point(BaseModel):
@@ -395,6 +395,27 @@ class MissionRunner:
                 return {"mapId": key, "name": name}
             if not self.worker:
                 raise ValueError("请先启动仿真")
+            if op == "mode":
+                action = ACTIONS.get(d.get("command"))
+                if not action or action.method not in ("SwitchGait", "SpeedLevel"):
+                    raise ValueError("无效的步态或设备速度")
+                state = self.frame.get("sport")
+                if not state or time.monotonic()-self.last > 4:
+                    raise ValueError("请等待仿真运动状态更新")
+                manual = (phase == "mapping" and self.frame.get("manualMapping")
+                          and not self.frame.get("saving") and self.frame.get("map"))
+                if (not manual and phase not in ("ready", "paused", "arrived", "unmapped")
+                        or self.frame.get("down") or state.get("fsm_id") not in action.modes
+                        or state.get("process_state") != 0 or any(self.frame.get("cmd", ()))
+                        or not stationary(self.frame)):
+                    raise ValueError("请先站立并停稳，再切换步态或速度")
+                # The SDK separates SpeedLevel from Move. Use existing local
+                # operating bounds, never inferred firmware multipliers.
+                value, = action.args
+                params = {}
+                if action.method == "SpeedLevel":
+                    params["limits"] = MOVE_DEFAULTS if value == 0 else MOVE_LIMITS
+                return self.send(action.method, data=value, revision=self.revision+1, **params)
             if phase == "mapping":
                 if op == "pause":
                     return self.send(op)
@@ -432,7 +453,7 @@ class MissionRunner:
                 velocity = [drive.vx, drive.vy, drive.wz]
                 if drive.down and any(velocity):
                     raise ValueError("趴下时不能移动")
-                return self.send("drive", velocity=velocity, gait=drive.gait, down=drive.down)
+                return self.send("drive", velocity=velocity, down=drive.down)
             if op in ("plan", "patrol"):
                 if phase not in ("ready", "paused", "preview", "arrived", "blocked"):
                     raise ValueError("请先暂停当前任务")

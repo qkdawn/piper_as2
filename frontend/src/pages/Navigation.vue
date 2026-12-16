@@ -18,7 +18,7 @@ import {computed, inject, ref, shallowReactive, watch, watchEffect, onMounted, o
 import {useRoute} from 'vue-router'
 import {sample,posture} from '../renderers/gait.js'
 import {useTeleop} from '../composables/useTeleop.js'
-import {manualSurvey,settled,useSimulationControl} from '../composables/useSimulationControl.js'
+import {manualSurvey,settled,useSimulationControl,useSimulationModes} from '../composables/useSimulationControl.js'
 import {useSticks} from '../composables/useSticks.js'
 import {chart} from '../renderers/map.js'
 import {arena,laserHit,sceneCatalog,sceneFor,sceneTargets} from '../services/scenes.js'
@@ -65,7 +65,7 @@ const scenes=shallowReactive({items:[arena],switching:'',loadingMap:'',error:''}
 const initialGoal=sceneTargets(arena)
 const ui=shallowReactive({task:routeTask(),patrol:false,stops:[],loops:1,route:null,yaw:90,scene:arena,sceneNotice:'',sceneError:false,options,
   selected:initialGoal.selected,preset:initialGoal.preset,
-  tool:'pick',cursor:'map · m',gait:'trot',lens:'follow',...draft?.edit,
+  tool:'pick',cursor:'map · m',lens:'follow',...draft?.edit,
   space:views[routeTask()],world:null,modelHint:'加载 AS2 模型…',feedback:false,layers:false,inset:true})
 const navigation=computed(()=>ui.task==='nav')
 const floating=computed(()=>ui.task!=='operate')
@@ -320,7 +320,7 @@ async function send(op,params={}){
     fail('请先选择兼容地图并完成定位')
     return false
   }
-  if(['store_map','rebuild','survey','load_map','launch'].includes(op))session.notice=''
+  if(['mode','store_map','rebuild','survey','load_map','launch'].includes(op))session.notice=''
   const ticket=generation
   const {run,revision}=session.live
   const taskBinding=binding.value
@@ -503,7 +503,7 @@ function adoptScene(next,initial){
     playback.recording=playback.demo=recordingId=null
     playback.clip=[]
     const {selected,preset}=sceneTargetsNow.value
-    Object.assign(ui,{stops:[],patrol:false,route:null,loops:1,tool:'pick',cursor:'map · m',gait:'trot',lens:'follow',
+    Object.assign(ui,{stops:[],patrol:false,route:null,loops:1,tool:'pick',cursor:'map · m',lens:'follow',
       space:!navigation.value||id!==arena.id,selected,preset})
     ui.yaw=ui.selected[2]==null?'':deg(ui.selected[2])
     mapper.fit()
@@ -533,7 +533,6 @@ async function poll(){
       if(next.mapId!==scenes.loadingMap&&next.phase!=='localizing')fail(next.note||'未载入指定地图，请重新选择')
       if(next.phase!=='localizing'||next.mapId===scenes.loadingMap)scenes.loadingMap=''
     }
-    if(!session.live.phase&&next.gait)ui.gait=next.gait
     if(recorder.value?.active)sample(next,session.live)
     if(next.active){
       options.showTerrain=false
@@ -682,7 +681,8 @@ function changeYaw(e){
   ui.selected=[ui.selected[0],ui.selected[1],Math.round(a)*Math.PI/180]
 }
 const controls=useTeleop({ui,config,act,signal,available:()=>movable.value,
-  drive:params=>send('drive',params),stop,suspend
+  device:useSimulationModes(live,movable,send),
+  drive:params=>send('drive',live.value.sport?params:{...params,gait:live.value.gait||'trot'}),stop,suspend
 })
 const sticks=useSticks({set:controls.steer,ready:()=>movable.value&&!controls.keys.size})
 const gamepadLabel=computed(()=>sticks.state.selected===null?'启用手柄':'停用手柄')
@@ -1019,10 +1019,6 @@ function joints(s){
               <div v-if="!capture&&!surveying&&!control.saving" class="action poseActions">
                 <button id="stand" @click="controls.posture(false)" :disabled="!movable||controls.active.value">站立</button>
                 <button id="down" @click="controls.posture(true)" :disabled="!movable||controls.active.value">趴下</button>
-                <label for="gait" title="只改变仿真动画，指令速度保持不变">动画步态</label>
-                <select id="gait" v-model="ui.gait" :disabled="controls.speedLocked.value">
-                  <option value="trot">对角小跑</option><option value="walk">慢步</option><option value="high">高抬腿</option>
-                </select>
               </div>
             </div>
             </Teleport>

@@ -245,6 +245,36 @@ class NavigationTests(LoopbackCase):
             self.assertTrue(reply["watch"])
             self.assertEqual(json.loads(worker.stdin.write.call_args.args[0]), {"op": "go"})
 
+    def test_simulated_modes_use_the_same_actions_and_do_not_send_move(self):
+        from as2_control import MOVE_DEFAULTS, MOVE_LIMITS
+        with TemporaryDirectory() as folder:
+            runner = MissionRunner(Path(folder))
+            runner.worker = Mock()
+            runner.run = "sim"
+            runner.frame.update(phase="ready", speed=0, yaw_rate=0, sport={"fsm_id": 3, "process_state": 0})
+
+            def mode(command):
+                return runner.request(dict(op="mode", command=command, run="sim",
+                                           revision=runner.revision, sent_ms=time.time()*1000))[0]
+
+            for command in ("stand-up", "forward", "gait-other", "speed-fast"):
+                self.assertEqual(mode(command), 409)
+            for frame in (dict(phase="running"), dict(phase="mapping"), dict(speed=.1),
+                          dict(cmd=[.01, 0, 0]), dict(down=True), dict(sport=None)):
+                with patch.dict(runner.frame, frame):
+                    self.assertEqual(mode("speed-low"), 409)
+            runner.worker.stdin.write.assert_not_called()
+            for command, method, value in (("gait-walk", "SwitchGait", 0), ("gait-run", "SwitchGait", 1),
+                                           ("gait-climb", "SwitchGait", 2), ("speed-low", "SpeedLevel", 0),
+                                           ("speed-high", "SpeedLevel", 1)):
+                self.assertEqual(mode(command), 200)
+                packet = json.loads(runner.worker.stdin.write.call_args.args[0])
+                self.assertEqual((packet["op"], packet["data"], packet["revision"]), (method, value, runner.revision))
+                self.assertNotIn("velocity", packet)
+                if method == "SpeedLevel":
+                    self.assertEqual(packet["limits"], list(MOVE_LIMITS if value else MOVE_DEFAULTS))
+                self.assertEqual(runner.snapshot()["sport"]["fsm_id"], 3)  # no worker feedback yet
+
     def test_manual_takeover_is_local_and_versioned(self):
         with TemporaryDirectory() as folder:
             m = MissionRunner(Path(folder))

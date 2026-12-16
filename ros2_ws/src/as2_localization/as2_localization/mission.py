@@ -27,6 +27,7 @@ from .arena_scene import SCENE, WALLS
 from .as2 import LENGTH, WIDTH, HEIGHT, MASS, RADIUS, SPEED_MAX, STOP_RADIUS, SWEEP_RADIUS
 from .experiment import Trial, publish_result, revision, save_map
 from .geometry import planar
+from .sport import SportModes
 from .evaluation import Evaluation
 from .mines import Terrain
 from .runtime import LYRICAL, isolated_ros, services
@@ -78,7 +79,7 @@ def read_pipe(inbox):
 
 
 class Mission(Trial):
-    def __init__(self, mode, work, terrain=None, plant=None):
+    def __init__(self, mode, work, terrain=None, plant=None, sport=None):
         super().__init__("mapping" if mode in ("survey", "rebuild") else mode, None, frames=[None])
         self.work = work
         self.plant = plant if plant is not None else Arena(terrain)
@@ -116,7 +117,7 @@ class Mission(Trial):
         self.auto = False
         self.saved_seed = False
         self.manual_until = 0.
-        self.gait = "trot"
+        self.sport = sport or SportModes()
         self.down = False
         self.latest_ping = 0.
         self.costs = set()
@@ -300,6 +301,11 @@ class Mission(Trial):
 
     def process(self, cmd):
         op = cmd["op"]
+        if op in ("SwitchGait", "SpeedLevel"):
+            manual = self.manual_mapping and not self.saving and self.grid is not None
+            allowed = (manual or self.phase in ("ready", "arrived", "paused", "unmapped"))
+            self.sport.configure(cmd, allowed and not self.down and self.vel == ZERO and self.stationary())
+            return
         if op in ("survey", "rebuild", "load_map"):
             if self.phase not in ("ready", "arrived", "unmapped") or self.vel != ZERO or not self.stationary():
                 self.note = "请先停止移动并结束当前任务"
@@ -324,7 +330,7 @@ class Mission(Trial):
             if op == "pause":
                 self.vel = ZERO
             elif op == "drive" and not self.saving and (not self.mapping or self.grid):
-                self.vel, self.gait = tuple(cmd["velocity"]), cmd["gait"]
+                self.vel = self.sport.move(cmd["velocity"])
                 self.down = cmd.get("down", False)
                 self.manual_until, self.note = time.monotonic()+.42, ""
             return
@@ -343,8 +349,8 @@ class Mission(Trial):
                 self.clear_task()
             self.stop("manual")
             self.path_xy = []
-            self.gait, self.down = cmd["gait"], cmd["down"]
-            self.vel = tuple(cmd["velocity"])
+            self.down = cmd["down"]
+            self.vel = self.sport.move(cmd["velocity"])
             self.manual_until = time.monotonic() + .42
         elif op == "cancel":
             self.clear_task()
@@ -467,7 +473,8 @@ class Mission(Trial):
                    sceneVersion=self.version, localized=self.has_localization(), saving=self.saving,
                    manualMapping=self.manual_mapping and not self.saving,
                    autoSurvey=self.mapping and not self.manual_mapping, surveyPaused=self.survey_paused,
-                   gait=self.gait, down=self.down, velocity=s[[0,1,5]].tolist(),
+                   gait=self.sport.GAITS[self.sport.gait], sport=self.sport.state(self.down),
+                   down=self.down, velocity=s[[0,1,5]].tolist(),
                    pose=p, truth=self.plant.d.qpos.tolist(), odom=self.plant.odom.tolist(),
                    speed=math.hypot(*s[:2]), yaw_rate=s[5], acceleration=s[6:9].tolist(),
                    scan=np.round(self.rays,3).tolist(), travel=self.plant.travel, tf=self.tf_pose,
@@ -637,9 +644,10 @@ def run(args):
     # Switch only the ROS services. Interactive sessions keep their MuJoCo
     # state, measured odometry, clock and trail. Demos use a fresh start pose.
     plant = None
+    sport = SportModes()
     survey_frames, history = [], []
     while mode:
-        node = Mission(mode, work, terrain, plant)
+        node = Mission(mode, work, terrain, plant, sport)
         if not args.demo:
             node.history = history
             plant = node.plant

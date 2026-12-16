@@ -1,14 +1,15 @@
 import {computed, reactive, shallowRef, watchEffect} from 'vue'
 import {createMotionSettings, keyCap, motionButtons, motionAxes} from '../services/motion.js'
+import {modeCommands} from './useDeviceModes.js'
 import {typing, useMotionInput} from './useMotionInput.js'
 
-export function useTeleop({ui,config,available,act,drive,stop,suspend=()=>stop(true),signal}){
+export function useTeleop({ui,config,available,act,drive,stop,device,suspend=()=>stop(true),signal}){
   const settings=createMotionSettings(config)
   const keys=reactive(new Set())
   const sources=new Map()
   const axes=shallowRef(null)
   const active=computed(()=>!!keys.size||!!axes.value)
-  const ready=()=>!signal?.aborted&&!document.hidden&&available()
+  const ready=()=>!signal?.aborted&&!document.hidden&&!device?.pending.value&&available()
   const input=useMotionInput({
     press,release,active:()=>active.value,canStart:()=>ready()&&!axes.value,
     execute:()=>brake(false),cancel:()=>brake(false),
@@ -19,6 +20,16 @@ export function useTeleop({ui,config,available,act,drive,stop,suspend=()=>stop(t
     get pressed(){return keys.has(button.key)},
     get disabled(){return !!button.key&&(!ready()||!!axes.value)},
   }]))
+  if(device)for(const option of modeCommands.values()){
+    buttons.set(option.code,{
+      ...option,
+      get disabled(){return speedLocked.value||!ready()||device.disabled.value},
+    })
+  }
+  function executeCommand(button){
+    if(!device||!button||button.disabled)return
+    act(()=>{if(!button.disabled)return device.request(button)})
+  }
   const setSpeeds=next=>!speedLocked.value&&settings.setSpeeds(next)
   let queued=false,down=false,generation=0,tap
   const held=k=>Number(keys.has(k))
@@ -48,7 +59,7 @@ export function useTeleop({ui,config,available,act,drive,stop,suspend=()=>stop(t
       const [x,y,turn]=axes.value||motionAxes.map(([positive,negative])=>held(positive)-held(negative))
       const [forward,lateral,yaw]=settings.speeds.value
       const scale=Math.max(1,Math.hypot(x,y))
-      const sent=await drive({vx:x*forward/scale,vy:y*lateral/scale,wz:turn*yaw,gait:ui.gait,down})
+      const sent=await drive({vx:x*forward/scale,vy:y*lateral/scale,wz:turn*yaw,down})
       if(!sent&&ticket===generation)clear()
     })
   }
@@ -109,7 +120,12 @@ export function useTeleop({ui,config,available,act,drive,stop,suspend=()=>stop(t
       return
     }
     const button=buttons.get(e.code)
-    if(button&&!button.disabled)input.keyDown(button,e)
+    if(!button||button.disabled)return
+    if(button.key)return input.keyDown(button,e)
+    if(!e.repeat&&!e.shiftKey&&!typing(e)){
+      e.preventDefault()
+      executeCommand(button)
+    }
   },{signal,capture:true})
   window.addEventListener('keyup',input.keyUp,{signal})
   window.addEventListener('blur',blur,{signal})
@@ -120,6 +136,6 @@ export function useTeleop({ui,config,available,act,drive,stop,suspend=()=>stop(t
     const timer=setInterval(flush,130)
     cleanup(()=>clearInterval(timer))
   })
-  return {keys,active,clear,posture,steer,control:ui,keyButton:code=>buttons.get(code),
+  return {keys,active,clear,posture,steer,device,executeCommand,control:ui,keyButton:code=>buttons.get(code),
     label:keyCap,...input,...settings,speedLocked,setSpeeds,resetSpeeds:()=>setSpeeds(settings.defaults)}
 }
