@@ -438,9 +438,10 @@ class MissionRunner:
                 patrol = Patrol.model_validate(d) if op == "patrol" else None
                 goals = patrol.waypoints if patrol else [Station.model_validate(d)]
                 check_positions(self.frame.get("map"), goals)
+                debug = {"candidates": True} if d.get("candidates") is True else {}
                 if patrol:
-                    return self.send(op, waypoints=[goal.pose() for goal in goals], loops=patrol.loops)
-                return self.send(op, goal=goals[0].pose())
+                    return self.send(op, waypoints=[goal.pose() for goal in goals], loops=patrol.loops, **debug)
+                return self.send(op, goal=goals[0].pose(), **debug)
             if op == "crate" and d.get("clear") is not True:
                 point = Point.model_validate(d)
                 check_positions(self.frame.get("map"), [point])

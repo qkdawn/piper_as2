@@ -37,7 +37,7 @@ const stage=useTemplateRef('stage')
 const inset=useTemplateRef('inset')
 const patrolList=useTemplateRef('patrolList')
 const feedbackButton=useTemplateRef('feedbackButton')
-const options=shallowReactive({showGlobal:false,showPlan:true,showPrediction:true,showStop:false,showLocal:false,showTrail:true,showCloud:false,showLaser:true,showTerrain:false,
+const options=shallowReactive({showGlobal:false,showPlan:true,showPrediction:true,showCandidates:false,showStop:false,showLocal:false,showTrail:true,showCloud:false,showLaser:true,showTerrain:false,
   showModel:false,showHistory:true,showRobot:true,followMap:false})
 function panels(ui,signal){
   document.addEventListener('pointerdown',e=>{
@@ -259,7 +259,7 @@ const current=computed(()=>{
   if(playback.replaying)return playback.recording[playback.cursor]
   const s=session.shown
   if(!navigation.value||matchesTask(s))return s
-  return {...s,path:[],arc:[],waypoint_index:null,completed:0,route_ids:[]}
+  return {...s,path:[],arc:[],candidates:[],waypoint_index:null,completed:0,route_ids:[]}
 })
 const localScan=computed(()=>!!(!current.value.map&&current.value.scan?.length&&current.value.pose))
 const overview=computed(()=>!!ui.heights&&!current.value.active&&(!current.value.map||options.showTerrain))
@@ -397,7 +397,7 @@ function go(){
 function submit(target){
   session.pending=null
   control.returnRun=null
-  return send(target.waypoints?'patrol':'plan',target)
+  return send(target.waypoints?'patrol':'plan',options.showCandidates?{...target,candidates:true}:target)
 }
 function advance(){
   if(!session.pending||session.busy)return
@@ -1097,6 +1097,7 @@ function joints(s){
         <template #advanced>
           <div v-if="navigation" class="advancedLayers">
             <label><input type="checkbox" id="showPrediction" v-model="options.showPrediction">局部预测轨迹</label>
+            <label><input type="checkbox" id="showCandidates" v-model="options.showCandidates">候选轨迹（下次预览生效）</label>
             <label><input type="checkbox" id="showStop" :disabled="!current.stopZone" v-model="options.showStop">碰撞停止区</label>
             <label><input type="checkbox" id="showGlobal" v-model="options.showGlobal">全局代价地图</label>
             <label><input type="checkbox" id="showLocal" v-model="options.showLocal">局部代价地图</label>

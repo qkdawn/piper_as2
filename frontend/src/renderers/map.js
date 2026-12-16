@@ -202,6 +202,9 @@ export function chart(canvas,ui,options,select,obstacle){
     ctx.scale(Math.max(10,radius*.56),Math.max(10,radius*.56))
     ctx.beginPath();ctx.moveTo(1,0);ctx.lineTo(-.75,-.63);ctx.lineTo(-.42,0);ctx.lineTo(-.75,.63);ctx.closePath()
     ctx.fillStyle='#2782ff';ctx.fill();ctx.lineWidth=.095;ctx.strokeStyle='#fff';ctx.stroke();ctx.restore()
+    if(options.showCandidates)for(const path of s.candidates||[]){
+      line(path.map(q=>pixel(local(tf,q))),'#e7a14b40',1)
+    }
     if(options.showPrediction!==false)line(s.arc?.map(q=>pixel(local(tf,q))),'#ffb137',3)
     const d=scale>110?.5:scale>24?1:scale>9?2:5, right=w-(mini?9:20)
     line([[right-d*scale,h-22],[right-d*scale,h-17],[right,h-17],[right,h-22]],'#aec5d8',1.5)

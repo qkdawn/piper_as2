@@ -7,6 +7,9 @@ from nav2_msgs.action import ComputePathToPose, ComputePathThroughPoses, Compute
 from nav2_msgs.srv import SetRouteGraph
 from nav_msgs.msg import Trajectory
 from rclpy.action import ActionClient
+from rclpy.parameter import Parameter
+from rclpy.parameter_client import AsyncParameterClient
+from visualization_msgs.msg import Marker, MarkerArray
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from std_msgs.msg import Bool
 
@@ -56,6 +59,10 @@ class Navigator:
     def __init__(self, node):
         self.node = node
         self.active = False
+        self.visualizer = AsyncParameterClient(node, "controller_server")
+        self.visualizing = False
+        node.create_subscription(MarkerArray, "/controller_server/candidate_trajectories",
+                                 self.candidates, 1)
         self.set_graph = node.create_client(SetRouteGraph, "/route_server/set_route_graph")
         self.route = ActionClient(node, ComputeRoute, "/compute_route")
         self.through = ActionClient(node, ComputePathThroughPoses, "/compute_path_through_poses")
@@ -67,6 +74,26 @@ class Navigator:
         node.create_subscription(Bool, "/lifecycle_manager/managed_nodes_activated", self.activation,
                                  QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         node.create_subscription(Trajectory, "/controller_server/optimal_trajectory", self.trajectory, 5)
+
+    def show_candidates(self, enabled):
+        # Optional diagnostics must never gate startup or motion.
+        if self.visualizing != enabled and self.visualizer.services_are_ready():
+            self.visualizing = enabled
+            request = self.visualizer.set_parameters_atomically([
+                Parameter("FollowPath.visualize", value=enabled)])
+            request.add_done_callback(self.visualization_result)
+
+    def visualization_result(self, future):
+        if future.exception() or not future.result().result.successful:
+            self.visualizing = False
+            self.node.get_logger().warn("MPPI candidate visualization unavailable")
+
+    def candidates(self, msg):
+        if self.visualizing and self.node.phase == "running":
+            self.node.candidates = [
+                [[round(p.x, 3), round(p.y, 3)] for p in marker.points]
+                for marker in msg.markers if marker.header.frame_id == "odom"
+                and marker.type == Marker.LINE_STRIP and marker.action == Marker.ADD]
 
     def activation(self, msg):
         self.active = msg.data

@@ -99,6 +99,7 @@ class Mission(Trial):
         self.navigator = None
         self.clear_task()
         self.nav_params = {}
+        self.candidates = []
         self.preview = None
         self.dirty = {}
         self.path_msg = None
@@ -228,6 +229,7 @@ class Mission(Trial):
     def stop(self, phase, note=""):
         self.phase, self.note = phase, note
         self.vel, self.received = ZERO, -100
+        self.candidates = []
         self.preview = self.path_msg = None
         self.auto = False
         self.local_xy = []
@@ -350,6 +352,8 @@ class Mission(Trial):
         elif (op == "plan" or (op == "patrol" and self.navigator)) and self.phase in (
                 "ready","preview","arrived","paused","blocked"):
             self.clear_task()
+            if self.navigator:
+                self.navigator.show_candidates(cmd.get("candidates") is True)
             if op == "patrol":
                 self.loops = cmd.get("loops", 1)
                 self.auto_yaw = [p[2] is None for p in cmd["waypoints"]]
@@ -462,7 +466,7 @@ class Mission(Trial):
                    pose=p, truth=self.plant.d.qpos.tolist(), odom=self.plant.odom.tolist(),
                    speed=math.hypot(*s[:2]), yaw_rate=s[5], acceleration=s[6:9].tolist(),
                    scan=np.round(self.rays,3).tolist(), travel=self.plant.travel, tf=self.tf_pose,
-                   path=self.path_xy, arc=self.local_xy, trail=self.history[-600:], cloud=self.particles,
+                   path=self.path_xy, arc=self.local_xy, candidates=self.candidates, trail=self.history[-600:], cloud=self.particles,
                    crate=self.plant.crate, amcl=self.pose_count, maps=self.map_count, replans=self.replans,
                    contacts=self.plant.contacts, goal=self.goal, cmd=self.vel, walls=[] if self.terrain else WALLS, radius=RADIUS,
                    body=dict(length=LENGTH, width=WIDTH, height=HEIGHT, mass=MASS, speed_max=SPEED_MAX),
