@@ -1,4 +1,4 @@
-"""Rolling, time-ordered LiDAR and IMU for the upright, planar Arena."""
+"""Rolling, time-ordered LiDAR and IMU for the planar Arena or a moving free base."""
 from types import SimpleNamespace
 
 import mujoco as mj
@@ -49,7 +49,7 @@ class _RayWindow:
 
 class Lidar3D:
     def __init__(self, model, period, columns=360, rings=128, *, walls=None,
-                 chassis="base", groups=None, mount=HEIGHT/2):
+                 chassis="base", groups=None, mount=HEIGHT/2, offset=None):
         self.dt = model.opt.timestep
         self.mount = mount
         self.groups = groups
@@ -78,15 +78,38 @@ class Lidar3D:
         self.points['intensity'] = 1.
         self.points['ring'] = np.arange(rings)
         self.scan = np.empty(0, dtype=POINT)
+        self.offset = offset
+        if offset is not None:
+            # Tilt and heave invalidate horizontal slicing. Trace every beam.
+            self.directions = self.axes[:, None, :] * self.cos[None, :, None]
+            self.directions[:, :, 2] = self.sin
+            self.depth = np.empty((columns, rings))
+            self.indices = np.empty(self.batch * rings, np.int32)
+
+    def _imu(self, data, i):
+        self.imu[i, 1:] = data.sensordata[3:9]
+        if self.offset is not None:
+            # Both the IMU site and free joint are at the base origin.
+            w = data.sensordata[3:6]
+            self.imu[i, 4:] += (np.cross(data.qacc[3:6], self.offset)
+                                + np.cross(w, np.cross(w, self.offset)))
 
     def sample(self, model, data, i):
         """Call just after mj_step. Sensor and geom transforms still refer to t_i."""
         if i == 0:
             self.overflow.clear()
-        self.imu[i, 1:] = data.sensordata[3:9]
+        self._imu(data, i)
         start = i*self.batch
         rows = slice(start, start+self.batch)
         origin = data.xpos[self.base].copy()
+        if self.offset is not None:
+            rotation = data.xmat[self.base].reshape(3, 3)
+            origin += rotation @ self.offset
+            directions = self.directions[rows].reshape(-1, 3) @ rotation.T
+            mj.mj_multiRay(model, data, origin, directions.ravel(), self.groups, True,
+                           self.base, self.indices, self.depth[rows].ravel(), None,
+                           len(self.indices), MAX_RANGE)
+            return
         origin[2] = self.mount
         rays = self.axes[rows] @ data.xmat[self.base].reshape(3, 3).T
         hits, dist = self.hits[rows], self.dist[rows]
@@ -114,9 +137,12 @@ class Lidar3D:
 
     def finish(self, model, data):
         """After mj_forward, close the IMU interval and emit only local hits."""
-        self.imu[-1, 1:] = data.sensordata[3:9]
+        self._imu(data, -1)
         self.imu[:, 0] = np.round(data.time + (np.arange(self.steps+1)-self.steps)*self.dt, 9)
         self.points['timestamp'] = np.repeat(self.imu[:-1, 0], self.batch)[:, None]
+        if self.offset is not None:
+            self._emit(self.depth)
+            return
         top = data.geom_xpos[self.hits, 2] + model.geom_size[self.hits, 2]
         z = self.mount + self.dist[:, None]*self.tan
         wall = (self.hits[:, None] >= 0) & (z >= 0) & (z <= top[:, None])
@@ -124,6 +150,9 @@ class Lidar3D:
         for j, k, ranges in self.overflow:
             depth[j, k] = ranges
         np.minimum(depth, self.floor, out=depth)
+        self._emit(depth)
+
+    def _emit(self, depth):
         valid = (depth >= .08) & (depth <= MAX_RANGE)
         depth[~valid] = 0.
         planar = depth*self.cos

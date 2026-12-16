@@ -14,6 +14,41 @@ from as2_localization.as2 import HEIGHT
 
 
 class LidarTest(unittest.TestCase):
+    def test_offset_scan_and_imu_on_tilting_free_base(self):
+        model = mj.MjModel.from_xml_string("""
+        <mujoco>
+          <option timestep=".002"/>
+          <worldbody>
+            <geom type="plane" size="0 0 .01"/>
+            <body name="base" pos="0 0 .5" euler="12 5 0">
+              <freejoint/><geom type="sphere" size=".04"/>
+              <site name="origin"/><site name="scanner" pos="0 0 -.12"/>
+            </body>
+          </worldbody>
+          <sensor>
+            <velocimeter site="origin"/><gyro site="origin"/><accelerometer site="origin"/>
+            <gyro site="scanner"/><accelerometer site="scanner"/>
+          </sensor>
+        </mujoco>""")
+        d = mj.MjData(model)
+        sensor = Lidar3D(model, .02, 20, 16, offset=np.array([0., 0., -.12]))
+        poses = []
+        d.xfrc_applied[1, 3:] = [.1, -.1, .025]
+        for i in range(sensor.steps):
+            mj.mj_forward(model, d)
+            sensor.sample(model, d, i)
+            np.testing.assert_allclose(sensor.imu[i, 1:], d.sensordata[9:15], atol=1e-9)
+            poses.append((d.site("scanner").xpos.copy(), d.site("scanner").xmat.reshape(3, 3).copy()))
+            mj.mj_step(model, d)
+        mj.mj_forward(model, d)
+        sensor.finish(model, d)
+        for t, (origin, matrix) in zip(sensor.imu[:-1, 0], poses):
+            rows = sensor.scan[sensor.scan['timestamp'] == t]
+            self.assertGreater(len(rows), 0)
+            world = np.column_stack([rows[k] for k in 'xyz']) @ matrix.T + origin
+            np.testing.assert_allclose(world[:, 2], 0, atol=1e-6)
+
+
     def test_clock_and_layout(self):
         plant = Arena()
         with self.assertRaises(ValueError):

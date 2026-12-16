@@ -77,6 +77,16 @@ TF 校验复用 Mission 的广播器，不重复发布 `map → odom → base_fo
 
 结果写入 `.cache/ros-lab/lyrical/runtime/manipulation/{A,B,C}.json`，同组重跑会覆盖。失败也写结果并返回非零退出码。每帧保留定位与基座真值、全模型关节位置、控制量和接触状态。时间为模拟秒，`task_s` 不含启动定位。距离以米、角度以弧度计。`contacts` 为墙体接触采样计数，`min_clearance_m` 仅统计 IK 约束对。QP 耗时以主机毫秒计，帧中展示上次求解值，汇总按求解周期计。ROS 服务调度和 MPPI 采样会导致不同运行间的到站误差和耗时变化。
 
+#### 浮动基座步行实验
+
+```powershell
+wsl.exe -d AS2-ROS2 --exec bash ros2_ws/run-offline.sh check-manipulation C --walking --map $map
+```
+
+`--walking` 选用十二个腿部电机驱动的自由基座，静置 1 秒后才接入定位。站立高度假设为 0.349 米。虚拟雷达与 IMU 同轴，低于机身原点 0.1205 米，与既有平面地图的扫描高度一致。每束单独做三维射线检测，包含桌面与负载。IMU 计入角加速度及向心加速度产生的偏置。TF 动态发布 `base_footprint → base_link` 的高度、横滚与俯仰，并补充虚拟扫描传感器 `base_link → hesai_lidar`。建模外参仅供本试验使用。
+
+扫描到桌面后，默认平面实验的交接点会落入障碍膨胀区。步行实验指定首个交接点在取件工位前方 0.89 米，第二个交接点位于两个工作台之间的开口，距放置工位前方 0.83 米、侧方 0.425 米。这样避免把停车点放在净宽仅 1.46 米的狭道中。导航限速 0.16 米/秒、0.35 弧度/秒。到站后由联合控制器完成接近，抓起后先按定位反馈以不超过 0.10 米/秒退回交接点，期间监测退离方向的障碍，再请求第二段导航。上述试验针对平地固定工位，未覆盖任意工位的自动交接点搜索。运行结果单独写入 `.cache/ros-lab/lyrical/runtime/manipulation/walking/C.json`。轨迹的 `base` 仍为平面 x、y、偏航，`qpos` 的前 7 项改为 xyz、wxyz，`rpy` 单位为弧度，`foot_contact`、`foot_clearance_m` 按左前、右前、左后、右后排列。
+
 ## 建图和重载验证
 
 在 WSL 内运行 `python3 ros2_ws/check_survey.py`，使用临时目录验证无图启动、建图、重载及拒绝纯栅格地图。使用 `bash ros2_ws/run-offline.sh nav-bench T01` 检查基于点云的定位和导航。更多用例见[导航评测](navigation-bench.md)。
