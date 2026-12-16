@@ -39,7 +39,7 @@ def entry(row, data, work):
     samples.sort(key=lambda p: p[0])
     scene = case if not case.startswith("T") else ("bench-"+case if case[:3] in
             ("T06", "T07", "T08", "T09", "T10") else "arena")
-    # Only the AMCL trajectory enters the patrol library. Ground truth stays in the report.
+    # Only the estimated trajectory enters the patrol library. Ground truth stays in the report.
     return Result(name=f"{work.parent.name} · {work.name}", environment="sim",
                   binding=dict(kind="scene", id=scene, name=scene, version=row["map"], frame="map"),
                   total=row["total"], completed=row["completed"], duration=(frames[-1][0]-start)*.1,
@@ -93,10 +93,8 @@ def diagnostics(runs):
     """Preserve unavailable measurements and distinguish warnings from overruns."""
     rows = []
     for row, _, work in runs:
-        if "seed" not in row:
-            continue
         name = escape(work.parent.name) + " / " + work.name[:3]
-        values = [row["seed"], row.get("localResolution"),
+        values = [row.get("seed") if row.get("mapping") != "fastlio" else None, row.get("localResolution"),
                   row.get("costScaling"), row.get("trackingRmseM"),
                   row.get("minScanClearanceM"), row.get("recoveries"), row.get("monitorStops"),
                   row.get("controlHz"), row.get("controlSamples"), row.get("controlP50Ms"), row.get("controlP95Ms"),
@@ -140,7 +138,7 @@ small{color:#63777b}strong{color:#a33c20}b{padding-right:14px}</style>
 <h1>AS2 平面导航评测</h1><p>ROS 2 Lyrical · Nav2 1.5.2 · MuJoCo</p>
 <p><b style="color:#925328">A 历史配置</b><b style="color:#6955b8">B 全向开放</b>
 <b style="color:#00786d">C 全向与默认评价器</b></p>
-<p>按用例、地图和目标分组。种子只用于旧版 AMCL。线条为仿真真值轨迹，横轴向右、纵轴向上，空心圆为起点，实心点为终点，各图等比例独立缩放。
+<p>按用例、地图和目标分组。种子仅显示在历史栅格定位报告中。线条为仿真真值轨迹，横轴向右、纵轴向上，空心圆为起点，实心点为终点，各图等比例独立缩放。
 用时按启动、运行与制动帧计，横移和倒退由机身速度积分。误差为末帧真值到最终目标的距离。T14 预期在预览时拒绝目标。
 净距估计为最近激光距离减规划半径。频率警告来自控制器日志，计算耗时按调用统计。缺失值显示为 —。退出异常单独标记。</p>''']
     if any(r.get("profile") == "C" and r.get("localResolution") == .05
@@ -179,7 +177,8 @@ small{color:#63777b}strong{color:#a33c20}b{padding-right:14px}</style>
             if row.get("mapping") != "fastlio":
                 continue
             hint = row.get("registrationHint")
-            label = "初值辅助" if hint is not None else "盲定位"
+            label = "静止交接" if row.get("registrationSource") == "continuity" else (
+                "初值辅助" if hint is not None else "盲定位")
             if row.get("initialEstimate"):
                 est, truth = row["initialEstimate"], row["initialTruth"]
                 d = math.dist(est[:2], truth[:2])

@@ -38,7 +38,7 @@ python script/verify-offline.py --browser --ros
 按需选择一条命令。每种模式均先执行 Vite 生产构建，再运行 Python 和 Node 测试。测试在项目的 `.cache` 下使用临时资源目录，正常结束后自动清理。请为录制和导入测试预留至少 1 GiB 余量。
 
 - `--browser` 在临时回环端口启动服务。准备本地回放样本和仿真模型。导航页读取 `.cache/ros-lab/lyrical/runtime/arena/`，有[同一张地图的实录](simulation-navigation.md)时还会复查回放。非默认 Chrome 路径可用 `$env:CHROME_PATH` 指定。需要截图时设置 `$env:AS2_TEST_SCREENSHOTS = '1'`，输出目录见终端。
-- `--ros` 在 WSL 内检查环境、编译、复核 CDR、建图并定位。运行会刷新 `.cache/ros-lab/runtime` 的派生结果，避免同时从网页请求规划。
+- `--ros` 在 WSL 内检查环境、编译、复核 CDR、建图并定位。使用独立的 Lyrical 评测域执行 T01，首次运行时生成点云地图。需先[构建 FAST-LIO2](fastlio-build.md)。
 - 两者组合会额外运行 Lyrical 单点导航与双站巡检。缺少匹配实录时会先重新建图和录制。下列短录包用于数据质量和回放复查，ROS 复核也会读取它们。
 
 ```powershell
@@ -100,6 +100,6 @@ $out = "$run/nav"
 & $py script/export-map-viewer.py $out "$out/preview.html"
 ```
 
-在 Humble 环境中用 `ros2_ws/check_walk_grid.py` 核对栅格。导出的离线 HTML 包含原场景数据。
+在 Lyrical 环境中用 `ros2_ws/check_walk_grid.py` 核对栅格。导出的离线 HTML 包含原场景数据。
 
 有独立测量时可运行 `script/experiments/walk_extrinsics.py targets.json --tolerance-m <容差>`。JSON 顶层 parent 为 base_link，child 为 hesai_lidar，units 为 m。fit 和 holdout 数组中每项提供唯一 id 以及 lidar、base 两个三维坐标数组，表示同一物理靶心分别在两个坐标系中的测量。工具使用至少 4 个拟合点和 3 个独立检验点，各组应分布开且不共线。按实测精度指定容差。求解 p_base = R p_lidar + t，若要从地图雷达位姿求机体位姿，使用 map_T_lidar 右乘 base_T_lidar 的逆。仅打印离线候选，不发布 TF。

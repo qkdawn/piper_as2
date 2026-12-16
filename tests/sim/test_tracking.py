@@ -19,13 +19,16 @@ class Tracking(unittest.TestCase):
             lattice.mkdir(parents=True)
             (lattice/"output.json").write_text(json.dumps(dict(lattice_metadata=dict(
                 motion_model="omni", grid_resolution=.05))))
-            params = {k: {"ros__parameters": v} for k, v in {
-                "lifecycle_manager": dict(node_names=[]), "amcl": {},
-                "planner_server": dict(planner_plugins=["GridBased"], GridBased={})}.items()}
-            params["global_costmap"] = {"global_costmap": {"ros__parameters": dict(resolution=.05)}}
-            programs, summary = [("nav2_lifecycle_manager", "lifecycle_manager")], {}
-            with patch.object(tracking, "LYRICAL", True):
-                tracking.configure(programs, params, diagnostics=summary)
+            from as2_localization.runtime import settings
+            work = Path(prefix)
+            self.assertEqual(settings("mapping", work), ([], {}))
+            (work/"room.yaml").write_text("image: room.pgm")
+            with self.assertRaises(ValueError):
+                settings("localization", work)
+            with patch("as2_localization.runtime.map_server_yaml", return_value=work/"room.yaml"):
+                programs, params = settings("localization", work)
+            summary = {}
+            tracking.configure(programs, params, diagnostics=summary)
             navigator = params["bt_navigator"]["ros__parameters"]
             tree = ET.parse(navigator["default_nav_to_pose_bt_xml"])
             terminal = tree.find(".//ComputePathToPose[@use_start='true']")

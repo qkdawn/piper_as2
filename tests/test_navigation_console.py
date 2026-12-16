@@ -19,6 +19,12 @@ from lab.scenes import INDOOR
 from sensors import scene_maps
 
 
+def cloud_tag(work):
+    raw = b"VERSION 0.7\nFIELDS x y z\nSIZE 4 4 4\nTYPE F F F\nCOUNT 1 1 1\nWIDTH 100\nHEIGHT 1\nPOINTS 100\nDATA binary\n"+bytes(1200)
+    (work/"fastlio.pcd").write_bytes(raw)
+    return b"# fastlio.pcd sha256="+hashlib.sha256(raw).hexdigest().encode()+b"\n"
+
+
 class NavigationTests(LoopbackCase):
     def test_outdated_page_does_not_start_a_simulation(self):
         with TemporaryDirectory() as folder:
@@ -99,12 +105,12 @@ class NavigationTests(LoopbackCase):
     def test_map_binding_survives_relaunch_but_not_changed_scene_or_grid(self):
         with TemporaryDirectory() as folder:
             work = Path(folder)
-            (work / "room.yaml").write_bytes(b"image: room.pgm\nresolution: 1\norigin: [0, 0, 0]\n")
+            (work / "room.yaml").write_bytes(cloud_tag(work)+b"image: room.pgm\nresolution: 1\norigin: [0, 0, 0]\n")
             (work / "room.pgm").write_bytes(b"P5\n2 1\n255\n" + bytes([254, 0]))
 
             def seed(scene):
                 digest = hashlib.sha256((work / "room.yaml").read_bytes()+(work / "room.pgm").read_bytes())
-                data = dict(id=digest.hexdigest(), scene=scene)
+                data = dict(id=digest.hexdigest(), scene=scene, algorithm="FAST-LIO2", points=100)
                 (work / "survey.json").write_text(json.dumps(data))
                 (work / "seed.json").write_text(json.dumps(dict(data, localized=True)))
                 return MissionRunner(work).snapshot()
@@ -127,7 +133,7 @@ class NavigationTests(LoopbackCase):
             self.assertIsNone(MissionRunner(work).snapshot()["mapFrame"])
             self.assertNotEqual(seed(INDOOR["version"])["mapId"], key)
             (work / "room.pgm").write_bytes(b"P5\n2 1\n255\n" + bytes([254, 0]))
-            (work / "room.yaml").write_bytes(b"image: room.pgm\nresolution: 1\norigin: [0, 1, 0]\n")
+            (work / "room.yaml").write_bytes(cloud_tag(work)+b"image: room.pgm\nresolution: 1\norigin: [0, 1, 0]\n")
             self.assertNotEqual(seed(INDOOR["version"])["mapId"], key)
 
     def test_versioned_patrol_and_relocalization_use_current_stopped_instance(self):
@@ -404,11 +410,11 @@ class NavigationTests(LoopbackCase):
             runner.select("arena")
 
             def write_grid(value):
-                cfg = (b"image: room.pgm\nresolution: 1\norigin: [0,0,0]\n"
+                cfg = cloud_tag(work)+(b"image: room.pgm\nresolution: 1\norigin: [0,0,0]\n"
                        b"mode: trinary\nnegate: 0\nfree_thresh: 0.25\n")
                 pgm = b"P5\n2 2\n255\n"+bytes([0, 254, 205, value])
                 raw_id = hashlib.sha256(cfg+pgm).hexdigest()
-                survey = dict(id=raw_id, scene=INDOOR["version"], draft=True)
+                survey = dict(id=raw_id, scene=INDOOR["version"], draft=True, algorithm="FAST-LIO2", points=100)
                 (work/"room.yaml").write_bytes(cfg)
                 (work/"room.pgm").write_bytes(pgm)
                 (work/"survey.json").write_text(json.dumps(survey))
@@ -442,7 +448,7 @@ class NavigationTests(LoopbackCase):
             command("store_map", second, name="东巷")
             choices = self.request("/api/scene-maps")["items"]
             self.assertEqual([(m["name"], m["current"]) for m in choices], [("东巷", True), ("西巷", False)])
-            self.assertTrue(all((m["algorithm"], m["resolution"]) == ("SLAM Toolbox", 1) for m in choices))
+            self.assertTrue(all((m["algorithm"], m["resolution"]) == ("FAST-LIO2", 1) for m in choices))
             command("load_map", key, 409, mapFrame="odom")
             command("load_map", "../arena", 409)
             command("load_map", key)

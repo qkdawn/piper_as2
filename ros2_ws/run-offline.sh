@@ -3,21 +3,14 @@
 set -eo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 caller="$PWD"
-lab="$root/.cache/ros-lab"
-store="$HOME/.local/share/as2-ros"
-export ROS_DISTRO=humble
-args=()
-if [[ "$1" == --lyrical ]]; then
-    shift
-    export ROS_DISTRO=lyrical
-    args=(--lyrical)
-    store="$store/lyrical"
-    lab="$lab/lyrical"
-fi
+lab="$root/.cache/ros-lab/lyrical"
+store="$HOME/.local/share/as2-ros/lyrical"
+export ROS_DISTRO=lyrical
+if [[ "$1" == --lyrical ]]; then shift; fi
 # Keep the benchmark clock and writable state separate from interactive sessions.
 unset AS2_NAV_BENCH
 domain=75
-if [[ "$1" == nav-bench && "$ROS_DISTRO" == lyrical ]]; then
+if [[ "$1" == nav-bench ]]; then
     domain=76
     export AS2_NAV_BENCH=1
     lab="$lab/bench"
@@ -28,25 +21,20 @@ exec 9>"$HOME/.local/share/as2-ros/domain-$domain.lock"
 flock -n 9 || { echo "AS2 ROS domain $domain is already in use" >&2; exit 3; }
 exec 8>"$lab/runtime.lock"
 flock -n 8 || { echo 'Another isolated run is active' >&2; exit 3; }
-python3 "$root/ros2_ws/prepare.py" "${args[@]}"
+python3 "$root/ros2_ws/prepare.py"
 candidate="$(readlink -e "$store/current")"
 [[ "$candidate" == "$store"/env-* ]] || exit 2
 prefix="$candidate/ros"
 [[ -x "$prefix/bin/python" ]] || { echo "$ROS_DISTRO prefix unavailable" >&2; exit 2; }
 export HOME="$lab/runtime" TMPDIR="$lab/runtime" ROS_HOME="$lab/runtime/.ros"
-export ROS_LOG_DIR="$ROS_HOME/log" ROS_DOMAIN_ID="$domain" ROS_LOCALHOST_ONLY=1
+export ROS_LOG_DIR="$ROS_HOME/log" ROS_DOMAIN_ID="$domain"
 export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
-# Humble's RMW selects lo itself. Lyrical needs IPv6 loopback for discovery in WSL.
-interfaces=''
-peer=127.0.0.1
-if [[ "$ROS_DISTRO" == lyrical ]]; then
-    unset ROS_LOCALHOST_ONLY ROS_STATIC_PEERS
-    export ROS_AUTOMATIC_DISCOVERY_RANGE=SYSTEM_DEFAULT
-    interfaces='<Transport>udp6</Transport><Interfaces><NetworkInterface name="lo"/></Interfaces>'
-    peer=::1
-fi
+unset ROS_LOCALHOST_ONLY ROS_STATIC_PEERS
+export ROS_AUTOMATIC_DISCOVERY_RANGE=SYSTEM_DEFAULT
+interfaces='<Transport>udp6</Transport><Interfaces><NetworkInterface name="lo"/></Interfaces>'
+peer=::1
 replay=''
-if [[ "$ROS_DISTRO" == lyrical && ( "$1" == mission || "$1" == nav-bench || "$1" == check-patrol ) ]]; then
+if [[ "$1" == mission || "$1" == nav-bench || "$1" == check-patrol ]]; then
     # A reliable JT128 scan exceeds the loopback socket buffer. Retry a
     # missing fragment within this scan instead of after the next 100 ms tick.
     replay='<Internal><HeartbeatInterval minsched="5 ms" max="10 ms">10 ms</HeartbeatInterval></Internal>'
@@ -71,7 +59,6 @@ case "$1" in
         exec prlimit --core=1:1 -- python -u "$root/ros2_ws/nav_bench.py" "${@:2}"
         ;;
     check-patrol)
-        [[ "$ROS_DISTRO" == lyrical ]] || { echo 'Use --lyrical check-patrol' >&2; exit 2; }
         export PYTHONPATH="$root/ros2_ws/src/as2_localization"
         exec prlimit --core=1:1 -- python -u "$root/ros2_ws/check_patrol.py"
         ;;
@@ -83,11 +70,6 @@ case "$1" in
     build)
         colcon --log-base log build --base-paths "$root/ros2_ws/src" --packages-select as2_localization --event-handlers console_direct+
         ;;
-    mapping|localization)
-        source install/local_setup.bash
-        if [[ "$AS2_DEBUG" == 1 ]]; then export PYTHONPATH="$root/ros2_ws/src/as2_localization:$PYTHONPATH"; fi
-        exec prlimit --core=1:1 -- python -m as2_localization.experiment "$1" --work "$lab/runtime" "${@:2}"
-        ;;
     cdr)
         source install/local_setup.bash
         cd "$caller"
@@ -96,5 +78,5 @@ case "$1" in
     check)
         python -c 'import rclpy, sensor_msgs, nav2_msgs, tf2_ros, mujoco, numpy, yaml; print("ROS dependencies ready")'
         ;;
-    *) echo 'Use check, build, cdr, walk-grid, mission, mapping, localization or --lyrical check-patrol/nav-bench' >&2; exit 2;;
+    *) echo 'Use check, build, cdr, walk-grid, mission, check-patrol or nav-bench' >&2; exit 2;;
 esac

@@ -96,7 +96,7 @@ async function manualMapping(page,url,state){
     assert.equal(summaries[1].status,'completed')
     const sceneName=await choice.locator('option:checked').innerText()
     frame.mapName=sceneName+' · SLAM ddddddd'
-    const item={mapId:frame.mapId,name:frame.mapName,created:1700000000000,resolution:.05,algorithm:'SLAM Toolbox'}
+    const item={mapId:frame.mapId,name:frame.mapName,created:1700000000000,resolution:.05,algorithm:'FAST-LIO2'}
     const maps=route=>route.fulfill({json:{scene:frame.scene,items:[item,{...item,mapId:'e'.repeat(64),name:sceneName+' · 西巷'}]}})
     await page.route(url+'/api/scene-maps',maps)
     try{
@@ -104,7 +104,7 @@ async function manualMapping(page,url,state){
       const menu=page.locator('#planMapChoice')
       await menu.locator('option[data-detail]').first().waitFor({state:'attached'})
       assert.deepEqual(await menu.locator('option').allTextContents(),['SLAM ddddddd','西巷'])
-      assert.match(await menu.getAttribute('title'),/SLAM Toolbox · 5 cm/)
+      assert.match(await menu.getAttribute('title'),/FAST-LIO2 · 5 cm/)
       await menu.click()
       await page.keyboard.press('Escape')
       assert.equal(await menu.inputValue(),'@scene')

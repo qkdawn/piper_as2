@@ -10,14 +10,8 @@ from as2_localization.registration import benchmark, match
 
 
 class LocalizationTests(unittest.TestCase):
-    def test_tf_ownership_and_synthetic_scanner(self):
-        from as2_localization.fixture import validate, series
-        pairs = [("map->odom", "slam_toolbox"), ("odom->base_footprint", "offline_adapter")]
-        self.assertEqual(validate("mapping", pairs)["map->odom"], "slam_toolbox")
-        for mode, assignments in (("mapping", pairs+[("map->odom", "amcl")]),
-                                  ("localization", pairs), ("other", pairs)):
-            with self.assertRaises(ValueError):
-                validate(mode, assignments)
+    def test_synthetic_scanner(self):
+        from as2_localization.fixture import series
         frames = list(series())
         self.assertEqual(len(frames), 41)
         self.assertIsNone(frames[0][1])

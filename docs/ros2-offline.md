@@ -1,6 +1,6 @@
 # ROS 2 离线定位与路径实验
 
-从 Windows 仓库根目录执行。工作台与独立导航页共用专用 WSL2 发行版 `AS2-ROS2`，无需切换默认 Ubuntu。Ubuntu 24.04 x86-64、[RoboStack](https://robostack.github.io/GettingStarted.html) Lyrical、Humble 和 MuJoCo 保存在 `D:\EmbodiedAI\WSL\AS2-ROS2\ext4.vhdx`，与 Windows Python 和机载系统分开。
+从 Windows 仓库根目录执行。工作台与独立导航页共用专用 WSL2 发行版 `AS2-ROS2`，无需切换默认 Ubuntu。Ubuntu 24.04 x86-64、[RoboStack](https://robostack.github.io/GettingStarted.html) Lyrical 和 MuJoCo 保存在 `D:\EmbodiedAI\WSL\AS2-ROS2\ext4.vhdx`，与 Windows Python 和机载系统分开。
 
 ## 安装和复现
 
@@ -31,36 +31,20 @@ wsl.exe --terminate AS2-ROS2
 
 ### 准备依赖与离线核验
 
-使用同一 Linux 用户 `ubuntu`。只运行网页仿真时，直接按下方 [Lyrical 安装步骤](#lyrical-双站巡检)准备即可。以下命令用于保留的 Humble 离线实验。命令行的 CDR、建图和定位实验需要先执行 `build`，网页导航直接加载工作区 Python 源码。
+使用同一 Linux 用户 ubuntu。当前只维护 Lyrical 离线环境。`--lyrical` 可省略。首次安装需要预留 6 GiB，下载归档位于 `.cache/ros-lab/flat`。依赖由 [Lyrical 锁文件](../ros2_ws/lyrical-linux-64.lock) 校验，安装通过检查后再切换环境。工作台使用域 75，批量评测使用域 76，均绑定 IPv6 回环接口并禁用组播。
 
 ```powershell
 wsl.exe -d AS2-ROS2 --exec python3 ros2_ws/prepare.py --fetch
 wsl.exe -d AS2-ROS2 --exec bash ros2_ws/run-offline.sh check
 wsl.exe -d AS2-ROS2 --exec bash ros2_ws/run-offline.sh build
 wsl.exe -d AS2-ROS2 --exec bash ros2_ws/run-offline.sh cdr
-wsl.exe -d AS2-ROS2 --exec bash ros2_ws/run-offline.sh mapping
-wsl.exe -d AS2-ROS2 --exec bash ros2_ws/run-offline.sh localization
 ```
-
-连续执行可用一条命令。任一步失败即停。
-
-```powershell
-wsl.exe -d AS2-ROS2 --exec bash -lc 'set -e; for mode in check build cdr mapping localization; do bash ros2_ws/run-offline.sh "$mode"; done'
-```
-
-- `humble-linux-64.lock` 锁定归档 URL 与 SHA-256，下载缓存放在 `.cache/ros-lab/flat`。首次安装或重建需要额外 6 GiB 可用空间。无 `--fetch` 时缺包即报错，损坏的包不会被覆盖。
-- 在 WSL 内，`~/.local/share/as2-ros/current` 指向已验证的安装目录。启动只核对锁文件、MuJoCo 版本指纹和关键文件。WSL 停止后可直接复用。依赖变更或关键文件缺失时才重新安装，新环境通过检查后才切换，旧目录保留。colcon 如提示跳过字节码，这是主动关闭 pyc 的结果。
-- 两个环境共用 ROS 域 75 和运行锁，同一时间只运行一个实验。Humble 使用 `ROS_LOCALHOST_ONLY=1`，Lyrical 在这台 WSL 上显式绑定 IPv6 回环 `lo` 和 `::1`。两者都禁用组播。请勿把真实数据桥接进此域。
 
 ### Lyrical 双站巡检
 
-工作台和独立导航页都启动 `--lyrical mission`，使用 [Nav2 1.5.2](../ros2_ws/lyrical-linux-64.lock)。安装目录为 `~/.local/share/as2-ros/lyrical/current/ros`，实验目录为 `.cache/ros-lab/lyrical/runtime`。不带 `--lyrical` 的命令保留 Humble 行为。两个版本共享已校验的下载包，分别保存地图、实录和构建结果。
+先按[构建说明](fastlio-build.md)准备 FAST-LIO2 节点。安装目录为 `~/.local/share/as2-ros/lyrical/current/ros`，实验目录为 `.cache/ros-lab/lyrical/runtime`。以下重建命令会更新当前场景的工作地图和实录，已有数据请先归档。
 
 ```powershell
-# 首次安装或缺少归档时执行
-wsl.exe -d AS2-ROS2 --exec python3 ros2_ws/prepare.py --lyrical --fetch
-wsl.exe -d AS2-ROS2 --exec bash ros2_ws/run-offline.sh --lyrical check
-
 # 首次生成仿真地图，或场景变化后重建。此命令会更新 Lyrical 的实录
 wsl.exe -d AS2-ROS2 --exec bash ros2_ws/run-offline.sh --lyrical mission --demo --rebuild > $null
 if ($LASTEXITCODE -ne 0) { throw 'Lyrical 仿真未通过' }
@@ -73,19 +57,9 @@ wsl.exe -d AS2-ROS2 --exec bash ros2_ws/run-offline.sh --lyrical check-patrol
 
 成功后查看 `patrol/result.json`，其中包含路线、入站朝向、到站反馈、漏站数、接触次数、终点误差和三段速度峰值。自动朝向由 Smac 选择。前进占比仅供比较，验收检查每段速度链有平移响应、无漏站、无接触和终点误差。批量对照使用独立的[回环域 76](navigation-bench.md)。测试使用随包附带的全向运动基元和到站等待任务，仅验证仿真链路。真机运动基元、避障停止距离和拍照任务需另行验证。
 
-## 可验证的结果
+## 建图和重载验证
 
-工作目录为 `.cache/ros-lab/runtime`。程序每次按实验模式覆盖同名派生结果，保留原始录包。先完成建图再运行定位。
-
-| 模式 | 实际处理 | 结果 |
-| --- | --- | --- |
-| mapping | 以加噪地标做二维 ICP 估计，独立合成房间射线，发布 /clock、/odom、/scan 和 TF，启动 SLAM Toolbox | room.pgm、room.yaml、mapping-report.json |
-| localization | 重载上一步的地图，使用偏移起点的扫描和有误差的初始位姿，启动 Map Server、AMCL、Nav2 全局代价地图及 NavFn | localization-report.json、preview.json |
-| 错误排查 | 节点日志位于工作目录，按进程名分别保存 | 检查 amcl.log、planner_server.log、async_slam_toolbox_node.log 等 |
-
-变换分工见[接口说明](ros2-integration.md)。地标扫描有已知参考，估计器用无序点集做逐帧配准。房间真值用于生成传感器观测。不从真值发布里程计。这里用于验证软件连接、地图读写和路径规划，不模拟真实 IMU、畸变、足端滑移或外参误差。启动时保持第一帧，再循环闭合测试轨迹。虚拟扫描在 base_footprint 投影，virtual_scan 为同原点的别名，180 个方向覆盖一周。
-
-定位试验使用初值提示，不验证全局自动重定位。程序检查连续的 AMCL 更新、最近一次消息的仿真时间与协方差。阈值只用于固定测试场景。通过后仅请求 [ComputePathToPose](https://github.com/ros-navigation/navigation2/blob/humble/nav2_msgs/action/ComputePathToPose.action)，检查动作状态、坐标系、路径长度及终点误差。没有启动控制器、行为树执行器或设备写入端。检查失败请查看本次退出状态，避免使用以往的成功报告。
+在 WSL 内运行 `python3 ros2_ws/check_survey.py`，使用临时目录验证无图启动、建图、重载及拒绝纯栅格地图。使用 `bash ros2_ws/run-offline.sh nav-bench T01` 检查基于点云的定位和导航。更多用例见[导航评测](navigation-bench.md)。
 
 ## 原生消息适配与本地录包核验
 

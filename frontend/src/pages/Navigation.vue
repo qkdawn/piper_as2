@@ -39,7 +39,7 @@ const stage=useTemplateRef('stage')
 const inset=useTemplateRef('inset')
 const patrolList=useTemplateRef('patrolList')
 const feedbackButton=useTemplateRef('feedbackButton')
-const options=shallowReactive({showGlobal:false,showPlan:true,showPrediction:true,showCandidates:false,showStop:false,showLocal:false,showTrail:true,showCloud:false,showLaser:true,showTerrain:false,
+const options=shallowReactive({showGlobal:false,showPlan:true,showPrediction:true,showCandidates:false,showStop:false,showLocal:false,showTrail:true,showLaser:true,showTerrain:false,
   showModel:false,showHistory:true,showRobot:true,followMap:false})
 function panels(ui,signal){
   document.addEventListener('pointerdown',e=>{
@@ -210,7 +210,7 @@ const phaseMessage=computed(()=>{
   if(playback.replaying)return ''
   if(control.waiting)return '正在确认仿真已停止…'
   if(navigation.value&&stale.value&&!outside.value)return '目标已变化，请重新预览路径。'
-  if(session.live.note&&session.live.phase!=='offline')return session.live.note
+  if(session.live.note)return session.live.note
   if(movable.value)return session.live.down?'已趴下':''
   if(session.pending&&session.live.phase==='offline')return '正在启动本机仿真…'
   if(session.live.phase==='boot')return `正在启动 ROS 2 和 MuJoCo · ${Math.floor(session.live.age||0)} 秒`
@@ -793,7 +793,7 @@ watch(live,(s,last)=>{
   }
 })
 const survey=computed(()=>{
-  const {map,scan,maps,uncertainty,travel,elapsed,phase}=current.value
+  const {map,scan,maps,registrations,travel,elapsed,phase}=current.value
   const ranges=scan?.filter(laserHit)||[]
   const mapping=phase==='mapping'
   const recording=archive.value
@@ -806,13 +806,13 @@ const survey=computed(()=>{
     ['行程',Number.isFinite(travel)?n(travel)+' m':'—'],
     ['占据栅格',map?map.w+' × '+map.h:'—'],
     mapping?['地图更新',maps!=null?maps+' 次':'—']:
-      ['定位 σ',uncertainty!=null?n(uncertainty*100,1)+' cm':'—']
+      ['点云配准',registrations!=null?registrations+' 次':'—']
   ]
 })
 function readings(s){
   return [
     ['speed','线速度 · m/s',n(s.speed)],['spin','角速度 · rad/s',n(s.yaw_rate)],
-    ['travel','行程 · m',n(s.travel)],['sigma','定位 σ · cm',s.uncertainty==null?'—':n(s.uncertainty*100,1)],
+    ['travel','行程 · m',n(s.travel)],['registrations','点云配准 · 次',s.registrations??'—'],
     ['contacts','碰撞接触',s.contacts??'—'],['clock','仿真时间 · s',n(s.t,1)]
   ]
 }
@@ -921,7 +921,6 @@ function joints(s){
             <template v-if="!navigation&&(!capture||!space)">
               <label><input type="checkbox" id="showGlobal" v-model="options.showGlobal">全局代价地图</label>
               <label><input type="checkbox" id="showLocal" v-model="options.showLocal">局部代价地图</label>
-              <label><input type="checkbox" id="showCloud" v-model="options.showCloud">定位不确定性</label>
             </template>
           </div>
           <div id="mapTools" class="mapZoom" role="group" aria-label="地图操作" :hidden="space||!current.map||overview">
@@ -1147,7 +1146,6 @@ function joints(s){
             <label><input type="checkbox" id="showStop" :disabled="!current.stopZone" v-model="options.showStop">碰撞停止区</label>
             <label><input type="checkbox" id="showGlobal" v-model="options.showGlobal">全局代价地图</label>
             <label><input type="checkbox" id="showLocal" v-model="options.showLocal">局部代价地图</label>
-            <label><input type="checkbox" id="showCloud" v-model="options.showCloud">定位不确定性</label>
           </div>
           <div id="navMetrics"></div>
           <NavigationDiagnostics v-if="navigation" :frame="current"/>

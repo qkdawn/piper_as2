@@ -135,7 +135,7 @@ def record(db, item):
         if item.version:
             data["mapId"] = "slam-" + item.version
         if item.mode == "mapping":
-            data["algorithm"] = "SLAM Toolbox"
+            data["algorithm"] = "FAST-LIO2"
         if item.resolution is not None:
             data["params"] = {"resolution": data.pop("resolution")}
     return insert(db, uuid4().hex, title, data)

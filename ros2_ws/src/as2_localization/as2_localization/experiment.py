@@ -1,31 +1,22 @@
-"""Loopback-only synthetic ROS 2 experiment. No command publishers or navigation execution."""
-import argparse
+"""ROS bridge and linked occupancy grid export for FAST-LIO2 missions."""
 import base64
 import hashlib
 import json
 import math
-import os
-from pathlib import Path
-import time
-
 import numpy as np
 import yaml
-import rclpy
 from rclpy.action import ActionClient
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, DurabilityPolicy, qos_profile_sensor_data
-from rclpy.time import Time
-from geometry_msgs.msg import TransformStamped, PoseWithCovarianceStamped
+from geometry_msgs.msg import TransformStamped
 from nav_msgs.msg import Odometry, OccupancyGrid
 from nav2_msgs.action import ComputePathToPose
 from rosgraph_msgs.msg import Clock
 from sensor_msgs.msg import LaserScan
 from tf2_ros import TransformBroadcaster, StaticTransformBroadcaster
-from tf2_msgs.msg import TFMessage
 
-from .fixture import series
 from .messages import planar_messages, laser_message
-from .runtime import FREE_THRESHOLD, isolated_ros, services
+from .runtime import FREE_THRESHOLD
 
 
 def revision(work):
@@ -38,7 +29,7 @@ def publish_result(work, name, data):
     tmp.replace(work / name)
 
 
-def save_map(work, msg, *, cloud_sha=None):
+def save_map(work, msg, *, cloud_sha):
     info = msg.info
     raster = np.array(msg.data).reshape(info.height, info.width)[::-1]
     cells = np.where(raster >= 65, 0, np.where((raster >= 0) & (raster <= 25), 254, 205))
@@ -51,24 +42,21 @@ def save_map(work, msg, *, cloud_sha=None):
     q = info.origin.orientation
     meta = dict(image=name, resolution=info.resolution, origin=[p.x, p.y, 2*math.atan2(q.z, q.w)],
                 negate=0, occupied_thresh=.65, free_thresh=FREE_THRESHOLD, mode="trinary")
-    header = ""
-    if cloud_sha:
-        from .lio_map import TAG
-        header = TAG+cloud_sha+"\n"
+    from .lio_map import TAG
+    header = TAG+cloud_sha+"\n"
     (work/"room.yaml").write_text(header+yaml.safe_dump(meta), encoding="utf8")
-    publish_result(work, "grid.json", dict(id=revision(work), source="FAST-LIO2" if cloud_sha else "slam_toolbox", simulation=True,
+    publish_result(work, "grid.json", dict(id=revision(work), source="FAST-LIO2", simulation=True,
                    origin=meta["origin"], resolution=info.resolution, width=info.width, height=info.height,
                    pixels=base64.b64encode(cells.astype(np.uint8).tobytes()).decode("ascii")))
     return dict(width=info.width, height=info.height, occupied=int((cells==0).sum()))
 
 
 class Trial(Node):
-    def __init__(self, mode, goal, frames=None, *, external_localization=False):
+    def __init__(self, mode):
         super().__init__("offline_adapter")
-        self.goal = goal
+        self.goal = None
         self.mode = mode
         self.mapping = mode == "mapping"
-        self.frames = frames if frames is not None else list(series((0., 0.) if self.mapping else (.4, .2), bins=180))
         self.clock_pub = self.create_publisher(Clock, "/clock", 10)
         self.scan_pub = self.create_publisher(LaserScan, "/scan", qos_profile_sensor_data)
         self.odom_pub = self.create_publisher(Odometry, "/odom", 10)
@@ -80,37 +68,21 @@ class Trial(Node):
         projected.transform.rotation.w = 1.
         self.static.sendTransform(projected)
         self.grid = self.pose = self.sent = self.result = None
-        self.transforms = set()
         self.map_count = 0
         self.pose_count = 0
         self.last_scan = None
-        self.seed_pose = (.42, .25, 0.)
-        self.seeded = False
         if mode != "unmapped":
             qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
             self.create_subscription(OccupancyGrid, "/map", self.map_update, qos)
-            self.create_subscription(TFMessage, "/tf", self.tf_update, 100)
         if mode == "localization":
-            if not external_localization:
-                self.initial = self.create_publisher(PoseWithCovarianceStamped, "/initialpose", 10)
-                self.create_subscription(PoseWithCovarianceStamped, "/amcl_pose", self.localized, 10)
             self.planner = ActionClient(self, ComputePathToPose, "/compute_path_to_pose")
-
-    def localized(self, msg):
-        self.pose = msg.pose
-        self.pose_count += 1
-        self.pose_time = msg.header.stamp.sec + msg.header.stamp.nanosec / 1e9
 
     def map_update(self, msg):
         self.grid = msg
         self.map_count += 1
 
-    def tf_update(self, msg):
-        for t in msg.transforms:
-            self.transforms.add((t.header.frame_id, t.child_frame_id))
-
-    def publish(self, index, stamp):
-        pose, speed, scan = self.frames[index]
+    def publish(self, frame, stamp):
+        pose, speed, scan = frame
         t, msg = planar_messages(stamp, pose, speed)
         self.tf.sendTransform(t)
         if msg is not None:
@@ -119,18 +91,6 @@ class Trial(Node):
         if self.last_scan is not None:
             self.scan_pub.publish(self.last_scan)
         self.last_scan = laser
-        if self.mode == "localization" and not getattr(self, "lio", None) and not self.seeded and self.grid and self.initial.get_subscription_count():
-            seed = PoseWithCovarianceStamped()
-            seed.header.frame_id = "map"
-            seed.header.stamp = stamp
-            seed.pose.pose.position.x, seed.pose.pose.position.y, heading = self.seed_pose
-            seed.pose.pose.orientation.z = math.sin(heading/2)
-            seed.pose.pose.orientation.w = math.cos(heading/2)
-            for i in (0, 7, 35):
-                seed.pose.covariance[i] = .01
-            self.initial.publish(seed)
-            self.seed_time = stamp.sec + stamp.nanosec / 1e9
-            self.seeded = True
 
     def path(self, stamp, tolerance):
         if self.sent is None:
@@ -155,67 +115,3 @@ class Trial(Node):
                     or not math.dist(xy[-1], self.goal[:2]) <= tolerance):
                 raise ValueError("没有可通行路径，请另选目标")
             return path, xy
-
-    def run(self, children, work):
-        for i in range(340):
-            if os.getenv("AS2_DEBUG") and i%40 == 0:
-                print(i, self.pose_count, self.scan_pub.get_subscription_count(), self.transforms, flush=True)
-            if any(p.poll() is not None for p in children):
-                raise RuntimeError("ROS service exited, see runtime logs")
-            stamp = Time(nanoseconds=(i+10)*100_000_000).to_msg()
-            self.clock_pub.publish(Clock(clock=stamp))
-            # Hold a stationary scan during discovery, then repeat the closed measurement loop.
-            index = 0 if i < 35 else (i-35) % len(self.frames)
-            self.publish(index, stamp)
-            deadline = time.monotonic()+.065
-            while time.monotonic() < deadline:
-                rclpy.spin_once(self, timeout_sec=.005)
-            if not self.grid or ("map", "odom") not in self.transforms or i < 78:
-                continue
-            summary = dict(mode=self.mode, simulation=True, scans=i, bins=180, maps=self.map_count,
-                           tf=sorted(self.transforms), odometry="synthetic_landmark_icp")
-            if self.mapping:
-                return dict(summary, **save_map(work, self.grid))
-            if not self.pose or self.pose_count < 4 or not self.planner.server_is_ready():
-                continue
-            if stamp.sec + stamp.nanosec/1e9 - self.pose_time > .65:
-                continue
-            if not all(0 <= self.pose.covariance[i] < .06 for i in (0, 7, 35)):
-                continue
-            preview = self.path(stamp, .3)
-            if preview:
-                _, xy = preview
-                p = self.pose.pose.position
-                publish_result(work, "preview.json", dict(source="nav2_navfn", simulation=True,
-                               id=revision(work), points_m=xy, goal=self.goal, amcl=[p.x,p.y],
-                               pose_updates=self.pose_count))
-                return dict(summary, amcl=[p.x, p.y], pose_updates=self.pose_count,
-                            path_points=len(xy), endpoint=xy[-1])
-        detail = [self.pose.pose.position, list(self.pose.covariance)[::7]] if self.pose else None
-        raise TimeoutError(f"maps={self.map_count}, TF={self.transforms}, poses={self.pose_count}, AMCL={detail}")
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["mapping", "localization"])
-    parser.add_argument("--work", type=Path, required=True)
-    parser.add_argument("--goal", type=float, nargs=3, default=(-2., -1.4, 0.))
-    parser.add_argument("--revision")
-    args = parser.parse_args()
-    if not all(math.isfinite(x) for x in args.goal):
-        raise ValueError("invalid goal")
-    if args.mode == "localization":
-        key = revision(args.work)
-        grid = json.loads((args.work/"grid.json").read_text())
-        if key != grid["id"] or (args.revision and key != args.revision):
-            raise ValueError("map changed, rebuild preview")
-    with isolated_ros():
-        node = Trial(args.mode, args.goal)
-        with services(node, args.work) as children:
-            report = json.dumps(node.run(children, args.work))
-            print(report, flush=True)
-            (args.work / (args.mode+"-report.json")).write_text(report)
-
-
-if __name__ == "__main__":
-    main()

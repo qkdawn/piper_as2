@@ -22,7 +22,7 @@ def stats(frame, target):
     return dict(
         contacts=frame["contacts"],
         travel_m=round(frame["travel"], 3),
-        amcl_samples=frame["amcl"],
+        registrations=frame["registrations"],
         localization_error_m=round(position_error(frame), 4),
         arrival_error_m=round(math.dist(frame["truth"][:2], target[:2]), 4),
         ground_m=round(frame["ground"], 3),
@@ -30,7 +30,7 @@ def stats(frame, target):
 
 
 def validate(key, reuse):
-    """A fresh SLAM + single-goal demonstration, then restart from disk for two stops."""
+    """A fresh FAST-LIO2 + single-goal demonstration, then restart from disk for two stops."""
     runner = MissionRunner()
     watch = None
     start = time.monotonic()
@@ -89,7 +89,7 @@ def validate(key, reuse):
             or survey["scene"] != meta["version"]
             or last["phase"] != "arrived"
             or report["single"]["arrival_error_m"] >= 0.3
-            or not last["amcl"]
+            or not last["localized"] or not last["registrations"]
             or any(f["contacts"] for f in demo["survey"] + demo["frames"])
         ):
             raise RuntimeError("Demonstration failed or map was replaced")
@@ -100,12 +100,12 @@ def validate(key, reuse):
         report.update(
             reload_to_ready_s=round(time.monotonic() - start, 2),
             initial_error_m=round(position_error(ready), 4),
-            initial_amcl=ready["amcl"],
+            initial_registrations=ready["registrations"],
         )
         if (
             ready["sceneVersion"] != meta["version"]
             or not ready["localized"]
-            or not ready["amcl"]
+            or not ready["registrations"]
             or position_error(ready) >= 0.3
             or ready["contacts"]
             or sum(r < 15 for r in ready["scan"]) < 5

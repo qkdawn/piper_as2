@@ -1,4 +1,4 @@
-"""Native Humble message conversion only. No ROS graph, devices or default calibration."""
+"""Native ROS 2 message conversion only. No ROS graph, devices or default calibration."""
 import math
 import numpy as np
 from geometry_msgs.msg import TransformStamped

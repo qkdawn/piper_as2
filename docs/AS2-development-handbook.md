@@ -181,11 +181,11 @@
 1. 在无线预览限流之前采集。核对 [DDS 话题清单](as2-sensors/topics.csv) 中的 `/utlidar/cloud_livox_mid360` 与 `/utlidar/imu_livox_mid360`。话题名不能证明雷达型号。保留原始 CDR、消息头时间和逐点时间，验证连续性、外参、轴向与单位。
 2. 用 [禾赛 FAST-LIO](https://github.com/HesaiTechnology-Spatial-Perception/FAST_LIO_Hesai) 回放。其[里程计发布逻辑](https://github.com/HesaiTechnology-Spatial-Perception/FAST_LIO_Hesai/blob/ROS2/src/laserMapping.cpp#L695-L730)使用 `camera_init → body`，需核对参考点并补足经验证的机身速度。禁止把未填写的速度当作实测静止。
 3. 在校正倾斜和过滤机器人自身点云后，按实测离地高度投影出平面扫描。保留原始三维点云供近场障碍检查。二维切片本身不足以判定台阶、悬空障碍或落差。
-4. 首次建图用 [SLAM Toolbox](https://github.com/SteveMacenski/slam_toolbox/tree/humble)，保存栅格地图及可选位姿图。已有地图模式用 Map Server 和 AMCL，测试跨起点重定位。加载成功后仍需判断定位质量，失败时允许人工给出初始位姿。
+4. 使用 FAST-LIO2 保存点云及关联栅格。重载后通过点云配准验证定位，再向 Nav2 提供地图和变换。人工初值仅用于辅助搜索，仍需通过配准检查。
 
 | 坐标变换 | 唯一发布方 | 核对要点 |
 | --- | --- | --- |
-| `map → odom` | 建图时 SLAM Toolbox，定位时 AMCL | 同时只运行一个发布方 |
+| `map → odom` | 建图起始坐标系与重定位校正 | 同时只运行一个发布方 |
 | `odom → base_footprint` | odom_adapter | 连续水平位姿，定位修正不应令局部运动突跳 |
 | `base_footprint → base_link` | 机身状态适配节点 | 根据有效观测给出高度、横滚和俯仰，避免重复计入偏航 |
 | `base_link → 传感器及机械臂基座` | 机器人模型 | 依实测外参配置。第二臂独立命名，未安装时不发布虚构姿态 |
@@ -776,7 +776,7 @@ AS2 WebRTC → 独立虚拟环境进程 → JSON 状态、前置视频 → Web
 
 一次真实点云 61,358 点，frame_id 为 hesai_lidar，步长 26 字节。x/y/z/intensity 为 float32，ring 为 uint16（该帧 0–127），timestamp 为 float64（477.900188–478.000068 秒）。不由话题名推断硬件或去畸变状态。雷达 IMU 同 frame，角速度和线加速度有值，朝向四元数全零。运动状态的 stamp 为零，姿态有变化、里程计位置和速度有值，站立或趴地时高度、足端与接触相关零值不能用于证明有效，未做运动轨迹真值校验。Jetson 快照为 2025-09-29 08:41:28 UTC，Windows 为 2026-12-12，NTP enabled、未同步，未修改，独立服务器时钟未知。
 
-后续坐标树规划为 `map → odom → base_link → {lidar_link, imu_link, camera_link, piper_base_link}`。先确认 hesai_lidar 的真实轴向、标定与安装外参，核验设备时基、定频性、逐点时间和运动状态速度坐标系。再在隔离环境回放，用 pointcloud_to_laserscan 按实测地面与机身高度裁切，验证 /scan 覆盖与空洞。里程计与 IMU 通过时间和协方差验证后再考虑 robot_localization、slam_toolbox 及 Nav2。未发布 TF，未运行定位、建图或运动控制。
+后续坐标树规划为 `map → odom → base_link → {lidar_link, imu_link, camera_link, piper_base_link}`。先确认 hesai_lidar 的真实轴向、标定与安装外参，核验设备时基、定频性、逐点时间和运动状态速度坐标系。再在隔离环境回放，用 pointcloud_to_laserscan 按实测地面与机身高度裁切，验证 /scan 覆盖与空洞。里程计与 IMU 通过时间和协方差验证后再验证 FAST-LIO2、点云重定位及 Nav2。未发布 TF，未运行定位、建图或运动控制。
 
 
 ---

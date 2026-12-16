@@ -81,7 +81,7 @@ class SceneMap:
 
     @property
     def algorithm(self):
-        return "FAST-LIO2" if CLOUD in self.files else "SLAM Toolbox"
+        return "FAST-LIO2" if CLOUD in self.files else "历史栅格"
 
     @property
     def saved(self):
@@ -107,9 +107,10 @@ def read_version(folder, scene, meta=None, *, pixels=False):
         raise ValueError("地图文件已变化")
     archived_copy = meta is not None
     stamp = int(meta["created"]) if archived_copy else int((folder/"survey.json").stat().st_mtime*1000)
-    label = "FAST-LIO2" if CLOUD in files else "SLAM"
+    label = "FAST-LIO2" if CLOUD in files else "历史栅格"
     name = (meta or {}).get("mapName") or f"{scene['name']} · {label} {digest[:7]}"
-    compatible = (scene.get("version") == survey["scene"] and grid["yaw"] == 0 and grid["mode"] == "trinary")
+    compatible = (CLOUD in files and scene.get("version") == survey["scene"]
+                  and grid["yaw"] == 0 and grid["mode"] == "trinary")
     return SceneMap(digest, name, stamp, scene, survey, files, grid, archived_copy, compatible)
 
 
@@ -193,6 +194,8 @@ def preserve(folder: Path, scene, *, name=None, expected=None):
 
 def activate(folder, item):
     """Only validated local native files can become the Nav2 work set."""
+    if CLOUD not in item.files:
+        raise ValueError("旧栅格缺少定位点云，请使用 FAST-LIO2 重新建图")
     if not item.compatible:
         raise ValueError("地图与场景不兼容")
     if not item.archived:  # Already the current working copy, e.g. launch without prior.
@@ -207,8 +210,4 @@ def activate(folder, item):
             (stage/filename).write_bytes(raw)
         # Replace the survey marker last. Readers only admit complete digest-matched sets.
         for filename in ("room.yaml", "room.pgm", CLOUD, "survey.json"):
-            if filename == CLOUD and CLOUD not in item.files:
-                # The outgoing cloud was archived by preserve() above.
-                (folder/CLOUD).unlink(missing_ok=True)
-            else:
-                (stage/filename).replace(folder/filename)
+            (stage/filename).replace(folder/filename)

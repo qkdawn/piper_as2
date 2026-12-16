@@ -4,23 +4,14 @@ from copy import deepcopy
 import os
 from pathlib import Path
 
-from .as2 import GOAL_XY, GOAL_YAW, RADIUS, CRUISE, SIDESTEP, STOP_RADIUS, TURN
-from .runtime import LYRICAL
+from .as2 import GOAL_YAW, RADIUS, CRUISE, SIDESTEP, STOP_RADIUS, TURN
 
 
-def configure(programs, params, *, use_scan_matching=True, diagnostics=None):
-    if "slam_toolbox" in params:
-        params["slam_toolbox"]["ros__parameters"].update(
-            do_loop_closing=False, use_scan_matching=use_scan_matching, minimum_travel_distance=.07,
-            minimum_time_interval=.07, map_update_interval=.4)
+def configure(programs, params, *, diagnostics=None):
+    if "planner_server" not in params:
         return
     programs.insert(-1, ("nav2_controller", "controller_server"))
     params["lifecycle_manager"]["ros__parameters"]["node_names"].append("controller_server")
-    params["amcl"]["ros__parameters"].update(
-        update_min_a=.025, update_min_d=.03, min_particles=180, max_particles=340,
-        max_beams=90, alpha1=.01, alpha2=.01,
-        alpha3=.01, alpha4=.01, alpha5=.01, transform_tolerance=.5)
-    params["planner_server"]["ros__parameters"]["GridBased"]["tolerance"] = .1
     params["controller_server"] = {"ros__parameters":dict(
         use_sim_time=True, controller_frequency=10., failure_tolerance=.5,
         min_x_velocity_threshold=.001, min_y_velocity_threshold=.001,
@@ -28,20 +19,9 @@ def configure(programs, params, *, use_scan_matching=True, diagnostics=None):
         controller_plugins=["FollowPath"], goal_checker_plugins=["goal_checker"],
         progress_checker=dict(plugin="nav2_controller::SimpleProgressChecker",
                               required_movement_radius=.16, movement_time_allowance=12.),
-        goal_checker=dict(plugin="nav2_controller::SimpleGoalChecker", xy_goal_tolerance=GOAL_XY,
-                          yaw_goal_tolerance=GOAL_YAW, stateful=True),
-        FollowPath=dict(plugin="nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController",
-                        desired_linear_vel=.62, lookahead_dist=.47, use_velocity_scaled_lookahead_dist=False,
-                        transform_tolerance=.5, use_rotate_to_heading=True, rotate_to_heading_angular_vel=1.2,
-                        max_angular_accel=2.4, rotate_to_heading_min_angle=.55,
-                        use_collision_detection=True, max_allowed_time_to_collision_up_to_carrot=.75,
-                        use_cost_regulated_linear_velocity_scaling=True, cost_scaling_dist=.65,
-                        inflation_cost_scaling_factor=4., regulated_linear_scaling_min_speed=.18))}
-    controller = params["controller_server"]["ros__parameters"]
-    if LYRICAL:
-        controller["progress_checker_plugins"] = ["progress_checker"]
-    else:
-        controller["progress_checker_plugin"] = "progress_checker"
+        goal_checker=dict(plugin="nav2_controller::SimpleGoalChecker", xy_goal_tolerance=.045,
+                          yaw_goal_tolerance=GOAL_YAW, stateful=False),
+        progress_checker_plugins=["progress_checker"])}
     obstacle = dict(plugin="nav2_costmap_2d::ObstacleLayer", enabled=True,
                     observation_sources="scan", scan=dict(
                         topic="/scan", data_type="LaserScan", clearing=True, marking=True,
@@ -57,10 +37,9 @@ def configure(programs, params, *, use_scan_matching=True, diagnostics=None):
                  resolution=.05, rolling_window=True, width=5, height=5,
                  plugins=["obstacle_layer", "inflation_layer"], **deepcopy(common))
     params["local_costmap"] = {"local_costmap":{"ros__parameters":local}}
-    if LYRICAL:
-        configure_lyrical(programs, params)
-        if diagnostics is not None:
-            diagnostics.update(parameter_summary(params))
+    configure_lyrical(programs, params)
+    if diagnostics is not None:
+        diagnostics.update(parameter_summary(params))
 
 
 def configure_lyrical(programs, params):
@@ -85,7 +64,7 @@ def configure_lyrical(programs, params):
     decel = [-value for value in accel]
     params["controller_server"]["ros__parameters"]["FollowPath"] = dict(
         plugin="nav2_mppi_controller::MPPIController", motion_model="omni",
-        omni=dict(plugin="mppi::OmniMotionModel"), model_dt=.1, time_steps=24, batch_size=500,
+        omni=dict(plugin="mppi::OmniMotionModel"), model_dt=.1, time_steps=24, batch_size=2000,
         publish_optimal_trajectory=True,
         vx_max=max_speed[0], vx_min=min_speed[0], vy_max=max_speed[1], wz_max=max_speed[2],
         transform_tolerance=.5, ax_max=accel[0], ax_min=decel[0],
@@ -129,12 +108,6 @@ def configure_lyrical(programs, params):
 
 def configure_cloud(params, work, diagnostics):
     import xml.etree.ElementTree as ET
-    ctrl = params["controller_server"]["ros__parameters"]
-    # Increase feasible samples in tight passages. At 500 samples the
-    # controller reached CheckBase even with the centered reference.
-    ctrl["FollowPath"]["batch_size"] = 2000
-    # Keep checking position while aligning yaw, not just on entry.
-    ctrl["goal_checker"].update(xy_goal_tolerance=.045, stateful=False)
     nav = params["bt_navigator"]["ros__parameters"]
     tree = ET.parse(nav["default_nav_to_pose_bt_xml"])
     sequence = tree.find(".//RateController/Sequence")

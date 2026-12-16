@@ -19,7 +19,7 @@ const date=new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'2-digit',day:'
 function details(item){
   const res=item.resolution??(item.mapId===props.version?props.resolution:null)
   const code=item.mapId.slice(0,7)
-  return [item.created&&date.format(item.created),item.algorithm||'SLAM Toolbox',res>0&&+(res*100).toFixed(2)+' cm / 格',
+  return [item.created&&date.format(item.created),item.algorithm||'FAST-LIO2',res>0&&+(res*100).toFixed(2)+' cm / 格',
     !item.name?.endsWith(code)&&code,item.saved===false&&'未保存'].filter(Boolean).join(' · ')
 }
 let revision=0

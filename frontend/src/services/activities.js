@@ -80,7 +80,7 @@ function sample(task,s,source){
     return
   }
   const p=s.pose
-  if(!item.version||s.mapId!==item.version||s.mapFrame!=='map'||!s.amcl||
+  if(!item.version||s.mapId!==item.version||s.mapFrame!=='map'||!s.localized||
     !Number.isFinite(p?.[0])||!Number.isFinite(p?.[1]))return
   item.track??=[]
   const last=item.track.at(-1)

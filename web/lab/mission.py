@@ -126,12 +126,14 @@ class MissionRunner:
     def load(self):
         self.replay_available = self.has_replay()
         self.transition = self.map_meta = None
-        # Scene geometry is for the viewer only. A stored grid is not a live AMCL fix.
+        # Scene geometry is for the viewer only. A stored map does not establish live localization.
         self.frame = dict(phase="offline", note="", truth=[0., 0., 0.], pose=[0., 0., 0.],
                           walls=WALLS if self.scene["id"] == "arena" else [])
         try:
             item = read_version(self.work, self.scene, pixels=True)
-            if item.compatible:
+            if not item.compatible:
+                self.frame["note"] = "地图不支持当前场景定位，请使用 FAST-LIO2 重新建图"
+            else:
                 self.frame.update(id=item.survey["id"], sceneVersion=self.scene["version"], map=item.preview())
                 seed = self.artifact("seed.json")
                 for key in ("scan", "truth", "pose", "ground", "slope", "lidarHeight", "body", "radius"):
@@ -345,7 +347,7 @@ class MissionRunner:
                 raise ValueError("请选择兼容的地图和坐标系")
             item = next(self._versions(d["mapId"]), None)
             if not item:
-                raise ValueError("地图已变化或与当前场景不兼容")
+                raise ValueError("地图已变化或不兼容，请选择 FAST-LIO2 地图或重新建图")
             activate(self.work, item)
             if not self.worker:
                 self.load()

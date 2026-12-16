@@ -46,50 +46,48 @@ def obtain(url, sha, path, fetch):
     check(path, sha)
 
 
-def complete(ros, distro):
-    commands = ("bin/python", "lib/nav2_amcl/amcl", "lib/nav2_map_server/map_server",
+def complete(ros):
+    commands = ("bin/python", "lib/nav2_map_server/map_server",
                 "lib/nav2_planner/planner_server", "lib/nav2_controller/controller_server",
-                "lib/slam_toolbox/async_slam_toolbox_node")
-    if distro == "lyrical":
-        commands += ("lib/nav2_bt_navigator/bt_navigator", "lib/nav2_behaviors/behavior_server",
-                     "lib/nav2_collision_monitor/collision_monitor", "lib/nav2_velocity_smoother/velocity_smoother",
-                     "lib/nav2_route/route_server", "lib/nav2_waypoint_follower/waypoint_follower")
-        if not all((ros/"lib"/name).is_file() for name in (
-                "libmppi_controller.so", "libnav2_smac_planner_lattice.so", "libphoto_at_waypoint.so")):
-            return False
+                "lib/nav2_bt_navigator/bt_navigator", "lib/nav2_behaviors/behavior_server",
+                "lib/nav2_collision_monitor/collision_monitor", "lib/nav2_velocity_smoother/velocity_smoother",
+                "lib/nav2_route/route_server", "lib/nav2_waypoint_follower/waypoint_follower")
+    if not all((ros/"lib"/name).is_file() for name in (
+            "libmppi_controller.so", "libnav2_smac_planner_lattice.so", "libphoto_at_waypoint.so")):
+        return False
     packages = ros/"lib/python3.14/site-packages"
     return (all((ros/name).is_file() and os.access(ros/name, os.X_OK) for name in commands)
             and all((packages/name).is_dir() for name in ("mujoco", "rclpy", "nav2_msgs")))
 
 
-def ready(store, fingerprint, distro):
+def ready(store, fingerprint):
     active = store / "current"
     if not active.is_symlink():
         return False
     prefix = active.resolve()
     return (prefix.parent == store.resolve() and prefix.name.startswith("env-")
             and (prefix/"lock").is_file() and (prefix/"lock").read_text() == fingerprint
-            and complete(prefix/"ros", distro))
+            and complete(prefix/"ros"))
 
 
-def prepare(fetch, distro):
+def prepare(fetch):
     if platform.system() != "Linux" or platform.machine() != "x86_64":
         raise RuntimeError("requires Linux x86_64 (WSL2 Ubuntu)")
     import fcntl
     STORE.mkdir(parents=True, exist_ok=True, mode=0o700)
     with (STORE/"prepare.lock").open("a") as guard:
         fcntl.flock(guard, fcntl.LOCK_EX)
-        lock = HERE / f"{distro}-linux-64.lock"
-        store = STORE if distro == "humble" else STORE/distro
+        lock = HERE / "lyrical-linux-64.lock"
+        store = STORE/"lyrical"
         store.mkdir(exist_ok=True, mode=0o700)
         fingerprint = hashlib.sha256(lock.read_bytes()+WHEEL_SHA.encode()).hexdigest()
-        if ready(store, fingerprint, distro):
-            print(f"Reusing persistent {distro.title()} environment", (store/"current").resolve())
+        if ready(store, fingerprint):
+            print(f"Reusing persistent Lyrical environment", (store/"current").resolve())
             return
-        install(fetch, fingerprint, distro, store, lock)
+        install(fetch, fingerprint, store, lock)
 
 
-def install(fetch, fingerprint, distro, store, lock):
+def install(fetch, fingerprint, store, lock):
     CACHE.mkdir(parents=True, exist_ok=True)
     if fetch and shutil.disk_usage(CACHE).free < 3*2**30:
         raise RuntimeError("need 3 GiB free for downloads and reserve")
@@ -106,7 +104,7 @@ def install(fetch, fingerprint, distro, store, lock):
 
     def archive(line):
         url, sha = line.split("#")
-        if not re.fullmatch(rf"https://conda\.anaconda\.org/(conda-forge|robostack-{distro})/"
+        if not re.fullmatch(r"https://conda\.anaconda\.org/(conda-forge|robostack-lyrical)/"
                             r"(linux-64|noarch)/[A-Za-z0-9._+!-]+\.(conda|tar\.bz2)", url):
             raise ValueError("invalid package URL")
         path = Path("pkgs/https")/url.removeprefix("https://")
@@ -119,7 +117,7 @@ def install(fetch, fingerprint, distro, store, lock):
     with ThreadPoolExecutor(max_workers=5) as pool:
         archives = list(pool.map(archive, lock.read_text().splitlines()[1:]))
     prefix = Path(tempfile.mkdtemp(prefix="env-", dir=store))
-    print(f"Installing persistent {distro.title()} environment", prefix, flush=True)
+    print(f"Installing persistent Lyrical environment", prefix, flush=True)
     link = store / ("."+prefix.name)
     try:
         # Keep cache extraction out of the multi-archive transaction. This
@@ -153,7 +151,7 @@ def install(fetch, fingerprint, distro, store, lock):
         with zipfile.ZipFile(wheel) as whl:
             whl.extractall(prefix/"ros/lib/python3.14/site-packages")
         ros = prefix/"ros"
-        if not complete(ros, distro):
+        if not complete(ros):
             raise RuntimeError("incomplete ROS installation")
         subprocess.run([ros/"bin/python", "-I", "-c",
                         "import rclpy, sensor_msgs, nav2_msgs, tf2_ros, mujoco, numpy, yaml"],
@@ -172,6 +170,6 @@ def install(fetch, fingerprint, distro, store, lock):
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--fetch", action="store_true", help="download missing locked packages")
-    p.add_argument("--lyrical", action="store_true", help="use the independent Nav2 Lyrical environment")
+    p.add_argument("--lyrical", action="store_true", help=argparse.SUPPRESS)
     args = p.parse_args()
-    prepare(args.fetch, "lyrical" if args.lyrical else "humble")
+    prepare(args.fetch)

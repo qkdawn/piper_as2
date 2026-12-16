@@ -82,7 +82,7 @@ function append(frame){
   if(s.mode!==props.mode&&s.batch.length)flush(s)
   s.origin??=time
   duration.value=time-s.origin
-  const {local,global,cloud,map,...snapshot}=frame
+  const {local,global,map,...snapshot}=frame
   snapshot.elapsed=duration.value
   snapshot.event=!s.started?'开始实验':s.mode!==props.mode?'切换模式':
     frame.collision&&!s.collision?'发生碰撞':frame.replans>s.replans?'重新规划':
@@ -100,7 +100,7 @@ function append(frame){
     snapshot.mapId=fingerprint
   }
   if(!physics)emit('sample',snapshot,!s.started)
-  const record=s.full?{...snapshot,local,global,cloud}:snapshot
+  const record=s.full?{...snapshot,local,global}:snapshot
   const bytes=new Blob([JSON.stringify(record)]).size
   if(bytes>7*1024**2){
     s.interrupted=true

@@ -92,7 +92,9 @@ watch([()=>item.id,()=>map.value?.id],async ([,id],_,onCleanup)=>{
           <dt>用时</dt><dd>{{metric(item.duration,'s',1)}}</dd>
           <dt>行程</dt><dd>{{metric(item.travel,'m')}}</dd>
           <dt>{{ scene?'峰值速度':'预演峰值速度' }}</dt><dd>{{metric(item.speedMax,'m/s')}}</dd>
-          <dt title="平面位置两个方向上较大的标准差">最大定位 σ</dt><dd>{{metric(item.uncertaintyMax,'m',3)}}</dd>
+          <template v-if="item.uncertaintyMax!=null">
+            <dt title="平面位置两个方向上较大的标准差">最大定位 σ</dt><dd>{{metric(item.uncertaintyMax,'m',3)}}</dd>
+          </template>
           <dt title="本次任务中出现碰撞接触的仿真步数">碰撞接触步数</dt><dd>{{item.contacts??'不可用'}}</dd>
           <dt>初始计划</dt><dd>{{item.planned?item.planned+' 点':'不可用'}}</dd>
           <dt>轨迹采样</dt><dd>{{item.samples}} 点</dd>

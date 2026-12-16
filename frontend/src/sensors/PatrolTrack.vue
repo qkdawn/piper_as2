@@ -112,7 +112,7 @@ watchEffect(()=>{
         <span v-if="sample?.[0]!=null">{{num(sample[0],'s')}}</span>
         <span>X / Y　{{selected.map(n=>n.toFixed(2)).join(' / ')}} m</span>
         <span v-if="sample">速度　{{num(sample?.[1],'m/s')}}</span>
-        <span v-if="scene&&sample">定位 σ　{{num(sample?.[2],'m')}}</span>
+        <span v-if="scene&&sample?.[2]!=null">定位 σ　{{num(sample?.[2],'m')}}</span>
         <span v-if="scene&&sample">接触步数　{{sample?.[3]??'—'}}</span>
       </figcaption>
     </div>

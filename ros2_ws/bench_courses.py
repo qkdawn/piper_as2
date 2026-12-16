@@ -1,6 +1,5 @@
-"""Physical fixtures for SLAM surveys. Never convert these walls into navigation grids."""
+"""Physical fixtures for FAST-LIO2 surveys. Never convert these walls into navigation grids."""
 from contextlib import redirect_stdout
-from functools import partial
 import hashlib
 import json
 import os
@@ -52,13 +51,11 @@ def survey(course, via=None, fresh=None):
         def advance(self, drive):
             super().advance(drive)
             if self.survey_paused:
-                raise RuntimeError("SLAM survey blocked before map completion")
+                raise RuntimeError("FAST-LIO2 survey blocked before map completion")
 
     from as2_localization.arena_scene import SCENE
     version = course.version if course is not None else SCENE
-    key = version
-    if os.getenv("AS2_MAPPING") == "fastlio":
-        key += "-fastlio128"
+    key = version + "-fastlio128"
     if via:
         key += "-" + hashlib.sha256(json.dumps(via).encode()).hexdigest()[:16]
     folder = fresh or Path.cwd()/"courses"/key
@@ -67,7 +64,7 @@ def survey(course, via=None, fresh=None):
         node = BatchSurvey("rebuild", folder, course)
         if via:
             node.survey = [*via, *via[-2::-1], (0., 0.)]
-        with services(node, folder, partial(configure, use_scan_matching=False)) as children, open(os.devnull, "w") as sink:
+        with services(node, folder, configure) as children, open(os.devnull, "w") as sink:
             with redirect_stdout(sink):
                 node.loop(children, None, True, [])
     if not compatible_map(folder, version, revision(folder)):

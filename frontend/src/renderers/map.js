@@ -164,10 +164,6 @@ export function chart(canvas,ui,options,select,obstacle){
         if(laserHit(s.scan[i]))dot(q,w<500?1.05:1.85,'#45efd3')
       })
     }
-    if(options.showCloud){
-      if(s.uncertainty)dot(pc,s.uncertainty*scale*2,'#b49aff33','#e0c0ff',1.5)
-      for(const xy of s.cloud||[])dot(pixel(xy),1.6,'#f4c3ff')
-    }
     const path=options.showPlan===false?null:s.path?.map(pixel)
     line(path,'#071f4aa6',7);line(path,'#70a6ff',3.5)
     path?.forEach((v,i)=>{if(i%25===0)dot(v,2.2,'#dbeaff')})

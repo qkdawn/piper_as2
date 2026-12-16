@@ -129,7 +129,7 @@ async function save(value){
               <label for="surveyContents">录制内容</label>
               <select id="surveyContents" v-model="full">
                 <option :value="false">激光、位姿和地图</option>
-                <option :value="true">加录代价图和定位粒子</option>
+                <option :value="true">加录代价图</option>
               </select>
             </div>
           </fieldset>

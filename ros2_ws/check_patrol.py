@@ -22,16 +22,12 @@ def prepare_fixture():
     if not (arena / "survey.json").is_file():
         raise RuntimeError("Run --lyrical mission --demo --rebuild first")
     survey = json.loads((arena / "survey.json").read_text())
-    if survey["scene"] != SCENE or survey["id"] != revision(arena):
+    if (survey.get("algorithm") != "FAST-LIO2" or survey["scene"] != SCENE
+            or survey["id"] != revision(arena)):
         raise RuntimeError("Rebuild the Lyrical simulation map for the current arena")
     WORK.mkdir(exist_ok=True)
     (WORK / "result.json").unlink(missing_ok=True)
-    files = ["room.pgm", "room.yaml", "survey.json"]
-    if survey.get("algorithm") == "FAST-LIO2":
-        files.insert(0, "fastlio.pcd")
-    else:
-        (WORK/"fastlio.pcd").unlink(missing_ok=True)
-    for name in files:
+    for name in ("fastlio.pcd", "room.pgm", "room.yaml", "survey.json"):
         shutil.copyfile(arena / name, WORK / name)
 
 

@@ -2,21 +2,21 @@
 
 只在 AS2-ROS2 的本机 Cyclone DDS 回环运行。批量进程独占域 76 和独立工作目录，网页与原有检查继续使用域 75。以仓库根目录为起点，先准备[锁定的 Lyrical 依赖](ros2-offline.md)、室内场 SLAM 地图和需要的[矿井资源](simulation-navigation.md)。批量测试不接入设备或网页控制权。
 
-以下为历史二维对照。Lyrical 新建图默认使用 [FAST-LIO2](fastlio-navigation.md)。复现本文所有历史批次时，显式选择 legacy。
+当前只运行 [FAST-LIO2](fastlio-navigation.md)。旧二维对照批次只供历史查阅，当前参数和通过条件见[最新完整回归](navigation-precision.md)。
 
 ## 复现
 
 ```powershell
-$launch = @('-d','AS2-ROS2','--exec','bash','ros2_ws/run-offline.sh','--lyrical','nav-bench','--mapping','legacy')
-foreach ($v in 'A','B') { wsl.exe @launch --profile $v --seed 42 --repeat 2 T02 T04 }
-wsl.exe @launch --profile C --local-resolution .05 --reason 'Match the historical grid' --seed 42 --repeat 2 T02 T04
-wsl.exe @launch T01 T02 T03 T04 T05 T06 T07 T08 T08-medium T08-narrow T09 T10 T11 T12 T13 T14
+$launch = @('-d','AS2-ROS2','--exec','bash','ros2_ws/run-offline.sh','--lyrical','nav-bench')
+wsl.exe @launch --repeat 2 T02 T04
+wsl.exe @launch --handoff T09 T10
+wsl.exe @launch T01 T02 T03 T04 T05 T06 T07 T08 T08-medium T08-narrow T11 T12 T13 T14
 wsl.exe @launch --round-trip minexplore persephone niosh-sr
 wsl.exe @launch --candidates T03
 wsl.exe @launch --scaling 3 --reason "Test inflation gradient in constrained corridor" --repeat 2 T08-narrow
 ```
 
-每次打印批次目录。结果位于 `.cache/ros-lab/lyrical/bench/runtime/<批次名>`。批次内保存启动选项、Git 版本、依赖锁和源文件摘要、每次启动的 YAML、地图原件与指纹、预览代价图、日志、轨迹和报告。单例异常不会跳过后续用例，存在未通过项时批次退出码为 1。使用 `wsl.exe @launch --restore <批次名>` 在源码及锁摘要一致时重跑选项，输出新批次。需同时核对地图 id，切换地图后不能直接比较。用 `--profile C` 取消候选参数，工作台不会读取实验覆盖。仅固定 AMCL 的 random_seed，MPPI 采样和 WSL 调度仍可能有波动。
+每次打印批次目录。结果位于 `.cache/ros-lab/lyrical/bench/runtime/<批次名>`。批次内保存启动选项、Git 版本、依赖锁和源文件摘要、每次启动的 YAML、地图原件与指纹、预览代价图、日志、轨迹和报告。单例异常不会跳过后续用例，存在未通过项时批次退出码为 1。使用 `wsl.exe @launch --restore <批次名>` 在源码及锁摘要一致时重跑选项，输出新批次。需同时核对地图 id，切换地图后不能直接比较。用 `--profile C` 取消候选参数，工作台不会读取实验覆盖。MPPI 采样和 WSL 调度仍可能有波动。
 
 ```powershell
 .\.venv-dds310\Scripts\python.exe script/benchmarks/nav-report.py <批次名1> <批次名2> --html .cache/nav-comparison.html
@@ -33,20 +33,20 @@ wsl.exe @launch --scaling 3 --reason "Test inflation gradient in constrained cor
 | Smac | DEFAULT 目标朝向 | 随包 5 cm、0.5 m 转弯半径、16 朝向 Omni 示例基元。全局代价图 5 cm，局部图 2 cm，依据见下方窄道对照。自动预览使用第二个 ALL_DIRECTION 插件，定向点保持原角度 |
 | MPPI | diff_drive，vx ∈ [−0.35, 0.5]，vy 上限 0.5，角速率 1.9 | OmniMotionModel，vx 按默认，vy 上限 0.25，角速率 1.4。保留室内仿真上限 |
 | 加速度 | x/y ±3，角加速度 3.5 | x/y ±1.5 m/s²，角加速度 2.5 rad/s²。与平滑器共用数组。旧 ay_min 隐式为 −3。物理响应受惯性和限力影响 |
-| 预测 | 0.05 s × 56，1000 条 | 0.1 s 与 10 Hz 底盘步长同步。保留 24 步、500 条的原 WSL 预算。2.4 s 内最大平移约 1.34 m，位于 5 m 局部窗口内。未证明采样数最优 |
+| 预测 | 0.05 s × 56，1000 条 | 0.1 s 与 10 Hz 底盘步长同步。预测 24 步，每周期 2000 条候选。2.4 s 内最大平移约 1.34 m，位于 5 m 局部窗口内。未证明采样数最优 |
 | 运动方向 | PathAngle 权重 2.2，角阈值 0.785398，PreferForward 权重 5 | 取消 6、0.20、12 的覆盖。三项方向相关评价器的距离阈值由 0.40 恢复 0.50 m，vy_std 从 0.14 恢复 0.20 |
 | 优化器 | temperature 0.3，gamma 0.015，iteration_count 1 | 不覆盖，保留官方滤波、噪声与 cost_power |
 | 障碍物 | 膨胀半径 0.55 m，缩放 10 | 保留 0.86 m 与 4，近壁留出连续梯度。碰撞监控以半径约 0.557 m 的 CheckBase 保护。详见[扫掠测量](as2-envelope.md) |
-| 到站 | SimpleGoalChecker 0.25 m、0.25 rad | 沿用 0.13 m、0.12 rad，按原目标复核定位结果。自动目标不按人工方向评分 |
+| 到站 | SimpleGoalChecker 0.25 m、0.25 rad | 使用 0.045 m、0.12 rad，持续检查位置，按原目标复核定位结果。自动目标不按人工方向评分 |
 | 超时和进度 | 平滑器 20 Hz、1 s | 保留 10 Hz、0.5 s，进度检查 12 s 内移动 0.16 m，支持低速和原地调整。保留 BT 冷启动超时、激光超时、任务心跳与接管保护 |
 
-A 从 f4852b3 加载历史任务、巡检和控制参数，沿用同一个当前仿真底盘与隔离启动器。B 开放全向能力并对齐限幅，保留旧方向权重和采样标准差。C 使用恢复后的参数。历史单点 API 没有空朝向，横向和后方对照都显式指定 0°。对照使用官方 navigate_w_replanning_time.xml，无额外恢复分支。定向补测后用下述行为树保留连续角度。恢复次数取 NavigateToPose 的累计反馈，分站去重。早期批次未启用计时，P50/P95/P99 记为不可用。新批次可用[本地计时插件](mppi-timing.md)测量原版 MPPI 的成功调用。missedRateWarnings 是控制器日志中的频率警告数，不等同于完整超时次数。
+以下为历史对照，当前版本不再加载旧源码。A 从 f4852b3 加载历史任务、巡检和控制参数，沿用同一个当前仿真底盘与隔离启动器。B 开放全向能力并对齐限幅，保留旧方向权重和采样标准差。C 使用恢复后的参数。历史单点 API 没有空朝向，横向和后方对照都显式指定 0°。对照使用官方 navigate_w_replanning_time.xml，无额外恢复分支。定向补测后用下述行为树保留连续角度。恢复次数取 NavigateToPose 的累计反馈，分站去重。早期批次未启用计时，P50/P95/P99 记为不可用。新批次可用[本地计时插件](mppi-timing.md)测量原版 MPPI 的成功调用。missedRateWarnings 是控制器日志中的频率警告数，不等同于完整超时次数。
 
 ## 场景与指标
 
 T01–T05 依次检查前进、横向、斜向、后方目标与原地旋转。T06、T07 是独立直角和连续反向转弯通道。T08 的通道宽 1.60、1.35、1.15 m。T09 放置中央障碍，T10 行进中临时加入再撤走。T11 指定 −90°，T11-angle 补测非基元角。T12 双站两圈。T13 暂停、短距离人工接管、停稳与恢复。T14 目标在障碍物内部，预览拒绝且未移动才符合预期。矿井默认双站约 6 m，往返模式为双站、返回原点、再次双站。
 
-新增场地和矿井从独立 SLAM 扫描生成栅格，按场景版本缓存。已知场地按预置路线采集，测试时 AMCL 只使用里程计、激光和观测地图。室内场直接复制已有地图并校验。旧智利地图首站周围为 205 未知像素，不能按空闲区规划，重建后使用新指纹。旧绕障夹具曾将目标放在距障碍边缘 0.41 m、0.46 m 处，小于规划半径。独立通道将目标放在 4.5 m，障碍中心 2.25 m，保留安全限制。
+新增场地和矿井通过独立 FAST-LIO2 采集生成点云和关联栅格。重载时检查地图指纹和场景。T09、T10 的对称场地使用建图结束后的静止交接。
 
 报告将到站、真值误差、物理接触和进程异常分开记录。外部真值验收沿用 demo 的 0.28 m、0.22 rad 上界，任务目标检查仍使用较严的定位阈值。跟踪 RMSE 取定位点到当时全局折线的最近距离。最小间距是最短有效水平激光回波减规划圆半径。底盘首次物理接触即终止，contacts 计接触物理子步，collisions 计任务是否发生接触。控制频率来自接收时间，包含等待间隔。批次通过率含 T14 的预期拒绝，不能用作未知场景导航成功率。
 
@@ -94,13 +94,9 @@ C-nn2o4oaj 与 C-r2c8a4iy 覆盖 21 次，包括 T11-angle 的两次复测。19 
 ## 局部栅格对照与独立验证
 
 ```powershell
-foreach ($seed in 42,7,89) {
-    foreach ($size in '0.05','0.02') {
-        wsl.exe @launch --local-resolution $size --reason 'Measure near-wall tracking and stop frequency' --seed $seed T08-narrow
-    }
+foreach ($size in '0.05','0.02') {
+    wsl.exe @launch --local-resolution $size --reason 'Measure near-wall tracking and stop frequency' --repeat 3 T08-narrow
 }
-wsl.exe @launch --seed 2026 T08-narrow T08-medium T08 T07 T09 T10 T11-angle T12 T13
-wsl.exe @launch --seed 2026 T01 T02 T03 T04 T05 T06 T11 T14 T08-narrow minexplore persephone niosh-sr persephone-combined niosh-ex
 ```
 
 单变量对照在里程计末步修正前运行。固定同一 SLAM 地图、规划圆、监控停止区、膨胀参数与全局网格。表中偏移为机身中心通过 x ∈ (1.5, 3) m 区段时，真值横向绝对偏移最大值，失败行只统计已行驶部分。
@@ -120,9 +116,9 @@ C-c01v5geu 与其恢复批次 C-cmzcfy75 的地图和规范化配置摘要一致
 ### 落石弯道补扫
 
 ```powershell
-wsl.exe @launch persephone-combined --seed 2026 --destination 14 .65 0
-wsl.exe @launch persephone-combined --seed 2026 --destination 11.7 2.5 0
-wsl.exe @launch persephone-combined --seed 2026 --survey-via 8.5 .4 --survey-via 10 2.25 --survey-via 11.7 2.5 --destination 14 .65 0
+wsl.exe @launch persephone-combined --destination 14 .65 0
+wsl.exe @launch persephone-combined --destination 11.7 2.5 0
+wsl.exe @launch persephone-combined --survey-via 8.5 .4 --survey-via 10 2.25 --survey-via 11.7 2.5 --destination 14 .65 0
 ```
 
 目的地为地图坐标 x、y（米）和偏航（弧度）。可重复指定的采集点仅用于里程计建图往返，独立缓存，遇阻即终止。后续导航只接收目的地。C-u1pkarva 在 361 帧扫描生成的地图上拒绝原目标，目标格为未知，日志报致命代价。C-22bed7rc 在可见区内到站，行驶 12.12 m。根据已有扫描可见范围补扫，采集里程 25.10 m，606 帧。C-hjt_epbm 在新图上自主绕行到原目标，行驶 14.73 m，末帧真值位置误差 11.4 cm，无接触。不向算法提供真值或放行未知格。两版地图不同，不能作为参数优劣对比。

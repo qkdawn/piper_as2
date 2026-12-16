@@ -170,7 +170,7 @@ offlineBrowser({
     // Full-page capture can block software WebGL longer than the motion watchdog.
     await page.screenshot({path:'.cache/console-live.png',fullPage:true})
     const f=await state()
-    console.log('arrival',f.truth,f.travel,f.contacts,f.amcl,f.replans)
+    console.log('arrival',f.truth,f.travel,f.contacts,f.registrations,f.replans)
     assert.ok(f.contacts===0&&Math.hypot(f.truth[0]-5,f.truth[1])<.3&&f.travel>5.2)
     await page.click('#power')
     await phase('offline',25000)

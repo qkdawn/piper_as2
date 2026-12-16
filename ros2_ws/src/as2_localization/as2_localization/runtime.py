@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import time
 
-from .fixture import validate
+from .lio_map import TAG, PCD
 
 LYRICAL = os.getenv("ROS_DISTRO") == "lyrical"
 # Native maps encode unknown cells as 205. Their occupancy of 50/255 must
@@ -18,11 +18,10 @@ FREE_THRESHOLD = .196
 
 
 def map_server_yaml(work):
-    import yaml
-
     path = work / "room.yaml"
-    if not path.exists():
-        raise ValueError("run mapping first")
+    if not (work/PCD).is_file() or not path.read_text(encoding="utf8").startswith(TAG):
+        raise ValueError("A FAST-LIO2 cloud map is required")
+    import yaml
     meta = yaml.safe_load(path.read_text(encoding="utf8"))
     if not isinstance(meta, dict):
         raise ValueError("invalid map metadata")
@@ -36,49 +35,24 @@ def map_server_yaml(work):
 
 
 def settings(mode, work):
-    validate(mode, [("map->odom", "amcl" if mode == "localization" else "slam_toolbox"),
-                    ("odom->base_footprint", "offline_adapter")])
-    common = dict(use_sim_time=True)
     if mode == "mapping":
-        configs = dict(slam_toolbox=dict(**common, mode="mapping", scan_topic="/scan",
-                       odom_frame="odom", map_frame="map", base_frame="base_footprint",
-                       resolution=.05, map_update_interval=.5, transform_timeout=.4,
-                       minimum_time_interval=.05, minimum_travel_distance=.02,
-                       minimum_travel_heading=.02, min_laser_range=.08, max_laser_range=15.,
-                       transform_publish_period=.05, use_map_saver=False,
-                       solver_plugin="solver_plugins::CeresSolver"))
-        programs = [("slam_toolbox", "async_slam_toolbox_node")]
-        if LYRICAL:
-            # Newer slam_toolbox nodes start unconfigured when launched directly.
-            configs["lifecycle_manager"] = dict(**common, autostart=True, bond_timeout=0.,
-                                                node_names=["slam_toolbox"])
-            programs.append(("nav2_lifecycle_manager", "lifecycle_manager"))
-    else:
-        configs = dict(
-            map_server=dict(**common, yaml_filename=str(map_server_yaml(work)), frame_id="map"),
-            amcl=dict(**common, global_frame_id="map", odom_frame_id="odom",
-                      base_frame_id="base_footprint", scan_topic="/scan",
-                      robot_model_type="nav2_amcl::OmniMotionModel", set_initial_pose=False,
-                      update_min_d=.01,
-                      update_min_a=.01, min_particles=400, max_particles=1200,
-                      laser_min_range=.08, laser_max_range=15., transform_tolerance=.3),
-            planner_server=dict(**common, planner_plugins=["GridBased"],
-                                GridBased=dict(plugin=("nav2_navfn_planner::NavfnPlanner" if LYRICAL
-                                                       else "nav2_navfn_planner/NavfnPlanner"),
-                                               tolerance=.25, use_astar=True, allow_unknown=False)),
-            lifecycle_manager=dict(**common, autostart=True, bond_timeout=0.,
-                                   node_names=["map_server", "amcl", "planner_server"]))
-        programs = [("nav2_map_server", "map_server"), ("nav2_amcl", "amcl"),
-                    ("nav2_planner", "planner_server"), ("nav2_lifecycle_manager", "lifecycle_manager")]
+        return [], {}
+    if mode != "localization":
+        raise ValueError("Unsupported navigation mode")
+    common = dict(use_sim_time=True)
+    configs = dict(
+        map_server=dict(**common, yaml_filename=str(map_server_yaml(work)), frame_id="map"),
+        planner_server=dict(**common, planner_plugins=["GridBased"]),
+        lifecycle_manager=dict(**common, autostart=True, bond_timeout=0.,
+                               node_names=["map_server", "planner_server"]))
+    programs = [("nav2_map_server", "map_server"), ("nav2_planner", "planner_server"),
+                ("nav2_lifecycle_manager", "lifecycle_manager")]
     params = {name: {"ros__parameters":value} for name, value in configs.items()}
-    if mode == "localization":
-        costmap = dict(**common, global_frame="map", robot_base_frame="base_footprint",
-                       robot_radius=.15, resolution=.05, track_unknown_space=True,
-                       plugins=["static_layer", "inflation_layer"],
-                       static_layer=dict(plugin="nav2_costmap_2d::StaticLayer",
-                                         map_subscribe_transient_local=True),
-                       inflation_layer=dict(plugin="nav2_costmap_2d::InflationLayer", inflation_radius=.25))
-        params["global_costmap"] = dict(global_costmap={"ros__parameters":costmap})
+    costmap = dict(**common, global_frame="map", robot_base_frame="base_footprint",
+                   resolution=.05, track_unknown_space=True,
+                   static_layer=dict(plugin="nav2_costmap_2d::StaticLayer",
+                                     map_subscribe_transient_local=True))
+    params["global_costmap"] = dict(global_costmap={"ros__parameters":costmap})
     return programs, params
 
 
@@ -168,17 +142,16 @@ def _processes(node, work, configure):
     programs, config = settings(mode, work)
     if configure:
         configure(programs, config)
-    if getattr(node, "lio", None) is not None:
-        from .lio_bridge import configure_lio
-        configure_lio(programs, config)
-        if mode == "localization" and "bt_navigator" in config:
-            from .tracking import configure_cloud
-            configure_cloud(config, work, node.nav_params)
+    from .lio_bridge import configure_lio
+    configure_lio(programs, config)
+    if mode == "localization":
+        from .tracking import configure_cloud
+        configure_cloud(config, work, node.nav_params)
     controller_env = timing_environment(node, config)
     # Linux /tmp on WSL is journalled. Even a small stderr write can stall
     # the control thread during a journal commit. Archive both log streams
     # after shutdown, outside the real-time loop.
-    buffered = controller_env is not None or (node.mode == "localization" and getattr(node, "lio", None))
+    buffered = mode == "localization"
     spool = tempfile.TemporaryDirectory(dir="/dev/shm") if buffered else None
     node.controller_log = (Path(spool.name) if spool else work)/"controller_server.log"
     if spool:
@@ -191,17 +164,16 @@ def _processes(node, work, configure):
             binary = Path(os.environ["CONDA_PREFIX"]) / "lib" / package / exe
             target = node.controller_log if exe == "controller_server" else work/(exe+".log")
             with target.open("w") as log:
-                debug = ["--log-level", "amcl:=debug"] if exe == "amcl" and os.getenv("AS2_DEBUG") else []
                 env = controller_env if exe == "controller_server" else None
                 if exe == "fastlio_mapping":
                     env = dict(os.environ, AS2_REPLAY_ONLY="1")
-                child = subprocess.Popen([str(binary), "--ros-args", "--params-file", str(params), *args, *debug],
+                child = subprocess.Popen([str(binary), "--ros-args", "--params-file", str(params), *args],
                                          stdout=log, stderr=subprocess.STDOUT,
                                          env=env)
                 children.append(child)
                 if exe == "fastlio_mapping" and node.mode == "localization":
                     node.lio.initialize(child)
-                if (getattr(node, "lio", None) and node.mode == "localization"
+                if (mode == "localization"
                         and exe in config["lifecycle_manager"]["ros__parameters"]["node_names"]):
                     wait_for_lifecycle(node, child, exe)
         yield children

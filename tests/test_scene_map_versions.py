@@ -13,7 +13,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"web"))
 from lab.map_archive import activate, preserve, read_version, source, version, versions
 from sensors import scene_maps
-from lab.mission import navigation_map
+from lab.mission import MissionRunner, navigation_map
 
 
 class NativeVersions(unittest.TestCase):
@@ -84,9 +84,23 @@ class NativeVersions(unittest.TestCase):
             with self.assertRaises(ValueError):
                 preserve(current, scene)
             path.write_bytes(raw)
-            activate(current, archived(old))
-            self.assertFalse(path.exists())
-            self.assertEqual(read_version(current, scene).algorithm, "SLAM Toolbox")
+            self.assertFalse(archived(old).compatible)
+            with self.assertRaisesRegex(ValueError, "重新建图"):
+                activate(current, archived(old))
+            self.assertEqual(path.read_bytes(), raw)
+            self.assertEqual(read_version(current, scene).digest, key)
+            preserve(current, scene)
+            path.unlink()
+            save(config)
+            legacy = MissionRunner(current)
+            legacy.scene = scene
+            legacy.load()
+            self.assertIsNone(legacy.snapshot()["mapId"])
+            self.assertIn("重新建图", legacy.snapshot()["note"])
+            self.assertEqual([m["mapId"] for m in legacy.maps()["items"]], [key])
+            meta = next(scene_maps.records([scene], "slam-"+old))[0]
+            self.assertFalse(meta["plannable"])
+            self.assertIn("重新建图", meta["planReason"])
             activate(current, archived(key))
             self.assertEqual(path.read_bytes(), raw)
             meta, _, files = next(scene_maps.records([scene], "slam-"+key))

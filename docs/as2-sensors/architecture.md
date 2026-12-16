@@ -42,4 +42,4 @@ AS2 WebRTC → 独立虚拟环境进程 → JSON 状态、前置视频 → Web
 
 一次真实点云 61,358 点，frame_id 为 hesai_lidar，步长 26 字节。x/y/z/intensity 为 float32，ring 为 uint16（该帧 0–127），timestamp 为 float64（477.900188–478.000068 秒）。不由话题名推断硬件或去畸变状态。雷达 IMU 同 frame，角速度和线加速度有值，朝向四元数全零。运动状态的 stamp 为零，姿态有变化、里程计位置和速度有值，站立或趴地时高度、足端与接触相关零值不能用于证明有效，未做运动轨迹真值校验。Jetson 快照为 2025-09-29 08:41:28 UTC，Windows 为 2026-12-12，NTP enabled、未同步，未修改，独立服务器时钟未知。
 
-后续坐标树规划为 `map → odom → base_link → {lidar_link, imu_link, camera_link, piper_base_link}`。先确认 hesai_lidar 的真实轴向、标定与安装外参，核验设备时基、定频性、逐点时间和运动状态速度坐标系。再在隔离环境回放，用 pointcloud_to_laserscan 按实测地面与机身高度裁切，验证 /scan 覆盖与空洞。里程计与 IMU 通过时间和协方差验证后再考虑 robot_localization、slam_toolbox 及 Nav2。未发布 TF，未运行定位、建图或运动控制。
+后续坐标树规划为 `map → odom → base_link → {lidar_link, imu_link, camera_link, piper_base_link}`。先确认 hesai_lidar 的真实轴向、标定与安装外参，核验设备时基、定频性、逐点时间和运动状态速度坐标系。再在隔离环境回放，用 pointcloud_to_laserscan 按实测地面与机身高度裁切，验证 /scan 覆盖与空洞。里程计与 IMU 通过时间和协方差验证后再验证 FAST-LIO2、点云重定位及 Nav2。未发布 TF，未运行定位、建图或运动控制。

@@ -4,7 +4,7 @@ import {simulationActivity,liveActivity,loadActivities} from '../frontend/src/se
 
 const scene={id:'arena',name:'室内实验场'}
 const seed={phase:'ready',run:'one',scene:scene.id,active:true,frame:1,travel:3,contacts:5,
-  mapId:'1'.repeat(64),mapFrame:'map',amcl:1,pose:[0,0,1],truth:[30,70,0]}
+  mapId:'1'.repeat(64),mapFrame:'map',localized:true,pose:[0,0,1],truth:[30,70,0]}
 
 test('a manual session requires accepted motion, and closing twice writes once',()=>{
   const rows=[]

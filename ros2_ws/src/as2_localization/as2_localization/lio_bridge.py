@@ -25,13 +25,6 @@ MOUNT = HEIGHT/2
 
 
 def configure_lio(programs, config):
-    if "slam_toolbox" in config:
-        programs.clear()
-        config.clear()
-    else:
-        programs.remove(("nav2_amcl", "amcl"))
-        config.pop("amcl")
-        config["lifecycle_manager"]["ros__parameters"]["node_names"].remove("amcl")
     if not BINARY.is_file():
         raise RuntimeError("Build the pinned ROS node with ros2_ws/build-fastlio.sh first")
     params = yaml.safe_load((ROOT/".cache/fast-lio-as2/config/jt128.yaml").read_text())["/**"]
@@ -205,8 +198,6 @@ class FastLio:
         self.matched = self.iteration
         self.node.pose = match
         self.node.pose_count += 1
-        self.node.seeded = True
-        self.node.pose_time = self.node.seed_time = self.last/1e9
 
     def initialize(self, child):
         # No Nav2 lifecycle transitions until map -> odom has a defensible owner.

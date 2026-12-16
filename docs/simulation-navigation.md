@@ -6,7 +6,7 @@
 
 「操作」「实时采集」「导航巡检」共用一个本机仿真实例。场景菜单决定物理环境，地图菜单只列出当前场景兼容的 SLAM 地图。右侧任务面板提供「本地栅格预演」。切页释放手动控制并暂停运动，保留当前实例、位姿、地图和已完成站点。回到导航后检查状态并明确继续。重置场景会重启实例，只有需要回到起始位置时才使用。
 
-「启动仿真」载入物理场景。有兼容地图时按地图版本加载定位器（新图为 FAST-LIO2 + 点云配准，历史栅格为 AMCL），无图时原地待命，仅使用里程计和激光，可直接启用仿真控制。需要校正定位时先暂停并等待停稳，再点「重新定位」。新图重新进行全局点云匹配，旧图按里程计重新初始化 AMCL，保留原任务并等待确认。真机尚未接入此功能。
+「启动仿真」载入物理场景。有兼容地图时加载 FAST-LIO2 点云地图并配准，无图时原地待命，仅使用里程计和激光，可直接启用仿真控制。需要校正定位时先暂停并等待停稳，再点「重新定位」。重新进行全局点云匹配，保留原任务并等待确认。真机尚未接入此功能。
 
 选择「多点巡检」后，在二维地图点选站点或从巡检点中添加，单击让 Smac 选择到站方向，拖动指定朝向。用上下箭头排序，设置 1–8 圈，为路线命名并保存。「预览路径」只规划，执行需要再点击开始。Nav2 每站固定停留 250 ms，下一圈从当前位姿重新规划。人工接管先暂停任务，待新一帧同时确认已暂停和线速度、角速度均接近零才开放遥控。返回任务时需再次确认，保留已完成的站点。
 
@@ -49,7 +49,7 @@ uv pip install --python .venv-sim/Scripts/python.exe --target .cache/sim-scenes/
 
 ### 几何和物理范围
 
-[MuJoCo 碰撞模型](https://mujoco.readthedocs.io/en/stable/computation/index.html#collision-detection)会对整块非凸网格取凸包。导入器从出生点跟踪连续地面，处理交叠地皮，检查坡度和 56 cm 净高，将障碍边界合并为一组矩形碰撞体。三维模型与地面栅格共用以出生点为原点的米制坐标。底盘碰撞和 180 束激光均查询同一组 MuJoCo 几何体，新图由 FAST-LIO2 配准后的观测生成，历史对照使用 SLAM Toolbox。地形真值只供仿真、显示和选取示例路径。
+[MuJoCo 碰撞模型](https://mujoco.readthedocs.io/en/stable/computation/index.html#collision-detection)会对整块非凸网格取凸包。导入器从出生点跟踪连续地面，处理交叠地皮，检查坡度和 56 cm 净高，将障碍边界合并为一组矩形碰撞体。三维模型与地面栅格共用以出生点为原点的米制坐标。底盘碰撞和三维雷达查询同一组 MuJoCo 几何体，地图由 FAST-LIO2 配准后的观测生成。地形真值只供仿真、显示和选取示例路径。
 
 导航采用单层地面的 2.5D 近似。智利、希腊、NIOSH 的边界采样间距分别为 11、5、7 cm，ROS 地图分辨率为 5 cm。机身显示跟随局部坡面，平面速度按坡度投影。激光量程为水平投影距离。窄缝、同一位置的多层巷道、摩擦变化、动态落石和完整三维激光遮挡均超出此模型范围。没有执行 Gazebo 插件。
 
@@ -96,15 +96,15 @@ uv pip install --python .venv-sim/Scripts/python.exe --target .cache/sim-scenes/
 
 本地有同一张地图的实录时，点击「实录回放」播放定位和绕障。含建图段的实录可在进度条左边选「扫描建图」，随后自动切换到定位导航。行程和仿真时钟在定位阶段重新计数。回放无需启动 ROS。
 
-- 点击「3D」查看实验场，拖动旋转，滚轮缩放，双击复位。切回「2D」可看定位、全局路径、MPPI 预测轨迹和已走轨迹。「图层」可单独切换激光、计划路径与实际轨迹。全局和局部代价地图、定位不确定性与运行指标收在「高级设置」。紫色定位圈半径取 AMCL 两个位置轴中较大的标准差的两倍。
+- 点击「3D」查看实验场，拖动旋转，滚轮缩放，双击复位。切回「2D」可看定位、全局路径、MPPI 预测轨迹和已走轨迹。「图层」可单独切换激光、计划路径与实际轨迹。全局和局部代价地图与运行指标收在「高级设置」。
 - 导航中可以暂停，继续时会重新规划。用地图工具栏的方箱在前方空地放置临时障碍，观察激光和路径变化。每次可放一个，过近会被拒绝。无可用路线或控制器中断时会停止跟踪。
 - 点击「结束仿真」退出 ROS 实例。重新采集请到「实时采集」选择手动遥控或自动扫描。旧地图的实录不会叠加到新地图上。重新生成完整实录请使用下方 `--demo --rebuild`，完成后重启控制台。
 
 ## 实际数据链路
 
-1. `arena.py` 创建 10 × 6 m 的室内 MuJoCo 场景。物理步长为 5 ms，每 100 ms 仿真时间用 [mj_multiRay](https://mujoco.readthedocs.io/en/stable/APIreference/APIfunctions.html#mj-multiray) 采集 180 束距离。速度计和陀螺积分得到里程计，ROS 2 发布扫描、里程计、IMU、TF 和仿真时钟。
-2. 详见 [FAST-LIO2 主链路及旧版复现](fastlio-navigation.md)。旧链路显式开始建图后，SLAM Toolbox 根据扫描和里程计生成 5 cm 栅格，保存 PGM 和 YAML。室内开启扫描匹配，矿井长直巷道使用传感器积分里程计配准扫描，避免重复结构导致的错位。当前关闭回环检测，未实现自主探索。墙体与地形真值不输入建图算法。
-3. 交互建图结束后停止建图节点，保留同一底盘、轨迹和时钟。新地图先进行点云全局定位，成功后才启动 Map Server 与 Nav2。旧栅格使用 AMCL。旧版地图在载入时兼容处理未知栅格，不修改原文件和地图指纹。目标不在已知空闲区时请重新选点或补采。二维显示使用 map → odom → base_footprint，三维机身使用 MuJoCo 真值，二者会有小幅差异。
+1. MuJoCo 以 5 ms 步长模拟底盘，每 100 ms 完成一帧带逐点时间的三维扫描，并同步输出 IMU。FAST-LIO2 估计运动，去畸变点云投影成 180 束平面扫描。
+2. [FAST-LIO2 建图](fastlio-navigation.md)保存三维点云及关联的 5 cm 栅格，地形真值不参与建图。
+3. 交互建图结束后停止建图节点，保留同一底盘、轨迹和时钟。新地图先进行点云全局定位，成功后才启动 Map Server 与 Nav2。仅有栅格的历史地图不能导航，需重新采集。目标不在已知空闲区时请重新选点或补采。二维显示使用 map → odom → base_footprint，三维机身使用 MuJoCo 真值，二者会有小幅差异。
 4. 单点预览调用 `ComputePathToPose`。巡检由 [patrol.py](../ros2_ws/src/as2_localization/as2_localization/patrol.py) 将起点和顺序站点写成有向 GeoJSON 路线图，调用 [Route Server](https://github.com/ros-navigation/navigation2/blob/1.5.2/nav2_route/src/route_server.cpp) 的 `SetRouteGraph` 和 `ComputeRoute`。起点编号为 0。使用 Smac State Lattice 的 `ComputePathThroughPoses` 检查剩余路径的可达性。当前站序由操作者指定，没有导入固定矿区路网或自动优化站序。
 5. 单点执行使用 BT Navigator 的 `NavigateToPose`。多点执行由 [Waypoint Follower](https://github.com/ros-navigation/navigation2/blob/1.5.2/nav2_waypoint_follower/src/waypoint_follower.cpp) 按路线逐站调用同一导航行为树，停站任务为 `WaitAtWaypoint`。暂停时先取消当前站导航，等待巡检动作收尾后才允许再次执行。此时日志可能显示停站失败码 603，网页保留已经完成的站点。恢复时通过 `goal_index` 跳过它们。
 6. 行为树按 1 Hz 重规划，Smac 使用随包提供的全向运动基元。MPPI 全向控制器输出 `/cmd_vel_nav`，Velocity Smoother 输出 `/cmd_vel_smoothed`，Collision Monitor 监听激光并输出 `/cmd_vel`。自动导航只使用最后一级速度。任务成功且底盘停稳后显示到达。手动遥操作保留独立的平面仿真控制。
@@ -131,7 +131,7 @@ uv pip install --python .venv-sim/Scripts/python.exe --target .cache/sim-scenes/
 wsl.exe -d AS2-ROS2 --exec python3 ros2_ws/prepare.py --lyrical --fetch
 wsl.exe -d AS2-ROS2 --exec bash ros2_ws/run-offline.sh --lyrical check
 
-# 使用临时目录验证无图启动、原位建图、暂停、切图和旧版未知栅格
+# 使用临时目录验证无图启动、原位建图、暂停、切图与旧栅格拒绝加载
 wsl.exe -d AS2-ROS2 --exec python3 ros2_ws/check_survey.py
 
 # 重新建图并从原点绕障到东侧工位

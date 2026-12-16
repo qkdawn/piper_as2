@@ -589,16 +589,13 @@ https://conda.anaconda.org/robostack-lyrical/linux-64/ros2-rviz-default-plugins-
 https://conda.anaconda.org/robostack-lyrical/linux-64/ros2-nav2-util-1.5.2-np2py314h53a0733_30.conda#187bd5d2d20a0537b77b276b352e47c7119bf148de83d58fb7ae87632172db9d
 https://conda.anaconda.org/robostack-lyrical/linux-64/ros2-nav2-behavior-tree-1.5.2-np2py314h53a0733_30.conda#9f3bda94367ba145f4bdface8217f7ddce0648c6bc2e0f9bf399e979a9700c59
 https://conda.anaconda.org/robostack-lyrical/linux-64/ros2-nav2-costmap-2d-1.5.2-np2py314habcfd04_30.conda#979413c079983969120d2a72153f2759b6d957c22e1807459e9cd51b02dd09b0
-https://conda.anaconda.org/robostack-lyrical/linux-64/ros2-nav2-amcl-1.5.2-np2py314h53a0733_30.conda#57afeda3db3babd2d4259b17467a8113ae64439542e143b26f177714832eee88
 https://conda.anaconda.org/robostack-lyrical/linux-64/ros2-nav2-lifecycle-manager-1.5.2-np2py314h53a0733_30.conda#36a58caf1860372ab4e718409d97fab00bfe58d5df7b5697c1533ea6f6b3b678
 https://conda.anaconda.org/robostack-lyrical/linux-64/ros2-nav2-velocity-smoother-1.5.2-np2py314h53a0733_30.conda#d2b4d9b5c0fda4946921623984bf9a060dabcd566283f508784daaf713a6fc80
 https://conda.anaconda.org/robostack-lyrical/linux-64/ros2-nav2-map-server-1.5.2-np2py314h539d1f9_30.conda#dd3ed57b678560c609ac5998ad7c1b5a0bdd48efca0cc32bd559d097477bc95f
 https://conda.anaconda.org/robostack-lyrical/linux-64/ros2-nav2-core-1.5.2-np2py314h53a0733_30.conda#9a3834c42286f4c548b36838fe864e68f6409d8ac94b7105f818f62f9958c401
 https://conda.anaconda.org/robostack-lyrical/linux-64/ros2-nav2-collision-monitor-1.5.2-np2py314h53a0733_30.conda#9d44b84c9b26bc62a247aab7c9950c768acdaacad437cf05c230e1d7907e5e36
-https://conda.anaconda.org/robostack-lyrical/linux-64/ros-lyrical-nav2-amcl-1.5.2-hb0f4dca_30.conda#4ce6182ca2122719bba39ab1626ece710dde18bd84819b2d4801413e1c55ffe0
 https://conda.anaconda.org/robostack-lyrical/linux-64/ros-lyrical-nav2-lifecycle-manager-1.5.2-hb0f4dca_30.conda#9efadeb8defdac91682765dba05d3769e4e99a30fcd8b63d77a5ddfd898b70f5
 https://conda.anaconda.org/robostack-lyrical/linux-64/ros-lyrical-nav2-velocity-smoother-1.5.2-hb0f4dca_30.conda#b82830b1c75a78696fa7066390da25372f1590196ef7c290a0b151bb6e68b0d1
-https://conda.anaconda.org/robostack-lyrical/linux-64/ros2-slam-toolbox-2.10.0-np2py314h8b0708a_30.conda#e37ab480ec8d2d2ed77bbb5aa38ef24ade9906b2fa84330cff2c69c701f2957f
 https://conda.anaconda.org/robostack-lyrical/linux-64/ros-lyrical-nav2-map-server-1.5.2-hb0f4dca_30.conda#c2b3e601a57054aad00e0d7de1a0f64d26d73fc50035d2824f2a3356ca56e245
 https://conda.anaconda.org/robostack-lyrical/linux-64/ros2-nav2-smac-planner-1.5.2-np2py314h210d0c2_30.conda#6ae0630991ce375a0a8a6bcd5e176bb163de14b793fc05199de60f3dd766898b
 https://conda.anaconda.org/robostack-lyrical/linux-64/ros2-nav2-controller-1.5.2-np2py314h53a0733_30.conda#d49fca4447bf85d3787f22f38691cdb58bd4f90c731305f4301b4f77b59ba4a2
@@ -611,7 +608,6 @@ https://conda.anaconda.org/robostack-lyrical/linux-64/ros2-nav2-mppi-controller-
 https://conda.anaconda.org/robostack-lyrical/linux-64/ros2-nav2-waypoint-follower-1.5.2-np2py314h53a0733_30.conda#df3bf534bb58b9e123742813460ae810320cd5d401784cb2dbb472d669f68d27
 https://conda.anaconda.org/robostack-lyrical/linux-64/ros2-nav2-regulated-pure-pursuit-controller-1.5.2-np2py314h53a0733_30.conda#f6418448455ba68e9450c462a8aed431d06e4420daf122dcccad82211217cb5f
 https://conda.anaconda.org/robostack-lyrical/linux-64/ros-lyrical-nav2-collision-monitor-1.5.2-hb0f4dca_30.conda#105aadd21b516fd3a137251e8188c9b3eb9ee4378a367017f5277a3a3ed3c335
-https://conda.anaconda.org/robostack-lyrical/linux-64/ros-lyrical-slam-toolbox-2.10.0-hb0f4dca_30.conda#ff088b35a3ca2929eed69df6d61beb138f6010119a671b02dccec0540f5bd67a
 https://conda.anaconda.org/robostack-lyrical/linux-64/ros-lyrical-nav2-smac-planner-1.5.2-hb0f4dca_30.conda#7ebce84414ebc555c7d67b812397fb99e425de0196a1456d1cfc9851d92d1028
 https://conda.anaconda.org/robostack-lyrical/linux-64/ros-lyrical-nav2-controller-1.5.2-hb0f4dca_30.conda#968e2d63febc9ebbc62dd25598b47b0bef21b88406d1b463d142f117adc7355a
 https://conda.anaconda.org/robostack-lyrical/linux-64/ros-lyrical-nav2-bt-navigator-1.5.2-hb0f4dca_30.conda#a369e941e65674ce3a5f9df33c480a4eb2109b26829c386fc0b235deda4685a6

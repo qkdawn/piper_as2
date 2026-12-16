@@ -56,9 +56,11 @@ def verify():
     node_tests = sorted((ROOT / "tests").glob("*.test.*js"))
     run("node", "--test", *node_tests)
     if args.ros:
-        for mode in ("check", "build", "cdr", "mapping", "localization"):
+        for mode in ("check", "build", "cdr"):
             run("wsl.exe", "-d", ROS_DISTRO, "--exec", "bash", "ros2_ws/run-offline.sh",
                 mode, *(args.bags if mode == "cdr" else ()))
+        run("wsl.exe", "-d", ROS_DISTRO, "--exec", "bash", "ros2_ws/run-offline.sh",
+            "nav-bench", "T01")
     if args.browser:
         python("webrtc", "script/verify-offline.py", "--dashboard-child", *(["--ros"] if args.ros else []))
     print("Selected offline checks passed.", flush=True)

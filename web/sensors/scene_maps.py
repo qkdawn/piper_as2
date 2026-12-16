@@ -28,7 +28,8 @@ def records(scenes, key=None):
                     params=dict(resolution=res), frames=survey.get("scans"), resolution=res,
                     dimensions=f"{grid['width']*res:g} × {grid['height']*res:g} m",
                     hasGrid=True, hasCloud=cloud, points=survey.get("points"), plannable=item.compatible,
-                    planReason="" if item.compatible else "与当前场景或坐标系不兼容，可导出栅格")
+                    planReason="" if item.compatible else (
+                        "与当前场景或坐标系不兼容，可导出栅格" if cloud else "旧栅格仅供查看和导出，请使用 FAST-LIO2 重新建图"))
         yield meta, dict(grid, version=item.digest), item.files
 
 

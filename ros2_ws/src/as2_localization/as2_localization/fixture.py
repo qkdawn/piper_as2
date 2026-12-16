@@ -29,13 +29,3 @@ def series(offset=(0., 0.), *, bins=360):
         flat, body, velocity = odom.observe(10**9+i*100_000_000, pose)
         scan = project(xyz, body @ mount, **dict(DEFAULT, bins=bins))
         yield flat, velocity, scan
-
-
-def validate(mode, publishers):
-    if mode not in ("mapping", "localization"):
-        raise ValueError("select mapping or localization")
-    expected = {"map->odom": "slam_toolbox" if mode == "mapping" else "amcl",
-                "odom->base_footprint": "offline_adapter"}
-    if len(publishers) != len(expected) or dict(publishers) != expected:
-        raise ValueError("missing or competing transform owner")
-    return expected

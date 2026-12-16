@@ -56,10 +56,18 @@ def check_occupancy(work):
     assert original.count(205) == reloaded.count(255) > 0
 
 
+def check_pose(frame, origin):
+    # Each survey initializes its map at the first stationary scan.
+    x, y, yaw = origin["truth"]
+    dx, dy = frame["truth"][0]-x, frame["truth"][1]-y
+    relative = dx*math.cos(yaw)+dy*math.sin(yaw), dy*math.cos(yaw)-dx*math.sin(yaw)
+    assert frame["registrations"] > 0 and math.dist(frame["pose"][:2], relative) < .2
+
+
 def check(work):
     with mission(work) as (send, until):
         initial = until("unmapped", lambda f: f["frame"] > 42)
-        assert initial["travel"] == initial["speed"] == initial["amcl"] == initial["maps"] == 0
+        assert initial["travel"] == initial["speed"] == initial["registrations"] == initial["maps"] == 0
         assert not initial["localized"] and not initial["autoSurvey"] and "map" not in initial
         assert not (work / "room.yaml").exists() and not (work / "mapping.yaml").exists()
         send("drive", velocity=[.3, 0., 0.], gait="walk", down=False)
@@ -75,7 +83,7 @@ def check(work):
         send("save_map")
         saved = until("ready")
         assert saved["localized"] and math.dist(saved["truth"], stopped["truth"]) < .005
-        assert math.dist(saved["pose"][:2], saved["truth"][:2]) < .2
+        check_pose(saved, mapping)
         assert json.loads((work / "survey.json").read_text())["draft"]
         assert saved["frame"] > mapping["frame"] > moved["frame"]
         send("rebuild")
@@ -87,39 +95,50 @@ def check(work):
         send("save_map")
         result = until("ready")
         assert result["localized"] and result["travel"] > paused["travel"] + .3
-        assert math.dist(result["pose"][:2], result["truth"][:2]) < .2
+        check_pose(result, paused)
 
     check_occupancy(work)
-    # Reproduce the original YAML threshold while keeping a valid map hash.
-    path = work / "room.yaml"
-    old_yaml = path.read_bytes().replace(b"free_thresh: 0.196", b"free_thresh: 0.25")
-    path.write_bytes(old_yaml)
-    manifest = work / "survey.json"
-    legacy = hashlib.sha256(old_yaml + (work / "room.pgm").read_bytes()).hexdigest()
-    assert legacy != result["id"]
-    manifest.write_text(json.dumps(dict(json.loads(manifest.read_text()), id=legacy)))
+    path, cloud, manifest = work/"room.yaml", work/"fastlio.pcd", work/"survey.json"
+    digest = result["id"]
+    info = json.loads(manifest.read_text())
+    assert info["algorithm"] == "FAST-LIO2" and info["id"] == digest
+    assert path.read_text().startswith("# fastlio.pcd sha256="+hashlib.sha256(cloud.read_bytes()).hexdigest()+"\n")
     with mission(work, "--no-prior") as (send, until):
         blank = until("unmapped")
         assert "id" not in blank and blank["tf"] is None and not blank["localized"]
         send("load_map", id="bad")
         until("unmapped", lambda f: f.get("switchRejected") and f["note"])
-        send("load_map", id=legacy)
+        send("load_map", id=digest)
         loaded = until("ready")
-        assert loaded["localized"] and loaded["id"] == legacy and loaded["travel"] == 0
+        assert loaded["localized"] and loaded["id"] == digest and loaded["travel"] == 0
     check_occupancy(work)
-    assert path.read_bytes() == old_yaml
 
     with mission(work) as (send, until):
         loaded = until("ready")
-        assert loaded["id"] == legacy and loaded["travel"] == 0 and loaded["localized"]
+        assert loaded["id"] == digest and loaded["travel"] == 0 and loaded["localized"]
         send("survey")
         until("mapping", lambda f: f["manualMapping"])
     # Closing a new survey without completion must leave the previous files intact.
-    assert json.loads(manifest.read_text())["id"] == legacy
-    manifest.write_text(json.dumps(dict(id=legacy, scene="stale")))
+    assert json.loads(manifest.read_text())["id"] == digest
+    manifest.write_text(json.dumps(dict(info, scene="stale")))
     with mission(work) as (_, until):
         stale = until("unmapped")
         assert not stale["localized"] and "map" not in stale and not stale["autoSurvey"]
+
+    # Even with a valid scene and raster hash, a raster alone is not navigable.
+    raster = work/"raster"
+    raster.mkdir()
+    yaml = path.read_bytes().split(b"\n", 1)[1]
+    pgm = (work/"room.pgm").read_bytes()
+    raster_id = hashlib.sha256(yaml+pgm).hexdigest()
+    (raster/"room.yaml").write_bytes(yaml)
+    (raster/"room.pgm").write_bytes(pgm)
+    (raster/"survey.json").write_text(json.dumps(dict(scene=info["scene"], id=raster_id)))
+    with mission(raster) as (send, until):
+        until("unmapped")
+        send("load_map", id=raster_id)
+        refused = until("unmapped", lambda f: f.get("switchRejected"))
+        assert not refused["localized"] and not refused["registrations"] and "id" not in refused
 
 
 if __name__ == "__main__":
