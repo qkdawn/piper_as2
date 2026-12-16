@@ -1,0 +1,60 @@
+"""Physical fixtures for SLAM surveys. Never convert these walls into navigation grids."""
+from contextlib import redirect_stdout
+from functools import partial
+import hashlib
+import json
+import os
+from pathlib import Path
+
+from as2_localization.experiment import revision
+from as2_localization.runtime import services
+
+WIDTHS = {"T08": 1.6, "T08-medium": 1.35, "T08-narrow": 1.15}
+
+
+class Course:
+    def __init__(self, key):
+        self.key = key
+        self.boxes = [(-1.6, -1.6, 6.6, -1.5), (-1.6, 4., 6.6, 4.1),
+                      (-1.6, -1.6, -1.5, 4.1), (6.5, -1.6, 6.6, 4.1)]
+        if key in ("T09", "T10"):
+            self.boxes.append((-1.5, 1.8, 6.5, 4.))
+            self.survey = [(4.5, 0.)]
+        elif key in WIDTHS:
+            half = WIDTHS[key]/2
+            self.boxes += [(1.5, -1.5, 3., -half), (1.5, half, 3., 4.)]
+            self.survey = [(4.5, 0.)]
+        else:
+            self.boxes += [(-1.5, 1., 1.5, 4.), (3.5, -1.5, 6.5, 1.5)]
+            self.survey = [(2.5, 0.), (2.5, 2.5)]
+            if key == "T07":
+                self.boxes.append((1.5, 3.5, 6.5, 4.))
+                self.survey.append((5., 2.5))
+            else:
+                self.boxes.append((3.5, 1.5, 6.5, 4.))
+        self.version = hashlib.sha256(json.dumps(self.boxes).encode()).hexdigest()
+        self.goal = [*self.survey[-1], None]
+
+    def fits(self, point, half_width):
+        x, y = point
+        return all(x+half_width < a or x-half_width > c or y+half_width < b or y-half_width > d
+                   for a, b, c, d in self.boxes)
+
+    def surface(self, point):
+        return 0., (0., 0.)
+
+
+def survey(course):
+    from as2_localization.mission import Mission, compatible_map
+    from as2_localization.tracking import configure
+
+    folder = Path.cwd()/"courses"/course.version
+    folder.mkdir(parents=True, exist_ok=True)
+    if not compatible_map(folder, course.version):
+        node = Mission("rebuild", folder, course)
+        with services(node, folder, partial(configure, use_scan_matching=False)) as children, open(os.devnull, "w") as sink:
+            with redirect_stdout(sink):
+                node.loop(children, None, True, [])
+    if not compatible_map(folder, course.version, revision(folder)):
+        raise RuntimeError("Incomplete course survey")
+    return folder

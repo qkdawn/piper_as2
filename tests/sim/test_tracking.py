@@ -1,0 +1,52 @@
+"""Exercise the generated Lyrical launch parameters without starting DDS."""
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]/"ros2_ws/src/as2_localization"))
+from as2_localization import tracking
+from as2_localization.as2 import RADIUS, STOP_RADIUS
+
+
+class Tracking(unittest.TestCase):
+    def test_controller_smoother_and_safety_chain(self):
+        with tempfile.TemporaryDirectory() as prefix, patch.dict("os.environ", CONDA_PREFIX=prefix):
+            lattice = Path(prefix)/"share/nav2_smac_planner/sample_primitives/5cm_resolution/0.5m_turning_radius/omni"
+            lattice.mkdir(parents=True)
+            (lattice/"output.json").write_text(json.dumps(dict(lattice_metadata=dict(
+                motion_model="omni", grid_resolution=.05))))
+            params = {k: {"ros__parameters": v} for k, v in {
+                "lifecycle_manager": dict(node_names=[]), "amcl": {},
+                "planner_server": dict(planner_plugins=["GridBased"], GridBased={})}.items()}
+            params["global_costmap"] = {"global_costmap": {"ros__parameters": dict(resolution=.05)}}
+            programs, summary = [("nav2_lifecycle_manager", "lifecycle_manager")], {}
+            with patch.object(tracking, "LYRICAL", True):
+                tracking.configure(programs, params, diagnostics=summary)
+            planner = params["planner_server"]["ros__parameters"]
+            self.assertEqual(planner["FreeHeading"]["goal_heading_mode"], "ALL_DIRECTION")
+            self.assertNotIn("goal_heading_mode", planner["GridBased"])
+            ctrl = params["controller_server"]["ros__parameters"]["FollowPath"]
+            smooth = params["velocity_smoother"]["ros__parameters"]
+            self.assertEqual(ctrl["omni"]["plugin"], "mppi::OmniMotionModel")
+            self.assertGreater(ctrl["vy_max"], 0)
+            self.assertLess(ctrl["vx_min"], 0)
+            self.assertEqual(smooth["max_velocity"], [ctrl["vx_max"], ctrl["vy_max"], ctrl["wz_max"]])
+            self.assertEqual(smooth["min_velocity"], [ctrl["vx_min"], -ctrl["vy_max"], -ctrl["wz_max"]])
+            self.assertEqual(smooth["max_accel"], [ctrl["ax_max"], ctrl["ay_max"], ctrl["az_max"]])
+            self.assertEqual(smooth["max_decel"], [ctrl["ax_min"], ctrl["ay_min"], -ctrl["az_max"]])
+            for key in ("PathAngleCritic", "PreferForwardCritic", "GoalAngleCritic"):
+                self.assertIn(key, ctrl["critics"])
+                self.assertNotIn(key, ctrl)
+            self.assertEqual(summary["ay_min"]["value"], ctrl["ay_min"])
+            for key in ("global_costmap", "local_costmap"):
+                self.assertEqual(params[key][key]["ros__parameters"]["robot_radius"], RADIUS)
+            monitor = params["collision_monitor"]["ros__parameters"]
+            self.assertEqual(monitor["CheckBase"]["radius"], STOP_RADIUS)
+            self.assertEqual(monitor["cmd_vel_in_topic"], "cmd_vel_smoothed")
+            self.assertEqual(monitor["cmd_vel_out_topic"], "cmd_vel")
+            params["local_costmap"]["local_costmap"]["ros__parameters"]["resolution"] = .1
+            with self.assertRaises(ValueError):
+                tracking.configure_lyrical(programs, params)

@@ -5,7 +5,6 @@ from pathlib import Path
 import signal
 import subprocess
 import time
-import yaml
 
 from .fixture import validate
 
@@ -16,6 +15,8 @@ FREE_THRESHOLD = .196
 
 
 def map_server_yaml(work):
+    import yaml
+
     path = work / "room.yaml"
     if not path.exists():
         raise ValueError("run mapping first")
@@ -82,7 +83,7 @@ def require_isolation():
     interfaces = ('<Transport>udp6</Transport><Interfaces><NetworkInterface name="lo"/></Interfaces>'
                   if LYRICAL else "")
     peer = "::1" if LYRICAL else "127.0.0.1"
-    if (os.getenv("ROS_DOMAIN_ID") != "75"
+    if (os.getenv("ROS_DOMAIN_ID") != ("76" if LYRICAL and os.getenv("AS2_NAV_BENCH") == "1" else "75")
             or (not LYRICAL and os.getenv("ROS_LOCALHOST_ONLY") != "1")
             or (LYRICAL and (os.getenv("ROS_AUTOMATIC_DISCOVERY_RANGE") != "SYSTEM_DEFAULT"
                              or os.getenv("ROS_STATIC_PEERS")))
@@ -113,14 +114,18 @@ def services(node, work, configure=None):
             # Only the plant and measured sensors run until an explicit survey or map selection.
             yield ()
         else:
-            with _processes(node.mode, work, configure) as children:
+            with _processes(node, work, configure) as children:
                 yield children
     finally:
         node.destroy_node()
 
 
 @contextmanager
-def _processes(mode, work, configure):
+def _processes(node, work, configure):
+    import yaml
+
+    mode = node.mode
+
     programs, config = settings(mode, work)
     if configure:
         configure(programs, config)
@@ -137,6 +142,21 @@ def _processes(mode, work, configure):
                 children.append(child)
         yield children
     finally:
+        # Stop publishing before the monitor destroys its lifecycle publishers.
+        # Lyrical can otherwise dispatch a queued Twist during on_cleanup().
+        for child, program in zip(children, programs):
+            exe = program[1]
+            if exe == "velocity_smoother" and child.poll() is None:
+                child.send_signal(signal.SIGINT)
+                try:
+                    child.wait(timeout=1.)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    child.wait()
+                try:
+                    drain_monitor(node)
+                except Exception as error:
+                    node.get_logger().warn(f"Monitor shutdown interrupted: {error}")
         for child in children:
             if child.poll() is None:
                 child.send_signal(signal.SIGINT)
@@ -147,3 +167,32 @@ def _processes(mode, work, configure):
             except subprocess.TimeoutExpired:
                 child.kill()
                 child.wait()
+
+
+def drain_monitor(node):
+    """Finish pending simulated-time TF lookups before the monitor's SIGINT cleanup."""
+    import rclpy
+    from lifecycle_msgs.msg import Transition
+    from lifecycle_msgs.srv import ChangeState
+    from rclpy.time import Time
+    from rosgraph_msgs.msg import Clock
+
+    if not rclpy.ok() or not hasattr(node, "stamp"):
+        return
+    client = node.create_client(ChangeState, "/collision_monitor/change_state")
+    try:
+        if not client.wait_for_service(timeout_sec=.3):
+            return
+        request = ChangeState.Request()
+        request.transition.id = Transition.TRANSITION_DEACTIVATE
+        future = client.call_async(request)
+        # The plant loop and velocity source have stopped. Only move the ROS
+        # clock forward until the single-threaded monitor processes the request.
+        now = Time.from_msg(node.stamp).nanoseconds
+        for i in range(1, 21):
+            node.clock_pub.publish(Clock(clock=Time(nanoseconds=now+i*100_000_000).to_msg()))
+            rclpy.spin_until_future_complete(node, future, timeout_sec=.05)
+            if future.done():
+                return
+    finally:
+        node.destroy_client(client)

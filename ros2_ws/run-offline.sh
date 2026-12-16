@@ -14,11 +14,18 @@ if [[ "$1" == --lyrical ]]; then
     store="$store/lyrical"
     lab="$lab/lyrical"
 fi
-# All checkouts share the loopback ROS domain and simulation clock.
+# Keep the benchmark clock and writable state separate from interactive sessions.
+unset AS2_NAV_BENCH
+domain=75
+if [[ "$1" == nav-bench && "$ROS_DISTRO" == lyrical ]]; then
+    domain=76
+    export AS2_NAV_BENCH=1
+    lab="$lab/bench"
+fi
 mkdir -p "$lab"
 mkdir -p -m 700 "$HOME/.local/share/as2-ros"
-exec 9>"$HOME/.local/share/as2-ros/domain-75.lock"
-flock -n 9 || { echo 'AS2 ROS domain 75 is already in use' >&2; exit 3; }
+exec 9>"$HOME/.local/share/as2-ros/domain-$domain.lock"
+flock -n 9 || { echo "AS2 ROS domain $domain is already in use" >&2; exit 3; }
 exec 8>"$lab/runtime.lock"
 flock -n 8 || { echo 'Another isolated run is active' >&2; exit 3; }
 python3 "$root/ros2_ws/prepare.py" "${args[@]}"
@@ -27,7 +34,7 @@ candidate="$(readlink -e "$store/current")"
 prefix="$candidate/ros"
 [[ -x "$prefix/bin/python" ]] || { echo "$ROS_DISTRO prefix unavailable" >&2; exit 2; }
 export HOME="$lab/runtime" TMPDIR="$lab/runtime" ROS_HOME="$lab/runtime/.ros"
-export ROS_LOG_DIR="$ROS_HOME/log" ROS_DOMAIN_ID=75 ROS_LOCALHOST_ONLY=1
+export ROS_LOG_DIR="$ROS_HOME/log" ROS_DOMAIN_ID="$domain" ROS_LOCALHOST_ONLY=1
 export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
 # Humble's RMW selects lo itself. Lyrical needs IPv6 loopback for discovery in WSL.
 interfaces=''
@@ -51,6 +58,11 @@ case "$1" in
         export PYTHONPATH="$root/ros2_ws/src/as2_localization"
         cd "$caller"
         exec python "$root/ros2_ws/check_walk_grid.py" "${@:2}"
+        ;;
+    nav-bench)
+        [[ "$AS2_NAV_BENCH" == 1 ]] || exit 2
+        export PYTHONPATH="$root/ros2_ws/src/as2_localization"
+        exec prlimit --core=1:1 -- python -u "$root/ros2_ws/nav_bench.py" "${@:2}"
         ;;
     check-patrol)
         [[ "$ROS_DISTRO" == lyrical ]] || { echo 'Use --lyrical check-patrol' >&2; exit 2; }
@@ -78,5 +90,5 @@ case "$1" in
     check)
         python -c 'import rclpy, sensor_msgs, nav2_msgs, tf2_ros, mujoco, numpy, yaml; print("ROS dependencies ready")'
         ;;
-    *) echo 'Use check, build, cdr, walk-grid, mission, mapping, localization or --lyrical check-patrol' >&2; exit 2;;
+    *) echo 'Use check, build, cdr, walk-grid, mission, mapping, localization or --lyrical check-patrol/nav-bench' >&2; exit 2;;
 esac
