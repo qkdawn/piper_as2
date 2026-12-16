@@ -6,7 +6,7 @@ import unittest
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]/"script/experiments"))
-from gait_response import DURATION, TWISTS, ground, half_response, load_model, references, simulate
+from gait_response import DURATION, TWISTS, ground, half_response, load_model, references, rubble, simulate
 
 
 class GaitResponse(unittest.TestCase):
@@ -18,6 +18,17 @@ class GaitResponse(unittest.TestCase):
     def test_ground_fingerprint(self):
         self.assertEqual(ground("rough", 42)[1], ground("rough", 42)[1])
         self.assertNotEqual(ground("rough", 42)[1], ground("rough", 43)[1])
+
+    def test_mobile_stone_contact(self):
+        stones = rubble(42)
+        model = load_model(stones=stones)
+        commands = references("trot", model.opt.timestep)["combined"]
+        result = simulate(model, None, np.asarray(commands), TWISTS["combined"])
+        self.assertGreater(result["stoneContactS"], 0.)
+        self.assertGreater(max(result["finalStoneShiftM"]), .01)
+        self.assertEqual(len(result["finalStoneShiftM"]), len(stones))
+        if result["status"] == "nonfoot_contact":
+            self.assertLess(result["impact"]["time"], result["duration"])
 
     def test_lateral_on_free_base(self):
         model = load_model()

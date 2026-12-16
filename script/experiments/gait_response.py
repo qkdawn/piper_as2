@@ -44,7 +44,16 @@ def references(gait, dt):
         ["node", "--input-type=module", "-e", script, json.dumps(args)], cwd=ROOT))
 
 
+def rubble(seed):
+    # Loose angular proxies on both sides of each initial stance, clear of the standing feet.
+    rng = np.random.default_rng(seed)
+    return np.array([(i*x, j*y, rng.uniform(0., math.tau)) for i in (-1, 1) for j in (-1, 1)
+                     for x, y in [(.34, .15), (.41, .15), (.27, .24), (.20, .24), (.11, .15)]])
+
+
 def ground(scene, seed):
+    if scene == "rubble":
+        return None, hashlib.sha256(rubble(seed).tobytes()).hexdigest()
     if scene == "flat":
         return None, "plane"
     if scene == "rough":
@@ -80,6 +89,11 @@ def simulate(model, floor, targets, reference):
     data.qpos[2] = .39 + (floor[0].max() if floor else 0.)
     extent = floor[1]*(len(floor[0])//2) if floor else math.inf
     ground_id = model.geom("floor").id
+    stones = {b for b in range(model.nbody) if model.body(b).name.startswith("stone")}
+    terrain = {ground_id} | {g for g, b in enumerate(model.geom_bodyid) if b in stones}
+    stone_steps = 0
+    impact = None
+    other_jac = np.empty((3, model.nv))
     feet = np.flatnonzero((model.geom_type == mj.mjtGeom.mjGEOM_SPHERE) &
                           np.isclose(model.geom_size[:, 0], .028))
     if len(feet) != 4 or not model.actuator_ctrllimited.all():
@@ -102,16 +116,25 @@ def simulate(model, floor, targets, reference):
         if data.warning.number.any() or not np.isfinite(data.qpos).all():
             raise RuntimeError("MuJoCo integration warning")
         support = set()
+        on_stone = False
         for c in data.contact:
-            if ground_id not in c.geom:
+            if (c.geom1 in terrain) == (c.geom2 in terrain):
                 continue
-            geom = int(c.geom1 if c.geom2 == ground_id else c.geom2)
+            surface, geom = (c.geom1, c.geom2) if c.geom1 in terrain else (c.geom2, c.geom1)
+            on_stone |= surface != ground_id
             if geom not in foot_travel:
                 status = "nonfoot_contact"
+                if impact is None:
+                    impact = dict(body=model.body(model.geom_bodyid[geom]).name,
+                                  surface="floor" if surface == ground_id else model.body(model.geom_bodyid[surface]).name,
+                                  time=i*dt)
             elif geom not in support:
                 support.add(geom)
                 if i >= 0:
                     mj.mj_jac(model, data, jac, None, c.pos, model.geom_bodyid[geom])
+                    if surface != ground_id:
+                        mj.mj_jac(model, data, other_jac, None, c.pos, model.geom_bodyid[surface])
+                        jac -= other_jac
                     tangent = c.frame.reshape(3, 3)[1:] @ (jac @ velocity)
                     foot_travel[geom] += float(np.linalg.norm(tangent)*dt)
         tilt = math.degrees(math.acos(np.clip(1-2*(data.qpos[4]**2+data.qpos[5]**2), -1., 1.)))
@@ -121,6 +144,7 @@ def simulate(model, floor, targets, reference):
             if status != "elapsed" or (i == -1 and len(support) != 4):
                 raise RuntimeError("Unstable initial support")
             continue
+        stone_steps += int(on_stone)
         peak_tilt = max(peak_tilt, tilt)
         support_steps[len(support)] += 1
         saturated += int(np.any(np.abs(data.ctrl) > model.actuator_ctrlrange[:, 1]))
@@ -139,7 +163,9 @@ def simulate(model, floor, targets, reference):
             break
     duration = (i+1)*dt
     velocities = velocities[:i+1]
-    return dict(status=status, duration=duration, meanTwist=velocities.mean(axis=0).tolist(),
+    mj.mj_forward(model, data)
+    shifts = [float(np.linalg.norm(data.body(b).xpos-model.body_pos[b])) for b in sorted(stones)]
+    return dict(impact=impact, stoneContactS=stone_steps*dt, finalStoneShiftM=shifts, status=status, duration=duration, meanTwist=velocities.mean(axis=0).tolist(),
                 halfResponseS=half_response(velocities, reference, dt), maxFootRadiusM=max_foot_radius,
                 peakTiltDeg=peak_tilt, saturationFraction=saturated/(i+1),
                 supportSeconds=(support_steps*dt).tolist(),
@@ -149,7 +175,7 @@ def simulate(model, floor, targets, reference):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--scenes", nargs="+", choices=SCENES, default=SCENES)
+    parser.add_argument("--scenes", nargs="+", choices=[*SCENES, "rubble"], default=SCENES)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--gait", choices=["walk", "trot", "high"], default="trot")
     parser.add_argument("--output", type=Path, default=ROOT/".cache/gait-response")
@@ -158,7 +184,7 @@ def main():
     targets = None
     for key in args.scenes:
         floor, version = ground(key, args.seed)
-        model = load_model(ground=floor)
+        model = load_model(ground=floor, stones=rubble(args.seed) if key == "rubble" else ())
         if targets is None:
             targets = references(args.gait, model.opt.timestep)
         rows = {name: simulate(model, floor, np.asarray(commands), TWISTS[name]) for name, commands in targets.items()}

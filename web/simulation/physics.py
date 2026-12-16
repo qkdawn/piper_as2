@@ -10,7 +10,7 @@ from robot_state import JOINTS
 from .assets import CACHE, MANIFEST, ROOT, REV, verify
 
 
-def load_model(folder=CACHE, *, ground=None):
+def load_model(folder=CACHE, *, ground=None, stones=()):
     verify(folder)
     root = ET.parse(folder / "as2.xml").getroot()
     root.find("compiler").set("meshdir", ".")
@@ -27,12 +27,17 @@ def load_model(folder=CACHE, *, ground=None):
                       size=f"{(w-1)*spacing/2} {(h-1)*spacing/2} {span} 0.1")
         ET.SubElement(root.find("worldbody"),"geom",type="hfield",name="floor",hfield="surface",
                       pos=f"0 0 {bottom}")
+    for index, (x, y, angle) in enumerate(stones):
+        body = ET.SubElement(root.find("worldbody"), "body", name=f"stone{index}",
+                             pos=f"{x} {y} .014", quat=f"{np.cos(angle/2)} 0 0 {np.sin(angle/2)}")
+        ET.SubElement(body, "freejoint")
+        ET.SubElement(body, "geom", type="box", size=".021 .015 .012", density="2600")
     assets = {n: (folder / n).read_bytes() for n in MANIFEST["sha256"] if n.endswith(".STL")}
     model = mj.MjModel.from_xml_string(ET.tostring(root, encoding="unicode"), assets=assets)
     if ground is not None:
         model.hfield_data[:] = ((heights-bottom)/span).ravel()
     rig = json.loads((ROOT / "web/sensors/ui/as2/rig.json").read_text())
-    if rig["revision"] != REV or (model.nu, model.nq, model.nv) != (12, 19, 18):
+    if rig["revision"] != REV or (model.nu, model.nq, model.nv) != (12, 19+7*len(stones), 18+6*len(stones)):
         raise ValueError("模型版本、自由度或电机数量不符")
     for i, name in enumerate(JOINTS):
         joint = model.joint(name)
