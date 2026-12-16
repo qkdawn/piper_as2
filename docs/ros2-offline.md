@@ -71,7 +71,7 @@ wsl.exe -d AS2-ROS2 --exec bash ros2_ws/run-offline.sh --lyrical check-patrol
 
 [巡检检查](../ros2_ws/check_patrol.py)和[网页仿真](simulation-navigation.md)共用任务状态机与 Nav2 参数。检查从原点开始，先验证 Route Server 返回三节点路线且预览时底盘静止，再让 Waypoint Follower 按序执行两站。BT Navigator 调用 Smac State Lattice 和全向 MPPI，速度经过 Velocity Smoother 与 Collision Monitor 后驱动 MuJoCo。两处均显式设置横向速度和加减速范围。
 
-成功后查看 `patrol/result.json`，其中包含路线、入站朝向、到站反馈、漏站数、接触次数、终点误差和三段速度峰值。两站的入站方向均应接近正北。距站点超过 40 cm 时，前向位移占行程的比例至少应为 90%。测试使用随包附带的全向运动基元和到站等待任务，仅验证仿真链路。真机运动基元、避障停止距离和拍照任务需另行验证。
+成功后查看 `patrol/result.json`，其中包含路线、入站朝向、到站反馈、漏站数、接触次数、终点误差和三段速度峰值。自动朝向由 Smac 选择。前进占比仅供比较，验收检查每段速度链有平移响应、无漏站、无接触和终点误差。批量对照使用独立的[回环域 76](navigation-bench.md)。测试使用随包附带的全向运动基元和到站等待任务，仅验证仿真链路。真机运动基元、避障停止距离和拍照任务需另行验证。
 
 ## 可验证的结果
 
