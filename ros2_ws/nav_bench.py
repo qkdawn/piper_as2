@@ -123,7 +123,7 @@ def trial(case, options, work):
                     marks = (started, *node.lio.marks, advanced, time.monotonic())
                     cycles.append([node.iteration, node.phase, started,
                                    *[round((b-a)*1000, 4) for a,b in zip(marks, marks[1:])],
-                                   node.lio.raw_ns, node.lio.last, node.released, node.pacing_ms])
+                                   node.lio.raw_ns, node.lio.last, node.released, node.pacing_ms, *node.lio.pair_ms])
                 if candidates and node.candidates and "candidateSample" not in result:
                     result["candidateSample"] = node.candidates
                 trace.append([node.iteration, node.phase, *node.plant.d.qpos.tolist(),
@@ -211,7 +211,8 @@ def trial(case, options, work):
             result["cadence"] = cadence(log, outputs)
             (work/"cadence.json").write_text(json.dumps(dict(
                 columns=["tick", "phase", "steadyS", "sensorMs", "sendMs", "lioWaitMs", "convertMs",
-                         "registerMs", "projectMs", "publishIncludingPaceMs", "dispatchMs", "rawNs", "frameNs", "releaseS", "paceMs"], cycles=cycles,
+                         "registerMs", "projectMs", "publishIncludingPaceMs", "dispatchMs", "rawNs", "frameNs", "releaseS", "paceMs",
+                         "odomArrivalMs", "cloudArrivalMs"], cycles=cycles,
                 nav=outputs, navColumns=["tick", "steadyS", "rosStampS"])))
         (work/"trace.json").write_text(json.dumps(dict(trace=trace, commands=commands)))
         return result

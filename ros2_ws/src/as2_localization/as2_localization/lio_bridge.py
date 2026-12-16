@@ -14,6 +14,7 @@ from sensor_msgs.msg import PointCloud2, Imu, PointField
 import yaml
 
 from .as2 import HEIGHT
+from .replay_prior import ReplayPrior
 from .geometry import Odometry as Difference, planar, project, transform
 from .lio_map import Survey, load_cloud, RESOLUTION, scan_time_ns
 from .lio_registration import Locator
@@ -61,6 +62,7 @@ class FastLio:
         self.correction = None
         self.matched = 0
         self.matches = 0
+        self.inertial = None
         self.map = Survey() if node.mapping else None
         self.locator = None
         if not node.mapping:
@@ -79,7 +81,7 @@ class FastLio:
     def collect(self, slot, msg):
         key = Time.from_msg(msg.header.stamp).nanoseconds
         if key > self.last:
-            self.pairs.setdefault(key, [None, None])[slot] = msg
+            self.pairs.setdefault(key, [None, None])[slot] = (msg, time.monotonic())
         if len(self.pairs) > 8:
             self.pairs.pop(min(self.pairs))
 
@@ -136,7 +138,8 @@ class FastLio:
             rclpy.spin_once(self.node, timeout_sec=.003)
         received = time.monotonic()
         self.last = max(fresh)
-        odom, cloud = self.pairs[self.last]
+        (odom, odom_at), (cloud, cloud_at) = self.pairs[self.last]
+        self.pair_ms = tuple(round((t-sent)*1000, 4) for t in (odom_at, cloud_at))
         self.pairs.clear()
         self.raw_ns = self.last
         self.last = scan_time_ns(self.raw_ns, sensor.scan["timestamp"][-1])
@@ -157,6 +160,8 @@ class FastLio:
                 self.publish_grid(now)
             self.correction = (0., 0., 0.)
         else:
+            if self.inertial is not None:
+                self.inertial.advance(sensor.imu, self.last)
             self.register(level, flat)
         registered = time.monotonic()
         tilt[2, 3] = MOUNT
@@ -172,7 +177,8 @@ class FastLio:
             return
         prior = xya(planar(*self.correction) @ flat) if self.correction is not None else self.hint
         retry = self.iteration > 1 and not self.matches and prior is None and self.continuity is None
-        match = self.locator.locate(xyz, prior, dense=retry)
+        tie = self.inertial.xy if self.inertial is not None else None
+        match = self.locator.locate(xyz, prior, dense=retry, inertial=tie)
         if self.matches == 0:
             source = "manual" if self.hint is not None else "global"
             if self.continuity is not None:
@@ -186,9 +192,12 @@ class FastLio:
                     match, source = refined, "continuity"
             if match is not None:
                 self.source = source
+                if source == "global":
+                    self.inertial = ReplayPrior(match, self.last)
                 self.continuity = None
         if match is None:
             if self.correction is not None and self.iteration-self.matched > 20:
+                self.inertial = None
                 self.node.pose = None
                 self.correction = None
             return

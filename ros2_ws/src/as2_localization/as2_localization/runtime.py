@@ -10,6 +10,7 @@ import tempfile
 import time
 
 from .lio_map import TAG, PCD
+from .loopback import profiles
 
 LYRICAL = os.getenv("ROS_DISTRO") == "lyrical"
 # Native maps encode unknown cells as 205. Their occupancy of 50/255 must
@@ -57,21 +58,12 @@ def settings(mode, work):
 
 
 def require_isolation():
-    interfaces = ('<Transport>udp6</Transport><Interfaces><NetworkInterface name="lo"/></Interfaces>'
-                  if LYRICAL else "")
-    peer = "::1" if LYRICAL else "127.0.0.1"
-    replay = ('<Internal><HeartbeatInterval minsched="5 ms" max="10 ms">10 ms</HeartbeatInterval></Internal>'
-              if LYRICAL else "")
-    prefix = (f'<CycloneDDS><Domain><General>{interfaces}<AllowMulticast>false</AllowMulticast></General>'
-              f'<Discovery><ParticipantIndex>auto</ParticipantIndex><Peers><Peer Address="{peer}"/>'
-              '</Peers></Discovery>')
     if (os.getenv("ROS_DOMAIN_ID") != ("76" if LYRICAL and os.getenv("AS2_NAV_BENCH") == "1" else "75")
             or (not LYRICAL and os.getenv("ROS_LOCALHOST_ONLY") != "1")
             or (LYRICAL and (os.getenv("ROS_AUTOMATIC_DISCOVERY_RANGE") != "SYSTEM_DEFAULT"
                              or os.getenv("ROS_STATIC_PEERS")))
             or os.getenv("RMW_IMPLEMENTATION") != "rmw_cyclonedds_cpp"
-            or os.getenv("CYCLONEDDS_URI") not in
-            (prefix+"</Domain></CycloneDDS>", prefix+replay+"</Domain></CycloneDDS>")):
+            or os.getenv("CYCLONEDDS_URI") not in profiles(LYRICAL)):
         raise RuntimeError("requires isolated loopback configuration")
 
 
@@ -167,6 +159,9 @@ def _processes(node, work, configure):
                 env = controller_env if exe == "controller_server" else None
                 if exe == "fastlio_mapping":
                     env = dict(os.environ, AS2_REPLAY_ONLY="1")
+                elif LYRICAL and getattr(node, "lio", None):
+                    # Leave Nav2 discovery and service traffic on standard fragments.
+                    env = dict(env or os.environ, CYCLONEDDS_URI=profiles(True)[0])
                 child = subprocess.Popen([str(binary), "--ros-args", "--params-file", str(params), *args],
                                          stdout=log, stderr=subprocess.STDOUT,
                                          env=env)

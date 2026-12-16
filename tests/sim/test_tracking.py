@@ -71,7 +71,7 @@ class Tracking(unittest.TestCase):
             self.assertEqual(steps[3].get("path"), active.find(".//FollowPath").get("path"))
             self.assertEqual(steps[3].get("consider_unknown_as_obstacle"), "true")
             self.assertEqual(ctrl["batch_size"], 2000)
-            self.assertEqual(summary["xy_goal_tolerance"]["value"], .045)
+            self.assertEqual(summary["xy_goal_tolerance"]["value"], .032)
             self.assertFalse(params["controller_server"]["ros__parameters"]["goal_checker"]["stateful"])
             self.assertEqual(monitor["CheckBase"]["radius"], STOP_RADIUS)
             self.assertEqual(summary["controller_frequency"]["value"], 10.)

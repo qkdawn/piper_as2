@@ -8,11 +8,14 @@ src="$(mktemp -d)"
 trap 'rm -rf -- "$src"' EXIT
 git -C "$repo" archive "$rev" src include | tar -xC "$src"
 git -C "$repo/include/ikd-Tree" archive "$tree" | tar -xC "$src/include/ikd-Tree"
-# Match onboard/build-lio.sh for isolated replay. Never modify the source checkout.
+# Keep replay QoS. Drain the input queue every millisecond in isolated
+# replay only. Measurement times and the non-replay 10 ms timer are unchanged.
 sed -i -e '/sub_pcl_pc_ = this->create_subscription/i\        const bool replay_only = std::getenv("AS2_REPLAY_ONLY") != nullptr;' \
     -e 's/rclcpp::SensorDataQoS(), standard_pcl_cbk/(replay_only ? rclcpp::QoS(5).reliable() : rclcpp::SensorDataQoS()), standard_pcl_cbk/' \
     -e 's/rclcpp::SensorDataQoS(), imu_cbk/(replay_only ? rclcpp::QoS(256).reliable() : rclcpp::SensorDataQoS()), imu_cbk/' \
+    -e 's/static_cast<int64_t>(1000.0 \/ 100.0)/replay_only ? 1 : 10/' \
     "$src/src/laserMapping.cpp"
+grep -q 'period_ms = std::chrono::milliseconds(replay_only ? 1 : 10)' "$src/src/laserMapping.cpp"
 grep -q 'QoS(256).reliable' "$src/src/laserMapping.cpp"
 grep -q 'QoS(5).reliable' "$src/src/laserMapping.cpp"
 

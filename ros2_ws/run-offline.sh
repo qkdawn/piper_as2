@@ -17,6 +17,12 @@ if [[ "$1" == nav-bench ]]; then
 fi
 mkdir -p "$lab"
 mkdir -p -m 700 "$HOME/.local/share/as2-ros"
+# Domain separation prevents DDS cross-talk, not CPU and I/O contention.
+# Benchmark runs also need exclusive access to the simulator host.
+if [[ "$domain" == 76 ]]; then
+    exec 7>"$HOME/.local/share/as2-ros/domain-75.lock"
+    flock -n 7 || { echo "Stop the interactive simulation before benchmarking" >&2; exit 3; }
+fi
 exec 9>"$HOME/.local/share/as2-ros/domain-$domain.lock"
 flock -n 9 || { echo "AS2 ROS domain $domain is already in use" >&2; exit 3; }
 exec 8>"$lab/runtime.lock"
@@ -31,15 +37,8 @@ export ROS_LOG_DIR="$ROS_HOME/log" ROS_DOMAIN_ID="$domain"
 export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
 unset ROS_LOCALHOST_ONLY ROS_STATIC_PEERS
 export ROS_AUTOMATIC_DISCOVERY_RANGE=SYSTEM_DEFAULT
-interfaces='<Transport>udp6</Transport><Interfaces><NetworkInterface name="lo"/></Interfaces>'
-peer=::1
-replay=''
-if [[ "$1" == mission || "$1" == nav-bench || "$1" == check-patrol || "$1" == check-manipulation ]]; then
-    # A reliable JT128 scan exceeds the loopback socket buffer. Retry a
-    # missing fragment within this scan instead of after the next 100 ms tick.
-    replay='<Internal><HeartbeatInterval minsched="5 ms" max="10 ms">10 ms</HeartbeatInterval></Internal>'
-fi
-export CYCLONEDDS_URI='<CycloneDDS><Domain><General>'"$interfaces"'<AllowMulticast>false</AllowMulticast></General><Discovery><ParticipantIndex>auto</ParticipantIndex><Peers><Peer Address="'"$peer"'"/></Peers></Discovery>'"$replay"'</Domain></CycloneDDS>'
+CYCLONEDDS_URI="$(python3 "$root/ros2_ws/src/as2_localization/as2_localization/loopback.py" "$1")"
+export CYCLONEDDS_URI
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1
 export MAMBA_ROOT_PREFIX="$lab/flat"
 mkdir -p "$ROS_LOG_DIR"

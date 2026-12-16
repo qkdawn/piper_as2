@@ -7,6 +7,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]/"ros2_ws/src/as2_localization"))
 from as2_localization.lio_registration import Locator
+from as2_localization.replay_prior import ReplayPrior
 
 
 def local(points, pose):
@@ -105,12 +106,36 @@ class Registration(unittest.TestCase):
         np.testing.assert_allclose(loc.locate(local(points, pose)), pose, atol=.03)
         self.assertIsNone(Locator(np.vstack([points, points + [12, 0, 0]])).locate(local(points, pose)))
 
+    def test_replay_prior(self):
+        imu = np.zeros((21, 7))
+        imu[:, 0] = np.arange(21)*.005
+        imu[:, 4] = 1.065
+        prior = ReplayPrior((1., 2., np.pi/2), 0)
+        prior.advance(imu, 100000000)
+        np.testing.assert_allclose(prior.xy, (1., 2.00525))
+        prior.advance(imu, 300000000)
+        self.assertIsNone(prior.xy)
+        prior = ReplayPrior((0., 0., 0.), 0)
+        for i in range(251):
+            prior.advance(imu, (i+1)*100000000)
+        self.assertIsNone(prior.xy)
+
+    def test_bad_inertial_hint_cannot_override_map(self):
+        loc = Locator(self.points)
+        estimate = loc.locate(self.scan, self.pose)
+        for offset in (.1, .8):
+            hint = np.array(self.pose[:2]) + (offset, 0.)
+            self.assertEqual(loc.locate(self.scan, self.pose, inertial=hint), estimate)
+        alias = Locator(np.vstack([self.points, self.points + [12, 0, 0]]))
+        self.assertIsNone(alias.locate(self.scan, inertial=np.array(self.pose[:2])))
+
     def test_corridor(self):
         points = np.array([[x, y, .2] for x in np.arange(-8, 8, .08) for y in (-1., 1.)])
         scan = local(points[100:300], (.2, .0, -.25))
         loc = Locator(points)
         self.assertIsNone(loc.locate(scan))
         self.assertIsNone(loc.locate(scan, (.2, 0., -.25)))
+        self.assertIsNone(loc.locate(scan, (.2, 0., -.25), inertial=np.array([.23, 0.])))
 
 
 if __name__ == "__main__":

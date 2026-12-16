@@ -10,6 +10,7 @@ WALLS = [(-3.1, -3.2, 7.1, -3.), (-3.1, 3., 7.1, 3.2),
          (-2.4, 1.18, -1.04, 1.92), (-2.35, -2.42, -1.65, -1.08),
          (5.85, 1.02, 7., 1.62), (5.93, -2.14, 7., -1.28)]
 STEP = .005
+SLIDE_GAIN = 260
 
 
 def boxes(walls):
@@ -37,8 +38,8 @@ def scene(terrain=None, *, sweep=True):
         </body>
       </worldbody>
       <actuator>
-        <velocity joint="x" kv="260" forcerange="-60 60"/>
-        <velocity joint="y" kv="260" forcerange="-60 60"/>
+        <velocity joint="x" kv="{SLIDE_GAIN}" forcerange="-60 60"/>
+        <velocity joint="y" kv="{SLIDE_GAIN}" forcerange="-60 60"/>
         <velocity joint="yaw" kv="35" forcerange="-14 14"/>
       </actuator>
       <sensor><velocimeter site="imu"/><gyro site="imu"/><accelerometer site="imu"/></sensor>

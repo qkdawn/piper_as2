@@ -19,7 +19,7 @@ def configure(programs, params, *, diagnostics=None):
         controller_plugins=["FollowPath"], goal_checker_plugins=["goal_checker"],
         progress_checker=dict(plugin="nav2_controller::SimpleProgressChecker",
                               required_movement_radius=.16, movement_time_allowance=12.),
-        goal_checker=dict(plugin="nav2_controller::SimpleGoalChecker", xy_goal_tolerance=.045,
+        goal_checker=dict(plugin="nav2_controller::SimpleGoalChecker", xy_goal_tolerance=.032,
                           yaw_goal_tolerance=GOAL_YAW, stateful=False),
         progress_checker_plugins=["progress_checker"])}
     obstacle = dict(plugin="nav2_costmap_2d::ObstacleLayer", enabled=True,
@@ -69,6 +69,7 @@ def configure_lyrical(programs, params):
         vx_max=max_speed[0], vx_min=min_speed[0], vy_max=max_speed[1], wz_max=max_speed[2],
         transform_tolerance=.5, ax_max=accel[0], ax_min=decel[0],
         ay_max=accel[1], ay_min=decel[1], az_max=accel[2],
+        GoalCritic=dict(cost_weight=10.),
         critics=["ConstraintCritic", "CostCritic", "GoalCritic", "GoalAngleCritic",
                  "PathAlignCritic", "PathFollowCritic", "PathAngleCritic", "PreferForwardCritic"])
 

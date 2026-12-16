@@ -137,7 +137,7 @@ class Locator:
         patches = patches[counts >= 2]
         return len(patches) >= 10 and np.linalg.eigvalsh(np.cov(patches.T))[0] > 4.
 
-    def locate(self, scan_xyz, prior=None, *, dense=False):
+    def locate(self, scan_xyz, prior=None, *, dense=False, inertial=None):
         scan = _thin(scan_xyz, self.min_z)
         if min(len(scan), len(self.points)) < 30:
             return None
@@ -168,19 +168,40 @@ class Locator:
         # reports excellent residuals. Probe translations along the principal axis.
         _, axes = np.linalg.eigh(np.cov(scan[:, :2].T))
         rotation = _rotation(best[2])
-        shift = .32 * axes[:, -1] @ rotation
+        axis = axes[:, -1] @ rotation
+        shift = .32 * axis
         # Angular sampling overrepresents nearby, repetitive walls. Approximate
         # the area per beam with range squared for both sides of the test.
         weights = np.square(scan[:, :2]).sum(axis=1)
         if not weights.any():
             return None
+        rotated = scan[:, :2] @ rotation
         probe = scan.copy()
-        probe[:, :2] = scan[:, :2] @ rotation + best[:2]
-        _, residual = self._nearest(probe)
-        baseline = np.average(np.maximum(0, 1-residual/.16**2), weights=weights)
-        for delta in (shift, -shift):
-            probe[:, :2] = scan[:, :2] @ rotation + best[:2] + delta
-            _, d2 = self._nearest(probe)
-            if np.average(np.maximum(0, 1-d2/.16**2), weights=weights) > baseline-.06:
-                return None
+
+        def residual(xy):
+            probe[:, :2] = rotated + xy
+            return self._nearest(probe)[1]
+
+        def distinct_peak(xy, d2):
+            def quality(distances):
+                return np.average(np.maximum(0, 1-distances/.16**2), weights=weights)
+
+            threshold = quality(d2)-.06
+            return all(quality(residual(xy+delta)) <= threshold for delta in (shift, -shift))
+
+        if not distinct_peak(best[:2], residual(best[:2])):
+            return None
+        if inertial is not None and prior is not None:
+            # Break only local ties along the corridor. Neither global
+            # ambiguity nor a failed map match may be rescued by the IMU.
+            offset = (inertial - best[:2]) @ axis
+            if .005 < abs(offset) < .13:
+                xy = np.asarray(best[:2]) + offset*axis
+                candidate = (*map(float, xy), best[2])
+                d2 = residual(xy)
+                quality = np.maximum(0, 1-d2/.16**2).mean()
+                if (not _distinct(candidate, prior, .35, .15)
+                        and (d2 < .14**2).mean() >= .68
+                        and quality >= max(.55, score-.018) and distinct_peak(xy, d2)):
+                    return candidate
         return best
