@@ -32,12 +32,14 @@ class Locator:
     def __init__(self, map_xyz, *, min_z=-.16):
         self.min_z = min_z
         self.points = _thin(map_xyz, min_z)
-        self.index = (flann_Index(self.points, dict(algorithm=1, trees=2))
+        # FLANN KDTreeSingle (4) is deterministic. Random forests changed
+        # marginal global rankings depending on previous trials in a batch.
+        self.index = (flann_Index(self.points, dict(algorithm=4, leaf_max_size=12))
                       if flann_Index and len(self.points) >= 30 else None)
 
     def _nearest(self, query):
         if self.index is not None:
-            idx, d2 = self.index.knnSearch(query, 1, params=dict(checks=32))
+            idx, d2 = self.index.knnSearch(query, 1, params=dict(checks=-1))
             return self.points[idx[:, 0]], d2[:, 0]
         # Bound temporary memory for the dependency-free offline tests.
         idx = []
@@ -121,7 +123,16 @@ class Locator:
         support = held[(good < .08**2) & (other > .32**2), :2]
         opposing = held[(other < .08**2) & (good > .32**2), :2]
         if len(support) < 24 or len(opposing) > len(support)*.05:
-            return False
+            # A distant bend may only shift each return by a few cm. Require
+            # the full score margin on withheld surface area, independently
+            # supported across patches and with very little contrary evidence.
+            delta = np.maximum(0, 1-good/.16**2) - np.maximum(0, 1-other/.16**2)
+            weights = np.square(held[:, :2]).sum(axis=1)
+            if not weights.any() or np.average(delta, weights=weights) < .06:
+                return False
+            support = held[delta > .2, :2]
+            if len(support) < 48 or np.count_nonzero(delta < -.2) > len(support)*.05:
+                return False
         patches, counts = np.unique(np.floor(support/.35), axis=0, return_counts=True)
         patches = patches[counts >= 2]
         return len(patches) >= 10 and np.linalg.eigvalsh(np.cov(patches.T))[0] > 4.

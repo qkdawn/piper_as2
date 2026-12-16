@@ -69,6 +69,28 @@ class Registration(unittest.TestCase):
             self.assertIsNotNone(guess)
             np.testing.assert_allclose(guess, pose, atol=.05)
 
+    def test_index_order_and_distances(self):
+        # A repeated map must yield the same nearest-neighbour scores even
+        # when other maps have been indexed in the meantime.
+        query = np.ascontiguousarray(self.points[::3] + .06, dtype=np.float32)
+        reference = Locator(self.points)
+        _, d = reference._nearest(query)
+        exact = np.square(query[:, None] - reference.points).sum(axis=2).min(axis=1)
+        np.testing.assert_allclose(d, exact, atol=1e-7)
+        Locator(self.points[::-1]*2)
+        np.testing.assert_array_equal(d, Locator(self.points)._nearest(query)[1])
+
+    def test_surface_evidence_must_be_distributed(self):
+        # A competing copy is displaced in height by less than the inlier
+        # radius. Only distributed evidence can disambiguate the copies.
+        held = np.array([[x, y, z] for x in range(5) for y in range(5)
+                         for z in (0., .4, .8)], dtype=np.float32)
+        loc = Locator(np.vstack([held, held + [12., 0., .1]]))
+        self.assertTrue(loc._confirm(held, (0., 0., 0.), (12., 0., 0.)))
+        self.assertFalse(loc._confirm(held, (12., 0., 0.), (0., 0., 0.)))
+        cluster = np.repeat(held[:3], 20, axis=0)
+        self.assertFalse(loc._confirm(cluster, (0., 0., 0.), (12., 0., 0.)))
+
     def test_distributed_disambiguation(self):
         shared = self.rng.uniform([0, 0, 0], [6, 4, .3], size=(1500, 3))
         markers = np.array([[x, y, z] for x in (.5, 2., 4., 5.5) for y in (.3, 2., 3.7)
