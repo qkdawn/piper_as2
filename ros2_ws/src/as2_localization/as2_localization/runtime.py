@@ -4,6 +4,7 @@ import hashlib
 import os
 from pathlib import Path
 import signal
+import shutil
 import subprocess
 import tempfile
 import time
@@ -171,9 +172,14 @@ def _processes(node, work, configure):
         from .lio_bridge import configure_lio
         configure_lio(programs, config)
     controller_env = timing_environment(node, config)
-    # Keep synchronous MPPI stderr writes off the Windows filesystem.
-    spool = tempfile.TemporaryDirectory(dir="/tmp") if controller_env else None
+    # Linux /tmp on WSL is journalled. Even a small stderr write can stall
+    # the control thread during a journal commit. Archive both log streams
+    # after shutdown, outside the real-time loop.
+    buffered = controller_env is not None or (node.mode == "localization" and getattr(node, "lio", None))
+    spool = tempfile.TemporaryDirectory(dir="/dev/shm") if buffered else None
     node.controller_log = (Path(spool.name) if spool else work)/"controller_server.log"
+    if spool:
+        controller_env = dict(controller_env or os.environ, ROS_LOG_DIR=str(Path(spool.name)/"ros"))
     params = work / (mode+".yaml")
     params.write_text(yaml.safe_dump(config), encoding="utf8")
     children = []
@@ -225,6 +231,9 @@ def _processes(node, work, configure):
         if spool:
             if node.controller_log.exists():
                 (work/"controller_server.log").write_bytes(node.controller_log.read_bytes())
+            logs = Path(spool.name)/"ros"
+            if logs.exists():
+                shutil.copytree(logs, work/"controller-ros", dirs_exist_ok=True)
             spool.cleanup()
 
 
