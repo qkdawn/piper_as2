@@ -42,7 +42,6 @@ watch(()=>!!panel.lease||!!panel.pending||!!panel.current.stop_pending,value=>in
     <input type="checkbox" v-model="panel.consent" :disabled="!eligible||!!panel.pending">
     {{ takeover?'已确认设备静止、周围安全且无其他控制端':'已确认周围安全且无其他控制端' }}
   </label>
-  <span v-else class="motionLimit">仅限移动与转向</span>
   <div ref="area" role="group" aria-label="遥控按键" tabindex="-1" @focusout="focusout">
     <MotionPad/>
   </div>
@@ -54,9 +53,8 @@ watch(()=>!!panel.lease||!!panel.pending||!!panel.current.stop_pending,value=>in
 .captureMotion .ws-heading .motionAccess{width:auto;margin:0;min-height:32px;padding:0 12px;font-size:13px}
 .captureMotion .motionAccess:enabled{background:var(--brand);border-color:var(--brand);color:white}
 .captureMotion .motionAccess:enabled:hover{filter:brightness(.93)}
-.captureMotion :is(label,.motionLimit){display:flex;align-items:center;gap:7px;margin:8px 0 12px;line-height:20px}
+.captureMotion label{display:flex;align-items:center;gap:7px;margin:8px 0 12px;line-height:20px}
 .captureMotion input{margin:0;width:15px;height:15px;accent-color:var(--brand)}
-.captureMotion .motionLimit{color:var(--muted)}
 .captureMotion [tabindex="-1"]:focus{outline:none}
 .captureMotion [tabindex="-1"]:focus-visible{outline:2px solid var(--brand);outline-offset:3px;border-radius:7px}
 </style>

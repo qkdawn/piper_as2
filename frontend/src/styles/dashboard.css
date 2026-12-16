@@ -125,7 +125,6 @@
 .speed-options { gap:3px; padding:3px; background:#e6edf6; border-radius:8px }
 .speed-options button { border:0; min-height:27px; padding:0 15px; background:transparent; color:#49627e; font-size:13px }
 .speed-options button[aria-pressed=true] { color:white; background:#245bc9; font-weight:600; box-shadow:0 1px 3px #153b8526 }
-.speed-options #drive-brisk[aria-pressed=true] { background:#af5215 }
 .speed-options button:disabled { cursor:default }
 .mode-picker, #pose-picker, #pose-mapping { display:flex; align-items:center; gap:10px; font-size:13px; color:#253f60 }
 .mode-picker strong { font-size:13px; letter-spacing:.04em }

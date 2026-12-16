@@ -236,20 +236,21 @@ class NavigationTests(LoopbackCase):
             m.worker = Mock()
             m.frame = dict(phase="running", speed=0., yaw_rate=0.)
             m.run, m.watch = "current", "old"
-            req = dict(op="drive", vx=.5, vy=0, wz=0, down=False, gait="trot",
+            req = dict(op="drive", vx=.48, vy=0, wz=0, down=False, gait="trot",
                        sent_ms=time.time()*1000, run="current", revision=0)
             self.assertEqual(m.request(req)[0], 409)
             m.frame.update(phase="paused", speed=.05)
             self.assertEqual(m.request(req)[0], 409)
             m.frame.update(speed=0.)
-            for bad in [dict(vx=float("nan")), dict(vx=1, vy=1), dict(down=True), dict(wz=3),
+            for bad in [dict(vx=float("nan")), dict(vx=.481), dict(vx=-.481), dict(vx=0, vy=-.241),
+                        dict(vx=.48, vy=.24), dict(down=True), dict(wz=.851),
                         dict(revision=False), dict(vx="0"), dict(vx=True), dict(down=0)]:
                 self.assertEqual(m.request({**req, **bad})[0],409)
             m.worker.stdin.write.assert_not_called()
             self.assertEqual(m.request(req),(200,{"revision":1}))
             self.assertIsNone(m.watch)
             packet = json.loads(m.worker.stdin.write.call_args.args[0])
-            self.assertEqual(packet["velocity"],[.5,0,0])
+            self.assertEqual(packet["velocity"],[.48,0,0])
             self.assertEqual(m.request(req)[0],409)
 
     def test_unknown_map_and_stale_run(self):

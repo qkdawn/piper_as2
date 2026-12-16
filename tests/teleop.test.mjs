@@ -4,9 +4,9 @@ import assert from 'node:assert/strict'
 import {useTeleop} from '../frontend/src/composables/useTeleop.js'
 import {useSimulationControl} from '../frontend/src/composables/useSimulationControl.js'
 
-function teleop(t,speeds){
+function teleop(t,config){
   const win=new EventTarget(),doc=new EventTarget(),tasks=[],moves=[],stops=[]
-  const ui={speed:'normal',gait:'walk'}
+  const ui=Vue.shallowReactive({gait:'walk'})
   const allowed=Vue.ref(true)
   const scope=Vue.effectScope()
   globalThis.window=win
@@ -14,7 +14,7 @@ function teleop(t,speeds){
   doc.querySelector=()=>null
   t.after(()=>{scope.stop();delete globalThis.window;delete globalThis.document})
   const tick=t.mock.method(globalThis,'setInterval',()=>{})
-  const controls=scope.run(()=>useTeleop({ui,speeds,available:()=>allowed.value,act:task=>tasks.push(task),
+  const controls=scope.run(()=>useTeleop({ui,config,available:()=>allowed.value,act:task=>tasks.push(task),
     stop:lock=>stops.push(lock),
     drive:async value=>{moves.push(value);return true}}))
   const key=(code,props={})=>win.dispatchEvent(Object.assign(new Event('keydown',{cancelable:true}),{code,...props}))
@@ -37,38 +37,37 @@ test('manual takeover coalesces input while navigation is busy',async t=>{
   tick.mock.calls[0].arguments[0]()
   assert.equal(tasks.length,1)
   await tasks.shift()()
-  assert.equal(moves[0].vx,.30)
+  assert.equal(moves[0].vx,.12)
   release()
   pointer('KeyW')()
   t.mock.timers.tick(100)
   assert.equal(tasks.length,1)
   await tasks.shift()()
-  assert.deepEqual(moves.map(m=>m.vx),[.30,0])
+  assert.deepEqual(moves.map(m=>m.vx),[.12,0])
 })
 
 test('mixed pointer and keyboard holds keep each source until release, stop retires pending taps',async t=>{
   t.mock.timers.enable({apis:['setTimeout']})
-  const {pointer,controls,key,up,ui,tasks,moves,stops}=teleop(t)
+  const {pointer,controls,key,up,tasks,moves,stops}=teleop(t)
   const forward=controls.keyButton('KeyW')
   const release=pointer('KeyW')
-  controls.pick('speed','brisk')
-  assert.equal(ui.speed,'normal')
+  assert.equal(controls.setSpeeds([.48,.24,.85]),false)
   t.mock.timers.tick(90)
   assert.equal(forward.pressed,true)
   key('KeyW')
   release()
   assert.equal(forward.pressed,true)
+  assert.equal(controls.setSpeeds([.48,.24,.85]),false)
   await tasks.shift()()
   up('KeyW')
   assert.equal(forward.pressed,false)
   await tasks.shift()()
-  controls.pick('speed','brisk')
-  assert.equal(ui.speed,'brisk')
+  assert.equal(controls.setSpeeds([.48,.24,.85]),true)
   const late=pointer('KeyW')
   controls.click(controls.keyButton('Space'),{})
   late()
   t.mock.timers.tick(200)
-  assert.deepEqual(moves.map(m=>m.vx),[.30,0])
+  assert.deepEqual(moves.map(m=>m.vx),[.12,0])
   assert.equal(tasks.length,0)
   assert.deepEqual(stops,[false])
 })
@@ -88,8 +87,34 @@ test('retargeted field edits and cancelled pointers cannot launch delayed motion
   assert.deepEqual(stops,[false])
 })
 
-test('WASD and Z/C use the configured speed profile, never Q/E or an unarmed command',async t=>{
-  const {controls,key,up,tasks,moves,allowed}=teleop(t,{normal:[.27,.13,.48]})
+test('settings and animation edits stay local and cannot override active motion',async t=>{
+  const defaults=[.12,.08,.25], limits=[.4,.2,.6]
+  const {ui,controls,key,up,tasks,moves}=teleop(t,{motion:{defaults,limits}})
+  assert.deepEqual(controls.speeds.value,defaults)
+  const custom=[.34,.17,.51]
+  assert.equal(controls.setSpeeds(custom),true)
+  custom[0]=.39
+  ui.gait='high'
+  for(const invalid of [[.41,.1,.2],[.2,.21,.2],[.2,.1,.61],[.2,NaN,.2],[.2,0,.2],[.2,.1,'1'],[.2,.1]]){
+    assert.equal(controls.setSpeeds(invalid),false)
+  }
+  await Vue.nextTick()
+  assert.equal(tasks.length,0)
+  assert.deepEqual(controls.speeds.value,[.34,.17,.51])
+  key('KeyW')
+  assert.equal(controls.resetSpeeds(),false)
+  await tasks.shift()()
+  assert.deepEqual(moves[0],{vx:.34,vy:0,wz:0,down:false,gait:'high'})
+  up('KeyW')
+  await tasks.shift()()
+  assert.equal(controls.resetSpeeds(),true)
+  assert.deepEqual(controls.speeds.value,defaults)
+  assert.equal(tasks.length,0)
+})
+
+test('WASD and Z/C use independent speed magnitudes, never Q/E or an unarmed command',async t=>{
+  const {controls,key,up,tasks,moves,allowed}=teleop(t)
+  assert.equal(controls.setSpeeds([.27,.13,.48]),true)
   allowed.value=false
   key('KeyZ')
   controls.posture(true)
@@ -117,6 +142,16 @@ test('opposed directions cancel all inputs including a previously queued combina
   assert.deepEqual(moves,[])
 })
 
+test('combined directions normalize translation independently of the chosen turn rate',async t=>{
+  const {controls,key,tasks,moves}=teleop(t)
+  assert.equal(controls.setSpeeds([.48,.24,.85]),true)
+  for(const code of ['KeyW','KeyA','KeyZ'])key(code)
+  await tasks.shift()()
+  const [{vx,vy,wz}]=moves
+  assert.ok(Math.abs(Math.hypot(vx/.48,vy/.24)-1)<1e-8)
+  assert.equal(wz,.85)
+})
+
 test('Space stops and Escape, blur or a hidden document revoke queued input',async t=>{
   const {controls,key,tasks,moves,stops}=teleop(t)
   for(const command of ['Space','Escape']){
@@ -139,7 +174,9 @@ test('Space stops and Escape, blur or a hidden document revoke queued input',asy
 
 test('proportional sticks keep their signs and stop without retaining old input',async t=>{
   const {controls,tasks,moves,key}=teleop(t)
+  assert.equal(controls.setSpeeds([.30,.16,.55]),true)
   controls.steer([.5,.25,-.4,0])
+  assert.equal(controls.resetSpeeds(),false)
   key('KeyW')
   await tasks.shift()()
   assert.equal(moves[0].vx,.075)

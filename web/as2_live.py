@@ -15,8 +15,8 @@ from unitree_webrtc_sdk.core.channel import ChannelSubscriber
 from unitree_webrtc_sdk.as2.sport.sport_state import fsm_name
 from unitree_webrtc_sdk.rpc.internal import RPC_ERR_CLIENT_API_TIMEOUT, RPC_ERR_SERVER_API_NOT_IMPL
 
-from as2_control import (ACTIONS, DRIVE_SPEEDS, POSE_PROFILES, POSE_MODES, WALKING,
-                         Control, ControlError, Jog, jog_axes)
+from as2_control import (ACTIONS, JOGS, MOVE_DEFAULTS, MOVE_LIMITS, POSE_PROFILES, POSE_MODES,
+                         WALKING, Control, ControlError, Jog)
 from as2_motion import SitStability, attitude_degrees, empty_sensor_frame, service_summary
 from as2_feedback import FeedbackTiming
 from as2_webrtc import SportClient
@@ -51,10 +51,9 @@ WIRELESS_MODES = WALKING | POSE_MODES
 WIRELESS_TIMEOUT = .22
 
 
-def _live_jogs(speed):
+def _live_jogs():
     # Accept only named axes. Keep diagonal translation within the same speed
     # envelope as a single key, independently of the requested yaw rate.
-    axes = jog_axes(*speed)
     jogs = {}
     for x, y, turn in product(("", "forward", "back"), ("", "left", "right"),
                               ("", "turn-left", "turn-right")):
@@ -62,9 +61,9 @@ def _live_jogs(speed):
             continue
         scale = sqrt(0.5) if x and y else 1.0
         name = "+".join(filter(None, (x, y, turn)))
-        jogs[name] = (axes[x][0] * scale if x else 0.0,
-                      axes[y][1] * scale if y else 0.0,
-                      axes[turn][2] if turn else 0.0)
+        jogs[name] = (JOGS[x][0] * scale if x else 0.0,
+                      JOGS[y][1] * scale if y else 0.0,
+                      JOGS[turn][2] if turn else 0.0)
     return jogs
 
 
@@ -84,8 +83,9 @@ class LiveControl(Control):
     stop_ack_timeout = 1.0  # WebRTC reply budget in seconds, not a delay before sending.
     move_interval = 0.05  # 20 Hz target, with margin above the SDK's 10 Hz minimum.
     idle_read_confirms_stop = False  # A cached frame cannot acknowledge an in-flight StopMove.
-    jog_profiles = {name: _live_jogs(speed) for name, speed in DRIVE_SPEEDS.items()}
-    jogs = jog_profiles["fine"]
+    jogs = _live_jogs()
+    # Older clients can still complete a jog without sending a speed vector.
+    legacy_profiles = {"fine": MOVE_DEFAULTS, "normal": (.30, .16, .55), "brisk": MOVE_LIMITS}
 
     # The streaming topic has no speed_level field. Report acceptance only.
     actions = {k: replace(a, target=None) if a.method == "SpeedLevel" else a
@@ -487,11 +487,21 @@ class LiveControl(Control):
         with self.guard:
             return self._fresh() and self._valid_input(request_lease.get())
 
-    def jog(self, direction, phase, token, profile="fine"):
+    def _jog_speeds(self, profile, speeds):
+        if speeds is None:
+            return self.legacy_profiles.get(profile) if isinstance(profile, str) else None
+        if profile != "fine" or not isinstance(speeds, (tuple, list)):
+            return None
+        values = tuple(speeds)
+        if len(values) == 3 and all(type(v) in (int, float) and 0 < v <= cap
+                                    for v, cap in zip(values, MOVE_LIMITS)):
+            return values
+
+    def jog(self, direction, phase, token, profile="fine", *, speeds=None):
         # A token-specific stop must still work while feedback is paused.
         if phase != "stop" and not self._input_ready():
             return 403, {"error": "移动输入已失效"}
-        return super().jog(direction, phase, token, profile)
+        return super().jog(direction, phase, token, profile, speeds=speeds)
 
     def _can_walk_locked(self, state):
         return (state and not self.issue and not self.running_key and not self._stop_required
@@ -606,10 +616,10 @@ class LiveControl(Control):
             raise ControlError("WebRTC 发送线程不可用") from exc
 
     def _ramp_velocity(self, jog, now):
-        target = self.jog_profiles[jog.profile][jog.direction]
+        target = self._jog_velocity(jog)
         if not jog.renewable:
             return target
-        # One preset range in 200 ms. Repeated steering events share the same
+        # One full axis range in 200 ms. Repeated steering events share the same
         # time budget, and delayed callbacks never jump multiple steps.
         previous = (0., 0., 0.)
         elapsed = self.move_interval
@@ -618,7 +628,7 @@ class LiveControl(Control):
             elapsed = min(elapsed, max(0., now - self._last_move[1]))
         # Interpolate along the segment to preserve the diagonal speed envelope.
         delta = tuple(goal - start for goal, start in zip(target, previous))
-        distance = max(abs(d) / cap for d, cap in zip(delta, DRIVE_SPEEDS[jog.profile]))
+        distance = max(abs(d) / cap for d, cap in zip(delta, jog.speeds))
         if distance <= elapsed / .2:
             return target
         fraction = elapsed / (.2 * distance)

@@ -76,7 +76,7 @@ class DashboardTest(LoopbackCase):
 
     def test_linear_velocity_ramp_and_reversal(self):
         control = self.control
-        jog = Mock(profile="fine", direction="forward", renewable=True)
+        jog = Mock(speeds=(.12, .08, .25), direction="forward", renewable=True)
         samples = []
         for tick in range(12):
             if tick == 4:
@@ -700,7 +700,18 @@ class DashboardTest(LoopbackCase):
         self.enable()
         self.sport.SpeedLevel.return_value = 0
         result = self.command("speed-low")
-        self.assertFalse(result["confirmed"])
+        self.assert_fields(result, acknowledged=True, confirmed=False)
+        self.assertNotIn("speed_level", result["state"])
+        self.sport.SpeedLevel.assert_called_once_with(0)
+        self.sport.SwitchGait.side_effect = lambda n: self.frame(3 + n) or 0
+        result = self.command("gait-run")
+        self.assert_fields(result, acknowledged=True, confirmed=True)
+        self.assert_fields(result["state"], fsm_id=4, process_state=0)
+        self.sport.SwitchGait.assert_called_once_with(1)
+        self.sport.SwitchGait.side_effect = lambda n: 3104
+        self.assertFalse(self.command("gait-climb", expected=502)["acknowledged"])
+        self.assertEqual(self.live_status()["state"]["fsm_id"], 4)
+        self.sport.Move.assert_not_called()
         self.sport.StandDown.side_effect = lambda: self.frame(1) or 0
         result = self.command("stand-down")
         self.assertTrue(result["confirmed"])
@@ -725,13 +736,13 @@ class DashboardTest(LoopbackCase):
         self.enable()
         loop = self.control._move_loop = Mock()
         token = "delayed-loop"
-        self.jog_forward("start", token)
+        self.request("/live/api/jog/forward", dict(phase="start", token=token, speeds=[.24, .11, .5]))
         for i, direction in enumerate(("left", "right", "forward+turn-left"), 1):
             self.request("/live/steer", dict(token=token, revision=i, direction=direction))
         self.sport.Move.assert_not_called()
         loop.call_soon_threadsafe.assert_called_once()
         loop.call_soon_threadsafe.call_args.args[0]()
-        self.sport.Move.assert_called_once_with(.03, 0, .0625)
+        self.sport.Move.assert_called_once_with(.06, 0, .125)
         timing = self.control.snapshot()["timing"]
         self.assertGreaterEqual(timing["move_merged"], 3)
         self.assertIsNotNone(timing["move_wait_ms"])
@@ -781,11 +792,14 @@ class DashboardTest(LoopbackCase):
         self.enable()
         token = "steer-live-key"
         path = "/live/api/jog/forward"
-        self.request(path, dict(token=token, phase="start", profile="normal"))
-        self.sport.Move.assert_called_with(.30, 0, 0)
+        self.request(path, dict(token=token, phase="start", speeds=[.19, .11, .33]))
+        self.sport.Move.assert_called_with(.19, 0, 0)
         self.request(path, dict(token=token, phase="renew", profile="brisk"), expected=400)
+        self.request(path, dict(token=token, phase="renew", speeds=[.48, .24, .85]), expected=400)
+        self.request("/live/steer", dict(token=token, direction="right", revision=1,
+                                         speeds=[.48, .24, .85]), expected=400)
         self.jog_forward("renew", token)
-        steps = [("right", (0, -.16, 0)), ("forward+turn-left", (.30, 0, .55)), ("forward", (.30, 0, 0))]
+        steps = [("right", (0, -.11, 0)), ("forward+turn-left", (.19, 0, .33)), ("forward", (.19, 0, 0))]
         for revision, (direction, expected) in enumerate(steps, 1):
             self.frame()
             moved = Event()
@@ -804,13 +818,40 @@ class DashboardTest(LoopbackCase):
                 self.jog_forward("renew", token, expected=409)
             self.request("/live/api/jog/" + direction, dict(phase="renew", token=token))
             self.stop.StopMove.assert_not_called()
-        self.assertIn(self.http(path, dict(token=token, phase="stop"))[0], (200, 202))
+        # Malformed settings cannot suppress a release.
+        stop = dict(token=token, phase="stop", speeds="bad", profile=None)
+        self.assertIn(self.http(path, stop)[0], (200, 202))
         self.wait_for_stop()
         self.request("/live/steer", dict(data, revision=4), expected=409)
         self.sport.SpeedLevel.assert_not_called()
 
+    def test_explicit_move_settings_require_live_lease_and_strict_axes(self):
+        config = self.request("/api/ui")
+        self.assertNotIn("speeds", config)
+        self.assert_fields(config["motion"], defaults=[.12, .08, .25], limits=[.48, .24, .85])
+        body = dict(token="custom-move", phase="tap", speeds=[.23, .11, .4])
+        path = "/live/api/jog/back+right+turn-left"
+        self.request(path, body, expected=403)
+        self.request("/api/jog/forward", body, expected=400)
+        self.enable()
+        for speeds in (None, {}, "normal", [], [.1, .2], [.1, .2, .3, .4], [0, .1, .1],
+                       [.1, -.2, .1], [.1, .1, False], [.1, ".1", .2], [.1, .1, float("nan")],
+                       [float("inf"), .1, .1], [.481, .1, .1], [.1, .241, .1], [.1, .1, .851]):
+            with self.subTest(speeds=speeds):
+                self.frame()
+                self.request(path, dict(body, speeds=speeds), expected=400)
+        self.request(path, dict(body, profile="fine"), expected=400)
+        self.sport.Move.assert_not_called()
+        self.request(path, body)
+        vx, vy, yaw = self.sport.Move.call_args.args
+        self.assertAlmostEqual(vx, -.23 / 2**.5)
+        self.assertAlmostEqual(vy, -.11 / 2**.5)
+        self.assertEqual(yaw, .4)
+        self.wait_for_stop()
+        self.sport.SpeedLevel.assert_not_called()
+        self.sport.SwitchGait.assert_not_called()
+
     def test_jog_combination_and_speed_allowlists(self):
-        from as2_control import DRIVE_SPEEDS
         self.enable()
         path = "/live/api/jog/"
         diagonal = path + "back+right+turn-right"
@@ -820,15 +861,15 @@ class DashboardTest(LoopbackCase):
         for bad in (1, None, {}, [1, 2, 3], "turbo"):
             self.request(diagonal, dict(token="speed-brisk", phase="tap", profile=bad), expected=400)
         self.sport.Move.assert_not_called()
-        for name, (x, y, z) in DRIVE_SPEEDS.items():
-            jogs = self.control.jog_profiles[name]
-            self.assertEqual(len(jogs), 26)
-            for vx, vy, yaw in jogs.values():
-                self.assertLessEqual((vx / x)**2 + (vy / y)**2, 1.000001)
-                self.assertLessEqual(abs(yaw), z)
-        for profile, x, y, z in (({}, .12, .08, .25), ({"profile":"brisk"}, .48, .24, .85)):
-            token = "speed-" + profile.get("profile", "default")
-            self.request(diagonal, dict(token=token, phase="start", **profile))
+        self.assertEqual(len(self.control.jogs), 26)
+        for vx, vy, yaw in self.control.jogs.values():
+            self.assertLessEqual(vx**2 + vy**2, 1.000001)
+            self.assertLessEqual(abs(yaw), 1)
+        for params, x, y, z in (({}, .12, .08, .25), ({"profile": "brisk"}, .48, .24, .85),
+                                ({"speeds": [.48, .24, .85]}, .48, .24, .85)):
+            self.frame()
+            token = "speed-" + next(iter(params), "default")
+            self.request(diagonal, dict(token=token, phase="start", **params))
             vx, vy, yaw = self.sport.Move.call_args.args
             self.assertAlmostEqual(vx, -x / 2**.5)
             self.assertAlmostEqual(vy, -y / 2**.5)

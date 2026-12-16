@@ -1,34 +1,40 @@
 <script setup>
 import {computed, inject, provide} from 'vue'
 import ControlKey from './ControlKey.vue'
-import {motionCodes, speedProfiles} from '../services/motion.js'
+import CommandSpeed from './CommandSpeed.vue'
+import {motionCodes, keyCap} from '../services/motion.js'
+import {deviceModes} from '../composables/useDeviceModes.js'
 
 const props = defineProps({sim:Object})
 const controls = props.sim ?? inject('controls')
 provide('controls',controls)
-const {control,speedLocked,pick,profiles=speedProfiles} = controls
-const speed = computed(()=>profiles[control.speed] || profiles.normal)
+const {control, device, keyButton, executeCommand} = controls
 const codes = computed(()=>control.poseMode ? ['KeyQ','KeyJ','KeyE','KeyU','KeyL','KeyO','Space'] : motionCodes)
+const modeNote = computed(()=>!device ? '运动步态与设备速度仅真机支持'
+  : device.movementOnly ? '步态与设备速度请在操作页设置' : device.feedback.value)
 </script>
 
 <template>
   <div class="motionPad" v-if="!control.poseMode || control.grouped">
+    <div v-if="!control.poseMode" class="motionModes">
+      <div v-for="group in deviceModes" :key="group.field" class="motionMode" role="group" :aria-label="group.name">
+        <span>{{ group.name }}</span>
+        <div class="motionSegments">
+          <button v-for="option in group.options" :key="option.code" type="button" :data-mode-command="option.command"
+            :title="!device || device.movementOnly ? modeNote : group.sdk+' · '+keyCap(option.code)"
+            :aria-keyshortcuts="device && !device.movementOnly ? keyCap(option.code) : null"
+            :disabled="!device || keyButton(option.code).disabled"
+            :aria-pressed="device?.selected.value[group.field]===option.value"
+            @click="executeCommand(keyButton(option.code))">{{ option.label }}</button>
+        </div>
+      </div>
+      <span class="motionReceipt" :class="{failed:device?.failed.value}" role="status">{{ modeNote }}</span>
+    </div>
     <div class="motionKeys pad directions" v-if="control.grouped!==false" role="group"
       :aria-label="control.poseMode?'机身调节':'移动与控制'">
       <ControlKey v-for="code in codes" :key="code" :code="code" :id="code==='Space'?'brake':null"/>
     </div>
-    <div v-if="!control.poseMode" class="motionRates">
-      <div class="speed-options" role="group" aria-label="遥控速度">
-        <button v-for="(name,id) in {fine:'精细',normal:'标准',brisk:'快速'}" :key="id"
-          type="button" :id="'drive-'+id" :disabled="speedLocked"
-          :aria-pressed="control.speed===id" @click="pick('speed',id)">{{ name }}</button>
-      </div>
-      <div class="speed-values" aria-live="polite" aria-label="指令速度">
-        <span>前后 <b id="drive-vx">{{ speed[0].toFixed(2) }}</b> m/s</span>
-        <span>横移 <b id="drive-vy">{{ speed[1].toFixed(2) }}</b> m/s</span>
-        <span>转向 <b id="drive-yaw">{{ (speed[2]*180/Math.PI).toFixed(1) }}</b> °/s</span>
-      </div>
-    </div>
+    <CommandSpeed v-if="!control.poseMode"/>
   </div>
 </template>
 

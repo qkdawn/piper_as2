@@ -16,7 +16,7 @@ from sensor_worker import SensorWorker
 import os
 from urllib.parse import parse_qs
 
-from as2_control import DRIVE_SPEEDS, POSE_PROFILES, Control
+from as2_control import MOVE_DEFAULTS, MOVE_LIMITS, POSE_PROFILES, Control
 from as2_demo import SimulatedSport, sample_cloud
 from simulation.manager import Simulation
 import robot_state
@@ -34,7 +34,8 @@ def ui_config(request):
     sn = os.getenv("UNITREE_SERIAL_NUMBER", "")
     return JSONResponse(dict(entry="dashboard", sn=sn if SERIAL.fullmatch(sn) else "",
                              discoveryIp=os.getenv("UNITREE_DISCOVERY_IP", server.source), ip=server.default_ip, source=server.source,
-                             speeds=DRIVE_SPEEDS, poses=POSE_PROFILES, bindings=KEYS))
+                             motion=dict(defaults=MOVE_DEFAULTS, limits=MOVE_LIMITS),
+                             poses=POSE_PROFILES, bindings=KEYS))
 
 
 def live_observation(control):

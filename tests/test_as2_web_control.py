@@ -219,6 +219,8 @@ class WebControlTests(LoopbackCase):
         self.request("/api/jog/forward", {"phase": "tap", "token": "valid-token"}, expected=400,
                      **{"Content-Type": "text/plain"})
         self.request("/api/jog/forward", {"phase": "tap", "token": 123}, expected=400)
+        self.request("/api/jog/forward", {"phase": "tap", "token": "valid-token",
+                                          "speeds": [.21, .14, .3]}, expected=400)
         self.assertEqual(self.sdk.calls, [])
         self.request("/api/posture/stand-up", {})
         self.assertEqual([m for m, _, _ in self.sdk.calls], ["StandUp"])

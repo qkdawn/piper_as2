@@ -12,6 +12,7 @@ import uuid
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from as2_control import MOVE_LIMITS
 from runtime_config import ROOT, ROS_DISTRO
 from .scenes import metadata
 from .map_archive import navigation_map, preserve
@@ -35,9 +36,9 @@ class CommandVersion(BaseModel):
 
 class Drive(BaseModel):
     model_config = ConfigDict(strict=True, allow_inf_nan=False)
-    vx: float = Field(ge=-1, le=1)
-    vy: float = Field(ge=-1, le=1)
-    wz: float = Field(ge=-2, le=2)
+    vx: float = Field(ge=-MOVE_LIMITS[0], le=MOVE_LIMITS[0])
+    vy: float = Field(ge=-MOVE_LIMITS[1], le=MOVE_LIMITS[1])
+    wz: float = Field(ge=-MOVE_LIMITS[2], le=MOVE_LIMITS[2])
     down: bool
     gait: Literal["walk", "trot", "high"]
 
@@ -336,7 +337,7 @@ class MissionRunner:
                         phase not in ("ready", "arrived", "paused") or not stationary(self.frame)):
                     raise ValueError("请先暂停任务并等待机器人停稳")
                 drive = Drive.model_validate(d)
-                if math.hypot(drive.vx, drive.vy) > 1.01:
+                if math.hypot(drive.vx / MOVE_LIMITS[0], drive.vy / MOVE_LIMITS[1]) > 1 + 1e-9:
                     raise ValueError("无效的模拟步态或速度")
                 velocity = [drive.vx, drive.vy, drive.wz]
                 if drive.down and any(velocity):

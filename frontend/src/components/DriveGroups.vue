@@ -2,7 +2,7 @@
 import {inject} from 'vue'
 import MotionPad from './MotionPad.vue'
 import ControlKey from './ControlKey.vue'
-const {control, modeLocked, resetOnExit, changeMode, speedLocked, pick} = inject('controls')
+const {control, modeLocked, resetOnExit, changeMode, speedLocked, pickPose} = inject('controls')
 const {poses} = inject('config')
 </script>
 
@@ -11,17 +11,17 @@ const {poses} = inject('config')
   <div class="mode-picker" role="group" aria-label="WASD 控制模式">
     <strong>WASD</strong>
     <div class="speed-options ws-switch">
-      <button type="button" id="mode-walk" :disabled="modeLocked" :aria-pressed="!control.poseMode" @click="changeMode(false)">{{ resetOnExit ? '复位后切回行走' : '行走' }}</button>
+      <button type="button" id="mode-walk" :disabled="modeLocked" :aria-pressed="!control.poseMode" @click="changeMode(false)">{{ resetOnExit ? '复位后切回移动' : '移动' }}</button>
       <button type="button" id="mode-pose" :disabled="modeLocked" :aria-pressed="control.poseMode" @click="changeMode(true)">姿态</button>
     </div>
-    <button type="button" id="mode-toggle" :disabled="modeLocked" @click="changeMode(!control.poseMode)" title="切换行走与姿态（V）" aria-keyshortcuts="V" aria-label="切换 WASD 模式"><kbd>V</kbd> 切换</button>
+    <button type="button" id="mode-toggle" :disabled="modeLocked" @click="changeMode(!control.poseMode)" title="切换移动与姿态（V）" aria-keyshortcuts="V" aria-label="切换 WASD 模式"><kbd>V</kbd> 切换</button>
   </div>
   <div id="pose-picker" role="group" aria-label="姿态灵敏度" :hidden="!control.poseMode">
     <strong>灵敏度</strong>
     <div class="speed-options ws-switch">
       <button v-for="(name, id) in {fine:'精细', normal:'标准', brisk:'灵敏'}" :key="id"
         type="button" :id="'pose-' + id" :disabled="speedLocked" :aria-pressed="control.pose === id"
-        @click="pick('pose', id)">{{ name }}</button>
+        @click="pickPose(id)">{{ name }}</button>
     </div>
     <span id="pose-limit" v-text="'每轴 ±' + (poses[control.pose].limit * 1.8 / Math.PI).toFixed(1) + '°'" aria-live="polite"></span>
   </div>
@@ -39,10 +39,7 @@ const {poses} = inject('config')
     </div>
   </div>
   <details class="extra action-group" :hidden="!control.grouped">
-    <summary>步态与机身调节</summary>
-    <div class="action-grid paired">
-      <ControlKey v-for="code in ('Digit6 Digit7 Digit8 Digit9 Digit0').split(' ').filter(Boolean)" :key="code" :code="code"/>
-    </div>
+    <summary>机身调节与阻尼</summary>
     <div class="action-grid paired">
       <ControlKey v-for="code in ('KeyR Digit5').split(' ').filter(Boolean)" :key="code" :code="code"/>
     </div>

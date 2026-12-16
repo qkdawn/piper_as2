@@ -3,7 +3,8 @@ import {useEventListener} from '@vueuse/core'
 import {useShortcuts} from './useShortcuts'
 import {useSticks} from './useSticks'
 import {keyTarget, typing, useMotionInput} from './useMotionInput.js'
-import {directions, keyCap, motionAxes, motionButtons} from '../services/motion.js'
+import {modeCommands, useDeviceModes} from './useDeviceModes.js'
+import {createMotionSettings, directions, keyCap, motionAxes, motionButtons} from '../services/motion.js'
 
 export function useControls(live, config, {movementOnly = false} = {}) {
   const keyRows = [
@@ -28,11 +29,8 @@ export function useControls(live, config, {movementOnly = false} = {}) {
     Digit3: ['balance-stand', '平衡站立', 'workflow', 'BalanceStand()'],
     Digit4: ['recovery-stand', '恢复站立', 'workflow', 'RecoveryStand()'],
     Digit5: ['damp', '阻尼', 'gripper', 'Damp()'],
-    Digit6: ['gait-walk', '普通步态', 'workflow', 'SwitchGait()'],
-    Digit7: ['gait-run', '跑步步态', 'workflow', 'SwitchGait()'],
-    Digit8: ['gait-climb', '攀爬步态', 'workflow', 'SwitchGait()'],
-    Digit9: ['speed-low', live ? '设备低速' : '低速档', 'workflow', 'SpeedLevel()'],
-    Digit0: ['speed-high', live ? '设备高速' : '高速档', 'workflow', 'SpeedLevel()'],
+    ...Object.fromEntries([...modeCommands.values()].map(({code,command,label,sdk})=>
+      [code,[command,label,'workflow',sdk+'()']])),
     ...Object.fromEntries(Object.entries(motionButtons).map(([code,{command,label,group,key}])=>
       [code,[command,label,group,key?'Move()':'StopMove()']])),
     KeyQ: ['raise-body', '高 34 cm', 'rotation', 'BodyHeight(0.34)'],
@@ -66,8 +64,10 @@ export function useControls(live, config, {movementOnly = false} = {}) {
   const poseKeys = new Map([['KeyW','KeyJ'], ['KeyS','KeyL'], ['KeyA','KeyU'], ['KeyD','KeyO']])
   const control = shallowReactive({
     poseMode:false, busy:'', stopping:false, input:null, result:{allowed:new Set()},
-    live:Boolean(live), grouped:Boolean(live), speed:'fine', pose:'normal', notice:'',
+    live:Boolean(live), grouped:Boolean(live), pose:'normal', notice:'',
   })
+  const settings = createMotionSettings(config)
+  const device = live && useDeviceModes(live, control, movementOnly)
   const area = ref(null)
   const focus = () => area.value?.focus({preventScroll:true})
   const keys = new Map(Object.entries(keyActions).map(([code, [command, name, group, sdk]]) => [code, {
@@ -124,14 +124,14 @@ export function useControls(live, config, {movementOnly = false} = {}) {
     control.poseMode = next
   }
 
-  function pick(type, name) {
-    if (speedLocked.value || (type === 'pose' && !control.poseMode)) return
-    control[type] = name
+  function pickPose(name) {
+    if (speedLocked.value || !control.poseMode || !Object.hasOwn(config.poses,name)) return
+    control.pose = name
     focus()
   }
 
   function resetDriveSpeed() {
-    control.speed = 'fine'
+    settings.resetSpeeds()
     control.pose = 'normal'
   }
 
@@ -180,6 +180,7 @@ export function useControls(live, config, {movementOnly = false} = {}) {
     if (live) {
       if (command === 'emergency-stop') disabled = !live.connected || (escape.value.kind === 'lock' && !live.enabled)
       else if (command === 'stop') disabled = !live.connected
+      else if (modeCommands.has(command) && (movementOnly || !live.canDrive || pointers.size || live.runningKey)) disabled = true
       else if (poseMode && jogCommands.has(command)) disabled = true
       else if (attitude && (attitude.reset || (!attitudeCommands.has(command) && command !== 'body-reset'))) disabled = true
       else if (command === 'exit-sit' && live.escape?.mode === 23 && (live.seatOnly || state?.process_state))
@@ -235,9 +236,11 @@ export function useControls(live, config, {movementOnly = false} = {}) {
     const status = command === 'status'
     const unavailable = '无法读取机械狗状态。'
     control.busy = command
+    const report = device?.begin(command)
     try {
       const { response, result } = status ? await request('/api/status')
         : await request('/api/command/' + command, { method: 'POST' })
+      if (report) return report(response.ok,result)
       if (!live) applyResult(result)
       if (!response.ok) showNotice(result.error || (status ? unavailable : '指令未完成。'))
       else if (status) return
@@ -248,6 +251,10 @@ export function useControls(live, config, {movementOnly = false} = {}) {
       else if (command === 'body-reset' && control.poseMode) showNotice('机身复位未确认，WASD 仍为姿态模式。')
       else if (!live && result.acknowledged) showNotice('SDK 已接受指令。')
     } catch {
+      if (report) {
+        applyResult({state:control.result.state})
+        return report(false,{error:'未收到回执，请核对设备状态'})
+      }
       applyResult({})
       showNotice(status ? unavailable : '未能确认指令结果，请刷新状态。')
     } finally {
@@ -273,7 +280,7 @@ export function useControls(live, config, {movementOnly = false} = {}) {
     }
     const direction = phase === 'stop' && (active.stick || active.command.includes('+')) ? 'stop' : active.command
     const body = {phase, token: active.token}
-    if (live && (phase === 'start' || phase === 'tap')) body.profile = active.profile
+    if (live && (phase === 'start' || phase === 'tap')) body.speeds = active.speeds
     return postJSON('/api/jog/' + direction, body, 2000, phase === 'stop')
   }
 
@@ -350,7 +357,7 @@ export function useControls(live, config, {movementOnly = false} = {}) {
       const inputs = shallowReactive(new Map([[source, button]]))
       control.input = shallowReactive(pose
         ? {pose, inputs, levels: [0, 0], profile: config.poses[control.pose]}
-        : {pose, inputs, held: source !== null, profile: control.speed, revision: 0,
+        : {pose, inputs, held: source !== null, speeds: settings.speeds.value, revision: 0,
            token: `${Date.now().toString(36)}-${++tokenCounter}-${Math.random().toString(36).slice(2)}`})
     }
     updateInput()
@@ -614,8 +621,9 @@ export function useControls(live, config, {movementOnly = false} = {}) {
     clearTimeout(noticeTimer)
   })
   return {
-    control, area, keyRows, keyButton, cap, slot, label, changeMode, pick, shortcuts, sticks, posture,
+    control, area, keyRows, keyButton, cap, slot, label, changeMode, pickPose, shortcuts, sticks, posture,
     escape, escapeSdk, layoutLocked, speedLocked, modeLocked, resetOnExit, walking,
-    refreshState, handleEscape, ...input, focusout, profiles:config?.speeds,
+    refreshState, handleEscape, ...input, focusout, device, executeCommand, ...settings,
+    setSpeeds:next=>!speedLocked.value && settings.setSpeeds(next),
   }
 }

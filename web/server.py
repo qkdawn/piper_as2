@@ -25,9 +25,9 @@ Token = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{8,80}$")]
 class Jog(BaseModel):
     phase: Literal["tap", "start", "renew", "stop"]
     token: Token
-    # Control.jog owns the profile allowlist and returns the current state
-    # on rejection. A stop must work even with a malformed speed selection.
+    # Validate after checking phase. A bad speed must never suppress a stop.
     profile: object = "fine"
+    speeds: object = None
 
 
 def camera_frame(camera):
@@ -56,10 +56,16 @@ def jog(control, action, request):
         body = json_body(request, Jog)
         if action == "stop" and body.phase != "stop":
             raise ValueError("stop phase")
-        if body.phase == "renew" and "profile" in body.model_fields_set:
+        selection = body.model_fields_set & {"speeds", "profile"}
+        if body.phase == "renew" and selection:
             raise ValueError("speed is fixed until release")
+        if body.phase != "stop" and "speeds" in selection:
+            if "profile" in selection or not isinstance(body.speeds, list):
+                raise ValueError("expected a single speed vector")
     except ValueError:
         raise HTTPException(400, "无效的移动按键请求") from None
+    if body.phase != "stop" and body.speeds is not None:
+        return result(control.jog(action, body.phase, body.token, speeds=body.speeds))
     return result(control.jog(action, body.phase, body.token, body.profile))
 
 

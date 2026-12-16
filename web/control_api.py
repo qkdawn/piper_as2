@@ -38,7 +38,7 @@ class Attitude(BaseModel, extra="forbid"):
     yaw: FiniteFloat
 
 
-class Steer(BaseModel):
+class Steer(BaseModel, extra="forbid"):
     token: Token
     revision: int
     direction: str

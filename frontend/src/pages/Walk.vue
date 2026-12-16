@@ -23,7 +23,6 @@ const {map,mapId,mapName}=defineProps({map:{type:Object,required:true},mapId:Str
 const bench=inject('bench',null)
 const simulated=computed(()=>bench?.env==='sim')
 const config=inject('config',null)
-const profiles=config?.speeds
 const liveManual=shallowRef(false)
 const workspace=!!bench && config?.entry!=='sensors'
 const device=workspace?useDevice():null
@@ -71,7 +70,7 @@ let p,drag,view,controller,frame,previous,walls,elapsed=0,frameId=0,manualAt=0
 const ui=shallowReactive({route:{path:[]},pad:3,compare:false,inflate:true,shape:true,layers:false,
   space:false,follow:false,pan:false,showPlan:true,showTrack:true,camera:true,
   playing:false,state:null,step:0,error:'',failure:'',active:0,saved:'',offset:0,report:'',
-  speed:'fine',manual:null,returning:false,images:[]})
+  manual:null,returning:false,images:[]})
 const camera=workspace?useVideo(computed(()=>hasVideo.value&&ui.camera)):null
 const count=computed(()=>ui.route.path.length)
 const incomplete=computed(()=>draft.start.i<0||goals.value.some(g=>g.i<0)||draft.patrol&&goals.value.length<2)
@@ -354,7 +353,6 @@ function release(){
   keys?.abort()
   scope?.stop()
   scope=keys=null
-  ui.speed='fine'
   controls.value=ui.manual=null
 }
 function rejoin(){
@@ -375,7 +373,7 @@ function takeover(){
   keys=new AbortController()
   scope=effectScope()
   let last=0
-  controls.value=scope.run(()=>useTeleop({ui,speeds:profiles,available:()=>!!ui.manual&&simulated.value,
+  controls.value=scope.run(()=>useTeleop({ui,config,available:()=>!!ui.manual&&simulated.value,
     act:run=>run(),stop:lock=>{if(lock)rejoin()},signal:keys.signal,
     drive:command=>{
       const {vx,vy,wz}=command, now=performance.now()

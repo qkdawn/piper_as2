@@ -21,7 +21,7 @@ import {arena,laserHit,sceneCatalog,sceneFor,sceneTargets} from '../services/sce
 
 const {standalone=false}=defineProps({standalone:Boolean})
 const route=standalone?null:useRoute()
-const {speeds}=inject('config',{})
+const config=inject('config',{})
 const bench=inject('bench',{})
 const draft=bench.simulationDraft
 const routeTask=()=>route?.hash==='#capture'?'capture':
@@ -59,7 +59,7 @@ const scenes=shallowReactive({items:[arena],switching:'',error:''})
 const initialGoal=sceneTargets(arena)
 const ui=shallowReactive({task:routeTask(),patrol:false,stops:[],loops:1,route:null,yaw:90,scene:arena,sceneNotice:'',sceneError:false,options,
   selected:initialGoal.selected,preset:initialGoal.preset,
-  tool:'pick',cursor:'map · m',speed:'fine',gait:'trot',lens:'follow',...draft?.edit,
+  tool:'pick',cursor:'map · m',gait:'trot',lens:'follow',...draft?.edit,
   space:views[routeTask()],world:null,modelHint:'加载 AS2 模型…',feedback:false,layers:false,inset:true})
 const navigation=computed(()=>ui.task==='nav')
 const floating=computed(()=>ui.task!=='operate')
@@ -161,7 +161,7 @@ function switchMode(task){
   ui.space=views[task]
   ui.tool='pick'
   ui.feedback=ui.layers=false
-  ui.speed='fine'
+  controls.resetSpeeds()
 }
 function stop(lock){
   if(control.saving)return
@@ -587,7 +587,7 @@ function changeYaw(e){
   if(!Number.isFinite(a)||Math.abs(a)>180){ui.yaw=deg(ui.selected[2]);fail('朝向范围 −180° 到 180°');return}
   ui.selected=[ui.selected[0],ui.selected[1],Math.round(a)*Math.PI/180]
 }
-const controls=useTeleop({ui,speeds,act,signal,available:()=>movable.value,
+const controls=useTeleop({ui,config,act,signal,available:()=>movable.value,
   drive:params=>send('drive',params),stop,suspend
 })
 const sticks=useSticks({set:controls.steer,ready:()=>movable.value&&!controls.keys.size})
@@ -949,7 +949,10 @@ function joints(s){
               <div v-else class="action poseActions">
                 <button id="stand" @click="controls.posture(false)" :disabled="!movable||controls.active.value">站立</button>
                 <button id="down" @click="controls.posture(true)" :disabled="!movable||controls.active.value">趴下</button>
-                <select id="gait" v-model="ui.gait" :disabled="controls.active.value" aria-label="步态"><option value="trot">对角小跑</option><option value="walk">慢步</option><option value="high">高抬腿</option></select>
+                <label for="gait" title="只改变仿真动画，指令速度保持不变">动画步态</label>
+                <select id="gait" v-model="ui.gait" :disabled="controls.speedLocked.value">
+                  <option value="trot">对角小跑</option><option value="walk">慢步</option><option value="high">高抬腿</option>
+                </select>
               </div>
             </div>
             </Teleport>

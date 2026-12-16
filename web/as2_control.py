@@ -12,11 +12,8 @@ WALKING = frozenset((3, 4, 5))
 POSE_MODES = frozenset((13, 14, 15))
 STANDING = WALKING | POSE_MODES | {2}
 # Command magnitudes in m/s, m/s and rad/s. Separate from robot SpeedLevel.
-DRIVE_SPEEDS = {
-    "fine": (0.12, 0.08, 0.25),
-    "normal": (0.30, 0.16, 0.55),
-    "brisk": (0.48, 0.24, 0.85),
-}
+MOVE_DEFAULTS = (0.12, 0.08, 0.25)
+MOVE_LIMITS = (0.48, 0.24, 0.85)
 # Absolute pitch/yaw targets in hundredths of a radian. One step per acknowledged update.
 POSE_PROFILES = {
     "fine": {"step": 0.4, "limit": 8, "interval": 25},
@@ -25,15 +22,12 @@ POSE_PROFILES = {
 }
 
 
-def jog_axes(forward, lateral, yaw):
-    return {
-        "forward": (forward, 0.0, 0.0), "back": (-forward, 0.0, 0.0),
-        "left": (0.0, lateral, 0.0), "right": (0.0, -lateral, 0.0),
-        "turn-left": (0.0, 0.0, yaw), "turn-right": (0.0, 0.0, -yaw),
-    }
-
-
-JOGS = jog_axes(*DRIVE_SPEEDS["fine"])
+# Only named directions select signs. Magnitudes belong to a single press.
+JOGS = {
+    "forward": (1, 0, 0), "back": (-1, 0, 0),
+    "left": (0, 1, 0), "right": (0, -1, 0),
+    "turn-left": (0, 0, 1), "turn-right": (0, 0, -1),
+}
 HOLD_SECONDS = 0.45
 TAP_SECONDS = 0.22
 MOVE_INTERVAL = 0.10
@@ -99,7 +93,7 @@ class Jog:
     expires: float
     renewable: bool
     next_move: float
-    profile: str = "fine"
+    speeds: Tuple[float, float, float] = MOVE_DEFAULTS
     revision: int = 0
 
     def can_renew(self, token, now):
@@ -115,7 +109,6 @@ class Jog:
 class Control:
     actions = ACTIONS
     jogs = JOGS
-    jog_profiles = {"fine": JOGS}
     move_interval = MOVE_INTERVAL
     stop_ack_timeout = 0.30
     idle_read_confirms_stop = True
@@ -343,12 +336,21 @@ class Control:
             self._sdk.release()
         return 200, self._payload(acknowledged=True, confirmed=False)
 
-    def jog(self, direction, phase, token, profile="fine"):
+    def _jog_speeds(self, profile, speeds):
+        # The independent onboard tool only exposes fixed, conservative commands.
+        if profile == "fine" and speeds is None:
+            return MOVE_DEFAULTS
+
+    def _jog_velocity(self, jog):
+        return tuple(axis * speed for axis, speed in zip(self.jogs[jog.direction], jog.speeds))
+
+    def jog(self, direction, phase, token, profile="fine", *, speeds=None):
         now = time.monotonic()
         if phase == "stop":
             return self._stop(token)
-        if not isinstance(profile, str) or profile not in self.jog_profiles:
-            return 400, self._payload(error="无效的遥控速度")
+        speeds = self._jog_speeds(profile, speeds)
+        if speeds is None:
+            return 400, self._payload(error="无效的指令速度，请检查前后、横移与转向范围")
         if phase == "renew":
             with self._motion:
                 current = self._current
@@ -360,9 +362,9 @@ class Control:
             generation = self._stop_generation
         # Capture cancellation before competing for the SDK, not after reading state.
         return self._run_motion(WALKING, lambda _: self._start_jog(
-            direction, phase, token, profile, now, generation), token=token)
+            direction, phase, token, speeds, now, generation), token=token)
 
-    def _start_jog(self, direction, phase, token, profile, now, generation):
+    def _start_jog(self, direction, phase, token, speeds, now, generation):
         with self._motion:
             issued = time.monotonic()
             if (token in self._retired or generation != self._stop_generation or self._stop_required
@@ -371,10 +373,10 @@ class Control:
             duration = HOLD_SECONDS if phase == "start" else TAP_SECONDS
             # Freeze the speed for this token, including renewals and steering.
             self._current = Jog(direction, token, issued + duration, phase == "start",
-                                issued + self.move_interval, profile=profile)
+                                issued + self.move_interval, speeds=speeds)
             # Keep issuing Move and recording its cancellation in the same order.
             try:
-                self._call("Move", *self.jog_profiles[profile][direction], timeout=0.15)
+                self._call("Move", *self._jog_velocity(self._current), timeout=0.15)
             except ControlError as exc:
                 self._retire_current_locked(time.monotonic())
                 return 502, self._payload_locked(acknowledged=False, error=str(exc))
@@ -401,7 +403,7 @@ class Control:
                         if jog.next_move < now + self.move_interval / 2:
                             jog.next_move = now + self.move_interval
                         try:
-                            self._call("Move", *self.jog_profiles[jog.profile][jog.direction], timeout=0.15)
+                            self._call("Move", *self._jog_velocity(jog), timeout=0.15)
                         except ControlError as exc:
                             logging.warning("AS2 watchdog: %s", exc)
                             self._retire_current_locked(time.monotonic())

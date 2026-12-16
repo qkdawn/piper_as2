@@ -33,24 +33,71 @@
 .motionPad .keyboard-key:is(.pressed,:enabled:active){background:var(--motion-blue);border-color:transparent;color:white}
 .motionPad .gripper:enabled:active{background:#b42928}
 .motionPad .keyboard-key:is(.pressed,:enabled:active) kbd{color:inherit}
-.motionPad .speed-options{display:flex;gap:2px;padding:3px;background:#edf2f8;border-radius:7px}
-.motionPad .speed-options button{
-  display:flex;justify-content:center;align-items:center;flex:1;min-width:0;min-height:26px;height:26px;
-  padding:0;border:0;box-shadow:none;color:var(--ink,#445268);background:transparent;font-size:13px;line-height:1;font-weight:500;border-radius:6px
+.motionPad .motionModes{display:grid;gap:6px}
+.motionPad .motionMode,.motionPad .rateHeading{
+  display:flex;gap:10px;align-items:center;justify-content:space-between;line-height:20px;
+  font-size:13px;font-weight:500;color:var(--ink,#152840);white-space:nowrap
 }
-.motionPad .speed-options button[aria-pressed=true]{
+.motionPad .motionSegments{
+  display:flex;flex:1;align-items:center;gap:2px;min-width:0;padding:3px;background:#edf2f8;border-radius:8px
+}
+.motionPad .motionSegments button{
+  display:flex;justify-content:center;align-items:center;flex:1;min-width:0;height:26px;min-height:26px;white-space:nowrap;
+  padding:0;border:0;box-shadow:none;color:var(--ink,#263b55);background:transparent;font-size:13px;line-height:1;font-weight:500;border-radius:6px
+}
+.motionPad .motionSegments button:focus-visible{outline:1px dashed currentColor;outline-offset:-2px}
+.motionPad .motionSegments button:enabled:hover{background:#ffffffb3;color:var(--motion-blue)}
+.motionPad .motionSegments button[aria-pressed=true]{
   color:var(--motion-blue);background:white;box-shadow:0 1px 4px #1b45751c;font-weight:600
 }
-.motionPad .speed-options button:disabled{opacity:.65}
-.motionPad .speed-values{
-  display:flex;align-items:center;justify-content:space-between;gap:3px;flex-wrap:wrap;white-space:nowrap;
-  margin:8px 0 0;color:var(--muted,#60728b);font-size:12px;font-variant-numeric:tabular-nums
+.motionPad .motionSegments button:disabled:not([aria-pressed=true]){color:#68778b;opacity:1}
+.motionPad .motionReceipt{color:var(--muted,#536883);font-size:12px;line-height:16px;min-height:16px;overflow-wrap:anywhere}
+.motionPad .motionReceipt.failed{color:#b42328}
+.motionPad .motionRates{
+  display:grid;grid-template-columns:1fr auto 27px;column-gap:6px;align-items:center;
+  font-size:12px;font-variant-numeric:tabular-nums
 }
-.motionPad .speed-values span{font-size:inherit;color:inherit}
-.motionPad .speed-values b{font-weight:550;color:var(--ink,#10233f);margin:0}
+.motionPad .rateHeading{height:24px}
+.motionPad #edit-speeds{
+  grid-column:3;grid-row:1;display:grid;place-items:center;width:27px;height:25px;min-height:0;padding:0;border:0;background:none;
+  color:var(--muted,#52657c);border-radius:6px
+}
+.motionPad #edit-speeds svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-linecap:round;stroke-width:1.7}
+.motionPad #edit-speeds:is(:enabled:hover,[aria-expanded=true]){background:#e9f1ff;color:var(--motion-blue)}
+.motionPad .speed-values,.motionPad .speedInputs{grid-column:1/-1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin:4px 0 0}
+.motionPad .speed-values{color:var(--muted,#52657c);white-space:nowrap;font-size:12px;line-height:18px}
+.motionPad .speed-values div:nth-child(2){text-align:center}
+.motionPad .speed-values div:last-child{text-align:right}
+.motionPad .speed-values span{font-size:inherit;color:inherit;margin-right:4px}
+.motionPad .speed-values b{font-weight:600;font-size:13px;color:var(--ink,#10233f);margin:0}
+.motionPad .speedInputs input{
+  width:100%;min-width:0;height:30px;min-height:0;margin:0;padding:0 6px;box-sizing:border-box;
+  font:inherit;font-size:13px;background:white;color:var(--ink,#10233f);border:1px solid var(--edge,#dce6f2);border-radius:6px
+}
+.motionPad .speedInputs input[aria-invalid=true]{border-color:#c53d39}
+.motionPad .motionRates [role=alert]{grid-column:1/-1;color:#b42328;margin:4px 0;font-size:12px}
+.motionPad .speedActions{grid-column:2;grid-row:1;display:flex;gap:5px}
+.motionPad .speedActions button{
+  font:inherit;font-weight:500;padding:0 8px;height:26px;min-height:0;border:1px solid var(--edge,#dce6f2);
+  background:white;border-radius:6px;color:var(--ink,#213e64)
+}
+.motionPad .speedActions button:first-child{margin-right:auto;color:var(--motion-blue);padding:0 2px;border:none}
+.motionPad .speedActions button:hover:enabled{background:#f1f6ff}
+.motionPad #apply-speeds:enabled{color:white;background:var(--motion-blue);border-color:transparent}
+.motionPad .speedActions button:disabled,.motionPad #edit-speeds:disabled{opacity:.5}
+.motionPad{container:pad / inline-size}
+@container pad (max-width:284px){
+  .motionPad .motionMode{gap:6px;font-size:12px}
+  .motionPad .motionSegments button{font-size:12px}
+  .motionPad .speedActions button{padding:0 5px}
+  .motionPad .speed-values span{display:block}
+}
 @media(max-height:780px),(max-width:820px){
   .motionPad{gap:7px}
-  .motionPad .motionKeys{grid-template-rows:46px 46px 39px}
+  .motionPad .motionKeys{grid-template-rows:40px 40px 34px;gap:6px}
+  .motionPad .motionSegments button{min-height:24px;height:24px}
+  .motionPad .motionModes{gap:4px}
+  .motionPad .speed-values{margin-top:1px}
   .motionPad .rotation small{font-size:12px}
   .motionPad .rotation kbd{top:1px;line-height:12px;font-size:11px}
 }

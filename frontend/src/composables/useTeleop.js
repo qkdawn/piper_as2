@@ -1,8 +1,9 @@
 import {computed, reactive, shallowRef, watchEffect} from 'vue'
-import {keyCap, motionButtons, motionAxes, speedProfiles} from '../services/motion.js'
+import {createMotionSettings, keyCap, motionButtons, motionAxes} from '../services/motion.js'
 import {typing, useMotionInput} from './useMotionInput.js'
 
-export function useTeleop({ui,speeds=speedProfiles,available,act,drive,stop,suspend=()=>stop(true),signal}){
+export function useTeleop({ui,config,available,act,drive,stop,suspend=()=>stop(true),signal}){
+  const settings=createMotionSettings(config)
   const keys=reactive(new Set())
   const sources=new Map()
   const axes=shallowRef(null)
@@ -18,9 +19,7 @@ export function useTeleop({ui,speeds=speedProfiles,available,act,drive,stop,susp
     get pressed(){return keys.has(button.key)},
     get disabled(){return !!button.key&&(!ready()||!!axes.value)},
   }]))
-  function pick(type,id){
-    if(type==='speed'&&!speedLocked.value&&Object.hasOwn(speeds,id))ui.speed=id
-  }
+  const setSpeeds=next=>!speedLocked.value&&settings.setSpeeds(next)
   let queued=false,down=false,generation=0,tap
   const held=k=>Number(keys.has(k))
   function clear(){
@@ -47,7 +46,7 @@ export function useTeleop({ui,speeds=speedProfiles,available,act,drive,stop,susp
       queued=false
       if(!ready())return clear()
       const [x,y,turn]=axes.value||motionAxes.map(([positive,negative])=>held(positive)-held(negative))
-      const [forward,lateral,yaw]=speeds[ui.speed]
+      const [forward,lateral,yaw]=settings.speeds.value
       const scale=Math.max(1,Math.hypot(x,y))
       const sent=await drive({vx:x*forward/scale,vy:y*lateral/scale,wz:turn*yaw,gait:ui.gait,down})
       if(!sent&&ticket===generation)clear()
@@ -116,5 +115,5 @@ export function useTeleop({ui,speeds=speedProfiles,available,act,drive,stop,susp
     cleanup(()=>clearInterval(timer))
   })
   return {keys,active,clear,posture,steer,control:ui,keyButton:code=>buttons.get(code),
-    label:keyCap,pick,speedLocked,profiles:speeds,...input}
+    label:keyCap,...input,...settings,speedLocked,setSpeeds,resetSpeeds:()=>setSpeeds(settings.defaults)}
 }

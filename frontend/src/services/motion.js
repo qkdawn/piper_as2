@@ -1,5 +1,21 @@
+import {shallowRef} from 'vue'
+
+const fallback = {defaults:[.12,.08,.25], limits:[.48,.24,.85]}
+
+// Only the next gesture reads these magnitudes. No watcher dispatches a move.
+export function createMotionSettings(config = {}) {
+  const {defaults, limits} = config?.motion ?? fallback
+  const speeds = shallowRef(Object.freeze([...defaults]))
+  function setSpeeds(next) {
+    if (!Array.isArray(next) || next.length !== 3 || !limits.every((limit,i) =>
+      Number.isFinite(next[i]) && next[i] > 0 && next[i] <= limit)) return false
+    speeds.value = Object.freeze([...next])
+    return true
+  }
+  return {speeds, limits, defaults, setSpeeds, resetSpeeds:()=>setSpeeds(defaults)}
+}
+
 export const motionAxes = [['W','S'],['A','D'],['Z','C']]
-export const speedProfiles = {fine:[.12,.08,.25], normal:[.30,.16,.55], brisk:[.48,.24,.85]}
 // The order here defines both rows on every control surface.
 export const directions = {
   Z:{command:'turn-left',label:'左转',path:'M4 5v6h6M4 11a8 8 0 1 1 2 7'},

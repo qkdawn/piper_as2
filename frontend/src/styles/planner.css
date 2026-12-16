@@ -49,9 +49,8 @@ p,.navigationPanel small{font-size:12px;line-height:1.65;color:var(--muted,#5262
 .captureMotion .ws-heading{display:flex;align-items:center;justify-content:space-between;margin:0 0 10px;font-size:12px;color:var(--muted,#526276)}
 .captureMotion .ws-heading h2{color:var(--ink,#1d2939);white-space:nowrap}
 .captureMotion .motionAccess:enabled{background:var(--blue);border-color:var(--blue);color:white}
-.captureMotion :is(label,.motionLimit){display:flex;align-items:center;gap:8px;margin:8px 0 12px;line-height:20px}
-.captureMotion input{width:15px;height:15px;flex:none}
-.captureMotion .motionLimit{color:var(--muted,#526276)}
+.captureMotion label{display:flex;align-items:center;gap:8px;margin:8px 0 12px;line-height:20px}
+.captureMotion input[type=checkbox]{width:15px;height:15px;flex:none}
 .captureMotion [tabindex="-1"]:focus-visible{outline:2px solid var(--blue);outline-offset:3px;border-radius:7px}
 .captureMotion .motionNote:empty{display:none}
 a{color:var(--blue);text-decoration:none}

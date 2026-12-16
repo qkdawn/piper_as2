@@ -33,7 +33,7 @@ async function setup(telemetry = {}, {real = true, clock = performance, sticks} 
   const calls = [], timers = new Set(), intervals = new Map()
   const el = id => document.getElementById(id)
   const config = {
-    speeds:{fine:[.12,.08,.25], normal:[.30,.16,.55], brisk:[.48,.24,.85]},
+    motion:{defaults:[.12,.08,.25], limits:[.48,.24,.85]},
     poses:{
       fine:{step:.4,limit:8,interval:25}, normal:{step:1,limit:12,interval:25}, brisk:{step:1.25,limit:16,interval:25},
     },
@@ -355,9 +355,22 @@ test('low state distinguishes missing frames, valid zero angles and stale data',
   assert.doesNotMatch(paused, /12\/12|°|已过期/)
 })
 
+async function setMove(el, values) {
+  el('edit-speeds').click()
+  await tick()
+  for (const [axis,value] of Object.entries(values)) {
+    const field = el('set-'+axis)
+    field.value = String(value)
+    dispatch(field,'input')
+  }
+  await tick()
+  el('apply-speeds').click()
+  await tick()
+}
+
 test('a hidden tab keeps settings and ignores a status reply that arrives after blur', async () => {
   const {el, controls, calls, fire, poll, document} = await enabledPanel()
-  el('drive-normal').click()
+  await setMove(el,{vx:.30})
   const delayed = poll()
   document.hidden = true
   fire('visibilitychange')
@@ -382,22 +395,23 @@ test('drive speed changes no hardware until a new press, stays fixed while held 
   const {el, text, calls, down, up, runTimers} = await enabledPanel()
   assert.equal(el('drive-vx').textContent,'0.12')
   const before = calls.length
-  el('drive-normal').click()
-  await tick()
+  await setMove(el,{vx:.30,vy:.16})
   assert.equal(calls.length,before)
-  assert.deepEqual(text('drive-vx', 'drive-vy', 'drive-yaw'), ['0.30', '0.16', '31.5'])
+  assert.deepEqual(text('drive-vx', 'drive-vy', 'drive-yaw'), ['0.30', '0.16', '14.3'])
   await down('KeyW')
-  assert.equal(calls.at(-1).body.profile,'normal')
-  assert.equal(el('drive-brisk').disabled,true)
-  el('drive-brisk').click()
+  assert.deepEqual(Array.from(calls.at(-1).body.speeds),[.30,.16,.25])
+  assert.equal(el('edit-speeds').disabled,true)
+  el('edit-speeds').click()
   await tick()
-  assert.equal(el('drive-vx').textContent,'0.30')
+  assert.equal(el('set-vx'),null)
   await runTimers(90)
-  assert.equal(calls.at(-1).body.profile,undefined)
+  assert.equal(calls.at(-1).body.speeds,undefined)
   await up('KeyW')
-  el('drive-brisk').click()
-  await tick()
+  await setMove(el,{vx:.48,yaw:31.5})
   assert.equal(el('drive-vx').textContent,'0.48')
+  await down('KeyW')
+  assert.ok(Math.abs(calls.at(-1).body.speeds[2]-31.5*Math.PI/180)<1e-12)
+  await up('KeyW')
   el('enable').click()
   await tick()
   assert.equal(el('drive-vx').textContent,'0.12')
@@ -561,7 +575,7 @@ for (const code of ['KeyV','KeyR']) {
     const {el, calls, commands, down, poll, data} = await attitudePanel()
     el('mode-pose').click()
     await poll({state:{fsm_id:15, process_state:0}})
-    assert.equal(el('mode-walk').textContent,'复位后切回行走')
+    assert.equal(el('mode-walk').textContent,'复位后切回移动')
     data.confirmed = false
     await down(code, 'KeyW')
     assert.equal(el('device-controls').dataset.mode,'pose')
