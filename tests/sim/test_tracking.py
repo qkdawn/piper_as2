@@ -56,6 +56,8 @@ class Tracking(unittest.TestCase):
             self.assertEqual(monitor["CheckBase"]["radius"], STOP_RADIUS)
             self.assertEqual(monitor["cmd_vel_in_topic"], "cmd_vel_smoothed")
             self.assertEqual(monitor["cmd_vel_out_topic"], "cmd_vel")
-            params["local_costmap"]["local_costmap"]["ros__parameters"]["resolution"] = .1
+            self.assertEqual(summary["resolution"]["value"], .02)
+            self.assertEqual(params["local_costmap"]["local_costmap"]["ros__parameters"]["resolution"], .02)
+            params["global_costmap"]["global_costmap"]["ros__parameters"]["resolution"] = .1
             with self.assertRaises(ValueError):
                 tracking.configure_lyrical(programs, params)

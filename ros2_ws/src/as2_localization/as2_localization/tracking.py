@@ -67,10 +67,12 @@ def configure_lyrical(programs, params):
     share = Path(os.environ["CONDA_PREFIX"]) / "share"
     lattice = share / "nav2_smac_planner/sample_primitives/5cm_resolution/0.5m_turning_radius/omni/output.json"
     metadata = json.loads(lattice.read_text())["lattice_metadata"]
-    for key in ("global_costmap", "local_costmap"):
-        resolution = params[key][key]["ros__parameters"]["resolution"]
-        if metadata["motion_model"] != "omni" or metadata["grid_resolution"] != resolution:
-            raise ValueError("Omni lattice and costmap resolution must match")
+    resolution = params["global_costmap"]["global_costmap"]["ros__parameters"]["resolution"]
+    if metadata["motion_model"] != "omni" or metadata["grid_resolution"] != resolution:
+        raise ValueError("Omni lattice and global costmap resolution must match")
+    # Only Smac consumes the lattice. MPPI needs finer near-wall costs than
+    # the global grid can represent (see docs/navigation-bench.md).
+    params["local_costmap"]["local_costmap"]["ros__parameters"]["resolution"] = .02
     planner = params["planner_server"]["ros__parameters"]
     planner["GridBased"] = dict(
         plugin="nav2_smac_planner::SmacPlannerLattice", allow_unknown=False,
@@ -147,6 +149,7 @@ def parameter_summary(params):
     add("预测采样", controller, "model_dt", .05, "s")
     add("预测采样", controller, "time_steps", 56)
     add("预测采样", controller, "batch_size", 1000)
+    add("障碍物避让", local, "resolution", .05, "m")
     add("障碍物避让", local["inflation_layer"], "inflation_radius", .55, "m")
     add("障碍物避让", local["inflation_layer"], "cost_scaling_factor", 10.)
     add("路径跟踪", server, "controller_frequency", 20., "Hz")

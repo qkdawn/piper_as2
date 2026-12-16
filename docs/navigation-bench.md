@@ -6,7 +6,8 @@
 
 ```powershell
 $launch = @('-d','AS2-ROS2','--exec','bash','ros2_ws/run-offline.sh','--lyrical','nav-bench')
-foreach ($v in 'A','B','C') { wsl.exe @launch --profile $v --seed 42 --repeat 2 T02 T04 }
+foreach ($v in 'A','B') { wsl.exe @launch --profile $v --seed 42 --repeat 2 T02 T04 }
+wsl.exe @launch --profile C --local-resolution .05 --reason 'Match the historical grid' --seed 42 --repeat 2 T02 T04
 wsl.exe @launch T01 T02 T03 T04 T05 T06 T07 T08 T08-medium T08-narrow T09 T10 T11 T12 T13 T14
 wsl.exe @launch --round-trip minexplore persephone niosh-sr
 wsl.exe @launch --candidates T03
@@ -27,7 +28,7 @@ wsl.exe @launch --scaling 3 --reason "Test inflation gradient in constrained cor
 
 | 项目 | 1.5.2 源码默认 | 当前选择与原因 |
 |---|---|---|
-| Smac | DEFAULT 目标朝向 | 随包 5 cm、0.5 m 转弯半径、16 朝向 Omni 示例基元。两张代价图均为 5 cm。自动预览使用第二个 ALL_DIRECTION 插件，定向点保持原角度 |
+| Smac | DEFAULT 目标朝向 | 随包 5 cm、0.5 m 转弯半径、16 朝向 Omni 示例基元。全局代价图 5 cm，局部图 2 cm，依据见下方窄道对照。自动预览使用第二个 ALL_DIRECTION 插件，定向点保持原角度 |
 | MPPI | diff_drive，vx ∈ [−0.35, 0.5]，vy 上限 0.5，角速率 1.9 | OmniMotionModel，vx 按默认，vy 上限 0.25，角速率 1.4。保留室内仿真上限 |
 | 加速度 | x/y ±3，角加速度 3.5 | x/y ±1.5 m/s²，角加速度 2.5 rad/s²。与平滑器共用数组。旧 ay_min 隐式为 −3。物理响应受惯性和限力影响 |
 | 预测 | 0.05 s × 56，1000 条 | 0.1 s 与 10 Hz 底盘步长同步。保留 24 步、500 条的原 WSL 预算。2.4 s 内最大平移约 1.34 m，位于 5 m 局部窗口内。未证明采样数最优 |
@@ -37,7 +38,7 @@ wsl.exe @launch --scaling 3 --reason "Test inflation gradient in constrained cor
 | 到站 | SimpleGoalChecker 0.25 m、0.25 rad | 沿用 0.13 m、0.12 rad，按原目标复核定位结果。自动目标不按人工方向评分 |
 | 超时和进度 | 平滑器 20 Hz、1 s | 保留 10 Hz、0.5 s，进度检查 12 s 内移动 0.16 m，支持低速和原地调整。保留 BT 冷启动超时、激光超时、任务心跳与接管保护 |
 
-A 从 f4852b3 加载历史任务、巡检和控制参数，沿用同一个当前仿真底盘与隔离启动器。B 开放全向能力并对齐限幅，保留旧方向权重和采样标准差。C 使用恢复后的参数。历史单点 API 没有空朝向，横向和后方对照都显式指定 0°。对照使用官方 navigate_w_replanning_time.xml，无额外恢复分支。定向补测后用下述行为树保留连续角度。恢复次数取 NavigateToPose 的累计反馈，分站去重。MPPI 控制耗时日志需要编译期 BENCHMARK_TESTING，本机包没有输出，P50/P95/P99 记为不可用。missedRateWarnings 是控制器日志中的频率警告数，不等同于完整超时次数。
+A 从 f4852b3 加载历史任务、巡检和控制参数，沿用同一个当前仿真底盘与隔离启动器。B 开放全向能力并对齐限幅，保留旧方向权重和采样标准差。C 使用恢复后的参数。历史单点 API 没有空朝向，横向和后方对照都显式指定 0°。对照使用官方 navigate_w_replanning_time.xml，无额外恢复分支。定向补测后用下述行为树保留连续角度。恢复次数取 NavigateToPose 的累计反馈，分站去重。早期批次未启用计时，P50/P95/P99 记为不可用。新批次可用[本地计时插件](mppi-timing.md)测量原版 MPPI 的成功调用。missedRateWarnings 是控制器日志中的频率警告数，不等同于完整超时次数。
 
 ## 场景与指标
 
@@ -87,3 +88,43 @@ C-tfnf9yis 在修改终点拼接前已启用定位复核。三套场景按同一
 C-nn2o4oaj 与 C-r2c8a4iy 覆盖 21 次，包括 T11-angle 的两次复测。19 次到站，T14 正确拒绝，T08-narrow 在 CheckBase 停车后超时。零物理接触，日志有 3 条控制频率警告，未出现进程段错误。T01 末帧真值误差约 15 cm，定位误差指标约 11 cm，需区分定位坐标的到站判定与独立测量的真值误差。两批加上此前五站矿井测试，23 条执行记录在独立资源库写入和读回，未写入日常使用的库。
 
 本机运行 `python script/verify-offline.py` 通过，最后一次整套回归含 116 项前端测试，Python 主套件有 7 项跳过。增加终点行为树后另外复跑 19 项仿真单测和上述 ROS 批次。未连接真机。
+
+## 局部栅格对照与独立验证
+
+```powershell
+foreach ($seed in 42,7,89) {
+    foreach ($size in '0.05','0.02') {
+        wsl.exe @launch --local-resolution $size --reason 'Measure near-wall tracking and stop frequency' --seed $seed T08-narrow
+    }
+}
+wsl.exe @launch --seed 2026 T08-narrow T08-medium T08 T07 T09 T10 T11-angle T12 T13
+wsl.exe @launch --seed 2026 T01 T02 T03 T04 T05 T06 T11 T14 T08-narrow minexplore persephone niosh-sr persephone-combined niosh-ex
+```
+
+单变量对照在里程计末步修正前运行。固定同一 SLAM 地图、规划圆、监控停止区、膨胀参数与全局网格。表中偏移为机身中心通过 x ∈ (1.5, 3) m 区段时，真值横向绝对偏移最大值，失败行只统计已行驶部分。
+
+| AMCL 种子 | 5 cm 批次 | 偏移 mm | 2 cm 批次 | 偏移 mm |
+|---:|---|---:|---|---:|
+| 42 | C-m26f8469 | 24.99 | C-3g0_szra | 16.27 |
+| 7 | C-og67d375 | 24.65 | C-0bwfw3iz | 19.01 |
+| 89 | C-8xdbsdv6 | 20.33 | C-ea3kdq_a | 11.44 |
+
+5 cm 三次均监控停车后超时，2 cm 三次到站，其中种子 7 有一次短暂停车。先导批次 C-20ytkhhu 另有三次通过。由此只在 Lyrical 局部图使用 2 cm 网格，Smac 仍使用原 5 cm 全局图和匹配基元。局部图格数为原先的 6.25 倍。B 保留原网格，对照 C 时显式指定 5 cm。估计和真值不能互换，监控区边界也不能简单等同于中心横移上限。
+
+修正里程计后，种子 2026 的 C-3mwyn88o、C-62gz8oo7 合计 23 项，含两次最窄通道、五组矿井双站。22 次到站，T14 未移动且按预期拒绝，物理接触为零。前一批窄道有两条频率警告，未采集计算时间。后一批逐项对照日志，13 项有控制调用，T14 没有样本。合并 1399 个调用的 P50、P95、P99 为 0.349、1.758、2.418 ms，最大值 8.791 ms，未见计算超周期或服务器频率警告。未证明窄道必然通过或此分辨率全局最优。
+
+C-c01v5geu 与其恢复批次 C-cmzcfy75 的地图和规范化配置摘要一致。T02 分别行驶 1.82、1.88 m，说明固定配置不保证轨迹逐帧相同。
+
+### 落石弯道补扫
+
+```powershell
+wsl.exe @launch persephone-combined --seed 2026 --destination 14 .65 0
+wsl.exe @launch persephone-combined --seed 2026 --destination 11.7 2.5 0
+wsl.exe @launch persephone-combined --seed 2026 --survey-via 8.5 .4 --survey-via 10 2.25 --survey-via 11.7 2.5 --destination 14 .65 0
+```
+
+目的地为地图坐标 x、y（米）和偏航（弧度）。可重复指定的采集点仅用于里程计建图往返，独立缓存，遇阻即终止。后续导航只接收目的地。C-u1pkarva 在 361 帧扫描生成的地图上拒绝原目标，目标格为未知，日志报致命代价。C-22bed7rc 在可见区内到站，行驶 12.12 m。根据已有扫描可见范围补扫，采集里程 25.10 m，606 帧。C-hjt_epbm 在新图上自主绕行到原目标，行驶 14.73 m，末帧真值位置误差 11.4 cm，无接触。不向算法提供真值或放行未知格。两版地图不同，不能作为参数优劣对比。
+
+恢复 C-hjt_epbm 得到 C-3z9_hpnx，在同一张补扫地图再次到站，行程 14.78 m，末帧真值误差 12.3 cm。C-dd1bzcbw 补测 T12、T13、T10、T11-angle，四次均通过，445 次 MPPI 调用的 P99 为 2.684 ms。两次长路线与四项补测均无接触或频率警告。
+
+本轮离线回归通过，Python 主套件 206 项中跳过 7 项，前端 117 项，另有各独立环境的检查。完整回归报告涵盖 33 条测试，其中 31 条执行记录写入隔离测试资源库。两次预览拒绝分别为预期的 T14 和原图上不可达的落石后方目标。前述 A/B/C 与栅格实验另存。动力学边界见[步态与碎石记录](as2-gait-response.md)。

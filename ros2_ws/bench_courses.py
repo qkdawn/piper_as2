@@ -44,14 +44,25 @@ class Course:
         return 0., (0., 0.)
 
 
-def survey(course):
+def survey(course, via=None):
     from as2_localization.mission import Mission, compatible_map
     from as2_localization.tracking import configure
 
-    folder = Path.cwd()/"courses"/course.version
+    class BatchSurvey(Mission):
+        def advance(self, drive):
+            super().advance(drive)
+            if self.survey_paused:
+                raise RuntimeError("SLAM survey blocked before map completion")
+
+    key = course.version
+    if via:
+        key += "-" + hashlib.sha256(json.dumps(via).encode()).hexdigest()[:16]
+    folder = Path.cwd()/"courses"/key
     folder.mkdir(parents=True, exist_ok=True)
     if not compatible_map(folder, course.version):
-        node = Mission("rebuild", folder, course)
+        node = BatchSurvey("rebuild", folder, course)
+        if via:
+            node.survey = [*via, *via[-2::-1], (0., 0.)]
         with services(node, folder, partial(configure, use_scan_matching=False)) as children, open(os.devnull, "w") as sink:
             with redirect_stdout(sink):
                 node.loop(children, None, True, [])

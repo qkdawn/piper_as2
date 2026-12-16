@@ -36,7 +36,9 @@ def git(*args):
     return subprocess.check_output(["git", "-C", ROOT, *args])
 
 
-def trial(case, profile, seed, work, candidates, scaling, round_trip):
+def trial(case, options, work):
+    profile, seed = options.profile, options.seed
+    candidates, round_trip = options.candidates, options.round_trip
     from as2_localization.mission import Mission, SCENE, ZERO
     from as2_localization.tracking import configure
 
@@ -48,8 +50,10 @@ def trial(case, profile, seed, work, candidates, scaling, round_trip):
         points = [terrain.goal]
     else:
         if terrain:
-            source = survey(terrain)
+            source = survey(terrain, options.survey_via)
         points = [[x, y, None] for x, y in terrain.patrol] if terrain else CASES[case]
+    if options.destination:
+        points = [options.destination]
     if round_trip:
         points = [*points, [0., 0., None], *points]
     if profile == "A" and len(points) == 1 and points[0][2] is None:
@@ -63,9 +67,15 @@ def trial(case, profile, seed, work, candidates, scaling, round_trip):
     def setup(programs, params):
         configure(programs, params)
         params["amcl"]["ros__parameters"]["random_seed"] = seed
-        if scaling is not None:
+        local = params["local_costmap"]["local_costmap"]["ros__parameters"]
+        if profile == "B":
+            local["resolution"] = .05  # isolate motion changes from the later grid experiment
+        elif options.local_resolution is not None:
+            local["resolution"] = options.local_resolution
+        if options.scaling is not None:
             for key in ("global_costmap", "local_costmap"):
-                params[key][key]["ros__parameters"]["inflation_layer"]["cost_scaling_factor"] = scaling
+                params[key][key]["ros__parameters"]["inflation_layer"]["cost_scaling_factor"] = options.scaling
+        result.update(localResolution=local["resolution"], costScaling=local["inflation_layer"]["cost_scaling_factor"])
         if profile == "B":
             ctrl = params["controller_server"]["ros__parameters"]["FollowPath"]
             ctrl.update(vy_std=.14, PathAngleCritic=dict(mode=0, cost_weight=6.,
@@ -182,17 +192,24 @@ def main():
     parser.add_argument("cases", nargs="*")
     parser.add_argument("--restore", help="repeat the options of a previous batch in this runtime")
     parser.add_argument("--profile", choices=list("ABC"), default="C")
+    parser.add_argument("--survey-via", type=float, nargs=2, action="append", metavar=("X", "Y"),
+                        help="repeat for odometry survey stations, return automatically, isolated SLAM cache")
+    parser.add_argument("--destination", type=float, nargs=3, metavar=("X", "Y", "YAW"),
+                        help="one directed goal in the selected mine map (m, m, rad)")
     parser.add_argument("--round-trip", action="store_true", help="mine patrol via spawn and back to the last station")
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--candidates", action="store_true")
-    parser.add_argument("--scaling", type=float, help="C only: isolated cost_scaling_factor trial")
+    variables = parser.add_mutually_exclusive_group()
+    variables.add_argument("--local-resolution", type=float, choices=[.01, .02, .025, .05])
+    variables.add_argument("--scaling", type=float, help="C only: isolated cost_scaling_factor trial")
     parser.add_argument("--reason", help="hypothesis for this candidate")
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
     sources = {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
                for p in [*Path(__file__).parent.glob("*bench*.py"),
                          *(ROOT/"ros2_ws/src/as2_localization/as2_localization").glob("*.py"),
-                         ROOT/"ros2_ws/src/as2_localization/as2_localization/navigate.xml"]}
+                         ROOT/"ros2_ws/src/as2_localization/as2_localization/navigate.xml",
+                         ROOT/"ros2_ws/timed_mppi.cpp"]}
     lock = hashlib.sha256((ROOT/"ros2_ws/lyrical-linux-64.lock").read_bytes()).hexdigest()
     if args.restore is not None:
         if not args.restore or not all(c.isalnum() or c in "-_" for c in args.restore):
@@ -201,12 +218,24 @@ def main():
         if saved["source"] != sources or saved["lock"] != lock:
             parser.error("source revision changed, use the recorded commit to reproduce")
         args = argparse.Namespace(**saved["options"])
+        if args.local_resolution is not None and args.local_resolution not in (.01, .02, .025, .05):
+            parser.error("invalid local grid resolution")
+        if saved.get("timing") in ("0", "1"):
+            os.environ["AS2_MPPI_TIMING"] = saved["timing"]
     if not args.cases or any(c not in [*CASES, *COURSES, *MINES] for c in args.cases):
         parser.error("choose from " + ", ".join([*CASES, *COURSES, *MINES]))
+    if args.survey_via and (len(args.cases) != 1 or args.cases[0] not in MINES
+                            or any(len(xy) != 2 or not all(map(math.isfinite, xy)) for xy in args.survey_via)):
+        parser.error("--survey-via requires one mine and finite 2D stations")
+    if args.destination and (args.round_trip or len(args.cases) != 1 or args.cases[0] not in MINES
+                             or len(args.destination) != 3 or not all(map(math.isfinite, args.destination))):
+        parser.error("--destination requires one mine, a finite pose and no --round-trip")
     if args.round_trip and not all(case in MINES for case in args.cases):
         parser.error("--round-trip requires mine scenes")
     if args.profile not in ("A", "B", "C") or type(args.seed) != int or not 0 <= args.seed < 2**31:
         parser.error("invalid profile or AMCL seed")
+    if args.local_resolution is not None and (not args.reason or args.profile != "C"):
+        parser.error("local costmap trials require profile C and --reason")
     if args.scaling is not None and (not args.reason or args.profile != "C" or not 0 < args.scaling <= 10):
         parser.error("cost scaling trials require profile C, --reason and a value in (0, 10]")
     if args.candidates and "T14" in args.cases:
@@ -219,7 +248,7 @@ def main():
     print(batch)
     (batch/"version.json").write_text(json.dumps(dict(
         options=vars(args), head=git("rev-parse", "HEAD").decode().strip(),
-        lock=lock, source=sources
+        lock=lock, source=sources, timing=os.getenv("AS2_MPPI_TIMING")
     ), indent=2))
     if args.profile == "A":
         # Load only the pinned historical mission logic. Keep current isolation checks.
@@ -237,7 +266,7 @@ def main():
             work.mkdir()
             try:
                 with isolated_ros():
-                    row = trial(case, args.profile, args.seed, work, args.candidates, args.scaling, args.round_trip)
+                    row = trial(case, args, work)
             except Exception as exc:
                 row = dict(case=case, passed=False, failure=repr(exc))
             crashes = [p.stem for p in work.glob("*.log") if "Segmentation fault" in p.read_text(errors="replace")]
