@@ -2,10 +2,12 @@
 
 只在 AS2-ROS2 的本机 Cyclone DDS 回环运行。批量进程独占域 76 和独立工作目录，网页与原有检查继续使用域 75。以仓库根目录为起点，先准备[锁定的 Lyrical 依赖](ros2-offline.md)、室内场 SLAM 地图和需要的[矿井资源](simulation-navigation.md)。批量测试不接入设备或网页控制权。
 
+以下为历史二维对照。Lyrical 新建图默认使用 [FAST-LIO2](fastlio-navigation.md)。复现本文所有历史批次时，显式选择 legacy。
+
 ## 复现
 
 ```powershell
-$launch = @('-d','AS2-ROS2','--exec','bash','ros2_ws/run-offline.sh','--lyrical','nav-bench')
+$launch = @('-d','AS2-ROS2','--exec','bash','ros2_ws/run-offline.sh','--lyrical','nav-bench','--mapping','legacy')
 foreach ($v in 'A','B') { wsl.exe @launch --profile $v --seed 42 --repeat 2 T02 T04 }
 wsl.exe @launch --profile C --local-resolution .05 --reason 'Match the historical grid' --seed 42 --repeat 2 T02 T04
 wsl.exe @launch T01 T02 T03 T04 T05 T06 T07 T08 T08-medium T08-narrow T09 T10 T11 T12 T13 T14
