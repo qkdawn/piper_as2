@@ -56,7 +56,9 @@ def survey(course, via=None, fresh=None):
     from as2_localization.arena_scene import SCENE
     version = course.version if course is not None else SCENE
     key = version + "-fastlio128"
-    if os.getenv("AS2_RTAB_SURVEY") == "1":
+    if os.getenv("AS2_SAM_SURVEY") == "1":
+        key += "-sam-guarded"
+    elif os.getenv("AS2_RTAB_SURVEY") == "1":
         key += "-rtab-lattice"
     if via:
         key += "-" + hashlib.sha256(json.dumps(via).encode()).hexdigest()[:16]

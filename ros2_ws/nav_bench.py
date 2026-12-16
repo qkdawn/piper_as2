@@ -303,16 +303,35 @@ def main():
     variables.add_argument("--scaling", type=float, help="isolated cost_scaling_factor trial")
     parser.add_argument("--reason", help="hypothesis for this candidate")
     args = parser.parse_args()
+    if os.getenv("AS2_SAM_SURVEY") == "1" and (os.getenv("AS2_RTAB_SURVEY") == "1" or os.getenv("AS2_MEMORY_DIR")):
+        parser.error("SAM is an isolated survey comparison. Disable RTAB-Map and persistent memory.")
+    modes = {k: os.getenv(k, "") for k in ("AS2_SAM_SURVEY", "AS2_RTAB_SURVEY", "AS2_EKF")}
+    if modes["AS2_EKF"] not in ("", "lio", "fusion", "slip"):
+        parser.error("AS2_EKF must be lio, fusion, slip, or unset")
     sources = {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
                for p in [*Path(__file__).parent.glob("*bench*.py"),
                          *(ROOT/"ros2_ws/src/as2_localization/as2_localization").glob("*.py"),
                          ROOT/"ros2_ws/src/as2_localization/as2_localization/navigate.xml",
                          ROOT/"ros2_ws/timed_mppi.cpp"]}
+    if modes["AS2_SAM_SURVEY"] == "1":
+        from as2_localization.sam_survey import ROOT as sam
+        for path in (sam/"guarded", sam/"slam_config.yaml", ROOT/"ros2_ws/build-sam.sh",
+                     ROOT/"ros2_ws/sam/replay.cpp", ROOT/"ros2_ws/sam/veto.inc"):
+            if not path.is_file():
+                parser.error(f"build the isolated SAM worker first, missing {path.name}")
+            sources[path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    if modes["AS2_EKF"]:
+        ekf = Path(os.environ["CONDA_PREFIX"])/"lib/robot_localization/ekf_node"
+        if not ekf.is_file():
+            parser.error("robot_localization is missing in this environment")
+        sources[ekf.name] = hashlib.sha256(ekf.read_bytes()).hexdigest()
     lock = hashlib.sha256((ROOT/"ros2_ws/lyrical-linux-64.lock").read_bytes()).hexdigest()
     if args.restore is not None:
         if not args.restore or not all(c.isalnum() or c in "-_" for c in args.restore):
             parser.error("invalid batch name")
         saved = json.loads((Path.cwd()/args.restore/"version.json").read_text())
+        if saved.get("modes", {}) != modes:
+            parser.error("survey or odometry selection changed since this batch")
         if saved["source"] != sources or saved["lock"] != lock:
             parser.error("source revision changed, use the recorded commit to reproduce")
         args = argparse.Namespace(**saved["options"])
@@ -361,7 +380,7 @@ def main():
     batch = Path(tempfile.mkdtemp(prefix=args.profile+"-", dir=Path.cwd()))
     print(batch)
     (batch/"version.json").write_text(json.dumps(dict(
-        options=vars(args), head=git("rev-parse", "HEAD").decode().strip(),
+        options=vars(args), modes=modes, head=git("rev-parse", "HEAD").decode().strip(),
         lock=lock, source=sources, lioBuild=lio_build, timing=os.getenv("AS2_MPPI_TIMING")
     ), indent=2))
     results = []

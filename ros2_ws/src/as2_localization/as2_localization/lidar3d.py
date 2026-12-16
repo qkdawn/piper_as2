@@ -78,6 +78,7 @@ class Lidar3D:
         self.points['intensity'] = 1.
         self.points['ring'] = np.arange(rings)
         self.scan = np.empty(0, dtype=POINT)
+        self.body_velocity = None
         self.offset = offset
         if offset is not None:
             # Tilt and heave invalidate horizontal slicing. Trace every beam.
@@ -99,6 +100,8 @@ class Lidar3D:
         if i == 0:
             self.overflow.clear()
         self._imu(data, i)
+        if self.body_velocity is not None and i in (0, self.steps//2):
+            self.body_velocity[i] = data.sensordata[:2]
         start = i*self.batch
         rows = slice(start, start+self.batch)
         origin = data.xpos[self.base].copy()

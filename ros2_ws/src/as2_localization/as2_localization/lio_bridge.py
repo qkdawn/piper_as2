@@ -64,14 +64,24 @@ class FastLio:
         self.matched = 0
         self.matches = 0
         self.inertial = None
-        self.memory = None
+        self.memory = self.filter = None
+        if not node.mapping and os.getenv("AS2_NAV_BENCH") == "1" and os.getenv("AS2_EKF"):
+            from .local_filter import LocalFilter
+            self.filter = LocalFilter(node, os.environ["AS2_EKF"])
+            if self.filter.vel is not None:
+                sensor = node.plant.lidar3d
+                sensor.body_velocity = np.zeros((sensor.steps, 2))
         memory_root = os.getenv("AS2_MEMORY_DIR")
         if memory_root and not node.mapping:
             from .memory import Memory
             from .experiment import revision
             self.memory = Memory(Path(memory_root)/revision(node.work))
         self.rtab = node.mapping and os.getenv("AS2_RTAB_SURVEY") == "1"
-        if self.rtab:
+        self.sam = node.mapping and os.getenv("AS2_NAV_BENCH") == "1" and os.getenv("AS2_SAM_SURVEY") == "1"
+        if self.sam:
+            from .sam_survey import SamSurvey
+            self.map = SamSurvey(MOUNT)
+        elif self.rtab:
             from .rtab_survey import RtabSurvey
             self.map = RtabSurvey(MOUNT)
         else:
@@ -160,6 +170,8 @@ class FastLio:
         p, q = odom.pose.pose.position, odom.pose.pose.orientation
         pose = transform([p.x, p.y, p.z], [q.x, q.y, q.z, q.w])
         flat, tilt, speed = self.diff.observe(self.last, pose)
+        if self.filter:
+            flat, speed = self.filter.update(self.last, flat, sensor)
         self.odom = xya(flat)
         xyz = cloud_xyz(cloud)
         if not len(xyz) or not np.isfinite(xyz).all():
@@ -168,7 +180,7 @@ class FastLio:
         converted = time.monotonic()
         self.iteration += 1
         if self.map is not None:
-            if (self.map.add(self.raw_ns, self.odom, level) if self.rtab else
+            if (self.map.add(self.raw_ns, self.odom, level) if (self.rtab or self.sam) else
                     self.map.add(self.odom, level.astype(np.float32), MOUNT)):
                 self.publish_grid(now)
             self.correction = (0., 0., 0.)
@@ -227,6 +239,8 @@ class FastLio:
         self.node.pose_count += 1
 
     def initialize(self, child):
+        if self.filter:
+            self.filter.start()
         # No Nav2 lifecycle transitions until map -> odom has a defensible owner.
         deadline = time.monotonic()+15.
         while self.correction is None:

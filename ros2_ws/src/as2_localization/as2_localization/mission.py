@@ -147,7 +147,10 @@ class Mission(Trial):
     def destroy_node(self):
         if self.explorer:
             self.explorer.close()
-        if self.lio and self.lio.rtab:
+        if self.lio and self.lio.filter:
+            self.lio.filter.close()
+            publish_result(self.work, "ekf.json", list(self.lio.filter.recent))
+        if self.lio and (self.lio.rtab or self.lio.sam):
             self.lio.map.close()
         if self.lio and self.lio.memory:
             self.lio.memory.close()
@@ -562,15 +565,17 @@ class Mission(Trial):
             stage = Path(folder)
             from .lio_map import save_cloud
             extra = ()
-            if self.lio.rtab:
+            if self.lio.rtab or self.lio.sam:
                 xyz = self.lio.map.finish(stage)
                 self.grid = self.lio.publish_grid(self.stamp)
-                extra = ("memory.db", "session.txt", "status.json")
+                extra = ("session.txt",) if self.lio.sam else ("memory.db", "session.txt", "status.json")
             else:
                 xyz = self.lio.map.cloud()
             summary = save_map(stage, self.grid, cloud_sha=save_cloud(stage, xyz))
             summary.update(algorithm="FAST-LIO2", points=len(xyz), odometryFrames=self.lio.iteration)
-            if self.lio.rtab:
+            if self.lio.sam:
+                summary.update(backend="KISS-Matcher-SAM")
+            elif self.lio.rtab:
                 import os
                 summary.update(backend="RTAB-Map")
                 root = os.environ.get("AS2_MEMORY_DIR")
