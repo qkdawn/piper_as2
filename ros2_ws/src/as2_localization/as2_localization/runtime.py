@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import signal
 import subprocess
+import tempfile
 import time
 
 from .fixture import validate
@@ -146,7 +147,7 @@ def timing_environment(node, config):
             or (overlay/"sha256").read_text().splitlines() !=
             [hashlib.sha256(file.read_bytes()).hexdigest() for file in files]):
         if not required:
-            node.get_logger().warn("Ignoring stale timing overlay, rebuild with ros2_ws/build-timing.sh")
+            node.get_logger().warning("Ignoring stale timing overlay, rebuild with ros2_ws/build-timing.sh")
             return None
         raise RuntimeError("Rebuild the local Lyrical timing overlay")
     server = config["controller_server"]["ros__parameters"]
@@ -171,7 +172,6 @@ def _processes(node, work, configure):
         configure_lio(programs, config)
     controller_env = timing_environment(node, config)
     # Keep synchronous MPPI stderr writes off the Windows filesystem.
-    import tempfile
     spool = tempfile.TemporaryDirectory(dir="/tmp") if controller_env else None
     node.controller_log = (Path(spool.name) if spool else work)/"controller_server.log"
     params = work / (mode+".yaml")
@@ -192,6 +192,9 @@ def _processes(node, work, configure):
                 children.append(child)
                 if exe == "fastlio_mapping" and node.mode == "localization":
                     node.lio.initialize(child)
+                if (getattr(node, "lio", None) and node.mode == "localization"
+                        and exe in config["lifecycle_manager"]["ros__parameters"]["node_names"]):
+                    wait_for_lifecycle(node, child, exe)
         yield children
     finally:
         # Stop publishing before the monitor destroys its lifecycle publishers.
@@ -208,7 +211,7 @@ def _processes(node, work, configure):
                 try:
                     drain_monitor(node)
                 except Exception as error:
-                    node.get_logger().warn(f"Monitor shutdown interrupted: {error}")
+                    node.get_logger().warning(f"Monitor shutdown interrupted: {error}")
         for child in children:
             if child.poll() is None:
                 child.send_signal(signal.SIGINT)
@@ -223,6 +226,22 @@ def _processes(node, work, configure):
             if node.controller_log.exists():
                 (work/"controller_server.log").write_bytes(node.controller_log.read_bytes())
             spool.cleanup()
+
+
+def wait_for_lifecycle(node, child, exe):
+    """Stagger local DDS discovery without advancing the plant or /clock."""
+    from lifecycle_msgs.srv import GetState
+    client = node.create_client(GetState, f"/{exe}/get_state")
+    try:
+        deadline = time.monotonic()+5.
+        while child.poll() is None and time.monotonic() < deadline:
+            if client.wait_for_service(timeout_sec=.05):
+                if child.poll() is None:
+                    return
+                break
+        raise RuntimeError(f"{exe} unavailable during DDS startup")
+    finally:
+        node.destroy_client(client)
 
 
 def drain_monitor(node):

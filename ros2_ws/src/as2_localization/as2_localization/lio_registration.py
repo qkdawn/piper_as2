@@ -126,13 +126,15 @@ class Locator:
         patches = patches[counts >= 2]
         return len(patches) >= 10 and np.linalg.eigvalsh(np.cov(patches.T))[0] > 4.
 
-    def locate(self, scan_xyz, prior=None):
+    def locate(self, scan_xyz, prior=None, *, dense=False):
         scan = _thin(scan_xyz, self.min_z)
         if min(len(scan), len(self.points)) < 30:
             return None
         held = None
-        if len(scan) > 480:
-            sample = np.linspace(0, len(scan)-1, 480, dtype=int)
+        # Spend more on a stationary global retry, never on control ticks.
+        limit = 2400 if dense and prior is None else 480
+        if len(scan) > limit:
+            sample = np.linspace(0, len(scan)-1, limit, dtype=int)
             if prior is None:
                 held = np.delete(scan, sample, axis=0)
             scan = scan[sample]

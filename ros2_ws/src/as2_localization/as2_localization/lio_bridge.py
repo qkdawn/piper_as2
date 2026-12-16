@@ -178,7 +178,8 @@ class FastLio:
         if self.correction is None and (self.iteration-1) % 15:
             return
         prior = xya(planar(*self.correction) @ flat) if self.correction is not None else self.hint
-        match = self.locator.locate(xyz, prior)
+        retry = self.iteration > 1 and not self.matches and prior is None and self.continuity is None
+        match = self.locator.locate(xyz, prior, dense=retry)
         if self.matches == 0:
             source = "manual" if self.hint is not None else "global"
             if self.continuity is not None:

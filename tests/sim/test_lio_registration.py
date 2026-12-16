@@ -41,6 +41,7 @@ class Registration(unittest.TestCase):
     def test_alias_and_low_overlap(self):
         loc = Locator(np.vstack([self.points, self.points + [12, 0, 0]]))
         self.assertIsNone(loc.locate(self.scan))
+        self.assertIsNone(loc.locate(self.scan, dense=True))
         self.assertIsNotNone(loc.locate(self.scan, self.pose))
         self.assertIsNone(Locator(self.points).locate(np.vstack([
             self.scan[:40], self.rng.uniform(-9, 9, (300, 3))])))
@@ -77,6 +78,8 @@ class Registration(unittest.TestCase):
         pose = (2., 2., .7)
         loc = Locator(np.vstack([points, alias]))
         self.assertIsNone(loc.locate(local(shared, pose)))
+        if find_spec("cv2"):
+            self.assertIsNone(loc.locate(local(shared, pose), dense=True))
         np.testing.assert_allclose(loc.locate(local(points, pose)), pose, atol=.03)
         self.assertIsNone(Locator(np.vstack([points, points + [12, 0, 0]])).locate(local(points, pose)))
 

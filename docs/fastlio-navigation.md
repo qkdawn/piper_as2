@@ -21,11 +21,12 @@ wsl.exe @run --start -.35 .25 -1.13 T03 T11 T13
 wsl.exe @run T06 T07 T05
 wsl.exe @run minexplore T08-narrow niosh-sr persephone
 wsl.exe @run T09
+wsl.exe @run --handoff T09 T10
 wsl.exe @run --hint .12 -.11 .04 T09 T10
 wsl.exe @run --mapping legacy T01
 ```
 
---start 只改变仿真底盘初始状态，不用于初始化算法。--hint 为独立指定的粗略估计，用于重复结构下的局部配准，仍需通过几何检查，不从底盘位置读取。T09 与 T10 的初始空矩形存在旋转对称解，应区分盲定位拒绝与初值辅助实验。--seed 只控制旧链路 AMCL。旧版 A、B 默认使用 legacy，比较旧版三个控制参数组时 C 必须显式指定 --mapping legacy。批次保存二进制与配置摘要、原始地图、命令链、轨迹、时间统计以及各进程日志。
+--start 只改变仿真底盘初始状态，不用于初始化算法。--hint 为独立指定的粗略估计，用于重复结构下的局部配准，仍需通过几何检查，不从底盘位置读取。--handoff 会在独立目录重新往返建图，静止重载并用新扫描验证连续性，不接受同时传入 --start 或 --hint。T09 与 T10 的初始空矩形存在旋转对称解，应区分盲定位拒绝与初值辅助实验。--seed 只控制旧链路 AMCL。旧版 A、B 默认使用 legacy，比较旧版三个控制参数组时 C 必须显式指定 --mapping legacy。批次保存二进制与配置摘要、原始地图、命令链、轨迹、时间统计以及各进程日志。
 
 ## 2026-12-16 回环记录
 
