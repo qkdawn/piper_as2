@@ -1,0 +1,80 @@
+from pathlib import Path
+import sys
+import unittest
+from importlib.util import find_spec
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]/"ros2_ws/src/as2_localization"))
+from as2_localization.lio_registration import Locator
+
+
+def local(points, pose):
+    x, y, a = pose
+    p = points.copy()
+    c, s = np.cos(a), np.sin(a)
+    p[:, :2] = (p[:, :2] - (x, y)) @ [[c, -s], [s, c]]
+    return p
+
+
+class Registration(unittest.TestCase):
+    def setUp(self):
+        self.rng = np.random.default_rng(51)
+        self.points = self.rng.uniform([10, -9, -.12], [17, -4, .8], size=(300, 3))
+        self.pose = (12.4, -5.2, 1.37)
+        self.scan = local(self.points[:230], self.pose) + self.rng.normal(0, .01, (230, 3))
+
+    def test_blind_and_prior(self):
+        floor = self.rng.uniform([-5, -5, -.23], [5, 5, -.22], size=(1500, 3))
+        loc = Locator(self.points)
+        for prior in (None, (12.5, -5.25, 1.4)):
+            pose = loc.locate(np.vstack([self.scan, floor]), prior)
+            self.assertIsNotNone(pose)
+            np.testing.assert_allclose(pose, self.pose, atol=.015)
+        self.assertIsNone(loc.locate(self.scan, (0., 0., 0.)))
+        self.assertIsNone(loc.locate(floor))
+
+    def test_same_projection_different_heights(self):
+        loc = Locator(np.vstack([self.points, self.points + [12., 0., .65]]))
+        np.testing.assert_allclose(loc.locate(self.rng.permutation(self.scan)), self.pose, atol=.015)
+
+    def test_alias_and_low_overlap(self):
+        loc = Locator(np.vstack([self.points, self.points + [12, 0, 0]]))
+        self.assertIsNone(loc.locate(self.scan))
+        self.assertIsNotNone(loc.locate(self.scan, self.pose))
+        self.assertIsNone(Locator(self.points).locate(np.vstack([
+            self.scan[:40], self.rng.uniform(-9, 9, (300, 3))])))
+
+    @unittest.skipUnless(find_spec("cv2"), "dense MuJoCo fixture requires the Lyrical FLANN backend")
+    def test_independent_ray_returns(self):
+        from as2_localization.arena import Arena, ranges
+        arena = Arena()
+        az, el = np.meshgrid(np.arange(360)*np.pi/180, np.linspace(-.09, .24, 10))
+        az, el = az.ravel(), el.ravel()
+
+        def rays(angle):
+            return np.column_stack([np.cos(angle)*np.cos(el), np.sin(angle)*np.cos(el), np.sin(el)])
+
+        def capture(x, y, a):
+            origin = np.array([x, y, .2285])
+            d = ranges(arena.model, arena.d, origin, rays(az+a), arena.base)
+            valid = (d > .08) & (d < 15.)
+            return rays(az)[valid] * d[valid, None]
+
+        loc = Locator(capture(0., 0., 0.))
+        for pose in ((.38, .16, 1.28), (-.4, -.15, -2.73), (.3, -.3, .38)):
+            scan = capture(*pose)
+            guess = loc.locate(scan)
+            self.assertIsNotNone(guess)
+            np.testing.assert_allclose(guess, pose, atol=.05)
+
+    def test_corridor(self):
+        points = np.array([[x, y, .2] for x in np.arange(-8, 8, .08) for y in (-1., 1.)])
+        scan = local(points[100:300], (.2, .0, -.25))
+        loc = Locator(points)
+        self.assertIsNone(loc.locate(scan))
+        self.assertIsNone(loc.locate(scan, (.2, 0., -.25)))
+
+
+if __name__ == "__main__":
+    unittest.main()
