@@ -22,3 +22,14 @@ class Cadence(unittest.TestCase):
         self.assertIsNone(cadence(leg*2, data[:-1]))
         self.assertIsNone(cadence(leg, data))
         self.assertIsNone(cadence("", []))
+
+    def test_stop_only_leg_requires_its_own_goal_and_command(self):
+        idle = "Received a goal,\nReached the goal!\n"
+        drive = "Received a goal,\nAS2_MPPI_NS 12\nReached the goal!\n"
+        data = [[0, 0., 0.], [1, .1, .1], [1, .102, .1]]
+        stats = cadence(drive + idle, data)
+        self.assertEqual(stats["legIntervals"], [1, 0])
+        self.assertEqual(stats["irregular"], 0)
+        self.assertIsNone(cadence(idle, data[-1:]))
+        self.assertIsNone(cadence(drive + idle, data[:-1]))
+        self.assertIsNone(cadence(drive + "Reached the goal!", data))

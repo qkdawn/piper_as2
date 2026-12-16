@@ -86,10 +86,11 @@ class Navigator:
                                  QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         node.create_subscription(Trajectory, "/controller_server/optimal_trajectory", self.trajectory, 5)
 
-    def center(self, handle):
+    async def center(self, handle):
         from nav2_msgs.action import SmoothPath
         from .clearance import refine
         begin = time.monotonic_ns()
+        await self.node.path_window()
         result = SmoothPath.Result()
         result.path = handle.request.path
         debug = getattr(self.node, "path_diagnostics", None)

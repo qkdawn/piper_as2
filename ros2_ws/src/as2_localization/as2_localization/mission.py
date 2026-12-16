@@ -119,6 +119,7 @@ class Mission(Trial):
         self.next_release = None
         self.released = None
         self.pacing_ms = 0.
+        self.clock_waiters = []
         self.pending = None
         self.follow = self.follow_handle = self.done = None
         self.cancel_sent = False
@@ -233,6 +234,15 @@ class Mission(Trial):
         self.pacing_ms = (self.released-begin)*1000.
         self.next_release += DT
 
+    async def path_window(self):
+        # ValidatePath and the first MPPI call run in other processes. Leave
+        # half a period for that handoff so it doesn't straddle a /clock step.
+        # Yield to the executor, never block sensor or velocity callbacks.
+        if self.next_release is not None and self.next_release - time.monotonic() < DT / 2:
+            ready = self.executor.create_future()
+            self.clock_waiters.append(ready)
+            await ready
+
     def advance(self, drive):
         a = self.plant
         if self.mapping or self.phase in ("manual", "unmapped"):
@@ -276,6 +286,10 @@ class Mission(Trial):
         if self.lio:
             self.publish(0, stamp)
         self.clock_pub.publish(Clock(clock=stamp))
+        while self.clock_waiters:
+            ready = self.clock_waiters.pop()
+            if not ready.done():
+                ready.set_result(None)
         self.stamp = stamp
         if self.evaluation and self.phase not in ("arrived", "blocked"):
             self.evaluation.sample(a.d.time, s[[0, 1, 5]].tolist(), self.position(),
