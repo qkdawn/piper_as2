@@ -63,17 +63,27 @@ class Arena:
             dz = gx*(cos(a)*vx-sin(a)*vy) + gy*(sin(a)*vx+cos(a)*vy)
             scale = hypot(vx,vy)/hypot(vx,vy,dz)
             vx,vy = vx*scale,vy*scale
-        for _ in range(round(DT/STEP)):
+        for i in range(round(DT/STEP)):
             a = d.qpos[2]
             d.ctrl[:] = [cos(a)*vx-sin(a)*vy, sin(a)*vx+cos(a)*vy, omega]
             mj.mj_step(self.model, d)
-            # Integrate body-frame sensor readings, independent from world qpos.
-            u, v, _, _, _, w = d.sensordata[:6]
-            h = self.odom[2]
-            self.odom += np.array([cos(h)*u-sin(h)*v, sin(h)*u+cos(h)*v, w])*STEP
-            self.travel += hypot(u, v)*STEP
+            # mj_step leaves sensors at the start of the step. The first
+            # reading was consumed by the preceding tick's mj_forward.
+            if i:
+                self.integrate_sensors()
             self.contacts += int(d.ncon > 0)
         mj.mj_forward(self.model, d)
+        self.integrate_sensors()
+
+    def integrate_sensors(self):
+        # implicitfast integrates position with end-of-step velocity. The
+        # velocimeter axes also correspond to the end-of-step heading.
+        u, v, _, _, _, w = self.d.sensordata[:6]
+        self.odom[2] += w*STEP
+        h = self.odom[2]
+        self.odom[0] += (cos(h)*u-sin(h)*v)*STEP
+        self.odom[1] += (sin(h)*u+cos(h)*v)*STEP
+        self.travel += hypot(u, v)*STEP
 
     def manual_step(self, command):
         """Roll back a colliding tick without losing the ROS clock or odometry."""

@@ -8,7 +8,7 @@ import mujoco as mj
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]/"ros2_ws/src/as2_localization"))
-from as2_localization.arena import Arena, STEP
+from as2_localization.arena import Arena
 from as2_localization.as2 import CRUISE, LENGTH, PADDING, RADIUS, SIDESTEP, TURN, WIDTH, SWEEP_RADIUS
 from as2_localization.envelope import sampled_footprint
 
@@ -22,13 +22,17 @@ class PlantGeometry(unittest.TestCase):
                 for _ in range(15):
                     plant.step(twist)
                 self.assertEqual(plant.contacts, 0)
-                # mj_step leaves sensor readings one integration step behind.
-                # The body-frame velocity is also rotated through that stale yaw.
-                xy = np.linalg.norm(plant.odom[:2] - plant.d.qpos[:2])
-                self.assertLess(xy, STEP*(np.hypot(CRUISE, SIDESTEP) + TURN*plant.travel))
-                self.assertLessEqual(abs(plant.odom[2] - plant.d.qpos[2]), TURN*STEP + 1e-10)
+                np.testing.assert_allclose(plant.odom, plant.d.qpos, atol=1.e-9, rtol=0)
                 # World-frame inertia causes lag when the body rotates under drive.
                 np.testing.assert_allclose(plant.d.sensordata[[0, 1, 5]], twist, atol=.07)
+
+    def test_odometry_preserves_independent_frame_through_turn_and_stop(self):
+        plant = Arena()
+        plant.odom[:] = (1., -2., np.pi/2)
+        for twist in [(.4, -.2, .9)]*8 + [(0., 0., 0.)]*4:
+            plant.step(twist)
+            x, y, angle = plant.d.qpos
+            np.testing.assert_allclose(plant.odom, [1.-y, -2.+x, angle+np.pi/2], atol=1.e-9, rtol=0)
 
     def test_rotated_corridor_contact_boundary(self):
         for yaw in (0., np.pi/4, np.pi/2):
