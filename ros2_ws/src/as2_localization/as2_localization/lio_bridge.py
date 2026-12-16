@@ -171,7 +171,10 @@ class FastLio:
         return flat, speed, scan
 
     def register(self, xyz, flat):
-        if self.correction is not None and self.iteration % 5:
+        # Normally match every fifth scan. After a rejection use each new
+        # observation until recovery, without extending the loss deadline.
+        interval_start = self.iteration - self.iteration % 5
+        if self.correction is not None and self.matched >= interval_start:
             return
         if self.correction is None and (self.iteration-1) % 15:
             return
