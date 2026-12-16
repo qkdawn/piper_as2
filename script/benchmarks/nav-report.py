@@ -61,7 +61,15 @@ def plot(traces):
         if path:
             line = " ".join(map(coords, path))
             paths.append(f'<polyline points="{line}" stroke="{COLORS[variant]}"/>')
-    return ('<svg viewBox="0 0 460 260" fill="none" stroke-width="2.5" stroke-opacity=".8">'
+            px, py = coords(path[-1]).split(",")
+            paths.append(f'<circle cx="{px}" cy="{py}" r="3" fill="{COLORS[variant]}"/>')
+    px, py = coords(points[0]).split(",")
+    paths.append(f'<circle cx="{px}" cy="{py}" r="5" fill="white" stroke="#1c3238"/>')
+    meters = next((m for m in (5., 2., 1., .5, .1, .05, .01) if scale*m <= 100), None)
+    if meters:
+        paths.append(f'<path d="M12 271 h{scale*meters:.2f}" stroke="#1c3238"/>'
+                     f'<text x="{18+scale*meters:.2f}" y="275" fill="#1c3238" font-size="12">{meters:g} m</text>')
+    return ('<svg viewBox="0 0 460 285" fill="none" stroke-width="2.5" stroke-opacity=".8">'
             + "".join(paths) + '</svg>')
 
 
@@ -84,7 +92,7 @@ def main():
             groups.setdefault(key, []).append((row, data.get("trace", []), work))
     html = ['''<!doctype html><html lang="zh"><meta charset="utf-8"><title>AS2 导航评测</title>
 <style>body{max-width:1100px;margin:48px auto;padding:0 24px;font:15px/1.6 system-ui;color:#1c3238}
-h1,h2{letter-spacing:.02em}h2{margin:0}section{border-top:1px solid #b8caca;padding:24px 0;break-inside:avoid}
+h1,h2{letter-spacing:.02em}h2{margin:0}section{overflow:auto;border-top:1px solid #b8caca;padding:24px 0;break-inside:avoid}
 svg{width:100%;max-width:460px;background:#f4f7f8;display:block;margin:16px auto}
 table{border-collapse:collapse;width:100%;text-align:right;font-variant-numeric:tabular-nums}
 td,th{padding:7px;border-bottom:1px solid #deebec}td:first-child,th:first-child{text-align:left}
@@ -92,7 +100,7 @@ small{color:#63777b}strong{color:#a33c20}b{padding-right:14px}</style>
 <h1>AS2 平面导航评测</h1><p>ROS 2 Lyrical · Nav2 1.5.2 · MuJoCo</p>
 <p><b style="color:#925328">A 历史配置</b><b style="color:#6955b8">B 全向开放</b>
 <b style="color:#00786d">C 全向与默认评价器</b></p>
-<p>按用例、地图和目标分组。线条为仿真真值轨迹，横轴向右、纵轴向上，各图等比例独立缩放。
+<p>按用例、地图和目标分组。线条为仿真真值轨迹，横轴向右、纵轴向上，空心圆为起点，实心点为终点，各图等比例独立缩放。
 用时按启动、运行与制动帧计，横移和倒退由机身速度积分。误差为末帧真值到最终目标的距离。T14 预期在预览时拒绝目标。
 缺失值显示为 —。退出异常单独标记。</p>''']
     for (case, version, points), runs in sorted(groups.items()):
