@@ -1,4 +1,4 @@
-"""MuJoCo planar AS2 transport, actuated PiPER and free grasp object."""
+"""MuJoCo walking or planar AS2 transport, actuated PiPER and free grasp object."""
 
 import xml.etree.ElementTree as ET
 import mujoco as mj
@@ -14,12 +14,13 @@ PICK = (0.67, 0, 0.49)
 PLACE = (0.67, 0.41, 0.49)
 
 
-def scene(xml, extra, pick, place, width):
+def scene(xml, extra, pick, place, width, walking):
     root = ET.fromstring(attach(xml))
     base = root.find(".//body[@name='base_link']")
-    base.remove(base.find("joint"))
+    if not walking:
+        base.remove(base.find("joint"))
     base.set("pos", "0 0 .35")
-    for name, axis in zip(("x", "y", "yaw"), ("1 0 0", "0 1 0", "0 0 1")):
+    for name, axis in [] if walking else zip(("x", "y", "yaw"), ("1 0 0", "0 1 0", "0 0 1")):
         ET.SubElement(base, "joint", name=name, axis=axis, type="hinge" if name == "yaw" else "slide")
         ET.SubElement(
             root.find("actuator"),
@@ -69,9 +70,10 @@ def quaternion(matrix):
 
 
 class Mobile:
-    def __init__(self, worldbody_extra="", pick=PICK, place=PLACE, width=0.036):
+    def __init__(self, worldbody_extra="", pick=PICK, place=PLACE, width=0.036, walking=False):
+        self.walking = walking
         self.model = m = load_model(
-            transform=lambda xml: scene(xml, worldbody_extra, pick, place, width)
+            transform=lambda xml: scene(xml, worldbody_extra, pick, place, width, walking)
         )
         self.data = mj.MjData(m)
         self.dt = m.opt.timestep
@@ -87,6 +89,9 @@ class Mobile:
         for idx, value in zip(self.drives, [*HOME, 0.035, 0.035]):
             d.qpos[m.jnt_qposadr[m.actuator_trnid[idx, 0]]] = d.ctrl[idx] = value
         mj.mj_forward(m, d)
+        from .locomotion import Gait
+
+        self.gait = Gait(m, d) if self.walking else None
         self.ik = WholeBodyController(m, d.qpos)
         self.overruns = self.consecutive = 0
         self.frame = 0
@@ -171,9 +176,18 @@ class Mobile:
     def control(self):
         d = self.data
         ik = self.ik
+        if self.walking and (
+            d.body("base_link").xmat[8] < np.cos(np.deg2rad(15)) or not 0.24 < d.qpos[2] < 0.42
+        ):
+            raise RuntimeError("机身超出平地步态包络，已停止移动")
         fixed = self.mode == "ARM_ONLY"
         if self.mode == "AUTO":
-            out = self.task.tick(d.time, self.ee, self.grip(), self.obj, np.linalg.norm(d.qvel[:3]))
+            # Include yaw in the handoff test. A floating joint stores linear
+            # velocity in world axes and angular velocity in body axes.
+            speed = np.linalg.norm(d.qvel[:3])
+            if self.walking:
+                speed = np.hypot(speed, 0.3 * d.body("base_link").xmat[6:] @ d.qvel[3:6])
+            out = self.task.tick(d.time, self.ee, self.grip(), self.obj, speed)
             fixed = out.mode == "ARM_ONLY" or out.base is not None
             if out.mode in ("IDLE", "EMERGENCY_STOP") and self.task.phase not in ("done", "idle"):
                 ik.u.fill(0)
@@ -244,8 +258,11 @@ class Mobile:
                 d.ctrl[fingers] += np.clip(
                     self.opening / 2 - d.ctrl[fingers], -0.06 * self.dt, 0.06 * self.dt
                 )
-            d.ctrl[-3:] = d.body("base_link").xmat.reshape(3, 3) @ self.ik.u[:3]
-            d.ctrl[:12] = 400 * (STANCE - d.qpos[self.legs]) - 9 * d.qvel[self.legs]
+            if self.walking:
+                self.gait.step(d, self.ik.u[:3])
+            else:
+                d.ctrl[-3:] = d.body("base_link").xmat.reshape(3, 3) @ self.ik.u[:3]
+                d.ctrl[:12] = 400 * (STANCE - d.qpos[self.legs]) - 9 * d.qvel[self.legs]
             mj.mj_step(self.model, d)
             self.frame += 1
         if np.any(d.warning.number) or not np.isfinite(d.qpos).all():
@@ -271,12 +288,15 @@ class Mobile:
                 )
         jac = np.empty((6, m.nv))
         mj.mj_jacSite(m, d, jac[:3], jac[3:], d.site("end_effector").id)
-        base_speed = np.linalg.norm(jac[:3, :3] @ d.qvel[:3])
+        root_dofs = 6 if self.walking else 3
+        base_speed = np.linalg.norm(jac[:3, :root_dofs] @ d.qvel[:root_dofs])
         arm_speed = np.linalg.norm(jac[:3, ik.arm] @ d.qvel[ik.arm])
         clearance = min(
             mj.mj_geomDistance(m, d, a, b, 0.28, None) for a, b in ik.collision.geom_id_pairs
         )
         info = dict(
+            gait=self.gait.label if self.walking else "平面",
+            contacts=self.gait.contacts(d) if self.walking else [],
             base_speed=base_speed,
             arm_speed=arm_speed,
             mode=self.mode,

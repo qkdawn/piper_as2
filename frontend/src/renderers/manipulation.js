@@ -46,6 +46,7 @@ export function manipulation(scene,surface,camera,draw,onTarget){
     new T.MeshBasicMaterial({color:0x187ce1,wireframe:true,opacity:.12,transparent:true,depthWrite:false}))
   const arrow=new T.ArrowHelper(new T.Vector3(1,0,0),new T.Vector3(),1,0x1668ce)
   group.add(actual,goal,handle,place,reach,arrow)
+  const groundTrack=path(group,0x087b65)
   const observed=path(group,0x1462c6), requested=path(group,0xf57717)
   const meshes=[]
   const parts=new Map()
@@ -127,6 +128,7 @@ export function manipulation(scene,surface,camera,draw,onTarget){
     if(!drag)handle.position.fromArray(p.target||p.ee)
     goal.position.copy(handle.position)
     orient(goal,p.target_quat||p.quat)
+    groundTrack([s.position_m[0],s.position_m[1],.004],reset)
     observed(p.ee,reset)
     requested(p.target||p.ee,reset)
     place.visible=!!p.place

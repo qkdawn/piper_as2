@@ -15,7 +15,7 @@ class Session:
         if piper:
             from .mobile import Mobile
 
-            self.sim = Mobile()
+            self.sim = Mobile(walking=True)
         else:
             self.sim = Drop()
         self.reset()

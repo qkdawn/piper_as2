@@ -108,7 +108,14 @@ class WholeBodyController:
 
     def projection(self, d):
         p = np.zeros((self.m.nv, 9))
-        p[:3, :3] = d.body("base_link").xmat.reshape(3, 3)
+        R = d.body("base_link").xmat.reshape(3, 3)
+        if self.m.jnt_type[0] == mj.mjtJoint.mjJNT_FREE:
+            yaw = np.arctan2(R[1, 0], R[0, 0])
+            c, s = np.cos(yaw), np.sin(yaw)
+            p[:2, :2] = [[c, -s], [s, c]]
+            p[3:6, 2] = R[2]
+        else:
+            p[:3, :3] = R
         p[self.arm, 3:] = np.eye(6)
         return p
 

@@ -35,9 +35,74 @@ TARGETS = {
 }
 
 
+FOOT_ORDER = ("FL", "FR", "RL", "RR")
+
+
+class FootSupport:
+    """Flat-floor telemetry from MuJoCo contacts, independent of gait commands."""
+
+    def __init__(self, model):
+        feet = np.flatnonzero(
+            (model.geom_type == mj.mjtGeom.mjGEOM_SPHERE) & np.isclose(model.geom_size[:, 0], .028)
+        )
+        by_leg = {model.body(model.geom_bodyid[g]).name.split("_")[0]: g for g in feet}
+        if len(feet) != 4 or set(by_leg) != set(FOOT_ORDER):
+            raise ValueError("Unexpected AS2 foot geometry")
+        self.feet = [by_leg[name] for name in FOOT_ORDER]
+        self.floor = model.geom("floor").id
+        self.radius = model.geom_size[self.feet, 0]
+
+    def expected(self, contact):
+        a, b = contact.geom
+        return (a == self.floor and b in self.feet) or (b == self.floor and a in self.feet)
+
+    def sample(self, data):
+        touched = {g for c in data.contact if self.expected(c) and c.efc_address >= 0 for g in c.geom}
+        contact = [g in touched for g in self.feet]
+        distance = data.geom_xpos[self.feet, 2] - self.radius - data.geom_xpos[self.floor, 2]
+        rot = data.body("base_link").xmat.reshape(3, 3)
+        roll = np.arctan2(rot[2, 1], rot[2, 2])
+        pitch = np.arcsin(np.clip(-rot[2, 0], -1, 1))
+        yaw = np.arctan2(rot[1, 0], rot[0, 0])
+        return dict(
+            rpy=[roll, pitch, yaw],
+            height=data.qpos[2],
+            support=sum(contact),
+            foot_contact=contact,
+            foot_clearance_m=np.maximum(distance, 0).tolist(),
+        )
+
+
+def gait_summary(history):
+    if not history or "foot_contact" not in history[0]:
+        return {}
+    rpy = np.array([x["rpy"] for x in history])
+    heights = [x["height"] for x in history]
+    support = np.array([x["support"] for x in history])
+    contact = np.array([x["foot_contact"] for x in history], dtype=bool)
+    clearance = np.array([x["foot_clearance_m"] for x in history])
+    tilt = np.arccos(np.clip(np.cos(rpy[:, 0]) * np.cos(rpy[:, 1]), -1, 1))
+    stats = dict(
+        peak_tilt_deg=np.rad2deg(tilt.max()),
+        roll_std_deg=np.rad2deg(rpy[:, 0].std()),
+        pitch_std_deg=np.rad2deg(rpy[:, 1].std()),
+        min_height_m=min(heights),
+        max_height_m=max(heights),
+        max_foot_clearance_m=clearance.max(),
+    )
+    for n in range(5):
+        stats[f"support_{n}_fraction"] = float(np.mean(support == n))
+    for i, leg in enumerate(FOOT_ORDER):
+        stats[f"{leg}_contact_fraction"] = float(contact[:, i].mean())
+        stats[f"{leg}_peak_clearance_m"] = clearance[:, i].max()
+        stats[f"{leg}_touchdowns"] = int(np.sum(~contact[:-1, i] & contact[1:, i]))
+    return stats
+
+
 def trial(sim, n, seed, variant, path):
     sim.reset()
     d, ik = sim.data, sim.ik
+    feet = FootSupport(sim.model) if sim.walking else None
     rng = np.random.default_rng(seed)
     target = np.array(TARGETS.get(n, sim.ee)) + rng.uniform(-0.001, 0.001, 3)
     rot = sim.down.copy()
@@ -71,7 +136,7 @@ def trial(sim, n, seed, variant, path):
     for i in range(1100 if auto else 400):
         if n == 13:
             sim.target = target + [0, 0.065 * np.sin(0.8 * d.time), 0.018 * np.sin(0.9 * d.time)]
-        sim.step(10)
+        sim.step(round(PERIOD / sim.dt))
         phase = sim.task.phase if auto else sim.mode
         if n == 19 and sim.mode == "RECOVERY" and not stopped:
             stopped = bool(np.all(ik.u == 0))
@@ -79,8 +144,16 @@ def trial(sim, n, seed, variant, path):
             continue
         lifted |= bool(sim.grip() and sim.obj[2] > 0.54)
         dropped |= bool(lifted and phase == "transport" and not sim.grip() and sim.obj[2] < 0.51)
+        state = feet.sample(d) if feet else {}
+        base = d.qpos[:3].tolist()
+        speed = np.linalg.norm(d.qvel[:3])
+        if feet:
+            base[2] = state["rpy"][2]
+            speed = np.linalg.norm(d.qvel[[0, 1, 5]])
         current = set()
         for c in d.contact:
+            if feet and feet.expected(c):
+                continue
             names = {sim.model.geom(g).name for g in c.geom}
             if "block" in names and names.intersection(
                 {"pickup", "destination", "left_pad", "right_pad"}
@@ -98,7 +171,8 @@ def trial(sim, n, seed, variant, path):
                 t=d.time,
                 phase=phase,
                 q=q.tolist(),
-                base=d.qpos[:3].tolist(),
+                base=base,
+                **state,
                 u=ik.u.tolist(),
                 tcp=sim.ee.tolist(),
                 object=sim.obj.tolist(),
@@ -114,7 +188,7 @@ def trial(sim, n, seed, variant, path):
         )
         stable = (
             stable + 1
-            if err < POSITION and (n == 1 or angle < ANGLE) and np.linalg.norm(d.qvel[:3]) < 0.02
+            if err < POSITION and (n == 1 or angle < ANGLE) and speed < 0.02
             else 0
         )
         if sim.error or (auto and phase == "done") or (not auto and n != 13 and stable >= 15):
@@ -124,6 +198,7 @@ def trial(sim, n, seed, variant, path):
         return np.array([p[key] for p in history])
 
     base = series("base")
+    base[:, 2] = np.unwrap(base[:, 2])
     delta = np.diff(base, axis=0)
     yaw = base[:-1, 2]
     times = series("qp_ms")
@@ -150,6 +225,8 @@ def trial(sim, n, seed, variant, path):
     result = dict(
         case=f"T{n:02}",
         variant=variant,
+        walking=sim.walking,
+        **gait_summary(history),
         seed=seed,
         success=success,
         failure=reason,
@@ -201,6 +278,7 @@ def report(out):
         row = trial["result"]
         row["case"] = "T20"
         frames = trial["history"]
+        row.update(gait_summary(frames))
         # T17 is the carried leg of the same run. Count each trial only once.
         carrying = [x for x in frames if x["phase"] == "nav_place"]
         if carrying:
@@ -230,7 +308,19 @@ def report(out):
 td,th{padding:10px;border-bottom:1px solid #dae2eb;text-align:left}meter{width:90px}p{line-height:1.7}</style>
 <h1>AS2 × PiPER &nbsp; / &nbsp; MuJoCo 实测</h1>
 <p>A 固定底盘　B Nav2 到位后固定底盘　C 联合控制。仅 T20 对比三组导航任务。T17 的跨区放置取自 T20 的第二段，不单独计次。<br>
-已知物体坐标，双指接触搬运。平面底盘约束高度与倾角。T11、T12 以无碰撞停在障碍外为通过条件。误差列在 T20 使用物体落点，其余为末端相对最终指令。</p>"""
+已知物体坐标，双指接触搬运。T11、T12 以无碰撞停在障碍外为通过条件。误差列在 T20 使用物体落点，其余为末端相对最终指令。</p>"""
+    if any(r.get("walking") for r in rows):
+        page += "<h2>自由基座与足地接触</h2><p>支撑相取自实测接触采样比例，局部操作每 20 ms 采样，导航取自记录帧。足底净空按球底至地平面计算。A 组只固定底盘指令，机身可随负载运动。逐足接触比例与落足次数见 CSV。</p>"
+        page += "<table><tr><th>场景 / 组 / 种子<th>峰值倾角 °<th>横滚 / 俯仰标准差 °<th>机身高度 mm<th>0 / 1 / 2 / 3 / 4 足支撑 %<th>最大净空 mm"
+        for row in rows:
+            if "support_0_fraction" not in row:
+                continue
+            fractions = " / ".join(f"{row[f'support_{i}_fraction']*100:.1f}" for i in range(5))
+            page += f"""<tr><td>{row["case"]} / {row["variant"]} / {row.get("seed", "—")}<td>{row["peak_tilt_deg"]:.2f}
+<td>{row["roll_std_deg"]:.2f} / {row["pitch_std_deg"]:.2f}<td>{row["min_height_m"]*1000:.1f} – {row["max_height_m"]*1000:.1f}<td>{fractions}<td>{row["max_foot_clearance_m"]*1000:.1f}"""
+        page += "</table>"
+    else:
+        page += "<p>平面底盘约束高度与倾角。</p>"
     nav = [r for r in rows if r["case"] == "T20"]
     if nav:
         page += "<h2>任务分段</h2><table><tr><th>组别<th>抓起<th>T17 跨区放置<th>掉落<th>任务秒数（不含定位）<th>横移 m<th>累计关节运动 rad"
@@ -273,18 +363,25 @@ if __name__ == "__main__":
     p.add_argument("--variants", nargs="+", choices=["A", "C"], default=["C"])
     p.add_argument("--ros-map", help="WSL arena map path for A/B/C (domain 75)")
     p.add_argument("--report", action="store_true")
+    p.add_argument("--walking", action="store_true", help="Free base and articulated leg control")
     args = p.parse_args()
+    for pattern in ("traces/T*.json", "nav/?.json"):
+        for old in args.out.glob(pattern):
+            result = json.loads(old.read_text(encoding="utf8"))["result"]
+            if bool(result.get("walking")) != args.walking:
+                p.error("平面与自由基座评测请使用不同输出目录")
     path = args.out / "traces"
     path.mkdir(parents=True, exist_ok=True)
     if not args.report:
-        common = Mobile(pick=(2.0, 2.0, 0.49), place=(2.0, 2.5, 0.49))
+        common = Mobile(walking=args.walking, pick=(2.0, 2.0, 0.49), place=(2.0, 2.5, 0.49))
         for n in args.cases:
             sim = common
             if n in (14, 15, 16):
-                sim = Mobile(width={14: 0.036, 15: 0.046, 16: 0.03}[n])
+                sim = Mobile(walking=args.walking, width={14: 0.036, 15: 0.046, 16: 0.03}[n])
             if n == 12:
                 sim = Mobile(
                     '<geom type="box" size=".03 .35 .4" pos=".75 0 .55"/>',
+                    walking=args.walking,
                     pick=(2.0, 2.0, 0.49),
                     place=(2.0, 2.5, 0.49),
                 )
@@ -293,6 +390,7 @@ if __name__ == "__main__":
                     "".join(
                         f'<geom type="box" size="1 .03 .5" pos=".6 {y} .5"/>' for y in [-0.33, 0.33]
                     ),
+                    walking=args.walking,
                     pick=(2.0, 2.0, 0.49),
                     place=(2.0, 2.5, 0.49),
                 )
@@ -305,7 +403,10 @@ if __name__ == "__main__":
         nav = args.out / "nav"
         nav.mkdir(exist_ok=True)
         for variant in "ABC":
-            source = ROOT / f".cache/ros-lab/lyrical/runtime/manipulation/{variant}.json"
+            source = ROOT / ".cache/ros-lab/lyrical/runtime/manipulation"
+            if args.walking:
+                source /= "walking"
+            source /= f"{variant}.json"
             before = source.stat().st_mtime_ns if source.exists() else None
             run = subprocess.run(
                 [
@@ -319,6 +420,7 @@ if __name__ == "__main__":
                     variant,
                     "--map",
                     args.ros_map,
+                    *(["--walking"] if args.walking else []),
                 ],
                 cwd=ROOT,
             )

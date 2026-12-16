@@ -19,13 +19,23 @@ offlineBrowser({port:process.argv[2],timeout:35000,
   await page.locator('.piper').waitFor()
   await page.waitForFunction(()=>performance.getEntriesByType('resource').filter(r=>r.name.endsWith('.STL')&&r.decodedBodySize).length===10)
   const frozen=await action('pause')
+  const camera=page.locator('#followBase')
+  assert.equal(await camera.getAttribute('aria-pressed'),'false')
+  await camera.click()
+  assert.equal(await camera.getAttribute('aria-pressed'),'true')
+  await camera.click()
+  assert.equal(await camera.getAttribute('aria-pressed'),'false')
+  const contacts=page.locator('.footfall span')
+  assert.equal(frozen.piper.contacts.length,4)
+  assert.equal(await contacts.count(),4)
+  for(let i=0;i<4;i++)assert.equal(await contacts.nth(i).getAttribute('data-contact'),String(frozen.piper.contacts[i]))
   await page.selectOption('#viewpoint','3')
   await page.screenshot({path:'.cache/piper-panel.png'})
   const box=await page.locator('#robot canvas').boundingBox()
   const [x,y,z]=frozen.piper.target
   const scale=box.height/(2*Math.tan(24*Math.PI/180)*(2.05+.48-z))
-  const px=box.x+box.width/2+(x-frozen.position_m[0]-.14)*scale
-  const py=box.y+box.height/2-(y-frozen.position_m[1])*scale
+  const px=box.x+box.width/2+(x-.14)*scale
+  const py=box.y+box.height/2-y*scale
   const response=page.waitForResponse(r=>r.url().endsWith('/api/simulation')&&r.request().method()==='POST')
   await page.mouse.move(px,py)
   await page.mouse.down()
@@ -43,9 +53,13 @@ offlineBrowser({port:process.argv[2],timeout:35000,
   await page.getByText('结束控制').click()
   await page.getByText('IDLE',{exact:true}).waitFor()
   await action('reset')
+  await page.selectOption('#viewpoint','2')
   await page.getByText('自动搬放',{exact:true}).click()
   await page.getByText('开始搬放',{exact:true}).click()
   await action('resume')
+  await page.waitForFunction(()=>document.querySelector('.footfall b')?.textContent==='行走'&&
+    document.querySelector('.footfall [data-contact=false]'))
+  await page.screenshot({path:'.cache/piper-walk.png'})
   await page.locator('.piper [role=status]').getByText('完成').or(page.locator('.piper [role=alert]')).waitFor({timeout:45000})
   assert.equal(await page.locator('.piper [role=alert]').count(),0,await page.locator('.piper').innerText())
   const result=await action('pause')

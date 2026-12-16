@@ -135,7 +135,7 @@ onBeforeUnmount(()=>{
   </Teleport>
   <div class="experiment">
     <section class="experiment-view">
-      <TwinPanel home-label="视角复位" :title="frame.piper?'AS2 × PiPER · MuJoCo':'AS2 · MuJoCo'" @target="arm?.drag($event)" :mode="active?'动力学反馈':'模型预览'" ref="twin" physical
+      <TwinPanel :piper="frame.piper" home-label="视角复位" :title="frame.piper?'AS2 × PiPER · MuJoCo':'AS2 · MuJoCo'" @target="arm?.drag($event)" :mode="active?'动力学反馈':'模型预览'" ref="twin" physical
         :angles="active?orientation(frame.quaternion_wxyz):'横滚 —　俯仰 —　偏航 —'" />
       <div class="transport" id="transport">
         <button v-if="!active" data-op="start_piper" :disabled="disabled('start_piper')" @click="exchange('start_piper')" class="ws-action primary">

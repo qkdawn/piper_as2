@@ -118,7 +118,11 @@ export function body(host,ui,{physical,previewJoints,onTarget}){
     rotated:()=>ui.view=4,hover})
   function view(){
     const aspect=dom.clientWidth/Math.max(dom.clientHeight,1)
-    const target=combined?new T.Vector3(position[0]+.14,position[1],.48):new T.Vector3(0,0,focusZ)
+    const target=combined?new T.Vector3(.14,0,.48):new T.Vector3(0,0,focusZ)
+    if(combined&&ui.follow){
+      target.x+=position[0]
+      target.y+=position[1]
+    }
     const direction=controls.offset(1)
     camera.position.copy(target).add(direction)
     camera.lookAt(target)
@@ -188,7 +192,10 @@ export function body(host,ui,{physical,previewJoints,onTarget}){
     arm?.dispose()
     dispose()
   }
-  return {update, preset, dispose:release, toggleMarkers(){
+  return {update, preset, dispose:release, toggleFollow(){
+    ui.follow=!ui.follow
+    view()
+  }, toggleMarkers(){
     ui.markers=!ui.markers
     highlight(-1)
     draw()
