@@ -1,0 +1,54 @@
+# Lyrical 仿真用 FAST-LIO2
+
+在 AS2-ROS2 的 Ubuntu 24.04 x86_64 中，从与[机载流程](as2-sensors/onboard.md)相同的 Git 对象构建 ROS 2 节点。脚本使用 `git archive`，本地源码修改不会进入构建。只在仿真回环环境运行，不部署至机载设备。
+
+## 构建
+
+从仓库根目录执行。先按[离线验证](testing.md)准备 Lyrical 前缀。已有 `.cache/fast-lio-as2` 和对应子模块时跳过源码下载。首次拉取使用以下命令。
+
+```bash
+git clone --no-checkout https://github.com/HesaiTechnology-Spatial-Perception/FAST_LIO_Hesai.git .cache/fast-lio-as2
+git -C .cache/fast-lio-as2 checkout --detach 2783882405484c0c852eaffc3b07b26d1fff2556
+git -C .cache/fast-lio-as2 submodule update --init include/ikd-Tree
+```
+
+已有 GCC 13、binutils、PCL 1.14、Eigen、Boost 和 FLANN 开发包时运行 `bash ros2_ws/build-fastlio.sh`。仅有 binutils 的精简环境可在临时目录解包编译依赖。下面的命令需要访问 Ubuntu 软件源，不安装系统包。
+
+```bash
+set -e
+ws="$PWD/ros2_ws"
+cache="$(mktemp -d)"
+(
+  cd "$cache"
+  mkdir -p lists/partial pcl
+  echo 'deb http://archive.ubuntu.com/ubuntu noble main universe' > local.list
+  opts=(-o Dir::Etc::sourcelist="$PWD/local.list" -o Dir::Etc::sourceparts=-
+        -o Dir::State::lists="$PWD/lists" -o Dir::Cache="$PWD" -o Acquire::Languages=none)
+  apt-get "${opts[@]}" update
+  apt-get "${opts[@]}" download {g++,gcc}-13-x86-64-linux-gnu libc6-dev linux-libc-dev \
+    libgcc-13-dev libstdc++-13-dev libisl23 libmpc3 libmpfr6
+  for deb in *.deb; do dpkg-deb -x "$deb" sys; done
+  cd pcl
+  apt-get "${opts[@]}" download libpcl-dev libeigen3-dev libflann-dev libboost1.83-dev \
+    libpcl-{common,filters,kdtree,sample-consensus,search,octree}1.14
+  for deb in *.deb; do dpkg-deb -x "$deb" dest; done
+  export CXX="$cache/sys/usr/bin/x86_64-linux-gnu-g++-13"
+  export LD_LIBRARY_PATH="$cache/sys/usr/lib/x86_64-linux-gnu"
+  export PCL_ROOT="$PWD/dest/usr"
+  bash "$ws/build-fastlio.sh" --sysroot="$cache/sys" -Wl,-rpath-link,/usr/lib/x86_64-linux-gnu
+)
+```
+
+输出位于 `.cache/ros-lab/lyrical/fastlio/`，保留 `fastlio_mapping` 与同级 `lib/`。运行时使用离线入口提供的 ROS 库及回环 DDS，编译临时目录不再需要。
+
+## 接口与限制
+
+- 直接编译上游 laserMapping、preprocess 和 ikd-Tree。编译适配仅涉及内部 IMU 历史结构、PointCloud2 与 PCL 转换、回放 QoS 和禁用 PCD 文件写入。仿真用 `/cloud_registered_body` 导出点云，保持 `pcd_save.pcd_save_en=false`，调用内置 PCD 写入会报错。
+- 与 `onboard/build-lio.sh` 一致，节点进程设置 `AS2_REPLAY_ONLY=1` 后，`/lidar_points` 和 `/lidar_imu` 订阅使用可靠传输，深度分别为 5 和 256。未设置时保留上游 SensorDataQoS。发布端也需采用可靠传输。
+- JT128 输入的 x、y、z、intensity 为 float32，ring 为 uint16，timestamp 为 float64 秒，仿真紧排每点 26 字节。角速度单位 rad/s，帧头采用首点时间，IMU 须覆盖帧末。输出 `/Odometry` 为 camera_init 到 body，不能将未填写的 twist 当作实测速度。
+
+## 回环检查
+
+在独立域 77 验证过大帧可靠传输和运动方向。使用 `config/jt128.yaml`、`common.imu_gyr_unit:=rad`、`mapping.extrinsic_est_en:=false`。构造三个相互垂直的平面，每面 128 × 128 点，间距 5 cm，各固定轴坐标为 3.5 m。每帧 49,152 点，共 1,277,952 字节。点时间均匀覆盖 0.1 秒，IMU 每 5 ms 提供重力 9.81 m/s² 和零角速度。前 10 帧静止，随后 14 帧点云沿 x 负方向逐帧平移 2 cm。
+
+前三帧完成首扫、IMU 初始化和建树。实测其余 21 帧均收到时间戳相同的 `/Odometry` 与 `/cloud_registered_body`，末帧 x 为 0.27486 m，设定值为 0.28 m。该检查只验证接口、初始化和方向，瞬时起步和帧内静态点云不用于评价真实运动精度。
