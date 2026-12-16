@@ -54,6 +54,8 @@ class PatrolStore(LoopbackCase):
                 # Payload intentionally exceeds the default limit for control messages.
                 run = dict(name=a["name"], binding=binding, routeId=a["id"], status="completed", environment="sim",
                            completed=4, total=4, duration=38.4, track=[[i/100, (i/200)**2] for i in range(300)],
+                           commands=[[.1, "nav", .1, -.3, 0.], [.2, "actual", .05, -.2, 0.]],
+                           evaluation=dict(controlHz=None, lateralM=1.2, minScanClearanceM=-.01),
                            plan=[[0, 0], [3, 2]], speedMax=.35, travel=4., uncertaintyMax=.07, contacts=2,
                            telemetry=[[i*.1, .3, .05, i//100] for i in range(300)])
                 self.request(path, dict(op="result", item=dict(run, environment="real")), expected=400)
@@ -71,6 +73,10 @@ class PatrolStore(LoopbackCase):
                 self.assertEqual(store["points"][0]["x"], 1.5)
                 self.assertEqual(store["points"][0]["created"], one["created"])
                 self.assertNotIn("track", store["results"][0])
+                self.assertNotIn("commands", store["results"][0])
+                detail = self.request(path+"?id="+run_id)
+                for key in ("commands", "evaluation"):
+                    self.assertEqual(detail[key], run[key])
                 if os.getenv("AS2_TEST_BROWSER") == "1":
                     subprocess.run(["node", "tests/browser-patrol-assets.cjs", str(self.app.server_port)],
                                    cwd=ROOT, check=True, timeout=45)

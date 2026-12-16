@@ -17,6 +17,8 @@ Counter = Annotated[int, Field(ge=0, le=10**12)]
 Samples = Annotated[list[tuple[Coord, Coord]], Field(max_length=4096)]
 # [elapsed seconds, linear m/s, max XY standard deviation in m, contact steps]
 Telemetry = tuple[Magnitude | None, Magnitude | None, Magnitude | None, Counter | None]
+VelocitySample = tuple[Magnitude, Literal["nav", "smoothed", "monitor", "actual"], Coord, Coord, Coord]
+Metric = Annotated[str, Field(pattern=r"^[a-zA-Z][a-zA-Z0-9]{0,39}$")]
 Kind = Literal["point", "route", "result"]
 
 
@@ -72,6 +74,9 @@ class Result(Model):
     track: Samples
     plan: Samples | None = None
     telemetry: list[Telemetry] | None = Field(default=None, max_length=4096)
+    commands: list[VelocitySample] | None = Field(default=None, max_length=4096)
+    truncated: bool | None = None
+    evaluation: dict[Metric, Coord | None] | None = Field(default=None, max_length=48)
     travel: Magnitude | None = None
     speedMax: Magnitude | None = None
     uncertaintyMax: Magnitude | None = None
@@ -290,7 +295,9 @@ def append(db, items, result):
         series["plan"] = result.plan
     if result.telemetry is not None:
         series["telemetry"] = result.telemetry
-    data = result.model_dump(exclude={"track", "plan", "telemetry"}, exclude_none=True)
+    if result.commands is not None:
+        series["commands"] = result.commands
+    data = result.model_dump(exclude={"track", "plan", "telemetry", "commands"}, exclude_none=True)
     if result.plan:
         data["planned"] = len(result.plan)
     if result.telemetry:

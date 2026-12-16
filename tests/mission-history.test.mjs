@@ -74,3 +74,16 @@ test('decimation keeps the same positions and measurements, missing values are n
   assert.equal(plan.length,4096)
   assert.deepEqual(plan.at(-1),[0,4999])
 })
+
+test('overlapping command windows preserve stopped samples and flag gaps',()=>{
+  const {mission,results}=setup()
+  const commands=[[0,'nav',0,.3,0],[.1,'actual',0,0,0],[.2,'actual',0,0,0]]
+  const frame={...seed,phase:'running',commands:commands.slice(0,2),commandCount:2,evaluation:{controlHz:null}}
+  mission.observe(frame)
+  mission.observe(frame)
+  mission.observe({...frame,commands:commands.slice(1),commandCount:3})
+  mission.observe({...frame,commands:[],commandCount:5,phase:'arrived'})
+  assert.deepEqual(results[0].commands,commands)
+  assert.equal(results[0].truncated,true)
+  assert.equal(results[0].evaluation.controlHz,null)
+})

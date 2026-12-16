@@ -29,7 +29,19 @@ export function recordMetrics(task,frame,origin){
 // any explicit resumes. Read the localized map pose, never the simulator truth.
 export function missionHistory(save, report) {
   let task=null, origin
+  let received
   const sample=(frame,recordingId)=>{
+    if(frame.evaluation && Array.isArray(frame.commands) && Number.isSafeInteger(frame.commandCount)){
+      task.evaluation=frame.evaluation
+      task.commands??=[]
+      const pending=frame.commandCount-received
+      if(pending>0){
+        const batch=frame.commands.slice(-pending).slice(0,4096-task.commands.length)
+        if(batch.length<pending)task.truncated=true
+        task.commands.push(...batch)
+        received=frame.commandCount
+      }
+    }
     linkRecording(task,recordingId)
     const {speed,sigma,contacts}=recordMetrics(task,frame,origin)
     const p=frame.pose
@@ -48,6 +60,16 @@ export function missionHistory(save, report) {
     const {run,...entry}=task
     task=null
     const duration=(Date.now()-entry.started)/1000
+    // Keep long runs within the patrol endpoint's 1 MiB request limit.
+    if(entry.commands){
+      const room=1000000-JSON.stringify({...entry,commands:[]}).length
+      let used=0
+      const limit=entry.commands.findIndex(row=>(used+=JSON.stringify(row).length+1)>room)
+      if(limit>=0){
+        entry.commands.length=limit
+        entry.truncated=true
+      }
+    }
     save({...entry,status,duration:Math.max(0,duration),message:message.slice(0,160)})
       .then(saved=>report({id:saved.id,status,completed:entry.completed,total:entry.total,travel:entry.travel}))
       .catch(e=>report({error:'未能保存任务结果 · '+e.message}))
@@ -60,6 +82,7 @@ export function missionHistory(save, report) {
       const name=route?.name||(frame.waypoints?.length?'多点巡检':'单点导航')
       task={run:frame.run,binding,routeId:route?.id,name,environment:'sim',
         started:Date.now(),total,completed:frame.completed||0,track:[],telemetry:[],plan:plannedPath(frame.path)}
+      received=0
       origin={t:frame.t,contacts:frame.contacts,travel:frame.travel}
       sample(frame,recordingId)
     },
