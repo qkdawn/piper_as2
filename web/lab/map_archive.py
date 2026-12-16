@@ -50,6 +50,7 @@ def version(scene, survey):
 
 @dataclass
 class SceneMap:
+    algorithm = "SLAM Toolbox"
     digest: str
     name: str
     created: int

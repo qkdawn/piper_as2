@@ -95,6 +95,12 @@ export function useTeleop({ui,config,available,act,drive,stop,suspend=()=>stop(t
   }
   window.addEventListener('keydown',e=>{
     if(e.isComposing||document.querySelector('dialog[open]'))return
+    // A customizable native select sends Escape through the page before it closes.
+    if(e.code==='Escape'&&globalThis.CSS?.supports('selector(select:open)')&&document.querySelector('select:open')){
+      if(active.value)brake(true)
+      e.stopPropagation()
+      return
+    }
     if(e.code==='Escape'||e.code==='Space'){
       if(e.code==='Space'&&!active.value&&typing(e))return
       e.preventDefault()

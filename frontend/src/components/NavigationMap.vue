@@ -1,66 +1,63 @@
 <script setup>
-import {computed,inject,onMounted,ref,shallowRef,watch} from 'vue'
+import {computed,inject,ref,shallowRef,watch} from 'vue'
 import {sensorRequest,SvgIcon} from '../workspace.js'
 
-const props=defineProps({maps:Array,choice:String,scene:Boolean,sceneId:String,mapName:String,version:String,state:String})
+const props=defineProps({maps:Array,choice:String,scene:Object,mapName:String,version:String,state:String,resolution:Number})
 const emit=defineEmits(['choose','back','pick'])
 const bench=inject('bench')
-const standalone=inject('config').entry==='sensors'
-const local=shallowRef([]),error=ref('')
-const versions=shallowRef([]),sceneError=ref('')
-const items=computed(()=>props.maps||local.value)
-const sceneMap=computed(()=>bench.env==='sim'&&!standalone)
+const versions=shallowRef([]),error=ref(''),loading=ref(false)
 const selected=computed(()=>props.scene?'@scene':props.choice||'')
-const description=computed(()=>props.scene?props.mapName||'场景 SLAM 地图':items.value.find(m=>m.id===props.choice)?.name)
+const current=computed(()=>versions.value.find(m=>m.mapId===props.version))
+const title=computed(()=>props.scene?props.mapName||current.value?.name:props.maps?.find(m=>m.id===props.choice)?.name)
+
+function label(name,id){
+  const prefix=props.scene.name+' · '
+  const short=name?.startsWith(prefix)?name.slice(prefix.length):name
+  return short||'SLAM '+id.slice(0,7)
+}
+const date=new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'})
+function details(item){
+  const res=item.resolution??(item.mapId===props.version?props.resolution:null)
+  const code=item.mapId.slice(0,7)
+  return [item.created&&date.format(item.created),item.algorithm||'SLAM Toolbox',res>0&&+(res*100).toFixed(2)+' cm / 格',
+    !item.name?.endsWith(code)&&code,item.saved===false&&'未保存'].filter(Boolean).join(' · ')
+}
 let revision=0
 async function loadScene(){
   if(!props.scene)return
   const ticket=++revision
+  loading.value=true
   try{
-    const response=await fetch('/api/scene-maps',{cache:'no-store',signal:AbortSignal.timeout(5000)})
-    if(!response.ok)throw Error()
-    const data=await response.json()
-    if(ticket!==revision||data.scene!==props.sceneId)return
+    const data=await sensorRequest('/api/scene-maps',undefined,5000)
+    if(ticket!==revision)return
+    if(data.scene!==props.scene.id)throw Error()
     versions.value=data.items
-    sceneError.value=''
+    error.value=''
   }catch{
-    if(ticket===revision)sceneError.value='读取场景地图失败'
-  }
+    if(ticket===revision){
+      versions.value=[]
+      error.value='读取失败，请重新展开地图列表'
+    }
+  }finally{if(ticket===revision)loading.value=false}
 }
-watch(()=>[props.sceneId,props.version,props.mapName],()=>{
+watch(()=>[props.scene?.id,props.version,props.mapName],()=>{
   versions.value=[]
+  error.value=''
   loadScene()
 },{immediate:true})
-async function load(){
-  if(props.maps){error.value='';return}
-  try{
-    local.value=(await sensorRequest('/sensors/maps/list')).filter(navigable)
-    error.value=''
-  }catch{error.value='读取本地地图失败'}
-}
-function label(name,id){
-  const code=id.slice(0,7)
-  return name?.endsWith(code)?name:(name||'SLAM')+' · '+code
-}
 async function choose(event){
   const select=event.target,id=select.value,name=select.selectedOptions[0]?.textContent
   select.value=selected.value
   if(!id||id===selected.value)return
   if(props.scene){
     if(id.startsWith('@map/'))emit('pick',{mapId:id.slice(5),name})
-    else emit('pick',{url:bench.links.plan+(id==='@local'?'':'/'+encodeURIComponent(id)),name})
     return
   }
-  if(bench.blocked){
-    error.value=bench.blocked
-    return
-  }
-  error.value=''
+  error.value=bench.blocked
+  if(error.value)return
   if(bench.checkGridSwitch&&!await bench.checkGridSwitch('地图',name))return
-  if(id==='@scene')bench.open(bench.links.lab)
-  else emit('choose',id)
+  emit('choose',id)
 }
-onMounted(load)
 </script>
 
 <script>
@@ -69,37 +66,52 @@ export const navigable=m=>m.mode!=='pcd'&&m.hasGrid!==false&&m.plannable!==false
 
 <template>
   <Teleport defer to="#navigationSource">
-    <div class="navMapSelect" :title="[description,version,error].filter(Boolean).join(' · ')">
+    <div class="navMapSelect">
       <label for="planMapChoice">地图</label>
-      <select id="planMapChoice" :value="selected"
-              @change="choose" @focus="load();loadScene()">
-        <option v-if="!scene&&!choice" value="" disabled>选择地图</option>
-        <optgroup v-if="sceneMap" label="当前仿真场景">
-          <option value="@scene" :disabled="scene&&!version">{{scene?version?label(mapName,version):'选择地图':'场景地图'}}</option>
-          <option v-for="item in versions.filter(m=>m.mapId!==version)" :key="item.mapId" :value="'@map/'+item.mapId">{{label(item.name,item.mapId)}}</option>
-          <option v-if="sceneError" disabled>{{sceneError}}</option>
-        </optgroup>
-        <optgroup v-if="items.length" :label="sceneMap?'本地栅格预演':'本地导航栅格'">
-          <option v-for="item in items" :key="item.id" :value="item.id">{{item.name}}{{item.revision?' · v'+item.revision:''}}</option>
-        </optgroup>
-        <option v-if="scene" value="@local">浏览本地栅格…</option>
-        <option v-if="error" disabled>{{error}}</option>
+      <select id="planMapChoice" :value="selected" :class="{sceneMaps:scene}" :title="[title,current&&details(current)].filter(Boolean).join(' · ')"
+              @change="choose" @focus="loadScene">
+        <template v-if="scene">
+          <button type="button" class="mapSummary">{{version?label(title,version):'未选择地图'}}</button>
+          <option v-if="version" value="@scene" :data-detail="current&&details(current)">{{label(title,version)}}</option>
+          <option v-else value="@scene" disabled>未选择地图</option>
+          <option v-for="item in versions.filter(m=>m.mapId!==version)" :key="item.mapId" :value="'@map/'+item.mapId"
+                  :data-detail="details(item)" :title="details(item)">{{label(item.name,item.mapId)}}</option>
+          <option v-if="error" disabled>{{error}}</option>
+          <option v-else-if="!version&&!versions.length" disabled>{{loading?'正在读取…':'当前场景暂无兼容地图'}}</option>
+        </template>
+        <template v-else>
+          <option v-if="!choice" value="" disabled>未选择地图</option>
+          <option v-for="item in maps" :key="item.id" :value="item.id">{{item.name}}{{item.revision?' · v'+item.revision:''}}</option>
+        </template>
       </select>
       <button v-if="!scene&&choice" id="backMap" title="在数据中查看当前地图" aria-label="返回地图" @click="emit('back')"><SvgIcon name="expand" :size="15"/></button>
     </div>
     <span v-if="!scene&&error" role="alert">{{error}}</span>
-    <span class="navLocator" :class="{located:state==='已定位'}" role="status">{{state}}</span>
+    <span v-if="state" class="navLocator" :class="{located:state==='已定位'}" role="status">{{state}}</span>
   </Teleport>
 </template>
 
 <style scoped>
 .navMapSelect,.navLocator{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--muted);white-space:nowrap}
-.navMapSelect{margin-left:9px;padding-left:12px;border-left:1px solid var(--edge)}
-.navMapSelect select{width:clamp(152px,12vw,230px);height:32px;min-width:0;border:1px solid var(--edge);background:white;color:var(--ink);font:inherit;border-radius:7px;text-overflow:ellipsis;padding:0 6px}
+.navMapSelect{padding-left:12px;border-left:1px solid var(--edge)}
+.navMapSelect select{width:clamp(150px,12vw,218px);height:32px;min-width:0;border:1px solid var(--edge);background:white;color:var(--ink);font:inherit;border-radius:7px;text-overflow:ellipsis;padding:0 8px;cursor:pointer}
+.navMapSelect select:hover{background:#f5f8fc;border-color:#bdcde2}
 .navMapSelect #backMap{background:none;border:0;padding:2px;color:var(--muted);display:flex;height:auto}
-.navMapSelect select:disabled{opacity:1;color:var(--muted);background:var(--surface,#f3f5f8)}
-.navLocator{font-size:13px;margin-left:8px}
 .navLocator:before{content:'';width:6px;height:6px;border-radius:50%;background:#ce8e30}
 .navLocator.located:before{background:#16a576}
-@media(max-width:1450px){.navMapSelect{margin-left:0;padding-left:8px}.navLocator{margin-left:0}.navMapSelect select{width:150px}.navMapSelect label{position:absolute;clip-path:inset(50%)}}
+@supports (appearance:base-select){
+  .sceneMaps,.sceneMaps::picker(select){appearance:base-select}
+  .sceneMaps{align-items:center;gap:6px}
+  .sceneMaps .mapSummary{display:block;min-width:0;padding:0;border:none;background:none;font:inherit;text-align:left;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+  .sceneMaps::picker-icon{color:var(--muted);font-size:11px}
+  .sceneMaps::picker(select){margin-block:5px;min-width:300px;max-width:min(420px,95vw);max-height:55vh;padding:4px;border:1px solid var(--edge);border-radius:10px;background:white;box-shadow:0 8px 28px #0f294524}
+  .sceneMaps option{display:grid;grid-template-columns:16px 1fr;column-gap:6px;row-gap:2px;padding:9px;border-radius:6px;white-space:normal;overflow-wrap:anywhere;font-size:13px;color:var(--ink);cursor:pointer}
+  .sceneMaps option::checkmark{grid-column:1;color:var(--brand)}
+  .sceneMaps option[data-detail]::after{content:attr(data-detail);grid-column:2;color:var(--muted);font-size:12px}
+  .sceneMaps option:checked{color:var(--brand);background:#eff5ff}
+  .sceneMaps option:disabled{display:block;color:var(--muted);cursor:default}
+  .sceneMaps option:disabled:checked{display:none}
+  .sceneMaps option:enabled:is(:hover,:focus){background:#e6effc}
+}
+@media(max-width:1450px){.navMapSelect{padding-left:8px}.navMapSelect select.sceneMaps{width:142px}}
 </style>

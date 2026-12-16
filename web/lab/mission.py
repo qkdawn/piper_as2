@@ -148,6 +148,7 @@ class MissionRunner:
         with self.guard:
             current = navigation_map(self.scene, self.frame) if not self.transition else None
             items = [dict(mapId=m.digest, name=m.name, created=m.created,
+                          algorithm=m.algorithm, resolution=m.grid["resolution"],
                           current=m.digest == current, saved=m.saved) for m in self._versions()]
             items.sort(key=lambda m:(not m["current"], -m["created"]))
             return dict(scene=self.scene["id"], items=items)

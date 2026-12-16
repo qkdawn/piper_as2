@@ -94,6 +94,22 @@ async function manualMapping(page,url,state){
     assert.equal(summaries[1].sceneId,state.scene)
     assert.equal(summaries[1].version,frame.mapId)
     assert.equal(summaries[1].status,'completed')
+    const sceneName=await choice.locator('option:checked').innerText()
+    frame.mapName=sceneName+' · SLAM ddddddd'
+    const item={mapId:frame.mapId,name:frame.mapName,created:1700000000000,resolution:.05,algorithm:'SLAM Toolbox'}
+    const maps=route=>route.fulfill({json:{scene:frame.scene,items:[item,{...item,mapId:'e'.repeat(64),name:sceneName+' · 西巷'}]}})
+    await page.route(url+'/api/scene-maps',maps)
+    try{
+      await page.click('.rail [data-page=map]')
+      const menu=page.locator('#planMapChoice')
+      await menu.locator('option[data-detail]').first().waitFor({state:'attached'})
+      assert.deepEqual(await menu.locator('option').allTextContents(),['SLAM ddddddd','西巷'])
+      assert.match(await menu.getAttribute('title'),/SLAM Toolbox · 5 cm/)
+      await menu.click()
+      await page.keyboard.press('Escape')
+      assert.equal(await menu.inputValue(),'@scene')
+      assert.equal(events.at(-1),'shutdown')
+    }finally{await page.unroute(url+'/api/scene-maps',maps)}
   }catch(e){
     console.error(events.join(' '),await page.locator('#phase,#message,#saveMap,#simPermission').allTextContents())
     throw e

@@ -412,6 +412,7 @@ class NavigationTests(LoopbackCase):
             command("store_map", second, name="东巷")
             choices = self.request("/api/scene-maps")["items"]
             self.assertEqual([(m["name"], m["current"]) for m in choices], [("东巷", True), ("西巷", False)])
+            self.assertTrue(all((m["algorithm"], m["resolution"]) == ("SLAM Toolbox", 1) for m in choices))
             command("load_map", key, 409, mapFrame="odom")
             command("load_map", "../arena", 409)
             command("load_map", key)

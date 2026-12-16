@@ -29,6 +29,7 @@ function change(event){
 <template>
   <div class="sceneChoice" :title="site?'本地栅格预演':current?.name">
     <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m3 5 6-3 6 3 6-3v17l-6 3-6-3-6 3ZM9 2v17m6-14v17"/></svg>
+    <span v-if="!site">场景</span>
     <select aria-label="导航场景" :value="site?'site':value(active)" @change="change">
       <option v-for="s in scenes" :key="s.id" :value="value(s.id)">{{ s.name }}</option>
       <option v-if="!site&&!current" disabled :value="active">{{active}}</option>

@@ -22,7 +22,7 @@ def records(scenes, key=None):
                     sceneId=scene["id"], scene=scene["name"], sceneVersion=survey["scene"], origin="sim",
                     originNote="场景建图记录与 YAML、PGM 摘要一致", originLocked=True, sceneLocked=True,
                     created=item.created, deleted=0, size=sum(map(len, item.files.values())), readonly=True,
-                    version=item.digest, frame="map", format="PGM / YAML", algorithm="SLAM Toolbox",
+                    version=item.digest, frame="map", format="PGM / YAML", algorithm=item.algorithm,
                     params=dict(resolution=res), frames=survey.get("scans"), resolution=res,
                     dimensions=f"{grid['width']*res:g} × {grid['height']*res:g} m",
                     hasGrid=True, hasCloud=False, plannable=item.compatible,

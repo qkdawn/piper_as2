@@ -105,11 +105,11 @@ const locationStatus=computed(()=>{
   const s=live.value
   if(session.failed)return '连接中断'
   if(playback.replaying)return '只读回放'
-  if(!s.active)return s.map?'待定位':'尚无地图'
+  if(!s.active)return s.map?'待定位':''
   if(s.phase==='mapping')return s.surveyPaused?'建图暂停':'正在建图'
   if(s.phase==='boot')return '启动中'
   if(s.phase==='localizing')return '定位中'
-  if(!binding.value)return '尚无地图'
+  if(!binding.value)return ''
   return s.localized?'已定位':'待定位'
 })
 const binding=computed(()=>{
@@ -833,8 +833,8 @@ function joints(s){
 <template>
   <div class="simDesk" :data-task="ui.task" :data-scene="ui.scene.id">
     <SwitchPrompt ref="switchPrompt"/>
-    <NavigationMap v-if="navigation&&!standalone" scene :version="binding?.version" :state="locationStatus"
-                   :scene-id="ui.scene.id" :map-name="live.mapName" @pick="pickResource"/>
+    <NavigationMap v-if="navigation&&!standalone" :scene="ui.scene" :version="binding?.version" :state="locationStatus"
+                   :map-name="live.mapName" :resolution="live.map?.res" @pick="pickResource"/>
     <Teleport defer to="#simActions">
     <div class="simActions">
       <div id="operateSession"></div>
@@ -1035,6 +1035,7 @@ function joints(s){
             <div class="extras">
               <SimulationTabs v-if="!executing||!navigation" :dashboard="dashboard"/>
               <a v-if="!executing||!navigation" class="sample-link" title="点云示例" aria-label="点云示例" :href="dashboard+'/pointcloud'" @click="suspend">点云示例</a>
+              <button v-if="navigation&&!standalone" id="gridPreview" @click="pickResource({url:bench.links.plan,name:'本地栅格预演'})">本地栅格预演</button>
               <button id="replay" :hidden="live.active||playback.replaying" :disabled="lock||live.active||playback.replaying||!!playback.loading||!live.replay_available"
                       @click="playDemo">{{playback.loading?'读取中…':'实录回放'}}</button>
               <button id="clear" :disabled="playback.replaying||lock||inflight||editingLocked" :hidden="!live.crate" @click="act(()=>send('crate',{clear:true}))">移除障碍</button>
