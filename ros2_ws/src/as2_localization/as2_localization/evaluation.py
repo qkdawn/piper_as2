@@ -1,0 +1,74 @@
+"""Passive planar navigation measurements. No ROS dependency or control outputs."""
+from collections import deque
+import math
+
+import numpy as np
+
+
+def squared_error(xy, path):
+    """Distance to the current map-frame polyline, including repeated poses."""
+    points = np.asarray(path, dtype=float)
+    if len(points) == 1:
+        return math.dist(xy, points[0]) ** 2
+    offsets = xy - points[:-1]
+    edges = np.diff(points, axis=0)
+    lengths = (edges * edges).sum(axis=1)
+    fractions = np.divide((offsets * edges).sum(axis=1), lengths,
+                          out=np.zeros_like(lengths), where=lengths > 0)
+    residual = offsets - edges * fractions.clip(0, 1)[:, None]
+    return float((residual ** 2).sum(axis=1).min())
+
+
+class Evaluation:
+    def __init__(self, now, velocity):
+        self.start = self.previous = now
+        self.velocity = velocity
+        self.commands = deque(maxlen=96)  # Overlap consecutive HTTP polls.
+        self.count = self.tracked = self.nav = 0
+        self.distance = self.reverse = self.lateral = self.rotation = self.error = 0.
+        self.clearance = self.first = self.last = None
+        self.acceleration = self.angular = None
+
+    def record(self, now, stage, velocity):
+        self.commands.append([round(now - self.start, 6), stage, *velocity])
+        self.count += 1
+        if stage == "nav":
+            if not self.nav:
+                self.first = now
+            self.last = now
+            self.nav += 1
+
+    def sample(self, now, velocity, pose, path, scan, radius):
+        dt = now - self.previous
+        if dt <= 0:
+            return
+        self.record(now, "actual", velocity)
+        vx, vy, wz = velocity
+        self.acceleration = max(self.acceleration or 0., math.dist(velocity[:2], self.velocity[:2])/dt)
+        self.angular = max(self.angular or 0., abs(wz - self.velocity[2])/dt)
+        self.velocity, self.previous = velocity, now
+        self.distance += math.hypot(vx, vy)*dt
+        self.reverse += max(-vx, 0.)*dt
+        self.lateral += abs(vy)*dt
+        self.rotation += abs(wz)*dt
+        nearest = float(np.min(scan))
+        if nearest < 15.:  # 15 is also the no-return marker in Arena.scan().
+            gap = nearest - radius
+            self.clearance = gap if self.clearance is None else min(self.clearance, gap)
+        if path:
+            self.error += squared_error(pose[:2], path)
+            self.tracked += 1
+
+    def report(self, pose, goal, contacts):
+        hz = None
+        if self.nav > 1 and self.last > self.first:
+            hz = (self.nav - 1)/(self.last - self.first)
+        return dict(commandCount=self.count, commands=list(self.commands), evaluation=dict(
+            elapsedS=self.previous-self.start, distanceM=self.distance, reverseM=self.reverse,
+            lateralM=self.lateral, rotationRad=self.rotation, minScanClearanceM=self.clearance,
+            peakAcceleration=self.acceleration, peakAngularAcceleration=self.angular,
+            trackingRmseM=math.sqrt(self.error/self.tracked) if self.tracked else None,
+            goalErrorM=math.dist(pose[:2], goal[:2]) if goal else None,
+            yawErrorRad=abs(math.remainder(pose[2]-goal[2], math.tau)) if goal and goal[2] is not None else None,
+            collisions=int(bool(contacts)), controlHz=hz, recoveries=None, controlTimeouts=None,
+            controlP50Ms=None, controlP95Ms=None, controlP99Ms=None))

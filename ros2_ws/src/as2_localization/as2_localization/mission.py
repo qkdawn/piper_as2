@@ -27,6 +27,7 @@ from .arena_scene import SCENE, WALLS
 from .as2 import LENGTH, WIDTH, HEIGHT, MASS, RADIUS, SPEED_MAX
 from .experiment import Trial, publish_result, revision, save_map
 from .geometry import planar
+from .evaluation import Evaluation
 from .mines import Terrain
 from .runtime import LYRICAL, isolated_ros, services
 from .tracking import configure
@@ -120,6 +121,9 @@ class Mission(Trial):
         if self.mode == "localization":
             if LYRICAL:
                 self.navigator = Navigator(self)
+                for stage in ("nav", "smoothed"):
+                    self.create_subscription(TwistStamped, "/cmd_vel_"+stage,
+                                             partial(self.measure, stage), 20)
                 self.create_subscription(RosPath, "/plan", self.new_plan, 5)
             else:
                 self.tracker = ActionClient(self, FollowPath, "/follow_path")
@@ -163,7 +167,14 @@ class Mission(Trial):
         if self.phase == "running" and msg.header.frame_id == "map" and msg.poses:
             self.path_xy = [[p.pose.position.x, p.pose.position.y] for p in msg.poses]
 
+    def measure(self, stage, msg):
+        if self.evaluation and self.phase in ("starting", "running", "braking"):
+            v = msg.twist
+            self.evaluation.record(self.plant.d.time, stage, (v.linear.x, v.linear.y, v.angular.z))
+
     def command(self, msg):
+        if LYRICAL:
+            self.measure("monitor", msg)
         if self.phase == "running":
             if LYRICAL:
                 msg = msg.twist
@@ -189,6 +200,9 @@ class Mission(Trial):
         else:
             a.step(drive)
         if a.contacts:
+            if self.evaluation:
+                self.stop("blocked", "仿真发生碰撞，需重置")
+                self.report()
             raise RuntimeError("simulation contact, reset required")
         self.iteration += 1
         stamp = Time(nanoseconds=(10+self.iteration)*100_000_000).to_msg()
@@ -203,6 +217,9 @@ class Mission(Trial):
         self.imu.publish(imu)
         scan = dict(angle_min=-math.pi, angle_max=math.pi-2*math.pi/BINS, angle_increment=2*math.pi/BINS,
                     range_min=.08, range_max=15., ranges=self.rays)
+        if self.evaluation and self.phase not in ("arrived", "blocked"):
+            self.evaluation.sample(a.d.time, s[[0, 1, 5]].tolist(), self.position(),
+                                   self.path_xy if self.phase == "running" else None, self.rays, RADIUS)
         self.frames[0] = (planar(*a.odom), s[[0, 1, 5]], scan)
         self.publish(0, stamp)
         self.stamp = stamp
@@ -235,6 +252,8 @@ class Mission(Trial):
             req = FollowPath.Goal()
             req.path, req.controller_id, req.goal_checker_id = self.path_msg, "FollowPath", "goal_checker"
             self.follow = self.tracker.send_goal_async(req)
+        if not self.evaluation:
+            self.evaluation = Evaluation(self.plant.d.time, self.plant.d.sensordata[[0, 1, 5]].tolist())
         self.phase = "starting"
         self.phase_at = self.iteration
 
@@ -242,6 +261,7 @@ class Mission(Trial):
         return self.navigator.ready() if self.navigator else self.tracker.server_is_ready()
 
     def clear_task(self):
+        self.evaluation = None
         self.waypoints, self.route_ids, self.completed = [], [], 0
         self.loop_number = self.loops = 1
         self.auto_yaw = []
@@ -443,6 +463,8 @@ class Mission(Trial):
                    completed=(self.loop_number-1)*len(self.waypoints)+self.completed,
                    waypoint_index=min(self.completed, len(self.waypoints)-1) if self.waypoints else 0,
                    uncertainty=math.sqrt(max(self.pose.covariance[0],self.pose.covariance[7])) if self.pose else None)
+        out.update(self.evaluation.report(p, self.goal, self.plant.contacts) if self.evaluation else
+                   dict(evaluation=None, commandCount=0, commands=[]))
         if self.map_id:
             out["id"] = self.map_id
         if self.terrain:
