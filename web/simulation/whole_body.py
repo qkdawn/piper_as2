@@ -98,7 +98,11 @@ class WholeBodyController:
             collision_detection_distance=0.28,
         )
         self.limits = [
-            mink.ConfigurationLimit(m, gain=0.035),
+            # Reserve tracking margin before solving so base motion can compensate.
+            mink.ConfigurationLimit(
+                m, gain=0.035,
+                min_distance_from_limits=0.006 if m.jnt_type[0] == mj.mjtJoint.mjJNT_FREE else 0.0,
+            ),
             mink.VelocityLimit(m, dict(zip(ARM, SPEED[3:]))),
             self.collision,
         ]

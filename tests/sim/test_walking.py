@@ -60,6 +60,8 @@ class Walking(unittest.TestCase):
         for _ in range(1200):
             s.step(10)
             self.assertFalse(s.error, s.error)
+            q = s.data.qpos[s.ik.pos]
+            self.assertTrue(np.all((q >= s.ik.ranges[:, 0]) & (q <= s.ik.ranges[:, 1])))
             if (
                 s.task.phase == "transport"
                 and s.grip()
