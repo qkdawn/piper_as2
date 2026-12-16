@@ -2,7 +2,7 @@
 
 只在 AS2-ROS2 的本机 Cyclone DDS 回环运行。批量进程使用域 76 和独立工作目录，并同时锁定域 75，避免与网页仿真或原有检查并发。以仓库根目录为起点，先准备[锁定的 Lyrical 依赖](ros2-offline.md)、室内场 SLAM 地图和需要的[矿井资源](simulation-navigation.md)。批量测试不接入设备或网页控制权。
 
-当前只运行 [FAST-LIO2](fastlio-navigation.md)。旧二维对照批次只供历史查阅，窄道与评分方法见[历史精度回归](navigation-precision.md)，当前结果见[配对与终点复测](navigation-latency.md)。
+当前只运行 [FAST-LIO2](fastlio-navigation.md)。旧二维对照批次只供历史查阅，窄道与评分方法见[历史精度回归](navigation-precision.md)，上一轮见[配对与终点复测](navigation-latency.md)，当前结果见[UDP 与控制节拍复测](navigation-udp.md)。
 
 ## 复现
 
