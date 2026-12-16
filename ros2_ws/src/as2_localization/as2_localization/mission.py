@@ -24,7 +24,7 @@ from rosgraph_msgs.msg import Clock
 
 from .arena import Arena, DT, BINS, SURVEY
 from .arena_scene import SCENE, WALLS
-from .as2 import LENGTH, WIDTH, HEIGHT, MASS, RADIUS, SPEED_MAX
+from .as2 import LENGTH, WIDTH, HEIGHT, MASS, RADIUS, SPEED_MAX, STOP_RADIUS
 from .experiment import Trial, publish_result, revision, save_map
 from .geometry import planar
 from .evaluation import Evaluation
@@ -98,6 +98,7 @@ class Mission(Trial):
         self.cancel_sent = False
         self.navigator = None
         self.clear_task()
+        self.nav_params = {}
         self.preview = None
         self.dirty = {}
         self.path_msg = None
@@ -241,6 +242,8 @@ class Mission(Trial):
         self.pending = self.iteration+6
         if self.waypoints:
             self.preview = self.navigator.preview()
+        elif self.auto_yaw:
+            self.preview = self.navigator.resolve_headings()
 
     def execute(self):
         if self.path_msg is None or not self.ready():
@@ -351,7 +354,14 @@ class Mission(Trial):
                 self.loops = cmd.get("loops", 1)
                 self.auto_yaw = [p[2] is None for p in cmd["waypoints"]]
                 self.waypoints = [[x, y, a if a is not None else 0.] for x, y, a in cmd["waypoints"]]
-            self.request_plan(self.waypoints[0] if self.waypoints else cmd["goal"])
+            if op == "plan" and cmd["goal"][2] is None:
+                if not self.navigator:
+                    self.stop("blocked", "自动朝向需要 Lyrical")
+                    return
+                self.auto_yaw = [True]
+                self.request_plan([*cmd["goal"][:2], 0.])
+            else:
+                self.request_plan(self.waypoints[0] if self.waypoints else cmd["goal"])
         elif op == "go" and self.phase == "preview":
             # A fresh owner command starts the same watchdog window as a ping.
             self.latest_ping = time.monotonic()
@@ -430,8 +440,6 @@ class Mission(Trial):
             self.phase = "arrived"
         if self.phase == "starting" and self.iteration-self.phase_at>35:
             self.stop("blocked","跟踪请求超时")
-        if self.navigator and self.phase in ("planning","starting","running"):
-            self.navigator.update_lateral()
         if self.phase in ("running","starting","planning","preview") and not self.has_localization():
             self.stop("blocked","定位不确定，请重新定位")
         if self.phase != "running" and self.done and not self.done.done():
@@ -458,13 +466,15 @@ class Mission(Trial):
                    crate=self.plant.crate, amcl=self.pose_count, maps=self.map_count, replans=self.replans,
                    contacts=self.plant.contacts, goal=self.goal, cmd=self.vel, walls=[] if self.terrain else WALLS, radius=RADIUS,
                    body=dict(length=LENGTH, width=WIDTH, height=HEIGHT, mass=MASS, speed_max=SPEED_MAX),
-                   auto_yaw=self.auto_yaw, lateral=bool(self.navigator and self.navigator.lateral),
+                   auto_yaw=self.auto_yaw, stopZone=STOP_RADIUS, navParams=self.nav_params,
                    waypoints=self.waypoints, loop=self.loop_number, loops=self.loops, route_ids=self.route_ids,
                    completed=(self.loop_number-1)*len(self.waypoints)+self.completed,
                    waypoint_index=min(self.completed, len(self.waypoints)-1) if self.waypoints else 0,
                    uncertainty=math.sqrt(max(self.pose.covariance[0],self.pose.covariance[7])) if self.pose else None)
         out.update(self.evaluation.report(p, self.goal, self.plant.contacts) if self.evaluation else
                    dict(evaluation=None, commandCount=0, commands=[]))
+        if out["evaluation"] and self.auto_yaw and self.auto_yaw[min(self.completed, len(self.auto_yaw)-1)]:
+            out["evaluation"]["yawErrorRad"] = None
         if self.map_id:
             out["id"] = self.map_id
         if self.terrain:
@@ -623,7 +633,7 @@ def run(args):
         if not args.demo:
             node.history = history
             plant = node.plant
-        with services(node, work, setup) as children:
+        with services(node, work, partial(setup, diagnostics=node.nav_params)) as children:
             mode = node.loop(children, inbox, args.demo, survey_frames)
 
 

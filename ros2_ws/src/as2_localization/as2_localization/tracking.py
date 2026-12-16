@@ -1,4 +1,5 @@
 """Nav2 configuration for the isolated planar MuJoCo plant."""
+import json
 from copy import deepcopy
 import os
 from pathlib import Path
@@ -7,7 +8,7 @@ from .as2 import RADIUS, CRUISE, SIDESTEP, STOP_RADIUS, TURN
 from .runtime import LYRICAL
 
 
-def configure(programs, params, *, use_scan_matching=True):
+def configure(programs, params, *, use_scan_matching=True, diagnostics=None):
     if "slam_toolbox" in params:
         params["slam_toolbox"]["ros__parameters"].update(
             do_loop_closing=False, use_scan_matching=use_scan_matching, minimum_travel_distance=.07,
@@ -58,23 +59,35 @@ def configure(programs, params, *, use_scan_matching=True):
     params["local_costmap"] = {"local_costmap":{"ros__parameters":local}}
     if LYRICAL:
         configure_lyrical(programs, params)
+        if diagnostics is not None:
+            diagnostics.update(parameter_summary(params))
 
 
 def configure_lyrical(programs, params):
     share = Path(os.environ["CONDA_PREFIX"]) / "share"
     lattice = share / "nav2_smac_planner/sample_primitives/5cm_resolution/0.5m_turning_radius/omni/output.json"
-    params["planner_server"]["ros__parameters"]["GridBased"] = dict(
+    metadata = json.loads(lattice.read_text())["lattice_metadata"]
+    for key in ("global_costmap", "local_costmap"):
+        resolution = params[key][key]["ros__parameters"]["resolution"]
+        if metadata["motion_model"] != "omni" or metadata["grid_resolution"] != resolution:
+            raise ValueError("Omni lattice and costmap resolution must match")
+    planner = params["planner_server"]["ros__parameters"]
+    planner["GridBased"] = dict(
         plugin="nav2_smac_planner::SmacPlannerLattice", allow_unknown=False,
         tolerance=.12, lattice_filepath=str(lattice))
+    planner["planner_plugins"].append("FreeHeading")
+    planner["FreeHeading"] = dict(planner["GridBased"], goal_heading_mode="ALL_DIRECTION")
+    max_speed = [CRUISE, SIDESTEP, TURN]
+    min_speed = [-.35, -SIDESTEP, -TURN]
+    accel = [1.5, 1.5, 2.5]
+    decel = [-value for value in accel]
     params["controller_server"]["ros__parameters"]["FollowPath"] = dict(
         plugin="nav2_mppi_controller::MPPIController", motion_model="omni",
         omni=dict(plugin="mppi::OmniMotionModel"), model_dt=.1, time_steps=24, batch_size=500,
         publish_optimal_trajectory=True,
-        vx_max=CRUISE, vx_min=-.10, vy_max=0., wz_max=TURN, vy_std=.14, transform_tolerance=.5,
-        ax_max=1.5, ax_min=-1.5, ay_max=1.5, az_max=2.5,
-        PathAngleCritic=dict(mode=0, cost_weight=6., max_angle_to_furthest=.20, threshold_to_consider=.40),
-        GoalAngleCritic=dict(threshold_to_consider=.40),
-        PreferForwardCritic=dict(cost_weight=12., threshold_to_consider=.40),
+        vx_max=max_speed[0], vx_min=min_speed[0], vy_max=max_speed[1], wz_max=max_speed[2],
+        transform_tolerance=.5, ax_max=accel[0], ax_min=decel[0],
+        ay_max=accel[1], ay_min=decel[1], az_max=accel[2],
         critics=["ConstraintCritic", "CostCritic", "GoalCritic", "GoalAngleCritic",
                  "PathAlignCritic", "PathFollowCritic", "PathAngleCritic", "PreferForwardCritic"])
 
@@ -85,8 +98,8 @@ def configure_lyrical(programs, params):
 
     # The smoother defaults clamp lateral acceleration to zero, even with vy enabled.
     add("nav2_velocity_smoother", "velocity_smoother", smoothing_frequency=10., velocity_timeout=.5,
-        max_velocity=[CRUISE, SIDESTEP, TURN], min_velocity=[-.10, -SIDESTEP, -TURN],
-        max_accel=[1.5, 1.5, 2.5], max_decel=[-1.5, -1.5, -2.5])
+        max_velocity=max_speed, min_velocity=min_speed,
+        max_accel=accel, max_decel=decel)
     add("nav2_collision_monitor", "collision_monitor", base_frame_id="base_footprint", odom_frame_id="odom",
         cmd_vel_in_topic="cmd_vel_smoothed", cmd_vel_out_topic="cmd_vel", transform_tolerance=.5,
         source_timeout=1., observation_sources=["scan"], scan=dict(type="scan", topic="scan"),
@@ -109,3 +122,39 @@ def configure_lyrical(programs, params):
     for i, (package, name) in enumerate(programs):
         if name in ("controller_server", "behavior_server", "velocity_smoother"):
             programs[i] = (package, name, "-r", "cmd_vel:=cmd_vel_nav")
+
+
+def parameter_summary(params):
+    """Startup configuration, with omitted options resolved against Nav2 1.5.2."""
+    server = params["controller_server"]["ros__parameters"]
+    controller = server["FollowPath"]
+    local = params["local_costmap"]["local_costmap"]["ros__parameters"]
+    smoother = params["velocity_smoother"]["ros__parameters"]
+    rows = {}
+
+    def add(group, settings, key, default, unit=""):
+        value = settings.get(key, default)
+        source = "AS2 启动配置" if key in settings else "Nav2 1.5.2 源码"
+        rows[key] = dict(value=value, default=default, unit=unit, source=source, group=group, reload=True)
+
+    for key, default in (("vx_max", .5), ("vx_min", -.35), ("vy_max", .5)):
+        add("运动能力", controller, key, default, "m/s")
+    add("运动能力", controller, "wz_max", 1.9, "rad/s")
+    for key, default in (("ax_max", 3.), ("ax_min", -3.), ("ay_max", 3.), ("ay_min", -3.)):
+        add("运动能力", controller, key, default, "m/s²")
+    add("运动能力", controller, "az_max", 3.5, "rad/s²")
+    add("预测采样", controller, "model_dt", .05, "s")
+    add("预测采样", controller, "time_steps", 56)
+    add("预测采样", controller, "batch_size", 1000)
+    add("障碍物避让", local["inflation_layer"], "inflation_radius", .55, "m")
+    add("障碍物避让", local["inflation_layer"], "cost_scaling_factor", 10.)
+    add("路径跟踪", server, "controller_frequency", 20., "Hz")
+    for key, weight in (("PathAngleCritic", 2.2), ("PreferForwardCritic", 5.)):
+        name = key + ".cost_weight"
+        add("运动方向", {name: controller[key]["cost_weight"]} if key in controller else {}, name, weight)
+    add("目标到达", server["goal_checker"], "xy_goal_tolerance", .25, "m")
+    add("目标到达", server["goal_checker"], "yaw_goal_tolerance", .25, "rad")
+    add("运动平滑", smoother, "smoothing_frequency", 20., "Hz")
+    add("运动平滑", smoother, "velocity_timeout", 1., "s")
+    add("验证调试", controller, "publish_optimal_trajectory", False)
+    return rows

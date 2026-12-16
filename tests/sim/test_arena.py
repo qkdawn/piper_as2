@@ -7,7 +7,6 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]/"ros2_ws/src/as2_localization"))
 from as2_localization.arena import Arena, SURVEY, DT
 from as2_localization.as2 import LENGTH, WIDTH, HEIGHT, MASS, RADIUS
-from as2_localization.approach import allow_lateral, arrival_yaw
 
 
 class NavigationPlant(unittest.TestCase):
@@ -47,15 +46,3 @@ class NavigationPlant(unittest.TestCase):
         a.step([.4, 0., 1.])
         self.assertGreater(a.d.sensordata[5], .1)
         self.assertLess(a.d.qpos[2]-before, DT)
-
-    def test_approach_heading_and_lateral_window(self):
-        path = [(0., 0.), (2., 0.), (2., .5), (2., .6), (2., .6)]
-        self.assertAlmostEqual(arrival_yaw(path, 0.), np.pi/2)
-        self.assertEqual(arrival_yaw([(1., 0.)], .8), .8)
-        p = (0., 0., 0.)
-        target = (3., 0., 0.)
-        self.assertFalse(allow_lateral(p, target, [.7, .7], [np.pi, np.pi/2], False))
-        self.assertTrue(allow_lateral(p, target, [.7], [0.], False))
-        self.assertTrue(allow_lateral(p, (.3, 0.), [3.], [0.], False))
-        self.assertTrue(allow_lateral(p, (.49, 0.), [3.], [0.], True))
-        self.assertFalse(allow_lateral(p, (.49, 0.), [3.], [0.], False))
