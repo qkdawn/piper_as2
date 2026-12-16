@@ -24,6 +24,13 @@ class Measurements(unittest.TestCase):
                                  minScanClearanceM=.6, collisions=1).items():
             self.assertAlmostEqual(metrics[field], value)
 
+    def test_feedback_accumulates_once_per_goal(self):
+        run = Evaluation(0., [0.]*3)
+        self.assertIsNone(run.report([0.]*3, None, 0)["evaluation"]["recoveries"])
+        for goal, count in (("one", 0), ("one", 2), ("one", 2), ("two", 1)):
+            run.feedback(goal, count)
+        self.assertEqual(run.report([0.]*3, None, 0)["evaluation"]["recoveries"], 3)
+
     def test_unavailable_and_bounded(self):
         run = Evaluation(0., [0.]*3)
         for i in range(1, 110):

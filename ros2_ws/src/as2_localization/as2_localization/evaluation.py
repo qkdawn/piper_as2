@@ -24,10 +24,16 @@ class Evaluation:
         self.start = self.previous = now
         self.velocity = velocity
         self.commands = deque(maxlen=96)  # Overlap consecutive HTTP polls.
+        self.recoveries = {}
         self.count = self.tracked = self.nav = 0
         self.distance = self.reverse = self.lateral = self.rotation = self.error = 0.
         self.clearance = self.first = self.last = None
         self.acceleration = self.angular = None
+
+    def feedback(self, goal_id, count):
+        # Nav2 reports a cumulative count per NavigateToPose action, including
+        # inner goals dispatched by FollowWaypoints.
+        self.recoveries[goal_id] = max(self.recoveries.get(goal_id, 0), count)
 
     def record(self, now, stage, velocity):
         self.commands.append([round(now - self.start, 6), stage, *velocity])
@@ -70,5 +76,6 @@ class Evaluation:
             trackingRmseM=math.sqrt(self.error/self.tracked) if self.tracked else None,
             goalErrorM=math.dist(pose[:2], goal[:2]) if goal else None,
             yawErrorRad=abs(math.remainder(pose[2]-goal[2], math.tau)) if goal and goal[2] is not None else None,
-            collisions=int(bool(contacts)), controlHz=hz, recoveries=None, controlTimeouts=None,
+            collisions=int(bool(contacts)), controlHz=hz, controlTimeouts=None,
+            recoveries=sum(self.recoveries.values()) if self.recoveries else None,
             controlP50Ms=None, controlP95Ms=None, controlP99Ms=None))
