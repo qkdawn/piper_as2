@@ -33,8 +33,14 @@ class Arena:
         self.travel = 0.
         self.contacts = 0
         self.crate = None
+        self.lidar3d = None
         self.angles = np.arange(BINS)*2*pi/BINS - pi
         mj.mj_forward(self.model, self.d)
+
+    def enable_lidar3d(self, columns=360, rings=128):
+        from .lidar3d import Lidar3D
+        self.lidar3d = Lidar3D(self.model, DT, columns, rings)
+        return self.lidar3d
 
     def obstacle(self, point):
         if point is not None:
@@ -67,6 +73,8 @@ class Arena:
             a = d.qpos[2]
             d.ctrl[:] = [cos(a)*vx-sin(a)*vy, sin(a)*vx+cos(a)*vy, omega]
             mj.mj_step(self.model, d)
+            if self.lidar3d is not None:
+                self.lidar3d.sample(self.model, d, i)
             # mj_step leaves sensors at the start of the step. The first
             # reading was consumed by the preceding tick's mj_forward.
             if i:
@@ -74,6 +82,8 @@ class Arena:
             self.contacts += int(d.ncon > 0)
         mj.mj_forward(self.model, d)
         self.integrate_sensors()
+        if self.lidar3d is not None:
+            self.lidar3d.finish(self.model, d)
 
     def integrate_sensors(self):
         # implicitfast integrates position with end-of-step velocity. The
@@ -96,10 +106,15 @@ class Arena:
         d.qvel[:] = d.ctrl[:] = d.qacc_warmstart[:] = 0.
         self.odom[:], self.travel, self.contacts = odom, travel, contacts
         mj.mj_forward(self.model, d)
+        if self.lidar3d is not None:
+            # The rejected motion was never committed to the simulation.
+            for i in range(self.lidar3d.steps):
+                self.lidar3d.sample(self.model, d, i)
+            self.lidar3d.finish(self.model, d)
         return False
 
-    def survey(self, waypoints):
-        x, y, yaw = self.odom
+    def survey(self, waypoints, pose=None):
+        x, y, yaw = self.odom if pose is None else pose
         while waypoints:
             dx, dy = waypoints[0][0]-x, waypoints[0][1]-y
             distance = hypot(dx, dy)

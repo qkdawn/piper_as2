@@ -1,0 +1,90 @@
+"""Independent full-ray reference for the rolling LiDAR and IMU."""
+from pathlib import Path
+import sys
+import unittest
+
+import mujoco as mj
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]/"ros2_ws/src/as2_localization"))
+from as2_localization.arena import Arena, ranges
+from as2_localization.as2 import HEIGHT
+
+
+class LidarTest(unittest.TestCase):
+    def test_clock_and_layout(self):
+        plant = Arena()
+        with self.assertRaises(ValueError):
+            plant.enable_lidar3d(361)
+        sensor = plant.enable_lidar3d()
+        for i in range(2):
+            plant.step((0, 0, 0))
+            cloud = sensor.scan
+            self.assertEqual(cloud.dtype.itemsize, 26)
+            self.assertEqual(cloud.dtype.names, ('x', 'y', 'z', 'intensity', 'ring', 'timestamp'))
+            self.assertEqual([f[1] for f in cloud.dtype.fields.values()], [0, 4, 8, 12, 16, 18])
+            self.assertTrue(np.all(np.diff(cloud['timestamp']) >= 0))
+            np.testing.assert_array_equal(np.unique(cloud['timestamp']), sensor.imu[:-1, 0])
+            np.testing.assert_array_equal(np.unique(cloud['ring']), np.arange(128))
+            np.testing.assert_allclose(sensor.imu[:, 0], i*.1 + np.arange(21)*.005)
+            np.testing.assert_allclose(sensor.imu[:, 1:6], 0)
+            np.testing.assert_allclose(sensor.imu[:, 6], 9.81)
+
+    def test_moving_scan_against_individual_rays(self):
+        plant, reference = Arena(), Arena()
+        # Crate in front of the east wall. Upward beams can clear the
+        # crate yet still return from the wall.
+        for a in (plant, reference):
+            a.obstacle([6.35, 2.5])
+        sensor = plant.enable_lidar3d()
+        plant.step((.5, .25, 1.))
+        az = np.deg2rad(np.arange(-180, 180))[:, None]
+        el = np.deg2rad(np.linspace(-25, 15, 128))
+        local = np.stack([np.cos(az)*np.cos(el), np.sin(az)*np.cos(el),
+                          np.broadcast_to(np.sin(el), (360, 128))], axis=-1)
+        d = reference.d
+        for i, group in enumerate(np.split(local, 20)):
+            a = d.qpos[2]
+            d.ctrl[:] = [.5*np.cos(a)-.25*np.sin(a), .25*np.cos(a)+.5*np.sin(a), 1.]
+            mj.mj_forward(reference.model, d)
+            np.testing.assert_allclose(sensor.imu[i, 1:], d.sensordata[3:9], atol=1e-10)
+            rays = group.reshape(-1, 3)
+            world = rays @ d.xmat[reference.base].reshape(3, 3).T
+            dist = ranges(reference.model, d, d.xpos[reference.base], world, reference.base)
+            dist[dist < 0] = np.inf
+            floor = np.full_like(dist, np.inf)
+            np.divide(-HEIGHT/2, rays[:, 2], out=floor, where=rays[:, 2] < 0)
+            dist = np.minimum(dist, floor)
+            valid = (dist >= .08) & (dist <= 15)
+            expected = rays[valid] * dist[valid, None]
+            chunk = sensor.scan[sensor.scan['timestamp'] == sensor.imu[i, 0]]
+            actual = np.column_stack([chunk[axis] for axis in 'xyz'])
+            np.testing.assert_allclose(actual, expected, atol=1e-6)
+            mj.mj_step(reference.model, d)
+        self.assertGreater(sensor.imu[-1, 3], 0.)
+
+    def test_survey_uses_provided_pose(self):
+        plant = Arena()
+        goals = [(1., .2)]
+        self.assertEqual(plant.survey(goals, pose=(1., .2, .8)), (0., 0., 0.))
+        self.assertEqual(goals, [])
+
+    def test_rejected_tick_does_not_expose_rejected_trajectory(self):
+        plant = Arena()
+        plant.obstacle([1.2, 0.])
+        sensor = plant.enable_lidar3d(100, 16)
+        for _ in range(15):
+            if not plant.manual_step((.8, 0, 0)):
+                break
+        else:
+            self.fail('expected collision')
+        np.testing.assert_allclose(sensor.imu[:, 1:6], 0)
+        self.assertAlmostEqual(sensor.imu[-1, 0], plant.d.time)
+        scan = sensor.scan
+        plant.step((0, 0, 0))
+        for field in 'xyz':
+            np.testing.assert_array_equal(scan[field], sensor.scan[field])
+
+
+if __name__ == '__main__':
+    unittest.main()
