@@ -58,6 +58,20 @@ class Tracking(unittest.TestCase):
             self.assertEqual(monitor["cmd_vel_out_topic"], "cmd_vel")
             self.assertEqual(summary["resolution"]["value"], .02)
             self.assertEqual(params["local_costmap"]["local_costmap"]["ros__parameters"]["resolution"], .02)
+            tracking.configure_cloud(params, Path(prefix), summary)
+            active = ET.parse(navigator["default_nav_to_pose_bt_xml"])
+            steps = active.find(".//RateController/Sequence")
+            self.assertEqual([s.tag for s in steps],
+                             ["ComputePathToPose", "ConcatenatePaths", "SmoothPath", "ValidatePath"])
+            self.assertEqual(steps[1].get("output_path"), steps[2].get("unsmoothed_path"))
+            self.assertEqual(steps[2].get("smoothed_path"), steps[3].get("path"))
+            self.assertEqual(steps[3].get("path"), active.find(".//FollowPath").get("path"))
+            self.assertEqual(steps[3].get("consider_unknown_as_obstacle"), "true")
+            self.assertEqual(ctrl["batch_size"], 2000)
+            self.assertEqual(summary["xy_goal_tolerance"]["value"], .045)
+            self.assertFalse(params["controller_server"]["ros__parameters"]["goal_checker"]["stateful"])
+            self.assertEqual(monitor["CheckBase"]["radius"], STOP_RADIUS)
+            self.assertEqual(summary["controller_frequency"]["value"], 10.)
             params["global_costmap"]["global_costmap"]["ros__parameters"]["resolution"] = .1
             with self.assertRaises(ValueError):
                 tracking.configure_lyrical(programs, params)

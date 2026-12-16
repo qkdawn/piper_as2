@@ -171,6 +171,9 @@ def _processes(node, work, configure):
     if getattr(node, "lio", None) is not None:
         from .lio_bridge import configure_lio
         configure_lio(programs, config)
+        if mode == "localization" and "bt_navigator" in config:
+            from .tracking import configure_cloud
+            configure_cloud(config, work, node.nav_params)
     controller_env = timing_environment(node, config)
     # Linux /tmp on WSL is journalled. Even a small stderr write can stall
     # the control thread during a journal commit. Archive both log streams

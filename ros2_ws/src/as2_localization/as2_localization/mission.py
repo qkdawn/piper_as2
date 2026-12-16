@@ -13,7 +13,7 @@ import time
 
 import numpy as np
 import rclpy
-from rclpy.action import ActionClient
+from rclpy.action import ActionClient, ActionServer
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
 from geometry_msgs.msg import Twist, TwistStamped
@@ -146,6 +146,7 @@ class Mission(Trial):
         self.down = False
         self.latest_ping = 0.
         self.costs = set()
+        self.global_grid = None
         if self.mode == "localization":
             if LYRICAL:
                 self.navigator = Navigator(self)
@@ -167,7 +168,7 @@ class Mission(Trial):
         # Action clients are waitables, not ordinary ROS clients. Drop their
         # handles before the next phase claims the same node and logger.
         for item in list(self.waitables):
-            if isinstance(item, ActionClient):
+            if isinstance(item, (ActionClient, ActionServer)):
                 item.destroy()
         super().destroy_node()
 
@@ -176,6 +177,8 @@ class Mission(Trial):
         self.dirty["map"] = raster(msg)
 
     def layer(self, key, grid):
+        if key == "global":
+            self.global_grid = grid
         self.costs.add(key)
         self.dirty[key] = raster(grid)
 
@@ -485,6 +488,13 @@ class Mission(Trial):
                 else:
                     if preview:
                         self.path_msg, self.path_xy = preview
+                        if self.lio and not self.waypoints:
+                            from .clearance import refine
+                            try:
+                                self.path_xy = refine(self.path_msg, self.global_grid)
+                            except ValueError as error:
+                                self.stop("blocked", str(error))
+                                return
                         self.phase = "preview"
                         if self.auto:
                             self.execute()

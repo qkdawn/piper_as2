@@ -97,6 +97,7 @@ def trial(case, options, work):
     node = Mission("localization", work, terrain, plant) if plant else Mission("localization", work, terrain)
     if handoff:
         node.resume_survey(handoff)
+    node.path_diagnostics = []
     start_travel = node.plant.travel
     if options.hint:
         node.lio.hint = tuple(options.hint)
@@ -225,6 +226,8 @@ def trial(case, options, work):
         result["integrated"] = dict(lateralM=.1*sum(abs(t[6]) for t in trace),
                                     reverseM=.1*sum(max(-t[5], 0.) for t in trace),
                                     rotationRad=.1*sum(abs(t[7]) for t in trace))
+        if node.path_diagnostics:
+            (work/"paths.json").write_text(json.dumps(node.path_diagnostics))
         if cycles:
             from bench_cadence import cadence
             result["cadence"] = cadence(log, outputs)

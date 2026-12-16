@@ -1,5 +1,6 @@
 """Lyrical actions for an operator-ordered patrol on the current simulated map."""
 import math
+import time
 
 from action_msgs.srv import CancelGoal
 from geometry_msgs.msg import PoseStamped
@@ -61,6 +62,10 @@ class Navigator:
     def __init__(self, node):
         self.node = node
         self.active = False
+        if node.lio:
+            from nav2_msgs.action import SmoothPath
+            from rclpy.action import ActionServer
+            self.smoother = ActionServer(node, SmoothPath, "/as2/center_path", self.center)
         self.monitor_stop = None
         node.create_subscription(CollisionMonitorState, "/collision_monitor_state", self.monitor, 10)
         node.create_subscription(NavigateToPose.Impl.FeedbackMessage, "/navigate_to_pose/_action/feedback",
@@ -80,6 +85,38 @@ class Navigator:
         node.create_subscription(Bool, "/lifecycle_manager/managed_nodes_activated", self.activation,
                                  QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         node.create_subscription(Trajectory, "/controller_server/optimal_trajectory", self.trajectory, 5)
+
+    def center(self, handle):
+        from nav2_msgs.action import SmoothPath
+        from .clearance import refine
+        begin = time.monotonic_ns()
+        result = SmoothPath.Result()
+        result.path = handle.request.path
+        debug = getattr(self.node, "path_diagnostics", None)
+        if debug is not None:
+            raw = [[p.pose.position.x, p.pose.position.y] for p in result.path.poses]
+        try:
+            xy = refine(result.path, self.node.global_grid, check=handle.request.check_for_collisions)
+        except ValueError as exc:
+            if debug is not None:
+                debug.append(dict(tick=self.node.iteration, original=raw, rejected=str(exc)))
+            result.error_code = result.INVALID_PATH
+            result.error_msg = str(exc)
+            handle.abort()
+            return result
+        elapsed = time.monotonic_ns()-begin
+        limit = handle.request.max_smoothing_duration
+        result.smoothing_duration.sec, result.smoothing_duration.nanosec = divmod(elapsed, 10**9)
+        if elapsed > limit.sec*10**9 + limit.nanosec:
+            result.error_code = result.TIMEOUT
+            handle.abort()
+            return result
+        if debug is not None:
+            debug.append(dict(tick=self.node.iteration, original=raw, refined=xy))
+        self.node.path_xy = xy
+        result.was_completed = True
+        handle.succeed()
+        return result
 
     def monitor(self, msg):
         self.monitor_stop = (msg.polygon_name or "STOP") if msg.action_type == msg.STOP else None

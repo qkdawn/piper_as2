@@ -127,6 +127,28 @@ def configure_lyrical(programs, params):
             programs[i] = (package, name, "-r", "cmd_vel:=cmd_vel_nav")
 
 
+def configure_cloud(params, work, diagnostics):
+    import xml.etree.ElementTree as ET
+    ctrl = params["controller_server"]["ros__parameters"]
+    # Increase feasible samples in tight passages. At 500 samples the
+    # controller reached CheckBase even with the centered reference.
+    ctrl["FollowPath"]["batch_size"] = 2000
+    # Keep checking position while aligning yaw, not just on entry.
+    ctrl["goal_checker"].update(xy_goal_tolerance=.045, stateful=False)
+    nav = params["bt_navigator"]["ros__parameters"]
+    tree = ET.parse(nav["default_nav_to_pose_bt_xml"])
+    sequence = tree.find(".//RateController/Sequence")
+    sequence.find("ConcatenatePaths").set("output_path", "{raw_path}")
+    sequence.insert(2, ET.Element("SmoothPath", server_name="/as2/center_path",
+                                smoother_id="clearance", unsmoothed_path="{raw_path}",
+                                smoothed_path="{path}", check_for_collisions="true"))
+    target = work/"navigate_cloud.xml"
+    ET.indent(tree)
+    tree.write(target)
+    nav["default_nav_to_pose_bt_xml"] = str(target)
+    diagnostics.update(parameter_summary(params))
+
+
 def parameter_summary(params):
     """Startup configuration, with omitted options resolved against Nav2 1.5.2."""
     server = params["controller_server"]["ros__parameters"]
