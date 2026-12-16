@@ -45,6 +45,35 @@ def center_path(xy, costs, origin, resolution):
     return out
 
 
+class BlockedPath(ValueError):
+    """A valid grid is available, but it does not admit this path."""
+
+
+async def check_start(path, node, diagnostics):
+    """Recheck a rejected initial path once after a fresh costmap publication."""
+    grid = node.global_grid
+    try:
+        return refine(path, grid, check=True)
+    except BlockedPath:
+        # The global costmap updates at 8 Hz but publishes at 3 Hz.
+        # Never wait during active tracking. No FollowPath has started yet.
+        start = node.iteration
+        for _ in range(5):
+            await node.next_clock()
+            if node.phase not in ("running", "starting"):
+                raise
+            current = node.global_grid
+            if current is not None and current is not grid:
+                old, new = grid.header.stamp, current.header.stamp
+                if (new.sec, new.nanosec) > (old.sec, old.nanosec):
+                    if diagnostics is not None:
+                        diagnostics.append(dict(tick=start, rechecked=node.iteration,
+                                                previous=[old.sec, old.nanosec],
+                                                updated=[new.sec, new.nanosec]))
+                    return refine(path, current, check=True)
+        raise
+
+
 def refine(path, grid, *, check=False):
     if grid is None or path.header.frame_id != "map" or grid.header.frame_id != "map":
         raise ValueError("missing global costmap or wrong frame")
@@ -59,7 +88,7 @@ def refine(path, grid, *, check=False):
         x, y = np.floor((result-[p.x, p.y])/info.resolution).astype(int).T
         if ((x < 0).any() or (x >= info.width).any() or (y < 0).any() or (y >= info.height).any()
                 or (costs[y, x] < 0).any() or (costs[y, x] >= 99).any()):
-            raise ValueError("path intersects a blocked or unknown costmap cell")
+            raise BlockedPath("path intersects a blocked or unknown costmap cell")
     for s, (x, y) in zip(poses, result):
         s.x, s.y = float(x), float(y)
     return result.tolist()

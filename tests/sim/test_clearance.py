@@ -1,4 +1,5 @@
 """Band selection and safety invariants for the Lyrical path smoother."""
+import asyncio
 import sys
 import unittest
 from pathlib import Path
@@ -7,7 +8,7 @@ from types import SimpleNamespace as Obj
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]/"ros2_ws/src/as2_localization"))
-from as2_localization.clearance import center_path, refine
+from as2_localization.clearance import BlockedPath, center_path, check_start, refine
 
 
 class Clearance(unittest.TestCase):
@@ -66,3 +67,28 @@ class Clearance(unittest.TestCase):
         self.assertEqual(len(refine(path, grid, check=True)), len(coords))
         with self.assertRaises(ValueError):
             refine(path, None)
+
+    def test_initial_check_needs_a_newer_clear_grid(self):
+        def grid(t, cost):
+            header = Obj(frame_id="map", stamp=Obj(sec=1, nanosec=t))
+            info = Obj(width=30, height=18, resolution=.05,
+                       origin=Obj(position=Obj(x=0., y=-.45)))
+            return Obj(header=header, info=info, data=np.full_like(self.cost, cost))
+
+        path = Obj(header=Obj(frame_id="map"),
+                   poses=[Obj(pose=Obj(position=Obj(x=x, y=y))) for x, y in self.xy])
+        node = Obj(phase="running")
+        for t, cost in [(0, 0), (2, -1), (2, 99), (2, 100), (2, 0)]:
+            node.global_grid, node.iteration = grid(1, 99), 0
+
+            async def advance():
+                node.iteration += 1
+                node.global_grid = grid(t, cost)
+
+            node.next_clock = advance
+            if t == 2 and cost == 0:
+                self.assertEqual(len(asyncio.run(check_start(path, node, []))), len(self.xy))
+            else:
+                with self.assertRaises(BlockedPath):
+                    asyncio.run(check_start(path, node, []))
+            self.assertEqual(node.iteration, 1 if t == 2 else 5)

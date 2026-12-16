@@ -66,6 +66,7 @@ class Navigator:
             from nav2_msgs.action import SmoothPath
             from rclpy.action import ActionServer
             self.smoother = ActionServer(node, SmoothPath, "/as2/center_path", self.center)
+        self.initial_path = False
         self.monitor_stop = None
         node.create_subscription(CollisionMonitorState, "/collision_monitor_state", self.monitor, 10)
         node.create_subscription(NavigateToPose.Impl.FeedbackMessage, "/navigate_to_pose/_action/feedback",
@@ -88,7 +89,7 @@ class Navigator:
 
     async def center(self, handle):
         from nav2_msgs.action import SmoothPath
-        from .clearance import refine
+        from .clearance import check_start, refine
         begin = time.monotonic_ns()
         await self.node.path_window()
         result = SmoothPath.Result()
@@ -97,7 +98,11 @@ class Navigator:
         if debug is not None:
             raw = [[p.pose.position.x, p.pose.position.y] for p in result.path.poses]
         try:
-            xy = refine(result.path, self.node.global_grid, check=handle.request.check_for_collisions)
+            initial, self.initial_path = self.initial_path, False
+            if initial and handle.request.check_for_collisions:
+                xy = await check_start(result.path, self.node, debug)
+            else:
+                xy = refine(result.path, self.node.global_grid, check=handle.request.check_for_collisions)
         except ValueError as exc:
             if debug is not None:
                 debug.append(dict(tick=self.node.iteration, original=raw, rejected=str(exc)))
@@ -210,6 +215,7 @@ class Navigator:
 
     def execute(self):
         node = self.node
+        self.initial_path = True
         self.following = bool(node.waypoints)
         self.cancellation = None
         if not self.following:

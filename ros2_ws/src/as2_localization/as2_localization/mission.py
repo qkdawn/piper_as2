@@ -239,9 +239,12 @@ class Mission(Trial):
         # half a period for that handoff so it doesn't straddle a /clock step.
         # Yield to the executor, never block sensor or velocity callbacks.
         if self.next_release is not None and self.next_release - time.monotonic() < DT / 2:
-            ready = self.executor.create_future()
-            self.clock_waiters.append(ready)
-            await ready
+            await self.next_clock()
+
+    async def next_clock(self):
+        ready = self.executor.create_future()
+        self.clock_waiters.append(ready)
+        await ready
 
     def advance(self, drive):
         a = self.plant
