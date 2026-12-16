@@ -5,7 +5,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 from starlette.responses import JSONResponse, Response
 
-from lab.map_archive import versions
+from lab.map_archive import CLOUD, versions
 from lab.mission import WORK
 from lab.scenes import catalog
 
@@ -18,14 +18,16 @@ def records(scenes, key=None):
             continue
         scene, grid, survey = item.scene, item.grid, item.survey
         res = grid["resolution"]
+        cloud = CLOUD in item.files
+        formats = "PGM / YAML / PCD" if cloud else "PGM / YAML"
         meta = dict(id="slam-"+item.digest, type="map", mode="slam", name=item.name,
                     sceneId=scene["id"], scene=scene["name"], sceneVersion=survey["scene"], origin="sim",
-                    originNote="场景建图记录与 YAML、PGM 摘要一致", originLocked=True, sceneLocked=True,
+                    originNote=f"场景建图记录与 {formats} 摘要一致", originLocked=True, sceneLocked=True,
                     created=item.created, deleted=0, size=sum(map(len, item.files.values())), readonly=True,
-                    version=item.digest, frame="map", format="PGM / YAML", algorithm=item.algorithm,
+                    version=item.digest, frame="map", format=formats, algorithm=item.algorithm,
                     params=dict(resolution=res), frames=survey.get("scans"), resolution=res,
                     dimensions=f"{grid['width']*res:g} × {grid['height']*res:g} m",
-                    hasGrid=True, hasCloud=False, plannable=item.compatible,
+                    hasGrid=True, hasCloud=cloud, points=survey.get("points"), plannable=item.compatible,
                     planReason="" if item.compatible else "与当前场景或坐标系不兼容，可导出栅格")
         yield meta, dict(grid, version=item.digest), item.files
 
@@ -42,9 +44,13 @@ def get(request):
         if request.query_params.get("export") == "1":
             data = BytesIO()
             with ZipFile(data, "w", ZIP_DEFLATED) as archive:
-                for name in ("room.yaml", "room.pgm"):
+                for name in (files if CLOUD in files else ("room.yaml", "room.pgm")):
                     archive.writestr(name, files[name])
             return Response(data.getvalue(), media_type="application/zip",
                             headers={"Content-Disposition": f'attachment; filename="{key}.zip"'})
+        if request.query_params.get("cloud") == "1":
+            if CLOUD not in files:
+                break
+            return Response(files[CLOUD], media_type="application/vnd.pointcloud.pcd")
         return JSONResponse(grid)
     return JSONResponse({"error": "场景地图不可用或版本已改变，请刷新资源库"}, 404)

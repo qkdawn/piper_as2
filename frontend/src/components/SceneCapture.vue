@@ -95,7 +95,7 @@ async function save(value){
           <div class="surveyLine">
             <span>{{description}}</span>
             <small v-if="recording">原始数据 · {{archive?.frames||0}} 帧</small>
-            <small v-else>{{frame.surveyPaused?'已暂停':'SLAM 建图'}}</small>
+            <small v-else>{{frame.surveyPaused?'已暂停':frame.localization||'建图中'}}</small>
           </div>
           <div class="surveyLine">
             <button v-if="mapping&&!manual&&frame.surveyPaused" id="resumeSurvey" :disabled="blocked||finishing" @click="send('resume')">继续扫描</button>
@@ -123,7 +123,7 @@ async function save(value){
                 <option value="survey">手动遥控</option>
                 <option value="rebuild">自动扫描</option>
               </select>
-              <small title="SLAM Toolbox 固定栅格分辨率">5 cm / 格</small>
+              <small title="导航栅格分辨率">5 cm / 格</small>
             </div>
             <div class="surveyLine" v-if="raw">
               <label for="surveyContents">录制内容</label>

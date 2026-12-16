@@ -906,7 +906,7 @@ function joints(s){
           <div id="surveyTools" :hidden="standalone&&!floating"></div>
           <div class="stageBadge" :hidden="!live.active&&!current.map&&!space&&!overview&&!playback.replaying"><span id="source" :data-live="!!live.active&&!session.failed&&!playback.replaying" v-text="overview&&!space?'地形预览':source"></span>
             <small v-if="mine">平面底盘</small>
-            <small v-if="capture&&space">二维激光</small>
+            <small v-if="current.localization">{{current.localization}}</small>
           </div>
           <div id="layerMenu" class="mapLayerMenu" :hidden="!ui.layers">
             <label v-if="mine&&current.map&&ui.heights&&!live.active&&!playback.replaying">
@@ -971,7 +971,7 @@ function joints(s){
         <Teleport defer to="#surveyInset" :disabled="!floating">
         <article class="twin" :hidden="floating&&(!ui.inset||sticks.state.visible)">
           <div class="bar"><b id="twinTitle" v-text="!space?'三维场景':overview?'地形预览':localScan?'激光预览':'二维地图'"></b>
-            <small id="twinMode" v-if="space" v-text="overview?'起点 · 0, 0':current.phase==='mapping'?'SLAM Toolbox':current.map?n(current.map.res*100,0)+' cm / 格':localScan?'里程计':'待建图'"></small>
+            <small id="twinMode" v-if="space" v-text="overview?'起点 · 0, 0':current.phase==='mapping'?'建图中':current.map?n(current.map.res*100,0)+' cm / 格':localScan?'里程计':'待建图'"></small>
             <button v-if="!space" id="insetCamera" :aria-pressed="ui.lens==='first'"
                     :title="ui.lens==='first'?'切回机器人视图':'查看模拟第一人称视角'"
                     @click="ui.lens=ui.lens==='first'?'follow':'first'">{{ui.lens==='first'?'跟随':'第一人称'}}</button>
@@ -1048,7 +1048,7 @@ function joints(s){
         <template #caption>
           <div id="taskSession">
             <button id="relocalize" v-if="binding&&live.active" :disabled="!canLocate" @click="act(()=>send('relocalize'))"
-                    title="停稳后以当前位置重新初始化 AMCL">重新定位</button>
+                    title="停稳后重新匹配当前地图">重新定位</button>
           </div>
           <div id="navNotice"></div>
         </template>
@@ -1177,7 +1177,7 @@ function joints(s){
         <div><small>AS2 EDU 站立外形　{{[current.body.length,current.body.width,current.body.height].map(v=>Math.round(v*1000)).join(' × ')}} mm　约 {{current.body.mass}} kg</small></div>
       </div>
       <small id="sensor" v-text="feedback.sensor"></small>
-      <footer><span id="stack">MuJoCo · ROS 2 Lyrical · SLAM Toolbox · AMCL · Nav2</span><span v-if="patrol&&navigation">Route Server · Waypoint Follower</span><span>AS2 · 平面底盘与四足逆运动学</span></footer>
+      <footer><span id="stack">MuJoCo · ROS 2 Lyrical · {{current.localization?current.localization+' · ':''}}Nav2</span><span v-if="patrol&&navigation">Route Server · Waypoint Follower</span><span>AS2 · 平面底盘与四足逆运动学</span></footer>
     </article>
   </div>
 </template>

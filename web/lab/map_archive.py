@@ -11,6 +11,7 @@ import resource_store
 import walk
 
 FILES = ("room.yaml", "room.pgm", "survey.json")
+CLOUD = "fastlio.pcd"
 
 
 def navigation_map(scene, frame):
@@ -41,6 +42,24 @@ def source(folder):
     survey = json.loads(files["survey.json"])
     if not isinstance(survey, dict) or survey.get("id") != hashlib.sha256(files["room.yaml"]+files["room.pgm"]).hexdigest():
         raise ValueError("地图正在更换，或版本与建图记录不符")
+    # Any cloud marker commits the entire set to the new format. Never
+    # reinterpret a corrupt FAST-LIO2 map as a standalone occupancy grid.
+    path = folder / CLOUD
+    config = files["room.yaml"]
+    if survey.get("algorithm") == "FAST-LIO2" or b"fastlio.pcd" in config or path.is_symlink() or path.exists():
+        n = survey.get("points")
+        if (survey.get("algorithm") != "FAST-LIO2" or type(n) is not int or n < 100
+                or path.is_symlink() or not path.is_file() or path.stat().st_size > 128*1024**2):
+            raise ValueError("场景点云文件不完整")
+        raw = path.read_bytes()
+        tag = b"# fastlio.pcd sha256=" + hashlib.sha256(raw).hexdigest().encode() + b"\n"
+        if not config.startswith(tag) or config.count(b"fastlio.pcd") != 1:
+            raise ValueError("场景点云与栅格版本不符")
+        header = raw[:512].partition(b"DATA binary\n")
+        if (not header[1] or len(raw) != len(header[0])+len(header[1])+12*n
+                or f"\nPOINTS {n}\n".encode() not in header[0]):
+            raise ValueError("场景点云与建图点数不符")
+        files[CLOUD] = raw
     return files, survey
 
 
@@ -50,7 +69,6 @@ def version(scene, survey):
 
 @dataclass
 class SceneMap:
-    algorithm = "SLAM Toolbox"
     digest: str
     name: str
     created: int
@@ -60,6 +78,10 @@ class SceneMap:
     grid: dict
     archived: bool
     compatible: bool
+
+    @property
+    def algorithm(self):
+        return "FAST-LIO2" if CLOUD in self.files else "SLAM Toolbox"
 
     @property
     def saved(self):
@@ -85,7 +107,8 @@ def read_version(folder, scene, meta=None, *, pixels=False):
         raise ValueError("地图文件已变化")
     archived_copy = meta is not None
     stamp = int(meta["created"]) if archived_copy else int((folder/"survey.json").stat().st_mtime*1000)
-    name = (meta or {}).get("mapName") or scene["name"]+" · SLAM "+digest[:7]
+    label = "FAST-LIO2" if CLOUD in files else "SLAM"
+    name = (meta or {}).get("mapName") or f"{scene['name']} · {label} {digest[:7]}"
     compatible = (scene.get("version") == survey["scene"] and grid["yaw"] == 0 and grid["mode"] == "trinary")
     return SceneMap(digest, name, stamp, scene, survey, files, grid, archived_copy, compatible)
 
@@ -135,6 +158,8 @@ def versions(indoor, scenes, *, scene_id=None, digest=None, pixels=False):
 def preserve(folder: Path, scene, *, name=None, expected=None):
     """Archive before replacing any version. An explicit save may also name it."""
     if expected is None and not (folder/"survey.json").is_file():
+        if (folder/CLOUD).is_symlink() or (folder/CLOUD).exists():
+            raise ValueError("缺少场景点云建图记录，无法归档")
         return
     files, survey = source(folder)
     digest = version({"id": scene["id"]}, survey)
@@ -181,5 +206,9 @@ def activate(folder, item):
         for filename, raw in item.files.items():
             (stage/filename).write_bytes(raw)
         # Replace the survey marker last. Readers only admit complete digest-matched sets.
-        for filename in FILES:
-            (stage/filename).replace(folder/filename)
+        for filename in ("room.yaml", "room.pgm", CLOUD, "survey.json"):
+            if filename == CLOUD and CLOUD not in item.files:
+                # The outgoing cloud was archived by preserve() above.
+                (folder/CLOUD).unlink(missing_ok=True)
+            else:
+                (stage/filename).replace(folder/filename)

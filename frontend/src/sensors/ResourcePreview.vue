@@ -57,7 +57,8 @@ watch([visible,()=>props.dimension,attempts],async([active,dimension],_,cleanup)
         const scan=data.frames[0]?.scan
         if(!scan?.length)throw Error('无激光数据')
         points=scan.flatMap((v,i)=>[v*Math.cos(i*2*Math.PI/scan.length),v*Math.sin(i*2*Math.PI/scan.length),0])
-      }else points=await read((row.type==='map'?'./maps/cloud?id=':'./library/preview?dataset=')+id,signal,positions)
+      }else if(row.mode==='slam')points=await read('./scene-maps?cloud=1&id='+id,signal,positions)
+      else points=await read((row.type==='map'?'./maps/cloud?id=':'./library/preview?dataset=')+id,signal,positions)
       if(!signal.aborted){
         view.cloud(points)
         cloudReady=true
