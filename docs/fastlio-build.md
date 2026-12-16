@@ -47,6 +47,10 @@ cache="$(mktemp -d)"
 - 与 `onboard/build-lio.sh` 一致，节点进程设置 `AS2_REPLAY_ONLY=1` 后，`/lidar_points` 和 `/lidar_imu` 订阅使用可靠传输，深度分别为 5 和 256。未设置时保留上游 SensorDataQoS。发布端也需采用可靠传输。
 - JT128 输入的 x、y、z、intensity 为 float32，ring 为 uint16，timestamp 为 float64 秒，仿真紧排每点 26 字节。角速度单位 rad/s，帧头采用首点时间，IMU 须覆盖帧末。输出 `/Odometry` 为 camera_init 到 body，不能将未填写的 twist 当作实测速度。
 
+## 仿真队列
+
+更换轮询周期后需重新构建仿真节点。仅在设置 `AS2_REPLAY_ONLY` 时，输入队列每 1 ms 检查一次。其余情况保留 10 ms。测量时间来自各点和 IMU 的时间戳，队列轮询不决定测量频率或控制频率。见[配对与终点复测](navigation-latency.md)。
+
 ## 回环检查
 
 在独立域 77 验证过大帧可靠传输和运动方向。使用 `config/jt128.yaml`、`common.imu_gyr_unit:=rad`、`mapping.extrinsic_est_en:=false`。构造三个相互垂直的平面，每面 128 × 128 点，间距 5 cm，各固定轴坐标为 3.5 m。每帧 49,152 点，共 1,277,952 字节。点时间均匀覆盖 0.1 秒，IMU 每 5 ms 提供重力 9.81 m/s² 和零角速度。前 10 帧静止，随后 14 帧点云沿 x 负方向逐帧平移 2 cm。

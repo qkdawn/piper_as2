@@ -1,8 +1,8 @@
 # Lyrical 全向导航实验
 
-只在 AS2-ROS2 的本机 Cyclone DDS 回环运行。批量进程独占域 76 和独立工作目录，网页与原有检查继续使用域 75。以仓库根目录为起点，先准备[锁定的 Lyrical 依赖](ros2-offline.md)、室内场 SLAM 地图和需要的[矿井资源](simulation-navigation.md)。批量测试不接入设备或网页控制权。
+只在 AS2-ROS2 的本机 Cyclone DDS 回环运行。批量进程使用域 76 和独立工作目录，并同时锁定域 75，避免与网页仿真或原有检查并发。以仓库根目录为起点，先准备[锁定的 Lyrical 依赖](ros2-offline.md)、室内场 SLAM 地图和需要的[矿井资源](simulation-navigation.md)。批量测试不接入设备或网页控制权。
 
-当前只运行 [FAST-LIO2](fastlio-navigation.md)。旧二维对照批次只供历史查阅，当前参数和通过条件见[最新完整回归](navigation-precision.md)。
+当前只运行 [FAST-LIO2](fastlio-navigation.md)。旧二维对照批次只供历史查阅，窄道与评分方法见[历史精度回归](navigation-precision.md)，当前结果见[配对与终点复测](navigation-latency.md)。
 
 ## 复现
 
@@ -37,7 +37,7 @@ wsl.exe @launch --scaling 3 --reason "Test inflation gradient in constrained cor
 | 运动方向 | PathAngle 权重 2.2，角阈值 0.785398，PreferForward 权重 5 | 取消 6、0.20、12 的覆盖。三项方向相关评价器的距离阈值由 0.40 恢复 0.50 m，vy_std 从 0.14 恢复 0.20 |
 | 优化器 | temperature 0.3，gamma 0.015，iteration_count 1 | 不覆盖，保留官方滤波、噪声与 cost_power |
 | 障碍物 | 膨胀半径 0.55 m，缩放 10 | 保留 0.86 m 与 4，近壁留出连续梯度。碰撞监控以半径约 0.557 m 的 CheckBase 保护。详见[扫掠测量](as2-envelope.md) |
-| 到站 | SimpleGoalChecker 0.25 m、0.25 rad | 使用 0.045 m、0.12 rad，持续检查位置，按原目标复核定位结果。自动目标不按人工方向评分 |
+| 到站 | SimpleGoalChecker 0.25 m、0.25 rad | 使用 0.032 m、0.12 rad，持续检查位置，按原目标复核定位结果。自动目标不按人工方向评分 |
 | 超时和进度 | 平滑器 20 Hz、1 s | 保留 10 Hz、0.5 s，进度检查 12 s 内移动 0.16 m，支持低速和原地调整。保留 BT 冷启动超时、激光超时、任务心跳与接管保护 |
 
 以下为历史对照，当前版本不再加载旧源码。A 从 f4852b3 加载历史任务、巡检和控制参数，沿用同一个当前仿真底盘与隔离启动器。B 开放全向能力并对齐限幅，保留旧方向权重和采样标准差。C 使用恢复后的参数。历史单点 API 没有空朝向，横向和后方对照都显式指定 0°。对照使用官方 navigate_w_replanning_time.xml，无额外恢复分支。定向补测后用下述行为树保留连续角度。恢复次数取 NavigateToPose 的累计反馈，分站去重。早期批次未启用计时，P50/P95/P99 记为不可用。新批次可用[本地计时插件](mppi-timing.md)测量原版 MPPI 的成功调用。missedRateWarnings 是控制器日志中的频率警告数，不等同于完整超时次数。
