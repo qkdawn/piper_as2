@@ -178,8 +178,9 @@ def trial(case, options, work):
         result.update(phase=node.phase, contacts=node.plant.contacts, distance=node.plant.travel-start_travel,
                       error=math.dist((x, y), points[-1][:2]),
                       yaw=None if points[-1][2] is None else abs(math.remainder(a-points[-1][2], math.tau)))
-        log = getattr(node, "controller_log", work/"controller_server.log").read_text(errors="replace")
-        monitor = (work/"collision_monitor.log").read_text(errors="replace")
+        logs = node.controller_log.parent
+        log = node.controller_log.read_text(errors="replace")
+        monitor = (logs/"collision_monitor.log").read_text(errors="replace")
         result["monitorStops"] = monitor.count("Robot to stop due to")
         result["invalidSourceStops"] = monitor.count("Robot to stop due to invalid source")
         result["missedRateWarnings"] = log.count("Control loop missed its desired rate")

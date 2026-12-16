@@ -192,7 +192,7 @@ class FastLio:
                     match, source = refined, "continuity"
             if match is not None:
                 self.source = source
-                if source == "global":
+                if source == "global" and getattr(self.node.plant.lidar3d, "offset", None) is None:
                     self.inertial = ReplayPrior(match, self.last)
                 self.continuity = None
         if match is None:

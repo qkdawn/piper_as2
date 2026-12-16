@@ -140,28 +140,24 @@ def _processes(node, work, configure):
         from .tracking import configure_cloud
         configure_cloud(config, work, node.nav_params)
     controller_env = timing_environment(node, config)
-    # Linux /tmp on WSL is journalled. Even a small stderr write can stall
-    # the control thread during a journal commit. Archive both log streams
-    # after shutdown, outside the real-time loop.
-    buffered = mode == "localization"
-    spool = tempfile.TemporaryDirectory(dir="/dev/shm") if buffered else None
-    node.controller_log = (Path(spool.name) if spool else work)/"controller_server.log"
-    if spool:
-        controller_env = dict(controller_env or os.environ, ROS_LOG_DIR=str(Path(spool.name)/"ros"))
+    # A synchronous write to a host-mounted log can stall a waypoint
+    # transition as well as MPPI. Keep both log streams off disk until exit.
+    spool = tempfile.TemporaryDirectory(dir="/dev/shm") if mode == "localization" else None
+    logs = Path(spool.name) if spool else work
+    node.controller_log = logs/"controller_server.log"
     params = work / (mode+".yaml")
     params.write_text(yaml.safe_dump(config), encoding="utf8")
     children = []
     try:
         for package, exe, *args in programs:
             binary = Path(os.environ["CONDA_PREFIX"]) / "lib" / package / exe
-            target = node.controller_log if exe == "controller_server" else work/(exe+".log")
+            target = logs/(exe+".log")
             with target.open("w") as log:
                 env = controller_env if exe == "controller_server" else None
                 if exe == "fastlio_mapping":
                     env = dict(os.environ, AS2_REPLAY_ONLY="1")
-                elif LYRICAL and getattr(node, "lio", None):
-                    # Leave Nav2 discovery and service traffic on standard fragments.
-                    env = dict(env or os.environ, CYCLONEDDS_URI=profiles(True)[0])
+                if spool:
+                    env = dict(env or os.environ, ROS_LOG_DIR=str(logs/"ros"))
                 child = subprocess.Popen([str(binary), "--ros-args", "--params-file", str(params), *args],
                                          stdout=log, stderr=subprocess.STDOUT,
                                          env=env)
@@ -199,11 +195,10 @@ def _processes(node, work, configure):
                 child.kill()
                 child.wait()
         if spool:
-            if node.controller_log.exists():
-                (work/"controller_server.log").write_bytes(node.controller_log.read_bytes())
-            logs = Path(spool.name)/"ros"
-            if logs.exists():
-                shutil.copytree(logs, work/"controller-ros", dirs_exist_ok=True)
+            for log in logs.glob("*.log"):
+                shutil.copyfile(log, work/log.name)
+            if (logs/"ros").exists():
+                shutil.copytree(logs/"ros", work/"controller-ros", dirs_exist_ok=True)
             spool.cleanup()
 
 
