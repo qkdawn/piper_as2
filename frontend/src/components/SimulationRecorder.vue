@@ -11,7 +11,7 @@ const props=defineProps({
 const emit=defineEmits(['sample'])
 const session=shallowRef(null)
 const active=computed(()=>!!session.value)
-const full=ref(false)
+const full=defineModel('full',{default:false})
 const duration=ref(0)
 const summary=shallowRef(null)
 const message=ref('')
@@ -120,18 +120,17 @@ function append(frame){
 watch(()=>props.frame,append)
 useEventListener(window,'pagehide',stop)
 onBeforeUnmount(()=>{closed=true;stop()})
-defineExpose({active,stop,summary})
+defineExpose({active,start,stop,summary})
 </script>
 
 <template>
-  <select v-if="mode!=='grid'" v-model="full" :disabled="active" aria-label="录制内容">
-    <option :value="false">{{capture?'激光、位姿和地图':'标准录制'}}</option>
-    <option :value="true">{{capture?'加录代价图和定位粒子':'完整录制'}}</option>
+  <select v-if="!capture&&mode!=='grid'" v-model="full" :disabled="active" aria-label="录制内容">
+    <option :value="false">标准录制</option>
+    <option :value="true">完整录制</option>
   </select>
-  <button id="capture" :class="{on:active}" :disabled="!active&&!available" @click="active?stop():start()"
-          :title="capture&&!available&&!active?'启动仿真后可采集':'结束后保存到数据'">
-    <span id="captureLabel">{{ !active?(capture?'开始采集':'开始录制'):mode==='mujoco'?'停止录制':
-      capture?'结束采集':'结束录制 · '+duration.toFixed(1)+' s' }}</span>
+  <button v-if="!capture" id="capture" :class="{on:active}" :disabled="!active&&!available" @click="active?stop():start()"
+          title="结束后保存到数据">
+    <span id="captureLabel">{{ !active?'开始录制':mode==='mujoco'?'停止录制':'结束录制 · '+duration.toFixed(1)+' s' }}</span>
   </button>
   <Teleport to="body"><div v-if="message" class="archiveTip" :class="{surveyTip:capture}" role="status">{{message}}</div></Teleport>
 </template>

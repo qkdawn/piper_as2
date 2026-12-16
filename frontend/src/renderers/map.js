@@ -73,7 +73,10 @@ export function chart(canvas,ui,options,select,obstacle){
     ctx.setTransform(dpr,0,0,dpr,0,0)
     ctx.fillStyle='#101f34';ctx.fillRect(0,0,w,h)
     const s=state,g=s?.map
-    if(!g||options.showTerrain){
+    // Without a grid, draw only measured laser returns in the odometry frame.
+    // No raster is synthesized, and target picking still requires a real map.
+    const localScan=!g&&s?.scan?.length&&s.pose
+    if(!g&&!localScan||options.showTerrain){
       if(ui.heights&&!s?.active){
         preview??=floorPreview(ui.scene.terrain,ui.heights)
         preview?.(ctx,w,h)
@@ -82,10 +85,11 @@ export function chart(canvas,ui,options,select,obstacle){
     }
     const mini=canvas.parentElement.id==='world'
     const mx=mini?24:w<500?86:112,my=mini?24:w<500?86:112
-    scale=Math.min(Math.max(1,w-mx)/(g.w*g.res),Math.max(1,h-my)/(g.h*g.res))*zoom
+    scale=localScan?Math.min(w/12,h/9):
+      Math.min(Math.max(1,w-mx)/(g.w*g.res),Math.max(1,h-my)/(g.h*g.res))*zoom
     const p=s.pose,tf=s.tf||[0,0,0]
-    const cx=g.x+g.w*g.res/2,cy=g.y+g.h*g.res/2
-    const follow=!mini&&options.followMap&&p
+    const cx=localScan?p[0]:g.x+g.w*g.res/2,cy=localScan?p[1]:g.y+g.h*g.res/2
+    const follow=localScan||!mini&&options.followMap&&p
     offsetX=follow?(cx-p[0])*scale:panX
     offsetY=follow?(p[1]-cy)*scale:panY
     ox=(w-(mini?0:46))/2-cx*scale+offsetX

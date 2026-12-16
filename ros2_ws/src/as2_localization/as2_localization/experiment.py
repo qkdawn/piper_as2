@@ -25,7 +25,7 @@ from tf2_msgs.msg import TFMessage
 
 from .fixture import series
 from .messages import planar_messages, laser_message
-from .runtime import isolated_ros, services
+from .runtime import FREE_THRESHOLD, isolated_ros, services
 
 
 def revision(work):
@@ -50,7 +50,7 @@ def save_map(work, msg):
     p = info.origin.position
     q = info.origin.orientation
     meta = dict(image=name, resolution=info.resolution, origin=[p.x, p.y, 2*math.atan2(q.z, q.w)],
-                negate=0, occupied_thresh=.65, free_thresh=.25, mode="trinary")
+                negate=0, occupied_thresh=.65, free_thresh=FREE_THRESHOLD, mode="trinary")
     (work/"room.yaml").write_text(yaml.safe_dump(meta), encoding="utf8")
     publish_result(work, "grid.json", dict(id=revision(work), source="slam_toolbox", simulation=True,
                    origin=meta["origin"], resolution=info.resolution, width=info.width, height=info.height,
@@ -82,10 +82,11 @@ class Trial(Node):
         self.last_scan = None
         self.seed_pose = (.42, .25, 0.)
         self.seeded = False
-        qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
-        self.create_subscription(OccupancyGrid, "/map", self.map_update, qos)
-        self.create_subscription(TFMessage, "/tf", self.tf_update, 100)
-        if not self.mapping:
+        if mode != "unmapped":
+            qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+            self.create_subscription(OccupancyGrid, "/map", self.map_update, qos)
+            self.create_subscription(TFMessage, "/tf", self.tf_update, 100)
+        if mode == "localization":
             self.initial = self.create_publisher(PoseWithCovarianceStamped, "/initialpose", 10)
             self.create_subscription(PoseWithCovarianceStamped, "/amcl_pose", self.localized, 10)
             self.planner = ActionClient(self, ComputePathToPose, "/compute_path_to_pose")
@@ -113,7 +114,7 @@ class Trial(Node):
         if self.last_scan is not None:
             self.scan_pub.publish(self.last_scan)
         self.last_scan = laser
-        if not self.mapping and not self.seeded and self.grid and self.initial.get_subscription_count():
+        if self.mode == "localization" and not self.seeded and self.grid and self.initial.get_subscription_count():
             seed = PoseWithCovarianceStamped()
             seed.header.frame_id = "map"
             seed.header.stamp = stamp

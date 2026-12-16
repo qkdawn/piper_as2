@@ -3,7 +3,8 @@ import {computed, shallowReactive} from 'vue'
 export const settled=frame=>[frame.speed,frame.yaw_rate].every(v=>Number.isFinite(v)&&Math.abs(v)<.02)
 const autonomous=phase=>['planning','starting','running'].includes(phase)
 export const manualSurvey=s=>s.phase==='mapping'&&s.manualMapping===true
-const controllable=s=>manualSurvey(s)||['ready','arrived','paused','manual'].includes(s.phase)
+const idle=s=>manualSurvey(s)||['ready','arrived','unmapped'].includes(s.phase)
+const controllable=s=>idle(s)||['paused','manual'].includes(s.phase)
 
 // The command response advances the supervisor revision. Only a later simulation
 // frame can confirm that the controller has stopped and the robot is stationary.
@@ -11,7 +12,7 @@ export function useSimulationControl({live,online,act,send,clear,fail,matches,re
   const state=shallowReactive({granted:false,waiting:null,confirmation:null,saving:null,returnRun})
   const movable=computed(()=>state.granted&&online.value&&controllable(live.value))
   const canEnable=computed(()=>online.value&&!state.saving&&!state.waiting&&!state.confirmation&&
-    (manualSurvey(live.value)?!!live.value.map:['ready','arrived','preview','paused','blocked','running','starting'].includes(live.value.phase)))
+    (manualSurvey(live.value)?!!live.value.map:idle(live.value)||['preview','paused','blocked','running','starting'].includes(live.value.phase)))
   const canSave=computed(()=>online.value&&manualSurvey(live.value)&&!!live.value.map&&
     !state.waiting&&!state.saving)
   const returning=computed(()=>!!state.returnRun&&state.returnRun===live.value.run&&
@@ -25,7 +26,7 @@ export function useSimulationControl({live,online,act,send,clear,fail,matches,re
   }
   function ask(){
     const s=live.value
-    if(!online.value||!returning.value||s.phase!=='paused'||!settled(s))return
+    if(!online.value||!returning.value||s.phase!=='paused'||!s.localized||!settled(s))return
     state.confirmation={run:s.run,revision:s.revision,completed:s.completed}
   }
   function confirm(){
@@ -34,7 +35,7 @@ export function useSimulationControl({live,online,act,send,clear,fail,matches,re
     if(!ticket)return
     act(async()=>{
       const s=live.value
-      if(!online.value||!returning.value||s.phase!=='paused'||!settled(s)||
+      if(!online.value||!returning.value||s.phase!=='paused'||!s.localized||!settled(s)||
           ticket.revision!==s.revision||ticket.run!==s.run||ticket.completed!==s.completed){
         fail('任务已变化，请重新确认剩余目标')
         return
@@ -59,7 +60,7 @@ export function useSimulationControl({live,online,act,send,clear,fail,matches,re
   function enable(){
     if(!canEnable.value)return
     const s=live.value
-    if((manualSurvey(s)||['ready','arrived'].includes(s.phase))&&settled(s))state.granted=true
+    if(idle(s)&&settled(s))state.granted=true
     else pause('takeover')
   }
   function stop(lock=true){
@@ -94,7 +95,7 @@ export function useSimulationControl({live,online,act,send,clear,fail,matches,re
       return
     }
     if(pending.revision==null||s.revision!==pending.revision||!(s.frame>pending.frame)||
-       !manualSurvey(s)&&!['paused','ready','arrived'].includes(s.phase)||!settled(s))return
+       !idle(s)&&s.phase!=='paused'||!settled(s))return
     state.waiting=null
     if(pending.intent==='lock')return
     if(pending.intent==='save'){

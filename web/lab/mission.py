@@ -4,8 +4,8 @@ import hashlib
 import json
 import math
 import queue
-import re
 import shutil
+import sqlite3
 import threading
 import time
 import uuid
@@ -14,8 +14,8 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from as2_control import MOVE_LIMITS
 from runtime_config import ROOT, ROS_DISTRO
-from .scenes import metadata
-from .map_archive import navigation_map, preserve
+from .scenes import WALLS, metadata
+from .map_archive import activate, navigation_map, preserve, read_version, versions
 from worker_io import launch, read_lines, send_line, stop_worker, worker_health
 
 WORK = ROOT / ".cache/ros-lab/lyrical/runtime"
@@ -102,6 +102,7 @@ class MissionRunner:
         self.watch = None
         self.stopping = False
         self.frame = {}
+        self.transition = self.map_meta = None
         self.last = self.touch = time.monotonic()
         self.load()
 
@@ -118,7 +119,8 @@ class MissionRunner:
         expected = hashlib.sha256((self.work/"room.yaml").read_bytes()+(self.work/"room.pgm").read_bytes())
         if not isinstance(item, dict) or item.get("id") != expected.hexdigest():
             raise ValueError("地图已更新，请重新运行演示")
-        if self.scene["id"] != "arena" and item.get("sceneVersion") != self.scene["version"]:
+        source = item.get("sceneVersion") or item.get("scene")
+        if (source or self.scene["id"] != "arena") and source != self.scene["version"]:
             raise ValueError("场景已更新，请重新建图")
         return item
 
@@ -130,14 +132,42 @@ class MissionRunner:
 
     def load(self):
         self.replay_available = self.has_replay()
+        self.transition = self.map_meta = None
+        # Scene geometry is for the viewer only. A stored grid is not a live AMCL fix.
+        self.frame = dict(phase="offline", note="", truth=[0., 0., 0.], pose=[0., 0., 0.],
+                          walls=WALLS if self.scene["id"] == "arena" else [])
         try:
-            self.frame = dict(self.artifact("seed.json"), phase="offline", note="")
-        except (OSError, KeyError, ValueError):
-            self.frame = dict(phase="offline", note="首次启动将自动建图")
-        if self.scene["id"] != "arena":
-            self.frame.setdefault("truth", [0., 0., 0.])
-            self.frame.setdefault("pose", [0., 0., 0.])
-            self.frame.setdefault("walls", [])
+            item = read_version(self.work, self.scene, pixels=True)
+            if item.compatible:
+                self.frame.update(id=item.survey["id"], sceneVersion=self.scene["version"], map=item.preview())
+                seed = self.artifact("seed.json")
+                for key in ("scan", "truth", "pose", "ground", "slope", "lidarHeight", "body", "radius"):
+                    if key in seed:
+                        self.frame[key] = seed[key]
+        except (OSError, KeyError, TypeError, ValueError):
+            pass
+
+    def _versions(self, digest=None):
+        rows = versions(self.indoor, [self.scene], scene_id=self.scene["id"], digest=digest)
+        return (m for m in rows if m.compatible)
+
+    def maps(self):
+        with self.guard:
+            current = navigation_map(self.scene, self.frame) if not self.transition else None
+            items = [dict(mapId=m.digest, name=m.name, created=m.created,
+                          current=m.digest == current, saved=m.saved) for m in self._versions()]
+            items.sort(key=lambda m:(not m["current"], -m["created"]))
+            return dict(scene=self.scene["id"], items=items)
+
+    def _label(self, key):
+        if key and (not self.map_meta or self.map_meta[0] != key):
+            try:
+                item = next(self._versions(key), None)
+            except (OSError, sqlite3.Error):
+                return None, False
+            saved = bool(item and item.saved)
+            self.map_meta = (key, item.name if saved else None, saved)
+        return self.map_meta[1:] if key else (None, False)
 
     def select(self, key):
         if self.worker or self.stopping or self.closed:
@@ -153,14 +183,17 @@ class MissionRunner:
                 self.send("ping")
             self.touch = time.monotonic()
             age = self.touch-self.last
-            map_id = navigation_map(self.scene, self.frame)
+            phase = "stopping" if self.stopping else "boot" if self.transition else self.frame["phase"]
+            map_id = navigation_map(self.scene, self.frame) if phase != "boot" else None
+            name, saved = self._label(map_id)
             return dict(self.frame, run=self.run, revision=self.revision, replay_available=self.replay_available,
-                        scene=self.scene["id"], sceneVersion=self.scene.get("version"),
-                        mapId=map_id, mapFrame="map" if map_id else None,
-                        active=bool(self.worker), age=round(age, 3),
-                        phase="stopping" if self.stopping else self.frame["phase"])
+                        scene=self.scene["id"], sceneVersion=self.scene["version"],
+                        mapId=map_id, mapFrame="map" if map_id else None, mapName=name, mapSaved=saved,
+                        localized=bool(map_id and self.worker and not self.stopping and age <= 4
+                                       and self.frame.get("localized") is True),
+                        active=bool(self.worker), age=round(age, 3), phase=phase)
 
-    def start(self, rebuild, manual=False):
+    def start(self, rebuild, manual=False, no_prior=False):
         with self.guard:
             if self.closed:
                 raise ValueError("服务已关闭")
@@ -178,6 +211,10 @@ class MissionRunner:
             if manual:
                 args.append("--manual-survey")
             self.load()
+            if not rebuild and (no_prior or ("map" not in self.frame and (self.work/"survey.json").exists())):
+                args.append("--no-prior")
+            if rebuild or "--no-prior" in args:
+                self.frame = {}
             try:
                 with (self.work / "console.log").open("ab") as log:
                     proc = launch(args, cwd=ROOT, stderr=log)
@@ -214,11 +251,7 @@ class MissionRunner:
                     continue
                 packet = json.loads(line[4:])
                 with self.guard:
-                    if (self.frame["phase"] == "mapping") != (packet["phase"] == "mapping"):
-                        self.frame = {}
-                        self.replay_available = False
-                    self.frame.update(packet)
-                    self.last = time.monotonic()
+                    self.accept(packet)
                     if self.last-self.touch>180:
                         self.shutdown()
         except (OSError, ValueError, KeyError, TypeError):
@@ -232,6 +265,21 @@ class MissionRunner:
                 if error or not self.stopping:
                     self.frame.update(phase="error", note=error or "启动或运行失败，请检查 WSL 运行日志")
                 self.stopping = False
+
+    def accept(self, packet):
+        # During a service switch a few queued packets can still belong to the old map.
+        phase = packet["phase"]
+        if self.transition and phase != self.transition and not packet.pop("switchRejected", False):
+            return
+        self.transition = None
+        previous = self.frame["phase"]
+        if (self.frame.get("id") != packet.get("id") or
+                (phase != previous and {phase, previous} & {"unmapped", "mapping", "boot"})):
+            self.frame = {}
+            self.replay_available = False
+            self.map_meta = None
+        self.frame.update(packet)
+        self.last = time.monotonic()
 
     def send(self, op, **payload):
         if not self.worker or self.stopping:
@@ -267,14 +315,18 @@ class MissionRunner:
                     raise ValueError("仿真指令已过期")
                 if version.revision != self.revision:
                     raise ValueError("任务已变化，请确认当前目标后重试")
-                self.action(data)
+                detail = self.action(data)
                 self.revision += 1
                 if op in ("go", "resume") and self.frame["phase"] != "mapping":
                     self.watch = uuid.uuid4().hex
                     return 200, {"watch": self.watch, "revision": self.revision}
                 if op != "crate":
                     self.watch = None
-                return 200, {"revision": self.revision}
+                return 200, {"revision": self.revision, **(detail or {})}
+            except (sqlite3.Error, OSError):
+                if op in ("load_map", "store_map"):
+                    return 503, {"error": "无法访问地图，请检查本机存储"}
+                return 503, {"error": "仿真启动或存储失败，请检查 WSL 和可用空间"}
             except ValidationError as exc:
                 issue = exc.errors()[0]
                 message = {"revision": "导航页面版本过旧，请刷新页面后重新选点",
@@ -289,51 +341,95 @@ class MissionRunner:
             except (ValueError, TypeError, KeyError, OverflowError) as exc:
                 return 409, {"error": str(exc) if isinstance(exc, ValueError) else "导航参数无效"}
 
+    def change_map(self, d):
+        op = d["op"]
+        if self.worker and (self.frame["phase"] not in ("unmapped", "ready", "arrived")
+                            or not stationary(self.frame) or any(self.frame.get("cmd", ()))):
+            raise ValueError("请先结束任务并等待机器人停稳")
+        if op == "load_map":
+            if d.get("mapFrame") != "map" or not d.get("mapId"):
+                raise ValueError("请选择兼容的地图和坐标系")
+            item = next(self._versions(d["mapId"]), None)
+            if not item:
+                raise ValueError("地图已变化或与当前场景不兼容")
+            activate(self.work, item)
+            if not self.worker:
+                self.load()
+                return
+            self.send(op, id=item.survey["id"])
+            self.transition = "localizing"
+        elif not self.worker:
+            self.start(True, manual=op == "survey")
+        else:
+            preserve(self.work, self.scene)
+            self.send(op)
+            self.transition = "mapping"
+
     def action(self, d):
         with self.guard:
             op = d["op"]
             if op == "scene":
                 return self.select(d["scene"])
-            if op == "survey" and self.scene["id"] != "arena":
-                return self.start(True, manual=True)
-            if op in ("launch","rebuild"):
-                return self.start(op=="rebuild")
-            if not self.worker or d.get("run")!=self.run or self.stopping:
+            if self.closed or self.stopping or d.get("run") != self.run:
                 raise ValueError("仿真实例已变化")
-            if op=="shutdown":
+            if op == "launch":
+                if not isinstance(d.get("noPrior", False), bool):
+                    raise ValueError("地图加载参数无效")
+                return self.start(False, no_prior=d.get("noPrior", False))
+            if op == "shutdown":
                 return self.shutdown()
             phase = self.frame["phase"]
-            # A page switch can precede the first ROS packet. Queue a brake
-            # even then. A localized startup ignores it and never starts moving.
-            if op == "pause" and phase == "boot":
-                return self.send(op)
-            if phase == "mapping" and self.frame.get("autoSurvey"):
-                if op == "pause" or (op == "resume" and self.frame.get("surveyPaused")):
+            # Brakes may arrive while ROS services for a new scene or survey are starting.
+            if self.transition or phase == "boot":
+                if op == "pause":
                     return self.send(op)
-                raise ValueError("请先完成自动扫描或结束仿真")
-            if op in ("plan", "patrol", "go", "resume", "relocalize") and ("mapId" in d or "mapFrame" in d):
-                expected = navigation_map(self.scene, self.frame)
-                if not expected or d.get("mapId") != expected or d.get("mapFrame") != "map":
-                    raise ValueError("地图版本或坐标系不匹配，请重新选择巡检任务")
-            if phase == "mapping" and self.frame.get("manualMapping"):
-                if op == "save_map":
+                raise ValueError("请等待仿真就绪")
+            if op in ("survey", "rebuild", "load_map"):
+                return self.change_map(d)
+            if op == "store_map":
+                key = navigation_map(self.scene, self.frame)
+                if not key or d.get("mapId") != key or d.get("mapFrame") != "map":
+                    raise ValueError("地图已变化，请刷新后重试")
+                if phase not in ("ready", "localizing", "arrived", "offline", "paused", "blocked", "preview"):
+                    raise ValueError("请先暂停任务再保存地图")
+                name = d.get("name")
+                if not isinstance(name, str) or not 1 <= len(name.strip()) <= 50 or not name.strip().isprintable():
+                    raise ValueError("地图名称需要 1 至 50 个字符")
+                name = name.strip()
+                preserve(self.work, self.scene, name=name, expected=key)
+                self.map_meta = (key, name, True)
+                return {"mapId": key, "name": name}
+            if not self.worker:
+                raise ValueError("请先启动仿真")
+            if phase == "mapping":
+                if op == "pause":
+                    return self.send(op)
+                if self.frame.get("saving"):
+                    raise ValueError("正在生成地图")
+                if self.frame.get("autoSurvey") and op == "resume" and self.frame.get("surveyPaused"):
+                    return self.send(op)
+                if op == "save_map" and (self.frame.get("autoSurvey") or self.frame.get("manualMapping")):
                     if not self.frame.get("map"):
                         raise ValueError("请等待首张地图")
                     return self.send(op)
-                if op == "pause":
-                    return self.send(op)
-                if op != "drive" or d.get("down") is not False:
-                    raise ValueError("请先保存地图并定位")
-            elif phase in ("boot","localizing","mapping"):
+                if not self.frame.get("manualMapping") or op != "drive" or d.get("down") is not False:
+                    raise ValueError("请先结束采集")
+            if phase == "unmapped" and op not in ("drive", "pause"):
+                raise ValueError("请先选择地图或前往采集建图")
+            if phase == "localizing":
                 raise ValueError("等待定位完成")
+            if op in ("plan", "patrol", "go", "resume", "relocalize"):
+                expected = navigation_map(self.scene, self.frame)
+                if not expected or d.get("mapId") != expected or d.get("mapFrame") != "map":
+                    raise ValueError("地图版本或坐标系不匹配，请重新选择巡检任务")
+                if op != "relocalize" and (self.frame.get("localized") is not True or time.monotonic()-self.last > 4):
+                    raise ValueError("请先完成定位")
             if op == "relocalize":
                 if phase not in ("ready", "arrived", "paused", "blocked", "preview") or not stationary(self.frame):
                     raise ValueError("请先暂停任务并等待机器人停稳")
-                if not navigation_map(self.scene, self.frame):
-                    raise ValueError("请先建图并保存地图")
                 return self.send(op)
             if op == "drive":
-                if phase not in ("manual", "mapping") and (
+                if phase not in ("manual", "mapping", "unmapped") and (
                         phase not in ("ready", "arrived", "paused") or not stationary(self.frame)):
                     raise ValueError("请先暂停任务并等待机器人停稳")
                 drive = Drive.model_validate(d)

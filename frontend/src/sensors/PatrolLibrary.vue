@@ -113,7 +113,7 @@ watch([()=>item.id,()=>map.value?.id],async ([,id],_,onCleanup)=>{
         <dt>{{trace?'记录时间':'修改时间'}}</dt><dd>{{stamp((!trace&&item.updated)||item.created)}}</dd>
       </dl>
       <p v-if="mapFailed||!map" role="status">缺少可用的同版本栅格，仅显示地图坐标。</p>
-      <a v-if="link&&!invalid" :href="link" class="dcPrimary" id="openPatrol" title="核对地图版本后加载，需手动启动任务" @click="scene&&(bench.requestedScene=item.binding.id)">在{{scene?'仿真':''}}导航中打开</a>
+      <a v-if="link&&!invalid" :href="link" class="dcPrimary" id="openPatrol" title="核对地图版本后加载，需手动启动任务" @click="scene&&Object.assign(bench,{requestedScene:item.binding.id,requestedMapId:item.binding.version})">在{{scene?'仿真':''}}导航中打开</a>
       <template v-if="item.type==='route'&&!invalid">
         <h3>巡检顺序</h3>
         <button v-for="(stop,i) in stations" :key="i" class="reference" @click="emit('select',stop.id)">

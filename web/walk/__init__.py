@@ -56,6 +56,11 @@ def read_map(folder=MAP, *, max_cells=None, preview=False, scene=False, include_
             raise ValueError("地图图片、阈值或坐标参数无效")
         if not preview and (yaw or mode != "trinary"):
             raise ValueError("当前离线路径规划仅支持无旋转的三值栅格")
+        # Original simulated SLAM files encode unknown as 205 (occupancy ~0.19608).
+        # Match the Nav2 runtime fix while keeping their byte-level version stable.
+        if (scene and meta.get("image") == "room.pgm" and meta.get("mode") == "trinary"
+                and meta.get("negate") == 0 and meta.get("free_thresh") == .25):
+            low = .196
         with Image.open(image, formats=("PPM", "PNG")) as source:
             w, h = source.size
             if w*h > (max_cells or 16 * 1024**2):

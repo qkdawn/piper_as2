@@ -65,19 +65,19 @@ offlineBrowser({
   }else{
     assert.ok(await page.isDisabled('#replay'))
   }
-  await page.click('#patrolMode')
-  await page.click('#patrolExample')
   const stops=page.locator('#patrolList [data-waypoint]')
-  assert.equal(await stops.count(),2)
-  assert.equal(await stops.locator('.stopYaw[data-auto="true"]').count(),2)
-  assert.ok(await page.isDisabled('#go'))
-  await stops.last().locator('.move-up').click()
-  assert.match(await stops.first().innerText(),/1\.65/)
-  await stops.first().locator('.remove-stop').click()
-  assert.ok(await page.isDisabled('#plan'))
-  await page.click('#patrolClear')
-  assert.equal(await stops.count(),0)
   if(initial.map){
+    await page.click('#patrolMode')
+    await page.click('#patrolExample')
+    assert.equal(await stops.count(),2)
+    assert.equal(await stops.locator('.stopYaw[data-auto="true"]').count(),2)
+    assert.ok(await page.isDisabled('#go'))
+    await stops.last().locator('.move-up').click()
+    assert.match(await stops.first().innerText(),/1\.65/)
+    await stops.first().locator('.remove-stop').click()
+    assert.ok(await page.isDisabled('#plan'))
+    await page.click('#patrolClear')
+    assert.equal(await stops.count(),0)
     // Two named stops can share a pose but have different uses and references.
     if(initial.mapId&&await page.locator('.rail').count()){
       await page.selectOption('#savedPoint','return')
@@ -108,9 +108,15 @@ offlineBrowser({
     await page.click('#closeFeedback')
     await page.selectOption('#goal','5,0,90')
     assert.equal(await page.inputValue('#yaw'),'90')
-  }else await page.click('#singleMode')
+  }else{
+    await page.locator('.navEmpty button').waitFor()
+    assert.ok(await page.isHidden('#go'))
+    assert.ok(await page.isDisabled('#plan'))
+    assert.equal(await page.innerText('#launch'),'启动仿真')
+  }
   assert.equal(summaries.length,0,'read-only replay and planning do not generate activity logs')
   if(process.argv.includes('--run')){
+    assert.ok(initial.map,'Run the explicit indoor mapping demo before testing navigation')
     await page.click('#plan')
     const phase=async (name,timeout=30000)=>{
       try{

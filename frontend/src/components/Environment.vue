@@ -7,6 +7,7 @@ const bench = inject('bench')
 const site = computed(()=>bench.page==='map' && bench.active==='map')
 function openScene(id){
   bench.requestedScene=id
+  bench.requestedMapId=''
   bench.open(bench.links.lab)
 }
 </script>

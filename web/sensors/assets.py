@@ -158,7 +158,7 @@ def catalog(maps):
                 continue
             info = path.stat()
             result[key] = path, dict(
-                id=key, type="map", mode="pcd", name="机载点云 " + key[4:12],
+                id=key, type="map", mode="pcd", name=names.get(key, (None,))[0] or "机载点云 " + key[4:12],
                 created=int(info.st_mtime * 1000), size=info.st_size,
                 format="PCD", version=key[4:], frame=None, hasGrid=False, hasCloud=True, cloudFormat="pcd",
                 origin="real", originNote="机载建图同步", plannable=False, planReason=plan_reason(None),

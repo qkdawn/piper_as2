@@ -107,7 +107,7 @@ export function simulationActivity(save=writer()){
   }
   return {
     accepted(op,command,s,scene,source){
-      if(['launch','rebuild','survey'].includes(op))launching=true
+      if(['rebuild','survey'].includes(op))launching=true
       if(op==='shutdown')return close('cancelled','已结束仿真')
       if(op==='drive'&&!tasks.manual&&[command.vx,command.vy,command.wz].some(v=>Math.abs(v)>0)){
         tasks.manual=startSession('manual',s,scene)
@@ -118,9 +118,9 @@ export function simulationActivity(save=writer()){
     },
     observe(s,scene,source){
       if(s.phase==='error')return close('failed',s.note||'仿真异常')
-      if(launching&&s.active&&s.phase!=='boot'){
+      if(launching&&s.active&&s.phase==='mapping'){
         launching=false
-        if(s.phase==='mapping')tasks.mapping=startSession('mapping',s,scene)
+        tasks.mapping=startSession('mapping',s,scene)
       }
       for(const mode of Object.keys(tasks)){
         const task=tasks[mode],item=task.item

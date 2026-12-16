@@ -10,6 +10,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "web"))
+from lab.map_archive import preserve  # noqa: E402
 from lab.mission import MISSION, MissionRunner  # noqa: E402
 
 
@@ -38,6 +39,8 @@ def validate(key, reuse):
     def command(op, **payload):
         nonlocal watch
         f = runner.snapshot(watch)
+        if op in ("patrol", "go"):
+            payload.update(mapId=f["mapId"], mapFrame=f["mapFrame"])
         status, reply = runner.request(
             dict(op=op, run=f["run"], revision=f["revision"], sent_ms=time.time() * 1000, **payload)
         )
@@ -51,7 +54,7 @@ def validate(key, reuse):
             f = runner.snapshot(watch)
             if f["phase"] == phase:
                 return f
-            if f["phase"] in ("blocked", "error", "paused"):
+            if f["phase"] in ("blocked", "error", "paused", "unmapped"):
                 raise RuntimeError(f"{f['phase']}: {f['note']}")
             time.sleep(0.05)
         raise TimeoutError(f"Waiting for {phase}, last phase {f['phase']}")
@@ -64,6 +67,7 @@ def validate(key, reuse):
     report["version"] = meta["version"]
     try:
         if not reuse:
+            preserve(work, meta)
             with (work / "demo-err.log").open("wb") as log:
                 subprocess.run(
                     [*MISSION, "--scene", key, "--version", meta["version"], "--demo", "--rebuild"],
@@ -100,6 +104,7 @@ def validate(key, reuse):
         )
         if (
             ready["sceneVersion"] != meta["version"]
+            or not ready["localized"]
             or not ready["amcl"]
             or position_error(ready) >= 0.3
             or ready["contacts"]

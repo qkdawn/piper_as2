@@ -1,16 +1,21 @@
-"""Version a scene map only when an explicit rebuild would overwrite it."""
+"""Native Nav2 map versions shared by the supervisor and the read-only resource library."""
+import base64
+from dataclasses import dataclass
 import hashlib
 import json
 import re
 import tempfile
 from pathlib import Path
 
+import resource_store
+import walk
+
 FILES = ("room.yaml", "room.pgm", "survey.json")
 
 
 def navigation_map(scene, frame):
     """Bind map coordinates to both the persisted occupancy files and the physical scene."""
-    if not frame.get("map") or frame["phase"] in ("mapping", "error"):
+    if not frame.get("map") or frame["phase"] in ("mapping", "unmapped", "boot", "error"):
         return None
     # Older indoor seed files used 'scene' for the SHA-256 of the arena MJCF.
     version = frame.get("sceneVersion") or frame.get("scene")
@@ -43,29 +48,137 @@ def version(scene, survey):
     return navigation_map(scene, dict(map=True, phase="offline", id=survey.get("id"), scene=survey.get("scene")))
 
 
-def preserve(folder: Path, scene):
-    from resource_store import roots
+@dataclass
+class SceneMap:
+    digest: str
+    name: str
+    created: int
+    scene: dict
+    survey: dict
+    files: dict
+    grid: dict
+    archived: bool
+    compatible: bool
 
-    if not (folder/"survey.json").is_file():
+    @property
+    def saved(self):
+        # Pre-existing native maps predate the explicit save workflow.
+        return self.archived or not self.survey.get("draft")
+
+    def preview(self):
+        """Use only the persisted grid, never a historical robot pose as current localization."""
+        g = self.grid
+        # walk and the ROS occupancy stream both store rows south to north.
+        cells = bytes(g["pixels"]).translate(bytes.maketrans(bytes([0, 127, 254]), bytes([100, 255, 0])))
+        return dict(w=g["width"], h=g["height"], x=g["origin"][0], y=g["origin"][1],
+                    res=g["resolution"], cells=base64.b64encode(cells).decode("ascii"))
+
+
+def read_version(folder, scene, meta=None, *, pixels=False):
+    files, survey = source(folder)
+    digest = version({"id": scene["id"]}, survey)
+    if not digest or (meta is not None and folder.name != digest):
+        raise ValueError("地图版本与记录不匹配")
+    grid = walk.read_map(folder, preview=True, scene=True, include_pixels=pixels)
+    if grid["version"] != survey["id"]:
+        raise ValueError("地图文件已变化")
+    archived_copy = meta is not None
+    stamp = int(meta["created"]) if archived_copy else int((folder/"survey.json").stat().st_mtime*1000)
+    name = (meta or {}).get("mapName") or scene["name"]+" · SLAM "+digest[:7]
+    compatible = (scene.get("version") == survey["scene"] and grid["yaw"] == 0 and grid["mode"] == "trinary")
+    return SceneMap(digest, name, stamp, scene, survey, files, grid, archived_copy, compatible)
+
+
+def archived(scene_id=None, digest=None):
+    """A digest is only a lookup key, never a client-provided path."""
+    if digest is not None and (not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest)):
+        raise ValueError("地图版本无效")
+    pattern = f"{scene_id or '*'}/{digest or '*'}/metadata.json"
+    for root in resource_store.roots():
+        for path in (root/"scene-maps").glob(pattern):
+            key = path.parent.parent.name
+            if not re.fullmatch("[a-z0-9-]{1,64}", key):
+                continue
+            try:
+                if path.resolve() != path or path.stat().st_size > 4096:
+                    continue
+                meta = json.loads(path.read_bytes())
+                if isinstance(meta, dict) and isinstance(meta.get("name"), str):
+                    yield path.parent, key, meta
+            except (OSError, ValueError):
+                continue
+
+
+def versions(indoor, scenes, *, scene_id=None, digest=None, pixels=False):
+    """The named archive takes precedence over an identical working copy."""
+    catalog = {s["id"]: s for s in scenes}
+
+    def candidates():
+        for folder, key, meta in archived(scene_id, digest):
+            yield folder, catalog.get(key, dict(id=key, name=meta["name"])), meta
+        for key, scene in catalog.items():
+            if scene_id is None or scene_id == key:
+                yield indoor if key == "arena" else indoor.parent/"mines"/key, scene, None
+
+    seen = set()
+    for folder, scene, meta in candidates():
+        try:
+            item = read_version(folder, scene, meta, pixels=pixels)
+        except (KeyError, ValueError, OSError, TypeError, OverflowError):
+            continue
+        if item.digest not in seen and (digest is None or item.digest == digest):
+            seen.add(item.digest)
+            yield item
+
+
+def preserve(folder: Path, scene, *, name=None, expected=None):
+    """Archive before replacing any version. An explicit save may also name it."""
+    if expected is None and not (folder/"survey.json").is_file():
         return
     files, survey = source(folder)
     digest = version({"id": scene["id"]}, survey)
     if not digest:
         raise ValueError("无法验证原场景地图版本")
-    dest = roots()[0]/"scene-maps"/scene["id"]/digest
-    if dest.exists():
+    if expected is not None and (digest != expected or version(scene, survey) != expected):
+        raise ValueError("地图已变化，请刷新后重试")
+    for dest, _, meta in archived(scene["id"], digest):
         if version({"id": scene["id"]}, source(dest)[1]) != digest:
             raise ValueError("历史场景地图校验失败")
+        if name is not None and name != meta.get("mapName"):
+            with tempfile.TemporaryDirectory(dir=dest) as tmp:
+                path = Path(tmp)/"metadata.json"
+                path.write_text(json.dumps(dict(meta, mapName=name)), encoding="utf-8")
+                path.replace(dest/"metadata.json")
         return
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    if dest.parent.resolve() != dest.parent:
+    dest = resource_store.roots()[0]/"scene-maps"/scene["id"]/digest
+    if dest.parent.resolve() != dest.parent or dest.exists():
         raise ValueError("无效的地图历史目录")
+    dest.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
         stage = Path(tmp)/"record"
         stage.mkdir()
-        for name, raw in files.items():
-            (stage/name).write_bytes(raw)
+        for filename, raw in files.items():
+            (stage/filename).write_bytes(raw)
         (stage/"metadata.json").write_text(json.dumps(dict(
-            name=scene["name"], created=int((folder/"survey.json").stat().st_mtime*1000)
+            name=scene["name"], mapName=name, created=int((folder/"survey.json").stat().st_mtime*1000)
         )), encoding="utf-8")
         stage.rename(dest)
+
+
+def activate(folder, item):
+    """Only validated local native files can become the Nav2 work set."""
+    if not item.compatible:
+        raise ValueError("地图与场景不兼容")
+    if not item.archived:  # Already the current working copy, e.g. launch without prior.
+        return
+    if folder.resolve() != folder:
+        raise ValueError("无效的地图目录")
+    preserve(folder, item.scene)
+    folder.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=folder) as tmp:
+        stage = Path(tmp)
+        for filename, raw in item.files.items():
+            (stage/filename).write_bytes(raw)
+        # Replace the survey marker last. Readers only admit complete digest-matched sets.
+        for filename in FILES:
+            (stage/filename).replace(folder/filename)

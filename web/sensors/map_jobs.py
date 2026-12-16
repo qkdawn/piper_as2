@@ -16,7 +16,7 @@ import walk
 from runtime_config import ROOT, MAPS
 from as2_slam import PCD, RECORD, open_map
 from file_digest import sha256
-from resource_store import BAG, SIM, folders, find, labels, directories
+from resource_store import BAG, SIM, database, folders, find, labels, directories
 from .bags import manifest, transfer_receipt
 from .local_map import encode_map, cloud_file, read_cloud
 from .mapping import Builder, bag_scans
@@ -25,6 +25,13 @@ from .activities import record_mapping
 from .asset_metadata import check_revision, source_metadata
 
 FILES = ("map.pgm", "map.yaml", "grid.json", "map.ply", "info.json", "poses.json")
+
+
+def map_name(data):
+    name = data.get("name")
+    if not isinstance(name, str) or not 1 <= len(name.strip()) <= 50:
+        raise ValueError("地图名称需要 1 至 50 个字符")
+    return name.strip()
 
 
 def plan_reason(grid):
@@ -153,9 +160,12 @@ class Maps:
             yield walk.MAP, dict(id="walk", name="真实栅格地图", mode="reference")
 
     def catalog(self, deleted=False):
-        entries = self.entries(labels() if self.managed else {}, deleted)
+        names = labels() if self.managed or any(self.folder.glob("pcd-*.pcd")) else {}
+        entries = self.entries(names if self.managed else {}, deleted)
         items = []
         for path, info in entries:
+            if info.get("pcd") and (alias := names.get(info["id"], (None,))[0]):
+                info.update(name=alias, named=True)
             reason = map_reason(path, info)
             try:
                 has_cloud = cloud_file(path) is not None
@@ -165,9 +175,10 @@ class Maps:
         for path in self.folder.glob("*.pcd"):
             if PCD.fullmatch(path.stem) and not path.is_symlink() and path.is_file():
                 created = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
+                alias = names.get(path.stem, (None,))[0]
                 items.append(dict(id=path.stem, mode="pcd", created=created.isoformat(), hasGrid=False,
                                   hasCloud=True, plannable=False, planReason=plan_reason(None),
-                                  name="机载点云 " + path.stem[4:12]))
+                                  name=alias or "机载点云 " + path.stem[4:12], named=bool(alias)))
         return sorted(items, key=lambda rec:rec.get("created",""), reverse=True)
 
     def grid(self, key):
@@ -245,8 +256,33 @@ class Maps:
             self.thread = None
             raise
 
+    def save_capture(self, data):
+        # Wireless sync already stored the full PCD. Publish a local name for
+        # that immutable file or its verified grid, never copy or rewrite either.
+        name = map_name(data)
+        key, pcd = data.get("id"), data.get("source")
+        if not isinstance(pcd, str) or not PCD.fullmatch(pcd):
+            raise ValueError("无效的机载采集结果")
+        if key != pcd:
+            item = next((m for _, m in self.entries(labels()) if m["id"] == key), None)
+            if not item or item.get("pcd") != pcd:
+                raise ValueError("采集结果已变化，请刷新")
+            if item.get("named") and item["name"] != name:
+                raise ValueError("地图已保存，请刷新")
+        open_map(self.folder, pcd).close()
+        with database() as db:
+            db.execute("INSERT OR IGNORE INTO labels(id,name) VALUES(?,?)", (key, name))
+            if db.execute("SELECT name,deleted FROM labels WHERE id=?", (key,)).fetchone() != (name, 0):
+                raise ValueError("地图已保存或已移除，请刷新")
+        with self.lock:
+            if self.state.get("id") == key and self.state["phase"] == "saved":
+                self.state.update(name=name, named=True)
+        return dict(id=key, name=name, named=True)
+
     def action(self, data):
         op = data.get("op")
+        if op == "save_capture":
+            return self.save_capture(data)
         with self.lock:
             state = self.state
             if op == "start":
@@ -263,9 +299,8 @@ class Maps:
                     seconds = data.get("seconds")
                     if type(seconds) is not int or not 5 <= seconds <= 120:
                         raise ValueError("机载录制支持 5 至 120 秒")
-                    name = data.get("name", "")
-                    if data.get("build", True) and data.get("auto") and (not isinstance(name, str) or not 1 <= len(name.strip()) <= 50):
-                        raise ValueError("地图名称需要 1 至 50 个字符")
+                    if data.get("build", True) and data.get("auto"):
+                        name = map_name(data)
                     source = "onboard"
                     if data.get("retry"):
                         if (state.get("stage") != "sync" or state["phase"] != "error"
@@ -278,7 +313,7 @@ class Maps:
                     if not data.get("build", True):
                         extra["recordOnly"] = True
                     elif data.get("auto"):
-                        extra.update(auto=True, name=name.strip())
+                        extra.update(auto=True, name=name)
                 elif simulated:
                     extra.update(origin="sim", dataset=source)
                 elif not isinstance(source, str) or not re.fullmatch(BAG,source):
@@ -297,9 +332,7 @@ class Maps:
                 self.state = dict(phase="idle")
                 self.builder = self.preview = self.cloud_preview = None
             elif op == "save" and state["phase"] == "ready":
-                name = data.get("name")
-                if not isinstance(name, str) or not 1 <= len(name.strip()) <= 50:
-                    raise ValueError("地图名称需要 1 至 50 个字符")
+                name = map_name(data)
                 parent = data.get("parent")
                 version = {}
                 if parent:
@@ -312,7 +345,9 @@ class Maps:
                                    revision=previous.get("revision", 1) + 1)
                 folder=folders("maps")[0] if self.managed else self.folder
                 folder.mkdir(parents=True, exist_ok=True)
-                info = dict(state, name=name.strip(), created=datetime.now(timezone.utc).isoformat(),phase="saved", **version)
+                info = dict(state, name=name, created=datetime.now(timezone.utc).isoformat(),phase="saved", **version)
+                if state.get("pcd") and state["pcd"] == data.get("source"):
+                    info["named"] = True
                 if state.get("auto"):
                     info["message"] = state.get("planIssue", "")
                 if state.get("remote") or state.get("mode") == "onboard":

@@ -179,26 +179,30 @@ button.primary:hover:enabled{color:white;background:#174aba}
 #surveyInset #swapView{background:transparent}
 #surveyInset #swapView:hover{background:#ffffff22;color:white}
 .surveySettings{padding-bottom:14px}
-.surveySettings :is(a,#recent,#useSurveyMap){display:inline-flex;align-items:center;padding:2px 0;border:0;color:var(--brand);background:transparent;font-size:12px;text-decoration:none}
+.surveySettings :is(a,#recent,.again){display:inline-flex;align-items:center;padding:2px 0;border:0;color:var(--brand);background:transparent;font-size:12px;text-decoration:none}
 .surveySettings :is(a:hover,button:enabled:hover){filter:brightness(.94)}
-.surveySettings :is(.recordTools,.viewOptions){margin:0;flex:1}
 .surveySettings :is(button,select){height:32px;font-size:13px;line-height:1.35;padding:5px 9px}
-.surveySettings :is(#launch,.viewOptions button,select,#surveyMap button){flex:1}
-.surveySettings #launch{width:100%}
-.surveySettings #capture:enabled:not(.on){color:var(--brand);background:#eff5ff;border-color:#dbe7ff}
-.surveySettings #capture:enabled:not(.on):hover{background:#e3eeff}
-.surveySettings .form>small{display:block;margin-top:8px}
-.surveyRow,.savedMap{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.surveyRow{margin:14px 0 6px;font-size:13px;min-height:23px}
-.surveyRow b{font-weight:600}
-.surveyRow #surveyRecent{margin-left:auto}
-.surveyRow #recent{height:23px}
-.surveyRow #recent svg{width:14px;height:14px}
-#surveyMap .poseActions{flex:1;margin:0}
-#surveyMap .viewOptions{order:1}
-.savedMap{font-size:12px;color:var(--muted);margin-top:8px}
-.savedMap #useSurveyMap{height:23px}
+.surveySettings select{flex:1}
+.surveySettings fieldset{border:0;padding:0;margin:0;min-width:0}
+.surveySettings .form>small,.surveySettings #rebuildRecord{display:block;margin:6px 0 0}
+.surveyLine,.captureLinks{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px}
+.surveyLine{min-height:28px}
+.surveyLine+.surveyLine{margin-top:7px}
+.surveyLine.options{justify-content:start;gap:20px}
+.surveyLine label{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.surveyLine input{margin:0;width:15px;height:15px}
+.surveySettings .form>#capture{margin-top:10px;width:100%}
+.surveySettings #capture{flex:1}
+.surveySettings #capture:not(.on)::before{display:none}
+.surveySettings #capture.primary{background:var(--brand);border-color:var(--brand);color:white}
+.surveySettings #recent{height:23px}
+.surveySettings #recent svg{width:14px;height:14px}
 #surveyAccess button{padding:5px 8px;font-size:12px}
+.navEmpty{display:grid;gap:8px;font-size:13px;color:var(--muted)}
+.navEmpty b{font-size:15px;color:var(--ink)}
+.navEmpty .primary{margin-top:4px;justify-self:start}
+.navEmpty:empty{display:none}
+.returnCapture{width:100%;margin-top:10px}
 #survey{flex:1;display:grid;grid-template-columns:repeat(6,1fr);padding:12px 0;font-size:12px;color:var(--muted)}
 #survey span{display:flex;align-items:baseline;justify-content:center;gap:7px;white-space:nowrap}
 #survey span+span{border-left:1px solid var(--edge)}
@@ -221,10 +225,8 @@ button.primary:hover:enabled{color:white;background:#174aba}
   #survey span:nth-child(4){border:0}
 }
 @media(max-height:800px){
-  .surveyRow{margin:9px 0 4px}
   .surveySettings{padding-bottom:10px}
   .surveySettings .bar{min-height:39px}
-  .savedMap{margin-top:5px}
 }
 
 @container lab (max-width:1160px){

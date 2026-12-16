@@ -87,6 +87,13 @@ def state(request):
     return JSONResponse(request.app.state.server.navigation.snapshot(request.headers.get("X-Simulation-Watch")))
 
 
+def scene_maps(request):
+    try:
+        return JSONResponse(request.app.state.server.navigation.maps())
+    except (OSError, sqlite3.Error):
+        return JSONResponse({"error": "无法读取地图，请检查本机存储"}, 503)
+
+
 def scene_asset(request):
     name = request.path_params["file"]
     try:
@@ -105,6 +112,7 @@ class Console(LocalServer):
         super().__init__(port, [
             Route("/api/scenes", lambda _: JSONResponse({"scenes":catalog()})),
             Route("/api/scenes/{scene}/{file}", scene_asset),
+            Route("/api/scene-maps", scene_maps),
             Route("/api/state", state), Route("/api/replay", replay), Route("/as2/model.bin", robot_model),
             Route("/api/archive", archive, methods=["GET", "POST"]),
             Route("/api/control", navigation_post, methods=["POST"]), *routes,

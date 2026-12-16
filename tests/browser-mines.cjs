@@ -14,14 +14,17 @@ async function manualMapping(page,url,state){
     summaries.push(route.request().postDataJSON().item)
     return route.fulfill({json:{}})
   }
-  const frame={...state,active:false,map:null,phase:'offline',frame:0,age:0,speed:0,yaw_rate:0,revision:state.revision+1}
+  const frame={...state,active:false,map:null,mapId:null,mapFrame:null,mapSaved:false,localized:false,phase:'offline',frame:0,age:0,speed:0,yaw_rate:0,revision:state.revision+1}
+  // Old servers auto-scan on launch and lack independent localization status.
+  delete frame.localized
   const status=route=>route.fulfill({json:{...frame,frame:++frame.frame,t:frame.frame/10}})
   const commands=async route=>{
     const op=route.request().postDataJSON().op
     events.push(op)
     if(op==='drive')await stopped
     if(op==='survey')Object.assign(frame,{active:true,run:'mock-survey',phase:'mapping',manualMapping:true})
-    if(op==='save_map')frame.manualMapping=false
+    if(op==='save_map')Object.assign(frame,{manualMapping:false,saving:true})
+    if(op==='store_map')Object.assign(frame,{mapSaved:true,mapName:route.request().postDataJSON().name})
     if(op==='shutdown')Object.assign(frame,{active:false,phase:'offline'})
     if(op==='launch')Object.assign(frame,{active:true,phase:'ready',run:'mock-reset'})
     return route.fulfill({json:{revision:++frame.revision}})
@@ -30,8 +33,17 @@ async function manualMapping(page,url,state){
   await page.route(url+'/api/control',commands)
   await page.route(url+'/sensors/activities',save)
   try{
-    await page.click('#manualSurvey')
-    await page.locator('#saveMap:disabled').waitFor()
+    await page.click('.rail [data-page=collect]')
+    await page.locator('#surveyMethod').waitFor()
+    assert.equal(await page.inputValue('#surveyMethod'),'survey')
+    await page.waitForResponse(r=>r.url()===url+'/api/state')
+    await page.click('#launch:enabled')
+    await page.locator('#message').filter({hasText:'重启本机工作台'}).waitFor()
+    assert.deepEqual(events,[])
+    frame.localized=false
+    await page.waitForResponse(r=>r.url()===url+'/api/state')
+    await page.click('#capture:enabled')
+    await page.locator('#capture.on:disabled').waitFor()
     assert.equal(await page.locator('#stand,#down').count(),0)
     assert.ok(await page.isDisabled('.sceneChoice select'))
     frame.map=state.map||{w:4,h:4,x:-2,y:-2,res:1,cells:Buffer.alloc(16).toString('base64')}
@@ -48,14 +60,22 @@ async function manualMapping(page,url,state){
     await page.keyboard.up('w')
     await page.locator('.pad [data-key=W]:enabled').waitFor()
     assert.equal(events.at(-1),'pause')
-    await page.click('#saveMap')
-    await page.getByText('正在保存…',{exact:true}).waitFor()
+    await page.click('#capture.on:enabled')
+    await page.waitForFunction(()=>document.querySelector('#capture')?.textContent.includes('生成地图'))
+    await page.locator('#phase[data-phase=mapping]').waitFor()
+    if(events.at(-1)!=='save_map')await page.waitForResponse(r=>r.url()===url+'/api/control'&&r.request().postDataJSON().op==='save_map')
     assert.deepEqual(events.slice(-2),['pause','save_map'])
-    frame.phase='ready'
+    Object.assign(frame,{phase:'ready',localized:true,saving:false})
     frame.mapId='d'.repeat(64)
     frame.mapFrame='map'
     await page.locator('#phase[data-phase=ready]').waitFor()
     assert.equal(await page.locator('.pad [data-key]:enabled').count(),0)
+    await page.fill('#mapName','人工采集样例')
+    await page.click('#mapSave:enabled')
+    await page.locator('.mapSaveRow [role=status]').filter({hasText:'已保存'}).waitFor()
+    assert.equal(await page.locator('#useSurveyMap,#mapPlan,#taskPlan').count(),0)
+    assert.ok(page.url().endsWith('#capture'))
+    assert.equal(events.at(-1),'store_map')
     await Promise.all([
       page.waitForResponse(r=>r.url()===url+'/api/control'&&r.request().postDataJSON().op==='launch'),
       page.click('#restart')
@@ -128,6 +148,12 @@ offlineBrowser({
       await page.locator('.simDesk[data-task=nav]').waitFor()
       assert.equal(await choice.inputValue(),item.id)
       assert.equal(await page.inputValue('#goal'),item.goal.join(','))
+      if(!(await get('state')).mapId){
+        await page.locator('.navEmpty button').waitFor()
+        assert.ok(await page.isHidden('#go'))
+        await page.click('.rail [data-page=operate]')
+        continue
+      }
       await page.click('#patrolMode')
       const stops=page.locator('#patrolList [data-waypoint]')
       assert.equal(await stops.count(),0)

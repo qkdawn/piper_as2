@@ -253,7 +253,7 @@ class Record(TypedDict):
 
 
 class MapAction(TypedDict):
-    op: Literal["start", "stop", "save", "discard"]
+    op: Literal["start", "stop", "save", "save_capture", "discard"]
     id: NotRequired[str]
     dataset: NotRequired[str]
     mode: NotRequired[str]

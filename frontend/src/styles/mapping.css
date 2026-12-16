@@ -28,35 +28,36 @@ body.platform.mapping .workspace>.main{padding:0;max-width:none}
 #mapSide .mapSettings>.ws-heading{margin-bottom:12px}
 #mapSide .map-field{display:flex;align-items:center;gap:10px;margin-top:12px}
 #mapSide .mapSettings .map-field label,#mapSide .mapSettings .sourceField label{margin:0;white-space:nowrap}
-#mapSide .map-field label{width:70px;flex:none}
+#mapSide .map-field label,#mapSide .map-field span:first-child{width:78px;flex:none;font-size:13px;color:var(--muted)}
+#mapAlgorithm{color:var(--ink);font-size:13px}
+#mapSide details.mapDetails{padding:10px 0 0;margin-top:12px;border-top:1px solid var(--edge);font-size:13px}
+#mapSide details.mapDetails summary{color:var(--muted);cursor:pointer;line-height:24px}
+#mapSide #mapParent{display:block;width:100%;min-width:0;font-size:13px;height:32px;text-overflow:ellipsis}
+#mapSide .mapSettings .mapSaveRow :is(label,input){margin:0}
+#mapSide .mapSettings .mapSaveRow input{width:100%;min-width:0}
 #mapSide .map-field :is(input,select){flex:1;min-width:0;height:32px;font-size:13px}
-#mapSide .map-field input#mapName{width:0}
 #mapSide :is(.mapSettings,.map-field){min-width:0}
 #mapProgress{display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px}
 #mapProgress b{display:inline-block;min-width:5em;font-weight:550;color:var(--ink);margin-left:3px}
 #mapProgress progress{width:clamp(75px,11vw,200px);accent-color:var(--brand)}
 #mapViewport>#captureStage{position:absolute;inset:0;z-index:1}
 #mapViewport:has(>#captureStage)>:not(#captureStage){visibility:hidden}
-#mapDesk.wired #mapActions{position:static;margin-top:0;border:0;padding-top:4px}
-#mapDesk.building #mapActions{grid-template-columns:repeat(2,minmax(0,1fr))}
-#mapDesk:not(.wired).building #mapActions #mapPlan+a,
-#mapDesk.building #mapActions #mapEnd,#mapDesk.building #mapActions #mapResume{grid-column:1/-1}
-#mapDesk.building #mapActions:not(:has(#mapPlan,#mapRetry)) #mapStart{grid-column:1/-1}
+#mapDesk.building #mapActions{position:static;margin-top:0;border:0;padding-top:12px}
+#mapDesk.building #mapActions:has(#mapRetry,#mapStart+a){grid-template-columns:repeat(2,minmax(0,1fr))}
+#mapDesk.wired .mapSettings{padding-bottom:4px}
 #mapSide .mapSettings>p{font-size:12px}
 #mapDesk.wired .mapSettings>.ws-heading{margin-bottom:8px}
 #mapDesk.wired .map-field{margin-top:8px}
-#mapDesk.wired label.map-auto{margin-top:9px}
 @media(max-height:815px){
   #mapSide .mapSettings{padding-top:12px}
-  #mapDesk.wired #mapActions{padding-bottom:10px}
+  #mapDesk.wired #mapActions{padding-block:6px 10px}
+  #mapDesk.wired details.mapDetails{margin-top:6px;padding-top:4px;border:0}
   #mapDesk.wired .map-field{margin-top:8px}
-  #mapDesk.wired .mapSettings label.map-auto{margin:8px 0 4px}
   #mapDesk.wired .map-field :is(input,select){height:30px}
 }
 #mapSide .mapSettings label{display:block;color:var(--muted);font-size:13px;margin:12px 0 6px}
-#mapSide .mapSettings > div > :is(select,input:not([type=checkbox])){display:block;width:100%;font-size:13px;min-width:0;height:32px;border-radius:7px;text-overflow:ellipsis}
+#mapSide .mapSettings > div > select{display:block;width:100%;font-size:13px;min-width:0;height:32px;border-radius:7px;text-overflow:ellipsis}
 #mapDesk input:not([type=checkbox]){cursor:text}
-#mapSide .mapSettings label.map-auto{display:flex;align-items:center;gap:6px;color:var(--ink);line-height:1.45}
 #mapSide input[type=checkbox]{width:15px;height:15px;accent-color:var(--brand);margin:0}
 #mapDesk button,#mapDesk input,#mapDesk select{font-family:inherit}
 #mapSteps{display:flex;align-items:center;list-style:none;margin:0;gap:4px;padding:0;font-size:12px;color:var(--muted)}
@@ -81,7 +82,6 @@ body.platform.mapping .workspace>.main{padding:0;max-width:none}
 #mapStats b{margin-left:auto;max-width:57%;font-size:13px;font-weight:550;color:var(--ink);overflow-wrap:anywhere;text-align:right;font-variant-numeric:tabular-nums}
 #mapMessage{font-size:13px;color:#93430c;margin:12px 0;padding:8px 10px;border-radius:7px;background:#fff5e7;line-height:1.5;overflow-wrap:anywhere}
 #mapActions{display:grid;gap:9px;position:sticky;bottom:-1px;background:#fff;padding:12px var(--pad) 15px;border-top:1px solid var(--edge);margin-top:auto}
-#mapActions:has(#mapSave:not([hidden])){grid-template-columns:1fr 1fr}
 #mapSide{padding-bottom:0;display:flex;flex-direction:column}
 #mapSide>*{flex:none}
 #mapCut{display:none;position:absolute;bottom:18px;left:18px;background:#ffffffed;border:1px solid var(--edge);border-radius:7px;color:#223b59;padding:7px 12px}

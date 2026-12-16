@@ -188,7 +188,7 @@ test('proportional sticks keep their signs and stop without retaining old input'
 })
 
 function patrol(){
-  const live=Vue.shallowRef({phase:'running',run:'sim',frame:12,revision:4,speed:.2,yaw_rate:0,goal:[2,0,0],completed:1})
+  const live=Vue.shallowRef({phase:'running',localized:true,run:'sim',frame:12,revision:4,speed:.2,yaw_rate:0,goal:[2,0,0],completed:1})
   const online=Vue.ref(true)
   const tasks=[],ops=[],errors=[]
   const access=useSimulationControl({live,online,act:fn=>tasks.push(fn),clear:()=>{},matches:s=>s.goal[0]===2,
@@ -199,6 +199,20 @@ function patrol(){
   }
   return {access,ops,errors,snapshot,online,run:()=>tasks.shift()()}
 }
+
+test('an unmapped scene allows manual driving, without authorizing a route or creating a map',()=>{
+  const commands=[]
+  const live=Vue.shallowRef({phase:'unmapped',active:true,run:'empty',frame:6,speed:0,yaw_rate:0})
+  const access=useSimulationControl({live,online:Vue.ref(true),act:f=>f(),send:op=>commands.push(op),clear:()=>false})
+  assert.equal(access.canSave.value,false)
+  assert.equal(access.canEnable.value,true)
+  access.enable()
+  assert.equal(access.movable.value,true)
+  assert.deepEqual(commands,[])
+  access.stop()
+  assert.equal(access.movable.value,false)
+  assert.deepEqual(commands,['pause'])
+})
 
 test('takeover awaits a stationary paused frame, then confirms replanning only the remaining patrol',async()=>{
   const {access,run,snapshot,ops}=patrol()

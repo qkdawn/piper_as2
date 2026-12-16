@@ -1,11 +1,12 @@
 """Isolated Nav2 feedback loop. Commands arrive exclusively on the supervisor pipe."""
 import argparse
 import base64
-import hashlib
+from functools import partial
 import json
 import math
 from pathlib import Path
 import queue
+import tempfile
 import threading
 import time
 
@@ -21,7 +22,8 @@ from nav2_msgs.msg import ParticleCloud
 from sensor_msgs.msg import Imu
 from rosgraph_msgs.msg import Clock
 
-from .arena import Arena, DT, BINS, WALLS, SURVEY, scene
+from .arena import Arena, DT, BINS, SURVEY
+from .arena_scene import SCENE, WALLS
 from .as2 import LENGTH, WIDTH, HEIGHT, MASS, RADIUS, SPEED_MAX
 from .experiment import Trial, publish_result, revision, save_map
 from .geometry import planar
@@ -33,7 +35,15 @@ if LYRICAL:
     from .patrol import Navigator
 
 ZERO = (0., 0., 0.)
-SCENE = hashlib.sha256(scene().encode()).hexdigest()
+
+
+def compatible_map(work, version, expected=None):
+    try:
+        previous = json.loads((work / "survey.json").read_text())
+        return (previous["scene"] == version and previous["id"] == revision(work)
+                and (expected is None or previous["id"] == expected))
+    except (KeyError, TypeError, ValueError, OSError):
+        return False
 
 
 def yaw(q):
@@ -67,20 +77,21 @@ def read_pipe(inbox):
 
 
 class Mission(Trial):
-    def __init__(self, mapping, work, terrain=None, manual_mapping=False):
-        super().__init__("mapping" if mapping else "localization", None, frames=[None])
+    def __init__(self, mode, work, terrain=None, plant=None):
+        super().__init__("mapping" if mode in ("survey", "rebuild") else mode, None, frames=[None])
         self.work = work
-        self.seed_pose = ZERO
-        self.reseed_at = None
-        self.plant = Arena(terrain)
+        self.plant = plant if plant is not None else Arena(terrain)
         self.terrain = terrain
+        self.seed_pose = tuple(map(float, self.plant.odom))
+        self.reseed_at = None
         self.version = terrain.version if terrain else SCENE
-        self.map_id = None if mapping else revision(work)
+        self.map_id = revision(work) if self.mode == "localization" else None
         self.imu = self.create_publisher(Imu, "/imu", qos_profile_sensor_data)
         self.tf_pose = None
         self.path_xy, self.local_xy, self.history, self.particles = [], [], [], []
         self.vel, self.received = ZERO, -100
-        self.iteration = 0
+        self.iteration = self.first_tick = round(self.plant.d.time / DT)
+        self.first_travel = self.plant.travel
         self.pending = None
         self.follow = self.follow_handle = self.done = None
         self.cancel_sent = False
@@ -89,15 +100,15 @@ class Mission(Trial):
         self.preview = None
         self.dirty = {}
         self.path_msg = None
-        self.phase = "mapping" if mapping else "localizing"
+        self.phase = "localizing" if self.mode == "localization" else self.mode
         # Nav2 lifecycle work runs on the host clock. It can lag accelerated
         # simulator ticks, particularly when software WebGL shares the CPU.
         self.startup_deadline = time.monotonic()+45
         self.survey_ticks = 0
         self.survey_paused = False
         self.note = ""
-        self.survey = list(terrain.survey if terrain else SURVEY)
-        self.manual_mapping = mapping and manual_mapping
+        self.survey = list(terrain.survey if terrain else SURVEY) if mode == "rebuild" else []
+        self.manual_mapping = mode == "survey"
         self.saving = False
         self.auto = False
         self.saved_seed = False
@@ -106,7 +117,7 @@ class Mission(Trial):
         self.down = False
         self.latest_ping = 0.
         self.costs = set()
-        if not mapping:
+        if self.mode == "localization":
             if LYRICAL:
                 self.navigator = Navigator(self)
                 self.create_subscription(RosPath, "/plan", self.new_plan, 5)
@@ -118,6 +129,14 @@ class Mission(Trial):
             for key in ("global", "local"):
                 self.create_subscription(OccupancyGrid, f"/{key}_costmap/costmap",
                                          lambda g, k=key:self.layer(k, g), 2)
+
+    def destroy_node(self):
+        # Action clients are waitables, not ordinary ROS clients. Drop their
+        # handles before the next phase claims the same node and logger.
+        for item in list(self.waitables):
+            if isinstance(item, ActionClient):
+                item.destroy()
+        super().destroy_node()
 
     def map_update(self, msg):
         super().map_update(msg)
@@ -158,13 +177,15 @@ class Mission(Trial):
 
     def advance(self, drive):
         a = self.plant
-        if self.manual_mapping:
+        if self.mapping or self.phase in ("manual", "unmapped"):
             if not a.manual_step(drive):
                 self.vel = ZERO
                 self.note = "已到障碍边界，请换方向"
-        elif self.phase == "manual":
-            if not a.manual_step(drive):
-                self.stop("paused" if self.goal else "ready", "已到障碍边界，请换方向")
+                if self.phase == "manual":
+                    self.stop("paused" if self.goal else "ready", self.note)
+                elif self.mapping and not self.manual_mapping:
+                    self.survey_paused = True
+                    self.note = "自动扫描路线受阻，请结束采集或调整起点"
         else:
             a.step(drive)
         if a.contacts:
@@ -245,20 +266,39 @@ class Mission(Trial):
         s = self.plant.d.sensordata
         return math.hypot(*s[:2]) < .02 and abs(s[5]) < .02
 
+    def has_localization(self):
+        return (self.mode == "localization" and self.phase != "localizing" and self.reseed_at is None
+                and self.grid is not None and self.tf_pose is not None and self.pose is not None
+                and all(0 <= self.pose.covariance[i] < .12 for i in (0, 7, 35)))
+
     def process(self, cmd):
         op = cmd["op"]
+        if op in ("survey", "rebuild", "load_map"):
+            if self.phase not in ("ready", "arrived", "unmapped") or self.vel != ZERO or not self.stationary():
+                self.note = "请先停止移动并结束当前任务"
+                self.dirty["switchRejected"] = True
+                return
+            if op == "load_map":
+                if not cmd.get("id") or not compatible_map(self.work, self.version, cmd["id"]):
+                    self.note = "地图版本与场景不匹配"
+                    self.dirty["switchRejected"] = True
+                    return
+                return "localization"
+            return op
+        if self.mapping and op == "save_map" and self.grid:
+            self.vel, self.saving, self.note = ZERO, True, "正在停车并生成地图"
+            return
         if self.mapping and not self.manual_mapping:
-            if op in ("pause", "resume"):
+            if op in ("pause", "resume") and not self.saving:
                 self.survey_paused = op == "pause"
                 self.note = "自动扫描已暂停" if self.survey_paused else ""
             return
-        if self.manual_mapping:
-            if op == "save_map" and self.grid:
-                self.vel, self.saving, self.note = ZERO, True, "正在停车并保存地图"
-            elif op == "pause":
+        if self.manual_mapping or self.phase == "unmapped":
+            if op == "pause":
                 self.vel = ZERO
-            elif op == "drive" and not self.saving:
+            elif op == "drive" and not self.saving and (not self.mapping or self.grid):
                 self.vel, self.gait = tuple(cmd["velocity"]), cmd["gait"]
+                self.down = cmd.get("down", False)
                 self.manual_until, self.note = time.monotonic()+.42, ""
             return
         if op == "ping":
@@ -267,6 +307,8 @@ class Mission(Trial):
             return
         elif op == "relocalize":
             self.relocalize()
+        elif op in ("plan", "patrol", "go", "resume") and not self.has_localization():
+            self.note = "请先完成定位"
         elif op == "drive":
             if self.phase != "manual" and (self.phase not in ("ready", "arrived", "paused") or not self.stationary()):
                 return
@@ -306,14 +348,11 @@ class Mission(Trial):
             if self.goal:
                 self.replans += 1
                 self.request_plan(self.goal, self.phase == "running")
-        elif op == "exit":
-            return False
-        return True
 
     def update(self):
         if self.phase == "localizing":
             if (self.grid and self.tf_pose and self.pose and self.planner.server_is_ready()
-                    and self.ready() and len(self.costs)==2 and self.iteration>36
+                    and self.ready() and len(self.costs)==2 and self.iteration-self.first_tick>36
                     and (self.reseed_at is None or (self.seeded and self.pose_time >= self.seed_time
                                                    and self.iteration >= self.reseed_at+10))):
                 self.phase = "paused" if self.goal else "ready"
@@ -373,8 +412,7 @@ class Mission(Trial):
             self.stop("blocked","跟踪请求超时")
         if self.navigator and self.phase in ("planning","starting","running"):
             self.navigator.update_lateral()
-        if self.phase in ("running","starting","planning") and (
-                not self.pose or any(not 0 <= self.pose.covariance[i]<.12 for i in (0,7,35))):
+        if self.phase in ("running","starting","planning","preview") and not self.has_localization():
             self.stop("blocked","定位不确定，请重新定位")
         if self.phase != "running" and self.done and not self.done.done():
             if self.navigator and self.navigator.following:
@@ -389,6 +427,8 @@ class Mission(Trial):
             self.history.append(p[:2])
         s = self.plant.d.sensordata
         out = dict(phase=self.phase, note=self.note, frame=self.iteration, t=round(self.plant.d.time,2),
+                   sceneVersion=self.version, localized=self.has_localization(), saving=self.saving,
+                   manualMapping=self.manual_mapping and not self.saving,
                    autoSurvey=self.mapping and not self.manual_mapping, surveyPaused=self.survey_paused,
                    gait=self.gait, down=self.down, velocity=s[[0,1,5]].tolist(),
                    pose=p, truth=self.plant.d.qpos.tolist(), odom=self.plant.odom.tolist(),
@@ -405,14 +445,24 @@ class Mission(Trial):
                    uncertainty=math.sqrt(max(self.pose.covariance[0],self.pose.covariance[7])) if self.pose else None)
         if self.map_id:
             out["id"] = self.map_id
-            out["sceneVersion"] = self.version
         if self.terrain:
             z, slope = self.terrain.surface(self.plant.d.qpos[:2])
-            out.update(scene=self.terrain.key,sceneVersion=self.version,ground=z,slope=slope,lidarHeight=HEIGHT/2,
-                       manualMapping=self.manual_mapping and not self.saving)
+            out.update(scene=self.terrain.key,ground=z,slope=slope,lidarHeight=HEIGHT/2)
         emit(**out, **self.dirty)
         self.dirty = {}
         return out
+
+    def finish_survey(self, demo):
+        # Build a complete candidate before touching the compatible working map.
+        # Publish its manifest last so readers can reject interrupted writes.
+        with tempfile.TemporaryDirectory(dir=self.work) as folder:
+            stage = Path(folder)
+            summary = save_map(stage, self.grid)
+            publish_result(stage, "survey.json", dict(summary, scene=self.version, id=revision(stage),
+                           scans=self.iteration-self.first_tick, travel=self.plant.travel-self.first_travel,
+                           draft=not demo))
+            for name in ("room.pgm", "room.yaml", "grid.json", "survey.json"):
+                (stage / name).replace(self.work / name)
 
     def loop(self, children, inbox, demo, survey_frames):
         begin = time.monotonic()
@@ -425,18 +475,24 @@ class Mission(Trial):
                 while not inbox.empty():
                     cmd = inbox.get()
                     if cmd["op"] == "exit":
-                        return False
-                    self.process(cmd)
+                        return
+                    next_mode = self.process(cmd)
+                    if next_mode:
+                        return next_mode
                 if (not self.mapping and time.monotonic()-self.latest_ping > 1.2 and
                         (self.phase in ("starting","running") or self.auto)):
                     self.stop("paused","控制心跳中断")
             drive = ZERO
+            if self.phase in ("manual", "unmapped") or self.manual_mapping:
+                if time.monotonic() > self.manual_until:
+                    self.vel = ZERO
+                drive = self.vel
+                if self.phase == "manual" and drive == ZERO and np.linalg.norm(self.plant.d.qvel) < .005:
+                    self.stop("paused" if self.goal else "ready")
             if self.mapping:
                 if not self.grid and time.monotonic() > self.startup_deadline:
                     raise RuntimeError("SLAM did not publish a map")
-                if self.manual_mapping:
-                    if self.grid and time.monotonic() <= self.manual_until:
-                        drive = self.vel
+                if self.manual_mapping or self.saving:
                     complete = self.saving and np.linalg.norm(self.plant.d.qvel)<.005
                 elif self.survey_paused:
                     # Keep the clock and stationary scans alive without advancing
@@ -444,7 +500,7 @@ class Mission(Trial):
                     surveyed = None
                     complete = False
                 else:
-                    if self.iteration>40 and self.grid:
+                    if self.iteration-self.first_tick>40 and self.grid:
                         self.survey_ticks += 1
                         drive = self.plant.survey(self.survey)
                     if self.survey_ticks > 650:
@@ -454,22 +510,15 @@ class Mission(Trial):
                     surveyed = surveyed or self.iteration
                     if self.iteration>surveyed+18:
                         try:
-                            summary = save_map(self.work,self.grid)
+                            self.finish_survey(demo)
                         except ValueError:
-                            if not self.manual_mapping:
+                            if demo:
                                 raise
                             surveyed, self.saving = None, False
+                            self.survey_paused = not self.manual_mapping
                             self.note = "观测不足，请继续扫描后再保存"
                             continue
-                        publish_result(self.work, "survey.json", dict(summary, scene=self.version,
-                                       id=revision(self.work), scans=self.iteration, travel=self.plant.travel))
-                        return True
-            elif self.phase == "manual":
-                if time.monotonic() > self.manual_until:
-                    self.vel = ZERO
-                drive = self.vel
-                if drive == ZERO and np.linalg.norm(self.plant.d.qvel) < .005:
-                    self.stop("paused" if self.goal else "ready")
+                        return "localization"
             elif self.phase == "running" and self.iteration-self.received < 4:
                 drive = self.vel
             self.advance(drive)
@@ -500,7 +549,7 @@ class Mission(Trial):
                         raise RuntimeError(f"trial failed: {self.phase} {self.note} at {self.position()}")
                     publish_result(self.work,"demo.json",dict(id=revision(self.work), survey=survey_frames,
                                                                frames=recording, sceneVersion=self.version))
-                    return True
+                    return
             if demo and time.monotonic()-begin>90:
                 raise RuntimeError("demo timeout")
 
@@ -513,9 +562,10 @@ def main():
     parser.add_argument("--scene", default="arena")
     parser.add_argument("--version")
     parser.add_argument("--manual-survey", action="store_true")
+    parser.add_argument("--no-prior", action="store_true", help="Start with odometry even when a map exists")
     args = parser.parse_args()
-    if args.manual_survey and (args.demo or args.scene == "arena"):
-        parser.error("Manual survey requires an interactive mine")
+    if args.demo and (args.manual_survey or args.no_prior):
+        parser.error("Demo requires automatic mapping or a compatible prior")
     with isolated_ros():
         run(args)
 
@@ -529,17 +579,30 @@ def run(args):
     inbox = queue.SimpleQueue()
     if not args.demo:
         threading.Thread(target=read_pipe,args=(inbox,),daemon=True).start()
-    try:
-        previous=json.loads((work/"survey.json").read_text())
-        mapped = previous["scene"]==(terrain.version if terrain else SCENE) and previous["id"]==revision(work)
-    except (KeyError, ValueError, OSError):
-        mapped = False
-    survey_frames = []
-    for mapping in ([True, False] if args.rebuild or args.manual_survey or not mapped else [False]):
-        node = Mission(mapping, work, terrain, args.manual_survey)
-        with services(node, work, configure) as children:
-            if not node.loop(children, inbox, args.demo, survey_frames):
-                return
+    if args.manual_survey:
+        mode = "survey"
+    elif args.rebuild:
+        mode = "rebuild"
+    elif not args.no_prior and compatible_map(work, terrain.version if terrain else SCENE):
+        mode = "localization"
+    else:
+        mode = "rebuild" if args.demo else "unmapped"
+
+    # Repeated parallel tunnel walls alias longitudinal scan matches. In the
+    # simulated mines, project scans using the plant's integrated sensor odometry.
+    setup = partial(configure, use_scan_matching=terrain is None)
+
+    # Switch only the ROS services. Interactive sessions keep their MuJoCo
+    # state, measured odometry, clock and trail. Demos use a fresh start pose.
+    plant = None
+    survey_frames, history = [], []
+    while mode:
+        node = Mission(mode, work, terrain, plant)
+        if not args.demo:
+            node.history = history
+            plant = node.plant
+        with services(node, work, setup) as children:
+            mode = node.loop(children, inbox, args.demo, survey_frames)
 
 
 if __name__=="__main__":

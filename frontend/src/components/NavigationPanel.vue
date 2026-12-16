@@ -3,7 +3,7 @@ import {computed,inject,ref,shallowRef,watch} from 'vue'
 import {sameBinding, loadPatrols, savePatrol} from '../services/patrolStore.js'
 
 const props=defineProps({
-  grid:Boolean, binding:Object, points:{type:Array,default:()=>[]}, patrol:Boolean,
+  grid:Boolean, unavailable:Boolean, binding:Object, points:{type:Array,default:()=>[]}, patrol:Boolean,
   locked:Boolean, executing:Boolean, manual:Boolean, review:Boolean, progress:Number, total:Number,
   status:String, active:{type:Number,default:-1}, route:Object
 })
@@ -175,7 +175,8 @@ const manage=()=>bench.open(bench.links.replay.replace('#library','#patrol/'+(pr
     <slot name="caption"/>
     <div v-show="manual" class="navManual"><slot name="manual"/></div>
     <div v-if="$slots.review" v-show="review"><slot name="review"/></div>
-    <div v-show="!manual&&!executing&&!review" class="navSetup">
+    <div v-if="unavailable&&!manual&&!executing&&!review" class="navEmpty"><slot name="empty"/></div>
+    <div v-show="!manual&&!executing&&!review&&!unavailable" class="navSetup">
       <div class="taskModes" role="group" aria-label="导航任务类型">
         <button :id="grid?'single':'singleMode'" :disabled="locked" :aria-pressed="!patrol" @click="emit('mode',false)">单点导航</button>
         <button :id="grid?'patrol':'patrolMode'" :disabled="locked" :aria-pressed="patrol" @click="emit('mode',true)">多点巡检</button>

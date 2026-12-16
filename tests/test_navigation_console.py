@@ -14,7 +14,9 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"web"))
 import resource_store
 from navigation import Console
 from worker_io import launch
-from lab.mission import MissionRunner
+from lab.mission import MissionRunner, navigation_map
+from lab.scenes import INDOOR
+from sensors import scene_maps
 
 
 class NavigationTests(LoopbackCase):
@@ -97,40 +99,44 @@ class NavigationTests(LoopbackCase):
     def test_map_binding_survives_relaunch_but_not_changed_scene_or_grid(self):
         with TemporaryDirectory() as folder:
             work = Path(folder)
-            (work / "room.yaml").write_bytes(b"origin: [0, 0, 0]")
-            (work / "room.pgm").write_bytes(b"cells")
+            (work / "room.yaml").write_bytes(b"image: room.pgm\nresolution: 1\norigin: [0, 0, 0]\n")
+            (work / "room.pgm").write_bytes(b"P5\n2 1\n255\n" + bytes([254, 0]))
 
             def seed(scene):
                 digest = hashlib.sha256((work / "room.yaml").read_bytes()+(work / "room.pgm").read_bytes())
-                data = dict(id=digest.hexdigest(), scene=scene, map={"w": 1})
-                (work / "seed.json").write_text(json.dumps(data))
+                data = dict(id=digest.hexdigest(), scene=scene)
+                (work / "survey.json").write_text(json.dumps(data))
+                (work / "seed.json").write_text(json.dumps(dict(data, localized=True)))
                 return MissionRunner(work).snapshot()
 
             self.assertIsNone(MissionRunner(work).snapshot()["mapId"])
-            offline = seed("a"*64)
+            offline = seed(INDOOR["version"])
             key = offline["mapId"]
             self.assertRegex(key, "[0-9a-f]{64}$")
             self.assertNotEqual(key, offline["id"])
             self.assertEqual(offline["mapFrame"], "map")
+            self.assertFalse(offline["localized"])
+            self.assertTrue(offline["mapSaved"])
             current = MissionRunner(work)
-            current.frame.update(phase="ready", sceneVersion="a"*64)
+            current.frame.update(phase="ready")
             self.assertEqual(current.snapshot()["mapId"], key)
             current.frame.update(phase="mapping")
             self.assertIsNone(current.snapshot()["mapId"])
-            self.assertNotEqual(seed("b"*64)["mapId"], key)
-            (work / "room.pgm").write_bytes(b"changed")
+            self.assertIsNone(seed("b"*64)["mapId"])
+            (work / "room.pgm").write_bytes(b"P5\n2 1\n255\n" + bytes([254, 205]))
             self.assertIsNone(MissionRunner(work).snapshot()["mapFrame"])
-            self.assertNotEqual(seed("a"*64)["mapId"], key)
-            (work / "room.pgm").write_bytes(b"cells")
-            (work / "room.yaml").write_bytes(b"origin: [0, 1, 0]")
-            self.assertNotEqual(seed("a"*64)["mapId"], key)
+            self.assertNotEqual(seed(INDOOR["version"])["mapId"], key)
+            (work / "room.pgm").write_bytes(b"P5\n2 1\n255\n" + bytes([254, 0]))
+            (work / "room.yaml").write_bytes(b"image: room.pgm\nresolution: 1\norigin: [0, 1, 0]\n")
+            self.assertNotEqual(seed(INDOOR["version"])["mapId"], key)
 
     def test_versioned_patrol_and_relocalization_use_current_stopped_instance(self):
         with TemporaryDirectory() as folder:
             runner = MissionRunner(Path(folder))
             runner.worker = Mock()
             runner.run = "same"
-            runner.frame = dict(phase="ready", id="1"*64, sceneVersion="2"*64, speed=0., yaw_rate=0.,
+            runner.frame = dict(phase="ready", id="1"*64, sceneVersion=INDOOR["version"], localized=True,
+                                speed=0., yaw_rate=0.,
                                 map=dict(w=4, h=1, x=0, y=0, res=1, cells="ABj/ZA=="))
             key = runner.snapshot()["mapId"]
             station = dict(x=.5, y=.5, yaw=0)
@@ -146,6 +152,11 @@ class NavigationTests(LoopbackCase):
                 runner.frame["phase"] = phase
                 self.assertEqual(call(op, mapId="3"*64), 409)
                 self.assertEqual(call(op, mapFrame="odom"), 409)
+                self.assertEqual(call(op, mapFrame=None, mapId=None), 409)
+                if op != "relocalize":
+                    runner.frame["localized"] = False
+                    self.assertEqual(call(op), 409)
+                    runner.frame["localized"] = True
             for loops in (0, 9, True, 1.5, "2"):
                 self.assertEqual(call("patrol", loops=loops), 409)
             runner.frame.update(phase="running")
@@ -153,10 +164,12 @@ class NavigationTests(LoopbackCase):
             runner.frame.update(phase="paused", yaw_rate=.1)
             self.assertEqual(call("relocalize"), 409)
             runner.worker.stdin.write.assert_not_called()
-            runner.frame.update(yaw_rate=0.)
+            runner.frame.update(yaw_rate=0., localized=False)
             self.assertEqual(call("relocalize"), 200)
             self.assertEqual(json.loads(runner.worker.stdin.write.call_args.args[0]), {"op": "relocalize"})
             self.assertEqual(runner.snapshot()["mapId"], key)
+            self.assertEqual(call("patrol", loops=8), 409)
+            runner.frame["localized"] = True
             self.assertEqual(call("patrol", loops=8), 200)
             self.assertEqual(json.loads(runner.worker.stdin.write.call_args.args[0])["loops"], 8)
 
@@ -187,13 +200,15 @@ class NavigationTests(LoopbackCase):
 
     def test_patrol_validates_the_entire_route_before_preview(self):
         runner = self.serve(Console(0)).navigation
-        runner.frame = dict(phase="ready", map=dict(w=4, h=1, x=0, y=0, res=1, cells="ABj/ZA=="))
+        runner.frame = dict(phase="ready", id="a"*64, sceneVersion=INDOOR["version"], localized=True,
+                            map=dict(w=4, h=1, x=0, y=0, res=1, cells="ABj/ZA=="))
+        binding = dict(mapId=navigation_map(runner.scene, runner.frame), mapFrame="map")
         runner.run, runner.watch = "current", "old"
         first = dict(x=.5, y=.5, yaw=-90)
         last = dict(x=1.5, y=.5, yaw=180)
 
         def patrol(points, **overrides):
-            data = dict(op="patrol", waypoints=points, run="current", revision=0, sent_ms=time.time()*1000)
+            data = dict(op="patrol", waypoints=points, run="current", revision=0, sent_ms=time.time()*1000, **binding)
             data.update(overrides)
             return data
 
@@ -226,7 +241,7 @@ class NavigationTests(LoopbackCase):
                                                                               "loops": 1})
             runner.frame.update(phase="preview", waypoints=poses, waypoint_index=0, completed=0, route_ids=[1, 2])
             self.assertEqual(self.request("/api/state")["waypoints"], poses)
-            reply = self.request("/api/control", dict(op="go", run="current", revision=1, sent_ms=time.time()*1000))
+            reply = self.request("/api/control", dict(op="go", run="current", revision=1, sent_ms=time.time()*1000, **binding))
             self.assertTrue(reply["watch"])
             self.assertEqual(json.loads(worker.stdin.write.call_args.args[0]), {"op": "go"})
 
@@ -256,24 +271,28 @@ class NavigationTests(LoopbackCase):
     def test_unknown_map_and_stale_run(self):
         with TemporaryDirectory() as folder:
             m = MissionRunner(Path(folder))
-            m.frame = dict(phase="ready",map=dict(w=2,h=1,x=0,y=0,res=1,cells="AP8="))
+            m.frame = dict(phase="ready", localized=True, id="a"*64, sceneVersion=INDOOR["version"],
+                           map=dict(w=2,h=1,x=0,y=0,res=1,cells="AP8="))
+            binding = dict(mapId=navigation_map(m.scene, m.frame), mapFrame="map")
             m.worker = Mock()
             m.run = "new"
             for run,x in (("old",.5),("new",1.5),("new",float("nan"))):
                 with self.assertRaises(ValueError):
-                    m.action(dict(op="plan",run=run,x=x,y=.5,yaw=0))
+                    m.action(dict(op="plan",run=run,x=x,y=.5,yaw=0,**binding))
             m.worker.stdin.write.assert_not_called()
-            m.action(dict(op="plan",run="new",x=.5,y=.5,yaw=90))
+            m.action(dict(op="plan",run="new",x=.5,y=.5,yaw=90,**binding))
             cmd=json.loads(m.worker.stdin.write.call_args.args[0])
             self.assertAlmostEqual(cmd["goal"][2],1.5707963)
 
     def test_stale_commands_and_motion_watchdog(self):
         with TemporaryDirectory() as folder:
             runner=MissionRunner(Path(folder))
-            runner.frame={"phase":"preview"}
+            runner.frame=dict(phase="preview", localized=True, id="a"*64,
+                              map={"w":1}, sceneVersion=INDOOR["version"])
             runner.worker=Mock()
             runner.run="nav"
-            req=dict(run="nav",revision=0,sent_ms=time.time()*1000)
+            req=dict(run="nav",revision=0,sent_ms=time.time()*1000,
+                     mapId=navigation_map(runner.scene, runner.frame),mapFrame="map")
             for op in ("join","handoff","acquire","release","observe"):
                 self.assertEqual(runner.request(dict(req,op=op))[0],409)
             self.assertEqual(runner.request(dict(req,op="go",sent_ms=0))[0],409)
@@ -292,6 +311,140 @@ class NavigationTests(LoopbackCase):
             runner.worker.stdin.write.reset_mock()
             runner.snapshot(data["watch"])
             runner.worker.stdin.write.assert_not_called()
+
+    def test_unmapped_is_stationary_until_drive_or_explicit_survey(self):
+        with TemporaryDirectory() as folder, patch("resource_store.HOME", Path(folder)/"data"):
+            runner = MissionRunner(Path(folder)/"arena")
+            self.assertEqual(runner.maps(), {"scene":"arena", "items":[]})
+            runner.worker = Mock()
+            runner.run = "same"
+            # Simulate queued frames including a previous map and an old fix.
+            runner.frame.update(phase="boot", map={"w":1}, id="a"*64, localized=True, cloud=[[1, 1]])
+            runner.accept(dict(phase="unmapped", speed=0., yaw_rate=0., pose=[2., 1., 0.]))
+            frame = runner.snapshot()
+            self.assertIsNone(frame["mapId"])
+            self.assertFalse(frame["localized"])
+            self.assertFalse({"map", "id", "cloud"} & frame.keys())
+
+            def call(op, **params):
+                return runner.request(dict(op=op, run=runner.run, revision=runner.revision,
+                                           sent_ms=time.time()*1000, **params))[0]
+
+            for op in ("go", "plan", "patrol", "resume", "relocalize", "save_map", "store_map"):
+                self.assertEqual(call(op), 409)
+            runner.worker.stdin.write.assert_not_called()
+            move = dict(vx=.2, vy=0., wz=0., gait="walk", down=False)
+            self.assertEqual(call("drive", **move), 200)
+            runner.frame.update(speed=.2)
+            self.assertEqual(call("drive", **move), 200)
+            self.assertEqual(call("rebuild"), 409)
+            self.assertEqual(call("pause"), 200)
+            runner.frame.update(speed=0.)
+            self.assertEqual(call("survey"), 200)
+            runner.accept(dict(phase="unmapped", note=""))
+            self.assertEqual(runner.snapshot()["phase"], "boot")
+            self.assertEqual(call("drive", **move), 409)
+            runner.accept(dict(phase="unmapped", switchRejected=True, note="正在停车"))
+            self.assertEqual(runner.snapshot()["phase"], "unmapped")
+            self.assertEqual(call("survey"), 200)
+            runner.accept(dict(phase="mapping", manualMapping=True))
+            self.assertEqual(call("save_map"), 409)
+            runner.frame.update(map={"w":1})
+            self.assertEqual(call("save_map"), 200)
+            runner.accept(dict(phase="ready", speed=0., yaw_rate=0.))
+            self.assertEqual(call("rebuild"), 200)
+            runner.accept(dict(phase="mapping", autoSurvey=True, map={"w":1}))
+            self.assertEqual(call("save_map"), 200)
+            runner.frame.update(saving=True)
+            self.assertEqual(call("save_map"), 409)
+            self.assertEqual([json.loads(c.args[0])["op"] for c in runner.worker.stdin.write.call_args_list],
+                             ["drive", "drive", "pause", "survey", "survey", "save_map", "rebuild", "save_map"])
+            self.assertEqual(runner.run, "same")
+
+    def test_scene_map_save_history_without_starting_or_moving_the_base(self):
+        with TemporaryDirectory() as folder, patch.object(scene_maps, "WORK", Path(folder)), \
+                patch.object(resource_store, "HOME", Path(folder)/"resources"):
+            work = Path(folder)/"arena"
+            work.mkdir()
+            runner = self.serve(Console(0)).navigation
+            runner.indoor = work
+            runner.select("arena")
+
+            def write_grid(value):
+                cfg = (b"image: room.pgm\nresolution: 1\norigin: [0,0,0]\n"
+                       b"mode: trinary\nnegate: 0\nfree_thresh: 0.25\n")
+                pgm = b"P5\n2 2\n255\n"+bytes([0, 254, 205, value])
+                raw_id = hashlib.sha256(cfg+pgm).hexdigest()
+                survey = dict(id=raw_id, scene=INDOOR["version"], draft=True)
+                (work/"room.yaml").write_bytes(cfg)
+                (work/"room.pgm").write_bytes(pgm)
+                (work/"survey.json").write_text(json.dumps(survey))
+                runner.load()
+                return self.request("/api/state")["mapId"]
+
+            def command(op, key, expected=200, **args):
+                data = dict(op=op, run=runner.run, revision=runner.revision,
+                            sent_ms=time.time()*1000, mapId=key, mapFrame="map")
+                return self.request("/api/control", {**data, **args}, expected=expected)
+
+            self.assertEqual(self.request("/api/scene-maps")["items"], [])
+            key = write_grid(254)
+            self.assertFalse(self.request("/api/state")["mapSaved"])
+            self.assertEqual(list(scene_maps.records([INDOOR])), [])
+            for bad in (" ", 11, "x"*51, "a\nb"):
+                command("store_map", key, 409, name=bad)
+            command("store_map", "c"*64, 409, name="stale")
+            self.assertEqual(command("store_map", key, name=" 西巷 ")["name"], "西巷")
+            original = (work/"room.pgm").read_bytes()
+            runner.load()
+            self.assertEqual(self.request("/api/state")["mapName"], "西巷")
+            self.assertTrue(self.request("/api/state")["mapSaved"])
+            # The same version is represented only once even when both copies exist.
+            records = list(scene_maps.records([INDOOR], "slam-"+key))
+            self.assertEqual(len(records), 1)
+            meta, preview, files = records[0]
+            self.assertEqual((meta["name"], meta["version"], files["room.pgm"]), ("西巷", key, original))
+            self.assertEqual(preview["pixels"], [127, 254, 0, 254])
+            second = write_grid(0)
+            command("store_map", second, name="东巷")
+            choices = self.request("/api/scene-maps")["items"]
+            self.assertEqual([(m["name"], m["current"]) for m in choices], [("东巷", True), ("西巷", False)])
+            command("load_map", key, 409, mapFrame="odom")
+            command("load_map", "../arena", 409)
+            command("load_map", key)
+            self.assertEqual((work/"room.pgm").read_bytes(), original)
+            loaded = self.request("/api/state")
+            self.assertEqual(loaded["mapId"], key)
+            self.assertFalse(loaded["active"] or loaded["localized"])
+            with patch("lab.mission.launch") as start:
+                start.return_value = launch([sys.executable, "-c", "import sys; sys.stdin.read()"])
+                isolated = MissionRunner(work)
+                try:
+                    isolated.start(False, no_prior=True)
+                    self.assertEqual(start.call_args.args[0][-1], "--no-prior")
+                    self.assertNotIn("--rebuild", start.call_args.args[0])
+                    self.assertNotIn("map", isolated.snapshot())
+                finally:
+                    isolated.close()
+            with patch.object(runner, "worker", Mock()) as proc:
+                runner.accept(dict(phase="unmapped", speed=.2, yaw_rate=0.))
+                command("load_map", second, 409)
+                runner.frame.update(speed=0.)
+                command("load_map", second)
+                self.assertEqual(self.request("/api/state")["phase"], "boot")
+                self.assertEqual(proc.stdin.write.call_count, 1)
+                digest = json.loads((work/"survey.json").read_text())["id"]
+                self.assertEqual(json.loads(proc.stdin.write.call_args.args[0]), dict(op="load_map", id=digest))
+                runner.accept(dict(phase="unmapped", switchRejected=True, note="未停稳"))
+                self.assertEqual(self.request("/api/state")["phase"], "unmapped")
+                command("load_map", second)
+                runner.accept(dict(phase="localizing", id=digest, sceneVersion=INDOOR["version"]))
+                self.assertIsNone(self.request("/api/state")["mapId"])
+            # Only archives tied to the installed physical scene remain selectable.
+            runner.scene = dict(INDOOR, version="f"*64)
+            self.assertEqual(self.request("/api/scene-maps")["items"], [])
+            command("load_map", key, 409)
+            self.assertFalse(next(scene_maps.records([runner.scene], "slam-"+key))[0]["plannable"])
 
     def test_loopback_only(self):
         app = self.serve(Console(0))

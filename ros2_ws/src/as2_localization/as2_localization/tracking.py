@@ -7,10 +7,10 @@ from .as2 import RADIUS, CRUISE, SIDESTEP, STOP_RADIUS, TURN
 from .runtime import LYRICAL
 
 
-def configure(programs, params):
+def configure(programs, params, *, use_scan_matching=True):
     if "slam_toolbox" in params:
         params["slam_toolbox"]["ros__parameters"].update(
-            do_loop_closing=False, use_scan_matching=True, minimum_travel_distance=.07,
+            do_loop_closing=False, use_scan_matching=use_scan_matching, minimum_travel_distance=.07,
             minimum_time_interval=.07, map_update_interval=.4)
         return
     programs.insert(-1, ("nav2_controller", "controller_server"))

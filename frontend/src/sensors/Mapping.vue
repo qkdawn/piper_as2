@@ -5,6 +5,7 @@ import {useRouter} from 'vue-router'
 import {SvgIcon,sensorRequest,mapMode} from '../workspace.js'
 import {positions,previewPoints} from './pcd.js'
 import {renderer} from '../renderers/mapRenderer.js'
+import MapSave from '../components/MapSave.vue'
 import CaptureStage from './CaptureStage.vue'
 import CaptureSource from './CaptureSource.vue'
 import CaptureMotion from './CaptureMotion.vue'
@@ -28,11 +29,12 @@ const motionInUse=ref(false)
 const build=ref(true)
 const resultId=ref('')
 const real=computed(()=>bench.env==='real')
-const cut=ref(false),scaleLabel=ref(''),loading=ref(false),auto=ref(true)
+const cut=ref(false),scaleLabel=ref(''),loading=ref(false)
 const go=path=>router.push({query:router.currentRoute.value.query,hash:'#'+path})
 const request=(url,payload)=>sensorRequest(url,payload,15000,url.startsWith('./maps/cloud')?positions:undefined)
 const fmt=n=>n.toLocaleString('zh-CN')
 const date=s=>new Date(s).toLocaleString('zh-CN',{hour12:false,timeZone:'Asia/Shanghai'})
+const defaultName=()=>'地图 '+date(Date.now()).replaceAll('/','-').replaceAll(':','-')
 const ui=shallowReactive({
   mode:'view',dim:2,job:{phase:'idle'},catalog:[],bags:[],grid:null,hasCloud:false,
   name:'',choice:'',bag:'',resolution:.05,pending:null,error:'',busy:''
@@ -40,7 +42,7 @@ const ui=shallowReactive({
 let view,sequence=0,reading=false,activeKey='',loaded='',timer,visible=false
 const seconds=ref(30),parent=ref('')
 const titles={onboard:'采集设置',view:'地图信息',offline:'建图设置'}
-const labels={running:'建图中',stopping:'结束中',ready:'待保存',saved:'已保存',recorded:'录包已保存',error:'已中断'}
+const labels={running:'建图中',stopping:'结束中',recorded:'录包已保存',error:'已中断'}
 const viewMode=computed(()=>ui.mode==='view')
 const wired=computed(()=>ui.mode==='onboard'&&real.value)
 const own=computed(()=>ui.mode===ui.job.mode&&(ui.mode!=='onboard'||wired.value)&&
@@ -56,7 +58,9 @@ const saved=computed(()=>ui.catalog.find(m=>m.id===ui.choice))
 const candidates=computed(()=>ui.catalog.filter(navigable))
 const pcd=computed(()=>viewMode.value&&(saved.value?.mode==='pcd'||saved.value?.hasGrid===false))
 const dataset=computed(()=>ui.bags.find(b=>b.name===ui.bag))
-const canStart=computed(()=>!ui.busy&&!locked.value&&(ui.mode==='onboard'?real.value&&(!build.value||!auto.value||!!ui.name.trim()):
+const algorithm=computed(()=>dataset.value?.laser?'二维激光射线投票':'PCL ICP · 局部栅格融合')
+const versions=computed(()=>ui.catalog.filter(m=>m.id!=='walk'))
+const canStart=computed(()=>!ui.busy&&!locked.value&&(ui.mode==='onboard'?real.value:
   ui.mode==='offline'&&!!dataset.value&&!dataset.value.mappingReason))
 const fixed=computed(()=>running.value&&ui.mode==='onboard'&&['capture','sync'].includes(ui.job.stage))
 const incoming=computed(()=>running.value&&!ui.job.frames&&ui.job.preview)
@@ -95,7 +99,7 @@ const message=computed(()=>{
   const d=data.value
   const gap=d?.total<d?.original?'雷达时间不连续，选用最长连续段 '+d.total+' 帧。':''
   if(other.value&&!real.value&&ui.job.mode==='onboard'&&!viewMode.value)return '机载建图任务仍在处理中，本机暂时无法启动新任务。'
-  return ui.error||d?.message||(showMap.value?planReason.value:ui.mode==='offline'&&!own.value?dataset.value?.mappingReason:'')||gap
+  return ui.error||d?.message||(viewMode.value?planReason.value:ui.mode==='offline'&&!own.value?dataset.value?.mappingReason:'')||gap
 })
 const stats=computed(()=>{
   const d=data.value,{grid}=ui,rows=[]
@@ -206,7 +210,7 @@ async function tick(){
       ui.resolution=next.resolution
       if(ui.mode==='offline')ui.bag=next.source
       if(next.seconds)seconds.value=next.seconds
-      if(wired.value){auto.value=!!next.auto;build.value=!next.recordOnly}
+      if(wired.value)build.value=!next.recordOnly
       if(next.name&&running.value)ui.name=next.name
     }
     if(completed.value&&next.name)ui.name=next.name
@@ -220,13 +224,15 @@ async function action(op,retry=false){
   const token=++sequence
   try{
     const job=await request('./maps/action',{op,id:ui.job.id,mode:ui.mode,retry,seconds:seconds.value,
-      build:!wired.value||build.value,auto:wired.value&&build.value&&auto.value,
+      build:!wired.value||build.value,
       parent:op==='save'?parent.value:'',dataset:ui.bag,resolution:ui.resolution,name:ui.name.trim()})
     if(token!==sequence)return
     ui.job=job
+    if(op==='start')ui.name=defaultName()
     resultId.value=job.id||''
     updateTime(job)
     if(op==='save'){
+      ui.name=job.name
       ui.catalog=[job,...ui.catalog.filter(m=>m.id!==job.id)]
       parent.value=''
       loaded=''
@@ -268,7 +274,7 @@ async function showPage(hash){
   view.setGrid(null)
   view.dimension(ui.dim)
   if(!viewMode.value&&ui.job.phase==='saved'&&ui.name===ui.job.name)ui.name=''
-  if(!ui.name)ui.name='地图 '+date(Date.now())
+  if(!ui.name)ui.name=defaultName()
   clearInterval(timer)
   try{
     const [maps,records]=await Promise.all([request('./maps/list'),ui.mode==='offline'?request('./library'+(real.value?'':'?simulation=1')):[]])
@@ -305,9 +311,12 @@ async function showPage(hash){
 }
 
 const {mode,dim,job,catalog,bags,grid,hasCloud,name,choice,bag,resolution,error,busy}=toRefs(ui)
-const title=computed(()=>completed.value?'建图完成':titles[ui.mode])
 const ready=computed(()=>own.value&&ui.job.phase==='ready')
-const requests={start:'正在提交',stop:'正在请求停止',save:'正在保存',discard:'正在放弃预览'}
+const title=computed(()=>ready.value||completed.value?'建图完成':titles[ui.mode])
+const versionChoice=computed(()=>versions.value.length>0&&!completed.value&&
+  (wired.value?ready.value:ui.mode==='offline'&&!!dataset.value&&!dataset.value.mappingReason))
+const detailStats=computed(()=>stats.value.length&&(!wired.value||completed.value||ready.value))
+const requests={start:'正在提交',stop:'正在请求停止',discard:'正在放弃预览'}
 const status=computed(()=>requests[ui.busy]|| (viewMode.value?other.value?'建图任务':'':!own.value?'':ui.job.stage==='verify'&&running.value?'校验原包':fixed.value?
   ui.job.stage==='capture'?(ui.job.parts?'录制与同步中':'机载录制中'):'校验同步中':labels[ui.job.phase]||''))
 const hasMap=computed(()=>!!ui.grid||ui.hasCloud)
@@ -377,48 +386,34 @@ onBeforeUnmount(()=>{
   <aside ref="mapSide" id="mapSide">
     <div class="mapSettings">
       <div class="ws-heading"><h2 id="mapTitle" v-text="title"></h2><span id="taskState" role="status" :data-phase="own&&!busy?job.phase:null" v-text="status"></span></div>
-      <div v-if="wired" id="mapOnboard">
-        <CaptureSource wired :locked="motionInUse||!!busy||locked"/>
-        <div class="map-field">
-          <label for="mapSeconds">录制时长</label>
-          <select id="mapSeconds" v-model.number="seconds" :disabled="busy||locked">
-            <option value="15">15 秒</option><option value="30">30 秒</option><option value="60">1 分钟</option><option value="120">2 分钟</option>
-          </select>
-        </div>
-        <label class="map-auto"><input id="buildAfter" v-model="build" :disabled="busy||locked" type="checkbox">同步后生成导航栅格与点云</label>
-      </div>
-      <div id="mapOffline" :hidden="mode!=='offline'">
-        <label for="mapBag">原始录包</label><select id="mapBag" v-model="bag" :title="dataset?.title||bag" :disabled="busy||locked||!bags.length" @change="changeSource">
+      <MapSave v-if="ready||completed" v-model="name" :saved="completed" :busy="busy==='save'" @save="action('save')"/>
+      <CaptureSource v-if="wired&&!ready" wired :compact="completed" :locked="motionInUse||!!busy||locked" v-model:seconds="seconds" v-model:build="build"/>
+      <div id="mapOffline" v-if="mode==='offline'">
+        <label for="mapBag">原始录包</label>
+        <select id="mapBag" v-model="bag" :title="dataset?.title||bag" :disabled="busy||locked||!bags.length" @change="changeSource">
           <option v-if="!bag" value="" disabled>{{ bags.length?'选择录包':'暂无录包' }}</option>
           <option v-for="item in bags" :key="item.name" :value="item.name">{{ item.laser?'仿真激光 · ':item.origin==='real'?'真机 · ':item.origin==='sim'?'仿真录包 · ':'' }}{{ item.title||date(item.created) }}</option>
         </select>
-        <div class="map-pair">
-          <span id="bagInfo" v-if="dataset">{{ dataset.seconds.toFixed(2) }} s · {{ fmt(dataset.count) }}{{ dataset.laser?' 帧':' 条消息' }}</span>
-          <a :href="bench.links.replay">{{ bags.length?'查看数据':'前往数据页导入' }}</a>
+        <div v-if="dataset" id="bagInfo" class="map-pair">{{ dataset.seconds.toFixed(2) }} s · {{ fmt(dataset.count) }}{{ dataset.laser?' 帧':' 条消息' }}</div>
+        <div v-else-if="!bags.length&&!loading" class="map-pair"><a :href="bench.links.replay">前往数据页导入</a></div>
+        <div v-if="dataset&&!dataset.mappingReason" class="map-field">
+          <span>建图算法</span>
+          <span id="mapAlgorithm" :title="dataset.laser?'根据录制的平面位姿和激光重建栅格':'根据连续点云进行配准与局部栅格融合'">{{ algorithm }}</span>
         </div>
       </div>
-      <p v-if="mode==='offline'&&dataset?.laser" class="map-pair" title="按录制的平面位姿和激光重建栅格">单层激光点云 · 平面重建</p>
       <div id="mapSaved" :hidden="!viewMode">
         <label for="mapChoice">已保存的地图</label><select id="mapChoice" :value="choice" @change="go('map/'+$event.target.value)">
           <option v-if="!choice" value="" disabled>选择地图</option>
           <option v-for="item in catalog" :key="item.id" :value="item.id">{{ item.name }}</option>
         </select>
       </div>
-      <div id="mapSetup" v-if="!viewMode&&(!wired||build)">
+      <div id="mapSetup" v-if="!viewMode&&(!wired||build&&!ready)">
         <div class="map-field">
           <label for="mapResolution">栅格分辨率</label>
           <select id="mapResolution" v-model.number="resolution" :disabled="busy||locked"><option value="0.05">5 cm / 格</option><option value="0.1">10 cm / 格</option></select>
         </div>
-        <div class="map-field"><label for="mapName">地图名称</label><input id="mapName" v-model="name" :disabled="busy||other||completed||running&&job.auto" maxlength="50" autocomplete="off" placeholder="输入地图名称"></div>
-        <label v-if="mode==='onboard'&&real" class="map-auto"><input id="mapAuto" v-model="auto" :disabled="busy||locked" type="checkbox">校验通过后自动保存地图</label>
       </div>
-      <div id="mapVersion" :hidden="!ready||!catalog.some(x=>x.id!=='walk')">
-        <label for="mapParent">保存方式</label>
-        <select id="mapParent" v-model="parent"><option value="">新地图</option>
-          <option v-for="m in catalog.filter(x=>x.id!=='walk')" :key="m.id" :value="m.id">新版本 · {{ m.name }}</option>
-        </select>
-      </div>
-      <dl id="mapResults" v-if="originalBag&&(viewMode||job.dataset)">
+      <dl id="mapResults" v-if="originalBag&&viewMode">
         <dt>原始录包</dt>
         <dd><a :href="'#view/'+originalBag" :title="originalBag">查看录包</a></dd>
         <template v-if="viewMode&&grid">
@@ -428,25 +423,33 @@ onBeforeUnmount(()=>{
           <dd><button @click="dimension(2)">{{ canPlan?'查看栅格':'仅预览' }}</button></dd>
         </template>
       </dl>
-      <div id="mapStats" v-if="stats.length&&(!wired||completed||ready)" class="reading-list">
-        <div v-for="[key,label,value] in stats" :key="label"><svg-icon :name="key"></svg-icon>{{ label }}<b>{{ value }}</b></div>
-      </div>
-      <a v-if="data?.parent" :href="'#map/'+data.parent">查看上一版</a>
+      <component :is="viewMode?'div':'details'" v-if="versionChoice||detailStats" class="mapDetails">
+        <summary v-if="!viewMode">{{ completed?'建图详情': '高级设置' }}{{ parent?' · 另存新版本':'' }}</summary>
+        <div v-if="versionChoice" id="mapVersion">
+          <label for="mapParent">保存方式</label>
+          <select id="mapParent" v-model="parent" :disabled="!!busy">
+            <option value="">新地图</option>
+            <option v-for="m in versions" :key="m.id" :value="m.id">新版本 · {{ m.name }}</option>
+          </select>
+        </div>
+        <div id="mapStats" v-if="detailStats" class="reading-list">
+          <div v-for="[key,label,value] in stats" :key="label"><svg-icon :name="key"></svg-icon>{{ label }}<b>{{ value }}</b></div>
+        </div>
+        <a v-if="data?.parent" :href="'#map/'+data.parent">查看上一版</a>
+      </component>
       <div id="mapMessage" v-text="message" role="status"></div>
     </div>
-    <div id="mapActions">
+    <div id="mapActions" v-if="!fixed">
       <button v-if="real&&retryable" id="mapRetry" class="map-primary" :disabled="!canStart" @click="action('start',true)">重试同步</button>
-      <button v-if="mode==='offline'||mode==='onboard'&&real" id="mapStart" :hidden="locked" :disabled="!canStart" @click="action('start')" :class="{'map-primary':!retryable&&!completed}">{{ retryable?'重新录制':wired?'开始录制':completed?'重新建图':'开始建图' }}</button>
-      <button id="mapEnd" :hidden="!running||fixed" :disabled="busy||job.phase==='stopping'" @click="action('stop')">停止处理</button>
-      <button id="mapSave" :hidden="!ready" :disabled="busy||!name.trim()" @click="action('save')" class="map-primary">保存地图</button>
-      <button id="mapDiscard" :hidden="!ready" @click="discard">放弃预览</button>
+      <button v-if="!viewMode&&!locked" id="mapStart" :disabled="!canStart" @click="action('start')" :class="{'map-primary':!retryable&&!completed}">{{ retryable?'重新采集':wired?'开始采集':completed?'重新建图':'开始建图' }}</button>
+      <button v-if="running" id="mapEnd" :disabled="!!busy||job.phase==='stopping'" @click="action('stop')">停止处理</button>
+      <button v-if="ready" id="mapDiscard" :disabled="!!busy" @click="discard">放弃预览</button>
       <button v-if="other&&(real||job.mode==='offline')" id="mapResume" @click="go('map/'+job.mode)">返回建图任务</button>
-      <button id="mapPlan" v-if="showMap&&grid" :disabled="busy||!canPlan" @click="go('map/plan/'+data.id)" class="map-primary">用于导航</button>
+      <button id="mapPlan" v-if="viewMode&&grid" :disabled="busy||!canPlan" @click="go('map/plan/'+data.id)" class="map-primary">用于导航</button>
       <a v-if="wired&&own&&job.dataset&&!locked" :href="bench.links.offline+'/'+job.dataset">{{ completed?'重新建图':'离线建图' }}</a>
-      <a v-if="completed" :href="'#map/'+job.id">查看已存地图</a>
       <a v-if="viewMode" :href="bench.links.replay">管理地图</a>
       <a v-if="pcd" :href="bench.links.offline">离线建图</a>
-      <a id="mapExport" :hidden="!viewMode||!(grid||hasCloud)" :href="exportUrl" v-text="pcd?'下载 '+(saved?.format||'PCD'):'导出地图'" download></a>
+      <a id="mapExport" v-if="viewMode&&(grid||hasCloud)" :href="exportUrl" v-text="pcd?'下载 '+(saved?.format||'PCD'):'导出地图'" download></a>
     </div>
     <CaptureMotion v-if="wired&&!standalone" v-model:in-use="motionInUse" :locked="!!busy||running"/>
   </aside>
@@ -458,7 +461,7 @@ onBeforeUnmount(()=>{
             :aria-current="job.stage===key?'step':null">{{ label }}</li>
       </ol>
       <template v-if="wired&&(!own||fixed||job.phase==='recorded'||retryable)">
-        <template v-if="!own"><span>原始录包 <b>机载 + 本机</b></span><span>预览 <b>FAST-LIO</b></span></template>
+        <span v-if="!own">录制到时自动结束并同步</span>
         <span id="onboardInfo" role="status">{{ captureLabel }}</span>
         <span v-if="own&&job.timing?.cloud">点云最大间隔 <b>{{ job.timing.cloud.max_ms }} ms</b></span>
       </template>

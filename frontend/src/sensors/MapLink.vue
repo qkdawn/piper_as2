@@ -11,6 +11,7 @@ const reason=computed(()=>bag.value?item.mappingReason:item.planReason||
     item.plannable===false?'当前地图不支持路径规划':''))
 function openScene(){
   bench.requestedScene=item.sceneId
+  bench.requestedMapId=item.version
   bench.open(bench.links.lab)
 }
 </script>

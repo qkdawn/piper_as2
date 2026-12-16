@@ -63,7 +63,7 @@ const eligible=computed(()=>chosen.value.filter(canClassify))
 const href=computed(()=>patrolLink(single.value,bench))
 function openPatrol(){
   const b=single.value?.binding
-  if(b?.kind==='scene')bench.requestedScene=b.id
+  if(b?.kind==='scene')Object.assign(bench,{requestedScene:b.id,requestedMapId:b.version})
 }
 function compare(){
   pair.value=pairFor(runs.value,chosen.value)

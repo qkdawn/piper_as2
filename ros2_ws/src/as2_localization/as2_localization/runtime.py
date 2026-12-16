@@ -10,6 +10,25 @@ import yaml
 from .fixture import validate
 
 LYRICAL = os.getenv("ROS_DISTRO") == "lyrical"
+# Native maps encode unknown cells as 205. Their occupancy of 50/255 must
+# remain above Nav2's free threshold even when loading a historical map.
+FREE_THRESHOLD = .196
+
+
+def map_server_yaml(work):
+    path = work / "room.yaml"
+    if not path.exists():
+        raise ValueError("run mapping first")
+    meta = yaml.safe_load(path.read_text(encoding="utf8"))
+    if not isinstance(meta, dict):
+        raise ValueError("invalid map metadata")
+    if (meta.get("image") == "room.pgm" and meta.get("mode") == "trinary"
+            and meta.get("negate") == 0 and meta.get("free_thresh") == .25):
+        # Keep the original YAML, its fingerprint and map-bound tasks intact.
+        path = work / "room-nav2.yaml"
+        meta["free_thresh"] = FREE_THRESHOLD
+        path.write_text(yaml.safe_dump(meta), encoding="utf8")
+    return path
 
 
 def settings(mode, work):
@@ -31,10 +50,8 @@ def settings(mode, work):
                                                 node_names=["slam_toolbox"])
             programs.append(("nav2_lifecycle_manager", "lifecycle_manager"))
     else:
-        if not (work/"room.yaml").exists():
-            raise ValueError("run mapping first")
         configs = dict(
-            map_server=dict(**common, yaml_filename=str(work/"room.yaml"), frame_id="map"),
+            map_server=dict(**common, yaml_filename=str(map_server_yaml(work)), frame_id="map"),
             amcl=dict(**common, global_frame_id="map", odom_frame_id="odom",
                       base_frame_id="base_footprint", scan_topic="/scan",
                       robot_model_type="nav2_amcl::OmniMotionModel", set_initial_pose=False,
@@ -92,8 +109,12 @@ def isolated_ros():
 def services(node, work, configure=None):
     """Keep ROS services inside the lifetime of their owning simulation node."""
     try:
-        with _processes(node.mode, work, configure) as children:
-            yield children
+        if node.mode == "unmapped":
+            # Only the plant and measured sensors run until an explicit survey or map selection.
+            yield ()
+        else:
+            with _processes(node.mode, work, configure) as children:
+                yield children
     finally:
         node.destroy_node()
 

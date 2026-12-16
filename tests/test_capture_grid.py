@@ -1,17 +1,20 @@
 """Isolated capture results. No AS2, SSH, or writes to user maps."""
 from hashlib import sha256
+from io import BytesIO
 import json
 from pathlib import Path
 import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
+from zipfile import ZipFile
 
 from tests.as2_fixture import require_dds
 
 ROOT = require_dds()
 sys.path.insert(0, str(ROOT / "web"))
 from as2_slam import CaptureGrid
+from sensors.assets import catalog, export_files
 from sensors.map_jobs import Maps, plan_reason
 from tests.test_sensor_mapping import BAG, room, UP
 
@@ -39,6 +42,7 @@ class CaptureTest(unittest.TestCase):
         self.cloud = self.maps.folder / (KEY + ".pcd")
         self.cloud.write_bytes(PCD)
         self.patch("resource_store.HOME", root)
+        self.patch("resource_store.BASE", root)
         self.remote = self.patch("sensors.onboard_capture.remote", side_effect=AssertionError("unexpected SSH"))
 
     def patch(self, *args, **kwargs):
@@ -60,6 +64,29 @@ class CaptureTest(unittest.TestCase):
         self.assertEqual(self.cloud.read_bytes(), PCD)
         return self.maps.status()
 
+    def test_named_cloud_is_still_the_original_readonly_capture(self):
+        data = dict(op="save_capture", id=KEY, source=KEY, name="  工作区  ")
+        for bad in (dict(id="walk"), dict(source="other"), dict(name="  "), dict(name="x" * 51)):
+            with self.assertRaises(ValueError):
+                self.maps.action(dict(data, **bad))
+        self.assertEqual(self.maps.action(data), dict(id=KEY, name="工作区", named=True))
+        self.maps.action(data)
+        with self.assertRaisesRegex(ValueError, "已保存"):
+            self.maps.action(dict(data, name="冲突"))
+        path, item = catalog(self.maps)[KEY]
+        self.assertTrue(item["readonly"])
+        self.assertEqual((path, item["name"], path.read_bytes()), (self.cloud, "工作区", PCD))
+        buf = BytesIO()
+        with ZipFile(buf, "w") as archive:
+            export_files(archive, path, item, "capture/", "raw", lambda n: None)
+        with ZipFile(buf) as archive:
+            self.assertEqual(archive.read("capture/" + self.cloud.name), PCD)
+        saved = next(m for m in Maps(None, self.maps.folder).catalog() if m["id"] == KEY)
+        self.assertTrue(saved["named"])
+        self.assertEqual(saved["name"], item["name"])
+        self.assertEqual(list(self.maps.folder.iterdir()), [self.cloud])
+        self.remote.assert_not_called()
+
     def test_wireless_uses_only_this_capture_and_is_idempotent(self):
         self.record("record-ffffffffffff")
         with self.assertRaisesRegex(ValueError, "同次"):
@@ -73,8 +100,25 @@ class CaptureTest(unittest.TestCase):
         self.assertEqual(saved["phase"], "saved")
         self.assertEqual(saved["pcd"], KEY)
         self.assertEqual(saved["source"], BAG)
-        self.assertTrue(self.maps.grid(saved["id"])["track"])
+        before = self.maps.grid(saved["id"])
+        self.assertTrue(before["track"])
         self.assertTrue(self.maps.cloud(saved["id"]))
+        name = dict(op="save_capture", id=saved["id"], source=KEY, name="南区")
+        with self.assertRaisesRegex(ValueError, "已变化"):
+            self.maps.action(dict(name, source="pcd-" + "a"*64))
+        folder = self.maps.directory(saved["id"])
+        originals = {f.name: f.read_bytes() for f in folder.iterdir()}
+        self.maps.action(name)
+        self.assertEqual(self.maps.status()["name"], "南区")
+        buf = BytesIO()
+        self.maps.export(saved["id"], buf)
+        with ZipFile(buf) as archive:
+            self.assertEqual({n: archive.read(n) for n in archive.namelist()}, originals)
+        named = {m["id"]: m for m in self.maps.catalog()}
+        self.assertEqual(named[saved["id"]]["name"], "南区")
+        self.assertFalse(named[KEY]["named"])
+        self.assertEqual(before, self.maps.grid(saved["id"]))
+        self.assertEqual(self.cloud.read_bytes(), PCD)
         reopened = Maps(None, self.maps.folder)
         again = reopened.derive("record-ffffffffffff", KEY)
         self.assertEqual(again["id"], saved["id"])

@@ -91,6 +91,6 @@ if __name__ == "__main__":
         raise RuntimeError("Requires the isolated Lyrical experiment")
     with isolated_ros():
         prepare_fixture()
-        mission = Mission(False, WORK)
+        mission = Mission("localization", WORK)
         with services(mission, WORK, configure) as processes:
             check(mission, processes)

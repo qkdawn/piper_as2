@@ -3,11 +3,16 @@
 import hashlib
 import json
 import re
+import sys
 from functools import lru_cache
 from runtime_config import ROOT
 
+# Use the same MJCF digest as the simulator without importing ROS or MuJoCo.
+sys.path.insert(0, str(ROOT / "ros2_ws/src/as2_localization"))
+from as2_localization.arena_scene import SCENE, WALLS
+
 BUILT = ROOT / ".cache/sim-scenes/built"
-INDOOR = dict(id="arena", name="室内实验场")
+INDOOR = dict(id="arena", name="室内实验场", version=SCENE)
 ASSETS = {"world.glb": "model/gltf-binary", "height.bin": "application/octet-stream"}
 
 
