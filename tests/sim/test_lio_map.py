@@ -1,0 +1,40 @@
+"""Map integrity and visibility, using only timed observation coordinates."""
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]/"ros2_ws/src/as2_localization"))
+from as2_localization.lio_map import Survey, save_cloud, load_cloud, TAG, PCD, RESOLUTION
+from as2_localization.as2 import HEIGHT
+
+
+class CloudMaps(unittest.TestCase):
+    def test_visible_space_stops_at_first_hit(self):
+        survey = Survey()
+        xyz = np.array([[2., 0, .1], [3., 0, .1], [1., 0, -HEIGHT/2]], np.float32)
+        self.assertTrue(survey.add([0., 0., 0.], xyz, HEIGHT/2))
+        self.assertFalse(survey.add([0., 0., 0.], xyz, HEIGHT/2))
+        x, y = -survey.origin
+        row = survey.pixels()[y, x:]
+        self.assertEqual(row[round(1/RESOLUTION)], 0)
+        self.assertEqual(row[round(2/RESOLUTION)], 100)
+        self.assertEqual(row[round(3/RESOLUTION)], -1)
+        survey.add([15., -12., np.pi/2], xyz, HEIGHT/2)
+        x, y = -survey.origin
+        self.assertEqual(survey.pixels()[y, x+40], 100)
+        self.assertEqual(survey.pixels()[y-200, x+300], 100)
+        self.assertEqual(len(survey.cloud()), 6)
+
+    def test_binary_cloud_is_bound_to_nav2_map(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            xyz = np.random.default_rng(1).normal(size=(256, 3)).astype(np.float32)
+            digest = save_cloud(root, xyz)
+            (root/"room.yaml").write_text(TAG+digest+"\nimage: room.pgm\n")
+            np.testing.assert_array_equal(load_cloud(root), xyz)
+            (root/PCD).write_bytes((root/PCD).read_bytes()[:-1])
+            with self.assertRaisesRegex(ValueError, "fingerprint"):
+                load_cloud(root)

@@ -54,18 +54,22 @@ def survey(course, via=None):
             if self.survey_paused:
                 raise RuntimeError("SLAM survey blocked before map completion")
 
-    key = course.version
+    from as2_localization.arena_scene import SCENE
+    version = course.version if course is not None else SCENE
+    key = version
+    if os.getenv("AS2_MAPPING") == "fastlio":
+        key += "-fastlio128"
     if via:
         key += "-" + hashlib.sha256(json.dumps(via).encode()).hexdigest()[:16]
     folder = Path.cwd()/"courses"/key
     folder.mkdir(parents=True, exist_ok=True)
-    if not compatible_map(folder, course.version):
+    if not compatible_map(folder, version):
         node = BatchSurvey("rebuild", folder, course)
         if via:
             node.survey = [*via, *via[-2::-1], (0., 0.)]
         with services(node, folder, partial(configure, use_scan_matching=False)) as children, open(os.devnull, "w") as sink:
             with redirect_stdout(sink):
                 node.loop(children, None, True, [])
-    if not compatible_map(folder, course.version, revision(folder)):
+    if not compatible_map(folder, version, revision(folder)):
         raise RuntimeError("Incomplete course survey")
     return folder

@@ -163,6 +163,9 @@ def _processes(node, work, configure):
     programs, config = settings(mode, work)
     if configure:
         configure(programs, config)
+    if getattr(node, "lio", None) is not None:
+        from .lio_bridge import configure_lio
+        configure_lio(programs, config)
     controller_env = timing_environment(node, config)
     params = work / (mode+".yaml")
     params.write_text(yaml.safe_dump(config), encoding="utf8")
@@ -172,10 +175,15 @@ def _processes(node, work, configure):
             binary = Path(os.environ["CONDA_PREFIX"]) / "lib" / package / exe
             with (work/(exe+".log")).open("w") as log:
                 debug = ["--log-level", "amcl:=debug"] if exe == "amcl" and os.getenv("AS2_DEBUG") else []
+                env = controller_env if exe == "controller_server" else None
+                if exe == "fastlio_mapping":
+                    env = dict(os.environ, AS2_REPLAY_ONLY="1")
                 child = subprocess.Popen([str(binary), "--ros-args", "--params-file", str(params), *args, *debug],
                                          stdout=log, stderr=subprocess.STDOUT,
-                                         env=controller_env if exe == "controller_server" else None)
+                                         env=env)
                 children.append(child)
+                if exe == "fastlio_mapping" and node.mode == "localization":
+                    node.lio.initialize(child)
         yield children
     finally:
         # Stop publishing before the monitor destroys its lifecycle publishers.

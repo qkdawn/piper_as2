@@ -1,0 +1,95 @@
+"""Build linked PCD + Nav2 layers from registered observations only."""
+import hashlib
+from math import cos, sin
+
+import numpy as np
+
+RESOLUTION = .05
+PCD = "fastlio.pcd"
+TAG = "# fastlio.pcd sha256="
+HEADER = ("VERSION 0.7\nFIELDS x y z\nSIZE 4 4 4\nTYPE F F F\nCOUNT 1 1 1\nWIDTH {n}\n"
+          "HEIGHT 1\nVIEWPOINT 0 0 0 1 0 0 0\nPOINTS {n}\nDATA binary\n")
+
+
+def save_cloud(work, xyz):
+    points = np.asarray(xyz, dtype="<f4")
+    if points.ndim != 2 or points.shape[1] != 3 or not np.isfinite(points).all() or len(points) < 100:
+        raise ValueError("Insufficient registered points")
+    raw = HEADER.format(n=len(points)).encode()+points.tobytes()
+    (work/PCD).write_bytes(raw)
+    return hashlib.sha256(raw).hexdigest()
+
+
+def load_cloud(work):
+    config = (work/"room.yaml").read_text()
+    path = work/PCD
+    if path.is_symlink() or path.stat().st_size > 128*1024**2:
+        raise ValueError("Invalid cloud artifact")
+    raw = path.read_bytes()
+    if not config.startswith(TAG+hashlib.sha256(raw).hexdigest()+"\n"):
+        raise ValueError("Cloud map fingerprint mismatch")
+    head, sep, body = raw.partition(b"DATA binary\n")
+    if head+sep != HEADER.format(n=len(body)//12).encode() or len(body) < 1200:
+        raise ValueError("Unsupported PCD layout")
+    xyz = np.frombuffer(body, "<f4").reshape(-1, 3)
+    if not np.isfinite(xyz).all():
+        raise ValueError("Nonfinite PCD")
+    return xyz
+
+
+def transform_points(xyz, pose):
+    x, y, a = pose
+    out = xyz.copy()
+    out[:, :2] = xyz[:, :2] @ np.array([[cos(a), sin(a)], [-sin(a), cos(a)]]) + (x, y)
+    return out
+
+
+class Survey:
+    """Voxelize registered keyframes and trace observed free space at grid resolution."""
+    def __init__(self):
+        self.cells = np.zeros((256, 256), np.int16)
+        self.origin = np.array([-128, -128])
+        self.frames = []
+        self.last = None
+
+    def add(self, pose, body, height):
+        if self.last is not None:
+            dx, dy, da = np.subtract(pose, self.last)
+            if np.hypot(dx, dy) < .08 and abs(da) < .12:
+                return False
+        self.last = tuple(pose)
+        self.frames.append(transform_points(body, pose))
+        # Use actual endpoints, not bin centres, to avoid lateral range quantization.
+        points = body[(body[:, 2] > .065-height) & (body[:, 2] < .62-height)]
+        if not len(points):
+            return False
+        angles = np.round(np.arctan2(points[:, 1], points[:, 0])*360/np.pi).astype(int)
+        order = np.argsort(np.linalg.norm(points[:, :2], axis=1))
+        _, ix = np.unique(angles[order], return_index=True)
+        end = transform_points(points[order[ix]], pose)[:, :2]/RESOLUTION
+        start = np.array(pose[:2])/RESOLUTION
+        delta = end-start
+        steps = np.ceil(np.linalg.norm(delta, axis=1)*1.5).astype(int)
+        ticks = np.arange(steps.max())
+        ray, k = np.where(ticks < steps[:, None]-1)
+        free = np.floor(start + delta[ray]*(k/steps[ray])[:, None]).astype(int)
+        hit = np.floor(end).astype(int)
+        points = np.vstack((free, hit))
+        before = np.maximum(0, self.origin-points.min(axis=0)+8)
+        after = np.maximum(0, points.max(axis=0)-self.origin+9-self.cells.shape[::-1])
+        if np.any(before) or np.any(after):
+            padding = np.ceil(np.array([before, after]).T[::-1]/128).astype(int)*128
+            self.cells = np.pad(self.cells, padding)
+            self.origin -= padding[::-1, 0]
+        for samples, weight in ((free, -1), (hit, 4)):
+            x, y = (samples-self.origin).T
+            self.cells[y, x] = np.clip(self.cells[y, x]+weight, -8, 12)
+        return True
+
+    def pixels(self):
+        return np.where(self.cells > 0, 100, np.where(self.cells < 0, 0, -1)).astype(np.int8)
+
+    def cloud(self):
+        points = np.vstack(self.frames)
+        keys = np.floor(points/.065).astype("<i4").view("V12").ravel()
+        return points[np.unique(keys, return_index=True)[1]]

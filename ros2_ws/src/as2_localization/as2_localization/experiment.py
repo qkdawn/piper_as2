@@ -38,7 +38,7 @@ def publish_result(work, name, data):
     tmp.replace(work / name)
 
 
-def save_map(work, msg):
+def save_map(work, msg, *, cloud_sha=None):
     info = msg.info
     raster = np.array(msg.data).reshape(info.height, info.width)[::-1]
     cells = np.where(raster >= 65, 0, np.where((raster >= 0) & (raster <= 25), 254, 205))
@@ -51,15 +51,19 @@ def save_map(work, msg):
     q = info.origin.orientation
     meta = dict(image=name, resolution=info.resolution, origin=[p.x, p.y, 2*math.atan2(q.z, q.w)],
                 negate=0, occupied_thresh=.65, free_thresh=FREE_THRESHOLD, mode="trinary")
-    (work/"room.yaml").write_text(yaml.safe_dump(meta), encoding="utf8")
-    publish_result(work, "grid.json", dict(id=revision(work), source="slam_toolbox", simulation=True,
+    header = ""
+    if cloud_sha:
+        from .lio_map import TAG
+        header = TAG+cloud_sha+"\n"
+    (work/"room.yaml").write_text(header+yaml.safe_dump(meta), encoding="utf8")
+    publish_result(work, "grid.json", dict(id=revision(work), source="FAST-LIO2" if cloud_sha else "slam_toolbox", simulation=True,
                    origin=meta["origin"], resolution=info.resolution, width=info.width, height=info.height,
                    pixels=base64.b64encode(cells.astype(np.uint8).tobytes()).decode("ascii")))
     return dict(width=info.width, height=info.height, occupied=int((cells==0).sum()))
 
 
 class Trial(Node):
-    def __init__(self, mode, goal, frames=None):
+    def __init__(self, mode, goal, frames=None, *, external_localization=False):
         super().__init__("offline_adapter")
         self.goal = goal
         self.mode = mode
@@ -87,8 +91,9 @@ class Trial(Node):
             self.create_subscription(OccupancyGrid, "/map", self.map_update, qos)
             self.create_subscription(TFMessage, "/tf", self.tf_update, 100)
         if mode == "localization":
-            self.initial = self.create_publisher(PoseWithCovarianceStamped, "/initialpose", 10)
-            self.create_subscription(PoseWithCovarianceStamped, "/amcl_pose", self.localized, 10)
+            if not external_localization:
+                self.initial = self.create_publisher(PoseWithCovarianceStamped, "/initialpose", 10)
+                self.create_subscription(PoseWithCovarianceStamped, "/amcl_pose", self.localized, 10)
             self.planner = ActionClient(self, ComputePathToPose, "/compute_path_to_pose")
 
     def localized(self, msg):
@@ -114,7 +119,7 @@ class Trial(Node):
         if self.last_scan is not None:
             self.scan_pub.publish(self.last_scan)
         self.last_scan = laser
-        if self.mode == "localization" and not self.seeded and self.grid and self.initial.get_subscription_count():
+        if self.mode == "localization" and not getattr(self, "lio", None) and not self.seeded and self.grid and self.initial.get_subscription_count():
             seed = PoseWithCovarianceStamped()
             seed.header.frame_id = "map"
             seed.header.stamp = stamp

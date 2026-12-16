@@ -4,6 +4,7 @@ import base64
 from functools import partial
 import json
 import math
+import os
 from pathlib import Path
 import queue
 import tempfile
@@ -80,11 +81,32 @@ def read_pipe(inbox):
 
 class Mission(Trial):
     def __init__(self, mode, work, terrain=None, plant=None, sport=None):
-        super().__init__("mapping" if mode in ("survey", "rebuild") else mode, None, frames=[None])
+        use_lio = False
+        if LYRICAL and mode in ("survey", "rebuild"):
+            backend = os.getenv("AS2_MAPPING", "fastlio")
+            if backend not in ("fastlio", "legacy"):
+                raise ValueError("Unknown AS2_MAPPING backend")
+            use_lio = backend == "fastlio"
+        elif mode == "localization":
+            from .lio_map import TAG
+            use_lio = (work/"room.yaml").read_text().startswith(TAG)
+            meta = json.loads((work/"survey.json").read_text())
+            if (use_lio != (meta.get("algorithm") == "FAST-LIO2")
+                    or use_lio != (work/"fastlio.pcd").is_file() or (use_lio and not LYRICAL)):
+                raise ValueError("Inconsistent or unsupported cloud map")
+        super().__init__("mapping" if mode in ("survey", "rebuild") else mode, None,
+                         frames=[None], external_localization=use_lio)
         self.work = work
         self.plant = plant if plant is not None else Arena(terrain)
         self.terrain = terrain
-        self.seed_pose = tuple(map(float, self.plant.odom))
+        self.lio = None
+        if use_lio:
+            from .lio_bridge import FastLio
+            self.plant.enable_lidar3d()
+            self.lio = FastLio(self)
+        else:
+            self.plant.lidar3d = None
+        self.seed_pose = None if self.lio else tuple(map(float, self.plant.odom))
         self.reseed_at = None
         self.version = terrain.version if terrain else SCENE
         self.map_id = revision(work) if self.mode == "localization" else None
@@ -132,7 +154,8 @@ class Mission(Trial):
                 self.tracker = ActionClient(self, FollowPath, "/follow_path")
                 self.create_subscription(RosPath, "/lookahead_collision_arc", self.arc, 5)
             self.create_subscription(TwistStamped if LYRICAL else Twist, "/cmd_vel", self.command, 10)
-            self.create_subscription(ParticleCloud, "/particle_cloud", self.cloud, qos_profile_sensor_data)
+            if not self.lio:
+                self.create_subscription(ParticleCloud, "/particle_cloud", self.cloud, qos_profile_sensor_data)
             for key in ("global", "local"):
                 self.create_subscription(OccupancyGrid, f"/{key}_costmap/costmap",
                                          lambda g, k=key:self.layer(k, g), 2)
@@ -156,7 +179,7 @@ class Mission(Trial):
     def tf_update(self, msg):
         super().tf_update(msg)
         for t in msg.transforms:
-            if (t.header.frame_id, t.child_frame_id) == ("map", "odom"):
+            if not self.lio and (t.header.frame_id, t.child_frame_id) == ("map", "odom"):
                 p = t.transform.translation
                 self.tf_pose = [p.x, p.y, yaw(t.transform.rotation)]
 
@@ -185,7 +208,7 @@ class Mission(Trial):
             self.received = self.iteration
 
     def position(self):
-        x, y, a = self.plant.odom
+        x, y, a = self.lio.odom if self.lio else self.plant.odom
         h = self.tf_pose or ZERO
         return [*transform(h, x, y), a+h[2]]
 
@@ -209,9 +232,30 @@ class Mission(Trial):
             raise RuntimeError("simulation contact, reset required")
         self.iteration += 1
         stamp = Time(nanoseconds=(10+self.iteration)*100_000_000).to_msg()
-        self.clock_pub.publish(Clock(clock=stamp))
-        self.rays = a.scan()
         s = a.d.sensordata
+        self.stamp = stamp
+        if self.lio:
+            frame = self.lio.tick(a.lidar3d, stamp, BINS)
+            if frame is None:
+                self.rays = np.full(BINS, 15.)
+                return
+            # Advance Nav2 to the actual end of the deskewed scan. Advancing
+            # ahead of TF blocks Collision Monitor on a future lookup.
+            stamp = Time(nanoseconds=self.lio.last).to_msg()
+            self.frames[0] = frame
+            self.rays = np.minimum(frame[2]["ranges"], 15.)
+        else:
+            self.legacy_sensors(stamp, s)
+        self.clock_pub.publish(Clock(clock=stamp))
+        self.stamp = stamp
+        if self.evaluation and self.phase not in ("arrived", "blocked"):
+            self.evaluation.sample(a.d.time, s[[0, 1, 5]].tolist(), self.position(),
+                                   self.path_xy if self.phase == "running" else None, self.rays, RADIUS)
+        self.publish(0, stamp)
+
+    def legacy_sensors(self, stamp, s):
+        a = self.plant
+        self.rays = a.scan()
         imu = Imu()
         imu.header.stamp, imu.header.frame_id = stamp, "base_footprint"
         imu.orientation_covariance[0] = -1.
@@ -220,12 +264,7 @@ class Mission(Trial):
         self.imu.publish(imu)
         scan = dict(angle_min=-math.pi, angle_max=math.pi-2*math.pi/BINS, angle_increment=2*math.pi/BINS,
                     range_min=.08, range_max=15., ranges=self.rays)
-        if self.evaluation and self.phase not in ("arrived", "blocked"):
-            self.evaluation.sample(a.d.time, s[[0, 1, 5]].tolist(), self.position(),
-                                   self.path_xy if self.phase == "running" else None, self.rays, RADIUS)
         self.frames[0] = (planar(*a.odom), s[[0, 1, 5]], scan)
-        self.publish(0, stamp)
-        self.stamp = stamp
 
     def stop(self, phase, note=""):
         self.phase, self.note = phase, note
@@ -283,7 +322,10 @@ class Mission(Trial):
         self.stop("localizing", "正在重新定位")
         # The map and integrated odometry share their spawn pose.
         # Re-seed AMCL here, without resetting the plant or using ground truth.
-        self.seed_pose = tuple(map(float, self.plant.odom))
+        if self.lio:
+            self.lio.correction = None
+        else:
+            self.seed_pose = tuple(map(float, self.plant.odom))
         self.seeded = False
         self.pose = self.tf_pose = self.last_scan = None
         self.path_xy, self.particles = [], []
@@ -297,7 +339,8 @@ class Mission(Trial):
     def has_localization(self):
         return (self.mode == "localization" and self.phase != "localizing" and self.reseed_at is None
                 and self.grid is not None and self.tf_pose is not None and self.pose is not None
-                and all(0 <= self.pose.covariance[i] < .12 for i in (0, 7, 35)))
+                and (self.lio.correction is not None if self.lio else
+                       all(0 <= self.pose.covariance[i] < .12 for i in (0, 7, 35))))
 
     def process(self, cmd):
         op = cmd["op"]
@@ -402,7 +445,7 @@ class Mission(Trial):
                 self.reseed_at = None
             elif time.monotonic() > self.startup_deadline:
                 if self.reseed_at is None:
-                    raise RuntimeError(f"localization failed: map={self.map_count} amcl={self.pose_count} costs={self.costs}")
+                    raise RuntimeError(f"localization failed: map={self.map_count} matches={self.pose_count} costs={self.costs}")
                 self.stop("blocked", "未收到新的定位结果，请重新定位")
         elif self.phase == "planning":
             if self.iteration > self.phase_at+100:
@@ -475,11 +518,13 @@ class Mission(Trial):
                    autoSurvey=self.mapping and not self.manual_mapping, surveyPaused=self.survey_paused,
                    gait=self.sport.GAITS[self.sport.gait], sport=self.sport.state(self.down),
                    down=self.down, velocity=s[[0,1,5]].tolist(),
-                   pose=p, truth=self.plant.d.qpos.tolist(), odom=self.plant.odom.tolist(),
+                   pose=p, truth=self.plant.d.qpos.tolist(), odom=list(self.lio.odom) if self.lio else self.plant.odom.tolist(),
+                   localization=("FAST-LIO2 + ICP" if self.lio else "SLAM Toolbox" if self.mapping
+                                 else "AMCL" if self.mode == "localization" else ""),
                    speed=math.hypot(*s[:2]), yaw_rate=s[5], acceleration=s[6:9].tolist(),
                    scan=np.round(self.rays,3).tolist(), travel=self.plant.travel, tf=self.tf_pose,
                    path=self.path_xy, arc=self.local_xy, candidates=self.candidates, trail=self.history[-600:], cloud=self.particles,
-                   crate=self.plant.crate, amcl=self.pose_count, maps=self.map_count, replans=self.replans,
+                   crate=self.plant.crate, amcl=0 if self.lio else self.pose_count, registrations=self.lio.matches if self.lio else 0, maps=self.map_count, replans=self.replans,
                    contacts=self.plant.contacts, goal=self.goal, cmd=self.vel, walls=[] if self.terrain else WALLS, radius=RADIUS,
                    body=dict(length=LENGTH, width=WIDTH, height=HEIGHT, mass=MASS, speed_max=SPEED_MAX),
                    auto_yaw=self.auto_yaw, stopZone=STOP_RADIUS if self.navigator else None,
@@ -487,7 +532,7 @@ class Mission(Trial):
                    waypoints=self.waypoints, loop=self.loop_number, loops=self.loops, route_ids=self.route_ids,
                    completed=(self.loop_number-1)*len(self.waypoints)+self.completed,
                    waypoint_index=min(self.completed, len(self.waypoints)-1) if self.waypoints else 0,
-                   uncertainty=math.sqrt(max(self.pose.covariance[0],self.pose.covariance[7])) if self.pose else None)
+                   uncertainty=math.sqrt(max(self.pose.covariance[0],self.pose.covariance[7])) if self.pose and not self.lio else None)
         out.update(self.evaluation.report(p, self.goal, self.plant.contacts) if self.evaluation else
                    dict(evaluation=None, commandCount=0, commands=[]))
         if out["evaluation"] and self.auto_yaw and self.auto_yaw[min(self.completed, len(self.auto_yaw)-1)]:
@@ -506,11 +551,25 @@ class Mission(Trial):
         # Publish its manifest last so readers can reject interrupted writes.
         with tempfile.TemporaryDirectory(dir=self.work) as folder:
             stage = Path(folder)
-            summary = save_map(stage, self.grid)
+            sha = None
+            extra = []
+            if self.lio:
+                from .lio_map import save_cloud, PCD
+                xyz = self.lio.map.cloud()
+                sha = save_cloud(stage, xyz)
+                extra.append(PCD)
+            summary = save_map(stage, self.grid, cloud_sha=sha)
+            if self.lio:
+                summary.update(algorithm="FAST-LIO2", points=len(xyz), odometryFrames=self.lio.iteration)
             publish_result(stage, "survey.json", dict(summary, scene=self.version, id=revision(stage),
                            scans=self.iteration-self.first_tick, travel=self.plant.travel-self.first_travel,
                            draft=not demo))
-            for name in ("room.pgm", "room.yaml", "grid.json", "survey.json"):
+            if not self.lio and (self.work/"fastlio.pcd").exists():
+                # The interactive supervisor archives the active version first.
+                # Direct runs keep the original cloud for recovery as well.
+                previous = revision(self.work)
+                (self.work/"fastlio.pcd").replace(self.work/f"{previous}.pcd")
+            for name in (*extra, "room.pgm", "room.yaml", "grid.json", "survey.json"):
                 (stage / name).replace(self.work / name)
 
     def loop(self, children, inbox, demo, survey_frames):
@@ -551,7 +610,7 @@ class Mission(Trial):
                 else:
                     if self.iteration-self.first_tick>40 and self.grid:
                         self.survey_ticks += 1
-                        drive = self.plant.survey(self.survey)
+                        drive = self.plant.survey(self.survey, self.lio.odom if self.lio else None)
                     if self.survey_ticks > 650:
                         raise RuntimeError("survey timeout")
                     complete = not self.survey

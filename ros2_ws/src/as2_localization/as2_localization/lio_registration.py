@@ -51,9 +51,11 @@ class Locator:
         # Linear correlation in x/y with three height bands. Pad by the full
         # scan diameter so even partial matches at map boundaries cannot wrap.
         cell = .24
-        origin = self.points[:, :2].min(axis=0)
+        # Quantize both operands on the same lattice. A fractional shift of
+        # the map alone biases the correlation along repeated tunnel walls.
+        origin = np.floor(self.points[:, :2].min(axis=0)/cell)*cell
         radius = int(np.ceil(np.linalg.norm(scan[:, :2], axis=1).max()/cell))+1
-        span = np.ceil(np.ptp(self.points[:, :2], axis=0)/cell) + 2*radius + 1
+        span = np.ceil((self.points[:, :2].max(axis=0)-origin)/cell) + 2*radius + 1
         if span.max() > 1024 or span.prod() > 200000:
             return
         shape = tuple(span.astype(int))
@@ -131,10 +133,18 @@ class Locator:
         _, axes = np.linalg.eigh(np.cov(scan[:, :2].T))
         rotation = _rotation(best[2])
         shift = .32 * axes[:, -1] @ rotation
+        # Angular sampling overrepresents nearby, repetitive walls. Approximate
+        # the area per beam with range squared for both sides of the test.
+        weights = np.square(scan[:, :2]).sum(axis=1)
+        if not weights.any():
+            return None
         probe = scan.copy()
+        probe[:, :2] = scan[:, :2] @ rotation + best[:2]
+        _, residual = self._nearest(probe)
+        baseline = np.average(np.maximum(0, 1-residual/.16**2), weights=weights)
         for delta in (shift, -shift):
             probe[:, :2] = scan[:, :2] @ rotation + best[:2] + delta
             _, d2 = self._nearest(probe)
-            if np.maximum(0, 1-d2/.16**2).mean() > score-.06:
+            if np.average(np.maximum(0, 1-d2/.16**2), weights=weights) > baseline-.06:
                 return None
         return best

@@ -140,7 +140,7 @@ small{color:#63777b}strong{color:#a33c20}b{padding-right:14px}</style>
 <h1>AS2 平面导航评测</h1><p>ROS 2 Lyrical · Nav2 1.5.2 · MuJoCo</p>
 <p><b style="color:#925328">A 历史配置</b><b style="color:#6955b8">B 全向开放</b>
 <b style="color:#00786d">C 全向与默认评价器</b></p>
-<p>按用例、地图和目标分组。线条为仿真真值轨迹，横轴向右、纵轴向上，空心圆为起点，实心点为终点，各图等比例独立缩放。
+<p>按用例、地图和目标分组。种子只用于旧版 AMCL。线条为仿真真值轨迹，横轴向右、纵轴向上，空心圆为起点，实心点为终点，各图等比例独立缩放。
 用时按启动、运行与制动帧计，横移和倒退由机身速度积分。误差为末帧真值到最终目标的距离。T14 预期在预览时拒绝目标。
 净距估计为最近激光距离减规划半径。频率警告来自控制器日志，计算耗时按调用统计。缺失值显示为 —。退出异常单独标记。</p>''']
     if any(r.get("profile") == "C" and r.get("localResolution") == .05
@@ -174,8 +174,20 @@ small{color:#63777b}strong{color:#a33c20}b{padding-right:14px}</style>
                 rows.append(f"<tr><th>{escape(name)} 通过均值</th>" + "".join(
                     f"<th>{mean(col):.3f}</th>" if None not in col else "<th>—</th>" for col in zip(*values))
                     + "<th></th><th></th></tr>")
+        labels = []
+        for row, _, _ in runs:
+            if row.get("mapping") != "fastlio":
+                continue
+            hint = row.get("registrationHint")
+            label = "初值辅助" if hint is not None else "盲定位"
+            if row.get("initialEstimate"):
+                est, truth = row["initialEstimate"], row["initialTruth"]
+                d = math.dist(est[:2], truth[:2])
+                a = abs(math.remainder(est[2]-truth[2], math.tau))
+                label += f" · 初始误差 {100*d:.2f} cm / {math.degrees(a):.2f}° · {row['registrations']} 次配准"
+            labels.append(f"<div>FAST-LIO2 + ICP · {label}</div>")
         html.append(f'<section><h2>{escape(case)}</h2><small>地图 {escape(version[:12])} · 目标 {escape(points.replace("None", "自主朝向"))}</small>'
-                    + plot(paths) + '<table><tr><th>批次 / 序号</th><th>行程 m</th><th>误差 m</th><th>朝向 rad</th>'
+                    + "".join(labels) + plot(paths) + '<table><tr><th>批次 / 序号</th><th>行程 m</th><th>误差 m</th><th>朝向 rad</th>'
                     + '<th>用时 s</th><th>横移 m</th><th>倒退 m</th><th>旋转 rad</th><th>接触步</th><th>结果</th></tr>'
                     + "".join(rows) + "</table>" + diagnostics(runs) + "</section>")
     args.html.write_text("".join(html)+"</html>", encoding="utf8")

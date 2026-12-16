@@ -26,7 +26,12 @@ def prepare_fixture():
         raise RuntimeError("Rebuild the Lyrical simulation map for the current arena")
     WORK.mkdir(exist_ok=True)
     (WORK / "result.json").unlink(missing_ok=True)
-    for name in ("room.pgm", "room.yaml"):
+    files = ["room.pgm", "room.yaml", "survey.json"]
+    if survey.get("algorithm") == "FAST-LIO2":
+        files.insert(0, "fastlio.pcd")
+    else:
+        (WORK/"fastlio.pcd").unlink(missing_ok=True)
+    for name in files:
         shutil.copyfile(arena / name, WORK / name)
 
 

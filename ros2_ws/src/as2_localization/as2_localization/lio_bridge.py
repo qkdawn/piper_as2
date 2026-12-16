@@ -1,0 +1,220 @@
+"""FAST-LIO2 ROS interface. Only timed scans and IMU samples enter the estimator."""
+import json
+from math import atan2, cos, sin
+from pathlib import Path
+import time
+
+import numpy as np
+import rclpy
+from rclpy.time import Time
+from rclpy.qos import QoSProfile, DurabilityPolicy
+from geometry_msgs.msg import TransformStamped
+from nav_msgs.msg import OccupancyGrid, Odometry
+from sensor_msgs.msg import PointCloud2, Imu, PointField
+import yaml
+
+from .as2 import HEIGHT
+from .geometry import Odometry as Difference, planar, project, transform
+from .lio_map import Survey, load_cloud, RESOLUTION
+from .lio_registration import Locator
+from .messages import cloud_xyz
+
+ROOT = Path(__file__).resolve().parents[4]
+BINARY = ROOT/".cache/ros-lab/lyrical/fastlio/fastlio_mapping"
+MOUNT = HEIGHT/2
+
+
+def configure_lio(programs, config):
+    if "slam_toolbox" in config:
+        programs.clear()
+        config.clear()
+    else:
+        programs.remove(("nav2_amcl", "amcl"))
+        config.pop("amcl")
+        config["lifecycle_manager"]["ros__parameters"]["node_names"].remove("amcl")
+    if not BINARY.is_file():
+        raise RuntimeError("Build the pinned ROS node with ros2_ws/build-fastlio.sh first")
+    params = yaml.safe_load((ROOT/".cache/fast-lio-as2/config/jt128.yaml").read_text())["/**"]
+    p = params["ros__parameters"]
+    # The wall timer only drains the input queues. All measurements use /clock timestamps.
+    p.update(filter_size_surf=.14, filter_size_map=.12)
+    p["preprocess"]["blind"] = .08
+    p["common"]["imu_gyr_unit"] = "rad"
+    p["mapping"]["extrinsic_est_en"] = False
+    p["publish"]["path_en"] = False
+    config["laser_mapping"] = params
+    programs.insert(0, (str(BINARY.parent), BINARY.name))
+
+
+def stamp(seconds):
+    return Time(nanoseconds=round(seconds*1e9)).to_msg()
+
+
+def xya(flat):
+    return (float(flat[0, 3]), float(flat[1, 3]), atan2(flat[1, 0], flat[0, 0]))
+
+
+class FastLio:
+    def __init__(self, node):
+        self.node = node
+        self.diff = Difference(np.eye(4))
+        self.pairs = {}
+        self.last = 0
+        self.samples = 0
+        self.iteration = 0
+        self.odom = (0., 0., 0.)
+        self.hint = None
+        self.correction = None
+        self.matched = 0
+        self.matches = 0
+        self.map = Survey() if node.mapping else None
+        self.locator = None
+        if not node.mapping:
+            points = load_cloud(node.work)
+            if len(points) != json.loads((node.work/"survey.json").read_text())["points"]:
+                raise ValueError("Cloud point count mismatch")
+            self.locator = Locator(points)
+        if node.mapping:
+            self.grid_pub = node.create_publisher(OccupancyGrid, "/map",
+                QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+        self.cloud_pub = node.create_publisher(PointCloud2, "/lidar_points", 5)
+        self.imu_pub = node.create_publisher(Imu, "/lidar_imu", 256)
+        node.create_subscription(Odometry, "/Odometry", lambda m: self.collect(0, m), 20)
+        node.create_subscription(PointCloud2, "/cloud_registered_body", lambda m: self.collect(1, m), 20)
+
+    def collect(self, slot, msg):
+        key = Time.from_msg(msg.header.stamp).nanoseconds
+        if key > self.last:
+            self.pairs.setdefault(key, [None, None])[slot] = msg
+        if len(self.pairs) > 8:
+            self.pairs.pop(min(self.pairs))
+
+    def send(self, sensor):
+        if not self.cloud_pub.get_subscription_count() or not self.imu_pub.get_subscription_count():
+            return False
+        for i, (t, wx, wy, wz, ax, ay, az) in enumerate(sensor.imu):
+            if i == 0 and self.samples:
+                continue
+            imu = Imu()
+            imu.header.stamp, imu.header.frame_id = stamp(1.+t), "hesai_lidar"
+            imu.orientation_covariance[0] = -1.
+            imu.angular_velocity.x, imu.angular_velocity.y, imu.angular_velocity.z = map(float, (wx, wy, wz))
+            imu.linear_acceleration.x, imu.linear_acceleration.y, imu.linear_acceleration.z = map(float, (ax, ay, az))
+            self.imu_pub.publish(imu)
+            if i % 4 == 3:
+                time.sleep(.0003)
+        scan = sensor.scan.copy()
+        scan["timestamp"] += 1.
+        msg = PointCloud2()
+        msg.header.frame_id = "hesai_lidar"
+        msg.header.stamp = stamp(float(scan["timestamp"][0]))
+        msg.width, msg.height = len(scan), 1
+        msg.point_step, msg.row_step = scan.itemsize, scan.nbytes
+        types = dict(ring=PointField.UINT16, timestamp=PointField.FLOAT64)
+        msg.fields = [PointField(name=name, offset=scan.dtype.fields[name][1],
+                                 datatype=types.get(name, PointField.FLOAT32), count=1)
+                      for name in scan.dtype.names]
+        msg.data = scan.tobytes()
+        msg.is_dense = True
+        self.cloud_pub.publish(msg)
+        self.samples += 1
+        return True
+
+    def tick(self, sensor, now, bins):
+        if not self.send(sensor):
+            if self.last:
+                raise RuntimeError("FAST-LIO subscriptions lost")
+            return
+        # Bound the wait; do not silently substitute simulated plant odometry.
+        deadline = time.monotonic() + (.45 if self.last else .05)
+        cutoff = Time.from_msg(now).nanoseconds-100_000_000
+        while True:
+            fresh = [k for k, pair in self.pairs.items() if k > cutoff and all(pair)]
+            if fresh:
+                break
+            if time.monotonic() >= deadline:
+                if self.last or self.samples > 20:
+                    raise RuntimeError(f"FAST-LIO missing pair after {self.samples} scans at {cutoff}, "
+                                       f"last={self.last}, pending={[(k,list(map(bool,v))) for k,v in self.pairs.items()]}")
+                return
+            rclpy.spin_once(self.node, timeout_sec=.003)
+        self.last = max(fresh)
+        odom, cloud = self.pairs[self.last]
+        self.pairs.clear()
+        if (odom.header.frame_id, odom.child_frame_id, cloud.header.frame_id) != ("camera_init", "body", "body"):
+            raise ValueError("Unexpected FAST-LIO frames")
+        p, q = odom.pose.pose.position, odom.pose.pose.orientation
+        pose = transform([p.x, p.y, p.z], [q.x, q.y, q.z, q.w])
+        flat, tilt, speed = self.diff.observe(self.last, pose)
+        self.odom = xya(flat)
+        xyz = cloud_xyz(cloud)
+        if not len(xyz) or not np.isfinite(xyz).all():
+            raise ValueError("Invalid deskewed cloud")
+        level = xyz @ tilt[:3, :3].T
+        self.iteration += 1
+        if self.map is not None:
+            if self.map.add(self.odom, level.astype(np.float32), MOUNT):
+                self.publish_grid(now)
+            self.correction = (0., 0., 0.)
+        else:
+            self.register(level, flat)
+        if self.correction is not None:
+            self.publish_tf(odom.header.stamp)
+        tilt[2, 3] = MOUNT
+        scan = project(xyz, tilt, height=(.065, .62), distance=(.08, 15.),
+                       self_box=(-.04, -.04, .04, .04), bins=bins)
+        return flat, speed, scan
+
+    def register(self, xyz, flat):
+        if self.correction is not None and self.iteration % 5:
+            return
+        if self.correction is None and (self.iteration-1) % 15:
+            return
+        prior = xya(planar(*self.correction) @ flat) if self.correction is not None else self.hint
+        match = self.locator.locate(xyz, prior)
+        if match is None:
+            if self.correction is not None and self.iteration-self.matched > 20:
+                self.node.pose = None
+                self.correction = None
+            return
+        self.correction = xya(planar(*match) @ np.linalg.inv(flat))
+        self.hint = None
+        self.matches += 1
+        self.matched = self.iteration
+        self.node.pose = match
+        self.node.pose_count += 1
+        self.node.seeded = True
+        self.node.pose_time = self.node.seed_time = self.last/1e9
+
+    def initialize(self, child):
+        # No Nav2 lifecycle transitions until map -> odom has a defensible owner.
+        deadline = time.monotonic()+15.
+        while self.correction is None:
+            if child.poll() is not None:
+                raise RuntimeError("FAST-LIO exited during registration")
+            if time.monotonic() > deadline or self.iteration > 31:
+                raise RuntimeError("Point cloud localization ambiguous or insufficient overlap")
+            self.node.advance((0., 0., 0.))
+            rclpy.spin_once(self.node, timeout_sec=.015)
+
+    def publish_tf(self, now):
+        t = TransformStamped()
+        t.header.stamp = now
+        t.header.frame_id, t.child_frame_id = "map", "odom"
+        x, y, a = self.correction
+        t.transform.translation.x, t.transform.translation.y = x, y
+        t.transform.rotation.z, t.transform.rotation.w = sin(.5*a), cos(.5*a)
+        self.node.tf.sendTransform(t)
+        self.node.tf_pose = self.correction
+
+    def publish_grid(self, now):
+        msg = OccupancyGrid()
+        msg.header.frame_id, msg.header.stamp = "map", now
+        msg.info.resolution = RESOLUTION
+        pixels = self.map.pixels()
+        msg.info.height, msg.info.width = pixels.shape
+        p = msg.info.origin.position
+        p.x, p.y = map(float, self.map.origin*RESOLUTION)
+        msg.info.origin.orientation.w = 1.
+        msg.data.frombytes(pixels.tobytes())
+        self.grid_pub.publish(msg)

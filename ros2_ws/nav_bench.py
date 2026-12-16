@@ -51,6 +51,8 @@ def trial(case, options, work):
     else:
         if terrain:
             source = survey(terrain, options.survey_via)
+        elif options.mapping == "fastlio":
+            source = survey(None)
         points = [[x, y, None] for x, y in terrain.patrol] if terrain else CASES[case]
     if options.destination:
         points = [options.destination]
@@ -58,7 +60,11 @@ def trial(case, options, work):
         points = [*points, [0., 0., None], *points]
     if profile == "A" and len(points) == 1 and points[0][2] is None:
         raise ValueError("Historical single-goal API requires an explicit heading")
-    for name in ("room.pgm", "room.yaml", "survey.json"):
+    files = ["room.pgm", "room.yaml", "survey.json"]
+    if options.mapping == "fastlio":
+        files.extend(["fastlio.pcd", "mapping.yaml"])
+        shutil.copyfile(source/"fastlio_mapping.log", work/"survey-fastlio.log")
+    for name in files:
         shutil.copyfile(source/name, work/name)
     meta = json.loads((work/"survey.json").read_text())
     if meta["id"] != revision(work) or meta["scene"] != (terrain.version if terrain else SCENE):
@@ -66,7 +72,8 @@ def trial(case, options, work):
 
     def setup(programs, params):
         configure(programs, params)
-        params["amcl"]["ros__parameters"]["random_seed"] = seed
+        if options.mapping == "legacy":
+            params["amcl"]["ros__parameters"]["random_seed"] = seed
         local = params["local_costmap"]["local_costmap"]["ros__parameters"]
         if profile == "B":
             local["resolution"] = .05  # isolate motion changes from the later grid experiment
@@ -84,6 +91,15 @@ def trial(case, options, work):
                         PreferForwardCritic=dict(cost_weight=12., threshold_to_consider=.40))
 
     node = Mission("localization", work, terrain)
+    if options.hint:
+        node.lio.hint = tuple(options.hint)
+    if options.start:
+        import mujoco
+        node.plant.d.qpos[:] = options.start
+        mujoco.mj_forward(node.plant.model, node.plant.d)
+        if node.plant.d.ncon:
+            node.destroy_node()
+            raise ValueError("Test start intersects an obstacle")
     trace, commands = [], []
 
     def observe(msg, topic):
@@ -92,7 +108,7 @@ def trial(case, options, work):
 
     for key in ("cmd_vel_nav", "cmd_vel_smoothed", "cmd_vel"):
         node.create_subscription(TwistStamped, key, lambda m, k=key: observe(m, k), 20)
-    result = dict(case=case, profile=profile, seed=seed, map=meta["id"], scene=meta["scene"],
+    result = dict(case=case, profile=profile, mapping=options.mapping, seed=seed, map=meta["id"], scene=meta["scene"],
                   points=points, revision=BASE if profile == "A" else git("rev-parse", "HEAD").decode().strip())
     with services(node, work, setup) as children:
         def until(predicate, limit=450):
@@ -117,6 +133,9 @@ def trial(case, options, work):
 
         try:
             until(lambda: node.phase == "ready")
+            if options.mapping == "fastlio":
+                result.update(registrationHint=options.hint, initialEstimate=node.position(), initialTruth=node.plant.d.qpos.tolist(),
+                              mapPoints=meta["points"], surveyFrames=meta["odometryFrames"])
             if case == "T09":
                 node.process(dict(op="crate", point=[2.25, 0.]))
             if len(points) > 1:
@@ -161,10 +180,13 @@ def trial(case, options, work):
                       yaw=None if points[-1][2] is None else abs(math.remainder(a-points[-1][2], math.tau)))
         log = (work/"controller_server.log").read_text(errors="replace")
         monitor = (work/"collision_monitor.log").read_text(errors="replace")
-        result["monitorStops"] = monitor.count("Robot to stop due to CheckBase")
+        result["monitorStops"] = monitor.count("Robot to stop due to")
+        result["invalidSourceStops"] = monitor.count("Robot to stop due to invalid source")
         result["missedRateWarnings"] = log.count("Control loop missed its desired rate")
         config = (work/"localization.yaml").read_text().replace(str(work), "<work>")
         result["configSha256"] = hashlib.sha256(config.encode()).hexdigest()
+        if options.mapping == "fastlio":
+            result.update(odometryFrames=node.lio.iteration, registrations=node.lio.matches)
         if candidates and not result.get("candidateSample"):
             result["failure"] = "No MPPI candidate sample received"
         result["passed"] = (node.phase == "arrived" and not result.get("failure") and
@@ -191,6 +213,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("cases", nargs="*")
     parser.add_argument("--restore", help="repeat the options of a previous batch in this runtime")
+    parser.add_argument("--mapping", choices=("legacy", "fastlio"))
+    parser.add_argument("--hint", type=float, nargs=3, metavar=("X", "Y", "YAW"),
+                        help="optional independent coarse map pose for repetitive geometry, still requires ICP")
+    parser.add_argument("--start", type=float, nargs=3, metavar=("X", "Y", "YAW"),
+                        help="displace only the simulated plant before blind FAST-LIO map registration")
     parser.add_argument("--profile", choices=list("ABC"), default="C")
     parser.add_argument("--survey-via", type=float, nargs=2, action="append", metavar=("X", "Y"),
                         help="repeat for odometry survey stations, return automatically, isolated SLAM cache")
@@ -222,6 +249,15 @@ def main():
             parser.error("invalid local grid resolution")
         if saved.get("timing") in ("0", "1"):
             os.environ["AS2_MPPI_TIMING"] = saved["timing"]
+    if args.mapping is None:
+        args.mapping = "legacy" if args.profile in ("A", "B") else "fastlio"
+    if args.mapping not in ("legacy", "fastlio") or (args.profile == "A" and args.mapping != "legacy"):
+        parser.error("historical profile A requires --mapping legacy")
+    if args.hint and (args.mapping != "fastlio" or not all(map(math.isfinite, args.hint))):
+        parser.error("--hint requires fastlio and a finite pose")
+    if args.start and (args.mapping != "fastlio" or not all(map(math.isfinite, args.start))):
+        parser.error("--start requires fastlio and a finite pose")
+    os.environ["AS2_MAPPING"] = args.mapping
     if not args.cases or any(c not in [*CASES, *COURSES, *MINES] for c in args.cases):
         parser.error("choose from " + ", ".join([*CASES, *COURSES, *MINES]))
     if args.survey_via and (len(args.cases) != 1 or args.cases[0] not in MINES
@@ -244,11 +280,18 @@ def main():
         parser.error("historical profile does not support candidate diagnostics")
     if os.environ.get("AS2_NAV_BENCH") != "1" or args.repeat < 1:
         parser.error("requires isolated benchmark launcher and positive repeat count")
+    lio_build = None
+    if args.mapping == "fastlio":
+        from as2_localization.lio_bridge import BINARY
+        lio_build = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in
+                     (BINARY, ROOT/".cache/fast-lio-as2/config/jt128.yaml")}
+        if args.restore and saved.get("lioBuild") != lio_build:
+            parser.error("FAST-LIO2 binary or JT128 configuration changed")
     batch = Path(tempfile.mkdtemp(prefix=args.profile+"-", dir=Path.cwd()))
     print(batch)
     (batch/"version.json").write_text(json.dumps(dict(
         options=vars(args), head=git("rev-parse", "HEAD").decode().strip(),
-        lock=lock, source=sources, timing=os.getenv("AS2_MPPI_TIMING")
+        lock=lock, source=sources, lioBuild=lio_build, timing=os.getenv("AS2_MPPI_TIMING")
     ), indent=2))
     if args.profile == "A":
         # Load only the pinned historical mission logic. Keep current isolation checks.
@@ -268,8 +311,11 @@ def main():
                 with isolated_ros():
                     row = trial(case, args, work)
             except Exception as exc:
-                row = dict(case=case, passed=False, failure=repr(exc))
-            crashes = [p.stem for p in work.glob("*.log") if "Segmentation fault" in p.read_text(errors="replace")]
+                row = dict(case=case, mapping=args.mapping, passed=False, failure=repr(exc))
+                if (work/"survey.json").exists():
+                    row["map"] = json.loads((work/"survey.json").read_text())["id"]
+            crashes = [p.stem for p in work.glob("*.log") if any(x in p.read_text(errors="replace")
+                       for x in ("Segmentation fault", "Aborted (Signal sent"))]
             if crashes:
                 row.update(passed=False, processCrashes=crashes)
             results.append(row)
