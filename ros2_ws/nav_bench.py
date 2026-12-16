@@ -24,18 +24,19 @@ BASE = "f4852b30d3b52154a4043c59b151c6a6adf88835"
 CASES = {
     "T01": [[1., 0., 0.]], "T02": [[0., 1.65, 0.]], "T03": [[1., -1., None]],
     "T04": [[-1.4, 0., 0.]], "T05": [[0., 0., math.pi/2]],
-    "T11": [[1., 0., -math.pi/2]], "T12": [[0., .85, None], [0., 1.65, None]],
+    "T11": [[1., 0., -math.pi/2]], "T11-angle": [[1., 0., .21]],
+    "T12": [[0., .85, None], [0., 1.65, None]],
     "T13": [[0., 1.8, 0.]], "T14": [[2., 0., 0.]],
 }
 COURSES = ["T06", "T07", *WIDTHS, "T09", "T10"]
-MINES = ["minexplore", "persephone", "niosh-sr"]
+MINES = ["minexplore", "persephone", "persephone-combined", "niosh-sr", "niosh-ex"]
 
 
 def git(*args):
     return subprocess.check_output(["git", "-C", ROOT, *args])
 
 
-def trial(case, profile, seed, work, candidates, scaling):
+def trial(case, profile, seed, work, candidates, scaling, round_trip):
     from as2_localization.mission import Mission, SCENE, ZERO
     from as2_localization.tracking import configure
 
@@ -49,6 +50,8 @@ def trial(case, profile, seed, work, candidates, scaling):
         if terrain:
             source = survey(terrain)
         points = [[x, y, None] for x, y in terrain.patrol] if terrain else CASES[case]
+    if round_trip:
+        points = [*points, [0., 0., None], *points]
     if profile == "A" and len(points) == 1 and points[0][2] is None:
         raise ValueError("Historical single-goal API requires an explicit heading")
     for name in ("room.pgm", "room.yaml", "survey.json"):
@@ -97,7 +100,7 @@ def trial(case, profile, seed, work, candidates, scaling):
                 if candidates and node.candidates and "candidateSample" not in result:
                     result["candidateSample"] = node.candidates
                 trace.append([node.iteration, node.phase, *node.plant.d.qpos.tolist(),
-                              *node.plant.d.sensordata[[0, 1, 5]].tolist()])
+                              *node.plant.d.sensordata[[0, 1, 5]].tolist(), *node.position()])
                 if node.phase == "blocked":
                     raise RuntimeError(node.note)
             raise TimeoutError(node.phase)
@@ -114,6 +117,8 @@ def trial(case, profile, seed, work, candidates, scaling):
             result["plan"] = node.path_xy
             (work/"costmaps.json").write_text(json.dumps({
                 key: node.dirty.get(key) for key in ("global", "local")}))
+            result["startTick"] = node.iteration
+            result["total"] = len(points)*node.loops
             node.process(dict(op="go"))
             if case in ("T10", "T13"):
                 until(lambda: node.plant.travel > .18)
@@ -139,6 +144,8 @@ def trial(case, profile, seed, work, candidates, scaling):
         except (RuntimeError, TimeoutError) as error:
             result["failure"] = str(error)
         x, y, a = node.plant.d.qpos
+        result["completed"] = (result["total"] if node.phase == "arrived" else
+                               (node.loop_number-1)*len(points)+node.completed)
         result.update(phase=node.phase, contacts=node.plant.contacts, distance=node.plant.travel,
                       error=math.dist((x, y), points[-1][:2]),
                       yaw=None if points[-1][2] is None else abs(math.remainder(a-points[-1][2], math.tau)))
@@ -148,6 +155,8 @@ def trial(case, profile, seed, work, candidates, scaling):
         result["missedRateWarnings"] = log.count("Control loop missed its desired rate")
         config = (work/"localization.yaml").read_text().replace(str(work), "<work>")
         result["configSha256"] = hashlib.sha256(config.encode()).hexdigest()
+        if candidates and not result.get("candidateSample"):
+            result["failure"] = "No MPPI candidate sample received"
         result["passed"] = (node.phase == "arrived" and not result.get("failure") and
                             case != "T14" and not result["contacts"] and result["error"] < .28
                             and (result["yaw"] is None or result["yaw"] < .22))
@@ -155,7 +164,9 @@ def trial(case, profile, seed, work, candidates, scaling):
             result["passed"] = (node.phase == "blocked" and not node.plant.travel and
                                 result.get("failure") == "没有可通行路径，请另选目标" and not node.plant.contacts)
         if getattr(node, "evaluation", None):
-            result.update(node.evaluation.report(node.position(), node.goal, node.plant.contacts)["evaluation"])
+            metrics = node.evaluation.report(node.position(), node.goal, node.plant.contacts)["evaluation"]
+            result["metrics"] = list(metrics)
+            result.update(metrics)
         if points[-1][2] is None:
             result["yawErrorRad"] = None
         result["motionS"] = .1*sum(t[1] in ("starting", "running", "braking") for t in trace)
@@ -171,6 +182,7 @@ def main():
     parser.add_argument("cases", nargs="*")
     parser.add_argument("--restore", help="repeat the options of a previous batch in this runtime")
     parser.add_argument("--profile", choices=list("ABC"), default="C")
+    parser.add_argument("--round-trip", action="store_true", help="mine patrol via spawn and back to the last station")
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--candidates", action="store_true")
     parser.add_argument("--scaling", type=float, help="C only: isolated cost_scaling_factor trial")
@@ -179,7 +191,8 @@ def main():
     args = parser.parse_args()
     sources = {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
                for p in [*Path(__file__).parent.glob("*bench*.py"),
-                         *(ROOT/"ros2_ws/src/as2_localization/as2_localization").glob("*.py")]}
+                         *(ROOT/"ros2_ws/src/as2_localization/as2_localization").glob("*.py"),
+                         ROOT/"ros2_ws/src/as2_localization/as2_localization/navigate.xml"]}
     lock = hashlib.sha256((ROOT/"ros2_ws/lyrical-linux-64.lock").read_bytes()).hexdigest()
     if args.restore is not None:
         if not args.restore or not all(c.isalnum() or c in "-_" for c in args.restore):
@@ -190,10 +203,14 @@ def main():
         args = argparse.Namespace(**saved["options"])
     if not args.cases or any(c not in [*CASES, *COURSES, *MINES] for c in args.cases):
         parser.error("choose from " + ", ".join([*CASES, *COURSES, *MINES]))
+    if args.round_trip and not all(case in MINES for case in args.cases):
+        parser.error("--round-trip requires mine scenes")
     if args.profile not in ("A", "B", "C") or type(args.seed) != int or not 0 <= args.seed < 2**31:
         parser.error("invalid profile or AMCL seed")
     if args.scaling is not None and (not args.reason or args.profile != "C" or not 0 < args.scaling <= 10):
         parser.error("cost scaling trials require profile C, --reason and a value in (0, 10]")
+    if args.candidates and "T14" in args.cases:
+        parser.error("T14 does not start a controller")
     if args.profile == "A" and args.candidates:
         parser.error("historical profile does not support candidate diagnostics")
     if os.environ.get("AS2_NAV_BENCH") != "1" or args.repeat < 1:
@@ -220,7 +237,7 @@ def main():
             work.mkdir()
             try:
                 with isolated_ros():
-                    row = trial(case, args.profile, args.seed, work, args.candidates, args.scaling)
+                    row = trial(case, args.profile, args.seed, work, args.candidates, args.scaling, args.round_trip)
             except Exception as exc:
                 row = dict(case=case, passed=False, failure=repr(exc))
             crashes = [p.stem for p in work.glob("*.log") if "Segmentation fault" in p.read_text(errors="replace")]
