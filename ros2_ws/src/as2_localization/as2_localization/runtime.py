@@ -1,5 +1,6 @@
 """Parameters and process supervision for isolated ROS integration tests."""
 from contextlib import contextmanager
+import hashlib
 import os
 from pathlib import Path
 import signal
@@ -120,6 +121,39 @@ def services(node, work, configure=None):
         node.destroy_node()
 
 
+def timing_environment(node, config):
+    """Only the controller child sees the optional pluginlib overlay."""
+    choice = os.getenv("AS2_MPPI_TIMING")
+    required = choice == "1"
+    if not LYRICAL or "controller_server" not in config:
+        return None
+    if not required and (choice is not None or os.getenv("AS2_NAV_BENCH") != "1"):
+        return None
+    source = Path(__file__).resolve().parents[3]
+    lab = source.parent / ".cache/ros-lab/lyrical"
+    if not required and not (lab/"timing-active").exists():
+        return None
+    name = (lab/"timing-active").read_text().strip()
+    if not name.startswith("timing-") or Path(name).name != name:
+        raise ValueError("Invalid timing overlay")
+    overlay = lab/name
+    prefix = Path(os.environ["CONDA_PREFIX"]).resolve()
+    files = (source/"timed_mppi.cpp", source/"lyrical-linux-64.lock", overlay/"lib/libas2_timed_mppi.so")
+    if ((overlay/"ros-prefix").read_text().strip() != str(prefix)
+            or (overlay/"sha256").read_text().splitlines() !=
+            [hashlib.sha256(file.read_bytes()).hexdigest() for file in files]):
+        if not required:
+            node.get_logger().warn("Ignoring stale timing overlay, rebuild with ros2_ws/build-timing.sh")
+            return None
+        raise RuntimeError("Rebuild the local Lyrical timing overlay")
+    server = config["controller_server"]["ros__parameters"]
+    if server["FollowPath"]["plugin"] != "nav2_mppi_controller::MPPIController":
+        raise ValueError("Timing requires the official MPPI plugin")
+    server["FollowPath"]["plugin"] = "as2_sim::TimedMPPI"
+    node.timing_hz = server["controller_frequency"]
+    return dict(os.environ, AMENT_PREFIX_PATH=str(overlay)+os.pathsep+str(prefix))
+
+
 @contextmanager
 def _processes(node, work, configure):
     import yaml
@@ -129,6 +163,7 @@ def _processes(node, work, configure):
     programs, config = settings(mode, work)
     if configure:
         configure(programs, config)
+    controller_env = timing_environment(node, config)
     params = work / (mode+".yaml")
     params.write_text(yaml.safe_dump(config), encoding="utf8")
     children = []
@@ -138,7 +173,8 @@ def _processes(node, work, configure):
             with (work/(exe+".log")).open("w") as log:
                 debug = ["--log-level", "amcl:=debug"] if exe == "amcl" and os.getenv("AS2_DEBUG") else []
                 child = subprocess.Popen([str(binary), "--ros-args", "--params-file", str(params), *args, *debug],
-                                         stdout=log, stderr=subprocess.STDOUT)
+                                         stdout=log, stderr=subprocess.STDOUT,
+                                         env=controller_env if exe == "controller_server" else None)
                 children.append(child)
         yield children
     finally:

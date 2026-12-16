@@ -259,6 +259,8 @@ class Mission(Trial):
             self.follow = self.tracker.send_goal_async(req)
         if not self.evaluation:
             self.evaluation = Evaluation(self.plant.d.time, self.plant.d.sensordata[[0, 1, 5]].tolist())
+            if hasattr(self, "timing_hz"):
+                self.evaluation.attach_timing(self.work/"controller_server.log", self.timing_hz)
         self.phase = "starting"
         self.phase_at = self.iteration
 

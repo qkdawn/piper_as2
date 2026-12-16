@@ -25,10 +25,37 @@ class Evaluation:
         self.velocity = velocity
         self.commands = deque(maxlen=96)  # Overlap consecutive HTTP polls.
         self.recoveries = {}
+        self.timing_log = None
+        self.durations = []
+        self.timing = dict(controlTimeouts=None, controlP50Ms=None, controlP95Ms=None, controlP99Ms=None)
         self.count = self.tracked = self.nav = 0
         self.distance = self.reverse = self.lateral = self.rotation = self.error = 0.
         self.clearance = self.first = self.last = None
         self.acceleration = self.angular = None
+
+    def attach_timing(self, log, hz):
+        self.timing_log = log
+        self.offset = log.stat().st_size
+        self.deadline_ns = 1e9/hz
+
+    def read_timing(self):
+        if self.timing_log is None:
+            return
+        before = len(self.durations)
+        with self.timing_log.open("rb") as stream:
+            stream.seek(self.offset)
+            for line in stream:
+                if not line.endswith(b"\n"):
+                    break
+                self.offset += len(line)
+                tag, _, value = line.strip().partition(b" ")
+                if tag == b"AS2_MPPI_NS" and value.isdigit():
+                    self.durations.append(int(value))
+        if len(self.durations) != before:
+            ns = np.asarray(self.durations)
+            ms = np.percentile(ns, [50, 95, 99])/1e6
+            self.timing = dict(controlSamples=len(ns), controlTimeouts=int(np.sum(ns > self.deadline_ns)),
+                               controlP50Ms=float(ms[0]), controlP95Ms=float(ms[1]), controlP99Ms=float(ms[2]))
 
     def feedback(self, goal_id, count):
         # Nav2 reports a cumulative count per NavigateToPose action, including
@@ -66,6 +93,7 @@ class Evaluation:
             self.tracked += 1
 
     def report(self, pose, goal, contacts):
+        self.read_timing()
         hz = None
         if self.nav > 1 and self.last > self.first:
             hz = (self.nav - 1)/(self.last - self.first)
@@ -76,6 +104,6 @@ class Evaluation:
             trackingRmseM=math.sqrt(self.error/self.tracked) if self.tracked else None,
             goalErrorM=math.dist(pose[:2], goal[:2]) if goal else None,
             yawErrorRad=abs(math.remainder(pose[2]-goal[2], math.tau)) if goal and goal[2] is not None else None,
-            collisions=int(bool(contacts)), controlHz=hz, controlTimeouts=None,
+            collisions=int(bool(contacts)), controlHz=hz,
             recoveries=sum(self.recoveries.values()) if self.recoveries else None,
-            controlP50Ms=None, controlP95Ms=None, controlP99Ms=None))
+            **self.timing))
