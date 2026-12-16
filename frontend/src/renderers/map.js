@@ -210,7 +210,7 @@ export function chart(canvas,ui,options,select,obstacle){
     if(!state?.map||options.showTerrain)return
     canvas.setPointerCapture(e.pointerId)
     const start=pos(e),pt=meter(start)
-    drag={start,px:offsetX,py:offsetY,goal:[...pt,ui.patrol?null:target?.[2]||0],
+    drag={start,px:offsetX,py:offsetY,goal:[...pt,null],
       pan:ui.tool==='pan'||ui.tool==='pick'&&!editable||e.button===2||e.shiftKey}
   }
   canvas.oncontextmenu=e=>e.preventDefault()

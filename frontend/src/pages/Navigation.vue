@@ -75,9 +75,10 @@ panels(ui,signal)
 let mapper
 const inflight=computed(()=>['boot','mapping','localizing','planning','starting','braking','stopping'].includes(session.live.phase))
 // A patrol preview belongs to the entire ordered set, including headings.
+const singleGoal=s=>s.goal&&s.auto_yaw?.[0]?[s.goal[0],s.goal[1],null]:s.goal
 function matchesTask(s){
-  const same=(a,b)=>b&&a.every((v,i)=>Math.abs(v-b[i])<1e-5)
-  if(!ui.patrol)return !s.waypoints?.length&&same(ui.selected,s.goal)
+  const same=(a,b)=>b&&a.every((v,i)=>v===b[i]||v!=null&&b[i]!=null&&Math.abs(v-b[i])<1e-5)
+  if(!ui.patrol)return !s.waypoints?.length&&same(ui.selected,singleGoal(s))
   return (s.loops||1)===ui.loops&&ui.stops.length>=2&&ui.stops.length===s.waypoints?.length&&ui.stops.every((p,i)=>
     (p[2]===null)===!!s.auto_yaw?.[i]&&same(p[2]===null?p.slice(0,2):p,s.waypoints[i]))
 }
@@ -85,7 +86,7 @@ function restoreTask(s){
   ui.patrol=!!s.waypoints?.length
   ui.loops=s.loops||1
   if(ui.patrol)ui.stops=s.waypoints.map((p,i)=>s.auto_yaw?.[i]?[p[0],p[1],null]:p)
-  else if(s.goal){ui.selected=s.goal;ui.preset='custom'}
+  else if(s.goal){ui.selected=singleGoal(s);ui.preset='custom'}
 }
 const live=computed(()=>session.live)
 const recordable=computed(()=>!session.restarting&&live.value.active&&!session.failed&&!playback.replaying&&
@@ -134,7 +135,7 @@ const canLocate=computed(()=>!!binding.value&&online.value&&!lock.value&&!editin
 function applyPlaces({patrol,points,loops}){
   if(goalLocked.value||!binding.value)return
   const targets=points.map(p=>{
-    const target=[p.x,p.y,p.yaw===null?(patrol?null:0):p.yaw*Math.PI/180]
+    const target=[p.x,p.y,p.yaw===null?null:p.yaw*Math.PI/180]
     // Keep the point reference attached through reordering. Only the numeric pose goes to Nav2.
     if(p.pointId)target.pointId=p.pointId
     return target
@@ -292,7 +293,7 @@ const goal=computed(()=>{
   const s=current.value
   if(s.phase==='mapping'||(!navigation.value||!binding.value)&&!playback.replaying)return null
   if(patrol.value)return stops.value[Math.max(0,activeStop.value)]||null
-  return playback.replaying?s.goal||(playback.recording===playback.clip?null:sceneTargetsNow.value.selected):ui.selected
+  return playback.replaying?singleGoal(s)||(playback.recording===playback.clip?null:sceneTargetsNow.value.selected):ui.selected
 })
 watch([current,goal,()=>ui.space,()=>ui.world,stops,patrol,goalLocked,options,capture],([s,target,space,scene],[prev,oldGoal,oldSpace,oldScene])=>{
   if(!s.phase)return
@@ -456,7 +457,7 @@ function adoptScene(next,initial){
     const {selected,preset}=sceneTargetsNow.value
     Object.assign(ui,{stops:[],patrol:false,route:null,loops:1,tool:'pick',cursor:'map · m',gait:'trot',lens:'follow',
       space:!navigation.value||id!==arena.id,selected,preset})
-    ui.yaw=deg(ui.selected[2])
+    ui.yaw=ui.selected[2]==null?'':deg(ui.selected[2])
     mapper.fit()
   }
   if(next.active&&next.goal&&(changed||!draft))restoreTask(next)
@@ -621,10 +622,15 @@ function chooseGoal(e){
   }
 }
 // Keep draft input independent from incoming 10 Hz telemetry.
-watch(()=>ui.selected,goal=>ui.yaw=deg(goal[2]))
+watch(()=>ui.selected,goal=>ui.yaw=goal[2]==null?'':deg(goal[2]))
 function changeYaw(e){
-  leave();const a=e.target.valueAsNumber
-  if(!Number.isFinite(a)||Math.abs(a)>180){ui.yaw=deg(ui.selected[2]);fail('朝向范围 −180° 到 180°');return}
+  leave()
+  if(!e.target.value&&!e.target.validity.badInput){
+    ui.selected=[ui.selected[0],ui.selected[1],null]
+    return
+  }
+  const a=e.target.valueAsNumber
+  if(!Number.isFinite(a)||Math.abs(a)>180){ui.yaw=ui.selected[2]==null?'':deg(ui.selected[2]);fail('朝向范围 −180° 到 180°');return}
   ui.selected=[ui.selected[0],ui.selected[1],Math.round(a)*Math.PI/180]
 }
 const controls=useTeleop({ui,config,act,signal,available:()=>movable.value,
@@ -1026,18 +1032,18 @@ function joints(s){
                 <li v-for="(stop,i) in stops" :key="i" :data-waypoint="i" :aria-current="i===activeStop&&i>=roundProgress?'step':null" :class="{visited:i<roundProgress}">
                   <span class="stopNumber">{{i+1}}</span>
                   <span class="stopPosition" :title="xy(stop)">{{names[i]||n(stop[0])+', '+n(stop[1])}}</span>
-                  <span class="stopYaw" :data-auto="!!automatic(i)" :title="automatic(i)?'随入站路径自动确定朝向':'手动指定朝向'">{{stop[2]===null?'随路':deg(stop[2])+'°'}}</span>
+                  <span class="stopYaw" :data-auto="!!automatic(i)" :title="automatic(i)?'自动选择到站朝向':'手动指定朝向'">{{stop[2]===null?'自动':deg(stop[2])+'°'}}</span>
                   <button class="move-up" :disabled="goalLocked||!i" title="上移" :aria-label="'上移第 '+(i+1)+' 站'" @click="moveStop(i,-1)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></button>
                   <button class="move-down" :disabled="goalLocked||i===stops.length-1" title="下移" :aria-label="'下移第 '+(i+1)+' 站'" @click="moveStop(i,1)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
                   <button class="remove-stop" :disabled="goalLocked" title="删除" :aria-label="'删除第 '+(i+1)+' 站'" @click="editStops(ui.stops.filter((_,j)=>j!==i))"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
                 </li>
               </ol>
-              <div v-if="!stops.length" class="patrolEmpty" title="默认随入站路径，拖动可指定朝向">{{space?'切换至二维地图添加站点':'在地图上选择 2–'+maxStops+' 个站点'}}</div>
+              <div v-if="!stops.length" class="patrolEmpty" title="默认自动选择朝向，拖动可指定朝向">{{space?'切换至二维地图添加站点':'在地图上选择 2–'+maxStops+' 个站点'}}</div>
             </div>
             <div v-else class="fields"><label>目标点<select id="goal" :disabled="goalLocked||ui.scene.missing" :value="ui.preset" @change="chooseGoal">
               <option v-for="p in sceneTargetsNow.presets" :key="p.value" :value="p.value">{{p.label}}</option>
               <option value="custom">地图选点</option></select></label>
-            <label>朝向 °<input id="yaw" :disabled="goalLocked" v-model="ui.yaw" @change="changeYaw" type="number" min="-180" max="180" step="1"></label></div>
+            <label>朝向 °<input id="yaw" placeholder="自动" title="留空自动选择朝向，输入角度指定朝向" :disabled="goalLocked" v-model="ui.yaw" @change="changeYaw" type="number" min="-180" max="180" step="1"></label></div>
             <div class="meta">
               <span v-if="!patrol" id="target">{{xy(playback.replaying&&goal?goal:ui.selected)}}</span>
               <span v-else-if="stops.length===1">再添加至少 1 站</span>

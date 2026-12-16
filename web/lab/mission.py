@@ -49,15 +49,8 @@ class Point(BaseModel):
     y: float = Field(ge=-3000, le=3000)
 
 
-class Goal(Point):
-    yaw: float = Field(ge=-180, le=180)
-
-    def pose(self):
-        return [self.x, self.y, math.radians(self.yaw)]
-
-
 class Station(Point):
-    # An explicit null selects the incoming path tangent. Zero is a fixed eastward heading.
+    # An explicit null lets navigation choose the heading. Zero is a fixed eastward heading.
     yaw: float | None = Field(ge=-180, le=180)
 
     def pose(self):
@@ -443,7 +436,7 @@ class MissionRunner:
                 if phase not in ("ready", "paused", "preview", "arrived", "blocked"):
                     raise ValueError("请先暂停当前任务")
                 patrol = Patrol.model_validate(d) if op == "patrol" else None
-                goals = patrol.waypoints if patrol else [Goal.model_validate(d)]
+                goals = patrol.waypoints if patrol else [Station.model_validate(d)]
                 check_positions(self.frame.get("map"), goals)
                 if patrol:
                     return self.send(op, waypoints=[goal.pose() for goal in goals], loops=patrol.loops)

@@ -101,7 +101,7 @@ watch([()=>item.id,()=>map.value?.id],async ([,id],_,onCleanup)=>{
       </template>
       <dl v-else-if="item.type==='point'">
         <dt>X / Y</dt><dd>{{xy(item)}}</dd>
-        <dt>朝向</dt><dd>{{item.yaw==null?'随入站路径':item.yaw+'°'}}</dd>
+        <dt>朝向</dt><dd>{{item.yaw==null?'自动':item.yaw+'°'}}</dd>
       </dl>
       <dl v-else>
         <dt>巡检安排</dt><dd>{{item.stops.length}} 站 · {{item.loops}} 圈</dd>

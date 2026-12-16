@@ -48,7 +48,7 @@ export function details(r){
   const f=fields(r)
   const keys={bag:['录制时长','消息数量','话题数量'],map:['建图方式','分辨率','地图尺寸'],sim:['实验类型','录制时长','帧数']}[r.type]||[]
   const extra={}
-  if(r.type==='point')Object.assign(extra,{'X / Y':r.x.toFixed(2)+' / '+r.y.toFixed(2)+' m',朝向:r.yaw==null?'随入站路径':r.yaw+'°'})
+  if(r.type==='point')Object.assign(extra,{'X / Y':r.x.toFixed(2)+' / '+r.y.toFixed(2)+' m',朝向:r.yaw==null?'自动':r.yaw+'°'})
   if(r.type==='route')Object.assign(extra,{巡检路线:r.stops.length+' 站 · '+r.loops+' 圈'})
   if(r.type==='activity'||r.type==='result')Object.assign(extra,{
     状态:states[r.status]||r.status,进度:r.total!=null?r.completed+' / '+r.total+' 站':undefined,用时:metric(r.seconds,' s'),

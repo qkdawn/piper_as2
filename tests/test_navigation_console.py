@@ -283,6 +283,9 @@ class NavigationTests(LoopbackCase):
             m.action(dict(op="plan",run="new",x=.5,y=.5,yaw=90,**binding))
             cmd=json.loads(m.worker.stdin.write.call_args.args[0])
             self.assertAlmostEqual(cmd["goal"][2],1.5707963)
+            for yaw in (None, 0):
+                m.action(dict(op="plan",run="new",x=.5,y=.5,yaw=yaw,**binding))
+                self.assertEqual(json.loads(m.worker.stdin.write.call_args.args[0])["goal"][2],yaw)
 
     def test_stale_commands_and_motion_watchdog(self):
         with TemporaryDirectory() as folder:

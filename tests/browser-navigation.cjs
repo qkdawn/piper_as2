@@ -93,6 +93,8 @@ offlineBrowser({
     assert.equal(await stops.count(),1)
     await page.click('#singleMode')
     await page.click('.navAdvanced summary');await page.check('#showLocal');await page.click('.navAdvanced summary')
+    await page.mouse.click(x,y)
+    assert.equal(await page.inputValue('#yaw'),'')
     await page.mouse.move(x,y)
     await page.mouse.down()
     await page.mouse.move(x+25,y+25)
