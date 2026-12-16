@@ -188,6 +188,11 @@ export function chart(canvas,ui,options,select,obstacle){
     ctx.save();ctx.translate(...pc);ctx.rotate(-p[2])
     const radius=scale*s.radius
     dot([0,0],radius,'#3887ff2c','#87c2ff',1.4)
+    if(options.showStop&&s.stopZone>0){
+      ctx.setLineDash([4,3])
+      dot([0,0],scale*s.stopZone,'#ff785215','#ff7852',2)
+      ctx.setLineDash([])
+    }
     if(s.body){
       const length=scale*s.body.length,width=scale*s.body.width
       ctx.strokeStyle='#b3deffb0';ctx.lineWidth=1.25
@@ -196,7 +201,7 @@ export function chart(canvas,ui,options,select,obstacle){
     ctx.scale(Math.max(10,radius*.56),Math.max(10,radius*.56))
     ctx.beginPath();ctx.moveTo(1,0);ctx.lineTo(-.75,-.63);ctx.lineTo(-.42,0);ctx.lineTo(-.75,.63);ctx.closePath()
     ctx.fillStyle='#2782ff';ctx.fill();ctx.lineWidth=.095;ctx.strokeStyle='#fff';ctx.stroke();ctx.restore()
-    if(options.showPlan!==false)line(s.arc?.map(q=>pixel(local(tf,q))),'#ffb137',3)
+    if(options.showPrediction!==false)line(s.arc?.map(q=>pixel(local(tf,q))),'#ffb137',3)
     const d=scale>110?.5:scale>24?1:scale>9?2:5, right=w-(mini?9:20)
     line([[right-d*scale,h-22],[right-d*scale,h-17],[right,h-17],[right,h-22]],'#aec5d8',1.5)
     text(d+' m',right-d*scale/2-10,h-25)

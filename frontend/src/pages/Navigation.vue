@@ -1,4 +1,5 @@
 <script setup>
+import NavigationDiagnostics from '../components/NavigationDiagnostics.vue'
 import NavigationMap from '../components/NavigationMap.vue'
 import MapViewTools from '../components/MapViewTools.vue'
 import NavigationPanel from '../components/NavigationPanel.vue'
@@ -36,7 +37,7 @@ const stage=useTemplateRef('stage')
 const inset=useTemplateRef('inset')
 const patrolList=useTemplateRef('patrolList')
 const feedbackButton=useTemplateRef('feedbackButton')
-const options=shallowReactive({showGlobal:false,showPlan:true,showLocal:false,showTrail:true,showCloud:false,showLaser:true,showTerrain:false,
+const options=shallowReactive({showGlobal:false,showPlan:true,showPrediction:true,showStop:false,showLocal:false,showTrail:true,showCloud:false,showLaser:true,showTerrain:false,
   showModel:false,showHistory:true,showRobot:true,followMap:false})
 function panels(ui,signal){
   document.addEventListener('pointerdown',e=>{
@@ -895,9 +896,8 @@ function joints(s){
         <Teleport defer to="#navLegend" :disabled="!navigation">
           <div class="legend" :hidden="capture||!navigation&&space||!current.map&&!overview">
             <span class="robot">机身</span><span v-if="options.showLaser" class="laser">激光</span>
-            <template v-if="options.showPlan&&navigation">
-              <span class="path">计划路径</span><span class="arc">局部轨迹</span>
-            </template>
+            <span v-if="options.showPlan&&navigation" class="path">计划路径</span>
+            <span v-if="navigation&&options.showPrediction" class="arc">局部轨迹</span>
             <span v-if="options.showTrail" class="trail">实际轨迹</span>
             <small id="cursor" v-if="!space">{{ui.cursor}}</small>
           </div>
@@ -1096,11 +1096,14 @@ function joints(s){
         </template>
         <template #advanced>
           <div v-if="navigation" class="advancedLayers">
+            <label><input type="checkbox" id="showPrediction" v-model="options.showPrediction">局部预测轨迹</label>
+            <label><input type="checkbox" id="showStop" :disabled="!current.stopZone" v-model="options.showStop">碰撞停止区</label>
             <label><input type="checkbox" id="showGlobal" v-model="options.showGlobal">全局代价地图</label>
             <label><input type="checkbox" id="showLocal" v-model="options.showLocal">局部代价地图</label>
             <label><input type="checkbox" id="showCloud" v-model="options.showCloud">定位不确定性</label>
           </div>
           <div id="navMetrics"></div>
+          <NavigationDiagnostics v-if="navigation" :frame="current"/>
         </template>
       </NavigationPanel>
     </div>
@@ -1123,7 +1126,7 @@ function joints(s){
       <div id="angles"><span v-for="(angles,leg) in feedback.legs" :key="leg"><strong v-text="leg"></strong>{{angles}}</span></div>
       <div v-if="current.body && current.velocity">
         <small id="bodyVelocity">机身速度　前向 {{n(current.velocity[0])}}　横向 {{n(current.velocity[1])}} m/s</small>
-        <small v-if="current.phase==='running'"> · {{current.lateral?'允许横移':'前向巡航'}}</small>
+        <small> · 角速度 {{n(current.velocity[2])}} rad/s</small>
         <div><small>AS2 EDU 站立外形　{{[current.body.length,current.body.width,current.body.height].map(v=>Math.round(v*1000)).join(' × ')}} mm　约 {{current.body.mass}} kg</small></div>
       </div>
       <small id="sensor" v-text="feedback.sensor"></small>

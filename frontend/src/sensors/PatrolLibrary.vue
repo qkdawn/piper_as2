@@ -1,4 +1,5 @@
 <script setup>
+import NavigationDiagnostics from '../components/NavigationDiagnostics.vue'
 import {computed,inject,ref,shallowRef,watch} from 'vue'
 import {sensorRequest,SvgIcon} from '../workspace.js'
 import {loadResult,patrolLink,sameBinding} from '../services/patrolStore.js'
@@ -96,6 +97,7 @@ watch([()=>item.id,()=>map.value?.id],async ([,id],_,onCleanup)=>{
           <dt>初始计划</dt><dd>{{item.planned?item.planned+' 点':'不可用'}}</dd>
           <dt>轨迹采样</dt><dd>{{item.samples}} 点</dd>
         </dl>
+        <NavigationDiagnostics v-if="result?.evaluation||result?.commands?.length" :key="item.id" :frame="result" archive/>
         <p v-if="item.message">{{item.message}}</p>
         <p v-if="item.source&&!byId.has(item.source)">关联录制不可用。</p>
       </template>
