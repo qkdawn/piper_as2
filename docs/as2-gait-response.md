@@ -19,7 +19,7 @@ foreach ($gait in 'trot','walk','high') {
 
 [Unitree RL Mjlab 的 AS2 配置](https://github.com/unitreerobotics/unitree_rl_mjlab/tree/9a8e1313c762e7f21ca9543950c8323a7d24e230/src/tasks/velocity/config/as2) 提供训练入口。本次在官方仓库版本与本地缓存中未找到可验证并匹配当前 AS2 模型的预训练行走权重。未使用其他机器人权重代替。
 
-[测试脚本](../script/experiments/gait_response.py) 调用项目已有的 [gait.js](../frontend/src/renderers/gait.js) 生成 12 个关节目标。沿用 [定姿测试](../script/check-mine-physics.py) 的比例增益 180、阻尼 5，使用原版 [AS2 MJCF](https://github.com/unitreerobotics/unitree_ros/tree/42af0795621533717003885bdcbe1c88266a1ce4/robots/as2_description) 自由基座与电机力矩限制。初始化后没有施加基座驱动力、位置修正或速度跟踪反馈。每组均从头开始，定姿 1 s，四足接地后输入恒定参考 2 s。作用于各关节的 PD 有反馈，机身运动开环。遇到非足部接地或接近地形边缘会提前结束。
+[测试脚本](../script/experiments/gait_response.py) 调用项目已有的 [gait.js](../frontend/src/renderers/gait.js) 生成 12 个关节目标。采用比例增益 180、阻尼 5，使用原版 [AS2 MJCF](https://github.com/unitreerobotics/unitree_ros/tree/42af0795621533717003885bdcbe1c88266a1ce4/robots/as2_description) 自由基座与电机力矩限制。初始化后没有施加基座驱动力、位置修正或速度跟踪反馈。每组均从头开始，定姿 1 s，四足接地后输入恒定参考 2 s。作用于各关节的 PD 有反馈，机身运动开环。遇到非足部接地或接近地形边缘会提前结束。
 
 平面、固定粗糙高程场和三套矿井入口高程片区使用相同参考。粗糙地面采用 4 cm 网格和 0–25 mm 均匀随机高程。三处矿井使用原有 MineXplore、PERSEPHONE 和 NIOSH SR 的有限起点片区，中心近似取出生点所在单元中心。高程场不模拟松动碎石或侧壁碰撞，试验不表示整条矿道具备三维通行能力。
 

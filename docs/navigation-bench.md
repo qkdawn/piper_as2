@@ -1,6 +1,6 @@
 # Lyrical 全向导航实验
 
-只在 AS2-ROS2 的本机 Cyclone DDS 回环运行。批量进程使用域 76 和独立工作目录，并同时锁定域 75，避免与网页仿真或原有检查并发。以仓库根目录为起点，先准备[锁定的 Lyrical 依赖](ros2-offline.md)、室内场 SLAM 地图和需要的[矿井资源](simulation-navigation.md)。批量测试不接入设备或网页控制权。
+只在 AS2-ROS2 的本机 Cyclone DDS 回环运行。批量进程使用域 76 和独立工作目录，并同时锁定域 75，避免与网页仿真或原有检查并发。以仓库根目录为起点，先准备[锁定的 Lyrical 依赖](ros2-offline.md)和室内场 SLAM 地图。批量测试不接入设备或网页控制权。
 
 当前只运行 [FAST-LIO2](fastlio-navigation.md)。旧二维对照批次只供历史查阅，窄道与评分方法见[历史精度回归](navigation-precision.md)，上一轮见[配对与终点复测](navigation-latency.md)，当前结果见[UDP 与控制节拍复测](navigation-udp.md)。
 
@@ -11,7 +11,6 @@ $launch = @('-d','AS2-ROS2','--exec','bash','ros2_ws/run-offline.sh','--lyrical'
 wsl.exe @launch --repeat 2 T02 T04
 wsl.exe @launch --handoff T09 T10
 wsl.exe @launch T01 T02 T03 T04 T05 T06 T07 T08 T08-medium T08-narrow T11 T12 T13 T14
-wsl.exe @launch --round-trip minexplore persephone niosh-sr
 wsl.exe @launch --candidates T03
 wsl.exe @launch --scaling 3 --reason "Test inflation gradient in constrained corridor" --repeat 2 T08-narrow
 ```
@@ -44,9 +43,9 @@ wsl.exe @launch --scaling 3 --reason "Test inflation gradient in constrained cor
 
 ## 场景与指标
 
-T01–T05 依次检查前进、横向、斜向、后方目标与原地旋转。T06、T07 是独立直角和连续反向转弯通道。T08 的通道宽 1.60、1.35、1.15 m。T09 放置中央障碍，T10 行进中临时加入再撤走。T11 指定 −90°，T11-angle 补测非基元角。T12 双站两圈。T13 暂停、短距离人工接管、停稳与恢复。T14 目标在障碍物内部，预览拒绝且未移动才符合预期。矿井默认双站约 6 m，往返模式为双站、返回原点、再次双站。
+T01–T05 依次检查前进、横向、斜向、后方目标与原地旋转。T06、T07 是独立直角和连续反向转弯通道。T08 的通道宽 1.60、1.35、1.15 m。T09 放置中央障碍，T10 行进中临时加入再撤走。T11 指定 −90°，T11-angle 补测非基元角。T12 双站两圈。T13 暂停、短距离人工接管、停稳与恢复。T14 目标在障碍物内部，预览拒绝且未移动才符合预期。矿井场景从工作台加载，使用通用单点和巡检流程。下文涉及矿井的记录来自历史版本。
 
-新增场地和矿井通过独立 FAST-LIO2 采集生成点云和关联栅格。重载时检查地图指纹和场景。T09、T10 的对称场地使用建图结束后的静止交接。
+新增场地通过独立 FAST-LIO2 采集生成点云和关联栅格。重载时检查地图指纹和场景。T09、T10 的对称场地使用建图结束后的静止交接。
 
 报告将到站、真值误差、物理接触和进程异常分开记录。外部真值验收沿用 demo 的 0.28 m、0.22 rad 上界，任务目标检查仍使用较严的定位阈值。跟踪 RMSE 取定位点到当时全局折线的最近距离。最小间距是最短有效水平激光回波减规划圆半径。底盘首次物理接触即终止，contacts 计接触物理子步，collisions 计任务是否发生接触。控制频率来自接收时间，包含等待间隔。批次通过率含 T14 的预期拒绝，不能用作未知场景导航成功率。
 
@@ -112,17 +111,3 @@ foreach ($size in '0.05','0.02') {
 修正里程计后，种子 2026 的 C-3mwyn88o、C-62gz8oo7 合计 23 项，含两次最窄通道、五组矿井双站。22 次到站，T14 未移动且按预期拒绝，物理接触为零。前一批窄道有两条频率警告，未采集计算时间。后一批逐项对照日志，13 项有控制调用，T14 没有样本。合并 1399 个调用的 P50、P95、P99 为 0.349、1.758、2.418 ms，最大值 8.791 ms，未见计算超周期或服务器频率警告。未证明窄道必然通过或此分辨率全局最优。
 
 C-c01v5geu 与其恢复批次 C-cmzcfy75 的地图和规范化配置摘要一致。T02 分别行驶 1.82、1.88 m，说明固定配置不保证轨迹逐帧相同。
-
-### 落石弯道补扫
-
-```powershell
-wsl.exe @launch persephone-combined --destination 14 .65 0
-wsl.exe @launch persephone-combined --destination 11.7 2.5 0
-wsl.exe @launch persephone-combined --survey-via 8.5 .4 --survey-via 10 2.25 --survey-via 11.7 2.5 --destination 14 .65 0
-```
-
-目的地为地图坐标 x、y（米）和偏航（弧度）。可重复指定的采集点仅用于里程计建图往返，独立缓存，遇阻即终止。后续导航只接收目的地。C-u1pkarva 在 361 帧扫描生成的地图上拒绝原目标，目标格为未知，日志报致命代价。C-22bed7rc 在可见区内到站，行驶 12.12 m。根据已有扫描可见范围补扫，采集里程 25.10 m，606 帧。C-hjt_epbm 在新图上自主绕行到原目标，行驶 14.73 m，末帧真值位置误差 11.4 cm，无接触。不向算法提供真值或放行未知格。两版地图不同，不能作为参数优劣对比。
-
-恢复 C-hjt_epbm 得到 C-3z9_hpnx，在同一张补扫地图再次到站，行程 14.78 m，末帧真值误差 12.3 cm。C-dd1bzcbw 补测 T12、T13、T10、T11-angle，四次均通过，445 次 MPPI 调用的 P99 为 2.684 ms。两次长路线与四项补测均无接触或频率警告。
-
-本轮离线回归通过，Python 主套件 206 项中跳过 7 项，前端 117 项，另有各独立环境的检查。完整回归报告涵盖 33 条测试，其中 31 条执行记录写入隔离测试资源库。两次预览拒绝分别为预期的 T14 和原图上不可达的落石后方目标。前述 A/B/C 与栅格实验另存。动力学边界见[步态与碎石记录](as2-gait-response.md)。

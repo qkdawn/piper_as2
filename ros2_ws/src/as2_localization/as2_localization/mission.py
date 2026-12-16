@@ -149,8 +149,6 @@ class Mission(Trial):
             self.explorer.close()
         if self.lio and self.lio.rtab:
             self.lio.map.close()
-        if self.navigator and self.navigator.network:
-            self.navigator.network.close()
         if self.lio and self.lio.memory:
             self.lio.memory.close()
             mem = self.lio.memory
@@ -225,13 +223,6 @@ class Mission(Trial):
 
     def advance(self, drive):
         a = self.plant
-        if self.phase == "running" and self.navigator and self.navigator.network:
-            here = self.position()
-            try:
-                self.navigator.network.check([here[:2], transform(here, drive[0]*DT, drive[1]*DT)])
-            except ValueError as exc:
-                self.stop("blocked", str(exc))
-                drive = ZERO
         if self.mapping or self.phase in ("manual", "unmapped"):
             if not a.manual_step(drive):
                 self.vel = ZERO
@@ -267,12 +258,6 @@ class Mission(Trial):
             if self.lio.correction is not None:
                 self.lio.publish_tf(stamp)
             self.rays = np.minimum(frame[2]["ranges"], 15.)
-            if self.navigator and self.navigator.network and self.has_localization():
-                net = self.navigator.network
-                version = net.version
-                net.observe(self.position(), frame[2]["ranges"])
-                if version != net.version and self.phase in ("planning", "preview", "starting", "running"):
-                    self.stop("blocked", "道路状态变化，请重新规划")
             self.publish(frame, stamp)
         else:
             # Unmapped manual motion only needs the local display scan.
@@ -303,12 +288,7 @@ class Mission(Trial):
         self.path_xy = []
         self.phase_at = self.iteration
         self.pending = self.iteration+6
-        if self.navigator and self.navigator.network:
-            if not self.terminal:
-                self.terminal = list(goal)
-                self.terminal_auto = bool(self.auto_yaw and self.auto_yaw[-1])
-            self.preview = self.navigator.network_preview(self.terminal)
-        elif self.waypoints:
+        if self.waypoints:
             self.preview = self.navigator.preview()
         elif self.auto_yaw:
             self.preview = self.navigator.resolve_headings()
@@ -329,7 +309,6 @@ class Mission(Trial):
         return self.navigator.ready()
 
     def clear_task(self):
-        self.terminal = None
         self.evaluation = None
         self.waypoints, self.route_ids, self.completed = [], [], 0
         self.loop_number = self.loops = 1
@@ -430,9 +409,6 @@ class Mission(Trial):
             if self.navigator:
                 self.navigator.show_candidates(cmd.get("candidates") is True)
             if op == "patrol":
-                if self.navigator.network:
-                    self.stop("blocked", "拓扑模式只支持单一目的节点")
-                    return
                 self.loops = cmd.get("loops", 1)
                 self.auto_yaw = [p[2] is None for p in cmd["waypoints"]]
                 self.waypoints = [[x, y, a if a is not None else 0.] for x, y, a in cmd["waypoints"]]

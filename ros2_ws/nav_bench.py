@@ -17,7 +17,6 @@ from geometry_msgs.msg import TwistStamped
 
 from bench_courses import Course, WIDTHS, survey
 from as2_localization.experiment import revision
-from as2_localization.mines import Terrain
 from as2_localization.runtime import isolated_ros, services
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,7 +28,6 @@ CASES = {
     "T13": [[0., 1.8, 0.]], "T14": [[2., 0., 0.]],
 }
 COURSES = ["T06", "T07", *WIDTHS, "T09", "T10"]
-MINES = ["minexplore", "persephone", "persephone-combined", "niosh-sr", "niosh-ex"]
 
 
 def git(*args):
@@ -37,25 +35,14 @@ def git(*args):
 
 
 def trial(case, options, work):
-    candidates, round_trip = options.candidates, options.round_trip
+    candidates = options.candidates
     from as2_localization.mission import Mission, SCENE, ZERO
     from as2_localization.tracking import configure
 
-    terrain = Terrain(case) if case in MINES else None
+    terrain = None
     plant = handoff = None
     if getattr(options, "candidate_map", None):
         source = Path(options.candidate_map)
-        points = CASES[case]
-    elif getattr(options, "opening", False):
-        # The wall belongs exclusively to the physical fixture. Its removal is
-        # never reported to the change detector or localization backend.
-        terrain = Course("T08")
-        from as2_localization.arena_scene import WALLS
-        terrain.boxes = [*WALLS, (-1.,-1.82,1.,-1.65)]
-        terrain.version = hashlib.sha256(b"arena-removable-partition-v1").hexdigest()
-        source, _, _ = survey(terrain, [(0.,1.65)], work/"before")
-        if options.opening != "live":
-            terrain.boxes.pop()
         points = CASES[case]
     elif getattr(options, "frontier", False):
         source, plant, handoff = survey(None, [(0.,0.)], work/"boot")
@@ -68,12 +55,8 @@ def trial(case, options, work):
             source = survey(terrain)
         points = [terrain.goal]
     else:
-        source = survey(terrain, options.survey_via)
-        points = [[x, y, None] for x, y in terrain.patrol] if terrain else CASES[case]
-    if options.destination:
-        points = [options.destination]
-    if round_trip:
-        points = [*points, [0., 0., None], *points]
+        source = survey(None)
+        points = CASES[case]
     files = ["room.pgm", "room.yaml", "survey.json", "fastlio.pcd", "mapping.yaml"]
     if getattr(options, "candidate_map", None):
         files.remove("mapping.yaml")
@@ -167,22 +150,6 @@ def trial(case, options, work):
             ready_errors = udp6_errors()
             result.update(registrationSource=node.lio.source, registrationHint=options.hint, initialEstimate=node.position(), initialTruth=node.plant.d.qpos.tolist(),
                           mapPoints=meta["points"], surveyFrames=meta["odometryFrames"])
-            if getattr(options, "opening", False) == "live":
-                # Rebuild only the stationary physical fixture. The estimator,
-                # clocks, registration, memory process and map are not reset.
-                import mujoco
-                from as2_localization.arena import Arena
-                until(node.stationary)
-                old = node.plant
-                terrain.boxes.pop()
-                changed = Arena(terrain)
-                changed.d.time = old.d.time
-                changed.d.qpos[:] = old.d.qpos
-                changed.d.qvel[:] = old.d.qvel
-                changed.travel, changed.contacts = old.travel, old.contacts
-                mujoco.mj_forward(changed.model, changed.d)
-                changed.enable_lidar3d()
-                node.plant = changed
             if getattr(options, "resume_exploration", False):
                 node.process(dict(op="patrol", waypoints=points))
                 until(lambda: node.phase == "preview")
@@ -221,9 +188,6 @@ def trial(case, options, work):
                 node.process(dict(op="relocalize"))
                 until(lambda: node.phase == "ready")
                 result.update(recoveredS=time.monotonic()-start, recoveredPose=node.position())
-            if getattr(options, "gates", None):
-                from check_gates import exercise, check_selection
-                exercise(node, until, options.gates, meta["id"], result)
             if case == "T09":
                 node.process(dict(op="crate", point=[2.25, 0.]))
             if not getattr(options, "resume_exploration", False):
@@ -239,8 +203,6 @@ def trial(case, options, work):
                 else:
                     node.process(dict(op="plan", goal=points[0], candidates=candidates))
                 until(lambda: node.phase == "preview")
-                if getattr(options, "gates", None):
-                    check_selection(work, [0,1] if options.gates == "reopen" else [0,2,3,1])
                 result["plan"] = node.path_xy
                 (work/"costmaps.json").write_text(json.dumps({
                     key: node.dirty.get(key) for key in ("global", "local")}))
@@ -290,12 +252,6 @@ def trial(case, options, work):
         result["passed"] = (node.phase == "arrived" and not result.get("failure") and
                             case != "T14" and not result["contacts"] and result["error"] < .28
                             and (result["yaw"] is None or result["yaw"] < .22))
-        if getattr(options, "opening", False):
-            result["openings"] = node.explorer.changes
-            # Evaluate the detected wall only after motion. No coordinates
-            # from this score go back to exploration or the map.
-            if not any(abs(y+1.65) < .25 and abs(x)<.9 for x,y in result["openings"]):
-                result.update(passed=False, failure=result.get("failure") or "Opening not confirmed")
         if case == "T14":
             result["passed"] = (node.phase == "blocked" and node.plant.travel == start_travel and
                                 result.get("failure") == "没有可通行路径，请另选目标" and not node.plant.contacts)
@@ -335,20 +291,11 @@ def main():
     parser.add_argument("--start", type=float, nargs=3, metavar=("X", "Y", "YAW"),
                         help="displace only the simulated plant before blind FAST-LIO map registration")
     parser.add_argument("--profile", choices=["C"], default="C")
-    parser.add_argument("--survey-via", type=float, nargs=2, action="append", metavar=("X", "Y"),
-                        help="repeat for odometry survey stations, return automatically, isolated FAST-LIO2 cache")
-    parser.add_argument("--destination", type=float, nargs=3, metavar=("X", "Y", "YAW"),
-                        help="one directed goal in the selected mine map (m, m, rad)")
-    parser.add_argument("--round-trip", action="store_true", help="mine patrol via spawn and back to the last station")
     parser.add_argument("--loss", action="store_true", help="T01 reject registration until loss, then reacquire")
     parser.add_argument("--resume-exploration",action="store_true",
                         help="pause a T12 patrol, visit a frontier and resume the patrol")
     parser.add_argument("--candidate-map", help="validate a separate exported indoor candidate on T01")
-    parser.add_argument("--opening-live", dest="opening", action="store_const", const="live",
-                        help="remove a wall during an already localized T02 session")
-    parser.add_argument("--opening", action="store_true", help="T02 daily patrol past a removed wall")
     parser.add_argument("--frontier", action="store_true", help="Explore Lite from the initial scan on T01")
-    parser.add_argument("--gates", choices=("detour", "reopen"), help="T02 road change experiment")
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--candidates", action="store_true")
     variables = parser.add_mutually_exclusive_group()
@@ -374,28 +321,20 @@ def main():
         if saved.get("timing") in ("0", "1"):
             os.environ["AS2_MPPI_TIMING"] = saved["timing"]
     if getattr(args, "resume_exploration", False):
-        if args.cases != ["T12"] or os.getenv("AS2_TUNNEL_NETWORK"):
-            parser.error("--resume-exploration requires T12 without a preset network")
+        if args.cases != ["T12"]:
+            parser.error("--resume-exploration requires T12")
         os.environ["AS2_EXPLORE"] = "1"
     if getattr(args, "candidate_map", None) and (args.cases != ["T01"] or args.frontier or
             args.start or args.hint or not Path(args.candidate_map).is_absolute()):
         parser.error("--candidate-map requires an absolute path and T01 without a prior")
     if getattr(args, "loss", False) and (args.cases != ["T01"] or args.frontier or args.hint or args.start):
         parser.error("--loss requires T01 without a prior or exploration")
-    if getattr(args, "opening", False):
-        if (args.cases != ["T02"] or args.gates or args.start or args.hint or
-                os.getenv("AS2_TUNNEL_NETWORK") or os.getenv("AS2_RTAB_SURVEY") != "1"
-                or not os.getenv("AS2_MEMORY_DIR")):
-            parser.error("--opening requires isolated RTAB-Map T02 with memory and no preset")
-        os.environ["AS2_EXPLORE"] = "1"
     if getattr(args, "frontier", False):
-        if args.cases != ["T01"] or args.gates or args.start or args.hint or os.getenv("AS2_TUNNEL_NETWORK"):
-            parser.error("--frontier requires isolated T01 without a preset, hint or network")
+        if args.cases != ["T01"] or args.start or args.hint:
+            parser.error("--frontier requires isolated T01 without a preset or hint")
         if os.getenv("AS2_RTAB_SURVEY") != "1" or not os.getenv("AS2_MEMORY_DIR"):
             parser.error("--frontier requires RTAB-Map and persistent memory")
         os.environ["AS2_EXPLORE"] = "1"
-    if getattr(args, "gates", None) and (args.cases != ["T02"] or os.getenv("AS2_TUNNEL_NETWORK")):
-        parser.error("--gates requires T02 without a preset network")
     if args.mapping != "fastlio" or args.profile != "C":
         parser.error("only FAST-LIO2 navigation trials are supported")
     if args.handoff and (args.hint or args.start or any(c not in COURSES for c in args.cases)):
@@ -404,16 +343,8 @@ def main():
         parser.error("--hint requires a finite pose")
     if args.start and not all(map(math.isfinite, args.start)):
         parser.error("--start requires a finite pose")
-    if not args.cases or any(c not in [*CASES, *COURSES, *MINES] for c in args.cases):
-        parser.error("choose from " + ", ".join([*CASES, *COURSES, *MINES]))
-    if args.survey_via and (len(args.cases) != 1 or args.cases[0] not in MINES
-                            or any(len(xy) != 2 or not all(map(math.isfinite, xy)) for xy in args.survey_via)):
-        parser.error("--survey-via requires one mine and finite 2D stations")
-    if args.destination and (args.round_trip or len(args.cases) != 1 or args.cases[0] not in MINES
-                             or len(args.destination) != 3 or not all(map(math.isfinite, args.destination))):
-        parser.error("--destination requires one mine, a finite pose and no --round-trip")
-    if args.round_trip and not all(case in MINES for case in args.cases):
-        parser.error("--round-trip requires mine scenes")
+    if not args.cases or any(c not in [*CASES, *COURSES] for c in args.cases):
+        parser.error("choose from " + ", ".join([*CASES, *COURSES]))
     if args.local_resolution is not None and not args.reason:
         parser.error("local costmap trials require --reason")
     if args.scaling is not None and (not args.reason or not 0 < args.scaling <= 10):

@@ -1,6 +1,6 @@
-# 本机长期地图与隧道实验
+# 本机 RTAB-Map 建图与 Explore Lite 探索
 
-本实验仅在 Ubuntu 24.04 x86-64 的 AS2-ROS2 隔离环境运行。默认网页、机器人部署和原地图不启用实验模式。没有设置环境变量时，原有单点和多站任务保持原有流程。Nav2 Route Server 同时加载 DistanceScorer 和 DynamicEdgesScorer。
+本实验仅在 Ubuntu 24.04 x86-64 的 AS2-ROS2 隔离环境运行。默认网页、机器人部署和原地图不启用实验模式。没有设置环境变量时，原有单点和多站任务保持原有流程。所有场景共用 Nav2 Route Server 的 DistanceScorer 和 FollowWaypoints。
 
 ## 数据流和坐标
 
@@ -21,23 +21,9 @@ export AS2_RTAB_SURVEY=1
 export AS2_MEMORY_DIR="$HOME/.local/share/as2-ros/memory-lab"
 bash ros2_ws/run-offline.sh --lyrical nav-bench T01 T02 T01
 python3 ros2_ws/check_memory.py "$AS2_MEMORY_DIR" --interrupt-copy
-bash ros2_ws/run-offline.sh --lyrical nav-bench --gates detour T02
-bash ros2_ws/run-offline.sh --lyrical nav-bench --gates reopen T02
 ```
 
 检查每个用例工作目录的 memory.json。导航成功与记忆写入状态独立，必须单独检查 error、dropped、nodesAfter、joins、proximity。每个版本只保留最近写入会话的 session.txt、worker.log，最近运行的 status.json 和用于去重的 coverage.json。数据库检查工具以只读方式打开原库，异常退出测试只改临时副本。该测试不能代替硬件掉电实验。
-
-## 道路执行
-
-AS2_TUNNEL_NETWORK 可指定一个独占的、可写的绝对 JSON 文件路径。只在本地实验中使用。未启用该变量时，--gates 在 T02 独立工作目录生成专用网络。示例格式如下。
-
-```json
-{"revision":"替换为该地图版本哈希","nodes":[[0,0],[0,1.65],[1,0],[1,1.65]],"edges":[[0,1,"candidate"],[0,2,"open"],[2,3,"open"],[1,3,"open"]]}
-```
-
-每条双向短路段有一个中点检测区。两个端点按编号升序排列。每条边生成两个固定方向编号。候选支路由 Network.discover 登记，须有连续有效净空观测才可通行。四帧命中可临时封路，连续十二帧净空可恢复。无回波或前方遮挡不视为净空。closed 和 retired 不自动恢复，人工复核后转为 candidate。状态持久化采用临时文件和原子替换，运行中不要外部覆写。
-
-拓扑模式接受节点附近的单目标任务。通过 SetRouteGraph、/route_server/DynamicEdgesScorer/adjust_edges 和 ComputeRoute 选路，再以实际中间站下发 FollowWaypoints。检查预览、每次平滑后的路径和下一周期指令。通行状态变化时阻止旧计划继续执行，需重新请求。保留 Smac、路径净空校验和 Collision Monitor。监测范围限于已标记的横截面，长隧道应分段。没有自动生成全矿井路网、自动删除隧道或网页审核流程。普通多站巡检不自动使用拓扑文件。
 
 ## 从优化图建图
 
@@ -50,7 +36,7 @@ bash ros2_ws/run-offline.sh --lyrical nav-bench --export-candidate \
   /absolute/base-map "$AS2_MEMORY_DIR" /absolute/new-candidate
 ```
 
-## Explore Lite 和变化验证
+## Explore Lite
 
 取 [m-explore-ros2](https://github.com/robo-friends/m-explore-ros2/tree/326cf8a0b487c34246bb8f3326afbcd69576dc60/explore) 指定版本的 explore 目录。构建脚本校验三个源文件摘要，离线编译原始 FrontierSearch，源码和二进制均不提交。
 
@@ -58,21 +44,9 @@ bash ros2_ws/run-offline.sh --lyrical nav-bench --export-candidate \
 export EXPLORE_SRC=/absolute/m-explore-ros2/explore
 bash ros2_ws/build-frontiers.sh
 bash ros2_ws/run-offline.sh --lyrical nav-bench --frontier T01
-bash ros2_ws/run-offline.sh --lyrical nav-bench --opening T02
-bash ros2_ws/run-offline.sh --lyrical nav-bench --opening-live T02
 bash ros2_ws/run-offline.sh --lyrical nav-bench --resume-exploration T12
 bash ros2_ws/run-offline.sh --lyrical nav-bench --loss T01
 bash ros2_ws/run-offline.sh --lyrical nav-bench --candidate-map /absolute/new-candidate T01
 ```
 
-探索只产生候选目标，Mission 拥有导航句柄。一次 explore 请求只选择一个可预览的边界目标，仍需通过既有规划、净空和执行检查。不启动独立探索节点，不取消其他任务。已暂停的巡检可以暂存，探索到达后恢复到待确认状态。没有自动无限循环探索或网页控制入口。AS2_EXPLORE=1 时，旧墙后连续多束有效回波且有三个分离观测位置，才生成 openings.json 候选并请求下一次长期采样。定位丢失即丢弃未确认观测。候选不等于可通行，不能直接打开通道或批准地图。
-
-## 独立冷启动检查
-
-```bash
-bash ros2_ws/run-offline.sh --lyrical nav-bench --check-registration \
-  "$AS2_MEMORY_DIR" /absolute/new-output C-indoor C-handoff C-mines
-python ros2_ws/check_open3d.py /absolute/new-output
-```
-
-批次名相对于隔离评测运行目录。启动样本在可通行区域随机选择，距离地图原点至少 1.5 m。原点重启单列。物理场景只负责产生测量，首帧在 Locator 之前截获。官方只读定位使用移除 opt_last_localization 的临时快照且清空初始位姿，单独记录全局回环和空间近邻。用独立进程运行 Open3D 0.20 的 FPFH、RANSAC、ICP 对照，只读扫描和地图。重复匹配不一致时拒绝。两种候选均不自动控制机器人。原地重启、持续跟踪、搬运和无先验首帧的结果不能相互替代。
+探索只产生候选目标，Mission 拥有导航句柄。一次 explore 请求只选择一个可预览的边界目标，仍需通过既有规划、净空和执行检查。不启动独立探索节点，不取消其他任务。已暂停的巡检可以暂存，探索到达后恢复到待确认状态。没有自动无限循环探索或网页控制入口。

@@ -26,7 +26,6 @@ class Memory:
         self.worker = worker
         self.pending = queue.Queue(maxsize=128 if mapping is not None else 8)
         self.done = threading.Event()
-        self.refresh = threading.Event()
         self.last = None
         self.error = None
         self.dropped = self.sent = self.skipped = 0
@@ -35,7 +34,7 @@ class Memory:
 
     def offer(self, ns, odom, pose, level):
         if self.done.is_set() or (self.mapping is None and self.last is not None
-                                 and not self.refresh.is_set() and near(pose, self.last)):
+                                 and near(pose, self.last)):
             return
         try:
             self.pending.put_nowait((ns, odom, pose, level))
@@ -79,13 +78,12 @@ class Memory:
                     stamp, odom, pose, cloud = self.pending.get(timeout=.1)
                 except queue.Empty:
                     continue
-                if not child and not self.refresh.is_set() and any(near(pose, p) for p in covered):
+                if not child and any(near(pose, p) for p in covered):
                     overlap = stamp, odom, pose, cloud
                     self.skipped += 1
                     continue
                 if shutil.disk_usage(root).free < 512*1024**2:
                     raise OSError("Insufficient space for memory updates")
-                self.refresh.clear()
                 if child is None:
                     log = (root/"worker.log").open("wb")
                     args = [self.worker, db, root/"session.txt"]

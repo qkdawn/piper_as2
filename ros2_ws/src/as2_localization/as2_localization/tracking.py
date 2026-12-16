@@ -90,9 +90,7 @@ def configure_lyrical(programs, params):
                                                min_points=2, visualize=False))
     add("nav2_behaviors", "behavior_server", robot_base_frame="base_footprint")
     add("nav2_route", "route_server", base_frame="base_footprint",
-        edge_cost_functions=["DistanceScorer", "DynamicEdgesScorer"],
-        DynamicEdgesScorer=dict(plugin="nav2_route::DynamicEdgesScorer"),
-        DistanceScorer=dict(plugin="nav2_route::DistanceScorer"))
+        edge_cost_functions=["DistanceScorer"], DistanceScorer=dict(plugin="nav2_route::DistanceScorer"))
     # A cold FollowPath acknowledgement in WSL can take several hundred ms, past Nav2's 20 ms default.
     add("nav2_bt_navigator", "bt_navigator", robot_base_frame="base_footprint",
         transform_tolerance=.5, default_server_timeout=750, default_cancel_timeout=500,

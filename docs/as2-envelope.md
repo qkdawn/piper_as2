@@ -1,11 +1,10 @@
 # AS2 平面轮廓与四足模型核验
 
-在项目根目录执行以下检查。依赖本地 AS2 模型缓存、MuJoCo、NumPy、SciPy 和 Node，矿井定姿检查还需要已经构建的场景。均不启动 ROS 或设备服务。
+在项目根目录执行以下检查。依赖本地 AS2 模型缓存、MuJoCo、NumPy、SciPy 和 Node。均不启动 ROS 或设备服务。
 
 ```powershell
 python script/experiments/walk-footprint.py
 python -m unittest discover -s tests/sim -p test_envelope.py
-python script/check-mine-physics.py minexplore persephone niosh-ex niosh-sr
 ```
 
 ## 量测范围
@@ -28,7 +27,7 @@ python script/check-mine-physics.py minexplore persephone niosh-ex niosh-sr
 
 平面测试覆盖前进、后退、横移、斜行、原地旋转及组合运动，以及 0°、45°、90° 通道宽度相对扫掠圆直径正负 2 mm 的接触分界。组合指令 (-0.5, 0.25, -1.4) 持续 1.5 秒后，传感器速度为 (-0.522, 0.190, -1.400)。惯性下横向响应有偏差。原先读取落后一个 5 ms 物理步，积分与真值相差 7.08 mm、0.007 rad。现在跳过重复的首帧，用 mj_forward 刷新末帧，并用步末航向投影速度。组合、转向和停车测试中，含独立平移旋转的里程计坐标系，积分与参考位姿差低于 1e−9 m、1e−9 rad。测试只核对理想传感器积分，未把真值用于定位修正。
 
-四足模型在各起点地形上执行 3 秒固定关节目标测试。四处末帧均有四足支撑，全程非足触地计数为零。下表列出场景版本前缀，复跑前核对本地场景版本。
+四足模型在各起点地形上执行 3 秒固定关节目标测试。四处末帧均有四足支撑，全程非足触地计数为零。下表保留历史结果和场景版本前缀。
 
 | 场景 | 版本 | 局部坡度 | 末帧机身离地 |
 |---|---|---:|---:|

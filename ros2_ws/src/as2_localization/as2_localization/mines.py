@@ -23,7 +23,6 @@ class Terrain:
             raise ValueError("Scene revision mismatch")
         self.key = key
         self.survey = metadata["survey"]
-        self.patrol = metadata["patrol"]
         x, y, yaw = metadata["goal"]
         self.goal = [x, y, math.radians(yaw)]
         grid = metadata["terrain"]

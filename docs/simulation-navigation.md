@@ -76,14 +76,7 @@ uv pip install --python .venv-sim/Scripts/python.exe --target .cache/sim-scenes/
 
 另用 AS2 的 12 关节 MuJoCo 模型，在每个原点的实际高程片区做 3 秒固定姿态站立。8 次末帧均有四足支撑，全程无其他机身部位触地。尚未做四足行走、爬坡巡航或真机验证。
 
-```powershell
-# 重新建图并验证，会更新各场景的本机地图和实录
-.\.venv-webrtc\Scripts\python.exe -X utf8 script/check-mines.py minexplore persephone persephone-narrow persephone-rockfall persephone-deformed persephone-combined niosh-ex niosh-sr
-# 仅在本机进行接触测试
-.\.venv-sim\Scripts\python.exe -X utf8 script/check-mine-physics.py
-```
-
-导航验收结果在 `.cache/ros-lab/lyrical/runtime/mines/<场景编号>/acceptance.json`，同目录保留 `room.pgm`、`room.yaml`、`survey.json`、`seed.json` 和 `demo.json`。只重测重载与巡检时使用 `--reuse-demo`。四足结果在各场景的 `built/<场景编号>/standing.json`。安装全部场景后，使用 `node tests/browser-mines.cjs <独立工作台端口>` 检查三维预览、切换、目标点与手动建图交互。此项使用模拟回执，不启动 ROS。
+矿井与普通场景共用建图、定位、单点导航和多点巡检流程。已有地图仍保存在 `.cache/ros-lab/lyrical/runtime/mines/<场景编号>/`。以上为历史验证记录。安装全部场景后，使用 `node tests/browser-mines.cjs <独立工作台端口>` 检查三维预览、切换、目标点与手动建图交互。此项使用模拟回执，不启动 ROS。
 
 ## 单点导航和多点巡检
 
