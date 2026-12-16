@@ -39,7 +39,8 @@ class Arena:
 
     def enable_lidar3d(self, columns=360, rings=128):
         from .lidar3d import Lidar3D
-        self.lidar3d = Lidar3D(self.model, DT, columns, rings)
+        walls = self.terrain.boxes if self.terrain is not None else None
+        self.lidar3d = Lidar3D(self.model, DT, columns, rings, walls=walls)
         return self.lidar3d
 
     def obstacle(self, point):

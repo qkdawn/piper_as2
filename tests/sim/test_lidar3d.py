@@ -1,6 +1,7 @@
 """Independent full-ray reference for the rolling LiDAR and IMU."""
 from pathlib import Path
 import sys
+from types import SimpleNamespace
 import unittest
 
 import mujoco as mj
@@ -8,6 +9,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]/"ros2_ws/src/as2_localization"))
 from as2_localization.arena import Arena, ranges
+from as2_localization.lidar3d import Lidar3D
 from as2_localization.as2 import HEIGHT
 
 
@@ -62,6 +64,24 @@ class LidarTest(unittest.TestCase):
             np.testing.assert_allclose(actual, expected, atol=1e-6)
             mj.mj_step(reference.model, d)
         self.assertGreater(sensor.imu[-1, 3], 0.)
+
+    def test_ray_window_equals_full_world_across_rebuild_and_crate_motion(self):
+        # Include a long wall with a distant center and a wall that enters
+        # range only after the scanner moves beyond the initial window.
+        walls = [(100+i, 2., 100.5+i, 2.5) for i in range(1001)]
+        walls.extend([(-1., 4., 120., 4.25), (24., -3., 24.5, 5.)])
+        terrain = SimpleNamespace(boxes=walls, fits=lambda point, radius: True,
+                                  surface=lambda point: (0., (0., 0.)))
+        plant, reference = Arena(terrain), Arena(terrain)
+        sensor = plant.enable_lidar3d()
+        reference.lidar3d = Lidar3D(reference.model, .1)
+        for x, crate in [(0., None), (7.99, [12., 0.]), (10., [14., .25]), (10., None)]:
+            for a in (plant, reference):
+                a.d.qpos[0] = x
+                a.obstacle(crate)
+                a.step((.55, .1, .2))
+            np.testing.assert_array_equal(sensor.imu, reference.lidar3d.imu)
+            np.testing.assert_array_equal(sensor.scan, reference.lidar3d.scan)
 
     def test_survey_uses_provided_pose(self):
         plant = Arena()

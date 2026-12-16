@@ -1,8 +1,10 @@
 """Rolling, time-ordered LiDAR and IMU for the upright, planar Arena."""
+from types import SimpleNamespace
+
 import mujoco as mj
 import numpy as np
 
-from .arena_scene import STEP
+from .arena_scene import STEP, scene
 from .as2 import HEIGHT
 
 POINT = np.dtype([(name, '<f4') for name in ('x', 'y', 'z', 'intensity')]
@@ -10,14 +12,50 @@ POINT = np.dtype([(name, '<f4') for name in ('x', 'y', 'z', 'intensity')]
 MAX_RANGE = 15.
 
 
+class _RayWindow:
+    """Exact broad phase for the large immutable wall set, independent of dynamics."""
+    MARGIN = 8.
+
+    def __init__(self, walls):
+        self.walls = np.asarray(walls, dtype=float)
+        self.rebuild(0., 0.)
+
+    def rebuild(self, x, y):
+        # Keep any box touching the scan disk, expanded by one travel margin.
+        # Long walls can be in range even when their center is far outside.
+        self.center = x, y
+        delta = np.maximum(self.walls[:, :2] - self.center, self.center - self.walls[:, 2:])
+        distance = np.linalg.norm(np.maximum(delta, 0.), axis=1)
+        keep = np.flatnonzero(distance <= MAX_RANGE + self.MARGIN + 1e-6)
+        nearby = SimpleNamespace(boxes=self.walls[keep].tolist())
+        self.model = mj.MjModel.from_xml_string(scene(nearby))
+        self.data = mj.MjData(self.model)
+        self.base = self.model.body('base').id
+        # Only world boxes and the crate are visible. Index -1 denotes a miss.
+        self.ids = np.append(keep, [len(self.walls), -1])
+        mj.mj_forward(self.model, self.data)
+
+    def at(self, origin, source):
+        dx, dy = origin[0]-self.center[0], origin[1]-self.center[1]
+        if dx*dx + dy*dy > self.MARGIN**2:
+            self.rebuild(origin[0], origin[1])
+        # Arena.obstacle only translates the upright mocap crate in XY.
+        crate, current = self.data.mocap_pos[0], source.mocap_pos[0]
+        if crate[0] != current[0] or crate[1] != current[1]:
+            crate[:] = current
+            mj.mj_forward(self.model, self.data)
+        return self.model, self.data, self.base
+
+
 class Lidar3D:
-    def __init__(self, model, period, columns=360, rings=128):
+    def __init__(self, model, period, columns=360, rings=128, *, walls=None):
         self.steps = round(period / STEP)
         if (not isinstance(columns, int) or columns <= 0 or columns % self.steps
                 or not isinstance(rings, int) or not 2 <= rings <= 128):
             raise ValueError(f"expected multiples of {self.steps} columns and 2..128 rings")
         self.base = model.body('base').id
         self.crate = model.body_geomadr[model.body('crate').id]
+        self.window = _RayWindow(walls) if walls is not None and len(walls) > 1000 else None
         self.batch = columns // self.steps
         az = np.arange(columns) * (2*np.pi / columns) - np.pi
         self.axes = np.column_stack((np.cos(az), np.sin(az), np.zeros(columns)))
@@ -46,8 +84,13 @@ class Lidar3D:
         origin = data.xpos[self.base]
         rays = self.axes[rows] @ data.xmat[self.base].reshape(3, 3).T
         hits, dist = self.hits[rows], self.dist[rows]
-        mj.mj_multiRay(model, data, origin, rays.ravel(), None, True, self.base,
+        ray_model, ray_data, exclude = model, data, self.base
+        if self.window is not None:
+            ray_model, ray_data, exclude = self.window.at(origin, data)
+        mj.mj_multiRay(ray_model, ray_data, origin, rays.ravel(), None, True, exclude,
                        hits, dist, None, self.batch, MAX_RANGE)
+        if self.window is not None:
+            hits[:] = self.window.ids[hits]
         # All walls have equal height. A beam clearing the shorter crate
         # can still see a wall behind it, so trace those beams individually.
         if self.crate in hits:
@@ -58,8 +101,8 @@ class Lidar3D:
                 directions = rays[j] * self.cos[k, None]
                 directions[:, 2] = self.sin[k]
                 depth = np.empty(len(j))
-                mj.mj_multiRay(model, data, origin, directions.ravel(), None, True,
-                               self.base, np.empty(len(j), np.int32), depth, None,
+                mj.mj_multiRay(ray_model, ray_data, origin, directions.ravel(), None, True,
+                               exclude, np.empty(len(j), np.int32), depth, None,
                                len(j), MAX_RANGE)
                 self.overflow.append((start+j, k, depth))
 
