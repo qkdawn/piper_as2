@@ -354,7 +354,7 @@ onBeforeUnmount(()=>{
 
 <template>
 <div id="mapDesk" :class="{planning,wired,three:dim===3,building:!viewMode}">
-  <NavigationMap v-if="planning" :maps="candidates" :choice="choice" :version="grid?.version" :locked="loading"
+  <NavigationMap v-if="planning" :maps="candidates" :choice="choice" :version="grid?.version"
                  :state="!real?'本地预演':'真机定位未接入'" @choose="go('map/plan/'+$event)" @back="go('map/'+choice)"/>
   <div ref="mapViewport" id="mapViewport">
     <CaptureStage v-if="livePreview">

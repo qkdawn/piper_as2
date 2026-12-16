@@ -45,7 +45,13 @@ async function manualMapping(page,url,state){
     await page.click('#capture:enabled')
     await page.locator('#capture.on:disabled').waitFor()
     assert.equal(await page.locator('#stand,#down').count(),0)
-    assert.ok(await page.isDisabled('.sceneChoice select'))
+    const choice=page.locator('.sceneChoice select')
+    assert.ok(await choice.isEnabled())
+    await choice.selectOption('lab')
+    await page.locator('#switchEffects').filter({hasText:'放弃本次未完成的建图'}).waitFor()
+    await page.click('#keepCurrent')
+    assert.equal(await choice.inputValue(),state.scene)
+    assert.deepEqual(events,['survey'])
     frame.map=state.map||{w:4,h:4,x:-2,y:-2,res:1,cells:Buffer.alloc(16).toString('base64')}
     frame.radius=.48
     await page.click('#simEnable:enabled')

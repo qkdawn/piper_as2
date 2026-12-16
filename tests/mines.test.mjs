@@ -4,6 +4,7 @@ import {arena,elevations,sceneFor,sceneTargets} from '../frontend/src/services/s
 import {attitude} from '../frontend/src/renderers/terrain.js'
 import {Vector3} from '../frontend/node_modules/three/build/three.module.js'
 import {shallowRef} from '../frontend/node_modules/vue/index.mjs'
+import {switchPlan,switchReady} from '../frontend/src/services/simulationSwitch.js'
 import {useSimulationControl} from '../frontend/src/composables/useSimulationControl.js'
 
 test('mine selections use the matching scene version and scene-local mission examples',()=>{
@@ -81,4 +82,37 @@ test('manual mapping brakes before saving and never transfers a grant to navigat
   frame({phase:'ready'})
   assert.equal(control.movable.value,false)
   assert.ok(control.canEnable.value)
+})
+
+test('switching a map cancels the task and waits for fresh, stationary feedback on that map',()=>{
+  const map={mapId:'new',name:'新版本'}
+  const s={run:'here',revision:7,frame:18,active:true,phase:'ready',mapId:'old',speed:0,yaw_rate:0}
+  assert.equal(switchPlan(map,s,{}).prompt,undefined)
+  for(const phase of ['running','paused','preview','blocked']){
+    const plan=switchPlan(map,{...s,phase,goal:[1,2,0]}, {})
+    assert.equal(plan.op,'cancel')
+    assert.match(plan.prompt.effects,/结束当前导航/)
+  }
+  const ticket={...s,op:'cancel'}
+  const fresh={...s,frame:19}
+  assert.equal(switchReady(ticket,s),false)
+  assert.equal(switchReady(ticket,{...fresh,phase:'paused'}),false)
+  assert.equal(switchReady(ticket,{...fresh,speed:.1}),false)
+  assert.equal(switchReady(ticket,{...fresh,cmd:[0,.2,0]}),false)
+  assert.equal(switchReady(ticket,fresh),true)
+  for(const change of [{run:'other'},{revision:8},{mapId:'unrelated'}])
+    assert.throws(()=>switchReady(ticket,{...fresh,...change}),/重新选择/)
+})
+
+test('changing scene needs a confirmed shutdown, including during capture',()=>{
+  const s={active:true,phase:'mapping',run:'here',revision:2}
+  const target={scene:'arena',name:'室内实验场'}
+  const plan=switchPlan(target,s,{recording:true})
+  assert.equal(plan.op,'shutdown')
+  assert.match(plan.prompt.effects,/放弃.*建图.*结束录制.*结束当前仿真/)
+  const ticket={...s,op:plan.op}
+  assert.equal(switchReady(ticket,{...s,phase:'stopping'}),false)
+  const idle={...s,active:false,phase:'offline'}
+  assert.equal(switchReady(ticket,idle),true)
+  assert.equal(switchPlan(target,idle,{}).prompt,undefined)
 })

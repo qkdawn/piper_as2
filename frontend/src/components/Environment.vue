@@ -5,7 +5,8 @@ import SceneChoice from './SceneChoice.vue'
 
 const bench = inject('bench')
 const site = computed(()=>bench.page==='map' && bench.active==='map')
-function openScene(id){
+async function openScene(id,name){
+  if(bench.blocked||bench.checkGridSwitch&&!await bench.checkGridSwitch('场景',name))return
   bench.requestedScene=id
   bench.requestedMapId=''
   bench.open(bench.links.lab)

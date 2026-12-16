@@ -2,8 +2,8 @@
 import {computed,inject,onMounted,ref,shallowRef,watch} from 'vue'
 import {sensorRequest,SvgIcon} from '../workspace.js'
 
-const props=defineProps({maps:Array,choice:String,scene:Boolean,sceneId:String,mapName:String,version:String,state:String,locked:Boolean})
-const emit=defineEmits(['choose','back','load-map'])
+const props=defineProps({maps:Array,choice:String,scene:Boolean,sceneId:String,mapName:String,version:String,state:String})
+const emit=defineEmits(['choose','back','pick'])
 const bench=inject('bench')
 const standalone=inject('config').entry==='sensors'
 const local=shallowRef([]),error=ref('')
@@ -32,20 +32,32 @@ watch(()=>[props.sceneId,props.version,props.mapName],()=>{
   loadScene()
 },{immediate:true})
 async function load(){
-  if(props.maps)return
+  if(props.maps){error.value='';return}
   try{
     local.value=(await sensorRequest('/sensors/maps/list')).filter(navigable)
     error.value=''
   }catch{error.value='读取本地地图失败'}
 }
-function choose(event){
-  const id=event.target.value
-  event.target.value=selected.value
-  if(props.locked||bench.blocked)return
-  if(props.scene&&id.startsWith('@map/'))emit('load-map',id.slice(5))
-  else if(id==='@scene')bench.open(bench.links.lab)
-  else if(id==='@local')bench.open(bench.links.plan)
-  else if(props.scene)bench.open(bench.links.plan+'/'+encodeURIComponent(id))
+function label(name,id){
+  const code=id.slice(0,7)
+  return name?.endsWith(code)?name:(name||'SLAM')+' · '+code
+}
+async function choose(event){
+  const select=event.target,id=select.value,name=select.selectedOptions[0]?.textContent
+  select.value=selected.value
+  if(!id||id===selected.value)return
+  if(props.scene){
+    if(id.startsWith('@map/'))emit('pick',{mapId:id.slice(5),name})
+    else emit('pick',{url:bench.links.plan+(id==='@local'?'':'/'+encodeURIComponent(id)),name})
+    return
+  }
+  if(bench.blocked){
+    error.value=bench.blocked
+    return
+  }
+  error.value=''
+  if(bench.checkGridSwitch&&!await bench.checkGridSwitch('地图',name))return
+  if(id==='@scene')bench.open(bench.links.lab)
   else emit('choose',id)
 }
 onMounted(load)
@@ -59,12 +71,12 @@ export const navigable=m=>m.mode!=='pcd'&&m.hasGrid!==false&&m.plannable!==false
   <Teleport defer to="#navigationSource">
     <div class="navMapSelect" :title="[description,version,error].filter(Boolean).join(' · ')">
       <label for="planMapChoice">地图</label>
-      <select id="planMapChoice" :value="selected" :disabled="locked||!!bench.blocked"
+      <select id="planMapChoice" :value="selected"
               @change="choose" @focus="load();loadScene()">
         <option v-if="!scene&&!choice" value="" disabled>选择地图</option>
         <optgroup v-if="sceneMap" label="当前仿真场景">
-          <option value="@scene" :disabled="scene&&!version">{{scene?version?(mapName||'SLAM')+' · '+version.slice(0,7):'选择地图':'场景地图'}}</option>
-          <option v-for="item in versions.filter(m=>m.mapId!==version)" :key="item.mapId" :value="'@map/'+item.mapId">{{item.name}} · {{item.mapId.slice(0,7)}}</option>
+          <option value="@scene" :disabled="scene&&!version">{{scene?version?label(mapName,version):'选择地图':'场景地图'}}</option>
+          <option v-for="item in versions.filter(m=>m.mapId!==version)" :key="item.mapId" :value="'@map/'+item.mapId">{{label(item.name,item.mapId)}}</option>
           <option v-if="sceneError" disabled>{{sceneError}}</option>
         </optgroup>
         <optgroup v-if="items.length" :label="sceneMap?'本地栅格预演':'本地导航栅格'">
@@ -75,6 +87,7 @@ export const navigable=m=>m.mode!=='pcd'&&m.hasGrid!==false&&m.plannable!==false
       </select>
       <button v-if="!scene&&choice" id="backMap" title="在数据中查看当前地图" aria-label="返回地图" @click="emit('back')"><SvgIcon name="expand" :size="15"/></button>
     </div>
+    <span v-if="!scene&&error" role="alert">{{error}}</span>
     <span class="navLocator" :class="{located:state==='已定位'}" role="status">{{state}}</span>
   </Teleport>
 </template>

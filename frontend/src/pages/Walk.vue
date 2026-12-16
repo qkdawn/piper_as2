@@ -15,6 +15,7 @@ import MotionPad from '../components/MotionPad.vue'
 import MapViewTools from '../components/MapViewTools.vue'
 import NavigationPanel from '../components/NavigationPanel.vue'
 import SimulationRecorder from '../components/SimulationRecorder.vue'
+import SwitchPrompt from '../components/SwitchPrompt.vue'
 import css from '../styles/planner.css?inline'
 import motionCss from '../styles/motion.css?inline'
 import navigationPanelCss from '../styles/navigation-panel.css?inline'
@@ -76,6 +77,19 @@ const count=computed(()=>ui.route.path.length)
 const incomplete=computed(()=>draft.start.i<0||goals.value.some(g=>g.i<0)||draft.patrol&&goals.value.length<2)
 const executing=computed(()=>!!ui.state&&!ui.state.done||ui.returning&&!ui.state)
 const manual=computed(()=>!!ui.manual||liveManual.value)
+const switchPrompt=useTemplateRef('switchPrompt')
+async function checkGridSwitch(kind,name){
+  if(!executing.value&&!manual.value&&!recorder.value?.active)return true
+  const ok=await switchPrompt.value.ask({kind,name,action:'结束并切换',
+    effects:'切换将结束当前本地预演和相关录制。',stop:ui.playing?pause:ui.manual?rejoin:null})
+  if(!ok||bench.blocked)return false
+  pause()
+  finishReport('cancelled')
+  recorder.value?.stop()
+  return true
+}
+onMounted(()=>{if(bench)bench.checkGridSwitch=checkGridSwitch})
+onBeforeUnmount(()=>{if(bench?.checkGridSwitch===checkGridSwitch)delete bench.checkGridSwitch})
 const button=computed(()=>ui.playing?'暂停':ui.state?.done?'重新播放':ui.state?'继续播放':
   ui.returning?'确认继续':simulated.value?'开始预演':'播放路径')
 const progress=computed(()=>ui.offset+(ui.state?.completed||0))
@@ -643,6 +657,7 @@ function drawAS2(ctx, pixelsPerMetre, state, path){
 </script>
 
 <template>
+  <SwitchPrompt ref="switchPrompt"/>
   <div ref="host">
     <Teleport v-if="bench" defer to="#pageActions">
       <DeviceLink v-if="workspace&&!simulated&&!liveManual"/>

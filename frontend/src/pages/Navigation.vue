@@ -10,6 +10,8 @@ import {saveResult} from '../services/patrolStore.js'
 import SimulationRecorder from '../components/SimulationRecorder.vue'
 import SceneCapture from '../components/SceneCapture.vue'
 import SimulationTabs from '../components/SimulationTabs.vue'
+import SwitchPrompt from '../components/SwitchPrompt.vue'
+import {switchPlan,switchReady} from '../services/simulationSwitch.js'
 import SceneChoice from '../components/SceneChoice.vue'
 import MotionPad from '../components/MotionPad.vue'
 import {computed, inject, ref, shallowReactive, watch, watchEffect, onMounted, onBeforeUnmount, useTemplateRef} from 'vue'
@@ -54,6 +56,7 @@ const phases={unmapped:'无图待命',manual:'遥操作',offline:'待启动',boo
   preview:'已规划',starting:'启动跟踪',running:'导航中',braking:'制动中',arrived:'已到达',blocked:'未通过',
   paused:'已暂停',stopping:'关闭中',error:'运行异常'}
 // Frames and clips contain large grids. Observe replacement, never proxy their samples.
+const switching=ref(false)
 const session=shallowReactive({live:{},shown:{},pending:null,busy:false,failed:false,restarting:false,notice:''})
 const playback=shallowReactive({recording:null,playing:false,cursor:0,replaying:false,navStart:0,clip:[],demo:null,loading:null})
 const maxStops=16
@@ -114,8 +117,6 @@ const binding=computed(()=>{
   return s.map&&s.mapFrame==='map'&&/^[0-9a-f]{64}$/.test(s.mapId)&&s.phase!=='mapping'?
     {kind:'scene',id:ui.scene.id,version:s.mapId,frame:s.mapFrame,name:ui.scene.name}:null
 })
-const mapLocked=computed(()=>!!(editingLocked.value||running.value||inflight.value||session.pending||
-  session.failed||playback.replaying||scenes.loadingMap||live.value.active&&(!['ready','unmapped','arrived'].includes(live.value.phase)||!settled(live.value))))
 const places=computed(()=>(ui.patrol?ui.stops:[ui.selected]).map(target=>{
   const [x,y,a]=target
   return {x,y,yaw:a===null?null:deg(a),action:'dwell',pointId:target.pointId}
@@ -199,6 +200,7 @@ function remember(frame,first){
 function closeFeedback(){ui.feedback=false;feedbackButton.value.focus()}
 const phaseMessage=computed(()=>{
   if(session.notice)return session.notice
+  if(switching.value)return '正在等待仿真停止…'
   if(live.value.surveyPaused)return '自动扫描已暂停，已保留进度'
   if(session.restarting)return '正在重置场景…'
   if(scenes.loadingMap)return '正在载入地图…'
@@ -217,10 +219,8 @@ const phaseMessage=computed(()=>{
   return scenes.error
 })
 const running=computed(()=>live.value.phase==='running')
-const lock=computed(()=>session.busy||!live.value.phase||!!scenes.switching||!!scenes.loadingMap)
+const lock=computed(()=>switching.value||session.busy||!live.value.phase||!!scenes.switching||!!scenes.loadingMap)
 const mine=computed(()=>ui.scene.id!==arena.id)
-const sceneLock=computed(()=>live.value.active||session.restarting?'结束当前仿真后可切换场景':
-  playback.replaying?'退出回放后可切换场景':lock.value||session.pending?'等待场景响应':'')
 const sceneTargetsNow=computed(()=>sceneTargets(ui.scene.missing?arena:ui.scene))
 const editingLocked=computed(()=>control.granted||!!control.waiting||!!control.confirmation)
 const goalLocked=computed(()=>!binding.value||playback.replaying||editingLocked.value||running.value||!!session.pending||inflight.value||lock.value||session.restarting)
@@ -412,24 +412,71 @@ function advance(){
     submit(session.pending.target)
   }
 }
-async function selectScene(id){
-  if(id===ui.scene.id)return true
-  if(sceneLock.value)return fail(sceneLock.value)
-  if(!scenes.items.some(s=>s.id===id))return fail('该场景尚未安装')
-  access.release()
-  session.notice=''
-  scenes.switching=id
-  if(!await send('scene',{scene:id}))scenes.switching=''
-  else {poll();return true}
+let firstState
+const switchPrompt=useTemplateRef('switchPrompt')
+function pickScene(scene,name){
+  return pickResource({scene,name})
 }
-async function loadMap(mapId){
-  if(mapId===live.value.mapId)return
-  if(mapLocked.value||lock.value)return fail('请先停止当前任务并锁定控制，再切换地图')
-  if(!/^[a-f0-9]{64}$/.test(mapId))return fail('地图版本无效')
+async function pickResource(target){
+  if(!live.value.phase)await firstState
+  if(signal.aborted)return
+  const s=live.value
+  if(target.scene===ui.scene.id||target.mapId&&target.mapId===s.mapId)return
+  if(target.scene&&!scenes.items.some(item=>item.id===target.scene))return fail('该场景尚未安装')
+  if(target.mapId&&!/^[a-f0-9]{64}$/.test(target.mapId))return fail('地图版本无效')
+  if(switching.value||scenes.switching||scenes.loadingMap||session.restarting||session.failed||
+     s.saving||control.saving||control.waiting?.intent==='save'||!s.phase||s.phase==='stopping'||
+     !target.scene&&['boot','localizing'].includes(s.phase)){
+    session.notice='仿真状态尚未就绪，请稍后重新选择'
+    return
+  }
+  const {op,prompt}=switchPlan(target,s,{manual:control.granted,recording:recorder.value?.active,
+    replaying:playback.replaying,pending:session.pending})
+  const {run,revision,mapId}=s
+  if(!prompt&&session.busy){session.notice='请等待当前操作完成';return}
+  if(prompt){
+    const canStop=s.active&&(control.granted||!settled(s)||autoSurvey.value||['planning','starting','running'].includes(s.phase))
+    const accepted=await switchPrompt.value.ask({...prompt,stop:canStop?()=>stop(true):null})
+    if(!accepted||signal.aborted)return
+    const latest=live.value
+    if(run!==latest.run||revision!==latest.revision||mapId!==latest.mapId||s.scene!==latest.scene||
+       s.active!==latest.active||latest.saving||lock.value||session.failed){
+      session.notice='仿真状态已变化，请重新选择'
+      return
+    }
+  }
   access.release()
-  scenes.loadingMap=mapId
-  if(!await send('load_map',{mapId,mapFrame:'map'}))scenes.loadingMap=''
-  else poll()
+  finishCapture()
+  if(playback.replaying)leave()
+  session.notice=''
+  const ticket=generation
+  if(op){
+    switching.value=true
+    try{
+      if(!await send(op)||ticket!==generation)return
+      const request={op,run,mapId,frame:live.value.frame,revision:live.value.revision}
+      const deadline=performance.now()+16000
+      while(!switchReady(request,live.value)){
+        if(performance.now()>deadline)throw Error('未确认停止，请检查仿真状态后重试')
+        await new Promise(resolve=>setTimeout(resolve,60))
+        if(signal.aborted||ticket!==generation)return
+      }
+    }catch(e){return fail(e.message)}
+    finally{switching.value=false}
+  }
+  if(target.url)return bench.open(target.url)
+  if(target.scene){
+    scenes.switching=target.scene
+    if(!await send('scene',{scene:target.scene}))scenes.switching=''
+    else{
+      if(target.version)requestedMap={scene:target.scene,version:target.version}
+      poll()
+    }
+  }else{
+    scenes.loadingMap=target.mapId
+    if(!await send('load_map',{mapId:target.mapId,mapFrame:'map'}))scenes.loadingMap=''
+    else poll()
+  }
 }
 function openCapture(){
   if(standalone)switchMode('capture')
@@ -505,7 +552,7 @@ async function poll(){
     if(requestedMap&&!scenes.switching&&!session.busy){
       const {scene,version}=requestedMap
       requestedMap=null
-      if(scene===ui.scene.id&&navigation.value)loadMap(version)
+      if(scene===ui.scene.id&&navigation.value)pickResource({mapId:version,name:version.slice(0,7)})
     }
     bench.simulationActive=!!next.active
     history.observe(next,sourceRecording())
@@ -647,16 +694,18 @@ onMounted(async()=>{
     if(signal.aborted)w.dispose()
     else ui.world=w
   }).catch(()=>{ui.modelHint='三维模型不可用，二维地图仍可操作'})
-  try{scenes.items=await sceneCatalog(signal)}
-  catch{scenes.error='场景目录读取失败，请刷新重试'}
-  if(signal.aborted)return
-  await poll()
+  firstState=sceneCatalog(signal)
+    .then(items=>{scenes.items=items})
+    .catch(()=>{scenes.error='场景目录读取失败，请刷新重试'})
+    .then(()=>{if(!signal.aborted)return poll()})
+  await firstState
   if(signal.aborted)return
   timer=setInterval(poll,100)
   if(bench.requestedScene){
     const {requestedScene:id,requestedMapId:version}=bench
     bench.requestedScene=bench.requestedMapId=''
-    if(await selectScene(id)&&version)requestedMap={scene:id,version}
+    if(id!==ui.scene.id)pickResource({scene:id,name:scenes.items.find(s=>s.id===id)?.name,version})
+    else if(version)pickResource({mapId:version,name:version.slice(0,7)})
   }
 })
 // Mine recordings contain large costmap sequences. Only request them when the
@@ -783,8 +832,9 @@ function joints(s){
 
 <template>
   <div class="simDesk" :data-task="ui.task" :data-scene="ui.scene.id">
+    <SwitchPrompt ref="switchPrompt"/>
     <NavigationMap v-if="navigation&&!standalone" scene :version="binding?.version" :state="locationStatus"
-                   :scene-id="ui.scene.id" :map-name="live.mapName" :locked="mapLocked" @load-map="loadMap"/>
+                   :scene-id="ui.scene.id" :map-name="live.mapName" @pick="pickResource"/>
     <Teleport defer to="#simActions">
     <div class="simActions">
       <div id="operateSession"></div>
@@ -811,8 +861,7 @@ function joints(s){
     <div class="simModes" :hidden="!standalone">
       <SimulationTabs v-if="standalone" standalone :task="ui.task" @switch="switchMode"/>
       <Teleport defer to="#simSceneChoice" :disabled="standalone">
-        <SceneChoice :items="scenes.items" :active="ui.scene.id" :locked="sceneLock"
-                     @pick="selectScene"/>
+        <SceneChoice :items="scenes.items" :active="ui.scene.id" @pick="pickScene"/>
       </Teleport>
       <Teleport defer to="#surveyTools" :disabled="standalone&&!floating">
       <MapViewTools class="viewOptions" :space="space" :wide="standalone&&!floating" :disable3d="!ui.world"
