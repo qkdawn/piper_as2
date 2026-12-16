@@ -57,21 +57,23 @@ class Walking(unittest.TestCase):
         s.step(300)
         s.command(dict(mode="AUTO"))
         carried = False
+        payload = []
         for _ in range(1200):
             s.step(10)
             self.assertFalse(s.error, s.error)
             q = s.data.qpos[s.ik.pos]
             self.assertTrue(np.all((q >= s.ik.ranges[:, 0]) & (q <= s.ik.ranges[:, 1])))
-            if (
-                s.task.phase == "transport"
-                and s.grip()
-                and s.obj[2] > 0.54
-                and not all(s.gait.contacts(s.data))
-            ):
-                carried = True
+            if s.task.phase == "transport":
+                self.assertTrue(s.grip())
+                payload.append((s.obj[1] - s.ee[1], s.obj[2], s.obj[1]))
+                carried |= s.obj[2] > 0.54 and not all(s.gait.contacts(s.data))
             if s.mode == "IDLE":
                 break
         self.assertTrue(carried)
+        lateral, height, travel = np.array(payload).T
+        self.assertLess(np.ptp(lateral), 0.001)
+        self.assertLess(np.ptp(height), 0.008)
+        self.assertLess(-np.minimum(np.diff(travel), 0).sum(), 0.025)
         self.assertEqual(s.task.phase, "done")
         self.assertLess(np.linalg.norm(s.obj - s.place), 0.02)
         self.assertGreater(s.data.qpos[0], 0.1)

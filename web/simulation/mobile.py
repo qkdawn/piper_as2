@@ -93,6 +93,7 @@ class Mobile:
 
         self.gait = Gait(m, d) if self.walking else None
         self.ik = WholeBodyController(m, d.qpos)
+        self.disturbance = np.zeros(3)
         self.overruns = self.consecutive = 0
         self.frame = 0
         self.mode = "IDLE"
@@ -230,6 +231,25 @@ class Mobile:
             ref = d.ctrl[self.drives[:6]] + PERIOD * u[3:]
             d.ctrl[self.drives[:6]] = np.clip(ref, d.qpos[ik.pos] - 0.055, d.qpos[ik.pos] + 0.055)
 
+    def stabilize(self):
+        d, ik = self.data, self.ik
+        jac = np.empty((3, self.model.nv))
+        mj.mj_jacSite(self.model, d, jac, None, d.site("end_effector").id)
+        # Subtract intended planar motion from the free base's contribution at the TCP.
+        twist = d.qvel[:6] - ik.projection(d)[:6, :3] @ ik.u[:3]
+        residual = jac[:, :6] @ twist
+        self.disturbance += self.dt * (residual - 5 * self.disturbance)
+        error = -self.disturbance - 0.038 * residual
+        error[2] = self.task.high - self.ee[2] - 0.035 * residual[2]
+        arm = jac[:, ik.arm]
+        delta = arm.T @ np.linalg.solve(arm @ arm.T + 0.004 * np.eye(3), error)
+        q = d.qpos[ik.pos]
+        ref = d.ctrl[self.drives[:6]]
+        adjusted = np.clip(ref + np.clip(delta, -0.04, 0.04), q - 0.055, q + 0.055)
+        adjusted = np.clip(adjusted, ik.ranges[:, 0] + 0.003, ik.ranges[:, 1] - 0.003)
+        d.ctrl[self.drives[:6]] = adjusted
+        return ref
+
     def step(self, count=1):
         d = self.data
         for _ in range(count):
@@ -258,12 +278,21 @@ class Mobile:
                 d.ctrl[fingers] += np.clip(
                     self.opening / 2 - d.ctrl[fingers], -0.06 * self.dt, 0.06 * self.dt
                 )
+            nominal = None
             if self.walking:
-                self.gait.step(d, self.ik.u[:3])
+                carrying = self.mode == "AUTO" and self.task.phase in ("transport", "nav_place")
+                if carrying and not self.consecutive:
+                    nominal = self.stabilize()
+                else:
+                    self.disturbance.fill(0)
+                self.gait.step(d, self.ik.u[:3], carrying)
             else:
                 d.ctrl[-3:] = d.body("base_link").xmat.reshape(3, 3) @ self.ik.u[:3]
                 d.ctrl[:12] = 400 * (STANCE - d.qpos[self.legs]) - 9 * d.qvel[self.legs]
             mj.mj_step(self.model, d)
+            if nominal is not None:
+                # The faster disturbance response must not accumulate in the IK integrator.
+                d.ctrl[self.drives[:6]] = nominal
             self.frame += 1
         if np.any(d.warning.number) or not np.isfinite(d.qpos).all():
             raise RuntimeError("物理解算异常")

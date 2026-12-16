@@ -62,7 +62,7 @@ class Gait:
         support = {int(i) for c in d.contact if self.floor in c.geom for i in c.geom}
         return [i in support for i in self.feet]
 
-    def step(self, d, command):
+    def step(self, d, command, loaded=False):
         dt = self.dt
         R = d.body("base_link").xmat.reshape(3, 3)
         yaw = atan2(R[1, 0], R[0, 0])
@@ -82,6 +82,7 @@ class Gait:
                 )
                 > 0.085
             ):
+                self.lift = 0.025 if loaded else 0.041
                 self.foot = i = ORDER[self.seq % 4]
                 self.seq += 1
                 self.until = d.time + T
@@ -94,7 +95,7 @@ class Gait:
         if self.until:
             phase = 1 - (self.until - d.time) / T
             feet[self.foot] += (self.goal - feet[self.foot]) * (0.5 - 0.5 * cos(np.pi * phase))
-            z[self.foot] += 0.041 * sin(np.pi * phase) ** 2
+            z[self.foot] += self.lift * sin(np.pi * phase) ** 2
         xy = (feet - self.xy) @ rot(-self.heading) - HIP
         target = solve(*xy.T, z)
         rate = (target - self.target) / dt

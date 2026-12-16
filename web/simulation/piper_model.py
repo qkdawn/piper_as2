@@ -121,6 +121,10 @@ def attach(xml: str) -> str:
             _drive(body, root.find("actuator"), joint)
         _geometry(body, root.find("asset"), link)
     ET.SubElement(bodies["gripper_base"], "site", name="end_effector", pos=TCP, size=".003")
+    # Both slides use positive half-opening. Couple fingers, never the payload.
+    eq = ET.SubElement(root, "equality")
+    ET.SubElement(eq, "joint", joint1="joint7", joint2="joint8",
+                  polycoef="0 1 0 0 0", solref=".005 1")
     return ET.tostring(root, encoding="unicode")
 
 
