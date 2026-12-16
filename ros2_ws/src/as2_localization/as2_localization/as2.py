@@ -18,3 +18,7 @@ STOP_RADIUS = RADIUS + .07
 CRUISE = min(.5, SPEED_MAX)
 SIDESTEP = .25
 TURN = 1.4
+
+# Inspection acceptance in the localized map frame (m, rad).
+GOAL_XY = .13
+GOAL_YAW = .12

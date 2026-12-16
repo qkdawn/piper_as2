@@ -4,6 +4,7 @@ import math
 from action_msgs.srv import CancelGoal
 from geometry_msgs.msg import PoseStamped
 from nav2_msgs.action import ComputePathToPose, ComputePathThroughPoses, ComputeRoute, FollowWaypoints, NavigateToPose
+from nav2_msgs.msg import CollisionMonitorState
 from nav2_msgs.srv import SetRouteGraph
 from nav_msgs.msg import Trajectory
 from rclpy.action import ActionClient
@@ -13,6 +14,7 @@ from visualization_msgs.msg import Marker, MarkerArray
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from std_msgs.msg import Bool
 
+from .as2 import GOAL_XY, GOAL_YAW
 from .experiment import publish_result
 
 
@@ -59,6 +61,10 @@ class Navigator:
     def __init__(self, node):
         self.node = node
         self.active = False
+        self.monitor_stop = None
+        node.create_subscription(CollisionMonitorState, "/collision_monitor_state", self.monitor, 10)
+        node.create_subscription(NavigateToPose.Impl.FeedbackMessage, "/navigate_to_pose/_action/feedback",
+                                 self.feedback, 10)
         self.visualizer = AsyncParameterClient(node, "controller_server")
         self.visualizing = False
         node.create_subscription(MarkerArray, "/controller_server/candidate_trajectories",
@@ -74,6 +80,13 @@ class Navigator:
         node.create_subscription(Bool, "/lifecycle_manager/managed_nodes_activated", self.activation,
                                  QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         node.create_subscription(Trajectory, "/controller_server/optimal_trajectory", self.trajectory, 5)
+
+    def monitor(self, msg):
+        self.monitor_stop = (msg.polygon_name or "STOP") if msg.action_type == msg.STOP else None
+
+    def feedback(self, msg):
+        if self.node.phase in ("starting", "running") and self.node.evaluation:
+            self.node.evaluation.feedback(bytes(msg.goal_id.uuid), msg.feedback.number_of_recoveries)
 
     def show_candidates(self, enabled):
         # Optional diagnostics must never gate startup or motion.
@@ -177,9 +190,24 @@ class Navigator:
         request.goal_info.stamp = self.node.stamp
         self.cancellation = self.cancel_station.call_async(request)
 
+    def accepted_station(self, index):
+        # Smac's last lattice heading can differ from the operator's continuous
+        # angle. Verify the original pose before crediting the station.
+        node = self.node
+        goal = node.waypoints[index] if node.waypoints else node.goal
+        current = node.position()
+        automatic = node.auto_yaw and node.auto_yaw[index]
+        if (math.dist(current[:2], goal[:2]) > GOAL_XY or
+                (not automatic and abs(math.remainder(current[2]-goal[2], math.tau)) > GOAL_YAW)):
+            node.stop("blocked", "定位结果未满足指定到站位置或朝向，请重新规划")
+            return False
+        return True
+
     def progress(self, event):
         node = self.node
         if (node.phase == "running" and node.follow_handle.goal_id == event.goal_id
                 and node.completed < event.feedback.current_waypoint < len(node.waypoints)):
+            if not self.accepted_station(event.feedback.current_waypoint-1):
+                return
             node.completed = event.feedback.current_waypoint
             node.goal = node.waypoints[node.completed]

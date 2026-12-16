@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]/"ros2_ws/src/as2_localization"))
@@ -25,6 +26,14 @@ class Tracking(unittest.TestCase):
             programs, summary = [("nav2_lifecycle_manager", "lifecycle_manager")], {}
             with patch.object(tracking, "LYRICAL", True):
                 tracking.configure(programs, params, diagnostics=summary)
+            navigator = params["bt_navigator"]["ros__parameters"]
+            tree = ET.parse(navigator["default_nav_to_pose_bt_xml"])
+            terminal = tree.find(".//ComputePathToPose[@use_start='true']")
+            self.assertEqual(terminal.get("start"), terminal.get("goal"))
+            merge = tree.find(".//ConcatenatePaths")
+            self.assertEqual(merge.get("input_path2"), terminal.get("path"))
+            for tag in ("ValidatePath", "FollowPath"):
+                self.assertEqual(tree.find(".//"+tag).get("path"), merge.get("output_path"))
             planner = params["planner_server"]["ros__parameters"]
             self.assertEqual(planner["FreeHeading"]["goal_heading_mode"], "ALL_DIRECTION")
             self.assertNotIn("goal_heading_mode", planner["GridBased"])

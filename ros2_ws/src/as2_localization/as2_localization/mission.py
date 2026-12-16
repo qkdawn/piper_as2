@@ -166,7 +166,7 @@ class Mission(Trial):
         self.local_xy = [[p.pose.position.x, p.pose.position.y] for p in msg.poses]
 
     def new_plan(self, msg):
-        if self.phase == "running" and msg.header.frame_id == "map" and msg.poses:
+        if self.phase == "running" and msg.header.frame_id == "map" and len(msg.poses) > 1:
             self.path_xy = [[p.pose.position.x, p.pose.position.y] for p in msg.poses]
 
     def measure(self, stage, msg):
@@ -425,6 +425,8 @@ class Mission(Trial):
                 response = self.done.result()
                 if (response.status == 4 and not getattr(response.result, "error_code", 0)
                         and not (self.waypoints and response.result.missed_waypoints)):
+                    if self.navigator and not self.navigator.accepted_station(-1):
+                        return
                     if self.loop_number < self.loops:
                         # Each lap gets its own Nav2 route graph and Smac preview
                         # from the current pose. Station indices remain lap-local.
@@ -439,7 +441,8 @@ class Mission(Trial):
                 else:
                     self.stop("blocked","路径跟踪中断，请重新规划")
             elif self.iteration-self.received > 12:
-                self.stop("blocked","控制器输出已过期")
+                zone = self.navigator.monitor_stop if self.navigator else None
+                self.stop("blocked", f"碰撞监控已停车（{zone}），最终速度指令已过期" if zone else "控制器输出已过期")
         if self.phase == "braking" and np.linalg.norm(self.plant.d.qvel)<.015:
             self.phase = "arrived"
         if self.phase == "starting" and self.iteration-self.phase_at>35:

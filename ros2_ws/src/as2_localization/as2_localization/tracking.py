@@ -4,7 +4,7 @@ from copy import deepcopy
 import os
 from pathlib import Path
 
-from .as2 import RADIUS, CRUISE, SIDESTEP, STOP_RADIUS, TURN
+from .as2 import GOAL_XY, GOAL_YAW, RADIUS, CRUISE, SIDESTEP, STOP_RADIUS, TURN
 from .runtime import LYRICAL
 
 
@@ -28,8 +28,8 @@ def configure(programs, params, *, use_scan_matching=True, diagnostics=None):
         controller_plugins=["FollowPath"], goal_checker_plugins=["goal_checker"],
         progress_checker=dict(plugin="nav2_controller::SimpleProgressChecker",
                               required_movement_radius=.16, movement_time_allowance=12.),
-        goal_checker=dict(plugin="nav2_controller::SimpleGoalChecker", xy_goal_tolerance=.13,
-                          yaw_goal_tolerance=.12, stateful=True),
+        goal_checker=dict(plugin="nav2_controller::SimpleGoalChecker", xy_goal_tolerance=GOAL_XY,
+                          yaw_goal_tolerance=GOAL_YAW, stateful=True),
         FollowPath=dict(plugin="nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController",
                         desired_linear_vel=.62, lookahead_dist=.47, use_velocity_scaled_lookahead_dist=False,
                         transform_tolerance=.5, use_rotate_to_heading=True, rotate_to_heading_angular_vel=1.2,
@@ -102,6 +102,7 @@ def configure_lyrical(programs, params):
         max_accel=accel, max_decel=decel)
     add("nav2_collision_monitor", "collision_monitor", base_frame_id="base_footprint", odom_frame_id="odom",
         cmd_vel_in_topic="cmd_vel_smoothed", cmd_vel_out_topic="cmd_vel", transform_tolerance=.5,
+        state_topic="collision_monitor_state",
         source_timeout=1., observation_sources=["scan"], scan=dict(type="scan", topic="scan"),
         polygons=["CheckBase"], CheckBase=dict(type="circle", radius=STOP_RADIUS, action_type="stop",
                                                min_points=2, visualize=False))
@@ -113,7 +114,7 @@ def configure_lyrical(programs, params):
         transform_tolerance=.5, default_server_timeout=750, default_cancel_timeout=500,
         navigators=["navigate_to_pose"],
         navigate_to_pose=dict(plugin="nav2_bt_navigator::NavigateToPoseNavigator"),
-        default_nav_to_pose_bt_xml=str(share / "nav2_bt_navigator/behavior_trees/navigate_w_replanning_time.xml"))
+        default_nav_to_pose_bt_xml=str(Path(__file__).with_name("navigate.xml")))
     add("nav2_waypoint_follower", "waypoint_follower", stop_on_failure=True,
         waypoint_task_executor_plugin="wait_at_waypoint",
         wait_at_waypoint=dict(plugin="nav2_waypoint_follower::WaitAtWaypoint",
