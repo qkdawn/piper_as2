@@ -43,20 +43,34 @@ def check(key):
     if len(feet) != 4:
         raise ValueError("Expected four original AS2 foot spheres")
     bad = 0
+    peak_tilt = 0.
+    first_support = None
+    slip = {int(g): 0. for g in feet}
+    jac = np.empty((3, model.nv))
     support = set()
     mj.mj_forward(model, data)
     for _ in range(round(3 / model.opt.timestep)):
         # Fixed posture in the offline XML model, with its native motor limits.
         data.ctrl[:] = 180 * (target - data.qpos[qi]) - 5 * data.qvel[vi]
+        # mj_step reports contacts at the pre-integration configuration.
+        velocity = data.qvel.copy()
         mj.mj_step(model, data)
+        tilt = math.acos(np.clip(1.-2.*(data.qpos[4]**2 + data.qpos[5]**2), -1., 1.))
+        peak_tilt = max(peak_tilt, tilt)
         support.clear()
         for contact in data.contact:
             if floor_id in contact.geom:
                 g = contact.geom1 if contact.geom2 == floor_id else contact.geom2
                 if g in feet:
-                    support.add(int(g))
+                    if g not in support:
+                        mj.mj_jac(model, data, jac, None, contact.pos, model.geom_bodyid[g])
+                        tangent = contact.frame.reshape(3, 3)[1:] @ (jac @ velocity)
+                        slip[int(g)] += np.linalg.norm(tangent)*model.opt.timestep
+                        support.add(int(g))
                 else:
                     bad += 1
+        if first_support is None and len(support) == 4:
+            first_support = data.time - model.opt.timestep
     z, slope = terrain.surface(data.qpos[:2])
     stable = (
         not data.warning.number.any()
@@ -76,6 +90,11 @@ def check(key):
         floor_angle_deg=round(math.degrees(math.atan(math.hypot(*slope))), 2),
         time_s=round(data.time, 2),
         support=len(support),
+        first_four_contacts_s=first_support,
+        peak_tilt_deg=round(math.degrees(peak_tilt), 3),
+        final_xy_drift_m=round(float(np.linalg.norm(data.qpos[:2])), 5),
+        contact_tangent_m={model.body(model.geom_bodyid[g]).name: round(float(value), 5)
+                           for g, value in slip.items()},
         nonfoot_floor_contacts=bad,
         z_above_floor_m=round(float(data.qpos[2]) - z, 4),
         stable=bool(stable),
