@@ -13,7 +13,11 @@ UI = WEB / "sensors" / "ui"
 SENSORS = "/sensors"
 DASHBOARD = f"http://127.0.0.1:{DASHBOARD_PORT}"
 
+PIPER_CACHE = WEB.parent / ".cache" / "piper_model"
 SENSOR_FILES = {
+    "/as2/piper/LICENSE": (PIPER_CACHE / "LICENSE", "text/plain"),
+    **{f"/as2/piper/{name}.STL": (PIPER_CACHE / f"{name}.STL", "model/stl")
+       for name in ["base_link", "gripper_base", *(f"link{i}" for i in range(1, 9))]},
     "/as2/rig.json": (UI / "as2/rig.json", "application/json"),
     "/as2/LICENSE": (UI / "as2/LICENSE", "text/plain"),
 }

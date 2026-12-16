@@ -34,7 +34,7 @@ export ROS_AUTOMATIC_DISCOVERY_RANGE=SYSTEM_DEFAULT
 interfaces='<Transport>udp6</Transport><Interfaces><NetworkInterface name="lo"/></Interfaces>'
 peer=::1
 replay=''
-if [[ "$1" == mission || "$1" == nav-bench || "$1" == check-patrol ]]; then
+if [[ "$1" == mission || "$1" == nav-bench || "$1" == check-patrol || "$1" == check-manipulation ]]; then
     # A reliable JT128 scan exceeds the loopback socket buffer. Retry a
     # missing fragment within this scan instead of after the next 100 ms tick.
     replay='<Internal><HeartbeatInterval minsched="5 ms" max="10 ms">10 ms</HeartbeatInterval></Internal>'
@@ -58,6 +58,10 @@ case "$1" in
         export PYTHONPATH="$root/ros2_ws/src/as2_localization"
         exec prlimit --core=1:1 -- python -u "$root/ros2_ws/nav_bench.py" "${@:2}"
         ;;
+    check-manipulation)
+        export PYTHONPATH="$root/ros2_ws/src/as2_localization:$root/web:$root/.cache/ros-lab/mink"
+        exec prlimit --core=1:1 -- python -u "$root/ros2_ws/check_manipulation.py" "${@:2}"
+        ;;
     check-patrol)
         export PYTHONPATH="$root/ros2_ws/src/as2_localization"
         exec prlimit --core=1:1 -- python -u "$root/ros2_ws/check_patrol.py"
@@ -78,5 +82,5 @@ case "$1" in
     check)
         python -c 'import rclpy, sensor_msgs, nav2_msgs, tf2_ros, mujoco, numpy, yaml; print("ROS dependencies ready")'
         ;;
-    *) echo 'Use check, build, cdr, walk-grid, mission, check-patrol or nav-bench' >&2; exit 2;;
+    *) echo 'Use check, build, cdr, walk-grid, mission, check-patrol, check-manipulation or nav-bench' >&2; exit 2;;
 esac

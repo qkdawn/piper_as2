@@ -18,6 +18,12 @@ SHORTCUT = TypeAdapter(dict[str, bool | int | str | None])
 class SimulationCommand(BaseModel):
     op: str
     instance: str | None = None
+    mode: str | None = None
+    velocity: tuple[FiniteFloat,FiniteFloat,FiniteFloat] | None = None
+    target: tuple[FiniteFloat,FiniteFloat,FiniteFloat] | None = None
+    place: tuple[FiniteFloat,FiniteFloat,FiniteFloat] | None = None
+    quat: tuple[FiniteFloat,FiniteFloat,FiniteFloat,FiniteFloat] | None = None
+    gripper: FiniteFloat | None = Field(default=None, ge=0, le=.07)
 
 
 class Enable(BaseModel, extra="forbid"):
@@ -61,7 +67,10 @@ def validation_error(message):
 def simulation(request: Request):
     with validation_error("无效仿真请求"):
         data = SimulationCommand.model_validate_json(request.state.body, strict=True)
-    return result(request.app.state.server.simulation.request(data.op, data.instance))
+    sim = request.app.state.server.simulation
+    if data.op == "whole_body":
+        return result(sim.request(data.op, data.instance, data.model_dump(exclude_none=True)))
+    return result(sim.request(data.op, data.instance))
 
 
 @router.post("/api/command/{action}")

@@ -12,6 +12,7 @@ const props = defineProps({
   angles: {type: String, default: '横滚 —　俯仰 —　偏航 —'},
   homeLabel: {type: String, default: '复位'},
 })
+const emit=defineEmits(['target'])
 const host = useTemplateRef('host')
 const expanded = ref(false)
 const ui = shallowReactive({message:'加载 AS2 模型…', view:0, markers:false, hasJoints:false})
@@ -22,7 +23,7 @@ useEventListener(document, 'keydown', event => {
 onMounted(() => {
   try {
     const previewJoints = posture({truth:[0,0,0],motion:{vx:0,vy:0,w:0,down:0,phase:0,hz:1}}).joints
-    model = body(host.value, ui, {physical:props.physical,previewJoints})
+    model = body(host.value, ui, {physical:props.physical,previewJoints,onTarget:p=>emit('target',p)})
   } catch {
     ui.message = props.physical ? 'WebGL 不可用，可查看右侧状态' : 'WebGL 暂不可用'
   }

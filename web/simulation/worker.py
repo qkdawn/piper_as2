@@ -1,4 +1,5 @@
 """One local physics engine per subprocess. The only input is the parent pipe."""
+
 import json
 import queue
 import sys
@@ -10,9 +11,17 @@ from .physics import Drop
 
 
 class Session:
-    def __init__(self):
-        self.sim = Drop()
+    def __init__(self, piper=False):
+        if piper:
+            from .mobile import Mobile
+
+            self.sim = Mobile()
+        else:
+            self.sim = Drop()
         self.reset()
+        if piper:
+            self.running = True
+            self.schedule(time.monotonic())
 
     def reset(self):
         self.sim.reset()
@@ -35,11 +44,18 @@ class Session:
                     self.schedule(now)
 
     def command(self, op):
-        if op == "reset":
+        if op.startswith("{"):
+            if not hasattr(self.sim, "command"):
+                return {"error": "请先启动联合仿真"}
+            try:
+                self.sim.command(json.loads(op))
+            except (KeyError, TypeError, ValueError) as exc:
+                return {"error": str(exc)}
+        elif op == "reset":
             self.reset()
         elif op in ("resume", "slow"):
             self.running = True
-            self.speed = .2 if op == "slow" else 1.
+            self.speed = 0.2 if op == "slow" else 1.0
             self.schedule(time.monotonic())
         elif op == "pause":
             self.running = False
@@ -49,16 +65,21 @@ class Session:
             self.sim.step()
         elif op != "state":
             return {"error": "无效操作"}
-        return dict(self.sim.observe(), instance=self.instance, speed=self.speed,
-                    status="running" if self.running else "paused")
+        return dict(
+            self.sim.observe(),
+            instance=self.instance,
+            speed=self.speed,
+            status="running" if self.running else "paused",
+        )
 
 
 def main():
-    session = Session()
+    # Windows BLAS initialization must precede the blocking stdin reader.
+    session = Session(piper="--piper" in sys.argv)
     inbox = read_lines(sys.stdin)
     while True:
         try:
-            op = inbox.get(timeout=.006 if session.running else None)
+            op = inbox.get(timeout=0.006 if session.running else None)
         except queue.Empty:
             session.tick(time.monotonic())
             continue

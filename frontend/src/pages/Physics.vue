@@ -4,8 +4,11 @@ import SimulationTabs from '../components/SimulationTabs.vue'
 import {computed, shallowRef, ref, watch, onMounted, onBeforeUnmount, useTemplateRef} from 'vue'
 import JointTable from '../components/JointTable.vue'
 import {SvgIcon} from '../workspace.js'
+import PiperPanel from '../components/PiperPanel.vue'
 import TwinPanel from '../components/TwinPanel.vue'
 
+const arm=useTemplateRef('arm')
+const layers=ref({reach:false,wire:false})
 const plot=useTemplateRef('plot')
 const twin=useTemplateRef('twin')
 const keys=['FR','FL','RR','RL'].flatMap(leg=>['hip','thigh','calf'].map(part=>leg+'_'+part+'_joint'))
@@ -33,10 +36,14 @@ function draw(s,motors){
   const active=s.valid, running=s.status==='running'
   // Suppress subpixel motion after impact. Telemetry and paused views stay exact.
   const pose=active?[...s.position_m,...s.quaternion_wxyz,...motors.map(m=>m.q)]:null
-  if(!pose||!drawnPose||!running||pose.some((v,i)=>!Number.isFinite(v)||Math.abs(v-drawnPose[i])>=(i<7 ? .001 : .004))){
-    twin.value?.update(s.quaternion_wxyz??null,active?motors:null,s.position_m)
+  const p=s.piper
+  if(p)pose.push(...p.joints,p.gripper,...p.target,...(p.target_quat||[]),...p.place,...p.object,...p.command)
+  if(!pose||!drawnPose||pose.length!==drawnPose.length||
+    pose.some((v,i)=>!Number.isFinite(v)||Math.abs(v-drawnPose[i])>=(!running?1e-9:i<7||i>=25 ? .0005:.004))){
+    twin.value?.update(s.quaternion_wxyz??null,active?motors:null,s.position_m,s,layers.value)
     drawnPose=pose
   }
+  if(p)return
   if(active){
     trace.push(s)
     trace=trace.filter(p=>p.time>=s.time-3).slice(-200)
@@ -54,19 +61,25 @@ const snapshot=computed(()=>{
   const yaw=Math.atan2(2*(w*z+x*y),1-2*(y*y+z*z))
   return {...s,truth:[...s.position_m.slice(0,2),yaw],angles:motors.value.map(m=>m.q),phase:s.status}
 })
-const requests={start:'正在加载',step:'单步执行中',reset:'正在重置',stop:'正在停止',resume:'正在启动',slow:'正在切换',pause:'正在暂停'}
+const requests={start_piper:'正在加载联合模型',whole_body:'发送中',start:'正在加载',step:'单步执行中',reset:'正在重置',stop:'正在停止',resume:'正在启动',slow:'正在切换',pause:'正在暂停'}
 const phase=computed(()=>error.value?'状态待确认':requests[pending.value]||(!frame.value.status?'正在读取':
   !active.value?'已停止':running.value?'运行中 · '+frame.value.speed+'×':'已暂停'))
 
 const disabled=op=>!!pending.value||(running.value?['step','resume','slow'].includes(op):op==='pause')
 watch(frame,(s,last)=>{
-  if(last.instance===s.instance&&last.frame===s.frame&&last.valid===s.valid)return
-  if(!s.valid||last.instance!==s.instance)trace=[]
+  if(!s.piper&&last.instance===s.instance&&last.frame===s.frame&&last.valid===s.valid)return
+  if(!s.valid||last.instance!==s.instance){trace=[];drawnPose=null}
   draw(s,motors.value)
 })
 
-let timer, request
-async function exchange(op=null){
+watch(layers,()=>twin.value?.update(frame.value.quaternion_wxyz,motors.value,frame.value.position_m,frame.value,layers.value),{deep:true})
+let timer, request, queued
+function control(data){
+  if(!frame.value.piper)return
+  if(pending.value==='whole_body')queued=data
+  else exchange('whole_body',data)
+}
+async function exchange(op=null,data={}){
   if(pending.value)return
   clearTimeout(timer)
   request?.abort()
@@ -76,23 +89,28 @@ async function exchange(op=null){
   try{
     const res=await fetch(op?'/api/simulation':'/api/robot-state?source=mujoco',{
       method:op?'POST':'GET',headers:op?{'Content-Type':'application/json'}:undefined,
-      signal:AbortSignal.any([current.signal,AbortSignal.timeout(op==='start'?24000:3000)]),
-      body:op?JSON.stringify({op,instance:frame.value.instance}):undefined
+      signal:AbortSignal.any([current.signal,AbortSignal.timeout(op?.startsWith('start')?60000:3000)]),
+      body:op?JSON.stringify({...data,op,instance:frame.value.instance}):undefined
     })
     const state=await res.json()
     if(current.signal.aborted)return
-    if(!res.ok)throw Error(state.error||'仿真请求失败')
+    if(!res.ok||state.error)throw Error(state.error||'仿真请求失败')
     if(state.valid)error.value=''
     latency.value=performance.now()-start
     frame.value=state
   }catch(e){
     if(current.signal.aborted)return
     error.value=e.name==='TimeoutError'?'仿真请求超时，请检查本机服务':e.message
-    frame.value={status:'stopped',valid:false}
+    queued=null
+    if(!op)frame.value={status:'stopped',valid:false}
   }finally{
     if(!current.signal.aborted){
       pending.value=null
-      timer=setTimeout(()=>exchange(),running.value?33:550)
+      if(queued&&frame.value.piper){
+        const next=queued
+        queued=null
+        control(next)
+      }else timer=setTimeout(()=>exchange(),running.value?33:550)
     }
   }
 }
@@ -117,9 +135,12 @@ onBeforeUnmount(()=>{
   </Teleport>
   <div class="experiment">
     <section class="experiment-view">
-      <TwinPanel home-label="视角复位" title="AS2 · MuJoCo" :mode="active?'动力学反馈':'模型预览'" ref="twin" physical
+      <TwinPanel home-label="视角复位" :title="frame.piper?'AS2 × PiPER · MuJoCo':'AS2 · MuJoCo'" @target="arm?.drag($event)" :mode="active?'动力学反馈':'模型预览'" ref="twin" physical
         :angles="active?orientation(frame.quaternion_wxyz):'横滚 —　俯仰 —　偏航 —'" />
       <div class="transport" id="transport">
+        <button v-if="!active" data-op="start_piper" :disabled="disabled('start_piper')" @click="exchange('start_piper')" class="ws-action primary">
+          <SvgIcon name="lab"/>全身协同
+        </button>
         <button v-if="!active" data-op="start" :disabled="disabled('start')" @click="exchange('start')" class="ws-action primary">
           <SvgIcon name="lab"/>{{ pending==='start'?'加载中…':'加载模型' }}
         </button>
@@ -142,19 +163,20 @@ onBeforeUnmount(()=>{
       </div>
     </section>
     <section class="instrument">
-      <div class="bar"><h2>无驱动落地</h2><span id="phase" :data-state="error?'error':frame.status" role="status" v-text="phase"></span></div>
+      <div class="bar"><h2>{{frame.piper?'移动操作':active?'无驱动落地':'物理实验'}}</h2><span id="phase" :data-state="error?'error':frame.status" role="status" v-text="phase"></span></div>
       <div class="clockline"><div>仿真时间 <b id="simTime" v-text="active?frame.time.toFixed(3):'—'"></b> 秒</div><span id="simFrame" v-text="active?'第 '+frame.frame+' 帧':'—'"></span></div>
-      <dl class="readings">
+      <PiperPanel v-if="frame.piper" ref="arm" :key="frame.instance" :state="frame.piper" v-model:layers="layers" @command="control"/>
+      <dl v-show="!frame.piper" class="readings">
         <div><dt>机身高度</dt><dd id="height" v-text="active?frame.position_m[2].toFixed(3)+' m':'—'"></dd></div>
         <div><dt>接触点</dt><dd id="touches" v-text="active?frame.contacts:'—'"></dd></div>
         <div><dt>时间步长</dt><dd id="dt" v-text="active?(frame.step*1000).toFixed(1)+' ms':'—'"></dd></div>
         <div><dt>状态往返</dt><dd id="rtt" v-text="active?latency.toFixed(0)+' ms':'—'"></dd></div>
       </dl>
-      <div class="trace">
+      <div v-show="!frame.piper" class="trace">
         <div>高度变化 · m <span>最近 3 秒</span></div>
         <canvas ref="plot" id="trace" width="520" height="136" aria-label="近三秒机身高度变化"></canvas>
       </div>
-      <JointTable physical :angles="active?snapshot.angles:undefined"/>
+      <JointTable v-if="!frame.piper" physical :angles="active?snapshot.angles:undefined"/>
       <div class="run-id" id="runId" v-text="active?'实例  '+frame.instance.slice(0,12)+'   ·   Z 轴向上':'平地实验 · Z 轴向上'"></div>
     </section>
   </div>

@@ -1,3 +1,4 @@
+import {manipulation} from './manipulation.js'
 import * as T from 'three'
 import {stage,groundGrid,orbit} from './scene.js'
 
@@ -102,9 +103,10 @@ export function floor(scene){
   }
 }
 
-export function body(host,ui,{physical,previewJoints}){
+export function body(host,ui,{physical,previewJoints,onTarget}){
   const {dom,scene,camera,draw,onResize,dispose,canvas:surface}=stage(host,{bg:0xecf3fa})
   const plane=floor(scene)
+  let arm,combined=false
   scene.fog=new T.FogExp2(0xecf3fa,.22)
   const key=new T.DirectionalLight(0xfffbef,2.4),rim=new T.DirectionalLight(0xc5deff,2.2)
   key.position.set(.8,-1,2);rim.position.set(-2,1,1)
@@ -116,11 +118,11 @@ export function body(host,ui,{physical,previewJoints}){
     rotated:()=>ui.view=4,hover})
   function view(){
     const aspect=dom.clientWidth/Math.max(dom.clientHeight,1)
-    const target=new T.Vector3(0,0,focusZ)
+    const target=combined?new T.Vector3(position[0]+.14,position[1],.48):new T.Vector3(0,0,focusZ)
     const direction=controls.offset(1)
     camera.position.copy(target).add(direction)
     camera.lookAt(target)
-    const r=(physical&&position?Math.max(1.6,1.28/Math.max(.35,aspect)):(rig?.fit(camera,target,Math.max(.1,aspect))||1))*controls.radius
+    const r=(physical&&position?Math.max(combined?2.05:1.6,1.28/Math.max(.35,aspect)):(rig?.fit(camera,target,Math.max(.1,aspect))||1))*controls.radius
     camera.position.copy(target).addScaledVector(direction,r)
     draw()
   }
@@ -170,16 +172,20 @@ export function body(host,ui,{physical,previewJoints}){
     }
     apply()
   }).catch(err=>{if(closed)return;ui.message='AS2 模型加载失败，请刷新重试';console.error(err)})
-  function update(quaternion,motors,xyz=null){
+  function update(quaternion,motors,xyz=null,state=null,options=null){
     if(closed)return
     q=quaternion
     position=xyz
+    combined=!!state?.piper
+    if(combined&&!arm)arm=manipulation(scene,surface,camera,draw,onTarget)
+    arm?.update(state,options)
     const values=Array.isArray(motors)?motors.slice(0,12).map(x=>x?.q):[]
     angles=values.length===12&&values.every(Number.isFinite)&&(physical||values.some(Boolean))?values:null
     apply()
   }
   function release(){
     closed=true
+    arm?.dispose()
     dispose()
   }
   return {update, preset, dispose:release, toggleMarkers(){

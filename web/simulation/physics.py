@@ -10,7 +10,7 @@ from robot_state import JOINTS
 from .assets import CACHE, MANIFEST, ROOT, REV, verify
 
 
-def load_model(folder=CACHE, *, ground=None, stones=()):
+def load_model(folder=CACHE, *, ground=None, stones=(), transform=None):
     verify(folder)
     root = ET.parse(folder / "as2.xml").getroot()
     root.find("compiler").set("meshdir", ".")
@@ -32,12 +32,20 @@ def load_model(folder=CACHE, *, ground=None, stones=()):
                              pos=f"{x} {y} .014", quat=f"{np.cos(angle/2)} 0 0 {np.sin(angle/2)}")
         ET.SubElement(body, "freejoint")
         ET.SubElement(body, "geom", type="box", size=".021 .015 .012", density="2600")
-    assets = {n: (folder / n).read_bytes() for n in MANIFEST["sha256"] if n.endswith(".STL")}
-    model = mj.MjModel.from_xml_string(ET.tostring(root, encoding="unicode"), assets=assets)
+    if transform:
+        # VFS resolves basenames first. Both vendors ship base_link.STL.
+        assets = {}
+        for mesh in root.findall("asset/mesh"):
+            mesh.set("file", (folder / mesh.get("file")).resolve().as_posix())
+    else:
+        assets = {n: (folder / n).read_bytes() for n in MANIFEST["sha256"] if n.endswith(".STL")}
+    xml = ET.tostring(root, encoding="unicode")
+    model = mj.MjModel.from_xml_string(transform(xml) if transform else xml, assets=assets)
     if ground is not None:
         model.hfield_data[:] = ((heights-bottom)/span).ravel()
     rig = json.loads((ROOT / "web/sensors/ui/as2/rig.json").read_text())
-    if rig["revision"] != REV or (model.nu, model.nq, model.nv) != (12, 19+7*len(stones), 18+6*len(stones)):
+    expected = (12, 19+7*len(stones), 18+6*len(stones))
+    if rig["revision"] != REV or (transform is None and (model.nu, model.nq, model.nv) != expected):
         raise ValueError("模型版本、自由度或电机数量不符")
     for i, name in enumerate(JOINTS):
         joint = model.joint(name)

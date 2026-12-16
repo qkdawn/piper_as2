@@ -1,4 +1,5 @@
 """Serialized, bounded command exchange with an isolated MuJoCo worker."""
+
 import json
 import os
 import queue
@@ -24,10 +25,12 @@ class Simulation:
         # The exchange lock may be waiting for a cold interpreter for up to 20 s.
         return worker_health(self.process, self.python.is_file() and CACHE.is_dir(), self.error)
 
-    def _start(self):
+    def _start(self, piper=False):
         if not self.python.is_file():
             raise FileNotFoundError(SETUP)
         args = [str(self.python), "-E", "-s", "-B", "-u", "-X", "utf8", "-m", "simulation.worker"]
+        if piper:
+            args.append("--piper")
         self.process = launch(args, cwd=ROOT / "web")
         self.replies = read_lines(self.process.stdout)
 
@@ -42,26 +45,44 @@ class Simulation:
             self.closed = True
             self._stop()
 
-    def request(self, op, instance=None):
+    def request(self, op, instance=None, payload=None):
         stopped = dict(source="mujoco", status="stopped", valid=False)
         with self.lock:
             if self.closed:
                 return 503, dict(stopped, error="服务已关闭")
-            if op not in ("start", "state", "resume", "pause", "slow", "step", "reset", "stop"):
+            if op not in (
+                "start",
+                "start_piper",
+                "state",
+                "resume",
+                "pause",
+                "slow",
+                "step",
+                "whole_body",
+                "reset",
+                "stop",
+            ):
                 return 400, {"error": "无效仿真命令"}
-            if op not in ("start", "state") and (not self.instance or instance != self.instance):
+            if op not in ("start", "start_piper", "state") and (
+                not self.instance or instance != self.instance
+            ):
                 return 409, {"error": "仿真实例已改变，请刷新状态"}
+            if op == "start_piper" and self.process is not None:
+                return 409, {"error": "已有仿真实例，请先停止再切换"}
             if op == "stop":
                 self._stop()
                 return 200, stopped
             try:
                 starting = self.process is None
                 if starting:
-                    if op != "start":
+                    if op not in ("start", "start_piper"):
                         return 200, stopped
-                    self._start()
-                send_line(self.process, "state" if op == "start" else op)
-                line = self.replies.get(timeout=20 if starting else 2)
+                    self._start(op == "start_piper")
+                if op == "whole_body":
+                    send_line(self.process, json.dumps(payload))
+                else:
+                    send_line(self.process, "state" if op in ("start", "start_piper") else op)
+                line = self.replies.get(timeout=20 if starting or op == "start_piper" else 2)
                 if line is None:
                     raise OSError("物理进程意外退出")
                 reply = json.loads(line)

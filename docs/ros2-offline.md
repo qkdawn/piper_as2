@@ -57,6 +57,26 @@ wsl.exe -d AS2-ROS2 --exec bash ros2_ws/run-offline.sh --lyrical check-patrol
 
 成功后查看 `patrol/result.json`，其中包含路线、入站朝向、到站反馈、漏站数、接触次数、终点误差和三段速度峰值。自动朝向由 Smac 选择。前进占比仅供比较，验收检查每段速度链有平移响应、无漏站、无接触和终点误差。批量对照使用独立的[回环域 76](navigation-bench.md)。测试使用随包附带的全向运动基元和到站等待任务，仅验证仿真链路。真机运动基元、避障停止距离和拍照任务需另行验证。
 
+### AS2 与 PiPER 跨工位抓放
+
+完成上述 ROS 与 FAST-LIO2 部署后，在 Windows 仓库根目录准备 [PiPER 模型](piper-model.md) 和 AS2 缓存。以下命令将 Mink 装在工作区缓存，复用 Lyrical 的 NumPy 和 MuJoCo Core。传入存有 `fastlio.pcd`、`room.yaml`、`room.pgm`、`survey.json` 的 arena 地图目录。省略 `--map` 使用实验目录下的 `arena`。有交互会话占用域 75 时请勿同时启动。
+
+```powershell
+wsl.exe -d AS2-ROS2 -- bash -lc '~/.local/share/as2-ros/lyrical/current/ros/bin/python -m pip install --target .cache/ros-lab/mink --no-deps --only-binary=:all: mink==1.4.0 qpsolvers==4.13.0 daqp==0.12.1 scipy==1.18.1 typing_extensions==4.16.0'
+$map = '/mnt/d/path/to/arena'
+foreach ($variant in 'A','B','C') {
+    wsl.exe -d AS2-ROS2 --exec bash ros2_ws/run-offline.sh check-manipulation $variant --map $map
+}
+```
+
+[跨工位检查](../ros2_ws/check_manipulation.py)使用同一物理实例执行两段导航和操作。所有组都从原点定位，已知物体中心为 (0.55, 0.80, 0.46) 米，目的工位为 (0.55, 1.65, 0.46) 米。A 全程固定底盘指令，预期因首站超出工作空间失败。B 与 C 分别在 Nav2 到站后运行固定底盘和联合 IK。底盘为平面速度伺服，固定指令下仍可有微小受力位移。全向导航只接收当前 Mission 的最终监控速度。丢失定位、命令过期、接触墙体或导航时包络越界会停车或中止。两段共用 0.65 米导航半径和 0.72 米停车半径。每 20 毫秒检查机器人各碰撞几何包围盒的水平投影，第二段纳入实际负载。该保守包络仅用于此试验。
+
+导航沿用 arena 的 10 Hz 滚动扫描和虚拟雷达高度，按 2 毫秒物理步长采集 IMU，400 列 × 128 线。射线排除机器人本体，采用原场景的等高墙体近似，不能完整感知悬空桌面。导航依赖 FAST-LIO2，操作使用仿真世界中的已知目标、关节反馈及接触与物体真值。双指接触持续至少 0.1 秒并提起超过 4 厘米才允许搬运。放开后需物体中心距目标小于 2 厘米、无双指夹持并成功撤回。此实验不验证视觉识别或真实雷达外参。
+
+TF 校验复用 Mission 的广播器，不重复发布 `map → odom → base_footprint` 和 `virtual_scan`。静态树补入 `base_link`、`camera_link`、`lidar_link`、`piper_base_link`、`gripper_base` 和 `end_effector`。各连杆与两指依照 PiPER URDF 原点、轴和关节读数计算，右指按 URDF 符号取反。每个扫描末束时刻通过 tf2 订阅并回查 14 个坐标系，对照同一时刻 MuJoCo 相对 `base_footprint` 的位姿，平移或旋转误差超过 1e-7 米或弧度即失败。同时检查 `map → end_effector` 连通性。`result.tf` 中的最大误差仅表示局部运动学一致性，不包含定位误差。模型传感器外参与虚拟扫描高度各自独立，均未经真机标定。
+
+结果写入 `.cache/ros-lab/lyrical/runtime/manipulation/{A,B,C}.json`，同组重跑会覆盖。失败也写结果并返回非零退出码。每帧保留定位与基座真值、全模型关节位置、控制量和接触状态。时间为模拟秒，`task_s` 不含启动定位。距离以米、角度以弧度计。`contacts` 为墙体接触采样计数，`min_clearance_m` 仅统计 IK 约束对。QP 耗时以主机毫秒计，帧中展示上次求解值，汇总按求解周期计。ROS 服务调度和 MPPI 采样会导致不同运行间的到站误差和耗时变化。
+
 ## 建图和重载验证
 
 在 WSL 内运行 `python3 ros2_ws/check_survey.py`，使用临时目录验证无图启动、建图、重载及拒绝纯栅格地图。使用 `bash ros2_ws/run-offline.sh nav-bench T01` 检查基于点云的定位和导航。更多用例见[导航评测](navigation-bench.md)。
