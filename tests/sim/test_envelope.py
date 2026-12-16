@@ -9,7 +9,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]/"ros2_ws/src/as2_localization"))
 from as2_localization.arena import Arena, STEP
-from as2_localization.as2 import CRUISE, LENGTH, PADDING, RADIUS, SIDESTEP, TURN, WIDTH
+from as2_localization.as2 import CRUISE, LENGTH, PADDING, RADIUS, SIDESTEP, TURN, WIDTH, SWEEP_RADIUS
 from as2_localization.envelope import sampled_footprint
 
 
@@ -32,7 +32,8 @@ class PlantGeometry(unittest.TestCase):
 
     def test_rotated_corridor_contact_boundary(self):
         for yaw in (0., np.pi/4, np.pi/2):
-            span = LENGTH*np.sin(yaw) + WIDTH*np.cos(yaw)
+            span = 2*SWEEP_RADIUS
+            self.assertLess(span, 2*RADIUS)
             for gap in (-.002, .002):
                 half = (span + gap)/2
                 walls = [(-2, half, 2, half+.1), (-2, -half-.1, 2, -half)]

@@ -188,6 +188,7 @@ export function chart(canvas,ui,options,select,obstacle){
     ctx.save();ctx.translate(...pc);ctx.rotate(-p[2])
     const radius=scale*s.radius
     dot([0,0],radius,'#3887ff2c','#87c2ff',1.4)
+    if(options.showStop&&s.sweepRadius>0)dot([0,0],scale*s.sweepRadius,'transparent','#b3deff',1)
     if(options.showStop&&s.stopZone>0){
       ctx.setLineDash([4,3])
       dot([0,0],scale*s.stopZone,'#ff785215','#ff7852',2)

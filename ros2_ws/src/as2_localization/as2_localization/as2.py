@@ -10,6 +10,8 @@ SPEED_MAX = 3.7
 BODY_RADIUS = hypot(LENGTH, WIDTH) / 2
 
 # Indoor simulation settings. These are not SportClient SpeedLevel or hardware limits.
+# Conservative projection of sampled links and feet, rounded outwards (docs/as2-envelope.md).
+SWEEP_RADIUS = .467
 PADDING = .08
 RADIUS = BODY_RADIUS + PADDING
 STOP_RADIUS = RADIUS + .07

@@ -1,7 +1,7 @@
 """Shared scene identity without a MuJoCo or ROS dependency."""
 import hashlib
 
-from .as2 import HEIGHT, LENGTH, MASS, WIDTH
+from .as2 import HEIGHT, LENGTH, MASS, WIDTH, SWEEP_RADIUS
 
 # Axis-aligned extents in metres. The mapper and planner receive none of these boxes.
 WALLS = [(-3.1, -3.2, 7.1, -3.), (-3.1, 3., 7.1, 3.2),
@@ -17,7 +17,10 @@ def boxes(walls):
                     f'size="{(u-x)/2} {(v-y)/2} .55"/>' for x, y, u, v in walls)
 
 
-def scene(terrain=None):
+def scene(terrain=None, *, sweep=True):
+    # Preserve nominal body inertia. Laser rays already exclude the entire base.
+    guard = (f'<geom name="sweep" type="cylinder" size="{SWEEP_RADIUS} {HEIGHT/2}" mass="0"/>'
+             if sweep else "")
     return f"""<mujoco>
       <option timestep="{STEP}" integrator="implicitfast"/>
       <worldbody>
@@ -30,7 +33,7 @@ def scene(terrain=None):
           <joint name="y" type="slide" axis="0 1 0"/>
           <joint name="yaw" type="hinge" axis="0 0 1"/>
           <geom type="box" size="{LENGTH/2} {WIDTH/2} {HEIGHT/2}" mass="{MASS}"/>
-          <site name="imu" size=".01"/>
+          {guard}<site name="imu" size=".01"/>
         </body>
       </worldbody>
       <actuator>
@@ -42,4 +45,5 @@ def scene(terrain=None):
     </mujoco>"""
 
 
-SCENE = hashlib.sha256(scene().encode()).hexdigest()
+# Map identity describes the unchanged room and scanner. The robot is excluded from scans.
+SCENE = hashlib.sha256(scene(sweep=False).encode()).hexdigest()

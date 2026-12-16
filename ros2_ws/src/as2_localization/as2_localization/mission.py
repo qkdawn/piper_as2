@@ -24,7 +24,7 @@ from rosgraph_msgs.msg import Clock
 
 from .arena import Arena, DT, BINS, SURVEY
 from .arena_scene import SCENE, WALLS
-from .as2 import LENGTH, WIDTH, HEIGHT, MASS, RADIUS, SPEED_MAX, STOP_RADIUS
+from .as2 import LENGTH, WIDTH, HEIGHT, MASS, RADIUS, SPEED_MAX, STOP_RADIUS, SWEEP_RADIUS
 from .experiment import Trial, publish_result, revision, save_map
 from .geometry import planar
 from .evaluation import Evaluation
@@ -466,7 +466,8 @@ class Mission(Trial):
                    crate=self.plant.crate, amcl=self.pose_count, maps=self.map_count, replans=self.replans,
                    contacts=self.plant.contacts, goal=self.goal, cmd=self.vel, walls=[] if self.terrain else WALLS, radius=RADIUS,
                    body=dict(length=LENGTH, width=WIDTH, height=HEIGHT, mass=MASS, speed_max=SPEED_MAX),
-                   auto_yaw=self.auto_yaw, stopZone=STOP_RADIUS, navParams=self.nav_params,
+                   auto_yaw=self.auto_yaw, stopZone=STOP_RADIUS if self.navigator else None,
+                   sweepRadius=SWEEP_RADIUS, navParams=self.nav_params,
                    waypoints=self.waypoints, loop=self.loop_number, loops=self.loops, route_ids=self.route_ids,
                    completed=(self.loop_number-1)*len(self.waypoints)+self.completed,
                    waypoint_index=min(self.completed, len(self.waypoints)-1) if self.waypoints else 0,

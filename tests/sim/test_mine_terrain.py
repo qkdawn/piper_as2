@@ -14,6 +14,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "ros2_ws/src/as2_localization"))
 from as2_localization.arena import Arena  # noqa: E402
+from as2_localization.as2 import SWEEP_RADIUS
 from as2_localization.mines import Terrain  # noqa: E402
 
 
@@ -87,7 +88,7 @@ class ProjectedMine(unittest.TestCase):
         for _ in range(20):
             plant.step((0.5, 0.0, 0.0))
         self.assertGreater(plant.contacts, 0)
-        self.assertAlmostEqual(plant.d.qpos[0], 1.2 - 0.36, delta=0.01)
+        self.assertAlmostEqual(plant.d.qpos[0], 1.2 - SWEEP_RADIUS, delta=0.01)
 
     def test_invalid_source_never_falls_back_to_the_indoor_room(self):
         with self.assertRaises(ValueError):

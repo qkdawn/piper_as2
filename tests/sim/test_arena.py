@@ -6,7 +6,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]/"ros2_ws/src/as2_localization"))
 from as2_localization.arena import Arena, SURVEY, DT
-from as2_localization.as2 import LENGTH, WIDTH, HEIGHT, MASS, RADIUS
+from as2_localization.as2 import LENGTH, WIDTH, HEIGHT, MASS, RADIUS, SWEEP_RADIUS
 
 
 class NavigationPlant(unittest.TestCase):
@@ -24,7 +24,7 @@ class NavigationPlant(unittest.TestCase):
         for _ in range(16):
             a.step([.7, 0, 0])
         self.assertGreater(a.contacts, 0)
-        self.assertAlmostEqual(a.d.qpos[0], 1.2 - .34 - LENGTH/2, delta=.005)
+        self.assertAlmostEqual(a.d.qpos[0], 1.2 - .34 - SWEEP_RADIUS, delta=.005)
         a.obstacle(None)
         self.assertGreater(a.scan()[90], 1.)
         with self.assertRaises(ValueError):
