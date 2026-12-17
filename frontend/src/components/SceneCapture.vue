@@ -9,7 +9,7 @@ import MapSave from './MapSave.vue'
 import {manualSurvey, settled} from '../composables/useSimulationControl.js'
 
 const props=defineProps({
-  visible:Boolean, frame:Object, sceneName:String, blocked:Boolean, review:Boolean,
+  visible:Boolean, presetSurvey:Boolean, frame:Object, sceneName:String, blocked:Boolean, review:Boolean,
   recorder:Object, recordable:Boolean, access:Object, send:Function, archive:Object, records:String,
 })
 const full=defineModel('full',{type:Boolean,default:false})
@@ -35,6 +35,9 @@ const description=computed(()=>manual.value?'手动遥控':mapping.value?(props.
 
 // Wait for the requested session to produce its own first frame. Never
 // append the previous map to a new survey or arm recording on a page return.
+watch(()=>props.presetSurvey,available=>{
+  if(!available&&method.value==='rebuild')method.value='survey'
+})
 watch(()=>props.visible,show=>{if(!show)starting.value=''})
 watch(()=>props.frame,(s,prev)=>{
   if(s.scene!==prev?.scene||s.sceneVersion!==prev?.sceneVersion){
@@ -45,7 +48,7 @@ watch(()=>props.frame,(s,prev)=>{
     dismissed.value=completed.value=stored.value=''
     if(prev?.phase!=='mapping'){
       teaching.value=!!s.teaching
-      method.value=s.teaching?'teach':manual.value?'survey':'rebuild'
+      method.value=s.teaching?'teach':manual.value?'survey':s.exploring?'explore':'rebuild'
       slam.value=true
     }
   }
@@ -149,7 +152,7 @@ async function save(value){
                 <option value="teach">示教巡检路线</option>
                 <option value="survey">手动遥控</option>
                 <option value="explore">自动探索</option>
-                <option value="rebuild">预设路线扫描</option>
+                <option v-if="presetSurvey" value="rebuild">预设路线扫描</option>
               </select>
               <small title="导航栅格分辨率">5 cm / 格</small>
             </div>

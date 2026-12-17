@@ -14,24 +14,18 @@ import numpy as np
 from as2_localization.mission import Mission
 from as2_localization.runtime import isolated_ros, services
 from as2_localization.tracking import configure
+from as2_localization.levels import Levels
 from bench_courses import Course
 
 
 def fixture(kind):
+    if kind == Levels.key:
+        return Levels()
     room = Course("T09")
     room.key = kind
     room.supports = []
-    if kind in ("ramp", "stairs", "levels"):
+    if kind in ("ramp", "stairs"):
         rise, run, width, far = .24, 2.4, 1.49, 6.5
-        if kind == "levels":
-            # A continuous grade between two landings. Recesses break up the
-            # long parallel walls. Geometry is consumed only by the simulator.
-            rise, run, width, far = 2.7, 27., 3.99, 37.
-            room.wall_height = 4.5
-            room.boxes = [(-3.1,-4.1,37.1,-4.), (-3.1,4.,37.1,4.1),
-                          (-3.1,-4.,-3.,4.), (37.,-4.,37.1,4.),
-                          (2.,3.,3.,4.), (7.,-4.,9.,-3.), (13.,2.8,14.,4.),
-                          (17.,-4.,18.,-2.9), (23.,3.,25.,4.), (29.,-4.,30.,-3.)]
         if kind != "stairs":
             # One convex hull, so the join has no hidden box edge that can
             # strike a foot. The inclined face intersects the floor at x=1.
@@ -48,8 +42,6 @@ def fixture(kind):
     elif kind != "flat":
         raise ValueError(kind)
     geometry = [room.boxes, room.supports, getattr(room, "decks", [])]
-    if hasattr(room, "wall_height"):
-        geometry.append(room.wall_height)
     room.version = hashlib.sha256(json.dumps(geometry).encode()).hexdigest()
     return room
 

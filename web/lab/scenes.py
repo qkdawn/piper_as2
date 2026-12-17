@@ -10,6 +10,7 @@ from runtime_config import ROOT
 # Use the same MJCF digest as the simulator without importing ROS or MuJoCo.
 sys.path.insert(0, str(ROOT / "ros2_ws/src/as2_localization"))
 from as2_localization.arena_scene import SCENE, WALLS
+from as2_localization.levels import Levels
 
 BUILT = ROOT / ".cache/sim-scenes/built"
 INDOOR = dict(id="arena", name="室内实验场", version=SCENE)
@@ -17,6 +18,8 @@ ASSETS = {"world.glb": "model/gltf-binary", "height.bin": "application/octet-str
 
 
 def metadata(key):
+    if key == Levels.key:
+        return Levels().metadata()
     if key == "arena":
         return INDOOR.copy()
     if not isinstance(key, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", key):
@@ -44,12 +47,13 @@ def metadata(key):
 
 
 def catalog():
-    entries = [INDOOR]
+    entries = [INDOOR, Levels().metadata()]
     for folder in sorted(
         BUILT.glob("*/scene.json"), key=lambda p: (p.parent.name.startswith("niosh"), p.parent.name)
     ):
         try:
-            entries.append(metadata(folder.parent.name))
+            if folder.parent.name not in ("arena", Levels.key):
+                entries.append(metadata(folder.parent.name))
         except ValueError:
             continue
     return entries
@@ -62,7 +66,7 @@ def checksum(path, mtime_ns, size):
 
 
 def asset(key, name, version=None):
-    if name not in ASSETS or key == "arena":
+    if name not in ASSETS or key in ("arena", Levels.key):
         raise ValueError
     meta = metadata(key)
     if version and version != meta["version"]:

@@ -964,7 +964,7 @@ function joints(s){
           <div id="surveyInset"></div>
           <div id="surveyTools" :hidden="standalone&&!floating"></div>
           <div class="stageBadge" :hidden="!live.active&&!current.map&&!space&&!overview&&!playback.replaying"><span id="source" :data-live="!!live.active&&!session.failed&&!playback.replaying" v-text="overview&&!space?'地形预览':source"></span>
-            <small v-if="mine">平面底盘</small>
+            <small v-if="current.simBase">{{current.simBase}}</small>
             <small v-if="current.localization">{{current.localization}}</small>
           </div>
           <div id="layerMenu" class="mapLayerMenu" :hidden="!ui.layers">
@@ -1022,7 +1022,7 @@ function joints(s){
         </div>
       </article>
       <aside v-show="!navigation">
-        <SceneCapture v-model:section="captureSection" :visible="capture" :frame="live" :scene-name="ui.scene.name" :records="records"
+        <SceneCapture v-model:section="captureSection" :visible="capture" :frame="live" :scene-name="ui.scene.name" :preset-survey="ui.scene.presetSurvey!==false" :records="records"
                       :review="playback.replaying" :recorder="recorder" :recordable="recordable" :archive="archive"
                       :blocked="!!(lock||session.failed||session.restarting||session.pending||ui.scene.missing)"
                       :access="access" :send="send" v-model:full="fullRecording" @leave="suspend"/>
@@ -1149,7 +1149,7 @@ function joints(s){
             <div v-if="patrol" class="patrolEditor">
               <div class="patrolTools">
                 <span :id="executing?null:'patrolProgress'" :data-completed="completed" aria-live="polite">站点 · {{stops.length}}</span>
-                <button id="patrolExample" :disabled="goalLocked||ui.scene.missing" @click="editStops(sceneTargetsNow.example)" title="用双站示例替换当前列表">双站示例</button>
+                <button v-if="sceneTargetsNow.example.length" id="patrolExample" :disabled="goalLocked||ui.scene.missing" @click="editStops(sceneTargetsNow.example)" title="用双站示例替换当前列表">双站示例</button>
                 <button id="patrolClear" :disabled="goalLocked||!stops.length" @click="editStops([])">清空</button>
               </div>
               <ol id="patrolList" ref="patrolList" aria-label="巡检顺序，坐标单位米">
@@ -1261,7 +1261,7 @@ function joints(s){
         <div><small>AS2 EDU 站立外形　{{[current.body.length,current.body.width,current.body.height].map(v=>Math.round(v*1000)).join(' × ')}} mm　约 {{current.body.mass}} kg</small></div>
       </div>
       <small id="sensor" v-text="feedback.sensor"></small>
-      <footer><span id="stack">MuJoCo · ROS 2 Lyrical · {{current.localization?current.localization+' · ':''}}Nav2</span><span v-if="patrol&&navigation">Route Server · Waypoint Follower</span><span>AS2 · 平面底盘与四足逆运动学</span></footer>
+      <footer><span id="stack">MuJoCo · ROS 2 Lyrical · {{current.localization?current.localization+' · ':''}}{{current.scanPlanner?'SCAN-Planner':planner}}</span><span v-if="patrol&&navigation&&planner==='Nav2'">Route Server · Waypoint Follower</span><span>AS2 · {{current.simBase||'仿真'}}</span></footer>
     </article>
   </div>
 </template>

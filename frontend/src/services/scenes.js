@@ -18,6 +18,7 @@ const indoorGoals=[
   [[5,0,90],'东侧工位'],[[-1.4,0,180],'西侧入口'],[[3.25,2,0],'北侧通道']
 ]
 export function sceneTargets(scene){
+  if(scene.geometry)return {presets:[{value:'0,0,0',label:'初始位置'}],example:[],selected:[0,0,0],preset:'0,0,0'}
   const indoor=scene.id===arena.id
   const goals=indoor?indoorGoals:[[scene.goal,'巷道目标']]
   const presets=[...goals,[[0,0,0],'初始位置']].map(([goal,label])=>({value:goal.join(','),label}))

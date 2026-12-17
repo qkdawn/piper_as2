@@ -51,7 +51,37 @@ function tile(mesh){
   }
 }
 
+// Build the same convex meshes and wall boxes used by Unitree MuJoCo.
+async function loadDeck({boxes,wallHeight,decks},signal){
+  const {ConvexGeometry}=await import('three/addons/geometries/ConvexGeometry.js')
+  signal.throwIfAborted()
+  const root=new T.Group()
+  const material=new T.MeshStandardMaterial()
+  function box(x,y,z,w,d,h){
+    const mesh=new T.Mesh(new T.BoxGeometry(w,d,h),material)
+    mesh.position.set(x,y,z)
+    root.add(mesh)
+  }
+  const left=Math.min(...boxes.map(b=>b[0])),right=Math.max(...boxes.map(b=>b[2]))
+  const bottom=Math.min(...boxes.map(b=>b[1])),top=Math.max(...boxes.map(b=>b[3]))
+  box((left+right)/2,(bottom+top)/2,-.05,right-left,top-bottom,.1)
+  for(const [x,y,u,v] of boxes)box((x+u)/2,(y+v)/2,wallHeight/2,u-x,v-y,wallHeight)
+  const surfaces=decks.map(points=>{
+    const mesh=new T.Mesh(new ConvexGeometry(points.map(p=>new T.Vector3(...p))),material)
+    root.add(mesh)
+    return mesh
+  })
+  const ray=new T.Raycaster()
+  ray.ray.direction.set(0,0,-1)
+  function floor(x,y){
+    ray.ray.origin.set(x,y,wallHeight)
+    return Math.max(0,ray.intersectObjects(surfaces,false)[0]?.point.z??0)
+  }
+  return terrainView(root,floor,null,signal)
+}
+
 export async function loadTerrain(spec,signal){
+  if(spec.geometry)return loadDeck(spec.geometry,signal)
   const [model,heights,{GLTFLoader}]=await Promise.all([
     read(spec.model,signal),read(spec.terrain.url,signal),import('three/addons/loaders/GLTFLoader.js')
   ])
@@ -65,6 +95,10 @@ export async function loadTerrain(spec,signal){
     return url
   })
   const {scene:root}=await new GLTFLoader(manager).parseAsync(model,'')
+  return terrainView(root,floor,new Float32Array(heights),signal)
+}
+
+function terrainView(root,floor,heights,signal){
   const meshes=[]
   const front=new T.Plane(),base=new T.Plane()
   root.traverse(node=>{
@@ -98,7 +132,7 @@ export async function loadTerrain(spec,signal){
     base.normal.set(pose.dx,pose.dy,-1).normalize()
     base.constant=-base.normal.dot(focus.setZ(z+.09))
   }
-  return {root,frame,floor,heights:new Float32Array(heights),dispose:()=>dispose(root)}
+  return {root,frame,floor,heights,dispose:()=>dispose(root)}
 }
 
 // The 2.5D base follows the floor normal. Joint angles still come from the

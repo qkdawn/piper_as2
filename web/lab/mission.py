@@ -396,6 +396,8 @@ class MissionRunner:
 
     def change_map(self, d):
         op = d["op"]
+        if op == "rebuild" and self.scene.get("presetSurvey") is False:
+            raise ValueError("当前场景没有预设扫描路线")
         if self.worker and (self.frame["phase"] not in ("unmapped", "ready", "arrived")
                             or not stationary(self.frame) or any(self.frame.get("cmd", ()))):
             raise ValueError("请先结束任务并等待机器人停稳")

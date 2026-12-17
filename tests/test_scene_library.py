@@ -46,7 +46,10 @@ class SceneCatalogTests(LoopbackCase):
         )
 
     def test_only_versioned_viewer_files_are_served(self):
-        indoor, mine = self.request("/api/scenes")["scenes"]
+        indoor, levels, mine = self.request("/api/scenes")["scenes"]
+        self.assertEqual(levels["id"], "levels")
+        self.assertEqual(max(p[2] for p in levels["geometry"]["decks"][0]), 2.7)
+        self.request("/api/scenes/levels/world.glb", expected=404)
         self.assertEqual((indoor["id"], mine["id"]), ("arena", "test-mine"))
         self.assertEqual(self.request(mine["model"]), b"mesh")
         self.assertEqual(self.request(mine["terrain"]["url"]), b"grid")
@@ -55,7 +58,16 @@ class SceneCatalogTests(LoopbackCase):
         (self.site / "world.glb").write_bytes(b"changed")
         self.request(mine["model"], expected=404)
         (self.site / "scene.json").write_text("{}")
-        self.assertEqual(len(self.request("/api/scenes")["scenes"]), 1)
+        self.assertEqual(len(self.request("/api/scenes")["scenes"]), 2)
+
+    def test_deck_accepts_teaching_without_a_preset_survey(self):
+        self.command("scene", scene="levels")
+        self.command("rebuild", expected=409)
+        with patch.object(self.runner, "start") as start:
+            self.command("teach")
+            start.assert_called_once_with(True, manual=False, mode="teach")
+        with self.assertRaises(ValueError):
+            scenes.Levels("stale")
 
     def test_switch_clears_old_frames_and_rejects_cross_scene_actions(self):
         for bad in ("../test-mine", "room/arena", None, "missing"):

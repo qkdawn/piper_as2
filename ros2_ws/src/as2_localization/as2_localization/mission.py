@@ -26,6 +26,7 @@ from .experiment import Trial, publish_result, revision, save_map
 from .sport import SportModes
 from .evaluation import Evaluation
 from .mines import Terrain
+from .levels import Levels
 from .runtime import LYRICAL, isolated_ros, services
 from .tracking import configure
 
@@ -740,7 +741,12 @@ def main():
 
 def run(args):
     work = args.work
-    terrain = Terrain(args.scene, args.version) if args.scene != "arena" else None
+    if args.scene == Levels.key:
+        terrain = Levels(args.version)
+        if args.demo:
+            raise ValueError("Use interactive teaching or --teach-trial for this scene")
+    else:
+        terrain = Terrain(args.scene, args.version) if args.scene != "arena" else None
     if terrain:
         work = work.parent/"mines"/terrain.key
     work.mkdir(parents=True, exist_ok=True)
@@ -754,6 +760,8 @@ def run(args):
     elif args.manual_survey:
         mode = "survey"
     elif args.rebuild:
+        if isinstance(terrain, Levels):
+            raise ValueError("No preset survey for this scene")
         mode = "rebuild"
     elif not args.no_prior and compatible_map(work, terrain.version if terrain else SCENE):
         mode = "localization"
