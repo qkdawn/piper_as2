@@ -3,6 +3,8 @@ import {posture} from './gait.js'
 import {stage,groundGrid,orbit,vertices} from './scene.js'
 import {attitude,loadTerrain} from './terrain.js'
 import {arena,laserHit} from '../services/scenes.js'
+import {cellSize,cellKey,cellCenter,mapCenters} from './sceneVoxels.js'
+import {voxelLayer} from './voxelLayer.js'
 import {loadRig} from './twin.js'
 
 // Accumulate only measured returns in the simulation world frame. Keep a
@@ -58,6 +60,38 @@ export async function world(signal,ui,host,viewport){
   const grid=groundGrid(scene,32,64,0x34526d,0x213950)
   grid.visible=false
   const sweep=captureSweep(scene)
+  const voxels=voxelLayer(scene), cells=new Map()
+  const stored=voxelLayer(scene)
+  let storedPoints
+  function backgroundCloud(s){
+    if(storedPoints===s.cloud)return
+    storedPoints=s.cloud
+    if(!s.cloud)return stored.paint(null,0)
+    stored.paint(mapCenters(s.cloud,s.lidarHeight??.342),cellSize)
+  }
+  let lastCloud,cloudRun
+  function cloud(s){
+    const run=[s.scene,s.run,s.phase==='mapping'?'mapping':s.id].join('/')
+    if(run!==cloudRun||!s.voxels){
+      cells.clear()
+      voxels.paint(null,0)
+      lastCloud=null
+      cloudRun=run
+    }
+    if(!s.voxels||lastCloud===s.voxels)return
+    lastCloud=s.voxels
+    const data=new Int16Array(Uint8Array.from(atob(s.voxels),c=>c.charCodeAt(0)).buffer)
+    if(!ui.options.showHistory)cells.clear()
+    for(let i=0;i<data.length;i+=3){
+      const x=data[i],y=data[i+1],z=data[i+2]
+      cells.set(cellKey(x,y,z),[x,y,z])
+    }
+    const xyz=new Float32Array(cells.size*3)
+    let i=0
+    for(const point of cells.values())for(const v of point)xyz[i++]=cellCenter(v)
+    voxels.paint(xyz,cellSize)
+    canvas.dataset.voxels=cells.size
+  }
   const scanBackground=new T.Color(0x101f34),mineBackground=new T.Color(0x263445)
   const sole=-rig.feet[0].geometry.boundingBox.min.z
   let pose,animation,queued,next
@@ -67,10 +101,11 @@ export async function world(signal,ui,host,viewport){
   const crate=new T.Mesh(new T.BoxGeometry(.68,.68,1),new T.MeshStandardMaterial({color:0xe7803b}))
   scene.add(crate)
   const signals=new T.Points(new T.BufferGeometry(),new T.PointsMaterial({color:0x00a993,size:.04}))
-  const route=trajectory(0x125ee4,.045),history=trajectory(0x078ca5,.048)
+  const reference=trajectory(0xf5b741,.08)
+  const route=trajectory(0x125ee4,.105),history=trajectory(0x078ca5,.12)
   const goal=new T.Mesh(new T.RingGeometry(.14,.22,36),new T.MeshBasicMaterial({color:0xf18a18,side:T.DoubleSide}))
   scene.add(signals,goal)
-  const home=[-2.38,.59,1],mineHome=[-2.99,.43,1]
+  const home=[-2.38,.85,1],mineHome=[-2.99,.43,1]
   const controls=orbit(canvas,draw,{home,tilt:[.14,1.35],range:[.38,2],vertical:.008})
   let walls=false,state,spec,terrain,pending
   function add(x,y,u,v){
@@ -82,17 +117,25 @@ export async function world(signal,ui,host,viewport){
   }
   const floor=(x,y)=>terrain?terrain.floor(x,y):0
   function trajectory(color,dz){
-    const line=new T.LineSegments(new T.BufferGeometry(),new T.LineBasicMaterial({color}))
+    const line=new T.Mesh(new T.BufferGeometry(),new T.MeshBasicMaterial({color,side:T.DoubleSide}))
+    line.frustumCulled=false
     scene.add(line)
     return (points=[])=>{
-      const {position}=vertices(line,Math.max(0,points.length-1)*2)
+      const {position}=vertices(line,Math.max(0,points.length-1)*6)
       let count=0,previous
-      for(const [x,y] of points){
-        const z=floor(x,y)
+      for(const [x,y,height] of points){
+        const z=height??floor(x,y)
         if(z==null){previous=null;continue}
         if(previous){
-          position.setXYZ(count++,...previous)
-          position.setXYZ(count++,x,y,z+dz)
+          const [u,v,h]=previous
+          const scale=.026/Math.max(1e-6,Math.hypot(x-u,y-v))
+          const a=(y-v)*scale,b=(u-x)*scale
+          position.setXYZ(count++,u+a,v+b,h)
+          position.setXYZ(count++,u-a,v-b,h)
+          position.setXYZ(count++,x+a,y+b,z+dz)
+          position.setXYZ(count++,x+a,y+b,z+dz)
+          position.setXYZ(count++,u-a,v-b,h)
+          position.setXYZ(count++,x-a,y-b,z+dz)
         }
         previous=[x,y,z+dz]
       }
@@ -145,7 +188,7 @@ export async function world(signal,ui,host,viewport){
   }
   function positionCamera(){
     const [x,y,a]=pose.truth,z=pose.ground
-    const scanning=ui.task==='capture'&&ui.space&&state.scan?.length
+    const scanning=ui.task!=='operate'&&ui.space&&(state.cloud||state.scan?.length)
     const r=controls.radius*(scanning?(terrain?5.6:7.6):2.05)*Math.max(1,.71/camera.aspect)
     rig.root.visible=shade.visible=ui.lens!=='first'&&(ui.task==='operate'||ui.options?.showRobot!==false)
     if(ui.lens==='first'){
@@ -170,6 +213,7 @@ export async function world(signal,ui,host,viewport){
     })
   }
   function present(s,target,snap,start){
+    if(s?.simBase&&s.pose)s={...s,truth:s.pose}
     const item=ui.scene||arena
     const prev=item===spec?state:null
     if(item!==spec)switchScene(item)
@@ -200,7 +244,10 @@ export async function world(signal,ui,host,viewport){
     const indoor=item.id===arena.id
     // A mine's projected height is unknown until its terrain is ready.
     const capture=ui.task==='capture'&&s.scan?.length&&(indoor||!!terrain)
-    const isolated=capture&&!ui.options.showModel&&(indoor||s.active||s.elapsed!=null)
+    const liveCloud=s.voxels&&ui.task!=='operate'&&ui.options.showLaser
+    backgroundCloud(ui.task!=='operate'&&ui.options.showLaser?s:{})
+    cloud(liveCloud?s:{})
+    const isolated=!!(capture||liveCloud||storedPoints)&&!ui.options.showModel
     scene.background=isolated?scanBackground:indoor?null:mineBackground
     room.visible=indoor&&!isolated
     if(terrain)terrain.root.visible=!isolated
@@ -213,7 +260,8 @@ export async function world(signal,ui,host,viewport){
     const goalZ=target?floor(...target):null
     goal.visible=goalZ!=null
     if(goal.visible)goal.position.set(target[0],target[1],goalZ+.045)
-    route(ui.options?.showPlan===false?[]:s.path)
+    reference(s.scanPlanner?.reference||s.reference||[])
+    route(ui.options?.showPlan===false?[]:s.scanPlanner?.spline||s.path)
     history(ui.options?.showTrail===false?[]:s.trail)
     const scan=!capture&&ui.options?.showLaser===false?[]:s.scan||[]
     const {position}=vertices(signals,scan.length)
@@ -226,10 +274,10 @@ export async function world(signal,ui,host,viewport){
       position.setXYZ(hits++,u,v,z+(s.lidarHeight??.2285))
     })
     signals.geometry.setDrawRange(0,hits)
-    signals.visible=hits>0&&ui.options?.showLaser!==false
+    signals.visible=!liveCloud&&hits>0&&ui.options?.showLaser!==false
     signals.material.color.setHex(isolated?0x42f9ce:0x00a993)
     signals.material.size=capture?.058:.04
-    sweep(capture?s:null,position,capture?hits:0,ui.options)
+    sweep(capture&&!liveCloud?s:null,position,capture&&!liveCloud?hits:0,ui.options)
     frame(start)
   }
   canvas.ondblclick=()=>controls.reset(spec?.id===arena.id?home:mineHome)

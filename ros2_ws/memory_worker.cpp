@@ -70,13 +70,14 @@ int main(int argc, char **argv) {
         {"Mem/NotLinkedNodesKept","false"}, {"Kp/MaxFeatures","-1"},
         {"Reg/Strategy","1"}, {"Reg/Force3DoF","true"},
         {"RGBD/ProximityBySpace","true"}, {"RGBD/ProximityPathMaxNeighbors","3"},
-        {"RGBD/LocalRadius","1.0"}, {"RGBD/OptimizeMaxError","3"},
+        {"RGBD/LocalRadius","1.0"},
         {"Optimizer/Strategy","1"}, {"Icp/VoxelSize","0.08"},
-        {"Icp/MaxCorrespondenceDistance","0.18"}, {"Icp/CorrespondenceRatio","0.4"},
-        {"Icp/MaxTranslation","0.2"}, {"Icp/MaxRotation","0.10"}
+        {"Icp/MaxCorrespondenceDistance","0.18"}
     };
     LocalGridCache cache;
     if (mapping) {
+        // A new survey may start near the oldest keyframes, outside the last working set.
+        config["Mem/InitWMWithAllNodes"] = "true";
         config["RGBD/LinearUpdate"] = "0.0";
         config["RGBD/AngularUpdate"] = "0.0";
         config["Grid/CellSize"] = "0.05";
@@ -85,6 +86,19 @@ int main(int argc, char **argv) {
     slam.init(config, argv[1]);
     const int previous = slam.getLastLocationId();
     bool joined = previous <= 0;
+    if (mapping && previous > 0) {
+        std::map<int,Transform> poses;
+        std::multimap<int,Link> links;
+        slam.getGraph(poses, links, true, true);
+        for (const auto & [id,p] : poses) {
+            if (id <= 0) continue;
+            Signature s = slam.getSignatureCopy(id, false, true, false, false, false, false);
+            s.sensorData().uncompressData();
+            const auto & raw = s.sensorData().laserScanRaw();
+            if (!raw.empty()) addLayer(cache, id, raw.data(), mount);
+        }
+        snapshot(grid, poses, dir);
+    }
     if (previous > 0) slam.triggerNewMap();
     std::ofstream log(argv[2]);
     log.exceptions(std::ios::badbit | std::ios::failbit);
@@ -102,7 +116,7 @@ int main(int argc, char **argv) {
         if (mapping) {
             int id = slam.getLastLocationId();
             addLayer(cache, id, scan, mount);
-            if (id == 1 || id%4 == 0) snapshot(grid, slam.getLocalOptimizedPoses(), dir);
+            if (joined && (id == 1 || id%4 == 0)) snapshot(grid, slam.getLocalOptimizedPoses(), dir);
         }
         // Only join sessions near the independent map registration, after a second
         // scan-to-scan check. A non-match leaves a separate graph, never a TF jump.

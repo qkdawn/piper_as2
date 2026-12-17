@@ -8,6 +8,14 @@ src="$(mktemp -d)"
 trap 'rm -rf -- "$src"' EXIT
 git -C "$repo" archive "$rev" src include | tar -xC "$src"
 git -C "$repo/include/ikd-Tree" archive "$tree" | tar -xC "$src/include/ikd-Tree"
+# The Hesai handler measures offsets from the first return. Include points
+# exactly on an IMU boundary, especially the first simultaneous beam group.
+# Stop the reverse iterator once the first point has been transformed.
+imu="$src/src/IMU_Processing.hpp"
+sed -i -e 's@it_pcl->curvature / double(1000) > head->offset_time@it_pcl->curvature / double(1000) >= head->offset_time@' \
+    -e 's/if (it_pcl == pcl_out.points.begin()) break;/if (it_pcl == pcl_out.points.begin()) return;/' "$imu"
+grep -q '>= head->offset_time' "$imu"
+grep -q 'pcl_out.points.begin()) return;' "$imu"
 # Keep replay QoS. Drain the input queue every millisecond in isolated
 # replay only. Measurement times and the non-replay 10 ms timer are unchanged.
 sed -i -e '/sub_pcl_pc_ = this->create_subscription/i\        const bool replay_only = std::getenv("AS2_REPLAY_ONLY") != nullptr;' \
@@ -19,7 +27,7 @@ grep -q 'period_ms = std::chrono::milliseconds(replay_only ? 1 : 10)' "$src/src/
 grep -q 'QoS(256).reliable' "$src/src/laserMapping.cpp"
 grep -q 'QoS(5).reliable' "$src/src/laserMapping.cpp"
 
-out="$ws/../.cache/ros-lab/lyrical/fastlio"
+out="${AS2_FASTLIO_OUT:-$ws/../.cache/ros-lab/lyrical/fastlio}"
 prefix="$(readlink -e "$HOME/.local/share/as2-ros/lyrical/current/ros")"
 pcl="${PCL_ROOT:-/usr}"
 lib="$pcl/lib/x86_64-linux-gnu"

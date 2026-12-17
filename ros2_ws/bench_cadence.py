@@ -22,7 +22,11 @@ def udp6_delta(before, after):
     return after - before
 
 
-def cadence(log, nav):
+def cadence(log, nav, *, scan=False):
+    if scan:
+        if len(nav)<2:
+            return None
+        return interval_stats(nav, [len(nav)-1])
     # Each completed or explicitly cancelled FollowPath publishes one stop.
     # Never infer a station boundary from a delay: it might be a real stall.
     legs = log.replace("Cancellation was successful. Stopping the robot.",
@@ -34,6 +38,10 @@ def cadence(log, nav):
             or any(leg.count("Received a goal,") != 1 for leg in legs[:-1])
             or sum(counts)+len(counts) != len(nav)):
         return None
+    return interval_stats(nav, counts)
+
+
+def interval_stats(nav, counts):
     cuts = np.cumsum(np.asarray(counts)+1)[:-1]
     intervals = np.vstack([np.diff(group[:, 1:], axis=0)
                            for group in np.split(np.asarray(nav), cuts)])

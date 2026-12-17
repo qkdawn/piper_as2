@@ -94,6 +94,15 @@ def scene_maps(request):
         return JSONResponse({"error": "无法读取地图，请检查本机存储"}, 503)
 
 
+def map_data(request):
+    cloud = request.query_params.get("format") == "xyz"
+    try:
+        data = request.app.state.server.navigation.map_data(request.path_params["digest"], cloud)
+        return Response(data, media_type="application/octet-stream") if cloud else JSONResponse(data)
+    except (ValueError, OSError):
+        return JSONResponse({"error": "地图不可用"}, 404)
+
+
 def scene_asset(request):
     name = request.path_params["file"]
     try:
@@ -113,6 +122,7 @@ class Console(LocalServer):
             Route("/api/scenes", lambda _: JSONResponse({"scenes":catalog()})),
             Route("/api/scenes/{scene}/{file}", scene_asset),
             Route("/api/scene-maps", scene_maps),
+            Route("/api/scene-maps/{digest}", map_data),
             Route("/api/state", state), Route("/api/replay", replay), Route("/as2/model.bin", robot_model),
             Route("/api/archive", archive, methods=["GET", "POST"]),
             Route("/api/control", navigation_post, methods=["POST"]), *routes,

@@ -56,10 +56,12 @@ def survey(course, via=None, fresh=None):
     from as2_localization.arena_scene import SCENE
     version = course.version if course is not None else SCENE
     key = version + "-fastlio128"
+    if os.getenv("AS2_SIM_BASE") == "unitree":
+        key += "-unitree-level"
     if os.getenv("AS2_SAM_SURVEY") == "1":
-        key += "-sam-guarded"
+        key += "-sam-manager"
     elif os.getenv("AS2_RTAB_SURVEY") == "1":
-        key += "-rtab-lattice"
+        key += "-rtab-native-icp"
     if via:
         key += "-" + hashlib.sha256(json.dumps(via).encode()).hexdigest()[:16]
     folder = fresh or Path.cwd()/"courses"/key
@@ -71,6 +73,8 @@ def survey(course, via=None, fresh=None):
         with services(node, folder, configure) as children, open(os.devnull, "w") as sink:
             with redirect_stdout(sink):
                 node.loop(children, None, True, [])
+                if not fresh:
+                    node.handoff = None
     if not compatible_map(folder, version, revision(folder)):
         raise RuntimeError("Incomplete course survey")
     if fresh:

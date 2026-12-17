@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Both DDS implementations run in a private network namespace with loopback only.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export AS2_SIM_BASE=unitree
+exec unshare -Urn bash -ec '
+    ip link set lo up
+    if [[ "$1" == mission ]]; then
+        if [[ -x "$HOME/.local/share/as2-unitree-cpp/unitree-as2" ]]; then
+            export AS2_UNITREE_PREFIX="${AS2_UNITREE_PREFIX:-$HOME/.local/share/as2-unitree-cpp}"
+        fi
+        export AS2_UNITREE_WEB=1 AS2_RTAB_SURVEY=1
+        exec bash ros2_ws/run-offline.sh --lyrical "$@"
+    fi
+    if [[ "$1" == response ]]; then
+        p=$HOME/.local/share/as2-ros/lyrical/current/ros
+        export LD_LIBRARY_PATH="$p/lib" OPENBLAS_NUM_THREADS=1 AS2_NAV_BENCH=1
+        export PYTHONPATH="$PWD/ros2_ws/src/as2_localization"
+        exec "$p/bin/python" -B -u ros2_ws/unitree_response.py
+    fi
+    exec bash ros2_ws/run-offline.sh --lyrical nav-bench "$@"
+' as2 "${@}"

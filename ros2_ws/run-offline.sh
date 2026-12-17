@@ -32,6 +32,7 @@ candidate="$(readlink -e "$store/current")"
 [[ "$candidate" == "$store"/env-* ]] || exit 2
 prefix="$candidate/ros"
 [[ -x "$prefix/bin/python" ]] || { echo "$ROS_DISTRO prefix unavailable" >&2; exit 2; }
+export AS2_SCAN_ROOT="${AS2_SCAN_ROOT:-$HOME/.local/share/as2-scan}"
 export HOME="$lab/runtime" TMPDIR="$lab/runtime" ROS_HOME="$lab/runtime/.ros"
 export ROS_LOG_DIR="$ROS_HOME/log" ROS_DOMAIN_ID="$domain"
 export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
@@ -46,6 +47,14 @@ cd "$lab/runtime"
 export PATH="$prefix/bin:$PATH" CONDA_PREFIX="$prefix" AMENT_PREFIX_PATH="$prefix"
 export LD_LIBRARY_PATH="$prefix/lib"
 unset PYTHONPATH
+scan="$AS2_SCAN_ROOT/install"
+if [[ "$1" == mission || "$1" == nav-bench ]]; then
+    export LD_LIBRARY_PATH="$scan/lib:$LD_LIBRARY_PATH"
+    export AMENT_PREFIX_PATH="$scan:$AMENT_PREFIX_PATH"
+    for pkg in "$scan"/lib/python*/site-packages; do
+        [[ ! -d "$pkg" ]] || export AS2_SCAN_PY="$pkg"
+    done
+fi
 case "$1" in
     walk-grid)
         export PYTHONPATH="$root/ros2_ws/src/as2_localization"
@@ -54,7 +63,10 @@ case "$1" in
         ;;
     nav-bench)
         [[ "$AS2_NAV_BENCH" == 1 ]] || exit 2
-        export PYTHONPATH="$root/ros2_ws/src/as2_localization"
+        export PYTHONPATH="$root/ros2_ws/src/as2_localization${AS2_SCAN_PY:+:$AS2_SCAN_PY}"
+        if [[ "$2" == --teach-trial ]]; then
+            exec prlimit --core=1:1 -- python -u "$root/ros2_ws/teach_bench.py" "${@:3}"
+        fi
         if [[ "$2" == --export-candidate ]]; then
             exec prlimit --core=1:1 -- python -u "$root/ros2_ws/export_candidate.py" "${@:3}"
         fi
@@ -70,7 +82,7 @@ case "$1" in
         ;;
     mission)
         # Mission uses the live Python source and the ROS prefix above, no colcon overlay.
-        export PYTHONPATH="$root/ros2_ws/src/as2_localization"
+        export PYTHONPATH="$root/ros2_ws/src/as2_localization${AS2_SCAN_PY:+:$AS2_SCAN_PY}"
         exec prlimit --core=1:1 -- python -u -m as2_localization.mission --work "$lab/runtime/arena" "${@:2}"
         ;;
     build)

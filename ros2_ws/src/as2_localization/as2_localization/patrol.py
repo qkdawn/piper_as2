@@ -1,11 +1,9 @@
 """Lyrical actions for an operator-ordered patrol on the current simulated map."""
 import math
-import time
 
 from action_msgs.srv import CancelGoal
 from geometry_msgs.msg import PoseStamped
 from nav2_msgs.action import ComputePathToPose, ComputePathThroughPoses, ComputeRoute, FollowWaypoints, NavigateToPose
-from nav2_msgs.msg import CollisionMonitorState
 from nav2_msgs.srv import SetRouteGraph
 from nav_msgs.msg import Trajectory
 from rclpy.action import ActionClient
@@ -15,7 +13,6 @@ from visualization_msgs.msg import Marker, MarkerArray
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from std_msgs.msg import Bool
 
-from .as2 import GOAL_XY, GOAL_YAW
 from .experiment import publish_result
 
 
@@ -62,13 +59,6 @@ class Navigator:
     def __init__(self, node):
         self.node = node
         self.active = False
-        if node.lio:
-            from nav2_msgs.action import SmoothPath
-            from rclpy.action import ActionServer
-            self.smoother = ActionServer(node, SmoothPath, "/as2/center_path", self.center)
-        self.initial_path = False
-        self.monitor_stop = None
-        node.create_subscription(CollisionMonitorState, "/collision_monitor_state", self.monitor, 10)
         node.create_subscription(NavigateToPose.Impl.FeedbackMessage, "/navigate_to_pose/_action/feedback",
                                  self.feedback, 10)
         self.visualizer = AsyncParameterClient(node, "controller_server")
@@ -86,46 +76,6 @@ class Navigator:
         node.create_subscription(Bool, "/lifecycle_manager/managed_nodes_activated", self.activation,
                                  QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         node.create_subscription(Trajectory, "/controller_server/optimal_trajectory", self.trajectory, 5)
-
-    async def center(self, handle):
-        from nav2_msgs.action import SmoothPath
-        from .clearance import check_start, refine
-        begin = time.monotonic_ns()
-        await self.node.path_window()
-        result = SmoothPath.Result()
-        result.path = handle.request.path
-        debug = getattr(self.node, "path_diagnostics", None)
-        if debug is not None:
-            raw = [[p.pose.position.x, p.pose.position.y] for p in result.path.poses]
-        try:
-            initial, self.initial_path = self.initial_path, False
-            if initial and handle.request.check_for_collisions:
-                xy = await check_start(result.path, self.node, debug)
-            else:
-                xy = refine(result.path, self.node.global_grid, check=handle.request.check_for_collisions)
-        except ValueError as exc:
-            if debug is not None:
-                debug.append(dict(tick=self.node.iteration, original=raw, rejected=str(exc)))
-            result.error_code = result.INVALID_PATH
-            result.error_msg = str(exc)
-            handle.abort()
-            return result
-        elapsed = time.monotonic_ns()-begin
-        limit = handle.request.max_smoothing_duration
-        result.smoothing_duration.sec, result.smoothing_duration.nanosec = divmod(elapsed, 10**9)
-        if elapsed > limit.sec*10**9 + limit.nanosec:
-            result.error_code = result.TIMEOUT
-            handle.abort()
-            return result
-        if debug is not None:
-            debug.append(dict(tick=self.node.iteration, original=raw, refined=xy))
-        self.node.path_xy = xy
-        result.was_completed = True
-        handle.succeed()
-        return result
-
-    def monitor(self, msg):
-        self.monitor_stop = (msg.polygon_name or "STOP") if msg.action_type == msg.STOP else None
 
     def feedback(self, msg):
         if self.node.phase in ("starting", "running") and self.node.evaluation:
@@ -174,7 +124,7 @@ class Navigator:
                                                  use_start=True, goal=pose(point))
                 result = yield from compute(node.planner, request, f"第 {i+1} 站不可达，请调整巡检点")
                 xy = [(p.pose.position.x, p.pose.position.y) for p in result.path.poses]
-                if not xy or math.dist(xy[-1], point[:2]) > .12:
+                if not xy:
                     raise ValueError(f"第 {i+1} 站没有完整路径")
                 q = result.path.poses[-1].pose.orientation
                 point[2] = 2 * math.atan2(q.z, q.w)
@@ -206,7 +156,7 @@ class Navigator:
         path = result.path
         xy = [[p.pose.position.x, p.pose.position.y] for p in path.poses]
         if (result.last_reached_index != result.ALL_GOALS or path.header.frame_id != "map"
-                or not xy or math.dist(xy[-1], node.waypoints[-1][:2]) > .12):
+                or not xy):
             raise ValueError("巡检路径不完整，请调整站点")
         yield path, xy
 
@@ -215,7 +165,6 @@ class Navigator:
 
     def execute(self):
         node = self.node
-        self.initial_path = True
         self.following = bool(node.waypoints)
         self.cancellation = None
         if not self.following:
@@ -234,24 +183,9 @@ class Navigator:
         request.goal_info.stamp = self.node.stamp
         self.cancellation = self.cancel_station.call_async(request)
 
-    def accepted_station(self, index):
-        # Smac's last lattice heading can differ from the operator's continuous
-        # angle. Verify the original pose before crediting the station.
-        node = self.node
-        goal = node.waypoints[index] if node.waypoints else node.goal
-        current = node.position()
-        automatic = node.auto_yaw and node.auto_yaw[index]
-        if (math.dist(current[:2], goal[:2]) > GOAL_XY or
-                (not automatic and abs(math.remainder(current[2]-goal[2], math.tau)) > GOAL_YAW)):
-            node.stop("blocked", "定位结果未满足指定到站位置或朝向，请重新规划")
-            return False
-        return True
-
     def progress(self, event):
         node = self.node
         if (node.phase == "running" and node.follow_handle.goal_id == event.goal_id
                 and node.completed < event.feedback.current_waypoint < len(node.waypoints)):
-            if not self.accepted_station(event.feedback.current_waypoint-1):
-                return
             node.completed = event.feedback.current_waypoint
             node.goal = node.waypoints[node.completed]

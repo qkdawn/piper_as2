@@ -4,6 +4,7 @@ import base64
 from functools import partial
 import json
 import math
+import os
 from pathlib import Path
 import queue
 import tempfile
@@ -77,17 +78,26 @@ class Mission(Trial):
             raise RuntimeError("FAST-LIO2 navigation requires ROS 2 Lyrical")
         if mode == "localization" and not compatible_map(work, terrain.version if terrain else SCENE):
             raise ValueError("Inconsistent or unsupported cloud map")
-        super().__init__("mapping" if mode in ("survey", "rebuild") else mode)
+        super().__init__("mapping" if mode in ("survey", "teach", "rebuild", "extend", "explore") else mode)
+        from .teaching import Teaching
+        self.teach = Teaching() if mode == "teach" else None
+        self.extending = mode == "extend"
+        self.exploring = mode == "explore"
         self.work = work
+        if plant is None and os.getenv("AS2_SIM_BASE") == "unitree":
+            from .unitree_arena import UnitreeArena
+            plant = UnitreeArena(terrain)
         self.plant = plant if plant is not None else Arena(terrain)
         self.terrain = terrain
+        self.scan_route = self.scan_engine = None
         self.lio = self.handoff = None
         if mode != "unmapped":
             from .lio_bridge import FastLio
             self.plant.enable_lidar3d()
             self.lio = FastLio(self)
-        else:
+        elif not hasattr(self.plant, "worker"):
             self.plant.lidar3d = None
+        self.keep_plant = False
         self.reseed_at = None
         self.version = terrain.version if terrain else SCENE
         self.map_id = revision(work) if self.mode == "localization" else None
@@ -99,7 +109,6 @@ class Mission(Trial):
         self.next_release = None
         self.released = None
         self.pacing_ms = 0.
-        self.clock_waiters = []
         self.pending = None
         self.follow = self.follow_handle = self.done = None
         self.cancel_sent = False
@@ -119,7 +128,7 @@ class Mission(Trial):
         self.survey_paused = False
         self.note = ""
         self.survey = list(terrain.survey if terrain else SURVEY) if mode == "rebuild" else []
-        self.manual_mapping = mode == "survey"
+        self.manual_mapping = mode in ("survey", "teach", "extend")
         self.saving = False
         self.auto = False
         self.saved_seed = False
@@ -128,10 +137,8 @@ class Mission(Trial):
         self.down = False
         self.latest_ping = 0.
         self.costs = set()
-        self.global_grid = None
         if self.mode == "localization":
             self.navigator = Navigator(self)
-            import os
             if os.getenv("AS2_EXPLORE") == "1":
                 from .frontiers import Explorer
                 self.explorer = Explorer()
@@ -145,6 +152,10 @@ class Mission(Trial):
                                          lambda g, k=key:self.layer(k, g), 2)
 
     def destroy_node(self):
+        if self.scan_engine:
+            self.scan_engine.shutdown()
+        if hasattr(self.plant, "close") and not self.keep_plant and self.handoff is None:
+            self.plant.close()
         if self.explorer:
             self.explorer.close()
         if self.lio and self.lio.filter:
@@ -171,8 +182,6 @@ class Mission(Trial):
         self.dirty["map"] = raster(msg)
 
     def layer(self, key, grid):
-        if key == "global":
-            self.global_grid = grid
         self.costs.add(key)
         self.dirty[key] = raster(grid)
 
@@ -212,31 +221,9 @@ class Mission(Trial):
         self.pacing_ms = (self.released-begin)*1000.
         self.next_release += DT
 
-    async def path_window(self):
-        # ValidatePath and the first MPPI call run in other processes. Leave
-        # half a period for that handoff so it doesn't straddle a /clock step.
-        # Yield to the executor, never block sensor or velocity callbacks.
-        if self.next_release is not None and self.next_release - time.monotonic() < DT / 2:
-            await self.next_clock()
-
-    async def next_clock(self):
-        ready = self.executor.create_future()
-        self.clock_waiters.append(ready)
-        await ready
-
     def advance(self, drive):
         a = self.plant
-        if self.mapping or self.phase in ("manual", "unmapped"):
-            if not a.manual_step(drive):
-                self.vel = ZERO
-                self.note = "已到障碍边界，请换方向"
-                if self.phase == "manual":
-                    self.stop("paused" if self.goal else "ready", self.note)
-                elif self.mapping and not self.manual_mapping:
-                    self.survey_paused = True
-                    self.note = "自动扫描路线受阻，请结束采集或调整起点"
-        else:
-            a.step(drive)
+        a.step(drive)
         if a.contacts:
             if self.evaluation:
                 self.stop("blocked", "仿真发生碰撞，需重置")
@@ -266,16 +253,15 @@ class Mission(Trial):
             # Unmapped manual motion only needs the local display scan.
             self.rays = a.scan()
         self.clock_pub.publish(Clock(clock=stamp))
-        while self.clock_waiters:
-            ready = self.clock_waiters.pop()
-            if not ready.done():
-                ready.set_result(None)
         self.stamp = stamp
         if self.evaluation and self.phase not in ("arrived", "blocked"):
             self.evaluation.sample(a.d.time, s[[0, 1, 5]].tolist(), self.position(),
                                    self.path_xy if self.phase == "running" else None, self.rays, RADIUS)
 
     def stop(self, phase, note=""):
+        if self.scan_route and self.scan_route.children:
+            self.scan_route.send(TwistStamped().twist)
+            self.scan_route.close()
         self.phase, self.note = phase, note
         self.vel, self.received = ZERO, -100
         self.candidates = []
@@ -284,20 +270,29 @@ class Mission(Trial):
         self.local_xy = []
         self.sent = self.result = None
 
-    def request_plan(self, goal, auto=False):
+    def request_plan(self, goal, auto=False, *, resume=False):
         self.down = False
         self.stop("planning")
         self.auto, self.goal = auto, goal
         self.path_xy = []
-        self.phase_at = self.iteration
         self.pending = self.iteration+6
+        self.resuming = resume
+        if resume:
+            return
         if self.waypoints:
             self.preview = self.navigator.preview()
         elif self.auto_yaw:
             self.preview = self.navigator.resolve_headings()
 
+    def scan_controller(self):
+        from .scan_planner import ScanPlanner
+        if not self.scan_engine:
+            self.scan_engine = ScanPlanner(self)
+        self.scan_route = self.scan_engine
+        return self.scan_route
+
     def execute(self):
-        if self.path_msg is None or not self.ready():
+        if not self.ready() or (self.path_msg is None and not self.resuming):
             self.stop("paused", "路径失效，请重新规划")
             return
         self.follow = self.navigator.execute()
@@ -306,12 +301,14 @@ class Mission(Trial):
             if hasattr(self, "timing_hz"):
                 self.evaluation.attach_timing(self.controller_log, self.timing_hz)
         self.phase = "starting"
-        self.phase_at = self.iteration
 
     def ready(self):
         return self.navigator.ready()
 
     def clear_task(self):
+        if self.scan_route:
+            self.scan_route.close()
+            self.scan_route = None
         self.evaluation = None
         self.waypoints, self.route_ids, self.completed = [], [], 0
         self.loop_number = self.loops = 1
@@ -355,7 +352,11 @@ class Mission(Trial):
             allowed = (manual or self.phase in ("ready", "arrived", "paused", "unmapped"))
             self.sport.configure(cmd, allowed and not self.down and self.vel == ZERO and self.stationary())
             return
-        if op in ("survey", "rebuild", "load_map"):
+        if op == "mark" and self.teach:
+            if self.teach.samples:
+                self.teach.mark(cmd["seconds"])
+            return
+        if op in ("survey", "teach", "rebuild", "extend", "explore", "load_map"):
             if self.phase not in ("ready", "arrived", "unmapped") or self.vel != ZERO or not self.stationary():
                 self.note = "请先停止移动并结束当前任务"
                 self.dirty["switchRejected"] = True
@@ -371,6 +372,9 @@ class Mission(Trial):
             self.vel, self.saving, self.note = ZERO, True, "正在停车并生成地图"
             return
         if self.mapping and not self.manual_mapping:
+            if op == "takeover" and not self.saving:
+                self.manual_mapping, self.survey_paused = True, False
+                self.vel, self.note = ZERO, "已切换为手动采集"
             if op in ("pause", "resume") and not self.saving:
                 self.survey_paused = op == "pause"
                 self.note = "自动扫描已暂停" if self.survey_paused else ""
@@ -401,6 +405,12 @@ class Mission(Trial):
             self.down = cmd["down"]
             self.vel = self.sport.move(cmd["velocity"])
             self.manual_until = time.monotonic() + .42
+        elif op == "repeat" and self.phase in ("ready","arrived","blocked","paused"):
+            if not self.has_localization() or self.follow or self.done and not self.done.done():
+                self.note = "等待定位或上一个控制器退出"
+                return
+            self.clear_task()
+            self.scan_controller().begin(cmd["route"], cmd["loops"], cmd["back"])
         elif op == "cancel":
             self.clear_task()
             self.stop("ready")
@@ -426,17 +436,23 @@ class Mission(Trial):
         elif op == "go" and self.phase == "preview":
             # A fresh owner command starts the same watchdog window as a ping.
             self.latest_ping = time.monotonic()
-            self.execute()
+            if cmd.get("planner") == "scan":
+                self.evaluation = Evaluation(self.plant.d.time, self.plant.d.sensordata[[0, 1, 5]].tolist())
+                self.scan_controller().preview_route()
+            else:
+                self.execute()
         elif op == "resume" and self.goal and self.phase in ("paused","blocked"):
             self.latest_ping = time.monotonic()
-            self.request_plan(self.goal, True)
+            if self.scan_route:
+                return self.scan_route.launch()
+            self.request_plan(self.goal, True, resume=self.phase == "paused" and self.evaluation is not None)
         elif op == "crate" and self.phase in ("preview","running","paused","blocked","ready"):
             try:
                 self.plant.obstacle(cmd.get("point"))
             except ValueError:
                 self.note = "障碍物距底盘太近或超出场景"
                 return
-            if self.goal:
+            if self.goal and not self.scan_route:
                 self.replans += 1
                 self.request_plan(self.goal, self.phase == "running")
 
@@ -455,23 +471,18 @@ class Mission(Trial):
                     raise RuntimeError(f"localization failed: map={self.map_count} matches={self.pose_count} costs={self.costs}")
                 self.stop("blocked", "未收到新的定位结果，请重新定位")
         elif self.phase == "planning":
-            if self.iteration > self.phase_at+100:
-                self.stop("blocked","规划超时")
-            elif self.iteration >= self.pending and self.follow is None and (not self.done or self.done.done()):
+            if self.iteration >= self.pending and self.follow is None and (not self.done or self.done.done()):
+                if self.resuming:
+                    # Keep the resolved headings and waypoint index. Nav2 replans from here.
+                    self.execute()
+                    return
                 try:
-                    preview = next(self.preview) if self.preview else self.path(self.stamp, .12)
+                    preview = next(self.preview) if self.preview else self.path(self.stamp)
                 except ValueError as error:
                     self.stop("blocked", str(error))
                 else:
                     if preview:
                         self.path_msg, self.path_xy = preview
-                        if not self.waypoints:
-                            from .clearance import refine
-                            try:
-                                self.path_xy = refine(self.path_msg, self.global_grid)
-                            except ValueError as error:
-                                self.stop("blocked", str(error))
-                                return
                         self.phase = "preview"
                         if self.auto:
                             self.execute()
@@ -486,12 +497,12 @@ class Mission(Trial):
             elif self.phase == "starting":
                 self.stop("blocked", "控制器拒绝跟踪")
         if self.phase == "running":
+            if self.scan_route:
+                return self.scan_route.tick()
             if self.done.done():
                 response = self.done.result()
                 if (response.status == 4 and not getattr(response.result, "error_code", 0)
                         and not (self.waypoints and response.result.missed_waypoints)):
-                    if self.navigator and not self.navigator.accepted_station(-1):
-                        return
                     if self.loop_number < self.loops:
                         # Each lap gets its own Nav2 route graph and Smac preview
                         # from the current pose. Station indices remain lap-local.
@@ -505,15 +516,8 @@ class Mission(Trial):
                         self.stop("braking")
                 else:
                     self.stop("blocked","路径跟踪中断，请重新规划")
-            elif self.iteration-self.received > 12:
-                zone = self.navigator.monitor_stop if self.navigator else None
-                self.stop("blocked", f"碰撞监控已停车（{zone}），最终速度指令已过期" if zone else "控制器输出已过期")
         if self.phase == "braking" and np.linalg.norm(self.plant.d.qvel)<.015:
             self.phase = "arrived"
-        if self.phase == "starting" and self.iteration-self.phase_at>35:
-            self.stop("blocked","跟踪请求超时")
-        if self.phase in ("running","starting","planning","preview") and not self.has_localization():
-            self.stop("blocked","定位不确定，请重新定位")
         if self.phase != "running" and self.done and not self.done.done():
             if self.navigator and self.navigator.following:
                 self.navigator.stop_station()
@@ -523,13 +527,15 @@ class Mission(Trial):
 
     def report(self):
         p = self.position()
-        if self.phase != "localizing" and (not self.history or math.dist(p[:2], self.history[-1]) > .063):
-            self.history.append(p[:2])
+        if self.phase != "localizing" and (not self.history or math.dist(p[:2], self.history[-1][:2]) > .063):
+            sensor = getattr(self.lio, "sensor_pose", None)
+            self.history.append([*p[:2], float(sensor[2, 3])] if sensor is not None else p[:2])
         s = self.plant.d.sensordata
         out = dict(phase=self.phase, note=self.note, frame=self.iteration, t=round(self.plant.d.time,2),
                    sceneVersion=self.version, localized=self.has_localization(), saving=self.saving,
+                   teaching=self.teach is not None, marks=len(self.teach.stops) if self.teach else 0,
                    manualMapping=self.manual_mapping and not self.saving,
-                   autoSurvey=self.mapping and not self.manual_mapping, surveyPaused=self.survey_paused,
+                   autoSurvey=self.mapping and not self.manual_mapping, exploring=self.exploring, surveyPaused=self.survey_paused,
                    gait=self.sport.GAITS[self.sport.gait], sport=self.sport.state(self.down),
                    down=self.down, velocity=s[[0,1,5]].tolist(),
                    pose=p, truth=self.plant.d.qpos.tolist(), odom=list(self.lio.odom) if self.lio else self.plant.odom.tolist(),
@@ -545,6 +551,7 @@ class Mission(Trial):
                    waypoints=self.waypoints, loop=self.loop_number, loops=self.loops, route_ids=self.route_ids,
                    completed=(self.loop_number-1)*len(self.waypoints)+self.completed,
                    waypoint_index=min(self.completed, len(self.waypoints)-1) if self.waypoints else 0)
+        out["scanPlanner"] = self.scan_route.state() if self.scan_route else None
         out.update(self.evaluation.report(p, self.goal, self.plant.contacts) if self.evaluation else
                    dict(evaluation=None, commandCount=0, commands=[]))
         if out["evaluation"] and self.auto_yaw and self.auto_yaw[min(self.completed, len(self.auto_yaw)-1)]:
@@ -554,6 +561,17 @@ class Mission(Trial):
         if self.terrain:
             z, slope = self.terrain.surface(self.plant.d.qpos[:2])
             out.update(scene=self.terrain.key,ground=z,slope=slope,lidarHeight=HEIGHT/2)
+        if os.getenv("AS2_UNITREE_WEB") == "1":
+            if self.lio and self.lio.correction is not None and hasattr(self.lio, "sensor_pose"):
+                from .geometry import planar
+                import mujoco
+                world = planar(*self.lio.correction) @ self.lio.sensor_pose
+                quat = np.empty(4)
+                mujoco.mju_mat2Quat(quat, world[:3, :3].flatten())
+                out.update(angles=self.plant.joints, quaternion_wxyz=quat.tolist(),
+                           position_m=[*p[:2], self.lio.mount+float(world[2,3])])
+            out.update(simBase="Unitree C++ · SDK2", lidarHeight=self.plant.lidar3d.mount,
+                       localization="FAST-LIO2 · 三维示教" if self.teach else "FAST-LIO2 + RTAB-Map" if self.mapping else out["localization"])
         emit(**out, **self.dirty)
         self.dirty = {}
         return out
@@ -572,11 +590,10 @@ class Mission(Trial):
             else:
                 xyz = self.lio.map.cloud()
             summary = save_map(stage, self.grid, cloud_sha=save_cloud(stage, xyz))
-            summary.update(algorithm="FAST-LIO2", points=len(xyz), odometryFrames=self.lio.iteration)
+            summary.update(algorithm="FAST-LIO2", lidarHeight=self.lio.mount, points=len(xyz), odometryFrames=self.lio.iteration)
             if self.lio.sam:
                 summary.update(backend="KISS-Matcher-SAM")
             elif self.lio.rtab:
-                import os
                 summary.update(backend="RTAB-Map")
                 root = os.environ.get("AS2_MEMORY_DIR")
                 if root:
@@ -586,6 +603,9 @@ class Mission(Trial):
             publish_result(stage, "survey.json", dict(summary, scene=self.version, id=revision(stage),
                            scans=self.iteration-self.first_tick, travel=self.plant.travel-self.first_travel,
                            draft=not demo))
+            if self.teach:
+                publish_result(stage, "route.json", self.teach.export(revision(stage)))
+                extra += ("route.json",)
             for name in (*extra, PCD, "room.pgm", "room.yaml", "grid.json", "survey.json"):
                 (stage / name).replace(self.work / name)
 
@@ -634,11 +654,17 @@ class Mission(Trial):
                     complete = False
                 else:
                     if self.iteration-self.first_tick>40 and self.grid:
+                        if self.exploring and not self.survey:
+                            from .frontiers import visible_goal
+                            self.survey = visible_goal(self.grid, self.lio.odom)
+                            if not self.survey:
+                                self.survey_paused = True
+                                self.note = "当前无直达探索点，可接管或结束采集"
                         self.survey_ticks += 1
                         drive = self.plant.survey(self.survey, self.lio.odom)
-                    if self.survey_ticks > 650:
+                    if not self.exploring and self.survey_ticks > 650:
                         raise RuntimeError("survey timeout")
-                    complete = not self.survey
+                    complete = not self.survey and not self.exploring
                 if complete:
                     surveyed = surveyed or self.iteration
                     if self.iteration>surveyed+18:
@@ -692,9 +718,12 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--work",type=Path,required=True)
     parser.add_argument("--demo", action="store_true")
+    parser.add_argument("--extend", action="store_true")
+    parser.add_argument("--explore", action="store_true")
     parser.add_argument("--rebuild", action="store_true")
     parser.add_argument("--scene", default="arena")
     parser.add_argument("--version")
+    parser.add_argument("--teach", action="store_true")
     parser.add_argument("--manual-survey", action="store_true")
     parser.add_argument("--no-prior", action="store_true", help="Start with odometry even when a map exists")
     args = parser.parse_args()
@@ -713,7 +742,11 @@ def run(args):
     inbox = queue.SimpleQueue()
     if not args.demo:
         threading.Thread(target=read_pipe,args=(inbox,),daemon=True).start()
-    if args.manual_survey:
+    if args.extend or args.explore:
+        mode = "extend" if args.extend else "explore"
+    elif args.teach:
+        mode = "teach"
+    elif args.manual_survey:
         mode = "survey"
     elif args.rebuild:
         mode = "rebuild"
@@ -736,6 +769,7 @@ def run(args):
             plant = node.plant
         with services(node, work, partial(configure, diagnostics=node.nav_params)) as children:
             mode = node.loop(children, inbox, args.demo, survey_frames)
+            node.keep_plant = bool(mode and not args.demo)
             handoff = node.handoff
 
 

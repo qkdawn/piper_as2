@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import hashlib
 import json
 import re
+import shutil
 import tempfile
 from pathlib import Path
 
@@ -78,6 +79,7 @@ class SceneMap:
     grid: dict
     archived: bool
     compatible: bool
+    folder: Path | None = None
 
     @property
     def algorithm(self):
@@ -111,7 +113,7 @@ def read_version(folder, scene, meta=None, *, pixels=False):
     name = (meta or {}).get("mapName") or f"{scene['name']} · {label} {digest[:7]}"
     compatible = (CLOUD in files and scene.get("version") == survey["scene"]
                   and grid["yaw"] == 0 and grid["mode"] == "trinary")
-    return SceneMap(digest, name, stamp, scene, survey, files, grid, archived_copy, compatible)
+    return SceneMap(digest, name, stamp, scene, survey, files, grid, archived_copy, compatible, folder)
 
 
 def archived(scene_id=None, digest=None):
@@ -153,7 +155,8 @@ def versions(indoor, scenes, *, scene_id=None, digest=None, pixels=False):
             continue
         if item.digest not in seen and (digest is None or item.digest == digest):
             seen.add(item.digest)
-            yield item
+            if not (item.archived and meta.get("deleted")):
+                yield item
 
 
 def preserve(folder: Path, scene, *, name=None, expected=None):
@@ -171,10 +174,10 @@ def preserve(folder: Path, scene, *, name=None, expected=None):
     for dest, _, meta in archived(scene["id"], digest):
         if version({"id": scene["id"]}, source(dest)[1]) != digest:
             raise ValueError("历史场景地图校验失败")
-        if name is not None and name != meta.get("mapName"):
+        if name is not None and (name != meta.get("mapName") or meta.get("deleted")):
             with tempfile.TemporaryDirectory(dir=dest) as tmp:
                 path = Path(tmp)/"metadata.json"
-                path.write_text(json.dumps(dict(meta, mapName=name)), encoding="utf-8")
+                path.write_text(json.dumps(dict(meta, mapName=name, deleted=False)), encoding="utf-8")
                 path.replace(dest/"metadata.json")
         return
     dest = resource_store.roots()[0]/"scene-maps"/scene["id"]/digest
@@ -186,6 +189,12 @@ def preserve(folder: Path, scene, *, name=None, expected=None):
         stage.mkdir()
         for filename, raw in files.items():
             (stage/filename).write_bytes(raw)
+        route = folder/"route.json"
+        if route.is_file() and not route.is_symlink() and json.loads(route.read_text())["map"] == survey["id"]:
+            shutil.copyfile(route, stage/"route.json")
+        db = folder/"memory.db"
+        if survey.get("backend") == "RTAB-Map" and db.is_file() and not db.is_symlink():
+            shutil.copyfile(db, stage/"memory.db")
         (stage/"metadata.json").write_text(json.dumps(dict(
             name=scene["name"], mapName=name, created=int((folder/"survey.json").stat().st_mtime*1000)
         )), encoding="utf-8")
@@ -208,6 +217,11 @@ def activate(folder, item):
         stage = Path(tmp)
         for filename, raw in item.files.items():
             (stage/filename).write_bytes(raw)
+        if item.folder and (item.folder/"memory.db").is_file():
+            shutil.copyfile(item.folder/"memory.db", stage/"memory.db")
+            (stage/"memory.db").replace(folder/"memory.db")
+        else:
+            (folder/"memory.db").unlink(missing_ok=True)
         # Replace the survey marker last. Readers only admit complete digest-matched sets.
         for filename in ("room.yaml", "room.pgm", CLOUD, "survey.json"):
             (stage/filename).replace(folder/filename)

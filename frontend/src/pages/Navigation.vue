@@ -60,7 +60,7 @@ const switching=ref(false)
 const session=shallowReactive({live:{},shown:{},pending:null,busy:false,failed:false,restarting:false,notice:''})
 const playback=shallowReactive({recording:null,playing:false,cursor:0,replaying:false,navStart:0,clip:[],demo:null,loading:null})
 const maxStops=16
-const views={operate:true,capture:true,nav:false,...draft?.views}
+const views={operate:true,...draft?.views,capture:true,nav:true}
 const scenes=shallowReactive({items:[arena],switching:'',loadingMap:'',error:''})
 const initialGoal=sceneTargets(arena)
 const ui=shallowReactive({task:routeTask(),patrol:false,stops:[],loops:1,route:null,yaw:90,scene:arena,sceneNotice:'',sceneError:false,options,
@@ -69,6 +69,7 @@ const ui=shallowReactive({task:routeTask(),patrol:false,stops:[],loops:1,route:n
   space:views[routeTask()],world:null,modelHint:'加载 AS2 模型…',feedback:false,layers:false,inset:true})
 const navigation=computed(()=>ui.task==='nav')
 const floating=computed(()=>ui.task!=='operate')
+const captureSection=ref('实时建图')
 const capture=computed(()=>ui.task==='capture')
 const xy=p=>'X '+n(p[0])+'　Y '+n(p[1])+' m'
 let lastMap=draft?.mapVersion,requestedMap
@@ -81,6 +82,7 @@ const inflight=computed(()=>['boot','mapping','localizing','planning','starting'
 // A patrol preview belongs to the entire ordered set, including headings.
 const singleGoal=s=>s.goal&&s.auto_yaw?.[0]?[s.goal[0],s.goal[1],null]:s.goal
 function matchesTask(s){
+  if(s.scanPlanner&&s.goal)return true
   const same=(a,b)=>b&&a.every((v,i)=>v===b[i]||v!=null&&b[i]!=null&&Math.abs(v-b[i])<1e-5)
   if(!ui.patrol)return !s.waypoints?.length&&same(ui.selected,singleGoal(s))
   return (s.loops||1)===ui.loops&&ui.stops.length>=2&&ui.stops.length===s.waypoints?.length&&ui.stops.every((p,i)=>
@@ -114,9 +116,42 @@ const locationStatus=computed(()=>{
 })
 const binding=computed(()=>{
   const s=live.value
-  return s.map&&s.mapFrame==='map'&&/^[0-9a-f]{64}$/.test(s.mapId)&&s.phase!=='mapping'?
+  return s.map&&s.mapSaved!==false&&s.mapFrame==='map'&&/^[0-9a-f]{64}$/.test(s.mapId)&&s.phase!=='mapping'?
     {kind:'scene',id:ui.scene.id,version:s.mapId,frame:s.mapFrame,name:ui.scene.name}:null
 })
+const taught=ref(null),repeatLoops=ref(1),backHome=ref(false),routeEdit=ref(''),routeDelete=ref(false)
+const planner=ref('SCAN-Planner')
+async function readTeaching(){
+  const id=binding.value?.version
+  taught.value=null
+  routeEdit.value=''
+  routeDelete.value=false
+  if(!navigation.value||!id)return
+  try{
+    const data=await (await fetch('/api/scene-maps',{cache:'no-store'})).json()
+    if(binding.value?.version===id)taught.value=data.items.find(item=>item.mapId===id)?.route||null
+  }catch{fail('读取示教路线失败')}
+}
+watch([()=>binding.value?.version,navigation],readTeaching,{immediate:true})
+async function manageRoute(op){
+  if(await send(op,{mapId:binding.value.version,name:routeEdit.value}))await readTeaching()
+}
+async function repeatRoute(){
+  if(planner.value==='Nav2'){
+    const keys=taught.value.keys
+    const points=keys.filter((k,i)=>i&& (k[4]!=null||i===keys.length-1||i%Math.ceil(keys.length/14)===0))
+    if(backHome.value)points.push(keys[0])
+    ui.patrol=points.length>1
+    ui.loops=repeatLoops.value
+    if(ui.patrol)ui.stops=points.map(k=>[k[0],k[1],null])
+    else ui.selected=[points[0][0],points[0][1],points[0][3]]
+    return plan()
+  }
+  const version=binding.value.version
+  const repeat={loops:repeatLoops.value,back:backHome.value}
+  if(live.value.active)return send('repeat',repeat)
+  if(await send('launch'))session.pending={repeat,version,start:performance.now()}
+}
 const places=computed(()=>(ui.patrol?ui.stops:[ui.selected]).map(target=>{
   const [x,y,a]=target
   return {x,y,yaw:a===null?null:deg(a),action:'dwell',pointId:target.pointId}
@@ -215,7 +250,7 @@ const phaseMessage=computed(()=>{
   if(session.pending&&session.live.phase==='offline')return '正在启动本机仿真…'
   if(session.live.phase==='boot')return `正在启动 ROS 2 和 MuJoCo · ${Math.floor(session.live.age||0)} 秒`
   if(navigation.value&&binding.value&&live.value.active&&!inflight.value&&!live.value.localized)return '定位未就绪，请重新定位'
-  if(navigation.value&&!goalLocked.value&&outside.value)return '目标不在已知空闲区，请重新选点或采集地图'
+  if(navigation.value&&(!taught.value||planner.value==='Nav2')&&!goalLocked.value&&outside.value)return '目标不在已知空闲区，请重新选点或采集地图'
   return scenes.error
 })
 const running=computed(()=>live.value.phase==='running')
@@ -255,9 +290,24 @@ const source=computed(()=>{
   return session.live.map?(session.live.mapSaved?'已保存的地图':'当前地图'):'场景预览'
 })
 const metricsVisible=computed(()=>playback.replaying||session.live.active&&session.live.phase!=='boot')
+const savedCloud=ref(null)
+watch(()=>live.value.mapId,async(id,_,cleanup)=>{
+  savedCloud.value=null
+  if(!id)return
+  const controller=new AbortController()
+  cleanup(()=>controller.abort())
+  try{
+    const response=await fetch('/api/scene-maps/'+id+'?format=xyz',{signal:controller.signal})
+    if(!response.ok)return
+    const points=new Float32Array(await response.arrayBuffer())
+    if(!controller.signal.aborted)savedCloud.value={id,points}
+  }catch(e){if(!controller.signal.aborted)fail('无法读取三维地图')}
+},{immediate:true})
 const current=computed(()=>{
   if(playback.replaying)return playback.recording[playback.cursor]
-  const s=session.shown
+  const shown=session.shown
+  const s=savedCloud.value&&shown.mapId===savedCloud.value.id?{...shown,cloud:savedCloud.value.points}:shown
+  if(navigation.value&&taught.value&&(!s.scanPlanner||!s.goal))return {...s,reference:taught.value.keys}
   if(!navigation.value||matchesTask(s))return s
   return {...s,path:[],arc:[],candidates:[],waypoint_index:null,completed:0,route_ids:[]}
 })
@@ -293,6 +343,7 @@ const length=computed(()=>current.value.path?.reduce((sum,q,i,list)=>
 const goal=computed(()=>{
   const s=current.value
   if(s.phase==='mapping'||(!navigation.value||!binding.value)&&!playback.replaying)return null
+  if(s.scanPlanner&&s.goal)return s.goal
   if(patrol.value)return stops.value[Math.max(0,activeStop.value)]||null
   return playback.replaying?singleGoal(s)||(playback.recording===playback.clip?null:sceneTargetsNow.value.selected):ui.selected
 })
@@ -305,7 +356,7 @@ watch([current,goal,()=>ui.space,()=>ui.world,stops,patrol,goalLocked,options,ca
     scene.toggle()
     ui.layers=false
   }
-  mapper.update(s,target,patrol.value&&target?stops.value:[],navigation.value&&!goalLocked.value)
+  mapper.update(s,target,patrol.value&&target?stops.value:[],!space&&navigation.value&&!goalLocked.value)
   scene?.update(s,target,swap||target!==oldGoal&&!playback.replaying||playback.replaying&&!playback.playing)
 },{flush:'post'})
 function fail(msg){session.notice=msg;session.pending=null}
@@ -324,7 +375,8 @@ async function send(op,params={}){
   const ticket=generation
   const {run,revision}=session.live
   const taskBinding=binding.value
-  const linked=['plan','patrol','go','resume','relocalize'].includes(op)&&taskBinding
+  const linked=['repeat','plan','patrol','go','resume','relocalize'].includes(op)&&taskBinding
+  if(op==='go')params={...params,planner:planner.value==='Nav2'?'nav2':'scan'}
   const command=linked?{mapId:taskBinding.version,mapFrame:taskBinding.frame,...params}:params
   session.busy=true
   try{
@@ -404,11 +456,17 @@ function advance(){
   if(session.live.phase==='error'||performance.now()-session.pending.start>180000){
     fail('任务未启动，请检查仿真环境状态');return
   }
-  // Starting ROS may take minutes. Never queue motion behind startup or planning.
+  // Only an explicit repeat request can initiate motion after local startup.
   if(session.live.phase==='unmapped')return fail('未载入兼容地图，请重新选择。')
   if(session.live.phase==='ready'&&session.live.localized&&navigation.value){
     if(session.pending.version&&session.pending.version!==binding.value?.version)
       return fail('地图已变化，请重新选择目标。')
+    if(session.pending.repeat){
+      const {repeat}=session.pending
+      session.pending=null
+      if(!control.granted&&!document.hidden)return send('repeat',repeat)
+      return fail('已取消自动启动，请确认控制权并重新开始巡检')
+    }
     submit(session.pending.target)
   }
 }
@@ -547,6 +605,7 @@ async function poll(){
       mapper.fit()
     }
     if(!['boot','stopping','localizing'].includes(next.phase))lastMap=next.mapId
+    const previousPhase=session.live.phase
     session.live=next
     if(requestedMap&&!scenes.switching&&!session.busy){
       const {scene,version}=requestedMap
@@ -560,7 +619,7 @@ async function poll(){
       session.restarting=false
       if(next.phase==='offline')await send('launch')
     }
-    if(!session.live.active||['arrived','blocked','error'].includes(session.live.phase))watchToken=null
+    if(!next.active||next.phase==='error'||(previousPhase!==next.phase&&['arrived','blocked'].includes(next.phase)))watchToken=null
     if(session.live.phase==='mapping'||(recordingId&&session.live.id&&session.live.id!==recordingId)){
       if(playback.replaying)leave()
       playback.demo=null;recordingId=null
@@ -963,7 +1022,7 @@ function joints(s){
         </div>
       </article>
       <aside v-show="!navigation">
-        <SceneCapture :visible="capture" :frame="live" :scene-name="ui.scene.name" :records="records"
+        <SceneCapture v-model:section="captureSection" :visible="capture" :frame="live" :scene-name="ui.scene.name" :records="records"
                       :review="playback.replaying" :recorder="recorder" :recordable="recordable" :archive="archive"
                       :blocked="!!(lock||session.failed||session.restarting||session.pending||ui.scene.missing)"
                       :access="access" :send="send" v-model:full="fullRecording" @leave="suspend"/>
@@ -975,7 +1034,7 @@ function joints(s){
                     :title="ui.lens==='first'?'切回机器人视图':'查看模拟第一人称视角'"
                     @click="ui.lens=ui.lens==='first'?'follow':'first'">{{ui.lens==='first'?'跟随':'第一人称'}}</button>
             <button id="swapView" :disabled="!ui.world" @click="ui.space=!ui.space" aria-label="交换主副视图" title="交换主副视图"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16l-4-4m4 12H4l4 4"/></svg></button></div>
-          <div id="world" ref="inset">
+          <div id="world" ref="inset" style="cursor:pointer" @pointerdown.capture.stop @click.stop="ui.space=!ui.space">
             <span id="modelHint" :hidden="!!ui.world" v-text="ui.modelHint"></span>
             <span v-if="space&&!current.map&&!localScan&&!overview" id="mapHint">{{current.phase==='mapping'?'等待首张地图':'尚无地图'}}</span>
           </div>
@@ -988,7 +1047,7 @@ function joints(s){
           <div class="caption"><span id="coords" v-text="current.pose?xy(current.pose):'—'"></span><span id="heading" v-text="current.pose?'航向 '+deg(current.pose[2])+'°':'—'"></span></div>
         </article>
         </Teleport>
-        <article class="task">
+        <article class="task" v-show="!capture||captureSection==='实时建图'||surveying||autoSurvey">
           <div class="bar">
             <b v-if="manual" id="taskTitle">{{!capture&&(surveying||control.saving)?'手动建图':'运动遥控'}}</b>
             <Teleport v-if="manual" defer to="#navSticks" :disabled="!navigation">
@@ -1028,7 +1087,7 @@ function joints(s){
             <div id="operateRecord"></div>
             <Teleport defer to="#navExtras" :disabled="!navigation">
             <div class="extras">
-              <SimulationTabs v-if="!executing||!navigation" :dashboard="dashboard"/>
+              <SimulationTabs v-if="!capture&&(!executing||!navigation)" :dashboard="dashboard"/>
               <a v-if="!executing||!navigation" class="sample-link" title="点云示例" aria-label="点云示例" :href="dashboard+'/pointcloud'" @click="suspend">点云示例</a>
               <button v-if="navigation&&!standalone" id="gridPreview" @click="pickResource({url:bench.links.plan,name:'本地栅格预演'})">本地栅格预演</button>
               <button id="replay" :hidden="live.active||playback.replaying" :disabled="lock||live.active||playback.replaying||!!playback.loading||!live.replay_available"
@@ -1040,7 +1099,7 @@ function joints(s){
         </article>
       </aside>
       <NavigationPanel v-show="navigation" :unavailable="!binding" :binding="binding" :points="places" :patrol="patrol"
-                       :locked="!!goalLocked" :executing="executing" :manual="manual" :review="playback.replaying" :progress="completed"
+                       :teaching="live.scanPlanner?.taught?taught?.name:null" :locked="!!goalLocked" :executing="executing" :manual="manual" :review="playback.replaying" :progress="completed"
                        :total="total" v-model:loops="ui.loops" :route="ui.route"
                        @route="ui.route=$event" @names="names=$event" @apply="applyPlaces" @mode="setPatrol">
         <template #status><div id="navSticks"></div><span v-if="navigation" id="phase" :data-phase="current.phase">{{phaseLabel}}</span></template>
@@ -1066,7 +1125,27 @@ function joints(s){
           </div>
         </template>
         <template #editor>
-          <div id="navForm">
+          <div v-if="!binding&&!playback.replaying&&live.phase!=='boot'" class="surveyLine">
+            请先选择已保存的地图 <a href="/simulation#capture">前往采集建图</a>
+          </div>
+          <div v-if="!taught&&!playback.replaying&&binding" class="teachDesk"><div>巡检规划器
+            <select v-model="planner" aria-label="巡检规划器"><option>SCAN-Planner</option><option>Nav2</option></select>
+          </div></div>
+          <div v-if="taught&&!playback.replaying" class="teachDesk">
+            <div><strong>{{taught.name}}</strong><small>示教 · {{taught.keys.length}} 个关键点 · {{Math.round(taught.duration)}} 秒</small></div>
+            <div v-if="routeEdit"><input v-model="routeEdit" maxlength="50"><button @click="manageRoute('rename_route')">保存</button><button @click="routeEdit=''">取消</button></div>
+            <div v-else-if="routeDelete"><span>只删除路线，保留地图？</span><button @click="manageRoute('delete_route')">确认删除</button><button @click="routeDelete=false">取消</button></div>
+            <div v-else>
+              <select v-model="planner" aria-label="巡检规划器"><option>SCAN-Planner</option><option>Nav2</option></select>
+              <button @click="routeEdit=taught.name">重命名</button>
+              <button @click="routeDelete=true">删除路线</button>
+            </div>
+            <div><label>圈数 <input type="number" min="1" max="8" v-model.number="repeatLoops"></label>
+              <label><input v-model="backHome" type="checkbox"> 返回起点</label>
+            </div>
+            <button class="primary" :disabled="goalLocked||live.active&&!live.localized||control.granted" @click="repeatRoute">{{planner==='Nav2'?'预览 Nav2 路径':'开始自主巡检'}}</button>
+          </div>
+          <div id="navForm" v-show="binding||playback.replaying">
             <div v-if="patrol" class="patrolEditor">
               <div class="patrolTools">
                 <span :id="executing?null:'patrolProgress'" :data-completed="completed" aria-live="polite">站点 · {{stops.length}}</span>
@@ -1103,13 +1182,20 @@ function joints(s){
           <div id="navDevice"></div>
         </template>
         <template #execution>
+          <div v-if="live.scanPlanner" class="teachDesk">
+            <strong>SCAN-Planner · {{live.scanPlanner.index+1}} / {{live.scanPlanner.reference.length}}</strong>
+            <span>{{live.scanPlanner.hz?.toFixed(2)??'—'}} Hz · 规划 {{live.scanPlanner.planningMs?.toFixed(2)??'—'}} ms</span>
+            <button v-if="running" @click="send('pause')">紧急停止</button>
+            <button v-else-if="['paused','blocked'].includes(live.phase)" @click="send('resume')">继续巡检</button>
+          </div>
           <span v-if="patrol" id="patrolProgress" :data-completed="completed">
             第 {{live.loop||1}} / {{cycles}} 圈 · {{names[activeStop]||'目标站 '+(activeStop+1)}}
           </span>
-          <span v-else>目标 {{xy(ui.selected)}}</span>
+          <span v-else>目标 {{xy(live.scanPlanner?live.goal:ui.selected)}}</span>
           <div class="executionStats">
             <span><small>当前速度 · m/s</small><strong>{{n(current.speed)}}</strong></span>
-            <span><small>路径长度 · m</small><strong>{{current.path?.length?n(length):'—'}}</strong></span>
+            <span v-if="live.scanPlanner"><small>已行走 · m</small><strong>{{n(live.scanPlanner.distance)}}</strong></span>
+            <span v-else><small>路径长度 · m</small><strong>{{current.path?.length?n(length):'—'}}</strong></span>
           </div>
         </template>
         <template #actions>
@@ -1179,3 +1265,15 @@ function joints(s){
     </article>
   </div>
 </template>
+
+<style scoped>
+.simDesk[data-task="capture"] :deep(.motionModes){display:none}
+</style>
+
+<style scoped>
+.teachDesk{display:grid;gap:8px;padding:12px 0;border-bottom:1px solid #8998ad42;font-size:13px}
+.teachDesk>div{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.teachDesk small{opacity:.78}
+.teachDesk input[type=number]{width:52px}
+.teachDesk button,.teachDesk select{min-height:30px}
+</style>

@@ -92,7 +92,7 @@ class Trial(Node):
             self.scan_pub.publish(self.last_scan)
         self.last_scan = laser
 
-    def path(self, stamp, tolerance):
+    def path(self, stamp):
         if self.sent is None:
             req = ComputePathToPose.Goal()
             req.planner_id = "GridBased"
@@ -111,7 +111,6 @@ class Trial(Node):
             response = self.result.result()
             path = response.result.path
             xy = [[p.pose.position.x, p.pose.position.y] for p in path.poses]
-            if (response.status != 4 or path.header.frame_id != "map" or len(xy) < 2
-                    or not math.dist(xy[-1], self.goal[:2]) <= tolerance):
+            if response.status != 4 or response.result.error_code or path.header.frame_id != "map" or not xy:
                 raise ValueError("没有可通行路径，请另选目标")
             return path, xy

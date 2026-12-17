@@ -137,8 +137,8 @@ def _processes(node, work, configure):
     from .lio_bridge import configure_lio
     configure_lio(programs, config)
     if mode == "localization":
-        from .tracking import configure_cloud
-        configure_cloud(config, work, node.nav_params)
+        from .tracking import parameter_summary
+        node.nav_params.update(parameter_summary(config))
     controller_env = timing_environment(node, config)
     # A synchronous write to a host-mounted log can stall a waypoint
     # transition as well as MPPI. Keep both log streams off disk until exit.

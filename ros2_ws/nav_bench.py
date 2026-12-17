@@ -41,7 +41,10 @@ def trial(case, options, work):
 
     terrain = None
     plant = handoff = None
-    if getattr(options, "candidate_map", None):
+    if getattr(options, "scene", None):
+        terrain, points = options.scene
+        source = survey(terrain)
+    elif getattr(options, "candidate_map", None):
         source = Path(options.candidate_map)
         points = CASES[case]
     elif getattr(options, "frontier", False):
@@ -78,14 +81,21 @@ def trial(case, options, work):
                 params[key][key]["ros__parameters"]["inflation_layer"]["cost_scaling_factor"] = options.scaling
         result.update(localResolution=local["resolution"], costScaling=local["inflation_layer"]["cost_scaling_factor"])
 
-    node = Mission("localization", work, terrain, plant) if plant else Mission("localization", work, terrain)
+    unitree_start = options.start and os.getenv("AS2_SIM_BASE") == "unitree"
+    if unitree_start:
+        from as2_localization.unitree_arena import UnitreeArena
+        plant = UnitreeArena(terrain, options.start)
+    node = Mission("localization", work, terrain, plant)
     if handoff:
         node.resume_survey(handoff)
-    node.path_diagnostics = []
     start_travel = node.plant.travel
+    dynamics = hasattr(node.plant, "truth")
+    if dynamics:
+        node.plant.truth.clear()
+        node.plant.applied.clear()
     if options.hint:
         node.lio.hint = tuple(options.hint)
-    if options.start:
+    if options.start and not unitree_start:
         import mujoco
         node.plant.d.qpos[:] = options.start
         mujoco.mj_forward(node.plant.model, node.plant.d)
@@ -106,7 +116,7 @@ def trial(case, options, work):
         node.create_subscription(TwistStamped, key, lambda m, info, k=key: observe(m, k, info), 20)
     result = dict(case=case, profile=options.profile, mapping=options.mapping, map=meta["id"], scene=meta["scene"],
                   points=points, revision=git("rev-parse", "HEAD").decode().strip())
-    ready_errors = None
+    ready_errors = request_frame = None
     with services(node, work, setup) as children:
         def until(predicate, limit=450):
             for _ in range(limit):
@@ -119,7 +129,17 @@ def trial(case, options, work):
                 node.advance(node.vel if moving or node.phase == "manual" else ZERO)
                 advanced = time.monotonic()
                 if node.released is not None:
-                    node.spin_to(node.released+.030)
+                    # A free-base step can overlap the remaining dispatch
+                    # window once both Nav2 and the final monitor have replied.
+                    deadline = node.released+.030
+                    if dynamics and node.phase == "running":
+                        while (time.monotonic() < deadline and
+                               (node.received != node.iteration or not outputs or
+                                outputs[-1][0] != node.iteration or not commands or
+                                commands[-1][0] != node.iteration or commands[-1][1] != "cmd_vel")):
+                            rclpy.spin_once(node, timeout_sec=.001)
+                    else:
+                        node.spin_to(deadline)
                     # Give a late control pipeline a bounded chance to drain
                     # before starting the next scan on the same executor.
                     if (node.phase == "running" and outputs
@@ -148,6 +168,8 @@ def trial(case, options, work):
         try:
             until(lambda: node.phase == "ready")
             ready_errors = udp6_errors()
+            if dynamics:
+                request_frame = len(node.plant.truth)
             result.update(registrationSource=node.lio.source, registrationHint=options.hint, initialEstimate=node.position(), initialTruth=node.plant.d.qpos.tolist(),
                           mapPoints=meta["points"], surveyFrames=meta["odometryFrames"])
             if getattr(options, "resume_exploration", False):
@@ -208,7 +230,7 @@ def trial(case, options, work):
                     key: node.dirty.get(key) for key in ("global", "local")}))
                 result["startTick"] = node.iteration
                 result["total"] = len(points)*node.loops
-                node.process(dict(op="go"))
+                node.process(dict(op="go", planner=getattr(options, "planner", "nav2")))
                 if case in ("T10", "T13"):
                     until(lambda: node.plant.travel-start_travel > .18)
                     if case == "T10":
@@ -220,7 +242,7 @@ def trial(case, options, work):
                         node.process(dict(op="crate", point=None))
                     else:
                         node.process(dict(op="pause"))
-                        until(lambda: node.stationary() and node.done.done())
+                        until(lambda: node.stationary() and (node.scan_route or node.done.done()))
                         node.process(dict(op="drive", velocity=[.1, 0., 0.], gait="trot", down=False))
                         if node.phase != "manual":
                             raise RuntimeError("takeover failed")
@@ -255,6 +277,32 @@ def trial(case, options, work):
         if case == "T14":
             result["passed"] = (node.phase == "blocked" and node.plant.travel == start_travel and
                                 result.get("failure") == "没有可通行路径，请另选目标" and not node.plant.contacts)
+        if dynamics and node.plant.truth:
+            import numpy as np
+            from as2_localization.physical_score import summarize, motion, rejection, STAND, VERSION
+            result.update(legacyPassed=result["passed"], scoreVersion=VERSION)
+            plant = node.plant
+            if case == "T14" and request_frame is not None:
+                # Observe the same blocked state, without issuing a new goal or
+                # substituting a stop for a command generated by the controller.
+                rejected = (node.phase == "blocked" and result.get("failure") == "没有可通行路径，请另选目标")
+                if rejected:
+                    for _ in range(50):
+                        node.advance(node.vel)
+                        node.spin_to(node.released+.030)
+                        node.update()
+                window = plant.truth[request_frame:]
+                if len(window) >= 50:
+                    stats = motion(np.concatenate(window[-50:]))
+                    result["standing"] = stats
+                    result["refusal"] = rejection(stats, rejected and node.phase == "blocked",
+                                                   commands, plant.applied, plant.contacts, STAND)
+                    result["passed"] = result["refusal"]["passed"]
+                else:
+                    result["passed"] = False
+            samples = np.concatenate(plant.truth)
+            result["physical"] = summarize(samples, plant.applied)
+            np.savez_compressed(work/"scoring.npz", truth=samples, applied=plant.applied)
         if getattr(node, "evaluation", None):
             metrics = node.evaluation.report(node.position(), node.goal, node.plant.contacts)["evaluation"]
             result["metrics"] = list(metrics)
@@ -265,11 +313,12 @@ def trial(case, options, work):
         result["integrated"] = dict(lateralM=.1*sum(abs(t[6]) for t in trace),
                                     reverseM=.1*sum(max(-t[5], 0.) for t in trace),
                                     rotationRad=.1*sum(abs(t[7]) for t in trace))
-        if node.path_diagnostics:
-            (work/"paths.json").write_text(json.dumps(node.path_diagnostics))
+        if node.scan_route:
+            result["scanPlanMs"] = node.scan_route.durations
+            result["planner"] = "scan"
         if cycles:
             result["udp6ErrorsAfterReady"] = udp6_delta(ready_errors, udp6_errors())
-            result["cadence"] = cadence(log, outputs)
+            result["cadence"] = cadence(log, outputs, scan=bool(node.scan_route))
             (work/"cadence.json").write_text(json.dumps(dict(
                 columns=["tick", "phase", "steadyS", "sensorMs", "sendMs", "lioWaitMs", "convertMs",
                          "registerMs", "projectMs", "publishIncludingPaceMs", "dispatchMs", "rawNs", "frameNs", "releaseS", "paceMs",
@@ -295,6 +344,7 @@ def main():
     parser.add_argument("--resume-exploration",action="store_true",
                         help="pause a T12 patrol, visit a frontier and resume the patrol")
     parser.add_argument("--candidate-map", help="validate a separate exported indoor candidate on T01")
+    parser.add_argument("--planner", choices=("nav2","scan"), default="nav2")
     parser.add_argument("--frontier", action="store_true", help="Explore Lite from the initial scan on T01")
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--candidates", action="store_true")
@@ -305,7 +355,7 @@ def main():
     args = parser.parse_args()
     if os.getenv("AS2_SAM_SURVEY") == "1" and (os.getenv("AS2_RTAB_SURVEY") == "1" or os.getenv("AS2_MEMORY_DIR")):
         parser.error("SAM is an isolated survey comparison. Disable RTAB-Map and persistent memory.")
-    modes = {k: os.getenv(k, "") for k in ("AS2_SAM_SURVEY", "AS2_RTAB_SURVEY", "AS2_EKF")}
+    modes = {k: os.getenv(k, "") for k in ("AS2_SAM_SURVEY", "AS2_RTAB_SURVEY", "AS2_EKF", "AS2_SIM_BASE")}
     if modes["AS2_EKF"] not in ("", "lio", "fusion", "slip"):
         parser.error("AS2_EKF must be lio, fusion, slip, or unset")
     sources = {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
@@ -313,10 +363,15 @@ def main():
                          *(ROOT/"ros2_ws/src/as2_localization/as2_localization").glob("*.py"),
                          ROOT/"ros2_ws/src/as2_localization/as2_localization/navigate.xml",
                          ROOT/"ros2_ws/timed_mppi.cpp"]}
+    if modes["AS2_SIM_BASE"] == "unitree":
+        from as2_localization.unitree_arena import DEPS
+        for path in (DEPS/"unitree-as2", DEPS/"revisions.txt", ROOT/"ros2_ws/build-unitree.sh",
+                     ROOT/"ros2_ws/unitree_bench.cpp", ROOT/"script/experiments/as2_walk.py"):
+            sources[path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
     if modes["AS2_SAM_SURVEY"] == "1":
         from as2_localization.sam_survey import ROOT as sam
-        for path in (sam/"guarded", sam/"slam_config.yaml", ROOT/"ros2_ws/build-sam.sh",
-                     ROOT/"ros2_ws/sam/replay.cpp", ROOT/"ros2_ws/sam/veto.inc"):
+        for path in (sam/"manager", sam/"slam_config.yaml", ROOT/"ros2_ws/build-sam.sh",
+                     ROOT/"ros2_ws/sam/replay.cpp"):
             if not path.is_file():
                 parser.error(f"build the isolated SAM worker first, missing {path.name}")
             sources[path.name] = hashlib.sha256(path.read_bytes()).hexdigest()

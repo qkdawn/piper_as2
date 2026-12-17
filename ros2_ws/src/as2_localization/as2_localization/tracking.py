@@ -73,6 +73,12 @@ def configure_lyrical(programs, params):
         critics=["ConstraintCritic", "CostCritic", "GoalCritic", "GoalAngleCritic",
                  "PathAlignCritic", "PathFollowCritic", "PathAngleCritic", "PreferForwardCritic"])
 
+    if os.getenv("AS2_SIM_BASE") == "unitree":
+        # More weight on terminal position for a
+        # chassis with delayed, nonlinear low-speed response.
+        params["controller_server"]["ros__parameters"]["FollowPath"].update(
+            GoalCritic=dict(cost_weight=20.))
+
     def add(package, name, **settings):
         programs.insert(-1, (package, name))
         params["lifecycle_manager"]["ros__parameters"]["node_names"].append(name)
@@ -105,22 +111,6 @@ def configure_lyrical(programs, params):
     for i, (package, name) in enumerate(programs):
         if name in ("controller_server", "behavior_server", "velocity_smoother"):
             programs[i] = (package, name, "-r", "cmd_vel:=cmd_vel_nav")
-
-
-def configure_cloud(params, work, diagnostics):
-    import xml.etree.ElementTree as ET
-    nav = params["bt_navigator"]["ros__parameters"]
-    tree = ET.parse(nav["default_nav_to_pose_bt_xml"])
-    sequence = tree.find(".//RateController/Sequence")
-    sequence.find("ConcatenatePaths").set("output_path", "{raw_path}")
-    sequence.insert(2, ET.Element("SmoothPath", server_name="/as2/center_path",
-                                smoother_id="clearance", unsmoothed_path="{raw_path}",
-                                smoothed_path="{path}", check_for_collisions="true"))
-    target = work/"navigate_cloud.xml"
-    ET.indent(tree)
-    tree.write(target)
-    nav["default_nav_to_pose_bt_xml"] = str(target)
-    diagnostics.update(parameter_summary(params))
 
 
 def parameter_summary(params):

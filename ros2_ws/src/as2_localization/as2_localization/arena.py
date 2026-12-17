@@ -96,24 +96,6 @@ class Arena:
         self.odom[1] += (sin(h)*u+cos(h)*v)*STEP
         self.travel += hypot(u, v)*STEP
 
-    def manual_step(self, command):
-        """Roll back a colliding tick without losing the ROS clock or odometry."""
-        d = self.d
-        pos, odom, travel, contacts = d.qpos.copy(), self.odom.copy(), self.travel, self.contacts
-        self.step(command)
-        if self.contacts == contacts and not d.ncon:
-            return True
-        d.qpos[:] = pos
-        d.qvel[:] = d.ctrl[:] = d.qacc_warmstart[:] = 0.
-        self.odom[:], self.travel, self.contacts = odom, travel, contacts
-        mj.mj_forward(self.model, d)
-        if self.lidar3d is not None:
-            # The rejected motion was never committed to the simulation.
-            for i in range(self.lidar3d.steps):
-                self.lidar3d.sample(self.model, d, i)
-            self.lidar3d.finish(self.model, d)
-        return False
-
     def survey(self, waypoints, pose=None):
         x, y, yaw = self.odom if pose is None else pose
         while waypoints:

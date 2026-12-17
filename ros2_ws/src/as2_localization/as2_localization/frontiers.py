@@ -47,6 +47,25 @@ def goals(grid, position):
     return targets
 
 
+def visible_goal(grid, pose):
+    """The survey driver follows straight segments. Use reachable Explore Lite frontiers."""
+    info = grid.info
+    origin = info.origin.position
+    res = info.resolution
+    cells = np.asarray(grid.data, dtype=np.int8).reshape(info.height, info.width)
+    k = math.ceil(RADIUS/res)
+    dy, dx = np.mgrid[-k:k+1, -k:k+1]
+    disk = dx*dx+dy*dy <= k*k
+    for x, y, _ in goals(grid, pose):
+        n = math.ceil(math.dist(pose[:2], (x,y))/res)+1
+        line = np.linspace(pose[:2], (x,y), n)
+        i, j = np.floor((line-[origin.x,origin.y])/res).astype(int).T
+        if (i.min() >= k and i.max()+k < info.width and j.min() >= k and j.max()+k < info.height
+                and not cells[j[:,None]+dy[disk], i[:,None]+dx[disk]].any()):
+            return [(x,y)]
+    return []
+
+
 class Explorer:
     """One bounded search at a time. Mission owns all goal handles and user consent."""
     def __init__(self):

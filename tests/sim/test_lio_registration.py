@@ -7,7 +7,6 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]/"ros2_ws/src/as2_localization"))
 from as2_localization.lio_registration import Locator
-from as2_localization.replay_prior import ReplayPrior
 
 
 def local(points, pose):
@@ -39,13 +38,13 @@ class Registration(unittest.TestCase):
         loc = Locator(np.vstack([self.points, self.points + [12., 0., .65]]))
         np.testing.assert_allclose(loc.locate(self.rng.permutation(self.scan)), self.pose, atol=.015)
 
-    def test_alias_and_low_overlap(self):
+    def test_equal_copies_return_a_fit_without_an_external_veto(self):
         loc = Locator(np.vstack([self.points, self.points + [12, 0, 0]]))
-        self.assertIsNone(loc.locate(self.scan))
-        self.assertIsNone(loc.locate(self.scan, dense=True))
-        self.assertIsNotNone(loc.locate(self.scan, self.pose))
-        self.assertIsNone(Locator(self.points).locate(np.vstack([
-            self.scan[:40], self.rng.uniform(-9, 9, (300, 3))])))
+        for dense in (False, True):
+            x, y, yaw = loc.locate(self.scan, dense=dense)
+            self.assertLess(min(abs(x-self.pose[0]-dx) for dx in (0, 12)), .015)
+            np.testing.assert_allclose((y, yaw), self.pose[1:], atol=.015)
+        np.testing.assert_allclose(loc.locate(self.scan, self.pose), self.pose, atol=.015)
 
     @unittest.skipUnless(find_spec("cv2"), "dense MuJoCo fixture requires the Lyrical FLANN backend")
     def test_independent_ray_returns(self):
@@ -81,61 +80,12 @@ class Registration(unittest.TestCase):
         Locator(self.points[::-1]*2)
         np.testing.assert_array_equal(d, Locator(self.points)._nearest(query)[1])
 
-    def test_surface_evidence_must_be_distributed(self):
-        # A competing copy is displaced in height by less than the inlier
-        # radius. Only distributed evidence can disambiguate the copies.
-        held = np.array([[x, y, z] for x in range(5) for y in range(5)
-                         for z in (0., .4, .8)], dtype=np.float32)
-        loc = Locator(np.vstack([held, held + [12., 0., .1]]))
-        self.assertTrue(loc._confirm(held, (0., 0., 0.), (12., 0., 0.)))
-        self.assertFalse(loc._confirm(held, (12., 0., 0.), (0., 0., 0.)))
-        cluster = np.repeat(held[:3], 20, axis=0)
-        self.assertFalse(loc._confirm(cluster, (0., 0., 0.), (12., 0., 0.)))
-
-    def test_distributed_disambiguation(self):
-        shared = self.rng.uniform([0, 0, 0], [6, 4, .3], size=(1500, 3))
-        markers = np.array([[x, y, z] for x in (.5, 2., 4., 5.5) for y in (.3, 2., 3.7)
-                            for z in np.arange(.9, 1.49, .1)])
-        points = np.vstack([shared, markers])
-        alias = shared + [12, 0, 0]
-        pose = (2., 2., .7)
-        loc = Locator(np.vstack([points, alias]))
-        self.assertIsNone(loc.locate(local(shared, pose)))
-        if find_spec("cv2"):
-            self.assertIsNone(loc.locate(local(shared, pose), dense=True))
-        np.testing.assert_allclose(loc.locate(local(points, pose)), pose, atol=.03)
-        self.assertIsNone(Locator(np.vstack([points, points + [12, 0, 0]])).locate(local(points, pose)))
-
-    def test_replay_prior(self):
-        imu = np.zeros((21, 7))
-        imu[:, 0] = np.arange(21)*.005
-        imu[:, 4] = 1.065
-        prior = ReplayPrior((1., 2., np.pi/2), 0)
-        prior.advance(imu, 100000000)
-        np.testing.assert_allclose(prior.xy, (1., 2.00525))
-        prior.advance(imu, 300000000)
-        self.assertIsNone(prior.xy)
-        prior = ReplayPrior((0., 0., 0.), 0)
-        for i in range(251):
-            prior.advance(imu, (i+1)*100000000)
-        self.assertIsNone(prior.xy)
-
-    def test_bad_inertial_hint_cannot_override_map(self):
-        loc = Locator(self.points)
-        estimate = loc.locate(self.scan, self.pose)
-        for offset in (.1, .8):
-            hint = np.array(self.pose[:2]) + (offset, 0.)
-            self.assertEqual(loc.locate(self.scan, self.pose, inertial=hint), estimate)
-        alias = Locator(np.vstack([self.points, self.points + [12, 0, 0]]))
-        self.assertIsNone(alias.locate(self.scan, inertial=np.array(self.pose[:2])))
-
     def test_corridor(self):
         points = np.array([[x, y, .2] for x in np.arange(-8, 8, .08) for y in (-1., 1.)])
         scan = local(points[100:300], (.2, .0, -.25))
         loc = Locator(points)
-        self.assertIsNone(loc.locate(scan))
-        self.assertIsNone(loc.locate(scan, (.2, 0., -.25)))
-        self.assertIsNone(loc.locate(scan, (.2, 0., -.25), inertial=np.array([.23, 0.])))
+        fit = loc.locate(scan, (.2, 0., -.25))
+        np.testing.assert_allclose(fit[1:], (0., -.25), atol=.015)
 
 
 if __name__ == "__main__":

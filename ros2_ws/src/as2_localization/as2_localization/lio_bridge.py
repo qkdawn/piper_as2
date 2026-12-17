@@ -1,4 +1,5 @@
 """FAST-LIO2 ROS interface. Only timed scans and IMU samples enter the estimator."""
+import base64
 import json
 import os
 from math import atan2, cos, sin
@@ -15,7 +16,7 @@ from sensor_msgs.msg import PointCloud2, Imu, PointField
 import yaml
 
 from .as2 import HEIGHT
-from .replay_prior import ReplayPrior
+from .lidar3d import gravity_frame
 from .geometry import Odometry as Difference, planar, project, transform
 from .lio_map import Survey, load_cloud, RESOLUTION, scan_time_ns
 from .lio_registration import Locator
@@ -23,7 +24,7 @@ from .messages import cloud_xyz
 
 ROOT = Path(__file__).resolve().parents[4]
 BINARY = ROOT/".cache/ros-lab/lyrical/fastlio/fastlio_mapping"
-MOUNT = HEIGHT/2
+
 
 
 def configure_lio(programs, config):
@@ -53,6 +54,9 @@ class FastLio:
     def __init__(self, node):
         self.node = node
         self.diff = Difference(np.eye(4))
+        self.mount = node.plant.lidar3d.mount
+        self.leveling = np.eye(4)
+        self.acceleration = np.zeros(3)
         self.pairs = {}
         self.last = 0
         self.samples = 0
@@ -63,7 +67,6 @@ class FastLio:
         self.correction = None
         self.matched = 0
         self.matches = 0
-        self.inertial = None
         self.memory = self.filter = None
         if not node.mapping and os.getenv("AS2_NAV_BENCH") == "1" and os.getenv("AS2_EKF"):
             from .local_filter import LocalFilter
@@ -76,22 +79,25 @@ class FastLio:
             from .memory import Memory
             from .experiment import revision
             self.memory = Memory(Path(memory_root)/revision(node.work))
-        self.rtab = node.mapping and os.getenv("AS2_RTAB_SURVEY") == "1"
+        self.rtab = node.mapping and not getattr(node, "teach", None) and os.getenv("AS2_RTAB_SURVEY") == "1"
         self.sam = node.mapping and os.getenv("AS2_NAV_BENCH") == "1" and os.getenv("AS2_SAM_SURVEY") == "1"
         if self.sam:
             from .sam_survey import SamSurvey
-            self.map = SamSurvey(MOUNT)
+            self.map = SamSurvey(self.mount)
         elif self.rtab:
             from .rtab_survey import RtabSurvey
-            self.map = RtabSurvey(MOUNT)
+            self.map = RtabSurvey(self.mount, node.work if getattr(node, "extending", False) else None)
         else:
             self.map = Survey() if node.mapping else None
         self.locator = None
         if not node.mapping:
             points = load_cloud(node.work)
-            if len(points) != json.loads((node.work/"survey.json").read_text())["points"]:
+            meta = json.loads((node.work/"survey.json").read_text())
+            # Legacy planar maps store Z relative to the old sensor origin.
+            self.map_height = meta.get("lidarHeight", HEIGHT/2)
+            if len(points) != meta["points"]:
                 raise ValueError("Cloud point count mismatch")
-            self.locator = Locator(points)
+            self.locator = Locator(points, min_z=HEIGHT/2 - .16 - self.map_height)
         if node.mapping:
             self.grid_pub = node.create_publisher(OccupancyGrid, "/map",
                 QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
@@ -144,6 +150,11 @@ class FastLio:
             if self.last:
                 raise RuntimeError("FAST-LIO subscriptions lost")
             return
+        if not self.last and sensor.offset is not None:
+            # FAST-LIO estimates gravity in the startup IMU frame. The free
+            # chassis is stationary here but not necessarily horizontal.
+            self.acceleration += sensor.imu[:-1, 4:].mean(axis=0)
+            self.leveling = gravity_frame(self.acceleration)
         sent = time.monotonic()
         # Bound the wait; do not silently substitute simulated plant odometry.
         deadline = time.monotonic() + (.45 if self.last else .05)
@@ -169,7 +180,7 @@ class FastLio:
             raise ValueError("Unexpected FAST-LIO frames")
         p, q = odom.pose.pose.position, odom.pose.pose.orientation
         pose = transform([p.x, p.y, p.z], [q.x, q.y, q.z, q.w])
-        flat, tilt, speed = self.diff.observe(self.last, pose)
+        flat, tilt, speed = self.diff.observe(self.last, self.leveling @ pose)
         if self.filter:
             flat, speed = self.filter.update(self.last, flat, sensor)
         self.odom = xya(flat)
@@ -177,21 +188,35 @@ class FastLio:
         if not len(xyz) or not np.isfinite(xyz).all():
             raise ValueError("Invalid deskewed cloud")
         level = xyz @ tilt[:3, :3].T
+        self.twist = speed
+        self.sensor_pose = flat @ tilt
+        self.body_cloud = xyz
+        if getattr(self.node, "teach", None):
+            self.node.teach.observe(self.last, self.sensor_pose)
+            # Keep full height in the registered cloud. The two-dimensional
+            # projection is only for the existing Nav2 fallback.
+            level[:, 2] += self.sensor_pose[2, 3]
         converted = time.monotonic()
         self.iteration += 1
         if self.map is not None:
             if (self.map.add(self.raw_ns, self.odom, level) if (self.rtab or self.sam) else
-                    self.map.add(self.odom, level.astype(np.float32), MOUNT)):
+                    self.map.add(self.odom, level.astype(np.float32), self.mount)):
                 self.publish_grid(now)
             self.correction = (0., 0., 0.)
         else:
-            if self.inertial is not None:
-                self.inertial.advance(sensor.imu, self.last)
+            level[:, 2] += self.mount - self.map_height
             self.register(level, flat)
             if self.memory and self.matched == self.iteration and self.correction is not None:
                 self.memory.offer(self.raw_ns, self.odom, xya(planar(*self.correction) @ flat), level)
+        if os.getenv("AS2_UNITREE_WEB") == "1" and self.correction is not None and self.iteration % 3 == 0:
+            # Display only. Render the deskewed cloud in the same frame as the path.
+            world = planar(*self.correction) @ flat
+            preview = level[::4] @ world[:3, :3].T + world[:3, 3]
+            preview[:, 2] += self.mount if self.node.mapping else self.map_height
+            cells = np.unique(np.floor(preview/.065).astype("<i2"), axis=0)
+            self.node.dirty["voxels"] = base64.b64encode(cells.tobytes()).decode()
         registered = time.monotonic()
-        tilt[2, 3] = MOUNT
+        tilt[2, 3] = self.mount
         scan = project(xyz, tilt, height=(.065, .62), distance=(.08, 15.),
                        self_box=(-.04, -.04, .04, .04), bins=bins)
         self.marks = (begin, sent, received, converted, registered, time.monotonic())
@@ -206,28 +231,14 @@ class FastLio:
         if self.correction is None and (self.iteration-1) % 15:
             return
         prior = xya(planar(*self.correction) @ flat) if self.correction is not None else self.hint
-        retry = self.iteration > 1 and not self.matches and prior is None and self.continuity is None
-        tie = self.inertial.xy if self.inertial is not None else None
-        match = self.locator.locate(xyz, prior, dense=retry, inertial=tie)
-        if self.matches == 0:
-            source = "manual" if self.hint is not None else "global"
-            if self.continuity is not None:
-                # Never accept a global alias inconsistent with the just-saved
-                # scan. Refine the previous estimate against the reloaded PCD.
-                from .lio_registration import _distinct
-                refined = self.locator.locate(xyz, self.continuity)
-                if refined is None or (match is not None and _distinct(match, refined, .35, .15)):
-                    return
-                if match is None:
-                    match, source = refined, "continuity"
-            if match is not None:
-                self.source = source
-                if source == "global" and getattr(self.node.plant.lidar3d, "offset", None) is None:
-                    self.inertial = ReplayPrior(match, self.last)
-                self.continuity = None
+        if self.continuity is not None:
+            prior = self.continuity
+        match = self.locator.locate(xyz, prior, dense=prior is None)
+        if not self.matches and match is not None:
+            self.source = "continuity" if self.continuity is not None else "manual" if self.hint is not None else "global"
+            self.continuity = None
         if match is None:
             if self.correction is not None and self.iteration-self.matched > 20:
-                self.inertial = None
                 self.node.pose = None
                 self.correction = None
             return
@@ -247,7 +258,7 @@ class FastLio:
             if child.poll() is not None:
                 raise RuntimeError("FAST-LIO exited during registration")
             if time.monotonic() > deadline or self.iteration > 31:
-                raise RuntimeError("Point cloud localization ambiguous or insufficient overlap")
+                raise RuntimeError("No point cloud registration result")
             self.node.advance((0., 0., 0.))
             rclpy.spin_once(self.node, timeout_sec=.015)
 

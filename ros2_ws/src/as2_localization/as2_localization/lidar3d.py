@@ -47,10 +47,20 @@ class _RayWindow:
         return self.model, self.data, self.base
 
 
+def gravity_frame(acceleration):
+    """Level camera_init with stationary accelerometer samples, preserving zero heading."""
+    up = acceleration / np.linalg.norm(acceleration)
+    left = np.cross(up, [1., 0., 0.])
+    left /= np.linalg.norm(left)
+    frame = np.eye(4)
+    frame[:3, :3] = [np.cross(left, up), left, up]
+    return frame
+
+
 class Lidar3D:
     def __init__(self, model, period, columns=360, rings=128, *, walls=None,
-                 chassis="base", groups=None, mount=HEIGHT/2, offset=None):
-        self.dt = model.opt.timestep
+                 chassis="base", groups=None, mount=HEIGHT/2, offset=None, sample_dt=None):
+        self.dt = sample_dt or model.opt.timestep
         self.mount = mount
         self.groups = groups
         self.steps = round(period / self.dt)

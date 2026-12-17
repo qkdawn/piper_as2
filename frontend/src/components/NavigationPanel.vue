@@ -3,6 +3,7 @@ import {computed,inject,ref,shallowRef,watch} from 'vue'
 import {sameBinding, loadPatrols, savePatrol} from '../services/patrolStore.js'
 
 const props=defineProps({
+  teaching:String,
   grid:Boolean, unavailable:Boolean, binding:Object, points:{type:Array,default:()=>[]}, patrol:Boolean,
   locked:Boolean, executing:Boolean, manual:Boolean, review:Boolean, progress:Number, total:Number,
   status:String, active:{type:Number,default:-1}, route:Object
@@ -229,7 +230,7 @@ const manage=()=>bench.open(bench.links.replay.replace('#library','#patrol/'+(pr
     </div>
     <div v-if="executing&&!manual" class="navExecution">
       <div class="navSummary">
-        <b>{{routeMatch?.name||route?.name||(patrol?'多点巡检':'单点导航')}}</b>
+        <b>{{teaching||routeMatch?.name||route?.name||(patrol?'多点巡检':'单点导航')}}</b>
         <span v-if="patrol">已到达 {{progress||0}} / {{total}} 站</span>
       </div>
       <progress v-if="patrol" :max="total||1" :value="progress||0" aria-label="任务进度"></progress>

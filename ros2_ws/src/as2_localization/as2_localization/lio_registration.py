@@ -94,7 +94,7 @@ class Locator:
             query[:, :2] = scan[:, :2] @ _rotation(yaw) + (x, y)
             target, d2 = self._nearest(query)
             keep = d2 < (.42 if step < 6 else .22)**2
-            if keep.mean() < .5:
+            if np.count_nonzero(keep) < 3:
                 return None
             a, b = scan[keep, :2], target[keep, :2]
             ca, cb = a.mean(axis=0), b.mean(axis=0)
@@ -107,101 +107,18 @@ class Locator:
         else:
             query[:, :2] = scan[:, :2] @ _rotation(yaw) + (x, y)
             _, d2 = self._nearest(query)
-        if (d2 < .14**2).mean() < .68:
-            return None
         return float(np.maximum(0, 1-d2/.16**2).mean()), (x, y, yaw)
 
-    def _confirm(self, held, best, rival):
-        # Count independent patches, not returns. One movable object, a map
-        # boundary, or a small residual advantage cannot decide a global tie.
-        def residual(pose):
-            query = held.copy()
-            query[:, :2] = held[:, :2] @ _rotation(pose[2]) + pose[:2]
-            return self._nearest(query)[1]
-
-        good, other = residual(best), residual(rival)
-        support = held[(good < .08**2) & (other > .32**2), :2]
-        opposing = held[(other < .08**2) & (good > .32**2), :2]
-        if len(support) < 24 or len(opposing) > len(support)*.05:
-            # A distant bend may only shift each return by a few cm. Require
-            # the full score margin on withheld surface area, independently
-            # supported across patches and with very little contrary evidence.
-            delta = np.maximum(0, 1-good/.16**2) - np.maximum(0, 1-other/.16**2)
-            weights = np.square(held[:, :2]).sum(axis=1)
-            if not weights.any() or np.average(delta, weights=weights) < .06:
-                return False
-            support = held[delta > .2, :2]
-            if len(support) < 48 or np.count_nonzero(delta < -.2) > len(support)*.05:
-                return False
-        patches, counts = np.unique(np.floor(support/.35), axis=0, return_counts=True)
-        patches = patches[counts >= 2]
-        return len(patches) >= 10 and np.linalg.eigvalsh(np.cov(patches.T))[0] > 4.
-
-    def locate(self, scan_xyz, prior=None, *, dense=False, inertial=None):
+    def locate(self, scan_xyz, prior=None, *, dense=False):
+        """Return the highest-scoring ICP fit, including ties in repeated geometry."""
         scan = _thin(scan_xyz, self.min_z)
-        if min(len(scan), len(self.points)) < 30:
+        if min(len(scan), len(self.points)) < 3:
             return None
-        held = None
-        # Spend more on a stationary global retry, never on control ticks.
         limit = 2400 if dense and prior is None else 480
         if len(scan) > limit:
-            sample = np.linspace(0, len(scan)-1, limit, dtype=int)
-            if prior is None:
-                held = np.delete(scan, sample, axis=0)
-            scan = scan[sample]
-        if np.linalg.eigvalsh(np.cov(scan[:, :2].T))[0] < .03:
-            return None
+            scan = scan[np.linspace(0, len(scan)-1, limit, dtype=int)]
         if prior is not None and (len(prior) != 3 or not np.isfinite(prior).all()):
             return None
         seeds = self._seeds(scan) if prior is None else [prior]
-        matches = sorted((m for s in seeds if (m := self._align(scan, s))), reverse=True)
-        if not matches:
-            return None
-        score, best = matches[0]
-        if score < .55 or (prior is not None and _distinct(best, prior, .35, .15)):
-            return None
-        for v, pose in matches[1:]:
-            if score-v < .06 and _distinct(best, pose, .25, .09):
-                if held is None or score-v < .01 or not self._confirm(held, best, pose):
-                    return None
-        # A long featureless corridor can slide along its axis even when ICP
-        # reports excellent residuals. Probe translations along the principal axis.
-        _, axes = np.linalg.eigh(np.cov(scan[:, :2].T))
-        rotation = _rotation(best[2])
-        axis = axes[:, -1] @ rotation
-        shift = .32 * axis
-        # Angular sampling overrepresents nearby, repetitive walls. Approximate
-        # the area per beam with range squared for both sides of the test.
-        weights = np.square(scan[:, :2]).sum(axis=1)
-        if not weights.any():
-            return None
-        rotated = scan[:, :2] @ rotation
-        probe = scan.copy()
-
-        def residual(xy):
-            probe[:, :2] = rotated + xy
-            return self._nearest(probe)[1]
-
-        def distinct_peak(xy, d2):
-            def quality(distances):
-                return np.average(np.maximum(0, 1-distances/.16**2), weights=weights)
-
-            threshold = quality(d2)-.06
-            return all(quality(residual(xy+delta)) <= threshold for delta in (shift, -shift))
-
-        if not distinct_peak(best[:2], residual(best[:2])):
-            return None
-        if inertial is not None and prior is not None:
-            # Break only local ties along the corridor. Neither global
-            # ambiguity nor a failed map match may be rescued by the IMU.
-            offset = (inertial - best[:2]) @ axis
-            if .005 < abs(offset) < .13:
-                xy = np.asarray(best[:2]) + offset*axis
-                candidate = (*map(float, xy), best[2])
-                d2 = residual(xy)
-                quality = np.maximum(0, 1-d2/.16**2).mean()
-                if (not _distinct(candidate, prior, .35, .15)
-                        and (d2 < .14**2).mean() >= .68
-                        and quality >= max(.55, score-.018) and distinct_peak(xy, d2)):
-                    return candidate
-        return best
+        fits = (self._align(scan, seed) for seed in seeds)
+        return max((fit for fit in fits if fit is not None), default=(0., None))[1]

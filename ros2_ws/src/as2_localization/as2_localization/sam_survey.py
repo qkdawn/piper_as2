@@ -21,7 +21,7 @@ def command(session):
         "taskset",
         "-c",
         ",".join(str(i) for i in sorted(os.sched_getaffinity(0))[:4]),
-        ROOT / "guarded",
+        ROOT / "manager",
         session,
         "--ros-args",
         "--params-file",
@@ -145,7 +145,7 @@ class SamSurvey(Survey):
         if poses:
             raise ValueError("Unmatched SAM keyframes")
         with (self.path / "worker.log").open(errors="replace") as f:
-            log.extend(s.rstrip() for s in f if s.startswith(("EDGE ", "VETO ")))
+            log.extend(s.rstrip() for s in f if s.startswith("EDGE "))
         (stage / "session.txt").write_text("\n".join(log) + "\n")
         return self.cloud()
 

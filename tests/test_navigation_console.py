@@ -71,14 +71,14 @@ class NavigationTests(LoopbackCase):
             self.assertFalse(runner.snapshot()["replay_available"])
             start.return_value = failed = launch([sys.executable, "-c", "exit(1)"])
             runner.start(False)
-            self.assertEqual(start.call_args.args[0][-2:], ["--lyrical", "mission"])
+            self.assertEqual(start.call_args.args[0][-2:], ["ros2_ws/run-unitree.sh", "mission"])
             runner.reader.join(5)
             self.assertEqual(runner.health()["status"], "failed")
             self.assertTrue(failed.stdin.closed and failed.stdout.closed)
             start.return_value = child = launch([sys.executable, "-c", "import sys; sys.stdin.read()"])
             try:
                 runner.start(True)
-                self.assertEqual(start.call_args.args[0][-3:], ["--lyrical", "mission", "--rebuild"])
+                self.assertEqual(start.call_args.args[0][-3:], ["ros2_ws/run-unitree.sh", "mission", "--rebuild"])
                 self.assertTrue(runner.health()["running"])
                 with self.assertRaises(ValueError):
                     runner.start(False)

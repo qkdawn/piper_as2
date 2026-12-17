@@ -22,9 +22,11 @@ def install(stage, target):
 
 
 class RtabSurvey:
-    def __init__(self, mount):
+    def __init__(self, mount, prior=None):
         self.temp = tempfile.TemporaryDirectory(prefix="as2-survey-", dir="/tmp")
         self.folder = Path(self.temp.name)
+        if prior:
+            shutil.copyfile(prior/"memory.db", self.folder/"memory.db")
         self.mem = Memory(self.folder, mapping=mount)
         self.last = self.image = self.version = None
         self.origin = None
@@ -56,6 +58,8 @@ class RtabSurvey:
         self.mem.close()
         if self.mem.error or self.mem.dropped or not self.mem.sent:
             raise RuntimeError(self.mem.error or f"Incomplete RTAB-Map keyframe stream: {self.mem.sent} sent, {self.mem.dropped} dropped")
+        if self.mem.stats["nodesBefore"] and not self.mem.stats["joins"]:
+            raise RuntimeError("RTAB-Map 未关联历史地图，保留原图")
         self.version = None
         if not self.read() or not np.isin(self.image, [-1,0,100]).all():
             raise ValueError("Invalid RTAB-Map occupancy map")

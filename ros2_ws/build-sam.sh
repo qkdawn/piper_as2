@@ -25,7 +25,6 @@ sed -i -E '/#include .(tf2|message_filters)/s/\.h([">])/.hpp\1/;s/^ private:/ pu
 sed -e '100,110d;152,168d;593,$d' -e '/tf_broadcaster_->sendTransform/d' \
     -e '/vis_loop_edges_.emplace_back(query_idx/i\    auto rel = pose_from.between(pose_to); std::cerr << "EDGE " << query_idx << " " << match_idx << " " << rel.x() << " " << rel.y() << " " << rel.rotation().yaw() << std::endl;' \
     ros/src/slam/pose_graph_manager.cpp > manager.cpp
-sed '/if (reg_output.is_valid_) {/r '"$ws/sam/veto.inc" manager.cpp > guarded.cpp
 ros=$(readlink -e "$HOME/.local/share/as2-ros/lyrical/current/ros")
 rt="${RTAB_ROOT:?Extracted Noble/Jazzy dependencies required}"
 pcl="${PCL_ROOT:-/usr}"
@@ -43,15 +42,13 @@ for f in cpp/kiss_matcher/core/kiss_matcher/*.cpp robin/src/*.cpp pmc/pmc*.cpp; 
     if [[ $f != pmc/pmc_driver.cpp ]]; then "$cxx" "${flags[@]}" -O2 -c "$f"; fi
 done
 "$cxx" "${flags[@]}" -O1 -c ros/src/slam/{loop_detector,loop_closure}.cpp "$ws/sam/replay.cpp"
-for mode in manager guarded; do
-    "$cxx" "${flags[@]}" -O1 "$mode.cpp" ./*.o -L"$rt/usr/lib/$arch" -L"$j/lib/$arch" -L"$ros/lib" \
+"$cxx" "${flags[@]}" -O1 manager.cpp ./*.o -L"$rt/usr/lib/$arch" -L"$j/lib/$arch" -L"$ros/lib" \
         -lgtsam -ltbb -llz4 -l:libboost_serialization.so.1.83.0 -l:libboost_timer.so.1.83.0 \
         -l:libpcl_{common,filters,search,kdtree,registration,sample_consensus}.so.1.14 \
         -lrclcpp -lrcl -lrmw -lrosidl_runtime_c -llibstatistics_collector -ltracetools -lrcutils -lrcpputils \
         -ltf2_ros -ltf2 -lmessage_filters -l{statistics_msgs,geometry_msgs,nav_msgs,sensor_msgs,visualization_msgs,std_msgs,tf2_msgs}__rosidl_typesupport_cpp \
-        -Wl,-rpath-link,"$ros/lib:$rt/usr/lib/$arch:$j/lib/$arch:/usr/lib/$arch" -o "$mode"
-done
+        -Wl,-rpath-link,"$ros/lib:$rt/usr/lib/$arch:$j/lib/$arch:/usr/lib/$arch" -o manager
 mkdir -p "$out"
-install -m755 manager guarded "$out/"
+install -m755 manager "$out/"
 install -m644 ros/config/slam_config.yaml "$out/"
 printf '%s\n' "$rt/usr/lib/$arch:$j/lib/$arch" > "$out/libs"

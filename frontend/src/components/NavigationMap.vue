@@ -31,7 +31,7 @@ async function loadScene(){
     const data=await sensorRequest('/api/scene-maps',undefined,5000)
     if(ticket!==revision)return
     if(data.scene!==props.scene.id)throw Error()
-    versions.value=data.items
+    versions.value=data.items.filter(m=>m.saved!==false)
     error.value=''
   }catch{
     if(ticket===revision){

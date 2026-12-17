@@ -9,11 +9,18 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]/"ros2_ws/src/as2_localization"))
 from as2_localization.arena import Arena, ranges
-from as2_localization.lidar3d import Lidar3D
+from as2_localization.lidar3d import Lidar3D, gravity_frame
 from as2_localization.as2 import HEIGHT
 
 
 class LidarTest(unittest.TestCase):
+    def test_stationary_tilt(self):
+        up = np.array([.035, -.02, 1.])
+        frame = gravity_frame(up * 9.81)
+        np.testing.assert_allclose(frame @ frame.T, np.eye(4), atol=1e-12)
+        np.testing.assert_allclose(frame[:3, :3] @ (up/np.linalg.norm(up)), [0, 0, 1], atol=1e-12)
+        self.assertEqual(frame[1, 0], 0.)
+
     def test_offset_scan_and_imu_on_tilting_free_base(self):
         model = mj.MjModel.from_xml_string("""
         <mujoco>
@@ -124,21 +131,16 @@ class LidarTest(unittest.TestCase):
         self.assertEqual(plant.survey(goals, pose=(1., .2, .8)), (0., 0., 0.))
         self.assertEqual(goals, [])
 
-    def test_rejected_tick_does_not_expose_rejected_trajectory(self):
+    def test_collision_remains_observable(self):
         plant = Arena()
         plant.obstacle([1.2, 0.])
         sensor = plant.enable_lidar3d(100, 16)
         for _ in range(15):
-            if not plant.manual_step((.8, 0, 0)):
+            plant.step((.8, 0, 0))
+            if plant.contacts:
                 break
-        else:
-            self.fail('expected collision')
-        np.testing.assert_allclose(sensor.imu[:, 1:6], 0)
+        self.assertGreater(plant.contacts, 0)
         self.assertAlmostEqual(sensor.imu[-1, 0], plant.d.time)
-        scan = sensor.scan
-        plant.step((0, 0, 0))
-        for field in 'xyz':
-            np.testing.assert_array_equal(scan[field], sensor.scan[field])
 
 
 if __name__ == '__main__':
