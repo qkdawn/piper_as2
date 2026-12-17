@@ -2,12 +2,22 @@
 import {computed,inject,ref,shallowRef,watch} from 'vue'
 import {sensorRequest,SvgIcon} from '../workspace.js'
 
-const props=defineProps({maps:Array,choice:String,scene:Object,mapName:String,version:String,state:String,resolution:Number})
+const props=defineProps({maps:Array,choice:String,scene:Object,mapName:String,version:String,state:String,registration:Object,resolution:Number})
 const emit=defineEmits(['choose','back','pick'])
 const bench=inject('bench')
 const versions=shallowRef([]),error=ref(''),loading=ref(false)
 const selected=computed(()=>props.scene?'@scene':props.choice||'')
 const current=computed(()=>versions.value.find(m=>m.mapId===props.version))
+const points=value=>(100*value).toFixed(1)
+const matchDetails=computed(()=>{
+  const search=props.registration?.search
+  const info=['点云与地图的匹配分，满分 100，不代表定位成功概率。']
+  if(search){
+    info.push('最近全局搜索最佳 '+points(search.best)+' 分')
+    info.push(search.alternative==null?'未找到其他位置候选':'其他位置最高 '+points(search.alternative)+' 分')
+  }
+  return info.join('\n')
+})
 const title=computed(()=>props.scene?props.mapName||current.value?.name:props.maps?.find(m=>m.id===props.choice)?.name)
 
 function label(name,id){
@@ -87,7 +97,8 @@ export const navigable=m=>m.mode!=='pcd'&&m.hasGrid!==false&&m.plannable!==false
       <button v-if="!scene&&choice" id="backMap" title="在数据中查看当前地图" aria-label="返回地图" @click="emit('back')"><SvgIcon name="expand" :size="15"/></button>
     </div>
     <span v-if="!scene&&error" role="alert">{{error}}</span>
-    <span v-if="state" class="navLocator" :class="{located:state==='已定位'}" role="status">{{state}}</span>
+    <span v-if="state" class="navLocator" :class="{located:state==='已定位'}" role="status">{{state}}<span
+      v-if="state==='已定位'&&registration" :title="matchDetails"> · {{registration.score==null?'匹配重试中':'匹配 '+points(registration.score)+' 分'}}</span></span>
   </Teleport>
 </template>
 

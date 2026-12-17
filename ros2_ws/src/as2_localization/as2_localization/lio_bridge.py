@@ -67,6 +67,7 @@ class FastLio:
         self.correction = None
         self.matched = 0
         self.matches = 0
+        self.global_fit = None
         self.memory = self.filter = None
         if not node.mapping and os.getenv("AS2_NAV_BENCH") == "1" and os.getenv("AS2_EKF"):
             from .local_filter import LocalFilter
@@ -95,6 +96,9 @@ class FastLio:
             meta = json.loads((node.work/"survey.json").read_text())
             # Legacy planar maps store Z relative to the old sensor origin.
             self.map_height = meta.get("lidarHeight", HEIGHT/2)
+            # Older teaching exports bundled route.json without a height tag.
+            self.relative_height = meta.get("heightFrame") == "lio_origin" or (
+                "heightFrame" not in meta and not meta.get("backend") and (node.work/"route.json").is_file())
             if len(points) != meta["points"]:
                 raise ValueError("Cloud point count mismatch")
             self.locator = Locator(points, min_z=HEIGHT/2 - .16 - self.map_height)
@@ -205,6 +209,8 @@ class FastLio:
             self.correction = (0., 0., 0.)
         else:
             level[:, 2] += self.mount - self.map_height
+            if self.relative_height:
+                level[:, 2] += self.sensor_pose[2, 3]
             self.register(level, flat)
             if self.memory and self.matched == self.iteration and self.correction is not None:
                 self.memory.offer(self.raw_ns, self.odom, xya(planar(*self.correction) @ flat), level)
@@ -234,6 +240,9 @@ class FastLio:
         if self.continuity is not None:
             prior = self.continuity
         match = self.locator.locate(xyz, prior, dense=prior is None)
+        if prior is None:
+            self.global_fit = None if match is None else dict(
+                best=self.locator.score, alternative=self.locator.alternative)
         if not self.matches and match is not None:
             self.source = "continuity" if self.continuity is not None else "manual" if self.hint is not None else "global"
             self.continuity = None

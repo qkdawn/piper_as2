@@ -892,7 +892,7 @@ function joints(s){
 <template>
   <div class="simDesk" :data-task="ui.task" :data-scene="ui.scene.id">
     <SwitchPrompt ref="switchPrompt"/>
-    <NavigationMap v-if="navigation&&!standalone" :scene="ui.scene" :version="binding?.version" :state="locationStatus"
+    <NavigationMap v-if="navigation&&!standalone" :scene="ui.scene" :version="binding?.version" :state="locationStatus" :registration="live.registration"
                    :map-name="live.mapName" :resolution="live.map?.res" @pick="pickResource"/>
     <Teleport defer to="#simActions">
     <div class="simActions">

@@ -31,6 +31,7 @@ class Locator:
 
     def __init__(self, map_xyz, *, min_z=-.16):
         self.min_z = min_z
+        self.score = self.alternative = None
         self.points = _thin(map_xyz, min_z)
         # FLANN KDTreeSingle (4) is deterministic. Random forests changed
         # marginal global rankings depending on previous trials in a batch.
@@ -111,6 +112,7 @@ class Locator:
 
     def locate(self, scan_xyz, prior=None, *, dense=False):
         """Return the highest-scoring ICP fit, including ties in repeated geometry."""
+        self.score = self.alternative = None
         scan = _thin(scan_xyz, self.min_z)
         if min(len(scan), len(self.points)) < 3:
             return None
@@ -121,4 +123,11 @@ class Locator:
             return None
         seeds = self._seeds(scan) if prior is None else [prior]
         fits = (self._align(scan, seed) for seed in seeds)
-        return max((fit for fit in fits if fit is not None), default=(0., None))[1]
+        ranked = sorted((fit for fit in fits if fit is not None), reverse=True)
+        if not ranked:
+            return None
+        self.score, pose = ranked[0]
+        # Multiple seeds may converge to the same physical location.
+        self.alternative = next((score for score, candidate in ranked[1:]
+                                 if _distinct(candidate, pose)), None)
+        return pose

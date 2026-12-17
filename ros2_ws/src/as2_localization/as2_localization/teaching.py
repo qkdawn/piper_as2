@@ -41,14 +41,17 @@ class Teaching:
 
 def advance(route, index, end, pos, travel):
     """Match detours within a leg without skipping stops or folded paths."""
+    # Taught routes use XYZ relative to the first sensor pose. Planar
+    # previews supply just XY, never heading as a height coordinate.
+    dims = len(pos)
     arc = 0.
     for j in range(index, end+1):
         if j > index:
             arc += math.dist(route[j-1][:3], route[j][:3])
             if arc > travel+.25:
                 break
-        if math.dist(pos[:2], route[j][:2]) < .25:
-            while j < end and math.dist(pos[:2], route[j][:2]) < .25:
+        if math.dist(pos, route[j][:dims]) < .25:
+            while j < end and math.dist(pos, route[j][:dims]) < .25:
                 j += 1
             return j
     return index

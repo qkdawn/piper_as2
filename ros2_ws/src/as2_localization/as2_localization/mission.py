@@ -322,6 +322,7 @@ class Mission(Trial):
             self.clear_task()
         self.stop("localizing", "正在重新定位")
         self.lio.correction = None
+        self.lio.global_fit = None
         self.pose = self.tf_pose = self.last_scan = None
         self.path_xy = []
         self.reseed_at = self.iteration
@@ -539,6 +540,8 @@ class Mission(Trial):
                    gait=self.sport.GAITS[self.sport.gait], sport=self.sport.state(self.down),
                    down=self.down, velocity=s[[0,1,5]].tolist(),
                    pose=p, truth=self.plant.d.qpos.tolist(), odom=list(self.lio.odom) if self.lio else self.plant.odom.tolist(),
+                   registration=dict(score=self.lio.locator.score, search=self.lio.global_fit)
+                   if self.has_localization() and self.lio.locator else None,
                    localization="FAST-LIO2 + ICP" if self.lio else "",
                    speed=math.hypot(*s[:2]), yaw_rate=s[5], acceleration=s[6:9].tolist(),
                    scan=np.round(self.rays,3).tolist(), travel=self.plant.travel, tf=self.tf_pose,
@@ -591,6 +594,8 @@ class Mission(Trial):
                 xyz = self.lio.map.cloud()
             summary = save_map(stage, self.grid, cloud_sha=save_cloud(stage, xyz))
             summary.update(algorithm="FAST-LIO2", lidarHeight=self.lio.mount, points=len(xyz), odometryFrames=self.lio.iteration)
+            if self.teach:
+                summary.update(heightFrame="lio_origin")
             if self.lio.sam:
                 summary.update(backend="KISS-Matcher-SAM")
             elif self.lio.rtab:

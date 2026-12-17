@@ -30,9 +30,14 @@ class Registration(unittest.TestCase):
         for prior in (None, (12.5, -5.25, 1.4)):
             pose = loc.locate(np.vstack([self.scan, floor]), prior)
             self.assertIsNotNone(pose)
+            self.assertTrue(0 < loc.score <= 1)
+            if prior:
+                self.assertIsNone(loc.alternative)
             np.testing.assert_allclose(pose, self.pose, atol=.015)
         self.assertIsNone(loc.locate(self.scan, (0., 0., 0.)))
         self.assertIsNone(loc.locate(floor))
+        self.assertIsNone(loc.score)
+        self.assertIsNone(loc.alternative)
 
     def test_same_projection_different_heights(self):
         loc = Locator(np.vstack([self.points, self.points + [12., 0., .65]]))
@@ -42,6 +47,8 @@ class Registration(unittest.TestCase):
         loc = Locator(np.vstack([self.points, self.points + [12, 0, 0]]))
         for dense in (False, True):
             x, y, yaw = loc.locate(self.scan, dense=dense)
+            self.assertIsNotNone(loc.alternative)
+            self.assertAlmostEqual(loc.score, loc.alternative, delta=.01)
             self.assertLess(min(abs(x-self.pose[0]-dx) for dx in (0, 12)), .015)
             np.testing.assert_allclose((y, yaw), self.pose[1:], atol=.015)
         np.testing.assert_allclose(loc.locate(self.scan, self.pose), self.pose, atol=.015)

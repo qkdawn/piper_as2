@@ -31,6 +31,11 @@ class TeachingTest(unittest.TestCase):
         self.assertEqual(advance(path, 1, 2, [.9, 0.], 1.), 1)
         self.assertEqual(advance(path, 1, 8, [0., 0.], .5), 1)
 
+    def test_overlapping_floors(self):
+        path = [[0., 0., 0.], [.3, 0., 0.], [.6, 0., 0.]]
+        self.assertEqual(advance(path, 0, 2, [.3, 0., 2.4], 1.), 0)
+        self.assertEqual(advance(path, 0, 2, [.3, 0., .01], 1.), 2)
+
     def test_invalid_marks(self):
         t = Teaching()
         with self.assertRaises(ValueError):

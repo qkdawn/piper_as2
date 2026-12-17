@@ -66,7 +66,7 @@ def trial(work, kind, task):
             t = frame["frame"]
             trace.append(dict(wall=time.monotonic(), **{k: frame.get(k) for k in
                          ("frame", "phase", "pose", "truth", "contacts", "note", "cmd", "speed",
-                          "localized", "completed", "loop", "replans", "marks")}))
+                          "localized", "registration", "completed", "loop", "replans", "marks")}))
             if t > 1200:
                 send("exit")
             elif teach:
@@ -90,6 +90,22 @@ def trial(work, kind, task):
             else:
                 send("ping")
                 elapsed = t-self.started
+                if task == "loss":
+                    # Fail ICP candidates only. Keep FAST-LIO, sensor streams,
+                    # controller and the normal rejection deadline untouched.
+                    if elapsed == 20:
+                        self.lio.locator._align = lambda scan, seed: None
+                    if state == "blocked" and not self.resumed:
+                        if self.blocked is None:
+                            self.blocked = t
+                        if t-self.blocked >= 15:
+                            send("relocalize")
+                        return frame
+                    if state == "localizing" and "_align" in vars(self.lio.locator):
+                        del self.lio.locator._align
+                    if state == "paused" and frame["localized"] and not self.resumed:
+                        self.resumed = True
+                        send("resume")
                 if task == "crossing" and 18 <= elapsed <= 65:
                     send("crate", point=[2.25, (elapsed-40)*.055] if elapsed < 65 else None)
                 if task == "interrupt":

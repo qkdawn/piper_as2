@@ -43,6 +43,17 @@ def score(folder, task):
     if not active:
         return result
     goal = np.array(teach[0 if task == "loops" else -1]["truth"])
+    if task == "loss":
+        lost = [i for i, r in enumerate(trace) if r["phase"] == "blocked" and not r["localized"]]
+        result["lossDetected"] = bool(lost)
+        if lost:
+            i = lost[0]
+            j = next((k for k in range(i+1, len(trace)) if trace[k]["localized"]), len(trace))
+            result.update(lossReason=trace[i]["note"], lossFrame=trace[i]["frame"],
+                          nonzeroWhileLost=sum(any(t["cmd"]) for t in trace[i:j]),
+                          staleFitWhileLost=sum(t.get("registration") is not None for t in trace[i:j]),
+                          driftAfterLossCm=100*np.linalg.norm(truth[i:j,:2]-truth[i,:2], axis=1).max(),
+                          recovered=any(t["localized"] and t["phase"]=="running" for t in trace[j:]))
     if task in ("static", "closed", "crossing"):
         # A conservative circular body envelope around the independently
         # measured centre, relative to the commanded mocap box positions.

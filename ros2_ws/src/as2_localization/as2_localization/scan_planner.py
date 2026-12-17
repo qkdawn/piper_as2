@@ -94,7 +94,7 @@ class ScanPlanner:
         self.route = list(route)
         self.stations = [i for i, p in enumerate(route) if p[4] is not None or i == len(route)-1]
         n = self.node
-        if taught and math.dist(n.position()[:2], route[0][:2]) > .25 and self.stations[0] != 0:
+        if taught and math.dist((*n.position()[:2], n.lio.sensor_pose[2, 3]), route[0][:3]) > .25 and self.stations[0] != 0:
             self.stations.insert(0, 0)
         self.durations.clear()
         if back or taught and loops > 1:
@@ -228,7 +228,11 @@ class ScanPlanner:
         end = self.stations[n.completed]
         distance = math.dist(pos[:2], n.goal[:2])
         yaw = math.remainder(n.goal[2]-pos[2], math.tau)
-        at_goal = self.index == end and distance <= .032 and abs(yaw) <= GOAL_YAW
+        point = (*pos[:2], n.lio.sensor_pose[2, 3]) if self.taught else pos[:2]
+        # Use the same 3D waypoint capture radius for station alignment.
+        in_range = math.dist(point, self.route[end][:len(point)]) < .25
+        station = self.index == end and in_range
+        at_goal = station and distance <= .032 and abs(yaw) <= GOAL_YAW
         if self.pause_until is not None and not at_goal:
             self.pause_until = None
             n.note = ""
@@ -251,12 +255,12 @@ class ScanPlanner:
             return n.stop("blocked","路线阻断或未取得进展，已停车。清障后可继续")
         self.travel += math.dist(pos[:2], self.last_xy)
         self.last_xy = pos[:2]
-        index = advance(self.route, self.index, end, pos, self.travel)
+        index = advance(self.route, self.index, end, point, self.travel)
         if index != self.index:
             self.index, self.travel = index, 0.
-        if self.index == end and distance <= .032:
+        if self.index == end and in_range and distance <= .032:
             self.align = True
-        if self.align and distance <= .08:
+        if self.align and in_range and distance <= .08:
             turn = Twist()
             if abs(yaw) > GOAL_YAW:
                 turn.angular.z = max(-TURN,min(TURN,1.5*yaw))
