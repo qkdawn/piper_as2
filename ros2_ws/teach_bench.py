@@ -1,4 +1,5 @@
 """Exercise the mission interface in separate cold-start processes (run-unitree.sh --teach-trial)."""
+import argparse
 from contextlib import redirect_stdout
 from functools import partial
 import hashlib
@@ -6,7 +7,6 @@ import json
 import os
 from pathlib import Path
 import queue
-import sys
 import time
 
 import numpy as np
@@ -47,7 +47,7 @@ def fixture(kind):
     return room
 
 
-def trial(work, kind, task):
+def trial(work, kind, task, start=None):
     room = fixture(kind)
     work.mkdir(parents=True, exist_ok=True)
     inbox = queue.SimpleQueue()
@@ -62,7 +62,7 @@ def trial(work, kind, task):
         commands.append(dict(stamp=stamp_ns(msg.header.stamp), source=info["source_timestamp"],
                              dispatch=time.monotonic_ns(), twist=[v.linear.x, v.linear.y, v.angular.z]))
 
-    if not teach:
+    if not teach and task not in ("cold", "alternate"):
         doc = json.loads((work/"route.json").read_text())
         route = [[p[1], p[2], p[3], p[6], doc["stops"].get(str(i))]
                  for i in doc["keys"] for p in [doc["samples"][i]]]
@@ -86,6 +86,10 @@ def trial(work, kind, task):
             if self.lio and hasattr(self.lio, "sensor_pose"):
                 trace[-1]["lioZ"] = float(self.lio.sensor_pose[2, 3])
                 trace[-1]["retrying"] = self.lio.retrying
+                if frame.get("scanPlanner"):
+                    trace[-1]["approachingStart"] = frame["scanPlanner"]["approachingStart"]
+                trace[-1]["origin"] = self.lio.source
+                trace[-1]["sinceLaunch"] = time.monotonic()-launched
             if t > 1200:
                 send("exit")
             elif teach:
@@ -101,6 +105,19 @@ def trial(work, kind, task):
                     else:
                         send("pause")
                         send("save_map")
+            elif task == "alternate":
+                if state == "ready" and self.started is None:
+                    self.started = t
+                    search = frame["registration"]["search"]
+                    if search and "id" in search:
+                        send("relocalize", candidate=search["id"])
+                    else:
+                        send("exit")
+                elif state in ("ready", "blocked"):
+                    send("exit")
+            elif task == "cold":
+                if state == "ready":
+                    send("exit")
             elif self.started is None:
                 if state == "ready":
                     self.started = t
@@ -172,7 +189,14 @@ def trial(work, kind, task):
             return frame
 
     with isolated_ros():
-        node = Trial("teach" if teach else "localization", work, room)
+        # Only MuJoCo receives the initial physical placement. FAST-LIO
+        # starts a new odometry frame; no previous session or pose hint.
+        launched = time.monotonic()
+        plant = None
+        if start is not None:
+            from as2_localization.unitree_arena import UnitreeArena
+            plant = UnitreeArena(room, start)
+        node = Trial("teach" if teach else "localization", work, room, plant)
         if not teach:
             node.create_subscription(TwistStamped, "cmd_vel_nav", observe, 20)
         with services(node, work, partial(configure, diagnostics=node.nav_params)) as children:
@@ -197,4 +221,9 @@ def trial(work, kind, task):
 if __name__ == "__main__":
     if os.environ.get("AS2_NAV_BENCH") != "1" or os.environ.get("AS2_SIM_BASE") != "unitree":
         raise RuntimeError("Use run-unitree.sh --teach-trial")
-    trial(Path(sys.argv[1]), *sys.argv[2:])
+    parser = argparse.ArgumentParser()
+    parser.add_argument("work", type=Path)
+    parser.add_argument("kind")
+    parser.add_argument("task")
+    parser.add_argument("--start", nargs=3, type=float, metavar=("X", "Y", "YAW"))
+    trial(**vars(parser.parse_args()))

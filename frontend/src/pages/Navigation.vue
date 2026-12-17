@@ -39,7 +39,7 @@ const stage=useTemplateRef('stage')
 const inset=useTemplateRef('inset')
 const patrolList=useTemplateRef('patrolList')
 const feedbackButton=useTemplateRef('feedbackButton')
-const options=shallowReactive({showGlobal:false,showPlan:true,showPrediction:true,showCandidates:false,showStop:false,showLocal:false,showTrail:true,showLaser:true,showTerrain:false,
+const options=shallowReactive({showLocations:false,showGlobal:false,showPlan:true,showPrediction:true,showCandidates:false,showStop:false,showLocal:false,showTrail:true,showLaser:true,showTerrain:false,
   showModel:false,showHistory:true,showRobot:true,followMap:false})
 function panels(ui,signal){
   document.addEventListener('pointerdown',e=>{
@@ -121,6 +121,24 @@ const binding=computed(()=>{
 })
 const taught=ref(null),repeatLoops=ref(1),backHome=ref(false),routeEdit=ref(''),routeDelete=ref(false)
 const planner=ref('SCAN-Planner')
+const startRange=computed(()=>{
+  const frame=live.value,first=taught.value?.keys?.[0]
+  if(!frame.localized||!first||!frame.position_m||!Number.isFinite(frame.lidarHeight))return null
+  const [x,y,z]=frame.position_m
+  return Math.hypot(x-first[0],y-first[1],z-frame.lidarHeight-first[2])
+})
+const locations=computed(()=>{
+  const s=live.value,r=s.registration,search=r?.search
+  if(!s.localized||!search?.id||!s.pose||!r.alternatePose)return null
+  return {id:search.id,poses:[s.pose,r.alternatePose],scores:[search.recovered??search.best,search.alternative]}
+})
+watch(()=>locations.value?.id,()=>{options.showLocations=false})
+function heading(yaw){return Math.round(Math.atan2(Math.sin(yaw),Math.cos(yaw))*180/Math.PI)}
+const searchMargin=computed(()=>{
+  const search=live.value.registration?.search
+  if(!live.value.localized||search?.alternative==null||search.recovered!=null)return null
+  return 100*(search.best-search.alternative)
+})
 async function readTeaching(){
   const id=binding.value?.version
   taught.value=null
@@ -1128,11 +1146,28 @@ function joints(s){
           <div v-if="!binding&&!playback.replaying&&live.phase!=='boot'" class="surveyLine">
             请先选择已保存的地图 <a href="/simulation#capture">前往采集建图</a>
           </div>
+          <div v-if="locations&&!playback.replaying&&binding" class="teachDesk locations">
+            <div><button :aria-expanded="options.showLocations" @click="options.showLocations=!options.showLocations">{{options.showLocations?'收起候选':'查看两个定位'}}</button>
+              <small v-if="searchMargin!=null" title="两个位置的匹配分越接近，越难单靠点云区分">候选分差 {{n(searchMargin)}}</small>
+            </div>
+            <template v-if="options.showLocations">
+              <small>二维图中箭头表示朝向。分数来自最近一次全图搜索。</small>
+              <div v-for="(p,i) in locations.poses" :key="i">
+                <strong :class="i?'alternate':'primaryPose'">{{i?'B 备选':'A 当前'}}</strong>
+                <span>{{n(p[0])}}, {{n(p[1])}} m · {{heading(p[2])}}°</span>
+                <span>{{n(100*locations.scores[i])}} 分</span>
+              </div>
+              <button :disabled="!canLocate" @click="act(()=>send('relocalize',{candidate:locations.id}))">按 B 重新定位</button>
+            </template>
+          </div>
           <div v-if="!taught&&!playback.replaying&&binding" class="teachDesk"><div>巡检规划器
             <select v-model="planner" aria-label="巡检规划器"><option>SCAN-Planner</option><option>Nav2</option></select>
           </div></div>
           <div v-if="taught&&!playback.replaying" class="teachDesk">
             <div><strong>{{taught.name}}</strong><small>示教 · {{taught.keys.length}} 个关键点 · {{Math.round(taught.duration)}} 秒</small></div>
+            <div v-if="planner==='SCAN-Planner'&&startRange!=null">
+              <span>距示教起点 {{n(startRange)}} m</span>
+            </div>
             <div v-if="routeEdit"><input v-model="routeEdit" maxlength="50"><button @click="manageRoute('rename_route')">保存</button><button @click="routeEdit=''">取消</button></div>
             <div v-else-if="routeDelete"><span>只删除路线，保留地图？</span><button @click="manageRoute('delete_route')">确认删除</button><button @click="routeDelete=false">取消</button></div>
             <div v-else>
@@ -1183,7 +1218,8 @@ function joints(s){
         </template>
         <template #execution>
           <div v-if="live.scanPlanner" class="teachDesk">
-            <strong>SCAN-Planner · {{live.scanPlanner.index+1}} / {{live.scanPlanner.reference.length}}</strong>
+            <strong v-if="live.scanPlanner.approachingStart">前往示教起点 · {{n(startRange)}} m</strong>
+            <strong v-else>SCAN-Planner · {{live.scanPlanner.index+1}} / {{live.scanPlanner.reference.length}}</strong>
             <span>{{live.scanPlanner.hz?.toFixed(2)??'—'}} Hz · 规划 {{live.scanPlanner.planningMs?.toFixed(2)??'—'}} ms</span>
             <button v-if="running" @click="send('pause')">紧急停止</button>
             <button v-else-if="['paused','blocked'].includes(live.phase)" @click="send('resume')">继续巡检</button>
@@ -1274,6 +1310,9 @@ function joints(s){
 .teachDesk{display:grid;gap:8px;padding:12px 0;border-bottom:1px solid #8998ad42;font-size:13px}
 .teachDesk>div{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
 .teachDesk small{opacity:.78}
+.locations{font-variant-numeric:tabular-nums}
+.locations .primaryPose{color:#1964bd}
+.locations .alternate{color:#8642b1}
 .teachDesk input[type=number]{width:52px}
 .teachDesk button,.teachDesk select{min-height:30px}
 </style>

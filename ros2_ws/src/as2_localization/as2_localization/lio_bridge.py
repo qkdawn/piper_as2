@@ -19,7 +19,7 @@ from .as2 import HEIGHT
 from .lidar3d import gravity_frame
 from .geometry import Odometry as Difference, planar, project, transform
 from .lio_map import Survey, load_cloud, RESOLUTION, scan_time_ns
-from .lio_registration import Locator
+from .lio_registration import Locator, distinct
 from .messages import cloud_xyz
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -68,7 +68,7 @@ class FastLio:
         self.retrying = False
         self.matched = 0
         self.matches = 0
-        self.global_fit = None
+        self.global_fit = self.alternate_tf = None
         self.memory = self.filter = None
         if not node.mapping and os.getenv("AS2_NAV_BENCH") == "1" and os.getenv("AS2_EKF"):
             from .local_filter import LocalFilter
@@ -252,6 +252,10 @@ class FastLio:
             self.global_fit = None if match is None else dict(
                 best=max(self.locator.score, self.locator.alternative or 0.),
                 alternative=self.locator.alternative)
+            self.alternate_tf = None
+            if self.global_fit and self.locator.alternative_pose is not None:
+                self.alternate_tf = xya(planar(*self.locator.alternative_pose) @ np.linalg.inv(flat))
+                self.global_fit["id"] = self.iteration
             if self.global_fit and predicted is not None:
                 self.global_fit["recovered"] = self.locator.score
         if not self.matches and match is not None:
@@ -269,6 +273,18 @@ class FastLio:
         self.matched = self.iteration
         self.node.pose = match
         self.node.pose_count += 1
+
+    def registration(self):
+        result = dict(score=self.locator.score, search=self.global_fit)
+        if self.global_fit and self.alternate_tf is not None:
+            alternate = xya(planar(*self.alternate_tf) @ planar(*self.odom))
+            if distinct(self.node.position(), alternate):
+                result["alternatePose"] = alternate
+            else:
+                # Tracking has converged onto the other basin. The old
+                # search scores remain historical, not two live poses.
+                self.alternate_tf = None
+        return result
 
     def initialize(self, child):
         if self.filter:

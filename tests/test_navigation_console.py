@@ -176,6 +176,12 @@ class NavigationTests(LoopbackCase):
             self.assertEqual(runner.snapshot()["mapId"], key)
             self.assertEqual(call("patrol", loops=8), 409)
             runner.frame["localized"] = True
+            runner.frame["registration"] = dict(search=dict(id=17), alternatePose=[1.,2.,.1])
+            for stale in (18, True, "17", [1,2,3]):
+                self.assertEqual(call("relocalize", candidate=stale), 409)
+            self.assertEqual(call("relocalize", candidate=17), 200)
+            self.assertEqual(json.loads(runner.worker.stdin.write.call_args.args[0]),
+                             {"op": "relocalize", "candidate": 17})
             self.assertEqual(call("patrol", loops=8), 200)
             self.assertEqual(json.loads(runner.worker.stdin.write.call_args.args[0])["loops"], 8)
 

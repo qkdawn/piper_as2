@@ -542,6 +542,13 @@ class MissionRunner:
             if op == "relocalize":
                 if phase not in ("ready", "arrived", "paused", "blocked", "preview") or not stationary(self.frame):
                     raise ValueError("请先暂停任务并等待机器人停稳")
+                if "candidate" in d:
+                    registration = self.frame.get("registration") or {}
+                    search = registration.get("search") or {}
+                    if (type(d["candidate"]) is not int or d["candidate"] != search.get("id")
+                            or not registration.get("alternatePose") or not self.frame.get("localized")):
+                        raise ValueError("定位候选已更新，请重新选择")
+                    return self.send(op, candidate=d["candidate"])
                 return self.send(op)
             if op == "drive":
                 if phase not in ("manual", "mapping", "unmapped") and (

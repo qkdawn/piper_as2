@@ -22,7 +22,7 @@ def _rotation(a):
     return np.array([[cos(a), sin(a)], [-sin(a), cos(a)]], dtype=np.float32)
 
 
-def _distinct(a, b, distance=.45, radians=.16):
+def distinct(a, b, distance=.45, radians=.16):
     return hypot(a[0]-b[0], a[1]-b[1]) > distance or cos(a[2]-b[2]) < cos(radians)
 
 
@@ -31,7 +31,7 @@ class Locator:
 
     def __init__(self, map_xyz, *, min_z=-.16):
         self.min_z = min_z
-        self.score = self.alternative = None
+        self.score = self.alternative = self.alternative_pose = None
         self.points = _thin(map_xyz, min_z)
         # FLANN KDTreeSingle (4) is deterministic. Random forests changed
         # marginal global rankings depending on previous trials in a batch.
@@ -82,7 +82,7 @@ class Locator:
                 score[np.ix_((i+window)%shape[0], (j+window)%shape[1])] = -1
         selected = []
         for _, pose in sorted(peaks, reverse=True):
-            if all(_distinct(pose, other) for other in selected):
+            if all(distinct(pose, other) for other in selected):
                 selected.append(pose)
                 yield pose
                 if len(selected) == 12:
@@ -102,7 +102,7 @@ class Locator:
             h = (a-ca).T @ (b-cb)
             angle = atan2(h[0, 1]-h[1, 0], h[0, 0]+h[1, 1])
             tx, ty = map(float, cb - ca @ _rotation(angle))
-            if not _distinct((tx, ty, angle), (x, y, yaw), .001, .0005):
+            if not distinct((tx, ty, angle), (x, y, yaw), .001, .0005):
                 break
             x, y, yaw = tx, ty, angle
         else:
@@ -112,7 +112,7 @@ class Locator:
 
     def locate(self, scan_xyz, prior=None, *, dense=False, recovery=None):
         """During recovery, require a fresh global fit in the same odometry hypothesis."""
-        self.score = self.alternative = None
+        self.score = self.alternative = self.alternative_pose = None
         scan = _thin(scan_xyz, self.min_z)
         if min(len(scan), len(self.points)) < 3:
             return None
@@ -131,13 +131,14 @@ class Locator:
             # converged matches, never as a replacement for a scan match.
             if prior is not None or len(recovery) != 3 or not np.isfinite(recovery).all():
                 return None
-            selected = next((fit for fit in ranked if not _distinct(fit[1], recovery)), None)
+            selected = next((fit for fit in ranked if not distinct(fit[1], recovery)), None)
             if selected is None:
                 return None
             self.score, pose = selected
         else:
             self.score, pose = ranked[0]
         # Multiple seeds may converge to the same physical location.
-        self.alternative = next((score for score, candidate in ranked
-                                 if _distinct(candidate, pose)), None)
+        self.alternative, self.alternative_pose = next(
+            ((score, candidate) for score, candidate in ranked if distinct(candidate, pose)),
+            (None, None))
         return pose

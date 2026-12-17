@@ -198,6 +198,17 @@ export function chart(canvas,ui,options,select,obstacle){
     ctx.scale(Math.max(10,radius*.56),Math.max(10,radius*.56))
     ctx.beginPath();ctx.moveTo(1,0);ctx.lineTo(-.75,-.63);ctx.lineTo(-.42,0);ctx.lineTo(-.75,.63);ctx.closePath()
     ctx.fillStyle='#2782ff';ctx.fill();ctx.lineWidth=.095;ctx.strokeStyle='#fff';ctx.stroke();ctx.restore()
+    if(options.showLocations&&s.registration?.alternatePose&&s.localized){
+      const alt=s.registration.alternatePose,[x,y]=pixel(alt),a=alt[2]
+      const r=mini?9:14
+      dot([x,y],r,'#ae50ea66','#efc8ff',2)
+      line([[x,y],[x+r*1.7*Math.cos(a),y-r*1.7*Math.sin(a)]],'#efc8ff',3)
+      const side=x<pc[0]?-1:1
+      for(const [label,u,v,color] of [['A',pc[0]-side*r,pc[1]-r,'#1658ac'],['B',x+side*r,y-r,'#8135ad']]){
+        dot([u,v],8,color,'#fff')
+        text(label,u-3.5,v+4,'#fff')
+      }
+    }
     if(options.showCandidates)for(const path of s.candidates||[]){
       line(path.map(q=>pixel(local(tf,q))),'#e7a14b40',1)
     }

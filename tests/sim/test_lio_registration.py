@@ -6,7 +6,7 @@ from importlib.util import find_spec
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]/"ros2_ws/src/as2_localization"))
-from as2_localization.lio_registration import Locator
+from as2_localization.lio_registration import Locator, distinct
 
 
 def local(points, pose):
@@ -23,6 +23,10 @@ class Registration(unittest.TestCase):
         self.points = self.rng.uniform([10, -9, -.12], [17, -4, .8], size=(300, 3))
         self.pose = (12.4, -5.2, 1.37)
         self.scan = local(self.points[:230], self.pose) + self.rng.normal(0, .01, (230, 3))
+
+    def test_same_position_opposite_yaw_is_distinct_but_full_turn_is_not(self):
+        self.assertTrue(distinct(self.pose, np.array(self.pose)+[0,0,np.pi]))
+        self.assertFalse(distinct(self.pose, np.array(self.pose)+[.01,0,2*np.pi]))
 
     def test_blind_and_prior(self):
         floor = self.rng.uniform([-5, -5, -.23], [5, 5, -.22], size=(1500, 3))
@@ -61,9 +65,11 @@ class Registration(unittest.TestCase):
             x, y, yaw = loc.locate(self.scan, dense=dense)
             self.assertIsNotNone(loc.alternative)
             self.assertAlmostEqual(loc.score, loc.alternative, delta=.01)
+            self.assertAlmostEqual(abs(loc.alternative_pose[0]-x), 12., delta=.02)
             self.assertLess(min(abs(x-self.pose[0]-dx) for dx in (0, 12)), .015)
             np.testing.assert_allclose((y, yaw), self.pose[1:], atol=.015)
         np.testing.assert_allclose(loc.locate(self.scan, self.pose), self.pose, atol=.015)
+        self.assertIsNone(loc.alternative_pose)
 
     @unittest.skipUnless(find_spec("cv2"), "dense MuJoCo fixture requires the Lyrical FLANN backend")
     def test_independent_ray_returns(self):

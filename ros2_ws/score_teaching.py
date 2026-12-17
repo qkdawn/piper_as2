@@ -99,6 +99,17 @@ def stop_stats(trace, samples, data):
     return stops
 
 
+def initial_registration(trace):
+    """Score the first ready pose before any route command is submitted."""
+    ready = next((r for r in trace if r["phase"] == "ready" and r["localized"]), None)
+    if ready is None:
+        return {}
+    return dict(initialSource=ready.get("origin"), readySeconds=ready.get("sinceLaunch"),
+                initialErrorCm=100*math.dist(ready["pose"][:2], ready["truth"][:2]),
+                initialYawDeg=abs(math.degrees(math.remainder(ready["pose"][2]-ready["truth"][2], math.tau))),
+                initialSearch=(ready.get("registration") or {}).get("search"))
+
+
 def score(folder, task):
     trace = read(folder/f"{task}.json")
     samples = np.load(folder/f"{task}.npy").reshape(-1, 22)
@@ -147,8 +158,26 @@ def score(folder, task):
         return result
     active = [i for i, r in enumerate(trace) if r["phase"]=="running"]
     result["localized"] = any(t["localized"] for t in trace)
+    result.update(initial_registration(trace))
+    if task == "alternate":
+        first = next((t for t in trace if t["phase"] == "ready"), None)
+        if first and first["registration"].get("alternatePose") is not None:
+            alternative = first["registration"]["alternatePose"]
+            result.update(alternateErrorCm=100*math.dist(alternative[:2], first["truth"][:2]),
+                          alternateYawDeg=abs(math.degrees(math.remainder(alternative[2]-first["truth"][2], math.tau))))
+            if trace[-1]["phase"] == "ready" and trace[-1] is not first:
+                result.update(chosenErrorCm=100*math.dist(trace[-1]["pose"][:2], truth[-1,:2]),
+                              chosenYawDeg=abs(math.degrees(math.remainder(trace[-1]["pose"][2]-truth[-1,2], math.tau))))
     if not active:
         return result
+    # Score the first station handoff independently. Nearest approach
+    # alone would count a trajectory that passed through without stopping.
+    first_station = next((row for row in trace if row["phase"]=="running" and row.get("completed")==1), None)
+    if first_station is not None and task == "repeat" and trace[active[0]].get("approachingStart"):
+        origin = teach[0]["truth"]
+        result.update(firstStationCm=100*math.dist(first_station["truth"][:2], origin[:2]),
+                      firstStationYawDeg=abs(math.degrees(math.remainder(first_station["truth"][2]-origin[2], math.tau))),
+                      firstStationSpeedMps=first_station["speed"])
     goal = np.array(teach[0 if task == "loops" else -1]["truth"])
     teach_samples = np.load(folder/"teach.npy").reshape(-1, 22)
     goal_z = teach_samples[0 if task == "loops" else -1, 2]

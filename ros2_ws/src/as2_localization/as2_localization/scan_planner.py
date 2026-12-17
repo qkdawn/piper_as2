@@ -323,5 +323,6 @@ class ScanPlanner:
     def state(self):
         hz = (len(self.times)-1)/(self.times[-1]-self.times[0]) if len(self.times)>1 else None
         return dict(taught=self.taught, distance=self.node.plant.travel-self.origin,
+                    approachingStart=self.taught and self.node.completed == 0 and self.stations[0] == 0,
                     reference=[p[:3] for p in self.route], spline=self.path, index=min(self.index,len(self.route)-1),
                     hz=hz, planningMs=self.durations[-1] if self.durations else None)

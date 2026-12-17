@@ -6,10 +6,20 @@ import unittest
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]/"ros2_ws"))
-from score_teaching import control_stats, stop_stats
+from score_teaching import control_stats, initial_registration, stop_stats
 
 
 class TeachingMetrics(unittest.TestCase):
+    def test_first_ready_observation_wraps_heading_and_excludes_later_tracking(self):
+        self.assertEqual(initial_registration([dict(phase="localizing")]), {})
+        first = dict(phase="ready", localized=True, origin="global", sinceLaunch=7.,
+                     truth=[1., 0., np.pi-.01], pose=[1.02, 0., -np.pi+.01])
+        data = initial_registration([first, dict(first, pose=[2.,0.,0.])])
+        self.assertAlmostEqual(data["initialErrorCm"], 2.)
+        self.assertAlmostEqual(data["initialYawDeg"], np.rad2deg(.02))
+        self.assertEqual(data["initialSource"], "global")
+        self.assertEqual(data["readySeconds"], 7.)
+
     def test_gap_pause_and_duplicate(self):
         trace = [dict(stamp=i, phase="paused" if i == 4 else "running") for i in range(7)]
         commands = [dict(stamp=i, source=t*1_000_000, dispatch=(t+5)*1_000_000)

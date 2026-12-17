@@ -316,16 +316,25 @@ class Mission(Trial):
         self.auto_yaw = []
         self.goal, self.path_xy, self.replans = None, [], 0
 
-    def relocalize(self):
+    def relocalize(self, candidate=None):
         if self.phase not in ("ready", "arrived", "paused", "blocked", "preview") or not self.stationary():
+            return
+        if candidate is not None and (not self.has_localization() or not self.lio.global_fit
+                                      or self.lio.global_fit.get("id") != candidate
+                                      or self.lio.alternate_tf is None):
+            self.note = "定位候选已更新，请重新选择"
             return
         if self.phase not in ("paused", "blocked"):
             self.clear_task()
         self.stop("localizing", "正在重新定位")
-        if self.goal and self.lio.correction is not None:
+        if candidate is not None:
+            self.lio.recovery = self.lio.alternate_tf
+        elif self.goal and self.lio.correction is not None:
             self.lio.recovery = self.lio.correction
+        elif not self.goal:
+            self.lio.recovery = None
         self.lio.correction = None
-        self.lio.global_fit = None
+        self.lio.global_fit = self.lio.alternate_tf = None
         self.pose = self.tf_pose = self.last_scan = None
         self.path_xy = []
         self.reseed_at = self.iteration
@@ -396,7 +405,7 @@ class Mission(Trial):
         elif self.phase == "localizing":
             return
         elif op == "relocalize":
-            self.relocalize()
+            self.relocalize(cmd.get("candidate"))
         elif op in ("plan", "patrol", "go", "resume") and not self.has_localization():
             self.note = "请先完成定位"
         elif op == "drive":
@@ -543,7 +552,7 @@ class Mission(Trial):
                    gait=self.sport.GAITS[self.sport.gait], sport=self.sport.state(self.down),
                    down=self.down, velocity=s[[0,1,5]].tolist(),
                    pose=p, truth=self.plant.d.qpos.tolist(), odom=list(self.lio.odom) if self.lio else self.plant.odom.tolist(),
-                   registration=dict(score=self.lio.locator.score, search=self.lio.global_fit)
+                   registration=self.lio.registration()
                    if self.has_localization() and self.lio.locator else None,
                    localization="FAST-LIO2 + ICP" if self.lio else "",
                    speed=math.hypot(*s[:2]), yaw_rate=s[5], acceleration=s[6:9].tolist(),

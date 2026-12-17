@@ -31,6 +31,21 @@ python3 ros2_ws/score_teaching.py /tmp/demo
 
 评分需要 NumPy。平地可将 repeat 换成 interrupt、crossing、static、loops、loss（注入 ICP 拒绝并验证停车和重定位）。gate 场景先 teach 再 closed，ramp 和 stairs 先 teach 再 repeat。横穿使用移动箱体。台阶为 6 级、每级 4 cm，坡道升高 24 cm，水平长度 2.4 m。仅足端与支承上表面接触算正常支撑。凸脊共边需同时接触两个朝上的相邻面，接触法线须在两面法线构成的正锥内，撞立面和其他部位碰撞保留计数。评分中的 reportHz 来自任务状态记录，控制话题墙钟间隔另见 nav_bench 记录。
 
+## 异地冷启动与示教起点
+
+用新目录分别执行以下命令。坐标单位为米，航向单位为弧度。最后两条命令各自启动独立进程，初始位置只传入物理模型。cold 在首次定位就绪后退出，不发送巡检目标。repeat 在就绪后才发送路线，不使用上一次运行的位姿。
+
+```bash
+bash ros2_ws/run-unitree.sh --teach-trial /tmp/relocated/gate gate teach
+bash ros2_ws/run-unitree.sh --teach-trial /tmp/relocated/gate gate cold --start 1.83 -0.23 -2.25
+bash ros2_ws/run-unitree.sh --teach-trial /tmp/relocated/gate gate repeat --start 1.83 -0.23 -2.25
+python3 ros2_ws/score_teaching.py /tmp/relocated
+```
+
+initialSource 为 global 表示全图搜索，readySeconds 从创建物理模型前计时，含初始化。首次就绪时的位置误差和航向误差由物理记录独立评分。异地复现还记录切换至下一站时的起点误差与速度。候选分差是首轮搜索中最佳位置与其他位置最高分之差（满分 100），不代表定位正确概率。对称空房间可能出现相反朝向而两项得分接近。
+
+网页「导航巡检」在全图搜索得到两个不同位置时显示「查看两个定位」。A 为当前定位，B 为另一个配准假设。展开后在二维图查看朝向和位置，两者都按同一段里程计运动更新，分数保留全图搜索当时的值。停稳后点击「按 B 重新定位」，服务端只接受当前地图、当前搜索的候选编号，用新点云复核 B。不会根据分差自动切换或拦截。切换后 A/B 按当前结果重新标记。无独特地标时两者可能都合理，需要结合实际环境识别。仿真评测中将 cold 改为 alternate 可无条件选择第二候选，独立验证切换，不能当作自动识别成功率。
+
 ## 故障与时序评测
 
 平地示教后，分别在新进程执行 loss（开始后第 20 个周期拒绝 ICP）、moving_loss（里程计速度达到 0.25 m/s 后拒绝 ICP）、transient（仅拒绝一次匹配）与 silence（同一速度条件下断开 SCAN 上游速度订阅）。SCAN 从首次匹配失败起在重试期间发送零速，短暂失配可在下一次匹配成功后恢复。持续失配测试在停车后请求重新定位，恢复匹配后继续。断流测试观察停车，不自动重启控制器。查看失配后首次恢复位置及终点的独立误差，不能仅依据任务状态判断成功。
