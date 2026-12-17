@@ -204,6 +204,11 @@ class ScanPlanner:
             worker.join()
 
     def send(self, twist):
+        if self.node.lio.retrying:
+            # Do not drive on a rejected registration during ICP retries.
+            # Discard the previous filtered command as well as the new one.
+            self.node.vel = (0., 0., 0.)
+            twist = Twist()
         if twist == Twist():
             if self.zero_tick == self.node.iteration:
                 return
@@ -296,6 +301,10 @@ class ScanPlanner:
                 path.poses.append(item)
             self.reference.publish(path)
             n.note = "正在规划三维路线"
+        if n.lio.retrying:
+            n.note = "点云配准重试中，已暂停移动"
+        elif n.note == "点云配准重试中，已暂停移动":
+            n.note = ""
         if self.command_at is not None and n.iteration-self.command_at >= 4:
             return n.stop("blocked","SCAN 控制指令超时")
         cmd = deepcopy(self.velocity) if self.has_spline else Twist()

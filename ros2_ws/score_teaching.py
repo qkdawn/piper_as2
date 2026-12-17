@@ -26,6 +26,79 @@ def grid_coverage(grid, route):
                 unknown=int((values == 205).sum()), occupied=int((values == 0).sum()))
 
 
+def distribution(values):
+    a = np.asarray(values, dtype=float)
+    if not len(a):
+        return {"count": 0}
+    return dict(count=len(a), meanMs=float(a.mean()), p95Ms=float(np.percentile(a, 95)),
+                p99Ms=float(np.percentile(a, 99)), maxMs=float(a.max()))
+
+
+def control_stats(trace, data):
+    # Match by ROS stamp, not callback tick. A callback can be dispatched
+    # one spin later. Count missing ticks and keep the resulting long gaps.
+    segments = {}
+    running = False
+    segment = 0
+    for row in trace:
+        active = row["phase"] == "running"
+        if active:
+            if not running:
+                segment += 1
+            segments[row["stamp"]] = segment
+        running = active
+    commands = [c for c in data["commands"] if c["stamp"] in segments]
+    unique = {c["stamp"] for c in commands}
+    result = dict(expected=len(segments), received=len(commands), missing=len(segments)-len(unique),
+                  duplicates=len(commands)-len(unique), planning=distribution(data["planningMs"]))
+    retries = [row for row in trace if row.get("retrying") and row["phase"] == "running"]
+    if retries:
+        stamps = {row["stamp"] for row in retries}
+        messages = [c for c in commands if c["stamp"] in stamps]
+        result.update(retryFrames=len(stamps), retryOutputs=len(messages),
+                      retryNonzero=sum(any(c["twist"]) for c in messages),
+                      retryDriveNonzero=sum(any(r["cmd"]) for r in retries))
+    for key in ("source", "dispatch"):
+        intervals = [(b[key]-a[key])/1e6 for a,b in zip(commands,commands[1:])
+                     if segments[a["stamp"]] == segments[b["stamp"]]]
+        stats = distribution(intervals)
+        if intervals and min(intervals) > 0:
+            stats.update(hz=1000/stats["meanMs"], over120=sum(d > 120 for d in intervals))
+        result[key] = stats
+    return result
+
+
+def stop_stats(trace, samples, data):
+    stops = []
+    for i,row in enumerate(trace):
+        if row["phase"] != "blocked" or (i and trace[i-1]["phase"] == "blocked"):
+            continue
+        j = next((n for n in range(i+1,len(trace)) if trace[n]["phase"] != "blocked"),len(trace))
+        stamps = {t["stamp"] for t in trace[i:j]}
+        outputs = [c for c in data["commands"] if c["stamp"] in stamps]
+        start, end = row["frame"]*20-1, trace[j-1]["frame"]*20
+        xy = samples[start:end,:2]
+        entry = dict(frame=row["frame"], reason=row["note"], blockedTicks=j-i,
+                     zeroAtStop=any(c["stamp"] == row["stamp"] and not any(c["twist"]) for c in outputs),
+                     nonzero=sum(any(c["twist"]) for c in outputs),
+                     maxDisplacementCm=float(100*np.linalg.norm(xy-xy[0], axis=1).max()),
+                     finalSpeedMps=trace[j-1]["speed"])
+        fault = next((r for r in trace[:i] if r.get("disconnect")), None)
+        if fault:
+            fault_xy = samples[fault["frame"]*20-1:end,:2]
+            retry = next((r for r in trace[:i] if r.get("retrying") and r["frame"] > fault["frame"]), None)
+            if retry:
+                brake = samples[retry["frame"]*20-1:end,:2]
+                entry.update(retryTicks=retry["frame"]-fault["frame"],
+                             fromRetryCm=float(100*np.linalg.norm(brake-brake[0], axis=1).max()))
+            entry.update(speedAtFaultMps=fault["speed"],
+                         fromFaultCm=float(100*np.linalg.norm(fault_xy-fault_xy[0], axis=1).max()),
+                         detectionTicks=row["frame"]-fault["frame"],
+                         detectionWallMs=1000*(row["wall"]-fault["wall"]))
+        stops.append(entry)
+    return stops
+
+
 def score(folder, task):
     trace = read(folder/f"{task}.json")
     samples = np.load(folder/f"{task}.npy").reshape(-1, 22)
@@ -36,6 +109,10 @@ def score(folder, task):
                   heightChangeM=float(samples[-1, 2]-samples[0, 2]),
                   maxTiltDeg=float(np.rad2deg(np.abs(samples[:, 3:5])).max()),
                   phases=list(dict.fromkeys(t["phase"] for t in trace)), reason=trace[-1]["note"])
+    control = folder/f"{task}.control.json"
+    if control.exists() and trace[-1]["phase"] != "failed":
+        data = read(control)
+        result.update(control=control_stats(trace, data), stops=stop_stats(trace, samples, data))
     if trace[-1]["phase"] == "failed":
         return result
     # 20 independent 5 ms scoring samples per mission tick. Localization
@@ -78,12 +155,16 @@ def score(folder, task):
     result.update(endHeightErrorCm=float(100*(samples[-1, 2]-goal_z)),
                   end3DCm=float(100*np.hypot(np.linalg.norm(truth[-1, :2]-goal[:2]),
                                             samples[-1, 2]-goal_z)))
-    if task == "loss":
+    if task in ("loss", "moving_loss"):
         lost = [i for i, r in enumerate(trace) if r["phase"] == "blocked" and not r["localized"]]
         result["lossDetected"] = bool(lost)
         if lost:
             i = lost[0]
             j = next((k for k in range(i+1, len(trace)) if trace[k]["localized"]), len(trace))
+            if j < len(trace):
+                recovered_pose = trace[j]["pose"]
+                result.update(recoveryErrorCm=100*math.dist(recovered_pose[:2], truth[j,:2]),
+                              recoveryYawDeg=abs(math.degrees(math.remainder(recovered_pose[2]-truth[j,2], math.tau))))
             result.update(lossReason=trace[i]["note"], lossFrame=trace[i]["frame"],
                           nonzeroWhileLost=sum(any(t["cmd"]) for t in trace[i:j]),
                           staleFitWhileLost=sum(t.get("registration") is not None for t in trace[i:j]),

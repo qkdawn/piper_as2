@@ -43,6 +43,18 @@ class Registration(unittest.TestCase):
         loc = Locator(np.vstack([self.points, self.points + [12., 0., .65]]))
         np.testing.assert_allclose(loc.locate(self.rng.permutation(self.scan)), self.pose, atol=.015)
 
+    def test_recovery_disambiguates_independent_fits_without_seeding_or_faking_one(self):
+        loc = Locator(np.vstack([self.points, self.points + [12, 0, 0]]))
+        for offset in (0, 12):
+            expected = np.array(self.pose) + [offset, 0, 0]
+            predicted = expected + [.08, .05, 2*np.pi]
+            recovered = loc.locate(self.scan, dense=True, recovery=predicted)
+            np.testing.assert_allclose(recovered, expected, atol=.015)
+            self.assertIsNotNone(loc.alternative)
+        for inconsistent in ((0., 0., 0.), (12.4, -5.2, 1.37+np.pi), (np.nan, 0., 0.)):
+            self.assertIsNone(loc.locate(self.scan, dense=True, recovery=inconsistent))
+            self.assertIsNone(loc.score)
+
     def test_equal_copies_return_a_fit_without_an_external_veto(self):
         loc = Locator(np.vstack([self.points, self.points + [12, 0, 0]]))
         for dense in (False, True):

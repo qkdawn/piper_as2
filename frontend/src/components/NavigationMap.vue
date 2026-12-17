@@ -13,7 +13,8 @@ const matchDetails=computed(()=>{
   const search=props.registration?.search
   const info=['点云与地图的匹配分，满分 100，不代表定位成功概率。']
   if(search){
-    info.push('最近全局搜索最佳 '+points(search.best)+' 分')
+    info.push(search.recovered==null?'最近全局搜索最佳 '+points(search.best)+' 分':
+      '与连续里程计一致的恢复位置 '+points(search.recovered)+' 分')
     info.push(search.alternative==null?'未找到其他位置候选':'其他位置最高 '+points(search.alternative)+' 分')
   }
   return info.join('\n')

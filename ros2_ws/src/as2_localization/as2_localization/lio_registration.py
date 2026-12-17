@@ -110,8 +110,8 @@ class Locator:
             _, d2 = self._nearest(query)
         return float(np.maximum(0, 1-d2/.16**2).mean()), (x, y, yaw)
 
-    def locate(self, scan_xyz, prior=None, *, dense=False):
-        """Return the highest-scoring ICP fit, including ties in repeated geometry."""
+    def locate(self, scan_xyz, prior=None, *, dense=False, recovery=None):
+        """During recovery, require a fresh global fit in the same odometry hypothesis."""
         self.score = self.alternative = None
         scan = _thin(scan_xyz, self.min_z)
         if min(len(scan), len(self.points)) < 3:
@@ -126,8 +126,18 @@ class Locator:
         ranked = sorted((fit for fit in fits if fit is not None), reverse=True)
         if not ranked:
             return None
-        self.score, pose = ranked[0]
+        if recovery is not None:
+            # Use continuous odometry only to disambiguate independently
+            # converged matches, never as a replacement for a scan match.
+            if prior is not None or len(recovery) != 3 or not np.isfinite(recovery).all():
+                return None
+            selected = next((fit for fit in ranked if not _distinct(fit[1], recovery)), None)
+            if selected is None:
+                return None
+            self.score, pose = selected
+        else:
+            self.score, pose = ranked[0]
         # Multiple seeds may converge to the same physical location.
-        self.alternative = next((score for score, candidate in ranked[1:]
+        self.alternative = next((score for score, candidate in ranked
                                  if _distinct(candidate, pose)), None)
         return pose

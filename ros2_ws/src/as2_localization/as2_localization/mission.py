@@ -322,6 +322,8 @@ class Mission(Trial):
         if self.phase not in ("paused", "blocked"):
             self.clear_task()
         self.stop("localizing", "正在重新定位")
+        if self.goal and self.lio.correction is not None:
+            self.lio.recovery = self.lio.correction
         self.lio.correction = None
         self.lio.global_fit = None
         self.pose = self.tf_pose = self.last_scan = None

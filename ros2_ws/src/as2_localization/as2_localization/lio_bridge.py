@@ -64,7 +64,8 @@ class FastLio:
         self.iteration = 0
         self.odom = (0., 0., 0.)
         self.hint = self.continuity = self.source = None
-        self.correction = None
+        self.correction = self.recovery = None
+        self.retrying = False
         self.matched = 0
         self.matches = 0
         self.global_fit = None
@@ -242,18 +243,26 @@ class FastLio:
         prior = xya(planar(*self.correction) @ flat) if self.correction is not None else self.hint
         if self.continuity is not None:
             prior = self.continuity
-        match = self.locator.locate(xyz, prior, dense=prior is None)
+        predicted = None
+        if prior is None and self.recovery is not None:
+            predicted = xya(planar(*self.recovery) @ flat)
+        match = self.locator.locate(xyz, prior, dense=prior is None, recovery=predicted)
+        self.retrying = match is None
         if prior is None:
             self.global_fit = None if match is None else dict(
-                best=self.locator.score, alternative=self.locator.alternative)
+                best=max(self.locator.score, self.locator.alternative or 0.),
+                alternative=self.locator.alternative)
+            if self.global_fit and predicted is not None:
+                self.global_fit["recovered"] = self.locator.score
         if not self.matches and match is not None:
             self.source = "continuity" if self.continuity is not None else "manual" if self.hint is not None else "global"
             self.continuity = None
         if match is None:
             if self.correction is not None and self.iteration-self.matched > 20:
                 self.node.pose = None
-                self.correction = None
+                self.recovery, self.correction = self.correction, None
             return
+        self.recovery = None
         self.correction = xya(planar(*match) @ np.linalg.inv(flat))
         self.hint = None
         self.matches += 1

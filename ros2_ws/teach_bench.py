@@ -10,6 +10,7 @@ import sys
 import time
 
 import numpy as np
+from geometry_msgs.msg import TwistStamped
 
 from as2_localization.mission import Mission
 from as2_localization.runtime import isolated_ros, services
@@ -51,7 +52,16 @@ def trial(work, kind, task):
     work.mkdir(parents=True, exist_ok=True)
     inbox = queue.SimpleQueue()
     teach = task == "teach"
-    trace = []
+    trace, commands = [], []
+
+    def stamp_ns(stamp):
+        return stamp.sec*1_000_000_000 + stamp.nanosec
+
+    def observe(msg, info):
+        v = msg.twist
+        commands.append(dict(stamp=stamp_ns(msg.header.stamp), source=info["source_timestamp"],
+                             dispatch=time.monotonic_ns(), twist=[v.linear.x, v.linear.y, v.angular.z]))
+
     if not teach:
         doc = json.loads((work/"route.json").read_text())
         route = [[p[1], p[2], p[3], p[6], doc["stops"].get(str(i))]
@@ -64,15 +74,18 @@ def trial(work, kind, task):
         started = paused = blocked = None
         resumed = False
 
+        fault = None
+
         def report(self):
             frame = super().report()
             state = frame["phase"]
             t = frame["frame"]
-            trace.append(dict(wall=time.monotonic(), **{k: frame.get(k) for k in
+            trace.append(dict(wall=time.monotonic(), stamp=stamp_ns(self.stamp), **{k: frame.get(k) for k in
                          ("frame", "phase", "pose", "truth", "contacts", "note", "cmd", "speed",
                           "localized", "registration", "completed", "loop", "replans", "marks")}))
             if self.lio and hasattr(self.lio, "sensor_pose"):
                 trace[-1]["lioZ"] = float(self.lio.sensor_pose[2, 3])
+                trace[-1]["retrying"] = self.lio.retrying
             if t > 1200:
                 send("exit")
             elif teach:
@@ -97,10 +110,35 @@ def trial(work, kind, task):
             else:
                 send("ping")
                 elapsed = t-self.started
-                if task == "loss":
+                moving = (self.lio.twist is not None and np.hypot(*self.lio.twist[:2]) >= .25)
+                inject = task == "loss" and elapsed == 20 or task in ("silence", "moving_loss", "transient") and moving
+                if inject and self.fault is None and state == "running":
+                    self.fault = t
+                    trace[-1]["disconnect"] = True
+                if task == "silence":
+                    # Disconnect upstream velocity only after motion has begun.
+                    # Leave the planner, localization and stop pipeline intact.
+                    if self.fault == t:
+                        sub = next(s for s in self.scan_route.subs if s.topic_name.endswith("/velocity"))
+                        self.scan_route.subs.remove(sub)
+                        self.destroy_subscription(sub)
+                    if state == "blocked":
+                        if self.blocked is None:
+                            self.blocked = t
+                        if t-self.blocked >= 15:
+                            send("exit")
+                        return frame
+                if task == "transient" and self.fault == t:
+                    locator = self.lio.locator
+
+                    def reject_once(*args, **kwargs):
+                        del locator.locate
+                        return None
+                    locator.locate = reject_once
+                if task in ("loss", "moving_loss"):
                     # Fail ICP candidates only. Keep FAST-LIO, sensor streams,
                     # controller and the normal rejection deadline untouched.
-                    if elapsed == 20:
+                    if self.fault == t:
                         self.lio.locator._align = lambda scan, seed: None
                     if state == "blocked" and not self.resumed:
                         if self.blocked is None:
@@ -135,6 +173,8 @@ def trial(work, kind, task):
 
     with isolated_ros():
         node = Trial("teach" if teach else "localization", work, room)
+        if not teach:
+            node.create_subscription(TwistStamped, "cmd_vel_nav", observe, 20)
         with services(node, work, partial(configure, diagnostics=node.nav_params)) as children:
             try:
                 with open(os.devnull, "w") as sink, redirect_stdout(sink):
@@ -146,6 +186,9 @@ def trial(work, kind, task):
                 raise
             finally:
                 (work/(task+".json")).write_text(json.dumps(trace, ensure_ascii=False))
+                if not teach:
+                    stats = dict(commands=commands, planningMs=node.scan_engine.durations if node.scan_engine else [])
+                    (work/(task+".control.json")).write_text(json.dumps(stats))
                 np.save(work/(task+".npy"), np.asarray(node.plant.truth))
                 if trace:
                     print(task, trace[-1], flush=True)
