@@ -20,9 +20,12 @@ class Login(BaseModel, strict=True, extra="forbid"):
     password: SecretStr = Field(min_length=1, max_length=512)
 
 
-def devices(cloud, login):
+def sign_in(cloud, login):
     if not cloud.login_email(login.email, login.password.get_secret_value()):
         raise InputError("登录失败，请检查账号和服务区域")
+
+
+def devices(cloud):
     return [{"sn": d.sn, "name": d.alias or "AS2", "online": d.online}
             for d in cloud.list_devices()
             if str(d.series).upper() in ("AS2", "A2") and SERIAL.fullmatch(d.sn or "")]
@@ -51,14 +54,33 @@ def exchange(cloud, sn, key, turn, sdp):
 async def negotiate(ws, data, check_owner):
     stage = "登录宇树账号"
     try:
-        login = Login.model_validate(data)
-        data.clear()
+        progress = data.pop("progress", False) is True
+        if data == {"mode": "STA-T", "configured": True}:
+            from as2_config import cloud_account
+            account = cloud_account()
+            if not account:
+                raise InputError("本机未配置宇树账号，请填写 .env 或使用临时账号")
+            data.update(account)
+            del account
+            del data["configured"]
+        try:
+            login = Login.model_validate(data)
+        finally:
+            data.clear()
         cloud = UnitreeCloud(region=login.region, device_type="As2")
-        choices = await asyncio.wait_for(asyncio.to_thread(devices, cloud, login), 30)
+        await asyncio.wait_for(asyncio.to_thread(sign_in, cloud, login), 30)
         del login
+        check_owner()
+        stage = "获取设备列表"
+        if progress:
+            await ws.send_json({"stage":"devices"})
+        choices = await asyncio.wait_for(asyncio.to_thread(devices, cloud), 30)
         check_owner()
         if not choices:
             raise InputError("该账号没有绑定 AS2，请检查服务区域和设备绑定")
+        choices = [d for d in choices if d["online"] is not False]
+        if not choices:
+            raise InputError("绑定的 AS2 均离线，请检查设备网络")
         await ws.send_json({"devices": choices})
         stage = "选择设备"
         selection = await asyncio.wait_for(ws.receive_json(), 120)
@@ -70,12 +92,13 @@ async def negotiate(ws, data, check_owner):
         key, turn = await asyncio.wait_for(asyncio.to_thread(prepare, cloud, sn), 25)
         check_owner()
         await ws.send_json({"iceServer": dict(urls=turn["realm"], username=turn["user"], credential=turn["passwd"])})
-        stage = "建立远程连接"
+        stage = "WebRTC 收集 ICE 候选"
         message = await asyncio.wait_for(ws.receive_json(), 20)
         check_owner()
         sdp = message.get("sdp") if isinstance(message, dict) else None
         if not isinstance(sdp, str) or not sdp.startswith("v=0") or "m=application " not in sdp:
             raise InputError("缺少 WebRTC 数据通道")
+        stage = "WebRTC 交换会话描述"
         return await asyncio.wait_for(asyncio.to_thread(exchange, cloud, sn, key, turn, sdp), 20)
     except (InputError, WebSocketDisconnect):
         raise

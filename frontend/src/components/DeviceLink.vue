@@ -15,6 +15,7 @@ const remote = computed(() => form.mode === 'STA-T')
 function switchLink(mode) {
   if (busy.value || mode === form.mode) return
   form.mode = mode
+  if(remote.value)device.readCloud()
   form.key = form.password = panel.feedback = ''
 }
 
@@ -33,7 +34,7 @@ async function operate(action) {
 <template>
   <button id="device-link" type="button" :class="{online:connected}" :disabled="(locked&&connected)||busy"
     :title="locked&&connected?'请先锁定控制并结束正在使用连接的任务':connected?'管理 AS2 连接':'连接 AS2'"
-    aria-haspopup="dialog" @click="modal.showModal()">
+    aria-haspopup="dialog" @click="modal.showModal();if(remote)device.readCloud()">
     <span id="link-state" role="status">{{ busy?'处理中…':connected?'AS2 已连接':'连接 AS2' }}</span>
     <span v-if="connected&&panel.identity" class="link-detail">{{ modes[form.mode] }} · {{ panel.identity }}</span>
     <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m4 6 4 4 4-4"/></svg>
@@ -56,7 +57,12 @@ async function operate(action) {
               </option>
             </select>
           </label>
+          <template v-else-if="panel.cloud?.configured&&!panel.temporary">
+            <p>已配置 · {{panel.cloud.region==='cn'?'中国大陆':'国际'}} · {{panel.cloud.email}}</p>
+            <button type="button" :disabled="busy" @click="panel.temporary=true">临时使用其他账号</button>
+          </template>
           <template v-else-if="panel.pending !== 'connect'">
+            <button v-if="panel.cloud?.configured" type="button" :disabled="busy" @click="form.password='';panel.temporary=false">使用本机配置</button>
             <label>宇树账号区域<select v-model="form.region" :disabled="busy" id="cloud-region">
               <option value="cn">中国大陆</option><option value="global">国际</option>
             </select></label>
@@ -76,7 +82,7 @@ async function operate(action) {
           <button v-if="!remote" id="check" @click="operate('check')" type="button" :hidden="connected" :disabled="busy||!(form.mode==='AP'?form.ap:form.target).trim()">{{ panel.pending === 'check' ? '检测中…' : '检测地址' }}</button>
           <button v-else-if="panel.pending" type="button" @click="device.cancelRemote">取消</button>
           <button class="ws-action primary" id="connect" :hidden="connected" :disabled="panel.devices ? !form.serial : busy">
-            {{ panel.pending === 'connect' ? '连接中…' : panel.pending === 'login' ? '登录中…' : remote && !panel.devices ? '登录并获取设备' : '连接 AS2' }}
+            {{ panel.pending === 'connect' ? '连接中…' : panel.pending === 'login' ? '登录中…' : remote && !panel.devices ? (panel.cloud?.configured&&!panel.temporary?'连接设备':'登录并获取设备') : '连接 AS2' }}
           </button>
         </div>
       </form>

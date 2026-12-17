@@ -20,11 +20,11 @@ function session(endpoint) {
       const listeners = new Map(), sdk = new Set()
       const remote = options.mode === 'STA-T'
       let timer
-      function timeout(ms) {
+      function timeout(ms, stage="连接") {
         clearTimeout(timer)
-        timer = setTimeout(() => close('连接超时，请重试'), ms)
+        timer = setTimeout(() => close(stage+'超时，请重试'), ms)
       }
-      timeout(remote ? 35000 : 30000)
+      timeout(remote ? 35000 : 30000,remote?'登录宇树账号':'连接')
       let heartbeat, last, ready = false, context, output, next = 0, warm = 0
       const playing = new Set()
       function stopAudio() {
@@ -96,7 +96,10 @@ function session(endpoint) {
         if (pc.iceGatheringState !== 'complete') await new Promise(done => {
           pc.onicegatheringstatechange = () => { if (pc.iceGatheringState === 'complete') done() }
         })
-        if (current.value?.close === close) post({...fields, sdp:pc.localDescription.sdp})
+        if (current.value?.close === close) {
+          if(remote)timeout(22000,'WebRTC 交换会话描述')
+          post({...fields, sdp:pc.localDescription.sdp})
+        }
       }
       ws.onopen = async () => {
         try {
@@ -110,21 +113,29 @@ function session(endpoint) {
           if (current.value?.close !== close) return
           const m = JSON.parse(event.data)
           if (m.error) return close(m.error)
+          if (remote && m.stage==='devices')return timeout(32000,'获取设备列表')
           if (remote && m.devices) {
-            timeout(120000)
+            timeout(120000,'选择设备')
             onDevices(m.devices, serial => {
               if (current.value?.close !== close) return
-              timeout(70000)
+              timeout(27000,'获取中继服务')
               post({serial})
             })
             return
           }
           if (remote && m.iceServer) {
+            timeout(22000,"WebRTC 收集 ICE 候选")
             pc.setConfiguration({iceServers:[m.iceServer], bundlePolicy:'max-bundle'})
             return await sendOffer({})
           }
-          if (m.answer) return await pc.setRemoteDescription(m.answer)
-          if (m.response) return send({type:'validation', topic:'', data:m.response})
+          if (m.answer) {
+            if(remote)timeout(17000,'WebRTC 数据通道验证')
+            return await pc.setRemoteDescription(m.answer)
+          }
+          if (m.response) {
+            if (remote) timeout(17000, 'WebRTC 数据通道验证')
+            return send({type:'validation', topic:'', data:m.response})
+          }
           if (m.connected) {
             if (ready) return
             ready = true

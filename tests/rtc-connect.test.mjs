@@ -26,6 +26,7 @@ test('remote negotiation waits for device selection and configures TURN before g
     setConfiguration(config) { this.config = config }
     createOffer() { return {sdp:this.config.iceServers[0].urls} }
     setLocalDescription(value) { this.localDescription = value }
+    setRemoteDescription() {}
     close() {}
   }
   const rtc = useRtc(createPinia())
@@ -44,4 +45,28 @@ test('remote negotiation waits for device selection and configures TURN before g
   await assert.rejects(result, /连接已断开/)
   select()
   assert.equal(sent.length, 3)
+
+  // A slow login followed by a slow device list used to exceed a shared 35 s timer.
+  t.mock.timers.enable({apis:['setTimeout']})
+  for (const [index, label] of ['登录宇树账号','获取设备列表','选择设备','获取中继服务','收集 ICE','交换会话描述','数据通道验证'].entries()) {
+    let choose
+    const task = rtc.connect({mode:'STA-T', configured:true, progress:true}, (_,pick)=>{choose=pick})
+    await socket.onopen()
+    assert.ok(!('password' in sent.at(-1)))
+    if (index>=1) {
+      t.mock.timers.tick(24000)
+      await socket.receive({stage:'devices'})
+      t.mock.timers.tick(18000)
+    }
+    if (index>=2) await socket.receive({devices:[{serial:'test'}]})
+    if (index>=3) choose('test')
+    if (index>=4) {
+      if (index===4) peer.iceGatheringState='gathering'
+      const offer=socket.receive({iceServer:{}})
+      if (index>=5) await offer
+    }
+    if (index>=6) await socket.receive({answer:{}})
+    t.mock.timers.tick(125000)
+    await assert.rejects(task,new RegExp(label+'.*超时'))
+  }
 })

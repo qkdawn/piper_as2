@@ -1,4 +1,4 @@
-"""Read the two project-local AS2 settings without exporting secrets to child processes."""
+"""Read project-local AS2 settings without exporting secrets to child processes."""
 import re
 from ipaddress import IPv4Address, IPv4Network
 
@@ -7,6 +7,26 @@ from runtime_config import ROOT
 
 ENV_FILE = ROOT / ".env"
 LAN = tuple(map(IPv4Network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
+
+
+def cloud_account():
+    try:
+        env = dotenv_values(ENV_FILE, encoding="utf-8-sig", interpolate=False)
+    except (OSError, UnicodeError):
+        return None
+    region = (env.get("UNITREE_CLOUD_REGION") or "").strip()
+    email = (env.get("UNITREE_CLOUD_EMAIL") or "").strip()
+    password = env.get("UNITREE_CLOUD_PASSWORD") or ""
+    if region in ("cn", "global") and re.fullmatch(r"[^@\s]+@[^@\s]+", email) and password:
+        return dict(region=region, email=email, password=password)
+
+
+def cloud_status():
+    account = cloud_account()
+    if not account:
+        return {"configured": False}
+    user, domain = account["email"].split("@")
+    return dict(configured=True, region=account["region"], email=user[0]+"***@"+domain)
 
 
 def local_device():

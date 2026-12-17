@@ -125,8 +125,14 @@ def snapshot(session, data):
     return Response(session.camera.frame(), media_type="image/jpeg")
 
 
+def cloud_status(request):
+    from as2_config import cloud_status as status
+    return JSONResponse(status(), headers={"Cache-Control": "no-store"})
+
+
 def connection_routes():
     routes = [
+        Route("/api/cloud-status", cloud_status),
         Route("/rtc", lambda _: Response(status_code=403)),
         Route("/check", check, methods=["POST"]),
     ]

@@ -193,6 +193,8 @@ async def serve(ws: WebSocket, server, session):
         for _ in range(3):
             try:
                 message = Handshake.model_validate(await asyncio.wait_for(ws.receive_json(), 15))
+            except asyncio.TimeoutError:
+                raise InputError("WebRTC 数据通道验证超时，请检查中继和网络状态") from None
             except ValueError:
                 raise InputError("无效的设备握手") from None
             require_owner(session, owner)

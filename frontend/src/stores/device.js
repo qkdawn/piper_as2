@@ -9,9 +9,17 @@ export const collecting = phase => ['starting','recording','closing','processing
 export const useDevice = defineStore('device', () => {
   const config = inject('config')
   const rtc = useRtc()
-  const panel = shallowReactive({pending:'', feedback:'', devices:null, identity:'', collecting:false})
+  const panel = shallowReactive({pending:'', feedback:'', devices:null, cloud:null, temporary:false, identity:'', collecting:false})
   const form = reactive({mode:'STA-L', target:config.ip || '', ap:'192.168.12.1', source:config.source || '',
     key:'', region:'cn', email:'', password:'', serial:''})
+  async function readCloud(){
+    panel.temporary=false
+    panel.cloud=null
+    try{
+      const response=await fetch('/api/cloud-status',{cache:'no-store'})
+      if(response.ok)panel.cloud=await response.json()
+    }catch{ /* The manual form remains available offline. */ }
+  }
   let chooseDevice
   function selectDevice() {
     if (!chooseDevice || !form.serial) return
@@ -39,10 +47,17 @@ export const useDevice = defineStore('device', () => {
       let data
       if (action === 'connect' && form.mode === 'STA-T') {
         panel.pending = 'login'
-        const login = {mode:form.mode, email:form.email.trim(), password:form.password, region:form.region}
+        const login = panel.cloud?.configured&&!panel.temporary ?
+          {mode:form.mode,configured:true,progress:true} :
+          {mode:form.mode,progress:true, email:form.email.trim(), password:form.password, region:form.region}
         form.password = ''
         data = await rtc.connect(login, (devices, select) => {
           form.serial = devices.length === 1 ? devices[0].sn : ''
+          if(form.serial){
+            panel.pending='connect'
+            select(form.serial)
+            return
+          }
           panel.devices = devices
           panel.pending = 'select'
           chooseDevice = select
@@ -72,5 +87,5 @@ export const useDevice = defineStore('device', () => {
       panel.pending = ''
     }
   }
-  return {form, panel, operate, selectDevice, cancelRemote, connected:computed(() => rtc.connected)}
+  return {form, panel, readCloud, operate, selectDevice, cancelRemote, connected:computed(() => rtc.connected)}
 })
