@@ -3,7 +3,7 @@ import {posture} from './gait.js'
 import {stage,groundGrid,orbit,vertices} from './scene.js'
 import {attitude,loadTerrain} from './terrain.js'
 import {arena,laserHit} from '../services/scenes.js'
-import {cellSize,cellKey,cellCenter,mapCenters} from './sceneVoxels.js'
+import {cellSize,sceneCloud} from './sceneVoxels.js'
 import {voxelLayer} from './voxelLayer.js'
 import {loadRig} from './twin.js'
 
@@ -60,38 +60,7 @@ export async function world(signal,ui,host,viewport){
   const grid=groundGrid(scene,32,64,0x34526d,0x213950)
   grid.visible=false
   const sweep=captureSweep(scene)
-  const voxels=voxelLayer(scene), cells=new Map()
-  const stored=voxelLayer(scene)
-  let storedPoints
-  function backgroundCloud(s){
-    if(storedPoints===s.cloud)return
-    storedPoints=s.cloud
-    if(!s.cloud)return stored.paint(null,0)
-    stored.paint(mapCenters(s.cloud,s.lidarHeight??.342),cellSize)
-  }
-  let lastCloud,cloudRun
-  function cloud(s){
-    const run=[s.scene,s.run,s.phase==='mapping'?'mapping':s.id].join('/')
-    if(run!==cloudRun||!s.voxels){
-      cells.clear()
-      voxels.paint(null,0)
-      lastCloud=null
-      cloudRun=run
-    }
-    if(!s.voxels||lastCloud===s.voxels)return
-    lastCloud=s.voxels
-    const data=new Int16Array(Uint8Array.from(atob(s.voxels),c=>c.charCodeAt(0)).buffer)
-    if(!ui.options.showHistory)cells.clear()
-    for(let i=0;i<data.length;i+=3){
-      const x=data[i],y=data[i+1],z=data[i+2]
-      cells.set(cellKey(x,y,z),[x,y,z])
-    }
-    const xyz=new Float32Array(cells.size*3)
-    let i=0
-    for(const point of cells.values())for(const v of point)xyz[i++]=cellCenter(v)
-    voxels.paint(xyz,cellSize)
-    canvas.dataset.voxels=cells.size
-  }
+  const voxels=voxelLayer(scene), cloud=sceneCloud()
   const scanBackground=new T.Color(0x101f34),mineBackground=new T.Color(0x263445)
   const sole=-rig.feet[0].geometry.boundingBox.min.z
   let pose,animation,queued,next
@@ -244,10 +213,14 @@ export async function world(signal,ui,host,viewport){
     const indoor=item.id===arena.id
     // A mine's projected height is unknown until its terrain is ready.
     const capture=ui.task==='capture'&&s.scan?.length&&(indoor||!!terrain)
-    const liveCloud=s.voxels&&ui.task!=='operate'&&ui.options.showLaser
-    backgroundCloud(ui.task!=='operate'&&ui.options.showLaser?s:{})
-    cloud(liveCloud?s:{})
-    const isolated=!!(capture||liveCloud||storedPoints)&&!ui.options.showModel
+    const display=ui.task!=='operate'&&ui.options.showLaser?s:{}
+    const liveCloud=display.previewXYZ
+    const xyz=cloud(display,ui.options.showHistory)
+    if(xyz){
+      voxels.paint(xyz,cellSize)
+      canvas.dataset.voxels=xyz.length/3
+    }
+    const isolated=!!(capture||liveCloud||display.cloud)&&!ui.options.showModel
     scene.background=isolated?scanBackground:indoor?null:mineBackground
     room.visible=indoor&&!isolated
     if(terrain)terrain.root.visible=!isolated

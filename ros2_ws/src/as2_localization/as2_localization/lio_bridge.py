@@ -219,8 +219,9 @@ class FastLio:
             world = planar(*self.correction) @ flat
             preview = level[::4] @ world[:3, :3].T + world[:3, 3]
             preview[:, 2] += self.mount if self.node.mapping else self.map_height
-            cells = np.unique(np.floor(preview/.065).astype("<i2"), axis=0)
-            self.node.dirty["voxels"] = base64.b64encode(cells.tobytes()).decode()
+            # Preserve sub-cell positions and multiplicity for display centroids.
+            self.node.dirty["previewXYZ"] = dict(seq=self.iteration,
+                data=base64.b64encode(preview.astype("<f4").tobytes()).decode())
         registered = time.monotonic()
         tilt[2, 3] = self.mount
         scan = project(xyz, tilt, height=(.065, .62), distance=(.08, 15.),
