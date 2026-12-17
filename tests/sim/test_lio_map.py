@@ -53,6 +53,20 @@ class CloudMaps(unittest.TestCase):
         self.assertEqual(survey.pixels()[y-200, x+300], 100)
         self.assertEqual(len(survey.cloud()), 6)
 
+    def test_upper_landing_uses_local_obstacle_band_and_preserves_pcd_height(self):
+        returns = np.array([[1., 0., -.342], [2., 0., .1], [3., 0., .5]], np.float32)
+        flat = Survey()
+        pose = [31., 0., 0.]
+        self.assertTrue(flat.add(pose, returns, .342))
+        for z in (2.7, -2.7):
+            elevated = Survey()
+            xyz = returns.copy()
+            xyz[:, 2] += z
+            self.assertTrue(elevated.add(pose, xyz, .342, sensor_z=z))
+            np.testing.assert_array_equal(elevated.origin, flat.origin)
+            np.testing.assert_array_equal(elevated.pixels(), flat.pixels())
+            np.testing.assert_allclose(np.sort(elevated.cloud()[:, 2]), np.sort(xyz[:, 2]))
+
     def test_binary_cloud_is_bound_to_nav2_map(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)

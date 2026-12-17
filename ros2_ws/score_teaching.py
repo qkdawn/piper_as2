@@ -1,4 +1,5 @@
 """Independent post-processing of teach_bench logs. No ROS or simulation imports."""
+import base64
 import json
 import math
 from pathlib import Path
@@ -9,6 +10,20 @@ import numpy as np
 
 def read(path):
     return json.loads(path.read_text())
+
+
+def grid_coverage(grid, route):
+    """Score the exported 2D map at all recorded keyframes, including stops."""
+    x, y, yaw = grid["origin"]
+    c, s = math.cos(yaw), math.sin(yaw)
+    points = np.array(route["samples"])[route["keys"], 1:3]
+    pixels = np.frombuffer(base64.b64decode(grid["pixels"]), np.uint8)
+    raster = pixels.reshape(grid["height"], grid["width"])[::-1]
+    i, j = np.floor((points-[x, y]) @ [[c, -s], [s, c]] / grid["resolution"]).astype(int).T
+    inside = (i >= 0) & (j >= 0) & (i < grid["width"]) & (j < grid["height"])
+    values = raster[j[inside], i[inside]]
+    return dict(outside=int((~inside).sum()), free=int((values == 254).sum()),
+                unknown=int((values == 205).sum()), occupied=int((values == 0).sum()))
 
 
 def score(folder, task):
@@ -23,12 +38,27 @@ def score(folder, task):
                   phases=list(dict.fromkeys(t["phase"] for t in trace)), reason=trace[-1]["note"])
     if trace[-1]["phase"] == "failed":
         return result
+    # 20 independent 5 ms scoring samples per mission tick. Localization
+    # starts reporting after initialization, so trace offsets are not ticks.
+    measured = [row for row in trace if row.get("lioZ") is not None]
+    if measured:
+        indices = np.array([row["frame"] for row in measured])*20-1
+        if indices.min() < 0 or indices.max() >= len(samples):
+            raise ValueError("Missing scoring samples for height comparison")
+        z = samples[indices, 2]
+        estimate_z = np.array([row["lioZ"] for row in measured])
+        error_cm = 100*((estimate_z-estimate_z[0])-(z-z[0]))
+        result.update(heightFrames=len(z), lioRiseM=float(estimate_z[-1]-estimate_z[0]),
+                      heightRmsCm=float(np.sqrt(np.mean(error_cm**2))),
+                      heightEndErrorCm=float(error_cm[-1]))
     if task == "teach":
         if not (folder/"route.json").exists():
             result.update(phase="incomplete", reason="No saved route", contacts=None)
             return result
         route = read(folder/"route.json")
         result.update(keys=len(route["keys"]), zRangeM=np.ptp(np.array(route["samples"])[:, 3]))
+        if (folder/"grid.json").is_file():
+            result["gridKeys"] = grid_coverage(read(folder/"grid.json"), route)
         # Independent wall surface distances, for the empty room only.
         if folder.name == "flat":
             content = (folder/"fastlio.pcd").read_bytes().split(b"DATA binary\n", 1)[1]
@@ -43,6 +73,11 @@ def score(folder, task):
     if not active:
         return result
     goal = np.array(teach[0 if task == "loops" else -1]["truth"])
+    teach_samples = np.load(folder/"teach.npy").reshape(-1, 22)
+    goal_z = teach_samples[0 if task == "loops" else -1, 2]
+    result.update(endHeightErrorCm=float(100*(samples[-1, 2]-goal_z)),
+                  end3DCm=float(100*np.hypot(np.linalg.norm(truth[-1, :2]-goal[:2]),
+                                            samples[-1, 2]-goal_z)))
     if task == "loss":
         lost = [i for i, r in enumerate(trace) if r["phase"] == "blocked" and not r["localized"]]
         result["lossDetected"] = bool(lost)

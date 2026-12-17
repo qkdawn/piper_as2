@@ -76,7 +76,7 @@ class Survey:
         self.frames = []
         self.last = None
 
-    def add(self, pose, body, height):
+    def add(self, pose, body, height, *, sensor_z=0.):
         if self.last is not None:
             dx, dy, da = np.subtract(pose, self.last)
             if np.hypot(dx, dy) < .08 and abs(da) < .12:
@@ -84,7 +84,10 @@ class Survey:
         self.last = tuple(pose)
         self.frames.append(transform_points(body, pose))
         # Use actual endpoints, not bin centres, to avoid lateral range quantization.
-        points = body[(body[:, 2] > .065-height) & (body[:, 2] < .62-height)]
+        # The PCD includes the change in sensor elevation since teaching
+        # began. Apply the 2D obstacle band relative to this scan's sensor.
+        local_z = body[:, 2] - sensor_z
+        points = body[(local_z > .065-height) & (local_z < .62-height)]
         if not len(points):
             return False
         angles = np.round(np.arctan2(points[:, 1], points[:, 0])*360/np.pi).astype(int)

@@ -195,16 +195,18 @@ class FastLio:
         self.twist = speed
         self.sensor_pose = flat @ tilt
         self.body_cloud = xyz
+        sensor_z = 0.
         if getattr(self.node, "teach", None):
             self.node.teach.observe(self.last, self.sensor_pose)
+            sensor_z = self.sensor_pose[2, 3]
             # Keep full height in the registered cloud. The two-dimensional
             # projection is only for the existing Nav2 fallback.
-            level[:, 2] += self.sensor_pose[2, 3]
+            level[:, 2] += sensor_z
         converted = time.monotonic()
         self.iteration += 1
         if self.map is not None:
             if (self.map.add(self.raw_ns, self.odom, level) if (self.rtab or self.sam) else
-                    self.map.add(self.odom, level.astype(np.float32), self.mount)):
+                    self.map.add(self.odom, level.astype(np.float32), self.mount, sensor_z=sensor_z)):
                 self.publish_grid(now)
             self.correction = (0., 0., 0.)
         else:

@@ -31,6 +31,12 @@ python3 ros2_ws/score_teaching.py /tmp/demo
 
 评分需要 NumPy。平地可将 repeat 换成 interrupt、crossing、static、loops、loss（注入 ICP 拒绝并验证停车和重定位）。gate 场景先 teach 再 closed，ramp 和 stairs 先 teach 再 repeat。横穿使用移动箱体。台阶为 6 级、每级 4 cm，坡道升高 24 cm，水平长度 2.4 m。仅足端与支承上表面接触算正常支撑。凸脊共边需同时接触两个朝上的相邻面，接触法线须在两面法线构成的正锥内，撞立面和其他部位碰撞保留计数。评分中的 reportHz 来自任务状态记录，控制话题墙钟间隔另见 nav_bench 记录。
 
+## 长坡与上层平台
+
+在以上两条仿真命令中将目录和场景名的 flat 同时替换为 levels，可在本机独立测试水平长 27 m、升高 2.7 m 的连续坡道与平台转向。示教后重启，从坡底原位重新定位并复现。仅评测脚本提供此场景。上下层没有平面重叠，结果不能证明能识别重叠楼层或从上层异地启动。
+
+示教时三维点云保留相对起点的高程。二维投影按每帧雷达高度选取障碍物，避免上坡后仍只截取坡底高度范围。gridKeys 统计路线关键点在导出栅格中的自由、未知、占据及越界数量，不能代替路径净空检查。heightRmsCm 比较 FAST-LIO2 和独立物理记录相对首个配对时刻的升高量，end3DCm 比较两次行走的三维终点。评分不向控制器提供位姿。
+
 ## 地图显示
 
 网页在 map 坐标系按 0.065 m 分格，将地图点加回雷达高度后，与收到的实时三维预览点一起计算每格的 XYZ 算术平均值。体素按 [PCL VoxelGrid 的质心法](https://pointclouds.org/documentation/tutorials/voxel_grid.html)摆放，每个点权重相同，未观测区域不插值。显示转换保留原始 PCD、定位和规划数据。

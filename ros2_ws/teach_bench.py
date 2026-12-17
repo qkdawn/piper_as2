@@ -21,14 +21,23 @@ def fixture(kind):
     room = Course("T09")
     room.key = kind
     room.supports = []
-    if kind in ("ramp", "stairs"):
-        rise, run = .24, 2.4
-        if kind == "ramp":
+    if kind in ("ramp", "stairs", "levels"):
+        rise, run, width, far = .24, 2.4, 1.49, 6.5
+        if kind == "levels":
+            # A continuous grade between two landings. Recesses break up the
+            # long parallel walls. Geometry is consumed only by the simulator.
+            rise, run, width, far = 2.7, 27., 3.99, 37.
+            room.wall_height = 4.5
+            room.boxes = [(-3.1,-4.1,37.1,-4.), (-3.1,4.,37.1,4.1),
+                          (-3.1,-4.,-3.,4.), (37.,-4.,37.1,4.),
+                          (2.,3.,3.,4.), (7.,-4.,9.,-3.), (13.,2.8,14.,4.),
+                          (17.,-4.,18.,-2.9), (23.,3.,25.,4.), (29.,-4.,30.,-3.)]
+        if kind != "stairs":
             # One convex hull, so the join has no hidden box edge that can
             # strike a foot. The inclined face intersects the floor at x=1.
-            room.decks = [[(x, y, z) for y in (-1.49, 1.49) for x, z in
-                           ((0., -rise/run), (1.+run, rise), (6.5, rise),
-                            (6.5, -.2), (0., -.2))]]
+            room.decks = [[(x, y, z) for y in (-width, width) for x, z in
+                           ((0., -rise/run), (1.+run, rise), (far, rise),
+                            (far, -.2), (0., -.2))]]
         else:
             for i in range(6):
                 h = (i+1)*rise/6
@@ -38,7 +47,10 @@ def fixture(kind):
         room.boxes += [(2., -1.5, 2.5, -.8), (2., .8, 2.5, 1.8)]
     elif kind != "flat":
         raise ValueError(kind)
-    room.version = hashlib.sha256(json.dumps([room.boxes, room.supports, getattr(room, "decks", [])]).encode()).hexdigest()
+    geometry = [room.boxes, room.supports, getattr(room, "decks", [])]
+    if hasattr(room, "wall_height"):
+        geometry.append(room.wall_height)
+    room.version = hashlib.sha256(json.dumps(geometry).encode()).hexdigest()
     return room
 
 
@@ -67,6 +79,8 @@ def trial(work, kind, task):
             trace.append(dict(wall=time.monotonic(), **{k: frame.get(k) for k in
                          ("frame", "phase", "pose", "truth", "contacts", "note", "cmd", "speed",
                           "localized", "registration", "completed", "loop", "replans", "marks")}))
+            if self.lio and hasattr(self.lio, "sensor_pose"):
+                trace[-1]["lioZ"] = float(self.lio.sensor_pose[2, 3])
             if t > 1200:
                 send("exit")
             elif teach:
@@ -74,9 +88,10 @@ def trial(work, kind, task):
                     self.started = t
                 if self.started is not None and not self.saving:
                     elapsed = t-self.started
-                    if elapsed < 130:
+                    drive_ticks = 980 if kind == "levels" else 130
+                    if elapsed < drive_ticks:
                         send("drive", velocity=[.35, 0., 0.], down=False)
-                    elif kind in ("ramp", "stairs") and elapsed < 160:
+                    elif kind in ("ramp", "stairs", "levels") and elapsed < drive_ticks+30:
                         send("drive", velocity=[0., 0., .52], down=False)
                     else:
                         send("pause")

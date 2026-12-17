@@ -58,6 +58,11 @@ def scene(terrain, start=None):
         base.set("quat", f"{math.cos(yaw/2)} 0 0 {math.sin(yaw/2)}")
     ET.SubElement(world, "geom", type="plane", size="0 0 0.05", name="floor", group="5")
     for geom in ET.fromstring("<walls>" + boxes(terrain.boxes if terrain else WALLS) + "</walls>"):
+        if hasattr(terrain, "wall_height"):
+            for field in ("pos", "size"):
+                values = geom.get(field).split()
+                values[2] = str(terrain.wall_height / 2)
+                geom.set(field, " ".join(values))
         geom.set("group", "5")
         world.append(geom)
     for i, vertices in enumerate(getattr(terrain, "decks", ())):
