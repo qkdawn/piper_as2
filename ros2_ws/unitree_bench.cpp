@@ -3,6 +3,8 @@
 #include "unitree_sdk2_bridge.h"
 #include <future>
 #include <atomic>
+#include <array>
+#include <vector>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -193,6 +195,13 @@ struct Simulate {
         if (m->geom_type[g] == mjGEOM_MESH) {
             const int mesh = m->geom_dataid[g];
             const auto *v = m->mesh_vert + 3*m->mesh_vertadr[mesh];
+            // At a convex ridge MuJoCo returns a combination of the two
+            // incident normals. Only consider faces touching this contact.
+            double offset[3], localPoint[3];
+            mju_sub3(offset, c.pos, d->geom_xpos+3*g);
+            mju_mulMatTVec3(localPoint, r, offset);
+            struct Face { const int *indices; std::array<double,3> n; };
+            std::vector<Face> tops;
             for (int j=0; j<m->mesh_facenum[mesh]; ++j) {
                 const auto *f = m->mesh_face + 3*(m->mesh_faceadr[mesh]+j);
                 double u[3], w[3], local[3], normal[3];
@@ -203,8 +212,32 @@ struct Simulate {
                 mju_cross(local, u, w);
                 mju_normalize3(local);
                 mju_mulMatVec3(normal, r, local);
-                if (normal[2] > 0 && (a ? -1 : 1)*mju_dot3(c.frame, normal) > .999)
-                    return true;
+                if (normal[2] <= 1e-6) continue; // Exclude vertical sides, including mesh roundoff.
+                const double b = (a ? -1 : 1)*mju_dot3(c.frame, normal);
+                if (b > .999) return true;
+                // Contact position bisects the two surface points.
+                double delta[3];
+                for (int k=0; k<3; ++k) delta[k] = localPoint[k]-v[3*f[0]+k];
+                if (std::abs(mju_dot3(local, delta)) > .5*std::abs(c.dist)+1e-6) continue;
+                for (const auto &face : tops) {
+                    int shared = 0;
+                    for (int k=0; k<3; ++k)
+                        shared += std::find(f, f+3, face.indices[k]) != f+3;
+                    if (shared != 2) continue;
+                    // Require the contact normal to be inside the positive
+                    // cone, not merely close to the average of two normals.
+                    const double *n = face.n.data();
+                    double cosine = mju_dot3(n, normal);
+                    double h = (a ? -1 : 1)*mju_dot3(c.frame, n);
+                    double left = h-b*cosine, right = b-h*cosine;
+                    if (left <= 0 || right <= 0) continue;
+                    double blend[3];
+                    for (int k=0; k<3; ++k) blend[k] = left*n[k]+right*normal[k];
+                    if (mju_normalize3(blend) > 1e-12 &&
+                        (a ? -1 : 1)*mju_dot3(c.frame, blend) > .999)
+                        return true;
+                }
+                tops.push_back({f, {normal[0],normal[1],normal[2]}});
             }
             return false;
         }

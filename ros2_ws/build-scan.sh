@@ -12,10 +12,25 @@ mkdir -p "$s"
 git -C "$repo" archive "$rev" src/planner NOTICE LICENSE | tar -xC "$s"
 cd "$s/src/planner"
 cp plan_manage/config/{controllers,planner}.yaml "$s"
+# At 0.5 m/s, renew the local spline after 1 s of travel with a 3 s
+# lookahead. The optimizer declines segments shorter than 0.2 m. Let
+# the existing controller finish them without spawning failed replans.
+sed -i '
+  s/planning_horizon: 7\.5/planning_horizon: 1.5/
+  s/fsm\.thresh_replan: 1\.0/fsm.thresh_replan: 0.5/
+  s/fsm\.thresh_no_replan: 0\.1/fsm.thresh_no_replan: 0.2/
+' "$s/planner.yaml"
 cmake -G Ninja -S scan_planner_msgs -B "$s/messages" -DCMAKE_INSTALL_PREFIX="$s/install" -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON -DBUILD_TESTING=OFF -DPython3_EXECUTABLE="$p/bin/python" "$@"
 cmake --build "$s/messages" --target install -j2
 sed -Ei 's@(<(cv_bridge|message_filters|tf2_ros)/[^>]+)\.h>@\1.hpp>@g' plan_env/include/plan_env/grid_map.h
 sed -i 's/rmw_qos_profile_sensor_data/rclcpp::SensorDataQoS()/g' plan_env/src/grid_map.cpp
+# In REFERENCE_PATH mode the upstream refresh discards all intermediate
+# waypoints. Keep the guide, and advance its cursor even on the last leg so
+# a subsequent replan cannot turn back towards a stale progress sample.
+# Use one extra footprint diameter of the guide when its near section is
+# occupied. Keep SCAN's own target, spline and collision checks in force.
+sed -i 's/\r$//' plan_manage/src/scan_replan_fsm.cpp
+patch -p1 --batch --fuzz=0 < "$ws/scan-reference.patch"
 inc=(-I"$ws/fastlio" -I"$pcl/include/pcl-1.14" -I"$pcl/include/eigen3" -I"$pcl/include" -I"$p/include/opencv5" -I"$p/include" -I"$s/install/include/scan_planner_msgs")
 for d in */include "$p"/include/*; do
     if [[ "$d" == */include || -d "$d/${d##*/}" ]]; then inc+=(-I"$d"); fi

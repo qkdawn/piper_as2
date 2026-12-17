@@ -14,7 +14,8 @@
 
 - 仿真继续使用 Unitree MuJoCo C++ PhysicsLoop、SDK2、HG 力矩接口和现有 AS2 行走策略。前端使用 FAST-LIO2 同步的去畸变点云和位姿。建图、点云定位与运动控制不读取评分真值。网页模型姿态和离线评分单独读取仿真状态。
 - 示教记录 map 坐标系下的时间、XYZ、横滚、俯仰和航向。路点以 0.25 m 或 0.35 rad 提取，手动巡检点和终点始终保留。route.json 中 map 字段绑定地图摘要。与三维 PCD、导航栅格共同保存。
-- [SCAN-Planner](https://github.com/wuyi2121/SCAN-Planner) 使用 ros2-community 分支，提交 d0b921c9b05a6d291d144d60882b2e0e88d2c0e0。构建脚本 `ros2_ws/build-scan.sh` 从本地 .cache/scan-planner 仓库提取源码，需要 Lyrical 环境、C++20、CMake、Ninja 和 PCL 1.14。使用上游三维栅格、B 样条优化和闭环控制器，网页轨迹使用上游 optimal_list 采样。控制命令通过原速度平滑与碰撞监控。
+- [SCAN-Planner](https://github.com/wuyi2121/SCAN-Planner) 使用 ros2-community 分支，提交 d0b921c9b05a6d291d144d60882b2e0e88d2c0e0。构建脚本 `ros2_ws/build-scan.sh` 从本地 .cache/scan-planner 仓库提取源码，需要 Lyrical 环境、C++20、CMake、Ninja、patch 和 PCL 1.14。使用上游三维栅格、B 样条优化和闭环控制器，网页轨迹使用上游 optimal_list 采样。控制命令通过原速度平滑与碰撞监控。
+- `ros2_ws/scan-reference.patch` 保留参考路径模式的全局曲线，末段继续更新进度。局部规划沿参考曲线前看 1.5 m，行进 0.5 m 后重规划。若前方参考段进入 SCAN 已膨胀的障碍区域，前视距离增加一个安全包络直径，让优化器有空间寻找绕行轨迹。目标占据检查、轨迹碰撞检查与独立碰撞监控仍启用。距终点 0.2 m 内沿已有轨迹收尾，对应上游优化器的最短新规划距离，到站精度单独判定。
 - 示教路径分站送入 SCAN。普通点选目标仍用 Nav2 生成全局引导路径。选择 Nav2 备用模式时，示教路线转成二维巡检点并先预览，不能还原三维跟踪和自定义停留时长。Nav2 服务仍占用内存。
 - 定位沿用已有点云定位和水平 map 校正。首次位姿关联、完整跨层重定位与楼梯步态能力需要分别验证。上游控制器在水平面发送全向速度和转向指令，不直接控制足端。记录高度不等于能上楼。
 
@@ -28,9 +29,10 @@ bash ros2_ws/run-unitree.sh --teach-trial /tmp/demo/flat flat repeat
 python3 ros2_ws/score_teaching.py /tmp/demo
 ```
 
-评分需要 NumPy。平地可将 repeat 换成 interrupt、crossing、static、loops。gate 场景先 teach 再 closed，ramp 和 stairs 先 teach 再 repeat。横穿使用移动箱体。台阶为 6 级、每级 4 cm，坡道升高 24 cm，水平长度 2.4 m。仅足端与支承上表面接触算正常支撑，撞立面和其他部位碰撞保留计数。评分中的 reportHz 来自任务状态记录，控制话题墙钟间隔另见 nav_bench 记录。
+评分需要 NumPy。平地可将 repeat 换成 interrupt、crossing、static、loops、loss（注入 ICP 拒绝并验证停车和重定位）。gate 场景先 teach 再 closed，ramp 和 stairs 先 teach 再 repeat。横穿使用移动箱体。台阶为 6 级、每级 4 cm，坡道升高 24 cm，水平长度 2.4 m。仅足端与支承上表面接触算正常支撑。凸脊共边需同时接触两个朝上的相邻面，接触法线须在两面法线构成的正锥内，撞立面和其他部位碰撞保留计数。评分中的 reportHz 来自任务状态记录，控制话题墙钟间隔另见 nav_bench 记录。
+
 ## 地图显示
 
-网页显示网格在 map 坐标系固定，步长 0.065 m。先加回地图记录的雷达高度，再将各坐标向下取整到所属格，按 (索引 + 0.5) × 步长放置立方体。实时观测和保存地图采用相同格心，同格重复采样只显示一次。未观测区域不插值。此转换仅作用于渲染副本，PCD、定位匹配、SCAN 局部占据体素和导航栅格各自保持原始精度。
+网页在 map 坐标系按 0.065 m 分格，将地图点加回雷达高度后，与收到的实时三维预览点一起计算每格的 XYZ 算术平均值。体素按 [PCL VoxelGrid 的质心法](https://pointclouds.org/documentation/tutorials/voxel_grid.html)摆放，每个点权重相同，未观测区域不插值。显示转换保留原始 PCD、定位和规划数据。
 
-该做法与 [SCAN GridMap::indexToPos](https://github.com/wuyi2121/SCAN-Planner/blob/d0b921c9b05a6d291d144d60882b2e0e88d2c0e0/src/planner/plan_env/include/plan_env/grid_map.h#L423-L429) 和 [Open3D VoxelGrid](https://www.open3d.org/docs/release/python_api/open3d.geometry.VoxelGrid.html) 一致。若需要核查原始表面形状，优先查看原始点云。[PCL 的体素降采样](https://pointclouds.org/documentation/tutorials/voxel_grid.html)使用格内质心，适合减少点数并保留表面形状。
+巡检页显示当前 ICP 匹配分。悬停可查看上次全局搜索中最佳位置与其他位置的最高得分。分数衡量几何匹配程度，不代表位置正确的概率。对称环境中不同位置可能同分。
