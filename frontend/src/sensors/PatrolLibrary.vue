@@ -1,4 +1,5 @@
 <script setup>
+import NearbyStops from '../components/NearbyStops.vue'
 import NavigationDiagnostics from '../components/NavigationDiagnostics.vue'
 import {computed,inject,ref,shallowRef,watch} from 'vue'
 import {sensorRequest,SvgIcon} from '../workspace.js'
@@ -85,8 +86,9 @@ watch([()=>item.id,()=>map.value?.id],async ([,id],_,onCleanup)=>{
       <template v-if="trace">
         <div class="outcome">
           <strong>{{states[item.status]}}</strong>
-          <span>到达 {{item.completed}} / {{item.total}} 站</span>
+          <span>已完成 {{item.completed}} / {{item.total}} 站</span>
         </div>
+        <NearbyStops :stops="item.nearby"/>
         <dl>
           <dt>执行环境</dt><dd>{{mode}}</dd>
           <dt>用时</dt><dd>{{metric(item.duration,'s',1)}}</dd>

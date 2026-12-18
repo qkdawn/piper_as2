@@ -17,6 +17,22 @@ sys.path.insert(0, str(ROOT / "web"))
 from runtime_config import DDS_PYTHON
 
 
+class NearbyResults(unittest.TestCase):
+    def test_round_trip_nearby_stops(self):
+        import resource_store
+        from sensors import patrol_store
+        binding = dict(kind="scene", id="arena", name="室内", version="a"*64, frame="map")
+        stops = [dict(loop=i, station=2, goal=[2, 0], actual=[1.95, 0], distance=.05, reason="目标附近可达")
+                 for i in (1, 2)]
+        data = dict(binding=binding, name="巡检", status="completed", environment="sim",
+                    completed=4, total=4, track=[[0, 0]], nearby=stops)
+        with TemporaryDirectory() as folder, patch.object(resource_store, "HOME", Path(folder)):
+            command = patrol_store.Append.model_validate_json(json.dumps(dict(op="result", item=data)))
+            key = patrol_store.apply(command)["id"]
+            self.assertEqual(patrol_store.read(key)["nearby"], stops)
+            self.assertEqual(patrol_store.read()["results"][0]["nearby"], stops)
+
+
 @unittest.skipUnless(DDS_PYTHON.is_file() and (ROOT / ".cache/sdk2py").is_dir(), "Requires DDS runtime")
 class PatrolStore(LoopbackCase):
     def test_persist_reuse_and_guard_map(self):

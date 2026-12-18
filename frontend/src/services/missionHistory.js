@@ -71,7 +71,7 @@ export function missionHistory(save, report) {
       }
     }
     save({...entry,status,duration:Math.max(0,duration),message:message.slice(0,160)})
-      .then(saved=>report({id:saved.id,status,completed:entry.completed,total:entry.total,travel:entry.travel}))
+      .then(saved=>report({id:saved.id,status,nearby:entry.nearby,completed:entry.completed,total:entry.total,travel:entry.travel}))
       .catch(e=>report({error:'未能保存任务结果 · '+e.message}))
   }
   return {
@@ -93,11 +93,13 @@ export function missionHistory(save, report) {
       if(frame.mapId!==task.binding.version||frame.mapFrame!==task.binding.frame){
         return finish('interrupted','地图版本或坐标系改变')
       }
+      // ROS publishes the cumulative list for the current task, including prior loops.
+      if(frame.nearby?.length)task.nearby=frame.nearby.map(stop=>({...stop,goal:[...stop.goal],actual:[...stop.actual]}))
       if(frame.phase!=='localizing')sample(frame,recordingId)
       task.completed=Math.min(task.total,Math.max(task.completed,frame.completed||0))
       if(frame.phase==='arrived'){
         task.completed=task.total
-        finish('arrived')
+        finish(task.nearby?.length?'completed':'arrived')
       }else if(frame.phase==='blocked')finish('blocked',frame.note||'目标未通过')
       else if(frame.phase==='ready'&&!frame.goal)finish('cancelled')
     },

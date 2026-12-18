@@ -231,7 +231,7 @@ const manage=()=>bench.open(bench.links.replay.replace('#library','#patrol/'+(pr
     <div v-if="executing&&!manual" class="navExecution">
       <div class="navSummary">
         <b>{{teaching||routeMatch?.name||route?.name||(patrol?'多点巡检':'单点导航')}}</b>
-        <span v-if="patrol">已到达 {{progress||0}} / {{total}} 站</span>
+        <span v-if="patrol">已完成 {{progress||0}} / {{total}} 站</span>
       </div>
       <progress v-if="patrol" :max="total||1" :value="progress||0" aria-label="任务进度"></progress>
       <slot name="execution"/>

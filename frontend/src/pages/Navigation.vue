@@ -1,4 +1,5 @@
 <script setup>
+import NearbyStops from '../components/NearbyStops.vue'
 import NavigationDiagnostics from '../components/NavigationDiagnostics.vue'
 import NavigationMap from '../components/NavigationMap.vue'
 import MapViewTools from '../components/MapViewTools.vue'
@@ -333,7 +334,8 @@ const overview=computed(()=>!!ui.heights&&!current.value.active&&(!current.value
 const phaseLabel=computed(()=>{
   const phase=current.value.phase
   if(navigation.value&&!playback.replaying&&stale.value&&phase==='preview')return '待开始'
-  return (playback.replaying?'回放 · ':'')+(phases[phase]||'—')
+  const label=phase==='arrived'&&current.value.nearby?.length?'含就近停靠':phases[phase]
+  return (playback.replaying?'回放 · ':'')+(label||'—')
 })
 const patrol=computed(()=>playback.replaying?!!current.value.waypoints?.length:ui.patrol)
 const stops=computed(()=>{
@@ -410,7 +412,10 @@ async function send(op,params={}){
     if(ticket!==generation)return false
     if(op==='go'||(op==='resume'&&!autoSurvey.value)){
       result.record=null
-      history.begin(live.value,taskBinding,ui.patrol?ui.route:null,total.value,sourceRecording())
+      // The direct-start receipt may still carry the previous task's final frame.
+      const initial=op==='go'&&('x' in params||params.waypoints)
+        ?{...live.value,completed:0,path:[],waypoints:params.waypoints}:live.value
+      history.begin(initial,taskBinding,ui.patrol?ui.route:null,total.value,sourceRecording())
     }
     if(op==='cancel')history.finish('cancelled')
     if(op==='shutdown')history.finish('interrupted','已结束仿真')
@@ -1212,7 +1217,7 @@ function joints(s){
               <span v-if="!patrol" id="target">{{xy(playback.replaying&&goal?goal:ui.selected)}}</span>
               <span v-else-if="stops.length===1">再添加至少 1 站</span>
               <span v-else-if="current.phase!=='arrived'&&activeStop>=0">目标站 {{activeStop+1}}</span>
-              <span v-else-if="stops.length" title="坐标 X、Y，单位米">每站停留 0.25 s</span>
+              <span v-else-if="stops.length" title="坐标 X、Y，单位米">按顺序逐站导航</span>
               <span v-if="patrol && current.route_ids?.length" id="routeIds" :title="current.route_ids.join(' → ')">路网引导 · {{current.route_ids.length}} 节点</span>
               <span v-if="length&&current.phase!=='arrived'" id="distance">规划 {{n(length)}} m</span>
             </div>
@@ -1252,11 +1257,12 @@ function joints(s){
               <button id="go" :data-pause="running" :disabled="goLocked" @click="go" v-text="goLabel" :class="{primary:!goLocked}"></button>
               <button id="cancel" :hidden="playback.replaying||!session.pending&&(!live.active||!live.goal||live.phase==='arrived')" :disabled="lock||!!control.waiting" @click="cancel" title="取消任务">取消</button>
             </div>
+          <NearbyStops :stops="result.record?.nearby||live.nearby"/>
           <div class="taskResult" v-if="result.record" role="status">
             <span v-if="result.record.error">{{result.record.error}}</span>
             <template v-else>
               <span>
-                {{result.record.status==='arrived'?'已完成':result.record.status==='cancelled'?'已取消':'任务中止'}}
+                {{result.record.status==='completed'?'已完成 · 含就近停靠':result.record.status==='arrived'?'已完成':result.record.status==='cancelled'?'已取消':'任务中止'}}
                 · {{result.record.completed}} / {{result.record.total}} 站
                 <template v-if="Number.isFinite(result.record.travel)"> · 实际 {{n(result.record.travel)}} m</template>
               </span>

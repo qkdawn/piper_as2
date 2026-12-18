@@ -51,7 +51,7 @@ export function details(r){
   if(r.type==='point')Object.assign(extra,{'X / Y':r.x.toFixed(2)+' / '+r.y.toFixed(2)+' m',朝向:r.yaw==null?'自动':r.yaw+'°'})
   if(r.type==='route')Object.assign(extra,{巡检路线:r.stops.length+' 站 · '+r.loops+' 圈'})
   if(r.type==='activity'||r.type==='result')Object.assign(extra,{
-    状态:states[r.status]||r.status,进度:r.total!=null?r.completed+' / '+r.total+' 站':undefined,用时:metric(r.seconds,' s'),
+    状态:states[r.status]||r.status,就近停靠:r.nearby?.length?r.nearby.length+' 次':undefined,进度:r.total!=null?r.completed+' / '+r.total+' 站':undefined,用时:metric(r.seconds,' s'),
     行程:metric(r.travel,' m'),峰值速度:metric(r.speedMax,' m/s'),最大定位标准差:metric(r.uncertaintyMax,' m',3),
     接触计数:metric(r.contacts),轨迹采样:r.samples??r.track?.length,帧数:r.frames,点数:r.points,异常:r.message||undefined})
   const values={类型:f.类型,场景:f.场景,来源:sourceLabel(r),来源依据:r.originNote,创建时间:f.创建时间,

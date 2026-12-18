@@ -60,7 +60,17 @@ class Route(Model):
     loops: int = Field(ge=1, le=8)
 
 
+class NearbyStop(Model):
+    station: int = Field(ge=1, le=16)
+    loop: int = Field(ge=1, le=8)
+    goal: tuple[Coord, Coord]
+    actual: tuple[Coord, Coord]
+    distance: Magnitude
+    reason: str
+
+
 class Result(Model):
+    nearby: list[NearbyStop] | None = Field(default=None, max_length=128)
     name: Name
     binding: Binding
     routeId: Key | None = None

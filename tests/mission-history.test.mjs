@@ -87,3 +87,27 @@ test('overlapping command windows preserve stopped samples and flag gaps',()=>{
   assert.equal(results[0].truncated,true)
   assert.equal(results[0].evaluation.controlHz,null)
 })
+
+test('nearby stops keep the original poses, loop and outcome across resume',()=>{
+  const {mission,results}=setup()
+  const a={loop:1,station:2,goal:[2,0],actual:[1.96,0],distance:.04,reason:'目标附近可达'}
+  const b={...a,loop:2,actual:[2.03,0]}
+  const paused={...seed,phase:'paused',completed:2,nearby:[a]}
+  mission.observe(paused)
+  mission.begin(paused,binding,null,4)
+  mission.observe({...seed,phase:'arrived',completed:4,nearby:[a,b]})
+  assert.equal(results.length,1)
+  assert.equal(results[0].status,'completed')
+  assert.deepEqual(results[0].nearby,[a,b])
+  a.goal[0]=9
+  assert.deepEqual(results[0].nearby[0].goal,[2,0])
+})
+
+test('a later failure keeps the nearby stop without claiming task completion',()=>{
+  const {mission,results}=setup()
+  const stop={loop:1,station:1,goal:[1,0],actual:[.95,0],distance:.05,reason:'附近停靠'}
+  mission.observe({...seed,phase:'running',completed:1,nearby:[stop]})
+  mission.observe({...seed,phase:'blocked',completed:1})
+  assert.equal(results[0].status,'blocked')
+  assert.deepEqual(results[0].nearby,[stop])
+})
