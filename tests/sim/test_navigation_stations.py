@@ -86,6 +86,13 @@ class Stations(unittest.TestCase):
         self.dispatch()
         self.arrive([1., 0., .2], 206)
         self.assertIn("206", n.note)
+        self.assertIn("目标被占用", n.note)
+        for code, reason in [(205, "起点被占用"), (208, "未找到可通行路径"), (9001, "test")]:
+            n.process(dict(op="resume"))
+            self.dispatch()
+            self.arrive([.93, 0., .2], code)
+            self.assertIn(reason, n.note)
+            self.assertFalse(n.nearby)
         self.assertEqual(n.phase, "blocked")
 
     def test_nearby_stop_keeps_original_and_never_applies_to_explicit_yaw(self):

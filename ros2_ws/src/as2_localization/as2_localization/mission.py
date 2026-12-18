@@ -30,7 +30,7 @@ from .levels import Levels
 from .runtime import LYRICAL, isolated_ros, services
 from .tracking import configure
 
-from .patrol import Navigator
+from .patrol import Navigator, action_failure
 from .lio_map import TAG, PCD
 
 ZERO = (0., 0., 0.)
@@ -536,7 +536,7 @@ class Mission(Trial):
         station = f"第 {self.completed+1} 站"
         result = response.result
         if response.status != 4 or result.error_code:
-            self.stop("blocked", f"{station}导航失败（状态 {response.status}，错误 {result.error_code}）{result.error_msg}")
+            self.stop("blocked", action_failure(response, f"{station}导航失败"))
             return
         # A route segment or Smac tolerance endpoint may differ from the requested stop.
         position = self.position()

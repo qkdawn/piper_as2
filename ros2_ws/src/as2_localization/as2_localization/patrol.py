@@ -29,13 +29,28 @@ def wait_for(future):
     return future.result()
 
 
+def action_failure(response, message):
+    result = response.result
+    plan = ComputePathToPose.Result
+    reason = {
+        plan.START_OCCUPIED: "起点被占用，当前机身轮廓与代价图冲突",
+        plan.GOAL_OCCUPIED: "目标被占用，规划器未找到可接受的目标位姿",
+        plan.NO_VALID_PATH: "规划器未找到可通行路径",
+        plan.START_OUTSIDE_MAP: "起点超出规划地图",
+        plan.GOAL_OUTSIDE_MAP: "目标超出规划地图",
+        plan.TIMEOUT: "规划超时",
+        plan.TF_ERROR: "规划坐标变换失败",
+    }.get(result.error_code, result.error_msg)
+    return f"{message}（状态 {response.status}，错误 {result.error_code}）{reason}"
+
+
 def compute(client, request, message):
     handle = yield from wait_for(client.send_goal_async(request))
     if not handle.accepted:
         raise ValueError(message)
     response = yield from wait_for(handle.get_result_async())
     if response.status != 4 or response.result.error_code:
-        raise ValueError(message)
+        raise ValueError(action_failure(response, message))
     return response.result
 
 
