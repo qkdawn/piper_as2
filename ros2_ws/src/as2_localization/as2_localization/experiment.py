@@ -70,7 +70,6 @@ class Trial(Node):
         self.grid = self.pose = self.sent = self.result = None
         self.map_count = 0
         self.pose_count = 0
-        self.last_scan = None
         if mode != "unmapped":
             qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
             self.create_subscription(OccupancyGrid, "/map", self.map_update, qos)
@@ -87,10 +86,9 @@ class Trial(Node):
         self.tf.sendTransform(t)
         if msg is not None:
             self.odom_pub.publish(msg)
-        laser = laser_message(stamp, scan, .1)
-        if self.last_scan is not None:
-            self.scan_pub.publish(self.last_scan)
-        self.last_scan = laser
+        # FAST-LIO already deskewed this scan at the pose timestamp.
+        # Publish after TF and odometry without holding it for another tick.
+        self.scan_pub.publish(laser_message(stamp, scan, .1))
 
     def path(self, stamp):
         if self.sent is None:

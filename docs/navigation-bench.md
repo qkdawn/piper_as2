@@ -136,3 +136,9 @@ Route Server 的引导线通过 ROS 重映射发布到 /route_plan，/plan 只�
 ### 路径换向诊断
 
 网页 Unitree CMU 仿真可单独传入 WSL 环境变量 `AS2_SIM_PATH_INVERSION=1`，让默认的 Nav2 FeasiblePathHandler 启用 enforce_path_inversion。其余参数沿用上游值，不改变 MPPI 与终点验收。此实验默认关闭。对比 /plan 和 /transformed_global_plan 时，应分别在各自坐标系内计算弧长，确认连续控制周期之间未发布新规划。局部路径点数的下降也可能来自正常推进。结合机身位移、剩余弧长变化和原路径最近点索引判读。Nav2 1.5.2 以连续平移向量点积为负识别换向，不能覆盖所有弯道。见 [Nav2 路径约束](https://github.com/ros-navigation/navigation2/blob/1.5.2/nav2_util/src/path_utils.cpp)。
+
+### 仿真激光时序
+
+Trial.publish 发布本次 FAST-LIO 去畸变帧时，按 TF、可用的里程计、同戳 /scan 的顺序调用发布接口。首帧也发布扫描。此顺序仅描述发送端，不保证 DDS 跨话题回调顺序。独立碰撞监控使用 /scan，CMU 后台处理的三维障碍层另行计时。tests/sim/test_navigation_stations.py 使用时间戳和内容不同的两帧验证，防止缓存旧数据后仅改时间戳。
+
+固定箱网页对照各一次。在运行阶段按仿真步配对 FAST-LIO 最新时间与本地 /scan 订阅时间戳，改前 673 个样本相差 100 ms，改后 877 个样本相差 0 ms。该值不含传感器采集与计算延迟。两次均到达两个普通站，指定朝向返航均未通过。未据此改变控制器或到站判据。

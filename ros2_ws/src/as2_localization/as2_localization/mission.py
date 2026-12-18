@@ -351,7 +351,7 @@ class Mission(Trial):
             self.lio.recovery = None
         self.lio.correction = None
         self.lio.global_fit = self.lio.alternate_tf = None
-        self.pose = self.tf_pose = self.last_scan = None
+        self.pose = self.tf_pose = None
         self.path_xy = []
         self.reseed_at = self.iteration
         self.startup_deadline = time.monotonic()+15

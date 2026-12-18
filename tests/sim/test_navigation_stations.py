@@ -18,6 +18,25 @@ from as2_localization.mission import Mission
 from as2_localization.patrol import Navigator
 
 
+class SensorTiming(unittest.TestCase):
+    def test_publish_current_scan_after_matching_tf_and_odometry(self):
+        from rclpy.time import Time
+        events = []
+        node = SimpleNamespace(
+            tf=SimpleNamespace(sendTransform=lambda t: events.append(("tf", t))),
+            odom_pub=SimpleNamespace(publish=lambda m: events.append(("odom", m))),
+            scan_pub=SimpleNamespace(publish=lambda m: events.append(("scan", m))))
+        for i in (1, 2):
+            stamp = Time(nanoseconds=i * 100_000_000).to_msg()
+            frame = (np.eye(4), np.zeros(3), {"ranges": np.full(3, float(i))})
+            Mission.publish(node, frame, stamp)
+            self.assertEqual([name for name, _ in events], ["tf", "odom", "scan"])
+            for _, msg in events:
+                self.assertEqual(msg.header.stamp, stamp)
+            self.assertEqual(list(events[-1][1].ranges), [float(i)] * 3)
+            events.clear()
+
+
 class RouteStatus(unittest.TestCase):
     def test_first_feedback_is_not_a_route_change(self):
         tracker = Navigator.__new__(Navigator)
