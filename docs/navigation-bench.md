@@ -123,3 +123,12 @@ foreach ($size in '0.05','0.02') {
 修正里程计后，种子 2026 的 C-3mwyn88o、C-62gz8oo7 合计 23 项，含两次最窄通道、五组矿井双站。22 次到站，T14 未移动且按预期拒绝，物理接触为零。前一批窄道有两条频率警告，未采集计算时间。后一批逐项对照日志，13 项有控制调用，T14 没有样本。合并 1399 个调用的 P50、P95、P99 为 0.349、1.758、2.418 ms，最大值 8.791 ms，未见计算超周期或服务器频率警告。未证明窄道必然通过或此分辨率全局最优。
 
 C-c01v5geu 与其恢复批次 C-cmzcfy75 的地图和规范化配置摘要一致。T02 分别行驶 1.82、1.88 m，说明固定配置不保证轨迹逐帧相同。
+
+
+### 指定朝向的 Rotation Shim 对照
+
+仅适用于网页 Unitree C++ 隔离进程的 CMU 实验。实验默认关闭。通过 WSL 的 `env AS2_SIM_ROTATION_SHIM=<独立安装前缀> bash ros2_ws/run-unitree.sh mission --cmu` 传入插件前缀。测试夹具在原网页启动命令的 bash 前插入 env 和变量，保留原来的工作目录及所有参数。插件搜索路径仅追加到 controller_server 子进程。普通站点使用 FollowPath 和 PositionGoalChecker，指定朝向站点使用 HeadingShim 和 SimpleGoalChecker。HeadingShim 内的 primary_controller 完整复制 FollowPath，转速和加速度分别沿用 1.4 rad/s、2.5 rad/s²。可单独加 `AS2_SIM_SHIM_PATH_YAW=1` 对照使用基元朝向。两种设置均保留上游的路径初始朝向修正，所以它也可能在途中接管。
+
+复现实验使用与现有 Lyrical 前缀配套的 RoboStack Linux x86_64 包 `ros2-nav2-rotation-shim-controller-1.5.2-np2py314h53a0733_30.conda`，SHA-256 为 `89d163d5e9ffa7dca77f7e500df23c4fbdf88a480f24c9d785946ab5e9effd1c`。独立前缀包括 lib 与 share/ament_index，未覆盖基础环境。上游代码见 [Rotation Shim](https://github.com/ros-navigation/navigation2/blob/1.5.2/nav2_rotation_shim_controller/src/nav2_rotation_shim_controller.cpp)。
+
+Route Server 的引导线通过 ROS 重映射发布到 /route_plan，/plan 只用于规划器的可行路径。路网线不参与就近停靠末点校验。返航验收仍检查原目标位置及航向。

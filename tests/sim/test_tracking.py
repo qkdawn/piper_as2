@@ -103,11 +103,12 @@ class Tracking(unittest.TestCase):
                 self.assertEqual(safety["FootprintApproach"]["action_type"], "approach")
                 for key in ("points", "min_points"):
                     self.assertEqual(safety["CheckBase"][key], safety["FootprintApproach"][key])
+                self.assertIn(("nav2_route", "route_server", "-r", "plan:=route_plan"), services)
                 routes = live["route_server"]["ros__parameters"]
                 self.assertIn("CostmapScorer", routes["edge_cost_functions"])
                 self.assertTrue(routes["CollisionMonitor"]["reroute_on_collision"])
                 source.write_text(
-                    '<root><PipelineSequence><PlannerSelector/><FollowPath/><ReactiveSequence><ValidatePath/></ReactiveSequence>'
+                    '<root><PipelineSequence><ControllerSelector/><PlannerSelector/><FollowPath/><ReactiveSequence><ValidatePath/></ReactiveSequence>'
                     '<Sequence><ComputeRoute/><ExtractRouteNodesAsGoals/>'
                     '<AppendGoalPoseToGoals goal_pose="{goal}"/></Sequence>'
                     '<RecoveryNode name="ComputePathToPose"><Sequence>'
@@ -122,6 +123,21 @@ class Tracking(unittest.TestCase):
                 self.assertIsNone(trial.find(".//ClearEntireCostmap"))
                 self.assertEqual(trial.find(".//IfThenElse/Sequence/ComputePathToPose").get("goal"), "{goal}")
                 self.assertEqual(trial.find(".//GetNextFewGoals").get("input_goals"), "{station_goals}")
+                server = live["controller_server"]["ros__parameters"]
+                self.assertEqual(server["controller_plugins"], ["FollowPath"])
+                baseline = deepcopy(server["FollowPath"])
+                with patch.dict("os.environ", AS2_SIM_ROTATION_SHIM="/test/overlay"):
+                    configure_navigation(live, work, network)
+                shim = server["HeadingShim"]
+                self.assertTrue(shim["rotate_to_goal_heading"])
+                self.assertEqual(shim["primary_controller"], baseline)
+                self.assertEqual(server["FollowPath"], baseline)
+                self.assertEqual(shim["rotate_to_heading_angular_vel"], baseline["wz_max"])
+                self.assertEqual(shim["max_angular_accel"], baseline["az_max"])
+                for xml, expected in [(work/"routing.xml", "HeadingShim"),
+                                      (free_heading_tree(work, network), "FollowPath")]:
+                    selector = ET.parse(xml).find(".//ControllerSelector")
+                    self.assertEqual(selector.get("default_controller"), expected)
             pilot = deepcopy(params)
             unitree_geometry.configure(pilot)
             for key in ("global_costmap", "local_costmap"):

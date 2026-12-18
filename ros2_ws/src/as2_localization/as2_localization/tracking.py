@@ -126,7 +126,11 @@ def configure_lyrical(programs, params):
                       CollisionMonitor=dict(plugin="nav2_route::CollisionMonitor", reroute_on_collision=True))
     # Only the monitor publishes the final velocity consumed by the synthetic plant.
     for i, (package, name) in enumerate(programs):
-        if name in ("controller_server", "behavior_server", "velocity_smoother"):
+        if name == "route_server":
+            # PathConverter also publishes "plan". Keep the raw network
+            # polyline out of the Smac preview and station endpoint check.
+            programs[i] = (package, name, "-r", "plan:=route_plan")
+        elif name in ("controller_server", "behavior_server", "velocity_smoother"):
             programs[i] = (package, name, "-r", "cmd_vel:=cmd_vel_nav")
 
 

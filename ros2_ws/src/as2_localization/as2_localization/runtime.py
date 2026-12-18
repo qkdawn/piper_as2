@@ -140,6 +140,19 @@ def configure_navigation(config, work, network):
     server["position_checker"] = dict(plugin="nav2_controller::PositionGoalChecker",
                                       xy_goal_tolerance=xy, stateful=False)
     server["goal_checker_plugins"] = ["goal_checker", "position_checker"]
+    from . import sim_terrain
+    shim = os.getenv("AS2_SIM_ROTATION_SHIM") if sim_terrain.adapter() else None
+    if shim:
+        # Lyrical scopes all MPPI parameters under primary_controller.
+        # Keep ordinary stops on MPPI, including their free final heading.
+        from copy import deepcopy
+        primary = deepcopy(server["FollowPath"])
+        server["controller_plugins"].append("HeadingShim")
+        server["HeadingShim"] = dict(
+            plugin="nav2_rotation_shim_controller::RotationShimController",
+            primary_controller=primary, rotate_to_goal_heading=True,
+            use_path_orientations=os.getenv("AS2_SIM_SHIM_PATH_YAW") == "1",
+            rotate_to_heading_angular_vel=primary["wz_max"], max_angular_accel=primary["az_max"])
     tree = direct
     if network:
         tree = ET.parse(share / "navigate_w_routing_global_planning_and_control_w_recovery.xml")
@@ -247,6 +260,9 @@ def configure_navigation(config, work, network):
     for path, planner, checker in [(standard, "GridBased", "goal_checker"),
                                    (free_heading_tree(work, network), "FreeHeading", "position_checker")]:
         tree.find(".//PlannerSelector").set("default_planner", planner)
+        if shim:
+            controller = "HeadingShim" if checker == "goal_checker" else "FollowPath"
+            tree.find(".//ControllerSelector").set("default_controller", controller)
         # Lyrical's stock FollowPath omits goal_checker_id. With two checkers
         # the server cannot infer which one to use from an empty ID.
         selector = tree.find(".//GoalCheckerSelector")
@@ -288,6 +304,11 @@ def _processes(node, work, configure):
             target = logs/(exe+".log")
             with target.open("w") as log:
                 env = controller_env if exe == "controller_server" else None
+                if exe == "controller_server" and "HeadingShim" in config[exe]["ros__parameters"]:
+                    env = dict(env or os.environ)
+                    overlay = os.environ["AS2_SIM_ROTATION_SHIM"]
+                    env["AMENT_PREFIX_PATH"] = overlay + ":" + env["AMENT_PREFIX_PATH"]
+                    env["LD_LIBRARY_PATH"] = overlay + "/lib:" + env["LD_LIBRARY_PATH"]
                 if exe == "fastlio_mapping":
                     env = dict(os.environ, AS2_REPLAY_ONLY="1")
                 if spool:
