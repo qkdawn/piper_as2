@@ -1,8 +1,7 @@
 <script setup>
-import {computed,inject,ref,shallowRef,onMounted,onBeforeUnmount,watch,nextTick} from 'vue'
+import {computed,ref,shallowRef,onMounted,onBeforeUnmount,watch,nextTick} from 'vue'
 import {sensorRequest} from '../workspace.js'
 import NavigationExecution from './NavigationExecution.js'
-const live=inject('live',null)
 const calibration=ref(['','','','','','',''])
 const calibrationNames=['x','y','z','qx','qy','qz','qw']
 const needsCalibration=computed(()=>!state.value.frameCalibration||
@@ -86,7 +85,6 @@ async function send(op){
    if(loops.value!==1)body.loops=loops.value
    if(returnHome.value){if(!home.value)throw Error('等待机载定位后可设置返航');body.returnPose=home.value}
   }
-  if(['start','resume','return'].includes(op)&&live?.panel.lease)await live.lock(true)
   const reply=await sensorRequest('/api/navigation/control',body)
   if(reply.error)throw Error(reply.error)
   state.value=reply
@@ -134,5 +132,5 @@ onBeforeUnmount(()=>{disposed=true;clearInterval(timer)})
  </section>
 </template>
 <style scoped>
-.live-navigation{padding:16px 0;border-top:1px solid #dce2ea}.heading{display:flex;justify-content:space-between;gap:8px;margin-bottom:12px}.heading span,.note,small{font-size:12px;color:#66758a}.live-navigation label{display:flex;align-items:center;gap:8px}.live-navigation select{min-width:0;flex:1}.live-navigation canvas{width:100%;height:auto;display:block;margin:12px 0;cursor:crosshair;background:#aab4be}.live-navigation ol{padding:0;list-style:none}.live-navigation li{display:flex;gap:5px;align-items:center;margin:6px 0}.live-navigation li input{width:0;min-width:0;flex:1;padding:5px}.live-navigation li button{padding:4px 7px}.return{margin:12px 0;font-size:12px}.actions{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}.frame-calibration{margin-top:14px}.frame-calibration summary{cursor:pointer;font-size:12px}.frame-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:10px 0}.frame-fields label{display:flex;flex-direction:column;align-items:stretch;font-size:12px}.frame-fields input{min-width:0;width:100%;box-sizing:border-box}.live-navigation [role=alert]{color:#a52929;font-size:12px}
+.live-navigation{max-width:760px;margin:auto;padding:24px;box-sizing:border-box;max-height:calc(100dvh - var(--bench-top));overflow:auto}.heading{display:flex;justify-content:space-between;gap:8px;margin-bottom:12px}.heading span,.note,small{font-size:12px;color:#66758a}.live-navigation label{display:flex;align-items:center;gap:8px}.live-navigation select{min-width:0;flex:1}.live-navigation canvas{width:100%;height:auto;display:block;margin:12px 0;cursor:crosshair;background:#aab4be}.live-navigation ol{padding:0;list-style:none}.live-navigation li{display:flex;gap:5px;align-items:center;margin:6px 0}.live-navigation li input{width:0;min-width:0;flex:1;padding:5px}.live-navigation li button{padding:4px 7px}.return{margin:12px 0;font-size:12px}.actions{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}.frame-calibration{margin-top:14px}.frame-calibration summary{cursor:pointer;font-size:12px}.frame-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:10px 0}.frame-fields label{display:flex;flex-direction:column;align-items:stretch;font-size:12px}.frame-fields input{min-width:0;width:100%;box-sizing:border-box}.live-navigation [role=alert]{color:#a52929;font-size:12px}
 </style>

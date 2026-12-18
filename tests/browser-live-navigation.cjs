@@ -38,6 +38,10 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
   try{
     let page=await context.newPage()
     await page.goto(base+'/real')
+    await page.locator('#driver').waitFor()
+    assert.equal(await page.locator('.live-navigation').count(),0)
+    await page.locator('.rail [data-page=map]').click()
+    await page.getByRole('link',{name:'真机巡检',exact:true}).click()
     let panel=page.getByRole('region',{name:'真机导航巡检',exact:true})
     await panel.getByRole('button',{name:'添加巡检点',exact:true}).click()
     if(catalog){
@@ -74,7 +78,7 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
       assert.equal(progress.phase,'running')
     }else state={...state,completed:1}
     page=await context.newPage()
-    await page.goto(base+'/real')
+    await page.goto(base+'/real#patrol')
     panel=page.getByRole('region',{name:'真机导航巡检',exact:true})
     const execution=panel.getByRole('region',{name:'执行端巡检路线'})
     await execution.getByText('执行端路线 · 已完成 1 / 2 站',{exact:true}).waitFor({timeout:60000})

@@ -11,7 +11,6 @@ import TaskStatus from '../components/TaskStatus.vue'
 import LiveStop from '../components/LiveStop.vue'
 import {useControlHeader} from '../composables/useControlHeader'
 import ControlPanel from '../components/ControlPanel.vue'
-import LiveNavigation from '../components/LiveNavigation.vue'
 import ControlTools from '../components/ControlTools.vue'
 import ControlStatus from '../components/ControlStatus.vue'
 import Shortcuts from '../components/Shortcuts.vue'
@@ -160,7 +159,6 @@ onBeforeUnmount(() => lifetime.abort())
         <svg viewBox="0 0 24 24"><path d="M7 5h10q3 0 4 7l1 5q0 4-4 2l-3-3H9l-3 3q-4 2-4-2l1-5q1-7 4-7zM6 10.5h5M8.5 8v5M15 11h.1M18 9h.1"/></svg>
       </button>
     </div>
-    <LiveNavigation/>
     <ControlPanel/>
     <Shortcuts/>
     <details class="extra" id="instruments" ref="instruments" :hidden="!connected"><summary>姿态与通信</summary>

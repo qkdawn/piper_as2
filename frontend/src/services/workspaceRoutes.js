@@ -3,6 +3,7 @@
 export function workspaceRoute({name, path, query, hash}) {
   const simulation = name==='navigation'
   const env = simulation || (name==='data' && query.env==='sim') ? 'sim' : 'real'
+  if (name==='driving' && hash==='#patrol') return {env,page:'patrol',active:'map'}
   if (simulation) {
     const physics = query.mode==='mujoco'
     const active = hash==='#capture' ? 'collect' : hash==='#nav' || path==='/lab' ? 'map' : 'operate'
