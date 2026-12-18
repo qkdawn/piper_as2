@@ -825,6 +825,15 @@ class DashboardTest(LoopbackCase):
         self.request("/live/steer", dict(data, revision=4), expected=409)
         self.sport.SpeedLevel.assert_not_called()
 
+    def test_ui_defaults_to_env_ip_without_exposing_key(self):
+        key = "ab" * 16
+        with patch("as2_config.local_device", return_value=("192.168.10.42", key)):
+            self.assertEqual(self.request("/api/ui")["ip"], self.conn.ip)
+            self.app.default_ip = ""
+            config = self.request("/api/ui")
+            self.assertEqual(config["ip"], "192.168.10.42")
+            self.assertNotIn(key, json.dumps(config))
+
     def test_explicit_move_settings_require_live_lease_and_strict_axes(self):
         config = self.request("/api/ui")
         self.assertNotIn("speeds", config)
