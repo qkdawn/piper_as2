@@ -27,7 +27,7 @@ from onboard.navigation import Patrol, RosTransport
 from onboard.waypoint_navigation import WaypointPatrol, WaypointTransport
 
 
-def check(node, children, binary, *, serve=False, pause_ms=250):
+def check(node, children, binary, *, serve=False, pause_ms=250, manual_interruption=False):
     from task_resources import TaskResources
     resources = None
     reports = []
@@ -116,6 +116,32 @@ def check(node, children, binary, *, serve=False, pause_ms=250):
             resources = TaskResources([os.getpid(), *[child.pid for child in children]])
             task.command('as2nav/'+json.dumps(dict(op='start',id='simulation-route',epoch=task.epoch,
                 mapId=node.map_id,waypoints=points)))
+            interruption = None
+            if manual_interruption:
+                until(lambda: task.index == 1 and task.phase == 'running', 40, 'first station')
+                task.command('as2nav/'+json.dumps(dict(op='pause',id='simulation-pause',epoch=task.epoch)))
+                until(lambda: not task.pending, 15, 'cancel terminal result')
+                assert task.phase == 'paused' and task.index == 1, task.snapshot()
+                for _ in range(5):
+                    node.advance(ZERO)
+                    rclpy.spin_once(node, timeout_sec=.01)
+                before = single.pose()
+                stopped_velocity = node.plant.d.qvel.tolist()
+                # Explicit offline operator input applied at the existing plant
+                # interface, while the navigation action has ended.
+                for _ in range(10):
+                    node.advance((.08, 0., 0.))
+                    rclpy.spin_once(node, timeout_sec=.01)
+                for _ in range(5):
+                    node.advance(ZERO)
+                    rclpy.spin_once(node, timeout_sec=.01)
+                after = single.pose()
+                assert task.phase == 'paused' and task.index == 1, task.snapshot()
+                interruption = dict(completed_at_takeover=task.index, before=before, after=after,
+                    displacement_m=math.dist(before[:2], after[:2]),
+                    velocity_before_manual=stopped_velocity,
+                    velocity_after_manual=node.plant.d.qvel.tolist())
+                task.command('as2nav/'+json.dumps(dict(op='resume',id='simulation-resume',epoch=task.epoch)))
             until(lambda: task.phase == 'arrived', 60, 'mixed-heading route')
             # Observe stationary sensor frames after action completion. Report
             # errors as measurements, without adding a runtime acceptance gate.
@@ -126,13 +152,16 @@ def check(node, children, binary, *, serve=False, pause_ms=250):
             truth = node.plant.d.qpos[:3].tolist()
             result = dict(simulation=True, level='Nav2 + FAST-LIO2 + MuJoCo, planar plant',
                 executor='waypoint' if binary else 'baseline', resources=resources.result(),
+                manual_interruption=interruption,
                 waypoint_pause_ms=pause_ms if binary else None,
                 completed=task.index, phase=task.phase, waypoints=points, pose=estimate,
                 truth=truth, final_position_error_m=math.dist(node.plant.d.qpos[:2], points[-1][:2]),
                 estimated_position_error_m=math.dist(estimate[:2], points[-1][:2]),
                 estimated_yaw_error_rad=abs(math.remainder(estimate[2]-points[-1][2], math.tau)),
                 contacts=node.plant.contacts, travel_m=node.plant.travel)
-            publish_result(node.work, 'waypoint-result.json' if binary else 'task-baseline-result.json', result)
+            name = 'waypoint-result.json' if binary else 'task-baseline-result.json'
+            if manual_interruption: name = 'waypoint-manual-result.json' if binary else 'task-baseline-manual-result.json'
+            publish_result(node.work, name, result)
             print(json.dumps(result), flush=True)
         finally:
             task.close()

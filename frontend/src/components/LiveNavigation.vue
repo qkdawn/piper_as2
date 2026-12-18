@@ -5,6 +5,7 @@ import NavigationExecution from './NavigationExecution.js'
 const live=inject('live',null)
 const maps=shallowRef([]),mapId=ref(''),grid=shallowRef(null),canvas=ref(null)
 const state=shallowRef({available:false,phase:'offline'}),error=ref(''),busy=ref(false),points=ref([]),returnHome=ref(true),home=ref(null)
+const pendingCommand=shallowRef(null)
 const taskPresent=computed(()=>Array.isArray(state.value.waypoints)&&state.value.waypoints.length>0&&['running','starting','paused','failed','canceling','returning'].includes(state.value.phase))
 const active=computed(()=>['running','starting','canceling','returning'].includes(state.value.phase))
 const loading=computed(()=>['uploading','loading','localizing'].includes(state.value.phase))
@@ -13,7 +14,12 @@ let timer,disposed=false,polling=false
 async function refresh(){
  if(polling)return
  polling=true
- try{state.value=await sensorRequest('/api/navigation/state',undefined,5000)}catch(e){state.value={available:false,phase:'offline',note:e.message}}finally{polling=false}
+ try{
+  const next=await sensorRequest('/api/navigation/state',undefined,5000)
+  const pending=pendingCommand.value
+  if(pending&&(next.ack===pending.id||(pending.epoch&&next.epoch&&pending.epoch!==next.epoch)))pendingCommand.value=null
+  state.value=next
+ }catch(e){state.value={available:false,phase:'offline',note:e.message}}finally{polling=false}
 }
 async function loadMap(){
  if(!mapId.value||busy.value||taskPresent.value||active.value)return
@@ -66,7 +72,7 @@ async function send(op){
   const reply=await sensorRequest('/api/navigation/control',body)
   if(reply.error)throw Error(reply.error)
   state.value=reply
-  if(reply.pending&&reply.ack!==reply.pending)error.value='指令已发送，等待机载确认'
+  pendingCommand.value=reply.pending&&reply.ack!==reply.pending?{id:reply.pending,epoch:reply.epoch}:null
   await refresh()
  }catch(e){error.value=e.message}finally{busy.value=false}
 }
@@ -96,6 +102,7 @@ onBeforeUnmount(()=>{disposed=true;clearInterval(timer)})
    <button :disabled="busy||!state.available" @click="send('return')">返航</button>
   </div>
   <NavigationExecution :state="state"/>
+  <p v-if="pendingCommand" role="status" class="note">指令已发送，等待机载确认</p>
   <p v-if="error" role="alert">{{error}}</p>
  </section>
 </template>

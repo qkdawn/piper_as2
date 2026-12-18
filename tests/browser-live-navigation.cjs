@@ -1,4 +1,5 @@
-// Production UI with deterministic device responses. No ROS, robot or movement.
+// Production UI with mock responses by default; --ros uses the isolated ROS
+// simulator through the production HTTP adapter. Never connects to a robot.
 const assert = require('node:assert/strict')
 const run = require('./offline-browser.cjs')
 
@@ -26,7 +27,7 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
       else if(data.op==='resume')state={...state,phase:'running'}
       else if(data.op==='stop')state={...state,phase:'stopped',waypoints:[]}
       else {errors.push('unexpected navigation command '+data.op);return route.abort()}
-      return route.fulfill({json:state})
+      return route.fulfill({json:data.op==='start'?{...state,pending:'browser-command'}:state})
     }
     if(request.method()==='GET')return route.continue()
     errors.push(request.method()+' '+path)
@@ -43,6 +44,13 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
     await panel.getByLabel('第2站朝向',{exact:true}).fill('90')
     await panel.getByRole('checkbox').uncheck()
     await panel.getByRole('button',{name:'开始巡检',exact:true}).click()
+    if(!real){
+      const acknowledgement=panel.getByText('指令已发送，等待机载确认',{exact:true})
+      await acknowledgement.waitFor()
+      assert.equal(await panel.locator('[role=alert]').count(),0)
+      state={...state,ack:'browser-command'}
+      await acknowledgement.waitFor({state:'hidden'})
+    }
     await panel.getByRole('region',{name:'执行端巡检路线'}).waitFor()
     assert.deepEqual(requests,[{op:'start',mapId,waypoints:real?[[0,.85,null],[0,1.65,Math.PI/2]]:[[1,0,null],[0,2,Math.PI/2]]}])
     await page.close()
