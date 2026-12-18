@@ -196,6 +196,9 @@ def configure_navigation(config, work, network):
     server["goal_checker_plugins"] = ["goal_checker", "position_checker"]
     from . import sim_terrain
     if sim_terrain.adapter():
+        if network and os.getenv("AS2_SIM_AGGREGATE_BLOCKED_IDS") == "1":
+            # Nav2 retains blocked edge IDs only for this route-tracking action.
+            config["route_server"]["ros__parameters"]["aggregate_blocked_ids"] = True
         if os.getenv("AS2_SIM_STOPPED_GOAL") == "1":
             server["goal_checker"]["plugin"] = "nav2_controller::StoppedGoalChecker"
         handler = {}

@@ -158,3 +158,7 @@ Trial.publish 发布本次 FAST-LIO 去畸变帧时，按 TF、可用的里程�
 本实验保留静态与实时图层，使用 ValidatePath 检查含连接段的整条路径，未知区按障碍处理。验证通过才直接 FollowPath。检测到路径无效、连接规划起终点被占或无可行路径，或 FollowPath 返回 INVALID_PATH、PATIENCE_EXCEEDED、FAILED_TO_MAKE_PROGRESS、NO_VALID_CONTROL，才进入原有混合树。沿用其路网跟踪、重规划及恢复逻辑。直接跟踪期间不会同时开启第二个 FollowPath。TF 错误、通信超时不属于上述重试条件。保留原底盘碰撞监控，不添加清图。直接分支不常驻 ComputeAndTrackRoute，遇到新障碍优先由 MPPI 和独立停车处理，无法保证在控制失败前就换路。网页展示控制器的局部参考路径，Smac 规划末点另用于站点复核。
 
 复核 routing.xml、routing-free.xml 中的 TrackDenseRoute、PlanDetour 和 goal_checker_id。按各进程时间对齐 route_server 的查路与跟踪启动、planner_server 的单点和多点规划请求、bt_navigator 的路径无效索引以及 controller_server 的 FollowPath 启停。一次多点请求可能包含多次分段搜索。控制器报告到站后仍以网页任务原目标复核为准。
+
+### 受阻边记忆对照
+
+仅在网页 Unitree CMU 隔离仿真选定路网时可用 `AS2_SIM_AGGREGATE_BLOCKED_IDS=1` 将 Route Server 的 aggregate_blocked_ids 设为 true。默认 false。Nav2 1.5.2 在同一次 ComputeAndTrackRoute 请求内保留历次上报的受阻边，普通 ComputeRoute 查路不继承，也不写地图。每次重试或下一站都可能发起新请求。对照时保留相同的图、障碍物、评分器和行为树，按每次跟踪请求单列重选次数、405 与到站情况。首站失败导致的次数降低不能算作改进。参考 [RouteTracker](https://github.com/ros-navigation/navigation2/blob/1.5.2/nav2_route/src/route_tracker.cpp) 和 [RouteServer](https://github.com/ros-navigation/navigation2/blob/1.5.2/nav2_route/src/route_server.cpp)。

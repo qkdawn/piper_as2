@@ -156,6 +156,15 @@ class Tracking(unittest.TestCase):
                 self.assertEqual(server["controller_plugins"], ["FollowPath"])
                 baseline = deepcopy(server["FollowPath"])
                 self.assertNotIn("PathHandler", server)
+                self.assertFalse(routes["aggregate_blocked_ids"])
+                remembered = deepcopy(live)
+                with patch.dict("os.environ", AS2_SIM_AGGREGATE_BLOCKED_IDS="1"):
+                    configure_navigation(remembered, work, network)
+                self.assertEqual(remembered["route_server"]["ros__parameters"],
+                                 dict(routes, aggregate_blocked_ids=True))
+                self.assertEqual(remembered["controller_server"], live["controller_server"])
+                self.assertEqual(remembered["collision_monitor"], live["collision_monitor"])
+                self.assertEqual(remembered["planner_server"], live["planner_server"])
                 test_config = deepcopy(live)
                 with patch.dict("os.environ", AS2_SIM_PATH_INVERSION="1"):
                     configure_navigation(test_config, work, network)
