@@ -55,6 +55,7 @@ class Patrol:
             self.seen.append(key)
             self.ack, self.error = key, ''
         except (ValueError, TypeError, KeyError) as exc:
+            self.ack = data.get('id') if isinstance(data, dict) else None
             self.error = str(exc)
         self.report()
 
@@ -153,7 +154,55 @@ class Navigation(Patrol):
     """Attach to an existing spinning rclpy node and String bridge sender."""
     def __init__(self, node, send, map_id):
         super().__init__(RosTransport(node), send, map_id)
+        self.maps = None
+        self.drive_task = None
+        from std_msgs.msg import String
+        self.drive_output = node.create_publisher(String, '/as2_nav/task_control', 1)
         self.timer = node.create_timer(.5, self.report)
+
+    def gate(self, op):
+        if self.drive_task is not None:
+            from std_msgs.msg import String
+            self.drive_output.publish(String(data=json.dumps(dict(op=op, taskid=self.drive_task))))
+
+    def accepted(self, handle):
+        super().accepted(handle)
+        if handle is not None and self.phase == 'running':
+            self.gate('enable')
+
+    def finished(self, status, code, message):
+        super().finished(status, code, message)
+        if self.phase in ('arrived', 'failed', 'paused', 'stopped'):
+            self.gate('stop')
+
+    def snapshot(self):
+        data = super().snapshot()
+        if self.maps:
+            runtime = self.maps.snapshot()
+            data.update(candidateMapId=runtime.get('candidateMapId'), upload=runtime.get('upload'),
+                        runtime=runtime.get('runtime'))
+            if self.phase in ('idle', 'stopped', 'arrived') and runtime['phase'] != 'ready':
+                data.update(phase=runtime['phase'], available=False)
+            if runtime.get('error'):
+                data.update(error=runtime['error'], available=False)
+        return data
+
+    def dispatch(self, data):
+        if data['op'] in ('start', 'return'):
+            self.drive_task = secrets.token_hex(16)
+        elif data['op'] == 'resume' and self.drive_task is None:
+            self.drive_task = secrets.token_hex(16)
+        elif data['op'] in ('pause', 'stop'):
+            self.gate(data['op'])
+        if data['op'] in ('map_begin', 'map_chunk', 'map_commit'):
+            if self.phase in ('running', 'starting') or self.pending:
+                raise ValueError('请先暂停巡检，再切换地图')
+            if not self.maps:
+                raise ValueError('机载地图启动服务未配置')
+            self.maps.command(data)
+            self.error = ''
+            return
+        return super().dispatch(data)
 
 
 class RosTransport:
@@ -233,14 +282,21 @@ def serve():
     rclpy.init()
     node = rclpy.create_node('as2_navigation_bridge')
     sender = node.create_publisher(String, '/uslam/server_log', 10)
+    from pathlib import Path
+    from nav_runtime import MapRuntime
+    from nav_stack import StackLauncher
+    maps = MapRuntime(Path(os.environ.get('AS2_HOME', str(Path.home()/'as2_platform')))/'maps/nav',
+                      StackLauncher(node))
     adapter = Navigation(node, lambda text: sender.publish(String(data=text)),
-                         lambda: os.environ.get('AS2_NAV_MAP_ID', ''))
+                         lambda: maps.active_map_id)
+    adapter.maps = maps
     node.create_subscription(String, '/uslam/client_command',
                              lambda msg: adapter.command(msg.data), qos_profile_sensor_data)
     try:
         rclpy.spin(node)
     finally:
         adapter.close()
+        maps.close()
         node.destroy_node()
         rclpy.shutdown()
 

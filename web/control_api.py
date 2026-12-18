@@ -125,6 +125,12 @@ def disable(request: Request):
 # This fixed route must precede the action parameter and remain independent of the lease.
 @live.post("/api/command/stop")
 def stop(request: Request):
+    session = request.app.state.server.session
+    if session.navigation:
+        try:
+            session.navigation_action(dict(op="stop"))
+        except ValueError:
+            pass
     return result(connected(request).command("stop"))
 
 
@@ -247,7 +253,7 @@ def navigation_state(request: Request):
 def navigation_control(request: Request):
     with validation_error("无效导航任务"):
         data = NavigationCommand.model_validate_json(request.state.body, strict=True)
-    if data.op not in ("start", "pause", "resume", "stop", "return"):
+    if data.op not in ("start", "pause", "resume", "stop", "return", "load_map"):
         raise HTTPException(400, "无效导航操作")
     if data.op == "start" and (not data.mapId or not data.waypoints):
         raise HTTPException(400, "请选择地图和巡检点")

@@ -1,0 +1,138 @@
+"""Measured ROS input for the existing CMU stream and projection functions."""
+from concurrent.futures import ThreadPoolExecutor
+import json
+import math
+import os
+import subprocess
+import numpy as np
+from recorded_obstacles import endpoints
+
+
+class Terrain:
+    def __init__(self, binary):
+        self.child = subprocess.Popen([binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.frames = 0
+
+    def compute(self, cloud, pose, bins=180):
+        relative = cloud @ pose[:3, :3].T
+        p = np.asarray(pose[:3, 3], dtype='<f8')
+        frame = len(cloud).to_bytes(4, 'little') + p.tobytes() + (relative+p).astype('<f4').tobytes()
+        self.child.stdin.write(frame)
+        self.child.stdin.flush()
+        height = np.frombuffer(self.child.stdout.read(4*len(cloud)), '<f4')
+        if len(height) != len(cloud):
+            raise RuntimeError('CMU stream ended before the measured scan')
+        self.frames += 1
+        yaw = np.arctan2(pose[1, 0], pose[0, 0])
+        return endpoints(relative, height, yaw, bins, .08, 10., 6., (-.03, .065), (.065, .62))
+
+    def close(self):
+        self.child.terminate()
+        self.child.wait()
+        self.child.stdin.close()
+        self.child.stdout.close()
+
+
+def serve():
+    import rclpy
+    from rclpy.time import Time
+    from rclpy.qos import qos_profile_sensor_data
+    from message_filters import Subscriber, TimeSynchronizer
+    from nav_msgs.msg import Odometry
+    from sensor_msgs.msg import PointCloud2, LaserScan
+    from sensor_msgs_py.point_cloud2 import read_points_numpy, create_cloud_xyz32
+    from std_msgs.msg import Header, String
+    from geometry_msgs.msg import TransformStamped
+    from tf2_ros import Buffer, TransformListener, TransformBroadcaster
+    from nav_sensors import rigid, yaw
+    from scan_projection import project
+    terrain = Terrain(os.environ['AS2_NAV_CMU'])
+    rclpy.init()
+    node = rclpy.create_node('as2_nav_cmu')
+    buffer = Buffer()
+    listener = TransformListener(buffer, node)
+    tf = TransformBroadcaster(node)
+    hits = node.create_publisher(PointCloud2, '/measured_hits', 5)
+    floor = node.create_publisher(PointCloud2, '/measured_ground', 5)
+    scan = node.create_publisher(LaserScan, '/scan', 5)
+    status = node.create_publisher(String, '/as2_nav/perception', 5)
+    pool = ThreadPoolExecutor(1)
+    pending = None
+    error = ''
+
+    def pair(odom, cloud):
+        nonlocal pending, error
+        if pending is not None:
+            return
+        if (odom.header.frame_id.lstrip('/'), odom.child_frame_id.lstrip('/'), cloud.header.frame_id.lstrip('/')) != ('camera_init', 'body', 'body'):
+            error = 'Unexpected measured FAST-LIO frames'
+            return
+        p, q = odom.pose.pose.position, odom.pose.pose.orientation
+        pose = rigid([p.x, p.y, p.z, q.x, q.y, q.z, q.w])
+        try:
+            level = buffer.lookup_transform('lidar_odom', 'camera_init', Time()).transform
+            t, r = level.translation, level.rotation
+            pose = rigid([t.x, t.y, t.z, r.x, r.y, r.z, r.w]) @ pose
+        except Exception as exc:
+            error = 'Waiting for measured gravity reference: ' + str(exc)
+            return
+        points = read_points_numpy(cloud, field_names=('x', 'y', 'z'), skip_nans=False)
+        if not len(points) or not np.isfinite(points).all():
+            error = 'Invalid measured deskewed cloud'
+            return
+        stamp = cloud.header.stamp
+
+        def compute():
+            return stamp, pose, points, terrain.compute(points, pose)
+
+        pending = pool.submit(compute)
+
+    subscriptions = [Subscriber(node, Odometry, '/Odometry', qos_profile=qos_profile_sensor_data),
+                     Subscriber(node, PointCloud2, '/cloud_registered_body', qos_profile=qos_profile_sensor_data)]
+    synchronizer = TimeSynchronizer(subscriptions, 20)
+    synchronizer.registerCallback(pair)
+
+    def update():
+        nonlocal pending, error
+        if pending is not None and pending.done():
+            future, pending = pending, None
+            try:
+                stamp, pose, points, pair = future.result()
+                t = TransformStamped()
+                t.header.stamp = stamp
+                t.header.frame_id, t.child_frame_id = 'lidar_odom', 'virtual_scan'
+                t.transform.translation.x, t.transform.translation.y, t.transform.translation.z = map(float, pose[:3, 3])
+                a = yaw(pose)
+                t.transform.rotation.z, t.transform.rotation.w = math.sin(a/2), math.cos(a/2)
+                tf.sendTransform(t)
+                for pub, xy in zip((hits, floor), pair):
+                    xyz = np.zeros((len(xy), 3), dtype=np.float32)
+                    xyz[:, :2] = xy
+                    pub.publish(create_cloud_xyz32(Header(stamp=stamp, frame_id='virtual_scan'), xyz))
+                calibrated = buffer.lookup_transform('base_footprint', 'body', Time.from_msg(stamp)).transform
+                p, q = calibrated.translation, calibrated.rotation
+                values = project(points, rigid([p.x, p.y, p.z, q.x, q.y, q.z, q.w]),
+                                 height=(.065, .62), distance=(.08, 15.),
+                                 self_box=(-.04, -.04, .04, .04), bins=180)
+                msg = LaserScan()
+                msg.header = Header(stamp=stamp, frame_id='base_footprint')
+                for name, value in values.items():
+                    setattr(msg, name, value.tolist() if isinstance(value, np.ndarray) else float(value))
+                scan.publish(msg)
+                error = ''
+            except Exception as exc:
+                error = str(exc)
+        status.publish(String(data=json.dumps(dict(frames=terrain.frames, error=error))))
+
+    timer = node.create_timer(.02, update)
+    try:
+        rclpy.spin(node)
+    finally:
+        terrain.close()
+        pool.shutdown(wait=True, cancel_futures=True)
+        node.destroy_node()
+        rclpy.shutdown()
+
+
+if __name__ == '__main__':
+    serve()

@@ -24,7 +24,7 @@ from .scan_map import BEAMS, ScanMap, scan_frames
 from .activities import record_mapping
 from .asset_metadata import check_revision, source_metadata
 
-FILES = ("map.pgm", "map.yaml", "grid.json", "map.ply", "info.json", "poses.json")
+FILES = ("map.pgm", "map.yaml", "grid.json", "map.ply", "info.json", "poses.json", "registration.json")
 
 
 def map_name(data):
@@ -95,7 +95,7 @@ def verify_recording(dataset, job):
 
 
 def map_files(folder):
-    names = [name for name in ("grid.json", "info.json", "poses.json") if (folder/name).is_file()]
+    names = [name for name in ("grid.json", "info.json", "poses.json", "registration.json") if (folder/name).is_file()]
     if any(p.suffix.lower() in (".yaml", ".yml") for p in folder.iterdir()):
         names.extend(p.name for p in walk.grid_sources(folder))
     cloud = cloud_file(folder)

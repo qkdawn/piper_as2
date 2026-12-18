@@ -5,10 +5,9 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-User=unitree
 WorkingDirectory=/home/unitree/as2_platform
 EnvironmentFile=/home/unitree/as2_platform/config/navigation.env
-ExecStart=/bin/bash /home/unitree/as2_platform/onboard-current/navigation.sh
+ExecStart=/bin/bash /home/unitree/as2_platform/navigation-current/navigation.sh
 Restart=on-failure
 RestartSec=5
 KillSignal=SIGINT

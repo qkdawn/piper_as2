@@ -91,7 +91,7 @@ export function useLive() {
     return pausedInput ? '' : current.warning || (current.stop_pending ? '正在停止移动' : feedback)
   })
 
-  function lock() {
+  function lock(wait = false) {
     ++epoch
     background = false
     resetInput = false
@@ -100,10 +100,12 @@ export function useLive() {
     if (panel.lease) {
       ui.cancelInput()
       ui.resetDriveSpeed()
-      post('/live/disable').catch(() => ui.showNotice('锁定请求无回执，请确认设备已停止。'))
+      const disabled = post('/live/disable').catch(error => {ui.showNotice('锁定请求无回执，请确认设备已停止。');if(wait === true)throw error})
       panel.lease = ''
       activity.finish(!panel.current.connected || panel.current.retrying)
+      return disabled
     }
+    return Promise.resolve()
   }
 
   function pause() {
