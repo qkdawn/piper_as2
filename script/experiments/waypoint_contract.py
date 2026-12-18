@@ -4,6 +4,7 @@ No simulator or robot. Run in a dedicated localhost ROS domain with the same
 prefix as Nav2. The official executor is real; NavigateToPose results are fake.
 """
 import json
+import argparse
 import os
 from pathlib import Path
 import subprocess
@@ -13,6 +14,10 @@ import time
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--follower', type=Path, help='experimental binary; installed executor by default')
+    parser.add_argument('--station-trees', action='store_true', help='verify optional per-station BT metadata')
+    options = parser.parse_args()
     if os.environ.get('ROS_DOMAIN_ID') != '77':
         raise RuntimeError('requires dedicated ROS_DOMAIN_ID=77')
     if os.environ.get('ROS_AUTOMATIC_DISCOVERY_RANGE') != 'LOCALHOST':
@@ -32,9 +37,11 @@ def main():
     group = ReentrantCallbackGroup()
     visits = []
     failed_stations = set()
+    received_trees = []
 
     def execute(handle):
         visits.append(handle.request.pose.pose.position.x)
+        received_trees.append((handle.request.pose.pose.position.x, handle.request.behavior_tree))
         # Delay gives the parent action time to publish current_waypoint.
         for _ in range(20):
             if handle.is_cancel_requested:
@@ -88,15 +95,18 @@ def main():
         return request
 
     prefix = Path(os.environ['CONDA_PREFIX'])
-    binary = prefix / 'lib/nav2_waypoint_follower/waypoint_follower'
+    binary = options.follower or prefix / 'lib/nav2_waypoint_follower/waypoint_follower'
     with tempfile.TemporaryDirectory(prefix='as2-waypoint-contract-') as directory:
         log_path = Path(directory) / 'follower.log'
         with log_path.open('w+') as log:
-            process = subprocess.Popen([str(binary), '--ros-args',
+            arguments = [str(binary), '--ros-args',
                 '-p', 'stop_on_failure:=true',
                 '-p', 'waypoint_task_executor_plugin:=wait_at_waypoint',
                 '-p', 'wait_at_waypoint.plugin:=nav2_waypoint_follower::WaitAtWaypoint',
-                '-p', 'wait_at_waypoint.waypoint_pause_duration:=50'], stdout=log, stderr=log)
+                '-p', 'wait_at_waypoint.waypoint_pause_duration:=50']
+            if options.station_trees:
+                arguments += ['-p', 'as2_behavior_trees:=[fixed.xml, free.xml]']
+            process = subprocess.Popen(arguments, stdout=log, stderr=log)
             try:
                 change(Transition.TRANSITION_CONFIGURE)
                 change(Transition.TRANSITION_ACTIVATE)
@@ -144,7 +154,26 @@ def main():
                 missed = failure.result.missed_waypoints
                 assert len(missed) == 1 and missed[0].waypoint_index == 1, missed
                 assert missed[0].error_code == 305, missed
-                print(json.dumps(dict(level='real Nav2 executor, fake navigation actions, no motion',
+                expected = {1.: 'fixed.xml', 2.: 'free.xml'} if options.station_trees else {1.: '', 2.: ''}
+                assert all(tree == expected[x] for x, tree in received_trees), received_trees
+                if options.station_trees:
+                    from rclpy.parameter import Parameter
+                    from rclpy.parameter_client import AsyncParameterClient
+                    parameters = AsyncParameterClient(node, '/waypoint_follower', callback_group=group)
+                    assert parameters.wait_for_services(timeout_sec=10)
+                    changed = wait(parameters.set_parameters([
+                        Parameter('as2_behavior_trees', value=['fixed.xml'])]))
+                    assert all(item.successful for item in changed.results), changed
+                    visits.clear()
+                    malformed = wait(client.send_goal_async(goal()))
+                    assert malformed.accepted
+                    rejected = wait(malformed.get_result_async())
+                    assert rejected.status == GoalStatus.STATUS_ABORTED, rejected
+                    assert rejected.result.error_code == FollowWaypoints.Result.UNKNOWN
+                    assert not visits, visits
+                print(json.dumps(dict(level='real executor, fake navigation actions, no motion',
+                    executor='experimental metadata adapter' if options.follower else 'installed official',
+                    behavior_trees=received_trees,
                     loop_visits=loop_visits, feedback_indices=sorted(set(indices)),
                     cancelled_status=cancelled.status, resumed_visits=resumed_visits,
                     failure_status=failure.status, failure_code=failure.result.error_code,
