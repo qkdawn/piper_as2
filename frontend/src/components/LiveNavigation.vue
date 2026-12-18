@@ -6,6 +6,7 @@ const live=inject('live',null)
 const maps=shallowRef([]),mapId=ref(''),grid=shallowRef(null),canvas=ref(null)
 const state=shallowRef({available:false,phase:'offline'}),error=ref(''),busy=ref(false),points=ref([]),returnHome=ref(true),home=ref(null)
 const pendingCommand=shallowRef(null)
+const loops=ref(1)
 const taskPresent=computed(()=>Array.isArray(state.value.waypoints)&&state.value.waypoints.length>0&&['running','starting','paused','failed','canceling','returning'].includes(state.value.phase))
 const active=computed(()=>['running','starting','canceling','returning'].includes(state.value.phase))
 const loading=computed(()=>['uploading','loading','localizing'].includes(state.value.phase))
@@ -62,10 +63,12 @@ async function send(op){
   const body={op}
   if(op==='return')body.mapId=mapId.value
   if(op==='start'){
+   if(!Number.isInteger(loops.value)||loops.value<1)throw Error('巡检圈数必须为正整数')
    if(!points.value.length)throw Error('请在地图上选择巡检点')
    if(points.value.some(p=>!Number.isFinite(p[0])||!Number.isFinite(p[1])||(p[2]!==null&&p[2]!==''&&!Number.isFinite(Number(p[2])))))throw Error('请输入有效坐标和朝向')
    home.value=state.value.pose?.slice()
    Object.assign(body,{mapId:mapId.value,waypoints:points.value.map(([x,y,a])=>[x,y,a===null||a===''?null:Number(a)*Math.PI/180])})
+   if(loops.value!==1)body.loops=loops.value
    if(returnHome.value){if(!home.value)throw Error('等待机载定位后可设置返航');body.returnPose=home.value}
   }
   if(['start','resume','return'].includes(op)&&live?.panel.lease)await live.lock(true)
@@ -94,6 +97,7 @@ onBeforeUnmount(()=>{disposed=true;clearInterval(timer)})
   </ol>
   <button v-if="mapId&&!active&&!taskPresent" @click="points.push([0,0,null])">添加巡检点</button>
   <label v-if="!taskPresent" class="return"><input v-model="returnHome" type="checkbox" :disabled="active">完成后返回本次起点和朝向</label>
+  <label v-if="!taskPresent">圈数 <input v-model.number="loops" type="number" min="1" step="1" :disabled="active||busy" aria-label="巡检圈数"></label>
   <div class="actions">
    <button v-if="!taskPresent" :disabled="busy||active||loading||!state.available||state.mapId!==mapId||!points.length" @click="send('start')">开始巡检</button>
    <button v-if="active" :disabled="busy" @click="send('pause')">暂停</button>

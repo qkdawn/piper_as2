@@ -22,7 +22,7 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
       const data=request.postDataJSON()
       requests.push(data)
       if(real)return route.continue()
-      if(data.op==='start')state={...state,phase:'running',waypoints:data.waypoints,completed:0}
+      if(data.op==='start')state={...state,phase:'running',waypoints:Array.from({length:data.loops||1},()=>data.waypoints).flat(),completed:0}
       else if(data.op==='pause')state={...state,phase:'paused'}
       else if(data.op==='resume')state={...state,phase:'running'}
       else if(data.op==='stop')state={...state,phase:'stopped',waypoints:[]}
@@ -84,6 +84,20 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
     if(!real){assert.equal(state.completed,1);state={...state,phase:'arrived',completed:2}}
     await execution.getByText('执行端路线 · 已完成 2 / 2 站',{exact:true}).waitFor({timeout:60000})
     assert.equal(await execution.locator('[aria-current=step]').count(),0)
+    if(!real){
+      await panel.getByRole('button',{name:'添加巡检点',exact:true}).click()
+      await panel.getByRole('button',{name:'添加巡检点',exact:true}).click()
+      await panel.getByRole('checkbox').uncheck()
+      await panel.getByLabel('巡检圈数',{exact:true}).fill('1.5')
+      await panel.getByRole('button',{name:'开始巡检',exact:true}).click()
+      await panel.getByRole('alert').getByText('巡检圈数必须为正整数',{exact:true}).waitFor()
+      assert.equal(requests.length,3)
+      await panel.getByLabel('巡检圈数',{exact:true}).fill('2')
+      await panel.getByRole('button',{name:'开始巡检',exact:true}).click()
+      await execution.getByText('执行端路线 · 已完成 0 / 4 站',{exact:true}).waitFor()
+      assert.equal(requests.at(-1).loops,2)
+      assert.equal(requests.at(-1).waypoints.length,2)
+    }
     assert.deepEqual(errors,[])
     console.log('Production browser UI: submit, close/reopen, executor progress, pause/resume passed ('+(real?'real isolated Nav2 simulation':'mock device responses')+')')
   }finally{await context.close()}
