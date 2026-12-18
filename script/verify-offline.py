@@ -29,6 +29,7 @@ def browser_tests(run_navigation):
     with running(isolated_dashboard()) as server:
         port = str(server.server_port)
         run("node", "tests/browser-drive.cjs", port)
+        run("node", "tests/browser-live-navigation.cjs", port)
         run("node", "tests/browser-replay.cjs", port, "/sensors")
         run("node", "tests/browser-simulation.cjs", port, "--isolated-store")
         subprocess.run(["node", "tests/browser-navigation.cjs", *(["--run"] if run_navigation else [])],
