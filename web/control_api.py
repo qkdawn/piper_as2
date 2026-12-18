@@ -140,6 +140,13 @@ def fresh_control(request):
 @live.post("/enable")
 def enable(request: Request):
     control = fresh_control(request)
+    session = request.app.state.server.session
+    navigation = session.navigation
+    if navigation:
+        state = navigation.snapshot()
+        if state.get("phase") in ("running", "starting") or state.get("cancelling"):
+            session.navigation_action(dict(op="pause"))
+            raise HTTPException(409, "正在暂停巡检，待机载确认后可接管遥控")
     with validation_error("无效控制选项"):
         options = Enable.model_validate_json(request.state.body or b"{}", strict=True)
     return result(control.enable(seat_only=options.seat_only))
@@ -222,6 +229,32 @@ def live_posture(request: Request, action: str):
 def live_jog(request: Request, action: str):
     with authorized(request) as control:
         return jog(control, action, request)
+
+
+class NavigationCommand(BaseModel, extra="forbid"):
+    op: str
+    mapId: str | None = None
+    waypoints: list[tuple[FiniteFloat, FiniteFloat, FiniteFloat | None]] | None = None
+    returnPose: tuple[FiniteFloat, FiniteFloat, FiniteFloat] | None = None
+
+
+@router.get("/api/navigation/state")
+def navigation_state(request: Request):
+    return request.app.state.server.session.navigation_action(dict(op="status"))
+
+
+@router.post("/api/navigation/control")
+def navigation_control(request: Request):
+    with validation_error("无效导航任务"):
+        data = NavigationCommand.model_validate_json(request.state.body, strict=True)
+    if data.op not in ("start", "pause", "resume", "stop", "return"):
+        raise HTTPException(400, "无效导航操作")
+    if data.op == "start" and (not data.mapId or not data.waypoints):
+        raise HTTPException(400, "请选择地图和巡检点")
+    try:
+        return request.app.state.server.session.navigation_action(data.model_dump(exclude_none=True))
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from None
 
 
 router.include_router(live)

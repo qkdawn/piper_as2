@@ -1,0 +1,98 @@
+"""WebRTC-to-native-action roundtrip without network or robot control."""
+import importlib.util
+import json
+from pathlib import Path
+import sys
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT/"web"))
+from navigation_live import NavigationSession
+spec = importlib.util.spec_from_file_location("nav_onboard", ROOT/"onboard/navigation.py")
+nav = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(nav)
+
+
+class Transport:
+    free_heading = True
+    def __init__(self):
+        self.goals = []
+        self.finish = None
+    def pose(self): return [.2, .3, .4]
+    def ready(self): return True
+    def start(self, pose, accepted, finished, feedback):
+        self.goals.append(pose)
+        self.finish = finished
+        accepted(object())
+    def cancel(self, handle, callback):
+        callback(True)
+        self.finish(5, 0, "")
+
+
+class Connection:
+    is_connected = True
+    def subscribe(self, topic, callback):
+        self.callback = callback
+        return lambda: None
+    def publish(self, topic, text):
+        self.adapter.command(text)
+
+
+class Roundtrip(unittest.TestCase):
+    def test_stations_pause_resume_and_real_start_return(self):
+        conn = Connection()
+        client = NavigationSession(conn)
+        transport = Transport()
+        conn.adapter = nav.Patrol(transport,
+            lambda text: conn.callback({"data": {"data": text}}), lambda: "map-one")
+        self.assertTrue(client.action({"op":"status"})["available"])
+        reply = client.action({"op":"start", "mapId":"map-one",
+            "waypoints":[[1., 2., None], [3., 4., 0.]], "returnPose":[99.,99.,99.]})
+        self.assertEqual(reply["ack"], reply["pending"])
+        self.assertEqual(transport.goals[-1], [1., 2., None])
+        self.assertEqual(client.action({"op":"pause"})["phase"], "paused")
+        self.assertEqual(client.action({"op":"resume"})["phase"], "running")
+        transport.finish(4, 0, "")
+        self.assertEqual(transport.goals[-1], [3.,4.,0.])
+        transport.finish(4, 0, "")
+        self.assertEqual(transport.goals[-1], [.2,.3,.4])
+        transport.finish(4, 0, "")
+        self.assertEqual(client.snapshot()["completed"], 3)
+        self.assertEqual(client.snapshot()["phase"], "arrived")
+        self.assertEqual(client.action({"op":"stop"})["phase"], "stopped")
+
+    def test_unavailable_bridge_and_wrong_map_do_not_submit(self):
+        conn = Connection()
+        client = NavigationSession(conn)
+        with self.assertRaises(ValueError):
+            client.action({"op":"start"})
+        transport = Transport()
+        conn.adapter = nav.Patrol(transport,
+            lambda text: conn.callback({"data":text}), lambda: "map-one")
+        client.action({"op":"status"})
+        reply = client.action({"op":"start","mapId":"wrong","waypoints":[[1.,2.,0.]]})
+        self.assertIn("地图",reply["error"])
+        self.assertFalse(transport.goals)
+        conn.is_connected = False
+        self.assertFalse(client.snapshot()["available"])
+
+from tests.as2_fixture import LoopbackCase, isolated_dashboard
+
+
+class HttpNavigation(LoopbackCase):
+    def test_browser_payload_reaches_native_station_transport(self):
+        app = self.serve(isolated_dashboard())
+        conn = Connection()
+        client = NavigationSession(conn)
+        transport = Transport()
+        conn.adapter = nav.Patrol(transport,
+            lambda text: conn.callback({"data":text}), lambda: "map-one")
+        app.session.navigation_action = client.action
+        self.assertTrue(self.request("/api/navigation/state")["available"])
+        reply = self.request("/api/navigation/control", {
+            "op":"start", "mapId":"map-one", "waypoints":[[1.,2.,None]]})
+        self.assertEqual(reply["phase"], "running")
+        self.assertEqual(transport.goals, [[1.,2.,None]])
+        self.request("/api/navigation/control", {"op":"stop"})
+        self.assertEqual(client.snapshot()["phase"], "stopped")
+        self.request("/api/navigation/control", {"op":"unknown"}, expected=400)

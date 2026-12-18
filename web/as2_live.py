@@ -891,7 +891,20 @@ class LiveControl(Control):
 
 
 class LiveSession(Session):
-    control = slam = capture_grid = None
+    control = slam = capture_grid = navigation = None
+
+    def navigation_action(self, command):
+        from navigation_live import NavigationSession
+        with self.lock:
+            if not self.control or not self.conn or not self.conn.is_connected:
+                if command["op"] == "status":
+                    return dict(connected=False, available=False, phase="offline", note="请先连接 AS2")
+                raise ValueError("请先连接 AS2")
+            if not self.navigation:
+                self.navigation = NavigationSession(self.conn)
+            if command["op"] in ("start", "resume", "return") and (self.control.motion_busy() or self.control.owner):
+                raise ValueError("请先结束人工遥控，再开始巡检")
+            return self.navigation.action(command)
 
     def map_action(self, action, *, owner=None, deadline=None):
         from as2_slam import SlamSession
@@ -919,6 +932,10 @@ class LiveSession(Session):
         return control.snapshot() if control else {"connected": False}
 
     def close(self):
+        if self.navigation:
+            with suppress(Exception):
+                self.navigation.close()
+            self.navigation = None
         if self.slam:
             with suppress(Exception):
                 self.slam.close()
