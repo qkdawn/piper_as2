@@ -20,7 +20,7 @@ class StackTests(unittest.TestCase):
                 calls.append((args,kwargs,child));return child
             native=Mock();native.snapshot.return_value={'phase':'ready','error':''}
             nav=Mock(return_value=native)
-            with patch.dict('os.environ',{'AS2_NAV_PREFIX':str(root)},clear=True),patch.object(m,'RELEASE',release),patch.object(m.subprocess,'Popen',popen),patch.object(m.os,'killpg',create=True) as kill:
+            with patch.dict('os.environ',{'AS2_HOME':str(root/'home'),'AS2_NAV_PREFIX':str(root)},clear=True),patch.object(m,'RELEASE',release),patch.object(m.subprocess,'Popen',popen),patch.object(m.os,'killpg',create=True) as kill:
                 stack=m.Stack(nav,maps,'map-a')
                 commands=[r[0] for r in calls]
                 self.assertEqual([c[-1] for c in commands[:2]],['clock','lio'])
@@ -45,7 +45,7 @@ class StackTests(unittest.TestCase):
             children=[]
             def popen(*args,**kwargs):
                 child=Mock(pid=1234+len(children));child.poll.return_value=None;children.append(child);return child
-            with patch.dict('os.environ',{'AS2_NAV_PREFIX':str(root)},clear=True),patch.object(m,'RELEASE',root),patch.object(m.subprocess,'Popen',popen),patch.object(m.os,'killpg',create=True) as kill:
+            with patch.dict('os.environ',{'AS2_HOME':str(root/'home'),'AS2_NAV_PREFIX':str(root)},clear=True),patch.object(m,'RELEASE',root),patch.object(m.subprocess,'Popen',popen),patch.object(m.os,'killpg',create=True) as kill:
                 nav=Mock(side_effect=RuntimeError('native deps absent'))
                 stack=m.Stack(nav,root,'map-a')
                 nav.assert_not_called()
@@ -65,7 +65,7 @@ class StackTests(unittest.TestCase):
             child=Mock(pid=1234);child.poll.return_value=None
             native=Mock();native.snapshot.return_value={'phase':'ready','error':'','lifecycles':{'map_server':3}}
             nav=Mock(return_value=native)
-            with patch.dict('os.environ',{'AS2_NAV_PREFIX':str(root)},clear=True),patch.object(m,'RELEASE',root),patch.object(m.subprocess,'Popen',return_value=child),patch.object(m.os,'killpg',create=True),patch.object(m,'requirements',return_value=[]),patch.object(m,'frame_available',return_value=False) as frame:
+            with patch.dict('os.environ',{'AS2_HOME':str(root/'home'),'AS2_NAV_PREFIX':str(root)},clear=True),patch.object(m,'RELEASE',root),patch.object(m.subprocess,'Popen',return_value=child),patch.object(m.os,'killpg',create=True),patch.object(m,'requirements',return_value=[]),patch.object(m,'frame_available',return_value=False) as frame:
                 stack=m.Stack(nav,root,'map-a')
                 self.assertEqual(stack.snapshot()['phase'],'localizing')
                 nav.assert_not_called();frame.assert_not_called()

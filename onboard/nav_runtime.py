@@ -214,6 +214,20 @@ class MapRuntime:
             shutil.rmtree(self.upload['folder'])
             self.upload = None
 
+    def reload(self):
+        if self.upload:
+            raise ValueError('请等待地图传输完成')
+        if not self.runtime_map_id:
+            return
+        map_id = self.runtime_map_id
+        folder = self.root / identity(map_id)
+        if self.runtime:
+            self.runtime.close()
+        self.runtime, self.active_map_id = None, None
+        self.phase, self.error = 'localizing', ''
+        self.runtime = self.launcher(folder, map_id)
+        self.refresh()
+
     def close(self):
         self.discard_upload()
         if self.runtime:

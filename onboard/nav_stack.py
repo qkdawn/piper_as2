@@ -15,11 +15,9 @@ REMAPS={name:[('cmd_vel','cmd_vel_nav')] for name in
 
 
 def requirements():
-    if not os.environ.get('AS2_NAV_BASE_FROM_BODY'):
-        return ['AS2_NAV_BASE_FROM_BODY: measured body-to-standing-footprint mounting transform is not configured']
-    from nav_sensors import rigid
-    rigid(json.loads(os.environ['AS2_NAV_BASE_FROM_BODY']))
-    return []
+    from nav_calibration import load
+    values, _ = load()
+    return [] if values is not None else ['AS2_NAV_BASE_FROM_BODY: measured body-to-standing-footprint mounting transform is not configured']
 
 
 def check():
@@ -74,6 +72,10 @@ class Stack:
         self.logs=directory
         env=dict(os.environ,AS2_NAV_MAP_FOLDER=str(directory),
                  AS2_NAV_CMU=os.environ.get('AS2_NAV_CMU',str(RELEASE/'cmu_live')))
+        from nav_calibration import load
+        calibration, _ = load()
+        if calibration is not None:
+            env['AS2_NAV_BASE_FROM_BODY'] = json.dumps(calibration)
         prefix=Path(env['AS2_NAV_PREFIX'])
         python=prefix/'bin/python'
         frontend=RELEASE/'navigation_frontend.sh'

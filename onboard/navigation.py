@@ -40,6 +40,7 @@ class Patrol:
             except ValueError: return
         if not isinstance(text, str) or not text.startswith('as2nav/'):
             return
+        data = None
         try:
             data = json.loads(text[7:])
             if not isinstance(data, dict): raise ValueError('导航请求格式错误')
@@ -177,6 +178,12 @@ class Navigation(Patrol):
 
     def snapshot(self):
         data = super().snapshot()
+        from nav_calibration import load
+        try:
+            values, source = load()
+            data.update(frameCalibration=values, frameCalibrationSource=source)
+        except (ValueError, KeyError, OSError) as exc:
+            data.update(frameCalibration=None, frameCalibrationError=str(exc), available=False)
         if self.maps:
             runtime = self.maps.snapshot()
             data.update(candidateMapId=runtime.get('candidateMapId'), upload=runtime.get('upload'),
@@ -188,6 +195,19 @@ class Navigation(Patrol):
         return data
 
     def dispatch(self, data):
+        if data['op'] == 'configure_frames':
+            if self.phase in ('running', 'starting') or self.pending:
+                raise ValueError('请先暂停巡检，再修改安装参数')
+            if self.maps and self.maps.upload:
+                raise ValueError('请等待地图传输完成')
+            from nav_calibration import save
+            try:
+                save(data['transform'])
+                if self.maps:
+                    self.maps.reload()
+            except OSError as exc:
+                raise ValueError('安装参数保存或重新加载失败：' + str(exc)) from exc
+            return
         if data['op'] in ('start', 'return'):
             self.drive_task = secrets.token_hex(16)
         elif data['op'] == 'resume' and self.drive_task is None:

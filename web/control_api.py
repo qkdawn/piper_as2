@@ -242,6 +242,7 @@ class NavigationCommand(BaseModel, extra="forbid"):
     mapId: str | None = None
     waypoints: list[tuple[FiniteFloat, FiniteFloat, FiniteFloat | None]] | None = None
     returnPose: tuple[FiniteFloat, FiniteFloat, FiniteFloat] | None = None
+    transform: tuple[FiniteFloat, FiniteFloat, FiniteFloat, FiniteFloat, FiniteFloat, FiniteFloat, FiniteFloat] | None = None
 
 
 @router.get("/api/navigation/state")
@@ -253,8 +254,10 @@ def navigation_state(request: Request):
 def navigation_control(request: Request):
     with validation_error("无效导航任务"):
         data = NavigationCommand.model_validate_json(request.state.body, strict=True)
-    if data.op not in ("start", "pause", "resume", "stop", "return", "load_map"):
+    if data.op not in ("start", "pause", "resume", "stop", "return", "load_map", "configure_frames"):
         raise HTTPException(400, "无效导航操作")
+    if data.op == "configure_frames" and data.transform is None:
+        raise HTTPException(400, "请填写实测安装参数")
     if data.op == "start" and (not data.mapId or not data.waypoints):
         raise HTTPException(400, "请选择地图和巡检点")
     try:

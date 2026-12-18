@@ -10,7 +10,7 @@ import sys
 
 ROOT=Path(__file__).resolve().parents[1]
 DEFAULT_FILES=['navigation.py','navigation.sh','navigation_frontend.sh','as2-navigation.service',
- 'nav_runtime.py','nav_reference.py','nav_stack.py','nav_launch.py','nav_localization.py','nav_sensors.py','nav_clock.py',
+ 'nav_runtime.py','nav_calibration.py','nav_reference.py','nav_stack.py','nav_launch.py','nav_localization.py','nav_sensors.py','nav_clock.py',
  'pcd.py','navigation.yaml','navigation.yaml.sha256','fastlio.yaml','configuration.json',
  'activate-navigation.sh','verify-navigation.sh','nav_perception.py','scan_projection.py',
  'navigate.xml','navigate-free.xml','nav_drive.py','navigation.provenance.json','build-cmu.sh','cmu_live']
