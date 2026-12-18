@@ -23,6 +23,12 @@
 - factory.log 和 private.log 同时观察 70 秒，两端分别收到 141 条 AS2NAV、一条 AS2MAP、一条 AS2SUR。三种状态查询各跨域一次。两端均 0 行反序列化告警。
 - maptest.log 及 lyrical-rtab/lab/logs 下 000000000004 预览均 0 行。18 秒采集窗口内 168 帧、3379 条 IMU、165 对里程计和点云，单节点 2685 点，生成 memory.db、fastlio.pcd 和 grid.bin。未验证动态闭环、补采或底盘动作。
 
+## 后续行为树修复
+
+后续发布 nav-eb40648054ca2cb8 仅更新两个 XML。原来的 navigate.xml 和 navigate-free.xml 沿用了上游 NavigateToPoseWReplanningAndRecovery，导致 Nav2 跳过同 ID 的自带文件。生成器现在同时设置主入口和树 ID。机载 15 个上游文件和两个项目文件共 17 个唯一 ID。logs/dds-check/btstandard 与 btfree 的 bt_navigator.log 分别确认创建 AS2NavigateGridBased 和 AS2NavigateFreeHeading。自由朝向测试仅在隔离域临时选择该树为默认入口，未发送目标。
+
+在无任务且当前版本和最新快照仍对应本次行为树发布时，可在 ~/as2_platform 执行 `bash nav-eb40648054ca2cb8/activate-navigation.sh --rollback` 仅撤回行为树更新，保留域隔离。该操作不会自动恢复更早的回退指针。下方整套回退步骤仅适用于域隔离首次发布时的快照，后续发布后不可直接套用。
+
 ## 本次回退
 
 先确认无导航和建图任务，备份新增地图及版本。仅适用于上述当前版本且上一次激活快照未被替换的设备。保留 jt128_udp 配置。旧服务读取原有版本目录。

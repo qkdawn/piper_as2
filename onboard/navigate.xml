@@ -1,5 +1,5 @@
-<root BTCPP_format="4" main_tree_to_execute="NavigateToPoseWReplanningAndRecovery">
-  <BehaviorTree ID="NavigateToPoseWReplanningAndRecovery">
+<root BTCPP_format="4" main_tree_to_execute="AS2NavigateGridBased">
+  <BehaviorTree ID="AS2NavigateGridBased">
     <RecoveryNode number_of_retries="6" name="NavigateRecovery">
       <PipelineSequence name="NavigateWithReplanning">
         <ProgressCheckerSelector selected_progress_checker="{selected_progress_checker}" default_progress_checker="progress_checker" topic_name="progress_checker_selector" />

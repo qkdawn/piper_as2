@@ -57,6 +57,20 @@ class LaunchTests(unittest.TestCase):
         lattice.write_bytes(b'changed primitives')
         with self.assertRaisesRegex(ValueError,'冻结配置'):m.normalize(self.config,self.root,self.source,[self.root/'ros'])
 
+    def test_as2_trees_have_distinct_entry_points_and_goal_policies(self):
+        from xml.etree import ElementTree
+        ids = {'NavigateToPoseWReplanningAndRecovery'}
+        for name, planner, checker in [('navigate.xml', 'GridBased', 'goal_checker'),
+                                       ('navigate-free.xml', 'FreeHeading', 'position_checker')]:
+            root = ElementTree.parse(Path(m.__file__).parent/name).getroot()
+            entry = root.get('main_tree_to_execute')
+            self.assertTrue(entry)
+            self.assertNotIn(entry, ids)
+            ids.add(entry)
+            self.assertEqual([bt.get('ID') for bt in root.findall('BehaviorTree')], [entry])
+            self.assertEqual(root.find('.//PlannerSelector').get('default_planner'), planner)
+            self.assertEqual(root.find('.//FollowPath').get('goal_checker_id'), checker)
+
     def test_behavior_tree_resolves_to_installed_native_prefix(self):
         rel=Path('share/nav2_bt_navigator/behavior_trees/navigate.xml')
         tree=self.root/'ros'/rel;tree.parent.mkdir(parents=True);tree.write_text('<root/>')

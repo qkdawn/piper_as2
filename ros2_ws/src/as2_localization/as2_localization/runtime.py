@@ -342,6 +342,12 @@ def configure_navigation(config, work, network):
         if network and sim_terrain.adapter() and os.getenv("AS2_SIM_ROUTE_FIRST") == "1":
             controller = tree.find(".//ControllerSelector").get("default_controller", "FollowPath")
             output = route_first_tree(tree, share, planner, controller, checker)
+        # Nav2 also registers the installed templates in the same BT factory.
+        main = output.find("BehaviorTree")
+        if main is not None:
+            tree_id = ("AS2Routing" if network else "AS2Navigate") + planner
+            main.set("ID", tree_id)
+            output.getroot().set("main_tree_to_execute", tree_id)
         ET.indent(output)
         output.write(path, encoding="utf-8")
 
