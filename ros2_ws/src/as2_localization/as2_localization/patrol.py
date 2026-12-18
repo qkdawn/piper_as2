@@ -32,8 +32,19 @@ def wait_for(future):
 def action_failure(response, message):
     result = response.result
     plan = ComputePathToPose.Result
+    through = ComputePathThroughPoses.Result
+    # Smac 1.5.2 can return START_OCCUPIED for a one-iteration search
+    # failure in a free cell. A through-poses start can be a route node.
     reason = {
-        plan.START_OCCUPIED: "起点被占用，当前机身轮廓与代价图冲突",
+        through.START_OCCUPIED: "分段起点检查失败，可能涉及引导点占用或同格朝向冲突",
+        through.GOAL_OCCUPIED: "分段目标被占用，可能是路网引导点或最终目标",
+        through.START_OUTSIDE_MAP: "分段起点超出规划地图",
+        through.GOAL_OUTSIDE_MAP: "分段目标超出规划地图",
+        through.TIMEOUT: "分段规划超时",
+        through.NO_VALID_PATH: "分段规划未找到可通行路径",
+        through.NO_VIAPOINTS_GIVEN: "分段规划未收到目标点",
+        through.TF_ERROR: "分段规划坐标变换失败",
+        plan.START_OCCUPIED: "起点检查失败，可能涉及起点占用或同格朝向冲突",
         plan.GOAL_OCCUPIED: "目标被占用，规划器未找到可接受的目标位姿",
         plan.NO_VALID_PATH: "规划器未找到可通行路径",
         plan.START_OUTSIDE_MAP: "起点超出规划地图",

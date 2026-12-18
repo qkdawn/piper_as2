@@ -87,7 +87,8 @@ class Stations(unittest.TestCase):
         self.arrive([1., 0., .2], 206)
         self.assertIn("206", n.note)
         self.assertIn("目标被占用", n.note)
-        for code, reason in [(205, "起点被占用"), (208, "未找到可通行路径"), (9001, "test")]:
+        for code, reason in [(205, "同格朝向冲突"), (208, "未找到可通行路径"),
+                             (305, "分段起点"), (306, "分段目标"), (308, "分段规划"), (9001, "test")]:
             n.process(dict(op="resume"))
             self.dispatch()
             self.arrive([.93, 0., .2], code)
