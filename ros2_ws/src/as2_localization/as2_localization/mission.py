@@ -104,6 +104,7 @@ class Mission(Trial):
         self.map_id = revision(work) if self.mode == "localization" else None
         self.tf_pose = None
         self.path_xy, self.local_xy, self.history = [], [], []
+        self.tracked_xy = []
         self.vel, self.received = ZERO, -100
         self.iteration = self.first_tick = round(self.plant.d.time / DT)
         self.first_travel = self.plant.travel
@@ -143,6 +144,8 @@ class Mission(Trial):
             self.navigator = Navigator(self)
             if sim_terrain.adapter():
                 self.terrain_stream = sim_terrain.Terrain(self)
+                if self.navigator.network and os.getenv("AS2_SIM_ROUTE_FIRST") == "1":
+                    self.create_subscription(RosPath, "/transformed_global_plan", self.tracked_plan, 5)
             if os.getenv("AS2_EXPLORE") == "1":
                 from .frontiers import Explorer
                 self.explorer = Explorer()
@@ -197,6 +200,13 @@ class Mission(Trial):
     def layer(self, key, grid):
         self.costs.add(key)
         self.dirty[key] = raster(grid)
+
+    def tracked_plan(self, msg):
+        # /plan may contain just a connector. Show the actual controller
+        # segment separately from the Smac endpoint used for station checks.
+        if self.phase == "running" and self.tf_pose is not None and msg.header.frame_id == "odom":
+            self.tracked_xy = [transform(self.tf_pose, p.pose.position.x, p.pose.position.y)
+                               for p in msg.poses]
 
     def new_plan(self, msg):
         if self.phase in ("starting", "running") and msg.header.frame_id == "map" and msg.poses:
@@ -284,6 +294,7 @@ class Mission(Trial):
         self.preview = None
         self.auto = False
         self.local_xy = []
+        self.tracked_xy = []
         self.sent = self.result = None
 
     def request_plan(self, goal, auto=False):
@@ -599,7 +610,7 @@ class Mission(Trial):
                    localization="FAST-LIO2 + ICP" if self.lio else "",
                    speed=math.hypot(*s[:2]), yaw_rate=s[5], acceleration=s[6:9].tolist(),
                    scan=np.round(self.rays,3).tolist(), travel=self.plant.travel, tf=self.tf_pose,
-                   path=self.path_xy, arc=self.local_xy, candidates=self.candidates, trail=self.history[-600:],
+                   path=self.tracked_xy or self.path_xy, arc=self.local_xy, candidates=self.candidates, trail=self.history[-600:],
                    crate=self.plant.crate, registrations=self.lio.matches if self.lio else 0, maps=self.map_count, replans=self.replans,
                    contacts=self.plant.contacts, goal=self.goal, cmd=self.vel, walls=[] if self.terrain else WALLS, radius=RADIUS,
                    body=dict(length=LENGTH, width=WIDTH, height=HEIGHT, mass=MASS, speed_max=SPEED_MAX),

@@ -129,6 +129,60 @@ def free_heading_tree(work, network):
     return str(work / ("routing-free.xml" if network else "navigate-free.xml"))
 
 
+def route_first_tree(tree, share, planner, controller, checker):
+    """Try Nav2's dense graph path once before the hybrid recovery tree."""
+    from copy import deepcopy
+    import xml.etree.ElementTree as ET
+
+    candidate = deepcopy(tree)
+    bt = candidate.find("BehaviorTree")
+    hybrid = bt[0]
+    entry = ET.Element("Fallback", name="TrackRouteOrPlan")
+    bt[0] = entry
+    direct = ET.SubElement(entry, "Sequence", name="TrackDenseRoute")
+    upstream = ET.parse(share / "navigate_on_route_graph_w_recovery.xml")
+    route = upstream.find(".//Sequence[@name='ComputeAndSmoothRoute']")
+    direct.append(route.find("ComputeRoute"))
+    first, last = route.findall("ReactiveSequence")
+    # Keep the official first-mile distance. An on-graph start skips only
+    # the connector. A failed connector must never fall through to FollowPath.
+    for part in (first, last):
+        for node in list(part):
+            if node.tag in ("GetCurrentPose", "GetPoseFromPath"):
+                direct.append(node)
+        branch = direct
+        if part is first:
+            near = part.find("Inverter/ArePosesNear")
+            branch = ET.SubElement(direct, "Fallback")
+            branch.append(near)
+            branch = ET.SubElement(branch, "Sequence")
+        # Always plan to the requested pose. Skipping the last connector
+        # within XY tolerance would add the graph offset to the stop error.
+        connector = part.find("ComputePathToPose")
+        connector.set("planner_id", planner)
+        branch.append(connector)
+        branch.append(part.find("ConcatenatePaths"))
+    # Validate the assembled path before handoff. ValidatePath writes
+    # collision_poses on a validity result, not on service / TF failure.
+    ET.SubElement(direct, "UnsetBlackboard", key="dense_collisions")
+    ET.SubElement(direct, "ValidatePath", path="{route_path}",
+                  consider_unknown_as_obstacle="true", collision_poses="{dense_collisions}")
+    ET.SubElement(direct, "UnsetBlackboard", key="dense_collisions")
+    action = upstream.find(".//FollowPath")
+    action.attrib.update(path="{route_path}", controller_id=controller, goal_checker_id=checker)
+    direct.append(action)
+    recover = ET.SubElement(entry, "Sequence", name="PlanDetour")
+    # Only physical path / controller failures can initiate a detour.
+    errors = ET.SubElement(recover, "Fallback")
+    ET.SubElement(errors, "WasEntryUpdated", entry="{dense_collisions}")
+    ET.SubElement(errors, "AreErrorCodesPresent", error_code="{follow_path_error_code}",
+                  error_codes_to_check="103;104;105;106")
+    ET.SubElement(errors, "AreErrorCodesPresent", error_code="{compute_path_error_code}",
+                  error_codes_to_check="205;206;208")
+    recover.append(hybrid)
+    return candidate
+
+
 def configure_navigation(config, work, network):
     """Use the installed Nav2 trees, with planner selection per user station."""
     import xml.etree.ElementTree as ET
@@ -281,8 +335,12 @@ def configure_navigation(config, work, network):
         if selector is not None:
             selector.set("default_goal_checker", checker)
         tree.find(".//FollowPath").set("goal_checker_id", checker)
-        ET.indent(tree)
-        tree.write(path, encoding="utf-8")
+        output = tree
+        if network and sim_terrain.adapter() and os.getenv("AS2_SIM_ROUTE_FIRST") == "1":
+            controller = tree.find(".//ControllerSelector").get("default_controller", "FollowPath")
+            output = route_first_tree(tree, share, planner, controller, checker)
+        ET.indent(output)
+        output.write(path, encoding="utf-8")
 
 
 @contextmanager

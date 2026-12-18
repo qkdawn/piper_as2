@@ -15,6 +15,35 @@ from as2_localization.as2 import RADIUS, STOP_RADIUS
 
 
 class Tracking(unittest.TestCase):
+    def test_dense_route_with_installed_nav2(self):
+        import os
+        from as2_localization.runtime import route_first_tree
+        share = Path(os.getenv("CONDA_PREFIX", ""))/"share/nav2_bt_navigator/behavior_trees"
+        if not (share/"navigate_on_route_graph_w_recovery.xml").is_file():
+            self.skipTest("Requires Nav2 routing trees")
+        hybrid = ET.parse(share/"navigate_w_routing_global_planning_and_control_w_recovery.xml")
+        original = ET.tostring(hybrid.getroot())
+        for checker, planner, controller in [
+            ("position_checker", "FreeHeading", "FollowPath"),
+            ("goal_checker", "GridBased", "HeadingShim")
+        ]:
+            result = route_first_tree(hybrid, share, planner, controller, checker)
+            route = result.find(".//Sequence[@name='TrackDenseRoute']")
+            self.assertEqual(route.find("ValidatePath").get("consider_unknown_as_obstacle"), "true")
+            self.assertEqual(route.find("FollowPath").get("controller_id"), controller)
+            self.assertEqual(route.find("FollowPath").get("goal_checker_id"), checker)
+            self.assertEqual(route.find("FollowPath").get("path"), "{route_path}")
+            last = route.find(".//ComputePathToPose[@goal='{goal}']")
+            self.assertEqual(last.get("planner_id"), planner)
+            self.assertIn(last, list(route))
+            fallback = result.find(".//Sequence[@name='PlanDetour']")
+            self.assertIsNotNone(fallback.find(".//ComputePathThroughPoses"))
+            codes = {int(v) for e in fallback.findall("./Fallback/AreErrorCodesPresent")
+                     for v in e.get("error_codes_to_check").split(";")}
+            self.assertTrue({104, 105, 106} <= codes)
+            self.assertFalse({102, 107, 108, 202, 207} & codes)
+            self.assertEqual(original, ET.tostring(hybrid.getroot()))
+
     def test_controller_smoother_and_safety_chain(self):
         with tempfile.TemporaryDirectory() as prefix, patch.dict("os.environ", CONDA_PREFIX=prefix):
             lattice = Path(prefix)/"share/nav2_smac_planner/sample_primitives/5cm_resolution/0.5m_turning_radius/omni"

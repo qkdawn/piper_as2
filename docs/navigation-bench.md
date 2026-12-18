@@ -150,3 +150,11 @@ Trial.publish 发布本次 FAST-LIO 去畸变帧时，按 TF、可用的里程�
 - `AS2_SIM_PATH_ROTATION=1` 启用 FeasiblePathHandler 的 enforce_path_rotation。Nav2 1.5.2 依据原地连续旋转的累计角度截取路径，移动中的转弯未必触发。可与 AS2_SIM_PATH_INVERSION 分别验证。
 - `AS2_SIM_PATH_SEARCH_M` 指定 max_robot_pose_search_dist，单位米，限制从保留路径开头沿弧长搜索最近点的范围。prune_distance 仍沿用上游值，负责从最近点向前提取局部路径。过短的搜索范围可能导致索引滞后，或无法跨过相邻的稀疏路径点。记录同一规划发布周期内的弧长变化、机身位移和实际跟踪误差。
 - `AS2_SIM_STOPPED_GOAL=1` 仅把指定朝向任务的 SimpleGoalChecker 换成 [StoppedGoalChecker](https://github.com/ros-navigation/navigation2/blob/1.5.2/nav2_controller/plugins/stopped_goal_checker.cpp)。位置、航向容差和 stateful 保持原配置，普通站仍用 PositionGoalChecker。Rotation Shim 调用的 isGoalXYReached 不检查速度。最终 isGoalReached 另行检查平移合速度与角速度，上游默认各为 0.25 m/s、0.25 rad/s。通过速度检查仍需在停车后核对原始站点。
+
+### 稠密路网优先的隔离对照
+
+网页 Unitree CMU 仿真有已选路网且设置 `AS2_SIM_ROUTE_FIRST=1` 时，在已有混合树外试用 Lyrical 的 [navigate_on_route_graph_w_recovery.xml](https://github.com/ros-navigation/navigation2/blob/1.5.2/nav2_bt_navigator/behavior_trees/navigate_on_route_graph_w_recovery.xml) 节点。默认关闭。通过 ComputeRoute 取得稠密路径，沿用官方首段距离条件，离网时使用 ComputePathToPose 和 ConcatenatePaths 接入。末段请求用户原目标，含显式朝向。普通站使用 FreeHeading 和 PositionGoalChecker。分支图上曾观测到路网末点偏差 3.0 cm，加上控制停靠误差后原目标复核差 5.9 cm，因此不再以进入到站容差为由跳过末段连接。末段调用计入 Smac 总次数。
+
+本实验保留静态与实时图层，使用 ValidatePath 检查含连接段的整条路径，未知区按障碍处理。验证通过才直接 FollowPath。检测到路径无效、连接规划起终点被占或无可行路径，或 FollowPath 返回 INVALID_PATH、PATIENCE_EXCEEDED、FAILED_TO_MAKE_PROGRESS、NO_VALID_CONTROL，才进入原有混合树。沿用其路网跟踪、重规划及恢复逻辑。直接跟踪期间不会同时开启第二个 FollowPath。TF 错误、通信超时不属于上述重试条件。保留原底盘碰撞监控，不添加清图。直接分支不常驻 ComputeAndTrackRoute，遇到新障碍优先由 MPPI 和独立停车处理，无法保证在控制失败前就换路。网页展示控制器的局部参考路径，Smac 规划末点另用于站点复核。
+
+复核 routing.xml、routing-free.xml 中的 TrackDenseRoute、PlanDetour 和 goal_checker_id。按各进程时间对齐 route_server 的查路与跟踪启动、planner_server 的单点和多点规划请求、bt_navigator 的路径无效索引以及 controller_server 的 FollowPath 启停。一次多点请求可能包含多次分段搜索。控制器报告到站后仍以网页任务原目标复核为准。

@@ -19,6 +19,15 @@ from as2_localization.patrol import Navigator
 
 
 class SensorTiming(unittest.TestCase):
+    def test_tracked_path_is_display_only(self):
+        node = SimpleNamespace(phase="running", tf_pose=(1., 2., np.pi/2), path_xy=[[8., 9.]])
+        msg = SimpleNamespace(header=SimpleNamespace(frame_id="odom"),
+                              poses=[SimpleNamespace(pose=SimpleNamespace(
+                                  position=SimpleNamespace(x=2., y=3.)))])
+        Mission.tracked_plan(node, msg)
+        np.testing.assert_allclose(node.tracked_xy, [[-2., 4.]])
+        self.assertEqual(node.path_xy, [[8., 9.]])
+
     def test_publish_current_scan_after_matching_tf_and_odometry(self):
         from rclpy.time import Time
         events = []
