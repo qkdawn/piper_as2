@@ -5,7 +5,7 @@ import sys
 import unittest
 from unittest.mock import Mock,patch
 
-sys.path.insert(0,str(Path(__file__).parents[1]/'onboard'))
+sys.path.append(str(Path(__file__).parents[1]/'onboard'))
 import nav_stack as m
 
 

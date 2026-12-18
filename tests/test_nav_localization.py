@@ -3,7 +3,7 @@ from pathlib import Path
 import sys
 import unittest
 import numpy as np
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'onboard'))
+sys.path.append(str(Path(__file__).resolve().parents[1]/'onboard'))
 from nav_localization import Registration,planar,xya,matching_map,registration_min_z
 
 class Solver:
