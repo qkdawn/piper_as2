@@ -14,7 +14,7 @@
 
 ### 仿真遥控
 
-在操作、实时采集或导航人工接管中启用仿真控制，站立并停稳后可切换步态（6、7、8）和设备速度（9、0）。工作台复用真机的命令映射，按宇树 [AS2 SportClient](https://github.com/unitreerobotics/unitree_sdk2_python/blob/master/unitree_sdk2py/as2/sport/sport_client.py) 和[状态读取示例](https://github.com/unitreerobotics/unitree_sdk2_python/blob/master/example/as2/sport/as2_sport_client.py) 分开处理 SwitchGait、SpeedLevel 和 Move。按钮高亮来自仿真进程返回的 fsm_id 和 speed_level。切档不触发移动，不改 Move 设定，也不改 Nav2 巡检速度。
+在操作、实时采集或导航人工接管中启用仿真控制，站立并停稳后可切换步态（6、7、8）。按钮高亮来自仿真进程返回的 fsm_id。「遥控速度」设置下一次手动移动的 Move 指令，不改变 Nav2 巡检速度。
 
 平面仿真默认普通行走、高速档。三种步态对应慢步、对角小跑、高抬腿动画，不能据此评估真机步态、爬坡或越障。两档上限采用工作台现有 MOVE_DEFAULTS 和 MOVE_LIMITS，前后、横移、转向分别为低速 0.12 m/s、0.08 m/s、0.25 rad/s 和高速 0.48 m/s、0.24 m/s、0.85 rad/s。平移按椭圆约束保留方向，转向独立限幅。限值内的同一指令在两档中相同。以上为本机仿真参数，宇树公开 SDK 未给出固件的分档曲线。
 

@@ -11,7 +11,7 @@ provide('controls',controls)
 const {control, device, keyButton, executeCommand} = controls
 const codes = computed(()=>control.poseMode ? ['KeyQ','KeyJ','KeyE','KeyU','KeyL','KeyO','Space'] : motionCodes)
 const modeNote = computed(()=>!device ? '设备未连接'
-  : device.movementOnly ? '步态与设备速度请在操作页设置' : device.feedback.value)
+  : device.movementOnly ? '步态请在操作页设置' : device.feedback.value)
 </script>
 
 <template>

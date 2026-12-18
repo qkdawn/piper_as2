@@ -28,10 +28,10 @@ watch([speeds,speedLocked],()=>edit(null))
 </script>
 
 <template>
-  <div class="motionRates" role="group" aria-label="指令速度" @keydown.esc="edit(null)">
-    <span class="rateHeading" title="方向键 Move 指令设定值，不代表设备实测速度">指令速度</span>
+  <div class="motionRates" role="group" aria-label="遥控速度" @keydown.esc="edit(null)">
+    <span class="rateHeading" title="设置下一次移动的指令速度，显示值为设定值">遥控速度</span>
     <button type="button" id="edit-speeds" :aria-expanded="!!draft" :disabled="speedLocked"
-      title="设置指令速度" aria-label="设置指令速度" @click="edit(draft ? null : speeds)">
+      title="设置遥控速度" aria-label="设置遥控速度" @click="edit(draft ? null : speeds)">
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <path d="M3 6h4m4 0h10M3 12h11m4 0h3M3 18h6m4 0h8"/>
         <circle cx="9" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="11" cy="18" r="2"/>
@@ -46,7 +46,7 @@ watch([speeds,speedLocked],()=>edit(null))
     <template v-if="draft">
       <div class="speedInputs" @keydown.enter.prevent="apply">
         <input v-for="(axis,i) in axes" :key="axis.id" type="number" v-model.number="draft[i]"
-          :aria-label="axis.label+'指令速度 '+axis.unit" :id="'set-'+axis.id" :aria-invalid="invalid===i"
+          :aria-label="axis.label+'遥控速度 '+axis.unit" :id="'set-'+axis.id" :aria-invalid="invalid===i"
           :min="10**-axis.digits" :step="10**-axis.digits" :max="maximum[i]" required>
       </div>
       <span v-if="invalid>=0" role="alert">{{ axes[invalid].label }}范围 {{ 10**-axes[invalid].digits }}–{{maximum[invalid]}} {{ axes[invalid].unit }}，最多 {{axes[invalid].digits}} 位小数</span>

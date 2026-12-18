@@ -94,7 +94,7 @@ test('simulation mode requests require permission and a matching state frame bef
   const live=Vue.shallowRef({active:true,sport,speed:0,yaw_rate:0,run:'A',revision:8})
   const device=scope.run(()=>useSimulationModes(live,movable,async(op,data)=>{
     calls.push([op,data.command])
-    return data.command!=='speed-low'
+    return data.command!=='gait-run'
   }))
   const {key,controls,tasks,moves}=teleop(t,undefined,device)
   key('Digit8')
@@ -111,11 +111,14 @@ test('simulation mode requests require permission and a matching state frame bef
   await Vue.nextTick()
   assert.equal(device.pending.value,null)
   assert.equal(device.selected.value.fsm_id,5)
-  controls.executeCommand(controls.keyButton('Digit9'))
+  key('Digit9')
+  key('Digit0')
+  assert.equal(tasks.length,0)
+  controls.executeCommand(controls.keyButton('Digit7'))
   await tasks.shift()()
   await Vue.nextTick()
   assert.equal(device.failed.value,true)
-  assert.equal(device.selected.value.speed_level,1)
+  assert.equal(device.selected.value.fsm_id,5)
   key('KeyW')
   key('Digit6')
   assert.equal(calls.length,2)
