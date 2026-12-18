@@ -67,8 +67,8 @@ def stationary(frame):
     return abs(frame.get("speed", math.inf)) < .02 and abs(frame.get("yaw_rate", math.inf)) < .02
 
 
-def check_positions(grid, points):
-    """Check every target against the same occupancy grid before writing to the pipe."""
+def check_positions(grid, points, *, crate=False):
+    """Validate coordinates. Only simulated crate placement needs a free cell."""
     if not grid or grid["res"] <= 0:
         raise ValueError("请等待地图加载完成")
     width, height = grid["w"], grid["h"]
@@ -78,9 +78,11 @@ def check_positions(grid, points):
     for index, point in enumerate(points, 1):
         i = math.floor((point.x - grid["x"]) / grid["res"])
         j = math.floor((point.y - grid["y"]) / grid["res"])
-        if not 0 <= i < width or not 0 <= j < height or cells[j * width + i] > 24:
+        if not 0 <= i < width or not 0 <= j < height:
             prefix = f"第 {index} 个巡检点无效，" if len(points) > 1 else ""
-            raise ValueError(prefix + "请选择地图内的已知空闲位置")
+            raise ValueError(prefix + "请选择地图范围内的位置")
+        if crate and cells[j * width + i] > 24:
+            raise ValueError("请将临时障碍放在已知空闲位置")
 
 
 class MissionRunner:
@@ -582,10 +584,13 @@ class MissionRunner:
                 if drive.down and any(velocity):
                     raise ValueError("趴下时不能移动")
                 return self.send("drive", velocity=velocity, down=drive.down)
-            if op in ("plan", "patrol"):
+            direct = op == "go" and any(k in d for k in ("waypoints", "x", "y", "yaw"))
+            if direct and d.get("planner") != "nav2":
+                raise ValueError("直接启动点位任务请选择 Nav2")
+            if op in ("plan", "patrol") or direct:
                 if phase not in ("ready", "paused", "preview", "arrived", "blocked"):
                     raise ValueError("请先暂停当前任务")
-                patrol = Patrol.model_validate(d) if op == "patrol" else None
+                patrol = Patrol.model_validate(d) if op == "patrol" or (direct and "waypoints" in d) else None
                 goals = patrol.waypoints if patrol else [Station.model_validate(d)]
                 check_positions(self.frame.get("map"), goals)
                 debug = {"candidates": True} if d.get("candidates") is True else {}
@@ -594,12 +599,12 @@ class MissionRunner:
                 return self.send(op, goal=goals[0].pose(), **debug)
             if op == "crate" and d.get("clear") is not True:
                 point = Point.model_validate(d)
-                check_positions(self.frame.get("map"), [point])
+                check_positions(self.frame.get("map"), [point], crate=True)
                 return self.send(op, point=[point.x, point.y])
             if op not in ("pause","resume","cancel","go","crate"):
                 raise ValueError("不支持的导航操作")
             if op=="go" and phase!="preview":
-                raise ValueError("请先预览路径")
+                raise ValueError("请选择导航目标或预览路径")
             if op=="go" and d.get("planner")=="scan":
                 return self.send(op, planner="scan")
             if op=="resume" and phase not in ("paused","blocked"):

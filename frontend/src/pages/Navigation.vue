@@ -162,9 +162,10 @@ async function repeatRoute(){
     if(backHome.value)points.push(keys[0])
     ui.patrol=points.length>1
     ui.loops=repeatLoops.value
-    if(ui.patrol)ui.stops=points.map(k=>[k[0],k[1],null])
-    else ui.selected=[points[0][0],points[0][1],points[0][3]]
-    return plan()
+    const stops=points.map(k=>[k[0],k[1],k===keys[0]||k[4]!=null?k[3]:null])
+    if(ui.patrol)ui.stops=stops
+    else {ui.selected=stops[0];ui.preset='custom'}
+    return
   }
   const version=binding.value.version
   const repeat={loops:repeatLoops.value,back:backHome.value}
@@ -263,13 +264,13 @@ const phaseMessage=computed(()=>{
   if(surveying.value&&!live.value.map)return '等待首张 SLAM 地图…'
   if(playback.replaying)return ''
   if(control.waiting)return '正在确认仿真已停止…'
-  if(navigation.value&&stale.value&&!outside.value)return '目标已变化，请重新预览路径。'
+  if(navigation.value&&stale.value&&!outside.value)return '目标已变化，原路径已失效。'
   if(session.live.note)return session.live.note
   if(movable.value)return session.live.down?'已趴下':''
   if(session.pending&&session.live.phase==='offline')return '正在启动本机仿真…'
   if(session.live.phase==='boot')return `正在启动 ROS 2 和 MuJoCo · ${Math.floor(session.live.age||0)} 秒`
   if(navigation.value&&binding.value&&live.value.active&&!inflight.value&&!live.value.localized)return '定位未就绪，请重新定位'
-  if(navigation.value&&(!taught.value||planner.value==='Nav2')&&!goalLocked.value&&outside.value)return '目标不在已知空闲区，请重新选点或采集地图'
+  if(navigation.value&&(!taught.value||planner.value==='Nav2')&&!goalLocked.value&&outside.value)return '目标超出地图范围，请重新选点'
   return scenes.error
 })
 const running=computed(()=>live.value.phase==='running')
@@ -279,20 +280,17 @@ const sceneTargetsNow=computed(()=>sceneTargets(ui.scene.missing?arena:ui.scene)
 const editingLocked=computed(()=>control.granted||!!control.waiting||!!control.confirmation)
 const goalLocked=computed(()=>!binding.value||playback.replaying||editingLocked.value||running.value||!!session.pending||inflight.value||lock.value||session.restarting)
 const boxLocked=computed(()=>!navigation.value||editingLocked.value||lock.value||!online.value||inflight.value||live.value.phase==='arrived')
-// Presets and saved patrol stops go through the same grid check as clicks.
-const cells=computed(()=>live.value.map?.cells)
-const raster=computed(()=>cells.value?atob(cells.value):'')
-function freeCell([x,y]){
+function inMap([x,y]){
   const g=live.value.map
   const i=Math.floor((x-g.x)/g.res),j=Math.floor((y-g.y)/g.res)
-  return i>=0&&j>=0&&i<g.w&&j<g.h&&raster.value.charCodeAt(j*g.w+i)<=24
+  return i>=0&&j>=0&&i<g.w&&j<g.h
 }
-const outside=computed(()=>!!binding.value&&!(ui.patrol?ui.stops:[ui.selected]).every(freeCell))
+const outside=computed(()=>!!binding.value&&!(ui.patrol?ui.stops:[ui.selected]).every(inMap))
 const planLocked=computed(()=>goalLocked.value||outside.value||live.value.active&&!live.value.localized||ui.scene.missing||session.failed||live.value.phase==='manual'||ui.patrol&&ui.stops.length<2)
 const resumable=computed(()=>['preview','paused'].includes(live.value.phase)&&matchesTask(live.value))
 const stale=computed(()=>['preview','paused'].includes(live.value.phase)&&!!live.value.goal&&!resumable.value)
 const goLocked=computed(()=>running.value?!!control.waiting||playback.replaying:
-  planLocked.value||!resumable.value)
+  planLocked.value||planner.value!=='Nav2'&&!resumable.value)
 const goLabel=computed(()=>{
   if(running.value)return '暂停'
   const task=patrol.value?'巡检':'导航'
@@ -334,7 +332,7 @@ const localScan=computed(()=>!!(!current.value.map&&current.value.scan?.length&&
 const overview=computed(()=>!!ui.heights&&!current.value.active&&(!current.value.map||options.showTerrain))
 const phaseLabel=computed(()=>{
   const phase=current.value.phase
-  if(navigation.value&&!playback.replaying&&stale.value&&phase==='preview')return '待预览'
+  if(navigation.value&&!playback.replaying&&stale.value&&phase==='preview')return '待开始'
   return (playback.replaying?'回放 · ':'')+(phases[phase]||'—')
 })
 const patrol=computed(()=>playback.replaying?!!current.value.waypoints?.length:ui.patrol)
@@ -442,32 +440,39 @@ function act(task){
     await task()
   }).catch(e=>{if(ticket===generation)fail(e.message)})
 }
-function plan(){
+function plan(execute=false){
   if(planLocked.value)return
   leave()
-  const pose=([x,y,a])=>({x,y,yaw:a===null?null:deg(a)})
+  const pose=([x,y,a])=>({x,y,yaw:a===null?null:Math.atan2(Math.sin(a),Math.cos(a))*180/Math.PI})
   const target=ui.patrol?{waypoints:ui.stops.map(pose),loops:ui.loops}:pose(ui.selected)
   const version=binding.value?.version
+  const {run,revision,phase}=live.value
   act(async()=>{
+    if(binding.value?.version!==version||live.value.run!==run||live.value.revision!==revision||live.value.phase!==phase)return
     if(!session.live.active){
       if(!await send('launch'))return
-      session.pending={target,version,start:performance.now()}
-    }else await submit(target)
+      session.pending={target,version,execute,start:performance.now()}
+    }else await submit(target,execute)
   })
 }
 function go(){
   if(goLocked.value)return
   if(running.value)return access.stop()
   if(returning.value&&live.value.phase==='paused')return access.ask()
+  if(!resumable.value)return plan(true)
   const {run,revision,phase}=live.value
   act(()=>{
     if(goLocked.value||live.value.run!==run||live.value.revision!==revision||live.value.phase!==phase)return
     return send(phase==='preview'?'go':'resume')
   })
 }
-function submit(target){
+function submit(target,execute){
   session.pending=null
   control.returnRun=null
+  if(execute){
+    if(control.granted||document.hidden||planner.value!=='Nav2')return fail('已取消启动，请确认控制权和规划器后重试')
+    return send('go',target)
+  }
   return send(target.waypoints?'patrol':'plan',options.showCandidates?{...target,candidates:true}:target)
 }
 function advance(){
@@ -475,7 +480,6 @@ function advance(){
   if(session.live.phase==='error'||performance.now()-session.pending.start>180000){
     fail('任务未启动，请检查仿真环境状态');return
   }
-  // Only an explicit repeat request can initiate motion after local startup.
   if(session.live.phase==='unmapped')return fail('未载入兼容地图，请重新选择。')
   if(session.live.phase==='ready'&&session.live.localized&&navigation.value){
     if(session.pending.version&&session.pending.version!==binding.value?.version)
@@ -486,7 +490,7 @@ function advance(){
       if(!control.granted&&!document.hidden)return send('repeat',repeat)
       return fail('已取消自动启动，请确认控制权并重新开始巡检')
     }
-    submit(session.pending.target)
+    submit(session.pending.target,session.pending.execute)
   }
 }
 let firstState
@@ -687,8 +691,8 @@ function moveStop(index,offset){
 function point(goal){
   if(!navigation.value||playback.replaying||goalLocked.value||!session.shown.map)return
   const [x,y]=goal
-  if(!freeCell(goal)){
-    fail('请在地图空闲区域选点');return
+  if(!inMap(goal)){
+    fail('请在地图范围内选点');return
   }
   leave();session.notice=''
   const pose=[x,y,goal[2]===null?null:deg(goal[2])*Math.PI/180]
@@ -1179,7 +1183,7 @@ function joints(s){
             <div><label>圈数 <input type="number" min="1" max="8" v-model.number="repeatLoops"></label>
               <label><input v-model="backHome" type="checkbox"> 返回起点</label>
             </div>
-            <button class="primary" :disabled="goalLocked||live.active&&!live.localized||control.granted" @click="repeatRoute">{{planner==='Nav2'?'预览 Nav2 路径':'开始自主巡检'}}</button>
+            <button class="primary" :disabled="goalLocked||live.active&&!live.localized||control.granted" @click="repeatRoute">{{planner==='Nav2'?'载入 Nav2 站点':'开始自主巡检'}}</button>
           </div>
           <div id="navForm" v-show="binding||playback.replaying">
             <div v-if="patrol" class="patrolEditor">
@@ -1244,7 +1248,7 @@ function joints(s){
               </div>
             </div>
             <div v-else v-show="!!binding" class="action">
-              <button id="plan" :hidden="executing&&live.phase!=='paused'" :class="{primary:goLocked&&!planLocked}" :disabled="planLocked" @click="plan" v-text="session.pending||live.phase==='planning'?'规划中…':patrol&&completed?'从首站预览':'预览路径'"></button>
+              <button id="plan" :hidden="executing&&live.phase!=='paused'" :class="{primary:goLocked&&!planLocked}" :disabled="planLocked" @click="plan()" v-text="session.pending||live.phase==='planning'?'规划中…':patrol&&completed?'从首站预览':'预览路径'"></button>
               <button id="go" :data-pause="running" :disabled="goLocked" @click="go" v-text="goLabel" :class="{primary:!goLocked}"></button>
               <button id="cancel" :hidden="playback.replaying||!session.pending&&(!live.active||!live.goal||live.phase==='arrived')" :disabled="lock||!!control.waiting" @click="cancel" title="取消任务">取消</button>
             </div>
@@ -1298,7 +1302,7 @@ function joints(s){
         <div><small>AS2 EDU 站立外形　{{[current.body.length,current.body.width,current.body.height].map(v=>Math.round(v*1000)).join(' × ')}} mm　约 {{current.body.mass}} kg</small></div>
       </div>
       <small id="sensor" v-text="feedback.sensor"></small>
-      <footer><span id="stack">MuJoCo · ROS 2 Lyrical · {{current.localization?current.localization+' · ':''}}{{current.scanPlanner?'SCAN-Planner':planner}}</span><span v-if="patrol&&navigation&&planner==='Nav2'">{{current.networkActive?'Route Server · ':''}}Waypoint Follower</span><span>AS2 · {{current.simBase||'仿真'}}</span></footer>
+      <footer><span id="stack">MuJoCo · ROS 2 Lyrical · {{current.localization?current.localization+' · ':''}}{{current.scanPlanner?'SCAN-Planner':planner}}</span><span v-if="patrol&&navigation&&planner==='Nav2'">{{current.networkActive?'Route Server · ':''}}NavigateToPose</span><span>AS2 · {{current.simBase||'仿真'}}</span></footer>
     </article>
   </div>
 </template>

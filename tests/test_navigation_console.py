@@ -210,6 +210,39 @@ class NavigationTests(LoopbackCase):
             self.assertEqual([json.loads(c.args[0])["op"] for c in runner.worker.stdin.write.call_args_list],
                              ["pause", "pause", "pause", "resume"])
 
+    def test_nav2_start_forwards_in_bounds_targets_without_preview(self):
+        with TemporaryDirectory() as folder:
+            runner = MissionRunner(Path(folder))
+            runner.worker = Mock()
+            runner.run = "current"
+            runner.frame = dict(phase="ready", id="a"*64, sceneVersion=INDOOR["version"], localized=True,
+                                map=dict(w=4, h=1, x=0, y=0, res=1, cells="ABj/ZA=="))
+
+            def start(**params):
+                cmd = dict(op="go", planner="nav2", run=runner.run, revision=runner.revision,
+                           mapId=navigation_map(runner.scene, runner.frame), mapFrame="map", sent_ms=time.time()*1000)
+                return runner.request({**cmd, **params})
+
+            unknown = dict(x=2.5, y=.5, yaw=None)
+            occupied = dict(x=3.5, y=.5, yaw=90)
+            for bad in (dict(x=4.), dict(mapId="stale"), dict(mapFrame="odom"), dict(planner="scan")):
+                self.assertEqual(start(**{**unknown, **bad})[0], 409)
+            runner.frame["localized"] = False
+            self.assertEqual(start(**unknown)[0], 409)
+            runner.frame["localized"] = True
+            runner.worker.stdin.write.assert_not_called()
+            status, result = start(**unknown)
+            self.assertEqual(status, 200)
+            self.assertTrue(result["watch"])
+            def packet():
+                return json.loads(runner.worker.stdin.write.call_args.args[0])
+            self.assertEqual(packet(), dict(op="go", goal=[2.5, .5, None]))
+            runner.frame["phase"] = "blocked"
+            status, retry = start(waypoints=[unknown, occupied], loops=2)
+            self.assertEqual(status, 200)
+            self.assertNotEqual(result["watch"], retry["watch"])
+            self.assertEqual(packet(), dict(op="go", waypoints=[[2.5, .5, None], [3.5, .5, math.pi/2]], loops=2))
+
     def test_patrol_validates_the_entire_route_before_preview(self):
         runner = self.serve(Console(0)).navigation
         runner.frame = dict(phase="ready", id="a"*64, sceneVersion=INDOOR["version"], localized=True,
@@ -227,7 +260,7 @@ class NavigationTests(LoopbackCase):
         with patch.object(runner, "worker", Mock()) as worker:
             for invalid in ([], [first], [first]*17, [first, []], [first, dict(x=1, y=.5)]):
                 self.request("/api/control", patrol(invalid), expected=409)
-            for bad in (dict(x=2.5), dict(x=3.5), dict(x=4.5), dict(y=-.1), dict(yaw=181),
+            for bad in (dict(x=4.5), dict(y=-.1), dict(yaw=181),
                         dict(x=True), dict(y="0"), dict(yaw=float("nan"))):
                 error = self.request("/api/control", patrol([first, {**last, **bad}]), expected=409)
                 self.assertIn("第 2 个巡检点", error["error"])
@@ -318,7 +351,7 @@ class NavigationTests(LoopbackCase):
             binding = dict(mapId=navigation_map(m.scene, m.frame), mapFrame="map")
             m.worker = Mock()
             m.run = "new"
-            for run,x in (("old",.5),("new",1.5),("new",float("nan"))):
+            for run,x in (("old",.5),("new",2.),("new",float("nan"))):
                 with self.assertRaises(ValueError):
                     m.action(dict(op="plan",run=run,x=x,y=.5,yaw=0,**binding))
             m.worker.stdin.write.assert_not_called()
@@ -326,7 +359,7 @@ class NavigationTests(LoopbackCase):
             cmd=json.loads(m.worker.stdin.write.call_args.args[0])
             self.assertAlmostEqual(cmd["goal"][2],1.5707963)
             for yaw in (None, 0):
-                m.action(dict(op="plan",run="new",x=.5,y=.5,yaw=yaw,**binding))
+                m.action(dict(op="plan",run="new",x=1.5,y=.5,yaw=yaw,**binding))
                 self.assertEqual(json.loads(m.worker.stdin.write.call_args.args[0])["goal"][2],yaw)
 
     def test_stale_commands_and_motion_watchdog(self):
