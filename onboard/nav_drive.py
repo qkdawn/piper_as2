@@ -46,17 +46,13 @@ def request(message_type, api, values, priority, noreply):
     return msg
 
 
-def serve():
-    import rclpy
+def attach(node,send):
+    """Gate requests in the navigation domain before handing them to Foxy."""
     from geometry_msgs.msg import TwistStamped
     from std_msgs.msg import String
-    from unitree_api.msg import Request,Response
-    rclpy.init()
-    node = rclpy.create_node('as2_nav_drive')
-    output = node.create_publisher(Request,'/api/sport/request',1)
     status = node.create_publisher(String,'/as2_nav/drive_state',1)
     last_error = ['']
-    gate = DriveGate(lambda api,p,priority,noreply:output.publish(request(Request,api,p,priority,noreply)))
+    gate = DriveGate(lambda api,p,priority,noreply:send([api,p,priority,noreply]))
     def report():
         status.publish(String(data=json.dumps({'taskid':gate.task,'enabled':gate.task is not None,'error':last_error[0]})))
     def command(msg):
@@ -70,16 +66,15 @@ def serve():
     def velocity(msg):
         try:gate.velocity(msg.twist.linear.x,msg.twist.linear.y,msg.twist.angular.z)
         except ValueError as exc:last_error[0]=str(exc);report()
-    def response(msg):
-        if msg.header.identity.api_id == 1003:
-            last_error[0]='' if msg.header.status.code == 0 else 'StopMove response '+str(msg.header.status.code)
-            report()
-    subs=[node.create_subscription(String,'/as2_nav/task_control',command,1),
-          node.create_subscription(TwistStamped,'/cmd_vel',velocity,1),
-          node.create_subscription(Response,'/api/sport/response',response,1)]
-    timer=node.create_timer(1.,report)
-    try:rclpy.spin(node)
-    finally:node.destroy_node();rclpy.shutdown()
+    def response(code):
+        last_error[0]='' if code == 0 else 'StopMove response '+str(code)
+        report()
+    node.create_subscription(String,'/as2_nav/task_control',command,1)
+    node.create_subscription(TwistStamped,'/cmd_vel',velocity,1)
+    node.create_timer(1.,report)
+    return response
 
 
-if __name__=='__main__':serve()
+if __name__=='__main__':
+    from nav_boundary import run
+    run('drive')

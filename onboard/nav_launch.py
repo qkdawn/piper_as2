@@ -60,7 +60,7 @@ def normalize(config, directory, source, prefixes):
                 if key == 'use_sim_time': obj[key] = False
                 elif key == 'lattice_filepath' and value:
                     path = Path(value)
-                    suffix = Path(*path.parts[path.parts.index('share'):]) if 'share' in path.parts else None
+                    suffix = Path(*path.parts[-1 - path.parts[::-1].index('share'):]) if 'share' in path.parts else None
                     candidates = [Path(p)/suffix for p in prefixes] if suffix else []
                     candidates.append(path)
                     found = next((p for p in candidates if p.is_file()),None)
@@ -73,7 +73,7 @@ def normalize(config, directory, source, prefixes):
                     path = Path(value)
                     candidates = [Path(source).parent/path.name]
                     if 'behavior_trees' in path.parts:
-                        suffix = Path(*path.parts[path.parts.index('share'):]) if 'share' in path.parts else Path('share/nav2_bt_navigator/behavior_trees')/path.name
+                        suffix = Path(*path.parts[-1 - path.parts[::-1].index('share'):]) if 'share' in path.parts else Path('share/nav2_bt_navigator/behavior_trees')/path.name
                         candidates.extend(Path(p)/suffix for p in prefixes)
                     candidates.append(path)
                     found = next((p for p in candidates if p.is_file()),None)

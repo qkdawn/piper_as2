@@ -1,4 +1,5 @@
 """Measured ROS input for the existing CMU stream and projection functions."""
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 import json
 import math
@@ -54,10 +55,12 @@ def serve():
     tf = TransformBroadcaster(node)
     hits = node.create_publisher(PointCloud2, '/measured_hits', 5)
     floor = node.create_publisher(PointCloud2, '/measured_ground', 5)
-    scan = node.create_publisher(LaserScan, '/scan', 5)
+    scan_depth = 5
+    scan = node.create_publisher(LaserScan, '/scan', scan_depth)
     status = node.create_publisher(String, '/as2_nav/perception', 5)
     pool = ThreadPoolExecutor(1)
     pending = None
+    scans = deque(maxlen=scan_depth)
     error = ''
 
     def pair(odom, cloud):
@@ -109,6 +112,22 @@ def serve():
                     xyz = np.zeros((len(xy), 3), dtype=np.float32)
                     xyz[:, :2] = xy
                     pub.publish(create_cloud_xyz32(Header(stamp=stamp, frame_id='virtual_scan'), xyz))
+                scans.append((stamp, points))
+            except Exception as exc:
+                error = str(exc)
+        # The EKF can publish TF after the corresponding cloud. Never project
+        # using a different timestamp or block the executor that receives TF.
+        while scans:
+            stamp, points = scans[0]
+            if not buffer.can_transform('base_footprint', 'body', Time.from_msg(stamp)):
+                if not buffer.can_transform('base_footprint', 'body', Time.from_msg(scans[-1][0])):
+                    if len(scans) == scans.maxlen:
+                        error = 'Waiting for base_footprint to body TF at scan time'
+                    break
+                scans.popleft()
+                continue
+            scans.popleft()
+            try:
                 calibrated = buffer.lookup_transform('base_footprint', 'body', Time.from_msg(stamp)).transform
                 p, q = calibrated.translation, calibrated.rotation
                 values = project(points, rigid([p.x, p.y, p.z, q.x, q.y, q.z, q.w]),

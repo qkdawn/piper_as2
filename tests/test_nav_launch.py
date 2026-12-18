@@ -50,7 +50,7 @@ class LaunchTests(unittest.TestCase):
     def test_lattice_relocation_requires_exact_recorded_source_hash(self):
         rel=Path('share/nav2_smac_planner/lattice_primitives/omni.json')
         lattice=self.root/'ros'/rel;lattice.parent.mkdir(parents=True);lattice.write_bytes(b'original primitives')
-        self.config['planner_server']['ros__parameters']['lattice_filepath']='/old/'+rel.as_posix()
+        self.config['planner_server']['ros__parameters']['lattice_filepath']='/old/.local/share/as2/ros/'+rel.as_posix()
         (self.root/'configuration.json').write_text(json.dumps(dict(lattice_sha256=hashlib.sha256(lattice.read_bytes()).hexdigest())))
         result=m.normalize(self.config,self.root,self.source,[self.root/'ros'])
         self.assertEqual(result['planner_server']['ros__parameters']['lattice_filepath'],str(lattice.resolve()))
@@ -60,7 +60,7 @@ class LaunchTests(unittest.TestCase):
     def test_behavior_tree_resolves_to_installed_native_prefix(self):
         rel=Path('share/nav2_bt_navigator/behavior_trees/navigate.xml')
         tree=self.root/'ros'/rel;tree.parent.mkdir(parents=True);tree.write_text('<root/>')
-        self.config['bt_navigator']['ros__parameters']['default_nav_to_pose_bt_xml']='/old/'+rel.as_posix()
+        self.config['bt_navigator']['ros__parameters']['default_nav_to_pose_bt_xml']='/old/.local/share/as2/ros/'+rel.as_posix()
         result=m.normalize(self.config,self.root,self.source,[self.root/'ros'])
         self.assertEqual(result['bt_navigator']['ros__parameters']['default_nav_to_pose_bt_xml'],str(tree.resolve()))
 

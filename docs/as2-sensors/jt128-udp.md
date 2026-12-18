@@ -1,6 +1,6 @@
 # AS2 导航使用 JT128 广播
 
-本机 Orin 的 ~/as2_platform/config/navigation.env 使用 `AS2_NAV_SENSOR_SOURCE=jt128_udp`。只改变导航前端。加载地图时由 navigation_frontend.sh 启动 nav_jt128.py，直接接收 192.168.123.161 发往 192.168.123.255 的 UDP 2368 广播，向 FAST-LIO 提供 /as2_nav/lidar_points 和 /as2_nav/lidar_imu。独立建图及原始录制入口未改动。
+本机 Orin 的 ~/as2_platform/config/navigation.env 使用 `AS2_NAV_SENSOR_SOURCE=jt128_udp`。加载地图时由 navigation_frontend.sh 启动 nav_jt128.py，直接接收 192.168.123.161 发往 192.168.123.255 的 UDP 2368 广播，向 FAST-LIO 提供 /as2_nav/lidar_points 和 /as2_nav/lidar_imu。机载建图也通过同一驱动接入，详见 [Lyrical 域隔离和回退](../lyrical-isolation.md)。
 
 ## 复现与判断
 
@@ -14,8 +14,8 @@
 
 四个可完整配对的扫描中，ring 和强度一致，各坐标轴最大差小于 0.09 mm。首帧 27,200 点的相对时间最大差小于 0.5 微秒。该批样本没有覆盖全部通道。IMU 将传感器计数按报文单位转换后取 (y, -x, z)，连续重复六轴值只发布一次，时间取包内出现新值的时刻。一次配对中 995 条原厂 IMU 六轴读数均能匹配，未证明绝对时间逐条相同。原始包和扫描使用同一固定时间偏移。按编码器回绕分圈，跳号后丢弃残圈，完整圈不限定为恰好 450 包。
 
-机载使用仅回环网卡的隔离域联测，未启动底盘驱动。趴姿 619 帧、站姿最终复测 314 帧，均约 10 Hz。站姿最终复测点云最大间隔 100.05 ms，FAST-LIO 输出 311 帧。Foxy 与 Lyrical 共同发现时日志有 CDR 反序列化告警，未定位其来源。运行中曾观察到约 200 ms 点云间隔，修正固定包数条件后做了静态复测，动态场景仍需单独验证。
+机载使用仅回环网卡的隔离域联测，未启动底盘驱动。趴姿 619 帧、站姿最终复测 314 帧，均约 10 Hz。站姿最终复测点云最大间隔 100.05 ms，FAST-LIO 输出 311 帧。Foxy 与 Lyrical 共同发现时日志有 CDR 反序列化告警，后续通过跟踪定位到 ros_discovery_info。运行中曾观察到约 200 ms 点云间隔，修正固定包数条件后做了静态复测，动态场景仍需单独验证。
 
 ## 设备回退
 
-确认导航无任务，保留现有其他环境变量，将 navigation.env 中 AS2_NAV_SENSOR_SOURCE 改为 dds 或移除此项，然后重启用户服务 as2-navigation.service。原 DDS 入口要求 /utlidar/cloud_livox_mid360 和 /utlidar/imu_livox_mid360 恢复发布。切换前的环境文件保存在机载 logs/ekf-audit/navigation.env.before。发布脚本的 --rollback 只回退上一版程序和 unit，不恢复独立配置。
+当前 Lyrical 版只支持 JT128 UDP。先按上述域隔离文档回退整套服务。若还要将旧版导航切回 DDS，确认导航无任务，保留现有其他环境变量，将 navigation.env 中 AS2_NAV_SENSOR_SOURCE 改为 dds 或移除此项，然后重启用户服务 as2-navigation.service。原 DDS 入口要求 /utlidar/cloud_livox_mid360 和 /utlidar/imu_livox_mid360 恢复发布。切换前的环境文件保存在机载 logs/ekf-audit/navigation.env.before。发布脚本的 --rollback 只回退上一版程序和 unit，不恢复独立配置。

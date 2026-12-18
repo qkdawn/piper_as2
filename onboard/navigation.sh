@@ -3,10 +3,7 @@
 set -euo pipefail
 bridge_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 : "${AS2_NAV_PREFIX:?Set AS2_NAV_PREFIX to the installed Nav2 ROS prefix}"
-export CONDA_PREFIX="$AS2_NAV_PREFIX"
-export PATH="$AS2_NAV_PREFIX/bin:$PATH"
-export LD_LIBRARY_PATH="$AS2_NAV_PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-export AMENT_PREFIX_PATH="$AS2_NAV_PREFIX${AMENT_PREFIX_PATH:+:$AMENT_PREFIX_PATH}"
+source "$bridge_dir/lyrical-env.sh"
 export AS2_NAV_PARAMETERS="${AS2_NAV_PARAMETERS:-$bridge_dir/navigation.yaml}"
 export AS2_NAV_PARAMETERS_MANIFEST="${AS2_NAV_PARAMETERS_MANIFEST:-$AS2_NAV_PARAMETERS.sha256}"
 export AS2_NAV_FREE_BT="${AS2_NAV_FREE_BT:-$bridge_dir/navigate-free.xml}"

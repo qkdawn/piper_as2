@@ -1,0 +1,17 @@
+[Unit]
+Description=AS2 uSLAM messages between vendor and navigation domains
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/as2_platform
+EnvironmentFile=%h/as2_platform/config/navigation.env
+ExecStart=/bin/bash %h/as2_platform/navigation-current/navigation_frontend.sh uslam
+Restart=on-failure
+RestartSec=3
+KillMode=control-group
+KillSignal=SIGINT
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

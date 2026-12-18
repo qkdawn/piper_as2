@@ -10,6 +10,7 @@ test -f "$AS2_PLATFORM_ROOT/config/navigation.env" || { echo 'Missing config/nav
 set -a
 source "$AS2_PLATFORM_ROOT/config/navigation.env"
 set +a
+bash "$release_dir/navigation_frontend.sh" --check
 : "${AS2_NAV_PREFIX:?Configure existing Nav2 installation in config/navigation.env}"
 test -x "$AS2_NAV_PREFIX/bin/python"
 export CONDA_PREFIX="$AS2_NAV_PREFIX"
@@ -24,9 +25,10 @@ release=Path(sys.argv[1]);sys.path.insert(0,str(release))
 for file in release.glob('*.py'):ast.parse(file.read_text(encoding='utf-8-sig'))
 from nav_stack import check_ekf
 check_ekf()
-from nav_launch import NODES,executable,verified_parameters
-verified_parameters(os.environ['AS2_NAV_PARAMETERS'],os.environ.get('AS2_NAV_PARAMETERS_MANIFEST'))
+from nav_launch import NODES,executable,verified_parameters,normalize
+config=verified_parameters(os.environ['AS2_NAV_PARAMETERS'],os.environ.get('AS2_NAV_PARAMETERS_MANIFEST'))
 prefixes=os.environ['AMENT_PREFIX_PATH'].split(os.pathsep)
+normalize(config,release,os.environ['AS2_NAV_PARAMETERS'],prefixes)
 for package,name in NODES:
     binary=executable(package,name,prefixes)
     check=subprocess.run(['ldd',str(binary)],capture_output=True,text=True)
