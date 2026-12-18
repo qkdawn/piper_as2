@@ -93,6 +93,20 @@ python -Bu script/experiments/waypoint_contract.py
 - `python -m unittest tests.test_waypoint_navigation tests.test_onboard_navigation tests.test_live_navigation`，15 项通过。新用例覆盖整批提交、两圈加最终返航、绝对索引暂停恢复、失败不逐站调度、单点接口，以及控制会话取消订阅后重新订阅恢复路线快照。这是注入传输的离线测试，不是浏览器关闭实测。
 - `waypoint_contract.py --follower <实验产物> --station-trees --bridge` 接入同一 WaypointPatrol 和真实 ROS Action 传输。两站两圈在绝对索引 2 暂停，恢复后执行 `[1, 2]`，最终 completed=4；失败站重新继续只执行 `[2]`。这些请求经过实际参数服务与实验 Waypoint Follower，导航子动作仍为模拟服务。
 
-尚未将该实验类接入正式启动器、仿真 Mission 或部署清单。尚未验证实际行为树的自由朝向控制、完整仿真、实际浏览器重开与人工运动接管；本模块的接口实测不能替代这些验证。
+该实验类未接入正式启动器、仿真 Mission 的默认调度或部署清单。下述独立仿真入口进一步验证实际导航；实际浏览器重开与人工运动接管仍未验收。
+
+### 完整隔离仿真：混合朝向双站
+
+`ros2_ws/check_waypoint_patrol.py` 复用现有 Mission 的地图、FAST-LIO2、传感器与 MuJoCo 平面底盘，任务进度独立由 WaypointPatrol 负责。速度仍来自既有 Nav2 控制器、平滑器与碰撞监控链。现有 Mission 不参与逐站下发。通过原有锁定回环环境运行：
+
+```bash
+bash ros2_ws/run-offline.sh check-patrol --waypoint-follower <实验执行器绝对路径>
+```
+
+未加参数时原 check-patrol 行为保持不变。实验用已有地图，加载实际生成的 navigate-free.xml 和默认 navigate.xml，依次到 `(0, 0.85, 自由朝向)` 与 `(0, 1.65, π/2)`。没有模拟导航 ActionServer。
+
+2026-12-18 单次运行完成两站，phase=arrived、completed=2，底盘碰撞数 0；终点真值位置误差 0.02466 m，估计位置距目标 0.02138 m，估计航向误差 0.06101 rad，累计行程 1.65107 m。结果由实验保存在 `.cache/ros-lab/lyrical/runtime/patrol/waypoint-result.json`，进程正常退出。误差为观测结果，不增加运行时验收阈值。
+
+此结果证明该混合朝向路线在 Nav2、FAST-LIO2、MuJoCo 平面底盘的完整闭环中可执行；没有覆盖 Unitree 动力学底盘、浏览器交互、人工接管、所有导航方案对照或真机。尚未上传网页产物或部署实验执行器。
 
 下一步先核对本机已安装的 Nav2 接口与行为树配置，解决混合朝向和可恢复进度，再在隔离环境贯通整条 FollowWaypoints 路线。保留当前默认和有效基线，依据实测结果替换重复调度。还需分别验证关闭网页、重新打开、暂停继续、人工接管，以及已约定导航对照的任务完成率、资源占用和维护复杂度。上述项目目前未完成，不以接口测试替代。

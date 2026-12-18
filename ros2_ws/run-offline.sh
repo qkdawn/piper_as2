@@ -78,7 +78,7 @@ case "$1" in
         ;;
     check-patrol)
         export PYTHONPATH="$root/ros2_ws/src/as2_localization"
-        exec prlimit --core=1:1 -- python -u "$root/ros2_ws/check_patrol.py"
+        exec prlimit --core=1:1 -- python -u "$root/ros2_ws/check_patrol.py" "${@:2}"
         ;;
     mission)
         # Mission uses the live Python source and the ROS prefix above, no colcon overlay.

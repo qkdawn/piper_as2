@@ -1,5 +1,6 @@
 """Exercise the Lyrical Nav2 packages on the local MuJoCo plant, off the dashboard."""
 import json
+import argparse
 import math
 from pathlib import Path
 import shutil
@@ -86,10 +87,17 @@ def check(node, children):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--waypoint-follower', type=Path, help='test the experimental whole-route executor')
+    options = parser.parse_args()
     if not LYRICAL:
         raise RuntimeError("Requires the isolated Lyrical experiment")
     with isolated_ros():
         prepare_fixture()
         mission = Mission("localization", WORK)
         with services(mission, WORK, configure) as processes:
-            check(mission, processes)
+            if options.waypoint_follower:
+                from check_waypoint_patrol import check as waypoint_check
+                waypoint_check(mission, processes, options.waypoint_follower)
+            else:
+                check(mission, processes)
