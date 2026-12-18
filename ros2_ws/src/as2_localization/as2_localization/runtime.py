@@ -141,6 +141,9 @@ def configure_navigation(config, work, network):
                                       xy_goal_tolerance=xy, stateful=False)
     server["goal_checker_plugins"] = ["goal_checker", "position_checker"]
     from . import sim_terrain
+    if sim_terrain.adapter() and os.getenv("AS2_SIM_PATH_INVERSION") == "1":
+        server["PathHandler"] = dict(plugin="nav2_controller::FeasiblePathHandler",
+                                     enforce_path_inversion=True)
     shim = os.getenv("AS2_SIM_ROTATION_SHIM") if sim_terrain.adapter() else None
     if shim:
         # Lyrical scopes all MPPI parameters under primary_controller.

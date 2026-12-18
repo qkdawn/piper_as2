@@ -126,6 +126,15 @@ class Tracking(unittest.TestCase):
                 server = live["controller_server"]["ros__parameters"]
                 self.assertEqual(server["controller_plugins"], ["FollowPath"])
                 baseline = deepcopy(server["FollowPath"])
+                self.assertNotIn("PathHandler", server)
+                test_config = deepcopy(live)
+                with patch.dict("os.environ", AS2_SIM_PATH_INVERSION="1"):
+                    configure_navigation(test_config, work, network)
+                trial_server = test_config["controller_server"]["ros__parameters"]
+                self.assertEqual(trial_server["PathHandler"], {
+                    "plugin": "nav2_controller::FeasiblePathHandler", "enforce_path_inversion": True})
+                self.assertEqual(trial_server["FollowPath"], baseline)
+                self.assertEqual(trial_server["goal_checker"], server["goal_checker"])
                 with patch.dict("os.environ", AS2_SIM_ROTATION_SHIM="/test/overlay"):
                     configure_navigation(live, work, network)
                 shim = server["HeadingShim"]

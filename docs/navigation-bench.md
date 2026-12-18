@@ -132,3 +132,7 @@ C-c01v5geu 与其恢复批次 C-cmzcfy75 的地图和规范化配置摘要一致
 复现实验使用与现有 Lyrical 前缀配套的 RoboStack Linux x86_64 包 `ros2-nav2-rotation-shim-controller-1.5.2-np2py314h53a0733_30.conda`，SHA-256 为 `89d163d5e9ffa7dca77f7e500df23c4fbdf88a480f24c9d785946ab5e9effd1c`。独立前缀包括 lib 与 share/ament_index，未覆盖基础环境。上游代码见 [Rotation Shim](https://github.com/ros-navigation/navigation2/blob/1.5.2/nav2_rotation_shim_controller/src/nav2_rotation_shim_controller.cpp)。
 
 Route Server 的引导线通过 ROS 重映射发布到 /route_plan，/plan 只用于规划器的可行路径。路网线不参与就近停靠末点校验。返航验收仍检查原目标位置及航向。
+
+### 路径换向诊断
+
+网页 Unitree CMU 仿真可单独传入 WSL 环境变量 `AS2_SIM_PATH_INVERSION=1`，让默认的 Nav2 FeasiblePathHandler 启用 enforce_path_inversion。其余参数沿用上游值，不改变 MPPI 与终点验收。此实验默认关闭。对比 /plan 和 /transformed_global_plan 时，应分别在各自坐标系内计算弧长，确认连续控制周期之间未发布新规划。局部路径点数的下降也可能来自正常推进。结合机身位移、剩余弧长变化和原路径最近点索引判读。Nav2 1.5.2 以连续平移向量点积为负识别换向，不能覆盖所有弯道。见 [Nav2 路径约束](https://github.com/ros-navigation/navigation2/blob/1.5.2/nav2_util/src/path_utils.cpp)。
