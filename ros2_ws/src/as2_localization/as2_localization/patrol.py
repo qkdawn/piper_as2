@@ -1,6 +1,7 @@
 """Lyrical actions for an operator-ordered patrol on the current simulated map."""
 import json
 import math
+import os
 
 from geometry_msgs.msg import PoseStamped
 from nav2_msgs.action import ComputeAndTrackRoute, ComputePathToPose, ComputePathThroughPoses, ComputeRoute, NavigateToPose
@@ -113,7 +114,10 @@ class Navigator:
         self.network = None
         path = node.work / "active-network.geojson"
         graph = json.loads(path.read_bytes()) if path.is_file() else None
-        if graph and graph.get("map") == node.map_id:
+        use_network = os.getenv("AS2_NAV_ROUTE") == "1" or (
+            os.getenv("AS2_UNITREE_WEB") == "1" and
+            any(os.getenv(k) == "1" for k in ("AS2_SIM_ROUTE_FIRST", "AS2_SIM_SCAN_REFERENCE")))
+        if use_network and graph and graph.get("map") == node.map_id:
             from .sim_terrain import adapter
             if adapter() and graph.get("source") == "survey" and graph.get("revisits"):
                 path = node.work / "survey-junctions.geojson"

@@ -263,7 +263,7 @@ def configure_navigation(config, work, network):
         fallback = ET.Element("Fallback", name="FallbackComputePathToPose")
         fallback.extend([reuse, recovery[0]])
         recovery[0] = fallback
-        if "CollisionMonitor" in config["route_server"]["ros__parameters"].get("operations", []):
+        if network and "CollisionMonitor" in config["route_server"]["ros__parameters"].get("operations", []):
             # Track route operations alongside the stock hybrid tree. Only
             # FollowPath can complete a station. Halt both on cancel/recovery.
             parent = tree.find(".//PipelineSequence/..")
@@ -314,7 +314,7 @@ def configure_navigation(config, work, network):
             route[list(route).index(query)] = choose
 
     # In the live obstacle experiment, keep sensor history during recovery.
-    if "CollisionMonitor" in config["route_server"]["ros__parameters"].get("operations", []):
+    if network and "CollisionMonitor" in config["route_server"]["ros__parameters"].get("operations", []):
         for check in tree.iter("ValidatePath"):
             check.set("consider_unknown_as_obstacle", "true")
         for parent in list(tree.iter()):
@@ -359,6 +359,10 @@ def _processes(node, work, configure):
     configure_lio(programs, config)
     if mode == "localization":
         network = getattr(getattr(node, "navigator", None), "network", None)
+        if not network:
+            programs[:] = [p for p in programs if p[1] != "route_server"]
+            config.pop("route_server", None)
+            config["lifecycle_manager"]["ros__parameters"]["node_names"].remove("route_server")
         configure_navigation(config, work, network)
         from .tracking import parameter_summary
         node.nav_params.update(parameter_summary(config))

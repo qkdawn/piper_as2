@@ -121,8 +121,8 @@ const binding=computed(()=>{
     {kind:'scene',id:ui.scene.id,version:s.mapId,frame:s.mapFrame,name:ui.scene.name}:null
 })
 const taught=ref(null),repeatLoops=ref(1),backHome=ref(false),routeEdit=ref(''),routeDelete=ref(false)
-const planner=ref('SCAN-Planner')
-const cmu=ref(false)
+const planner=ref('Nav2')
+const cmu=ref(true)
 watch(()=>live.value.networkActive,active=>{if(active)planner.value='Nav2'},{immediate:true})
 const startRange=computed(()=>{
   const frame=live.value,first=taught.value?.keys?.[0]
@@ -1177,9 +1177,9 @@ function joints(s){
               <button :disabled="!canLocate" @click="act(()=>send('relocalize',{candidate:locations.id}))">按 B 重新定位</button>
             </template>
           </div>
-          <div v-if="!taught&&!playback.replaying&&binding" class="teachDesk"><div>巡检规划器
+          <div v-if="!taught&&!playback.replaying&&binding" class="teachDesk"><details><summary>导航设置 · {{planner}}</summary>
             <select v-model="planner" aria-label="巡检规划器"><option>SCAN-Planner</option><option>Nav2</option></select>
-          </div></div>
+          </details></div>
           <div v-if="taught&&!playback.replaying" class="teachDesk">
             <div><strong>{{taught.name}}</strong><small>示教 · {{taught.keys.length}} 个关键点 · {{Math.round(taught.duration)}} 秒</small></div>
             <div v-if="planner==='SCAN-Planner'&&startRange!=null">
@@ -1198,7 +1198,7 @@ function joints(s){
             <button class="primary" :disabled="goalLocked||live.active&&!live.localized||control.granted" @click="repeatRoute">{{planner==='Nav2'?'载入 Nav2 站点':'开始自主巡检'}}</button>
           </div>
           <label v-if="planner==='Nav2'&&binding&&!live.active&&!playback.replaying" class="teachDesk">
-            <input id="cmu" v-model="cmu" type="checkbox">试用裸机多边形轮廓与 CMU 地形感知
+            <input id="cmu" v-model="cmu" type="checkbox">裸机多边形轮廓与实时地形感知
           </label>
           <div v-if="live.active&&live.cmuFrames!=null" class="meta">AS2 多边形 · CMU 已处理 {{live.cmuFrames}} 帧</div>
           <div id="navForm" v-show="binding||playback.replaying">
