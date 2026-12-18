@@ -24,12 +24,12 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
       const data=request.postDataJSON()
       requests.push(data)
       if(real)return route.continue()
-      if(data.op==='start')state={...state,phase:'running',waypoints:Array.from({length:data.loops||1},()=>data.waypoints).flat(),completed:0}
+      if(data.op==='start')state={...state,pending:'browser-command',phase:'running',waypoints:Array.from({length:data.loops||1},()=>data.waypoints).flat(),completed:0}
       else if(data.op==='pause')state={...state,phase:'paused'}
       else if(data.op==='resume')state={...state,phase:'running'}
       else if(data.op==='stop')state={...state,phase:'stopped',waypoints:[]}
       else {errors.push('unexpected navigation command '+data.op);return route.abort()}
-      return route.fulfill({json:data.op==='start'?{...state,pending:'browser-command'}:state})
+      return route.fulfill({json:state})
     }
     if(request.method()==='GET')return route.continue()
     errors.push(request.method()+' '+path)
@@ -58,7 +58,10 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
       const acknowledgement=panel.getByText('指令已发送，等待机载确认',{exact:true})
       await acknowledgement.waitFor()
       assert.equal(await panel.locator('[role=alert]').count(),0)
-      state={...state,ack:'browser-command'}
+      await page.reload()
+      await acknowledgement.waitFor()
+      assert.equal(requests.length,1)
+      state={...state,pending:undefined,ack:'browser-command'}
       await acknowledgement.waitFor({state:'hidden'})
     }
     await panel.getByRole('region',{name:'执行端巡检路线'}).waitFor()

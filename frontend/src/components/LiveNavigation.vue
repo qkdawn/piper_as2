@@ -18,8 +18,7 @@ async function saveCalibration(){
  }catch(e){error.value=e.message}finally{busy.value=false}
 }
 const maps=shallowRef([]),mapId=ref(''),grid=shallowRef(null),canvas=ref(null)
-const state=shallowRef({available:false,phase:'offline'}),error=ref(''),busy=ref(false),points=ref([]),returnHome=ref(true),home=ref(null)
-const pendingCommand=shallowRef(null)
+const state=shallowRef({available:false,phase:'offline'}),error=ref(''),busy=ref(false),points=ref([]),returnHome=ref(true)
 const loops=ref(1)
 const taskPresent=computed(()=>Array.isArray(state.value.waypoints)&&state.value.waypoints.length>0&&['running','starting','paused','failed','canceling','returning'].includes(state.value.phase))
 const active=computed(()=>['running','starting','canceling','returning'].includes(state.value.phase))
@@ -30,10 +29,7 @@ async function refresh(){
  if(polling)return
  polling=true
  try{
-  const next=await sensorRequest('/api/navigation/state',undefined,5000)
-  const pending=pendingCommand.value
-  if(pending&&(next.ack===pending.id||(pending.epoch&&next.epoch&&pending.epoch!==next.epoch)))pendingCommand.value=null
-  state.value=next
+  state.value=await sensorRequest('/api/navigation/state',undefined,5000)
  }catch(e){state.value={available:false,phase:'offline',note:e.message}}finally{polling=false}
 }
 async function loadMap(){
@@ -68,7 +64,7 @@ function pick(event){
  const u=(event.clientX-b.left)/b.width*g.width*g.resolution,v=(1-(event.clientY-b.top)/b.height)*g.height*g.resolution,a=g.yaw||0
  points.value.push([+(g.origin[0]+u*Math.cos(a)-v*Math.sin(a)).toFixed(3),+(g.origin[1]+u*Math.sin(a)+v*Math.cos(a)).toFixed(3),null])
 }
-watch(()=>[state.value.epoch,state.value.mapId,taskPresent.value],()=>{if(taskPresent.value&&state.value.mapId)mapId.value=state.value.mapId;home.value=state.value.home?.slice()||home.value})
+watch(()=>[state.value.epoch,state.value.mapId,taskPresent.value],()=>{if(taskPresent.value&&state.value.mapId)mapId.value=state.value.mapId})
 watch([points,state],draw,{deep:true,flush:'post'})
 async function send(op){
  if(busy.value)return
@@ -80,15 +76,13 @@ async function send(op){
    if(!Number.isInteger(loops.value)||loops.value<1)throw Error('巡检圈数必须为正整数')
    if(!points.value.length)throw Error('请在地图上选择巡检点')
    if(points.value.some(p=>!Number.isFinite(p[0])||!Number.isFinite(p[1])||(p[2]!==null&&p[2]!==''&&!Number.isFinite(Number(p[2])))))throw Error('请输入有效坐标和朝向')
-   home.value=state.value.pose?.slice()
    Object.assign(body,{mapId:mapId.value,waypoints:points.value.map(([x,y,a])=>[x,y,a===null||a===''?null:Number(a)*Math.PI/180])})
    if(loops.value!==1)body.loops=loops.value
-   if(returnHome.value){if(!home.value)throw Error('等待机载定位后可设置返航');body.returnPose=home.value}
+   if(returnHome.value){if(!state.value.pose)throw Error('等待机载定位后可设置返航');body.returnPose=state.value.pose}
   }
   const reply=await sensorRequest('/api/navigation/control',body)
   if(reply.error)throw Error(reply.error)
   state.value=reply
-  pendingCommand.value=reply.pending&&reply.ack!==reply.pending?{id:reply.pending,epoch:reply.epoch}:null
   await refresh()
  }catch(e){error.value=e.message}finally{busy.value=false}
 }
@@ -119,7 +113,7 @@ onBeforeUnmount(()=>{disposed=true;clearInterval(timer)})
    <button :disabled="busy||!state.available" @click="send('return')">返航</button>
   </div>
   <NavigationExecution :state="state"/>
-  <p v-if="pendingCommand" role="status" class="note">指令已发送，等待机载确认</p>
+  <p v-if="state.pending && state.pending!==state.ack" role="status" class="note">指令已发送，等待机载确认</p>
   <details v-if="needsCalibration" class="frame-calibration">
    <summary>安装参数</summary>
    <p class="note">机身至雷达 IMU 的实测安装参数。平移单位为米，旋转为四元数 XYZW。</p>

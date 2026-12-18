@@ -39,6 +39,24 @@ class Connection:
 
 
 class Roundtrip(unittest.TestCase):
+    def test_pending_survives_status_reads_until_ack_or_new_epoch(self):
+        conn = Connection()
+        client = NavigationSession(conn)
+        conn.publish = lambda topic, text: None
+        def report(epoch, ack=None):
+            conn.callback({"data":"AS2NAV "+json.dumps(dict(epoch=epoch, ack=ack))})
+        report("first")
+        first = client.action({"op":"pause"})["pending"]
+        self.assertEqual(client.action({"op":"status"})["pending"], first)
+        last = client.action({"op":"stop"})["pending"]
+        report("first", first)
+        self.assertEqual(client.snapshot()["pending"], last)
+        report("first", last)
+        self.assertNotIn("pending", client.snapshot())
+        client.action({"op":"pause"})
+        report("second")
+        self.assertNotIn("pending", client.snapshot())
+
     def test_stations_pause_resume_and_real_start_return(self):
         conn = Connection()
         client = NavigationSession(conn)
