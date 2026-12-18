@@ -18,6 +18,21 @@ from as2_localization.mission import Mission
 from as2_localization.patrol import Navigator
 
 
+class RouteStatus(unittest.TestCase):
+    def test_first_feedback_is_not_a_route_change(self):
+        tracker = Navigator.__new__(Navigator)
+        tracker.node = SimpleNamespace(phase="running", route_ids=[])
+        def report(action, ids):
+            tracker.route_feedback(SimpleNamespace(goal_id=SimpleNamespace(uuid=[action]),
+                feedback=SimpleNamespace(current_edge_id=1, rerouted=True,
+                    route=SimpleNamespace(nodes=[SimpleNamespace(nodeid=i) for i in ids]))))
+            return tracker.node.route_rerouted
+        self.assertFalse(report(1, [1, 2]))
+        self.assertFalse(report(1, [1, 2]))
+        self.assertTrue(report(1, [1, 3, 2]))
+        self.assertFalse(report(2, [2, 1]))
+
+
 class Stations(unittest.TestCase):
     def setUp(self):
         n = self.node = Mission.__new__(Mission)

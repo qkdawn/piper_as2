@@ -133,9 +133,17 @@ class Navigator:
         if self.node.phase not in ("starting", "running"):
             return
         data = msg.feedback
-        self.node.route_ids = [v.nodeid for v in data.route.nodes]
+        # RouteTracker 1.5.2 sets rerouted on its initial feedback as well.
+        # Report only a changed route within the same tracking action.
+        action_id = bytes(msg.goal_id.uuid)
+        ids = [v.nodeid for v in data.route.nodes]
+        if getattr(self, "_tracking_action", None) != action_id:
+            self._tracking_action = action_id
+            self.node.route_rerouted = False
+        elif data.rerouted and ids and ids != self.node.route_ids:
+            self.node.route_rerouted = True
+        self.node.route_ids = ids
         self.node.route_edge = data.current_edge_id
-        self.node.route_rerouted |= data.rerouted
 
     def feedback(self, msg):
         if self.node.phase in ("starting", "running") and self.node.evaluation:
