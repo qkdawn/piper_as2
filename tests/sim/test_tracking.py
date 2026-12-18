@@ -135,6 +135,26 @@ class Tracking(unittest.TestCase):
                     "plugin": "nav2_controller::FeasiblePathHandler", "enforce_path_inversion": True})
                 self.assertEqual(trial_server["FollowPath"], baseline)
                 self.assertEqual(trial_server["goal_checker"], server["goal_checker"])
+                for env, option in [
+                    ({"AS2_SIM_PATH_ROTATION": "1"}, {"enforce_path_rotation": True}),
+                    ({"AS2_SIM_PATH_SEARCH_M": "0.5"}, {"max_robot_pose_search_dist": 0.5}),
+                ]:
+                    probe = deepcopy(live)
+                    with patch.dict("os.environ", env):
+                        configure_navigation(probe, work, network)
+                    result = probe["controller_server"]["ros__parameters"]
+                    self.assertEqual(result["PathHandler"],
+                                     {"plugin": "nav2_controller::FeasiblePathHandler", **option})
+                    self.assertEqual(result["FollowPath"], baseline)
+                    self.assertEqual(result["goal_checker"], server["goal_checker"])
+                probe = deepcopy(live)
+                with patch.dict("os.environ", AS2_SIM_STOPPED_GOAL="1", AS2_SIM_ROTATION_SHIM="/test/overlay"):
+                    configure_navigation(probe, work, network)
+                result = probe["controller_server"]["ros__parameters"]
+                self.assertEqual(result["goal_checker"], {
+                    **server["goal_checker"], "plugin": "nav2_controller::StoppedGoalChecker"})
+                self.assertEqual(result["position_checker"], server["position_checker"])
+                self.assertEqual(result["HeadingShim"]["primary_controller"], baseline)
                 with patch.dict("os.environ", AS2_SIM_ROTATION_SHIM="/test/overlay"):
                     configure_navigation(live, work, network)
                 shim = server["HeadingShim"]

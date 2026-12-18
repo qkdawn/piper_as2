@@ -142,3 +142,11 @@ Route Server 的引导线通过 ROS 重映射发布到 /route_plan，/plan 只�
 Trial.publish 发布本次 FAST-LIO 去畸变帧时，按 TF、可用的里程计、同戳 /scan 的顺序调用发布接口。首帧也发布扫描。此顺序仅描述发送端，不保证 DDS 跨话题回调顺序。独立碰撞监控使用 /scan，CMU 后台处理的三维障碍层另行计时。tests/sim/test_navigation_stations.py 使用时间戳和内容不同的两帧验证，防止缓存旧数据后仅改时间戳。
 
 固定箱网页对照各一次。在运行阶段按仿真步配对 FAST-LIO 最新时间与本地 /scan 订阅时间戳，改前 673 个样本相差 100 ms，改后 877 个样本相差 0 ms。该值不含传感器采集与计算延迟。两次均到达两个普通站，指定朝向返航均未通过。未据此改变控制器或到站判据。
+
+### 网页 Unitree CMU 路径与停车对照
+
+以下开关只在仿真适配器启用时读取，默认均不设置。可在本机 WSL 隔离启动前分别传入，核对运行目录 localization.yaml 及 controller_server.log 的实际加载结果。显式站点的控制器可配合上文 Rotation Shim 使用。保持 MPPI 原有参数，正式默认不变。
+
+- `AS2_SIM_PATH_ROTATION=1` 启用 FeasiblePathHandler 的 enforce_path_rotation。Nav2 1.5.2 依据原地连续旋转的累计角度截取路径，移动中的转弯未必触发。可与 AS2_SIM_PATH_INVERSION 分别验证。
+- `AS2_SIM_PATH_SEARCH_M` 指定 max_robot_pose_search_dist，单位米，限制从保留路径开头沿弧长搜索最近点的范围。prune_distance 仍沿用上游值，负责从最近点向前提取局部路径。过短的搜索范围可能导致索引滞后，或无法跨过相邻的稀疏路径点。记录同一规划发布周期内的弧长变化、机身位移和实际跟踪误差。
+- `AS2_SIM_STOPPED_GOAL=1` 仅把指定朝向任务的 SimpleGoalChecker 换成 [StoppedGoalChecker](https://github.com/ros-navigation/navigation2/blob/1.5.2/nav2_controller/plugins/stopped_goal_checker.cpp)。位置、航向容差和 stateful 保持原配置，普通站仍用 PositionGoalChecker。Rotation Shim 调用的 isGoalXYReached 不检查速度。最终 isGoalReached 另行检查平移合速度与角速度，上游默认各为 0.25 m/s、0.25 rad/s。通过速度检查仍需在停车后核对原始站点。
