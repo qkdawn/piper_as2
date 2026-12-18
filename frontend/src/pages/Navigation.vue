@@ -289,13 +289,18 @@ function inMap([x,y]){
 }
 const outside=computed(()=>!!binding.value&&!(ui.patrol?ui.stops:[ui.selected]).every(inMap))
 const planLocked=computed(()=>goalLocked.value||outside.value||live.value.active&&!live.value.localized||ui.scene.missing||session.failed||live.value.phase==='manual'||ui.patrol&&ui.stops.length<2)
-const resumable=computed(()=>['preview','paused'].includes(live.value.phase)&&matchesTask(live.value))
+const resumable=computed(()=>{
+  const s=live.value
+  const retry=s.phase==='blocked'&&s.goal&&planner.value==='Nav2'&&!s.scanPlanner
+  return (retry||['preview','paused'].includes(s.phase))&&matchesTask(s)
+})
 const stale=computed(()=>['preview','paused'].includes(live.value.phase)&&!!live.value.goal&&!resumable.value)
 const goLocked=computed(()=>running.value?!!control.waiting||playback.replaying:
   planLocked.value||planner.value!=='Nav2'&&!resumable.value)
 const goLabel=computed(()=>{
   if(running.value)return '暂停'
   const task=patrol.value?'巡检':'导航'
+  if(resumable.value&&live.value.phase==='blocked')return patrol.value?'重试当前站':'重试导航'
   if(resumable.value&&live.value.phase==='paused')return returning.value?'返回任务':'继续'+task
   return '开始'+task
 })
@@ -1266,6 +1271,10 @@ function joints(s){
           <div v-if="live.stopSource && live.phase==='running' && live.goal && live.pose" class="meta">
             碰撞监控停车 · {{live.stopSource}} · 当前位置 {{xy(live.pose)}} · 距目标
             {{(100*Math.hypot(live.pose[0]-live.goal[0],live.pose[1]-live.goal[1])).toFixed(1)}} cm · 未到站
+          </div>
+          <div v-if="live.approachSource && live.phase==='running'" class="meta">碰撞监控 · 预测减速</div>
+          <div v-if="live.networkActive && live.phase==='running' && live.routeEdge" class="meta">
+            当前路段 {{live.routeEdge}}{{live.rerouted?' · 已重新选路':''}}
           </div>
           <NearbyStops :stops="result.record?.nearby||live.nearby"/>
           <div class="taskResult" v-if="result.record" role="status">

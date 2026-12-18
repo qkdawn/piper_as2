@@ -24,7 +24,8 @@ def configure(params):
     for key in ("global_costmap", "local_costmap"):
         layer = params[key][key]["ros__parameters"]
         layer.pop("robot_radius", None)
-        layer.update(footprint=json.dumps(footprint()), footprint_padding=0.)
+        # Use the same executable envelope as the independent stop monitor.
+        layer.update(footprint=json.dumps(stop_polygon()), footprint_padding=0.)
     mppi = params["controller_server"]["ros__parameters"]["FollowPath"]
     for plugin in ("CostCritic", "TrajectoryValidator"):
         mppi.setdefault(plugin, {})["consider_footprint"] = True

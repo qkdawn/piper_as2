@@ -112,6 +112,48 @@ class Stations(unittest.TestCase):
                 self.assertEqual(n.phase, "blocked")
                 self.assertFalse(n.nearby)
 
+    def test_revisit_is_one_junction_without_adding_new_links(self):
+        from as2_localization.patrol import survey_junctions
+        points = [dict(properties=dict(id=i), geometry=dict(type="Point", coordinates=[x, 0.]))
+                  for i, x in enumerate([0., 1., 1.02, 2., 1.01])]
+        roads = [dict(properties=dict(id=10+i, startid=a, endid=b, revisit={a,b} == {1,2}),
+                      geometry=dict(type="MultiLineString", coordinates=[]))
+                 for i,(a,b) in enumerate([(0,1),(1,2),(2,1),(2,3),(3,2),(1,0)])]
+        result = survey_junctions(dict(features=points+roads))
+        self.assertEqual((result["nodes"], result["roads"]), (4, 2))
+        self.assertEqual([(f["properties"]["startid"], f["properties"]["endid"])
+                          for f in result["features"][4:]], [(0,1),(1,3),(3,1),(1,0)])
+        self.assertEqual(roads[3]["properties"]["startid"], 2)
+
+    def test_final_pose_is_checked_after_braking(self):
+        n = self.node
+        n.process(dict(op="go", goal=[1., 0., None]))
+        self.dispatch()
+        n.plant.d.qvel[0] = .1
+        self.arrive([1., 0., .1])
+        self.assertEqual(n.phase, "braking")
+        n.plant.d.qvel[0] = 0.
+        n.position.return_value = [1.047, 0., .1]
+        n.update()
+        self.assertEqual(n.phase, "blocked")
+        self.assertFalse(n.nearby)
+
+    def test_retry_blocked_second_leg_preserves_first_station(self):
+        n = self.node
+        n.process(dict(op="go", waypoints=[[1., 0., None], [2., 1., .5]]))
+        self.dispatch()
+        self.arrive([1., 0., .1])
+        self.dispatch()
+        self.arrive([1., 0., .1], 306)
+        self.assertEqual((n.phase, n.completed), ("blocked", 1))
+        n.process(dict(op="resume"))
+        request = self.dispatch()
+        self.assertEqual(request.pose.pose.position.x, 2.)
+        self.assertEqual(request.pose.pose.position.y, 1.)
+        self.assertEqual(request.behavior_tree, "")
+        self.arrive([2., 1., .5])
+        self.assertEqual((n.phase, n.completed), ("arrived", 2))
+
     def test_pause_cancels_current_goal_before_resume(self):
         n = self.node
         n.process(dict(op="go", goal=[1., 0., .5]))

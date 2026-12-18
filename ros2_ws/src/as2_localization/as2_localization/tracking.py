@@ -107,6 +107,23 @@ def configure_lyrical(programs, params):
         unitree_geometry.configure(params)
     if sim_terrain.adapter():
         sim_terrain.configure(params)
+        params["controller_server"]["ros__parameters"]["progress_checker"]["plugin"] = (
+            "nav2_controller::PoseProgressChecker")
+        monitor = params["collision_monitor"]["ros__parameters"]
+        # Predict entry into the existing stop polygon, with the same scan
+        # support as CheckBase. Timing comes from Lyrical FootprintApproach.
+        monitor["polygons"].append("FootprintApproach")
+        monitor["FootprintApproach"] = dict(
+            monitor["CheckBase"], action_type="approach",
+            time_before_collision=1.2, simulation_time_step=.1)
+        routes = params["route_server"]["ros__parameters"]
+        routes["edge_cost_functions"].append("CostmapScorer")
+        # A blocked centerline raises edge cost. Smac still has to find a
+        # collision-free path, and the tracker can ask for a different edge.
+        routes.update(costmap_topic="global_costmap/costmap_raw", aggregate_blocked_ids=False,
+                      CostmapScorer=dict(plugin="nav2_route::CostmapScorer", invalid_on_collision=False),
+                      operations=["CollisionMonitor"],
+                      CollisionMonitor=dict(plugin="nav2_route::CollisionMonitor", reroute_on_collision=True))
     # Only the monitor publishes the final velocity consumed by the synthetic plant.
     for i, (package, name) in enumerate(programs):
         if name in ("controller_server", "behavior_server", "velocity_smoother"):

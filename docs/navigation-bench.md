@@ -74,9 +74,13 @@ C-5p7u07vi 在增加连续角度复核前运行 T01–T14、两档额外宽度�
 
 [runtime.py](../ros2_ws/src/as2_localization/as2_localization/runtime.py) 从已安装的 nav2_bt_navigator 加载普通导航树 navigate_to_pose_w_replanning_and_recovery.xml。载入路网时使用 navigate_w_routing_global_planning_and_control_w_recovery.xml，去掉大场地示例中的 3 m 覆盖，使用本机 RemovePassedGoals 插件默认半径（1.5.2 为 0.5 m）。路网引导节点和任务站点分开。两种树均保留官方恢复行为，恢复指令经速度平滑与独立碰撞监控。运行目录的 localization.yaml 记录实际树路径，带 -free 的文件用于自由朝向。历史测试中的自定义拼接、固定前视和站点预审不再用于 Nav2 正常执行。
 
-网页 Unitree 仿真默认保留圆形保护配置。启动前选择 Nav2，勾选「试用裸机多边形轮廓与 CMU 地形感知」进入隔离实验。此开关仅用于无载荷 AS2，不覆盖 PiPER、其他附件或真机。189357 帧已有运动数据中对 31 个碰撞体及 17 个网格做正向运动学投影，向外取整到毫米得到前 469、后 476、左右各 306 mm。全局和局部代价图共享外扩 80 mm 的矩形，MPPI 代价和轨迹验证使用轮廓，CheckBase 再外扩 70 mm。样本覆盖不能证明所有动作都在包络内。
+网页 Unitree 仿真默认保留圆形保护配置。启动前选择 Nav2，勾选「试用裸机多边形轮廓与 CMU 地形感知」进入隔离实验。此开关仅用于无载荷 AS2，不覆盖 PiPER、其他附件或真机。189357 帧已有运动数据中对 31 个碰撞体及 17 个网格做正向运动学投影，向外取整到毫米得到前 469、后 476、左右各 306 mm。全局和局部代价图、MPPI 代价和轨迹验证共用原 CheckBase 外扩 80 + 70 mm 的矩形，前 619、后 626、左右各 456 mm。样本覆盖不能证明所有动作都在包络内。
 
 在 WSL 中用 bash ros2_ws/install-cmu-stream.sh <live可执行文件> <PCL动态库目录> 安装现有 Terrain/Sim 的 CMU 核心流式适配程序和 PCL 1.14。实验依赖该外部构建产物。FAST-LIO 同帧点云与位姿交给独立工作线程，CMU 的相对地面高度生成命中和仅清除两类观测。ObstacleLayer 使用覆盖模式，只用实际观测更新代价，缺失回波不构造穿透射线。底图文件不变。独立停车仍读取 scan。离线 VoxelLayer 对照与此网页配置分开统计。
+
+网页 Unitree CMU 实验使用 Nav2 的 CostmapScorer 和 ComputeAndTrackRoute 跟踪路网。道路碰撞监控请求重选，未找到替代边时仍由 ComputeRoute 和 Smac 核验同一通道内能否绕行。只对临时路网点调用 RemoveInCollisionGoals，先查中心的 INSCRIBED_INFLATED_OBSTACLE（253），再查轮廓。每次重规划都重新读取代价。用户站点在过滤后追加，路网跟踪完成后用 ComputePathToPose 走末段。恢复期间不调用整图清空。路网完成、规划出路径和控制器成功都不能代替原站点位置及指定朝向复核。
+
+普通点使用 PositionGoalChecker，指定朝向使用 SimpleGoalChecker。PoseProgressChecker 能识别原地转向，跨越其角度基准的大幅往复摆动仍可能持续重置计时。FootprintApproach 按 Lyrical 示例向前预测 1.2 s，每步 0.1 s，复用 CheckBase 的扫描、轮廓和触发点数，独立 stop 保持不变。
 
 普通点允许 Smac 在已有 12 cm 容差内规划。仅当导航动作成功且定位符合所选路径末点容差时记录就近停靠，界面单列原点、停靠点及偏差。指定朝向和返航按原目标验收。碰撞监控停车只提示当前状态，不能作为到站证据。
 

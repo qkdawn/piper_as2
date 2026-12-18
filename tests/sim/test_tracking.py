@@ -40,7 +40,14 @@ class Tracking(unittest.TestCase):
                         else "navigate_to_pose_w_replanning_and_recovery.xml")
                 source = share/name
                 data = ('<root><PlannerSelector default_planner="GridBased"/>'
-                        + ('<RemovePassedGoals radius="3.0"/>' if network else '') + '</root>')
+                        '<FollowPath/>' + (
+                            '<Sequence><ExtractRouteNodesAsGoals/><AppendGoalPoseToGoals goal_pose="{goal}"/></Sequence>'
+                            '<RecoveryNode name="ComputePathToPose"><Sequence>'
+                            '<RemovePassedGoals radius="3.0"/><ComputePathThroughPoses/>'
+                            '</Sequence><Sequence/></RecoveryNode>' if network else
+                            '<ReactiveSequence name="CheckIfNewPathNeeded"><Inverter><GlobalUpdatedGoal/>'
+                            '</Inverter><IsGoalNearby/><TruncatePathLocal/><ValidatePath/></ReactiveSequence>'
+                        ) + '</root>')
                 source.write_text(data)
                 configure_navigation(params, work, network)
                 self.assertEqual(source.read_text(), data)
@@ -48,7 +55,20 @@ class Tracking(unittest.TestCase):
                                         (free_heading_tree(work, network), "FreeHeading")]:
                     tree = ET.parse(xml)
                     self.assertEqual(tree.find(".//PlannerSelector").get("default_planner"), planner_id)
+                    checker = "position_checker" if planner_id == "FreeHeading" else "goal_checker"
+                    self.assertEqual(tree.find(".//FollowPath").get("goal_checker_id"), checker)
                     if network:
+                        centers, hints = tree.findall(".//RemoveInCollisionGoals")
+                        self.assertEqual(centers.get("input_goals"), "{route_goals}")
+                        self.assertEqual(centers.get("cost_threshold"), "253")
+                        self.assertEqual(hints.get("input_goals"), centers.get("output_goals"))
+                        self.assertEqual(tree.find(".//AppendGoalPoseToGoals").get("input_goals"),
+                                         hints.get("output_goals"))
+                        reuse = tree.find(".//Fallback/ReactiveSequence")
+                        self.assertEqual([n.tag for n in reuse], ["Inverter", "GetPoseFromPath", "ArePosesNear",
+                                         "IsGoalNearby", "TruncatePathLocal", "ValidatePath"])
+                        self.assertEqual(reuse.find("ArePosesNear").get("target_pose"), "{goal}")
+                        self.assertIsNotNone(tree.find(".//Fallback/Sequence/ComputePathThroughPoses"))
                         self.assertNotIn("radius", tree.find(".//RemovePassedGoals").attrib)
                         self.assertEqual(params["route_server"]["ros__parameters"]["graph_filepath"], str(network))
             planner = params["planner_server"]["ros__parameters"]
@@ -71,13 +91,44 @@ class Tracking(unittest.TestCase):
                 self.assertEqual(params[key][key]["ros__parameters"]["robot_radius"], RADIUS)
             from copy import deepcopy
             from as2_localization import unitree_geometry
+            with patch.dict("os.environ", AS2_SIM_BASE="unitree", AS2_UNITREE_WEB="1",
+                            AS2_SIM_FOOTPRINT="unitree", AS2_SIM_CMU="fixture"):
+                with patch("as2_localization.runtime.map_server_yaml", return_value=work/"room.yaml"):
+                    services, live = settings("localization", work)
+                tracking.configure(services, live)
+                self.assertEqual(live["controller_server"]["ros__parameters"]["progress_checker"]["plugin"],
+                                 "nav2_controller::PoseProgressChecker")
+                safety = live["collision_monitor"]["ros__parameters"]
+                self.assertEqual(safety["polygons"], ["CheckBase", "FootprintApproach"])
+                self.assertEqual(safety["FootprintApproach"]["action_type"], "approach")
+                for key in ("points", "min_points"):
+                    self.assertEqual(safety["CheckBase"][key], safety["FootprintApproach"][key])
+                routes = live["route_server"]["ros__parameters"]
+                self.assertIn("CostmapScorer", routes["edge_cost_functions"])
+                self.assertTrue(routes["CollisionMonitor"]["reroute_on_collision"])
+                source.write_text(
+                    '<root><PipelineSequence><PlannerSelector/><FollowPath/><ReactiveSequence><ValidatePath/></ReactiveSequence>'
+                    '<Sequence><ComputeRoute/><ExtractRouteNodesAsGoals/>'
+                    '<AppendGoalPoseToGoals goal_pose="{goal}"/></Sequence>'
+                    '<RecoveryNode name="ComputePathToPose"><Sequence>'
+                    '<RemovePassedGoals/><GetNextFewGoals/><ComputePathThroughPoses/>'
+                    '</Sequence><Sequence><ClearEntireCostmap/></Sequence></RecoveryNode>'
+                    '</PipelineSequence></root>')
+                direct = share/"navigate_to_pose_w_replanning_and_recovery.xml"
+                direct.write_text(direct.read_text().replace("</root>", '<ComputePathToPose goal="{goal}"/></root>'))
+                configure_navigation(live, work, network)
+                trial = ET.parse(free_heading_tree(work, network))
+                self.assertIsNotNone(trial.find(".//Parallel/Sequence//ComputeAndTrackRoute"))
+                self.assertIsNone(trial.find(".//ClearEntireCostmap"))
+                self.assertEqual(trial.find(".//IfThenElse/Sequence/ComputePathToPose").get("goal"), "{goal}")
+                self.assertEqual(trial.find(".//GetNextFewGoals").get("input_goals"), "{station_goals}")
             pilot = deepcopy(params)
             unitree_geometry.configure(pilot)
             for key in ("global_costmap", "local_costmap"):
                 layer = pilot[key][key]["ros__parameters"]
                 self.assertNotIn("robot_radius", layer)
                 np.testing.assert_allclose(json.loads(layer["footprint"]),
-                                           [[.549,.386],[-.556,.386],[-.556,-.386],[.549,-.386]])
+                                           [[.619,.456],[-.626,.456],[-.626,-.456],[.619,-.456]])
             mppi = pilot["controller_server"]["ros__parameters"]["FollowPath"]
             for name in ("CostCritic", "TrajectoryValidator"):
                 self.assertTrue(mppi[name]["consider_footprint"])

@@ -3,7 +3,7 @@ import json
 import math
 
 from geometry_msgs.msg import PoseStamped
-from nav2_msgs.action import ComputePathToPose, ComputePathThroughPoses, ComputeRoute, NavigateToPose
+from nav2_msgs.action import ComputeAndTrackRoute, ComputePathToPose, ComputePathThroughPoses, ComputeRoute, NavigateToPose
 from nav_msgs.msg import Trajectory
 from rclpy.action import ActionClient
 from rclpy.parameter import Parameter
@@ -65,6 +65,41 @@ def compute(client, request, message):
     return response.result
 
 
+def survey_junctions(graph):
+    """Represent an existing survey revisit as one junction in the trial graph.
+
+    No new proximity search or links. Keep the first recorded position and
+    never change the saved graph, the task poses or the raw survey.
+    """
+    nodes = {f["properties"]["id"]: f for f in graph["features"] if f["geometry"]["type"] == "Point"}
+    roads = [f for f in graph["features"] if f["geometry"]["type"] == "MultiLineString"]
+    parent = {i: i for i in nodes}
+
+    def root(i):
+        while parent[i] != i:
+            i = parent[i]
+        return i
+
+    for road in roads:
+        props = road["properties"]
+        if props.get("revisit"):
+            a, b = root(props["startid"]), root(props["endid"])
+            parent[max(a, b)] = min(a, b)
+    features = [point for i, point in nodes.items() if root(i) == i]
+    count = len(features)
+    seen = set()
+    for road in roads:
+        props = road["properties"]
+        a, b = root(props["startid"]), root(props["endid"])
+        if a == b or (a, b) in seen:
+            continue
+        seen.add((a, b))
+        xy = [nodes[i]["geometry"]["coordinates"] for i in (a, b)]
+        features.append(dict(road, properties=dict(props, startid=a, endid=b),
+                             geometry=dict(road["geometry"], coordinates=[xy])))
+    return dict(graph, nodes=count, roads=len(seen)//2, features=features)
+
+
 class Navigator:
     def __init__(self, node):
         self.node = node
@@ -77,14 +112,30 @@ class Navigator:
                                  self.candidates, 1)
         self.network = None
         path = node.work / "active-network.geojson"
-        if path.is_file() and json.loads(path.read_bytes()).get("map") == node.map_id:
+        graph = json.loads(path.read_bytes()) if path.is_file() else None
+        if graph and graph.get("map") == node.map_id:
+            from .sim_terrain import adapter
+            if adapter() and graph.get("source") == "survey" and graph.get("revisits"):
+                path = node.work / "survey-junctions.geojson"
+                path.write_text(json.dumps(survey_junctions(graph)))
             self.network = path
+        if self.network:
+            node.create_subscription(ComputeAndTrackRoute.Impl.FeedbackMessage,
+                                     "/compute_and_track_route/_action/feedback", self.route_feedback, 10)
         self.route = ActionClient(node, ComputeRoute, "/compute_route")
         self.through = ActionClient(node, ComputePathThroughPoses, "/compute_path_through_poses")
         self.single = ActionClient(node, NavigateToPose, "/navigate_to_pose")
         node.create_subscription(Bool, "/lifecycle_manager/managed_nodes_activated", self.activation,
                                  QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         node.create_subscription(Trajectory, "/controller_server/optimal_trajectory", self.trajectory, 5)
+
+    def route_feedback(self, msg):
+        if self.node.phase not in ("starting", "running"):
+            return
+        data = msg.feedback
+        self.node.route_ids = [v.nodeid for v in data.route.nodes]
+        self.node.route_edge = data.current_edge_id
+        self.node.route_rerouted |= data.rerouted
 
     def feedback(self, msg):
         if self.node.phase in ("starting", "running") and self.node.evaluation:

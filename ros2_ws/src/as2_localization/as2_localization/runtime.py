@@ -134,19 +134,127 @@ def configure_navigation(config, work, network):
     import xml.etree.ElementTree as ET
 
     share = Path(os.environ["CONDA_PREFIX"]) / "share/nav2_bt_navigator/behavior_trees"
-    source = share / ("navigate_w_routing_global_planning_and_control_w_recovery.xml"
-                      if network else "navigate_to_pose_w_replanning_and_recovery.xml")
-    tree = ET.parse(source)
+    direct = ET.parse(share / "navigate_to_pose_w_replanning_and_recovery.xml")
+    server = config["controller_server"]["ros__parameters"]
+    xy = server["goal_checker"]["xy_goal_tolerance"]
+    server["position_checker"] = dict(plugin="nav2_controller::PositionGoalChecker",
+                                      xy_goal_tolerance=xy, stateful=False)
+    server["goal_checker_plugins"] = ["goal_checker", "position_checker"]
+    tree = direct
     if network:
+        tree = ET.parse(share / "navigate_w_routing_global_planning_and_control_w_recovery.xml")
         config["route_server"]["ros__parameters"]["graph_filepath"] = str(network)
-        # The large-site example overrides the RemovePassedGoals plugin default.
-        # Use the installed plugin's own radius for indoor route nodes.
         tree.find(".//RemovePassedGoals").attrib.pop("radius", None)
-        source = work / "routing.xml"
-        tree.write(source, encoding="utf-8")
-    config["bt_navigator"]["ros__parameters"]["default_nav_to_pose_bt_xml"] = str(source)
-    tree.find(".//PlannerSelector").set("default_planner", "FreeHeading")
-    tree.write(free_heading_tree(work, network), encoding="utf-8")
+        # Recheck remaining hints on every replan. The operator's goal is
+        # appended afterwards, never exposed to RemoveInCollisionGoals.
+        route = tree.find(".//AppendGoalPoseToGoals/..")
+        append = route.find("AppendGoalPoseToGoals")
+        route.remove(append)
+        planning = tree.find(".//RemovePassedGoals/..")
+        # A polygon outline can miss an obstacle fully inside the footprint.
+        # Check its center against Nav2 INSCRIBED_INFLATED_OBSTACLE first.
+        planning.insert(0, ET.Element(
+            "RemoveInCollisionGoals", input_goals="{route_goals}", output_goals="{clear_centers}",
+            use_footprint="false", cost_threshold="253", consider_unknown_as_obstacle="true"))
+        planning.insert(1, ET.Element(
+            "RemoveInCollisionGoals", input_goals="{clear_centers}", output_goals="{route_goals}",
+            use_footprint="true", consider_unknown_as_obstacle="true"))
+        planning.insert(2, ET.Element("RemovePassedGoals", input_goals="{route_goals}",
+                                      output_goals="{route_goals}"))
+        append.set("input_goals", "{route_goals}")
+        append.set("output_goals", "{station_goals}")
+        planning.insert(3, append)
+        planning[4].set("input_goals", "{station_goals}")
+        planning[4].set("output_goals", "{station_goals}")
+        next_goals = planning.find("GetNextFewGoals")
+        if next_goals is not None:
+            next_goals.set("input_goals", "{station_goals}")
+        # Only reuse a path to this station. Short route fragments still need
+        # RemovePassedGoals / GetNextFewGoals to advance the route.
+        reuse = direct.find(".//ReactiveSequence[@name='CheckIfNewPathNeeded']")
+        nearby = reuse.find("IsGoalNearby")
+        reuse.insert(list(reuse).index(nearby), ET.Element(
+            "GetPoseFromPath", path="{path}", index="-1", pose="{route_path_end}"))
+        reuse.insert(list(reuse).index(nearby), ET.Element(
+            "ArePosesNear", ref_pose="{route_path_end}", target_pose="{goal}", tolerance=str(xy)))
+        recovery = tree.find(".//RecoveryNode[@name='ComputePathToPose']")
+        fallback = ET.Element("Fallback", name="FallbackComputePathToPose")
+        fallback.extend([reuse, recovery[0]])
+        recovery[0] = fallback
+        if "CollisionMonitor" in config["route_server"]["ros__parameters"].get("operations", []):
+            # Track route operations alongside the stock hybrid tree. Only
+            # FollowPath can complete a station. Halt both on cancel/recovery.
+            parent = tree.find(".//PipelineSequence/..")
+            pipeline = parent.find("PipelineSequence")
+            parallel = ET.Element("Parallel", success_count="1", failure_count="1")
+            tracking = ET.SubElement(parallel, "Sequence")
+            ET.SubElement(tracking, "Script", code="rerouted := false; route_ready := false; route_done := false; final_path := false")
+            # Tracking may find no alternate edge even when Smac can go
+            # around a box inside the original corridor. Fall back to the
+            # stock ComputeRoute branch, never to an unchecked path.
+            tracked = ET.SubElement(tracking, "Fallback")
+            operation = ET.SubElement(tracked, "Sequence")
+            ET.SubElement(operation, "ComputeAndTrackRoute", goal="{goal}", use_poses="true",
+                          route="{tracked_route}", path="{tracked_route_path}", rerouted="{rerouted}",
+                          error_code_id="{compute_route_error_code}", error_msg="{compute_route_error_msg}")
+            # The last survey node is not the station. Once tracking finishes,
+            # hand the off-graph leg to the stock direct planner. Do not reuse
+            # a path to a nearby graph node as if it were the direct plan.
+            ET.SubElement(operation, "Script", code="route_done = true")
+            ET.SubElement(tracked, "Script", code="rerouted = false")
+            reuse.insert(0, ET.Element("ScriptCondition", code="!route_done || final_path"))
+            select = ET.Element("IfThenElse")
+            ET.SubElement(select, "ScriptCondition", code="route_done")
+            final = ET.SubElement(select, "Sequence")
+            final.append(direct.find(".//ComputePathToPose"))
+            ET.SubElement(final, "Script", code="final_path = true")
+            select.append(fallback[1])
+            fallback[1] = select
+            ET.SubElement(ET.SubElement(tracking, "KeepRunningUntilFailure"), "AlwaysSuccess")
+            parallel.append(pipeline)
+            parent[list(parent).index(pipeline)] = parallel
+            # Use tracker feedback when a route operation has rerouted. The
+            # ordinary query also covers startup and off-network final travel.
+            # The route monitor owns edge changes. Re-querying the nearest
+            # node whenever a *centerline* is blocked reintroduces passed
+            # waypoints while Smac is already following a valid detour.
+            route_check = tree.find(".//ReactiveSequence[ValidatePath]")
+            route_check.remove(route_check.find("ValidatePath"))
+            ET.SubElement(route_check, "ScriptCondition", code="route_ready && !rerouted")
+            ET.SubElement(route, "Script", code="route_ready = true; rerouted = false")
+            query = route.find("ComputeRoute")
+            choose = ET.Element("Fallback")
+            changed = ET.SubElement(choose, "Sequence")
+            ET.SubElement(changed, "ScriptCondition", code="rerouted == true")
+            for src, dst in (("tracked_route", "route"), ("tracked_route_path", "route_path")):
+                ET.SubElement(changed, "SetBlackboard", value="{" + src + "}", output_key=dst)
+            choose.append(query)
+            route[list(route).index(query)] = choose
+
+    # In the live obstacle experiment, keep sensor history during recovery.
+    if "CollisionMonitor" in config["route_server"]["ros__parameters"].get("operations", []):
+        for check in tree.iter("ValidatePath"):
+            check.set("consider_unknown_as_obstacle", "true")
+        for parent in list(tree.iter()):
+            for child in list(parent):
+                if child.tag == "RecoveryNode" and child[1].find("ClearEntireCostmap") is not None:
+                    parent[list(parent).index(child)] = child[0]
+                elif child.get("name") == "ClearingActions":
+                    parent.remove(child)
+
+    standard = work / ("routing.xml" if network else "navigate.xml")
+    config["bt_navigator"]["ros__parameters"]["default_nav_to_pose_bt_xml"] = str(standard)
+    for path, planner, checker in [(standard, "GridBased", "goal_checker"),
+                                   (free_heading_tree(work, network), "FreeHeading", "position_checker")]:
+        tree.find(".//PlannerSelector").set("default_planner", planner)
+        # Lyrical's stock FollowPath omits goal_checker_id. With two checkers
+        # the server cannot infer which one to use from an empty ID.
+        selector = tree.find(".//GoalCheckerSelector")
+        if selector is not None:
+            selector.set("default_goal_checker", checker)
+        tree.find(".//FollowPath").set("goal_checker_id", checker)
+        ET.indent(tree)
+        tree.write(path, encoding="utf-8")
 
 
 @contextmanager

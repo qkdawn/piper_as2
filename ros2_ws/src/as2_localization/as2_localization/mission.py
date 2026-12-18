@@ -137,7 +137,7 @@ class Mission(Trial):
         self.down = False
         self.latest_ping = 0.
         self.costs = set()
-        self.stop_source = ""
+        self.approach_source = self.stop_source = ""
         if self.mode == "localization":
             from . import sim_terrain
             self.navigator = Navigator(self)
@@ -160,6 +160,7 @@ class Mission(Trial):
     def monitor_state(self, msg):
         # The monitor owns stopping. This status is display-only.
         self.stop_source = msg.polygon_name if msg.action_type == msg.STOP else ""
+        self.approach_source = msg.polygon_name if msg.action_type == msg.APPROACH else ""
 
     def destroy_node(self):
         if self.terrain_stream:
@@ -308,6 +309,7 @@ class Mission(Trial):
         if not self.ready() or not self.has_localization():
             self.stop("paused", "等待导航服务或重新定位")
             return
+        self.route_edge, self.route_rerouted = None, False
         self.follow = self.navigator.execute()
         if not self.evaluation:
             self.evaluation = Evaluation(self.plant.d.time, self.plant.d.sensordata[[0, 1, 5]].tolist())
@@ -322,6 +324,7 @@ class Mission(Trial):
         if self.scan_route:
             self.scan_route.close()
             self.scan_route = None
+        self.route_edge, self.route_rerouted = None, False
         self.evaluation = None
         self.nearby = []
         self.waypoints, self.route_ids, self.completed = [], [], 0
@@ -524,20 +527,26 @@ class Mission(Trial):
                 return self.scan_route.tick()
             if self.done.done():
                 response = self.done.result()
-                self.finish_station(response)
+                if response.status != 4 or response.result.error_code:
+                    self.stop("blocked", action_failure(response, f"第 {self.completed+1} 站导航失败"))
+                elif self.waypoints and (self.completed+1 < len(self.waypoints)
+                                         or self.loop_number < self.loops):
+                    self.finish_station()
+                else:
+                    # Check the final station once, after the existing braking phase.
+                    self.stop("braking")
         if self.phase == "braking" and np.linalg.norm(self.plant.d.qvel)<.015:
-            self.phase = "arrived"
+            if self.scan_route:
+                self.phase = "arrived"
+            else:
+                self.finish_station()
         if self.phase != "running" and self.done and not self.done.done():
             if not self.cancel_sent:
                 self.follow_handle.cancel_goal_async()
                 self.cancel_sent = True
 
-    def finish_station(self, response):
+    def finish_station(self):
         station = f"第 {self.completed+1} 站"
-        result = response.result
-        if response.status != 4 or result.error_code:
-            self.stop("blocked", action_failure(response, f"{station}导航失败"))
-            return
         # A route segment or Smac tolerance endpoint may differ from the requested stop.
         position = self.position()
         distance = math.dist(position[:2], self.goal[:2])
@@ -569,7 +578,7 @@ class Mission(Trial):
             if self.completed < len(self.waypoints):
                 self.request_plan(self.waypoints[self.completed], True)
                 return
-        self.stop("braking")
+        self.stop("arrived")
 
     def report(self):
         p = self.position()
@@ -594,7 +603,8 @@ class Mission(Trial):
                    crate=self.plant.crate, registrations=self.lio.matches if self.lio else 0, maps=self.map_count, replans=self.replans,
                    contacts=self.plant.contacts, goal=self.goal, cmd=self.vel, walls=[] if self.terrain else WALLS, radius=RADIUS,
                    body=dict(length=LENGTH, width=WIDTH, height=HEIGHT, mass=MASS, speed_max=SPEED_MAX),
-                   stopSource=self.stop_source, nearby=self.nearby, auto_yaw=self.auto_yaw, stopZone=STOP_RADIUS if self.navigator else None,
+                   stopSource=self.stop_source, approachSource=self.approach_source,
+                   routeEdge=self.route_edge, rerouted=self.route_rerouted, nearby=self.nearby, auto_yaw=self.auto_yaw, stopZone=STOP_RADIUS if self.navigator else None,
                    sweepRadius=SWEEP_RADIUS, navParams=self.nav_params,
                    waypoints=self.waypoints, loop=self.loop_number, loops=self.loops, route_ids=self.route_ids,
                    completed=(self.loop_number-1)*len(self.waypoints)+self.completed,
@@ -609,7 +619,7 @@ class Mission(Trial):
             from . import unitree_geometry
             out["networkActive"] = bool(self.navigator and self.navigator.network)
             if self.navigator and unitree_geometry.enabled():
-                out.update(footprint=unitree_geometry.footprint(), stopPolygon=unitree_geometry.stop_polygon())
+                out.update(footprint=unitree_geometry.stop_polygon(), stopPolygon=unitree_geometry.stop_polygon())
             if self.terrain_stream:
                 out["cmuFrames"] = self.terrain_stream.published
         if self.terrain:
