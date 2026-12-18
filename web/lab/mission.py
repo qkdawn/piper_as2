@@ -14,6 +14,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from as2_control import ACTIONS, MOVE_DEFAULTS, MOVE_LIMITS
 from runtime_config import ROOT, ROS_DISTRO
+from . import road_network
 from .scenes import WALLS, metadata
 from .map_archive import archived, activate, navigation_map, preserve, read_version, versions
 from worker_io import launch, read_lines, send_line, stop_worker, worker_health
@@ -135,6 +136,9 @@ class MissionRunner:
                 self.frame["note"] = "地图不支持当前场景定位，请使用 FAST-LIO2 重新建图"
             else:
                 self.frame.update(id=item.survey["id"], sceneVersion=self.scene["version"], map=item.preview())
+                network = self.work/"active-network.geojson"
+                if network.is_file():
+                    self.frame["networkActive"] = json.loads(network.read_bytes()).get("map") == item.survey["id"]
                 seed = self.artifact("seed.json")
                 for key in ("scan", "truth", "pose", "ground", "slope", "lidarHeight", "body", "radius"):
                     if key in seed:
@@ -153,7 +157,14 @@ class MissionRunner:
                 raise ValueError("找不到已保存的地图")
             if cloud:
                 return item.files["fastlio.pcd"].split(b"DATA binary\n", 1)[1]
-            return read_version(item.folder, self.scene, pixels=True).preview()
+            preview = read_version(item.folder, self.scene, pixels=True).preview()
+            preview["yaw"] = item.grid.get("yaw", 0)
+            graph = road_network.read(item)
+            if graph:
+                preview["roads"] = [f["geometry"]["coordinates"][0] for f in graph["features"]
+                                    if "startid" in f["properties"] and
+                                    f["properties"]["startid"] < f["properties"]["endid"]]
+            return preview
 
     def manage(self, data):
         key = data.get("mapId")
@@ -206,7 +217,7 @@ class MissionRunner:
             items = [dict(mapId=m.digest, name=m.name, created=m.created,
                           algorithm=m.survey.get("backend", m.algorithm), height=m.survey.get("lidarHeight", 0),
                           extendable=(m.folder/"memory.db").is_file(), resolution=m.grid["resolution"],
-                          current=m.digest == current, saved=m.saved, route=self.route(m)) for m in self._versions()]
+                          current=m.digest == current, saved=m.saved, network=road_network.status(m), route=self.route(m)) for m in self._versions()]
             items.sort(key=lambda m:(not m["current"], -m["created"]))
             return dict(scene=self.scene["id"], items=items)
 
@@ -407,7 +418,11 @@ class MissionRunner:
             item = next(self._versions(d["mapId"]), None)
             if not item or not item.saved:
                 raise ValueError("地图已变化或不兼容，请选择 FAST-LIO2 地图或重新建图")
+            graph = road_network.read(item) if d.get("network") is True else None
+            if d.get("network") is True and not graph:
+                raise ValueError("请先生成路网")
             activate(self.work, item)
+            road_network.select(self.work, graph)
             if not self.worker:
                 self.load()
                 return
@@ -454,6 +469,11 @@ class MissionRunner:
                     tmp.write_text(json.dumps(dict(json.loads(path.read_text()), name=name)))
                     tmp.replace(path)
                 return
+            if op == "regenerate_network":
+                item = next(self._versions(d["mapId"]), None)
+                if not item or not item.saved:
+                    raise ValueError("请先保存地图")
+                return road_network.generate(item, force=True)
             if op in ("rename_map", "delete_map"):
                 return self.manage(d)
             if op == "extend":
@@ -473,6 +493,7 @@ class MissionRunner:
                     raise ValueError("地图名称需要 1 至 50 个字符")
                 name = name.strip()
                 preserve(self.work, self.scene, name=name, expected=key)
+                road_network.generate(next(self._versions(key)))
                 self.map_meta = (key, name, True)
                 return {"mapId": key, "name": name}
             if not self.worker:

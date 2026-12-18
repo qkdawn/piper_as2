@@ -406,7 +406,20 @@ class NavigationTests(LoopbackCase):
                              ["drive", "drive", "pause", "survey", "survey", "save_map", "rebuild", "save_map"])
             self.assertEqual(runner.run, "same")
 
-    def test_scene_map_save_history_without_starting_or_moving_the_base(self):
+    def test_trace_graph_preserves_turns_and_keeps_unrelated_sessions_separate(self):
+        from lab.road_network import build
+        sessions = [[[0,0], [.5,.02], [1,0], [1,1]], [[3,0], [4,0]]]
+        graph = build(sessions, "survey")
+        self.assertEqual((graph["nodes"], graph["roads"], graph["revisits"]), (5,3,0))
+        edges = {(p["startid"],p["endid"]) for p in (f["properties"] for f in graph["features"])
+                 if "startid" in p}
+        self.assertEqual(edges, {(1,2),(2,1),(2,3),(3,2),(4,5),(5,4)})
+        crossing = build([[[0,0], [1,0], [1,1], [0,.02], [-1,0]]], "survey")
+        self.assertEqual(crossing["revisits"], 1)
+
+    @patch("lab.road_network._pool.submit")
+    def test_scene_map_save_history_without_starting_or_moving_the_base(self, submit):
+        submit.return_value.done.return_value = False
         with TemporaryDirectory() as folder, patch.object(scene_maps, "WORK", Path(folder)), \
                 patch.object(resource_store, "HOME", Path(folder)/"resources"):
             work = Path(folder)/"arena"
@@ -424,6 +437,7 @@ class NavigationTests(LoopbackCase):
                 (work/"room.yaml").write_bytes(cfg)
                 (work/"room.pgm").write_bytes(pgm)
                 (work/"survey.json").write_text(json.dumps(survey))
+                (work/"trace.json").write_text(json.dumps(dict(map=raw_id, frame="map", sessions=[[[0,0],[1,1]]])))
                 runner.load()
                 return self.request("/api/state")["mapId"]
 
@@ -440,6 +454,17 @@ class NavigationTests(LoopbackCase):
                 command("store_map", key, 409, name=bad)
             command("store_map", "c"*64, 409, name="stale")
             self.assertEqual(command("store_map", key, name=" 西巷 ")["name"], "西巷")
+            submit.assert_called_once()
+            item = next(runner._versions(key))
+            graph = dict(map=item.survey["id"], source="survey", nodes=2, roads=1, revisits=0, features=[
+                dict(properties=dict(startid=0, endid=1), geometry=dict(coordinates=[[[0,0],[1,1]]]))])
+            (item.folder/"network.geojson").write_text(json.dumps(graph))
+            self.assertEqual(runner.map_data(key, False)["roads"], [[[0,0],[1,1]]])
+            command("load_map", key, network=True)
+            self.assertTrue(runner.frame["networkActive"])
+            self.assertEqual(json.loads((work/"active-network.geojson").read_bytes()), graph)
+            command("load_map", key)
+            self.assertFalse((work/"active-network.geojson").exists())
             original = (work/"room.pgm").read_bytes()
             runner.load()
             self.assertEqual(self.request("/api/state")["mapName"], "西巷")

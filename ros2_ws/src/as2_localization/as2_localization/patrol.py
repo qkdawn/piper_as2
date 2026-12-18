@@ -1,10 +1,10 @@
 """Lyrical actions for an operator-ordered patrol on the current simulated map."""
+import json
 import math
 
 from action_msgs.srv import CancelGoal
 from geometry_msgs.msg import PoseStamped
 from nav2_msgs.action import ComputePathToPose, ComputePathThroughPoses, ComputeRoute, FollowWaypoints, NavigateToPose
-from nav2_msgs.srv import SetRouteGraph
 from nav_msgs.msg import Trajectory
 from rclpy.action import ActionClient
 from rclpy.parameter import Parameter
@@ -12,8 +12,6 @@ from rclpy.parameter_client import AsyncParameterClient
 from visualization_msgs.msg import Marker, MarkerArray
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from std_msgs.msg import Bool
-
-from .experiment import publish_result
 
 
 def pose(point):
@@ -23,19 +21,6 @@ def pose(point):
     p.pose.position.x, p.pose.position.y = float(x), float(y)
     p.pose.orientation.z, p.pose.orientation.w = math.sin(heading/2), math.cos(heading/2)
     return p
-
-
-def graph(points):
-    # Node 0 is the start. Station numbers remain stable even for a return visit.
-    features = [
-        dict(type="Feature", properties=dict(id=i, frame="map"),
-             geometry=dict(type="Point", coordinates=p[:2]))
-        for i, p in enumerate(points)
-    ]
-    for i, (a, b) in enumerate(zip(points, points[1:])):
-        features.append(dict(type="Feature", properties=dict(id=len(points)+i, startid=i, endid=i+1),
-                             geometry=dict(type="MultiLineString", coordinates=[[a[:2], b[:2]]])))
-    return dict(type="FeatureCollection", features=features)
 
 
 def wait_for(future):
@@ -65,7 +50,10 @@ class Navigator:
         self.visualizing = False
         node.create_subscription(MarkerArray, "/controller_server/candidate_trajectories",
                                  self.candidates, 1)
-        self.set_graph = node.create_client(SetRouteGraph, "/route_server/set_route_graph")
+        self.network = None
+        path = node.work / "active-network.geojson"
+        if path.is_file() and json.loads(path.read_bytes()).get("map") == node.map_id:
+            self.network = path
         self.route = ActionClient(node, ComputeRoute, "/compute_route")
         self.through = ActionClient(node, ComputePathThroughPoses, "/compute_path_through_poses")
         self.single = ActionClient(node, NavigateToPose, "/navigate_to_pose")
@@ -109,7 +97,7 @@ class Navigator:
             self.node.local_xy = [[p.pose.position.x, p.pose.position.y] for p in msg.points]
 
     def ready(self):
-        return (self.active and self.set_graph.service_is_ready()
+        return (self.active
                 and self.cancel_station.service_is_ready()
                 and all(c.server_is_ready() for c in (self.route, self.through, self.single, self.patrol)))
 
@@ -119,7 +107,7 @@ class Navigator:
         points = node.waypoints or [node.goal]
         for i in range(node.completed, len(points)):
             point = points[i]
-            if node.auto_yaw[i]:
+            if node.auto_yaw and node.auto_yaw[i]:
                 request = ComputePathToPose.Goal(planner_id="FreeHeading", start=pose(start),
                                                  use_start=True, goal=pose(point))
                 result = yield from compute(node.planner, request, f"第 {i+1} 站不可达，请调整巡检点")
@@ -128,30 +116,27 @@ class Navigator:
                     raise ValueError(f"第 {i+1} 站没有完整路径")
                 q = result.path.poses[-1].pose.orientation
                 point[2] = 2 * math.atan2(q.z, q.w)
-                if not node.waypoints:
+                if not node.waypoints and not self.network:
                     yield result.path, [list(p) for p in xy]
             start = point
 
     def preview(self):
         node = self.node
-        if not node.route_ids:
-            points = [node.position(), *node.waypoints]
-            publish_result(node.work, "graph.geojson", graph(points))
-            request = SetRouteGraph.Request(graph_filepath=str(node.work / "graph.geojson"))
-            loaded = yield from wait_for(self.set_graph.call_async(request))
-            if not loaded.success:
-                raise ValueError("巡检路线图加载失败")
-            route = yield from compute(self.route, ComputeRoute.Goal(
-                start_id=0, goal_id=len(node.waypoints), use_start=True, use_poses=False), "无法计算巡检路线")
-            ids = [p.nodeid for p in route.route.nodes]
-            if ids != list(range(len(points))):
-                raise ValueError("巡检路线与站点顺序不符")
-            node.route_ids = ids
         yield from self.resolve_headings()
-        # Check the entire remaining journey against the costmap before enabling motion.
+        stations = self.stations()[node.completed:]
+        if self.network:
+            start = pose(node.position())
+            ids = []
+            for target in stations:
+                route = yield from compute(self.route, ComputeRoute.Goal(
+                    start=start, goal=target, use_start=True, use_poses=True), "路网不连通，请检查引导路线")
+                ids.extend(p.nodeid for p in route.route.nodes)
+                start = target
+            node.route_ids = ids
+        # Preview checks the requested stops. Navigation replans through the graph in the BT.
         request = ComputePathThroughPoses.Goal(planner_id="GridBased")
         request.goals.header.frame_id = "map"
-        request.goals.goals = self.stations()[node.completed:]
+        request.goals.goals = stations
         result = yield from compute(self.through, request, "巡检路径不通，请调整站点")
         path = result.path
         xy = [[p.pose.position.x, p.pose.position.y] for p in path.poses]
@@ -161,7 +146,7 @@ class Navigator:
         yield path, xy
 
     def stations(self):
-        return [pose(self.node.waypoints[i-1]) for i in self.node.route_ids[1:]]
+        return [pose(point) for point in (self.node.waypoints or [self.node.goal])]
 
     def execute(self):
         node = self.node

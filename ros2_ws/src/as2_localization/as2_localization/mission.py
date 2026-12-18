@@ -280,7 +280,7 @@ class Mission(Trial):
         self.resuming = resume
         if resume:
             return
-        if self.waypoints:
+        if self.waypoints or (self.navigator and self.navigator.network):
             self.preview = self.navigator.preview()
         elif self.auto_yaw:
             self.preview = self.navigator.resolve_headings()
@@ -517,7 +517,7 @@ class Mission(Trial):
                 if (response.status == 4 and not getattr(response.result, "error_code", 0)
                         and not (self.waypoints and response.result.missed_waypoints)):
                     if self.loop_number < self.loops:
-                        # Each lap gets its own Nav2 route graph and Smac preview
+                        # Each lap gets a fresh route and Smac preview
                         # from the current pose. Station indices remain lap-local.
                         self.loop_number += 1
                         self.completed, self.route_ids = 0, []
@@ -573,6 +573,7 @@ class Mission(Trial):
             out["evaluation"]["yawErrorRad"] = None
         if self.map_id:
             out["id"] = self.map_id
+            out["networkActive"] = bool(self.navigator and self.navigator.network)
         if self.terrain:
             z, slope = self.terrain.surface(self.plant.d.qpos[:2])
             out.update(scene=self.terrain.key,ground=z,slope=slope,lidarHeight=HEIGHT/2)
@@ -617,6 +618,9 @@ class Mission(Trial):
                     from .rtab_survey import install
                     install(stage, Path(root)/revision(stage))
                     extra = ("session.txt", "status.json")
+            publish_result(stage, "trace.json", dict(map=revision(stage), frame="map",
+                                                       sessions=self.lio.map.traces))
+            extra += ("trace.json",)
             publish_result(stage, "survey.json", dict(summary, scene=self.version, id=revision(stage),
                            scans=self.iteration-self.first_tick, travel=self.plant.travel-self.first_travel,
                            draft=not demo))

@@ -137,6 +137,11 @@ def _processes(node, work, configure):
     from .lio_bridge import configure_lio
     configure_lio(programs, config)
     if mode == "localization":
+        network = getattr(getattr(node, "navigator", None), "network", None)
+        if network:
+            config["route_server"]["ros__parameters"]["graph_filepath"] = str(network)
+            config["bt_navigator"]["ros__parameters"]["default_nav_to_pose_bt_xml"] = str(
+                Path(__file__).with_name("routing.xml"))
         from .tracking import parameter_summary
         node.nav_params.update(parameter_summary(config))
     controller_env = timing_environment(node, config)

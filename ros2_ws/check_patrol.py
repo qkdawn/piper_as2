@@ -68,7 +68,7 @@ def check(node, children):
     until(lambda: node.phase == "ready", 20, "startup")
     node.process(dict(op="patrol", waypoints=[[*xy, None] for xy in POINTS[1:]]))
     until(lambda: node.phase == "preview", 15, "route preview")
-    if node.route_ids != [0, 1, 2] or not node.path_xy or node.plant.travel > .001:
+    if [(x, y) for x, y, _ in node.waypoints] != POINTS[1:] or not node.path_xy or node.plant.travel > .001:
         raise RuntimeError(f"Invalid stationary preview: {node.route_ids}")
     node.process(dict(op="go"))
     until(lambda: node.phase == "arrived", 30, "patrol")

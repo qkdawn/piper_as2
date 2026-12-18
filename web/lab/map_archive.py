@@ -189,6 +189,9 @@ def preserve(folder: Path, scene, *, name=None, expected=None):
         stage.mkdir()
         for filename, raw in files.items():
             (stage/filename).write_bytes(raw)
+        trace = folder/"trace.json"
+        if trace.is_file() and not trace.is_symlink() and json.loads(trace.read_bytes())["map"] == survey["id"]:
+            shutil.copyfile(trace, stage/"trace.json")
         route = folder/"route.json"
         if route.is_file() and not route.is_symlink() and json.loads(route.read_text())["map"] == survey["id"]:
             shutil.copyfile(route, stage/"route.json")

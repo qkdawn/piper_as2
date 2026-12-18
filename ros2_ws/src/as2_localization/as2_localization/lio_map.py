@@ -75,6 +75,7 @@ class Survey:
         self.origin = np.array([-128, -128])
         self.frames = []
         self.last = None
+        self.traces = [[]]
 
     def add(self, pose, body, height, *, sensor_z=0.):
         if self.last is not None:
@@ -82,6 +83,7 @@ class Survey:
             if np.hypot(dx, dy) < .08 and abs(da) < .12:
                 return False
         self.last = tuple(pose)
+        self.traces[0].append(list(map(float, pose[:2])))
         self.frames.append(transform_points(body, pose))
         # Use actual endpoints, not bin centres, to avoid lateral range quantization.
         # The PCD includes the change in sensor elevation since teaching

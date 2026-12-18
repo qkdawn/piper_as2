@@ -121,6 +121,7 @@ const binding=computed(()=>{
 })
 const taught=ref(null),repeatLoops=ref(1),backHome=ref(false),routeEdit=ref(''),routeDelete=ref(false)
 const planner=ref('SCAN-Planner')
+watch(()=>live.value.networkActive,active=>{if(active)planner.value='Nav2'},{immediate:true})
 const startRange=computed(()=>{
   const frame=live.value,first=taught.value?.keys?.[0]
   if(!frame.localized||!first||!frame.position_m||!Number.isFinite(frame.lidarHeight))return null
@@ -1208,7 +1209,7 @@ function joints(s){
               <span v-else-if="stops.length===1">再添加至少 1 站</span>
               <span v-else-if="current.phase!=='arrived'&&activeStop>=0">目标站 {{activeStop+1}}</span>
               <span v-else-if="stops.length" title="坐标 X、Y，单位米">每站停留 0.25 s</span>
-              <span v-if="patrol && current.route_ids?.length" id="routeIds" :title="current.route_ids.join(' → ')">含起点 {{current.route_ids.length}} 节点</span>
+              <span v-if="patrol && current.route_ids?.length" id="routeIds" :title="current.route_ids.join(' → ')">路网引导 · {{current.route_ids.length}} 节点</span>
               <span v-if="length&&current.phase!=='arrived'" id="distance">规划 {{n(length)}} m</span>
             </div>
           </div>
@@ -1297,7 +1298,7 @@ function joints(s){
         <div><small>AS2 EDU 站立外形　{{[current.body.length,current.body.width,current.body.height].map(v=>Math.round(v*1000)).join(' × ')}} mm　约 {{current.body.mass}} kg</small></div>
       </div>
       <small id="sensor" v-text="feedback.sensor"></small>
-      <footer><span id="stack">MuJoCo · ROS 2 Lyrical · {{current.localization?current.localization+' · ':''}}{{current.scanPlanner?'SCAN-Planner':planner}}</span><span v-if="patrol&&navigation&&planner==='Nav2'">Route Server · Waypoint Follower</span><span>AS2 · {{current.simBase||'仿真'}}</span></footer>
+      <footer><span id="stack">MuJoCo · ROS 2 Lyrical · {{current.localization?current.localization+' · ':''}}{{current.scanPlanner?'SCAN-Planner':planner}}</span><span v-if="patrol&&navigation&&planner==='Nav2'">{{current.networkActive?'Route Server · ':''}}Waypoint Follower</span><span>AS2 · {{current.simBase||'仿真'}}</span></footer>
     </article>
   </div>
 </template>

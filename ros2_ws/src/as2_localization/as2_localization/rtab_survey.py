@@ -65,6 +65,12 @@ class RtabSurvey:
             raise ValueError("Invalid RTAB-Map occupancy map")
         for name in ("memory.db", "session.txt", "status.json"):
             shutil.copyfile(self.folder/name, stage/name)
+        sessions = {}
+        for line in (self.folder/"session.txt").read_text().splitlines():
+            if line.startswith("trace "):
+                _, key, x, y = line.split()
+                sessions.setdefault(key, []).append([float(x), float(y)])
+        self.traces = list(sessions.values())
         xyz = np.fromfile(self.folder/"xyz.bin", "<f4").reshape(-1,3)
         # Preserve the existing PCD voxel resolution and binary interchange format.
         keys = np.floor(xyz/.065).astype("<i4").view("V12").ravel()

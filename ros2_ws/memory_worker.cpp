@@ -173,6 +173,7 @@ int main(int argc, char **argv) {
         for (auto & [id,p] : poses) {
             if (id <= 0) continue;
             Signature s = slam.getSignatureCopy(id, false, true, false, false, false, false);
+            log << "trace " << s.mapId() << ' ' << p.x() << ' ' << p.y() << '\n';
             s.sensorData().uncompressData();
             const LaserScan & raw = s.sensorData().laserScanRaw();
             if (raw.empty()) return 9;
