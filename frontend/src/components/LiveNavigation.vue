@@ -1,6 +1,7 @@
 <script setup>
 import {computed,ref,shallowRef,onMounted,onBeforeUnmount,watch,nextTick} from 'vue'
 import {sensorRequest} from '../workspace.js'
+import NavigationExecution from './NavigationExecution.js'
 const maps=shallowRef([]),mapId=ref(''),grid=shallowRef(null),canvas=ref(null)
 const state=shallowRef({available:false,phase:'offline'}),error=ref(''),busy=ref(false),points=ref([]),returnHome=ref(true),home=ref(null)
 const active=computed(()=>['running','starting','canceling','returning'].includes(state.value.phase))
@@ -80,7 +81,7 @@ onBeforeUnmount(()=>{disposed=true;clearInterval(timer)})
    <button :disabled="busy||!state.connected" @click="send('stop')">停止</button>
    <button :disabled="busy||!state.available" @click="send('return')">返航</button>
   </div>
-  <small v-if="state.completed!=null">已完成 {{state.completed}} 站</small>
+  <NavigationExecution :state="state"/>
   <p v-if="error" role="alert">{{error}}</p>
  </section>
 </template>

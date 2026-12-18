@@ -11,7 +11,7 @@
 
 这两条链目前都不是整条路线的 `FollowWaypoints`。`onboard/navigation.yaml` 的 lifecycle 列表也没有 waypoint_follower。`patrol.py` 中 Route Server 用于可选路网预览与引导，不负责巡检进度。
 
-真机网页卸载仅清理轮询；`NavigationSession.close` 取消订阅，不取消机器人任务。机载任务不依赖网页计时器推进。但重新打开页面的草稿 `points` 从空列表初始化，不能据此声称任务路线与状态完整恢复。独立后端存活与前端恢复展示应分别验证。仿真切页的既有暂停约定另见 [simulation-navigation.md](simulation-navigation.md)，不能与关闭真机网页混为一谈。
+真机网页卸载仅清理轮询；`NavigationSession.close` 取消订阅，不取消机器人任务。机载任务不依赖网页计时器推进。重新打开页面的草稿 `points` 从空列表初始化；新增 `NavigationExecution.js` 直接读取执行端快照的 waypoints、completed、phase 和地图身份，独立展示执行路线、当前站与完成数，不把编辑草稿当作执行状态，也不在网页累加进度。独立后端存活与前端恢复展示应分别验证。仿真切页的既有暂停约定另见 [simulation-navigation.md](simulation-navigation.md)，不能与关闭真机网页混为一谈。
 
 ## BotBrain 源码核对
 
@@ -45,6 +45,8 @@
 已运行 ` .venv-webrtc/Scripts/python.exe -B -X utf8 -m unittest tests.test_onboard_navigation tests.test_live_navigation`，8 项通过。覆盖注入动作传输下的顺序、重复请求、暂停等待终态、地图变更、迟到接受，以及本地 HTTP/String 通道。这些是无 ROS、无运动的离线契约测试，不证明 Nav2 执行或真机能力。
 
 后续修复了机载桥接的接受回调竞态：发送目标后、收到句柄前暂停或停止，保持既有 pending 所有权；等目标拒绝或取消结果终态再允许继续或替换。迟到拒绝保留操作者的暂停/停止状态。新增两个延迟回调用例，在修改前源码均失败，修改后上述测试共 10 项通过。未新增导航阈值、动作超时或运动决策。
+
+执行路线展示通过 `node --test tests/navigation-execution.test.mjs` 的两个 Vue 渲染测试：全新组件仅凭同一执行端快照即可还原路线与进度；暂停保留当前站，结束不再标记当前站。前端生产构建通过。这是组件渲染验证，尚未通过真实浏览器关闭、重开和机器人持续执行的联合验证。
 
 ### 官方执行器接口实验
 
