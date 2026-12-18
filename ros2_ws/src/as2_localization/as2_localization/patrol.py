@@ -2,9 +2,8 @@
 import json
 import math
 
-from action_msgs.srv import CancelGoal
 from geometry_msgs.msg import PoseStamped
-from nav2_msgs.action import ComputePathToPose, ComputePathThroughPoses, ComputeRoute, FollowWaypoints, NavigateToPose
+from nav2_msgs.action import ComputePathToPose, ComputePathThroughPoses, ComputeRoute, NavigateToPose
 from nav_msgs.msg import Trajectory
 from rclpy.action import ActionClient
 from rclpy.parameter import Parameter
@@ -57,10 +56,6 @@ class Navigator:
         self.route = ActionClient(node, ComputeRoute, "/compute_route")
         self.through = ActionClient(node, ComputePathThroughPoses, "/compute_path_through_poses")
         self.single = ActionClient(node, NavigateToPose, "/navigate_to_pose")
-        self.patrol = ActionClient(node, FollowWaypoints, "/follow_waypoints")
-        self.cancel_station = node.create_client(CancelGoal, "/navigate_to_pose/_action/cancel_goal")
-        self.following = False
-        self.cancellation = None
         node.create_subscription(Bool, "/lifecycle_manager/managed_nodes_activated", self.activation,
                                  QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         node.create_subscription(Trajectory, "/controller_server/optimal_trajectory", self.trajectory, 5)
@@ -97,9 +92,8 @@ class Navigator:
             self.node.local_xy = [[p.pose.position.x, p.pose.position.y] for p in msg.points]
 
     def ready(self):
-        return (self.active
-                and self.cancel_station.service_is_ready()
-                and all(c.server_is_ready() for c in (self.route, self.through, self.single, self.patrol)))
+        return self.active and self.single.server_is_ready() and (
+            not self.network or self.route.server_is_ready())
 
     def resolve_headings(self):
         node = self.node
@@ -150,27 +144,8 @@ class Navigator:
 
     def execute(self):
         node = self.node
-        self.following = bool(node.waypoints)
-        self.cancellation = None
-        if not self.following:
-            return self.single.send_goal_async(NavigateToPose.Goal(pose=pose(node.goal)))
-        goal = FollowWaypoints.Goal(poses=self.stations(), goal_index=node.completed)
-        return self.patrol.send_goal_async(goal, feedback_callback=self.progress)
-
-    def stop_station(self):
-        # Cancel the inner goal first. With stop_on_failure the follower then drains
-        # its result before accepting a resume. Canceling the outer action directly
-        # can leave a late BT result queued on the follower's private executor.
-        if self.cancellation and (not self.cancellation.done() or self.cancellation.result().goals_canceling):
-            return
-        # During a waypoint wait there is no active BT goal. Retry on the next tick.
-        request = CancelGoal.Request()
-        request.goal_info.stamp = self.node.stamp
-        self.cancellation = self.cancel_station.call_async(request)
-
-    def progress(self, event):
-        node = self.node
-        if (node.phase == "running" and node.follow_handle.goal_id == event.goal_id
-                and node.completed < event.feedback.current_waypoint < len(node.waypoints)):
-            node.completed = event.feedback.current_waypoint
-            node.goal = node.waypoints[node.completed]
+        request = NavigateToPose.Goal(pose=pose(node.goal))
+        if node.auto_yaw and node.auto_yaw[node.completed]:
+            from .runtime import free_heading_tree
+            request.behavior_tree = free_heading_tree(node.work, self.network)
+        return self.single.send_goal_async(request)

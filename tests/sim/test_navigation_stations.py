@@ -1,0 +1,119 @@
+"""Run with the Lyrical Python interpreter. No DDS node or simulator is started."""
+from concurrent.futures import Future
+from pathlib import Path
+from types import SimpleNamespace
+import sys
+import unittest
+from unittest.mock import Mock
+
+import numpy as np
+
+try:
+    import rclpy
+except ImportError:
+    raise unittest.SkipTest("Requires ROS 2 Lyrical")
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]/"ros2_ws/src/as2_localization"))
+from as2_localization.mission import Mission
+from as2_localization.patrol import Navigator
+
+
+class Stations(unittest.TestCase):
+    def setUp(self):
+        n = self.node = Mission.__new__(Mission)
+        n.mapping = n.manual_mapping = n.cancel_sent = False
+        n.scan_route = n.explorer = n.done = n.follow = None
+        n.phase, n.iteration, n.work = "ready", 0, Path("map")
+        n.plant = SimpleNamespace(d=SimpleNamespace(time=0., sensordata=np.zeros(6), qvel=np.zeros(3)))
+        n.nav_params = {}
+        n.has_localization = Mock(return_value=True)
+        n.position = Mock(return_value=[0., 0., .5])
+        nav = n.navigator = Navigator.__new__(Navigator)
+        nav.node, nav.network, nav.active = n, Path("graph"), True
+        nav.show_candidates = Mock()
+        nav.route, nav.single = Mock(), Mock()
+        nav.preview = Mock(side_effect=AssertionError("Execution requested a preview"))
+
+    def dispatch(self):
+        n = self.node
+        result = Future()
+        handle = Mock(accepted=True)
+        handle.get_result_async.return_value = result
+        sent = Future()
+        sent.set_result(handle)
+        n.navigator.single.send_goal_async.return_value = sent
+        n.update()
+        n.update()
+        self.assertEqual(n.phase, "running")
+        return n.navigator.single.send_goal_async.call_args.args[0]
+
+    def arrive(self, position, code=0):
+        n = self.node
+        n.position.return_value = position
+        n.done.set_result(SimpleNamespace(status=4 if not code else 6,
+                          result=SimpleNamespace(error_code=code, error_msg="test")))
+        n.update()
+
+    def test_mixed_patrol_preserves_original_return_goal(self):
+        n = self.node
+        n.process(dict(op="go", waypoints=[[1., 0., None], [0., 0., 0.]], loops=2))
+        self.assertTrue(self.dispatch().behavior_tree.endswith("routing-free.xml"))
+        self.arrive([1., 0., 2.])
+        self.assertEqual(n.completed, 1)
+        self.assertEqual(self.dispatch().behavior_tree, "")
+        self.arrive([0., 0., 0.])
+        self.assertEqual((n.loop_number, n.completed), (2, 0))
+        self.dispatch()
+        self.arrive([1., 0., -1.])
+        request = self.dispatch()
+        self.assertEqual(request.pose.pose.orientation.w, 1.)
+        self.arrive([0., 0., 1.])
+        self.assertEqual(n.phase, "blocked")
+        self.assertIn("第 2 站", n.note)
+        n.process(dict(op="resume"))
+        self.dispatch()
+        self.arrive([0., 0., 0.])
+        self.assertEqual((n.phase, n.completed), ("arrived", 2))
+
+    def test_failed_action_and_distant_endpoint_do_not_count_as_arrival(self):
+        n = self.node
+        n.navigator.network = None
+        n.process(dict(op="go", goal=[1., 0., None]))
+        self.assertTrue(self.dispatch().behavior_tree.endswith("navigate-free.xml"))
+        self.arrive([.5, 0., .1])
+        self.assertEqual(n.phase, "blocked")
+        n.process(dict(op="resume"))
+        self.dispatch()
+        self.arrive([1., 0., .2], 206)
+        self.assertIn("206", n.note)
+        self.assertEqual(n.phase, "blocked")
+
+    def test_pause_cancels_current_goal_before_resume(self):
+        n = self.node
+        n.process(dict(op="go", goal=[1., 0., .5]))
+        self.dispatch()
+        n.process(dict(op="pause"))
+        n.update()
+        n.follow_handle.cancel_goal_async.assert_called_once()
+        n.stationary = Mock(return_value=True)
+        n.sport = Mock()
+        n.process(dict(op="drive", velocity=[.1, 0., 0.], down=False))
+        self.assertEqual(n.phase, "manual")
+        n.process(dict(op="pause"))
+        n.process(dict(op="resume"))
+        n.update()
+        n.navigator.single.send_goal_async.assert_called_once()
+        n.done.set_result(None)
+        self.dispatch()
+        self.arrive([1., 0., .5])
+        self.assertEqual(n.phase, "arrived")
+
+    def test_explicit_single_preview_still_waits_for_go(self):
+        n = self.node
+        n.navigator.network = None
+        n.path = Mock(return_value=(None, [[0.,0.],[1.,0.]]))
+        n.stamp = None
+        n.process(dict(op="plan", goal=[1., 0., 0.]))
+        n.update()
+        self.assertEqual(n.phase, "preview")
+        n.navigator.single.send_goal_async.assert_not_called()

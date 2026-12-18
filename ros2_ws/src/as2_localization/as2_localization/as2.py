@@ -20,4 +20,5 @@ SIDESTEP = .25
 TURN = 1.4
 
 # Inspection acceptance in the localized map frame (m, rad).
+GOAL_XY = .032
 GOAL_YAW = .12

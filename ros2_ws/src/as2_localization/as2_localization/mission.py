@@ -21,7 +21,7 @@ from rosgraph_msgs.msg import Clock
 
 from .arena import Arena, DT, BINS, SURVEY
 from .arena_scene import SCENE, WALLS
-from .as2 import LENGTH, WIDTH, HEIGHT, MASS, RADIUS, SPEED_MAX, STOP_RADIUS, SWEEP_RADIUS
+from .as2 import GOAL_XY, GOAL_YAW, LENGTH, WIDTH, HEIGHT, MASS, RADIUS, SPEED_MAX, STOP_RADIUS, SWEEP_RADIUS
 from .experiment import Trial, publish_result, revision, save_map
 from .sport import SportModes
 from .evaluation import Evaluation
@@ -110,7 +110,6 @@ class Mission(Trial):
         self.next_release = None
         self.released = None
         self.pacing_ms = 0.
-        self.pending = None
         self.follow = self.follow_handle = self.done = None
         self.cancel_sent = False
         self.explorer = None
@@ -120,7 +119,6 @@ class Mission(Trial):
         self.candidates = []
         self.preview = None
         self.dirty = {}
-        self.path_msg = None
         self.phase = "localizing" if self.mode == "localization" else self.mode
         # Nav2 lifecycle work runs on the host clock. It can lag accelerated
         # simulator ticks, particularly when software WebGL shares the CPU.
@@ -266,23 +264,21 @@ class Mission(Trial):
         self.phase, self.note = phase, note
         self.vel, self.received = ZERO, -100
         self.candidates = []
-        self.preview = self.path_msg = None
+        self.preview = None
         self.auto = False
         self.local_xy = []
         self.sent = self.result = None
 
-    def request_plan(self, goal, auto=False, *, resume=False):
+    def request_plan(self, goal, auto=False):
         self.down = False
         self.stop("planning")
         self.auto, self.goal = auto, goal
         self.path_xy = []
-        self.pending = self.iteration+6
-        self.resuming = resume
-        if resume:
+        if auto:
             return
         if self.waypoints or (self.navigator and self.navigator.network):
             self.preview = self.navigator.preview()
-        elif self.auto_yaw:
+        elif any(self.auto_yaw):
             self.preview = self.navigator.resolve_headings()
 
     def scan_controller(self):
@@ -293,8 +289,8 @@ class Mission(Trial):
         return self.scan_route
 
     def execute(self):
-        if not self.ready() or (self.path_msg is None and not self.resuming):
-            self.stop("paused", "路径失效，请重新规划")
+        if not self.ready() or not self.has_localization():
+            self.stop("paused", "等待导航服务或重新定位")
             return
         self.follow = self.navigator.execute()
         if not self.evaluation:
@@ -351,11 +347,12 @@ class Mission(Trial):
 
     def process(self, cmd):
         op = cmd["op"]
+        direct = op == "go" and ("goal" in cmd or "waypoints" in cmd)
         if self.explorer:
             if op == "explore":
                 self.explorer.request(self)
                 return
-            if op in ("drive", "plan", "patrol", "cancel", "relocalize"):
+            if direct or op in ("drive", "plan", "patrol", "cancel", "relocalize"):
                 self.explorer.cancel()
             if op == "pause" and self.explorer.search:
                 self.explorer.restore(self)
@@ -429,23 +426,21 @@ class Mission(Trial):
             self.stop("ready")
         elif op == "pause" and self.phase not in ("arrived", "braking"):
             self.stop("paused" if self.goal else "ready")
-        elif (op == "plan" or (op == "patrol" and self.navigator)) and self.phase in (
+        elif (direct or op in ("plan", "patrol")) and self.phase in (
                 "ready","preview","arrived","paused","blocked"):
             self.clear_task()
             if self.navigator:
                 self.navigator.show_candidates(cmd.get("candidates") is True)
-            if op == "patrol":
+            if direct:
+                self.latest_ping = time.monotonic()
+            points = cmd["waypoints"] if "waypoints" in cmd else [cmd["goal"]]
+            self.auto_yaw = [p[2] is None for p in points]
+            # PoseStamped needs a valid quaternion even when FreeHeading ignores it.
+            poses = [[x, y, a if a is not None else self.position()[2]] for x, y, a in points]
+            if "waypoints" in cmd:
                 self.loops = cmd.get("loops", 1)
-                self.auto_yaw = [p[2] is None for p in cmd["waypoints"]]
-                self.waypoints = [[x, y, a if a is not None else 0.] for x, y, a in cmd["waypoints"]]
-            if op == "plan" and cmd["goal"][2] is None:
-                if not self.navigator:
-                    self.stop("blocked", "自动朝向需要 Lyrical")
-                    return
-                self.auto_yaw = [True]
-                self.request_plan([*cmd["goal"][:2], 0.])
-            else:
-                self.request_plan(self.waypoints[0] if self.waypoints else cmd["goal"])
+                self.waypoints = poses
+            self.request_plan(poses[0], direct)
         elif op == "go" and self.phase == "preview":
             # A fresh owner command starts the same watchdog window as a ping.
             self.latest_ping = time.monotonic()
@@ -458,7 +453,7 @@ class Mission(Trial):
             self.latest_ping = time.monotonic()
             if self.scan_route:
                 return self.scan_route.launch()
-            self.request_plan(self.goal, True, resume=self.phase == "paused" and self.evaluation is not None)
+            self.request_plan(self.goal, True)
         elif op == "crate" and self.phase in ("preview","running","paused","blocked","ready"):
             try:
                 self.plant.obstacle(cmd.get("point"))
@@ -467,7 +462,8 @@ class Mission(Trial):
                 return
             if self.goal and not self.scan_route:
                 self.replans += 1
-                self.request_plan(self.goal, self.phase == "running")
+                if self.phase == "preview":
+                    self.request_plan(self.goal)
 
     def update(self):
         if self.explorer:
@@ -484,9 +480,8 @@ class Mission(Trial):
                     raise RuntimeError(f"localization failed: map={self.map_count} matches={self.pose_count} costs={self.costs}")
                 self.stop("blocked", "未收到新的定位结果，请重新定位")
         elif self.phase == "planning":
-            if self.iteration >= self.pending and self.follow is None and (not self.done or self.done.done()):
-                if self.resuming:
-                    # Keep the resolved headings and waypoint index. Nav2 replans from here.
+            if self.follow is None and (not self.done or self.done.done()):
+                if self.auto:
                     self.execute()
                     return
                 try:
@@ -495,10 +490,8 @@ class Mission(Trial):
                     self.stop("blocked", str(error))
                 else:
                     if preview:
-                        self.path_msg, self.path_xy = preview
+                        _, self.path_xy = preview
                         self.phase = "preview"
-                        if self.auto:
-                            self.execute()
         if self.follow and self.follow.done():
             handle = self.follow.result()
             self.follow = None
@@ -508,35 +501,50 @@ class Mission(Trial):
                 if self.phase == "starting":
                     self.phase, self.received = "running", self.iteration
             elif self.phase == "starting":
-                self.stop("blocked", "控制器拒绝跟踪")
+                self.stop("blocked", f"第 {self.completed+1} 站的导航请求被拒绝")
         if self.phase == "running":
             if self.scan_route:
                 return self.scan_route.tick()
             if self.done.done():
                 response = self.done.result()
-                if (response.status == 4 and not getattr(response.result, "error_code", 0)
-                        and not (self.waypoints and response.result.missed_waypoints)):
-                    if self.loop_number < self.loops:
-                        # Each lap gets a fresh route and Smac preview
-                        # from the current pose. Station indices remain lap-local.
-                        self.loop_number += 1
-                        self.completed, self.route_ids = 0, []
-                        self.request_plan(self.waypoints[0], True)
-                    else:
-                        self.completed = len(self.waypoints)
-                        if self.waypoints:
-                            self.goal = self.waypoints[-1]
-                        self.stop("braking")
-                else:
-                    self.stop("blocked","路径跟踪中断，请重新规划")
+                self.finish_station(response)
         if self.phase == "braking" and np.linalg.norm(self.plant.d.qvel)<.015:
             self.phase = "arrived"
         if self.phase != "running" and self.done and not self.done.done():
-            if self.navigator and self.navigator.following:
-                self.navigator.stop_station()
-            elif not self.cancel_sent:
+            if not self.cancel_sent:
                 self.follow_handle.cancel_goal_async()
                 self.cancel_sent = True
+
+    def finish_station(self, response):
+        station = f"第 {self.completed+1} 站"
+        result = response.result
+        if response.status != 4 or result.error_code:
+            self.stop("blocked", f"{station}导航失败（状态 {response.status}，错误 {result.error_code}）{result.error_msg}")
+            return
+        # A route segment or Smac tolerance endpoint may differ from the requested stop.
+        position = self.position()
+        distance = math.dist(position[:2], self.goal[:2])
+        free = self.auto_yaw and self.auto_yaw[self.completed]
+        yaw = abs(math.remainder(position[2]-self.goal[2], math.tau))
+        xy_limit = self.nav_params.get("xy_goal_tolerance", {}).get("value", GOAL_XY)
+        yaw_limit = self.nav_params.get("yaw_goal_tolerance", {}).get("value", GOAL_YAW)
+        if distance > xy_limit or (not free and yaw > yaw_limit):
+            detail = f"位置误差 {100*distance:.1f} cm"
+            if not free:
+                detail += f"，朝向误差 {math.degrees(yaw):.1f}°"
+            self.stop("blocked", f"{station}未到达原目标，{detail}")
+            return
+        if free:
+            self.goal[2] = position[2]
+        if self.waypoints:
+            self.completed += 1
+            if self.completed == len(self.waypoints) and self.loop_number < self.loops:
+                self.loop_number += 1
+                self.completed = 0
+            if self.completed < len(self.waypoints):
+                self.request_plan(self.waypoints[self.completed], True)
+                return
+        self.stop("braking")
 
     def report(self):
         p = self.position()
