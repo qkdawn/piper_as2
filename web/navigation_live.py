@@ -46,7 +46,7 @@ class NavigationSession:
         if self.upload_error:
             data.update(available=False, phase="error", error=self.upload_error)
         data.update(connected=bool(self.conn.is_connected), age=age)
-        data["note"] = data.get("error") or (data.get("runtime") or {}).get("message") or (
+        data["note"] = data.get("error") or data.get("frameCalibrationError") or (data.get("runtime") or {}).get("message") or (
             "机载导航尚未就绪，请检查导航服务、定位和当前地图" if not data.get("available") else "")
         if not self.conn.is_connected:
             data.update(available=False, phase="offline", note="请先连接 AS2")

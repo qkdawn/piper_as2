@@ -91,6 +91,13 @@ class PatrolTests(unittest.TestCase):
         self.start()
         self.assertFalse(self.p.snapshot()['available'])
         self.assertEqual(len(self.transport.started), 0)
+    def test_malformed_command_keeps_bridge_alive_without_action(self):
+        self.p.command('as2nav/{')
+        self.assertTrue(self.p.error)
+        self.assertFalse(self.transport.started)
+        self.p.command('as2nav/'+json.dumps(dict(op='status')))
+        self.assertEqual(self.p.phase, 'idle')
+
     def test_delayed_goal_acceptance_cannot_override_stop(self):
         callbacks=[]
         self.transport.start=lambda goal, accepted, finished, feedback:callbacks.append((accepted,finished))

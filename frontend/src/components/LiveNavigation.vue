@@ -3,6 +3,21 @@ import {computed,inject,ref,shallowRef,onMounted,onBeforeUnmount,watch,nextTick}
 import {sensorRequest} from '../workspace.js'
 import NavigationExecution from './NavigationExecution.js'
 const live=inject('live',null)
+const calibration=ref(['','','','','','',''])
+const calibrationNames=['x','y','z','qx','qy','qz','qw']
+const needsCalibration=computed(()=>!state.value.frameCalibration||
+ state.value.runtime?.requirements?.includes('AS2_NAV_BASE_FROM_BODY'))
+async function saveCalibration(){
+ if(busy.value)return
+ busy.value=true;error.value=''
+ try{
+  if(calibration.value.some(v=>v===''||v===null||!Number.isFinite(Number(v))))throw Error('请填写七项实测安装参数')
+  const reply=await sensorRequest('/api/navigation/control',{op:'configure_frames',transform:calibration.value.map(Number)})
+  if(reply.error)throw Error(reply.error)
+  state.value=reply
+  await refresh()
+ }catch(e){error.value=e.message}finally{busy.value=false}
+}
 const maps=shallowRef([]),mapId=ref(''),grid=shallowRef(null),canvas=ref(null)
 const state=shallowRef({available:false,phase:'offline'}),error=ref(''),busy=ref(false),points=ref([]),returnHome=ref(true),home=ref(null)
 const pendingCommand=shallowRef(null)
@@ -107,9 +122,17 @@ onBeforeUnmount(()=>{disposed=true;clearInterval(timer)})
   </div>
   <NavigationExecution :state="state"/>
   <p v-if="pendingCommand" role="status" class="note">指令已发送，等待机载确认</p>
+  <details v-if="needsCalibration" class="frame-calibration">
+   <summary>安装参数</summary>
+   <p class="note">机身至雷达 IMU 的实测安装参数。平移单位为米，旋转为四元数 XYZW。</p>
+   <div class="frame-fields">
+    <label v-for="(name,i) in calibrationNames" :key="name">{{name}}<input v-model="calibration[i]" type="number" step="any" :aria-label="'安装参数 '+name" :disabled="busy||active||state.phase==='paused'||state.cancelling"></label>
+   </div>
+   <button :disabled="busy||active||state.cancelling||!state.connected" @click="saveCalibration">保存安装参数</button>
+  </details>
   <p v-if="error" role="alert">{{error}}</p>
  </section>
 </template>
 <style scoped>
-.live-navigation{padding:16px 0;border-top:1px solid #dce2ea}.heading{display:flex;justify-content:space-between;gap:8px;margin-bottom:12px}.heading span,.note,small{font-size:12px;color:#66758a}.live-navigation label{display:flex;align-items:center;gap:8px}.live-navigation select{min-width:0;flex:1}.live-navigation canvas{width:100%;height:auto;display:block;margin:12px 0;cursor:crosshair;background:#aab4be}.live-navigation ol{padding:0;list-style:none}.live-navigation li{display:flex;gap:5px;align-items:center;margin:6px 0}.live-navigation li input{width:0;min-width:0;flex:1;padding:5px}.live-navigation li button{padding:4px 7px}.return{margin:12px 0;font-size:12px}.actions{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}.live-navigation [role=alert]{color:#a52929;font-size:12px}
+.live-navigation{padding:16px 0;border-top:1px solid #dce2ea}.heading{display:flex;justify-content:space-between;gap:8px;margin-bottom:12px}.heading span,.note,small{font-size:12px;color:#66758a}.live-navigation label{display:flex;align-items:center;gap:8px}.live-navigation select{min-width:0;flex:1}.live-navigation canvas{width:100%;height:auto;display:block;margin:12px 0;cursor:crosshair;background:#aab4be}.live-navigation ol{padding:0;list-style:none}.live-navigation li{display:flex;gap:5px;align-items:center;margin:6px 0}.live-navigation li input{width:0;min-width:0;flex:1;padding:5px}.live-navigation li button{padding:4px 7px}.return{margin:12px 0;font-size:12px}.actions{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}.frame-calibration{margin-top:14px}.frame-calibration summary{cursor:pointer;font-size:12px}.frame-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:10px 0}.frame-fields label{display:flex;flex-direction:column;align-items:stretch;font-size:12px}.frame-fields input{min-width:0;width:100%;box-sizing:border-box}.live-navigation [role=alert]{color:#a52929;font-size:12px}
 </style>
