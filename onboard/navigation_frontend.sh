@@ -14,7 +14,13 @@ export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
 export PYTHONDONTWRITEBYTECODE=1
 binary="$HOME/as2_platform/ros2_ws/install/fast_lio/lib/fast_lio/fastlio_mapping"
 case "$mode" in
-    clock) exec /usr/bin/python3 -Bu "$release_dir/nav_clock.py" ;;
+    clock)
+        case "${AS2_NAV_SENSOR_SOURCE:-dds}" in
+            dds) exec /usr/bin/python3 -Bu "$release_dir/nav_clock.py" ;;
+            jt128_udp) exec /usr/bin/python3 -Bu "$release_dir/nav_jt128.py" ;;
+            *) echo "Unknown AS2_NAV_SENSOR_SOURCE" >&2; exit 2 ;;
+        esac
+        ;;
     drive) exec /usr/bin/python3 -Bu "${AS2_NAV_DRIVER:-$release_dir/nav_drive.py}" ;;
     lio)
         test -x "$binary"
