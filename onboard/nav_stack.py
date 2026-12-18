@@ -14,6 +14,26 @@ REMAPS={name:[('cmd_vel','cmd_vel_nav')] for name in
         ('controller_server','behavior_server','velocity_smoother')}
 
 
+def ekf_command(env):
+    # Keep the ARM overlay private to the filter. Nav2 keeps its original prefix.
+    overlay = RELEASE.parent/'nav-ekf-8244f93b'/'ros'
+    for key, path in [('LD_LIBRARY_PATH', overlay/'lib'), ('AMENT_PREFIX_PATH', overlay)]:
+        env[key] = os.pathsep.join(filter(None, [str(path), env.get(key)]))
+    return [str(overlay/'lib/robot_localization/ekf_node'), '--ros-args',
+            '--params-file', str(RELEASE/'ekf.yaml'), '-r', '__node:=as2_ekf',
+            '-r', 'odometry/filtered:=/odom']
+
+
+def check_ekf():
+    env = os.environ.copy()
+    exe = ekf_command(env)[0]
+    if not os.access(exe, os.X_OK) or not (RELEASE/'ekf.yaml').is_file():
+        raise ValueError('Missing AS2 EKF executable or configuration')
+    result = subprocess.run(['ldd', exe], env=env, capture_output=True, text=True, check=True)
+    if 'not found' in result.stdout:
+        raise RuntimeError(result.stdout)
+
+
 def requirements():
     from nav_calibration import load
     values, _ = load()
@@ -26,6 +46,7 @@ def check():
     parameters=Path(os.environ.get('AS2_NAV_PARAMETERS',RELEASE/'navigation.yaml'))
     verified_parameters(parameters,os.environ.get('AS2_NAV_PARAMETERS_MANIFEST'))
     prefixes=[p for p in os.environ.get('AMENT_PREFIX_PATH',str(prefix)).split(os.pathsep) if p]
+    check_ekf()
     for package,name in NODES:executable(package,name,prefixes)
     for path in RELEASE.glob('*.py'):ast.parse(path.read_text(encoding='utf-8-sig'))
     for name in ('nav_localization.py','nav_perception.py','nav_clock.py','nav_sensors.py',
@@ -82,7 +103,10 @@ class Stack:
         commands=[('sensor_clock',['/bin/bash',str(frontend),'clock']),
                   ('fastlio_mapping',['/bin/bash',str(frontend),'lio']),
                   ('nav_reference',[str(python),'-Bu',str(RELEASE/'nav_reference.py')])]
-        if not self.missing:commands.append(('nav_sensors',[str(python),'-Bu',str(RELEASE/'nav_sensors.py')]))
+        if not self.missing:
+            ekf_env = dict(env)
+            commands.append(('as2_ekf', ekf_command(ekf_env)))
+            commands.append(('nav_sensors',[str(python),'-Bu',str(RELEASE/'nav_sensors.py')]))
         commands.extend([('nav_localization',[str(python),'-Bu',str(RELEASE/'nav_localization.py')]),
                          ('nav_perception',[str(python),'-Bu',str(RELEASE/'nav_perception.py')])])
         # Driver integration is explicit. A missing driver never produces a
@@ -94,7 +118,7 @@ class Stack:
         else:self.missing.append('Actual robot velocity adapter is not installed: '+driver)
         try:
             for name,args in commands:
-                child_env=dict(env)
+                child_env=ekf_env if name=='as2_ekf' else dict(env)
                 if name=='nav_localization':
                     lib=prefix/'lib/libgomp.so.1'
                     if not lib.is_file():raise ValueError('Missing localization OpenMP runtime '+str(lib))

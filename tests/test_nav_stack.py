@@ -25,6 +25,7 @@ class StackTests(unittest.TestCase):
                 commands=[r[0] for r in calls]
                 self.assertEqual([c[-1] for c in commands[:2]],['clock','lio'])
                 self.assertFalse(any(str(release/'nav_sensors.py') in c for c in commands))
+                self.assertFalse(any('as2_ekf' in str(c) for c in commands))
                 self.assertEqual(commands[-1][-1],'drive')
                 localized=next(row for row in calls if str(release/'nav_localization.py') in row[0])
                 self.assertEqual(localized[1]['env']['LD_PRELOAD'],str(root/'lib/libgomp.so.1'))
@@ -67,6 +68,15 @@ class StackTests(unittest.TestCase):
             nav=Mock(return_value=native)
             with patch.dict('os.environ',{'AS2_HOME':str(root/'home'),'AS2_NAV_PREFIX':str(root)},clear=True),patch.object(m,'RELEASE',root),patch.object(m.subprocess,'Popen',return_value=child),patch.object(m.os,'killpg',create=True),patch.object(m,'requirements',return_value=[]),patch.object(m,'frame_available',return_value=False) as frame:
                 stack=m.Stack(nav,root,'map-a')
+                filters=[c for c in m.subprocess.Popen.call_args_list
+                         if str(c.args[0][0]).endswith('ekf_node')]
+                self.assertEqual(len(filters),1)
+                self.assertIn('odometry/filtered:=/odom',filters[0].args[0])
+                self.assertIn(str(root/'ekf.yaml'),filters[0].args[0])
+                self.assertIn('nav-ekf-',filters[0].kwargs['env']['LD_LIBRARY_PATH'])
+                for call in m.subprocess.Popen.call_args_list:
+                    if call is not filters[0]:
+                        self.assertNotIn('LD_LIBRARY_PATH',call.kwargs['env'])
                 self.assertEqual(stack.snapshot()['phase'],'localizing')
                 nav.assert_not_called();frame.assert_not_called()
                 nav.localization={'mapId':'wrong','localized':True,'sensorPose':[1,2,3]}

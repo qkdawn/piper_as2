@@ -22,6 +22,8 @@ import ast,os,sys,subprocess
 from pathlib import Path
 release=Path(sys.argv[1]);sys.path.insert(0,str(release))
 for file in release.glob('*.py'):ast.parse(file.read_text(encoding='utf-8-sig'))
+from nav_stack import check_ekf
+check_ekf()
 from nav_launch import NODES,executable,verified_parameters
 verified_parameters(os.environ['AS2_NAV_PARAMETERS'],os.environ.get('AS2_NAV_PARAMETERS_MANIFEST'))
 prefixes=os.environ['AMENT_PREFIX_PATH'].split(os.pathsep)

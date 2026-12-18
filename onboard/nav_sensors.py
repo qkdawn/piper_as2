@@ -66,7 +66,7 @@ def serve():
     from geometry_msgs.msg import TransformStamped
     from nav_msgs.msg import Odometry
     from rclpy.qos import qos_profile_sensor_data
-    from tf2_ros import TransformBroadcaster,StaticTransformBroadcaster,Buffer,TransformListener,TransformException
+    from tf2_ros import StaticTransformBroadcaster,Buffer,TransformListener,TransformException
     from rclpy.time import Time
     rclpy.init()
     node = rclpy.create_node("as2_nav_sensor_frames")
@@ -74,9 +74,8 @@ def serve():
     if not configured:
         raise RuntimeError("Real AS2 footprint to FAST-LIO body calibration is not configured")
     frames = Frames(json.loads(configured))
-    broadcaster = TransformBroadcaster(node)
     static = StaticTransformBroadcaster(node)
-    output = node.create_publisher(Odometry,"/odom",10)
+    output = node.create_publisher(Odometry,"/as2_nav/lio_odom",10)
     buffer = Buffer()
     listener = TransformListener(buffer,node)
     def receive(msg):
@@ -107,7 +106,6 @@ def serve():
         t.header.frame_id,t.child_frame_id = 'odom','base_footprint'
         t.transform.translation.x,t.transform.translation.y = map(float,pose[:2])
         t.transform.rotation.z,t.transform.rotation.w = math.sin(pose[2]/2),math.cos(pose[2]/2)
-        broadcaster.sendTransform(t)
         odom = Odometry();odom.header = t.header;odom.child_frame_id = t.child_frame_id
         odom.pose.pose.position.x,odom.pose.pose.position.y = map(float,pose[:2])
         odom.pose.pose.orientation = t.transform.rotation

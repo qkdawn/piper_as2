@@ -50,3 +50,14 @@ AS2_EKF=slip bash ros2_ws/run-offline.sh --lyrical nav-bench T02 T07 T08-narrow
 EKF 只在固定地图定位阶段运行。lio 使用 FAST-LIO 平面 x、y、yaw。fusion 另用 MuJoCo 机身 velocimeter 的 vx、vy，不读取控制指令、仿真位姿、关节速度或重复输入 IMU。每次扫描开始和中间各采样一次，按原始采样时间戳在扫描结束时交付。噪声种子 20261217，标准差假设为位置 0.03 米、航向 0.02 弧度、速度 0.08 米每秒。slip 每 4 秒有 1 秒将速度观测放大 30%，仅模拟测速偏差。
 
 滤波器使用独立时钟和话题，不广播 TF。只接受同戳 odom 到 base_footprint 输出，定位器和 Nav2 共用滤波后的姿态与速度。未通过同步检查即中止。ekf.json 记录最近 2048 个时间点的纳秒戳、原始与融合 x/y/yaw、融合 vx/vy/wz 和处理时间毫秒。机载 SportModeState 的参考系、时间、协方差与 LIO 独立性仍未核实。
+
+## 机载 EKF
+
+机载导航独立使用 [ekf.yaml](../onboard/ekf.yaml)，不读取仿真开关。加载地图且具备机身安装标定时，nav_sensors 将调平并换算至底盘的 FAST-LIO 位姿与协方差发到 /as2_nav/lio_odom。robot_localization 只取 x、y、yaw，独占 /odom 和 odom → base_footprint。未重复融合差分速度、IMU 或 SportModeState。Locator 继续使用原始同戳点云和位姿做地图配准。传感器超时后 EKF 可以继续预测，不能以 /odom 有输出判断雷达仍有新数据。
+
+机载 Lyrical ARM64 运行库独立安装在 ~/as2_platform/nav-ekf-8244f93b/ros，仅滤波进程追加该前缀。重建时用 micromamba create -p 指向该目录，使用以下两个 linux-aarch64 包生成的 @EXPLICIT 锁文件，保持既有 Nav2 环境不变。发布校验检查 ekf_node 和动态链接依赖。
+
+| 来源及包名 | SHA256 |
+| --- | --- |
+| robostack-lyrical/ros2-robot-localization-3.10.0-np2py314h642dfdb_30.conda | 8244f93b3fa233fbec403497d12fd17f4a8592833fd1b6c7a473bd4ff890b1e0 |
+| conda-forge/geographiclib-cpp-2.7-hfefdfc9_0.conda | 6fe8f80c7fa545c24e3830982bc41a0b02bf101c7bc91955b6db6a22dcfcf30b |
