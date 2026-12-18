@@ -99,7 +99,7 @@ uv pip install --python .venv-sim/Scripts/python.exe --target .cache/sim-scenes/
 2. [FAST-LIO2 建图](fastlio-navigation.md)保存三维点云及关联的 5 cm 栅格，地形真值不参与建图。
 3. 交互建图结束后停止建图节点，保留同一底盘、轨迹和时钟。新地图先进行点云全局定位，成功后才启动 Map Server 与 Nav2。仅有栅格的历史地图不能导航，需重新采集。目标不在已知空闲区时请重新选点或补采。二维显示使用 map → odom → base_footprint，三维机身使用 MuJoCo 真值，二者会有小幅差异。
 4. 单点预览调用 `ComputePathToPose`。巡检由 [patrol.py](../ros2_ws/src/as2_localization/as2_localization/patrol.py) 将起点和顺序站点写成有向 GeoJSON 路线图，调用 [Route Server](https://github.com/ros-navigation/navigation2/blob/1.5.2/nav2_route/src/route_server.cpp) 的 `SetRouteGraph` 和 `ComputeRoute`。起点编号为 0。使用 Smac State Lattice 的 `ComputePathThroughPoses` 检查剩余路径的可达性。当前站序由操作者指定，没有导入固定矿区路网或自动优化站序。
-5. 单点执行使用 BT Navigator 的 `NavigateToPose`。多点执行由 [Waypoint Follower](https://github.com/ros-navigation/navigation2/blob/1.5.2/nav2_waypoint_follower/src/waypoint_follower.cpp) 按路线逐站调用同一导航行为树，停站任务为 `WaitAtWaypoint`。暂停时先取消当前站导航，等待巡检动作收尾后才允许再次执行。此时日志可能显示停站失败码 603，网页保留已经完成的站点。恢复时通过 `goal_index` 跳过它们。
+5. 当前单点和多点执行均使用 BT Navigator 的 `NavigateToPose`。多点由 `mission.py` 与 `patrol.py` 逐站提交，并由 Mission 保存站点与圈数；尚未替换为整条路线的 Waypoint Follower。暂停取消当前导航，恢复沿用应用层保留的站点进度。官方接口的覆盖范围、自由朝向及循环反馈缺口见[执行链核对](navigation-architecture.md)。此前关于 `WaitAtWaypoint`、错误码 603 和 `goal_index` 的描述不代表当前执行链。
 6. 行为树按 1 Hz 重规划，Smac 使用随包提供的全向运动基元。MPPI 全向控制器输出 `/cmd_vel_nav`，Velocity Smoother 输出 `/cmd_vel_smoothed`，Collision Monitor 监听激光并输出 `/cmd_vel`。自动导航只使用最后一级速度。任务成功且底盘停稳后显示到达。手动遥操作保留独立的平面仿真控制。
 
 ## 机身参数与全向运动

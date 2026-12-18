@@ -1,0 +1,47 @@
+# 导航巡检执行链与官方接口核对
+
+2026-12-18 源码核对。本文记录当前实现、替换依据和未验证项，不代表部署或真机验收。现有导航方案对照见 [navigation-bench.md](navigation-bench.md)。
+
+## 当前执行链
+
+| 入口 | 执行与状态所有者 | 当前导航动作 |
+| --- | --- | --- |
+| 真机网页 `LiveNavigation.vue` | `web/navigation_live.py` 经既有 uSLAM String 通道提交；`onboard/navigation.py:Patrol` 保存任务、索引、返航点和动作句柄，周期上报 | `RosTransport.start` 每站调用 `NavigateToPose`；成功后 `Patrol.finished` 自行递增并提交下一站 |
+| 隔离仿真导航 | `mission.py` 保存站点、圈数、暂停和评测状态；`patrol.py:Navigator` 适配 Nav2 | `Navigator.execute` 每站调用 `NavigateToPose`；`Mission.finish_station` 推进站点与圈数 |
+
+这两条链目前都不是整条路线的 `FollowWaypoints`。`onboard/navigation.yaml` 的 lifecycle 列表也没有 waypoint_follower。`patrol.py` 中 Route Server 用于可选路网预览与引导，不负责巡检进度。
+
+真机网页卸载仅清理轮询；`NavigationSession.close` 取消订阅，不取消机器人任务。机载任务不依赖网页计时器推进。但重新打开页面的草稿 `points` 从空列表初始化，不能据此声称任务路线与状态完整恢复。独立后端存活与前端恢复展示应分别验证。仿真切页的既有暂停约定另见 [simulation-navigation.md](simulation-navigation.md)，不能与关闭真机网页混为一谈。
+
+## BotBrain 源码核对
+
+参考版本固定为 [644302bf670f19b95271d334f028242e1e964511](https://github.com/botbotrobotics/BotBrain/tree/644302bf670f19b95271d334f028242e1e964511)，参考 checkout 位于仓库外，不引入其前端、数据库或部署依赖。
+
+- [useFollowWaypoints.tsx](https://github.com/botbotrobotics/BotBrain/blob/644302bf670f19b95271d334f028242e1e964511/frontend/src/hooks/ros/useFollowWaypoints.tsx) 通过 ROSLIB 的 ROS 2 Action 一次提交 poses，消费 current_waypoint 和 missed_waypoints。组件卸载保留机器人动作，但本地 Promise 以失败收尾。因此“机器人继续执行”不能证明重新打开后能恢复完整任务。该 hook 创建客户端后就将服务可用置为 true，也不能把它当作服务就绪实测。
+- 同版本 `useNav2Waypoints.tsx` 已标记 deprecated，不能把旧 hook 与新 hook 混为同一实现。
+- [nav2_utils.py](https://github.com/botbotrobotics/BotBrain/blob/644302bf670f19b95271d334f028242e1e964511/botbrain_ws/src/bot_navigation/scripts/nav2_utils.py) 订阅动作状态并等待取消终态，包含针对 Humble Waypoint Follower 的取消顺序处理。这个问题是 BotBrain 源码中的说明，尚未在本项目版本复现，不能直接复制补丁。
+- 同版本 `go2_pkg/config/nav2_params.yaml` 启用官方 WaitAtWaypoint，停留 200 ms、stop_on_failure=true。本项目文档中的 250 ms 不能从该配置推导，也不能直接替换现有停站行为。
+- 根 [LICENSE](https://github.com/botbotrobotics/BotBrain/blob/644302bf670f19b95271d334f028242e1e964511/LICENSE) 为 AGPL-3.0。本轮仅参考组件职责，没有复制 BotBrain 代码。若后续需要复制，须核对具体文件的许可与本项目使用方式；本轮没有作出兼容性已获确认的结论。
+
+## Nav2 1.5.2 的覆盖与缺口
+
+依据固定版本的 [FollowWaypoints.action](https://github.com/ros-navigation/navigation2/blob/1.5.2/nav2_msgs/action/FollowWaypoints.action) 和 [waypoint_follower.cpp](https://github.com/ros-navigation/navigation2/blob/1.5.2/nav2_waypoint_follower/src/waypoint_follower.cpp)，不是依据 README 判断。机载安装的实际接口仍需通过所用 ROS prefix 核对；环境变量 AS2_NAV_PREFIX 本身不能证明版本。
+
+| 需求 | 官方能力与迁移注意 |
+| --- | --- |
+| 按用户顺序逐站执行 | poses 列表，内部逐站调用 NavigateToPose，可替代应用层逐站提交 |
+| 循环 | number_of_loops 表示额外重复次数：0 执行一遍；网页总圈数需要减一映射 |
+| 恢复站点 | goal_index 指定起始站；没有持久任务或暂停动作。取消终态后保留原请求和进度再提交属于必要适配 |
+| 进度 | feedback 只有 current_waypoint，没有圈数。不能只累加回绕反馈推断绝对完成数，漏帧或重连会使结果不可靠。可评估将有限圈数展开为一次 poses 列表，沿用官方站点索引；实际性能与兼容性待测 |
+| 到点任务 | WaypointTaskExecutor 插件，官方 WaitAtWaypoint 可执行停留。自定义设备动作需先确认实际需求 |
+| 结果 | 同时处理 action status、error_code、error_msg、missed_waypoints。动作终态成功不等于所有站点成功 |
+| 每站自由/指定朝向 | FollowWaypoints 请求没有 behavior_tree，内部子目标只设置 pose。当前实现逐站切换自由朝向行为树，直接改为 FollowWaypoints 会丢失该语义；需先验证兼容的官方配置或最小适配，不能偷偷将空朝向固定为当前航向 |
+| 连续经过点与路径跟踪 | 分别使用 NavigateThroughPoses、FollowPath；不能用它们替代要求到站停留的巡检 |
+
+保留 AS2 速度输出适配、定位、碰撞监控与既有控制权交接。迁移不增加目标筛选、验收阈值、自动降级或新决策状态机。
+
+## 本轮证据与后续顺序
+
+已运行 ` .venv-webrtc/Scripts/python.exe -B -X utf8 -m unittest tests.test_onboard_navigation tests.test_live_navigation`，8 项通过。覆盖注入动作传输下的顺序、重复请求、暂停等待终态、地图变更、迟到接受，以及本地 HTTP/String 通道。这些是无 ROS、无运动的离线契约测试，不证明 Nav2 执行或真机能力。
+
+下一步先核对本机已安装的 Nav2 接口与行为树配置，解决混合朝向和可恢复进度，再在隔离环境贯通整条 FollowWaypoints 路线。保留当前默认和有效基线，依据实测结果替换重复调度。还需分别验证关闭网页、重新打开、暂停继续、人工接管，以及已约定导航对照的任务完成率、资源占用和维护复杂度。上述项目目前未完成，不以接口测试替代。
