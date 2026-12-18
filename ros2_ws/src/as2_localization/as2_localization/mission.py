@@ -21,7 +21,7 @@ from rosgraph_msgs.msg import Clock
 
 from .arena import Arena, DT, BINS, SURVEY
 from .arena_scene import SCENE, WALLS
-from .as2 import GOAL_XY, GOAL_YAW, LENGTH, WIDTH, HEIGHT, MASS, RADIUS, SPEED_MAX, STOP_RADIUS, SWEEP_RADIUS
+from .as2 import GOAL_XY, GOAL_YAW, SMAC_TOLERANCE, LENGTH, WIDTH, HEIGHT, MASS, RADIUS, SPEED_MAX, STOP_RADIUS, SWEEP_RADIUS
 from .experiment import Trial, publish_result, revision, save_map
 from .sport import SportModes
 from .evaluation import Evaluation
@@ -114,6 +114,7 @@ class Mission(Trial):
         self.cancel_sent = False
         self.explorer = None
         self.navigator = None
+        self.terrain_stream = None
         self.clear_task()
         self.nav_params = {}
         self.candidates = []
@@ -136,21 +137,33 @@ class Mission(Trial):
         self.down = False
         self.latest_ping = 0.
         self.costs = set()
+        self.stop_source = ""
         if self.mode == "localization":
+            from . import sim_terrain
             self.navigator = Navigator(self)
+            if sim_terrain.adapter():
+                self.terrain_stream = sim_terrain.Terrain(self)
             if os.getenv("AS2_EXPLORE") == "1":
                 from .frontiers import Explorer
                 self.explorer = Explorer()
             for stage in ("nav", "smoothed"):
                 self.create_subscription(TwistStamped, "/cmd_vel_"+stage,
                                          partial(self.measure, stage), 20)
+            from nav2_msgs.msg import CollisionMonitorState
+            self.create_subscription(CollisionMonitorState, "/collision_monitor_state", self.monitor_state, 10)
             self.create_subscription(RosPath, "/plan", self.new_plan, 5)
             self.create_subscription(TwistStamped, "/cmd_vel", self.command, 10)
             for key in ("global", "local"):
                 self.create_subscription(OccupancyGrid, f"/{key}_costmap/costmap",
                                          lambda g, k=key:self.layer(k, g), 2)
 
+    def monitor_state(self, msg):
+        # The monitor owns stopping. This status is display-only.
+        self.stop_source = msg.polygon_name if msg.action_type == msg.STOP else ""
+
     def destroy_node(self):
+        if self.terrain_stream:
+            self.terrain_stream.close()
         if self.scan_engine:
             self.scan_engine.shutdown()
         if hasattr(self.plant, "close") and not self.keep_plant and self.handoff is None:
@@ -185,13 +198,14 @@ class Mission(Trial):
         self.dirty[key] = raster(grid)
 
     def new_plan(self, msg):
-        if self.phase == "running" and msg.header.frame_id == "map" and len(msg.poses) > 1:
+        if self.phase in ("starting", "running") and msg.header.frame_id == "map" and msg.poses:
             self.path_xy = [[p.pose.position.x, p.pose.position.y] for p in msg.poses]
 
     def measure(self, stage, msg):
         if self.evaluation and self.phase in ("starting", "running", "braking"):
             v = msg.twist
-            self.evaluation.record(self.plant.d.time, stage, (v.linear.x, v.linear.y, v.angular.z))
+            self.evaluation.record(self.plant.d.time, stage, (v.linear.x, v.linear.y, v.angular.z),
+                                   received_ns=time.monotonic_ns() if stage == "nav" else None)
 
     def command(self, msg):
         self.measure("monitor", msg)
@@ -248,6 +262,8 @@ class Mission(Trial):
                 self.lio.publish_tf(stamp)
             self.rays = np.minimum(frame[2]["ranges"], 15.)
             self.publish(frame, stamp)
+            if self.terrain_stream:
+                self.terrain_stream.offer(self.lio, BINS, stamp)
         else:
             # Unmapped manual motion only needs the local display scan.
             self.rays = a.scan()
@@ -307,6 +323,7 @@ class Mission(Trial):
             self.scan_route.close()
             self.scan_route = None
         self.evaluation = None
+        self.nearby = []
         self.waypoints, self.route_ids, self.completed = [], [], 0
         self.loop_number = self.loops = 1
         self.auto_yaw = []
@@ -528,7 +545,15 @@ class Mission(Trial):
         yaw = abs(math.remainder(position[2]-self.goal[2], math.tau))
         xy_limit = self.nav_params.get("xy_goal_tolerance", {}).get("value", GOAL_XY)
         yaw_limit = self.nav_params.get("yaw_goal_tolerance", {}).get("value", GOAL_YAW)
-        if distance > xy_limit or (not free and yaw > yaw_limit):
+        # Only Smac can select a nearby endpoint. Never replace a user pose
+        # or accept a short route segment / failed action as a completed stop.
+        if (free and xy_limit < distance <= SMAC_TOLERANCE and self.path_xy
+                and xy_limit < math.dist(self.goal[:2], self.path_xy[-1]) <= SMAC_TOLERANCE
+                and math.dist(position[:2], self.path_xy[-1]) <= xy_limit):
+            self.nearby.append(dict(station=self.completed+1, loop=self.loop_number,
+                                    goal=self.goal[:2], actual=list(position[:2]), distance=distance,
+                                    reason="Smac 在目标容差内选择了附近的可达路径末点"))
+        elif distance > xy_limit or (not free and yaw > yaw_limit):
             detail = f"位置误差 {100*distance:.1f} cm"
             if not free:
                 detail += f"，朝向误差 {math.degrees(yaw):.1f}°"
@@ -569,7 +594,7 @@ class Mission(Trial):
                    crate=self.plant.crate, registrations=self.lio.matches if self.lio else 0, maps=self.map_count, replans=self.replans,
                    contacts=self.plant.contacts, goal=self.goal, cmd=self.vel, walls=[] if self.terrain else WALLS, radius=RADIUS,
                    body=dict(length=LENGTH, width=WIDTH, height=HEIGHT, mass=MASS, speed_max=SPEED_MAX),
-                   auto_yaw=self.auto_yaw, stopZone=STOP_RADIUS if self.navigator else None,
+                   stopSource=self.stop_source, nearby=self.nearby, auto_yaw=self.auto_yaw, stopZone=STOP_RADIUS if self.navigator else None,
                    sweepRadius=SWEEP_RADIUS, navParams=self.nav_params,
                    waypoints=self.waypoints, loop=self.loop_number, loops=self.loops, route_ids=self.route_ids,
                    completed=(self.loop_number-1)*len(self.waypoints)+self.completed,
@@ -581,7 +606,12 @@ class Mission(Trial):
             out["evaluation"]["yawErrorRad"] = None
         if self.map_id:
             out["id"] = self.map_id
+            from . import unitree_geometry
             out["networkActive"] = bool(self.navigator and self.navigator.network)
+            if self.navigator and unitree_geometry.enabled():
+                out.update(footprint=unitree_geometry.footprint(), stopPolygon=unitree_geometry.stop_polygon())
+            if self.terrain_stream:
+                out["cmuFrames"] = self.terrain_stream.published
         if self.terrain:
             z, slope = self.terrain.surface(self.plant.d.qpos[:2])
             out.update(scene=self.terrain.key,ground=z,slope=slope,lidarHeight=HEIGHT/2)

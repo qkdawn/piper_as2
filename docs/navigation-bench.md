@@ -70,7 +70,15 @@ C-5p7u07vi 在增加连续角度复核前运行 T01–T14、两档额外宽度�
 
 ### 到站复核和长路线
 
-Smac 的 16 个朝向会把 0.21 rad 目标量化到接近 0 rad。批次 C-e10foucp 在复核时测得 0.25 rad 定位角误差，已拦截错误完成。当前 [navigate.xml](../ros2_ws/src/as2_localization/as2_localization/navigate.xml) 保留 1 Hz 周期规划，使用官方节点和固定的 GridBased、FollowPath 插件。首次计算从目标自身到自身的同格路径。1.5.2 Smac 同格同朝向分支精确保留输入四元数。每次重规划用 [ConcatenatePaths](https://github.com/ros-navigation/navigation2/blob/1.5.2/nav2_behavior_tree/plugins/action/concatenate_paths_action.cpp) 追加该终点，通过 ValidatePath 再交给控制器，未知格按障碍处理。局部 MPPI 和目标检查使用合并后的路径，预览与全局图层显示 Smac 轨迹，单点辅助路径不会覆盖主图。应用层在确认站点时再次用定位值复核，不向控制器直接补发速度。当前巡检到站动作只有官方等待插件，应用层复核发生在收到站点进度或动作结果时，尚未验证其他巡检动作。
+网页 Nav2 可以直接提交单点和多点。预览可选，巡检按顺序向 NavigateToPose 提交当前用户站点。普通点通过 PlannerSelector 的 FreeHeading 使用 ALL_DIRECTION。指定观察和返航朝向仍使用 GridBased。Smac 的 16 个朝向会量化非基元角度，历史批次 C-e10foucp 曾测到 0.25 rad 误差。每站按定位结果核对用户原目标与 goal_checker 的容差，自由朝向只核对位置。误差超限如实报出，不再拼接额外末点。
+
+[runtime.py](../ros2_ws/src/as2_localization/as2_localization/runtime.py) 从已安装的 nav2_bt_navigator 加载普通导航树 navigate_to_pose_w_replanning_and_recovery.xml。载入路网时使用 navigate_w_routing_global_planning_and_control_w_recovery.xml，去掉大场地示例中的 3 m 覆盖，使用本机 RemovePassedGoals 插件默认半径（1.5.2 为 0.5 m）。路网引导节点和任务站点分开。两种树均保留官方恢复行为，恢复指令经速度平滑与独立碰撞监控。运行目录的 localization.yaml 记录实际树路径，带 -free 的文件用于自由朝向。历史测试中的自定义拼接、固定前视和站点预审不再用于 Nav2 正常执行。
+
+网页 Unitree 仿真默认保留圆形保护配置。启动前选择 Nav2，勾选「试用裸机多边形轮廓与 CMU 地形感知」进入隔离实验。此开关仅用于无载荷 AS2，不覆盖 PiPER、其他附件或真机。189357 帧已有运动数据中对 31 个碰撞体及 17 个网格做正向运动学投影，向外取整到毫米得到前 469、后 476、左右各 306 mm。全局和局部代价图共享外扩 80 mm 的矩形，MPPI 代价和轨迹验证使用轮廓，CheckBase 再外扩 70 mm。样本覆盖不能证明所有动作都在包络内。
+
+在 WSL 中用 bash ros2_ws/install-cmu-stream.sh <live可执行文件> <PCL动态库目录> 安装现有 Terrain/Sim 的 CMU 核心流式适配程序和 PCL 1.14。实验依赖该外部构建产物。FAST-LIO 同帧点云与位姿交给独立工作线程，CMU 的相对地面高度生成命中和仅清除两类观测。ObstacleLayer 使用覆盖模式，只用实际观测更新代价，缺失回波不构造穿透射线。底图文件不变。独立停车仍读取 scan。离线 VoxelLayer 对照与此网页配置分开统计。
+
+普通点允许 Smac 在已有 12 cm 容差内规划。仅当导航动作成功且定位符合所选路径末点容差时记录就近停靠，界面单列原点、停靠点及偏差。指定朝向和返航按原目标验收。碰撞监控停车只提示当前状态，不能作为到站证据。
 
 C-nn2o4oaj 首次重测该角度后，定位角误差为 0.101 rad，真值角误差为 0.092 rad。T11 的 −90° 目标真值角误差为 0.051 rad。角度未指定时 yawErrorRad 保持空值。
 

@@ -183,11 +183,22 @@ export function chart(canvas,ui,options,select,obstacle){
     }
     ctx.save();ctx.translate(...pc);ctx.rotate(-p[2])
     const radius=scale*s.radius
-    dot([0,0],radius,'#3887ff2c','#87c2ff',1.4)
-    if(options.showStop&&s.sweepRadius>0)dot([0,0],scale*s.sweepRadius,'transparent','#b3deff',1)
+    function envelope(points,r,fill,stroke,width){
+      if(!points?.length)return dot([0,0],r,fill,stroke,width)
+      ctx.beginPath()
+      for(const [i,[x,y]] of points.entries()){
+        if(i)ctx.lineTo(x*scale,-y*scale)
+        else ctx.moveTo(x*scale,-y*scale)
+      }
+      ctx.closePath()
+      ctx.fillStyle=fill;ctx.fill()
+      ctx.strokeStyle=stroke;ctx.lineWidth=width;ctx.stroke()
+    }
+    envelope(s.footprint,radius,'#3887ff2c','#87c2ff',1.4)
+    if(options.showStop&&!s.footprint&&s.sweepRadius>0)dot([0,0],scale*s.sweepRadius,'transparent','#b3deff',1)
     if(options.showStop&&s.stopZone>0){
       ctx.setLineDash([4,3])
-      dot([0,0],scale*s.stopZone,'#ff785215','#ff7852',2)
+      envelope(s.stopPolygon,scale*s.stopZone,'#ff785215','#ff7852',2)
       ctx.setLineDash([])
     }
     if(s.body){

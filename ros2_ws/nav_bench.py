@@ -361,7 +361,7 @@ def main():
     sources = {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
                for p in [*Path(__file__).parent.glob("*bench*.py"),
                          *(ROOT/"ros2_ws/src/as2_localization/as2_localization").glob("*.py"),
-                         ROOT/"ros2_ws/src/as2_localization/as2_localization/navigate.xml",
+                         *(Path(os.environ["CONDA_PREFIX"])/"share/nav2_bt_navigator/behavior_trees").glob("navigate*.xml"),
                          ROOT/"ros2_ws/timed_mppi.cpp"]}
     if modes["AS2_SIM_BASE"] == "unitree":
         from as2_localization.unitree_arena import DEPS

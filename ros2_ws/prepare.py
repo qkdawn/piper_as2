@@ -51,9 +51,14 @@ def complete(ros):
                 "lib/nav2_planner/planner_server", "lib/nav2_controller/controller_server",
                 "lib/nav2_bt_navigator/bt_navigator", "lib/nav2_behaviors/behavior_server",
                 "lib/nav2_collision_monitor/collision_monitor", "lib/nav2_velocity_smoother/velocity_smoother",
-                "lib/nav2_route/route_server", "lib/nav2_waypoint_follower/waypoint_follower")
+                "lib/nav2_route/route_server")
+    trees = ros/"share/nav2_bt_navigator/behavior_trees"
+    if not all((trees/name).is_file() for name in (
+            "navigate_to_pose_w_replanning_and_recovery.xml",
+            "navigate_w_routing_global_planning_and_control_w_recovery.xml")):
+        return False
     if not all((ros/"lib"/name).is_file() for name in (
-            "libmppi_controller.so", "libnav2_smac_planner_lattice.so", "libphoto_at_waypoint.so")):
+            "libmppi_controller.so", "libnav2_smac_planner_lattice.so")):
         return False
     packages = ros/"lib/python3.14/site-packages"
     return (all((ros/name).is_file() and os.access(ros/name, os.X_OK) for name in commands)

@@ -122,6 +122,7 @@ const binding=computed(()=>{
 })
 const taught=ref(null),repeatLoops=ref(1),backHome=ref(false),routeEdit=ref(''),routeDelete=ref(false)
 const planner=ref('SCAN-Planner')
+const cmu=ref(false)
 watch(()=>live.value.networkActive,active=>{if(active)planner.value='Nav2'},{immediate:true})
 const startRange=computed(()=>{
   const frame=live.value,first=taught.value?.keys?.[0]
@@ -395,6 +396,7 @@ async function send(op,params={}){
   const {run,revision}=session.live
   const taskBinding=binding.value
   const linked=['repeat','plan','patrol','go','resume','relocalize'].includes(op)&&taskBinding
+  if(op==='launch'&&navigation.value&&planner.value==='Nav2'&&cmu.value)params={...params,cmu:true}
   if(op==='go')params={...params,planner:planner.value==='Nav2'?'nav2':'scan'}
   const command=linked?{mapId:taskBinding.version,mapFrame:taskBinding.frame,...params}:params
   session.busy=true
@@ -1190,6 +1192,10 @@ function joints(s){
             </div>
             <button class="primary" :disabled="goalLocked||live.active&&!live.localized||control.granted" @click="repeatRoute">{{planner==='Nav2'?'载入 Nav2 站点':'开始自主巡检'}}</button>
           </div>
+          <label v-if="planner==='Nav2'&&binding&&!live.active&&!playback.replaying" class="teachDesk">
+            <input id="cmu" v-model="cmu" type="checkbox">试用裸机多边形轮廓与 CMU 地形感知
+          </label>
+          <div v-if="live.active&&live.cmuFrames!=null" class="meta">AS2 多边形 · CMU 已处理 {{live.cmuFrames}} 帧</div>
           <div id="navForm" v-show="binding||playback.replaying">
             <div v-if="patrol" class="patrolEditor">
               <div class="patrolTools">
@@ -1257,6 +1263,10 @@ function joints(s){
               <button id="go" :data-pause="running" :disabled="goLocked" @click="go" v-text="goLabel" :class="{primary:!goLocked}"></button>
               <button id="cancel" :hidden="playback.replaying||!session.pending&&(!live.active||!live.goal||live.phase==='arrived')" :disabled="lock||!!control.waiting" @click="cancel" title="取消任务">取消</button>
             </div>
+          <div v-if="live.stopSource && live.phase==='running' && live.goal && live.pose" class="meta">
+            碰撞监控停车 · {{live.stopSource}} · 当前位置 {{xy(live.pose)}} · 距目标
+            {{(100*Math.hypot(live.pose[0]-live.goal[0],live.pose[1]-live.goal[1])).toFixed(1)}} cm · 未到站
+          </div>
           <NearbyStops :stops="result.record?.nearby||live.nearby"/>
           <div class="taskResult" v-if="result.record" role="status">
             <span v-if="result.record.error">{{result.record.error}}</span>

@@ -125,6 +125,30 @@ def timing_environment(node, config):
     return dict(os.environ, AMENT_PREFIX_PATH=str(overlay)+os.pathsep+str(prefix))
 
 
+def free_heading_tree(work, network):
+    return str(work / ("routing-free.xml" if network else "navigate-free.xml"))
+
+
+def configure_navigation(config, work, network):
+    """Use the installed Nav2 trees, with planner selection per user station."""
+    import xml.etree.ElementTree as ET
+
+    share = Path(os.environ["CONDA_PREFIX"]) / "share/nav2_bt_navigator/behavior_trees"
+    source = share / ("navigate_w_routing_global_planning_and_control_w_recovery.xml"
+                      if network else "navigate_to_pose_w_replanning_and_recovery.xml")
+    tree = ET.parse(source)
+    if network:
+        config["route_server"]["ros__parameters"]["graph_filepath"] = str(network)
+        # The large-site example overrides the RemovePassedGoals plugin default.
+        # Use the installed plugin's own radius for indoor route nodes.
+        tree.find(".//RemovePassedGoals").attrib.pop("radius", None)
+        source = work / "routing.xml"
+        tree.write(source, encoding="utf-8")
+    config["bt_navigator"]["ros__parameters"]["default_nav_to_pose_bt_xml"] = str(source)
+    tree.find(".//PlannerSelector").set("default_planner", "FreeHeading")
+    tree.write(free_heading_tree(work, network), encoding="utf-8")
+
+
 @contextmanager
 def _processes(node, work, configure):
     import yaml
@@ -138,10 +162,7 @@ def _processes(node, work, configure):
     configure_lio(programs, config)
     if mode == "localization":
         network = getattr(getattr(node, "navigator", None), "network", None)
-        if network:
-            config["route_server"]["ros__parameters"]["graph_filepath"] = str(network)
-            config["bt_navigator"]["ros__parameters"]["default_nav_to_pose_bt_xml"] = str(
-                Path(__file__).with_name("routing.xml"))
+        configure_navigation(config, work, network)
         from .tracking import parameter_summary
         node.nav_params.update(parameter_summary(config))
     controller_env = timing_environment(node, config)

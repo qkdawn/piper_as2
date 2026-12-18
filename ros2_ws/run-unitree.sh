@@ -10,6 +10,11 @@ exec unshare -Urn bash -ec '
             export AS2_UNITREE_PREFIX="${AS2_UNITREE_PREFIX:-$HOME/.local/share/as2-unitree-cpp}"
         fi
         export AS2_UNITREE_WEB=1 AS2_RTAB_SURVEY=1
+        if [[ "${2:-}" == --cmu ]]; then
+            export AS2_SIM_CMU="$HOME/.local/share/as2-cmu/live" AS2_SIM_FOOTPRINT=unitree
+            [[ -x "$AS2_SIM_CMU" ]] || { echo "Install CMU stream first (ros2_ws/install-cmu-stream.sh)" >&2; exit 1; }
+            set -- mission "${@:3}"
+        fi
         exec bash ros2_ws/run-offline.sh --lyrical "$@"
     fi
     if [[ "$1" == response ]]; then

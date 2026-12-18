@@ -4,7 +4,7 @@ from copy import deepcopy
 import os
 from pathlib import Path
 
-from .as2 import GOAL_YAW, RADIUS, CRUISE, SIDESTEP, STOP_RADIUS, TURN
+from .as2 import GOAL_XY, GOAL_YAW, RADIUS, CRUISE, SIDESTEP, SMAC_TOLERANCE, STOP_RADIUS, TURN
 
 
 def configure(programs, params, *, diagnostics=None):
@@ -19,7 +19,7 @@ def configure(programs, params, *, diagnostics=None):
         controller_plugins=["FollowPath"], goal_checker_plugins=["goal_checker"],
         progress_checker=dict(plugin="nav2_controller::SimpleProgressChecker",
                               required_movement_radius=.16, movement_time_allowance=12.),
-        goal_checker=dict(plugin="nav2_controller::SimpleGoalChecker", xy_goal_tolerance=.032,
+        goal_checker=dict(plugin="nav2_controller::SimpleGoalChecker", xy_goal_tolerance=GOAL_XY,
                           yaw_goal_tolerance=GOAL_YAW, stateful=False),
         progress_checker_plugins=["progress_checker"])}
     obstacle = dict(plugin="nav2_costmap_2d::ObstacleLayer", enabled=True,
@@ -55,7 +55,7 @@ def configure_lyrical(programs, params):
     planner = params["planner_server"]["ros__parameters"]
     planner["GridBased"] = dict(
         plugin="nav2_smac_planner::SmacPlannerLattice", allow_unknown=False,
-        tolerance=.12, lattice_filepath=str(lattice))
+        tolerance=SMAC_TOLERANCE, lattice_filepath=str(lattice))
     planner["planner_plugins"].append("FreeHeading")
     planner["FreeHeading"] = dict(planner["GridBased"], goal_heading_mode="ALL_DIRECTION")
     max_speed = [CRUISE, SIDESTEP, TURN]
@@ -101,12 +101,12 @@ def configure_lyrical(programs, params):
     add("nav2_bt_navigator", "bt_navigator", robot_base_frame="base_footprint",
         transform_tolerance=.5, default_server_timeout=750, default_cancel_timeout=500,
         navigators=["navigate_to_pose"],
-        navigate_to_pose=dict(plugin="nav2_bt_navigator::NavigateToPoseNavigator"),
-        default_nav_to_pose_bt_xml=str(Path(__file__).with_name("navigate.xml")))
-    add("nav2_waypoint_follower", "waypoint_follower", stop_on_failure=True,
-        waypoint_task_executor_plugin="wait_at_waypoint",
-        wait_at_waypoint=dict(plugin="nav2_waypoint_follower::WaitAtWaypoint",
-                              enabled=True, waypoint_pause_duration=250))
+        navigate_to_pose=dict(plugin="nav2_bt_navigator::NavigateToPoseNavigator"))
+    from . import sim_terrain, unitree_geometry
+    if unitree_geometry.enabled():
+        unitree_geometry.configure(params)
+    if sim_terrain.adapter():
+        sim_terrain.configure(params)
     # Only the monitor publishes the final velocity consumed by the synthetic plant.
     for i, (package, name) in enumerate(programs):
         if name in ("controller_server", "behavior_server", "velocity_smoother"):

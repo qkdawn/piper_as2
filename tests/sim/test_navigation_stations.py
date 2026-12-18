@@ -88,6 +88,22 @@ class Stations(unittest.TestCase):
         self.assertIn("206", n.note)
         self.assertEqual(n.phase, "blocked")
 
+    def test_nearby_stop_keeps_original_and_never_applies_to_explicit_yaw(self):
+        n = self.node
+        for yaw in (None, 0.):
+            n.process(dict(op="go", goal=[1., 0., yaw]))
+            self.dispatch()
+            n.path_xy = [[0., 0.], [.92, 0.]]
+            self.arrive([.93, 0., 0.])
+            self.assertEqual(n.goal[:2], [1., 0.])
+            if yaw is None:
+                self.assertEqual(n.phase, "arrived")
+                self.assertEqual(n.nearby[0]["goal"], [1., 0.])
+                self.assertAlmostEqual(n.nearby[0]["distance"], .07)
+            else:
+                self.assertEqual(n.phase, "blocked")
+                self.assertFalse(n.nearby)
+
     def test_pause_cancels_current_goal_before_resume(self):
         n = self.node
         n.process(dict(op="go", goal=[1., 0., .5]))

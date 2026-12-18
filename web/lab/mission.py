@@ -257,7 +257,7 @@ class MissionRunner:
                                        and self.frame.get("localized") is True),
                         active=bool(self.worker), age=round(age, 3), phase=phase)
 
-    def start(self, rebuild, manual=False, no_prior=False, *, mode=None):
+    def start(self, rebuild, manual=False, no_prior=False, *, mode=None, cmu=False):
         with self.guard:
             if self.closed:
                 raise ValueError("服务已关闭")
@@ -265,6 +265,8 @@ class MissionRunner:
                 raise ValueError("已有仿真进程")
             self.work.mkdir(parents=True, exist_ok=True)
             args = list(MISSION)
+            if cmu:
+                args.append("--cmu")
             if self.scene["id"] != "arena":
                 if metadata(self.scene["id"])["version"] != self.scene["version"]:
                     raise ValueError("场景已更新，请重新选择")
@@ -447,7 +449,7 @@ class MissionRunner:
             if op == "launch":
                 if not isinstance(d.get("noPrior", False), bool):
                     raise ValueError("地图加载参数无效")
-                return self.start(False, no_prior=d.get("noPrior", False))
+                return self.start(False, no_prior=d.get("noPrior", False), cmu=d.get("cmu") is True)
             if op == "shutdown":
                 return self.shutdown()
             phase = self.frame["phase"]

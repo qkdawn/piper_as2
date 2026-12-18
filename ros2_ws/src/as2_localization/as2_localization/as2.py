@@ -19,6 +19,9 @@ CRUISE = min(.5, SPEED_MAX)
 SIDESTEP = .25
 TURN = 1.4
 
+# Existing Smac endpoint search radius, separate from station acceptance.
+SMAC_TOLERANCE = .12
+
 # Inspection acceptance in the localized map frame (m, rad).
 GOAL_XY = .032
 GOAL_YAW = .12

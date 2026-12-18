@@ -67,11 +67,12 @@ offlineBrowser({
   }
   const stops=page.locator('#patrolList [data-waypoint]')
   if(initial.map){
+    await page.locator('[aria-label=巡检规划器]:visible').first().selectOption('Nav2')
     await page.click('#patrolMode')
     await page.click('#patrolExample')
     assert.equal(await stops.count(),2)
     assert.equal(await stops.locator('.stopYaw[data-auto="true"]').count(),2)
-    assert.ok(await page.isDisabled('#go'))
+    assert.ok(await page.isEnabled('#go'))
     await stops.last().locator('.move-up').click()
     assert.match(await stops.first().innerText(),/1\.65/)
     await stops.first().locator('.remove-stop').click()
@@ -188,7 +189,7 @@ offlineBrowser({
     assert.ok(preview.path.length>5&&preview.travel<.001)
     await page.screenshot({path:'.cache/console-patrol.png',fullPage:true})
     await stops.first().locator('.move-down').click()
-    assert.ok(await page.isDisabled('#go'))
+    assert.ok(await page.isEnabled('#go'))
     await stops.last().locator('.move-up').click()
     await page.click('#go')
     await phase('running')

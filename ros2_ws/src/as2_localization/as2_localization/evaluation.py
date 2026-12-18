@@ -24,6 +24,7 @@ class Evaluation:
         self.start = self.previous = now
         self.velocity = velocity
         self.commands = deque(maxlen=96)  # Overlap consecutive HTTP polls.
+        self.nav_receipts = deque(maxlen=96)
         self.recoveries = {}
         self.timing_log = None
         self.durations = []
@@ -58,11 +59,10 @@ class Evaluation:
                                controlP50Ms=float(ms[0]), controlP95Ms=float(ms[1]), controlP99Ms=float(ms[2]))
 
     def feedback(self, goal_id, count):
-        # Nav2 reports a cumulative count per NavigateToPose action, including
-        # inner goals dispatched by FollowWaypoints.
+        # Nav2 reports a cumulative count per NavigateToPose action.
         self.recoveries[goal_id] = max(self.recoveries.get(goal_id, 0), count)
 
-    def record(self, now, stage, velocity):
+    def record(self, now, stage, velocity, *, received_ns=None):
         self.commands.append([round(now - self.start, 6), stage, *velocity])
         self.count += 1
         if stage == "nav":
@@ -70,6 +70,8 @@ class Evaluation:
                 self.first = now
             self.last = now
             self.nav += 1
+            if received_ns is not None:
+                self.nav_receipts.append((self.nav, received_ns))
 
     def sample(self, now, velocity, pose, path, scan, radius):
         dt = now - self.previous
@@ -97,7 +99,8 @@ class Evaluation:
         hz = None
         if self.nav > 1 and self.last > self.first:
             hz = (self.nav - 1)/(self.last - self.first)
-        return dict(commandCount=self.count, commands=list(self.commands), evaluation=dict(
+        return dict(commandCount=self.count, commands=list(self.commands),
+                    navReceiptNs=list(self.nav_receipts), evaluation=dict(
             elapsedS=self.previous-self.start, distanceM=self.distance, reverseM=self.reverse,
             lateralM=self.lateral, rotationRad=self.rotation, minScanClearanceM=self.clearance,
             peakAcceleration=self.acceleration, peakAngularAcceleration=self.angular,
