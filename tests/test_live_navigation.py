@@ -96,3 +96,34 @@ class HttpNavigation(LoopbackCase):
         self.request("/api/navigation/control", {"op":"stop"})
         self.assertEqual(client.snapshot()["phase"], "stopped")
         self.request("/api/navigation/control", {"op":"unknown"}, expected=400)
+
+
+class ManualOwnership(LoopbackCase):
+    def test_manual_enable_pauses_navigation_and_owned_control_blocks_resume(self):
+        from time import time
+        from unittest.mock import Mock
+        from tests.as2_fixture import FakeAS2
+        from as2_live import LiveControl
+        app = self.serve(isolated_dashboard())
+        device = FakeAS2(threaded=False)
+        control = LiveControl(device, Mock(**{'Move.return_value':0,'Euler.return_value':0}))
+        control.stop_client = Mock(**{'StopMove.return_value':0})
+        app.session.control, app.session.conn = control, device
+        self.addCleanup(control.close)
+        device.callbacks['rt/lf/sportmodestate']({'data':{'mode':3,'progress':0,'error_code':0}})
+        connection = Connection()
+        client = NavigationSession(connection)
+        transport = Transport()
+        connection.adapter = nav.Patrol(transport, lambda text:connection.callback({'data':text}), lambda:'map-one')
+        app.session.navigation = client
+        headers = {'X-AS2-Time':str(round(time()*1000))}
+        self.request('/api/navigation/state')
+        self.request('/api/navigation/control',{'op':'start','mapId':'map-one','waypoints':[[1.,2.,0.]]})
+        self.request('/live/enable',{},expected=409,**headers)
+        self.assertEqual(client.snapshot()['phase'],'paused')
+        reply = self.request('/live/enable',{},**headers)
+        self.assertTrue(reply['lease'])
+        goals = len(transport.goals)
+        self.request('/api/navigation/control',{'op':'resume'},expected=409)
+        self.assertEqual(len(transport.goals),goals)
+        self.assertEqual(client.snapshot()['phase'],'paused')

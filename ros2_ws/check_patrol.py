@@ -90,6 +90,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--waypoint-follower', type=Path, help='test the experimental whole-route executor')
     parser.add_argument('--waypoint-browser-worker', action='store_true', help='serve the isolated task bridge over stdin/stdout')
+    parser.add_argument('--task-baseline', action='store_true', help='run the existing onboard task bridge on the same route')
+    parser.add_argument('--waypoint-pause-ms', type=int, default=250, help='experiment-only waypoint task duration')
     options = parser.parse_args()
     if not LYRICAL:
         raise RuntimeError("Requires the isolated Lyrical experiment")
@@ -97,8 +99,9 @@ if __name__ == "__main__":
         prepare_fixture()
         mission = Mission("localization", WORK)
         with services(mission, WORK, configure) as processes:
-            if options.waypoint_follower:
+            if options.waypoint_follower or options.task_baseline:
                 from check_waypoint_patrol import check as waypoint_check
-                waypoint_check(mission, processes, options.waypoint_follower, serve=options.waypoint_browser_worker)
+                waypoint_check(mission, processes, options.waypoint_follower, serve=options.waypoint_browser_worker,
+                               pause_ms=options.waypoint_pause_ms)
             else:
                 check(mission, processes)

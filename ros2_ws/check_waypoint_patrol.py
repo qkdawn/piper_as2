@@ -11,6 +11,7 @@ import sys
 import time
 import queue
 import threading
+import os
 
 import rclpy
 from geometry_msgs.msg import TwistStamped
@@ -22,18 +23,21 @@ from as2_localization.experiment import publish_result
 from as2_localization.runtime import free_heading_tree
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from onboard.navigation import RosTransport
+from onboard.navigation import Patrol, RosTransport
 from onboard.waypoint_navigation import WaypointPatrol, WaypointTransport
 
 
-def check(node, children, binary, *, serve=False):
+def check(node, children, binary, *, serve=False, pause_ms=250):
+    from task_resources import TaskResources
+    resources = None
     reports = []
     def report(text):
         reports.append(text)
         if serve: print(text, flush=True)
     single = RosTransport(node)
     single.free_heading = free_heading_tree(node.work, node.navigator.network)
-    task = WaypointPatrol(WaypointTransport(node, single), report, lambda:node.map_id)
+    task = (WaypointPatrol(WaypointTransport(node, single), report, lambda:node.map_id)
+            if binary else Patrol(single, report, lambda:node.map_id))
     velocity, received = ZERO, -100
 
     def command_velocity(msg):
@@ -58,6 +62,7 @@ def check(node, children, binary, *, serve=False):
             while time.monotonic() < end:
                 rclpy.spin_once(node, timeout_sec=.002)
             node.update()
+            if resources: resources.sample()
             if task.phase == 'failed':
                 raise RuntimeError(stage+': '+task.error)
 
@@ -67,17 +72,18 @@ def check(node, children, binary, *, serve=False):
             '-p', 'stop_on_failure:=true', '-p', 'bond_heartbeat_period:=0.0',
             '-p', 'waypoint_task_executor_plugin:=wait_at_waypoint',
             '-p', 'wait_at_waypoint.plugin:=nav2_waypoint_follower::WaitAtWaypoint',
-            '-p', 'wait_at_waypoint.waypoint_pause_duration:=250'], stdout=log, stderr=log)
-        children = [*children, process]
+            '-p', 'wait_at_waypoint.waypoint_pause_duration:='+str(pause_ms)], stdout=log, stderr=log) if binary else None
+        if process: children = [*children, process]
         try:
-            service = node.create_client(ChangeState, '/waypoint_follower/change_state')
-            until(service.service_is_ready, 15, 'waypoint lifecycle service')
-            for transition in (Transition.TRANSITION_CONFIGURE, Transition.TRANSITION_ACTIVATE):
-                request = ChangeState.Request()
-                request.transition.id = transition
-                future = service.call_async(request)
-                until(future.done, 15, 'waypoint lifecycle transition')
-                assert future.result().success
+            if process:
+                service = node.create_client(ChangeState, '/waypoint_follower/change_state')
+                until(service.service_is_ready, 15, 'waypoint lifecycle service')
+                for transition in (Transition.TRANSITION_CONFIGURE, Transition.TRANSITION_ACTIVATE):
+                    request = ChangeState.Request()
+                    request.transition.id = transition
+                    future = service.call_async(request)
+                    until(future.done, 15, 'waypoint lifecycle transition')
+                    assert future.result().success
             until(lambda: node.phase == 'ready' and task.transport.ready() and single.pose() is not None,
                   45, 'localization startup')
             if serve:
@@ -107,6 +113,7 @@ def check(node, children, binary, *, serve=False):
                         raise RuntimeError('navigation process exited during browser session')
                 raise TimeoutError('browser experiment observation deadline')
             points = [[0., .85, None], [0., 1.65, math.pi/2]]
+            resources = TaskResources([os.getpid(), *[child.pid for child in children]])
             task.command('as2nav/'+json.dumps(dict(op='start',id='simulation-route',epoch=task.epoch,
                 mapId=node.map_id,waypoints=points)))
             until(lambda: task.phase == 'arrived', 60, 'mixed-heading route')
@@ -118,18 +125,21 @@ def check(node, children, binary, *, serve=False):
             estimate = single.pose()
             truth = node.plant.d.qpos[:3].tolist()
             result = dict(simulation=True, level='Nav2 + FAST-LIO2 + MuJoCo, planar plant',
+                executor='waypoint' if binary else 'baseline', resources=resources.result(),
+                waypoint_pause_ms=pause_ms if binary else None,
                 completed=task.index, phase=task.phase, waypoints=points, pose=estimate,
                 truth=truth, final_position_error_m=math.dist(node.plant.d.qpos[:2], points[-1][:2]),
                 estimated_position_error_m=math.dist(estimate[:2], points[-1][:2]),
                 estimated_yaw_error_rad=abs(math.remainder(estimate[2]-points[-1][2], math.tau)),
                 contacts=node.plant.contacts, travel_m=node.plant.travel)
-            publish_result(node.work, 'waypoint-result.json', result)
+            publish_result(node.work, 'waypoint-result.json' if binary else 'task-baseline-result.json', result)
             print(json.dumps(result), flush=True)
         finally:
             task.close()
-            process.terminate()
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
+            if process:
+                process.terminate()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
