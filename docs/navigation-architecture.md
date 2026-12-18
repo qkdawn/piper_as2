@@ -46,4 +46,28 @@
 
 后续修复了机载桥接的接受回调竞态：发送目标后、收到句柄前暂停或停止，保持既有 pending 所有权；等目标拒绝或取消结果终态再允许继续或替换。迟到拒绝保留操作者的暂停/停止状态。新增两个延迟回调用例，在修改前源码均失败，修改后上述测试共 10 项通过。未新增导航阈值、动作超时或运动决策。
 
+### 官方执行器接口实验
+
+`script/experiments/waypoint_contract.py` 在本机 AS2-ROS2 中运行已安装的官方 Waypoint Follower 1.5.2 和 WaitAtWaypoint（实验停留 50 ms），NavigateToPose 由模拟 ActionServer 返回结果。不启动定位、底盘或速度发布。这是**真实官方执行器配合模拟导航动作**，不是完整导航仿真，也不是混合朝向或网页重连验收。
+
+2026-12-18 实测：
+
+- 两站、number_of_loops=1 的调用顺序为 `[1, 2, 1, 2]`，反馈索引只有 0 和 1。
+- 第二站执行中取消，等待 FollowWaypoints 的 CANCELED（5）终态后，再提交 goal_index=1，调用顺序为 `[2]` 并成功。此版本在该场景不需要 BotBrain 的 Humble 取消补丁。
+- 模拟第二站失败，官方返回 ABORTED（6）、父错误 603、missed_waypoints 的索引 1 与子错误 305，没有进入下一圈。
+
+独占实验域 77，在 AS2-ROS2 的仓库目录复现（不要在交互域 75 或评测域 76 运行）：
+
+```bash
+export CONDA_PREFIX="$(readlink -e "$HOME/.local/share/as2-ros/lyrical/current")/ros"
+export PATH="$CONDA_PREFIX/bin:$PATH"
+export LD_LIBRARY_PATH="$CONDA_PREFIX/lib"
+export AMENT_PREFIX_PATH="$CONDA_PREFIX"
+export ROS_DOMAIN_ID=77 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
+python -Bu script/experiments/waypoint_contract.py
+```
+
+实验超时只用于退出测试，不写入导航运行时。失败时输出官方进程日志；退出时回收该实验创建的进程和 ROS 节点。
+
 下一步先核对本机已安装的 Nav2 接口与行为树配置，解决混合朝向和可恢复进度，再在隔离环境贯通整条 FollowWaypoints 路线。保留当前默认和有效基线，依据实测结果替换重复调度。还需分别验证关闭网页、重新打开、暂停继续、人工接管，以及已约定导航对照的任务完成率、资源占用和维护复杂度。上述项目目前未完成，不以接口测试替代。

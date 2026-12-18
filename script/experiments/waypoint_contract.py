@@ -1,0 +1,172 @@
+"""Exercise the installed Nav2 Waypoint Follower with a fake navigation server.
+
+No simulator or robot. Run in a dedicated localhost ROS domain with the same
+prefix as Nav2. The official executor is real; NavigateToPose results are fake.
+"""
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import threading
+import time
+
+
+def main():
+    if os.environ.get('ROS_DOMAIN_ID') != '77':
+        raise RuntimeError('requires dedicated ROS_DOMAIN_ID=77')
+    if os.environ.get('ROS_AUTOMATIC_DISCOVERY_RANGE') != 'LOCALHOST':
+        raise RuntimeError('requires ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST')
+    import rclpy
+    from action_msgs.msg import GoalStatus
+    from lifecycle_msgs.srv import ChangeState
+    from lifecycle_msgs.msg import Transition
+    from geometry_msgs.msg import PoseStamped
+    from nav2_msgs.action import FollowWaypoints, NavigateToPose
+    from rclpy.action import ActionClient, ActionServer, CancelResponse
+    from rclpy.callback_groups import ReentrantCallbackGroup
+    from rclpy.executors import MultiThreadedExecutor
+
+    rclpy.init()
+    node = rclpy.create_node('waypoint_contract_probe')
+    group = ReentrantCallbackGroup()
+    visits = []
+    failed_stations = set()
+
+    def execute(handle):
+        visits.append(handle.request.pose.pose.position.x)
+        # Delay gives the parent action time to publish current_waypoint.
+        for _ in range(20):
+            if handle.is_cancel_requested:
+                handle.canceled()
+                return NavigateToPose.Result()
+            time.sleep(.01)
+        result = NavigateToPose.Result()
+        if handle.request.pose.pose.position.x in failed_stations:
+            result.error_code, result.error_msg = 305, 'injected navigation failure'
+            handle.abort()
+        else:
+            handle.succeed()
+        return result
+
+    server = ActionServer(node, NavigateToPose, 'navigate_to_pose', execute,
+                          cancel_callback=lambda _: CancelResponse.ACCEPT,
+                          callback_group=group)
+    client = ActionClient(node, FollowWaypoints, 'follow_waypoints', callback_group=group)
+    executor = MultiThreadedExecutor(num_threads=4)
+    executor.add_node(node)
+    spin = threading.Thread(target=executor.spin, daemon=True)
+    spin.start()
+
+    def wait(future, timeout=15):
+        deadline = time.monotonic() + timeout
+        while not future.done():
+            if time.monotonic() >= deadline:
+                raise TimeoutError('probe observation deadline')
+            time.sleep(.01)
+        return future.result()
+
+    def change(transition):
+        service = node.create_client(ChangeState, '/waypoint_follower/change_state', callback_group=group)
+        try:
+            assert service.wait_for_service(timeout_sec=10), 'lifecycle service unavailable'
+            request = ChangeState.Request()
+            request.transition.id = transition
+            assert wait(service.call_async(request)).success, 'lifecycle transition failed'
+        finally:
+            node.destroy_client(service)
+
+    def goal(start=0, loops=0):
+        request = FollowWaypoints.Goal()
+        for x in (1., 2.):
+            pose = PoseStamped()
+            pose.header.frame_id = 'map'
+            pose.pose.position.x = x
+            pose.pose.orientation.w = 1.
+            request.poses.append(pose)
+        request.goal_index, request.number_of_loops = start, loops
+        return request
+
+    prefix = Path(os.environ['CONDA_PREFIX'])
+    binary = prefix / 'lib/nav2_waypoint_follower/waypoint_follower'
+    with tempfile.TemporaryDirectory(prefix='as2-waypoint-contract-') as directory:
+        log_path = Path(directory) / 'follower.log'
+        with log_path.open('w+') as log:
+            process = subprocess.Popen([str(binary), '--ros-args',
+                '-p', 'stop_on_failure:=true',
+                '-p', 'waypoint_task_executor_plugin:=wait_at_waypoint',
+                '-p', 'wait_at_waypoint.plugin:=nav2_waypoint_follower::WaitAtWaypoint',
+                '-p', 'wait_at_waypoint.waypoint_pause_duration:=50'], stdout=log, stderr=log)
+            try:
+                change(Transition.TRANSITION_CONFIGURE)
+                change(Transition.TRANSITION_ACTIVATE)
+                assert client.wait_for_server(timeout_sec=10)
+                indices = []
+                handle = wait(client.send_goal_async(goal(loops=1),
+                    feedback_callback=lambda msg: indices.append(msg.feedback.current_waypoint)))
+                assert handle.accepted
+                result = wait(handle.get_result_async())
+                assert result.status == GoalStatus.STATUS_SUCCEEDED, result
+                assert result.result.error_code == 0 and not result.result.missed_waypoints
+                assert visits == [1., 2., 1., 2.], visits
+                assert set(indices) == {0, 1}, indices
+                loop_visits = list(visits)
+
+                # Cancel on the second waypoint, wait for terminal result, then
+                # submit a fresh goal_index=1 request through the official API.
+                visits.clear()
+                handle = wait(client.send_goal_async(goal()))
+                assert handle.accepted
+                deadline = time.monotonic() + 10
+                while len(visits) < 2:
+                    if time.monotonic() > deadline:
+                        raise TimeoutError('second waypoint not observed')
+                    time.sleep(.01)
+                assert wait(handle.cancel_goal_async()).goals_canceling
+                cancelled = wait(handle.get_result_async())
+                assert cancelled.status == GoalStatus.STATUS_CANCELED, cancelled
+                visits.clear()
+                resumed = wait(client.send_goal_async(goal(start=1)))
+                assert resumed.accepted
+                result = wait(resumed.get_result_async())
+                assert result.status == GoalStatus.STATUS_SUCCEEDED, result
+                assert result.result.error_code == 0 and not result.result.missed_waypoints
+                assert visits == [2.], visits
+                resumed_visits = list(visits)
+                visits.clear()
+                failed_stations.add(2.)
+                failed = wait(client.send_goal_async(goal(loops=1)))
+                assert failed.accepted
+                failure = wait(failed.get_result_async())
+                assert failure.status == GoalStatus.STATUS_ABORTED, failure
+                assert failure.result.error_code == FollowWaypoints.Result.STOP_ON_MISSED_WAYPOINT
+                assert visits == [1., 2.], visits
+                missed = failure.result.missed_waypoints
+                assert len(missed) == 1 and missed[0].waypoint_index == 1, missed
+                assert missed[0].error_code == 305, missed
+                print(json.dumps(dict(level='real Nav2 executor, fake navigation actions, no motion',
+                    loop_visits=loop_visits, feedback_indices=sorted(set(indices)),
+                    cancelled_status=cancelled.status, resumed_visits=resumed_visits,
+                    failure_status=failure.status, failure_code=failure.result.error_code,
+                    missed_index=missed[0].waypoint_index, child_error=missed[0].error_code)))
+            except BaseException:
+                log.flush()
+                print(log_path.read_text())
+                raise
+            finally:
+                process.terminate()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+                executor.shutdown(timeout_sec=5)
+                spin.join(timeout=5)
+                client.destroy()
+                server.destroy()
+                node.destroy_node()
+                rclpy.shutdown()
+
+
+if __name__ == '__main__':
+    main()
