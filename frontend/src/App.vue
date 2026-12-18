@@ -24,6 +24,7 @@ import diagnostics from './styles/webrtc.css?url'
 import sidebar from './styles/sidebar.css?url'
 import as2 from './styles/as2.css?url'
 
+const LiveNavigation = defineAsyncComponent(() => import('./components/LiveNavigation.vue'))
 const Physics = defineAsyncComponent(() => import('./pages/Physics.vue'))
 const router = useRouter()
 const route = useRoute()
@@ -168,13 +169,17 @@ useEventListener(document, 'click', event => {
       <h1 v-else>{{ title }}</h1>
       <Environment v-if="active!=='replay'&&!['diagnostics','physics','controls-page'].includes(page)"/>
       <div id="navigationSource"></div>
+      <nav v-if="!standalone && active==='map' && bench.env==='real'" class="captureTabs" aria-label="导航巡检方式">
+        <RouterLink :to="bench.links.map" :aria-current="page==='map'?'page':null">路线规划</RouterLink>
+        <RouterLink to="/real#patrol" :aria-current="page==='patrol'?'page':null">真机巡检</RouterLink>
+      </nav>
       <nav v-if="active==='collect'&&page!=='navigation'" class="captureTabs" aria-label="采集建图方式">
         <a v-for="(name,key) in modes" :key="key" :href="mode===key?route.fullPath:bench.links[key]"
            :data-mode="key" :aria-current="mode===key?'page':null">{{ name }}</a>
       </nav>
       <div class="headSpace"></div>
       <TaskStatus/>
-      <DeviceLink v-if="page==='overview'"/>
+      <DeviceLink v-if="page==='overview'||page==='patrol'"/>
       <div v-if="page==='navigation'" id="simActions"></div>
       <div v-if="page==='physics'" id="physicsActions"></div>
       <div v-if="route.name==='data'" id="pageActions"></div>
@@ -186,6 +191,7 @@ useEventListener(document, 'click', event => {
     <main class="main">
       <RouterView v-slot="{Component}">
         <Physics v-if="page==='physics'"/>
+        <LiveNavigation v-else-if="page==='patrol'"/>
         <component v-else :is="Component" :key="route.name==='data' ? String(route.query.replay) : route.name"/>
       </RouterView>
     </main>

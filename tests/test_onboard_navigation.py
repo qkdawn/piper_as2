@@ -44,6 +44,20 @@ class PatrolTests(unittest.TestCase):
         self.assertEqual((self.p.index, self.p.phase), (2, 'arrived'))
         self.command('return', mapId=self.map)
         self.assertEqual(self.transport.started[-1][0], [0., 0., .4])
+
+    def test_finite_loops_append_home_only_after_last_loop(self):
+        self.command('start', mapId=self.map, waypoints=[[1,2,None],[3,4,0.]], loops=2, returnPose=[0,0,0])
+        expected = [[1,2,None],[3,4,0.],[1,2,None],[3,4,0.],[0.,0.,.4]]
+        for index, point in enumerate(expected):
+            self.assertEqual(self.transport.started[index][0], point)
+            self.transport.started[index][1](4,0,'')
+        self.assertEqual((self.p.index,self.p.phase),(5,'arrived'))
+
+    def test_invalid_loop_count_does_not_start(self):
+        for loops in (0,-1,True,1.5,'2'):
+            self.command('start', mapId=self.map, waypoints=[[1,2,0.]], loops=loops)
+            self.assertEqual(self.transport.started,[])
+            self.assertIn('圈数',self.p.error)
     def test_pause_waits_for_terminal_cancel_before_resume(self):
         self.start()
         self.command('pause')

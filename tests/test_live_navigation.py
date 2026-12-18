@@ -39,6 +39,24 @@ class Connection:
 
 
 class Roundtrip(unittest.TestCase):
+    def test_pending_survives_status_reads_until_ack_or_new_epoch(self):
+        conn = Connection()
+        client = NavigationSession(conn)
+        conn.publish = lambda topic, text: None
+        def report(epoch, ack=None):
+            conn.callback({"data":"AS2NAV "+json.dumps(dict(epoch=epoch, ack=ack))})
+        report("first")
+        first = client.action({"op":"pause"})["pending"]
+        self.assertEqual(client.action({"op":"status"})["pending"], first)
+        last = client.action({"op":"stop"})["pending"]
+        report("first", first)
+        self.assertEqual(client.snapshot()["pending"], last)
+        report("first", last)
+        self.assertNotIn("pending", client.snapshot())
+        client.action({"op":"pause"})
+        report("second")
+        self.assertNotIn("pending", client.snapshot())
+
     def test_stations_pause_resume_and_real_start_return(self):
         conn = Connection()
         client = NavigationSession(conn)
@@ -80,6 +98,24 @@ from tests.as2_fixture import LoopbackCase, isolated_dashboard
 
 
 class HttpNavigation(LoopbackCase):
+    def test_http_loop_count_reaches_executor(self):
+        app = self.serve(isolated_dashboard())
+        conn = Connection()
+        client = NavigationSession(conn)
+        transport = Transport()
+        conn.adapter = nav.Patrol(transport,lambda text:conn.callback({'data':text}),lambda:'map-one')
+        app.session.navigation_action = client.action
+        self.request('/api/navigation/state')
+        reply = self.request('/api/navigation/control',dict(op='start',mapId='map-one',
+            waypoints=[[1.,2.,None],[3.,4.,0.]],loops=2))
+        self.assertEqual(len(reply['waypoints']),4)
+        for _ in range(4): transport.finish(4,0,'')
+        self.assertEqual(transport.goals,[[1.,2.,None],[3.,4.,0.],[1.,2.,None],[3.,4.,0.]])
+        self.assertEqual(client.snapshot()['completed'],4)
+        for count in (0,-1,True,1.5):
+            self.request('/api/navigation/control',dict(op='start',mapId='map-one',
+                waypoints=[[1.,2.,0.]],loops=count),expected=400)
+
     def test_browser_payload_reaches_native_station_transport(self):
         app = self.serve(isolated_dashboard())
         conn = Connection()

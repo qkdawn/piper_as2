@@ -239,6 +239,7 @@ def live_jog(request: Request, action: str):
 
 class NavigationCommand(BaseModel, extra="forbid"):
     op: str
+    loops: int = Field(default=1, ge=1)
     mapId: str | None = None
     waypoints: list[tuple[FiniteFloat, FiniteFloat, FiniteFloat | None]] | None = None
     returnPose: tuple[FiniteFloat, FiniteFloat, FiniteFloat] | None = None

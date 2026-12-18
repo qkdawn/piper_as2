@@ -34,7 +34,7 @@
 .motionPad .gripper:enabled:active{background:#b42928}
 .motionPad .keyboard-key:is(.pressed,:enabled:active) kbd{color:inherit}
 .motionPad .motionModes{display:grid;gap:6px}
-.motionPad .motionMode,.motionPad .rateHeading{
+.motionPad .motionMode{
   display:flex;gap:10px;align-items:center;justify-content:space-between;line-height:20px;
   font-size:13px;font-weight:500;color:var(--ink,#152840);white-space:nowrap
 }
@@ -54,16 +54,17 @@
 .motionPad .motionReceipt{color:var(--muted,#536883);font-size:12px;line-height:16px;min-height:16px;overflow-wrap:anywhere}
 .motionPad .motionReceipt.failed{color:#b42328}
 .motionPad .motionRates{
-  display:grid;grid-template-columns:1fr auto 27px;column-gap:6px;align-items:center;
+  display:grid;grid-template-columns:minmax(0,1fr);gap:5px;
   font-size:12px;font-variant-numeric:tabular-nums
 }
-.motionPad .rateHeading{height:24px}
 .motionPad #edit-speeds{
-  grid-column:3;grid-row:1;display:grid;place-items:center;width:27px;height:25px;min-height:0;padding:0;border:0;background:none;
-  color:var(--muted,#52657c);border-radius:6px
+  display:flex;align-items:center;gap:5px;justify-self:start;min-height:26px;padding:0 4px 0 0;
+  border:0;background:none;color:var(--muted,#52657c);font-size:13px;border-radius:6px
 }
-.motionPad #edit-speeds svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-linecap:round;stroke-width:1.7}
-.motionPad #edit-speeds:is(:enabled:hover,[aria-expanded=true]){background:#e9f1ff;color:var(--motion-blue)}
+.motionPad #edit-speeds svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.7}
+.motionPad #edit-speeds[aria-expanded=true] svg{transform:rotate(90deg)}
+.motionPad #edit-speeds span{font-size:12px;color:var(--motion-blue)}
+.motionPad #edit-speeds:is(:enabled:hover,[aria-expanded=true]){color:var(--motion-blue)}
 .motionPad .speed-values,.motionPad .speedInputs{grid-column:1/-1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin:4px 0 0}
 .motionPad .speed-values{color:var(--muted,#52657c);white-space:nowrap;font-size:12px;line-height:18px}
 .motionPad .speed-values div:nth-child(2){text-align:center}
@@ -76,7 +77,7 @@
 }
 .motionPad .speedInputs input[aria-invalid=true]{border-color:#c53d39}
 .motionPad .motionRates [role=alert]{grid-column:1/-1;color:#b42328;margin:4px 0;font-size:12px}
-.motionPad .speedActions{grid-column:2;grid-row:1;display:flex;gap:5px}
+.motionPad .speedActions{grid-column:1/-1;display:flex;gap:5px}
 .motionPad .speedActions button{
   font:inherit;font-weight:500;padding:0 8px;height:26px;min-height:0;border:1px solid var(--edge,#dce6f2);
   background:white;border-radius:6px;color:var(--ink,#213e64)

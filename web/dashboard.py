@@ -30,10 +30,11 @@ from starlette.routing import Route
 
 def ui_config(request):
     server = request.app.state.server
+    from as2_config import local_device
     from webrtc_server import SERIAL
     sn = os.getenv("UNITREE_SERIAL_NUMBER", "")
     return JSONResponse(dict(entry="dashboard", sn=sn if SERIAL.fullmatch(sn) else "",
-                             discoveryIp=os.getenv("UNITREE_DISCOVERY_IP", server.source), ip=server.default_ip, source=server.source,
+                             discoveryIp=os.getenv("UNITREE_DISCOVERY_IP", server.source), ip=server.default_ip or local_device()[0], source=server.source,
                              motion=dict(defaults=MOVE_DEFAULTS, limits=MOVE_LIMITS),
                              poses=POSE_PROFILES, bindings=KEYS))
 

@@ -78,6 +78,9 @@ class Patrol:
             if self.phase not in ('paused', 'failed') or not self.waypoints:
                 raise ValueError('没有可继续的任务')
         elif op in ('start', 'return'):
+            loops = data.get('loops', 1) if op == 'start' else 1
+            if type(loops) is not int or loops < 1:
+                raise ValueError('巡检圈数必须为正整数')
             if self.phase in ('running', 'starting'):
                 raise ValueError('请先暂停当前任务')
             if data.get('mapId') != self.map_id() or not self.map_id():
@@ -96,7 +99,7 @@ class Patrol:
                     raise ValueError('机载 Nav2 尚未配置自由朝向行为树')
             if not self.transport.ready() or self.transport.pose() is None:
                 raise ValueError('等待机载 Nav2 和地图定位就绪')
-            self.waypoints, self.index = [list(p) for p in points], 0
+            self.waypoints, self.index = [list(p) for _ in range(loops) for p in points], 0
             self.task_map = self.map_id()
             if op == 'start':
                 self.home = list(self.transport.pose())

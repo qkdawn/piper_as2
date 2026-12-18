@@ -1,12 +1,15 @@
-// Production UI with deterministic device responses. No ROS, robot or movement.
+// Production UI with mock responses by default; --ros uses the isolated ROS
+// simulator through the production HTTP adapter. Never connects to a robot.
 const assert = require('node:assert/strict')
 const run = require('./offline-browser.cjs')
 
 run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
   const real=process.argv.includes('--ros')
+  const catalog=process.argv.includes('--catalog')
   const context=await original.context().browser().newContext({viewport:{width:1440,height:1000}})
   const requests=[],errors=[]
-  const mapId=real?(await (await fetch(base+'/api/navigation/state')).json()).mapId:'a'.repeat(32)
+  const mapId=real?(await (await fetch(base+'/api/navigation/state')).json()).mapId:
+    catalog?(await (await fetch(base+'/sensors/maps/list')).json()).find(map=>map.source==='offline-fixture').id:'a'.repeat(32)
   let state={epoch:'browser-probe',mapId,frame:'map',phase:'idle',available:true,connected:true,
     pose:[0,0,0],waypoints:[],completed:0,path:[],freeHeading:true}
   context.on('page',page=>page.on('pageerror',error=>errors.push(error.message)))
@@ -15,13 +18,13 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
     if(url.origin!==base){errors.push(request.url());return route.abort()}
     if(path==='/live/status')return route.fulfill({json:{connected:false,armed:false}})
     if(path==='/api/navigation/state')return real?route.continue():route.fulfill({json:state})
-    if(path==='/sensors/maps/list')return route.fulfill({json:[{id:mapId,name:'浏览器验证地图',hasGrid:true}]})
-    if(path==='/sensors/maps/grid')return route.fulfill({json:{width:4,height:4,resolution:1,origin:[0,0],pixels:Array(16).fill(254)}})
+    if(path==='/sensors/maps/list'&&!catalog)return route.fulfill({json:[{id:mapId,name:'浏览器验证地图',hasGrid:true}]})
+    if(path==='/sensors/maps/grid'&&!catalog)return route.fulfill({json:{width:4,height:4,resolution:1,origin:[0,0],pixels:Array(16).fill(254)}})
     if(path==='/api/navigation/control'){
       const data=request.postDataJSON()
       requests.push(data)
       if(real)return route.continue()
-      if(data.op==='start')state={...state,phase:'running',waypoints:data.waypoints,completed:0}
+      if(data.op==='start')state={...state,pending:'browser-command',phase:'running',waypoints:Array.from({length:data.loops||1},()=>data.waypoints).flat(),completed:0}
       else if(data.op==='pause')state={...state,phase:'paused'}
       else if(data.op==='resume')state={...state,phase:'running'}
       else if(data.op==='stop')state={...state,phase:'stopped',waypoints:[]}
@@ -35,14 +38,32 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
   try{
     let page=await context.newPage()
     await page.goto(base+'/real')
+    await page.locator('#driver').waitFor()
+    assert.equal(await page.locator('.live-navigation').count(),0)
+    await page.locator('.rail [data-page=map]').click()
+    await page.getByRole('link',{name:'真机巡检',exact:true}).click()
     let panel=page.getByRole('region',{name:'真机导航巡检',exact:true})
     await panel.getByRole('button',{name:'添加巡检点',exact:true}).click()
+    if(catalog){
+      await panel.locator('canvas[width="3"][height="2"]').waitFor()
+      assert.equal(await panel.getByLabel('巡检地图',{exact:true}).inputValue(),mapId)
+    }
     await panel.getByRole('button',{name:'添加巡检点',exact:true}).click()
     await panel.getByLabel(real?'第1站 Y':'第1站 X',{exact:true}).fill(real?'0.85':'1')
     await panel.getByLabel('第2站 Y',{exact:true}).fill(real?'1.65':'2')
     await panel.getByLabel('第2站朝向',{exact:true}).fill('90')
     await panel.getByRole('checkbox').uncheck()
     await panel.getByRole('button',{name:'开始巡检',exact:true}).click()
+    if(!real){
+      const acknowledgement=panel.getByText('指令已发送，等待机载确认',{exact:true})
+      await acknowledgement.waitFor()
+      assert.equal(await panel.locator('[role=alert]').count(),0)
+      await page.reload()
+      await acknowledgement.waitFor()
+      assert.equal(requests.length,1)
+      state={...state,pending:undefined,ack:'browser-command'}
+      await acknowledgement.waitFor({state:'hidden'})
+    }
     await panel.getByRole('region',{name:'执行端巡检路线'}).waitFor()
     assert.deepEqual(requests,[{op:'start',mapId,waypoints:real?[[0,.85,null],[0,1.65,Math.PI/2]]:[[1,0,null],[0,2,Math.PI/2]]}])
     await page.close()
@@ -60,7 +81,7 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
       assert.equal(progress.phase,'running')
     }else state={...state,completed:1}
     page=await context.newPage()
-    await page.goto(base+'/real')
+    await page.goto(base+'/real#patrol')
     panel=page.getByRole('region',{name:'真机导航巡检',exact:true})
     const execution=panel.getByRole('region',{name:'执行端巡检路线'})
     await execution.getByText('执行端路线 · 已完成 1 / 2 站',{exact:true}).waitFor({timeout:60000})
@@ -76,6 +97,20 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
     if(!real){assert.equal(state.completed,1);state={...state,phase:'arrived',completed:2}}
     await execution.getByText('执行端路线 · 已完成 2 / 2 站',{exact:true}).waitFor({timeout:60000})
     assert.equal(await execution.locator('[aria-current=step]').count(),0)
+    if(!real){
+      await panel.getByRole('button',{name:'添加巡检点',exact:true}).click()
+      await panel.getByRole('button',{name:'添加巡检点',exact:true}).click()
+      await panel.getByRole('checkbox').uncheck()
+      await panel.getByLabel('巡检圈数',{exact:true}).fill('1.5')
+      await panel.getByRole('button',{name:'开始巡检',exact:true}).click()
+      await panel.getByRole('alert').getByText('巡检圈数必须为正整数',{exact:true}).waitFor()
+      assert.equal(requests.length,3)
+      await panel.getByLabel('巡检圈数',{exact:true}).fill('2')
+      await panel.getByRole('button',{name:'开始巡检',exact:true}).click()
+      await execution.getByText('执行端路线 · 已完成 0 / 4 站',{exact:true}).waitFor()
+      assert.equal(requests.at(-1).loops,2)
+      assert.equal(requests.at(-1).waypoints.length,2)
+    }
     assert.deepEqual(errors,[])
     console.log('Production browser UI: submit, close/reopen, executor progress, pause/resume passed ('+(real?'real isolated Nav2 simulation':'mock device responses')+')')
   }finally{await context.close()}

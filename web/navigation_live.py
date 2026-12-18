@@ -17,6 +17,7 @@ class NavigationSession:
         self.uploading = None
         self.upload_error = ""
         self.state = {}
+        self.pending = None
         self.received = None
         self.unsubscribe = conn.subscribe("rt/uslam/server_log", self.receive)
 
@@ -33,6 +34,8 @@ class NavigationSession:
         if not isinstance(data, dict) or not isinstance(data.get("epoch"), str):
             return
         with self.lock:
+            if data["epoch"] != self.state.get("epoch") or data.get("ack") == self.pending:
+                self.pending = None
             self.state = data
             self.received = monotonic()
             self.changed.notify_all()
@@ -40,6 +43,8 @@ class NavigationSession:
     def snapshot(self):
         with self.lock:
             data = dict(self.state)
+            if self.pending:
+                data["pending"] = self.pending
             age = None if self.received is None else monotonic()-self.received
         if self.uploading:
             data.update(available=False, phase="uploading", candidateMapId=self.uploading)
@@ -70,7 +75,18 @@ class NavigationSession:
         if not epoch:
             raise ValueError("机载导航服务尚未响应")
         command.update(epoch=epoch, id=uuid.uuid4().hex)
-        self.conn.publish("rt/uslam/client_command", "as2nav/"+json.dumps(command, allow_nan=False))
+        payload = "as2nav/"+json.dumps(command, allow_nan=False)
+        # Track the last user command across page reloads. Map chunks use exchange().
+        if command["op"] in ("start", "pause", "resume", "stop", "return", "configure_frames"):
+            with self.lock:
+                self.pending = command["id"]
+        try:
+            self.conn.publish("rt/uslam/client_command", payload)
+        except Exception:
+            with self.lock:
+                if self.pending == command["id"]:
+                    self.pending = None
+            raise
         return dict(self.snapshot(), pending=command["id"])
 
     def load_map(self, key):

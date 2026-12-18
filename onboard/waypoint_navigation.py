@@ -10,15 +10,6 @@ from .navigation import Navigation, Patrol
 
 
 class WaypointPatrol(Patrol):
-    def dispatch(self, data):
-        if data.get('op') == 'start':
-            loops = data.get('loops', 1)
-            if type(loops) is not int or loops < 1:
-                raise ValueError('巡检圈数必须为正整数')
-            if isinstance(data.get('waypoints'), list):
-                data = dict(data, waypoints=data['waypoints'] * loops)
-        return super().dispatch(data)
-
     def issue(self):
         self.route_action = len(self.waypoints) > 1
         if not self.route_action:
