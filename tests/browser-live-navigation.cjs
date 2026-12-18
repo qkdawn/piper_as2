@@ -3,9 +3,10 @@ const assert = require('node:assert/strict')
 const run = require('./offline-browser.cjs')
 
 run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
+  const real=process.argv.includes('--ros')
   const context=await original.context().browser().newContext({viewport:{width:1440,height:1000}})
   const requests=[],errors=[]
-  const mapId='a'.repeat(32)
+  const mapId=real?(await (await fetch(base+'/api/navigation/state')).json()).mapId:'a'.repeat(32)
   let state={epoch:'browser-probe',mapId,frame:'map',phase:'idle',available:true,connected:true,
     pose:[0,0,0],waypoints:[],completed:0,path:[],freeHeading:true}
   context.on('page',page=>page.on('pageerror',error=>errors.push(error.message)))
@@ -13,12 +14,13 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
     const request=route.request(),url=new URL(request.url()),path=url.pathname
     if(url.origin!==base){errors.push(request.url());return route.abort()}
     if(path==='/live/status')return route.fulfill({json:{connected:false,armed:false}})
-    if(path==='/api/navigation/state')return route.fulfill({json:state})
+    if(path==='/api/navigation/state')return real?route.continue():route.fulfill({json:state})
     if(path==='/sensors/maps/list')return route.fulfill({json:[{id:mapId,name:'浏览器验证地图',hasGrid:true}]})
     if(path==='/sensors/maps/grid')return route.fulfill({json:{width:4,height:4,resolution:1,origin:[0,0],pixels:Array(16).fill(254)}})
     if(path==='/api/navigation/control'){
       const data=request.postDataJSON()
       requests.push(data)
+      if(real)return route.continue()
       if(data.op==='start')state={...state,phase:'running',waypoints:data.waypoints,completed:0}
       else if(data.op==='pause')state={...state,phase:'paused'}
       else if(data.op==='resume')state={...state,phase:'running'}
@@ -36,32 +38,45 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
     let panel=page.getByRole('region',{name:'真机导航巡检',exact:true})
     await panel.getByRole('button',{name:'添加巡检点',exact:true}).click()
     await panel.getByRole('button',{name:'添加巡检点',exact:true}).click()
-    await panel.getByLabel('第1站 X',{exact:true}).fill('1')
-    await panel.getByLabel('第2站 Y',{exact:true}).fill('2')
+    await panel.getByLabel(real?'第1站 Y':'第1站 X',{exact:true}).fill(real?'0.85':'1')
+    await panel.getByLabel('第2站 Y',{exact:true}).fill(real?'1.65':'2')
     await panel.getByLabel('第2站朝向',{exact:true}).fill('90')
     await panel.getByRole('checkbox').uncheck()
     await panel.getByRole('button',{name:'开始巡检',exact:true}).click()
     await panel.getByRole('region',{name:'执行端巡检路线'}).waitFor()
-    assert.deepEqual(requests,[{op:'start',mapId,waypoints:[[1,0,null],[0,2,Math.PI/2]]}])
+    assert.deepEqual(requests,[{op:'start',mapId,waypoints:real?[[0,.85,null],[0,1.65,Math.PI/2]]:[[1,0,null],[0,2,Math.PI/2]]}])
     await page.close()
-    // The independent fake executor progresses while there is no browser page.
-    state={...state,completed:1}
+    // Observe executor progress while no browser page exists. Only mock mode
+    // advances the fixture here; ROS mode waits for the independent simulator.
+    if(real){
+      const deadline=Date.now()+45000
+      let progress
+      do{
+        progress=await (await fetch(base+'/api/navigation/state')).json()
+        if(Date.now()>deadline)throw Error('Executor did not progress with browser closed: '+JSON.stringify(progress))
+        if(progress.completed<1)await new Promise(resolve=>setTimeout(resolve,100))
+      }while(progress.completed<1)
+      assert.equal(progress.completed,1)
+      assert.equal(progress.phase,'running')
+    }else state={...state,completed:1}
     page=await context.newPage()
     await page.goto(base+'/real')
     panel=page.getByRole('region',{name:'真机导航巡检',exact:true})
     const execution=panel.getByRole('region',{name:'执行端巡检路线'})
-    await execution.getByText('执行端路线 · 已完成 1 / 2 站',{exact:true}).waitFor()
+    await execution.getByText('执行端路线 · 已完成 1 / 2 站',{exact:true}).waitFor({timeout:60000})
     assert.equal(await execution.locator('[aria-current=step]').count(),1)
-    assert.match(await execution.locator('[aria-current=step]').innerText(),/2\. 0\.00, 2\.00/)
+    assert.match(await execution.locator('[aria-current=step]').innerText(),real?/2\. 0\.00, 1\.65/:/2\. 0\.00, 2\.00/)
     assert.equal(requests.length,1)
     await panel.getByRole('button',{name:'暂停',exact:true}).click()
-    await panel.getByRole('button',{name:'继续',exact:true}).click()
+    const resume=panel.getByRole('button',{name:'继续',exact:true})
+    await resume.waitFor()
+    if(real)await page.waitForFunction(async()=>!(await (await fetch('/api/navigation/state')).json()).cancelling)
+    await resume.click()
     assert.deepEqual(requests.map(request=>request.op),['start','pause','resume'])
-    assert.equal(state.completed,1)
-    state={...state,phase:'arrived',completed:2}
-    await execution.getByText('执行端路线 · 已完成 2 / 2 站',{exact:true}).waitFor()
+    if(!real){assert.equal(state.completed,1);state={...state,phase:'arrived',completed:2}}
+    await execution.getByText('执行端路线 · 已完成 2 / 2 站',{exact:true}).waitFor({timeout:60000})
     assert.equal(await execution.locator('[aria-current=step]').count(),0)
     assert.deepEqual(errors,[])
-    console.log('Production browser UI: submit, close/reopen, executor progress, pause/resume passed (mock device responses)')
+    console.log('Production browser UI: submit, close/reopen, executor progress, pause/resume passed ('+(real?'real isolated Nav2 simulation':'mock device responses')+')')
   }finally{await context.close()}
 })

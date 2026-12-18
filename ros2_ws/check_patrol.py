@@ -89,6 +89,7 @@ def check(node, children):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--waypoint-follower', type=Path, help='test the experimental whole-route executor')
+    parser.add_argument('--waypoint-browser-worker', action='store_true', help='serve the isolated task bridge over stdin/stdout')
     options = parser.parse_args()
     if not LYRICAL:
         raise RuntimeError("Requires the isolated Lyrical experiment")
@@ -98,6 +99,6 @@ if __name__ == "__main__":
         with services(mission, WORK, configure) as processes:
             if options.waypoint_follower:
                 from check_waypoint_patrol import check as waypoint_check
-                waypoint_check(mission, processes, options.waypoint_follower)
+                waypoint_check(mission, processes, options.waypoint_follower, serve=options.waypoint_browser_worker)
             else:
                 check(mission, processes)

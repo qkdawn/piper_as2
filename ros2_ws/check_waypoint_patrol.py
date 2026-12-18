@@ -9,6 +9,8 @@ from pathlib import Path
 import subprocess
 import sys
 import time
+import queue
+import threading
 
 import rclpy
 from geometry_msgs.msg import TwistStamped
@@ -24,11 +26,14 @@ from onboard.navigation import RosTransport
 from onboard.waypoint_navigation import WaypointPatrol, WaypointTransport
 
 
-def check(node, children, binary):
+def check(node, children, binary, *, serve=False):
     reports = []
+    def report(text):
+        reports.append(text)
+        if serve: print(text, flush=True)
     single = RosTransport(node)
     single.free_heading = free_heading_tree(node.work, node.navigator.network)
-    task = WaypointPatrol(WaypointTransport(node, single), reports.append, lambda:node.map_id)
+    task = WaypointPatrol(WaypointTransport(node, single), report, lambda:node.map_id)
     velocity, received = ZERO, -100
 
     def command_velocity(msg):
@@ -75,6 +80,32 @@ def check(node, children, binary):
                 assert future.result().success
             until(lambda: node.phase == 'ready' and task.transport.ready() and single.pose() is not None,
                   45, 'localization startup')
+            if serve:
+                inbox = queue.Queue()
+                def read_commands():
+                    for line in sys.stdin: inbox.put(line.strip())
+                    inbox.put(None)
+                threading.Thread(target=read_commands, daemon=True).start()
+                task.report()
+                deadline = time.monotonic()+180
+                while time.monotonic() < deadline:
+                    while not inbox.empty():
+                        text = inbox.get_nowait()
+                        if text is None:
+                            publish_result(node.work, 'waypoint-browser-result.json', dict(
+                                snapshot=task.snapshot(), contacts=node.plant.contacts,
+                                truth=node.plant.d.qpos[:3].tolist(), travel_m=node.plant.travel))
+                            return
+                        task.command(text)
+                    # One simulator tick, then service ROS callbacks and report.
+                    drive = velocity if task.phase == 'running' and node.iteration-received < 4 else ZERO
+                    node.advance(drive)
+                    rclpy.spin_once(node, timeout_sec=.005)
+                    node.update()
+                    if node.iteration % 5 == 0: task.report()
+                    if any(child.poll() is not None for child in children):
+                        raise RuntimeError('navigation process exited during browser session')
+                raise TimeoutError('browser experiment observation deadline')
             points = [[0., .85, None], [0., 1.65, math.pi/2]]
             task.command('as2nav/'+json.dumps(dict(op='start',id='simulation-route',epoch=task.epoch,
                 mapId=node.map_id,waypoints=points)))

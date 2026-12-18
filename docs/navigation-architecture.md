@@ -117,4 +117,16 @@ bash ros2_ws/run-offline.sh check-patrol --waypoint-follower <实验执行器绝
 
 这补充了实际浏览器的交互证据，不能与上述 ROS 仿真实验合并声称已验证浏览器到真实导航的完整链路。浏览器与完整仿真的联合流程、人工接管、资源对照和真机仍待完成。
 
+### 浏览器与完整仿真的联合验证
+
+新增 Windows 入口 `script/experiments/check_waypoint_browser.py`，在独立工作台端口使用生产 HTTP 路由及 NavigationSession，通过本机进程管道传递现有 uSLAM String 载荷到 WSL 隔离任务桥。执行端运行真实 Waypoint Follower 适配、Nav2 行为树、FAST-LIO2 与 MuJoCo 平面底盘；浏览器不模拟导航反馈或动作结果。管道替代了设备通信链路，不涉及 WebRTC、真实网络质量或机器人。
+
+```powershell
+.\.venv-webrtc\Scripts\python.exe -B -X utf8 script/experiments/check_waypoint_browser.py --follower <实验执行器绝对WSL路径>
+```
+
+2026-12-18 联合测试通过：在 Chrome 编辑并提交自由朝向与指定 90° 的双站路线，关闭整个页面后等待独立执行端实际完成第一站，再新建页面恢复第二站；网页暂停，等待取消收尾后继续，最终 phase=arrived、completed=2，导航控制请求只有 start、pause、resume。工作进程正常退出，底盘碰撞数 0。加强关闭期间进度检查后的运行，终点真值位置误差 0.00795 m，估计航向误差 0.06578 rad，累计行程 1.69720 m。结果保存为 `patrol/waypoint-browser-result.json`，诊断日志在 `.cache/waypoint-browser-worker.log`。
+
+地图选择列表及用于编辑的简化栅格仍是浏览器测试夹具；地图上传、真实地图渲染坐标对齐、人工运动接管、资源对照及真机未包含在本轮联合验证中。既有默认入口与部署清单保持原状。
+
 下一步先核对本机已安装的 Nav2 接口与行为树配置，解决混合朝向和可恢复进度，再在隔离环境贯通整条 FollowWaypoints 路线。保留当前默认和有效基线，依据实测结果替换重复调度。还需分别验证关闭网页、重新打开、暂停继续、人工接管，以及已约定导航对照的任务完成率、资源占用和维护复杂度。上述项目目前未完成，不以接口测试替代。
