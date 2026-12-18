@@ -5,6 +5,7 @@ prefix as Nav2. The official executor is real; NavigateToPose results are fake.
 """
 import json
 import argparse
+import sys
 import os
 from pathlib import Path
 import subprocess
@@ -17,6 +18,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--follower', type=Path, help='experimental binary; installed executor by default')
     parser.add_argument('--station-trees', action='store_true', help='verify optional per-station BT metadata')
+    parser.add_argument('--bridge', action='store_true', help='also exercise the experimental task bridge')
     options = parser.parse_args()
     if os.environ.get('ROS_DOMAIN_ID') != '77':
         raise RuntimeError('requires dedicated ROS_DOMAIN_ID=77')
@@ -156,6 +158,63 @@ def main():
                 assert missed[0].error_code == 305, missed
                 expected = {1.: 'fixed.xml', 2.: 'free.xml'} if options.station_trees else {1.: '', 2.: ''}
                 assert all(tree == expected[x] for x, tree in received_trees), received_trees
+                bridge_result = None
+                if options.bridge:
+                    if not options.station_trees:
+                        raise ValueError('--bridge requires --station-trees and the experimental follower')
+                    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+                    from onboard.waypoint_navigation import WaypointPatrol, WaypointTransport
+
+                    class Single:
+                        free_heading = 'free.xml'
+                        def pose(self): return [0., 0., .4]
+                        def ready(self): return True
+                        def cancel(self, goal_handle, callback):
+                            goal_handle.cancel_goal_async().add_done_callback(
+                                lambda done: callback(bool(done.result().goals_canceling)))
+
+                    reports = []
+                    task = WaypointPatrol(WaypointTransport(node, Single()), reports.append, lambda:'probe-map')
+
+                    def command(op, **kwargs):
+                        task.command('as2nav/'+json.dumps(dict(op=op, epoch=task.epoch,
+                            id=str(len(reports)), **kwargs)))
+
+                    def until(predicate):
+                        deadline = time.monotonic()+15
+                        while not predicate():
+                            if time.monotonic() > deadline:
+                                raise TimeoutError(str(task.snapshot()))
+                            time.sleep(.01)
+
+                    failed_stations.clear()
+                    visits.clear()
+                    command('start', mapId='probe-map', loops=2, waypoints=[[1.,0.,0.],[2.,0.,None]])
+                    until(lambda: task.index == 2)
+                    command('pause')
+                    until(lambda: not task.pending)
+                    assert task.phase == 'paused', task.snapshot()
+                    paused_index = task.index
+                    assert paused_index == 2, task.snapshot()
+                    visits.clear()
+                    command('resume')
+                    until(lambda: task.phase in ('arrived', 'failed'))
+                    assert task.phase == 'arrived' and task.index == 4, task.snapshot()
+                    assert visits == [1., 2.], visits
+                    assert json.loads(reports[-1][7:])['completed'] == 4
+                    bridge_result = dict(paused_index=paused_index, completed=task.index,
+                                         resumed_visits=list(visits), phase=task.phase)
+                    failed_stations.add(2.)
+                    command('start', mapId='probe-map', waypoints=[[1.,0.,0.],[2.,0.,None]])
+                    until(lambda: task.phase == 'failed')
+                    assert task.index == 1 and task.feedback['missedWaypoints'][0]['code'] == 305
+                    failed_stations.clear()
+                    visits.clear()
+                    command('resume')
+                    until(lambda: task.phase in ('arrived', 'failed'))
+                    assert task.phase == 'arrived' and task.index == 2, task.snapshot()
+                    assert visits == [2.], visits
+                    bridge_result['failed_station_retry'] = list(visits)
                 if options.station_trees:
                     from rclpy.parameter import Parameter
                     from rclpy.parameter_client import AsyncParameterClient
@@ -173,6 +232,7 @@ def main():
                     assert not visits, visits
                 print(json.dumps(dict(level='real executor, fake navigation actions, no motion',
                     executor='experimental metadata adapter' if options.follower else 'installed official',
+                    bridge=bridge_result,
                     behavior_trees=received_trees,
                     loop_visits=loop_visits, feedback_indices=sorted(set(indices)),
                     cancelled_status=cancelled.status, resumed_visits=resumed_visits,

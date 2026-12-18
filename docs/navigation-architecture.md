@@ -82,4 +82,17 @@ python -Bu script/experiments/waypoint_contract.py
 
 该实验只证明可在保留官方站序执行的同时传递现有每站语义。下一步仍需将现有树路径和执行端路线接入、以整条路线的索引替代自研逐站推进，再在完整隔离仿真中验证实际到站、暂停恢复和界面重连。
 
+### 实验任务桥接入
+
+新增 `onboard/waypoint_navigation.py`，显式导入 `WaypointNavigation` 才启用，当前部署入口仍为原 `Navigation`。它复用原任务快照、命令确认、地图绑定、返航点和取消生命周期；多点路线由 `WaypointTransport` 一次提交 FollowWaypoints，单点仍调用 NavigateToPose。没有在网页或桥接层继续逐站下发目标。
+
+有限圈数在任务提交边界展开为一次 poses 列表，返航点只在最后追加一次。执行端保存官方 current_waypoint 的绝对索引，避免根据反馈回绕推测圈数。暂停沿用取消并等待终态，恢复提交同一完整列表及 goal_index。行为树数组在提交前设置；失败结果中的 missed_waypoints 和子错误传回原快照。正式替换前仍需评估展开列表的资源开销。
+
+2026-12-18 验证：
+
+- `python -m unittest tests.test_waypoint_navigation tests.test_onboard_navigation tests.test_live_navigation`，15 项通过。新用例覆盖整批提交、两圈加最终返航、绝对索引暂停恢复、失败不逐站调度、单点接口，以及控制会话取消订阅后重新订阅恢复路线快照。这是注入传输的离线测试，不是浏览器关闭实测。
+- `waypoint_contract.py --follower <实验产物> --station-trees --bridge` 接入同一 WaypointPatrol 和真实 ROS Action 传输。两站两圈在绝对索引 2 暂停，恢复后执行 `[1, 2]`，最终 completed=4；失败站重新继续只执行 `[2]`。这些请求经过实际参数服务与实验 Waypoint Follower，导航子动作仍为模拟服务。
+
+尚未将该实验类接入正式启动器、仿真 Mission 或部署清单。尚未验证实际行为树的自由朝向控制、完整仿真、实际浏览器重开与人工运动接管；本模块的接口实测不能替代这些验证。
+
 下一步先核对本机已安装的 Nav2 接口与行为树配置，解决混合朝向和可恢复进度，再在隔离环境贯通整条 FollowWaypoints 路线。保留当前默认和有效基线，依据实测结果替换重复调度。还需分别验证关闭网页、重新打开、暂停继续、人工接管，以及已约定导航对照的任务完成率、资源占用和维护复杂度。上述项目目前未完成，不以接口测试替代。
