@@ -1,0 +1,7 @@
+# Frozen navigation manifests hash the exact bytes deployed to Linux.
+onboard/*.sh text eol=lf
+onboard/*.xml text eol=lf
+onboard/*.json text eol=lf
+onboard/*.sha256 text eol=lf
+onboard/navigation.yaml text eol=lf
+onboard/fastlio.yaml text eol=lf
