@@ -25,7 +25,7 @@
 
 ## Nav2 1.5.2 的覆盖与缺口
 
-依据固定版本的 [FollowWaypoints.action](https://github.com/ros-navigation/navigation2/blob/1.5.2/nav2_msgs/action/FollowWaypoints.action) 和 [waypoint_follower.cpp](https://github.com/ros-navigation/navigation2/blob/1.5.2/nav2_waypoint_follower/src/waypoint_follower.cpp)，不是依据 README 判断。机载安装的实际接口仍需通过所用 ROS prefix 核对；环境变量 AS2_NAV_PREFIX 本身不能证明版本。
+依据固定版本的 [FollowWaypoints.action](https://github.com/ros-navigation/navigation2/blob/1.5.2/nav2_msgs/action/FollowWaypoints.action) 和 [waypoint_follower.cpp](https://github.com/ros-navigation/navigation2/blob/1.5.2/nav2_waypoint_follower/src/waypoint_follower.cpp)，不是依据 README 判断。已在 AS2-ROS2 的 `$HOME/.local/share/as2-ros/lyrical/current/ros` 读取安装后的 action 文件和 `nav2_waypoint_follower/package.xml`：版本为 1.5.2，包含 number_of_loops、goal_index、poses，反馈仅 current_waypoint。此为本机安装证据。机载安装的实际接口仍需通过所用 ROS prefix 核对；环境变量 AS2_NAV_PREFIX 本身不能证明版本。
 
 | 需求 | 官方能力与迁移注意 |
 | --- | --- |
@@ -43,5 +43,7 @@
 ## 本轮证据与后续顺序
 
 已运行 ` .venv-webrtc/Scripts/python.exe -B -X utf8 -m unittest tests.test_onboard_navigation tests.test_live_navigation`，8 项通过。覆盖注入动作传输下的顺序、重复请求、暂停等待终态、地图变更、迟到接受，以及本地 HTTP/String 通道。这些是无 ROS、无运动的离线契约测试，不证明 Nav2 执行或真机能力。
+
+后续修复了机载桥接的接受回调竞态：发送目标后、收到句柄前暂停或停止，保持既有 pending 所有权；等目标拒绝或取消结果终态再允许继续或替换。迟到拒绝保留操作者的暂停/停止状态。新增两个延迟回调用例，在修改前源码均失败，修改后上述测试共 10 项通过。未新增导航阈值、动作超时或运动决策。
 
 下一步先核对本机已安装的 Nav2 接口与行为树配置，解决混合朝向和可恢复进度，再在隔离环境贯通整条 FollowWaypoints 路线。保留当前默认和有效基线，依据实测结果替换重复调度。还需分别验证关闭网页、重新打开、暂停继续、人工接管，以及已约定导航对照的任务完成率、资源占用和维护复杂度。上述项目目前未完成，不以接口测试替代。

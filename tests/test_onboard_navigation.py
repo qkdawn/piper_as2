@@ -88,5 +88,37 @@ class PatrolTests(unittest.TestCase):
         self.assertEqual(self.p.phase, 'stopped')
         self.assertFalse(self.p.pending)
 
+    def test_stop_during_acceptance_waits_before_replacement(self):
+        callbacks = []
+        self.transport.start = lambda goal, accepted, finished, feedback: callbacks.append((accepted, finished))
+        self.start()
+        self.command('stop')
+        self.start()
+        self.assertEqual(len(callbacks), 1)
+        self.assertEqual(self.p.phase, 'stopped')
+        self.assertTrue(self.p.pending)
+        callbacks[0][0](1)
+        self.assertEqual(self.transport.cancelled, [1])
+        self.start()
+        self.assertEqual(len(callbacks), 1)
+        callbacks[0][1](5, 0, '')
+        self.start()
+        self.assertEqual(len(callbacks), 2)
+        callbacks[1][0](2)
+        self.assertEqual((self.p.phase, self.p.handle), ('running', 2))
+
+    def test_rejection_after_pause_releases_pending_for_resume(self):
+        callbacks = []
+        self.transport.start = lambda goal, accepted, finished, feedback: callbacks.append((accepted, finished))
+        self.start()
+        self.command('pause')
+        self.command('resume')
+        self.assertEqual(len(callbacks), 1)
+        callbacks[0][0](None)
+        self.assertEqual(self.p.phase, 'paused')
+        self.assertFalse(self.p.pending)
+        self.command('resume')
+        self.assertEqual(len(callbacks), 2)
+
 
 if __name__ == '__main__': unittest.main()

@@ -61,6 +61,9 @@ class Patrol:
     def dispatch(self, data):
         op = data['op']
         if op in ('pause', 'stop'):
+            # A send_goal response can still be in flight without a handle.
+            # Retain ownership until rejection or the cancelled goal's result.
+            if self.phase == 'starting': self.pending = True
             self.phase = 'paused' if op == 'pause' else 'stopped'
             if op == 'stop': self.waypoints = []
             if self.handle is not None:
@@ -111,7 +114,9 @@ class Patrol:
     def accepted(self, handle):
         self.handle = handle
         if handle is None:
-            self.phase, self.error = 'failed', 'Nav2 拒绝任务'
+            self.pending = False
+            if self.phase not in ('paused', 'stopped'):
+                self.phase, self.error = 'failed', 'Nav2 拒绝任务'
         elif self.phase in ('paused', 'stopped'):
             self.pending = True
             self.transport.cancel(handle, self.cancelled)
