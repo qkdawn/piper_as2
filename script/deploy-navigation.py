@@ -18,7 +18,15 @@ BASELINE_FILES=['lio_registration.py','recorded_obstacles.py','as2.py','scan_pro
 BASELINE=ROOT/'ros2_ws/src/as2_localization/as2_localization'
 
 
-def sources(inputs=None):
+FILTER_FILES = {'nav_self_filter.py', 'nav_joints.py', 'as2.urdf', 'base_link_from_jt128.json'}
+
+
+def check_filter(names):
+    if FILTER_FILES.intersection(names) and not FILTER_FILES.issubset(names):
+        raise ValueError('Incomplete dynamic self-filter: '+str(sorted(FILTER_FILES.difference(names))))
+
+
+def sources(inputs=None, self_filter=None):
     files={name:ROOT/'onboard'/name for name in DEFAULT_FILES}
     files.update({name:BASELINE/name for name in BASELINE_FILES})
     if inputs:
@@ -27,13 +35,31 @@ def sources(inputs=None):
         for name,path in doc.items():
             if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*',name):raise ValueError('Invalid release filename')
             files[name]=Path(path).resolve()
+    if self_filter:
+        mount, urdf = map(Path, self_filter)
+        # A standing profile can pin an older launcher and perception node.
+        for name in ('nav_perception.py','navigation_frontend.sh','nav_self_filter.py','nav_joints.py'):
+            files[name] = ROOT/'onboard'/name
+        files['base_link_from_jt128.json'] = mount
+        files['as2.urdf'] = urdf
+    check_filter(files)
     missing=[str(path) for path in files.values() if not path.is_file()]
     if missing:raise ValueError('Missing release artifacts:\n'+'\n'.join(missing))
+    if FILTER_FILES.issubset(files):
+        sys.path.insert(0,str(ROOT/'onboard'))
+        try:
+            from nav_self_filter import Model
+            from nav_sensors import rigid
+            mount = rigid(json.loads(files['base_link_from_jt128.json'].read_bytes()))
+            model = Model(files['as2.urdf'], mount)
+            model.poses(model.limits.mean(axis=1))
+        finally:
+            sys.path.pop(0)
     return files
 
 
-def prepare(output,inputs=None):
-    files=sources(inputs)
+def prepare(output,inputs=None,self_filter=None):
+    files=sources(inputs,self_filter)
     checks=''.join(hashlib.sha256(path.read_bytes()).hexdigest()+'  '+name+'\n' for name,path in sorted(files.items()))
     name='nav-'+hashlib.sha256(checks.encode()).hexdigest()[:16]
     destination=Path(output)/name
@@ -60,6 +86,9 @@ def verify(folder):
         if hashlib.sha256((folder/name).read_bytes()).hexdigest()!=digest:raise ValueError('Artifact digest mismatch: '+name)
     if not set(DEFAULT_FILES+BASELINE_FILES)<=names:
         raise ValueError('Incomplete navigation release')
+    check_filter(names)
+    if {p.name for p in folder.iterdir()} != names | {'SHA256SUMS'}:
+        raise ValueError('Unlisted release artifact')
     return folder
 
 
@@ -97,9 +126,13 @@ def main():
     parser.add_argument('--inputs',help='JSON object mapping artifact names to existing source paths')
     parser.add_argument('--output',type=Path,default=ROOT/'.cache/navigation-releases')
     parser.add_argument('--release',type=Path,help='Previously prepared immutable release')
+    parser.add_argument('--self-filter', nargs=2, metavar=('MOUNT_JSON','AS2_URDF'),
+                        help='Include experimental joint filtering with base_link from JT128 (requires NumPy)')
     args=parser.parse_args()
+    if args.self_filter and (args.release or args.rollback):
+        parser.error('--self-filter requires preparing a new release')
     if args.rollback:return rollback()
-    release=verify(args.release) if args.release else prepare(args.output,args.inputs)
+    release=verify(args.release) if args.release else prepare(args.output,args.inputs,args.self_filter)
     print(release)
     if args.deploy:deploy(release)
 

@@ -3,7 +3,7 @@
 set -eo pipefail
 release_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 mode=${1:?clock or lio}
-if [[ $mode == vendor ]]; then
+if [[ $mode == vendor || $mode == joints ]]; then
     unset CYCLONEDDS_URI ROS_DISTRO LD_PRELOAD PYTHONPATH LD_LIBRARY_PATH AMENT_PREFIX_PATH CMAKE_PREFIX_PATH COLCON_PREFIX_PATH CONDA_PREFIX
     export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
     source /opt/ros/foxy/setup.bash
@@ -14,6 +14,13 @@ if [[ $mode == vendor ]]; then
     export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
     export PYTHONDONTWRITEBYTECODE=1
     export CYCLONEDDS_URI='<CycloneDDS><Domain><General><Interfaces><NetworkInterface address="192.168.123.18"/></Interfaces><AllowMulticast>spdp</AllowMulticast></General></Domain></CycloneDDS>'
+    if [[ $mode == joints ]]; then
+        source "$HOME/as2_platform/hg-668d1ec5/install/local_setup.bash"
+        if [[ $2 == --check ]]; then
+            exec /usr/bin/python3 -B -c 'from unitree_hg.msg import LowState; from rclpy.type_support import check_for_type_support; check_for_type_support(LowState)'
+        fi
+        exec /usr/bin/python3 -Bu "$release_dir/nav_joints.py" "$2"
+    fi
     exec /usr/bin/python3 -Bu "$release_dir/nav_boundary.py" "$2" "$3"
 fi
 source "$release_dir/lyrical-env.sh"
@@ -30,6 +37,10 @@ case "$mode" in
             -r /lidar_points:=/as2_nav/lidar_points -r /lidar_imu:=/as2_nav/lidar_imu
         ;;
     --check)
+        if [[ -f "$release_dir/base_link_from_jt128.json" ]]; then
+            bash "$release_dir/navigation_frontend.sh" joints --check
+            "$AS2_NAV_PREFIX/bin/python" -B "$release_dir/nav_self_filter.py"
+        fi
         test -x "$binary" && test -r "$release_dir/fastlio.yaml" || exit 1
         deps=$(ldd "$binary")
         if grep -q 'not found' <<<"$deps"; then echo "$deps" >&2; exit 1; fi

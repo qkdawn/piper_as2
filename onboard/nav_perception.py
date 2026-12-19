@@ -57,6 +57,12 @@ class Terrain:
         self.child.stdout.close()
 
 
+def navigation_scan(points, transform):
+    from scan_projection import project
+    return project(points, transform, height=(.065, .62), distance=(.08, 15.),
+                   self_box=(-.04, -.04, .04, .04), bins=180)
+
+
 def serve():
     import rclpy
     from rclpy.time import Time
@@ -69,8 +75,14 @@ def serve():
     from geometry_msgs.msg import TransformStamped
     from tf2_ros import Buffer, TransformListener, TransformBroadcaster
     from nav_sensors import rigid, yaw
-    from scan_projection import project
-    echo_mask = load_echo_mask(Path(__file__).resolve().parent)
+    directory = Path(__file__).resolve().parent
+    echo_mask = load_echo_mask(directory)
+    joint_filter = None
+    joint_status = {}
+    mount_file = directory / 'base_link_from_jt128.json'
+    if mount_file.exists():
+        from nav_self_filter import JointFilter
+        joint_filter = JointFilter(directory, rigid(json.loads(mount_file.read_bytes())))
     terrain = Terrain(os.environ['AS2_NAV_CMU'])
     rclpy.init()
     node = rclpy.create_node('as2_nav_cmu')
@@ -120,7 +132,7 @@ def serve():
     synchronizer.registerCallback(pair)
 
     def update():
-        nonlocal pending, error
+        nonlocal pending, error, joint_status
         if pending is not None and pending.done():
             future, pending = pending, None
             try:
@@ -155,9 +167,10 @@ def serve():
                 calibrated = buffer.lookup_transform('base_footprint', 'body', Time.from_msg(stamp)).transform
                 p, q = calibrated.translation, calibrated.rotation
                 filtered = filter_echoes(points, echo_mask)
-                values = project(filtered, rigid([p.x, p.y, p.z, q.x, q.y, q.z, q.w]),
-                                 height=(.065, .62), distance=(.08, 15.),
-                                 self_box=(-.04, -.04, .04, .04), bins=180)
+                if joint_filter is not None:
+                    filtered, joint_status = joint_filter.filter(filtered, stamp.sec*10**9 + stamp.nanosec)
+                    joint_status['stamp'] = stamp.sec*10**9 + stamp.nanosec
+                values = navigation_scan(filtered, rigid([p.x, p.y, p.z, q.x, q.y, q.z, q.w]))
                 msg = LaserScan()
                 msg.header = Header(stamp=stamp, frame_id='base_footprint')
                 for name, value in values.items():
@@ -166,12 +179,14 @@ def serve():
                 error = ''
             except Exception as exc:
                 error = str(exc)
-        status.publish(String(data=json.dumps(dict(frames=terrain.frames, error=error))))
+        status.publish(String(data=json.dumps(dict(frames=terrain.frames, error=error, joints=joint_status))))
 
     _timer = node.create_timer(.02, update)
     try:
         rclpy.spin(node)
     finally:
+        if joint_filter is not None:
+            joint_filter.close()
         terrain.close()
         pool.shutdown(wait=True, cancel_futures=True)
         node.destroy_node()
