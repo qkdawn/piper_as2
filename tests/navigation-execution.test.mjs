@@ -40,3 +40,13 @@ test('compact route shows the current lap and a single final return',async()=>{
   const home=await render({...route,completed:6})
   assert.match(home,/aria-current="step"[^>]*><span>3\./)
 })
+
+test('simulation uses reported lap, active stop and requested free heading',async()=>{
+  const html=await render({...snapshot,loop:2,loops:3,completed:4,waypoint_index:1,
+    auto_yaw:[false,true,false],frame:169,mapFrame:'map'})
+  assert.match(html,/已完成 4 \/ 9 站/)
+  assert.match(html,/第 2 \/ 3 圈/)
+  assert.match(html,/robot-map · map/)
+  assert.match(html,/aria-current="step"[^>]*><span>2\. 3\.00, 4\.00<\/span><span>自由朝向/)
+  assert.equal((html.match(/<span>已完成<\/span>/g)||[]).length,1)
+})

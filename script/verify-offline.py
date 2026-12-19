@@ -26,6 +26,7 @@ def browser_tests():
         port = str(server.server_port)
         run("node", "tests/browser-drive.cjs", port)
         run("node", "tests/browser-live-navigation.cjs", port)
+        run("node", "tests/browser-simulation-navigation.cjs", port)
         run("node", "tests/browser-data-management.cjs", port)
         run("node", "tests/browser-replay.cjs", port, "/sensors")
 

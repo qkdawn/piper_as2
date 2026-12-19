@@ -4,7 +4,9 @@ import NavigationDiagnostics from './NavigationDiagnostics.vue'
 import NavigationMap from './NavigationMap.vue'
 import MapViewTools from '../mapping/MapViewTools.vue'
 import NavigationPanel from '../navigation/NavigationPanel.vue'
-import '../styles/navigation-panel.css'
+import PatrolStops from '../navigation/PatrolStops.vue'
+import NavigationExecution from '../navigation/NavigationExecution.js'
+import {maxGoals,routeProgress} from '../navigation/patrol.js'
 import {missionHistory} from '../navigation/missionHistory.js'
 import {simulationActivity} from '../data/activities.js'
 import {saveResult} from '../navigation/patrolStore.js'
@@ -42,7 +44,6 @@ const fullRecording=ref(false)
 const mapCanvas=useTemplateRef('mapCanvas')
 const stage=useTemplateRef('stage')
 const inset=useTemplateRef('inset')
-const patrolList=useTemplateRef('patrolList')
 const feedbackButton=useTemplateRef('feedbackButton')
 const options=shallowReactive({showLocations:false,showGlobal:false,showPlan:true,showPrediction:true,showCandidates:false,showStop:false,showLocal:false,showTrail:true,showLaser:true,showTerrain:false,
   showModel:false,showHistory:true,showRobot:true,followMap:false})
@@ -61,10 +62,9 @@ const phases={unmapped:'无图待命',manual:'遥操作',offline:'待启动',boo
 // Frames and clips contain large grids. Observe replacement, never proxy their samples.
 const switching=ref(false)
 const session=shallowReactive({live:{},shown:{},pending:null,busy:false,failed:false,restarting:false,notice:''})
-const maxStops=16
 const views={operate:true,...draft?.views,capture:true,nav:true}
 const scenes=shallowReactive({items:[arena],switching:'',loadingMap:'',error:''})
-const {edit,targets:editTargets,cycles,total,places,reset:resetDraft,select,restoreTask,matchesTask,planTarget}=
+const {edit,targets:editTargets,total,places,reset:resetDraft,select,restoreTask,matchesTask,planTarget}=
   useSimulationDraft(sceneTargets(arena),draft?.edit)
 const ui=shallowReactive({task:routeTask(),scene:arena,sceneNotice:'',sceneError:false,options,
   tool:'pick',cursor:'map · m',lens:draft?.lens??'follow',
@@ -180,9 +180,8 @@ const canLocate=computed(()=>!!binding.value&&online.value&&!lock.value&&!editin
 function applyPlaces({patrol,points,loops}){
   if(goalLocked.value||!binding.value)return
   const targets=points.map(fromPlace)
-  setPatrol(patrol)
   if(patrol)editStops(targets)
-  else select(targets[0])
+  else {setPatrol(false);select(targets[0])}
   edit.loops=loops
 }
 function pauseSurvey(){
@@ -323,19 +322,9 @@ const stops=computed(()=>{
   if(!edit.patrol||!matchesTask(s)||!['preview','starting','running','paused','braking','arrived'].includes(s.phase))return edit.stops
   return s.waypoints
 })
-function automatic(i){
-  return playback.replaying?current.value.auto_yaw?.[i]:edit.stops[i]?.[2]===null
-}
+const progress=computed(()=>routeProgress(current.value))
 const activeStop=computed(()=>current.value.waypoint_index??-1)
-const names=ref([])
-const completed=computed(()=>current.value.phase==='arrived'&&!patrol.value&&matchesTask(current.value)?1:current.value.completed||0)
-const roundProgress=computed(()=>completed.value-((current.value.loop||1)-1)*stops.value.length)
-watch([()=>stops.value.length,activeStop],([count,index],[prev])=>{
-  const list=patrolList.value
-  if(!list)return
-  if(index>=0)list.children[index]?.scrollIntoView({block:'nearest'})
-  else if(count>prev)list.scrollTop=list.scrollHeight
-},{flush:'post'})
+const completed=computed(()=>current.value.phase==='arrived'&&!patrol.value&&matchesTask(current.value)?1:progress.value.completed)
 const length=computed(()=>current.value.path?.reduce((sum,q,i,list)=>
   i?sum+Math.hypot(q[0]-list[i-1][0],q[1]-list[i-1][1]):0,0))
 const goal=computed(()=>{
@@ -643,21 +632,14 @@ async function poll(){
 function setPatrol(enabled){
   if(goalLocked.value)return
   session.notice=''
-  edit.patrol=enabled
   ui.tool='pick'
+  edit.patrol=enabled
 }
 function editStops(points){
   if(goalLocked.value)return
-  if(points.length>maxStops){fail('一次巡检最多添加 '+maxStops+' 站');return}
-  session.notice=''
+  if(points.length>maxGoals){fail('一次巡检最多添加 '+maxGoals+' 站');return}
+  setPatrol(true)
   edit.stops=points
-  ui.tool='pick'
-}
-function moveStop(index,offset){
-  const points=[...edit.stops]
-  const [point]=points.splice(index,1)
-  points.splice(index+offset,0,point)
-  editStops(points)
 }
 function point(goal){
   if(!navigation.value||playback.replaying||goalLocked.value||!session.shown.map)return
@@ -973,9 +955,9 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
         </article>
       </aside>
       <NavigationPanel v-show="navigation" :unavailable="!binding" :binding="binding" :points="places" :patrol="patrol"
-                       :teaching="live.scanPlanner?.taught?taught?.name:null" :locked="!!goalLocked" :executing="executing" :manual="manual" :review="playback.replaying" :progress="completed"
-                       :total="total" v-model:loops="edit.loops" :route="edit.route"
-                       @route="edit.route=$event" @names="names=$event" @apply="applyPlaces" @mode="setPatrol">
+                       :teaching="live.scanPlanner?.taught?taught?.name:null" :locked="!!goalLocked" :executing="executing" :manual="manual" :review="playback.replaying"
+                       v-model:loops="edit.loops" :route="edit.route"
+                       @route="edit.route=$event" @apply="applyPlaces" @mode="setPatrol">
         <template #status><div id="navSticks"></div><span v-if="navigation" id="phase" :data-phase="current.phase">{{phaseLabel}}</span></template>
         <template #caption>
           <div id="taskSession">
@@ -998,7 +980,7 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
             <div id="replayMetrics"></div>
           </div>
         </template>
-        <template #editor>
+        <template #editor="{names}">
           <div v-if="!binding&&!playback.replaying&&live.phase!=='boot'" class="surveyLine">
             请先选择已保存的地图 <a href="/simulation#capture">前往采集建图</a>
           </div>
@@ -1041,24 +1023,19 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
           </label>
           <div v-if="live.active&&live.cmuFrames!=null" class="meta">AS2 多边形 · CMU 已处理 {{live.cmuFrames}} 帧</div>
           <div id="navForm" v-show="binding||playback.replaying">
-            <div v-if="patrol" class="patrolEditor">
-              <div class="patrolTools">
-                <span :id="executing?null:'patrolProgress'" :data-completed="completed" aria-live="polite">站点 · {{stops.length}}</span>
+            <PatrolStops v-if="patrol&&!playback.replaying" :points="edit.stops" :locked="!!goalLocked" :active="progress.active"
+                         :visited="progress.visited" @change="editStops">
+              <template #tools>
                 <button v-if="sceneTargetsNow.example.length" id="patrolExample" :disabled="goalLocked||ui.scene.missing" @click="editStops(sceneTargetsNow.example)" title="用双站示例替换当前列表">双站示例</button>
-                <button id="patrolClear" :disabled="goalLocked||!stops.length" @click="editStops([])">清空</button>
-              </div>
-              <ol id="patrolList" ref="patrolList" aria-label="巡检顺序，坐标单位米">
-                <li v-for="(stop,i) in stops" :key="i" :data-waypoint="i" :aria-current="i===activeStop&&i>=roundProgress?'step':null" :class="{visited:i<roundProgress}">
-                  <span class="stopNumber">{{i+1}}</span>
-                  <span class="stopPosition" :title="xy(stop)">{{names[i]||n(stop[0])+', '+n(stop[1])}}</span>
-                  <span class="stopYaw" :data-auto="!!automatic(i)" :title="automatic(i)?'自动选择到站朝向':'手动指定朝向'">{{stop[2]===null?'自动':deg(stop[2])+'°'}}</span>
-                  <button class="move-up" :disabled="goalLocked||!i" title="上移" :aria-label="'上移第 '+(i+1)+' 站'" @click="moveStop(i,-1)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></button>
-                  <button class="move-down" :disabled="goalLocked||i===stops.length-1" title="下移" :aria-label="'下移第 '+(i+1)+' 站'" @click="moveStop(i,1)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
-                  <button class="remove-stop" :disabled="goalLocked" title="删除" :aria-label="'删除第 '+(i+1)+' 站'" @click="editStops(edit.stops.filter((_,j)=>j!==i))"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
-                </li>
-              </ol>
-              <div v-if="!stops.length" class="patrolEmpty" title="默认自动选择朝向，拖动可指定朝向">{{space?'切换至二维地图添加站点':'在地图上选择 2–'+maxStops+' 个站点'}}</div>
-            </div>
+              </template>
+              <template #default="{point,index:i}">
+                <span class="stopPosition" :title="xy(stops[i])">{{names[i]||n(stops[i][0])+', '+n(stops[i][1])}}</span>
+                <span class="stopYaw" :data-auto="point[2]===null" :title="point[2]===null?'自动选择到站朝向':'手动指定朝向'">{{stops[i][2]===null?'自动':deg(stops[i][2])+'°'}}</span>
+              </template>
+              <template #empty>
+                <div class="patrolEmpty" title="默认自动选择朝向，拖动可指定朝向">{{space?'切换至二维地图添加站点':'在地图上选择 2–'+maxGoals+' 个站点'}}</div>
+              </template>
+            </PatrolStops>
             <div v-else class="fields"><label>目标点<select id="goal" :disabled="goalLocked||ui.scene.missing" :value="edit.preset" @change="chooseGoal">
               <option v-for="p in sceneTargetsNow.presets" :key="p.value" :value="p.value">{{p.label}}</option>
               <option value="custom">地图选点</option></select></label>
@@ -1076,7 +1053,7 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
         <template #manual>
           <div id="navDevice"></div>
         </template>
-        <template #execution>
+        <template #execution="{names}">
           <div v-if="live.scanPlanner" class="teachDesk">
             <strong v-if="live.scanPlanner.approachingStart">前往示教起点 · {{n(startRange)}} m</strong>
             <strong v-else>SCAN-Planner · {{live.scanPlanner.index+1}} / {{live.scanPlanner.reference.length}}</strong>
@@ -1084,9 +1061,7 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
             <button v-if="running" @click="send('pause')">紧急停止</button>
             <button v-else-if="['paused','blocked'].includes(live.phase)" @click="send('resume')">继续巡检</button>
           </div>
-          <span v-if="patrol" id="patrolProgress" :data-completed="completed">
-            第 {{live.loop||1}} / {{cycles}} 圈 · {{names[activeStop]||'目标站 '+(activeStop+1)}}
-          </span>
+          <NavigationExecution v-if="patrol" :state="live" :names="names"/>
           <span v-else>目标 {{xy(live.scanPlanner?live.goal:edit.selected)}}</span>
           <div class="executionStats">
             <span><small>当前速度 · m/s</small><strong>{{n(current.speed)}}</strong></span>

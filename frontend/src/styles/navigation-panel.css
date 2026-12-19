@@ -30,10 +30,9 @@
 .navigationPanel .navExecution{padding:4px 0;display:grid;gap:12px}
 .navigationPanel .navSummary{display:flex;gap:12px;justify-content:space-between;align-items:center}
 .navigationPanel .navSummary b{font-size:15px;overflow-wrap:anywhere}
-.navigationPanel .navSummary span{white-space:nowrap;color:var(--nav-muted)}
-.navigationPanel .navExecution progress{appearance:none;width:100%;height:6px;accent-color:var(--nav-accent);border:none;border-radius:3px;overflow:hidden}
-.navigationPanel progress::-webkit-progress-bar{background:#e8edf3}
-.navigationPanel progress::-webkit-progress-value{background:var(--nav-accent)}
+.routeExecution progress{appearance:none;width:100%;height:6px;accent-color:var(--nav-accent);border:none;border-radius:3px;overflow:hidden}
+.routeExecution progress::-webkit-progress-bar{background:#e8edf3}
+.routeExecution progress::-webkit-progress-value{background:var(--nav-accent)}
 .navigationPanel .navExecutionControls{border-top:1px solid var(--nav-line);padding-top:12px;display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
 .navigationPanel .navCycles button,.navigationPanel .patrolNaming button{font:inherit;font-weight:500;background:white;color:var(--nav-accent);border:1px solid var(--nav-line);padding:0 11px;height:32px;border-radius:7px}
 .navigationPanel .patrolNaming{display:grid;gap:8px;padding:12px;background:var(--surface,#f3f5f8);border-radius:8px}
@@ -81,3 +80,30 @@
   .mapToolbar :is(button,select){padding:0 6px}
   .mapZoom{right:8px}
 }
+
+.patrolEditor,.patrolEditor button{font-size:12px}
+.patrolTools,#patrolList li{display:flex;align-items:center;gap:4px}
+.patrolTools{margin:0 0 4px}
+.patrolTools>span{margin-right:auto;font-weight:600}
+.patrolEditor button{color:var(--muted);border:0;background:none;border-radius:5px;padding:4px 5px}
+#patrolExample{color:var(--brand)}
+#patrolList{padding:0;margin:0;list-style:none;max-height:clamp(102px,15vh,170px);overflow-y:auto;scrollbar-width:thin}
+.patrolEditor:has(.patrolTools) #patrolList:not(:empty){min-height:68px}
+#patrolList li{height:34px;padding:0 3px;border-radius:6px}
+#patrolList li[aria-current=step]{background:#edf4ff}
+.stopNumber{display:grid;place-items:center;width:21px;height:21px;border-radius:50%;background:#fff1d5;color:#884705;font-weight:600}
+[aria-current=step] .stopNumber{background:#ffbe54;color:#553002}
+.visited .stopNumber{background:#d9f7ee;color:#07664f}
+.stopPosition{margin-left:3px;white-space:nowrap}
+.stopYaw{margin-left:auto;width:36px;text-align:right;color:var(--muted)}
+#patrolList button{width:25px;padding:4px}
+#patrolList .remove-stop:enabled:hover,#patrolClear:enabled:hover{background:#fff1f2;color:#b72b39}
+#patrolList button:disabled{opacity:.3}
+.patrolEmpty{display:grid;place-items:center;height:68px;background:#f5f8fc;color:var(--muted);border-radius:6px}
+#patrolList svg{width:17px;height:17px;stroke:currentColor;fill:none;stroke-linejoin:round;stroke-linecap:round;stroke-width:1.7}
+#patrolList input{min-width:0;width:0;flex:1;padding:5px}
+.routeExecution{overflow-wrap:anywhere}
+.routeExecution ol{padding:0;list-style:none;max-height:24vh;overflow:auto}
+.routeExecution li{display:flex;gap:10px;margin:6px 0}
+.routeExecution li[aria-current]{font-weight:600;color:var(--brand)}
+.routeExecution li span:first-child{flex:1;min-width:0}

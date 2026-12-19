@@ -26,8 +26,7 @@ export function fromPlace({x,y,yaw,pointId}){
 export function useSimulationDraft(initial,saved){
   const edit=shallowReactive({...defaults(initial),...saved})
   const targets=computed(()=>edit.patrol?edit.stops:[edit.selected])
-  const cycles=computed(()=>edit.patrol?edit.loops:1)
-  const total=computed(()=>targets.value.length*cycles.value)
+  const total=computed(()=>edit.patrol?edit.stops.length*edit.loops:1)
   const places=computed(()=>targets.value.map(target=>{
     const [x,y,a]=target
     return {x,y,yaw:a===null?null:deg(a),action:'dwell',pointId:target.pointId}
@@ -59,5 +58,5 @@ export function useSimulationDraft(initial,saved){
   function planTarget(){
     return edit.patrol?{waypoints:edit.stops.map(pose),loops:edit.loops}:pose(edit.selected)
   }
-  return {edit,targets,cycles,total,places,reset,select,restoreTask,matchesTask,planTarget}
+  return {edit,targets,total,places,reset,select,restoreTask,matchesTask,planTarget}
 }

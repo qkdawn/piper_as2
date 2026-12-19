@@ -104,25 +104,6 @@ canvas{display:block;width:100%;height:100%;touch-action:none;position:absolute;
 .takeoverTask button{color:var(--brand);border:0;background:transparent;padding:3px 0}
 #device-controls .action button{flex:1;padding:7px 6px}
 .taskModes button[aria-pressed=true]:disabled{opacity:1}
-.patrolEditor,.patrolEditor button{font-size:12px}
-.patrolTools,#patrolList li{display:flex;align-items:center;gap:4px}
-.patrolTools{margin:0 0 4px}
-#patrolProgress{margin-right:auto;font-weight:600}
-.patrolEditor button{color:var(--muted);border:0;background:none;border-radius:5px;padding:4px 5px}
-#patrolExample{color:var(--brand)}
-#patrolList{padding:0;margin:0;list-style:none;max-height:clamp(102px,15vh,170px);overflow-y:auto;scrollbar-width:thin}
-#patrolList:not(:empty){min-height:68px}
-#patrolList li{height:34px;padding:0 3px;border-radius:6px}
-#patrolList li[aria-current=step]{background:#edf4ff}
-.stopNumber{display:grid;place-items:center;width:21px;height:21px;border-radius:50%;background:#fff1d5;color:#884705;font-weight:600}
-[aria-current=step] .stopNumber{background:#ffbe54;color:#553002}
-.visited .stopNumber{background:#d9f7ee;color:#07664f}
-.stopPosition{margin-left:3px;white-space:nowrap}
-.stopYaw{margin-left:auto;width:36px;text-align:right;color:var(--muted)}
-#patrolList button{width:25px;padding:4px}
-#patrolList .remove-stop:enabled:hover,#patrolClear:enabled:hover{background:#fff1f2;color:#b72b39}
-#patrolList button:disabled{opacity:.3}
-.patrolEmpty{display:grid;place-items:center;height:68px;background:#f5f8fc;color:var(--muted);border-radius:6px}
 #navForm:has(.patrolEditor) .meta{margin:4px 0 0}
 .patrolEditor:has(.patrolEmpty)+.meta{display:none}
 .fields label{font-size:13px;display:grid;gap:5px;color:var(--muted);width:78px}

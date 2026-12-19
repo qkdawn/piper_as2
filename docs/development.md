@@ -41,7 +41,8 @@
 ### 机载巡检和仿真共用哪些代码
 
 - **机载导航**从 [livePatrol.js](../frontend/src/navigation/livePatrol.js) 组装任务，朝向从度转弧度，留空表示自由朝向。机载 [Patrol.replace_route](../onboard/navigation/navigation.py) 校验整条路线后接管任务，圈数要求为正整数。暂停后要等旧目标被拒绝或返回终态才能继续。恢复到同一站也会发起新请求，旧回调不能推进进度。改路径规划看 `navigation.yaml` 的 `planner_server`（Smac Lattice），跟踪看 `controller_server`（MPPI），碰撞监控看 `collision_monitor`。机载独立发布依赖[打包清单](../script/deploy-navigation.py)。
-- **操作和显示**　[机载巡检](../frontend/src/navigation/LiveNavigation.vue)只绘制当前地图的机载路径和位姿。机载 `RosTransport` 订阅 `/plan`，按消息时间接受当前目标的重规划结果，浏览器按快照替换路径。断连或地图失效时清空叠加信息。两个环境共用[航点换算](../frontend/src/navigation/patrol.js)和[路线编辑器](../frontend/src/navigation/NavigationPanel.vue) 与[巡检资源库](../web/navigation/patrol_store.py) 按地图类型、编号、版本和坐标系匹配，改名不影响引用。保存路线最多 16 站、8 圈。
+- **操作和显示**　[机载巡检](../frontend/src/navigation/LiveNavigation.vue)只绘制当前地图的机载路径和位姿。机载 `RosTransport` 订阅 `/plan`，按消息时间接受当前目标的重规划结果，浏览器按快照替换路径。断连或地图失效时清空叠加信息。机载与仿真共用[站点顺序编辑](../frontend/src/navigation/PatrolStops.vue)、[航点换算与进度计算](../frontend/src/navigation/patrol.js)和[执行路线展示](../frontend/src/navigation/NavigationExecution.js)。编辑操作保留原始站点和自由朝向，执行进度只取执行器快照。仿真直接报告当前圈与站点，机载用累计完成数和末次返航标记表示进度。
+- **巡检存档**　[路线编辑器](../frontend/src/navigation/NavigationPanel.vue)与[巡检资源库](../web/navigation/patrol_store.py)按地图类型、编号、版本和坐标系匹配，改名不影响引用。保存路线最多 16 站、8 圈。
 - **ROS 仿真导航**从 `Navigation.vue` 进入。编辑看 [useSimulationDraft](../frontend/src/simulation/useSimulationDraft.js)，历史回放看 [useSimulationPlayback](../frontend/src/simulation/useSimulationPlayback.js)。网页会话和 ROS 执行器各有一个 `mission.py`。工作台启动入口不变。原先直接执行 `web/navigation.py` 的独立仿真工具，改在 `web/` 下用主站解释器运行 `python -m simulation.navigation`。
 
 ### 机械臂代码边界
