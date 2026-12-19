@@ -12,10 +12,10 @@ from zipfile import ZipFile
 from tests.as2_fixture import require_dds
 
 require_dds()
-import resource_store as store
-from sensors import activities
-from sensors.assets import Library
-from sensors.map_jobs import Maps
+from data import resource_store as store
+from data import activities
+from data.assets import Library
+from mapping.map_jobs import Maps
 
 
 class LibraryTests(unittest.TestCase):
@@ -239,7 +239,7 @@ class LibraryTests(unittest.TestCase):
             self.assertFalse(path.with_suffix(".zip").exists())
             raise OSError("disk full")
 
-        with patch("sensors.resource_archive.export_resource", interrupt):
+        with patch("data.resource_archive.export_resource", interrupt):
             failed = self.job(False, op="export", ids=[key], format="raw")
             with self.assertRaises(ValueError):
                 self.lib.download(failed)

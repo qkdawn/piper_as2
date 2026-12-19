@@ -11,15 +11,16 @@ from tests.as2_fixture import LoopbackCase, require_dds, bag_db
 ROOT = require_dds()
 import numpy as np
 from rosbags.rosbag2 import Reader, Writer
-from sensors.collector import BRIDGE_TOPICS, NORMAL, CdrSource, Capture, LASER_IMU, locators
-from sensors.console import Center, topic_rows
-from sensors.quality import Metric, validity
-from sensors.record import capacity, RESERVE
-from sensors.replay import DATA, recording, preview_cloud
-from sensors.schema import CLOUD, ROBOT, ROS, ros_name
-from sensors.standard import standard_messages
-from sensors.transport import config
-from sensors.adapters import RECORDABLE, BrowserPreview, VIDEO_KEY
+from data.collector import BRIDGE_TOPICS, NORMAL, CdrSource, Capture
+from communication.transport import locators
+from data.console import Center, topic_rows
+from data.quality import Metric, validity
+from data.record import capacity, RESERVE
+from data.replay import DATA, recording, preview_cloud
+from communication.schema import CLOUD, LASER_IMU, ROBOT, ROS, ros_name
+from communication.standard import standard_messages
+from communication.transport import config
+from data.adapters import RECORDABLE, BrowserPreview, VIDEO_KEY
 
 
 class SensorHTTP(LoopbackCase):
@@ -78,7 +79,7 @@ class SensorTests(unittest.TestCase):
     def test_wifi_discovery_translates_only_metadata_on_local_announcements(self):
         import socket
         import struct
-        from sensors.wireless import WirelessDiscovery, unicast_fields
+        from communication.wireless import WirelessDiscovery, unicast_fields
 
         local, internal, robot = "192.168.1.89", "192.168.123.161", "192.168.1.96"
         def announcement(ip, port):
@@ -87,7 +88,7 @@ class SensorTests(unittest.TestCase):
             return (b"RTPS" + bytes(16) + bytes.fromhex("150500000000100000000000000100c2")
                     + bytes(8) + bytes.fromhex("00030000") + params + bytes.fromhex("01000000"))
 
-        with patch("sensors.wireless.socket.socket") as factory:
+        with patch("communication.wireless.socket.socket") as factory:
             sock = factory.return_value
             sock.getsockname.return_value = (local, 50000)
             discovery = WirelessDiscovery(local, robot, [internal + ":51001"])
@@ -108,9 +109,9 @@ class SensorTests(unittest.TestCase):
         opts = dict(ip='192.168.1.89', mode='peer')
         robot = '192.168.1.96'
         center = Center(dict(wifi=opts, rtc=dict(robot=robot)))
-        with patch('sensors.console.WirelessDiscovery') as discover, patch('sensors.console.Capture') as capture, \
-                patch('sensors.console.interface_for', return_value='Wi-Fi'), \
-                patch('sensors.console.load_peers', return_value=['192.168.123.161:51001']):
+        with patch('data.console.WirelessDiscovery') as discover, patch('data.console.Capture') as capture, \
+                patch('data.console.interface_for', return_value='Wi-Fi'), \
+                patch('data.console.load_peers', return_value=['192.168.123.161:51001']):
             discover.return_value.peer = '192.168.1.89:50000'
             capture.return_value.update.side_effect = lambda _: center.end.set()
             capture.return_value.topics.return_value = []
@@ -122,7 +123,7 @@ class SensorTests(unittest.TestCase):
             self.assertFalse(center.snapshot()['error'])
 
     def test_wifi_reader_recovers_from_jitter_but_backs_off_during_backlog(self):
-        with patch("sensors.collector.DDS") as factory, patch("sensors.collector.time.perf_counter") as now:
+        with patch("data.collector.DDS") as factory, patch("data.collector.time.perf_counter") as now:
             dds = factory.return_value
             dds.active = {}
             dds.readers = {CLOUD: object()}
@@ -147,7 +148,7 @@ class SensorTests(unittest.TestCase):
             dds.select.assert_called_with({LASER_IMU, CLOUD})
 
     def test_foxy_dds_types_match_original_wire_identifiers(self):
-        from sensors import schema
+        from communication import schema
         expected = {
             schema.Imu_: "29bff905feca0421fc4f4e2464d8",
             schema.JointState_: "23d58e12509dc1052cb7a79e165d",
@@ -165,7 +166,7 @@ class SensorTests(unittest.TestCase):
         recorded = []
         source.on_cdr = lambda *frame: recorded.append(frame)
         topic = "rt/lowstate"
-        with patch("sensors.collector.decode", return_value={"tick": 1}) as decode:
+        with patch("data.collector.decode", return_value={"tick": 1}) as decode:
             for index, now in enumerate((1, 1.005, 1.025)):
                 source.consume(topic, bytes([index]), now, index)
         self.assertEqual(recorded, [(topic, bytes([i]), i) for i in range(3)])
@@ -174,7 +175,7 @@ class SensorTests(unittest.TestCase):
         self.assertEqual(source.metrics[topic].bad, 0)
 
     def test_topic_metadata_preserves_transport_specific_visibility(self):
-        from sensors.schema import name
+        from communication.schema import name
 
         dds = Capture.__new__(Capture)
         dds.observed = {CLOUD: [dict(type=name(ROBOT[CLOUD]), process="lidar", qos="best", locators=["local"])]}
@@ -211,7 +212,7 @@ class SensorTests(unittest.TestCase):
 
     def test_reference_map_checks_digest_and_xyz_layout(self):
         import hashlib
-        from sensors.local_map import encode_map, read_reference_map
+        from mapping.local_map import encode_map, read_reference_map
 
         with TemporaryDirectory() as directory:
             folder = Path(directory)
@@ -229,7 +230,7 @@ class SensorTests(unittest.TestCase):
                     read_reference_map(folder, dict(meta, map_sha256=hashlib.sha256(invalid).hexdigest()))
 
     def test_lidar_requires_continuous_cloud_and_imu_but_not_battery(self):
-        from sensors.console import stream_health
+        from data.console import stream_health
         cloud = dict(topic=CLOUD, frames=2, valid_run=2, fresh=True, sample={"valid_points": 500})
         imu = dict(topic=LASER_IMU, frames=2, valid_run=2, fresh=True)
         wanted = {CLOUD, LASER_IMU, "rt/lf/bmsstate"}
@@ -248,7 +249,7 @@ class SensorTests(unittest.TestCase):
             self.assertEqual(metric.report(now)["valid_run"], run)
 
     def test_local_registration_and_wrong_map(self):
-        from sensors.local_map import build
+        from mapping.local_map import build
         cloud = np.random.default_rng(1).uniform(-1, 1, (1200, 3))
         model, poses = build([(1, cloud), (2, cloud), (3, cloud - [.02, 0, 0])], 2)
         self.assertGreater(len(model), 100)
@@ -261,7 +262,7 @@ class SensorTests(unittest.TestCase):
             build([(1, cloud), (2, cloud), (3, cloud + 10)], 2)
 
     def test_trim_rejects_interior_holes(self):
-        from sensors.lio import aligned_window
+        from mapping.lio import aligned_window
         frames = [dict(index=i, imu_covered=i != 2) for i in (1, 2, 3)]
         with self.assertRaisesRegex(ValueError, "coverage"):
             aligned_window({"cloud": {"frames": frames}})
@@ -270,7 +271,7 @@ class SensorTests(unittest.TestCase):
             aligned_window({"cloud": {"frames": frames}, "issues": [{"reasons": ["device_gap"]}]})
 
     def test_jt128_optical_projection(self):
-        from sensors.jt128 import correct_cloud, read_angles
+        from perception.jt128 import correct_cloud, read_angles
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "angles.csv"
             header = "Channel,Elevation,Azimuth\n"
@@ -306,7 +307,7 @@ class SensorTests(unittest.TestCase):
 
     def test_lio_cdr_export_and_incomplete_rejection(self):
         import struct
-        from sensors.lio import PAIR, CLOUD_TOPIC, IMU_TOPIC, prepare, scan_layout
+        from mapping.lio import PAIR, CLOUD_TOPIC, IMU_TOPIC, prepare, scan_layout
         T = ROS.types
         xyz = T["geometry_msgs/msg/Vector3"](0., 0., 0.)
         quat = T["geometry_msgs/msg/Quaternion"](0., 0., 0., 1.)
@@ -354,7 +355,7 @@ class SensorTests(unittest.TestCase):
                         scan_layout(cloud)
 
     def test_segments_keep_boundaries_and_detect_corruption(self):
-        from sensors.segments import split, verify
+        from data.segments import split, verify
         with TemporaryDirectory() as tmp:
             src = Path(tmp) / "src"
             dst = Path(tmp) / "parts"
@@ -370,7 +371,7 @@ class SensorTests(unittest.TestCase):
                 split(src, dst, 1024, 10)
             with self.assertRaises(ValueError):
                 split(src, src / "nested", 1024, 10)
-            with patch("sensors.segments.shutil.disk_usage", return_value=SimpleNamespace(free=RESERVE)):
+            with patch("data.segments.shutil.disk_usage", return_value=SimpleNamespace(free=RESERVE)):
                 with self.assertRaisesRegex(ValueError, "insufficient space"):
                     split(src, Path(tmp) / "low", 1024, 10)
             m = json.loads((dst / "manifest.json").read_text())
@@ -387,7 +388,7 @@ class SensorTests(unittest.TestCase):
     def test_library_preview_reads_only_first_cloud(self):
 
         name = "as2-20261212T140421-856784Z"
-        with TemporaryDirectory() as tmp, patch("sensors.replay.DATA", Path(tmp)):
+        with TemporaryDirectory() as tmp, patch("data.replay.DATA", Path(tmp)):
             folder = Path(tmp) / name
             folder.mkdir()
             path = folder / (name + ".db3")
@@ -398,14 +399,14 @@ class SensorTests(unittest.TestCase):
                 self.assertEqual(preview_cloud(name), b"")
                 db.executemany("INSERT INTO messages VALUES(?, 1, ?, ?)", [(1, 20, b"last"), (2, 10, b"first")])
             before = list(folder.iterdir())
-            with patch("sensors.replay.decode") as decode, patch("sensors.replay.cloud_values") as points:
+            with patch("data.replay.decode") as decode, patch("data.replay.cloud_values") as points:
                 points.return_value.tobytes.return_value = b"xyz"
                 self.assertEqual(preview_cloud(name), b"xyz")
                 decode.assert_called_once_with(ROBOT[CLOUD], b"first")
                 points.assert_called_once_with(decode.return_value, 8000)
             self.assertCountEqual(before, folder.iterdir())
-            with patch("sensors.replay.decode") as decode, patch("sensors.replay.preview",return_value=({}, "xyz")):
-                with patch("sensors.replay.EAGER_LIMIT", 0):
+            with patch("data.replay.decode") as decode, patch("data.replay.preview",return_value=({}, "xyz")):
+                with patch("data.replay.EAGER_LIMIT", 0):
                     meta, scans = recording(name)
                 decode.assert_not_called()
                 self.assertEqual(len(scans), 2)
@@ -414,9 +415,9 @@ class SensorTests(unittest.TestCase):
                 decode.assert_called_once_with(ROBOT[CLOUD], b"last")
 
     def test_split_orin_bag(self):
-        from sensors.bags import catalog
+        from data.bags import catalog
         name = "record-123456789abc"
-        with TemporaryDirectory() as tmp, patch("sensors.replay.DATA", Path(tmp)):
+        with TemporaryDirectory() as tmp, patch("data.replay.DATA", Path(tmp)):
             folder = Path(tmp)/name
             folder.mkdir()
             (folder/"metadata.yaml").write_text(
@@ -427,8 +428,8 @@ class SensorTests(unittest.TestCase):
                 with bag_db(folder/f"x_{i}.db3", topics, [(i, i, bytes([i]))]):
                     pass
             self.assertEqual(catalog(Path(tmp), None)[0]["count"], 2)
-            with patch("sensors.replay.decode", side_effect=lambda _, raw:raw), \
-                 patch("sensors.replay.preview", side_effect=lambda _, raw:({},raw)):
+            with patch("data.replay.decode", side_effect=lambda _, raw:raw), \
+                 patch("data.replay.preview", side_effect=lambda _, raw:({},raw)):
                 meta, scans = recording(name)
                 self.assertEqual(meta["name"], name)
                 self.assertEqual([scans[0], scans[1]], [bytes([2]), bytes([10])])
@@ -506,9 +507,9 @@ class SensorTests(unittest.TestCase):
     def test_local_bridge_checks_route_and_reuses_read_only_capture(self):
         opts = dict(ip="192.168.1.89", mode="peer", topics=["rt/lowstate"])
         center = Center({"bridge": opts, "rtc": {"robot": "192.168.1.96"}})
-        with patch("sensors.console.check_wifi_route") as route, patch("sensors.console.Capture") as capture, \
-                patch("sensors.console.interface_for", return_value="Wi-Fi"), \
-                patch("sensors.console.bridge_peers", return_value=["192.168.123.161:51001"]):
+        with patch("data.console.check_wifi_route") as route, patch("data.console.Capture") as capture, \
+                patch("data.console.interface_for", return_value="Wi-Fi"), \
+                patch("data.console.bridge_peers", return_value=["192.168.123.161:51001"]):
             capture.return_value.update.side_effect = lambda _: center.end.set()
             capture.return_value.topics.return_value = []
             center.start("bridge")

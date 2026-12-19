@@ -9,12 +9,12 @@ from ipaddress import IPv4Address
 from threading import Lock
 
 import httpx
-from as2_camera import Camera, CameraUnavailable
-from as2_motion import service_summary
+from perception.as2_camera import Camera, CameraUnavailable
+from control.as2_motion import service_summary
 from as2_page import PAGE_HEADERS, workspace
 from as2_webrtc import SportClient
 from as2_webrtc.lan import SERIAL, InputError, robot_address
-from browser_rtc import handle
+from communication.browser_rtc import handle
 from local_http import CONNECTION_HEADERS, LocalServer, json_body
 from pydantic import TypeAdapter
 from runtime_config import DIAGNOSTIC_PORT

@@ -51,8 +51,8 @@ class Orin(FakeAS2):
 def record_cloud():
     """Generate one real rosbag2 recording via the isolated recorder and ROS serializer."""
     import numpy as np
-    from sensors.record import Recorder
-    from sensors.schema import ROS, CLOUD
+    from data.record import Recorder
+    from communication.schema import ROS, CLOUD
 
     types = ROS.types
     stamp = types["builtin_interfaces/msg/Time"](1, 0)
@@ -73,7 +73,7 @@ def record_cloud():
 @unittest.skipUnless(DDS_PYTHON.is_file() and (ROOT / ".cache/sdk2py").is_dir(), "Requires DDS runtime")
 class SensorPipeline(LoopbackCase):
     def test_orin_sync_and_verified_download(self):
-        from as2_slam import SlamSession
+        from mapping.as2_slam import SlamSession
         with TemporaryDirectory() as folder, patch.dict(os.environ, AS2_MAPS=folder):
             with running(isolated_dashboard()) as app:
                 self.app = app
@@ -168,7 +168,7 @@ class SensorPipeline(LoopbackCase):
         from io import BytesIO
         from uuid import uuid4
         from zipfile import ZipFile
-        import resource_store
+        from data import resource_store
 
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)

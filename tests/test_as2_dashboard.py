@@ -7,7 +7,7 @@ from tests.as2_fixture import LoopbackCase, FakeAS2, webrtc_imports
 
 with webrtc_imports():
     from dashboard import make_server
-    from as2_live import LEASE, LOWSTATE_MAX_AGE, MAX_AGE, LiveControl
+    from control.as2_live import LEASE, LOWSTATE_MAX_AGE, MAX_AGE, LiveControl
 
 
 class DashboardTest(LoopbackCase):
@@ -76,7 +76,7 @@ class DashboardTest(LoopbackCase):
         self.request("/sensors/unknown", expected=404)
         self.request("/rtc", Origin="http://example.org", expected=403)
         self.request("/sensors/slam", {"action":"unknown"}, expected=409)
-        with patch("browser_rtc.network", side_effect=AssertionError("status must not consult Wi-Fi")):
+        with patch("communication.browser_rtc.network", side_effect=AssertionError("status must not consult Wi-Fi")):
             result = self.request("/sensors/slam", {"action":"status"})
             self.assertEqual(result["phase"], "offline")
         self.assertFalse(self.sport.mock_calls)
@@ -356,7 +356,7 @@ class DashboardTest(LoopbackCase):
                     self.assertEqual(status["state"]["sit_phase"], "entering")
                     self.assertNotEqual(status["escape"]["kind"], "exit")
 
-    @patch("as2_live.monotonic")
+    @patch("control.as2_live.monotonic")
     def test_stable_as2_sit_confirms_entry_and_accepts_only_explicit_checked_exit(self, clock):
         clock.return_value = 10
         self.enable()
@@ -394,7 +394,7 @@ class DashboardTest(LoopbackCase):
         self.lease = self.request("/live/enable", {"seat_only": True})["lease"]
         return self.control.snapshot(self.lease)["escape"]
 
-    @patch("as2_live.monotonic")
+    @patch("control.as2_live.monotonic")
     def test_held_sit_rechecks_motion_during_rpc_and_expires_on_gap(self, clock):
         key = self.enable_seated(clock)
         self.sport.GetState.side_effect = lambda: self.seat_frame(44, speed=.2) or (
@@ -408,7 +408,7 @@ class DashboardTest(LoopbackCase):
         self.assertFalse(status["check_sit"])
         self.sport.Sit.assert_not_called()
 
-    @patch("as2_live.monotonic")
+    @patch("control.as2_live.monotonic")
     def test_seated_hold_rejects_conflicting_query_or_stale_imu(self, clock):
         key = self.enable_seated(clock)
         for name, flag, delay in [("NORMAL_WALK", "1", 0), ("SIT", "2", 0), (None, "1", 0), ("SIT", "1", .3)]:
@@ -419,7 +419,7 @@ class DashboardTest(LoopbackCase):
         self.assertTrue(self.control.snapshot(self.lease)["seat_only"])
         self.sport.Sit.assert_not_called()
 
-    @patch("as2_live.monotonic")
+    @patch("control.as2_live.monotonic")
     def test_persistent_busy_sit_does_not_infer_stability_from_invalid_or_moving_samples(self, clock):
         clock.return_value = 10.
         for bad in (dict(speed=.2), dict(spin=.3), dict(spin=0), dict(pitch=0), dict(roll=.4)):
@@ -582,7 +582,7 @@ class DashboardTest(LoopbackCase):
         self.sport.StandDown.assert_called_once_with()
         self.command("stand-down", expected=409)
 
-    @patch("as2_live.monotonic")
+    @patch("control.as2_live.monotonic")
     def test_sport_frame_timeout_boundary(self, clock):
         clock.return_value = 0.0
         self.enable()
@@ -822,7 +822,7 @@ class DashboardTest(LoopbackCase):
         self.jog_forward("start", "newpress123", **headers)
 
 
-    @patch("as2_live.monotonic")
+    @patch("control.as2_live.monotonic")
     def test_long_frame_gap_keeps_polling_owner_but_invalidates_input(self, clock):
         clock.return_value = 10
         self.enable()
@@ -841,7 +841,7 @@ class DashboardTest(LoopbackCase):
         self.command("speed-low", expected=403)
         self.assertFalse(self.sport.mock_calls)
 
-    @patch("as2_live.monotonic")
+    @patch("control.as2_live.monotonic")
     def test_other_tab_cannot_keep_absent_owner_enabled(self, clock):
         clock.return_value = 10
         self.enable()
@@ -1005,11 +1005,11 @@ class DashboardTest(LoopbackCase):
         self.assertTrue(self.stop.StopMove.called)
         self.jog_forward("start", "running123", expected=403)
 
-    @patch("as2_live.service_summary", return_value="ai_sport 运行中")
+    @patch("control.as2_live.service_summary", return_value="ai_sport 运行中")
     def test_attitude_from_http_through_real_sdk_serialization(self, summary):
         self.app.session.close()
         self.conn = FakeAS2()
-        with patch("webrtc_server.VideoClient"), patch("as2_live.SportClient") as diagnostic:
+        with patch("webrtc_server.VideoClient"), patch("control.as2_live.SportClient") as diagnostic:
             diagnostic.return_value.GetState.return_value = (3104, None)
             self.app.session.attach(self.conn)
             self.enable()
@@ -1030,7 +1030,7 @@ class DashboardTest(LoopbackCase):
         with self.assertRaises(InvalidStatus) as denied:
             connect(url, origin="http://example.org", proxy=None)
         self.assertEqual(denied.exception.response.status_code, 403)
-        with patch("browser_rtc.answer", return_value=dict(ip=self.conn.ip, answer={})):
+        with patch("communication.browser_rtc.answer", return_value=dict(ip=self.conn.ip, answer={})):
             with connect(url, origin=self.origin, proxy=None) as ws:
                 ws.send("{}")
                 self.assertEqual(json.loads(ws.recv(2))["ip"], self.conn.ip)

@@ -5,8 +5,8 @@ from pathlib import Path
 from starlette.responses import RedirectResponse
 from runtime_config import DASHBOARD_PORT
 from as2_page import workspace
-from sensors.bags import catalog, data_root
-from resource_store import roots, labels
+from data.bags import catalog, data_root
+from data.resource_store import roots, labels
 
 WEB = Path(__file__).resolve().parent
 UI = WEB / "sensors" / "ui"

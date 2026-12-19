@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script/mapping"))
 from relocalize_walk import solve, cKDTree, level_scan, hypotheses
 from walk_extrinsics import calibrate
 from refine_walk import floor_frame, fuse, transform
-from sensors.local_map import read_reference_map
+from mapping.local_map import read_reference_map
 from walk_grid import votes, classify, FREE, UNKNOWN, OCCUPIED
 
 

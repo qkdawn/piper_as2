@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
-from sensors.segments import split, verify
+from data.segments import split, verify
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)

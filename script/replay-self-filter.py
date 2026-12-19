@@ -17,8 +17,8 @@ from onboard.mapping.nav_sensors import rigid
 
 
 def bag_frames(db, history, footprint, snapshot):
-    from sensors.cloud import point_fields
-    from sensors.schema import ROS, hg
+    from perception.cloud import point_fields
+    from communication.schema import ROS, hg
     topics = {name: (i, kind) for i, name, kind in db.execute('SELECT id,name,type FROM topics')}
     name = '/cloud_registered_body' if '/cloud_registered_body' in topics else '/utlidar/cloud_livox_mid360'
     cloud, kind = topics[name]

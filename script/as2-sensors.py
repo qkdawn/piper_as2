@@ -18,16 +18,18 @@ from typing_extensions import NotRequired, TypedDict
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
 from local_http import LocalServer, json_body
 from runtime_config import SENSOR_PORT, SENSOR_CACHE as CACHE
-from as2_slam import PCD, open_map
-from sensors.console import Center
-from sensors.map_jobs import Maps
-from sensors import activities, patrol_store, scene_maps
-from resource_store import job_list, read_frames
-from sensors.assets import Library
-from sensors.replay import cloud_frame, recording, preview_cloud, CLOUD
+from mapping.as2_slam import PCD, open_map
+from data.console import Center
+from mapping.map_jobs import Maps
+from data import activities
+from navigation import patrol_store
+from mapping import scene_maps
+from data.resource_store import job_list, read_frames
+from data.assets import Library
+from data.replay import cloud_frame, recording, preview_cloud, CLOUD
 from as2_platform import UI, SENSOR_FILES, SENSOR_HEADERS, sensor_index
 import walk
-from slam_events import Standalone
+from mapping.slam_events import Standalone
 
 BINARY = "application/octet-stream"
 

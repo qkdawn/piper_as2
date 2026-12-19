@@ -19,7 +19,7 @@ if sys.argv[1:] != ["--build"]:
         deps.append("py-rattler==0.30.0")
     subprocess.run(["uv", "pip", "install", "--python", python, *deps], check=True)
     subprocess.run([python, __file__, "--build"], check=True)
-    subprocess.run([python, "-c", "from sensors.local_map import pcl; pcl()"], cwd=base / "web", check=True)
+    subprocess.run([python, "-c", "from mapping.local_map import pcl; pcl()"], cwd=base / "web", check=True)
     raise SystemExit()
 
 from pybind11.setup_helpers import Pybind11Extension
@@ -51,6 +51,6 @@ else:
 
     flags = dict(extra_compile_args=pkg("--cflags"), extra_link_args=pkg("--libs"))
 
-extension = Pybind11Extension("_as2pcl", ["web/sensors/pcl.cpp"], cxx_std=17, **flags)
+extension = Pybind11Extension("_as2pcl", ["web/mapping/pcl.cpp"], cxx_std=17, **flags)
 setup(name="as2-pcl", version="1", packages=[], ext_modules=[extension],
       script_args=["build_ext", "--build-temp", ".cache/pcl-build", "--build-lib", ".cache/pcl/python"])

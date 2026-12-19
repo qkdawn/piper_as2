@@ -10,7 +10,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT/"web"))
-from navigation_live import NavigationSession
+from navigation.navigation_live import NavigationSession
 spec = importlib.util.spec_from_file_location("nav_onboard", ROOT/"onboard/navigation/navigation.py")
 nav = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(nav)
@@ -143,7 +143,7 @@ class ManualOwnership(LoopbackCase):
         from time import time
         from unittest.mock import Mock
         from tests.as2_fixture import FakeAS2
-        from as2_live import LiveControl
+        from control.as2_live import LiveControl
         app = self.serve(isolated_dashboard())
         device = FakeAS2(threaded=False)
         control = LiveControl(device, Mock(**{'Move.return_value':0,'Euler.return_value':0}))
@@ -199,7 +199,7 @@ class MapUpload(unittest.TestCase):
         peer=Peer();nav=NavigationSession(peer)
         peer.receive({'data':'AS2NAV '+json.dumps(dict(epoch=peer.epoch))})
         payload=bytes(range(256))*100
-        with patch('navigation_live.map_bundle',return_value=payload):
+        with patch('navigation.navigation_live.map_bundle',return_value=payload):
             nav.action({'op':'load_map','mapId':'a'*32})
             nav.transfer.join(2)
         self.assertFalse(nav.transfer.is_alive())
@@ -227,7 +227,7 @@ class MapUpload(unittest.TestCase):
                     ack=c['id'],error='地图校验失败',available=True,mapId='old',phase='ready'))})
         peer=Reject();nav=NavigationSession(peer)
         peer.receive({'data':'AS2NAV '+json.dumps(dict(epoch=peer.epoch))})
-        with patch('navigation_live.map_bundle',return_value=b'map'):
+        with patch('navigation.navigation_live.map_bundle',return_value=b'map'):
             nav.action({'op':'load_map','mapId':'b'*32})
             nav.transfer.join(2)
         self.assertEqual([c['op'] for c in peer.commands],['map_begin'])
@@ -239,7 +239,7 @@ class MapUpload(unittest.TestCase):
 class MapBundle(unittest.TestCase):
     def test_original_pcd_and_registration_metadata_are_preserved(self):
         from tempfile import TemporaryDirectory
-        from navigation_live import map_bundle
+        from navigation.navigation_live import map_bundle
         with TemporaryDirectory() as temporary:
             folder=Path(temporary)
             original=b"# original native PCD bytes\nDATA binary\n\x00\xff\x13"
@@ -247,7 +247,7 @@ class MapBundle(unittest.TestCase):
             (folder/'info.json').write_text(json.dumps(dict(id='a'*32,mode='onboard',frame='camera_init',height=.42)))
             (folder/'registration.json').write_text(json.dumps(dict(sensorHeight=.42,mapFrame='camera_init')))
             grid=dict(width=2,height=2,resolution=.05,origin=[-1,2],yaw=.2,pixels=[0,127,254,0])
-            with patch('resource_store.find',return_value=folder), patch('walk.read_map',return_value=grid):
+            with patch('data.resource_store.find',return_value=folder), patch('walk.read_map',return_value=grid):
                 bundle=json.loads(map_bundle('a'*32))
             self.assertEqual(base64.b64decode(bundle['cloud']['data']),original)
             self.assertEqual(bundle['cloud']['sha256'],hashlib.sha256(original).hexdigest())
@@ -258,11 +258,11 @@ class MapBundle(unittest.TestCase):
 
     def test_grid_without_native_pcd_is_rejected(self):
         from tempfile import TemporaryDirectory
-        from navigation_live import map_bundle
+        from navigation.navigation_live import map_bundle
         with TemporaryDirectory() as temporary:
             folder=Path(temporary)
             (folder/'info.json').write_text('{}')
             grid=dict(width=1,height=1,resolution=.05,origin=[0,0],pixels=[254])
-            with patch('resource_store.find',return_value=folder), patch('walk.read_map',return_value=grid):
+            with patch('data.resource_store.find',return_value=folder), patch('walk.read_map',return_value=grid):
                 with self.assertRaisesRegex(ValueError,'原始三维 PCD'):
                     map_bundle('b'*32)

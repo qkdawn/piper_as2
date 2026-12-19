@@ -11,14 +11,14 @@ from unittest.mock import patch
 from tests.as2_fixture import webrtc_imports
 
 with webrtc_imports():
-    from lab.mission import MissionRunner
-    from lab.scenes import INDOOR
+    from simulation.lab.mission import MissionRunner
+    from simulation.lab.scenes import INDOOR
 
 
 class SimulationResources(unittest.TestCase):
     def setUp(self):
         root = Path(self.enterContext(TemporaryDirectory())).resolve()
-        self.enterContext(patch("resource_store.roots", return_value=[root]))
+        self.enterContext(patch("data.resource_store.roots", return_value=[root]))
         self.work = root/"arena"
         self.work.mkdir()
         self.cloud = bytes(1200)

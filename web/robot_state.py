@@ -1,5 +1,5 @@
 """Source-explicit read views. No device transport, automatic fallback or command routing."""
-from lab.episodes import latest
+from simulation.lab.episodes import latest
 from math import cos, isfinite, sin, hypot
 
 JOINTS = tuple(f"{leg}_{part}_joint" for leg in ("FR", "FL", "RR", "RL")

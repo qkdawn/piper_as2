@@ -16,7 +16,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
 from as2_config import local_device
-from as2_motion import attitude_degrees, empty_sensor_frame, service_summary
+from control.as2_motion import attitude_degrees, empty_sensor_frame, service_summary
 from as2_webrtc import SportClient
 from as2_webrtc.audio.audio_client import AudioClient
 from unitree_webrtc_sdk import RobotConnection

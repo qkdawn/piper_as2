@@ -12,7 +12,7 @@ from scipy.signal import fftconvolve
 from scipy.spatial import cKDTree
 from refine_walk import Reader, messages, timestamps, scan_layout, CLOUD_TOPIC, cloud_xyz, voxel, register
 from walk import read_map
-from sensors.local_map import level_basis, read_reference_map
+from mapping.local_map import level_basis, read_reference_map
 
 
 def level_scan(points, accel):

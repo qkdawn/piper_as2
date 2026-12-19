@@ -6,9 +6,9 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"web"))
-from sensors.bags import open_recording, messages
-from sensors.schema import ROBOT, decode, ros_name
-from sensors.body_record import BODY_TOPICS
+from data.bags import open_recording, messages
+from communication.schema import ROBOT, decode, ros_name
+from communication.body_record import BODY_TOPICS
 
 
 def inspect(path):

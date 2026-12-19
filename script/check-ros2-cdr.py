@@ -15,8 +15,8 @@ from as2_localization.fixture import DEFAULT
 
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root / "web"))
-from sensors.bags import open_recording, messages
-from sensors.bag_quality import Timeline, CLOUD_TOPIC, IMU_TOPIC
+from data.bags import open_recording, messages
+from data.bag_quality import Timeline, CLOUD_TOPIC, IMU_TOPIC
 
 
 def check(folder):

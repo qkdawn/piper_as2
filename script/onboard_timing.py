@@ -8,7 +8,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
-from sensors.bag_quality import CLOUD_TOPIC, IMU_TOPIC, timing_rows
+from data.bag_quality import CLOUD_TOPIC, IMU_TOPIC, timing_rows
 
 # Match the input limits in onboard/mapping/replay.py.
 STREAMS = {

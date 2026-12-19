@@ -15,7 +15,7 @@ from tests.as2_fixture import LoopbackCase, webrtc_imports
 
 with webrtc_imports():
     from dashboard import make_server
-    import storage_api as api
+    from data import storage_api as api
 
 
 class StorageAPI(LoopbackCase):

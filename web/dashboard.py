@@ -1,8 +1,8 @@
 """AS2 keyboard console. Simulation and live traffic use distinct URL namespaces."""
 import argparse
 import anyio
-from slam_events import receive_events
-from as2_shortcuts import KEYS
+from mapping.slam_events import receive_events
+from control.as2_shortcuts import KEYS
 from as2_platform import SENSORS, SENSOR_FILES, recent_recordings
 import walk
 from as2_snapshots import body_snapshots
@@ -16,12 +16,12 @@ from sensor_worker import SensorWorker
 import os
 from urllib.parse import parse_qs
 
-from as2_control import MOVE_DEFAULTS, MOVE_LIMITS, POSE_PROFILES, Control
-from as2_demo import SimulatedSport, sample_cloud
+from control.as2_control import MOVE_DEFAULTS, MOVE_LIMITS, POSE_PROFILES, Control
+from simulation.as2_demo import SimulatedSport, sample_cloud
 from simulation.manager import Simulation
 import robot_state
 from local_http import CONNECTION_HEADERS, http_error, result, cloud
-from navigation import Console
+from simulation.navigation import Console
 from as2_page import (workspace, CAMERA_PAGE, PAGE_HEADERS, PAGE, POINTCLOUD_PAGE,
                       POINTCLOUD_VIEWER, viewer)
 from starlette.responses import JSONResponse, RedirectResponse, Response
@@ -86,9 +86,9 @@ async def invalid_request(request, exc):
 
 class Dashboard(Console):
     def create_app(self, **options):
-        from control_api import router
+        from control.control_api import router
         from sensor_api import router as sensor_router
-        from storage_api import router as storage_router
+        from data.storage_api import router as storage_router
 
         app = FastAPI(**options, docs_url=None, redoc_url=None, openapi_url=None)
         app.add_exception_handler(RequestValidationError, invalid_request)
@@ -122,8 +122,8 @@ class Dashboard(Console):
             self.cleanup.callback(self.worker.close)
 
     def initialize(self):
-        from as2_live import LiveSession
-        from as2_slam import CaptureGrid
+        from control.as2_live import LiveSession
+        from mapping.as2_slam import CaptureGrid
         from webrtc_server import Session, close_session
 
         super().configure()

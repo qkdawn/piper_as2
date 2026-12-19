@@ -15,9 +15,9 @@ from starlette.routing import Route
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
 from local_http import LocalServer, cloud, loopback
-from as2_camera import CAMERA_FRAME
+from perception.as2_camera import CAMERA_FRAME
 from runtime_config import CAMERA_PORT, CLOUD_PORT, CONTROL_PORT
-from as2_control import ACTIONS, JOGS
+from control.as2_control import ACTIONS, JOGS
 from as2_page import (
     CAMERA_PAGE, PAGE, PAGE_HEADERS, POINTCLOUD_PAGE,
     POINTCLOUD_VIEWER, viewer, workspace,
@@ -37,7 +37,7 @@ CONTROL_POST_ROUTES = {
 }
 
 
-from sensors.cloud import cloud_xyz
+from perception.cloud import cloud_xyz
 
 
 def dds_config(interface, peers):

@@ -8,7 +8,7 @@ import unittest
 
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root / 'web'))
-from manual_cbf import ManualCBF, KitSolver, filter_velocity
+from control.manual_cbf import ManualCBF, KitSolver, filter_velocity
 
 
 class ManualFilterTests(unittest.TestCase):

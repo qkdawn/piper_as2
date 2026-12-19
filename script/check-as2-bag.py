@@ -6,9 +6,9 @@ from pathlib import Path
 from rosbags.rosbag2 import Reader
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
-from sensors.bags import open_recording
-from sensors.schema import ROS
-from sensors.bag_quality import Timeline
+from data.bags import open_recording
+from communication.schema import ROS
+from data.bag_quality import Timeline
 
 
 def check(folder):

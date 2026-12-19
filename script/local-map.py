@@ -9,9 +9,9 @@ import numpy as np
 from rosbags.rosbag2 import Reader
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
-from sensors.cloud import cloud_xyz
-from sensors.lio import CLOUD_TOPIC, aligned_window, inspect, messages, Timeline
-from sensors.local_map import build, encode_map, read_reference_map, voxel
+from perception.cloud import cloud_xyz
+from mapping.lio import CLOUD_TOPIC, aligned_window, inspect, messages, Timeline
+from mapping.local_map import build, encode_map, read_reference_map, voxel
 
 
 def scans(reader, window):

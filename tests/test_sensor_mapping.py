@@ -11,9 +11,9 @@ from tests.as2_fixture import require_dds
 
 require_dds()
 import numpy as np
-from sensors.mapping import Builder, segments, bag_scans
-from sensors.map_jobs import Maps
-from sensors.record import DATA
+from mapping.builder import Builder, segments, bag_scans
+from mapping.map_jobs import Maps
+from data.record import DATA
 
 BAG = "as2-20261201T161000-123456Z"
 UP = [0, 0, 9.81]
@@ -72,7 +72,7 @@ class MapTest(unittest.TestCase):
     def offline(self, count):
         xyz = room()
         scans = [(i*.2, xyz, UP, count, count+1) for i in range(count)]
-        with patch("sensors.map_jobs.bag_scans", return_value=scans):
+        with patch("mapping.map_jobs.bag_scans", return_value=scans):
             job = self.service.action(dict(op="start", mode="offline", dataset=BAG, resolution=.1))
             self.service.thread.join(5)
         return job["id"]
@@ -88,7 +88,7 @@ class MapTest(unittest.TestCase):
                     dict(op="discard", id="other"), dict(op="save", id=key, name=" ")]:
             with self.assertRaises(ValueError):
                 api.action(bad)
-        with patch("sensors.map_jobs.write_map", side_effect=OSError):
+        with patch("mapping.map_jobs.write_map", side_effect=OSError):
             with self.assertRaises(OSError):
                 api.action(dict(op="save", id=key, name="room"))
         self.assertEqual(list(self.folder.iterdir()), [])
@@ -121,7 +121,7 @@ class MapTest(unittest.TestCase):
 
     def test_verified_transfer(self):
         import hashlib
-        from sensors import onboard_capture as upstream
+        from data import onboard_capture as upstream
         key = "record-0123456789ab"
         origin = next(iter(DATA.glob("as2-*/*.db3")), None)
         if not origin:
@@ -189,7 +189,7 @@ class MapTest(unittest.TestCase):
         import base64
         import hashlib
         import json
-        from sensors import onboard_capture as upstream
+        from data import onboard_capture as upstream
         received = threading.Event()
         copying = threading.Event()
         updates = []
@@ -223,7 +223,7 @@ class MapTest(unittest.TestCase):
         self.assertTrue(updates[2]['preview'].startswith('pcl:'))
 
     def test_unsplit_recorder_and_failed_prefetch(self):
-        from sensors import onboard_capture as upstream
+        from data import onboard_capture as upstream
         key = "record-123456789abc"
         self.folder.mkdir()
         def fake(cmd, timeout, output):
@@ -238,18 +238,18 @@ class MapTest(unittest.TestCase):
                 self.assertEqual(list(self.folder.iterdir()), [])
 
     def test_sync_retry_does_not_record_twice(self):
-        from sensors.console import Center
+        from data.console import Center
         api = Maps(Center({}), self.folder)
         scans = [(i*.2,room(),UP,4,4) for i in range(4)]
-        with patch("sensors.onboard_capture.capture",return_value="record-123456789abc") as record, \
-             patch("sensors.onboard_capture.manifest",side_effect=ValueError("断开")), \
-             patch("sensors.map_jobs.bag_scans",return_value=scans):
+        with patch("data.onboard_capture.capture",return_value="record-123456789abc") as record, \
+             patch("data.onboard_capture.manifest",side_effect=ValueError("断开")), \
+             patch("mapping.map_jobs.bag_scans",return_value=scans):
             options = dict(op="start",mode="onboard",seconds=30,resolution=.05)
             task = api.action(options)
             api.thread.join(4)
             self.assertEqual(api.status()["phase"], "error")
             self.assertFalse(api.center.onboard)
-            with patch("sensors.onboard_capture.sync_bag",return_value=(BAG,{})) as sync:
+            with patch("data.onboard_capture.sync_bag",return_value=(BAG,{})) as sync:
                 api.action(dict(options,retry=True,id=task["id"]))
                 api.thread.join(4)
                 self.assertEqual(sync.call_args.args[0], "record-123456789abc")
@@ -258,11 +258,11 @@ class MapTest(unittest.TestCase):
         self.assertEqual(api.status()["phase"],"ready")
 
     def test_record_only_finishes_after_sync_without_consuming_the_bag(self):
-        from sensors.console import Center
+        from data.console import Center
         api = self.service
         api.center = Center({})
-        with patch("sensors.onboard_capture.sync_bag", return_value=(BAG, {})), \
-             patch("sensors.map_jobs.bag_scans") as scans:
+        with patch("data.onboard_capture.sync_bag", return_value=(BAG, {})), \
+             patch("mapping.map_jobs.bag_scans") as scans:
             api.action(dict(op="start", mode="onboard", seconds=15, build=False, resolution=.1))
             api.thread.join(4)
         self.assertEqual(api.status()["phase"], "recorded")
@@ -272,13 +272,13 @@ class MapTest(unittest.TestCase):
         self.assertFalse(self.folder.exists())
 
     def test_timed_onboard_capture(self):
-        from sensors.console import Center
+        from data.console import Center
         api = Maps(Center({}), self.folder)
         with self.assertRaises(ValueError):
             api.action(dict(op="start",mode="onboard",seconds=0,resolution=.05))
         scans = [(i*.2,room(),UP,4,4) for i in range(4)]
-        with patch("sensors.onboard_capture.sync_bag",return_value=(BAG,{})), \
-             patch("sensors.map_jobs.bag_scans",return_value=scans):
+        with patch("data.onboard_capture.sync_bag",return_value=(BAG,{})), \
+             patch("mapping.map_jobs.bag_scans",return_value=scans):
             api.action(dict(op="start",mode="onboard",seconds=30,resolution=.05))
             api.thread.join(4)
         self.assertEqual(api.status()["phase"],"ready")

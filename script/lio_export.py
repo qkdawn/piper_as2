@@ -9,7 +9,7 @@ from scipy.spatial.transform import Rotation
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
-from sensors.local_map import encode_map, level_basis
+from mapping.local_map import encode_map, level_basis
 
 
 def trajectory(data, up):

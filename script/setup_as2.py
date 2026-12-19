@@ -63,7 +63,7 @@ def setup_sdk(python):
     run(
         str(python),
         "-c",
-        "import sys;sys.path.insert(0,'web');import sensors.schema;print('AS2 DDS ready')",
+        "import sys;sys.path.insert(0,'web');import communication.schema;print('AS2 DDS ready')",
     )
 
 

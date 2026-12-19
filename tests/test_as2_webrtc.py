@@ -9,7 +9,7 @@ from tests.as2_fixture import LoopbackCase, webrtc_imports
 with webrtc_imports():
     import webrtc_server as rtc
     import as2_config
-    import browser_rtc
+    from communication import browser_rtc
     from as2_webrtc import lan
 
 

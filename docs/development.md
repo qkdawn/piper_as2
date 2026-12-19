@@ -6,12 +6,12 @@
 
 | 功能 | 页面与服务入口 | 关键实现 |
 | --- | --- | --- |
-| ① 遥操作与反馈 | [驾驶页](../frontend/src/control/Drive.vue) → [输入绑定](../frontend/src/control/useControls.js) → [控制接口](../web/control_api.py) → [实时会话](../web/as2_live.py) | [WebRTC 通信](../web/as2_webrtc/) · [姿态反馈](../web/as2_motion.py) · [手动避障](../web/manual_cbf.py) |
-| ② 雷达与机体过滤 | [点云页](../frontend/src/perception/PointCloud.vue) · [离线光心校正](../web/sensors/jt128.py) | [JT128 数据包](../onboard/perception/nav_jt128.py) · [感知与固定掩码](../onboard/perception/nav_perception.py) · [动态过滤实验](../onboard/perception/nav_self_filter.py) |
-| ③ 建图与定位 | [建图页](../frontend/src/mapping/Mapping.vue) → [建图任务](../web/sensors/map_jobs.py) · [本地建图](../web/sensors/mapping.py) | [uSLAM 建图接口](../onboard/mapping/slam.py) · [FAST-LIO 配置](../onboard/mapping/fastlio.yaml) · [点云地图定位](../onboard/mapping/nav_localization.py) |
-| ④ 自主导航与巡检 | [机载巡检页](../frontend/src/components/LiveNavigation.vue) → [会话协议](../web/navigation_live.py) | [站点与任务进度](../onboard/navigation/navigation.py) · [启动导航栈](../onboard/navigation/nav_stack.py) · [规划、控制和防碰撞配置](../onboard/navigation/navigation.yaml) · [运动请求](../onboard/control/nav_drive.py) |
-| ⑤ 录包、回放与资源 | [数据页](../frontend/src/data/Data.vue) · [传感器服务入口](../script/as2-sensors.py) · [录包](../web/sensors/record.py) · [回放](../web/sensors/replay.py) | [机载回传](../web/sensors/onboard_capture.py) · [资源目录](../web/sensors/assets.py) · [存储位置](../web/resource_store.py) |
-| ⑥ 机器狗仿真 | [导航页](../frontend/src/simulation/Navigation.vue) → [仿真接口](../web/navigation.py) → [会话与进程](../web/lab/mission.py) | [ROS 任务执行](../ros2_ws/src/as2_localization/as2_localization/mission.py) · [四足步态](../web/simulation/locomotion.py) · [AS2 物理模型](../web/simulation/assets.py) |
+| ① 遥操作与反馈 | [驾驶页](../frontend/src/control/Drive.vue) → [输入绑定](../frontend/src/control/useControls.js) → [控制接口](../web/control/control_api.py) → [实时会话](../web/control/as2_live.py) | [WebRTC 通信](../web/as2_webrtc/) · [姿态反馈](../web/control/as2_motion.py) · [手动避障](../web/control/manual_cbf.py) |
+| ② 雷达与机体过滤 | [点云页](../frontend/src/perception/PointCloud.vue) · [离线光心校正](../web/perception/jt128.py) | [JT128 数据包](../onboard/perception/nav_jt128.py) · [感知与固定掩码](../onboard/perception/nav_perception.py) · [动态过滤实验](../onboard/perception/nav_self_filter.py) |
+| ③ 建图与定位 | [建图页](../frontend/src/mapping/Mapping.vue) → [建图任务](../web/mapping/map_jobs.py) · [本地建图](../web/mapping/builder.py) | [uSLAM 建图接口](../onboard/mapping/slam.py) · [FAST-LIO 配置](../onboard/mapping/fastlio.yaml) · [点云地图定位](../onboard/mapping/nav_localization.py) |
+| ④ 自主导航与巡检 | [机载巡检页](../frontend/src/components/LiveNavigation.vue) → [会话协议](../web/navigation/navigation_live.py) | [站点与任务进度](../onboard/navigation/navigation.py) · [启动导航栈](../onboard/navigation/nav_stack.py) · [规划、控制和防碰撞配置](../onboard/navigation/navigation.yaml) · [运动请求](../onboard/control/nav_drive.py) |
+| ⑤ 录包、回放与资源 | [数据页](../frontend/src/data/Data.vue) · [传感器服务入口](../script/as2-sensors.py) · [录包](../web/data/record.py) · [回放](../web/data/replay.py) | [机载回传](../web/data/onboard_capture.py) · [资源目录](../web/data/assets.py) · [存储位置](../web/data/resource_store.py) |
+| ⑥ 机器狗仿真 | [导航页](../frontend/src/simulation/Navigation.vue) → [仿真接口](../web/simulation/navigation.py) → [会话与进程](../web/simulation/lab/mission.py) | [ROS 任务执行](../ros2_ws/src/as2_localization/as2_localization/mission.py) · [四足步态](../web/simulation/locomotion.py) · [AS2 物理模型](../web/simulation/assets.py) |
 
 ### 三处都能选点，改哪一处
 
@@ -38,12 +38,12 @@
 | 要改的行为 | 修改位置与验证边界 |
 | --- | --- |
 | 选点、朝向、循环和恢复 | [草稿](../frontend/src/simulation/useSimulationDraft.js)保存编辑值，按场景重置。点位 ID 留给编辑器，提交时传数值位姿。执行器可能已为自由朝向求解角度，恢复时按 `auto_yaw` 还原。见 [草稿测试](../tests/simulation-draft.test.mjs)。 |
-| 仿真地图和路线 | [会话](../web/lab/mission.py)在锁内校验实例与版本，`manage` 编辑资源，切图仍由 `change_map` 协调进程。[SceneMap](../web/lab/map_archive.py)读取版本和预览、编辑路线。地图保存检查去空白后的名称，改名检查原输入的可打印性。见 [资源测试](../tests/test_sim_resources.py)。 |
+| 仿真地图和路线 | [会话](../web/simulation/lab/mission.py)在锁内校验实例与版本，`manage` 编辑资源，切图仍由 `change_map` 协调进程。[SceneMap](../web/simulation/lab/map_archive.py)读取版本和预览、编辑路线。地图保存检查去空白后的名称，改名检查原输入的可打印性。见 [资源测试](../tests/test_sim_resources.py)。 |
 | 定位到到站 | [地图标识与栅格编码](../ros2_ws/src/as2_localization/as2_localization/lio_map.py) → [配准](../ros2_ws/src/as2_localization/as2_localization/lio_bridge.py) → [任务执行](../ros2_ws/src/as2_localization/as2_localization/mission.py) → [站点判定测试](../tests/sim/test_navigation_stations.py)。评测从 [nav_bench.py](../ros2_ws/nav_bench.py) 启动，按地图、场景、配置摘要和提交版本对齐结果。 |
-| 录包回放、建图与归档 | [分片与完整性](../web/sensors/bags.py)供本地导入和机载回传复用。[回放](../web/sensors/replay.py)和建图各自消费录包。只选录包时跳过地图，全库才关联地图来源。[Library](../web/sensors/assets.py)管占用、取消和清理，[归档格式](../web/sensors/resource_archive.py)管暂存校验与导出。见 [往返测试](../tests/test_resource_library.py)。 |
-| 姿态显示 | [LowStateFeedback](../web/as2_motion.py)在实时会话锁内更新，按连接和数据年龄生成快照。授权、看门狗和停止顺序仍由控制链负责。 |
+| 录包回放、建图与归档 | [分片与完整性](../web/data/bags.py)供本地导入和机载回传复用。[回放](../web/data/replay.py)和建图各自消费录包。只选录包时跳过地图，全库才关联地图来源。[Library](../web/data/assets.py)管占用、取消和清理，[归档格式](../web/data/resource_archive.py)管暂存校验与导出。见 [往返测试](../tests/test_resource_library.py)。 |
+| 姿态显示 | [LowStateFeedback](../web/control/as2_motion.py)在实时会话锁内更新，按连接和数据年龄生成快照。授权、看门狗和停止顺序仍由控制链负责。 |
 
-配置从 [runtime_config.py](../web/runtime_config.py) 查端口与路径默认值。[资源库](../web/resource_store.py)从 `AS2_RESOURCE_HOME` 读取目录数据库，优先使用已配置的活动目录，仍会枚举旧录包目录（可设 `AS2_RECORDINGS`）和 `sensor-maps`。建图入口另读 `AS2_MAPS`。离线测试用临时目录，注意旧数据仍可见。独立相机也安装 `requirements/http.txt`，向其中移动依赖前需核对机载环境。
+配置从 [runtime_config.py](../web/runtime_config.py) 查端口与路径默认值。[资源库](../web/data/resource_store.py)从 `AS2_RESOURCE_HOME` 读取目录数据库，优先使用已配置的活动目录，仍会枚举旧录包目录（可设 `AS2_RECORDINGS`）和 `sensor-maps`。建图入口另读 `AS2_MAPS`。离线测试用临时目录，注意旧数据仍可见。独立相机也安装 `requirements/http.txt`，向其中移动依赖前需核对机载环境。
 
 ## 后续优先级
 
@@ -62,7 +62,7 @@
 
 ### 2. 机载只读诊断 · 9 个独占文件
 
-- 页面 `frontend/src/components/LiveNavigation.vue` → `frontend/src/components/OnboardInspection.vue` → 接口 `web/control_api.py` → 会话 `web/navigation_live.py` → 查询端 `onboard/inspect_nav.py`。
+- 页面 `frontend/src/components/LiveNavigation.vue` → `frontend/src/components/OnboardInspection.vue` → 接口 `web/control/control_api.py` → 会话 `web/navigation/navigation_live.py` → 查询端 `onboard/inspect_nav.py`。
 - 服务文件为 `onboard/as2-inspect.service` 和 `onboard/install-inspect.sh`。离线检查只读代码，不执行安装器。
 - `tests/test_live_navigation.py` 检查查询与任务命令隔离、日志边界。`tests/browser-live-navigation.cjs` 使用模拟响应检查页面。收尾时保留断连、无响应和查询不提交导航任务的证据。服务运行状态未经本轮验证。
 

@@ -141,7 +141,7 @@ class OnboardTests(unittest.TestCase):
 
     def test_preview_notification_wakes_reader_without_extra_status(self):
         from threading import Event, current_thread
-        mod = load('web/as2_slam.py')
+        mod = load('web/mapping/as2_slam.py')
         conn = Mock(is_connected=True)
         heartbeat, received = Event(), Event()
         conn.publish.side_effect = lambda *_: heartbeat.set()
@@ -166,7 +166,7 @@ class OnboardTests(unittest.TestCase):
         import base64
         import hashlib
         board = load_slam()
-        mod = load('web/as2_slam.py')
+        mod = load('web/mapping/as2_slam.py')
         conn = Mock(is_connected=True, source='wifi')
         with patch.object(mod, 'Thread'):
             session = mod.SlamSession(conn, lambda: True)
@@ -229,7 +229,7 @@ class OnboardTests(unittest.TestCase):
             for idx in (0,1):
                 server.command(json.dumps('as2map/read/'+meta['sha']+'/'+str(idx)))
                 server.tick()
-            MapTransfer = load('web/as2_slam.py').MapTransfer
+            MapTransfer = load('web/mapping/as2_slam.py').MapTransfer
             transfer = MapTransfer(meta)
             transfer.receive(sent[1])
             def retry(cmd):
@@ -257,7 +257,7 @@ class OnboardTests(unittest.TestCase):
         raw = (f'FIELDS x y z intensity\nSIZE 4 4 4 4\nTYPE F F F F\nCOUNT 1 1 1 1\n'
                f'WIDTH {points}\nHEIGHT 1\nPOINTS {points}\nDATA binary\n').encode()+bytes(points*16)
         sha = hashlib.sha256(raw).hexdigest()
-        mod = load('web/as2_slam.py')
+        mod = load('web/mapping/as2_slam.py')
         transfer = mod.MapTransfer(dict(sha=sha, size=len(raw), points=points, block=6144))
         def send(command):
             first = int(command.split('/')[-1])
@@ -274,7 +274,7 @@ class OnboardTests(unittest.TestCase):
                 mod.open_map(Path(tmp), key)
 
     def test_wireless_session_reuses_connection_and_requires_fresh_state(self):
-        mod = load('web/as2_slam.py')
+        mod = load('web/mapping/as2_slam.py')
         conn = Mock(is_connected=True, source='wifi')
         with patch.object(mod, "Thread"):
             session = mod.SlamSession(conn, lambda: False)

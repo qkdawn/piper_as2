@@ -6,7 +6,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
-from lab.episodes import training_arrays
+from simulation.lab.episodes import training_arrays
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)

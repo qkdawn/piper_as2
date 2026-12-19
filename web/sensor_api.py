@@ -1,5 +1,5 @@
 """Explicit dashboard routes to the isolated data runtime and the browser-owned Orin session."""
-from slam_events import SlamCommand
+from mapping.slam_events import SlamCommand
 
 import httpx
 from as2_platform import SENSORS
@@ -95,7 +95,7 @@ async def preview(request: Request, data=Depends(capture_data)):
 
 @router.post("/slam")
 def slam(request: Request):
-    from browser_rtc import network
+    from communication.browser_rtc import network
     server = request.app.state.server
     try:
         command = json_body(request, SlamCommand)

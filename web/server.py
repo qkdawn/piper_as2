@@ -14,8 +14,8 @@ from starlette.routing import Route
 from runtime_config import CAMERA_PORT, CONTROL_PORT
 from local_http import LocalServer, json_body, result
 
-from as2_camera import CAMERA_FRAME, Camera, CameraUnavailable
-from as2_control import Control
+from perception.as2_camera import CAMERA_FRAME, Camera, CameraUnavailable
+from control.as2_control import Control
 from as2_page import PAGE, PAGE_HEADERS, workspace
 
 
