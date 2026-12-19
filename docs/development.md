@@ -1,6 +1,29 @@
 # AS2 开发索引
 
-接手时先运行 `git status --short --branch`。先按任务找入口，再检查下方的本机草稿。离线验证从 [verify-offline.py](../script/verify-offline.py) 开始，设备连接和部署另行操作。
+## AS2 机器狗代码地图
+
+按功能找代码，表中同一行的文件可能运行在不同进程。先分清页面操作、电脑端服务和机载程序。
+
+| 功能 | 页面与服务入口 | 关键实现 |
+| --- | --- | --- |
+| ① 遥操作与反馈 | [驾驶页](../frontend/src/pages/Drive.vue) → [输入绑定](../frontend/src/composables/useControls.js) → [控制接口](../web/control_api.py) → [实时会话](../web/as2_live.py) | [WebRTC 通信](../web/as2_webrtc/) · [姿态反馈](../web/as2_motion.py) · [手动避障](../web/manual_cbf.py) |
+| ② 雷达与机体过滤 | [点云页](../frontend/src/pages/PointCloud.vue) · [离线光心校正](../web/sensors/jt128.py) | [JT128 数据包](../onboard/nav_jt128.py) · [感知与固定掩码](../onboard/nav_perception.py) · [动态过滤实验](../onboard/nav_self_filter.py) |
+| ③ 建图与定位 | [建图页](../frontend/src/sensors/Mapping.vue) → [建图任务](../web/sensors/map_jobs.py) · [本地建图](../web/sensors/mapping.py) | [uSLAM 建图接口](../onboard/slam.py) · [FAST-LIO 配置](../onboard/fastlio.yaml) · [点云地图定位](../onboard/nav_localization.py) |
+| ④ 自主导航与巡检 | [机载巡检页](../frontend/src/components/LiveNavigation.vue) → [会话协议](../web/navigation_live.py) | [站点与任务进度](../onboard/navigation.py) · [启动导航栈](../onboard/nav_stack.py) · [规划、控制和防碰撞配置](../onboard/navigation.yaml) · [运动请求](../onboard/nav_drive.py) |
+| ⑤ 录包、回放与资源 | [数据页](../frontend/src/pages/Data.vue) · [传感器服务入口](../script/as2-sensors.py) · [录包](../web/sensors/record.py) · [回放](../web/sensors/replay.py) | [机载回传](../web/sensors/onboard_capture.py) · [资源目录](../web/sensors/assets.py) · [存储位置](../web/resource_store.py) |
+| ⑥ 机器狗仿真 | [导航页](../frontend/src/pages/Navigation.vue) → [仿真接口](../web/navigation.py) → [会话与进程](../web/lab/mission.py) | [ROS 任务执行](../ros2_ws/src/as2_localization/as2_localization/mission.py) · [四足步态](../web/simulation/locomotion.py) · [AS2 物理模型](../web/simulation/assets.py) |
+
+### 三处都能选点，改哪一处
+
+- **机载导航**改站点顺序看 `onboard/navigation.py`。改路径规划看 `navigation.yaml` 的 `planner_server`（Smac Lattice），跟踪看 `controller_server`（MPPI），碰撞监控看 `collision_monitor`。机载独立发布依赖[打包清单](../script/deploy-navigation.py)。
+- **浏览器栅格规划**从 [Walk.vue](../frontend/src/pages/Walk.vue) 进入，用 [planner.js](../frontend/src/services/planner.js) 规划、[patrol.js](../frontend/src/services/patrol.js) 编排巡检。
+- **ROS 仿真导航**从 `Navigation.vue` 进入。编辑看 [useSimulationDraft](../frontend/src/composables/useSimulationDraft.js)，历史回放看 [useSimulationPlayback](../frontend/src/composables/useSimulationPlayback.js)。网页会话和 ROS 执行器各有一个 `mission.py`。
+
+### 机械臂代码边界
+
+只开发机器狗时，可以跳过 [Piper 面板](../frontend/src/components/PiperPanel.vue)、[机械臂模型](../web/simulation/piper_model.py)、[协同搬运](../web/simulation/mobile.py)、[抓取编排](../web/simulation/manipulation.py) 和 [全身 QP](../web/simulation/whole_body.py)。
+
+[物理页](../frontend/src/pages/Physics.vue)、[进程管理](../web/simulation/manager.py) 和 [仿真入口](../web/simulation/worker.py) 是共用代码。`start` 进入 AS2 落体实验，`start_piper` 才进入协同搬运。另一个容易误读的文件是 [onboard/arm.py](../onboard/arm.py)，它负责有线连接断开后的录包触发，属于数据采集。
 
 ## 从任务找代码
 
@@ -9,18 +32,6 @@
 | 雷达为什么把机体当成障碍 | [固定掩码和扫描投影](../onboard/nav_perception.py) → [关节插值与碰撞体](../onboard/nav_self_filter.py) → [回放对照](as2-sensors/self-filter.md) | 固定掩码和站姿配置见 `b4f0f23`，动态过滤见 `da7382c`。动态过滤需显式打包。现有历史点云缺同步关节，无法据此确认行走误删率。 |
 | 机器人为什么停车 | [自动导航与手动遥控](navigation-architecture.md#自动导航与手动遥控) → [源配置](../onboard/navigation.yaml) | `f3e4098` 区分自动 MPPI 与手动 CBF。先核对实际发布包的 YAML 和摘要，站姿覆盖、仓库默认值和仿真配置可能不同。 |
 | 算法改动有没有收益 | [离线对照方案](navigation-bench.md#离线对照方案) → [用例与判定](../ros2_ws/nav_bench.py) | 先看批次是否完整，再分场景比较。当前没有针对本版本的新批量仿真结论。 |
-
-## 跨目录阅读顺序
-
-从产生数据或命令的位置往下追。表中箭头表示排查顺序，跨进程处需分别看发送和接收两端。
-
-| 任务 | 入口与职责 | 容易混淆的地方 |
-| --- | --- | --- |
-| 工作台与遥操作 | [页面路由](../frontend/src/App.vue) → [输入绑定](../frontend/src/composables/useControls.js) → [主站接口](../web/control_api.py) → [实时控制](../web/as2_live.py) | 页面显示的授权状态、服务端租约、设备反馈分别核对。停止、失联和并发控制保留在原有锁与时序内。 |
-| 数据与地图 | [传感器入口](../script/as2-sensors.py) → [录包](../web/sensors/record.py)、[建图任务](../web/sensors/map_jobs.py)、[资源库](../web/sensors/assets.py) → [存储](../web/resource_store.py) | `script/` 也有正式服务入口。原始录包、地图版本、可重建缓存的存储语义不同，不能统一删除。 |
-| 仿真导航 | [导航页](../frontend/src/pages/Navigation.vue) → [仿真接口](../web/navigation.py) → [进程与会话](../web/lab/mission.py) → [ROS 任务执行](../ros2_ws/src/as2_localization/as2_localization/mission.py) | 两个 mission 文件分属不同进程。只读实录回放走 [useSimulationPlayback](../frontend/src/composables/useSimulationPlayback.js)，排查拖动、计时、地图失效时从这里开始。 |
-| 机载巡检 | [巡检页](../frontend/src/components/LiveNavigation.vue) → [会话协议](../web/navigation_live.py) → [机载任务](../onboard/navigation.py) → [导航栈](../onboard/nav_stack.py) | 与仿真入口同名相近。改共享几何时核对 [打包清单](../script/deploy-navigation.py)，机载独立目录不能依赖仓库导入路径。 |
-| 开发与验证 | [安装入口](../script/setup_as2.py) → [依赖分组](../requirements/) → [测试分组](testing.md) → [离线评测](navigation-bench.md) | `tests/` 同时包含 Python、Node 和浏览器用例。主站、DDS、仿真环境分别运行，单套解释器的结果不覆盖全部。长期设计依据见 [ADR](adr/)。 |
 
 ## 修改前先找状态的所有者
 
