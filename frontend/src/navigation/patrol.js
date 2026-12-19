@@ -1,4 +1,3 @@
-export const maxGoals = 16
 export const maxLoops = 8
 export const actions = {arrive:'仅到达', wait:'停留 5 秒', snapshot:'地图快照'}
 

@@ -102,6 +102,21 @@ from tests.as2_fixture import LoopbackCase, isolated_dashboard
 
 
 class HttpNavigation(LoopbackCase):
+    def test_long_route_reaches_executor_over_http(self):
+        app = self.serve(isolated_dashboard())
+        conn = Connection()
+        client = NavigationSession(conn)
+        transport = Transport()
+        conn.adapter = nav.Patrol(transport, lambda text:conn.callback({'data':text}), lambda:'map-one')
+        app.session.navigation_action = client.action
+        self.request('/api/navigation/state')
+        route = [[i / 10, 2., None] for i in range(32)]
+        reply = self.request('/api/navigation/control', dict(op='start', mapId='map-one', waypoints=route))
+        self.assertEqual(reply['waypoints'], route)
+        for _ in route:
+            transport.finish('')
+        self.assertEqual(transport.goals, route)
+
     def test_http_loop_count_reaches_executor(self):
         app = self.serve(isolated_dashboard())
         conn = Connection()

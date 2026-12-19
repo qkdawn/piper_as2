@@ -1,6 +1,6 @@
 <script setup>
 import {computed,inject,ref,shallowRef,watch} from 'vue'
-import {maxGoals,maxLoops} from './patrol.js'
+import {maxLoops} from './patrol.js'
 import {bindingKey, loadPatrols, savePatrol} from './patrolStore.js'
 
 const props=defineProps({
@@ -33,7 +33,7 @@ function reusable(p){
   const saved=byId.value.get(p?.pointId)
   return same(saved,p)?saved:points.value.find(a=>same(a,p))
 }
-const valid=computed(()=>props.points.length>=2&&props.points.length<=maxGoals&&props.points.every(complete))
+const valid=computed(()=>props.points.length>=2&&props.points.every(complete))
 const action=p=>props.onboard?p.action||'arrive':'dwell'
 const currentPoint=computed(()=>reusable(selected.value))
 const canUpdate=computed(()=>form.value==='route'?existing.value:byId.value.get(pointId.value))
@@ -76,7 +76,6 @@ function choosePoint(id,append=false){
   let at=props.patrol&&append?list.length:Math.max(0,index.value)
   const vacant=list.findIndex(place=>!complete(place))
   if(append&&vacant>=0)at=vacant
-  if(at>=maxGoals)return note(`每条路线最多 ${maxGoals} 站。`,true)
   pointId.value=p.id
   list[at]={...p,pointId:p.id,action:action(list[at]||{})}
   update(props.patrol,list,loops.value,at)

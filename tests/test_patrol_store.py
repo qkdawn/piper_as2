@@ -50,6 +50,19 @@ class PatrolStoreTests(unittest.TestCase):
         apply(op="restore", revision=3, rows=[route, point])
         self.assertEqual(store.read()["routes"], plan["routes"])
 
+    def test_long_route_and_visits_round_trip(self):
+        stops = [dict(pointId=self.key, action="arrive") for _ in range(24)]
+        apply(op="route", revision=1, item=dict(self.route, stops=stops, loops=6))
+        self.assertEqual(store.read()["routes"][0]["stops"], stops)
+        visits = [dict(station=i+1, loop=lap, goal=(1., 2.), actual=(1., 2.),
+                       distance=0., reason="test") for lap in range(1, 7) for i in range(len(stops))]
+        result = apply(op="result", item=dict(name="Run", binding=grid, environment="sim",
+                       status="completed", total=len(visits), completed=len(visits), nearby=visits, track=[]))
+        detail = store.read(result["id"])
+        self.assertEqual(detail["completed"], 144)
+        self.assertEqual(len(detail["nearby"]), 144)
+        self.assertEqual(detail["nearby"][-1]["station"], 24)
+
     def test_run_series_are_optional_and_do_not_change_plan_revision(self):
         series = dict(track=[(0., 1.), (1., 1.)], plan=[], commands=[],
                       telemetry=[(0., 0., None, 0), (1., 0., None, 0)])

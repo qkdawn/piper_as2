@@ -59,7 +59,7 @@ class Station(Point):
 
 
 class Patrol(BaseModel, strict=True):
-    waypoints: list[Station] = Field(min_length=2, max_length=16)
+    waypoints: list[Station] = Field(min_length=2)
     loops: int = Field(default=1, ge=1, le=8)
 
 
@@ -414,7 +414,7 @@ class MissionRunner:
                 default = "导航参数无效" if issue["type"] == "missing" else "参数超出范围"
                 if issue["loc"][0] == "waypoints":
                     if len(issue["loc"]) == 1:
-                        return 409, {"error": "请选择 2 至 16 个巡检点"}
+                        return 409, {"error": "请至少选择 2 个巡检点"}
                     return 409, {"error": f"第 {issue['loc'][1] + 1} 个巡检点的坐标或朝向无效"}
                 return 409, {"error": message.get(issue["loc"][0], default)}
             except (ValueError, TypeError, KeyError, OverflowError) as exc:

@@ -40,6 +40,14 @@ class SimulationResources(unittest.TestCase):
         self.key = self.runner.snapshot()["mapId"]
         self.folder = root/"scene-maps"/"arena"/self.key
 
+    def test_long_patrol_keeps_every_station(self):
+        from simulation.lab.mission import Patrol
+        stations = [dict(x=i, y=0, yaw=None) for i in range(24)]
+        patrol = Patrol.model_validate(dict(waypoints=stations))
+        self.assertEqual([p.pose() for p in patrol.waypoints], [[i, 0, None] for i in range(24)])
+        with self.assertRaises(ValueError):
+            Patrol.model_validate(dict(waypoints=stations[:1]))
+
     def test_profile_is_selected_by_server(self):
         with patch.dict("os.environ", AS2_NAV_PROFILE="onboard"):
             runner = MissionRunner(self.work)

@@ -23,6 +23,13 @@ run({port:process.argv[2],allow:m=>m==='GET'},async(page,base)=>{
  assert.deepEqual(await rows.allTextContents(),initial.slice(0,1))
  await page.locator('#patrolClear').click()
  assert.equal(await rows.count(),0)
+ const map=await page.locator('#view #map').boundingBox()
+ for(let i=0;i<24;i++){
+   await page.mouse.click(map.x+map.width/2+(i%6-3)*40,map.y+map.height/2+(Math.floor(i/6)-2)*40)
+ }
+ assert.equal(await rows.count(),24)
+ assert.ok(await page.locator('#nameRoute').isEnabled())
+ await page.locator('#patrolClear').click()
  state={...state,revision:2,frame:2,phase:'running',goal:[1,2,0],waypoints:[[0,.85,.3],[0,1.65,0]],completed:3,loops:3,loop:2,waypoint_index:1,auto_yaw:[true,false]}
  await page.getByText('执行端路线 · 已完成 3 / 6 站',{exact:true}).waitFor()
  assert.match(await page.locator('.routeExecution [aria-current=step]').innerText(),/1.65/)

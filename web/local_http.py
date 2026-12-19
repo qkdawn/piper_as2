@@ -65,7 +65,9 @@ def body_limit(path):
         return 1024**2
     if path in ("/rtc", "/sensors/rtc"):
         return 524288
-    if path == "/api/control" or path.startswith("/live/api/shortcut/"):
+    if path in ("/api/control", "/api/navigation/control"):
+        return 1024**2
+    if path.startswith("/live/api/shortcut/"):
         return 2048
     if path.startswith("/sensors/") or path in ("/start", "/stop", "/select", "/record", "/finish", "/maps/action", "/slam"):
         return 1024

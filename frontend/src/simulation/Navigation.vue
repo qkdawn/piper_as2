@@ -6,7 +6,7 @@ import MapViewTools from '../mapping/MapViewTools.vue'
 import NavigationPanel from '../navigation/NavigationPanel.vue'
 import PatrolStops from '../navigation/PatrolStops.vue'
 import NavigationExecution from '../navigation/NavigationExecution.js'
-import {maxGoals,routeProgress} from '../navigation/patrol.js'
+import {routeProgress} from '../navigation/patrol.js'
 import {missionHistory} from '../navigation/missionHistory.js'
 import {simulationActivity} from '../data/activities.js'
 import {saveResult} from '../navigation/patrolStore.js'
@@ -160,7 +160,7 @@ async function manageRoute(op){
 async function repeatRoute(){
   if(planner.value==='Nav2'){
     const keys=taught.value.keys
-    const points=keys.filter((k,i)=>i&& (k[4]!=null||i===keys.length-1||i%Math.ceil(keys.length/14)===0))
+    const points=keys.slice(1)
     if(backHome.value)points.push(keys[0])
     edit.patrol=points.length>1
     edit.loops=repeatLoops.value
@@ -642,7 +642,6 @@ function setPatrol(enabled){
 }
 function editStops(points){
   if(goalLocked.value)return
-  if(points.length>maxGoals){fail('一次巡检最多添加 '+maxGoals+' 站');return}
   setPatrol(true)
   edit.stops=points
 }
@@ -1047,7 +1046,7 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
                 <span class="stopYaw" :data-auto="point[2]===null" :title="point[2]===null?'自动选择到站朝向':'手动指定朝向'">{{stops[i][2]===null?'自动':deg(stops[i][2])+'°'}}</span>
               </template>
               <template #empty>
-                <div class="patrolEmpty" title="默认自动选择朝向，拖动可指定朝向">{{space?'切换至二维地图添加站点':'在地图上选择 2–'+maxGoals+' 个站点'}}</div>
+                <div class="patrolEmpty" title="默认自动选择朝向，拖动可指定朝向">{{space?'切换至二维地图添加站点':'在地图上选择至少 2 个站点'}}</div>
               </template>
             </PatrolStops>
             <div v-else class="fields"><label>目标点<select id="goal" :disabled="goalLocked||ui.scene.missing" :value="edit.preset" @change="chooseGoal">

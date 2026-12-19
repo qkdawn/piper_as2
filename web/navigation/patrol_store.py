@@ -52,22 +52,19 @@ class Stop(Model):
     action: Literal["arrive", "wait", "snapshot", "dwell"]
 
 
-# Limits of saved editor assets, independent of the onboard patrol protocol.
-MAX_STATIONS = 16
 MAX_LOOPS = 8
-MAX_VISITS = MAX_STATIONS * MAX_LOOPS
 
 
 class Route(Model):
     name: Name
     id: Key | None = None
     binding: Binding
-    stops: list[Stop] = Field(min_length=2, max_length=MAX_STATIONS)
+    stops: list[Stop] = Field(min_length=2)
     loops: int = Field(ge=1, le=MAX_LOOPS)
 
 
 class NearbyStop(Model):
-    station: int = Field(ge=1, le=MAX_STATIONS)
+    station: int = Field(ge=1)
     loop: int = Field(ge=1, le=MAX_LOOPS)
     goal: tuple[Coord, Coord]
     actual: tuple[Coord, Coord]
@@ -76,14 +73,14 @@ class NearbyStop(Model):
 
 
 class Result(Model):
-    nearby: list[NearbyStop] | None = Field(default=None, max_length=MAX_VISITS)
+    nearby: list[NearbyStop] | None = None
     name: Name
     binding: Binding
     routeId: Key | None = None
     status: Literal["arrived", "cancelled", "blocked", "failed", "paused", "completed", "interrupted"]
     environment: Literal["real", "sim"]
-    completed: int = Field(ge=0, le=MAX_VISITS)
-    total: int = Field(ge=1, le=MAX_VISITS)
+    completed: int = Field(ge=0)
+    total: int = Field(ge=1)
     started: int | None = Field(default=None, ge=0, le=10**15)
     duration: Magnitude | None = None
     message: str = Field(default="", max_length=500)
