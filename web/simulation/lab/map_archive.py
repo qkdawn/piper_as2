@@ -10,7 +10,7 @@ import tempfile
 from pathlib import Path
 
 from data import resource_store
-import walk
+from mapping import grid_io
 from runtime_config import ROOT
 
 WORK = ROOT / ".cache/ros-lab/lyrical/runtime"
@@ -130,7 +130,7 @@ class SceneMap:
     def preview(self):
         """Use only the persisted grid, never a historical robot pose as current localization."""
         g = self.grid
-        # walk and the ROS occupancy stream both store rows south to north.
+        # Saved grids and the ROS occupancy stream both store rows south to north.
         cells = bytes(g["pixels"]).translate(bytes.maketrans(bytes([0, 127, 254]), bytes([100, 255, 0])))
         return dict(w=g["width"], h=g["height"], x=g["origin"][0], y=g["origin"][1],
                     res=g["resolution"], cells=base64.b64encode(cells).decode("ascii"))
@@ -141,7 +141,7 @@ def read_version(folder, scene, meta=None, *, pixels=False):
     digest = version({"id": scene["id"]}, survey)
     if not digest or (meta is not None and folder.name != digest):
         raise ValueError("地图版本与记录不匹配")
-    grid = walk.read_map(folder, preview=True, scene=True, include_pixels=pixels)
+    grid = grid_io.read_map(folder, preview=True, scene=True, include_pixels=pixels)
     if grid["version"] != survey["id"]:
         raise ValueError("地图文件已变化")
     archived_copy = meta is not None

@@ -247,7 +247,7 @@ class MapBundle(unittest.TestCase):
             (folder/'info.json').write_text(json.dumps(dict(id='a'*32,mode='onboard',frame='camera_init',height=.42)))
             (folder/'registration.json').write_text(json.dumps(dict(sensorHeight=.42,mapFrame='camera_init')))
             grid=dict(width=2,height=2,resolution=.05,origin=[-1,2],yaw=.2,pixels=[0,127,254,0])
-            with patch('data.resource_store.find',return_value=folder), patch('walk.read_map',return_value=grid):
+            with patch('data.resource_store.find',return_value=folder), patch('mapping.grid_io.read_map',return_value=grid):
                 bundle=json.loads(map_bundle('a'*32))
             self.assertEqual(base64.b64decode(bundle['cloud']['data']),original)
             self.assertEqual(bundle['cloud']['sha256'],hashlib.sha256(original).hexdigest())
@@ -263,6 +263,6 @@ class MapBundle(unittest.TestCase):
             folder=Path(temporary)
             (folder/'info.json').write_text('{}')
             grid=dict(width=1,height=1,resolution=.05,origin=[0,0],pixels=[254])
-            with patch('data.resource_store.find',return_value=folder), patch('walk.read_map',return_value=grid):
+            with patch('data.resource_store.find',return_value=folder), patch('mapping.grid_io.read_map',return_value=grid):
                 with self.assertRaisesRegex(ValueError,'原始三维 PCD'):
                     map_bundle('b'*32)

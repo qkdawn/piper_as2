@@ -11,7 +11,7 @@ from scipy.optimize import minimize
 from scipy.signal import fftconvolve
 from scipy.spatial import cKDTree
 from refine_walk import Reader, messages, timestamps, scan_layout, CLOUD_TOPIC, cloud_xyz, voxel, register
-from walk import read_map
+from mapping.grid_io import read_map
 from mapping.local_map import level_basis, read_reference_map
 
 

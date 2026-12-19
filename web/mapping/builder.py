@@ -6,7 +6,7 @@ import re
 
 import numpy as np
 
-from walk.grid import vote, classify, counts
+from mapping.grid import vote, classify, counts
 from data.bag_quality import header_time
 from perception.cloud import cloud_values
 from .local_map import transform, icp, voxel, pcl, level_basis

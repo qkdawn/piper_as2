@@ -23,12 +23,13 @@ from data.console import Center
 from mapping.map_jobs import Maps
 from data import activities
 from navigation import patrol_store
-from mapping import scene_maps
-from data.resource_store import job_list, read_frames
+from simulation import scene_maps
+from data.resource_store import job_list
+from simulation.recordings import read_frames
 from data.assets import Library
 from data.replay import cloud_frame, recording, preview_cloud, CLOUD
 from as2_platform import UI, SENSOR_FILES, SENSOR_HEADERS, sensor_index
-import walk
+from navigation import walk
 from mapping.slam_events import Standalone
 
 BINARY = "application/octet-stream"

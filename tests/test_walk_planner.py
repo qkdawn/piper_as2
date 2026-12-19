@@ -5,7 +5,8 @@ from unittest.mock import patch
 from tests.as2_fixture import LoopbackCase
 import json
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
-import walk
+from mapping import grid_io
+from navigation import walk
 
 
 class OfflineMapTest(LoopbackCase):
@@ -22,7 +23,7 @@ class OfflineMapTest(LoopbackCase):
             "negate: 0\noccupied_thresh: 0.65\nfree_thresh: 0.25\n")
 
     def test_coordinates(self):
-        self.assertEqual(walk.read_map(self.root)["pixels"], [254, 254, 0, 127])
+        self.assertEqual(grid_io.read_map(self.root)["pixels"], [254, 254, 0, 127])
 
     def test_walk_grid_against_nav2_layout(self):
         from types import SimpleNamespace as Value
@@ -38,26 +39,26 @@ class OfflineMapTest(LoopbackCase):
     def test_truncated(self):
         (self.root / "map.pgm").write_bytes(b"P5\n2 2\n255\n")
         with self.assertRaises(ValueError):
-            walk.read_map(self.root)
+            grid_io.read_map(self.root)
 
     def test_unknown_transform(self):
         f = self.root / "map.yaml"
         f.write_text(f.read_text().replace("[-1,0,0]", "[-1,0,1]"))
         with self.assertRaises(ValueError):
-            walk.read_map(self.root)
+            grid_io.read_map(self.root)
 
     def test_planner_entries_and_map_response(self):
         from local_http import LocalServer
 
         self.serve(LocalServer(0, walk.routes() + walk.routes("/sensors"), assets=True))
         html = (walk.DIST / "walk.html").read_bytes()
-        grid = walk.page_data(self.root)
+        grid = grid_io.reference_grid(self.root)
         for base in ("/walk", "/sensors/walk"):
             for name in ("", "/", "/index.html"):
                 self.assertEqual(self.request(base + name), html)
-            with patch.object(walk, "page_data", return_value=grid):
+            with patch.object(walk, "reference_grid", return_value=grid):
                 self.assertEqual(self.request(base + "/data.json"), grid)
-            with patch.object(walk, "page_data", side_effect=ValueError):
+            with patch.object(walk, "reference_grid", side_effect=ValueError):
                 self.assertIsNone(self.request(base + "/data.json", expected=422))
         for name in ("style.css", "data.js", "planner.js", "ui.js", "../dashboard.py"):
             self.request("/walk/" + name, expected=404)
@@ -81,7 +82,7 @@ class OfflineMapTest(LoopbackCase):
 
     def test_export_is_self_contained(self):
         target = self.root / "planner.html"
-        data = walk.page_data(self.root)
+        data = grid_io.reference_grid(self.root)
         walk.export(target, self.root)
         html = target.read_text(encoding="utf8")
         self.assertNotRegex(html, r"<script[^>]+src=|<link[^>]+href=")
@@ -92,14 +93,14 @@ class OfflineMapTest(LoopbackCase):
         import hashlib
         raw = b"reference"
         (self.root/"map.ply").write_bytes(raw)
-        data = dict(grid=walk.read_map(self.root)["version"], reference=hashlib.sha256(raw).hexdigest(),
+        data = dict(grid=grid_io.read_map(self.root)["version"], reference=hashlib.sha256(raw).hexdigest(),
                     matches=[{}]*12, offline_only=True, xy=[0, 0], prior=[0, 0],
                     yaw=0, rmse=.025, radius=.03)
         report = self.root/"relocalization.json"
         report.write_text(json.dumps(data))
-        self.assertIn("replay", walk.page_data(self.root))
+        self.assertIn("replay", grid_io.reference_grid(self.root))
         for key in ("grid", "reference"):
             report.write_text(json.dumps({**data, key: "other"}))
-            self.assertNotIn("replay", walk.page_data(self.root))
+            self.assertNotIn("replay", grid_io.reference_grid(self.root))
         report.write_text(json.dumps({**data, "matches": []}))
-        self.assertNotIn("replay", walk.page_data(self.root))
+        self.assertNotIn("replay", grid_io.reference_grid(self.root))

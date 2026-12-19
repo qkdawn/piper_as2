@@ -12,7 +12,8 @@ from typing import Literal
 
 from as2_page import PAGE_HEADERS
 from local_http import LocalServer, json_body, loopback, result
-from data.resource_store import job_list, roots, write_frames
+from data.resource_store import job_list, roots
+from simulation.recordings import write_frames
 from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route
 

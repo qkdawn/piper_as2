@@ -4,7 +4,7 @@ import anyio
 from mapping.slam_events import receive_events
 from control.as2_shortcuts import KEYS
 from as2_platform import SENSORS, SENSOR_FILES, recent_recordings
-import walk
+from navigation import walk
 from as2_snapshots import body_snapshots
 from ipaddress import IPv4Address
 from contextlib import asynccontextmanager

@@ -5,7 +5,8 @@ import zlib
 
 import numpy as np
 
-from data.resource_store import SCAN_BEAMS as BEAMS, find, scan_issue, sim_db
+from data.resource_store import find
+from simulation.recordings import SCAN_BEAMS as BEAMS, scan_issue, sim_db
 from .builder import Builder
 
 ANGLES = np.arange(BEAMS) * (2 * math.pi / BEAMS) - math.pi

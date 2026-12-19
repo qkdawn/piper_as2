@@ -11,8 +11,8 @@ from uuid import uuid4
 from zipfile import ZipFile, ZIP_DEFLATED
 
 import numpy as np
-from walk.grid import save_grid
-import walk
+from mapping.grid import save_grid
+from mapping import grid_io
 from runtime_config import ROOT, MAPS
 from mapping.as2_slam import PCD, RECORD, open_map
 from file_digest import sha256
@@ -56,7 +56,7 @@ def map_reason(folder, info):
     if info.get("hasGrid") is False:
         return plan_reason(None)
     try:
-        return plan_reason(walk.read_map(folder, preview=True, include_pixels=False))
+        return plan_reason(grid_io.read_map(folder, preview=True, include_pixels=False))
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return "导航栅格不可读"
 
@@ -96,7 +96,7 @@ def verify_recording(dataset, job):
 def map_files(folder):
     names = [name for name in ("grid.json", "info.json", "poses.json", "registration.json") if (folder/name).is_file()]
     if any(p.suffix.lower() in (".yaml", ".yml") for p in folder.iterdir()):
-        names.extend(p.name for p in walk.grid_sources(folder))
+        names.extend(p.name for p in grid_io.grid_sources(folder))
     cloud = cloud_file(folder)
     if cloud:
         names.append(cloud.name)
@@ -107,7 +107,7 @@ def write_map(folder, info, grid, xyz, poses):
     meta = grid.copy()
     pixels = np.asarray(meta.pop("pixels"), dtype=np.uint8).reshape(meta["height"], meta["width"])
     save_grid(folder, pixels, meta["resolution"], meta["origin"])
-    digest = walk.read_map(folder, max_cells=Builder.size**2, include_pixels=False)["version"]
+    digest = grid_io.read_map(folder, max_cells=Builder.size**2, include_pixels=False)["version"]
     info.update(frame="map", version=digest)
     (folder/"map.ply").write_bytes(encode_map(xyz))
     for filename, obj in (("grid.json", meta), ("info.json", info), ("poses.json", poses)):
@@ -129,7 +129,7 @@ class Maps:
 
     def directory(self, key, deleted=False):
         if key == "walk":
-            return walk.MAP
+            return grid_io.MAP
         if not isinstance(key, str) or not re.fullmatch("[a-f0-9]{32}", key):
             raise ValueError("地图编号无效")
         path = find("maps",key,deleted) if self.managed else self.folder/key
@@ -155,8 +155,8 @@ class Maps:
                     yield path, info
             except (OSError, ValueError, KeyError):
                 continue
-        if any(walk.MAP.glob("*.y*ml")):
-            yield walk.MAP, dict(id="walk", name="真实栅格地图", mode="reference")
+        if any(grid_io.MAP.glob("*.y*ml")):
+            yield grid_io.MAP, dict(id="walk", name="真实栅格地图", mode="reference")
 
     def catalog(self, deleted=False):
         names = labels() if self.managed or any(self.folder.glob("pcd-*.pcd")) else {}
@@ -186,8 +186,8 @@ class Maps:
                 return self.preview
         folder = self.directory(key)
         if key == "walk":
-            return walk.page_data(folder)
-        data = walk.read_map(folder, preview=True)
+            return grid_io.reference_grid(folder)
+        data = grid_io.read_map(folder, preview=True)
         poses = folder/"poses.json"
         data["track"] = self.track(json.loads(poses.read_bytes())) if poses.exists() and not data["yaw"] else []
         return data

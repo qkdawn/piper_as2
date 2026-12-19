@@ -156,7 +156,7 @@ def map_bundle(key):
     """Resolve only the server catalog. Browser pixels and paths are never trusted."""
     import re
     from data.resource_store import find
-    import walk
+    from mapping import grid_io
     if not isinstance(key, str) or not re.fullmatch(r"[a-f0-9]{32}", key):
         raise ValueError("请选择已保存的真实导航栅格")
     folder = find("maps", key)
@@ -165,7 +165,7 @@ def map_bundle(key):
     info = json.loads((folder/"info.json").read_bytes())
     if str(info.get("source", "")).startswith("sim-") or info.get("simulation"):
         raise ValueError("仿真地图不能加载到真机")
-    grid = walk.read_map(folder, preview=True)
+    grid = grid_io.read_map(folder, preview=True)
     data = dict(width=grid["width"], height=grid["height"], resolution=grid["resolution"],
                 origin=[*grid["origin"], grid.get("yaw", 0)],
                 pixels=base64.b64encode(bytes(grid["pixels"])).decode())

@@ -1,14 +1,11 @@
-"""Read-only offline planner assets. Never accept a client-supplied file path."""
+"""Read local occupancy grids, their source files and optional reference matches."""
 import hashlib
 import json
 from pathlib import Path
 
 from file_digest import sha256
-from runtime_config import DIST
 
-
-ROOT = Path(__file__).resolve().parent
-MAP = ROOT.parents[1] / ".cache/as2-nav-walk"
+MAP = Path(__file__).resolve().parents[2] / ".cache/as2-nav-walk"
 
 
 def _grid_source(folder, *, scene=False):
@@ -87,7 +84,7 @@ def read_map(folder=MAP, *, max_cells=None, preview=False, scene=False, include_
     return result
 
 
-def page_data(folder=MAP):
+def reference_grid(folder=MAP):
     grid = read_map(folder)
     try:
         report = json.loads((folder/"relocalization.json").read_bytes())
@@ -106,33 +103,3 @@ def page_data(folder=MAP):
     except (OSError, ValueError, TypeError, KeyError):
         pass
     return grid
-
-
-def data(request):
-    from starlette.responses import JSONResponse
-
-    try:
-        return JSONResponse(page_data())
-    except (OSError, ValueError, KeyError, TypeError):
-        return JSONResponse(None, 422)
-
-
-def routes(prefix=""):
-    from starlette.responses import FileResponse
-    from starlette.routing import Route
-
-    def page(request):
-        return FileResponse(DIST / "walk.html", media_type="text/html")
-
-    base = prefix + "/walk"
-    return [*(Route(base + suffix, page) for suffix in ("", "/", "/index.html")), Route(base + "/data.json", data)]
-
-
-def export(target, folder=MAP):
-    """Embed only validated map data in the self-contained Vite artifact."""
-    html = (DIST / "export/walk.html").read_bytes()
-    data = json.dumps(page_data(folder), allow_nan=False).replace("<", "\\u003c").encode()
-    slot = b'id="grid">null</script>'
-    if html.count(slot) != 1:
-        raise ValueError("Invalid walk export template")
-    target.write_bytes(html.replace(slot, b'id="grid">' + data + b"</script>"))

@@ -11,9 +11,10 @@ from uuid import uuid4
 from zipfile import ZipFile
 import zlib
 
-import walk
+from mapping import grid_io
 from mapping.as2_slam import PCD, open_map
-from data.resource_store import child, dump, SIM_MODES, sim_db, store_frames
+from data.resource_store import child, dump
+from simulation.recordings import SIM_MODES, sim_db, store_frames
 from .bags import bag_files, recording_id, transfer_receipt, validate_bag
 from perception.cloud import point_fields
 from mapping.local_map import cloud_file, read_cloud, encode_cloud
@@ -67,7 +68,7 @@ def import_map(stage, title, names):
     if grid:
         if sum(ext in (".pgm", ".png") for ext in suffixes) != 1:
             raise ValueError("请为每份地图选择一张原图")
-        data = walk.read_map(stage, preview=True, include_pixels=False)
+        data = grid_io.read_map(stage, preview=True, include_pixels=False)
         info["resolution"] = data["resolution"]
         (stage / "grid.json").write_bytes(dump(data))
     (stage / "info.json").write_bytes(dump(info))
@@ -225,7 +226,7 @@ def export_files(z, folder, item, prefix, fmt, check):
         if transfer_receipt(folder, paths)[0]:
             files.append("transfer.json")
     elif fmt == "grid":
-        files = [p.name for p in walk.grid_sources(folder)]
+        files = [p.name for p in grid_io.grid_sources(folder)]
     elif fmt in ("ply", "pcd"):
         cloud = cloud_file(folder)
         if not cloud or cloud.suffix.lower() != "." + fmt:

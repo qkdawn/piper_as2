@@ -10,7 +10,7 @@ from threading import RLock, Event
 import time
 from uuid import uuid4
 
-import walk
+from mapping import grid_io
 from file_digest import sha256
 from mapping.as2_slam import PCD
 from .bags import bag_files
@@ -90,7 +90,7 @@ def catalog(maps):
         try:
             grid = m.get("hasGrid", True)
             # The planner validates the original YAML and grid. Do not trust a stale grid.json.
-            g = walk.read_map(p, preview=True, include_pixels=False) if grid else {}
+            g = grid_io.read_map(p, preview=True, include_pixels=False) if grid else {}
             res = g.get("resolution")
             cloud = cloud_file(p)
             if not grid and not cloud:
@@ -125,7 +125,7 @@ def catalog(maps):
                 pcd=m.get("pcd"), remote=m.get("remote"),
                 frames=m.get("frames"), points=m.get("points"), rmse=m.get("rmse"),
                 origin=origin, originNote=note, plannable=not reason, planReason=reason,
-                format=walk.grid_sources(p)[1].suffix[1:].upper()+" / YAML" if grid else ext.upper(),
+                format=grid_io.grid_sources(p)[1].suffix[1:].upper()+" / YAML" if grid else ext.upper(),
                 hasGrid=grid, cloudFormat=ext, hasCloud=bool(cloud),
                 readonly=key == "walk",
             )

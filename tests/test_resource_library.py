@@ -13,6 +13,7 @@ from tests.as2_fixture import require_dds
 
 require_dds()
 from data import resource_store as store
+from simulation.recordings import read_frames, write_frames
 from data import activities
 from data.assets import Library
 from mapping.map_jobs import Maps
@@ -87,11 +88,11 @@ class LibraryTests(unittest.TestCase):
     def test_bad_batch_keeps_prior_frames_and_mode(self):
         key = "sim-" + uuid4().hex
         frame = dict(elapsed=1, truth=[0, 0, 0])
-        store.write_frames(dict(id=key, mode="manual", start=True, frames=[frame]))
-        before = store.read_frames(key, 0)
+        write_frames(dict(id=key, mode="manual", start=True, frames=[frame]))
+        before = read_frames(key, 0)
         with self.assertRaises(ValueError):
-            store.write_frames(dict(id=key, mode="auto", frames=[dict(frame, elapsed=2), frame]))
-        self.assertEqual(store.read_frames(key, 0), before)
+            write_frames(dict(id=key, mode="auto", frames=[dict(frame, elapsed=2), frame]))
+        self.assertEqual(read_frames(key, 0), before)
 
 
     def test_offline_mapping_uses_recorded_beams_and_pose_without_truth_or_map(self):
@@ -99,9 +100,9 @@ class LibraryTests(unittest.TestCase):
         frames = [dict(elapsed=i * .1, truth=[99, 99, 0], pose=[25, -1, 0],
                        scene="minexplore", sceneVersion="b"*64, run="test-1",
                        scan=[1.5] * 90 + [15.] + [1.5] * 89) for i in range(4)]
-        store.write_frames(dict(id=key, mode="manual", start=True, frames=frames))
+        write_frames(dict(id=key, mode="manual", start=True, frames=frames))
         self.assertFalse(any(r["name"] == key for r in self.lib.recordings(simulation=True)))
-        store.write_frames(dict(id=key, mode="manual", finish=True))
+        write_frames(dict(id=key, mode="manual", finish=True))
         # A damaged or expensive map catalog must not block source selection.
         with patch.object(self.lib.maps, "entries", side_effect=AssertionError("unexpected map scan")):
             self.assertEqual(self.lib.recordings(simulation=True)[0]["name"], key)
@@ -118,7 +119,7 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(saved["origin"], "sim")
         self.assertEqual(saved["points"], grid["cells"]["occupied"])
         self.assertTrue(maps.cloud(saved["id"]))
-        self.assertEqual(store.read_frames(key, 0)["frames"], frames)
+        self.assertEqual(read_frames(key, 0)["frames"], frames)
         self.assertEqual(self.row(key)["sceneId"], "minexplore")
         row = self.row(saved["id"])
         self.assertEqual((row["source"], row["origin"], row["sceneId"], row["sceneVersion"]),
@@ -146,7 +147,7 @@ class LibraryTests(unittest.TestCase):
     def test_scene_annotation_flows_from_capture_to_map_and_cancel_keeps_original(self):
         key = "sim-" + uuid4().hex
         frames = [dict(elapsed=i / 10, truth=[0, 0, 0], pose=[0, 0, 0], scan=[2.] * 180) for i in range(4)]
-        store.write_frames(dict(id=key, mode="manual", start=True, finish=True, frames=frames))
+        write_frames(dict(id=key, mode="manual", start=True, finish=True, frames=frames))
         maps = self.lib.maps
         for op in ("save", "discard"):
             job = maps.action(dict(op="start", mode="offline", dataset=key, resolution=.1))
@@ -162,9 +163,9 @@ class LibraryTests(unittest.TestCase):
             self.assertEqual(self.row(k)["sceneId"], scene)
             self.assertTrue(self.row(k)["sceneLocked"])
             self.assertFalse(self.row(key)["sceneLocked"])
-        self.assertEqual(store.read_frames(key, 0)["frames"], frames)
+        self.assertEqual(read_frames(key, 0)["frames"], frames)
         other = "sim-" + uuid4().hex
-        store.write_frames(dict(id=other, mode="manual", start=True, finish=True, frames=frames))
+        write_frames(dict(id=other, mode="manual", start=True, finish=True, frames=frames))
         self.lib.action(dict(op="classify", ids=[other], sceneId="site-3", scene="三楼"))
         job = maps.action(dict(op="start", mode="offline", dataset=other, resolution=.1))
         maps.thread.join(5)
@@ -180,7 +181,7 @@ class LibraryTests(unittest.TestCase):
             frames = [dict(elapsed=i * .1, truth=[0, 0, 0], pose=[0, 0, 0],
                            scan=[1.] * 180) for i in range(4)]
             frames[-1].update(broken)
-            store.write_frames(dict(id=key, mode="manual", start=True, finish=True, frames=frames))
+            write_frames(dict(id=key, mode="manual", start=True, finish=True, frames=frames))
             maps = self.lib.maps
             maps.action(dict(op="start", mode="offline", dataset=key, resolution=.05))
             maps.thread.join(5)
@@ -192,7 +193,7 @@ class LibraryTests(unittest.TestCase):
     def test_cancel_during_export_releases_resources_and_keeps_original(self):
         key = "sim-" + uuid4().hex
         frames = [dict(elapsed=0, truth=[0, 0, 0])]
-        store.write_frames(dict(id=key, mode="manual", frames=frames, start=True, finish=True))
+        write_frames(dict(id=key, mode="manual", frames=frames, start=True, finish=True))
         started, resume = Event(), Event()
         original = ZipFile.open
 
@@ -214,7 +215,7 @@ class LibraryTests(unittest.TestCase):
             self.lib.pool.submit(lambda: None).result(timeout=10)
         self.assertEqual(job["phase"], "已取消")
         self.assertFalse(list((self.home/"exports").iterdir()))
-        self.assertEqual(store.read_frames(key, 0)["frames"], frames)
+        self.assertEqual(read_frames(key, 0)["frames"], frames)
         self.job(op="export", ids=[key])
 
     def test_simulation_persistence_and_import(self):
@@ -224,16 +225,16 @@ class LibraryTests(unittest.TestCase):
                 dict(elapsed=i / 10, truth=[i, 0, 0], event="启动" if not i else "")
                 for i in range(n * 48, (n + 1) * 48)
             ]
-            store.write_frames(
+            write_frames(
                 dict(id=key, mode="manual", frames=batch, start=n == 0, finish=n == 2)
             )
-            self.assertEqual(store.read_frames(key, 0)["info"]["finished"], n == 2)
-        page = store.read_frames(key, 6000)
+            self.assertEqual(read_frames(key, 0)["info"]["finished"], n == 2)
+        page = read_frames(key, 6000)
         self.assertEqual(page["frames"][2]["truth"][0], 60)
         self.assertEqual(len(page["frames"]), 48)
         self.assertEqual(page["events"], [(0, "启动")])
         with self.assertRaises(ValueError):
-            store.write_frames(dict(id=key, mode="manual", frames=[]))
+            write_frames(dict(id=key, mode="manual", frames=[]))
         def interrupt(path, *args):
             path.write_bytes(b"incomplete")
             self.assertFalse(path.with_suffix(".zip").exists())
@@ -252,7 +253,7 @@ class LibraryTests(unittest.TestCase):
         copy = next(i for i in self.lib.listing()["items"] if i["name"] == "仿真副本")
         self.assertNotEqual(copy["id"], key)
         self.assertEqual(copy["origin"], "sim")
-        self.assertEqual(store.read_frames(copy["id"], 6000)["frames"], page["frames"])
+        self.assertEqual(read_frames(copy["id"], 6000)["frames"], page["frames"])
 
     def test_grid_origin_requires_matching_id_and_version(self):
         files = {"floor.pgm": b"P5\n2 2\n255\n\x00\x7f\xfe\xfe",
@@ -266,7 +267,7 @@ class LibraryTests(unittest.TestCase):
             key = "sim-" + uuid4().hex
             pose = [0, 0, 0]
             samples = [dict(elapsed=0, truth=pose, pose=pose, mapFrame="map", **frame)]
-            store.write_frames(dict(id=key, mode="grid", start=True, finish=True, frames=samples))
+            write_frames(dict(id=key, mode="grid", start=True, finish=True, frames=samples))
             return self.row(key)
 
         self.assertFalse(record(mapId=a["version"]).get("source"))

@@ -7,7 +7,8 @@ import re
 import sqlite3
 import zlib
 
-from data.resource_store import find, localized_map, sim_db
+from data.resource_store import find
+from simulation.recordings import localized_map, sim_db
 from .bags import manifest, open_recording
 from communication.schema import CLOUD, LASER_IMU, ROBOT, decode, ros_name
 

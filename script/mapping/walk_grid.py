@@ -10,7 +10,7 @@ from PIL import Image
 from scipy import ndimage
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "web"))
-from walk.grid import vote, counts, save_grid, classify as classify_grid, FREE, UNKNOWN, OCCUPIED
+from mapping.grid import vote, counts, save_grid, classify as classify_grid, FREE, UNKNOWN, OCCUPIED
 
 RES = 0.05
 

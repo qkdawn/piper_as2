@@ -6,7 +6,8 @@ import sqlite3
 import zlib
 
 from simulation.lab.scenes import metadata
-from data.resource_store import database, find, observe_frame, scene_key, sim_db
+from data.resource_store import database, find
+from simulation.recordings import observe_frame, scene_key, sim_db
 from .bags import bag_info, manifest, transfer_receipt
 from .comparison import map_id
 from communication.schema import CLOUD, LASER_IMU
