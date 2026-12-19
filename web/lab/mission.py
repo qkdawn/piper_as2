@@ -16,10 +16,9 @@ from as2_control import ACTIONS, MOVE_DEFAULTS, MOVE_LIMITS
 from runtime_config import ROOT, ROS_DISTRO
 from . import road_network
 from .scenes import WALLS, metadata
-from .map_archive import archived, activate, navigation_map, preserve, read_version, versions
+from .map_archive import WORK, activate, navigation_map, preserve, read_version, versions
 from worker_io import launch, read_lines, send_line, stop_worker, worker_health
 
-WORK = ROOT / ".cache/ros-lab/lyrical/runtime"
 MISSION = ("wsl.exe", "-d", ROS_DISTRO, "--exec", "bash", "ros2_ws/run-unitree.sh", "mission")
 
 
@@ -148,18 +147,18 @@ class MissionRunner:
         except (OSError, KeyError, TypeError, ValueError):
             pass
 
-    def _versions(self, digest=None):
-        rows = versions(self.indoor, [self.scene], scene_id=self.scene["id"], digest=digest)
+    def _versions(self, digest=None, *, pixels=False):
+        rows = versions(self.indoor, [self.scene], scene_id=self.scene["id"], digest=digest, pixels=pixels)
         return (m for m in rows if m.compatible)
 
     def map_data(self, key, cloud):
         with self.guard:
-            item = next(self._versions(key), None)
+            item = next(self._versions(key, pixels=not cloud), None)
             if not item or not item.saved:
                 raise ValueError("找不到已保存的地图")
             if cloud:
                 return item.files["fastlio.pcd"].split(b"DATA binary\n", 1)[1]
-            preview = read_version(item.folder, self.scene, pixels=True).preview()
+            preview = item.preview()
             preview["yaw"] = item.grid.get("yaw", 0)
             graph = road_network.read(item)
             if graph:
@@ -169,27 +168,44 @@ class MissionRunner:
             return preview
 
     def manage(self, data):
-        key = data.get("mapId")
+        """Edit saved resources under the session lock, without issuing motion commands."""
+        op = data["op"]
+        if op == "store_map":
+            key = navigation_map(self.scene, self.frame)
+            if not key or data.get("mapId") != key or data.get("mapFrame") != "map":
+                raise ValueError("地图已变化，请刷新后重试")
+            if self.frame["phase"] not in ("ready", "localizing", "arrived", "offline", "paused", "blocked", "preview"):
+                raise ValueError("请先暂停任务再保存地图")
+            name = data.get("name")
+            if not isinstance(name, str) or not 1 <= len(name.strip()) <= 50 or not name.strip().isprintable():
+                raise ValueError("地图名称需要 1 至 50 个字符")
+            name = name.strip()
+            preserve(self.work, self.scene, name=name, expected=key)
+            road_network.generate(next(self._versions(key)))
+            self.map_meta = (key, name, True)
+            return {"mapId": key, "name": name}
+
+        key = data.get("mapId") if op in ("rename_map", "delete_map") else data["mapId"]
         item = next(self._versions(key), None)
+        if op in ("rename_route", "delete_route"):
+            if not item:
+                raise ValueError("找不到已保存的路线")
+            return item.edit_route(data)
+        if op == "regenerate_network":
+            if not item or not item.saved:
+                raise ValueError("请先保存地图")
+            return road_network.generate(item, force=True)
+
         if not item or not item.saved or item.digest != key:
             raise ValueError("找不到已保存的地图")
-        deleting = data["op"] == "delete_map"
+        deleting = op == "delete_map"
         active = navigation_map(self.scene, self.frame) == key
         if deleting and active and self.worker:
             raise ValueError("请先结束当前地图的仿真")
         name = data.get("name", "")
         if not deleting and (not isinstance(name, str) or not 1 <= len(name.strip()) <= 50 or not name.isprintable()):
             raise ValueError("请输入 1 至 50 个字符")
-        preserve(item.folder, self.scene, expected=key)
-        folder, _, meta = next(archived(self.scene["id"], key))
-        if deleting:
-            meta["deleted"] = True
-        else:
-            meta["mapName"] = name.strip()
-        path = folder/"metadata.json"
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(meta), encoding="utf-8")
-        tmp.replace(path)
+        preserve(item.folder, self.scene, expected=key, deleted=deleting, name=None if deleting else name.strip())
         self.map_meta = None
         if deleting and active:
             # Only remove the disposable working copy. The archived files stay in trash.
@@ -197,29 +213,13 @@ class MissionRunner:
                 (self.work/file).unlink(missing_ok=True)
             self.load()
 
-    @staticmethod
-    def route(item):
-        path = item.folder/"route.json"
-        if not path.is_file() or path.is_symlink() or not item.saved:
-            return None
-        doc = json.loads(path.read_text(encoding="utf8"))
-        if doc["map"] != item.survey["id"] or doc["frame"] != "map":
-            raise ValueError("路线与地图不匹配")
-        keys = []
-        for i in doc["keys"]:
-            row = doc["samples"][i]
-            if len(row) != 7 or not all(map(math.isfinite, row)):
-                raise ValueError("无效示教位姿")
-            keys.append([*row[1:4],row[6],doc["stops"].get(str(i))])
-        return dict(name=doc.get("name") or item.name, keys=keys, duration=doc["samples"][-1][0])
-
     def maps(self):
         with self.guard:
             current = navigation_map(self.scene, self.frame) if not self.transition else None
             items = [dict(mapId=m.digest, name=m.name, created=m.created,
                           algorithm=m.survey.get("backend", m.algorithm), height=m.survey.get("lidarHeight", 0),
                           extendable=(m.folder/"memory.db").is_file(), resolution=m.grid["resolution"],
-                          current=m.digest == current, saved=m.saved, network=road_network.status(m), route=self.route(m)) for m in self._versions()]
+                          current=m.digest == current, saved=m.saved, network=road_network.status(m), route=m.route()) for m in self._versions()]
             items.sort(key=lambda m:(not m["current"], -m["created"]))
             return dict(scene=self.scene["id"], items=items)
 
@@ -458,27 +458,7 @@ class MissionRunner:
                 if op == "pause":
                     return self.send(op)
                 raise ValueError("请等待仿真就绪")
-            if op in ("rename_route", "delete_route"):
-                item = next(self._versions(d["mapId"]), None)
-                if not item or not self.route(item):
-                    raise ValueError("找不到已保存的路线")
-                path = item.folder/"route.json"
-                if op == "delete_route":
-                    path.replace(item.folder/"route.deleted.json")
-                else:
-                    name = d["name"].strip()
-                    if not name or not name.isprintable() or len(name)>50:
-                        raise ValueError("请输入 1 至 50 个字符")
-                    tmp = item.folder/"route.tmp"
-                    tmp.write_text(json.dumps(dict(json.loads(path.read_text()), name=name)))
-                    tmp.replace(path)
-                return
-            if op == "regenerate_network":
-                item = next(self._versions(d["mapId"]), None)
-                if not item or not item.saved:
-                    raise ValueError("请先保存地图")
-                return road_network.generate(item, force=True)
-            if op in ("rename_map", "delete_map"):
+            if op in ("rename_route", "delete_route", "regenerate_network", "rename_map", "delete_map", "store_map"):
                 return self.manage(d)
             if op == "extend":
                 key = navigation_map(self.scene, self.frame)
@@ -486,20 +466,6 @@ class MissionRunner:
                     raise ValueError("请先载入有 RTAB-Map 数据库的地图")
             if op in ("survey", "teach", "rebuild", "explore", "extend", "load_map"):
                 return self.change_map(d)
-            if op == "store_map":
-                key = navigation_map(self.scene, self.frame)
-                if not key or d.get("mapId") != key or d.get("mapFrame") != "map":
-                    raise ValueError("地图已变化，请刷新后重试")
-                if phase not in ("ready", "localizing", "arrived", "offline", "paused", "blocked", "preview"):
-                    raise ValueError("请先暂停任务再保存地图")
-                name = d.get("name")
-                if not isinstance(name, str) or not 1 <= len(name.strip()) <= 50 or not name.strip().isprintable():
-                    raise ValueError("地图名称需要 1 至 50 个字符")
-                name = name.strip()
-                preserve(self.work, self.scene, name=name, expected=key)
-                road_network.generate(next(self._versions(key)))
-                self.map_meta = (key, name, True)
-                return {"mapId": key, "name": name}
             if not self.worker:
                 raise ValueError("请先启动仿真")
             if op == "mode":
@@ -557,7 +523,7 @@ class MissionRunner:
                 if phase not in ("ready", "arrived", "blocked", "paused") or not stationary(self.frame):
                     raise ValueError("请先停车并等待任务结束")
                 item = next(self._versions(d["mapId"]), None)
-                route = self.route(item) if item else None
+                route = item.route() if item else None
                 if not route or len(route["keys"])<2:
                     raise ValueError("没有可用的示教路线")
                 loops = d.get("loops",1)

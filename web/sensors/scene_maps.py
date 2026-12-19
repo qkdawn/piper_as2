@@ -5,8 +5,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 from starlette.responses import JSONResponse, Response
 
-from lab.map_archive import CLOUD, versions
-from lab.mission import WORK
+from lab.map_archive import CLOUD, WORK, versions
 from lab.scenes import catalog
 
 

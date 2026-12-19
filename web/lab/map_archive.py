@@ -3,6 +3,7 @@ import base64
 from dataclasses import dataclass
 import hashlib
 import json
+import math
 import re
 import shutil
 import tempfile
@@ -10,7 +11,9 @@ from pathlib import Path
 
 import resource_store
 import walk
+from runtime_config import ROOT
 
+WORK = ROOT / ".cache/ros-lab/lyrical/runtime"
 FILES = ("room.yaml", "room.pgm", "survey.json")
 CLOUD = "fastlio.pcd"
 
@@ -90,6 +93,40 @@ class SceneMap:
         # Pre-existing native maps predate the explicit save workflow.
         return self.archived or not self.survey.get("draft")
 
+    def _read_route(self):
+        path = self.folder/"route.json"
+        if not path.is_file() or path.is_symlink() or not self.saved:
+            return None, None
+        doc = json.loads(path.read_text(encoding="utf8"))
+        if doc["map"] != self.survey["id"] or doc["frame"] != "map":
+            raise ValueError("路线与地图不匹配")
+        keys = []
+        for i in doc["keys"]:
+            row = doc["samples"][i]
+            if len(row) != 7 or not all(map(math.isfinite, row)):
+                raise ValueError("无效示教位姿")
+            keys.append([*row[1:4], row[6], doc["stops"].get(str(i))])
+        return doc, dict(name=doc.get("name") or self.name, keys=keys, duration=doc["samples"][-1][0])
+
+    def route(self):
+        _, summary = self._read_route()
+        return summary
+
+    def edit_route(self, data):
+        doc, _ = self._read_route()
+        if not doc:
+            raise ValueError("找不到已保存的路线")
+        path = self.folder/"route.json"
+        if data["op"] == "delete_route":
+            path.replace(self.folder/"route.deleted.json")
+            return
+        name = data["name"].strip()
+        if not name or not name.isprintable() or len(name) > 50:
+            raise ValueError("请输入 1 至 50 个字符")
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(dict(doc, name=name)), encoding="utf8")
+        tmp.replace(path)
+
     def preview(self):
         """Use only the persisted grid, never a historical robot pose as current localization."""
         g = self.grid
@@ -159,8 +196,8 @@ def versions(indoor, scenes, *, scene_id=None, digest=None, pixels=False):
                 yield item
 
 
-def preserve(folder: Path, scene, *, name=None, expected=None):
-    """Archive before replacing any version. An explicit save may also name it."""
+def preserve(folder: Path, scene, *, name=None, expected=None, deleted=False):
+    """Archive before replacement. Soft deletion preserves the original files and name."""
     if expected is None and not (folder/"survey.json").is_file():
         if (folder/CLOUD).is_symlink() or (folder/CLOUD).exists():
             raise ValueError("缺少场景点云建图记录，无法归档")
@@ -174,11 +211,18 @@ def preserve(folder: Path, scene, *, name=None, expected=None):
     for dest, _, meta in archived(scene["id"], digest):
         if version({"id": scene["id"]}, source(dest)[1]) != digest:
             raise ValueError("历史场景地图校验失败")
-        if name is not None and (name != meta.get("mapName") or meta.get("deleted")):
-            with tempfile.TemporaryDirectory(dir=dest) as tmp:
-                path = Path(tmp)/"metadata.json"
-                path.write_text(json.dumps(dict(meta, mapName=name, deleted=False)), encoding="utf-8")
-                path.replace(dest/"metadata.json")
+        if deleted:
+            meta["deleted"] = True
+        elif name is not None and (name != meta.get("mapName") or meta.get("deleted")):
+            meta["mapName"] = name
+            if meta.get("deleted"):
+                meta["deleted"] = False
+        else:
+            return
+        with tempfile.TemporaryDirectory(dir=dest) as tmp:
+            path = Path(tmp)/"metadata.json"
+            path.write_text(json.dumps(meta), encoding="utf-8")
+            path.replace(dest/"metadata.json")
         return
     dest = resource_store.roots()[0]/"scene-maps"/scene["id"]/digest
     if dest.parent.resolve() != dest.parent or dest.exists():
@@ -198,9 +242,10 @@ def preserve(folder: Path, scene, *, name=None, expected=None):
         db = folder/"memory.db"
         if survey.get("backend") == "RTAB-Map" and db.is_file() and not db.is_symlink():
             shutil.copyfile(db, stage/"memory.db")
-        (stage/"metadata.json").write_text(json.dumps(dict(
-            name=scene["name"], mapName=name, created=int((folder/"survey.json").stat().st_mtime*1000)
-        )), encoding="utf-8")
+        meta = dict(name=scene["name"], mapName=name, created=int((folder/"survey.json").stat().st_mtime*1000))
+        if deleted:
+            meta["deleted"] = True
+        (stage/"metadata.json").write_text(json.dumps(meta), encoding="utf-8")
         stage.rename(dest)
 
 
