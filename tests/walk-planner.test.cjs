@@ -30,7 +30,8 @@ test("swept turn blocked even with clear endpoints",()=>{
   m.pixels[center-9+4*41]=0;
   const p=W.create(m,.03);
   assert(p.fits(center,0)&&p.fits(center,1));
-  assert(!p.neighbors(center).some(([id])=>id===center+p.n));
+  assert(!p.canStep({i:center,a:0},{i:center,a:1}));
+  assert(!p.canStep({i:center,a:1},{i:center,a:0}));
 });
 
 test("unknown wall separates valid poses",()=>{
@@ -93,7 +94,7 @@ test("shortest turn across zero and reject unverified jumps",()=>{
   assert.throws(()=>W.walkTracker(p,[]));
 });
 
-const {planPatrol,empty}=require('../frontend/src/navigation/patrol.js')
+const {planPatrol,empty,manualStep,patrolTracker}=require('../frontend/src/navigation/patrol.js')
 const {gridRun}=require('../frontend/src/navigation/missionHistory.js')
 
 test('validate all selected points, then resume only the remaining patrol legs',()=>{
@@ -132,4 +133,25 @@ test('long grid runs downsample positions and timestamps together',()=>{
   assert.equal(saved.track.length,2049)
   assert.deepEqual(saved.track.map(p=>p[0]),saved.telemetry.map(row=>row[0]))
   assert.equal(saved.travel,4096)
+})
+
+test('manual turns and tracking use the same swept edge, including heading wrap',()=>{
+  const map=grid()
+  map.pixels[center-9+4*41]=0
+  const p=W.create(map,.03),start=p.pose(center,0)
+  assert.equal(manualStep(p,start,{wz:1}),null)
+  assert.throws(()=>W.walkTracker(p,[start,p.pose(center,1)]),/扫掠/)
+  assert.deepEqual(manualStep(p,start,{wz:-1}),p.pose(center,31))
+  assert.equal(p.canStep(start,{i:center+p.count.length,a:0}),false)
+})
+
+test('patrol dwell holds the current position before the next verified edge',()=>{
+  const p=W.create(grid(),.03)
+  const path=p.search(center,center+2,0,0).path
+  const tracker=patrolTracker(p,{path,stops:[{index:1,action:'wait'},{index:2,action:'arrive'}]})
+  for(let k=0;k<100&&!tracker.snapshot().wait;k++)tracker.tick(.02)
+  assert.equal(tracker.snapshot().wait,5)
+  for(let k=0;k<249;k++)assert.equal(tracker.tick(.02).index,1)
+  for(let k=0;k<100&&!tracker.snapshot().done;k++)tracker.tick(.02)
+  assert.equal(tracker.snapshot().completed,2)
 })

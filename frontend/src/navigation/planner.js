@@ -6,7 +6,8 @@ import {aStar} from 'ngraph.path'
 const body = {front:.335, rear:.380, halfWidth:.190};
 const headings = 32, angle = 2*Math.PI/headings;
 const directions = [[0,1],[0,-1],[1,0],[-1,0],[1,1],[-1,1],[1,-1],[-1,-1]];
-const wrap = h => (h+headings)%headings;
+const turnRadius = .30;
+const wrapYaw = a => Math.atan2(Math.sin(a),Math.cos(a));
 
 // SAT for the Minkowski sum of a box and a straight translation against a grid cell.
 // The fifth axis (normal to translation) also handles diagonal corner grazing.
@@ -37,7 +38,7 @@ function rotation(h,pad,r) {
   return [...offsets.values()];
 }
 
-function create(map,pad) {
+export function create(map,pad) {
   const {width:w,height:h,resolution:r,origin,pixels}=map, n=w*h;
   if(!Number.isFinite(pad)||pad<0||pad>.15||!(r>=.025&&r<=.10)||
       !Number.isInteger(w)||!Number.isInteger(h)||w<1||h<1||n>100000||pixels.length!==n)
@@ -49,93 +50,98 @@ function create(map,pad) {
     for(const [u,v] of offsets) if(pixels[cell(x+u,y+v)]!==254) return false;
     return true;
   };
+  const idOf=(i,a)=>a*n+i;
   const permitted=new Uint8Array(n*headings), count=new Uint8Array(n);
   const candidates=[];
   for(let i=0;i<n;i++) if(pixels[i]===254) candidates.push(i);
   for(let a=0;a<headings;a++){
     const mask=kernel(a*angle,pad,r);
     for(const i of candidates){
-      if(contains(i%w,Math.floor(i/w),mask)){permitted[a*n+i]=1;count[i]++;}
+      if(contains(i%w,Math.floor(i/w),mask)){permitted[idOf(i,a)]=1;count[i]++;}
     }
   }
-  const sweeps=new Map();
-  function fits(i,a){return i>=0&&i<n&&a>=0&&a<headings&&!!permitted[a*n+i];}
-  function poses(i,heading){
-    if(heading!=null) return fits(i,heading)?[heading*n+i]:[];
-    const out=[];
-    for(let a=0;a<headings;a++) if(fits(i,a)) out.push(a*n+i);
-    return out;
+  // Only the search graph uses packed node IDs. Callers work with cells and headings.
+  const pose=(i,a)=>({i,a,xy:world(i),yaw:a*angle});
+  function fits(i,a){
+    return Number.isInteger(i)&&Number.isInteger(a)&&i>=0&&i<n&&a>=0&&a<headings&&!!permitted[idOf(i,a)];
   }
-  const edges = new Map();
-  function neighbors(id) {
-    if(edges.has(id)) return edges.get(id);
-    const i=id%n, a=Math.floor(id/n), [x,y]=xy(i), moves=[];
-    for(const [dx,dy] of directions){
+  const canPlace=(i,a)=>a==null?Number.isInteger(i)&&!!count[i]:fits(i,a);
+  const distance=(i,j)=>r*Math.hypot(i%w-j%w,Math.floor(i/w)-Math.floor(j/w));
+  const moves=directions.map(([dx,dy])=>({dx,dy,cost:r*Math.hypot(dx,dy),masks:[]}));
+  const turns=[], edges=new Map();
+  function neighbors(id){
+    if(edges.has(id))return edges.get(id);
+    const i=id%n,a=Math.floor(id/n),[x,y]=xy(i),out=[];
+    for(const {dx,dy,cost,masks} of moves){
       const j=cell(x+dx,y+dy);
-      if(!fits(j,a)) continue;
-      const key=[a,dx,dy].join();
-      if(!sweeps.has(key)) sweeps.set(key,kernel(a*angle,pad,r,dx,dy));
-      if(contains(x,y,sweeps.get(key))) moves.push([a*n+j,r*Math.hypot(dx,dy)]);
+      if(!fits(j,a))continue;
+      masks[a]??=kernel(a*angle,pad,r,dx,dy);
+      if(contains(x,y,masks[a]))out.push([idOf(j,a),cost]);
     }
     for(const da of [-1,1]){
-      const b=wrap(a+da);
-      if(!fits(i,b)) continue;
+      const b=(a+da+headings)%headings;
+      if(!fits(i,b))continue;
+      // Both directions use the same counterclockwise swept footprint.
       const turn=da===1?a:b;
-      if(!sweeps.has(turn)) sweeps.set(turn,rotation(turn,pad,r));
-      if(contains(x,y,sweeps.get(turn))) moves.push([b*n+i,.30*angle]);
+      turns[turn]??=rotation(turn,pad,r);
+      if(contains(x,y,turns[turn]))out.push([idOf(i,b),turnRadius*angle]);
     }
-    edges.set(id,moves);
-    return moves;
+    edges.set(id,out);
+    return out;
   }
-  function search(start,goal=null,from=null,to=null){
-    const starts=poses(start,from), reached=new Uint8Array(n);
-    if(!starts.length || (goal!==null&&!poses(goal,to).length)) return {path:[],reached};
-    // Virtual endpoints allow any valid start/end heading without building a 3.2M-node graph.
-    const source={id:-1}, sink={id:-2}, [gx,gy]=goal===null?[0,0]:xy(goal);
+  function canStep(from,to){
+    if(!fits(from.i,from.a)||!fits(to.i,to.a))return false;
+    const target=idOf(to.i,to.a);
+    return neighbors(idOf(from.i,from.a)).some(([id])=>id===target);
+  }
+  function search(start,goal,from=null,to=null){
+    if(!canPlace(start,from)||!canPlace(goal,to))return {path:[]};
+    // Virtual endpoints allow free headings without building a 3.2M-node graph.
+    const source={id:-1},sink={id:-2};
     const graph={
       getNode:id=>id===source.id?source:sink,
       forEachLinkedNode(id,visit){
-        if(id===source.id) return starts.forEach(k=>visit({id:k},0));
-        reached[id%n]=1;
-        if(id%n===goal&&(to==null||Math.floor(id/n)===to)) return visit(sink,0);
-        for(const [k,cost] of neighbors(id)) visit({id:k},cost);
+        if(id===source.id){
+          if(from!=null)return visit({id:idOf(start,from)},0);
+          for(let a=0;a<headings;a++)if(fits(start,a))visit({id:idOf(start,a)},0);
+          return;
+        }
+        if(id%n===goal&&(to==null||Math.floor(id/n)===to))return visit(sink,0);
+        for(const [k,cost] of neighbors(id))visit({id:k},cost);
       }
     };
     const nodes=aStar(graph,{
       distance:(_,__,cost)=>cost,
-      heuristic:({id})=>id<0||goal===null?0:Math.hypot(gx-id%w,gy-Math.floor(id%n/w))*r
+      heuristic:({id})=>id<0?0:distance(goal,id%n)
     }).find(source.id,sink.id);
-    if(!nodes.length) return {path:[],reached};
-    let length=0,cost=0;
-    const path=nodes.slice(1,-1).reverse().map(({id},j,route)=>{
-      const i=id%n,a=Math.floor(id/n);
-      if(j){
-        const prev=route[j-1].id;
-        const step=neighbors(prev).find(([next])=>next===id)[1];
-        cost+=step;
-        if(prev%n!==i) length+=step;
-      }
-      return {i,a,xy:world(i),yaw:a*angle};
-    });
-    return {path,length,cost,reached};
+    if(!nodes.length)return {path:[]};
+    // A* returns sink first. In-place turns affect cost, never travelled metres.
+    const path=[];
+    let length=0;
+    for(let k=nodes.length-2;k>0;k--){
+      const id=nodes[k].id,i=id%n;
+      const previous=path.at(-1);
+      if(previous)length+=distance(previous.i,i);
+      path.push(pose(i,Math.floor(id/n)));
+    }
+    return {path,length};
   }
-  return {count,cell,xy,world,poses,fits,neighbors,search,pad,n};
+  return {count,cell,xy,world,pose,fits,canPlace,canStep,search,pad};
 }
-export {create,kernel,rotation,body,angle,headings}
+export {body,angle,headings}
 
 // Ideal planar kinematics with bounded proportional position/yaw feedback.
 // Follow individual verified edges so the controller never cuts a corner.
 export function walkTracker(planner,path){
   if(!path.length)throw Error("没有路径");
   const states=path.map(({i,a})=>{
-    if(!Number.isInteger(i)||!Number.isInteger(a)||!planner.fits(i,a))throw Error("无效位姿");
-    return {xy:planner.world(i),yaw:a*angle,id:a*planner.n+i};
+    if(!planner.fits(i,a))throw Error("无效位姿");
+    return planner.pose(i,a);
   });
   for(let i=1;i<states.length;i++){
-    if(!planner.neighbors(states[i-1].id).some(([id])=>id===states[i].id))
+    if(!planner.canStep(states[i-1],states[i]))
       throw Error("路径扫掠检查失败");
   }
-  const wrap=a=>Math.atan2(Math.sin(a),Math.cos(a));
   let index=0,xy=states[0].xy.slice(),yaw=states[0].yaw,distance=0,phase=0,elapsed=0;
   function snapshot(){
     return {index,xy:xy.slice(),yaw,distance,phase,elapsed,done:index===states.length-1};
@@ -144,19 +150,19 @@ export function walkTracker(planner,path){
     if(!(dt>0&&dt<=.05))throw Error("无效步长");
     if(index===states.length-1)return snapshot();
     const target=states[index+1];
-    const dx=target.xy[0]-xy[0],dy=target.xy[1]-xy[1],da=wrap(target.yaw-yaw);
+    const dx=target.xy[0]-xy[0],dy=target.xy[1]-xy[1],da=wrapYaw(target.yaw-yaw);
     const d=Math.hypot(dx,dy),a=Math.abs(da);
     const step=Math.min(d,dt*Math.min(.22,12*d+.08));
     const turn=Math.min(a,dt*Math.min(.85,8*a+.15));
     if(d){xy[0]+=step*dx/d;xy[1]+=step*dy/d;}
-    yaw=wrap(yaw+turn*Math.sign(da));
+    yaw=wrapYaw(yaw+turn*Math.sign(da));
     elapsed+=dt;
     distance+=step;
-    phase+=(step+.3*turn)*Math.PI*2/.28;
+    phase+=(step+turnRadius*turn)*Math.PI*2/.28;
     if(step===d&&turn===a){
       xy=target.xy.slice();yaw=target.yaw;index++;
     }
     return snapshot();
   }
-  return {snapshot,tick};
+  return {get index(){return index},snapshot,tick};
 }

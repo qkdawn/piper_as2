@@ -344,7 +344,7 @@ function takeover(){
 }
 function place(i,a){
   Object.assign(markers.value[ui.active],{i,a})
-  if(planner.poses(i,a).length){
+  if(planner.canPlace(i,a)){
     if(!ui.active)ui.active=1
     else if(draft.patrol&&markers.value[ui.active+1]?.i===-1)ui.active++
   }

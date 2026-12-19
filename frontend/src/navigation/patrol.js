@@ -71,10 +71,7 @@ export function planPatrol(planner,pixels,{start,goals,patrol,loops=1,offset=0})
   for (let k=offset;k<total;k++) {
     const index=k%goals.length,goal=goals[index]
     const key=JSON.stringify([from.i,from.a,goal.i,goal.a])
-    if(!legs.has(key)){
-      const {path,length}=planner.search(from.i,goal.i,from.a,goal.a)
-      legs.set(key,{path,length})
-    }
+    if(!legs.has(key))legs.set(key,planner.search(from.i,goal.i,from.a,goal.a))
     const leg=legs.get(key)
     // Shared endpoints are legitimate at a loop seam or after manual parking.
     const coincident=leg.path.length===1
@@ -90,21 +87,22 @@ export function planPatrol(planner,pixels,{start,goals,patrol,loops=1,offset=0})
 
 export function patrolTracker(planner,route) {
   const tracker=walkTracker(planner,route.path)
-  let completed=0,wait=0,index=0
-  const snapshot=()=>({...tracker.snapshot(),completed,wait,done:completed===route.stops.length&&!wait})
+  let completed=0,wait=0
+  const status=state=>({...state,completed,wait,done:completed===route.stops.length&&!wait})
   function tick(dt) {
+    let state
     if (wait>0) wait=Math.max(0,wait-dt)
     else if (completed<route.stops.length) {
       const next=route.stops[completed]
-      if(index<next.index)index=tracker.tick(dt).index
-      if(index===next.index){
+      if(tracker.index<next.index)state=tracker.tick(dt)
+      if(tracker.index===next.index){
         completed++
         if (next.action==='wait') wait=5
       }
     }
-    return snapshot()
+    return status(state??tracker.snapshot())
   }
-  return {snapshot,tick}
+  return {snapshot:()=>status(tracker.snapshot()),tick}
 }
 
 // Grid rehearsal only. Select one swept and verified edge nearest the requested
@@ -118,6 +116,5 @@ export function manualStep(planner,pose,{vx,vy,wz}) {
     const [x,y]=planner.xy(i), axis=Math.round((yaw+Math.atan2(vy,vx))*4/Math.PI)*Math.PI/4
     dest=planner.cell(x+Math.round(Math.cos(axis)),y+Math.round(Math.sin(axis)))
   }
-  if (dest<0 || !planner.neighbors(a*planner.n+i).some(([id])=>id===heading*planner.n+dest)) return null
-  return {i:dest,a:heading,yaw:heading*angle,xy:planner.world(dest)}
+  return planner.canStep(pose,{i:dest,a:heading})?planner.pose(dest,heading):null
 }
