@@ -97,7 +97,10 @@ case "$1" in
         python -c 'import rclpy, sensor_msgs, nav2_msgs, tf2_ros, mujoco, numpy, yaml; print("ROS dependencies ready")'
         cd "$root"
         python -B -m unittest discover -s tests/sim -p test_navigation_stations.py
-        python -B -m unittest tests.test_onboard_navigation.DiagnosticsTests.test_linux_telemetry_without_ros_graph
+        python -B -m unittest \
+            tests.sim.test_tracking.Tracking.test_dense_route_with_installed_nav2 \
+            tests.sim.test_lio_registration.Registration.test_independent_ray_returns \
+            tests.test_onboard_navigation.DiagnosticsTests.test_linux_telemetry_without_ros_graph
         ;;
     *) echo 'Use check, build, cdr, walk-grid, mission, check-patrol, check-manipulation or nav-bench' >&2; exit 2;;
 esac
