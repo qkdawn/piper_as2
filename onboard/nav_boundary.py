@@ -70,12 +70,18 @@ def uslam(node,send,external):
 def vendor(node,send):
     from unitree_api.msg import Request,Response
     from nav_drive import request
+    from nav_diagnostics import publication_observer
+    observe = publication_observer()
     pub = node.create_publisher(Request,'/api/sport/request',1)
     def reply(msg):
         if msg.header.identity.api_id==1003:
             send(msg.header.status.code)
     node.create_subscription(Response,'/api/sport/response',reply,1)
-    return lambda args:pub.publish(request(Request,*args))
+    def publish(args):
+        pub.publish(request(Request,*args))
+        if observe and args[0] == 1008:
+            observe(args[1])
+    return publish
 
 
 def run(mode,fd=None):

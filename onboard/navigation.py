@@ -197,15 +197,19 @@ class Navigation(Patrol):
     """Attach to an existing spinning rclpy node and String bridge sender."""
     def __init__(self, node, send, map_id):
         from std_msgs.msg import String
+        from nav_diagnostics import MotionDiagnostics
         output = node.create_publisher(String, '/as2_nav/task_control', 1)
         super().__init__(RosTransport(node), send, map_id,
                          lambda cmd: output.publish(String(data=json.dumps(cmd))))
         self.maps = None
+        self.diagnostics = MotionDiagnostics()
+        self.diagnostics.attach(node)
         self.timer = node.create_timer(.5, self.report)
 
     def snapshot(self):
         runtime = self.maps.snapshot() if self.maps else None
         data = super().snapshot()
+        data.update(self.diagnostics.snapshot(self.phase, self.drive_task, self.task_map))
         from nav_calibration import load
         try:
             values, source = load()
@@ -241,6 +245,8 @@ class Navigation(Patrol):
             if not self.maps:
                 raise ValueError('机载地图启动服务未配置')
             self.maps.command(data)
+            if data['op'] == 'map_commit':
+                self.diagnostics.reset()
             if data['op'] == 'map_commit' and data['mapId'] != self.task_map:
                 self.home, self.task_map = None, None
                 self.clear_route()
@@ -350,6 +356,7 @@ def serve():
     finally:
         adapter.close()
         maps.close()
+        adapter.diagnostics.close()
         node.destroy_node()
         rclpy.shutdown()
 

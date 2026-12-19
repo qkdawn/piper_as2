@@ -16,7 +16,7 @@ from unitree_webrtc_sdk.rpc.internal import RPC_ERR_CLIENT_API_TIMEOUT, RPC_ERR_
 
 from as2_control import (live_actions, live_jogs, MOVE_DEFAULTS, MOVE_LIMITS, POSE_PROFILES, POSE_MODES,
                          WALKING, Control, ControlError, Jog)
-from as2_motion import SitStability, attitude_degrees, empty_sensor_frame, service_summary
+from as2_motion import SitStability, attitude_degrees, empty_sensor_frame, planar_velocity, service_summary
 from as2_feedback import FeedbackTiming
 from as2_webrtc import SportClient
 from unitree_webrtc_sdk.as2.audio.audio_client import AudioClient
@@ -101,6 +101,7 @@ class LiveControl(Control):
             client.SetTimeout(3)
         self.until = self.received = 0.0
         self.frame = None
+        self._body_velocity = None
         self.issue = "等待运动状态订阅"
         self.diagnostic = ""
         self.sport_count = self.low_count = 0
@@ -240,6 +241,7 @@ class LiveControl(Control):
             elif (state is None or placeholder) and self.owner and self.until and not self.issue:
                 self._pause_input("invalid")
             self.frame, self.received = state, now
+            self._body_velocity = planar_velocity(msg) if state and not placeholder else None
             self.issue = "" if state else ("设备报告错误，控制已锁定" if fault else "运动帧无效，等待有效反馈")
             if state and placeholder:
                 self.issue = "运动帧的时间戳、IMU 四元数和加速度全为零，等待有效反馈。"
@@ -680,6 +682,14 @@ class LiveControl(Control):
             return 502, self._payload(acknowledged=False, error=str(exc))
         return 200, self._payload(acknowledged=True, confirmed=False)
 
+    def body_velocity(self):
+        with self.guard:
+            age = monotonic() - self.received
+            if (self._closed.is_set() or not self.conn.is_connected or self.issue or not self.frame
+                    or self._body_velocity is None or age > MAX_AGE):
+                return None
+            return dict(v=self._body_velocity, age=age)
+
     def observation(self):
         """Read current telemetry without renewing a lease or advancing control state."""
         with self.guard:
@@ -868,13 +878,14 @@ class LiveSession(Session):
         with self.lock:
             if not self.control or not self.conn or not self.conn.is_connected:
                 if command["op"] == "status":
-                    return dict(connected=False, available=False, phase="offline", note="请先连接 AS2")
+                    return dict(connected=False, available=False, phase="offline", note="请先连接 AS2", bodyVelocity=None)
                 raise ValueError("请先连接 AS2")
             if not self.navigation:
                 self.navigation = NavigationSession(self.conn)
             if command["op"] in ("start", "resume", "return") and (self.control.motion_busy() or self.control.owner):
                 raise ValueError("请先结束人工遥控，再开始巡检")
-            return self.navigation.action(command)
+            reply = self.navigation.action(command)
+            return dict(reply, bodyVelocity=self.control.body_velocity())
 
     def map_action(self, action, *, owner=None, deadline=None):
         from as2_slam import SlamSession

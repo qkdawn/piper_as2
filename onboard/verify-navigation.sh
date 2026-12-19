@@ -35,5 +35,7 @@ for package,name in NODES:
     if check.returncode or 'not found' in check.stdout:
         raise RuntimeError('Missing native dependencies for '+name+'\n'+check.stdout+check.stderr)
 import rclpy,nav2_msgs.action,lifecycle_msgs.srv,tf2_ros,sensor_msgs.msg
+from nav2_msgs.msg import CollisionMonitorState
+from nav_diagnostics import MotionDiagnostics
 print('Native Nav2 dependencies and frozen configuration verified; no goals sent')
 PY

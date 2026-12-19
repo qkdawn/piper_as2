@@ -45,6 +45,31 @@ class DashboardTest(LoopbackCase):
         headers = {"X-AS2-Lease": self.lease, "X-AS2-Time": str(round(time.time()*1000)), **extra}
         return super().http(path, data, **headers)
 
+    def test_navigation_velocity_uses_only_current_sport_feedback(self):
+        self.app.session.conn = self.conn
+        self.app.session.navigation = Mock()
+        self.app.session.navigation.action.return_value = {"phase": "idle"}
+        state = "/api/navigation/state"
+        self.assertIsNone(self.request(state)["bodyVelocity"])
+        frame = dict(mode=3, progress=0, velocity=[.1, -.2, 9.], yaw_speed=.3)
+        self.callback({"data": frame})
+        sample = self.request(state)["bodyVelocity"]
+        self.assertEqual(sample["v"], [.1, -.2, .3])
+        self.assertLessEqual(sample["age"], MAX_AGE)
+        del frame["yaw_speed"]
+        self.callback({"data": frame})
+        reply = self.request("/api/navigation/control", {"op": "stop"})
+        self.assertEqual(reply["bodyVelocity"]["v"], [.1, -.2, None])
+        self.expire_feedback()
+        self.assertIsNone(self.request(state)["bodyVelocity"])
+        for invalid in (dict(velocity=[float("nan"), 0, 0]), dict(error_code=1)):
+            self.callback({"data": {**frame, **invalid}})
+            self.assertIsNone(self.request(state)["bodyVelocity"])
+        self.callback({"data": frame})
+        self.conn.is_connected = False
+        self.assertIsNone(self.request(state)["bodyVelocity"])
+        self.assertFalse(self.sport.mock_calls)
+
     def test_single_origin_sensor_boundary(self):
         for path in ("/sensors/start", "/sensors/rtc", "/sensors/slam"):
             self.request(path, {}, Origin="http://example.org", expected=403)

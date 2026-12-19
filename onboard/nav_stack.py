@@ -50,7 +50,7 @@ def check():
     check_ekf()
     for package,name in NODES:executable(package,name,prefixes)
     for path in RELEASE.glob('*.py'):ast.parse(path.read_text(encoding='utf-8-sig'))
-    for name in ('nav_localization.py','nav_perception.py','nav_clock.py','nav_sensors.py',
+    for name in ('nav_localization.py','nav_perception.py','nav_clock.py','nav_sensors.py','nav_diagnostics.py',
                  'lio_registration.py','recorded_obstacles.py','scan_projection.py','pcd.py','fastlio.yaml','navigation_frontend.sh'):
         if not (RELEASE/name).is_file():raise ValueError('Missing deployment artifact '+name)
     cmu=Path(os.environ.get('AS2_NAV_CMU',str(RELEASE/'cmu_live')))

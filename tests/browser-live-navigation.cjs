@@ -57,6 +57,25 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
     if(!real){
       const acknowledgement=panel.getByText('指令已发送，等待机载确认',{exact:true})
       await acknowledgement.waitFor()
+      const diagnostics=panel.getByRole('region',{name:'速度诊断'})
+      await diagnostics.getByText('当前机载版本未提供速度诊断').waitFor()
+      const sample={age:.1,count:12,nonzero:9,v:[.12,0,0]}
+      const motion={nav:sample,smooth:sample,output:{...sample,v:[0,0,0]},published:null,
+        drive:{age:.1,enabled:true,matched:true},collision:{age:4,zone:'CheckBase',action:'stop'}}
+      state={...state,motion,age:.1,bodyVelocity:{age:.1,v:[.002,0,null]},
+        lastMotion:{...motion,phase:'stopped',completedAt:'2026-01-02T10:20:30Z'}}
+      await diagnostics.getByText('防碰撞后当前为零').waitFor()
+      assert.match(await diagnostics.innerText(),/停车 · CheckBase/)
+      assert.match(await diagnostics.innerText(),/9\/12/)
+      state={...state,motion:{...motion,collision:{...motion.collision,age:.1}}}
+      await diagnostics.getByText(/近期停车事件 CheckBase/).waitFor()
+      state={...state,age:5}
+      await diagnostics.getByText('机载快照已过期').waitFor()
+      assert.match(await diagnostics.innerText(),/0\.002/)
+      await diagnostics.getByRole('button',{name:'上次快照'}).click()
+      assert.match(await diagnostics.innerText(),/冻结快照/)
+      assert.doesNotMatch(await diagnostics.innerText(),/机身实测/)
+      state={...state,age:.1}
       assert.equal(await panel.locator('[role=alert]').count(),0)
       await page.reload()
       await acknowledgement.waitFor()

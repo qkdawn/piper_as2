@@ -1,6 +1,8 @@
 """No ROS, network or motion. Native-action lifecycle contract for the bridge."""
 from types import SimpleNamespace as NS
-from onboard import nav_drive
+from onboard import nav_boundary, nav_drive, nav_diagnostics
+from unittest.mock import Mock, patch
+import sys
 import importlib.util
 import json
 from pathlib import Path
@@ -9,6 +11,78 @@ import unittest
 spec = importlib.util.spec_from_file_location('onboard_navigation', Path(__file__).parents[1]/'onboard/navigation.py')
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
+
+
+class DiagnosticsTests(unittest.TestCase):
+    def test_segments_and_authorization(self):
+        d = nav_diagnostics.MotionDiagnostics()
+        d.snapshot('starting', 'private', 'office')
+        d.velocity('nav', d.start, .1, 0, 0)
+        d.velocity('nav', d.start, 0, 0, 0)
+        d.velocity('nav', d.start, float('nan'), 0, 0)
+        d.authorization(NS(data=json.dumps(dict(enabled=True, taskid='private'))))
+        d.protection(NS(action_type=1, polygon_name='CheckBase'))
+        live = d.snapshot('running', 'private', 'office')
+        self.assertTrue(live['motion']['drive']['matched'])
+        self.assertNotIn('private', json.dumps(live, allow_nan=False))
+        self.assertIsNone(d.snapshot('starting', 'private', 'office')['lastMotion'])
+        frozen = d.snapshot('paused', 'other', 'office')['lastMotion']
+        self.assertFalse(frozen['drive']['matched'])
+        self.assertEqual(frozen['collision']['action'], 'stop')
+        self.assertEqual((frozen['nav']['count'], frozen['nav']['nonzero']), (2, 1))
+        self.assertIsNone(frozen['output'])
+        before = d.start
+        d.snapshot('running', 'private', 'office')
+        d.velocity('published', before-1, .3, 0, 0)
+        d.velocity('nav', d.start, .3, 0, 0)
+        current = d.snapshot('running', 'private', 'office')
+        self.assertIsNone(current['motion']['published'])
+        self.assertEqual(current['motion']['nav']['count'], 1)
+        self.assertEqual(current['lastMotion']['nav']['v'], [0, 0, 0])
+        self.assertEqual(current['motion']['collision']['zone'], 'CheckBase')
+        d.reset()
+        cleared = d.snapshot('idle', None, 'new-map')
+        self.assertIsNone(cleared['lastMotion'])
+        self.assertIsNone(cleared['motion']['collision'])
+
+    def test_only_successful_move_publications(self):
+        node, events = Mock(), []
+        modules = {'unitree_api.msg': NS(Request=object, Response=object),
+                   'nav_drive': nav_drive, 'nav_diagnostics': nav_diagnostics}
+        with patch.dict(sys.modules, modules), patch.object(nav_drive, 'request'), \
+                patch.object(nav_diagnostics, 'publication_observer', return_value=events.append):
+            publish = nav_boundary.vendor(node, None)
+            publish([1003, {}, 1, False])
+            values = dict(x=.1, y=0., z=0.)
+            publish([1008, values, 0, True])
+            node.create_publisher.return_value.publish.side_effect = RuntimeError
+            with self.assertRaises(RuntimeError):
+                publish([1008, values, 0, True])
+            self.assertEqual(events, [values])
+
+    @unittest.skipUnless(sys.platform.startswith('linux') and importlib.util.find_spec('nav2_msgs'),
+                         'requires onboard ROS message definitions')
+    def test_linux_telemetry_without_ros_graph(self):
+        d, callbacks = nav_diagnostics.MotionDiagnostics(), {}
+        self.addCleanup(d.close)
+        def subscribe(cls, topic, cb, qos):
+            callbacks[topic] = (cls, cb)
+        d.attach(NS(create_subscription=subscribe))
+        d.snapshot('running', 'id', 'office')
+        for topic in ('/cmd_vel_nav', '/cmd_vel_smoothed', '/cmd_vel'):
+            cls, receive = callbacks[topic]
+            msg = cls()
+            msg.twist.linear.x = .1
+            receive(msg)
+        cls, receive = callbacks['/collision_monitor_state']
+        receive(cls(action_type=1, polygon_name='CheckBase'))
+        record = nav_diagnostics.publication_observer()
+        record(dict(x=.1, y=0., z=0.))
+        motion = d.snapshot('running', 'id', 'office')['motion']
+        for key in ('nav', 'smooth', 'output', 'published'):
+            self.assertEqual(motion[key]['v'], [.1, 0., 0.])
+        d.close()
+        record(dict(x=.1, y=0., z=0.))
 
 
 class Transport:
@@ -85,6 +159,7 @@ class PatrolTests(unittest.TestCase):
 
     def test_map_commit_discards_only_foreign_task_state(self):
         nav = module.Navigation.__new__(module.Navigation)
+        nav.diagnostics = nav_diagnostics.MotionDiagnostics()
         module.Patrol.__init__(nav, self.transport, self.messages.append, lambda: self.map)
         nav.maps = NS(command=lambda data: None)
         nav.task_map, nav.home = self.map, [1, 2, 0]

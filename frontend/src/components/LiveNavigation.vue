@@ -3,6 +3,7 @@ import {computed,inject,ref,shallowRef,onMounted,onBeforeUnmount,watch,nextTick}
 import {gridTransform,gridTile} from '../sensors/surface.js'
 import {sensorRequest} from '../workspace.js'
 import NavigationExecution from './NavigationExecution.js'
+import MotionDiagnostics from './MotionDiagnostics.vue'
 const bench=inject('bench')
 const maps=shallowRef([]),mapId=ref(''),grid=shallowRef(null),canvas=ref(null)
 const state=shallowRef({available:false,phase:'offline'}),error=ref(''),busy=ref(false),points=ref([]),returnHome=ref(true)
@@ -108,9 +109,10 @@ onBeforeUnmount(()=>{disposed=true;clearInterval(timer)})
    <button :disabled="busy||!state.connected" @click="send('stop')">停止</button>
    <button :disabled="busy||active||loading||state.cancelling||state.home===null||!state.available||state.mapId!==mapId" @click="send('return')">返航</button>
   </div>
-  <NavigationExecution :state="state"/>
   <p v-if="state.pending && state.pending!==state.ack" role="status" class="note">指令已发送，等待机载确认</p>
   <p v-if="error" role="alert">{{error}}</p>
+  <MotionDiagnostics :state="state"/>
+  <NavigationExecution :state="state"/>
   </div>
  </section>
 </template>
@@ -124,7 +126,7 @@ onBeforeUnmount(()=>{disposed=true;clearInterval(timer)})
 .patrol-controls button:not(:disabled):hover{border-color:var(--brand)}
 .patrol-controls>button{margin-top:10px;width:100%}
 .patrol-controls input[aria-label="巡检圈数"]{width:84px}
-.actions{margin-top:18px}.actions button:first-child{background:var(--brand);color:white;flex:1}
+.actions{margin-top:12px;position:sticky;top:0;z-index:1;background:white;padding:6px 0}.actions button:first-child{background:var(--brand);color:white;flex:1}
 .note{line-height:1.6;margin:8px 0}
 @media(max-width:890px){.live-navigation{grid-template-columns:1fr;height:auto}.map-view{min-height:240px}}
 </style>

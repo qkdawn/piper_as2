@@ -42,6 +42,18 @@ def vector(data, key, size):
     return None
 
 
+def planar_velocity(frame):
+    """SportModeState.velocity[2] is vertical speed. Yaw has its own field."""
+    try:
+        velocity = vector(frame, "velocity", 3)
+        if velocity is None:
+            return None
+        yaw = frame.get("yaw_speed")
+        return (*velocity[:2], yaw if type(yaw) in (float, int) and isfinite(yaw) else None)
+    except OverflowError:
+        return None
+
+
 def attitude_degrees(frame):
     """A zero roll, pitch and yaw can be valid. A zero quaternion cannot."""
     imu = frame.get("imu_state") if isinstance(frame, dict) else None
