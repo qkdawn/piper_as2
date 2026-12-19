@@ -4,6 +4,7 @@ The web catalog's grid is bottom-up. Nav2 receives a standard top-down PGM and
 map_server YAML. Runtime readiness belongs to the injected localization launch,
 not to the transfer acknowledgment or the process merely being alive.
 """
+
 import base64
 import binascii
 import hashlib
@@ -37,8 +38,11 @@ def decode_grid(document, map_id):
     resolution, origin = grid.get('resolution'), grid.get('origin')
     if type(resolution) not in (int, float) or not math.isfinite(resolution) or resolution <= 0:
         raise ValueError('无效的地图分辨率')
-    if not isinstance(origin, list) or len(origin) != 3 or any(
-            type(x) not in (int, float) or not math.isfinite(x) for x in origin):
+    if (
+        not isinstance(origin, list)
+        or len(origin) != 3
+        or any(type(x) not in (int, float) or not math.isfinite(x) for x in origin)
+    ):
         raise ValueError('无效的地图原点')
     try:
         pixels = base64.b64decode(grid['pixels'], validate=True)
@@ -47,12 +51,62 @@ def decode_grid(document, map_id):
     if len(pixels) != width * height:
         raise ValueError('栅格像素数与尺寸不一致')
     header = f'P5\n{width} {height}\n255\n'.encode('ascii')
-    top_down = b''.join(pixels[y*width:(y+1)*width] for y in range(height-1, -1, -1))
+    top_down = b''.join(pixels[y * width : (y + 1) * width] for y in range(height - 1, -1, -1))
     # map_server trinary defaults preserve unknown gray 205. Resolution and
     # origin are copied unchanged from the catalog. No geometry comes from TF.
-    metadata = dict(image='map.pgm', mode='trinary', resolution=resolution,
-                    origin=origin, negate=0, occupied_thresh=.65, free_thresh=.196)
+    metadata = dict(
+        image='map.pgm',
+        mode='trinary',
+        resolution=resolution,
+        origin=origin,
+        negate=0,
+        occupied_thresh=0.65,
+        free_thresh=0.196,
+    )
     return header + top_down, metadata
+
+
+def install_map(upload):
+    """Validate in staging. Publish the complete directory without touching the live stack."""
+    if upload['nextOffset'] != upload['size']:
+        raise ValueError('地图传输尚未完成')
+    folder = upload['folder']
+    bundle = (folder / 'bundle.json').read_bytes()
+    if hashlib.sha256(bundle).hexdigest() != upload['sha']:
+        raise ValueError('地图传输摘要不一致')
+    try:
+        document = json.loads(bundle)
+    except (ValueError, UnicodeError) as exc:
+        raise ValueError('导航地图内容不是有效 JSON') from exc
+    pgm, metadata = decode_grid(document, upload['mapId'])
+    cloud = document.get('cloud')
+    if cloud is not None:
+        if not isinstance(cloud, dict) or cloud.get('format') != 'pcd':
+            raise ValueError('必须提供原始 PCD 定位地图')
+        try:
+            raw = base64.b64decode(cloud['data'], validate=True)
+        except (KeyError, ValueError, binascii.Error) as exc:
+            raise ValueError('定位地图编码无效') from exc
+        if hashlib.sha256(raw).hexdigest() != cloud.get('sha256'):
+            raise ValueError('定位地图摘要不一致')
+        (folder / 'map.pcd').write_bytes(raw)
+    (folder / 'metadata.json').write_text(
+        json.dumps(document.get('metadata', {}), allow_nan=False), encoding='utf8'
+    )
+    (folder / 'map.pgm').write_bytes(pgm)
+    # JSON is a valid YAML subset, understood by the official map_server.
+    (folder / 'map.yaml').write_text(json.dumps(metadata, allow_nan=False), encoding='utf8')
+    (folder / 'manifest.json').write_text(
+        json.dumps(dict(mapId=upload['mapId'], sha=upload['sha'])), encoding='utf8'
+    )
+    target = folder.parent / upload['mapId']
+    if target.exists():
+        manifest = json.loads((target / 'manifest.json').read_text())
+        if manifest.get('sha') != upload['sha']:
+            raise ValueError('同一地图标识已有不同内容，原地图保留')
+        shutil.rmtree(folder)
+    else:
+        folder.rename(target)
 
 
 class MapRuntime:
@@ -62,16 +116,23 @@ class MapRuntime:
     snapshot phase must be localizing, ready, or error. Only ready assigns the
     current map identity. Exceptions are surfaced to the task bridge as errors.
     """
+
     def __init__(self, root, launcher):
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
         self.launcher = launcher
-        self.phase, self.error = 'idle', ''
-        self.active_map_id, self.candidate_map_id = None, None
+        self.error = ''
+        self.candidate_map_id = None
         self.runtime_map_id = None
         self.runtime = None
         self.upload = None
         self.runtime_status = {}
+
+    @property
+    def active_map_id(self):
+        if self.runtime_status.get('phase') == 'ready':
+            return self.runtime_map_id
+        return None
 
     def refresh(self):
         if self.runtime is None or self.upload is not None:
@@ -81,20 +142,25 @@ class MapRuntime:
             if not isinstance(status, dict) or status.get('phase') not in ('localizing', 'ready', 'error'):
                 raise ValueError('机载导航运行状态无效')
             self.runtime_status = status
-            self.phase = status['phase']
             self.error = status.get('error', '')
-            self.active_map_id = self.runtime_map_id if self.phase == 'ready' else None
         except Exception as exc:
-            self.phase, self.error, self.active_map_id = 'error', str(exc), None
+            self.error = str(exc)
+            self.runtime_status = dict(phase='error', error=self.error)
 
     def snapshot(self):
         self.refresh()
         upload = None
         if self.upload:
-            upload = {key:self.upload[key] for key in ('mapId', 'size', 'sha', 'nextOffset')}
-        return dict(phase=self.phase, mapId=self.active_map_id,
-                    candidateMapId=self.candidate_map_id, upload=upload, error=self.error,
-                    runtime=self.runtime_status)
+            upload = {key: self.upload[key] for key in ('mapId', 'size', 'sha', 'nextOffset')}
+        phase = 'loading' if upload else self.runtime_status.get('phase', 'idle')
+        return dict(
+            phase=phase,
+            mapId=self.active_map_id,
+            candidateMapId=self.candidate_map_id,
+            upload=upload,
+            error=self.error,
+            runtime=self.runtime_status,
+        )
 
     def command(self, data):
         try:
@@ -123,9 +189,9 @@ class MapRuntime:
         self.discard_upload()
         folder = self.root / ('.upload-' + secrets.token_hex(8))
         folder.mkdir()
-        (folder/'bundle.json').touch()
+        (folder / 'bundle.json').touch()
         self.upload = dict(mapId=map_id, size=size, sha=digest, nextOffset=0, folder=folder)
-        self.candidate_map_id, self.phase = map_id, 'loading'
+        self.candidate_map_id = map_id
 
     def chunk(self, data):
         upload = self.require_upload(data)
@@ -134,13 +200,13 @@ class MapRuntime:
             raw = base64.b64decode(data['data'], validate=True)
         except (TypeError, ValueError, binascii.Error) as exc:
             raise ValueError('地图数据块编码无效') from exc
-        if type(offset) is not int or offset < 0 or not raw or offset+len(raw) > upload['size']:
+        if type(offset) is not int or offset < 0 or not raw or offset + len(raw) > upload['size']:
             raise ValueError('地图数据块范围无效')
-        path = upload['folder']/'bundle.json'
+        path = upload['folder'] / 'bundle.json'
         if offset < upload['nextOffset']:
             with path.open('rb') as stream:
                 stream.seek(offset)
-                if offset+len(raw) > upload['nextOffset'] or stream.read(len(raw)) != raw:
+                if offset + len(raw) > upload['nextOffset'] or stream.read(len(raw)) != raw:
                     raise ValueError('重复地图数据块内容不一致')
             return
         if offset != upload['nextOffset']:
@@ -156,81 +222,47 @@ class MapRuntime:
 
     def commit(self, data):
         # Lost commit acknowledgments must not launch a second runtime.
-        if self.upload is None and data.get('mapId') == self.candidate_map_id and self.runtime:
+        if self.upload is None and data.get('mapId') == self.runtime_map_id and self.runtime is not None:
             return
         upload = self.require_upload(data)
-        if upload['nextOffset'] != upload['size']:
-            raise ValueError('地图传输尚未完成')
-        bundle = (upload['folder']/'bundle.json').read_bytes()
-        if hashlib.sha256(bundle).hexdigest() != upload['sha']:
-            raise ValueError('地图传输摘要不一致')
-        try:
-            document = json.loads(bundle)
-        except (ValueError, UnicodeError) as exc:
-            raise ValueError('导航地图内容不是有效 JSON') from exc
-        pgm, metadata = decode_grid(document, upload['mapId'])
-        folder = upload['folder']
-        cloud = document.get('cloud')
-        if cloud is not None:
-            if not isinstance(cloud, dict) or cloud.get('format') != 'pcd':
-                raise ValueError('必须提供原始 PCD 定位地图')
-            try:
-                raw = base64.b64decode(cloud['data'], validate=True)
-            except (KeyError, ValueError, binascii.Error) as exc:
-                raise ValueError('定位地图编码无效') from exc
-            if hashlib.sha256(raw).hexdigest() != cloud.get('sha256'):
-                raise ValueError('定位地图摘要不一致')
-            (folder/'map.pcd').write_bytes(raw)
-        (folder/'metadata.json').write_text(json.dumps(document.get('metadata', {}), allow_nan=False), encoding='utf8')
-        (folder/'map.pgm').write_bytes(pgm)
-        # JSON is a valid YAML subset, understood by the official map_server.
-        (folder/'map.yaml').write_text(json.dumps(metadata, allow_nan=False), encoding='utf8')
-        (folder/'manifest.json').write_text(json.dumps(dict(mapId=upload['mapId'], sha=upload['sha'])), encoding='utf8')
-        target = self.root/upload['mapId']
-        if target.exists():
-            manifest = json.loads((target/'manifest.json').read_text())
-            if manifest.get('sha') != upload['sha']:
-                raise ValueError('同一地图标识已有不同内容，原地图保留')
-            shutil.rmtree(folder)
-        else:
-            folder.rename(target)
+        install_map(upload)
         self.upload = None
-        # Starting two map/TF publishers concurrently would invalidate poses.
-        # The previous map on disk survives a launch failure.
-        if self.runtime:
-            self.runtime.close()
-        self.runtime, self.active_map_id = None, None
-        self.phase = 'localizing'
+        self.start(upload['mapId'])
+
+    def start(self, map_id):
+        # Never run two map/TF publishers. Only a successful launch becomes
+        # the reload target when mounting parameters change.
+        folder = self.root / identity(map_id)
+        self.stop()
+        self.candidate_map_id = map_id
         try:
-            self.runtime = self.launcher(target, upload['mapId'])
-            self.runtime_map_id = upload['mapId']
-            self.refresh()
+            self.runtime = self.launcher(folder, map_id)
         except Exception as exc:
-            self.phase, self.error = 'error', str(exc)
-            raise ValueError('机载导航启动失败：' + str(exc)) from exc
+            self.error = '机载导航启动失败：' + str(exc)
+            self.runtime_status = dict(phase='error', error=self.error)
+            raise ValueError(self.error) from exc
+        self.runtime_map_id = map_id
+
+    def reload(self):
+        if self.upload:
+            raise ValueError('请等待地图传输完成')
+        if self.runtime_map_id:
+            self.start(self.runtime_map_id)
+            self.refresh()
+
+    def stop(self):
+        if self.runtime is not None:
+            self.runtime.close()
+        self.runtime = None
+        self.runtime_status = {}
+        self.error = ''
 
     def discard_upload(self):
         if self.upload:
             shutil.rmtree(self.upload['folder'])
             self.upload = None
 
-    def reload(self):
-        if self.upload:
-            raise ValueError('请等待地图传输完成')
-        if not self.runtime_map_id:
-            return
-        map_id = self.runtime_map_id
-        folder = self.root / identity(map_id)
-        if self.runtime:
-            self.runtime.close()
-        self.runtime, self.active_map_id = None, None
-        self.phase, self.error = 'localizing', ''
-        self.runtime = self.launcher(folder, map_id)
-        self.refresh()
-
     def close(self):
         self.discard_upload()
-        if self.runtime:
-            self.runtime.close()
-        self.runtime, self.active_map_id = None, None
-        self.phase = 'idle'
+        self.stop()
+        self.candidate_map_id = self.runtime_map_id = None

@@ -26,6 +26,8 @@
 | `as2inspect/` | 同一巡检会话的只读查询 | 本机草稿 `onboard/navigation/inspect_nav.py` 返回诊断信息 |
 | `as2cbf/` | [手动避障](../web/control/manual_cbf.py) | [cbf_preview.py](../onboard/control/cbf_preview.py) 只读返回扫描或预览 |
 
+切图从 [MapRuntime](../onboard/navigation/nav_runtime.py) 开始。分块上传和校验在临时目录完成，失败保留原运行栈。提交成功后，切图和外参重载共用先停后启的流程。[Stack](../onboard/navigation/nav_stack.py) 启动定位与感知，确认定位地图匹配且 `map → base_footprint` 可用后再启动 [Nav2](../onboard/navigation/nav_launch.py)。上传完成不代表可导航，仍需满足安装要求、节点生命周期和动作服务就绪条件。
+
 [导航打包](../script/deploy-navigation.py)和[机载采集打包](../script/deploy-as2.py)从各业务目录取文件，发布目录仍平铺。机载文件内相邻模块的导入按发布目录解释。部署脚本与服务入口见 [deployment](../onboard/deployment/)，域桥服务跟随通信代码。修改源路径时同步核对打包清单，保留发布文件名。
 
 ### 跨模块代码去哪改

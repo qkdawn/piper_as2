@@ -117,74 +117,113 @@ class NavLauncher:
         except (ValueError,TypeError):return
         if isinstance(value,dict):self.localization = value
 
-    def __call__(self,directory,map_id):
-        self.localization = {}
+    def __call__(self, directory):
         if not Path(directory, 'map.yaml').is_file():
             raise ValueError('缺少已校验的导航地图')
-        config = normalize(verified_parameters(self.parameters,self.manifest),directory,self.parameters,self.prefixes)
-        binaries = [(name,executable(package,name,self.prefixes)) for package,name in NODES]
-        return NativeRuntime(self,directory,map_id,config,binaries)
+        config = normalize(
+            verified_parameters(self.parameters, self.manifest), directory, self.parameters, self.prefixes
+        )
+        binaries = [(name, executable(package, name, self.prefixes)) for package, name in NODES]
+        return NativeRuntime(self, directory, config, binaries)
 
-    def localized(self,map_id):
-        from rclpy.time import Time
-        from tf2_ros import TransformException
-        if self.localization.get('mapId') != map_id or self.localization.get('localized') is not True:
-            return False
-        if not self.client.server_is_ready():return False
-        try:self.buffer.lookup_transform('map','base_footprint',Time())
-        except TransformException:return False
-        return True
+
+class Processes:
+    """Frontend scripts own process groups. Native Nav2 binaries are direct children."""
+
+    def __init__(self, directory, *, groups=False):
+        self.directory = Path(directory)
+        self.groups = groups
+        self.children = []
+
+    def start(self, name, args, env=None):
+        with (self.directory / (name + '.log')).open('ab') as log:
+            child = subprocess.Popen(
+                args, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=self.groups
+            )
+        self.children.append((name, child))
+
+    def failure(self):
+        for name, child in self.children:
+            code = child.poll()
+            if code is not None:
+                return f'{name} exited ({code})'
+        return ''
+
+    def close(self):
+        for _, child in reversed(self.children):
+            if self.groups:
+                try:
+                    os.killpg(child.pid, signal.SIGINT)
+                except ProcessLookupError:
+                    pass
+            elif child.poll() is None:
+                child.send_signal(signal.SIGINT)
+        for _, child in reversed(self.children):
+            try:
+                child.wait(timeout=5.0)
+            except subprocess.TimeoutExpired:
+                if self.groups:
+                    try:
+                        os.killpg(child.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                else:
+                    child.kill()
+                child.wait()
+        self.children.clear()
 
 
 class NativeRuntime:
-    def __init__(self,launcher,directory,map_id,config,binaries):
+    def __init__(self, launcher, directory, config, binaries):
         import yaml
         from lifecycle_msgs.srv import GetState
-        self.launcher,self.map_id = launcher,map_id
-        self.children,self.clients,self.pending,self.states = [],{}, {},{}
+
+        self.launcher = launcher
+        self.processes = Processes(directory)
+        self.clients, self.pending, self.states = {}, {}, {}
         self.closed = False
-        self.directory = Path(directory)
-        self.path = self.directory/'nav2.yaml'
-        self.path.write_text(yaml.safe_dump(config),encoding='utf8')
+        path = Path(directory) / 'nav2.yaml'
+        path.write_text(yaml.safe_dump(config), encoding='utf8')
         try:
-            for name,binary in binaries:
-                args = [str(binary),'--ros-args','--params-file',str(self.path)]
-                for src,dst in launcher.remappings.get(name,[]):args.extend(['-r',src+':='+dst])
-                with (self.directory/(name+'.log')).open('ab') as log:
-                    self.children.append((name,subprocess.Popen(args,stdout=log,stderr=subprocess.STDOUT)))
+            for name, binary in binaries:
+                args = [str(binary), '--ros-args', '--params-file', str(path)]
+                for src, dst in launcher.remappings.get(name, []):
+                    args.extend(['-r', src + ':=' + dst])
+                self.processes.start(name, args)
             for name in MANAGED:
-                self.clients[name] = launcher.node.create_client(GetState,'/'+name+'/get_state')
+                self.clients[name] = launcher.node.create_client(GetState, '/' + name + '/get_state')
         except Exception:
             self.close()
             raise
 
     def snapshot(self):
         from lifecycle_msgs.srv import GetState
-        if self.closed:return dict(phase='error',error='导航运行已关闭')
-        for name,child in self.children:
-            code=child.poll()
-            if code is not None:return dict(phase='error',error=f'{name} 已退出 ({code})')
-        for name,client in self.clients.items():
+
+        if self.closed:
+            return dict(phase='error', error='导航运行已关闭')
+        failure = self.processes.failure()
+        if failure:
+            return dict(phase='error', error=failure)
+        for name, client in self.clients.items():
             if not client.service_is_ready():
                 self.states[name] = None
                 continue
-            future=self.pending.get(name)
+            future = self.pending.get(name)
             if future is not None and future.done():
-                try:self.states[name]=future.result().current_state.id
-                except Exception:self.states[name]=None
+                try:
+                    self.states[name] = future.result().current_state.id
+                except Exception:
+                    self.states[name] = None
                 del self.pending[name]
-            if name not in self.pending and client.service_is_ready():
-                self.pending[name]=client.call_async(GetState.Request())
-        ready = all(self.states.get(name)==3 for name in MANAGED) and self.launcher.localized(self.map_id)
-        return dict(phase='ready' if ready else 'localizing', error='',lifecycles=dict(self.states))
+            if name not in self.pending:
+                self.pending[name] = client.call_async(GetState.Request())
+        ready = all(self.states.get(name) == 3 for name in MANAGED) and self.launcher.client.server_is_ready()
+        return dict(phase='ready' if ready else 'localizing', error='', lifecycles=dict(self.states))
 
     def close(self):
-        if self.closed:return
+        if self.closed:
+            return
         self.closed = True
-        for name,child in reversed(self.children):
-            if child.poll() is None:child.send_signal(signal.SIGINT)
-        for name,child in reversed(self.children):
-            try:child.wait(timeout=5.)
-            except subprocess.TimeoutExpired:
-                child.kill();child.wait()
-        for client in self.clients.values():self.launcher.node.destroy_client(client)
+        self.processes.close()
+        for client in self.clients.values():
+            self.launcher.node.destroy_client(client)

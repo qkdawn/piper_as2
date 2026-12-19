@@ -3,7 +3,6 @@ import sys
 from unittest.mock import Mock, patch
 import base64
 import hashlib
-import importlib.util
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -13,9 +12,8 @@ board = Path(__file__).resolve().parents[1] / 'onboard'
 sys.path.extend([str(board / 'navigation'), str(board / 'mapping')])
 import nav_stack as stack_module
 
-spec = importlib.util.spec_from_file_location('nav_runtime', Path(__file__).parents[1]/'onboard/navigation/nav_runtime.py')
-m = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(m)
+import nav_launch
+import nav_runtime as m
 
 
 class Runtime:
@@ -97,6 +95,48 @@ class MapRuntimeTests(unittest.TestCase):
         self.assertFalse(previous.closed)
         self.assertEqual(self.manager.snapshot()['mapId'],self.map)
         self.assertTrue((Path(self.folder.name)/self.map/'map.pgm').exists())
+    def test_switch_and_reload_stop_previous_before_launch(self):
+        self.loaded()
+        other = 'b'*32
+        raw, _ = self.begin(key=other)
+        with self.assertRaises(ValueError):
+            self.manager.reload()
+        self.chunk(raw, key=other)
+        launch = self.manager.launcher
+
+        def replace(folder, map_id):
+            self.assertTrue(self.launched[-1][2].closed)
+            self.assertIsNone(self.manager.active_map_id)
+            self.assertEqual(folder, Path(self.folder.name)/other)
+            return launch(folder, map_id)
+
+        self.manager.launcher = replace
+        self.assertEqual(self.commit(other)['phase'], 'localizing')
+        self.assertIsNone(self.manager.active_map_id)
+        self.launched[-1][2].phase = 'ready'
+        self.assertEqual(self.manager.snapshot()['mapId'], other)
+        self.manager.reload()
+        self.assertIsNone(self.manager.active_map_id)
+        self.assertEqual([key for _, key, _ in self.launched], [self.map, other, other])
+
+    def test_failed_launch_drops_stale_readiness_and_reload_uses_last_launch(self):
+        self.loaded()
+        other = 'b'*32
+        raw, _ = self.begin(key=other)
+        self.chunk(raw, key=other)
+        with patch.object(self.manager, 'launcher', side_effect=OSError('missing')):
+            with self.assertRaisesRegex(ValueError, 'missing'):
+                self.commit(other)
+            state = self.manager.snapshot()
+            self.assertEqual(state['candidateMapId'], other)
+            self.assertIsNone(state['mapId'])
+            self.assertEqual(state['runtime']['phase'], 'error')
+            with self.assertRaisesRegex(ValueError, 'missing'):
+                self.manager.reload()
+        self.manager.reload()
+        self.assertEqual(self.manager.snapshot()['candidateMapId'], self.map)
+        self.assertEqual(self.launched[-1][1], self.map)
+
     def test_invalid_grid_never_launches_or_replaces(self):
         for changes in [dict(width=-1),dict(height=True),dict(resolution=0),dict(origin=[0,0,float('nan')]),dict(pixels='AA==')]:
             raw,_=self.begin(self.bundle(**changes))
@@ -127,6 +167,40 @@ class MapRuntimeTests(unittest.TestCase):
 
 
 class StackTests(unittest.TestCase):
+    def test_native_requires_active_lifecycles_and_action_server(self):
+        launcher = Mock(remappings={})
+        client = launcher.node.create_client.return_value
+        client.service_is_ready.return_value = True
+        state = client.call_async.return_value.result.return_value.current_state
+        state.id = 2
+        with TemporaryDirectory() as folder, patch.dict(sys.modules, {'lifecycle_msgs.srv': Mock()}):
+            runtime = nav_launch.NativeRuntime(launcher, folder, {}, [])
+            self.addCleanup(runtime.close)
+            self.assertEqual(runtime.snapshot()['phase'], 'localizing')
+            self.assertEqual(runtime.snapshot()['phase'], 'localizing')
+            state.id = 3
+            launcher.client.server_is_ready.return_value = False
+            self.assertEqual(runtime.snapshot()['phase'], 'localizing')
+            launcher.client.server_is_ready.return_value = True
+            self.assertEqual(runtime.snapshot()['phase'], 'ready')
+            client.service_is_ready.return_value = False
+            self.assertEqual(runtime.snapshot()['phase'], 'localizing')
+            runtime.close()
+            self.assertEqual(launcher.node.destroy_client.call_count, len(nav_launch.MANAGED))
+
+    def test_native_shutdown_signals_only_direct_children_and_reaps_timeout(self):
+        with TemporaryDirectory() as folder, patch.object(stack_module.subprocess, 'Popen') as spawn:
+            processes = stack_module.Processes(folder)
+            processes.start('map_server', ['map_server'])
+            child = spawn.return_value
+            child.poll.return_value = None
+            child.wait.side_effect = [stack_module.subprocess.TimeoutExpired('map_server', 5), 0]
+            processes.close()
+            processes.close()
+            child.send_signal.assert_called_once()
+            child.kill.assert_called_once()
+            self.assertEqual(child.wait.call_count, 2)
+
     def test_missing_mount_remains_unready_and_shutdown_scopes_children(self):
         with TemporaryDirectory() as folder:
             root=Path(folder);release=root/'release';release.mkdir();maps=root/'map';maps.mkdir()
@@ -183,7 +257,8 @@ class StackTests(unittest.TestCase):
             child=Mock(pid=1234);child.poll.return_value=None
             native=Mock();native.snapshot.return_value={'phase':'ready','error':'','lifecycles':{'map_server':3}}
             nav=Mock(return_value=native)
-            with patch.dict('os.environ',{'AS2_HOME':str(root/'home'),'AS2_NAV_PREFIX':str(root)},clear=True),patch.object(stack_module,'RELEASE',root),patch.object(stack_module.subprocess,'Popen',return_value=child),patch.object(stack_module.os,'killpg',create=True),patch.object(stack_module,'requirements',return_value=[]),patch.object(stack_module,'frame_available',return_value=False) as frame:
+            with patch.dict('os.environ',{'AS2_HOME':str(root/'home'),'AS2_NAV_PREFIX':str(root)},clear=True),patch.object(stack_module,'RELEASE',root),patch.object(stack_module.subprocess,'Popen',return_value=child),patch.object(stack_module.os,'killpg',create=True),patch.object(stack_module,'frame_available',return_value=False) as frame:
+                stack_module.os.environ['AS2_NAV_BASE_FROM_BODY']='[0,0,0,0,0,0,1]'
                 stack=stack_module.Stack(nav,root,'map-a')
                 filters=[c for c in stack_module.subprocess.Popen.call_args_list
                          if str(c.args[0][0]).endswith('ekf_node')]
@@ -210,7 +285,11 @@ class StackTests(unittest.TestCase):
                 self.assertEqual(result['phase'],'ready')
                 self.assertEqual(result['localization']['score'],.8)
                 self.assertEqual(result['localization']['sensorPose'],[1,2,3])
-                stack.snapshot();nav.assert_called_once_with(root,'map-a')
+                frame.return_value=False
+                self.assertEqual(stack.snapshot()['phase'],'localizing')
+                frame.return_value=True
+                self.assertEqual(stack.snapshot()['phase'],'ready')
+                nav.assert_called_once_with(root)
                 stack.close();native.close.assert_called_once()
 
 
