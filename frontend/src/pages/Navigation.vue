@@ -15,9 +15,10 @@ import SwitchPrompt from '../components/SwitchPrompt.vue'
 import {switchPlan,switchReady} from '../services/simulationSwitch.js'
 import SceneChoice from '../components/SceneChoice.vue'
 import MotionPad from '../components/MotionPad.vue'
-import {computed, inject, ref, shallowReactive, watch, watchEffect, onMounted, onBeforeUnmount, useTemplateRef} from 'vue'
+import {computed, inject, ref, shallowReactive, watch, onMounted, onBeforeUnmount, useTemplateRef} from 'vue'
 import {useRoute} from 'vue-router'
 import {useNavigationTelemetry,formatReading as n} from '../composables/useNavigationTelemetry.js'
+import {useSimulationPlayback} from '../composables/useSimulationPlayback.js'
 import {sample} from '../renderers/gait.js'
 import {useTeleop} from '../composables/useTeleop.js'
 import {manualSurvey,settled,useSimulationControl,useSimulationModes} from '../composables/useSimulationControl.js'
@@ -59,7 +60,6 @@ const phases={unmapped:'无图待命',manual:'遥操作',offline:'待启动',boo
 // Frames and clips contain large grids. Observe replacement, never proxy their samples.
 const switching=ref(false)
 const session=shallowReactive({live:{},shown:{},pending:null,busy:false,failed:false,restarting:false,notice:''})
-const playback=shallowReactive({recording:null,playing:false,cursor:0,replaying:false,navStart:0,clip:[],demo:null,loading:null})
 const maxStops=16
 const views={operate:true,...draft?.views,capture:true,nav:true}
 const scenes=shallowReactive({items:[arena],switching:'',loadingMap:'',error:''})
@@ -74,7 +74,7 @@ const captureSection=ref('实时建图')
 const capture=computed(()=>ui.task==='capture')
 const xy=p=>'X '+n(p[0])+'　Y '+n(p[1])+' m'
 let lastMap=draft?.mapVersion,requestedMap
-let watchToken=null,polling=false,since=0,recordingId=null,latestFrame='',generation=0
+let watchToken=null,polling=false,latestFrame='',generation=0
 const lifetime=new AbortController()
 const {signal}=lifetime
 panels(ui,signal)
@@ -96,6 +96,13 @@ function restoreTask(s){
   else if(s.goal){ui.selected=singleGoal(s);ui.preset='custom'}
 }
 const live=computed(()=>session.live)
+const mine=computed(()=>ui.scene.id!==arena.id)
+const playback=useSimulationPlayback(session,{signal,capture,mine,onStart(){
+  options.showTerrain=false
+  access.release()
+  session.notice=''
+}})
+const {remember,leave,seek}=playback
 const recordable=computed(()=>!session.restarting&&live.value.active&&!session.failed&&!playback.replaying&&
   !!live.value.truth&&!['boot','stopping','error'].includes(live.value.phase))
 const surveying=computed(()=>manualSurvey(live.value))
@@ -248,11 +255,6 @@ function restart(){
   act(async()=>{if(await send('shutdown'))session.restarting=true})
 }
 function finishCapture(){recorder.value?.stop()}
-function remember(frame,first){
-  if(first)playback.clip=[]
-  playback.clip.push({...frame,map:frame.map||playback.clip.at(-1)?.map})
-  if(playback.clip.length>1800)playback.clip.shift()
-}
 function closeFeedback(){ui.feedback=false;feedbackButton.value.focus()}
 const phaseMessage=computed(()=>{
   if(session.notice)return session.notice
@@ -276,7 +278,6 @@ const phaseMessage=computed(()=>{
 })
 const running=computed(()=>live.value.phase==='running')
 const lock=computed(()=>switching.value||session.busy||!live.value.phase||!!scenes.switching||!!scenes.loadingMap)
-const mine=computed(()=>ui.scene.id!==arena.id)
 const sceneTargetsNow=computed(()=>sceneTargets(ui.scene.missing?arena:ui.scene))
 const editingLocked=computed(()=>control.granted||!!control.waiting||!!control.confirmation)
 const goalLocked=computed(()=>!binding.value||playback.replaying||editingLocked.value||running.value||!!session.pending||inflight.value||lock.value||session.restarting)
@@ -303,12 +304,10 @@ const goLabel=computed(()=>{
   if(resumable.value&&live.value.phase==='paused')return returning.value?'返回任务':'继续'+task
   return '开始'+task
 })
-const canReplayClip=computed(()=>!recorder.value?.active&&!playback.replaying&&playback.clip.length&&
-  (!live.value.active||['unmapped','ready','paused','arrived','blocked'].includes(live.value.phase)))
-const ended=computed(()=>!playback.playing&&playback.cursor===playback.recording?.length-1)
+const canReplayClip=computed(()=>!recorder.value?.active&&playback.canReplayClip)
 const source=computed(()=>{
   if(session.failed)return '连接中断'
-  if(playback.replaying)return (playback.recording===playback.clip?'本次回放':'实录回放')+' · '+(playback.playing?'播放中':ended.value?'已结束':'已暂停')
+  if(playback.replaying)return (playback.isClip?'本次回放':'实录回放')+' · '+(playback.playing?'播放中':playback.ended?'已结束':'已暂停')
   if(session.live.active)return session.live.phase==='mapping'?'实时建图':localScan.value&&!space.value?'激光预览 · 里程计':'实时仿真'
   return session.live.map?(session.live.mapSaved?'已保存的地图':'当前地图'):'场景预览'
 })
@@ -327,7 +326,7 @@ watch(()=>live.value.mapId,async(id,_,cleanup)=>{
   }catch(e){if(!controller.signal.aborted)fail('无法读取三维地图')}
 },{immediate:true})
 const current=computed(()=>{
-  if(playback.replaying)return playback.recording[playback.cursor]
+  if(playback.replaying)return playback.frame
   const shown=session.shown
   const s=savedCloud.value&&shown.mapId===savedCloud.value.id?{...shown,cloud:savedCloud.value.points}:shown
   if(navigation.value&&taught.value&&(!s.scanPlanner||!s.goal))return {...s,reference:taught.value.keys}
@@ -369,7 +368,7 @@ const goal=computed(()=>{
   if(s.phase==='mapping'||(!navigation.value||!binding.value)&&!playback.replaying)return null
   if(s.scanPlanner&&s.goal)return s.goal
   if(patrol.value)return stops.value[Math.max(0,activeStop.value)]||null
-  return playback.replaying?singleGoal(s)||(playback.recording===playback.clip?null:sceneTargetsNow.value.selected):ui.selected
+  return playback.replaying?singleGoal(s)||(playback.isClip?null:sceneTargetsNow.value.selected):ui.selected
 })
 watch([current,goal,()=>ui.space,()=>ui.world,stops,patrol,goalLocked,options,capture],([s,target,space,scene],[prev,oldGoal,oldSpace,oldScene])=>{
   if(!s.phase)return
@@ -589,11 +588,7 @@ function adoptScene(next,initial){
     finishCapture()
     control.returnRun=null
     session.notice=''
-    playback.loading?.abort()
-    playback.loading=null
-    playback.replaying=playback.playing=false
-    playback.recording=playback.demo=recordingId=null
-    playback.clip=[]
+    playback.reset()
     const {selected,preset}=sceneTargetsNow.value
     Object.assign(ui,{stops:[],patrol:false,route:null,loops:1,tool:'pick',cursor:'map · m',lens:'follow',
       space:!navigation.value||id!==arena.id,selected,preset})
@@ -628,7 +623,7 @@ async function poll(){
     if(recorder.value?.active)sample(next,session.live)
     if(next.active){
       options.showTerrain=false
-      playback.loading?.abort()
+      playback.cancelLoad()
     }
     if(lastMap&&(next.mapId&&lastMap!==next.mapId||['mapping','unmapped'].includes(next.phase))){
       const custom=ui.stops.length||ui.preset==='custom'
@@ -654,15 +649,12 @@ async function poll(){
       if(next.phase==='offline')await send('launch')
     }
     if(!next.active||next.phase==='error'||(previousPhase!==next.phase&&['arrived','blocked'].includes(next.phase)))watchToken=null
-    if(session.live.phase==='mapping'||(recordingId&&session.live.id&&session.live.id!==recordingId)){
-      if(playback.replaying)leave()
-      playback.demo=null;recordingId=null
-    }
+    playback.observeMap()
     if(session.failed)session.notice=''
     session.failed=session.live.active&&session.live.phase!=='boot'&&session.live.phase!=='stopping'&&session.live.age>4
     if(session.failed){access.release();fail('仿真反馈已过期');return}
     access.observe()
-    if(session.live.active&&playback.replaying&&(playback.recording!==playback.clip||!['unmapped','ready','paused','arrived','blocked'].includes(session.live.phase)))leave()
+    if(playback.interrupted)leave()
     if(!playback.replaying){
       const key=[next.scene,next.sceneVersion,next.run,next.revision,next.mapId,next.frame,next.phase,next.note,next.waypoint_index,next.completed].join('/')
       if(key!==latestFrame){
@@ -714,40 +706,6 @@ function point(goal){
 function obstacle([x,y]){
   if(!boxLocked.value)act(()=>send('crate',{x,y}))
 }
-function leave(){
-  playback.playing=playback.replaying=false
-  if(session.live.phase){sample(session.live,session.shown);session.shown=session.live}
-}
-function replay(frames,start){
-  if(!frames||session.live.active&&frames!==playback.clip)return
-  options.showTerrain=false
-  access.release()
-  session.notice=''
-  if(frames===playback.clip&&frames[0].elapsed){
-    const offset=frames[0].elapsed
-    for(const frame of frames)frame.elapsed-=offset
-  }
-  playback.recording=frames
-  playback.navStart=start
-  playback.replaying=true
-  seek(playback.navStart,true)
-}
-function seek(index,play){
-  playback.cursor=index
-  since=performance.now()-playback.recording[playback.cursor].elapsed*1000
-  playback.playing=play
-}
-function step(){
-  const t=(performance.now()-since)/1000
-  while(playback.cursor<playback.recording.length-1&&playback.recording[playback.cursor+1].elapsed<=t)playback.cursor++
-  if(playback.cursor===playback.recording.length-1)playback.playing=false
-}
-watchEffect(cleanup=>{
-  if(playback.replaying&&playback.playing){
-    const timer=setInterval(step,48)
-    cleanup(()=>clearInterval(timer))
-  }
-})
 function shutdown(){
   access.release();finishCapture();leave()
   act(()=>send('shutdown'))
@@ -801,41 +759,6 @@ onMounted(async()=>{
     else if(version)pickResource({mapId:version,name:version.slice(0,7)})
   }
 })
-// Mine recordings contain large costmap sequences. Only request them when the
-// operator chooses playback, independently of loading the 3D preview.
-async function playDemo(){
-  if(playback.loading||live.value.active)return
-  const snapshot=live.value
-  const run=()=>replay(playback.demo,capture.value?0:Math.max(0,playback.demo.findIndex(s=>s.phase!=='mapping')))
-  if(playback.demo)return run()
-  const request=playback.loading=new AbortController()
-  const task=AbortSignal.any([signal,request.signal])
-  try{
-    const response=await fetch('/api/replay',{signal:task})
-    if(!response.ok)throw Error('实录不可用，请检查地图版本')
-    const doc=await response.json()
-    if(task.aborted||snapshot.scene!==live.value.scene||live.value.active||playback.replaying)return
-    if(live.value.id&&live.value.id!==doc.id||mine.value&&doc.sceneVersion!==snapshot.sceneVersion)
-      throw Error('实录与当前场景或地图版本不匹配')
-    function expand(frames,layers,offset){
-      let start
-      return frames.map(f=>{
-        for(const k of ['map','local','global'])if(f[k])layers[k]=f[k]
-        if(!layers.map)return null
-        start??=f.t
-        return {...layers,...f,scene:snapshot.scene,sceneVersion:snapshot.sceneVersion,elapsed:offset+f.t-start}
-      }).filter(Boolean)
-    }
-    const survey=expand(doc.survey||[],{},0)
-    const nav=expand(doc.frames,session.live.id===doc.id?{map:session.live.map}:{},survey.length?survey.at(-1).elapsed+.4:0)
-    recordingId=doc.id
-    if(!nav.length)throw Error('缺少导航实录')
-    playback.demo=[...survey,...nav]
-    playback.demo.forEach((s,i)=>sample(s,playback.demo[i-1]))
-    run()
-  }catch(e){if(!task.aborted)fail(e.message)}
-  finally{if(playback.loading===request)playback.loading=null}
-}
 function releasePage(event){
   const {run,revision,phase,active}=session.live
   const released=access.release()
@@ -872,7 +795,7 @@ const remaining=computed(()=>patrol.value?'第 '+(live.value.loop||1)+' 圈 · �
   '目标 '+xy(ui.selected))
 const archive=computed(()=>{
   const last=recorder.value?.summary
-  return last&&playback.clip.length&&last.scene===live.value.scene&&last.version===live.value.sceneVersion?last:null
+  return last&&playback.hasClip&&last.scene===live.value.scene&&last.version===live.value.sceneVersion?last:null
 })
 const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,recorder,archive})
 </script>
@@ -934,7 +857,7 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
         <SimulationRecorder ref="recorder" v-model:full="fullRecording" :mode="manual&&(live.phase!=='mapping'||surveying)?'manual':'auto'" :frame="live"
                           :capture="capture" :available="recordable" @sample="remember"/>
         <Teleport defer to="#surveyRecent" :disabled="!capture">
-          <button id="recent" :hidden="capture&&!canReplayClip" aria-label="本次回放" title="本次回放" :disabled="!canReplayClip||editingLocked||lock" @click="replay(playback.clip,0)"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m10 8 6 4-6 4Z"/></svg><span>本次回放</span></button>
+          <button id="recent" :hidden="capture&&!canReplayClip" aria-label="本次回放" title="本次回放" :disabled="!canReplayClip||editingLocked||lock" @click="playback.playClip()"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m10 8 6 4-6 4Z"/></svg><span>本次回放</span></button>
         </Teleport>
       </div>
       </Teleport>
@@ -1002,9 +925,9 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
             <select id="segment" aria-label="跳转到实录阶段" :hidden="!playback.navStart" :value="playback.cursor<playback.navStart?'map':'nav'" @change="seek($event.target.value==='map'?0:playback.navStart,true)">
               <option value="map">扫描建图</option><option value="nav">定位导航</option>
             </select>
-            <button id="play" title="播放或暂停" @click="seek(ended?0:playback.cursor,!playback.playing)" v-text="playback.playing?'暂停':ended?'重播':'播放'"></button>
-            <input id="seek" type="range" min="0" :max="playback.recording.length-1" :value="playback.cursor" @input="seek(+$event.target.value,false)" aria-label="实录进度">
-            <span id="position">{{n(current.elapsed,1)}} / {{n(playback.recording.at(-1).elapsed,1)}} s</span>
+            <button id="play" title="播放或暂停" @click="seek(playback.ended?0:playback.cursor,!playback.playing)" v-text="playback.playing?'暂停':playback.ended?'重播':'播放'"></button>
+            <input id="seek" type="range" min="0" :max="playback.lastIndex" :value="playback.cursor" @input="seek(+$event.target.value,false)" aria-label="实录进度">
+            <span id="position">{{n(current.elapsed,1)}} / {{n(playback.duration,1)}} s</span>
             <button id="leave" @click="leave">退出回放</button>
           </template>
         </div>
@@ -1079,7 +1002,7 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
               <a v-if="!executing||!navigation" class="sample-link" title="点云示例" aria-label="点云示例" :href="dashboard+'/pointcloud'" @click="suspend">点云示例</a>
               <button v-if="navigation&&!standalone" id="gridPreview" @click="pickResource({url:bench.links.plan,name:'本地栅格预演'})">本地栅格预演</button>
               <button id="replay" :hidden="live.active||playback.replaying" :disabled="lock||live.active||playback.replaying||!!playback.loading||!live.replay_available"
-                      @click="playDemo">{{playback.loading?'读取中…':'实录回放'}}</button>
+                      @click="playback.playDemo().catch(e=>fail(e.message))">{{playback.loading?'读取中…':'实录回放'}}</button>
               <button id="clear" :disabled="playback.replaying||lock||inflight||editingLocked" :hidden="!live.crate" @click="act(()=>send('crate',{clear:true}))">移除障碍</button>
             </div>
             </Teleport>
