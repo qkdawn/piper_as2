@@ -18,6 +18,7 @@ from as2_slam import PCD, RECORD, open_map
 from file_digest import sha256
 from resource_store import BAG, SIM, database, folders, find, labels, directories
 from .bags import manifest, transfer_receipt
+from .bag_quality import recording_timing
 from .local_map import encode_map, cloud_file, read_cloud
 from .mapping import Builder, bag_scans
 from .scan_map import BEAMS, ScanMap, scan_frames
@@ -77,8 +78,6 @@ def linked_recording(job):
 
 
 def verify_recording(dataset, job):
-    from .onboard_capture import timing
-
     folder = find("recordings", dataset)
     doc, parts = manifest(folder)
     custom = doc.get("custom_data")
@@ -91,7 +90,7 @@ def verify_recording(dataset, job):
         with (folder / name).open("rb") as stream:
             if sha256(stream) != digest:
                 raise ValueError("本地录包与同步清单不符，未生成导航栅格")
-    return timing(folder)
+    return recording_timing(parts)
 
 
 def map_files(folder):

@@ -1,5 +1,6 @@
 """Local bag catalog and read-only SQLite access. No ROS or DDS runtime required."""
 from contextlib import closing, contextmanager
+from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
@@ -10,6 +11,10 @@ import sqlite3
 from runtime_config import ROOT
 
 BAG = r"(?:as2-\d{8}T\d{6}-\d{6}Z|record-[0-9a-f]{12}|rosbag2_[\w.-]+)"
+
+
+def recording_id(started=None):
+    return (started or datetime.now(timezone.utc)).strftime("as2-%Y%m%dT%H%M%S-%fZ")
 
 
 def manifest(folder):
@@ -93,6 +98,26 @@ def open_recording(path, *, immutable=True):
     with closing(sqlite3.connect(path.resolve().as_uri() + mode, uri=True)) as db:
         db.execute("PRAGMA trusted_schema=OFF")
         yield db
+
+
+def validate_bag(stage):
+    doc, files = manifest(stage)
+    if "relative_file_paths" not in doc:
+        raise ValueError("录包缺少分片清单")
+    bag_info(stage, (doc, files))
+    for f in files:
+        with open_recording(f) as db:
+            if db.execute("PRAGMA quick_check(1)").fetchone() != ("ok",):
+                raise ValueError("录包损坏")
+            for table in ("topics", "messages"):
+                if db.execute(
+                    "SELECT type FROM sqlite_master WHERE name=?", (table,)
+                ).fetchone() != ("table",):
+                    raise ValueError("录包缺少消息表")
+            db.execute(
+                "SELECT m.timestamp,m.id,t.name,t.type,t.serialization_format,length(m.data) FROM messages m JOIN topics t ON t.id=m.topic_id LIMIT 1"
+            ).fetchone()
+    return files
 
 
 def messages(db, topics, *, insertion_order=False):

@@ -14,7 +14,7 @@ from resource_store import folders, BASE
 from .schema import root, ROS, ROBOT, ros_name
 from .adapters import RECORDABLE
 from .body_record import BODY_TOPICS, body_store
-from .bags import DATA, valid_dataset
+from .bags import DATA, recording_id, valid_dataset
 
 RESERVE = 1024**3
 
@@ -45,7 +45,7 @@ class Recorder:
         if limit < 8 * 1024**2:
             raise ValueError("磁盘空间不足，至少保留 1 GiB")
         started = datetime.now(timezone.utc)
-        now = started.strftime("as2-%Y%m%dT%H%M%S-%fZ")
+        now = recording_id(started)
         self.topics = set(topics)
         self.jobs = queue.Queue(1024)
         self.pending = 0

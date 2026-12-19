@@ -1,6 +1,5 @@
 """Timed recording via the existing pinned AS2 alias. No remote file removal."""
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
 from pathlib import Path
 import base64
 import json
@@ -13,7 +12,8 @@ import tempfile
 from as2_slam import preview_payload
 from file_digest import sha256
 from resource_store import folders
-from .bags import bag_files
+from .bags import recording_id, validate_bag
+from .bag_quality import recording_timing
 
 SSH = ["ssh.exe", "-T", "-o", "StrictHostKeyChecking=yes", "-o", "BatchMode=yes",
        "-o", "ForwardAgent=no", "-o", "ConnectTimeout=6", "as2-edu"]
@@ -100,25 +100,6 @@ def capture(seconds, stage, progress):
     return folder.split("/")[1]
 
 
-def timing(folder):
-    from .bag_quality import CLOUD_TOPIC, IMU_TOPIC, LIMIT_MS, timing_rows
-    streams = {CLOUD_TOPIC:"cloud", IMU_TOPIC:"imu"}
-    report = {}
-    for topic, arrival, stamp in timing_rows(bag_files(folder)):
-        kind = streams[topic]
-        stats = report.setdefault(kind,dict(first=stamp,arrival=arrival,count=0,gaps=0,max_ms=0))
-        if stats["count"]:
-            delta = (stamp - stats["last"])/1e6
-            stats["gaps"] += int(not 0 < delta <= LIMIT_MS[kind])
-            stats["max_ms"] = max(stats["max_ms"], round(delta,2))
-        stats["last"] = stamp
-        stats["count"] += 1
-        stats["lag_ms"] = round(((arrival-stats["arrival"])-(stamp-stats["first"]))/1e6,2)
-    if len(report) != 2 or any(s["count"] < 2 for s in report.values()):
-        raise ValueError("缺少有效点云或 IMU 数据")
-    return report
-
-
 def manifest(key):
     if not isinstance(key, str) or not re.fullmatch(r"record-[0-9a-f]{12}", key):
         raise ValueError("机载录包编号无效")
@@ -138,7 +119,6 @@ def manifest(key):
 
 
 def sync_bag(key, *, seconds=None, progress=lambda **changes: None):
-    from .assets import validate_bag
     base = folders("recordings")[0]
     base.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=base) as tmp:
@@ -168,9 +148,9 @@ def sync_bag(key, *, seconds=None, progress=lambda **changes: None):
                 checked += 1
                 received += file.stat().st_size
                 progress(checked=checked, part_count=len(files)-1, verified_bytes=received)
-        validate_bag(stage)
-        quality = timing(stage)
+        parts = validate_bag(stage)
+        quality = recording_timing(parts)
         (stage / "transfer.json").write_text(json.dumps(dict(remote=key, sha256=files, timing=quality)), encoding="utf8")
-        dataset = datetime.now(timezone.utc).strftime("as2-%Y%m%dT%H%M%S-%fZ")
+        dataset = recording_id()
         stage.rename(base / dataset)
         return dataset, quality

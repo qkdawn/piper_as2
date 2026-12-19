@@ -141,3 +141,22 @@ class Timeline:
             reason for i in report["issues"] for reason in i["reasons"]
             if not reason.startswith("arrival_"))
         return report
+
+
+def recording_timing(parts):
+    """Stream timing summary shared by verified sync and map derivation."""
+    streams = {CLOUD_TOPIC:"cloud", IMU_TOPIC:"imu"}
+    report = {}
+    for topic, arrival, stamp in timing_rows(parts):
+        kind = streams[topic]
+        stats = report.setdefault(kind,dict(first=stamp,arrival=arrival,count=0,gaps=0,max_ms=0))
+        if stats["count"]:
+            delta = (stamp - stats["last"])/1e6
+            stats["gaps"] += int(not 0 < delta <= LIMIT_MS[kind])
+            stats["max_ms"] = max(stats["max_ms"], round(delta,2))
+        stats["last"] = stamp
+        stats["count"] += 1
+        stats["lag_ms"] = round(((arrival-stats["arrival"])-(stamp-stats["first"]))/1e6,2)
+    if len(report) != 2 or any(s["count"] < 2 for s in report.values()):
+        raise ValueError("缺少有效点云或 IMU 数据")
+    return report

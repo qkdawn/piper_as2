@@ -14,7 +14,7 @@ import zlib
 import walk
 from as2_slam import PCD, open_map
 from resource_store import child, dump, SIM_MODES, sim_db, store_frames
-from .bags import bag_info, bag_files, manifest, open_recording, transfer_receipt
+from .bags import bag_files, recording_id, transfer_receipt, validate_bag
 from .cloud import point_fields
 from .local_map import cloud_file, read_cloud, encode_cloud
 from .map_jobs import FILES, map_files
@@ -73,28 +73,6 @@ def import_map(stage, title, names):
     return "maps", key
 
 
-def validate_bag(stage, names):
-    doc, files = manifest(stage)
-    if "relative_file_paths" not in doc:
-        raise ValueError("录包缺少分片清单")
-    bag_info(stage, (doc, files))
-    for f in files:
-        with open_recording(f) as db:
-            if db.execute("PRAGMA quick_check(1)").fetchone() != ("ok",):
-                raise ValueError("录包损坏")
-            for table in ("topics", "messages"):
-                if db.execute(
-                    "SELECT type FROM sqlite_master WHERE name=?", (table,)
-                ).fetchone() != ("table",):
-                    raise ValueError("录包缺少消息表")
-            db.execute(
-                "SELECT m.timestamp,m.id,t.name,t.type,t.serialization_format,length(m.data) FROM messages m JOIN topics t ON t.id=m.topic_id LIMIT 1"
-            ).fetchone()
-    if "transfer.json" in names and not transfer_receipt(stage, files)[0]:
-        raise ValueError("机载同步清单与录包不匹配")
-    return "recordings", datetime.now(timezone.utc).strftime("as2-%Y%m%dT%H%M%S-%fZ")
-
-
 def import_sim(stage, check):
     info = json.loads(safe_file(stage / "simulation.json"))
     key = "sim-" + uuid4().hex
@@ -140,7 +118,10 @@ def prepare_import(stage, base, title, check):
     if "metadata.yaml" in names and all(
         x in ("metadata.yaml", "transfer.json") or x.endswith(".db3") for x in names
     ):
-        return validate_bag(stage, names)
+        files = validate_bag(stage)
+        if "transfer.json" in names and not transfer_receipt(stage, files)[0]:
+            raise ValueError("机载同步清单与录包不匹配")
+        return "recordings", recording_id()
     if names == {"simulation.json", "frames.jsonl"}:
         return import_sim(stage, check)
     if all(x in FILES or Path(x).suffix.lower() in
