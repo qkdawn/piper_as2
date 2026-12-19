@@ -1,4 +1,4 @@
-"""Optional isolated Unitree experiment using the recorded CMU stream adapter."""
+"""Obstacle sensor sources for the isolated simulator."""
 from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
@@ -10,8 +10,21 @@ from .recorded_obstacles import endpoints, configure as configure_sources
 
 
 def adapter():
-    if os.getenv("AS2_SIM_BASE") == "unitree" and os.getenv("AS2_UNITREE_WEB") == "1":
+    if os.getenv("AS2_SIM_BASE") == "unitree":
         return os.getenv("AS2_SIM_CMU")
+
+
+def adapt_sensors(params):
+    """Unitree publishes both measured clouds. The planar plant only publishes LaserScan."""
+    if os.getenv("AS2_SIM_BASE") == "unitree":
+        if not adapter():
+            raise ValueError("Unitree onboard profile requires AS2_SIM_CMU")
+        return
+    for name in ("global_costmap", "local_costmap"):
+        layer = params[name][name]["ros__parameters"]["obstacle_layer"]
+        layer["observation_sources"] = "scan"
+        layer.pop("ground")
+        layer["scan"].update(topic="/scan", data_type="LaserScan")
 
 
 def configure(params):

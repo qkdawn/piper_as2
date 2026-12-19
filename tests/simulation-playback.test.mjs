@@ -14,6 +14,19 @@ function player(t){
   return {session,playback,starts:()=>starts}
 }
 
+test('live rendering ignores duplicate polls and resets gait on restart',t=>{
+  const {session,playback}=player(t)
+  const first=session.live={...session.live,run:1,frame:1,t:1,truth:[0,0,0]}
+  playback.showLive()
+  session.live={...first,age:1}
+  playback.showLive()
+  assert.equal(session.shown,first)
+  session.live={phase:'ready',run:2,frame:1,t:1.1,truth:[5,0,0]}
+  playback.showLive()
+  assert.equal(session.shown.motion.vx,0)
+  assert.equal(session.shown,session.live)
+})
+
 test('clip keeps its map, seeks relative to its first frame and yields to live motion',t=>{
   const {playback:p,session,starts}=player(t)
   p.remember({elapsed:8,map:session.live.map},true)
@@ -27,6 +40,8 @@ test('clip keeps its map, seeks relative to its first frame and yields to live m
   assert.ok(p.ended)
   assert.equal(p.frame.map,session.live.map)
   session.live={active:true,phase:'running'}
+  p.showLive()
+  assert.notEqual(session.shown,session.live)
   assert.ok(p.interrupted)
   p.leave()
   assert.equal(session.shown,session.live)

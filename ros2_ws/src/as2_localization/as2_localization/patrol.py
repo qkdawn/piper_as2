@@ -13,6 +13,8 @@ from visualization_msgs.msg import Marker, MarkerArray
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from std_msgs.msg import Bool
 
+from .tracking import experimental
+
 
 def pose(point):
     x, y, heading = point
@@ -113,11 +115,11 @@ class Navigator:
                                  self.candidates, 1)
         self.network = None
         path = node.work / "active-network.geojson"
-        graph = json.loads(path.read_bytes()) if path.is_file() else None
         use_network = os.getenv("AS2_NAV_ROUTE") == "1" or (
             os.getenv("AS2_UNITREE_WEB") == "1" and
             any(os.getenv(k) == "1" for k in ("AS2_SIM_ROUTE_FIRST", "AS2_SIM_SCAN_REFERENCE")))
-        if use_network and graph and graph.get("map") == node.map_id:
+        graph = json.loads(path.read_bytes()) if experimental() and use_network and path.is_file() else None
+        if graph and graph.get("map") == node.map_id:
             from .sim_terrain import adapter
             if adapter() and graph.get("source") == "survey" and graph.get("revisits"):
                 path = node.work / "survey-junctions.geojson"
@@ -126,7 +128,7 @@ class Navigator:
         if self.network:
             node.create_subscription(ComputeAndTrackRoute.Impl.FeedbackMessage,
                                      "/compute_and_track_route/_action/feedback", self.route_feedback, 10)
-        self.route = ActionClient(node, ComputeRoute, "/compute_route")
+            self.route = ActionClient(node, ComputeRoute, "/compute_route")
         self.through = ActionClient(node, ComputePathThroughPoses, "/compute_path_through_poses")
         self.single = ActionClient(node, NavigateToPose, "/navigate_to_pose")
         node.create_subscription(Bool, "/lifecycle_manager/managed_nodes_activated", self.activation,
@@ -246,8 +248,13 @@ class Navigator:
 
     def execute(self):
         node = self.node
-        request = NavigateToPose.Goal(pose=pose(node.goal))
-        if node.auto_yaw and node.auto_yaw[node.completed]:
+        free = node.auto_yaw and node.auto_yaw[node.completed]
+        onboard = not experimental()
+        point = [*node.goal[:2], node.position()[2]] if onboard and free else node.goal
+        request = NavigateToPose.Goal(pose=pose(point))
+        if onboard:
+            request.pose.header.stamp = node.stamp
+        if free:
             from .runtime import free_heading_tree
             request.behavior_tree = free_heading_tree(node.work, self.network)
         return self.single.send_goal_async(request)

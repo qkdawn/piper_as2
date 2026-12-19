@@ -11,6 +11,7 @@ import time
 
 from .lio_map import FREE_THRESHOLD, TAG, PCD
 from .loopback import profiles
+from . import tracking
 
 LYRICAL = os.getenv("ROS_DISTRO") == "lyrical"
 
@@ -37,6 +38,11 @@ def settings(mode, work):
         return [], {}
     if mode != "localization":
         raise ValueError("Unsupported navigation mode")
+    if not tracking.experimental():
+        from . import sim_terrain
+        programs, config = tracking.onboard_settings(map_server_yaml(work))
+        sim_terrain.adapt_sensors(config)
+        return programs, config
     common = dict(use_sim_time=True)
     configs = dict(
         map_server=dict(**common, yaml_filename=str(map_server_yaml(work)), frame_id="map"),
@@ -93,7 +99,7 @@ def timing_environment(node, config):
     """Only the controller child sees the optional pluginlib overlay."""
     choice = os.getenv("AS2_MPPI_TIMING")
     required = choice == "1"
-    if not LYRICAL or "controller_server" not in config:
+    if not tracking.experimental() or not LYRICAL or "controller_server" not in config:
         return None
     if not required and (choice is not None or os.getenv("AS2_NAV_BENCH") != "1"):
         return None
@@ -123,6 +129,8 @@ def timing_environment(node, config):
 
 
 def free_heading_tree(work, network):
+    if not tracking.experimental():
+        return str(tracking.ONBOARD / "navigate-free.xml")
     return str(work / ("routing-free.xml" if network else "navigate-free.xml"))
 
 
@@ -185,7 +193,9 @@ def route_first_tree(tree, share, planner, controller, checker):
 
 
 def configure_navigation(config, work, network):
-    """Use the installed Nav2 trees, with planner selection per user station."""
+    """Only the experimental profile generates trees from installed Nav2 examples."""
+    if not tracking.experimental():
+        return
     import xml.etree.ElementTree as ET
 
     share = Path(os.environ["CONDA_PREFIX"]) / "share/nav2_bt_navigator/behavior_trees"
@@ -270,12 +280,12 @@ def configure_navigation(config, work, network):
             parent = tree.find(".//PipelineSequence/..")
             pipeline = parent.find("PipelineSequence")
             parallel = ET.Element("Parallel", success_count="1", failure_count="1")
-            tracking = ET.SubElement(parallel, "Sequence")
-            ET.SubElement(tracking, "Script", code="rerouted := false; route_ready := false; route_done := false; final_path := false")
+            track_sequence = ET.SubElement(parallel, "Sequence")
+            ET.SubElement(track_sequence, "Script", code="rerouted := false; route_ready := false; route_done := false; final_path := false")
             # Tracking may find no alternate edge even when Smac can go
             # around a box inside the original corridor. Fall back to the
             # stock ComputeRoute branch, never to an unchecked path.
-            tracked = ET.SubElement(tracking, "Fallback")
+            tracked = ET.SubElement(track_sequence, "Fallback")
             operation = ET.SubElement(tracked, "Sequence")
             ET.SubElement(operation, "ComputeAndTrackRoute", goal="{goal}", use_poses="true",
                           route="{tracked_route}", path="{tracked_route_path}", rerouted="{rerouted}",
@@ -293,7 +303,7 @@ def configure_navigation(config, work, network):
             ET.SubElement(final, "Script", code="final_path = true")
             select.append(fallback[1])
             fallback[1] = select
-            ET.SubElement(ET.SubElement(tracking, "KeepRunningUntilFailure"), "AlwaysSuccess")
+            ET.SubElement(ET.SubElement(track_sequence, "KeepRunningUntilFailure"), "AlwaysSuccess")
             parallel.append(pipeline)
             parent[list(parent).index(pipeline)] = parallel
             # Use tracker feedback when a route operation has rerouted. The
@@ -366,11 +376,13 @@ def _processes(node, work, configure):
     configure_lio(programs, config)
     if mode == "localization":
         network = getattr(getattr(node, "navigator", None), "network", None)
-        if not network:
+        if tracking.experimental() and not network:
             programs[:] = [p for p in programs if p[1] != "route_server"]
             config.pop("route_server", None)
             config["lifecycle_manager"]["ros__parameters"]["node_names"].remove("route_server")
         if getattr(node, "scan_reference", False):
+            if not tracking.experimental():
+                raise ValueError("SCAN requires AS2_NAV_PROFILE=experimental")
             unused = {"planner_server", "controller_server", "behavior_server", "bt_navigator"}
             programs[:] = [p for p in programs if p[1] not in unused]
             names = config["lifecycle_manager"]["ros__parameters"]["node_names"]
@@ -380,8 +392,7 @@ def _processes(node, work, configure):
             config["route_server"]["ros__parameters"].pop("operations", None)
         else:
             configure_navigation(config, work, network)
-        from .tracking import parameter_summary
-        node.nav_params.update(parameter_summary(config))
+        node.nav_params.update(tracking.parameter_summary(config))
     controller_env = timing_environment(node, config)
     # A synchronous write to a host-mounted log can stall a waypoint
     # transition as well as MPPI. Keep both log streams off disk until exit.

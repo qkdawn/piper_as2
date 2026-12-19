@@ -22,7 +22,9 @@ CXX="$sys/usr/bin/x86_64-linux-gnu-g++-13" LD_LIBRARY_PATH="$sys/usr/lib/x86_64-
   bash ros2_ws/build-unitree.sh --sysroot="$sys" -Wl,-rpath-link,/usr/lib/x86_64-linux-gnu
 bash ros2_ws/run-unitree.sh response
 unset AS2_MEMORY_DIR AS2_SAM_SURVEY AS2_EKF
-export AS2_RTAB_SURVEY=1 AS2_MPPI_TIMING=1
+bash ros2_ws/run-unitree.sh T01 T12
+# 以下为独立实验
+export AS2_NAV_PROFILE=experimental AS2_RTAB_SURVEY=1 AS2_MPPI_TIMING=1
 bash ros2_ws/run-unitree.sh --handoff T09
 bash ros2_ws/run-unitree.sh T01
 AS2_EKF=lio bash ros2_ws/run-unitree.sh T01

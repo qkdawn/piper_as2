@@ -40,6 +40,16 @@ class SimulationResources(unittest.TestCase):
         self.key = self.runner.snapshot()["mapId"]
         self.folder = root/"scene-maps"/"arena"/self.key
 
+    def test_profile_is_selected_by_server(self):
+        with patch.dict("os.environ", AS2_NAV_PROFILE="onboard"):
+            runner = MissionRunner(self.work)
+            self.assertEqual(runner.snapshot()["navProfile"], "onboard")
+            for data in (dict(op="repeat"), dict(op="go", planner="scan"), dict(op="load_map", network=True)):
+                with self.assertRaisesRegex(ValueError, "实验"):
+                    runner.action(data)
+        with patch.dict("os.environ", AS2_NAV_PROFILE="experimental"):
+            self.assertEqual(MissionRunner(self.work).snapshot()["navProfile"], "experimental")
+
     def request(self, op, status=200, **args):
         runner = self.runner
         data = dict(op=op, mapId=self.key, mapFrame="map", run=runner.run,
@@ -108,6 +118,8 @@ class SimulationResources(unittest.TestCase):
         self.assertFalse(self.runner.maps()["items"])
 
     def test_route_edit_repeat_and_transition_guard(self):
+        with patch.dict("os.environ", AS2_NAV_PROFILE="experimental"):
+            self.runner = MissionRunner(self.work)
         self.request("store_map", name="survey")
         self.request("rename_route", 409, name="stale", revision=0)
         self.request("rename_route", 409, name=" ")

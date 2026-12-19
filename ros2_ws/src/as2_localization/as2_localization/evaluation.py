@@ -33,6 +33,13 @@ class Evaluation:
         self.distance = self.reverse = self.lateral = self.rotation = self.error = 0.
         self.clearance = self.first = self.last = None
         self.acceleration = self.angular = None
+        self.max_station_error = self.max_station_yaw = None
+
+    def station(self, pose, goal, free):
+        self.max_station_error = max(self.max_station_error or 0., math.dist(pose[:2], goal[:2]))
+        if not free:
+            yaw = abs(math.remainder(pose[2]-goal[2], math.tau))
+            self.max_station_yaw = max(self.max_station_yaw or 0., yaw)
 
     def attach_timing(self, log, hz):
         self.timing_log = log
@@ -105,6 +112,7 @@ class Evaluation:
             lateralM=self.lateral, rotationRad=self.rotation, minScanClearanceM=self.clearance,
             peakAcceleration=self.acceleration, peakAngularAcceleration=self.angular,
             trackingRmseM=math.sqrt(self.error/self.tracked) if self.tracked else None,
+            maxStationErrorM=self.max_station_error, maxStationYawRad=self.max_station_yaw,
             goalErrorM=math.dist(pose[:2], goal[:2]) if goal else None,
             yawErrorRad=abs(math.remainder(pose[2]-goal[2], math.tau)) if goal and goal[2] is not None else None,
             collisions=int(bool(contacts)), controlHz=hz,

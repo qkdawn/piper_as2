@@ -21,14 +21,14 @@ from rosgraph_msgs.msg import Clock
 
 from .arena import Arena, DT, BINS, SURVEY
 from .arena_scene import SCENE, WALLS
-from .as2 import GOAL_XY, GOAL_YAW, SMAC_TOLERANCE, LENGTH, WIDTH, HEIGHT, MASS, RADIUS, SPEED_MAX, STOP_RADIUS, SWEEP_RADIUS
+from .as2 import GOAL_XY, GOAL_YAW, SMAC_TOLERANCE, LENGTH, WIDTH, HEIGHT, MASS, RADIUS, SPEED_MAX, SWEEP_RADIUS
 from .experiment import Trial, compatible_map, publish_result, save_map
 from .sport import SportModes
 from .evaluation import Evaluation
 from .mines import Terrain
 from .levels import Levels
 from .runtime import LYRICAL, isolated_ros, services
-from .tracking import configure
+from .tracking import configure, experimental
 
 from .patrol import Navigator, action_failure
 from .lio_map import PCD, revision
@@ -108,6 +108,7 @@ class Mission(Trial):
         self.scan_reference = False
         self.clear_task()
         self.nav_params = {}
+        self.envelope = {}
         self.candidates = []
         self.preview = None
         self.dirty = {}
@@ -130,7 +131,7 @@ class Mission(Trial):
         self.costs = set()
         self.approach_source = self.stop_source = ""
         from . import sim_terrain, unitree_geometry
-        self.cbf_enabled = unitree_geometry.capsule_enabled()
+        self.cbf_enabled = experimental() and unitree_geometry.capsule_enabled()
         self.manual_scan = None
         if self.mode == "localization":
             self.navigator = Navigator(self)
@@ -140,7 +141,7 @@ class Mission(Trial):
                 self.terrain_stream = sim_terrain.Terrain(self)
                 if self.navigator.network and os.getenv("AS2_SIM_ROUTE_FIRST") == "1":
                     self.create_subscription(RosPath, "/transformed_global_plan", self.tracked_plan, 5)
-            if os.getenv("AS2_EXPLORE") == "1":
+            if experimental() and os.getenv("AS2_EXPLORE") == "1":
                 from .frontiers import Explorer
                 self.explorer = Explorer()
             for stage in ("nav", "smoothed"):
@@ -153,6 +154,21 @@ class Mission(Trial):
             for key in ("global", "local"):
                 self.create_subscription(OccupancyGrid, f"/{key}_costmap/costmap",
                                          lambda g, k=key:self.layer(k, g), 2)
+
+    def configure_navigation(self, programs, params):
+        configure(programs, params)
+        if "collision_monitor" not in params:
+            return
+        # Display exactly the configured costmap footprint and independent stop zone.
+        layer = params["local_costmap"]["local_costmap"]["ros__parameters"]
+        stop = params["collision_monitor"]["ros__parameters"]["CheckBase"]
+        if "footprint" in layer:
+            self.envelope["footprint"] = json.loads(layer["footprint"])
+        if stop["type"] == "polygon":
+            points = json.loads(stop["points"])
+            self.envelope.update(stopPolygon=points, stopZone=max(math.hypot(*xy) for xy in points))
+        else:
+            self.envelope["stopZone"] = stop["radius"]
 
     def monitor_state(self, msg):
         # The monitor owns stopping. This status is display-only.
@@ -405,6 +421,9 @@ class Mission(Trial):
 
     def process(self, cmd):
         op = cmd["op"]
+        if (op == "repeat" or cmd.get("planner") == "scan") and not experimental():
+            self.note = "路线复现和 SCAN-Planner 仅在实验配置下可用"
+            return
         direct = op == "go" and ("goal" in cmd or "waypoints" in cmd)
         if self.explorer:
             if op == "explore":
@@ -577,8 +596,8 @@ class Mission(Trial):
                 response = self.done.result()
                 if response.status != 4 or response.result.error_code:
                     self.stop("blocked", action_failure(response, f"第 {self.completed+1} 站导航失败"))
-                elif self.waypoints and (self.completed+1 < len(self.waypoints)
-                                         or self.loop_number < self.loops):
+                elif not experimental() or (self.waypoints and (
+                        self.completed+1 < len(self.waypoints) or self.loop_number < self.loops)):
                     self.finish_station()
                 else:
                     # Check the final station once, after the existing braking phase.
@@ -593,12 +612,10 @@ class Mission(Trial):
                 self.follow_handle.cancel_goal_async()
                 self.cancel_sent = True
 
-    def finish_station(self):
+    def review_experimental_station(self, position, free):
         station = f"第 {self.completed+1} 站"
         # A route segment or Smac tolerance endpoint may differ from the requested stop.
-        position = self.position()
         distance = math.dist(position[:2], self.goal[:2])
-        free = self.auto_yaw and self.auto_yaw[self.completed]
         yaw = abs(math.remainder(position[2]-self.goal[2], math.tau))
         xy_limit = self.nav_params.get("xy_goal_tolerance", {}).get("value", GOAL_XY)
         # Only the benchmark explicitly labels its final patrol stop as ordinary return.
@@ -619,9 +636,19 @@ class Mission(Trial):
             if not free:
                 detail += f"，朝向误差 {math.degrees(yaw):.1f}°"
             self.stop("blocked", f"{station}未到达原目标，{detail}")
-            return
+            return False
         if free:
             self.goal[2] = position[2]
+        return True
+
+    def finish_station(self):
+        # Onboard, Nav2 owns arrival. Measure drift without changing the action result.
+        position = self.position()
+        free = bool(self.auto_yaw and self.auto_yaw[self.completed])
+        if experimental() and not self.review_experimental_station(position, free):
+            return
+        if self.evaluation:
+            self.evaluation.station(position, self.goal, free)
         if self.waypoints:
             self.completed += 1
             if self.completed == len(self.waypoints) and self.loop_number < self.loops:
@@ -656,7 +683,7 @@ class Mission(Trial):
                    contacts=self.plant.contacts, goal=self.goal, cmd=self.vel, walls=[] if self.terrain else WALLS, radius=RADIUS,
                    body=dict(length=LENGTH, width=WIDTH, height=HEIGHT, mass=MASS, speed_max=SPEED_MAX),
                    stopSource=self.stop_source, approachSource=self.approach_source,
-                   routeEdge=self.route_edge, rerouted=self.route_rerouted, nearby=self.nearby, auto_yaw=self.auto_yaw, stopZone=STOP_RADIUS if self.navigator else None,
+                   routeEdge=self.route_edge, rerouted=self.route_rerouted, nearby=self.nearby, auto_yaw=self.auto_yaw,
                    sweepRadius=SWEEP_RADIUS, navParams=self.nav_params,
                    waypoints=self.waypoints, loop=self.loop_number, loops=self.loops, route_ids=self.route_ids,
                    completed=(self.loop_number-1)*len(self.waypoints)+self.completed,
@@ -666,12 +693,10 @@ class Mission(Trial):
                    dict(evaluation=None, commandCount=0, commands=[]))
         if out["evaluation"] and self.auto_yaw and self.auto_yaw[min(self.completed, len(self.auto_yaw)-1)]:
             out["evaluation"]["yawErrorRad"] = None
+        out.update(self.envelope)
         if self.map_id:
             out["id"] = self.map_id
-            from . import unitree_geometry
             out["networkActive"] = bool(self.navigator and self.navigator.network)
-            if self.navigator and unitree_geometry.enabled():
-                out.update(footprint=unitree_geometry.stop_polygon(), stopPolygon=unitree_geometry.stop_polygon())
             if self.terrain_stream:
                 out["cmuFrames"] = self.terrain_stream.published
         if self.terrain:
@@ -895,7 +920,7 @@ def run(args):
         if not args.demo:
             node.history = history
             plant = node.plant
-        with services(node, work, partial(configure, diagnostics=node.nav_params)) as children:
+        with services(node, work, node.configure_navigation) as children:
             mode = node.loop(children, inbox, args.demo, survey_frames)
             node.keep_plant = bool(mode and not args.demo)
             handoff = node.handoff

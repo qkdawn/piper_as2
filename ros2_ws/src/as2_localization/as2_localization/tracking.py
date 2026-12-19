@@ -1,4 +1,6 @@
 """Nav2 configuration for the isolated planar MuJoCo plant."""
+import hashlib
+import importlib.util
 import json
 from copy import deepcopy
 import os
@@ -7,8 +9,46 @@ from pathlib import Path
 from .as2 import GOAL_XY, GOAL_YAW, RADIUS, CRUISE, SIDESTEP, SMAC_TOLERANCE, STOP_RADIUS, TURN
 
 
+ONBOARD = Path(__file__).resolve().parents[4] / "onboard/navigation"
+
+
+def experimental():
+    profile = os.getenv("AS2_NAV_PROFILE", "onboard")
+    if profile not in ("onboard", "experimental"):
+        raise ValueError("AS2_NAV_PROFILE must be onboard or experimental")
+    return profile == "experimental"
+
+
+def onboard_settings(map_yaml):
+    """Use the release loader directly, without installing ROS or simulation code onboard."""
+    spec = importlib.util.spec_from_file_location("as2_nav_launch", ONBOARD / "nav_launch.py")
+    launch = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(launch)
+    source = ONBOARD / "navigation.yaml"
+    provenance = json.loads((ONBOARD / "configuration.json").read_text(encoding="utf8"))
+    if hashlib.sha256(source.read_bytes()).hexdigest() != provenance["navigation_sha256"]:
+        raise ValueError("navigation.yaml does not match configuration.json")
+    config = launch.normalize(launch.verified_parameters(source), map_yaml.parent, source,
+                              [os.environ["CONDA_PREFIX"]])
+    for name in (*launch.MANAGED, "lifecycle_manager"):
+        config[name]["ros__parameters"]["use_sim_time"] = True
+    for name in ("global_costmap", "local_costmap"):
+        config[name][name]["ros__parameters"]["use_sim_time"] = True
+    config["map_server"]["ros__parameters"]["yaml_filename"] = str(map_yaml.resolve())
+    for name in ("navigate.xml", "navigate-free.xml"):
+        if not (ONBOARD / name).is_file():
+            raise FileNotFoundError(ONBOARD / name)
+    programs = list(launch.NODES)
+    remap_commands(programs)
+    return programs, config
+
+
 def configure(programs, params, *, diagnostics=None):
     if "planner_server" not in params:
+        return
+    if not experimental():
+        if diagnostics is not None:
+            diagnostics.update(parameter_summary(params))
         return
     programs.insert(-1, ("nav2_controller", "controller_server"))
     params["lifecycle_manager"]["ros__parameters"]["node_names"].append("controller_server")
@@ -128,6 +168,10 @@ def configure_lyrical(programs, params):
                       CostmapScorer=dict(plugin="nav2_route::CostmapScorer", invalid_on_collision=False),
                       operations=["CollisionMonitor"],
                       CollisionMonitor=dict(plugin="nav2_route::CollisionMonitor", reroute_on_collision=True))
+    remap_commands(programs)
+
+
+def remap_commands(programs):
     # Only the monitor publishes the final velocity consumed by the synthetic plant.
     for i, (package, name) in enumerate(programs):
         if name == "route_server":

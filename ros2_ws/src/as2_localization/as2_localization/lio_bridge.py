@@ -13,7 +13,6 @@ from rclpy.qos import QoSProfile, DurabilityPolicy
 from geometry_msgs.msg import TransformStamped
 from nav_msgs.msg import OccupancyGrid, Odometry
 from sensor_msgs.msg import PointCloud2, Imu, PointField
-import yaml
 
 from .as2 import HEIGHT
 from .lidar3d import gravity_frame
@@ -21,24 +20,17 @@ from .geometry import Odometry as Difference, planar, project, transform
 from .lio_map import Survey, load_cloud, RESOLUTION, revision, scan_time_ns
 from .lio_registration import Locator, distinct
 from .messages import cloud_xyz
+from .tracking import experimental
+from .localization_config import fastlio_settings, filter_mode
 
 ROOT = Path(__file__).resolve().parents[4]
 BINARY = ROOT/".cache/ros-lab/lyrical/fastlio/fastlio_mapping"
 
 
-
 def configure_lio(programs, config):
     if not BINARY.is_file():
         raise RuntimeError("Build the pinned ROS node with ros2_ws/build-fastlio.sh first")
-    params = yaml.safe_load((ROOT/".cache/fast-lio-as2/config/jt128.yaml").read_text())["/**"]
-    p = params["ros__parameters"]
-    # The wall timer only drains the input queues. All measurements use /clock timestamps.
-    p.update(filter_size_surf=.14, filter_size_map=.12)
-    p["preprocess"]["blind"] = .08
-    p["common"]["imu_gyr_unit"] = "rad"
-    p["mapping"]["extrinsic_est_en"] = False
-    p["publish"]["path_en"] = False
-    config["laser_mapping"] = params
+    config["laser_mapping"] = fastlio_settings()
     programs.insert(0, (str(BINARY.parent), BINARY.name))
 
 
@@ -70,18 +62,18 @@ class FastLio:
         self.matches = 0
         self.global_fit = self.alternate_tf = None
         self.memory = self.filter = None
-        if not node.mapping and os.getenv("AS2_NAV_BENCH") == "1" and os.getenv("AS2_EKF"):
+        if not node.mapping and (mode := filter_mode()) != "off":
             from .local_filter import LocalFilter
-            self.filter = LocalFilter(node, os.environ["AS2_EKF"])
+            self.filter = LocalFilter(node, mode)
             if self.filter.vel is not None:
                 sensor = node.plant.lidar3d
                 sensor.body_velocity = np.zeros((sensor.steps, 2))
-        memory_root = os.getenv("AS2_MEMORY_DIR")
+        memory_root = os.getenv("AS2_MEMORY_DIR") if experimental() else None
         if memory_root and not node.mapping:
             from .memory import Memory
             self.memory = Memory(Path(memory_root)/revision(node.work))
-        self.rtab = node.mapping and not getattr(node, "teach", None) and os.getenv("AS2_RTAB_SURVEY") == "1"
-        self.sam = node.mapping and os.getenv("AS2_NAV_BENCH") == "1" and os.getenv("AS2_SAM_SURVEY") == "1"
+        self.rtab = experimental() and node.mapping and not getattr(node, "teach", None) and os.getenv("AS2_RTAB_SURVEY") == "1"
+        self.sam = experimental() and node.mapping and os.getenv("AS2_NAV_BENCH") == "1" and os.getenv("AS2_SAM_SURVEY") == "1"
         if self.sam:
             from .sam_survey import SamSurvey
             self.map = SamSurvey(self.mount)
@@ -184,16 +176,21 @@ class FastLio:
             raise ValueError("Unexpected FAST-LIO frames")
         p, q = odom.pose.pose.position, odom.pose.pose.orientation
         pose = transform([p.x, p.y, p.z], [q.x, q.y, q.z, q.w])
-        flat, tilt, speed = self.diff.observe(self.last, self.leveling @ pose)
         if self.filter:
-            flat, speed = self.filter.update(self.last, flat, sensor)
+            # Registration observes the measured sensor pose. Only the Nav2
+            # footprint consumes the EKF result, as in nav_localization.report.
+            measured, tilt, flat, speed = self.filter.update(
+                self.last, pose, self.leveling, odom.pose.covariance, sensor)
+        else:
+            flat, tilt, speed = self.diff.observe(self.last, self.leveling @ pose)
+            measured = flat
         self.odom = xya(flat)
         xyz = cloud_xyz(cloud)
         if not len(xyz) or not np.isfinite(xyz).all():
             raise ValueError("Invalid deskewed cloud")
         level = xyz @ tilt[:3, :3].T
         self.twist = speed
-        self.sensor_pose = flat @ tilt
+        self.sensor_pose = measured @ tilt
         self.body_cloud = xyz
         sensor_z = 0.
         if getattr(self.node, "teach", None):
@@ -213,12 +210,15 @@ class FastLio:
             level[:, 2] += self.mount - self.map_height
             if self.relative_height:
                 level[:, 2] += self.sensor_pose[2, 3]
-            self.register(level, flat)
+            self.register(level, measured)
+            if self.filter and self.filter.last is None:
+                # Registration can succeed before the first filtered TF is available.
+                return None
             if self.memory and self.matched == self.iteration and self.correction is not None:
                 self.memory.offer(self.raw_ns, self.odom, xya(planar(*self.correction) @ flat), level)
         if os.getenv("AS2_UNITREE_WEB") == "1" and self.correction is not None and self.iteration % 3 == 0:
             # Display only. Render the deskewed cloud in the same frame as the path.
-            world = planar(*self.correction) @ flat
+            world = planar(*self.correction) @ measured
             preview = level[::4] @ world[:3, :3].T + world[:3, 3]
             preview[:, 2] += self.mount if self.node.mapping else self.map_height
             # Preserve sub-cell positions and multiplicity for display centroids.
@@ -290,7 +290,7 @@ class FastLio:
             self.filter.start()
         # No Nav2 lifecycle transitions until map -> odom has a defensible owner.
         deadline = time.monotonic()+15.
-        while self.correction is None:
+        while self.correction is None or (self.filter and self.filter.last is None):
             if child.poll() is not None:
                 raise RuntimeError("FAST-LIO exited during registration")
             if time.monotonic() > deadline or self.iteration > 31:

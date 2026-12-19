@@ -15,8 +15,10 @@ import rclpy
 from bench_cadence import cadence, udp6_delta, udp6_errors
 from geometry_msgs.msg import TwistStamped
 
-from bench_report import outcome, rejected_goal, write_batch
+from bench_report import assess_stations, outcome, rejected_goal, write_batch
 from bench_courses import Course, WIDTHS, survey
+from as2_localization.tracking import experimental
+from as2_localization.localization_config import filter_mode
 from as2_localization.lio_map import revision
 from as2_localization.runtime import isolated_ros, services
 
@@ -303,6 +305,8 @@ def trial(case, options, work):
             metrics = node.evaluation.report(node.position(), node.goal, node.plant.contacts)["evaluation"]
             result["metrics"] = list(metrics)
             result.update(metrics)
+            if not experimental() and node.phase == "arrived":
+                assess_stations(result, node.nav_params["yaw_goal_tolerance"]["value"])
         if points[-1][2] is None:
             result["yawErrorRad"] = None
         result["motionS"] = .1*sum(t[1] in ("starting", "running", "braking") for t in trace)
@@ -351,15 +355,22 @@ def main():
     args = parser.parse_args()
     if os.getenv("AS2_SAM_SURVEY") == "1" and (os.getenv("AS2_RTAB_SURVEY") == "1" or os.getenv("AS2_MEMORY_DIR")):
         parser.error("SAM is an isolated survey comparison. Disable RTAB-Map and persistent memory.")
-    modes = {k: os.getenv(k, "") for k in ("AS2_SAM_SURVEY", "AS2_RTAB_SURVEY", "AS2_EKF", "AS2_SIM_BASE")}
-    if modes["AS2_EKF"] not in ("", "lio", "fusion", "slip"):
-        parser.error("AS2_EKF must be lio, fusion, slip, or unset")
+    modes = {k: os.getenv(k, "") for k in ("AS2_SAM_SURVEY", "AS2_RTAB_SURVEY", "AS2_SIM_BASE")}
+    modes["AS2_NAV_PROFILE"] = "experimental" if experimental() else "onboard"
+    modes["AS2_EKF"] = filter_mode()
     sources = {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
                for p in [*Path(__file__).parent.glob("*bench*.py"),
                          *(ROOT/"ros2_ws/src/as2_localization/as2_localization").glob("*.py"),
                          *(Path(os.environ["CONDA_PREFIX"])/"share/nav2_bt_navigator/behavior_trees").glob("navigate*.xml"),
                          ROOT/"ros2_ws/timed_mppi.cpp"]}
+    for path in ("navigation/navigation.yaml", "navigation/navigation.yaml.sha256",
+                 "navigation/configuration.json", "navigation/nav_launch.py",
+                 "navigation/navigate.xml", "navigation/navigate-free.xml",
+                 "mapping/fastlio.yaml", "mapping/ekf.yaml", "mapping/nav_sensors.py"):
+        sources[path] = hashlib.sha256((ROOT/"onboard"/path).read_bytes()).hexdigest()
     if modes["AS2_SIM_BASE"] == "unitree":
+        if os.getenv("AS2_SIM_CMU"):
+            sources["cmu/live"] = hashlib.sha256(Path(os.environ["AS2_SIM_CMU"]).read_bytes()).hexdigest()
         from as2_localization.unitree_arena import DEPS
         for path in (DEPS/"unitree-as2", DEPS/"revisions.txt", ROOT/"ros2_ws/build-unitree.sh",
                      ROOT/"ros2_ws/unitree_bench.cpp", ROOT/"ros2_ws/src/as2_localization/as2_localization/as2_walk.py"):
@@ -371,7 +382,7 @@ def main():
             if not path.is_file():
                 parser.error(f"build the isolated SAM worker first, missing {path.name}")
             sources[path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
-    if modes["AS2_EKF"]:
+    if modes["AS2_EKF"] != "off":
         ekf = Path(os.environ["CONDA_PREFIX"])/"lib/robot_localization/ekf_node"
         if not ekf.is_file():
             parser.error("robot_localization is missing in this environment")
@@ -390,6 +401,10 @@ def main():
             parser.error("invalid local grid resolution")
         if saved.get("timing") in ("0", "1"):
             os.environ["AS2_MPPI_TIMING"] = saved["timing"]
+    if not experimental() and (args.local_resolution is not None or args.scaling is not None
+                               or args.planner == "scan" or args.frontier or args.resume_exploration
+                               or modes["AS2_SAM_SURVEY"] == "1" or modes["AS2_RTAB_SURVEY"] == "1"):
+        parser.error("experimental trials require AS2_NAV_PROFILE=experimental")
     if getattr(args, "resume_exploration", False):
         if args.cases != ["T12"]:
             parser.error("--resume-exploration requires T12")
@@ -425,7 +440,7 @@ def main():
         parser.error("requires isolated benchmark launcher and positive repeat count")
     from as2_localization.lio_bridge import BINARY
     lio_build = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in
-                 (BINARY, ROOT/".cache/fast-lio-as2/config/jt128.yaml")}
+                 (BINARY, ROOT/"onboard/mapping/fastlio.yaml")}
     if args.restore and saved.get("lioBuild") != lio_build:
         parser.error("FAST-LIO2 binary or JT128 configuration changed")
     batch = Path(tempfile.mkdtemp(prefix=args.profile+"-", dir=Path.cwd()))

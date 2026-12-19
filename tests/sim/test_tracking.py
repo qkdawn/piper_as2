@@ -1,5 +1,6 @@
 """Exercise the generated Lyrical launch parameters without starting DDS."""
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -14,9 +15,86 @@ from as2_localization import tracking
 from as2_localization.as2 import RADIUS, STOP_RADIUS
 
 
+class OnboardTracking(unittest.TestCase):
+    def test_invalid_profile_and_changed_source_fail_closed(self):
+        with patch.dict(os.environ, AS2_NAV_PROFILE="typo"), self.assertRaises(ValueError):
+            tracking.experimental()
+        with tempfile.TemporaryDirectory() as tmp, patch.object(tracking, "ONBOARD", Path(tmp)):
+            source = Path(__file__).resolve().parents[2]/"onboard/navigation"
+            for name in ("nav_launch.py", "configuration.json"):
+                (Path(tmp)/name).write_bytes((source/name).read_bytes())
+            (Path(tmp)/"navigation.yaml").write_bytes(b"{}")
+            with self.assertRaisesRegex(ValueError, "configuration.json"):
+                tracking.onboard_settings(Path(tmp)/"room.yaml")
+
+    @patch.dict(os.environ, AS2_SIM_BASE="unitree", AS2_UNITREE_WEB="", AS2_SIM_CMU="")
+    def test_unitree_requires_measured_clouds_even_in_bench(self):
+        from as2_localization import sim_terrain
+        with self.assertRaisesRegex(ValueError, "AS2_SIM_CMU"):
+            sim_terrain.adapt_sensors({})
+        with patch.dict(os.environ, AS2_SIM_CMU="fixture"):
+            self.assertEqual(sim_terrain.adapter(), "fixture")
+            sim_terrain.adapt_sensors({})
+
+    @patch.dict(os.environ, AS2_SIM_BASE="unitree", AS2_SIM_CMU="fixture",
+                AS2_SIM_MONITOR="standing-capsule", AS2_MPPI_TIMING="1",
+                AS2_SIM_ROUTE_FIRST="1", AS2_SIM_ROTATION_SHIM="unused")
+    def test_default_uses_frozen_native_nav2(self):
+        from as2_localization import runtime
+        os.environ.pop("AS2_NAV_PROFILE", None)
+        if not (Path(os.getenv("CONDA_PREFIX", ""))/"share/nav2_smac_planner").is_dir():
+            self.skipTest("Requires installed Nav2 lattice")
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            with patch.object(runtime, "map_server_yaml", return_value=work/"room.yaml"):
+                programs, params = runtime.settings("localization", work)
+            tracking.configure(programs, params)
+            runtime.configure_navigation(params, work, work/"ignored.geojson")
+            from onboard.navigation import nav_launch
+            source = tracking.ONBOARD/"navigation.yaml"
+            expected = nav_launch.normalize(nav_launch.verified_parameters(source), work, source,
+                                            [os.environ["CONDA_PREFIX"]])
+            for key, entry in expected.items():
+                entry.get(key, entry)["ros__parameters"]["use_sim_time"] = True
+            expected["map_server"]["ros__parameters"]["yaml_filename"] = str((work/"room.yaml").resolve())
+            self.assertEqual(params, expected)
+            self.assertIsNone(runtime.timing_environment(None, params))
+            self.assertFalse(list(work.iterdir()))
+            self.assertNotIn("route_server", params)
+            self.assertEqual([p[1] for p in programs if p[2:] == ("-r", "cmd_vel:=cmd_vel_nav")],
+                             ["controller_server", "behavior_server", "velocity_smoother"])
+            for _, name, *_ in programs:
+                self.assertTrue(params[name]["ros__parameters"]["use_sim_time"])
+            self.assertEqual(params["map_server"]["ros__parameters"]["yaml_filename"],
+                             str((work/"room.yaml").resolve()))
+            bt = params["bt_navigator"]["ros__parameters"]
+            self.assertEqual(bt["default_nav_to_pose_bt_xml"], str(tracking.ONBOARD/"navigate.xml"))
+            self.assertEqual(runtime.free_heading_tree(work, None), str(tracking.ONBOARD/"navigate-free.xml"))
+            monitor = params["collision_monitor"]["ros__parameters"]
+            self.assertEqual(monitor["polygons"], ["CheckBase"])
+            np.testing.assert_allclose(np.ptp(json.loads(monitor["CheckBase"]["points"]), axis=0),
+                                       [1.245, .912])
+            for key in ("global_costmap", "local_costmap"):
+                layer = params[key][key]["ros__parameters"]
+                self.assertTrue(layer["use_sim_time"])
+                np.testing.assert_allclose(np.ptp(json.loads(layer["footprint"]), axis=0), [1.205, .872])
+                sensors = layer["obstacle_layer"]
+                self.assertEqual([sensors[k]["topic"] for k in sensors["observation_sources"].split()],
+                                 ["/measured_hits", "/measured_ground"])
+            with patch.dict(os.environ, AS2_SIM_BASE="planar"):
+                from as2_localization import sim_terrain
+                sim_terrain.adapt_sensors(params)
+                for key in ("global_costmap", "local_costmap"):
+                    sensors = params[key][key]["ros__parameters"]["obstacle_layer"]
+                    self.assertEqual(sensors["observation_sources"], "scan")
+                    self.assertNotIn("ground", sensors)
+                    self.assertEqual(sensors["scan"]["topic"], "/scan")
+                    self.assertEqual(sensors["scan"]["data_type"], "LaserScan")
+
+
+@patch.dict("os.environ", AS2_NAV_PROFILE="experimental")
 class Tracking(unittest.TestCase):
     def test_dense_route_with_installed_nav2(self):
-        import os
         from as2_localization.runtime import route_first_tree
         share = Path(os.getenv("CONDA_PREFIX", ""))/"share/nav2_bt_navigator/behavior_trees"
         if not (share/"navigate_on_route_graph_w_recovery.xml").is_file():

@@ -2,6 +2,10 @@
 
 在仓库根目录运行 `.\script\start-as2.ps1`，打开[仿真导航](http://127.0.0.1:8765/simulation#nav)。在「操作」「采集建图」「导航巡检」顶部的仿真场景菜单中选择室内实验场或已安装的矿井。打开页面不会连接设备。机载和仿真共用路线编辑器，仿真路径与状态由独立的仿真执行器返回。
 
+默认 `AS2_NAV_PROFILE=onboard`，共用[机载冻结配置](../onboard/navigation/configuration.json)、两棵行为树、FAST-LIO 和 EKF。代价地图轮廓 1.205 × 0.872 m，CheckBase 独立停车区 1.245 × 0.912 m。Unitree 需预先安装 `ros2_ws/install-cmu-stream.sh` 的点云适配器。缺少依赖时启动报错。
+
+如需路网、SCAN、RTAB-Map 续建、FootprintApproach 或站姿试验，在启动工作台前设置 `$env:AS2_NAV_PROFILE='experimental'` 并按实验选择对应选项。恢复默认时移除该变量并重启工作台。配置和[离线评测](navigation-bench.md)均不写回机载端。
+
 ## 共用仿真与巡检任务
 
 「操作」「实时采集」「导航巡检」共用一个本机仿真实例。场景菜单决定物理环境，地图菜单只列出当前场景兼容的 SLAM 地图。切页释放手动控制并暂停运动，保留当前实例、位姿、地图和已完成站点。回到导航后检查状态并明确继续。重置场景会重启实例，只有需要回到起始位置时才使用。
@@ -98,9 +102,9 @@ python script/setup_as2.py scenes
 1. MuJoCo 以 5 ms 步长模拟底盘，每 100 ms 完成一帧带逐点时间的三维扫描，并同步输出 IMU。FAST-LIO2 估计运动，去畸变点云投影成 180 束平面扫描。
 2. [FAST-LIO2 建图](fastlio-build.md)保存三维点云及关联的 5 cm 栅格，地形真值不参与建图。
 3. 交互建图结束后停止建图节点，保留同一底盘、轨迹和时钟。新地图先进行点云全局定位，成功后才启动 Map Server 与 Nav2。仅有栅格的历史地图不能导航，需重新采集。目标不在已知空闲区时请重新选点或补采。二维显示使用 map → odom → base_footprint，三维机身使用 MuJoCo 真值，二者会有小幅差异。
-4. 单点预览调用 `ComputePathToPose`。巡检由 [patrol.py](../ros2_ws/src/as2_localization/as2_localization/patrol.py) 将起点和顺序站点写成有向 GeoJSON 路线图，调用 [Route Server](https://github.com/ros-navigation/navigation2/blob/1.5.2/nav2_route/src/route_server.cpp) 的 `SetRouteGraph` 和 `ComputeRoute`。起点编号为 0。使用 Smac State Lattice 的 `ComputePathThroughPoses` 检查剩余路径的可达性。当前站序由操作者指定，没有导入固定矿区路网或自动优化站序。
+4. 单点预览调用 `ComputePathToPose`，多点预览通过 `ComputePathThroughPoses` 核对剩余站点。实验配置载入路网后可额外调用 Route Server。
 5. 当前单点和多点执行均使用 BT Navigator 的 `NavigateToPose`。多点由 `mission.py` 与 `patrol.py` 逐站提交，并由 Mission 保存站点与圈数；尚未替换为整条路线的 Waypoint Follower。暂停取消当前导航，恢复沿用应用层保留的站点进度。官方接口的覆盖范围、自由朝向及循环反馈缺口见[执行链核对](navigation-architecture.md)。此前关于 `WaitAtWaypoint`、错误码 603 和 `goal_index` 的描述不代表当前执行链。
-6. 行为树按 1 Hz 重规划，Smac 使用随包提供的全向运动基元。MPPI 全向控制器输出 `/cmd_vel_nav`，Velocity Smoother 输出 `/cmd_vel_smoothed`，Collision Monitor 监听激光并输出 `/cmd_vel`。自动导航只使用最后一级速度。任务成功且底盘停稳后显示到达。手动遥操作保留独立的平面仿真控制。
+6. 行为树按 1 Hz 重规划，Smac 使用随包提供的全向运动基元。MPPI 全向控制器输出 `/cmd_vel_nav`，Velocity Smoother 输出 `/cmd_vel_smoothed`，Collision Monitor 监听激光并输出 `/cmd_vel`。自动导航只使用最后一级速度。默认按 Nav2 动作结果推进站点，到达回执不能替代底盘停稳确认。手动遥操作保留独立的平面仿真控制。
 
 ## 机身参数与全向运动
 

@@ -2,6 +2,12 @@
 
 只在 AS2-ROS2 的本机 Cyclone DDS 回环运行。批量进程使用域 76 和独立工作目录，并同时锁定域 75，避免与网页仿真或原有检查并发。以仓库根目录为起点，先准备[锁定的 Lyrical 依赖](ros2-offline.md)和室内场 SLAM 地图。批量测试不接入设备或网页控制权。
 
+## 机载基准与评测
+
+默认使用仓库冻结配置。运行 `wsl.exe -d AS2-ROS2 --exec bash ros2_ws/run-unitree.sh T01 T12` 对比单点与自由朝向巡检。Unitree 使用 CMU 障碍和地面点云，平面入口只提供 LaserScan。仿真适配地图路径、时钟、ROS 话题、传感器共址标定和执行器。FAST-LIO 保留墙钟定时器，测量时间取仿真时间。未读取现场配置，不能复现安装外参、硬件时延或实际制动距离。
+
+Nav2 成功回执决定站点推进。默认评测另查回执时的定位误差，`maxStationErrorM` 不超过 0.04 m，指定朝向时检查 `maxStationYawRad`。报告记录两条上限。该位置线独立于 Nav2 的 0.032 m 到站参数，也独立于最终真值误差 `error`。碰撞、预期拒绝和动力学评测另计。旧报告保留当时的结果。
+
 ## 复现
 
 ```powershell
@@ -10,7 +16,7 @@ wsl.exe @launch --repeat 2 T02 T04
 wsl.exe @launch --handoff T09 T10
 wsl.exe @launch T01 T02 T03 T04 T05 T06 T07 T08 T08-medium T08-narrow T11 T12 T13 T14
 wsl.exe @launch --candidates T03
-wsl.exe @launch --scaling 3 --reason "Test inflation gradient in constrained corridor" --repeat 2 T08-narrow
+wsl.exe -d AS2-ROS2 --exec env AS2_NAV_PROFILE=experimental bash ros2_ws/run-offline.sh nav-bench --scaling 3 --reason "Test inflation gradient in constrained corridor" --repeat 2 T08-narrow
 ```
 
 每次打印批次目录。结果位于 `.cache/ros-lab/lyrical/bench/runtime/<批次名>`。批次内保存启动选项、Git 版本、依赖锁和源文件摘要、每次启动的 YAML、地图原件与指纹、预览代价图、日志、轨迹和报告。单例异常不会跳过后续用例，存在未通过项时批次退出码为 1。使用 `wsl.exe @launch --restore <批次名>` 在源码及锁摘要一致时重跑选项，输出新批次。需同时核对地图 id，切换地图后不能直接比较。当前只支持配置 C。新批次省略 `--scaling` 和 `--local-resolution` 即可使用基线参数，工作台不会读取实验覆盖。MPPI 采样和 WSL 调度仍可能有波动。

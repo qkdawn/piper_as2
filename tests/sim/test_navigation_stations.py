@@ -16,6 +16,7 @@ except ImportError:
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]/"ros2_ws/src/as2_localization"))
 from as2_localization.mission import Mission
 from as2_localization.patrol import Navigator
+from builtin_interfaces.msg import Time
 
 
 class SensorTiming(unittest.TestCase):
@@ -63,7 +64,9 @@ class RouteStatus(unittest.TestCase):
 
 class Stations(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.dict("os.environ", AS2_NAV_PROFILE="onboard"))
         n = self.node = Mission.__new__(Mission)
+        n.stamp = Time(sec=7)
         n.scan_reference = False
         n.mapping = n.manual_mapping = n.cancel_sent = False
         n.scan_route = n.explorer = n.done = n.follow = None
@@ -73,7 +76,7 @@ class Stations(unittest.TestCase):
         n.has_localization = Mock(return_value=True)
         n.position = Mock(return_value=[0., 0., .5])
         nav = n.navigator = Navigator.__new__(Navigator)
-        nav.node, nav.network, nav.active = n, Path("graph"), True
+        nav.node, nav.network, nav.active = n, None, True
         nav.show_candidates = Mock()
         nav.route, nav.single = Mock(), Mock()
         nav.preview = Mock(side_effect=AssertionError("Execution requested a preview"))
@@ -98,7 +101,69 @@ class Stations(unittest.TestCase):
                           result=SimpleNamespace(error_code=code, error_msg="test")))
         n.update()
 
+    @patch.dict("os.environ", AS2_NAV_ROUTE="1", AS2_SIM_SCAN_REFERENCE="1", AS2_UNITREE_WEB="1")
+    def test_onboard_ignores_stale_experimental_network(self):
+        node = Mock(work=Path("map"))
+        with patch("as2_localization.patrol.ActionClient"), patch("as2_localization.patrol.AsyncParameterClient"), \
+                patch.object(Path, "is_file", return_value=True), patch.object(Path, "read_bytes") as read:
+            self.assertIsNone(Navigator(node).network)
+            read.assert_not_called()
+
+    def test_onboard_requires_success_status_and_zero_error(self):
+        n = self.node
+        for status, error in ((4, 206), (6, 0)):
+            n.process(dict(op="go", waypoints=[[1., 0., 0.]]))
+            self.dispatch()
+            n.position.return_value = [1., 0., 0.]
+            n.done.set_result(SimpleNamespace(status=status,
+                result=SimpleNamespace(error_code=error, error_msg="test")))
+            n.update()
+            self.assertEqual((n.phase, n.completed), ("blocked", 0))
+            self.assertIsNone(n.evaluation.max_station_error)
+
+    def test_onboard_displays_distinct_costmap_and_collision_monitor_polygons(self):
+        from as2_localization.tracking import onboard_settings
+        import json
+        programs, config = onboard_settings(Path("map/map.yaml"))
+        n = self.node
+        n.envelope = {}
+        n.configure_navigation(programs, config)
+        layer = config["local_costmap"]["local_costmap"]["ros__parameters"]
+        stop = config["collision_monitor"]["ros__parameters"]["CheckBase"]
+        self.assertEqual(n.envelope["footprint"], json.loads(layer["footprint"]))
+        self.assertEqual(n.envelope["stopPolygon"], json.loads(stop["points"]))
+        self.assertGreater(n.envelope["stopZone"], 0.)
+
+    def test_nav2_success_advances_even_when_diagnostic_errors_exceed_legacy_limits(self):
+        n = self.node
+        n.process(dict(op="go", waypoints=[[1., 0., 0.], [2., 0., None]]))
+        first = self.dispatch()
+        self.assertEqual(first.behavior_tree, "")
+        self.assertEqual(first.pose.header.stamp, n.stamp)
+        self.arrive([.8, 0., .4])
+        self.assertEqual((n.phase, n.completed), ("planning", 1))
+        n.position.return_value = [.8, 0., 1.2]
+        second = self.dispatch()
+        self.assertTrue(second.behavior_tree.endswith("onboard/navigation/navigate-free.xml"))
+        self.assertAlmostEqual(second.pose.pose.orientation.z, np.sin(.6))
+        n.plant.d.qvel[0] = .1
+        self.arrive([1.9, 0., -2.])
+        self.assertEqual((n.phase, n.completed), ("arrived", 2))
+        report = n.evaluation.report(n.position(), n.goal, [])["evaluation"]
+        self.assertAlmostEqual(report["maxStationErrorM"], .2)
+        self.assertAlmostEqual(report["maxStationYawRad"], .4)
+
+    def test_onboard_rejects_experimental_commands_before_replacing_preview(self):
+        n = self.node
+        n.phase = "preview"
+        for cmd in (dict(op="repeat"), dict(op="go", planner="scan")):
+            n.process(cmd)
+            self.assertEqual(n.phase, "preview")
+            self.assertIn("实验", n.note)
+            self.assertIsNone(n.scan_route)
+
     @patch.dict("os.environ", AS2_UNITREE_WEB="1", AS2_SIM_RETURN_LAST="1")
+    @patch.dict("os.environ", AS2_NAV_PROFILE="experimental")
     def test_ordinary_return_only_changes_final_xy_review(self):
         n = self.node
         n.process(dict(op="go", waypoints=[[1., 0., 0.], [0., 0., 0.]]))
@@ -113,9 +178,11 @@ class Stations(unittest.TestCase):
             self.arrive(pos)
             self.assertEqual(n.phase, status)
 
+    @patch.dict("os.environ", AS2_NAV_PROFILE="experimental")
     def test_scan_uses_dense_route_and_exact_stop_without_smac(self):
         from as2_localization.patrol import pose
         n = self.node
+        n.navigator.network = Path("graph")
         n.scan_reference = True
         n.process(dict(op="patrol", waypoints=[[1., 0., None], [0., 0., 0.]]))
         result = SimpleNamespace(path=SimpleNamespace(header=SimpleNamespace(frame_id="map"),
@@ -131,8 +198,10 @@ class Stations(unittest.TestCase):
         self.assertEqual([p[0] for p in n.path_xy], [0., .01, .99, 1.])
         self.assertEqual(n.completed, 0)
 
+    @patch.dict("os.environ", AS2_NAV_PROFILE="experimental")
     def test_mixed_patrol_preserves_original_return_goal(self):
         n = self.node
+        n.navigator.network = Path("graph")
         n.process(dict(op="go", waypoints=[[1., 0., None], [0., 0., 0.]], loops=2))
         self.assertTrue(self.dispatch().behavior_tree.endswith("routing-free.xml"))
         self.arrive([1., 0., 2.])
@@ -152,6 +221,7 @@ class Stations(unittest.TestCase):
         self.arrive([0., 0., 0.])
         self.assertEqual((n.phase, n.completed), ("arrived", 2))
 
+    @patch.dict("os.environ", AS2_NAV_PROFILE="experimental")
     def test_failed_action_and_distant_endpoint_do_not_count_as_arrival(self):
         n = self.node
         n.navigator.network = None
@@ -173,6 +243,7 @@ class Stations(unittest.TestCase):
             self.assertFalse(n.nearby)
         self.assertEqual(n.phase, "blocked")
 
+    @patch.dict("os.environ", AS2_NAV_PROFILE="experimental")
     def test_nearby_stop_keeps_original_and_never_applies_to_explicit_yaw(self):
         n = self.node
         for yaw in (None, 0.):
@@ -202,6 +273,7 @@ class Stations(unittest.TestCase):
                           for f in result["features"][4:]], [(0,1),(1,3),(3,1),(1,0)])
         self.assertEqual(roads[3]["properties"]["startid"], 2)
 
+    @patch.dict("os.environ", AS2_NAV_PROFILE="experimental")
     def test_final_pose_is_checked_after_braking(self):
         n = self.node
         n.process(dict(op="go", goal=[1., 0., None]))

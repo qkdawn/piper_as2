@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from ros2_ws.bench_report import outcome, write_batch
+from ros2_ws.bench_report import assess_stations, outcome, write_batch
 
 
 class BenchReportTests(unittest.TestCase):
@@ -19,6 +19,15 @@ class BenchReportTests(unittest.TestCase):
             write_batch(batch, rows, 3)
             self.assertTrue(json.loads((batch/"summary.json").read_bytes())["complete"])
             self.assertEqual(json.loads((batch/"report.json").read_bytes()), rows)
+
+    def test_station_score_is_independent_of_nav2_acceptance(self):
+        for error, yaw, passed in ((.0366, None, True), (.04, .1, True),
+                                   (.0401, None, False), (.03, .101, False)):
+            row = dict(phase="arrived", passed=True, maxStationErrorM=error, maxStationYawRad=yaw)
+            assess_stations(row, .1)
+            self.assertEqual(row["phase"], "arrived")
+            self.assertEqual(row["stationLimitM"], .04)
+            self.assertEqual(row["passed"], passed)
 
     def test_arrival_and_expected_rejection_are_distinct(self):
         arrival = dict(case="T01", phase="arrived", contacts=0, error=.01, yaw=None)

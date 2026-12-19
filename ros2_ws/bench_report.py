@@ -2,6 +2,20 @@
 import json
 
 
+# Offline localization error at the Nav2 action receipt, in metres.
+STATION_LIMIT_M = .04
+
+
+def assess_stations(row, yaw_limit):
+    row.update(stationLimitM=STATION_LIMIT_M, stationYawLimitRad=yaw_limit)
+    for metric, limit in (("maxStationErrorM", STATION_LIMIT_M), ("maxStationYawRad", yaw_limit)):
+        value = row[metric]
+        if value is not None and not value <= limit:
+            row["passed"] = False
+            row.setdefault("failure", f"{metric} {value} exceeds {limit}")
+            return
+
+
 def rejected_goal(row):
     return row["phase"] == "blocked" and row.get("failure") == "没有可通行路径，请另选目标"
 

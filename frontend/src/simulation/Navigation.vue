@@ -60,10 +60,13 @@ const phases={unmapped:'无图待命',manual:'遥操作',offline:'待启动',boo
   preview:'已规划',starting:'启动跟踪',running:'导航中',braking:'制动中',arrived:'已到达',blocked:'未通过',
   paused:'已暂停',stopping:'关闭中',error:'运行异常'}
 // Frames and clips contain large grids. Observe replacement, never proxy their samples.
-const switching=ref(false)
-const session=shallowReactive({live:{},shown:{},pending:null,busy:false,failed:false,restarting:false,notice:''})
+const session=shallowReactive({
+  live:{},shown:{},pending:null,request:null,failed:false,restarting:false,notice:'',
+  get busy(){return !!this.request}
+})
 const views={operate:true,...draft?.views,capture:true,nav:true}
-const scenes=shallowReactive({items:[arena],switching:'',loadingMap:'',error:''})
+const scenes=shallowReactive({items:[arena],target:null,stopping:false,error:''})
+const switching=computed(()=>scenes.stopping||!!scenes.target)
 const {edit,targets:editTargets,total,places,reset:resetDraft,select,restoreTask,matchesTask,planTarget}=
   useSimulationDraft(sceneTargets(arena),draft?.edit)
 const ui=shallowReactive({task:routeTask(),scene:arena,sceneNotice:'',sceneError:false,options,
@@ -74,14 +77,15 @@ const floating=computed(()=>ui.task!=='operate')
 const captureSection=ref('实时建图')
 const capture=computed(()=>ui.task==='capture')
 const xy=p=>'X '+n(p[0])+'　Y '+n(p[1])+' m'
-let lastMap=draft?.mapVersion,requestedMap
-let watchToken=null,polling=false,latestFrame='',generation=0
+let lastMap=draft?.mapVersion
+let watchToken=null,polling=false,generation=0
 const lifetime=new AbortController()
 const {signal}=lifetime
 panels(ui,signal)
 let mapper
 const inflight=computed(()=>['boot','mapping','localizing','planning','starting','braking','stopping'].includes(session.live.phase))
 const live=computed(()=>session.live)
+const experimental=computed(()=>live.value.navProfile==='experimental')
 const mine=computed(()=>ui.scene.id!==arena.id)
 const playback=useSimulationPlayback(session,{signal,capture,mine,onStart(){
   options.showTerrain=false
@@ -116,7 +120,7 @@ const binding=computed(()=>{
 const taught=ref(null),repeatLoops=ref(1),backHome=ref(false),routeEdit=ref(''),routeDelete=ref(false)
 const planner=ref('Nav2')
 const cmu=ref(true)
-watch(()=>live.value.networkActive,active=>{if(active)planner.value='Nav2'},{immediate:true})
+watch([experimental,()=>live.value.networkActive],([trial,network])=>{if(!trial||network)planner.value='Nav2'})
 const startRange=computed(()=>{
   const frame=live.value,first=taught.value?.keys?.[0]
   if(!frame.localized||!first||!frame.position_m||!Number.isFinite(frame.lidarHeight))return null
@@ -134,16 +138,20 @@ const searchMargin=computed(()=>{
   if(!live.value.localized||search?.alternative==null||search.recovered!=null)return null
   return 100*(search.best-search.alternative)
 })
+let teachingRequest
 async function readTeaching(){
+  teachingRequest?.abort()
   const id=binding.value?.version
   taught.value=null
   routeEdit.value=''
   routeDelete.value=false
   if(!navigation.value||!id)return
+  teachingRequest=new AbortController()
+  const request=AbortSignal.any([signal,teachingRequest.signal])
   try{
-    const data=await (await fetch('/api/scene-maps',{cache:'no-store'})).json()
-    if(binding.value?.version===id)taught.value=data.items.find(item=>item.mapId===id)?.route||null
-  }catch{fail('读取示教路线失败')}
+    const data=await (await fetch('/api/scene-maps',{cache:'no-store',signal:request})).json()
+    if(!request.aborted)taught.value=data.items.find(item=>item.mapId===id)?.route||null
+  }catch{if(!request.aborted)fail('读取示教路线失败')}
 }
 watch([()=>binding.value?.version,navigation],readTeaching,{immediate:true})
 async function manageRoute(op){
@@ -184,8 +192,9 @@ function applyPlaces({patrol,points,loops}){
   else {setPatrol(false);select(targets[0])}
   edit.loops=loops
 }
+const surveyInFlight=computed(()=>autoSurvey.value||live.value.phase==='boot')
 function pauseSurvey(){
-  if((!autoSurvey.value&&live.value.phase!=='boot')||live.value.surveyPaused)return
+  if(live.value.surveyPaused)return
   act(()=>send('pause'))
 }
 function clearInputs(){
@@ -201,7 +210,7 @@ function clearInputs(){
 }
 function switchMode(task){
   if(ui.task===task)return
-  if(autoSurvey.value||live.value.phase==='boot')pauseSurvey()
+  if(surveyInFlight.value)pauseSurvey()
   else access.stop()
   views[ui.task]=ui.space
   ui.task=task
@@ -216,7 +225,7 @@ function stop(lock){
   access.stop(lock)
 }
 function suspend(){
-  if(autoSurvey.value||live.value.phase==='boot')return pauseSurvey()
+  if(surveyInFlight.value)return pauseSurvey()
   if(control.granted||control.waiting||watchToken||session.busy||['running','starting','manual'].includes(live.value.phase))access.stop()
   else access.release()
 }
@@ -232,11 +241,11 @@ function finishCapture(){recorder.value?.stop()}
 function closeFeedback(){ui.feedback=false;feedbackButton.value.focus()}
 const phaseMessage=computed(()=>{
   if(session.notice)return session.notice
-  if(switching.value)return '正在等待仿真停止…'
+  if(scenes.stopping)return '正在等待仿真停止…'
   if(live.value.surveyPaused)return '自动扫描已暂停，已保留进度'
   if(session.restarting)return '正在重置场景…'
-  if(scenes.loadingMap)return '正在载入地图…'
-  if(scenes.switching)return '正在载入场景…'
+  if(scenes.target?.mapId)return '正在载入地图…'
+  if(scenes.target?.scene)return '正在载入场景…'
   if(control.saving||live.value.saving)return '正在生成栅格地图…'
   if(surveying.value&&!live.value.map)return '等待首张 SLAM 地图…'
   if(playback.replaying)return ''
@@ -251,7 +260,7 @@ const phaseMessage=computed(()=>{
   return scenes.error
 })
 const running=computed(()=>live.value.phase==='running')
-const lock=computed(()=>switching.value||session.busy||!live.value.phase||!!scenes.switching||!!scenes.loadingMap)
+const lock=computed(()=>switching.value||session.busy||!live.value.phase)
 const sceneTargetsNow=computed(()=>sceneTargets(ui.scene.missing?arena:ui.scene))
 const editingLocked=computed(()=>control.granted||!!control.waiting||!!control.confirmation)
 const goalLocked=computed(()=>!binding.value||playback.replaying||editingLocked.value||running.value||!!session.pending||inflight.value||lock.value||session.restarting)
@@ -349,6 +358,12 @@ watch([current,goal,()=>ui.space,()=>ui.world,stops,patrol,goalLocked,options,ca
 function fail(msg){session.notice=msg;session.pending=null}
 async function send(op,params={}){
   if(session.busy||signal.aborted)return false
+  try{
+    session.request=dispatch(op,params)
+    return await session.request
+  }finally{session.request=null}
+}
+async function dispatch(op,params){
   // A running pre-upgrade supervisor may start moving on an ordinary launch.
   if(['launch','survey','rebuild'].includes(op)&&typeof live.value.localized!=='boolean'){
     fail('仿真服务版本过旧，请重启本机工作台')
@@ -363,16 +378,15 @@ async function send(op,params={}){
   const {run,revision}=session.live
   const taskBinding=binding.value
   const linked=['repeat','plan','patrol','go','resume','relocalize'].includes(op)&&taskBinding
-  if(op==='launch'&&navigation.value&&planner.value==='Nav2'&&cmu.value)params={...params,cmu:true}
-  if(op==='go')params={...params,planner:planner.value==='Nav2'?'nav2':'scan'}
+  if(op==='launch'&&experimental.value&&navigation.value&&planner.value==='Nav2'&&cmu.value)params={...params,cmu:true}
+  if(op==='go')params={...params,planner:experimental.value&&planner.value==='SCAN-Planner'?'scan':'nav2'}
   const command=linked?{mapId:taskBinding.version,mapFrame:taskBinding.frame,...params}:params
-  session.busy=true
   try{
     const response=await fetch('/api/control',{method:'POST',headers:{'Content-Type':'application/json'},
       signal:AbortSignal.any([signal,AbortSignal.timeout(2500)]),body:JSON.stringify({op,run,revision,sent_ms:Date.now(),...command})})
     const data=await response.json()
     if(!response.ok)throw Error(data.error||'操作被拒绝')
-    if(data.revision!=null&&session.live.run===run&&data.revision>session.live.revision)session.live.revision=data.revision
+    if(data.revision!=null&&session.live.run===run&&data.revision>session.live.revision)session.live={...session.live,revision:data.revision}
     if(signal.aborted)return false
     // A quick stop can revoke the controls before the drive acknowledgement arrives.
     // Keep its receipt in the same run, without restoring the cancelled watch token.
@@ -402,13 +416,12 @@ async function send(op,params={}){
     }
     return false
   }
-  finally{session.busy=false}
 }
 let queue=Promise.resolve()
 function act(task){
   const ticket=generation
   queue=queue.then(async()=>{
-    while(session.busy&&!signal.aborted&&ticket===generation)await new Promise(r=>setTimeout(r,15))
+    while(session.request&&!signal.aborted&&ticket===generation)await session.request
     if(signal.aborted||ticket!==generation)return
     session.notice=''
     await task()
@@ -478,7 +491,7 @@ async function pickResource(target){
   if(target.scene===ui.scene.id||target.mapId&&target.mapId===s.mapId)return
   if(target.scene&&!scenes.items.some(item=>item.id===target.scene))return fail('该场景尚未安装')
   if(target.mapId&&!/^[a-f0-9]{64}$/.test(target.mapId))return fail('地图版本无效')
-  if(switching.value||scenes.switching||scenes.loadingMap||session.restarting||session.failed||
+  if(switching.value||session.restarting||session.failed||
      s.saving||control.saving||control.waiting?.intent==='save'||!s.phase||s.phase==='stopping'||
      !target.scene&&['boot','localizing'].includes(s.phase)){
     session.notice='仿真状态尚未就绪，请稍后重新选择'
@@ -505,7 +518,7 @@ async function pickResource(target){
   session.notice=''
   const ticket=generation
   if(op){
-    switching.value=true
+    scenes.stopping=true
     try{
       if(!await send(op)||ticket!==generation)return
       const request={op,run,mapId,frame:live.value.frame,revision:live.value.revision}
@@ -516,20 +529,24 @@ async function pickResource(target){
         if(signal.aborted||ticket!==generation)return
       }
     }catch(e){return fail(e.message)}
-    finally{switching.value=false}
+    finally{scenes.stopping=false}
   }
+  scenes.target=target
+  const sent=target.scene
+    ?await send('scene',{scene:target.scene})
+    :await send('load_map',{mapId:target.mapId,mapFrame:'map'})
+  if(!sent)scenes.target=null
+  else poll()
+}
+function confirmResource(s){
+  const target=scenes.target
+  if(!target||session.busy)return
+  if(!target.scene&&(s.phase==='boot'||s.phase==='localizing'&&s.mapId!==target.mapId))return
+  scenes.target=null
   if(target.scene){
-    scenes.switching=target.scene
-    if(!await send('scene',{scene:target.scene}))scenes.switching=''
-    else{
-      if(target.version)requestedMap={scene:target.scene,version:target.version}
-      poll()
-    }
-  }else{
-    scenes.loadingMap=target.mapId
-    if(!await send('load_map',{mapId:target.mapId,mapFrame:'map'}))scenes.loadingMap=''
-    else poll()
-  }
+    if(target.scene!==ui.scene.id)return fail('场景已变化，请重新选择')
+    if(target.version&&navigation.value)pickResource({mapId:target.version,name:target.version.slice(0,7)})
+  }else if(target.mapId!==s.mapId)fail(s.note||'未载入指定地图，请重新选择')
 }
 function openCapture(){
   if(standalone)switchMode('capture')
@@ -548,6 +565,7 @@ function adoptScene(next,initial){
   if(changed){
     access.release()
     finishCapture()
+    lastMap=null
     control.returnRun=null
     session.notice=''
     playback.reset()
@@ -555,10 +573,10 @@ function adoptScene(next,initial){
     Object.assign(ui,{tool:'pick',cursor:'map · m',lens:'follow',space:!navigation.value||id!==arena.id})
     mapper.fit()
   }
-  if(next.active&&next.goal&&(changed||!draft))restoreTask(next)
+  return changed||!draft
 }
 async function poll(){
-  if(polling)return
+  if(polling||signal.aborted)return
   polling=true
   try{
     const headers=watchToken?{'X-Simulation-Watch':watchToken}:{}
@@ -566,61 +584,7 @@ async function poll(){
     if(!r.ok)throw Error('状态读取失败')
     const next=await r.json()
     if(signal.aborted)return
-    if(next.run===session.live.run&&next.revision<session.live.revision)return
-    const initial=!session.live.phase
-    const switched=initial||session.live.scene!==next.scene||session.live.sceneVersion!==next.sceneVersion
-    if(switched)adoptScene(next,initial)
-    else if(next.active&&next.goal&&next.phase==='running'&&!matchesTask(next))restoreTask(next)
-    if(scenes.switching&&!session.busy){
-      if(scenes.switching!==ui.scene.id)fail('场景已变化，请重新选择')
-      scenes.switching=''
-    }
-    if(!switched&&session.live.active&&session.live.run!==next.run)access.release()
-    if(scenes.loadingMap&&!session.busy&&next.phase!=='boot'){
-      if(next.mapId!==scenes.loadingMap&&next.phase!=='localizing')fail(next.note||'未载入指定地图，请重新选择')
-      if(next.phase!=='localizing'||next.mapId===scenes.loadingMap)scenes.loadingMap=''
-    }
-    if(recorder.value?.active)sample(next,session.live)
-    if(next.active){
-      options.showTerrain=false
-      playback.cancelLoad()
-    }
-    if(lastMap&&(next.mapId&&lastMap!==next.mapId||['mapping','unmapped'].includes(next.phase))){
-      const custom=resetDraft(sceneTargetsNow.value)
-      control.returnRun=null
-      if(custom&&navigation.value)session.notice='地图已更新，旧版目标已清除'
-      mapper.fit()
-    }
-    if(!['boot','stopping','localizing'].includes(next.phase))lastMap=next.mapId
-    const previousPhase=session.live.phase
-    session.live=next
-    if(requestedMap&&!scenes.switching&&!session.busy){
-      const {scene,version}=requestedMap
-      requestedMap=null
-      if(scene===ui.scene.id&&navigation.value)pickResource({mapId:version,name:version.slice(0,7)})
-    }
-    history.observe(next,sourceRecording())
-    activity?.observe(next,ui.scene,sourceRecording())
-    if(session.restarting&&!session.live.active&&!session.busy){
-      session.restarting=false
-      if(next.phase==='offline')await send('launch')
-    }
-    if(!next.active||next.phase==='error'||(previousPhase!==next.phase&&['arrived','blocked'].includes(next.phase)))watchToken=null
-    playback.observeMap()
-    if(session.failed)session.notice=''
-    session.failed=session.live.active&&session.live.phase!=='boot'&&session.live.phase!=='stopping'&&session.live.age>4
-    if(session.failed){access.release();fail('仿真反馈已过期');return}
-    access.observe()
-    if(playback.interrupted)leave()
-    if(!playback.replaying){
-      const key=[next.scene,next.sceneVersion,next.run,next.revision,next.mapId,next.frame,next.phase,next.note,next.waypoint_index,next.completed].join('/')
-      if(key!==latestFrame){
-        latestFrame=key
-        sample(session.live,switched?null:session.shown)
-        session.shown=session.live
-      }
-      advance()
-    }
+    await acceptFrame(next)
   }catch(e){
     if(signal.aborted)return
     session.failed=true
@@ -628,6 +592,47 @@ async function poll(){
     fail('服务已断开，请检查本机导航进程')
   }
   finally{polling=false}
+}
+async function acceptFrame(next){
+  if(next.run===session.live.run&&next.revision<session.live.revision)return
+  const initial=!session.live.phase
+  const switched=initial||session.live.scene!==next.scene||session.live.sceneVersion!==next.sceneVersion
+  const restore=switched&&adoptScene(next,initial)
+  if(!switched&&session.live.active&&session.live.run!==next.run)access.release()
+  if(recorder.value?.active)sample(next,switched?null:session.live)
+  if(next.active){
+    options.showTerrain=false
+    playback.cancelLoad()
+  }
+  if(lastMap&&(next.mapId&&lastMap!==next.mapId||['mapping','unmapped'].includes(next.phase))){
+    const custom=resetDraft(sceneTargetsNow.value)
+    control.returnRun=null
+    if(custom&&navigation.value)session.notice='地图已更新，旧版目标已清除'
+    mapper.fit()
+  }
+  if(!['boot','stopping','localizing'].includes(next.phase))lastMap=next.mapId
+  if(next.active&&next.goal&&(restore||!switched&&next.phase==='running'&&!matchesTask(next)))restoreTask(next)
+  const previousPhase=session.live.phase
+  session.live=next
+  confirmResource(next)
+  const recording=sourceRecording()
+  history.observe(next,recording)
+  activity?.observe(next,ui.scene,recording)
+  if(session.restarting&&!session.live.active&&!session.busy){
+    session.restarting=false
+    if(next.phase==='offline')await send('launch')
+  }
+  if(!next.active||next.phase==='error'||(previousPhase!==next.phase&&['arrived','blocked'].includes(next.phase)))watchToken=null
+  playback.observeMap()
+  if(session.failed)session.notice=''
+  session.failed=next.active&&!['boot','stopping'].includes(next.phase)&&next.age>4
+  if(session.failed){access.release();fail('仿真反馈已过期');return}
+  access.observe()
+  if(playback.interrupted)leave()
+  if(!playback.replaying){
+    playback.showLive()
+    advance()
+  }
 }
 function setPatrol(enabled){
   if(goalLocked.value)return
@@ -685,20 +690,30 @@ const controls=useTeleop({ui,config,act,signal,available:()=>movable.value,
 const sticks=useSticks({set:controls.steer,ready:()=>movable.value&&!controls.keys.size})
 const gamepadLabel=computed(()=>sticks.state.selected===null?'启用手柄':'停用手柄')
 watch(()=>ui.lens,()=>ui.world?.draw())
-let timer
+async function loadWorld(){
+  try{
+    const {world}=await import('../renderers/world.js')
+    if(signal.aborted)return
+    const renderer=await world(signal,ui,inset.value,stage.value)
+    if(signal.aborted)renderer.dispose()
+    else ui.world=renderer
+  }catch{if(!signal.aborted)ui.modelHint='三维模型不可用，二维地图仍可操作'}
+}
+async function initialize(){
+  try{
+    const items=await sceneCatalog(signal)
+    if(!signal.aborted)scenes.items=items
+  }catch{if(!signal.aborted)scenes.error='场景目录读取失败，请刷新重试'}
+  await poll()
+}
 onMounted(async()=>{
   mapper=chart(mapCanvas.value,ui,options,point,obstacle)
-  import('../renderers/world.js').then(m=>m.world(signal,ui,inset.value,stage.value)).then(w=>{
-    if(signal.aborted)w.dispose()
-    else ui.world=w
-  }).catch(()=>{ui.modelHint='三维模型不可用，二维地图仍可操作'})
-  firstState=sceneCatalog(signal)
-    .then(items=>{scenes.items=items})
-    .catch(()=>{scenes.error='场景目录读取失败，请刷新重试'})
-    .then(()=>{if(!signal.aborted)return poll()})
+  loadWorld()
+  firstState=initialize()
   await firstState
   if(signal.aborted)return
-  timer=setInterval(poll,100)
+  const timer=setInterval(poll,100)
+  signal.addEventListener('abort',()=>clearInterval(timer),{once:true})
   if(bench.requestedScene){
     const {requestedScene:id,requestedMapId:version}=bench
     bench.requestedScene=bench.requestedMapId=''
@@ -709,7 +724,7 @@ onMounted(async()=>{
 function releasePage(event){
   const {run,revision,phase,active}=session.live
   const released=access.release()
-  if(active&&((autoSurvey.value||phase==='boot')&&!session.live.surveyPaused||
+  if(active&&(surveyInFlight.value&&!session.live.surveyPaused||
       released&&(surveying.value||!['boot','mapping','localizing','stopping','error'].includes(phase)))){
     fetch('/api/control',{method:'POST',headers:{'Content-Type':'application/json'},keepalive:true,
       body:JSON.stringify({op:'pause',run,revision,sent_ms:Date.now()})}).catch(()=>{})
@@ -723,7 +738,6 @@ onBeforeUnmount(()=>{
   bench.simulationDraft={scene:ui.scene.id,version:ui.scene.version,views,
     mapVersion:live.value.mapId,edit:{...edit},lens:ui.lens,returnRun:control.returnRun}
   releasePage()
-  clearInterval(timer)
   lifetime.abort()
   ui.world?.dispose()
 })
@@ -998,7 +1012,7 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
               <button :disabled="!canLocate" @click="act(()=>send('relocalize',{candidate:locations.id}))">按 B 重新定位</button>
             </template>
           </div>
-          <div v-if="!taught&&!playback.replaying&&binding" class="teachDesk"><details><summary>导航设置 · {{planner}}</summary>
+          <div v-if="experimental&&!taught&&!playback.replaying&&binding" class="teachDesk"><details><summary>实验设置 · {{planner}}</summary>
             <select v-model="planner" aria-label="巡检规划器"><option>SCAN-Planner</option><option>Nav2</option></select>
           </details></div>
           <div v-if="taught&&!playback.replaying" class="teachDesk">
@@ -1009,7 +1023,7 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
             <div v-if="routeEdit"><input v-model="routeEdit" maxlength="50"><button @click="manageRoute('rename_route')">保存</button><button @click="routeEdit=''">取消</button></div>
             <div v-else-if="routeDelete"><span>只删除路线，保留地图？</span><button @click="manageRoute('delete_route')">确认删除</button><button @click="routeDelete=false">取消</button></div>
             <div v-else>
-              <select v-model="planner" aria-label="巡检规划器"><option>SCAN-Planner</option><option>Nav2</option></select>
+              <select v-if="experimental" v-model="planner" aria-label="巡检规划器"><option>SCAN-Planner</option><option>Nav2</option></select>
               <button @click="routeEdit=taught.name">重命名</button>
               <button @click="routeDelete=true">删除路线</button>
             </div>
@@ -1018,8 +1032,8 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
             </div>
             <button class="primary" :disabled="goalLocked||live.active&&!live.localized||control.granted" @click="repeatRoute">{{planner==='Nav2'?'载入 Nav2 站点':'开始自主巡检'}}</button>
           </div>
-          <label v-if="planner==='Nav2'&&binding&&!live.active&&!playback.replaying" class="teachDesk">
-            <input id="cmu" v-model="cmu" type="checkbox">裸机多边形轮廓与实时地形感知
+          <label v-if="experimental&&planner==='Nav2'&&binding&&!live.active&&!playback.replaying" class="teachDesk">
+            <input id="cmu" v-model="cmu" type="checkbox">实验轮廓与实时地形感知
           </label>
           <div v-if="live.active&&live.cmuFrames!=null" class="meta">AS2 多边形 · CMU 已处理 {{live.cmuFrames}} 帧</div>
           <div id="navForm" v-show="binding||playback.replaying">
@@ -1141,7 +1155,7 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
         <div><small>AS2 EDU 站立外形　{{[current.body.length,current.body.width,current.body.height].map(v=>Math.round(v*1000)).join(' × ')}} mm　约 {{current.body.mass}} kg</small></div>
       </div>
       <small id="sensor" v-text="feedback.sensor"></small>
-      <footer><span id="stack">MuJoCo · ROS 2 Lyrical · {{current.localization?current.localization+' · ':''}}{{current.scanPlanner?'SCAN-Planner':planner}}</span><span v-if="patrol&&navigation&&planner==='Nav2'">{{current.networkActive?'Route Server · ':''}}NavigateToPose</span><span>AS2 · {{current.simBase||'仿真'}}</span></footer>
+      <footer><span id="stack">MuJoCo · {{experimental?'实验配置':live.navProfile==='onboard'?'机载基准':'配置未知'}} · ROS 2 Lyrical · {{current.localization?current.localization+' · ':''}}{{current.scanPlanner?'SCAN-Planner':planner}}</span><span v-if="patrol&&navigation&&planner==='Nav2'">{{current.networkActive?'Route Server · ':''}}NavigateToPose</span><span>AS2 · {{current.simBase||'仿真'}}</span></footer>
     </article>
   </div>
 </template>

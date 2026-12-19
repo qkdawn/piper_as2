@@ -1,4 +1,4 @@
-"""Local benchmark only. One official robot_localization process, no TF broadcaster."""
+"""Isolated robot_localization process for simulated navigation."""
 
 from collections import deque
 import math
@@ -17,16 +17,12 @@ import yaml
 
 from .geometry import planar
 from .messages import planar_messages
-
-
-def mask(*indices):
-    return [i in indices for i in range(15)]
+from .localization_config import ekf_settings, odometry_frames, pose_covariance
 
 
 class LocalFilter:
     def __init__(self, node, mode):
-        if mode not in ("lio", "fusion", "slip") or os.getenv("AS2_NAV_BENCH") != "1":
-            raise ValueError("EKF requires an isolated trial")
+        self.frames = odometry_frames()
         self.mode = mode
         self.node = node
         self.rng = np.random.default_rng(20261217)
@@ -37,21 +33,10 @@ class LocalFilter:
         self.clock = node.create_publisher(Clock, "/bench_filter/clock", 10)
         self.pose = node.create_publisher(Odometry, "/bench_filter/lio", 10)
         self.vel = None
-        settings = dict(
-            use_sim_time=True,
-            frequency=20.0,
-            sensor_timeout=0.25,
-            two_d_mode=True,
-            publish_tf=False,
-            world_frame="odom",
-            odom_frame="odom",
-            base_link_frame="base_footprint",
-            odom0="/bench_filter/lio",
-            odom0_config=mask(0, 1, 5),
-        )
-        if mode != "lio":
-            self.vel = node.create_publisher(TwistWithCovarianceStamped, "/bench_filter/velocity", 10)
-            settings.update(twist0="/bench_filter/velocity", twist0_config=mask(6, 7))
+        settings = ekf_settings(mode)
+        self.input_topic = settings["odom0"]
+        if "twist0" in settings:
+            self.vel = node.create_publisher(TwistWithCovarianceStamped, settings["twist0"], 10)
         self.config = node.work / "ekf.yaml"
         self.config.write_text(yaml.safe_dump({"/**": {"ros__parameters": settings}}))
         node.create_subscription(Odometry, "/bench_filter/output", self.receive, 10)
@@ -70,6 +55,8 @@ class LocalFilter:
             self.config,
             "-r",
             "__node:=as2_filter",
+            "-r",
+            f"{self.input_topic}:=/bench_filter/lio",
             "-r",
             "odometry/filtered:=/bench_filter/output",
             "-r",
@@ -97,7 +84,16 @@ class LocalFilter:
         if self.child.poll() is not None or time.monotonic() >= until:
             raise RuntimeError("Missing synchronized robot_localization output")
 
-    def update(self, ns, flat, sensor):
+    def update(self, ns, pose, leveling, covariance, sensor):
+        measured, velocity, first = self.frames.update(pose, ns, leveling)
+        flat = planar(*measured)
+        # Keep height relative to the original LiDAR datum for scan matching.
+        raw = self.frames.odom_from_level @ leveling @ pose
+        raw[2, 3] -= self.frames.odom_from_level[2, 3]
+        tilt = np.linalg.inv(flat) @ raw
+        if first:
+            # The onboard bridge waits for two stamps before publishing odometry.
+            return flat, tilt, flat, None
         begin = time.monotonic()
         if self.vel is not None and self.last is not None:
             for i in (0, sensor.steps // 2):
@@ -117,9 +113,8 @@ class LocalFilter:
                 v.twist.covariance[0] = v.twist.covariance[7] = 0.08**2
                 self.vel.publish(v)
         stamp = Time(nanoseconds=ns).to_msg()
-        _, msg = planar_messages(stamp, flat, (0.0, 0.0, 0.0))
-        msg.pose.covariance[0] = msg.pose.covariance[7] = 0.03**2
-        msg.pose.covariance[35] = 0.02**2
+        _, msg = planar_messages(stamp, flat, velocity)
+        msg.pose.covariance = pose_covariance(self.frames.reference, covariance)
         self.pose.publish(msg)
         # The private clock drains this measurement before advancing Nav2.
         time.sleep(0.002)
@@ -148,7 +143,7 @@ class LocalFilter:
                 (time.monotonic() - begin) * 1000,
             ]
         )
-        return planar(x, y, a), speed
+        return flat, tilt, planar(x, y, a), speed
 
     def close(self):
         if self.child and self.child.poll() is None:

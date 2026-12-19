@@ -65,9 +65,11 @@ case "$1" in
         [[ "$AS2_NAV_BENCH" == 1 ]] || exit 2
         export PYTHONPATH="$root/ros2_ws/src/as2_localization${AS2_SCAN_PY:+:$AS2_SCAN_PY}"
         if [[ "$2" == --teach-trial ]]; then
+            export AS2_NAV_PROFILE=experimental
             exec prlimit --core=1:1 -- python -u "$root/ros2_ws/teach_bench.py" "${@:3}"
         fi
         if [[ "$2" == --export-candidate ]]; then
+            export AS2_NAV_PROFILE=experimental
             exec prlimit --core=1:1 -- python -u "$root/ros2_ws/export_candidate.py" "${@:3}"
         fi
         exec prlimit --core=1:1 -- python -u "$root/ros2_ws/nav_bench.py" "${@:2}"
@@ -98,6 +100,7 @@ case "$1" in
         cd "$root"
         python -B -m unittest discover -s tests/sim -p test_navigation_stations.py
         python -B -m unittest \
+            tests.sim.test_tracking.OnboardTracking tests.test_sim_localization_config \
             tests.sim.test_tracking.Tracking.test_dense_route_with_installed_nav2 \
             tests.sim.test_lio_registration.Registration.test_independent_ray_returns \
             tests.test_onboard_navigation.DiagnosticsTests.test_linux_telemetry_without_ros_graph

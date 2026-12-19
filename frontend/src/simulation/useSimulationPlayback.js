@@ -4,6 +4,15 @@ import {sample} from '../renderers/gait.js'
 // Keep the frame arrays and their costmaps out of Vue's deep reactivity.
 export function useSimulationPlayback(session,{signal,capture,mine,onStart}){
   let since=0
+  const fields=['scene','sceneVersion','run','revision','mapId','frame','phase','note','waypoint_index','completed']
+  function showLive(force=false){
+    const {live,shown}=session
+    if(!live.phase||playback.replaying)return
+    if(!force&&fields.every(key=>live[key]===shown?.[key]))return
+    const continuous=live.run===shown?.run&&live.scene===shown?.scene&&live.sceneVersion===shown?.sceneVersion
+    sample(live,continuous?shown:null)
+    session.shown=live
+  }
   const playback=shallowReactive({
     recording:null,playing:false,cursor:0,navStart:0,clip:[],demo:null,loading:null,
     get replaying(){return !!this.recording},
@@ -18,7 +27,7 @@ export function useSimulationPlayback(session,{signal,capture,mine,onStart}){
     },
     get canReplayClip(){return !this.replaying&&this.hasClip&&this.clipAllowed},
     get interrupted(){return this.replaying&&session.live.active&&(!this.isClip||!this.clipAllowed)},
-    remember,leave,seek,playDemo,
+    remember,leave,seek,playDemo,showLive,
     playClip(){replay(this.clip,0)},
     cancelLoad(){this.loading?.abort()},
     reset(){
@@ -44,7 +53,7 @@ export function useSimulationPlayback(session,{signal,capture,mine,onStart}){
   function leave(){
     playback.playing=false
     playback.recording=null
-    if(session.live.phase){sample(session.live,session.shown);session.shown=session.live}
+    showLive(true)
   }
   function replay(frames,start){
     if(!frames?.length||session.live.active&&frames!==playback.clip)return

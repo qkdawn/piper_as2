@@ -2,6 +2,7 @@
 import base64
 import json
 import math
+import os
 import queue
 import shutil
 import sqlite3
@@ -19,7 +20,7 @@ from .scenes import WALLS, metadata
 from .map_archive import WORK, activate, navigation_map, preserve, read_version, versions
 from worker_io import launch, read_lines, send_line, stop_worker, worker_health
 
-MISSION = ("wsl.exe", "-d", ROS_DISTRO, "--exec", "bash", "ros2_ws/run-unitree.sh", "mission")
+MISSION = ("wsl.exe", "-d", ROS_DISTRO, "--exec", "env")
 
 
 class NavigationCommand(BaseModel):
@@ -86,6 +87,9 @@ def check_positions(grid, points, *, crate=False):
 
 class MissionRunner:
     def __init__(self, work=WORK/"arena"):
+        self.profile = os.getenv("AS2_NAV_PROFILE", "onboard")
+        if self.profile not in ("onboard", "experimental"):
+            raise ValueError("AS2_NAV_PROFILE must be onboard or experimental")
         self.indoor = work
         self.scene = metadata("arena")
         self.work = work
@@ -141,7 +145,7 @@ class MissionRunner:
             else:
                 self.frame.update(id=item.survey["id"], sceneVersion=self.scene["version"], map=item.preview())
                 network = self.work/"active-network.geojson"
-                if network.is_file():
+                if self.profile == "experimental" and network.is_file():
                     self.frame["networkActive"] = json.loads(network.read_bytes()).get("map") == item.survey["id"]
                 seed = self.artifact("seed.json", revision)
                 for key in ("scan", "truth", "pose", "ground", "slope", "lidarHeight", "body", "radius"):
@@ -185,7 +189,8 @@ class MissionRunner:
                 raise ValueError("地图名称需要 1 至 50 个字符")
             name = name.strip()
             preserve(self.work, self.scene, name=name, expected=key)
-            road_network.generate(next(self._versions(key)))
+            if self.profile == "experimental":
+                road_network.generate(next(self._versions(key)))
             self.map_meta = (key, name, True)
             return {"mapId": key, "name": name}
 
@@ -222,8 +227,10 @@ class MissionRunner:
             current = navigation_map(self.scene, self.frame) if not self.transition else None
             items = [dict(mapId=m.digest, name=m.name, created=m.created,
                           algorithm=m.survey.get("backend", m.algorithm), height=m.survey.get("lidarHeight", 0),
-                          extendable=(m.folder/"memory.db").is_file(), resolution=m.grid["resolution"],
-                          current=m.digest == current, saved=m.saved, network=road_network.status(m), route=m.route()) for m in self._versions()]
+                          extendable=self.profile == "experimental" and (m.folder/"memory.db").is_file(),
+                          resolution=m.grid["resolution"],
+                          current=m.digest == current, saved=m.saved, route=m.route(),
+                          network=road_network.status(m) if self.profile == "experimental" else None) for m in self._versions()]
             items.sort(key=lambda m:(not m["current"], -m["created"]))
             return dict(scene=self.scene["id"], items=items)
 
@@ -254,7 +261,7 @@ class MissionRunner:
             phase = "stopping" if self.stopping else "boot" if self.transition else self.frame["phase"]
             map_id = navigation_map(self.scene, self.frame) if phase != "boot" else None
             name, saved = self._label(map_id)
-            return dict(self.frame, run=self.run, revision=self.revision, replay_available=self.replay_available,
+            return dict(self.frame, navProfile=self.profile, run=self.run, revision=self.revision, replay_available=self.replay_available,
                         scene=self.scene["id"], sceneVersion=self.scene["version"],
                         mapId=map_id, mapFrame="map" if map_id else None, mapName=name, mapSaved=saved,
                         localized=bool(map_id and self.worker and not self.stopping and age <= 4
@@ -268,8 +275,8 @@ class MissionRunner:
             if self.worker:
                 raise ValueError("已有仿真进程")
             self.work.mkdir(parents=True, exist_ok=True)
-            args = list(MISSION)
-            if cmu:
+            args = [*MISSION, f"AS2_NAV_PROFILE={self.profile}", "bash", "ros2_ws/run-unitree.sh", "mission"]
+            if self.profile == "experimental" and cmu:
                 args.append("--cmu")
             if self.scene["id"] != "arena":
                 if metadata(self.scene["id"])["version"] != self.scene["version"]:
@@ -450,6 +457,9 @@ class MissionRunner:
                 return self.select(d["scene"])
             if self.closed or self.stopping or d.get("run") != self.run:
                 raise ValueError("仿真实例已变化")
+            if self.profile != "experimental" and (op in ("repeat", "regenerate_network", "extend")
+                                                   or d.get("network") or d.get("planner") == "scan"):
+                raise ValueError("路网、SCAN 和 RTAB-Map 续建仅在实验配置中可用")
             if op == "launch":
                 if not isinstance(d.get("noPrior", False), bool):
                     raise ValueError("地图加载参数无效")
