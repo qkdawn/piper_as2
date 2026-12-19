@@ -39,10 +39,10 @@
 
 本机专用的静态验证配置将 CheckBase 设为前 340、后 405、左 233、右 226 mm，保持两点停车和原有 MPPI 代价地图轮廓。尺寸来自一次实测站姿，无摆腿和制动余量，不能据此判定行走安全。常规部署仍使用基线配置。
 
-在工作站使用 NumPy、SciPy 和 PyYAML。为同一台 JT128 提供至少四个不同场景的独立原始点云片段，保存为一个 NPZ，每个键对应一个 N×3 米制 XYZ 数组。采样时需排除贴在设备上的外物。要求雷达至 FAST-LIO body 为单位变换。更换设备、安装方式或标定后应重新采集。
+在工作站使用主站环境中的 NumPy 和 PyYAML。为同一台 JT128 提供至少四个不同场景的独立原始点云片段，保存为一个 NPZ，每个键对应一个 N×3 米制 XYZ 数组。采样时需排除贴在设备上的外物。要求雷达至 FAST-LIO body 为单位变换。更换设备、安装方式或标定后应重新采集。
 
 ```powershell
-python script/standing-checkbase.py reference.npz .cache/standing-profile
+.venv-webrtc/Scripts/python.exe -B script/standing-checkbase.py reference.npz .cache/standing-profile
 python script/deploy-navigation.py --prepare --inputs .cache/standing-profile/inputs.json
 ```
 

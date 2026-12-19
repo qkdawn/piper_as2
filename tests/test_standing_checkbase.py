@@ -12,6 +12,15 @@ from onboard.nav_perception import filter_echoes, load_echo_mask
 
 
 class StandingProfileTests(unittest.TestCase):
+    def test_spherical_margin_and_grid_edges(self):
+        build = runpy.run_path(str(Path(__file__).resolve().parents[1]/'script/standing-checkbase.py'))
+        edges = [[.16499, 0, 0], [-.16499, 0, 0], [0, .1, 0]]
+        clouds = [np.array(edges + [[0, 0, .02*i]]) for i in range(1, 5)]
+        mask = build['calibration'](clouds)
+        # Offsets (3,0,0) and (1,2,2) are inside the closed ball. (3,1,0) is outside.
+        points = np.array(edges + [[.006,.1,0], [.002,.104,.004], [.006,.102,0], [.165,0,0]])
+        np.testing.assert_array_equal(filter_echoes(points, mask), points[-2:])
+
     def test_fixed_echo_only_and_unchanged_navigation(self):
         root = Path(__file__).resolve().parents[1]
         build = runpy.run_path(str(root / 'script/standing-checkbase.py'))

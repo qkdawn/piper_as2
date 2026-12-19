@@ -2,32 +2,42 @@
 import argparse
 import hashlib
 import json
+import sys
 from pathlib import Path
 
 import numpy as np
 import yaml
-from scipy.ndimage import binary_dilation
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from onboard.nav_perception import ECHO_RADIUS_M, ECHO_SHAPE, echo_cells
 
 
 def calibration(clouds):
     # This AS2 has identity LiDAR -> FAST-LIO body extrinsics. Never learn from
     # a single pose, or a stationary nearby obstacle could become a blind spot.
-    ball = np.sum((np.indices((7, 7, 7)) - 3)**2, axis=0) <= 9
-    fixed = np.ones((173, 173, 173), dtype=bool)
+    # Same closed 3-cell ball as the dense dilation. Only visit occupied cells.
+    offsets = np.indices((7, 7, 7)).reshape(3, -1).T - 3
+    ball = offsets[(offsets**2).sum(axis=1) <= 9]
+    fixed = np.ones(ECHO_SHAPE, dtype=bool)
     seen = set()
     for points in clouds:
-        near = points[np.linalg.norm(points, axis=1) < .165]
+        near = points[np.linalg.norm(points, axis=1) < ECHO_RADIUS_M]
         cells = np.zeros_like(fixed)
-        cells[tuple((np.rint(near * 500).astype(int) + 86).T)] = True
+        cells[echo_cells(near)] = True
         seen.add(hashlib.sha256(cells).digest())
-        fixed &= binary_dilation(cells, structure=ball)
+        # Radius 82.5 cells in an 86-cell half-grid leaves room for every offset.
+        x, y, z = cells.nonzero()
+        for dx, dy, dz in ball:
+            cells[x + dx, y + dy, z + dz] = True
+        fixed &= cells
     if len(seen) < 4 or not fixed.any():
         raise ValueError('Need four distinct JT128 reference segments with recurring echoes')
     return fixed
 
 
 def prepare(reference, output, inputs):
-    root = Path(__file__).resolve().parents[1] / 'onboard'
+    root = ROOT / 'onboard'
     files = json.loads(inputs.read_text(encoding='utf8')) if inputs else {}
     files['nav_perception.py'] = str(root / 'nav_perception.py')
     with np.load(reference, allow_pickle=False) as data:

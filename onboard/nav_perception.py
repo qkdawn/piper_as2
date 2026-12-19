@@ -9,13 +9,23 @@ import subprocess
 import numpy as np
 
 
+ECHO_RADIUS_M = .165
+ECHO_CENTER = 86
+ECHO_SHAPE = (2 * ECHO_CENTER + 1,) * 3
+
+
+def echo_cells(near):
+    """Both calibration and runtime use the same 2 mm JT128 body grid."""
+    return tuple((np.rint(near * 500).astype(int) + ECHO_CENTER).T)
+
+
 def load_echo_mask(directory):
     path = Path(directory) / 'fixed_echoes.npz'
     if not path.exists():
         return None
     with np.load(path, allow_pickle=False) as data:
         mask = data['mask']
-    if mask.dtype != np.bool_ or mask.shape != (173, 173, 173):
+    if mask.dtype != np.bool_ or mask.shape != ECHO_SHAPE:
         raise ValueError('Invalid JT128 fixed echo calibration')
     return mask
 
@@ -24,10 +34,9 @@ def filter_echoes(points, mask):
     """Mask only calibrated 2 mm cells in FAST-LIO body coordinates, before TF."""
     if mask is None:
         return points
-    near = np.flatnonzero(np.einsum('ij,ij->i', points, points) < .165**2)
-    indices = np.rint(points[near] * 500).astype(int) + 86
+    near = np.flatnonzero(np.einsum('ij,ij->i', points, points) < ECHO_RADIUS_M**2)
     keep = np.ones(len(points), dtype=bool)
-    keep[near] = ~mask[tuple(indices.T)]
+    keep[near] = ~mask[echo_cells(points[near])]
     return points[keep]
 
 
