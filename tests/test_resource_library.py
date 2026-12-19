@@ -50,6 +50,30 @@ class LibraryTests(unittest.TestCase):
         return next(r for r in self.lib.listing()["items"] if r["id"] == key)
 
 
+    def test_projection_import_preserves_verified_geometry_and_new_identity(self):
+        import json
+        import numpy as np
+        from data.resource_archive import import_map
+        from mapping.local_map import verified_geometry
+        from mapping.map_jobs import write_map
+
+        folder = self.base / "projection"
+        folder.mkdir()
+        info = dict(id="a"*32, pcd="pcd-" + "b"*64, algorithm="FAST-LIO2")
+        grid = dict(width=2, height=2, resolution=.1, origin=[-1, 2], pixels=[0, 254, 205, 254])
+        write_map(folder, info, grid, np.eye(3, dtype="<f4"), [dict(map_T_sensor=np.eye(4).tolist())],
+                  dict(heightFrame="ground", lidarHeight=.42))
+        names = {p.name for p in folder.iterdir()}
+        before = verified_geometry(folder, info, info["version"])
+        _, new_id = import_map(folder, "copy", names)
+        restored = json.loads((folder / "info.json").read_bytes())
+        self.assertNotEqual(info["id"], new_id)
+        self.assertEqual(restored["id"], new_id)
+        self.assertEqual(verified_geometry(folder, restored, info["version"]), before)
+        (folder / "poses.json").write_bytes(b"[]")
+        with self.assertRaisesRegex(ValueError, "poses.json"):
+            import_map(folder, "tampered", names)
+
     def test_catalogs_share_cloud_identity_but_keep_their_own_time_and_fields(self):
         from datetime import datetime
         from hashlib import sha256

@@ -1,4 +1,6 @@
 """Offline and simulated onboard data, without a device connection or persistent map writes."""
+import hashlib
+import json
 from io import BytesIO
 from pathlib import Path
 import tempfile
@@ -13,6 +15,8 @@ require_dds()
 import numpy as np
 from mapping.builder import Builder, segments, bag_scans
 from mapping.map_jobs import Maps
+from mapping.local_map import encode_cloud, verified_geometry
+from mapping.lio_projection import linked_cloud
 from data.record import DATA
 
 BAG = "as2-20261201T161000-123456Z"
@@ -111,6 +115,81 @@ class MapTest(unittest.TestCase):
                     self.assertCountEqual(archive.namelist(), expected)
                     for name in expected:
                         self.assertEqual(archive.read(name), (folder / name).read_bytes())
+
+    def native(self, *, missing=False, bad_stamp=False):
+        xyz = room().astype("<f4")
+        raw = encode_cloud(dict(zip("xyz", xyz.T)), "pcd")
+        digest = hashlib.sha256(raw).hexdigest()
+        key, job = "pcd-" + digest, "record-012345abcdef"
+        self.folder.mkdir()
+        (self.folder / (key + ".pcd")).write_bytes(raw)
+        rows = [[i*100000000, i*.01, 0., 0., 0., 0., 0., 1.] for i in range(1, 5)]
+        if bad_stamp:
+            rows[-1][0] += 10000000
+        if not missing:
+            doc = dict(job=job, pcd_sha256=digest, odom=len(rows), poses=rows)
+            (self.folder / (key + ".poses.json")).write_text(json.dumps(doc))
+        scans = [(i*.1, xyz-[i*.01, 0, 0], UP, 5, 5) for i in range(5)]
+        stats = dict(gaps=0, lag_ms=0)
+        with patch("mapping.map_jobs.linked_recording", return_value=BAG), \
+             patch("mapping.map_jobs.verify_recording", return_value=dict(imu=stats, cloud=stats)), \
+             patch("mapping.map_jobs.bag_scans", return_value=scans), \
+             patch("mapping.builder.icp", side_effect=AssertionError("unexpected ICP")):
+            self.service.derive(job, key)
+            self.service.thread.join(5)
+        return self.service.status()
+
+    def test_native_cloud_grid_and_track_use_one_pose_source(self):
+        info = self.native()
+        self.assertEqual(info["phase"], "saved", info)
+        self.assertEqual(info["algorithm"], "FAST-LIO2")
+        self.assertEqual(linked_cloud(self.folder, info["remote"]), info["pcd"])
+        self.assertIsNone(linked_cloud(self.folder, "record-999999999999"))
+        self.assertEqual((info["frames"], info["original"]), (4, 5))
+        grid = self.service.grid(info["id"])
+        folder = self.service.directory(info["id"])
+        cloud, poses, registration = verified_geometry(folder, info, grid["version"])
+        self.assertEqual(cloud, (folder/"map.pcd").read_bytes())
+        frame = np.asarray(json.loads(registration)["map_T_camera_init"])
+        xyz = np.frombuffer(self.service.cloud(info["id"]), dtype="<f4").reshape(-1, 3)
+        np.testing.assert_allclose(xyz, room() @ frame[:3, :3].T + frame[:3, 3], atol=1e-6)
+        expected = np.array([row["map_T_sensor"] for row in json.loads(poses)])[:, :3, 3]
+        np.testing.assert_allclose(grid["track3d"], expected)
+        np.testing.assert_allclose(grid["track"], expected[:, :2])
+        np.testing.assert_allclose(expected[:, 0], [.01, .02, .03, .04], atol=1e-6)
+        np.testing.assert_allclose(expected[:, 2], .35, atol=.001)
+        self.assertGreater(grid["cells"]["occupied"], 0)
+        for field in ("cloudSha256", "registrationSha256", "trajectorySha256", "version", "algorithm"):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                verified_geometry(folder, {**info, field:""}, grid["version"])
+
+    def test_rotated_grid_preserves_world_frame_track(self):
+        key = self.offline(4)
+        self.service.action(dict(op="save", id=key, name="room"))
+        original = self.service.grid(key)
+        path = self.service.directory(key)/"map.yaml"
+        path.write_text(path.read_text().replace(", 0.0]", ", 0.5]"))
+        grid = self.service.grid(key)
+        self.assertEqual(grid["yaw"], .5)
+        self.assertEqual(grid["track"], original["track"])
+        self.assertEqual(grid["track3d"], original["track3d"])
+
+    def test_native_missing_poses_never_falls_back_to_icp(self):
+        info = self.native(missing=True)
+        self.assertEqual(info["phase"], "error")
+        self.assertIn("轨迹", info["message"])
+
+    def test_native_partial_alignment_cannot_be_saved(self):
+        info = self.native(bad_stamp=True)
+        self.assertEqual(info["phase"], "error")
+        self.assertEqual(info["frames"], 3)
+        with self.assertRaises(ValueError):
+            self.service.action(dict(op="save", id=info["id"], name="bad"))
+
+    def test_offline_partial_segment_is_labeled(self):
+        self.offline(4)
+        self.assertIn("4/5", self.service.status()["message"])
+        self.assertTrue(self.service.status()["partial"])
 
     def test_insufficient_scans_do_not_save(self):
         key = self.offline(2)

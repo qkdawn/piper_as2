@@ -7,7 +7,7 @@ import re
 import numpy as np
 
 from mapping.grid import vote, classify, counts
-from data.bag_quality import header_time
+from data.bag_quality import header_time, timestamps
 from perception.cloud import cloud_values
 from .local_map import transform, icp, voxel, pcl, level_basis
 from data.resource_store import find, BASE
@@ -25,7 +25,7 @@ def segments(rows):
     return max(groups, key=len, default=[])
 
 
-def bag_scans(name, directory=DATA):
+def bag_scans(name, directory=DATA, *, scan_end=False):
     # Stream the chosen segment. Unlike browser playback this does not cache the bag in RAM.
     if not isinstance(name, str) or not re.fullmatch(BAG, name):
         raise ValueError("请选择本地录包")
@@ -60,6 +60,9 @@ def bag_scans(name, directory=DATA):
             scans = islice(bag.messages(connections=clouds), part[0][0], part[-1][0]+1)
             for (_, stamp, _), (_, _, raw) in zip(part, scans, strict=True):
                 cloud = decode(ROBOT[CLOUD], raw)
+                if scan_end:
+                    # FAST-LIO stamps odometry at the final JT128 return, not the scan header.
+                    stamp = float(timestamps(cloud).flat[-1])
                 yield stamp, cloud_values(cloud, 120000), gravity, len(part), len(rows)
     except ReaderError as exc:
         raise ValueError("无法读取 ROS 2 录包") from exc
@@ -104,7 +107,7 @@ def align(points, reference, seed):
     return pose, error
 
 
-class Builder:
+class GridBuilder:
     # Independent votes per scan. Never label unobserved space as free.
     size = 896
 
@@ -118,6 +121,27 @@ class Builder:
         self.poses = []
         self.error = None
 
+    def indices(self, world):
+        x, y = (np.floor(world[:, :2] / self.resolution).astype(int) + self.size // 2).T
+        if min(x.min(), y.min()) < 2 or max(x.max(), y.max()) >= self.size - 2:
+            raise ValueError("达到局部地图范围")
+        return x, y
+
+    def grid(self):
+        mask = self.counts.any(axis=0)
+        y, x = np.where(mask)
+        if not len(x):
+            raise ValueError("没有可用的地面或障碍物")
+        a, b = x.min()-2, y.min()-2
+        pixels = classify(*self.counts[:, b:y.max()+3, a:x.max()+3])
+        origin = [(int(i)-self.size//2)*self.resolution for i in (a, b)]
+        return dict(width=pixels.shape[1], height=pixels.shape[0], origin=origin,
+                    resolution=self.resolution, pixels=pixels.ravel().tolist(),
+                    cells=counts(pixels))
+
+
+class Builder(GridBuilder):
+    """Independent ICP map for recordings without a paired FAST-LIO result."""
     def add(self, stamp, xyz, gravity):
         if not math.isfinite(stamp) or stamp < 0:
             raise ValueError("无效点云时间")
@@ -133,9 +157,7 @@ class Builder:
         else:
             pose, error = align(points, self.reference, self.pose)
         world = transform(points, pose)
-        x, y = (np.floor(world[:, :2] / self.resolution).astype(int) + self.size // 2).T
-        if min(x.min(), y.min()) < 2 or max(x.max(), y.max()) >= self.size - 2:
-            raise ValueError("达到局部地图范围")
+        x, y = self.indices(world)
         scan = voxel(world, .04)
         cloud = voxel(np.vstack([self.xyz, scan]), self.resolution).astype('<f4')
         if len(cloud) > 400000:
@@ -150,15 +172,3 @@ class Builder:
         if len(self.reference) > 45000:
             local = np.linalg.norm(self.reference - pose[:3, 3], axis=1)
             self.reference = self.reference[np.argpartition(local, 44999)[:45000]]
-
-    def grid(self):
-        mask = self.counts.any(axis=0)
-        y, x = np.where(mask)
-        if not len(x):
-            raise ValueError("没有可用的地面或障碍物")
-        a, b = x.min()-2, y.min()-2
-        pixels = classify(*self.counts[:, b:y.max()+3, a:x.max()+3])
-        origin = [(int(i)-self.size//2)*self.resolution for i in (a, b)]
-        return dict(width=pixels.shape[1], height=pixels.shape[0], origin=origin,
-                    resolution=self.resolution, pixels=pixels.ravel().tolist(),
-                    cells=counts(pixels))

@@ -1,5 +1,6 @@
 """Map files, point cloud conversion and short-range registration. No live input."""
 from file_digest import sha256
+import hashlib
 import os
 import re
 from functools import lru_cache
@@ -11,7 +12,7 @@ import numpy as np
 from . import grid_io
 
 PCD = re.compile(r"pcd-[0-9a-f]{64}")
-FILES = ("map.pgm", "map.yaml", "grid.json", "map.ply", "info.json", "poses.json", "registration.json")
+FILES = ("map.pgm", "map.yaml", "grid.json", "map.ply", "map.pcd", "info.json", "poses.json", "registration.json")
 
 
 def encode_cloud(fields, fmt):
@@ -73,6 +74,25 @@ def catalog_map(folder, info, *, strict):
             raise
         cloud = None
     return grid, cloud, reason or grid_io.plan_reason(grid)
+
+
+def verified_geometry(folder, info, grid_version):
+    """Only a jointly published projection may replace the native cloud for localization."""
+    if (info.get("algorithm") != "FAST-LIO2" or not grid_version
+            or info.get("version") != grid_version or not PCD.fullmatch(str(info.get("pcd")))):
+        raise ValueError("旧地图缺少同源 FAST-LIO 点云与轨迹，请重新建图")
+
+    def checked(filename, key):
+        path = folder / filename
+        if path.is_symlink() or not path.is_file():
+            raise ValueError("缺少同源地图文件 " + filename)
+        raw = path.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != info.get(key):
+            raise ValueError("地图文件摘要不一致 " + filename)
+        return raw
+
+    return (checked("map.pcd", "cloudSha256"), checked("poses.json", "trajectorySha256"),
+            checked("registration.json", "registrationSha256"))
 
 
 def open_map(folder, key):

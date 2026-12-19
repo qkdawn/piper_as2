@@ -272,6 +272,29 @@ class MapBundle(unittest.TestCase):
             self.assertEqual(bundle['grid']['origin'],[-1,2,.2])
             self.assertEqual(base64.b64decode(bundle['grid']['pixels']),bytes(grid['pixels']))
 
+    def test_projected_pcd_requires_matching_grid_poses_and_registration(self):
+        from tempfile import TemporaryDirectory
+        from navigation.navigation_live import map_bundle
+        with TemporaryDirectory() as tmp:
+            folder=Path(tmp)
+            info=dict(pcd='pcd-'+'b'*64,algorithm='FAST-LIO2',version='c'*64)
+            for name,raw,key in [('map.pcd',b'projected','cloudSha256'),
+                                 ('poses.json',b'[{}]','trajectorySha256'),
+                                 ('registration.json',b'{"heightFrame":"ground"}','registrationSha256')]:
+                (folder/name).write_bytes(raw)
+                info[key]=hashlib.sha256(raw).hexdigest()
+            grid=dict(width=1,height=1,resolution=.05,origin=[0,0],pixels=[254],version=info['version'])
+            with patch('data.resource_store.find',return_value=folder), patch('mapping.grid_io.read_map',return_value=grid):
+                (folder/'info.json').write_text(json.dumps(info))
+                data=json.loads(map_bundle('a'*32))
+                self.assertEqual(base64.b64decode(data['cloud']['data']),b'projected')
+                self.assertEqual(data['metadata']['registration']['heightFrame'],'ground')
+                self.assertEqual(data['metadata']['poses'],[{}])
+                for key in ('version','trajectorySha256','cloudSha256','registrationSha256','algorithm'):
+                    (folder/'info.json').write_text(json.dumps(info | {key:'changed'}))
+                    with self.assertRaises(ValueError):
+                        map_bundle('a'*32)
+
     def test_grid_without_native_pcd_is_rejected(self):
         from tempfile import TemporaryDirectory
         from navigation.navigation_live import map_bundle

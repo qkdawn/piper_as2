@@ -1,5 +1,6 @@
 """One local mapping task. Publish complete maps without replacing their sources."""
 from datetime import datetime, timezone
+import hashlib
 import json
 import logging
 from pathlib import Path
@@ -19,9 +20,10 @@ from file_digest import sha256
 from data.resource_store import BAG, SIM, database, folders, find, labels, directories
 from data.bags import manifest, transfer_receipt
 from data.bag_quality import recording_timing
-from .local_map import (FILES, PCD, catalog_map, cloud_file, encode_map, map_files,
+from .local_map import (FILES, PCD, catalog_map, cloud_file, encode_cloud, encode_map, map_files,
                         open_map, read_cloud, standalone_clouds)
 from .builder import Builder, bag_scans
+from .lio_projection import FastLioBuilder, linked_cloud
 from .scan_map import BEAMS, ScanMap, scan_frames
 from data.activities import record_mapping
 from data.asset_metadata import check_revision, source_metadata
@@ -65,14 +67,25 @@ def verify_recording(dataset, job):
     return recording_timing(parts)
 
 
-def write_map(folder, info, grid, xyz, poses):
+def write_map(folder, info, grid, xyz, poses, registration=None):
     meta = grid.copy()
     pixels = np.asarray(meta.pop("pixels"), dtype=np.uint8).reshape(meta["height"], meta["width"])
     save_grid(folder, pixels, meta["resolution"], meta["origin"])
     digest = grid_io.read_map(folder, max_cells=Builder.size**2, include_pixels=False)["version"]
     info.update(frame="map", version=digest)
-    (folder/"map.ply").write_bytes(encode_map(xyz))
-    for filename, obj in (("grid.json", meta), ("info.json", info), ("poses.json", poses)):
+    trajectory = json.dumps(poses, allow_nan=False).encode()
+    (folder/"poses.json").write_bytes(trajectory)
+    if registration is None:
+        (folder/"map.ply").write_bytes(encode_map(xyz))
+    else:
+        cloud = encode_cloud(dict(zip("xyz", xyz.T)), "pcd")
+        frame = json.dumps(registration, allow_nan=False).encode()
+        (folder/"map.pcd").write_bytes(cloud)
+        (folder/"registration.json").write_bytes(frame)
+        info.update(cloudSha256=hashlib.sha256(cloud).hexdigest(),
+                    trajectorySha256=hashlib.sha256(trajectory).hexdigest(),
+                    registrationSha256=hashlib.sha256(frame).hexdigest())
+    for filename, obj in (("grid.json", meta), ("info.json", info)):
         (folder/filename).write_text(json.dumps(obj, ensure_ascii=False, allow_nan=False), encoding="utf8")
 
 
@@ -143,7 +156,7 @@ class Maps:
             return grid_io.reference_grid(folder)
         data = grid_io.read_map(folder, preview=True)
         poses = folder/"poses.json"
-        data["track"] = self.track(json.loads(poses.read_bytes())) if poses.exists() and not data["yaw"] else []
+        data.update(self.tracks(json.loads(poses.read_bytes()) if poses.exists() else []))
         return data
 
     def cloud(self, key):
@@ -170,16 +183,18 @@ class Maps:
         if not RECORD.fullmatch(job) or not PCD.fullmatch(pcd):
             raise ValueError("无效的机载采集结果")
         with self.lock:
-            if self.state.get("pcd") == pcd and self.state.get("remote") == job:
+            if (self.state.get("pcd") == pcd and self.state.get("remote") == job
+                    and self.state["phase"] != "error"):
                 return self.status()
             for _, item in self.entries(labels() if self.managed else {}):
-                if item.get("pcd") == pcd and item.get("remote") == job:
+                if (item.get("pcd") == pcd and item.get("remote") == job
+                        and item.get("algorithm") == "FAST-LIO2" and item.get("trajectorySha256")):
                     return item
             if (self.state["phase"] in ("running", "stopping", "ready")
                     or self.state.get("stage") == "sync"):
                 raise ValueError("本机有未结束的建图任务，请稍后从同次录包建图")
             dataset = linked_recording(job)
-            self._start(Builder(.1), "offline", dataset, auto=True, name="机载地图 " + job[7:],
+            self._start(FastLioBuilder(.1), "offline", dataset, auto=True, name="机载地图 " + job[7:],
                         stage="verify", pcd=pcd, remote=job, dataset=dataset)
             return self.status()
 
@@ -194,8 +209,10 @@ class Maps:
         params = dict(resolution=builder.resolution, gridSize=builder.size)
         if simulated:
             params["beams"] = BEAMS
+        algorithm = ("二维激光射线投票" if simulated else "FAST-LIO2" if isinstance(builder, FastLioBuilder)
+                     else "PCL ICP · 局部栅格融合")
         self.state = dict(id=uuid4().hex, mode=mode, source=source, resolution=builder.resolution,
-                          algorithm="二维激光射线投票" if simulated else "PCL ICP · 局部栅格融合", params=params,
+                          algorithm=algorithm, params=params,
                           started_at=datetime.now(timezone.utc).isoformat(),
                           phase="running", frames=0, points=0, message="", **extra)
         self.stop.clear()
@@ -271,6 +288,11 @@ class Maps:
                     extra.update(origin="sim", dataset=source)
                 elif not isinstance(source, str) or not re.fullmatch(BAG,source):
                     raise ValueError("请选择录包")
+                elif self.managed:
+                    job, _ = transfer_receipt(find("recordings", source))
+                    if job and (key := linked_cloud(self.folder, job)):
+                        builder = FastLioBuilder(resolution)
+                        extra.update(dataset=source, remote=job, pcd=key, stage="verify")
                 self._start(builder, mode, source, **extra)
             elif not state.get("id") or data.get("id") != state["id"]:
                 raise ValueError("建图任务已变化，请刷新")
@@ -309,7 +331,8 @@ class Maps:
                 with tempfile.TemporaryDirectory(dir=folder) as tmp:
                     stage = Path(tmp)/"map"
                     stage.mkdir()
-                    write_map(stage, info, self.preview, self.builder.xyz, self.builder.poses)
+                    write_map(stage, info, self.preview, self.builder.xyz, self.builder.poses,
+                              getattr(self.builder, "registration", None))
                     stage.rename(folder/state["id"])
                 self.state = info
                 self._record("saved")
@@ -318,20 +341,25 @@ class Maps:
             return self.status()
 
     @staticmethod
-    def track(poses):
-        step = max(1, len(poses)//1200)
-        return [[round(row["map_T_sensor"][i][3], 3) for i in range(2)]
-                for row in poses[::step] + ([poses[-1]] if step > 1 else [])]
+    def tracks(poses):
+        step = max(1, (len(poses)+1199)//1200)
+        samples = poses[::step]
+        if samples and samples[-1] is not poses[-1]:
+            samples.append(poses[-1])
+        matrices = [row["map_T_sensor"] for row in samples]
+        xy = [[m[0][3], m[1][3]] for m in matrices]
+        xyz = [[*p, m[2][3]] for p, m in zip(xy, matrices)] if all(len(m) >= 3 for m in matrices) else []
+        return dict(track=xy, track3d=xyz)
 
     def _publish(self):
         builder = self.builder
         grid = builder.grid()
-        track = self.track(builder.poses)
+        tracks = self.tracks(builder.poses)
         with self.lock:
             self.state.pop("preview", None)
             self.state.pop("track", None)
             self.cloud_preview = builder.xyz
-            self.preview = dict(grid, track=track, version=self.state["id"])
+            self.preview = dict(grid, version=self.state["id"], **tracks)
             self.state.update(frames=len(builder.poses), points=len(builder.xyz),
                               free=grid["cells"]["free"], occupied=grid["cells"]["occupied"],
                               rmse=builder.error)
@@ -355,7 +383,7 @@ class Maps:
                     if not key:
                         self.center.release_onboard()
             elif self.state.get("pcd"):
-                open_map(self.folder, self.state["pcd"]).close()
+                self.builder.load(self.folder, self.state["pcd"], self.state["remote"])
                 dataset = self.state["dataset"]
                 quality = verify_recording(dataset, self.state["remote"])
             if quality is not None:
@@ -379,8 +407,9 @@ class Maps:
                 fields = source_metadata(self.state["source"], simulated)
                 with self.lock:
                     self.state.update(fields)
-            loader = scan_frames if simulated else bag_scans
-            scans = loader(self.state["source"])
+            native = isinstance(self.builder, FastLioBuilder)
+            source = self.state["source"]
+            scans = scan_frames(source) if simulated else bag_scans(source, scan_end=native)
             published = 0
             for stamp, points, reference, total, original in scans:
                 if self.stop.is_set():
@@ -388,6 +417,10 @@ class Maps:
                 if self.state.get("auto") and (reference is None or not 7 < np.linalg.norm(reference) < 12):
                     problem = "缺少可靠的初始 IMU 重力方向，请复核录包"
                 self.builder.add(stamp, points, reference)
+                if native:
+                    if not self.builder.poses:
+                        continue
+                    total = len(self.builder.stamps)
                 with self.lock:
                     self.state.update(total=total, original=original)
                 if time.monotonic()-published >= .35:
@@ -420,9 +453,17 @@ class Maps:
             self.state.pop("preview", None)
             self.state.pop("track", None)
             usable = self.state["frames"] >= 3 and (self.state.get("free",0) + self.state.get("occupied",0)) > 0
-            # A malformed or mixed-scene laser archive is not a valid map source.
-            if failed and isinstance(self.builder, ScanMap):
+            if isinstance(self.builder, FastLioBuilder):
+                # Never pair a partial trajectory or interrupted grid with the full native PCD.
+                if failed or self.stop.is_set() or self.state["frames"] != self.state.get("total"):
+                    usable = False
+                    problem = problem or "未完整匹配 FAST-LIO 轨迹，未生成同源地图"
+            elif failed and isinstance(self.builder, ScanMap):
                 usable = False
+            elif isinstance(self.builder, Builder) and usable and (failed or self.state["frames"] != self.state["original"]):
+                self.state["partial"] = True
+                problem = (f"仅部分预览，已融合 {self.state['frames']}/{self.state['original']} 帧"
+                           + ("，" + problem if problem else ""))
             self.state.update(phase="ready" if usable else "error", finished_at=datetime.now(timezone.utc).isoformat(),
                               message=problem or ("" if usable else "连续有效点云不足，未生成地图"))
             if not usable:
@@ -430,7 +471,7 @@ class Maps:
                 return
             if not self.state.get("auto"):
                 return
-            if self.stop.is_set() or self.state["frames"] != self.state["original"]:
+            if self.stop.is_set() or (not native and self.state["frames"] != self.state["original"]):
                 problem = problem or "未融合完整录包，仅保留预览"
             reason = problem or grid_io.plan_reason(self.preview)
             if reason:

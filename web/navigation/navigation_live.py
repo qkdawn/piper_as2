@@ -175,13 +175,13 @@ def map_bundle(key):
     data = dict(width=grid["width"], height=grid["height"], resolution=grid["resolution"],
                 origin=[*grid["origin"], grid.get("yaw", 0)],
                 pixels=base64.b64encode(bytes(grid["pixels"])).decode())
-    from mapping.local_map import cloud_file, open_map
-    from runtime_config import MAPS
-    native = info.get("pcd")
-    if native:
-        with open_map(MAPS, native) as stream:
-            raw = stream.read()
-        name = native+".pcd"
+    from mapping.local_map import cloud_file, verified_geometry
+    metadata = dict(info=info)
+    if info.get("pcd"):
+        # camera_init is not the grid frame. Send the verified projection.
+        raw, poses, registration = verified_geometry(folder, info, grid["version"])
+        name = "map.pcd"
+        metadata.update(poses=json.loads(poses), registration=json.loads(registration))
     else:
         path = cloud_file(folder)
         if path is None or path.suffix.lower() != ".pcd":
@@ -189,8 +189,9 @@ def map_bundle(key):
         raw, name = path.read_bytes(), path.name
     cloud = dict(format="pcd", name=name, sha256=hashlib.sha256(raw).hexdigest(),
                  data=base64.b64encode(raw).decode())
-    metadata = dict(info=info)
     for filename in ("poses.json", "grid.json", "registration.json"):
+        if filename.removesuffix(".json") in metadata:
+            continue
         path = folder/filename
         if path.is_file() and not path.is_symlink():
             metadata[filename.removesuffix(".json")] = json.loads(path.read_bytes())

@@ -16,7 +16,7 @@ from data.resource_store import RESERVE, child, dump
 from simulation.recordings import SIM_MODES, sim_db, store_frames
 from .bags import bag_files, recording_id, transfer_receipt, validate_bag
 from perception.cloud import point_fields
-from mapping.local_map import FILES, PCD, cloud_file, encode_cloud, map_files, open_map, read_cloud
+from mapping.local_map import FILES, PCD, cloud_file, encode_cloud, map_files, open_map, read_cloud, verified_geometry
 from communication.schema import CLOUD, LASER_IMU
 from .replay import index_for, indexed_messages, recording
 
@@ -67,6 +67,20 @@ def import_map(stage, title, names):
             raise ValueError("请为每份地图选择一张原图")
         data = grid_io.read_map(stage, preview=True, include_pixels=False)
         info["resolution"] = data["resolution"]
+        if "info.json" in names:
+            source = json.loads(safe_file(stage / "info.json"))
+            if not isinstance(source, dict):
+                raise ValueError("地图清单无效")
+            if source.get("pcd") and source.get("algorithm") == "FAST-LIO2":
+                verified_geometry(stage, source, data["version"])
+                # Keep provenance across a round trip. Local identity, labels
+                # and ownership still belong to the newly imported resource.
+                for field in ("pcd", "algorithm", "version", "trajectorySha256",
+                              "cloudSha256", "registrationSha256"):
+                    info[field] = source[field]
+                info["frame"] = "map"
+            if source.get("simulation") or str(source.get("source", "")).startswith("sim-"):
+                info.update(simulation=True, origin="sim")
         (stage / "grid.json").write_bytes(dump(data))
     (stage / "info.json").write_bytes(dump(info))
     return "maps", key
