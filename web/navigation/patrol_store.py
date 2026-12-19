@@ -52,17 +52,23 @@ class Stop(Model):
     action: Literal["arrive", "wait", "snapshot", "dwell"]
 
 
+# Limits of saved editor assets, independent of the onboard patrol protocol.
+MAX_STATIONS = 16
+MAX_LOOPS = 8
+MAX_VISITS = MAX_STATIONS * MAX_LOOPS
+
+
 class Route(Model):
     name: Name
     id: Key | None = None
     binding: Binding
-    stops: list[Stop] = Field(min_length=2, max_length=16)
-    loops: int = Field(ge=1, le=8)
+    stops: list[Stop] = Field(min_length=2, max_length=MAX_STATIONS)
+    loops: int = Field(ge=1, le=MAX_LOOPS)
 
 
 class NearbyStop(Model):
-    station: int = Field(ge=1, le=16)
-    loop: int = Field(ge=1, le=8)
+    station: int = Field(ge=1, le=MAX_STATIONS)
+    loop: int = Field(ge=1, le=MAX_LOOPS)
     goal: tuple[Coord, Coord]
     actual: tuple[Coord, Coord]
     distance: Magnitude
@@ -70,14 +76,14 @@ class NearbyStop(Model):
 
 
 class Result(Model):
-    nearby: list[NearbyStop] | None = Field(default=None, max_length=128)
+    nearby: list[NearbyStop] | None = Field(default=None, max_length=MAX_VISITS)
     name: Name
     binding: Binding
     routeId: Key | None = None
     status: Literal["arrived", "cancelled", "blocked", "failed", "paused", "completed", "interrupted"]
     environment: Literal["real", "sim"]
-    completed: int = Field(ge=0, le=128)
-    total: int = Field(ge=1, le=128)
+    completed: int = Field(ge=0, le=MAX_VISITS)
+    total: int = Field(ge=1, le=MAX_VISITS)
     started: int | None = Field(default=None, ge=0, le=10**15)
     duration: Magnitude | None = None
     message: str = Field(default="", max_length=500)
@@ -184,18 +190,20 @@ def read(key="", deleted=False):
         return catalog(db, *plan(db), deleted=deleted)
 
 
-def same_map(a, b):
-    return all(a[k] == b[k] for k in ("kind", "id", "version", "frame"))
+def map_key(binding):
+    return binding["kind"], binding["id"], binding["version"], binding["frame"]
 
 
 def save(items, kind, data, *, inline=False):
     records = items[kind]
     key = data.get("id") or uuid4().hex
     binding = data["binding"]
-    if data.get("id") and (key not in records or records[key].get("deleted") or not same_map(binding, records[key]["binding"])):
+    target = map_key(binding)
+    old = records.get(key, {})
+    if data.get("id") and (not old or old.get("deleted") or map_key(old["binding"]) != target):
         raise ValueError("原资产已移除，或地图版本和坐标系不匹配")
     names = {row["name"].casefold() for row in records.values()
-             if key != row["id"] and not row.get("deleted") and same_map(row["binding"], binding)}
+             if key != row["id"] and not row.get("deleted") and map_key(row["binding"]) == target}
     if data["name"].casefold() in names:
         if not inline:
             raise ValueError("当前地图已有同名的" + ("巡检点" if kind == "point" else "路线") + "，请修改名称或直接选用")
@@ -217,10 +225,9 @@ def save(items, kind, data, *, inline=False):
                 # Inline points are committed with their route, never left behind on failure.
                 stop["pointId"] = save(items, "point", dict(new, binding=binding), inline=True)["id"]
             point = items["point"].get(stop["pointId"])
-            if not point or point.get("deleted") or not same_map(point["binding"], binding):
+            if not point or point.get("deleted") or map_key(point["binding"]) != target:
                 raise ValueError("巡检点不存在，或与路线的地图版本和坐标系不一致")
     stamp = int(time.time()*1000)
-    old = records.get(key, {})
     records[key] = dict(data, id=key, created=old.get("created", old.get("updated", stamp)), updated=stamp)
     return records[key]
 
@@ -230,9 +237,8 @@ def validate_plan(items):
     for group in items.values():
         names = set()
         for row in group.values():
-            binding = row["binding"]
             if not row.get("deleted"):
-                label = (binding["kind"], binding["id"], binding["version"], binding["frame"], row["name"].casefold())
+                label = map_key(row["binding"]), row["name"].casefold()
                 if label in names:
                     raise ValueError(f"当前地图已有「{row['name']}」，请先重命名")
                 names.add(label)
@@ -294,20 +300,16 @@ def append(db, items, result):
     if result.binding.kind == "scene" and result.environment != "sim":
         raise ValueError("仿真场景只可保存仿真结果")
     route = items["route"].get(result.routeId)
-    if route and not same_map(route["binding"], result.binding.model_dump()):
+    if route and map_key(route["binding"]) != map_key(result.binding.model_dump()):
         raise ValueError("执行记录与路线的地图版本不一致")
     if result.telemetry is not None and len(result.track) != len(result.telemetry):
         raise ValueError("轨迹与测量样本数量不一致")
     if result.source and result.environment != "sim":
         raise ValueError("离线路径预览不可引用仿真录制")
-    series = {"track": result.track}
-    if result.plan is not None:
-        series["plan"] = result.plan
-    if result.telemetry is not None:
-        series["telemetry"] = result.telemetry
-    if result.commands is not None:
-        series["commands"] = result.commands
-    data = result.model_dump(exclude={"track", "plan", "telemetry", "commands"}, exclude_none=True)
+    # Keep large series out of catalog reads. Empty arrays and missing fields differ.
+    fields = ("track", "plan", "telemetry", "commands")
+    series = {key: value for key in fields if (value := getattr(result, key)) is not None}
+    data = result.model_dump(exclude=set(fields), exclude_none=True)
     if result.plan:
         data["planned"] = len(result.plan)
     if result.telemetry:
