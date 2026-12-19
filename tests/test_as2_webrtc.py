@@ -8,9 +8,9 @@ from tests.as2_fixture import LoopbackCase, webrtc_imports
 
 with webrtc_imports():
     import webrtc_server as rtc
-    import as2_config
+    from communication import as2_config
     from communication import browser_rtc
-    from as2_webrtc import lan
+    from communication import lan
 
 
 class LocalConnectionTests(LoopbackCase):
@@ -30,7 +30,7 @@ class LocalConnectionTests(LoopbackCase):
 
     def test_cloud_session_filters_devices_and_keeps_token_local(self):
         from websockets.sync.client import connect
-        from as2_webrtc import remote
+        from communication import remote
         app = rtc.LocalServer(0, rtc.connection_routes())
         app.session = rtc.Session()
         app.diagnostics = rtc.Session(app.session.lock)
@@ -69,7 +69,7 @@ class LocalConnectionTests(LoopbackCase):
             factory.assert_called_with(region="cn", device_type="As2")
 
     def test_control_ice_prefers_the_target_per_media_and_keeps_unmatched_candidates(self):
-        from as2_webrtc.lan import prefer_address
+        from communication.lan import prefer_address
         def section(host, other):
             return ("m=application 5000 UDP/DTLS/SCTP webrtc-datachannel\r\n"
                     f"c=IN IP4 {other}\r\n"

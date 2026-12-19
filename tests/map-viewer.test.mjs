@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readLocalMap as read} from '../frontend/src/mapping/localMap.js'
 import {previewFrame} from '../frontend/src/perception/pcd.js'
-import {gridTransform} from '../frontend/src/sensors/surface.js'
+import {gridTransform} from '../frontend/src/mapping/surface.js'
 import {mapLayer} from '../frontend/src/renderers/scene.js'
 
 test('Orin PCL 1.10 voxel I-frame decodes independently on both sides of the origin',()=>{

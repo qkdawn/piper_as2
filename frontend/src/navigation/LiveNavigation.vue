@@ -1,6 +1,6 @@
 <script setup>
 import {computed,inject,ref,shallowRef,onMounted,onBeforeUnmount,watch,nextTick} from 'vue'
-import {gridTransform,gridTile} from '../sensors/surface.js'
+import {gridTransform,gridTile} from '../mapping/surface.js'
 import {sensorRequest} from '../workspace.js'
 import NavigationExecution from './NavigationExecution.js'
 import MotionDiagnostics from './MotionDiagnostics.vue'

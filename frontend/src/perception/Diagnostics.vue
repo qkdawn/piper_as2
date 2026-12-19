@@ -1,6 +1,6 @@
 <script setup>
 import {computed,ref} from 'vue'
-import {fmt,num} from '../sensors/format.js'
+import {fmt,num} from '../format.js'
 
 const {state,runtime}=defineProps({state:Object,runtime:String})
 const search=ref(''),filter=ref('')

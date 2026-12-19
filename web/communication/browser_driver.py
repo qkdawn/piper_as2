@@ -28,7 +28,7 @@ class BrowserConnection(RobotConnection):
         # must never open a second cloud session or retain account credentials.
         super().__init__(ip=ip, serial_number=serial, method="LocalAP" if mode == "AP" else "LocalSTA", robot="As2")
         self.link_mode = mode
-        from as2_config import manual_cbf_ip
+        from communication.as2_config import manual_cbf_ip
         self.manual_cbf = mode == "STA-L" and bool(ip) and manual_cbf_ip() == ip
         self.source = self.remote = ""
         self._loop = runtime.background_loop()

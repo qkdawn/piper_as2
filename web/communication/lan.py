@@ -7,7 +7,7 @@ from ipaddress import IPv4Address
 from time import monotonic
 
 from aiortc.sdp import candidate_from_sdp
-from as2_config import LAN
+from communication.as2_config import LAN
 from unitree_webrtc_connect import discover_ip_sn
 from unitree_webrtc_connect.multicast_scanner import (
     FAMILY_GROUPS,

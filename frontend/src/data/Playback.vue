@@ -1,7 +1,7 @@
 <script setup>
 import {ref,shallowRef,computed,onMounted,onBeforeUnmount,watch} from 'vue'
 import {SvgIcon} from '../workspace.js'
-import {fmt,num} from '../sensors/format.js'
+import {fmt,num} from '../format.js'
 import {sourceLabel} from './archive.js'
 import MapLink from '../mapping/MapLink.vue'
 import TraceReview from './TraceReview.vue'

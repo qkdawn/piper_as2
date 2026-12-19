@@ -1,7 +1,7 @@
 <script setup>
 import {computed,onBeforeUnmount,ref,shallowRef} from 'vue'
 import {channel,metrics,readTrace,sampleAt,stepTime} from './archive.js'
-import {fmt,num} from '../sensors/format.js'
+import {fmt,num} from '../format.js'
 import Timeline from './Timeline.vue'
 import RunChart from './RunChart.vue'
 

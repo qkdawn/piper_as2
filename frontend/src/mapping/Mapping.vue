@@ -280,7 +280,7 @@ async function showPage(hash){
   if(!ui.name)ui.name=defaultName()
   clearInterval(timer)
   try{
-    const [maps,records]=await Promise.all([request('./maps/list'),ui.mode==='offline'?request('../data/library'+(real.value?'':'?simulation=1')):[]])
+    const [maps,records]=await Promise.all([request('./maps/list'),ui.mode==='offline'?request('./library'+(real.value?'':'?simulation=1')):[]])
     if(token!==sequence)return
     ui.catalog=maps;ui.bags=records
     const id=planning.value?dataset:viewMode.value?target:''

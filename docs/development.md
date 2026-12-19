@@ -2,22 +2,37 @@
 
 ## AS2 机器狗代码地图
 
-按功能找代码，表中同一行的文件可能运行在不同进程。先分清页面操作、电脑端服务和机载程序。
+先按运行位置选 [页面](../frontend/src/)、[电脑端](../web/) 或 [机载端](../onboard/)，再找同名业务目录。六块业务分别是 `control`、`perception`、`mapping`、`navigation`、`data`、`simulation`。仿真只在电脑端和 [ROS 工作区](../ros2_ws/) 运行。跨业务的设备连接和消息传输统一找 `communication`。
 
 | 功能 | 页面与服务入口 | 关键实现 |
 | --- | --- | --- |
-| ① 遥操作与反馈 | [驾驶页](../frontend/src/control/Drive.vue) → [输入绑定](../frontend/src/control/useControls.js) → [控制接口](../web/control/control_api.py) → [实时会话](../web/control/as2_live.py) | [WebRTC 通信](../web/as2_webrtc/) · [姿态反馈](../web/control/as2_motion.py) · [手动避障](../web/control/manual_cbf.py) |
+| ① 遥操作与反馈 | [驾驶页](../frontend/src/control/Drive.vue) → [输入绑定](../frontend/src/control/useControls.js) → [控制接口](../web/control/control_api.py) → [实时会话](../web/control/as2_live.py) | [运动 SDK 扩展](../web/as2_webrtc/) · [姿态反馈](../web/control/as2_motion.py) · [手动避障](../web/control/manual_cbf.py) |
 | ② 雷达与机体过滤 | [点云页](../frontend/src/perception/PointCloud.vue) · [离线光心校正](../web/perception/jt128.py) | [JT128 数据包](../onboard/perception/nav_jt128.py) · [感知与固定掩码](../onboard/perception/nav_perception.py) · [动态过滤实验](../onboard/perception/nav_self_filter.py) |
-| ③ 建图与定位 | [建图页](../frontend/src/mapping/Mapping.vue) → [建图任务](../web/mapping/map_jobs.py) · [本地建图](../web/mapping/builder.py) | [uSLAM 建图接口](../onboard/mapping/slam.py) · [FAST-LIO 配置](../onboard/mapping/fastlio.yaml) · [点云地图定位](../onboard/mapping/nav_localization.py) |
-| ④ 自主导航与巡检 | [机载巡检页](../frontend/src/components/LiveNavigation.vue) → [会话协议](../web/navigation/navigation_live.py) | [站点与任务进度](../onboard/navigation/navigation.py) · [启动导航栈](../onboard/navigation/nav_stack.py) · [规划、控制和防碰撞配置](../onboard/navigation/navigation.yaml) · [运动请求](../onboard/control/nav_drive.py) |
+| ③ 建图与定位 | [建图页](../frontend/src/mapping/Mapping.vue) → [建图任务](../web/mapping/map_jobs.py) · [本地建图](../web/mapping/builder.py) | [录制与建图作业](../onboard/mapping/slam.py) → [FAST-LIO 回放](../onboard/mapping/replay.py) · [FAST-LIO 配置](../onboard/mapping/fastlio.yaml) · [点云地图定位](../onboard/mapping/nav_localization.py) |
+| ④ 自主导航与巡检 | [机载巡检页](../frontend/src/navigation/LiveNavigation.vue) → [会话协议](../web/navigation/navigation_live.py) | [站点与任务进度](../onboard/navigation/navigation.py) · [启动导航栈](../onboard/navigation/nav_stack.py) · [规划、控制和防碰撞配置](../onboard/navigation/navigation.yaml) · [运动请求](../onboard/control/nav_drive.py) |
 | ⑤ 录包、回放与资源 | [数据页](../frontend/src/data/Data.vue) · [传感器服务入口](../script/as2-sensors.py) · [录包](../web/data/record.py) · [回放](../web/data/replay.py) | [机载回传](../web/data/onboard_capture.py) · [资源目录](../web/data/assets.py) · [存储位置](../web/data/resource_store.py) |
 | ⑥ 机器狗仿真 | [导航页](../frontend/src/simulation/Navigation.vue) → [仿真接口](../web/simulation/navigation.py) → [会话与进程](../web/simulation/lab/mission.py) | [ROS 任务执行](../ros2_ws/src/as2_localization/as2_localization/mission.py) · [四足步态](../web/simulation/locomotion.py) · [AS2 物理模型](../web/simulation/assets.py) |
+
+### 公共通信与部署
+
+- **设备连接与 WebRTC**　[设备状态](../frontend/src/communication/device.js)负责连接表单，[浏览器会话](../frontend/src/communication/rtc.js)持有 PeerConnection。[信令](../web/communication/browser_rtc.py)和 [DataChannel 消息适配](../web/communication/browser_driver.py)在电脑端，运动授权仍在 `control`。
+- **DDS**　[地址发现和读取](../web/communication/transport.py)、[无线转发](../web/communication/wireless.py)和[消息类型](../web/communication/schema.py)供隔离的 DDS 服务使用。[采集会话](../web/data/console.py)选择数据源并管理录制，消息格式不依赖采集任务。
+- **ROS 2 跨域**　[nav_boundary.uslam](../onboard/communication/nav_boundary.py) 在两个 ROS 上下文之间转发 `/uslam/client_command` 和 `/uslam/server_log`。电脑端用[对应的 WebRTC 主题](../web/communication/__init__.py)。这是共用字符串通道，建图由 FAST-LIO 处理。下表列出同一通道上的业务，是否跨域取决于服务所在的 ROS 域。
+
+| 请求前缀 | 工作台请求方 | 机载处理方与状态 |
+| --- | --- | --- |
+| `as2map/` | [地图会话](../web/mapping/as2_slam.py) | [slam.py](../onboard/mapping/slam.py) 管录制、回放作业和地图分块 |
+| `as2nav/` | [巡检会话](../web/navigation/navigation_live.py) | [Patrol](../onboard/navigation/navigation.py) 管站点、进度和动作句柄 |
+| `as2inspect/` | 同一巡检会话的只读查询 | 本机草稿 `onboard/navigation/inspect_nav.py` 返回诊断信息 |
+| `as2cbf/` | [手动避障](../web/control/manual_cbf.py) | [cbf_preview.py](../onboard/control/cbf_preview.py) 只读返回扫描或预览 |
+
+[导航打包](../script/deploy-navigation.py)和[机载采集打包](../script/deploy-as2.py)从各业务目录取文件，发布目录仍平铺。机载文件内相邻模块的导入按发布目录解释。部署脚本与服务入口见 [deployment](../onboard/deployment/)，域桥服务跟随通信代码。修改源路径时同步核对打包清单，保留发布文件名。
 
 ### 三处都能选点，改哪一处
 
 - **机载导航**改站点顺序看 `onboard/navigation/navigation.py`。改路径规划看 `navigation.yaml` 的 `planner_server`（Smac Lattice），跟踪看 `controller_server`（MPPI），碰撞监控看 `collision_monitor`。机载独立发布依赖[打包清单](../script/deploy-navigation.py)。
 - **浏览器栅格规划**从 [Walk.vue](../frontend/src/navigation/Walk.vue) 进入，用 [planner.js](../frontend/src/navigation/planner.js) 规划、[patrol.js](../frontend/src/navigation/patrol.js) 编排巡检。
-- **ROS 仿真导航**从 `Navigation.vue` 进入。编辑看 [useSimulationDraft](../frontend/src/simulation/useSimulationDraft.js)，历史回放看 [useSimulationPlayback](../frontend/src/simulation/useSimulationPlayback.js)。网页会话和 ROS 执行器各有一个 `mission.py`。
+- **ROS 仿真导航**从 `Navigation.vue` 进入。编辑看 [useSimulationDraft](../frontend/src/simulation/useSimulationDraft.js)，历史回放看 [useSimulationPlayback](../frontend/src/simulation/useSimulationPlayback.js)。网页会话和 ROS 执行器各有一个 `mission.py`。工作台启动入口不变。原先直接执行 `web/navigation.py` 的独立仿真工具，改在 `web/` 下用主站解释器运行 `python -m simulation.navigation`。
 
 ### 机械臂代码边界
 
@@ -62,20 +77,20 @@
 
 ### 2. 机载只读诊断 · 9 个独占文件
 
-- 页面 `frontend/src/components/LiveNavigation.vue` → `frontend/src/components/OnboardInspection.vue` → 接口 `web/control/control_api.py` → 会话 `web/navigation/navigation_live.py` → 查询端 `onboard/inspect_nav.py`。
-- 服务文件为 `onboard/as2-inspect.service` 和 `onboard/install-inspect.sh`。离线检查只读代码，不执行安装器。
+- 页面 `frontend/src/navigation/LiveNavigation.vue` → `frontend/src/navigation/OnboardInspection.vue` → 接口 `web/control/control_api.py` → 会话 `web/navigation/navigation_live.py` → 查询端 `onboard/navigation/inspect_nav.py`。
+- 服务文件为 `onboard/navigation/as2-inspect.service` 和 `onboard/navigation/install-inspect.sh`。离线检查只读代码，不执行安装器。
 - `tests/test_live_navigation.py` 检查查询与任务命令隔离、日志边界。`tests/browser-live-navigation.cjs` 使用模拟响应检查页面。收尾时保留断连、无响应和查询不提交导航任务的证据。服务运行状态未经本轮验证。
 
 ### 3. 局域网 WebRTC 连接 · 3 个独占文件
 
-- 浏览器走 `frontend/src/communication/rtc.js` 的 ICE 候选收集逻辑。命令行走 `script/as2-smoke.py` → `web/as2_webrtc/local_peer.py`。两条路径单独核对。命令行脚本会连接设备，本轮不执行。
+- 浏览器走 `frontend/src/communication/rtc.js` 的 ICE 候选收集逻辑。命令行走 `script/as2-smoke.py` → `web/communication/local_peer.py`。两条路径单独核对。命令行脚本会连接设备，本轮不执行。
 - 收尾前用模拟事件分别验证选中网卡候选出现、提前断开和超时清理。现有 Python 协议测试不能证明浏览器多网卡表现。
 
 **第 2、3 组共用 1 个文件**。`docs/standalone-tools.md` 同时写了诊断通道和 Python 握手。整理提交时按段分开，避免回退一项时带走另一项的说明。
 
 ### 4. C++ 碰撞体实验 · 2 个文件
 
-`onboard/build-self-filter.sh` 构建 `onboard/urdf_contains.cpp`。当前运行路径使用 NumPy，未调用该库。先保留本机草稿。若后续实测过滤耗时成为瓶颈，再用同一批点云和姿态比较逐点掩码、耗时与构建成本。
+`onboard/perception/build-self-filter.sh` 构建 `onboard/perception/urdf_contains.cpp`。当前运行路径使用 NumPy，未调用该库。先保留本机草稿。若后续实测过滤耗时成为瓶颈，再用同一批点云和姿态比较逐点掩码、耗时与构建成本。
 
 ## 复核与更新
 

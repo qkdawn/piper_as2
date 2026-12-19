@@ -6,8 +6,8 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from time import monotonic, time
 
-from as2_config import key_for_ip, local_device
-from as2_webrtc.lan import InputError, local_address, prefer_address, robot_address
+from communication.as2_config import key_for_ip, local_device
+from communication.lan import InputError, local_address, prefer_address, robot_address
 from communication.browser_driver import BrowserConnection
 from local_http import loopback
 from pydantic import BaseModel, Field, FiniteFloat, TypeAdapter, ValidationError
@@ -183,7 +183,7 @@ async def serve(ws: WebSocket, server, session):
         if isinstance(data, dict) and data.get("mode") == "STA-T":
             if session is not server.session:
                 raise InputError("请在工作台顶部选择远程连接")
-            from as2_webrtc.remote import negotiate
+            from communication.remote import negotiate
             offer = await negotiate(ws, data, lambda: require_owner(session, owner))
         else:
             offer = await asyncio.to_thread(answer, data)

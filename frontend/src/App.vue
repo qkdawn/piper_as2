@@ -24,7 +24,7 @@ import diagnostics from './styles/webrtc.css?url'
 import sidebar from './styles/sidebar.css?url'
 import as2 from './styles/as2.css?url'
 
-const LiveNavigation = defineAsyncComponent(() => import('./components/LiveNavigation.vue'))
+const LiveNavigation = defineAsyncComponent(() => import('./navigation/LiveNavigation.vue'))
 const Physics = defineAsyncComponent(() => import('./pages/Physics.vue'))
 const router = useRouter()
 const route = useRoute()

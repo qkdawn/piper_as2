@@ -2,7 +2,7 @@
 import {onMounted,onBeforeUnmount,useTemplateRef,ref,watch} from 'vue'
 import {SvgIcon} from '../workspace.js'
 import {lidar} from '../renderers/scene.js'
-import {num,fmt} from '../sensors/format.js'
+import {num,fmt} from '../format.js'
 
 const props=defineProps({replay:Boolean,visible:Boolean,point:Object,state:Object})
 const raw=ref(props.replay?1:0),intensity=ref(false),hasIntensity=ref(true)

@@ -56,7 +56,7 @@ async def negotiate(ws, data, check_owner):
     try:
         progress = data.pop("progress", False) is True
         if data == {"mode": "STA-T", "configured": True}:
-            from as2_config import cloud_account
+            from communication.as2_config import cloud_account
             account = cloud_account()
             if not account:
                 raise InputError("本机未配置宇树账号，请填写 .env 或使用临时账号")

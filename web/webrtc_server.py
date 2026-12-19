@@ -13,7 +13,7 @@ from perception.as2_camera import Camera, CameraUnavailable
 from control.as2_motion import service_summary
 from as2_page import PAGE_HEADERS, workspace
 from as2_webrtc import SportClient
-from as2_webrtc.lan import SERIAL, InputError, robot_address
+from communication.lan import SERIAL, InputError, robot_address
 from communication.browser_rtc import handle
 from local_http import CONNECTION_HEADERS, LocalServer, json_body
 from pydantic import TypeAdapter
@@ -126,7 +126,7 @@ def snapshot(session, data):
 
 
 def cloud_status(request):
-    from as2_config import cloud_status as status
+    from communication.as2_config import cloud_status as status
     return JSONResponse(status(), headers={"Cache-Control": "no-store"})
 
 
