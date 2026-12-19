@@ -48,26 +48,21 @@ const blocked = computed(() => {
   if (live?.panel.lease) return '请先停止并锁定控制'
   return ''
 })
-const site = ref(false)
-watch(current, ({active, page, env}) => {
-  if (active==='map' && env==='sim') site.value=page==='map'
-}, {immediate:true})
 const bench = reactive({
   navigationQuery:computed(()=>route.fullPath.split('#')[0].split('?')[1]||''),
-  page,active,blocked,simulationActive:false,env:computed(()=>current.value.env),mapId:'',mapName:'',drafts:new Map(),
-  links:computed(()=>workspaceLinks(current.value.env,standalone,bench.mapId,site.value&&!bench.simulationActive)),
+  page,active,blocked,env:computed(()=>current.value.env),
+  links:computed(()=>workspaceLinks(current.value.env,standalone)),
   open(url) {
     if (url.startsWith('http')) location.assign(url)
     else router.push(url)
   },
   switchTo(env) {
     if (env===bench.env || bench.blocked) return
-    if (page.value==='replay' || (page.value==='map' && mapMode(route.hash)!=='onboard'
-        && (active.value!=='map' || bench.mapId))) {
+    if (page.value==='replay' || (page.value==='map' && mapMode(route.hash)!=='onboard')) {
       // Preserve the open file, selected version, and the user's data filter.
       return router.push({query:{...route.query,env:env==='sim'?'sim':undefined},hash:route.hash})
     }
-    bench.open(workspaceLinks(env,standalone,bench.mapId,false)[active.value])
+    bench.open(workspaceLinks(env,standalone)[active.value])
   },
 })
 provide('bench',bench)
@@ -169,10 +164,6 @@ useEventListener(document, 'click', event => {
       <h1 v-else>{{ title }}</h1>
       <Environment v-if="active!=='replay'&&!['diagnostics','physics','controls-page'].includes(page)"/>
       <div id="navigationSource"></div>
-      <nav v-if="!standalone && active==='map' && bench.env==='real'" class="captureTabs" aria-label="导航巡检方式">
-        <RouterLink :to="bench.links.map" :aria-current="page==='map'?'page':null">路线规划</RouterLink>
-        <RouterLink to="/real#patrol" :aria-current="page==='patrol'?'page':null">真机巡检</RouterLink>
-      </nav>
       <nav v-if="active==='collect'&&page!=='navigation'" class="captureTabs" aria-label="采集建图方式">
         <a v-for="(name,key) in modes" :key="key" :href="mode===key?route.fullPath:bench.links[key]"
            :data-mode="key" :aria-current="mode===key?'page':null">{{ name }}</a>
@@ -191,7 +182,7 @@ useEventListener(document, 'click', event => {
     <main class="main">
       <RouterView v-slot="{Component}">
         <Physics v-if="page==='physics'"/>
-        <LiveNavigation v-else-if="page==='patrol'"/>
+        <LiveNavigation v-else-if="page==='patrol'" :key="route.fullPath"/>
         <component v-else :is="Component" :key="route.name==='data' ? String(route.query.replay) : route.name"/>
       </RouterView>
     </main>

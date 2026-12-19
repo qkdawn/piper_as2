@@ -1,3 +1,4 @@
+import {waypoint} from '../navigation/patrol.js'
 import {computed,shallowReactive,watch} from 'vue'
 
 const degrees=a=>Math.atan2(Math.sin(a),Math.cos(a))*180/Math.PI
@@ -17,7 +18,7 @@ function pose([x,y,a]){
   return {x,y,yaw:a===null?null:degrees(a)}
 }
 export function fromPlace({x,y,yaw,pointId}){
-  const target=[x,y,yaw===null?null:yaw*Math.PI/180]
+  const target=waypoint([x,y,yaw])
   if(pointId)target.pointId=pointId
   return target
 }

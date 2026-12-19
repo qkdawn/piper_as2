@@ -10,6 +10,10 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
   const requests=[],errors=[]
   const mapId=real?(await (await fetch(base+'/api/navigation/state')).json()).mapId:
     catalog?(await (await fetch(base+'/sensors/maps/list')).json()).find(map=>map.source==='offline-fixture').id:'a'.repeat(32)
+  const version='b'.repeat(64),binding={kind:'grid',id:mapId,version,frame:'map'}
+  const points=[{id:'east',name:'东门',x:2,y:1,yaw:90,binding},{id:'west',name:'西门',x:1,y:3,yaw:null,binding}]
+  const routeAsset={id:'loop',name:'巡检路线',binding,loops:3,stops:[{pointId:'east',action:'wait'},{pointId:'west',action:'snapshot'}]}
+  const saved=[]
   let state={epoch:'browser-probe',mapId,frame:'map',phase:'idle',available:true,connected:true,
     pose:[0,0,0],waypoints:[],completed:0,path:[],freeHeading:true}
   context.on('page',page=>page.on('pageerror',error=>errors.push(error.message)))
@@ -18,8 +22,18 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
     if(url.origin!==base){errors.push(request.url());return route.abort()}
     if(path==='/live/status')return route.fulfill({json:{connected:false,armed:false}})
     if(path==='/api/navigation/state')return real?route.continue():route.fulfill({json:state})
+    if(path==='/sensors/patrols'&&!catalog&&!real){
+      const data={revision:1,points,routes:[routeAsset]}
+      if(request.method()==='POST'){
+        const item=request.postDataJSON().item
+        saved.push(item)
+        data.saved={...item,id:'saved'}
+        data.routes.push(data.saved)
+      }
+      return route.fulfill({json:data})
+    }
     if(path==='/sensors/maps/list'&&!catalog)return route.fulfill({json:[{id:mapId,name:'浏览器验证地图',hasGrid:true}]})
-    if(path==='/sensors/maps/grid'&&!catalog)return route.fulfill({json:{width:4,height:4,resolution:1,origin:[0,0],pixels:Array(16).fill(254)}})
+    if(path==='/sensors/maps/grid'&&!catalog)return route.fulfill({json:{width:80,height:80,version,resolution:.05,origin:[0,0],pixels:Array(6400).fill(254)}})
     if(path==='/api/navigation/control'){
       const data=request.postDataJSON()
       requests.push(data)
@@ -41,7 +55,23 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
     await page.locator('#driver').waitFor()
     assert.equal(await page.locator('.live-navigation').count(),0)
     await page.locator('.rail [data-page=map]').click()
-    await page.getByRole('link',{name:'真机巡检',exact:true}).click()
+    if(!catalog&&!real){
+      await page.goto(base+'/real?mapId='+mapId+'&patrolPoint=east#patrol')
+      await page.waitForFunction(()=>document.querySelector('[aria-label="第1站 X"]')?.value==='2')
+      assert.equal(await page.getByLabel('第1站朝向').inputValue(),'90')
+      await page.goto(base+'/real?mapId='+mapId+'&patrolRoute=loop#patrol')
+      await page.getByText(/停留和快照动作仅保存在资料库/).waitFor()
+      assert.equal(await page.getByLabel('巡检圈数',{exact:true}).inputValue(),'3')
+      await page.getByLabel('上移第2站').click()
+      await page.locator('#nameRoute').click()
+      await page.locator('#patrolName').fill('反向巡检')
+      await page.locator('.patrolNaming button[type=submit]').click()
+      await page.getByText('已保存「反向巡检」').waitFor()
+      assert.deepEqual(saved[0].stops,[...routeAsset.stops].reverse())
+      assert.equal(saved[0].binding.version,version)
+      assert.equal(requests.length,0)
+      await page.goto(base+'/real#patrol')
+    }
     let panel=page.getByRole('region',{name:'真机导航巡检',exact:true})
     await panel.getByRole('button',{name:'添加巡检点',exact:true}).click()
     if(catalog){
@@ -55,6 +85,20 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
     await panel.getByRole('checkbox').uncheck()
     await panel.getByRole('button',{name:'开始巡检',exact:true}).click()
     if(!real){
+      if(!catalog){
+        await panel.getByText('暂无机载路径').waitFor()
+        state={...state,path:[[1,1],[3,1]]}
+        await panel.getByText('机载路径 2 点').waitFor()
+        const pixel=()=>panel.locator('canvas').evaluate(c=>Array.from(c.getContext('2d').getImageData(40,60,1,1).data))
+        assert.deepEqual(await pixel(),[22,138,206,255])
+        state={...state,path:[[1,3],[3,3]],pose:[2,2,0]}
+        await panel.getByText(/机载定位 2.00, 2.00/).waitFor()
+        assert.notDeepEqual(await pixel(),[22,138,206,255])
+        state={...state,path:[],pose:null}
+        await panel.getByText('暂无机载位姿').waitFor()
+        await panel.getByText('暂无机载路径').waitFor()
+        state={...state,pose:[0,0,0]}
+      }
       const acknowledgement=panel.getByText('指令已发送，等待机载确认',{exact:true})
       await acknowledgement.waitFor()
       const diagnostics=panel.getByRole('region',{name:'速度诊断'})

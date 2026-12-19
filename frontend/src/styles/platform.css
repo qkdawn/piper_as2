@@ -44,7 +44,7 @@ body.platform{
 .replayViews button:hover{color:var(--brand)}
 .replayViews button[aria-pressed=true]{background:white;color:var(--brand);box-shadow:0 1px 4px #1e487624}
 .replayViews svg{width:17px;height:17px;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round;fill:none}
-.sensors-page #recordingPanel[hidden],.sensors-page #walkPanel[hidden]{display:none}
+.sensors-page #recordingPanel[hidden]{display:none}
 @media(max-width:490px){
   .replayViews{margin-left:auto}
   .replayViews button{font-size:12px;padding:7px 9px;gap:5px}

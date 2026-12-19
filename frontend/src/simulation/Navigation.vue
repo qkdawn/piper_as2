@@ -529,7 +529,6 @@ async function pickResource(target){
     }catch(e){return fail(e.message)}
     finally{switching.value=false}
   }
-  if(target.url)return bench.open(target.url)
   if(target.scene){
     scenes.switching=target.scene
     if(!await send('scene',{scene:target.scene}))scenes.switching=''
@@ -611,7 +610,6 @@ async function poll(){
       requestedMap=null
       if(scene===ui.scene.id&&navigation.value)pickResource({mapId:version,name:version.slice(0,7)})
     }
-    bench.simulationActive=!!next.active
     history.observe(next,sourceRecording())
     activity?.observe(next,ui.scene,sourceRecording())
     if(session.restarting&&!session.live.active&&!session.busy){
@@ -966,7 +964,6 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
             <div class="extras">
               <SimulationTabs v-if="!capture&&(!executing||!navigation)" :dashboard="dashboard"/>
               <a v-if="!executing||!navigation" class="sample-link" title="点云示例" aria-label="点云示例" :href="dashboard+'/pointcloud'" @click="suspend">点云示例</a>
-              <button v-if="navigation&&!standalone" id="gridPreview" @click="pickResource({url:bench.links.plan,name:'本地栅格预演'})">本地栅格预演</button>
               <button id="replay" :hidden="live.active||playback.replaying" :disabled="lock||live.active||playback.replaying||!!playback.loading||!live.replay_available"
                       @click="playback.playDemo().catch(e=>fail(e.message))">{{playback.loading?'读取中…':'实录回放'}}</button>
               <button id="clear" :disabled="playback.replaying||lock||inflight||editingLocked" :hidden="!live.crate" @click="act(()=>send('crate',{clear:true}))">移除障碍</button>

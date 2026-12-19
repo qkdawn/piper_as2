@@ -1,39 +1,26 @@
 <script setup>
-import {computed,inject,onBeforeUnmount,onMounted,shallowRef} from 'vue'
-import {arena,sceneCatalog} from './scenes.js'
+import {computed} from 'vue'
+import {arena} from './scenes.js'
 
-const props=defineProps({active:String,site:Boolean,items:Array})
+const props=defineProps({active:String,items:Array})
 const emit=defineEmits(['pick'])
-const local=inject('config',{}).entry!=='sensors'
-const localScenes=shallowRef([arena])
-const scenes=computed(()=>props.items||localScenes.value)
-const current=computed(()=>scenes.value.find(s=>s.id===props.active))
-const controller=new AbortController()
+const current=computed(()=>props.items.find(s=>s.id===props.active))
 const value=id=>id===arena.id?'lab':id
-onMounted(async()=>{
-  if(!local||!props.site)return
-  const {signal}=controller
-  try{
-    localScenes.value=await sceneCatalog(signal)
-  }catch{ /* The indoor option still opens the dashboard. */ }
-})
-onBeforeUnmount(()=>controller.abort())
 function change(event){
   const select=event.target
   const id=select.value
-  select.value=props.site?'site':value(props.active)
-  if(id&&id!=='site')emit('pick',id==='lab'?arena.id:id,scenes.value.find(s=>value(s.id)===id)?.name)
+  select.value=value(props.active)
+  if(id)emit('pick',id==='lab'?arena.id:id,props.items.find(s=>value(s.id)===id)?.name)
 }
 </script>
 
 <template>
-  <div class="sceneChoice" :title="site?'本地栅格预演':current?.name">
+  <div class="sceneChoice" :title="current?.name">
     <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m3 5 6-3 6 3 6-3v17l-6 3-6-3-6 3ZM9 2v17m6-14v17"/></svg>
-    <span v-if="!site">场景</span>
-    <select aria-label="导航场景" :value="site?'site':value(active)" @change="change">
-      <option v-for="s in scenes" :key="s.id" :value="value(s.id)">{{ s.name }}</option>
-      <option v-if="!site&&!current" disabled :value="active">{{active}}</option>
-      <option v-if="site" value="site">栅格预演</option>
+    <span>场景</span>
+    <select aria-label="导航场景" :value="value(active)" @change="change">
+      <option v-for="s in items" :key="s.id" :value="value(s.id)">{{ s.name }}</option>
+      <option v-if="!current" disabled :value="active">{{active}}</option>
     </select>
   </div>
 </template>

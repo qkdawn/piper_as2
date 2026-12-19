@@ -1,3 +1,4 @@
+import {workspaceLinks, workspaceRoute, patrolMap, patrolGrid} from '../frontend/src/services/workspaceRoutes.js'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {startPatrol} from '../frontend/src/navigation/livePatrol.js'
@@ -29,4 +30,17 @@ test('reject invalid live drafts before sending',()=>{
   assert.throws(()=>startPatrol('hall',points,1,{returnHome:true}),/定位/)
   assert.throws(()=>startPatrol('hall',[],1,{}),/巡检点/)
   for(const p of [[1,NaN,null],[1,2,'x']])assert.throws(()=>startPatrol('hall',[p],1,{}),/坐标/)
+})
+
+test('navigation links select the executor without sending a task',()=>{
+  const real=workspaceLinks('real',false)
+  const sim=workspaceLinks('sim',false)
+  assert.equal(real.map,'/real#patrol')
+  assert.equal(sim.map,'/simulation#nav')
+  assert.equal(patrolMap(real,'hall #1'),'/real?mapId=hall%20%231#patrol')
+  assert.equal(patrolMap(workspaceLinks('real',true),'hall'),'http://127.0.0.1:8765/real?mapId=hall#patrol')
+  assert.equal(workspaceRoute({name:'driving',hash:'#patrol'}).page,'patrol')
+  assert.ok(patrolGrid({id:'walk',mode:'reference'}))
+  for(const m of [{source:'sim-recording'},{simulation:true},{mode:'slam'},{mode:'pcd'},{hasGrid:false}])
+    assert.equal(patrolGrid(m),false)
 })

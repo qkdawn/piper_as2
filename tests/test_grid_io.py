@@ -6,7 +6,6 @@ from tests.as2_fixture import LoopbackCase
 import json
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
 from mapping import grid_io
-from navigation import walk
 
 
 class OfflineMapTest(LoopbackCase):
@@ -36,6 +35,12 @@ class OfflineMapTest(LoopbackCase):
         with self.assertRaisesRegex(ValueError, "grid mismatch"):
             verify(Value(info=info, data=[100, -1, 0, 0]), self.root)
 
+    def test_grid_availability_is_independent_of_removed_browser_search_limits(self):
+        grid = dict(width=1200, height=900, resolution=.2, yaw=.2, cells={"free": 1})
+        self.assertEqual(grid_io.plan_reason(grid), "")
+        grid["cells"]["free"] = 0
+        self.assertTrue(grid_io.plan_reason(grid))
+
     def test_truncated(self):
         (self.root / "map.pgm").write_bytes(b"P5\n2 2\n255\n")
         with self.assertRaises(ValueError):
@@ -46,22 +51,6 @@ class OfflineMapTest(LoopbackCase):
         f.write_text(f.read_text().replace("[-1,0,0]", "[-1,0,1]"))
         with self.assertRaises(ValueError):
             grid_io.read_map(self.root)
-
-    def test_planner_entries_and_map_response(self):
-        from local_http import LocalServer
-
-        self.serve(LocalServer(0, walk.routes() + walk.routes("/sensors"), assets=True))
-        html = (walk.DIST / "walk.html").read_bytes()
-        grid = grid_io.reference_grid(self.root)
-        for base in ("/walk", "/sensors/walk"):
-            for name in ("", "/", "/index.html"):
-                self.assertEqual(self.request(base + name), html)
-            with patch.object(walk, "reference_grid", return_value=grid):
-                self.assertEqual(self.request(base + "/data.json"), grid)
-            with patch.object(walk, "reference_grid", side_effect=ValueError):
-                self.assertIsNone(self.request(base + "/data.json", expected=422))
-        for name in ("style.css", "data.js", "planner.js", "ui.js", "../dashboard.py"):
-            self.request("/walk/" + name, expected=404)
 
     def test_only_bundle_files_under_assets_are_public(self):
         from local_http import LocalServer
@@ -79,15 +68,6 @@ class OfflineMapTest(LoopbackCase):
         self.request("/assets/app.js", expected=304, **{"If-None-Match": headers["ETag"]})
         for name in (".hidden.js", ".env", "app.js.map", "../outside.js", "%2e%2e%5coutside.js"):
             self.request("/assets/" + name, expected=404)
-
-    def test_export_is_self_contained(self):
-        target = self.root / "planner.html"
-        data = grid_io.reference_grid(self.root)
-        walk.export(target, self.root)
-        html = target.read_text(encoding="utf8")
-        self.assertNotRegex(html, r"<script[^>]+src=|<link[^>]+href=")
-        encoded = html.split('id="grid">', 1)[1].split("</script>", 1)[0]
-        self.assertEqual(json.loads(encoded), data)
 
     def test_replay_bound_to_both_maps(self):
         import hashlib

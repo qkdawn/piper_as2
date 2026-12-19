@@ -1,10 +1,4 @@
-// Editor headings are degrees. Onboard headings are radians or null for free arrival.
-function waypoint([x,y,heading]){
-  const yaw=heading===null||heading===''?null:Number(heading)
-  if(!Number.isFinite(x)||!Number.isFinite(y)||(yaw!==null&&!Number.isFinite(yaw)))
-    throw Error('请输入有效坐标和朝向')
-  return [x,y,yaw===null?null:yaw*Math.PI/180]
-}
+import {waypoint} from './patrol.js'
 
 export function startPatrol(mapId,points,loops,{returnHome,pose}){
   if(!Number.isInteger(loops)||loops<1)throw Error('巡检圈数必须为正整数')

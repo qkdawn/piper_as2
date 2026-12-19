@@ -4,7 +4,6 @@ import anyio
 from mapping.slam_events import receive_events
 from control.as2_shortcuts import KEYS
 from as2_platform import SENSORS, SENSOR_FILES, recent_recordings
-from navigation import walk
 from as2_snapshots import body_snapshots
 from ipaddress import IPv4Address
 from contextlib import asynccontextmanager
@@ -147,8 +146,6 @@ def make_server(port, ip="", source="", *, sensor_port=SENSOR_PORT, sensor_args=
         *(Route(path, workspace) for path in pages),
         Route(SENSORS, lambda _: RedirectResponse(SENSORS + "/", 302)),
         Route(CAMERA_PAGE, lambda _: RedirectResponse("/real#live-camera", 302)),
-        *(Route(path, lambda _: RedirectResponse(SENSORS + "/?replay=latest#map/walk", 302)) for path in ("/walk", "/walk/")),
-        Route("/walk/data.json", walk.data),
         Route(POINTCLOUD_VIEWER, viewer),
         Route("/cloud", lambda r: cloud(r, r.app.state.server.sample, "demo/stairs", "demo", 1, '"demo"')),
         Route("/favicon.ico", lambda _: Response(status_code=204, media_type="image/x-icon")),
@@ -162,7 +159,6 @@ def make_server(port, ip="", source="", *, sensor_port=SENSOR_PORT, sensor_args=
         Route("/api/simulation", lambda r: result(r.app.state.server.simulation.request("state"))),
         *connection_routes(),
         Route(SENSORS + "/", workspace),
-        *walk.routes(SENSORS),
     ]
     return Dashboard(port, routes, files=SENSOR_FILES, headers=PAGE_HEADERS | CONNECTION_HEADERS, ip=ip, source=source,
                      sensor_port=sensor_port, sensor_args=sensor_args)

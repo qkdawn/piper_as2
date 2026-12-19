@@ -10,15 +10,9 @@ MAP = Path(__file__).resolve().parents[2] / ".cache/as2-nav-walk"
 
 
 def plan_reason(grid):
-    """Limits of the offline planner, independent of live localization."""
+    """Grid availability only. The onboard loader separately validates the localization cloud."""
     if not grid:
         return "缺少导航栅格，三维点云不能直接规划路径"
-    if grid.get("yaw") or grid.get("mode", "trinary") != "trinary":
-        return "路径规划仅支持无旋转的三值栅格"
-    if not .025 <= grid["resolution"] <= .10:
-        return "路径规划支持 2.5 至 10 cm 分辨率"
-    if grid["width"] * grid["height"] > 100000:
-        return "超出路径规划的 10 万格上限"
     if not grid["cells"]["free"]:
         return "栅格中没有已观测的空闲区域"
     return ""
@@ -98,7 +92,7 @@ def _decode(image, meta, *, max_cells=None, preview, scene, include_pixels):
                 or not all(map(math.isfinite, (res, x, y, yaw)))):
             raise ValueError("地图图片、阈值或坐标参数无效")
         if not preview and (yaw or mode != "trinary"):
-            raise ValueError("当前离线路径规划仅支持无旋转的三值栅格")
+            raise ValueError("参考地图与建图输出需要无旋转的三值栅格")
         # Original simulated SLAM files encode unknown as 205 (occupancy ~0.19608).
         # Match the Nav2 runtime fix while keeping their byte-level version stable.
         if (scene and meta.get("image") == "room.pgm" and meta.get("mode") == "trinary"

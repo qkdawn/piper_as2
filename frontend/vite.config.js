@@ -10,7 +10,7 @@ export default defineConfig({
     host: '127.0.0.1',
     strictPort: true,
     proxy: {
-      '^/(api/|diagnostics/|live/|rtc$|check$|disconnect$|snapshot$|status$|walk/data.json$|cloud$|pointcloud/viewer|as2/|sensors/[^?])': {
+      '^/(api/|diagnostics/|live/|rtc$|check$|disconnect$|snapshot$|status$|cloud$|pointcloud/viewer|as2/|sensors/[^?])': {
         target, changeOrigin: true, ws: true,
         configure(proxy) {
           // Preserve loopback origin checks for requests from other sites.
@@ -25,6 +25,6 @@ export default defineConfig({
   },
   build: {
     assetsInlineLimit: 0,
-    rolldownOptions: {input: ['index.html', 'navigation.html', 'walk.html', 'viewer.html']},
+    rolldownOptions: {input: ['index.html', 'navigation.html', 'viewer.html']},
   },
 })

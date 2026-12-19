@@ -1,6 +1,6 @@
 <script setup>
-import MapChoice from './MapChoice.vue'
-import {computed,inject,shallowReactive,shallowRef,toRefs,onMounted,onBeforeUnmount,ref,watch,defineAsyncComponent,useTemplateRef} from 'vue'
+import {patrolMap,patrolGrid} from '../services/workspaceRoutes.js'
+import {computed,inject,shallowReactive,shallowRef,toRefs,onMounted,onBeforeUnmount,ref,watch,useTemplateRef} from 'vue'
 import {useRouter} from 'vue-router'
 import {SvgIcon,sensorRequest,mapMode} from '../workspace.js'
 import {positions,previewFrame} from '../perception/pcd.js'
@@ -19,11 +19,9 @@ const registered=shallowRef(null),registeredView=useTemplateRef('registeredView'
 const activeViewer=()=>registeredView.value??view
 const viewport=useTemplateRef('mapViewport')
 const scale=useTemplateRef('mapScale')
-const Walk=defineAsyncComponent(()=>import('../navigation/Walk.vue'))
 const router=useRouter()
 const bench=inject('bench')
 const props=defineProps({hash:String})
-const planning=computed(()=>props.hash.split('/')[1]==='plan')
 const standalone=inject('config').entry==='sensors'
 const motionInUse=ref(false)
 const build=ref(true)
@@ -55,19 +53,6 @@ const locked=computed(()=>['running','stopping','ready'].includes(ui.job.phase))
 const other=computed(()=>locked.value&&!own.value)
 const running=computed(()=>own.value&&['running','stopping'].includes(ui.job.phase))
 const saved=computed(()=>ui.catalog.find(m=>m.id===ui.choice))
-const choiceError=ref('')
-const candidates=computed(()=>ui.catalog.filter(m=>m.mode!=='pcd'&&m.hasGrid!==false&&m.plannable!==false&&!m.planIssue))
-const mapOptions=computed(()=>{
-  const items=candidates.value.map(m=>({id:m.id,label:m.name+(m.revision?' · v'+m.revision:'')}))
-  if(!ui.choice)items.unshift({id:'',label:'未选择地图',disabled:true})
-  return items
-})
-async function chooseGrid(id,name){
-  choiceError.value=bench.blocked
-  if(choiceError.value)return
-  if(bench.checkGridSwitch&&!await bench.checkGridSwitch('地图',name))return
-  go('map/plan/'+id)
-}
 const pcd=computed(()=>viewMode.value&&(saved.value?.mode==='pcd'||saved.value?.hasGrid===false))
 const dataset=computed(()=>ui.bags.find(b=>b.name===ui.bag))
 const algorithm=computed(()=>dataset.value?.laser?'二维激光射线投票':'PCL ICP · 局部栅格融合')
@@ -77,19 +62,6 @@ const canStart=computed(()=>!ui.busy&&!locked.value&&(ui.mode==='onboard'?real.v
 const fixed=computed(()=>running.value&&ui.mode==='onboard'&&['capture','sync'].includes(ui.job.stage))
 const incoming=computed(()=>running.value&&!ui.job.frames&&ui.job.preview)
 const previewStats=ref(null)
-const planReason=computed(()=>{
-  const map=data.value,grid=ui.grid
-  if(map?.planReason||map?.planIssue)return map.planReason||map.planIssue
-  if(pcd.value)return '仅有三维点云，请用同次原始录包生成导航栅格。'
-  if(map?.plannable===false)return '这张地图不支持路径规划。'
-  if(!grid)return ''
-  if(grid.yaw||grid.resolution<.025||grid.resolution>.10||grid.mode&&grid.mode!=='trinary')
-    return '路径规划仅支持无旋转、分辨率 2.5 至 10 cm 的三值栅格。'
-  if(grid.width*grid.height>100000)return '此图超过路径规划的 10 万格上限。'
-  if(!grid.cells?.free)return '栅格中没有已观测的空闲区域。'
-  return ''
-})
-const canPlan=computed(()=>showMap.value&&!!data.value&&!!ui.grid&&!planReason.value)
 const retryable=computed(()=>own.value&&ui.job.phase==='error'&&ui.job.stage==='sync'&&ui.job.remote)
 const captureLabel=computed(()=>{
   const j=ui.job
@@ -112,7 +84,7 @@ const message=computed(()=>{
   const d=data.value
   const gap=d?.total<d?.original?'雷达时间不连续，选用最长连续段 '+d.total+' 帧。':''
   if(other.value&&!real.value&&ui.job.mode==='onboard'&&!viewMode.value)return '机载建图任务仍在处理中，本机暂时无法启动新任务。'
-  return ui.error||d?.message||(viewMode.value?planReason.value:ui.mode==='offline'&&!own.value?dataset.value?.mappingReason:'')||gap
+  return ui.error||d?.message||(viewMode.value?d?.planReason:ui.mode==='offline'&&!own.value?dataset.value?.mappingReason:'')||gap
 })
 const stats=computed(()=>{
   const d=data.value,{grid}=ui,rows=[]
@@ -173,7 +145,6 @@ async function preview(){
     return
   }
   const id=current()
-  if(planning.value&&!candidates.value.some(item=>item.id===id))return
   if(pcd.value&&ui.dim!==3)return dimension(3)
   if(viewMode.value&&saved.value?.hasCloud===false&&ui.dim!==2)return dimension(2)
   const key=id+':'+(viewMode.value?0:ui.job.frames)+':'+ui.dim
@@ -190,10 +161,6 @@ async function preview(){
     if(ui.pending!==ticket||current()!==id)return
     ui.grid=grid
     view.setGrid(grid)
-    if(planning.value&&canPlan.value){
-      bench.mapId=id
-      bench.mapName=data.value.name
-    }
     // Only the Orin sync store uses pcd-<SHA256>. Imported PCD/PLY files
     // and levelled maps have their own coordinate systems.
     if(xyz&&pcd.value&&saved.value.mode==='pcd'&&/^pcd-[0-9a-f]{64}$/.test(id)){
@@ -208,7 +175,7 @@ async function preview(){
   }
 }
 async function tick(){
-  if(!visible||ui.busy||reading||document.hidden||planning.value)return
+  if(!visible||ui.busy||reading||document.hidden)return
   reading=true
   const token=sequence
   try{
@@ -234,7 +201,7 @@ async function tick(){
   finally{reading=false}
 }
 async function action(op,retry=false){
-  if(ui.busy||planning.value||viewMode.value||op!=='start'&&!own.value||(ui.mode==='onboard'&&!real.value)||op==='start'&&!canStart.value)return
+  if(ui.busy||viewMode.value||op!=='start'&&!own.value||(ui.mode==='onboard'&&!real.value)||op==='start'&&!canStart.value)return
   ui.busy=op;ui.error=''
   const token=++sequence
   try{
@@ -283,10 +250,9 @@ async function showPage(hash){
   resultId.value=''
   visible=true;loaded='';activeKey='';registered.value=null;loading.value=true
   const previous=ui.mode
-  choiceError.value=''
   Object.assign(ui,{error:'',pending:null,grid:null,hasCloud:false,mode:mapMode(hash)})
   if(previous!==ui.mode)ui.resolution=ui.mode==='onboard'?0.1:0.05
-  if(planning.value||previous!==ui.mode)ui.dim=2
+  if(previous!==ui.mode)ui.dim=2
   view.setGrid(null)
   view.dimension(ui.dim)
   if(!viewMode.value&&ui.job.phase==='saved'&&ui.name===ui.job.name)ui.name=''
@@ -296,17 +262,12 @@ async function showPage(hash){
     const [maps,records]=await Promise.all([request('./maps/list'),ui.mode==='offline'?request('./library'+(real.value?'':'?simulation=1')):[]])
     if(token!==sequence)return
     ui.catalog=maps;ui.bags=records
-    const id=planning.value?dataset:viewMode.value?target:''
-    if(planning.value||id){
+    const id=viewMode.value?target:''
+    if(id){
       ui.choice=maps.some(m=>m.id===id)?id:''
-      if(id&&!ui.choice)ui.error='所选地图已不可用，请重新选择。'
+      if(!ui.choice)ui.error='所选地图已不可用，请重新选择。'
     }else{
-      ui.choice=maps.find(m=>m.id===(ui.choice||bench.mapId))?.id||maps[0]?.id||''
-    }
-    if(planning.value){
-      bench.mapId=bench.mapName=''
-      if(ui.choice)await preview()
-      return
+      ui.choice=maps.find(m=>m.id===ui.choice)?.id||maps[0]?.id||''
     }
     if(!records.some(r=>r.name===ui.bag))ui.bag=records.find(r=>!r.mappingReason)?.name||records[0]?.name||''
     if(ui.mode==='offline'&&dataset){
@@ -321,7 +282,7 @@ async function showPage(hash){
   finally{
     if(visible&&token===sequence){
       loading.value=false
-      if(!planning.value)timer=setInterval(tick,650)
+      timer=setInterval(tick,650)
     }
   }
 }
@@ -360,7 +321,7 @@ function onDrop(event){
 onMounted(()=>{
   view=renderer(scaleLabel,cut,{canvas:canvas.value,cloud:cloudHost.value,viewport:viewport.value,scale:scale.value})
   watch(cut,view.clip)
-  watch([()=>props.hash,()=>!planning.value&&real.value],([hash])=>showPage(hash),{immediate:true})
+  watch([()=>props.hash,real],([hash])=>showPage(hash),{immediate:true})
 })
 onBeforeUnmount(()=>{
   pause()
@@ -369,9 +330,7 @@ onBeforeUnmount(()=>{
 </script>
 
 <template>
-<div id="mapDesk" :class="{planning,wired,three:dim===3,building:!viewMode}">
-  <MapChoice v-if="planning" :options="mapOptions" :value="choice" :title="saved?.name" :back="!!choice" :error="choiceError"
-             :state="!real?'本地预演':'真机定位未接入'" @choose="chooseGrid" @back="go('map/'+choice)"/>
+<div id="mapDesk" :class="{wired,three:dim===3,building:!viewMode}">
   <div ref="mapViewport" id="mapViewport">
     <CaptureStage v-if="livePreview">
       <CumulativeCloud capture :key="job.id" :frame="incoming?registered:null" :track="job.track"/>
@@ -436,7 +395,7 @@ onBeforeUnmount(()=>{
           <dt>三维点云</dt>
           <dd><button :disabled="saved?.hasCloud===false" @click="dimension(3)">{{ saved?.hasCloud===false?'未保存':'查看点云' }}</button></dd>
           <dt>导航栅格</dt>
-          <dd><button @click="dimension(2)">{{ canPlan?'查看栅格':'仅预览' }}</button></dd>
+          <dd><button @click="dimension(2)">查看栅格</button></dd>
         </template>
       </dl>
       <component :is="viewMode?'div':'details'" v-if="versionChoice||detailStats" class="mapDetails">
@@ -461,7 +420,8 @@ onBeforeUnmount(()=>{
       <button v-if="running" id="mapEnd" :disabled="!!busy||job.phase==='stopping'" @click="action('stop')">停止处理</button>
       <button v-if="ready" id="mapDiscard" :disabled="!!busy" @click="discard">放弃预览</button>
       <button v-if="other&&(real||job.mode==='offline')" id="mapResume" @click="go('map/'+job.mode)">返回建图任务</button>
-      <button id="mapPlan" v-if="viewMode&&grid" :disabled="busy||!canPlan" @click="go('map/plan/'+data.id)" class="map-primary">用于导航</button>
+      <a v-if="viewMode&&grid&&real&&patrolGrid(data)"
+         id="mapPatrol" :href="patrolMap(bench.links,data.id)" class="map-primary">在机载巡检中打开</a>
       <a v-if="wired&&own&&job.dataset&&!locked" :href="bench.links.offline+'/'+job.dataset">{{ completed?'重新建图':'离线建图' }}</a>
       <a v-if="viewMode" :href="bench.links.replay">管理地图</a>
       <a v-if="pcd" :href="bench.links.offline">离线建图</a>
@@ -491,15 +451,6 @@ onBeforeUnmount(()=>{
     <div id="mapLegend" v-if="viewMode"><span>障碍物</span><span>空闲</span><span>未知</span><span id="trackKey" :hidden="!grid?.track?.length">雷达轨迹</span></div>
     <span id="mapSize" v-text="dimensions"></span>
   </div>
-  <Walk v-if="planning&&canPlan" id="mapPlanner" :key="choice" :map="grid" :map-id="choice" :map-name="saved?.name"/>
-  <section v-else-if="planning" class="mapChooser" aria-label="选择导航栅格">
-    <p v-if="loading" role="status">正在读取导航栅格…</p>
-    <template v-else>
-      <p v-if="message" role="status">{{ message }}</p>
-      <h2>{{ candidates.length?'请在顶部选择导航地图':'暂无可用的导航栅格' }}</h2>
-      <div><a :href="bench.links.offline">从录包建图</a><a :href="bench.links.replay">导入地图</a></div>
-    </template>
-  </section>
   <dialog ref="dropDialog" id="dropDialog" @close="onDrop" class="ws-modal" aria-labelledby="dropTitle"><h2 id="dropTitle">放弃未保存的地图？</h2><form method="dialog"><button value="cancel">取消</button><button value="drop">放弃预览</button></form></dialog>
 </div>
 </template>

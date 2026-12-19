@@ -319,14 +319,13 @@ offlineBrowser({
   await p.goto(base+'/?replay=latest#map/live')
   await p.locator('[data-mode=collect][aria-current=page]').waitFor()
   assert.equal(await p.inputValue('#captureSource'),'onboard')
-  // Exercise the real PCD decoder and planner even when no maps are installed.
+  // Exercise the PCD decoder and grid viewer even when no maps are installed.
   const walk=await p.locator('#mapChoice option[value="walk"]').count()
   const onboardId='pcd-'+'a'.repeat(64)
   await p.route(base+'/maps/list',r=>r.fulfill({json:[
     {id:'points',mode:'pcd',name:'离线测试'},
     {id:onboardId,mode:'pcd',name:'机载室内点云'},
     {id:'walk',mode:'reference',name:'栅格地图'},
-    {id:'test-site',mode:'reference',name:'测试场地',plannable:true},
   ]}))
   // Two horizontal planes in AS2 camera_init, where +Y is approximately up.
   const room=[]
@@ -367,67 +366,13 @@ offlineBrowser({
   await p.selectOption('#mapChoice','walk')
   await p.waitForURL(base+'/?replay=latest#map/walk')
   await p.click('[data-dim="2"]')
-  for(let i=0;i<2;i++){
-    await p.click('#mapPlan')
-    await p.locator('#mapDesk.planning').waitFor()
-    assert.equal(await p.getAttribute('.rail [aria-current=page]','data-page'),'map')
-    assert.equal(await p.locator('#planMapChoice option[value=points]').count(),0)
-    await p.click('#routePlanner #layers')
-    await p.locator('#routePlanner #inflate').uncheck()
-    assert.equal(await p.locator('#routePlanner .legend.plain').count(),1)
-    await p.click('#backMap')
-    await p.locator('#mapPlan').waitFor()
-    assert.equal(await p.locator('#routePlanner canvas').count(),0)
-  }
-  await p.route(base+'/maps/grid?id=test-site',r=>r.fulfill({json:{
-    version:'a'.repeat(64),origin:[0,0],resolution:.1,width:40,height:40,
-    pixels:Array(1600).fill(254),cells:{free:1600,occupied:0},
-  }}))
-  await p.click('.rail [data-page=map]')
-  await p.selectOption('#planMapChoice','test-site')
-  await p.waitForURL(base+'/?replay=latest#map/plan/test-site')
-  const planner=p.locator('#routePlanner')
-  await planner.locator('#scale').filter({hasText:'aaaaaaaa'}).waitFor()
-  const canvas=planner.locator('#map')
-  const {width,height}=await canvas.boundingBox()
-  const place=(x,y)=>canvas.click({position:{x:width*x,y:height*y}})
-  await place(.38,.55)
-  await place(.47,.55)
-  await planner.locator('#patrol').click()
-  await place(.58,.48)
-  await planner.locator('#saveTask').click()
-  await planner.getByText('已保存到本机浏览器').waitFor()
-  const goals=await planner.locator('.station output').allTextContents()
-  // Changing the camera must never edit a station or its heading.
-  await planner.locator('#space').click()
-  await planner.getByText('3D 栅格',{exact:false}).waitFor()
-  await planner.getByRole('button',{name:'放大地图'}).click()
-  await planner.locator('#zoom').click()
-  await planner.locator('#flat').click()
-  assert.deepEqual(await planner.locator('.station output').allTextContents(),goals)
-  if(prefix){
-    await planner.locator('#manualControl').click()
-    await planner.locator('.motionPad [data-command=forward]:disabled').waitFor()
-    assert.equal(await p.locator('#lockMotion:disabled').count(),1)
-    await planner.locator('#returnTask').click()
-    assert.equal(await p.locator('#lockMotion').count(),0)
-  }
-  await planner.locator('#rehearse').click()
-  await p.waitForURL(base+'/?replay=latest&env=sim#map/plan/test-site')
-  assert.deepEqual(await planner.locator('.station output').allTextContents(),goals)
-  assert.equal(await planner.locator('#go').innerText(),'开始预演')
-  await planner.locator('#go').click()
-  await planner.locator('#takeover').click()
-  await p.keyboard.press('w')
-  await planner.locator('#returnTask').click()
-  assert.equal(await planner.locator('#go').innerText(),'确认继续')
-  await planner.locator('#go').click()
-  await p.click('.envSwitch [data-env=real]')
-  await planner.locator('#go').filter({hasText:'播放路径'}).waitFor()
-  assert.equal(await planner.locator('#takeover').count(),0)
-  await p.reload()
-  await planner.locator('#goal1').waitFor()
-  assert.deepEqual(await planner.locator('.station output').allTextContents(),goals)
+  await p.locator('#mapPatrol').waitFor()
+  const patrol=new URL(await p.getAttribute('#mapPatrol','href'),base)
+  assert.equal(patrol.pathname,'/real')
+  assert.equal(patrol.hash,'#patrol')
+  assert.equal(patrol.searchParams.get('mapId'),'walk')
+  assert.equal(await p.locator('#routePlanner,#mapPlanner').count(),0)
+  assert.match(await p.getAttribute('.rail [data-page=map]','href'),/\/real#patrol$/)
   // The data views share a route, so changing only its hash must close the narrow rail too.
   await p.setViewportSize({width:820,height:680})
   await p.click('#ws-toggle')

@@ -1,16 +1,7 @@
 <script setup>
-import {computed, inject} from 'vue'
+import {inject} from 'vue'
 import {SvgIcon} from '../workspace'
-import SceneChoice from '../simulation/SceneChoice.vue'
-
 const bench = inject('bench')
-const site = computed(()=>bench.page==='map' && bench.active==='map')
-async function openScene(id,name){
-  if(bench.blocked||bench.checkGridSwitch&&!await bench.checkGridSwitch('场景',name))return
-  bench.requestedScene=id
-  bench.requestedMapId=''
-  bench.open(bench.links.lab)
-}
 </script>
 
 <template>
@@ -21,6 +12,5 @@ async function openScene(id,name){
       <SvgIcon :name="key==='real'?'dog':'lab'" :size="16"/>{{ label }}
     </button>
   </div>
-  <SceneChoice v-if="site && bench.env==='sim'" site @pick="openScene"/>
-  <div v-else-if="bench.page==='navigation'" id="simSceneChoice"></div>
+  <div v-if="bench.page==='navigation'" id="simSceneChoice"></div>
 </template>

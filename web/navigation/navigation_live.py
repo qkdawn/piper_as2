@@ -62,6 +62,12 @@ class NavigationSession:
             data.update(available=False, phase="offline", note="请先连接 AS2")
         elif not data.get("epoch"):
             data.update(available=False, phase="offline", note="等待机载导航服务响应")
+        # Keep old map geometry out of offline, loading and unlocalized views.
+        if (not data.get("mapId") or data.get("frame") != "map" or
+                data.get("phase") in ("offline", "uploading", "loading", "localizing", "error")):
+            data.update(pose=None, path=[])
+        elif data.get("phase") != "running":
+            data.update(path=[])
         return data
 
     def action(self, command):

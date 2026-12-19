@@ -29,7 +29,6 @@ from simulation.recordings import read_frames
 from data.assets import Library
 from data.replay import cloud_frame, recording, preview_cloud, CLOUD
 from as2_platform import UI, SENSOR_FILES, SENSOR_HEADERS, sensor_index
-from navigation import walk
 from mapping.slam_events import Standalone
 
 BINARY = "application/octet-stream"
@@ -327,7 +326,6 @@ def make_server(port, opts, *, workspace=False):
                                                        headers={"Content-Encoding": "gzip"})),
         Route("/favicon.ico", lambda req: Response(status_code=204)),
         Route("/", sensor_index),
-        *walk.routes(),
         Route("/library", library_items),
         Route("/resources", resource(lambda library, req: library.listing(query(req, "compare")))),
         Route("/resources/tasks", resource(lambda *_: job_list())),

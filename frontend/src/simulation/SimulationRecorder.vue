@@ -93,7 +93,7 @@ function append(frame){
     snapshot.map=s.map=map
   }
   const fingerprint=Object.hasOwn(frame,'mapId')?frame.mapId:frame.id
-  if(map&&props.mode!=='grid'){delete snapshot.mapId;delete snapshot.mapFrame}
+  if(map){delete snapshot.mapId;delete snapshot.mapFrame}
   if(!physics&&map&&!['boot','mapping','localizing'].includes(frame.phase)&&/^[a-f0-9]{64}$/.test(fingerprint)&&
     [frame.pose,frame.tf].every(p=>p?.length===3&&p.every(Number.isFinite))){
     snapshot.mapFrame='map'
@@ -124,7 +124,7 @@ defineExpose({active,start,stop,summary})
 </script>
 
 <template>
-  <select v-if="!capture&&mode!=='grid'" v-model="full" :disabled="active" aria-label="录制内容">
+  <select v-if="!capture" v-model="full" :disabled="active" aria-label="录制内容">
     <option :value="false">标准录制</option>
     <option :value="true">完整录制</option>
   </select>

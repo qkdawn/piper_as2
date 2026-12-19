@@ -101,7 +101,7 @@ useEventListener(document,'keydown',event=>{
   </div>
   <ResourceDialog ref="dialog" :storage="storage" :items="items" :revision="revision" :scenes="scenes" @refresh="refresh" @notify="notify"/>
   <div id="dcToast" role="status" v-if="toast">{{ toast }}</div>
-  <div id="walkPanel" v-if="map"><Mapping :hash="route.hash"/></div>
+  <Mapping v-if="map" :hash="route.hash"/>
   <PatrolLibrary v-else-if="item&&patrolRow(item)" :key="item.id" :item="item" :items="items" @action="action" @notify="notify" @select="select"/>
   <ActivityReview v-else-if="item?.type==='activity'" :key="item.id" :item="item" :items="items" @select="select"/>
   <div id="recordingPanel" v-else-if="item?.type==='bag'||item?.mode==='grid'">

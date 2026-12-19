@@ -53,7 +53,7 @@
   .navigationPanel .navAdvanced{padding-top:6px}
 }
 
-/* Both map renderers use these controls, including the grid planner's shadow root. */
+/* Simulation map controls. */
 .mapToolbar,.mapZoom,.mapLayerMenu{
   position:absolute;z-index:1;top:14px;left:16px;color:white;background:#14253aea;
   border:1px solid #ffffff30;box-shadow:0 2px 6px #0816262b;border-radius:9px;padding:4px

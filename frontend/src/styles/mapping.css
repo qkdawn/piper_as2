@@ -112,17 +112,6 @@ body.platform.mapping .workspace>.main{padding:0;max-width:none}
 #dropDialog{width:340px;padding:20px}
 #dropTitle{font-size:16px;margin:0}
 #dropDialog form{display:flex;gap:10px;justify-content:flex-end;margin-top:24px}
-#mapDesk.planning{display:block;height:auto;min-height:calc(100dvh - var(--bench-top,58px));background:#f3f6fa}
-#mapDesk.planning>:is(#mapSide,#mapViewport,#mapBottom){display:none}
-#mapPlanner{--planner-height:calc(100dvh - var(--bench-top,58px));padding:0}
-.mapChooser{margin:clamp(28px,8vh,80px) auto 0;width:min(540px,90%);padding:24px}
-.mapChooser h2{margin:0;font-size:16px}
-.mapChooser p{color:#935215}
-#mapDesk .mapChooser button{display:flex;align-items:center;gap:12px;width:100%;padding:14px;background:white;border:1px solid var(--edge);box-shadow:none;border-radius:9px;color:var(--brand);margin-bottom:8px}
-#mapDesk .mapChooser button:hover{border-color:#9ab6ea}
-.mapChooser button b{margin-right:auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink);font-weight:550}
-.mapChooser small{font-size:13px;color:var(--muted);white-space:nowrap}
-.mapChooser a{display:inline-block;color:var(--brand);margin:14px 22px 0 0}
 @media(max-width:700px){
   #mapDesk{grid-template-columns:minmax(0,1fr);grid-template-rows:clamp(310px,46dvh,470px) auto auto;height:auto}
   #mapBottom{grid-row:2;padding:9px 14px}

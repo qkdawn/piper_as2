@@ -88,18 +88,21 @@ class Patrol:
 
     def snapshot(self):
         pose, current = self.transport.pose(), self.map_id()
+        if not current or pose is None or not all(map(math.isfinite, pose)):
+            pose = None
         same_map = bool(current and current == self.task_map)
+        path = self.transport.path if same_map and self.phase == 'running' else []
         route = self.route if same_map else Route()
         return dict(epoch=self.epoch, ack=self.ack, phase=self.phase, error=self.error,
                     available=bool(current and pose is not None and self.transport.ready()),
                     mapId=current, frame='map', pose=pose, home=self.home if same_map else None,
                     feedback=self.feedback if route.points else {},
-                    path=self.transport.path if same_map and self.phase == 'running' else [],
+                    path=path,
                     cancelling=self.pending, freeHeading=bool(self.transport.free_heading),
                     **route.snapshot())
 
     def report(self):
-        self.send('AS2NAV '+json.dumps(self.snapshot(), allow_nan=False))
+        self.send('AS2NAV '+json.dumps(self.snapshot(), allow_nan=False, separators=(',', ':')))
 
     def command(self, text):
         if text.startswith('"'):
@@ -347,7 +350,15 @@ class RosTransport:
         stamp = msg.header.stamp
         if self.goal_stamp is None or (stamp.sec, stamp.nanosec) < self.goal_stamp:
             return
-        self.path = [[p.pose.position.x, p.pose.position.y] for p in msg.poses] if msg.header.frame_id == 'map' else []
+        # A delayed replan for the same station must not replace a newer path.
+        self.goal_stamp = (stamp.sec, stamp.nanosec)
+        self.path = []
+        if msg.header.frame_id != 'map' or not msg.poses:
+            return
+        points = [[p.pose.position.x, p.pose.position.y] for p in msg.poses]
+        if not all(math.isfinite(x) and math.isfinite(y) for x, y in points):
+            return
+        self.path = points
 
     @classmethod
     def result_error(cls, future):

@@ -35,13 +35,13 @@
 - **共享算法**　[as2_localization](../ros2_ws/src/as2_localization/as2_localization/) 保留一份源码。ROS 按包导入，[导航发布](../script/deploy-navigation.py)按 `SHARED_FILES` 平铺配准 `lio_registration.py`、障碍提取 `recorded_obstacles.py`、雷达投影 `scan_projection.py` 和机体参数 `as2.py`。手动避障单独复用 [cbf.py](../ros2_ws/src/as2_localization/as2_localization/cbf.py)，电脑直接导入，[机载预览](../script/deploy-as2.py)随预览服务打包。
 - **地图目录**　[建图列表](../web/mapping/map_jobs.py)和[资源库](../web/data/assets.py)共用 [local_map](../web/mapping/local_map.py) 的地图文件、点云枚举和原件校验规则。损坏的栅格在建图页显示原因，资源库跳过无法核验的原件。两页保留各自的时间格式和回收站规则。
 - **地图版本**　[栅格生成](../web/mapping/grid.py)后，[grid_io](../web/mapping/grid_io.py) 按 YAML 和图片原始字节顺序计算版本，和独立运行的 [ROS revision](../ros2_ws/src/as2_localization/as2_localization/lio_map.py) 保持一致。[仿真归档](../web/simulation/lab/map_archive.py)另绑定场景版本，历史栅格可查看，定位还要求匹配的场景和点云。
-- **地图选择**　[选择控件](../frontend/src/mapping/MapChoice.vue)共用。[离线规划](../frontend/src/mapping/Mapping.vue)筛选可规划栅格，[页面与导出](../web/navigation/walk.py)由导航维护。[仿真导航](../frontend/src/simulation/NavigationMap.vue)读取[场景地图](../web/simulation/scene_maps.py)。[仿真帧](../web/simulation/recordings.py)由仿真维护，数据模块管理存储根目录、资源编号和归档。
+- **地图选择**　[地图详情](../frontend/src/mapping/Mapping.vue)通过 `mapId` 打开[机载巡检](../frontend/src/navigation/LiveNavigation.vue)。[仿真地图](../frontend/src/simulation/NavigationMap.vue)按场景和版本匹配，仿真数据不进入机载加载流程。
 - **通信和采集**　[连接诊断](../frontend/src/communication/ConnectionDiagnostics.vue)检查 WebRTC 会话，[话题诊断](../frontend/src/perception/TopicDiagnostics.vue)显示采集频率和时间戳。机载雷达与 IMU [时间对齐](../onboard/perception/nav_clock.py)属于感知，[机身录包类型](../web/data/body_record.py)由录包端生成。[音频传输](../web/communication/audio/)按会话管理音轨，独立脚本仍可从 `as2_webrtc` 导入客户端。
 
-### 三处都能选点，改哪一处
+### 机载巡检和仿真共用哪些代码
 
 - **机载导航**从 [livePatrol.js](../frontend/src/navigation/livePatrol.js) 组装任务，朝向从度转弧度，留空表示自由朝向。机载 [Patrol.replace_route](../onboard/navigation/navigation.py) 校验整条路线后接管任务，圈数要求为正整数。暂停后要等旧目标被拒绝或返回终态才能继续。恢复到同一站也会发起新请求，旧回调不能推进进度。改路径规划看 `navigation.yaml` 的 `planner_server`（Smac Lattice），跟踪看 `controller_server`（MPPI），碰撞监控看 `collision_monitor`。机载独立发布依赖[打包清单](../script/deploy-navigation.py)。
-- **浏览器栅格规划**在 [Walk.vue](../frontend/src/navigation/Walk.vue) 编辑草稿、播放和接管。选点投影、图层和快照看 [useWalkCanvas.js](../frontend/src/navigation/useWalkCanvas.js)，站点校验与分段规划看 [patrol.js](../frontend/src/navigation/patrol.js)，路径搜索看 [planner.js](../frontend/src/navigation/planner.js)，预演轨迹与结果看 [gridRun](../frontend/src/navigation/missionHistory.js)。[路线编辑器](../frontend/src/navigation/NavigationPanel.vue) 与[巡检资源库](../web/navigation/patrol_store.py) 按地图类型、编号、版本和坐标系匹配，改名不影响引用。保存路线最多 16 站、8 圈。
+- **操作和显示**　[机载巡检](../frontend/src/navigation/LiveNavigation.vue)只绘制当前地图的机载路径和位姿。机载 `RosTransport` 订阅 `/plan`，按消息时间接受当前目标的重规划结果，浏览器按快照替换路径。断连或地图失效时清空叠加信息。两个环境共用[航点换算](../frontend/src/navigation/patrol.js)和[路线编辑器](../frontend/src/navigation/NavigationPanel.vue) 与[巡检资源库](../web/navigation/patrol_store.py) 按地图类型、编号、版本和坐标系匹配，改名不影响引用。保存路线最多 16 站、8 圈。
 - **ROS 仿真导航**从 `Navigation.vue` 进入。编辑看 [useSimulationDraft](../frontend/src/simulation/useSimulationDraft.js)，历史回放看 [useSimulationPlayback](../frontend/src/simulation/useSimulationPlayback.js)。网页会话和 ROS 执行器各有一个 `mission.py`。工作台启动入口不变。原先直接执行 `web/navigation.py` 的独立仿真工具，改在 `web/` 下用主站解释器运行 `python -m simulation.navigation`。
 
 ### 机械臂代码边界

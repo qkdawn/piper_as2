@@ -35,39 +35,6 @@ function appendSample(task,xy,row){
   task.telemetry.push(row)
 }
 
-// Grid playback measures simulated time and distance between sampled positions.
-// Keep the finished track visible, but hand the result to storage only once.
-export function gridRun({binding,route,environment,total,path}){
-  const label=environment==='sim'?'栅格预演':'路径预览'
-  const task={binding,environment,total,started:Date.now(),plan:plannedPath(path.map(p=>p.xy)),
-    track:[],telemetry:[],travel:0}
-  let at=0,active=true
-  return {
-    get active(){return active},
-    get track(){return task.track},
-    observe(xy,elapsed,phase,recordingId){
-      if(!active)return
-      linkRecording(task,recordingId)
-      const last=task.track.at(-1)
-      const delta=last?Math.hypot(xy[0]-last[0],xy[1]-last[1]):0
-      if(!last||delta>0){
-        const speed=last&&phase!=='manual'&&elapsed>at?delta/(elapsed-at):null
-        if(speed!==null)task.speedMax=Math.max(task.speedMax??0,speed)
-        task.travel+=delta
-        appendSample(task,xy,[elapsed,speed,null,null])
-      }
-      at=elapsed
-    },
-    finish(status,completed,duration){
-      if(!active)return
-      active=false
-      if(!binding)return
-      const name=(route?.name||binding.name).slice(0,36)+' · '+label
-      return {...task,name,routeId:route?.id,status,completed,duration,message:label+'，仅在本机栅格上运行。'}
-    }
-  }
-}
-
 // One entry covers the original task, including braking, a manual detour and
 // any explicit resumes. Read the localized map pose, never the simulator truth.
 export function missionHistory(save, report) {

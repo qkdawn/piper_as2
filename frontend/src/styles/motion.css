@@ -1,4 +1,3 @@
-/* Shared by the workbench and the planner's shadow root. */
 .motionPad{display:grid;gap:10px;min-width:0;--motion-blue:var(--brand,#245ace)}
 .motionPad button{font-family:inherit;cursor:pointer}
 .motionPad button:disabled{cursor:default}

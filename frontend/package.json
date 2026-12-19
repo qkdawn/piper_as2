@@ -3,12 +3,11 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "vite build && vite build --config vite.walk.config.js && vite build --config vite.walk.config.js --mode viewer",
+    "build": "vite build && vite build --config vite.viewer.config.js",
     "dev": "vite"
   },
   "dependencies": {
     "@vueuse/core": "^15.1.0",
-    "ngraph.path": "^1.6.1",
     "pinia": "^4.1.0",
     "three": "^0.180.0",
     "vue": "^3.5.47",

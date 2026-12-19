@@ -1,3 +1,4 @@
+import {patrolMap} from '../services/workspaceRoutes.js'
 import {sensorRequest} from '../workspace.js'
 
 // The standalone data server mounts at /. Dashboard pages share the same proxy.
@@ -26,7 +27,7 @@ export const loadResult=(id,deleted=false)=>request(undefined,'?id='+encodeURICo
 export function patrolLink(item,bench){
   if(!item?.binding||item.deleted||!['route','point'].includes(item.type))return ''
   const b=item.binding
-  const url=new URL(b.kind==='scene'?bench.links.lab:bench.links.plan+'/'+encodeURIComponent(b.id),location.href)
+  const url=new URL(b.kind==='scene'?bench.links.lab:patrolMap(bench.links,b.id),location.href)
   url.searchParams.set(item.type==='point'?'patrolPoint':'patrolRoute',item.id)
   return url.href
 }

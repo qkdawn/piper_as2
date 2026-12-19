@@ -1,5 +1,6 @@
 <script setup>
 import {computed,inject} from 'vue'
+import {patrolMap,patrolGrid} from '../services/workspaceRoutes.js'
 import {SvgIcon} from '../workspace.js'
 
 const {item}=defineProps({item:Object})
@@ -21,7 +22,9 @@ function openScene(){
   <button v-else-if="item.mode==='slam'" class="mapLink" @click="openScene"><SvgIcon name="trail"/>在仿真导航中打开</button>
   <RouterLink v-else-if="item.type==='sim'" class="mapLink"
     :to="{query:{replay:'latest',env:'sim'},hash:'#map/offline/'+item.id}"><SvgIcon name="map"/>离线建图</RouterLink>
-  <button v-else class="mapLink" @click="$emit('show',(bag?'#map/offline/':'#map/plan/')+item.id)">
-    <SvgIcon :name="bag?'map':'trail'"/>{{ bag?'离线建图':'用于导航' }}
+  <button v-else-if="bag" class="mapLink" @click="$emit('show','#map/offline/'+item.id)">
+    <SvgIcon name="map"/>离线建图
   </button>
+  <a v-else-if="patrolGrid(item)"
+     class="mapLink" :href="patrolMap(bench.links,item.id)"><SvgIcon name="trail"/>在机载巡检中打开</a>
 </template>

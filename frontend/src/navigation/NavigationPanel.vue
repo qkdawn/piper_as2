@@ -5,7 +5,7 @@ import {bindingKey, loadPatrols, savePatrol} from './patrolStore.js'
 
 const props=defineProps({
   teaching:String,
-  grid:Boolean, unavailable:Boolean, binding:Object, points:{type:Array,default:()=>[]}, patrol:Boolean,
+  onboard:Boolean, unavailable:Boolean, binding:Object, points:{type:Array,default:()=>[]}, patrol:Boolean,
   locked:Boolean, executing:Boolean, manual:Boolean, review:Boolean, progress:Number, total:Number,
   status:String, active:{type:Number,default:-1}, route:Object
 })
@@ -35,7 +35,7 @@ function reusable(p){
   return same(saved,p)?saved:points.value.find(a=>same(a,p))
 }
 const valid=computed(()=>props.points.length>=2&&props.points.length<=maxGoals&&props.points.every(complete))
-const action=p=>props.grid?p.action||'arrive':'dwell'
+const action=p=>props.onboard?p.action||'arrive':'dwell'
 const currentPoint=computed(()=>reusable(selected.value))
 const canUpdate=computed(()=>form.value==='route'?existing.value:byId.value.get(pointId.value))
 const locked=computed(()=>busy.value||props.locked||props.executing||props.manual)
@@ -184,8 +184,8 @@ const manage=()=>bench.open(bench.links.replay.replace('#library','#patrol/'+(pr
     <div v-if="unavailable&&!manual&&!executing&&!review" class="navEmpty"><slot name="empty"/></div>
     <div v-show="!manual&&!executing&&!review&&!unavailable" class="navSetup">
       <div class="taskModes" role="group" aria-label="导航任务类型">
-        <button :id="grid?'single':'singleMode'" :disabled="locked" :aria-pressed="!patrol" @click="emit('mode',false)">单点导航</button>
-        <button :id="grid?'patrol':'patrolMode'" :disabled="locked" :aria-pressed="patrol" @click="emit('mode',true)">多点巡检</button>
+        <button :id="onboard?'single':'singleMode'" :disabled="locked" :aria-pressed="!patrol" @click="emit('mode',false)">单点导航</button>
+        <button :id="onboard?'patrol':'patrolMode'" :disabled="locked" :aria-pressed="patrol" @click="emit('mode',true)">多点巡检</button>
       </div>
       <div v-if="key" class="navSaved">
         <div v-if="patrol" class="navField">
@@ -208,7 +208,8 @@ const manage=()=>bench.open(bench.links.replay.replace('#library','#patrol/'+(pr
       <slot name="editor"/>
       <div v-if="patrol" class="navField navCycles">
         <label for="patrolLoops">巡检圈数</label>
-        <select id="patrolLoops" :disabled="locked" v-model.number="loops">
+        <input v-if="onboard" id="patrolLoops" type="number" min="1" step="1" :disabled="locked" v-model.number="loops">
+        <select v-else id="patrolLoops" :disabled="locked" v-model.number="loops">
           <option v-for="n in maxLoops" :key="n" :value="n">{{n}} 圈</option>
         </select>
         <button v-if="key" id="nameRoute" :disabled="locked||!valid" :aria-expanded="form==='route'" @click="edit('route')">保存路线</button>
