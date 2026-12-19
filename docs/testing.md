@@ -42,6 +42,8 @@ python script/setup_as2.py sim
 | 存储与采集 | 原始字节、备份校验、越界清理、录制中断恢复 |
 | 仿真与地图 | 坐标变换、地面识别、足端轮廓、遮挡与未知区、机械臂停止 |
 
+Piper 搬运测试使用实际墙钟测量 [QP 求解周期](../web/simulation/whole_body.py)。出现“QP 控制周期超时”时保留首轮结果，停止并行负载后用 `.venv-sim/Scripts/python.exe -B -m unittest tests.sim.test_whole_body` 同时复核搬运和超时保护，再跑整套。单次复测通过无法证明实时性稳定。
+
 离线通过只覆盖相应的模拟或录制输入。设备部署、现场定位与实机运动需要分别验证。长测、专项性能对照与历史输入保存在独立研究资料中。
 
 ## 离线地图工具
