@@ -1,6 +1,6 @@
 <script setup>
 import {ref, computed, reactive, onMounted, onUnmounted, useTemplateRef, inject} from 'vue'
-import {useDiagnosticRtc, useRtc} from '../stores/rtc'
+import {useDiagnosticRtc, useRtc} from '../communication/rtc'
 import {SvgIcon} from '../workspace.js'
 import DeviceLayout from '../components/DeviceLayout.vue'
 

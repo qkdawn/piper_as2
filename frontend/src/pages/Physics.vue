@@ -1,6 +1,6 @@
 <script setup>
-import SimulationRecorder from '../components/SimulationRecorder.vue'
-import SimulationTabs from '../components/SimulationTabs.vue'
+import SimulationRecorder from '../simulation/SimulationRecorder.vue'
+import SimulationTabs from '../simulation/SimulationTabs.vue'
 import {computed, shallowRef, ref, watch, onMounted, onBeforeUnmount, useTemplateRef} from 'vue'
 import JointTable from '../components/JointTable.vue'
 import {SvgIcon} from '../workspace.js'

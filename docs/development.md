@@ -6,18 +6,18 @@
 
 | 功能 | 页面与服务入口 | 关键实现 |
 | --- | --- | --- |
-| ① 遥操作与反馈 | [驾驶页](../frontend/src/pages/Drive.vue) → [输入绑定](../frontend/src/composables/useControls.js) → [控制接口](../web/control_api.py) → [实时会话](../web/as2_live.py) | [WebRTC 通信](../web/as2_webrtc/) · [姿态反馈](../web/as2_motion.py) · [手动避障](../web/manual_cbf.py) |
-| ② 雷达与机体过滤 | [点云页](../frontend/src/pages/PointCloud.vue) · [离线光心校正](../web/sensors/jt128.py) | [JT128 数据包](../onboard/nav_jt128.py) · [感知与固定掩码](../onboard/nav_perception.py) · [动态过滤实验](../onboard/nav_self_filter.py) |
-| ③ 建图与定位 | [建图页](../frontend/src/sensors/Mapping.vue) → [建图任务](../web/sensors/map_jobs.py) · [本地建图](../web/sensors/mapping.py) | [uSLAM 建图接口](../onboard/slam.py) · [FAST-LIO 配置](../onboard/fastlio.yaml) · [点云地图定位](../onboard/nav_localization.py) |
+| ① 遥操作与反馈 | [驾驶页](../frontend/src/control/Drive.vue) → [输入绑定](../frontend/src/control/useControls.js) → [控制接口](../web/control_api.py) → [实时会话](../web/as2_live.py) | [WebRTC 通信](../web/as2_webrtc/) · [姿态反馈](../web/as2_motion.py) · [手动避障](../web/manual_cbf.py) |
+| ② 雷达与机体过滤 | [点云页](../frontend/src/perception/PointCloud.vue) · [离线光心校正](../web/sensors/jt128.py) | [JT128 数据包](../onboard/nav_jt128.py) · [感知与固定掩码](../onboard/nav_perception.py) · [动态过滤实验](../onboard/nav_self_filter.py) |
+| ③ 建图与定位 | [建图页](../frontend/src/mapping/Mapping.vue) → [建图任务](../web/sensors/map_jobs.py) · [本地建图](../web/sensors/mapping.py) | [uSLAM 建图接口](../onboard/slam.py) · [FAST-LIO 配置](../onboard/fastlio.yaml) · [点云地图定位](../onboard/nav_localization.py) |
 | ④ 自主导航与巡检 | [机载巡检页](../frontend/src/components/LiveNavigation.vue) → [会话协议](../web/navigation_live.py) | [站点与任务进度](../onboard/navigation.py) · [启动导航栈](../onboard/nav_stack.py) · [规划、控制和防碰撞配置](../onboard/navigation.yaml) · [运动请求](../onboard/nav_drive.py) |
-| ⑤ 录包、回放与资源 | [数据页](../frontend/src/pages/Data.vue) · [传感器服务入口](../script/as2-sensors.py) · [录包](../web/sensors/record.py) · [回放](../web/sensors/replay.py) | [机载回传](../web/sensors/onboard_capture.py) · [资源目录](../web/sensors/assets.py) · [存储位置](../web/resource_store.py) |
-| ⑥ 机器狗仿真 | [导航页](../frontend/src/pages/Navigation.vue) → [仿真接口](../web/navigation.py) → [会话与进程](../web/lab/mission.py) | [ROS 任务执行](../ros2_ws/src/as2_localization/as2_localization/mission.py) · [四足步态](../web/simulation/locomotion.py) · [AS2 物理模型](../web/simulation/assets.py) |
+| ⑤ 录包、回放与资源 | [数据页](../frontend/src/data/Data.vue) · [传感器服务入口](../script/as2-sensors.py) · [录包](../web/sensors/record.py) · [回放](../web/sensors/replay.py) | [机载回传](../web/sensors/onboard_capture.py) · [资源目录](../web/sensors/assets.py) · [存储位置](../web/resource_store.py) |
+| ⑥ 机器狗仿真 | [导航页](../frontend/src/simulation/Navigation.vue) → [仿真接口](../web/navigation.py) → [会话与进程](../web/lab/mission.py) | [ROS 任务执行](../ros2_ws/src/as2_localization/as2_localization/mission.py) · [四足步态](../web/simulation/locomotion.py) · [AS2 物理模型](../web/simulation/assets.py) |
 
 ### 三处都能选点，改哪一处
 
 - **机载导航**改站点顺序看 `onboard/navigation.py`。改路径规划看 `navigation.yaml` 的 `planner_server`（Smac Lattice），跟踪看 `controller_server`（MPPI），碰撞监控看 `collision_monitor`。机载独立发布依赖[打包清单](../script/deploy-navigation.py)。
-- **浏览器栅格规划**从 [Walk.vue](../frontend/src/pages/Walk.vue) 进入，用 [planner.js](../frontend/src/services/planner.js) 规划、[patrol.js](../frontend/src/services/patrol.js) 编排巡检。
-- **ROS 仿真导航**从 `Navigation.vue` 进入。编辑看 [useSimulationDraft](../frontend/src/composables/useSimulationDraft.js)，历史回放看 [useSimulationPlayback](../frontend/src/composables/useSimulationPlayback.js)。网页会话和 ROS 执行器各有一个 `mission.py`。
+- **浏览器栅格规划**从 [Walk.vue](../frontend/src/navigation/Walk.vue) 进入，用 [planner.js](../frontend/src/navigation/planner.js) 规划、[patrol.js](../frontend/src/navigation/patrol.js) 编排巡检。
+- **ROS 仿真导航**从 `Navigation.vue` 进入。编辑看 [useSimulationDraft](../frontend/src/simulation/useSimulationDraft.js)，历史回放看 [useSimulationPlayback](../frontend/src/simulation/useSimulationPlayback.js)。网页会话和 ROS 执行器各有一个 `mission.py`。
 
 ### 机械臂代码边界
 
@@ -37,7 +37,7 @@
 
 | 要改的行为 | 修改位置与验证边界 |
 | --- | --- |
-| 选点、朝向、循环和恢复 | [草稿](../frontend/src/composables/useSimulationDraft.js)保存编辑值，按场景重置。点位 ID 留给编辑器，提交时传数值位姿。执行器可能已为自由朝向求解角度，恢复时按 `auto_yaw` 还原。见 [草稿测试](../tests/simulation-draft.test.mjs)。 |
+| 选点、朝向、循环和恢复 | [草稿](../frontend/src/simulation/useSimulationDraft.js)保存编辑值，按场景重置。点位 ID 留给编辑器，提交时传数值位姿。执行器可能已为自由朝向求解角度，恢复时按 `auto_yaw` 还原。见 [草稿测试](../tests/simulation-draft.test.mjs)。 |
 | 仿真地图和路线 | [会话](../web/lab/mission.py)在锁内校验实例与版本，`manage` 编辑资源，切图仍由 `change_map` 协调进程。[SceneMap](../web/lab/map_archive.py)读取版本和预览、编辑路线。地图保存检查去空白后的名称，改名检查原输入的可打印性。见 [资源测试](../tests/test_sim_resources.py)。 |
 | 定位到到站 | [地图标识与栅格编码](../ros2_ws/src/as2_localization/as2_localization/lio_map.py) → [配准](../ros2_ws/src/as2_localization/as2_localization/lio_bridge.py) → [任务执行](../ros2_ws/src/as2_localization/as2_localization/mission.py) → [站点判定测试](../tests/sim/test_navigation_stations.py)。评测从 [nav_bench.py](../ros2_ws/nav_bench.py) 启动，按地图、场景、配置摘要和提交版本对齐结果。 |
 | 录包回放、建图与归档 | [分片与完整性](../web/sensors/bags.py)供本地导入和机载回传复用。[回放](../web/sensors/replay.py)和建图各自消费录包。只选录包时跳过地图，全库才关联地图来源。[Library](../web/sensors/assets.py)管占用、取消和清理，[归档格式](../web/sensors/resource_archive.py)管暂存校验与导出。见 [往返测试](../tests/test_resource_library.py)。 |
@@ -68,7 +68,7 @@
 
 ### 3. 局域网 WebRTC 连接 · 3 个独占文件
 
-- 浏览器走 `frontend/src/stores/rtc.js` 的 ICE 候选收集逻辑。命令行走 `script/as2-smoke.py` → `web/as2_webrtc/local_peer.py`。两条路径单独核对。命令行脚本会连接设备，本轮不执行。
+- 浏览器走 `frontend/src/communication/rtc.js` 的 ICE 候选收集逻辑。命令行走 `script/as2-smoke.py` → `web/as2_webrtc/local_peer.py`。两条路径单独核对。命令行脚本会连接设备，本轮不执行。
 - 收尾前用模拟事件分别验证选中网卡候选出现、提前断开和超时清理。现有 Python 协议测试不能证明浏览器多网卡表现。
 
 **第 2、3 组共用 1 个文件**。`docs/standalone-tools.md` 同时写了诊断通道和 Python 握手。整理提交时按段分开，避免回退一项时带走另一项的说明。

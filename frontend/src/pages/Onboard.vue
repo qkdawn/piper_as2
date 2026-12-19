@@ -1,9 +1,9 @@
 <script setup>
 import {inject, provide} from 'vue'
 import DeviceLayout from '../components/DeviceLayout.vue'
-import ControlPanel from '../components/ControlPanel.vue'
+import ControlPanel from '../control/ControlPanel.vue'
 import Camera from '../components/Camera.vue'
-import {useControls} from '../composables/useControls'
+import {useControls} from '../control/useControls'
 
 const {dashboard} = inject('config')
 const path = location.pathname

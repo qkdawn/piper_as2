@@ -1,7 +1,7 @@
 import {createApp, reactive} from 'vue'
 import {createPinia} from 'pinia'
-import {useRtc} from '../src/stores/rtc'
-import Drive from '../src/pages/Drive.vue'
+import {useRtc} from '../src/communication/rtc'
+import Drive from '../src/control/Drive.vue'
 import Onboard from '../src/pages/Onboard.vue'
 import Camera from '../src/components/Camera.vue'
 

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {readLocalMap as read} from '../frontend/src/services/localMap.js'
-import {previewFrame} from '../frontend/src/sensors/pcd.js'
+import {readLocalMap as read} from '../frontend/src/mapping/localMap.js'
+import {previewFrame} from '../frontend/src/perception/pcd.js'
 import {gridTransform} from '../frontend/src/sensors/surface.js'
 import {mapLayer} from '../frontend/src/renderers/scene.js'
 

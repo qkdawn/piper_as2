@@ -1,7 +1,7 @@
 <script setup>
 import {computed, inject} from 'vue'
 import {SvgIcon} from '../workspace'
-import SceneChoice from './SceneChoice.vue'
+import SceneChoice from '../simulation/SceneChoice.vue'
 
 const bench = inject('bench')
 const site = computed(()=>bench.page==='map' && bench.active==='map')

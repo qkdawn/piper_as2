@@ -19,18 +19,18 @@ async function start() {
     await import('./styles/as2.css')
     if (config.entry === 'diagnostics') await import('./styles/webrtc.css')
   } else {
-    const data = () => import('./pages/Data.vue')
+    const data = () => import('./data/Data.vue')
     const routes = config.entry === 'sensors' ? [{path:'/', name:'data', component:data}] : [
       {path:'/', name:'overview', component:() => import('./pages/Overview.vue')},
       {path:'/diagnostics', name:'diagnostics', component:() => import('./pages/Diagnostics.vue')},
-      {path:'/real', name:'driving', component:() => import('./pages/Drive.vue')},
+      {path:'/real', name:'driving', component:() => import('./control/Drive.vue')},
       {path:'/storage', redirect:'/sensors/?replay=latest#onboard'},
       // A bare alias of /simulation makes an exit from /lab to the operator
       // page a duplicate navigation. Canonicalize before installing the controls.
       {path:'/lab',redirect:to=>({name:'navigation',query:to.query,hash:to.hash||'#nav'})},
       {path:'/simulation', alias:'/before/arm-test/python', name:'navigation',
-        component:() => import('./pages/Navigation.vue')},
-      {path:'/pointcloud', name:'controls-page', component:() => import('./pages/PointCloud.vue')},
+        component:() => import('./simulation/Navigation.vue')},
+      {path:'/pointcloud', name:'controls-page', component:() => import('./perception/PointCloud.vue')},
       {path:'/sensors/', name:'data', component:data},
     ]
     const router = createRouter({history:createWebHistory(), routes})

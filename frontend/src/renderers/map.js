@@ -1,5 +1,5 @@
 import {onScopeDispose, watch} from 'vue'
-import {laserHit} from '../services/scenes.js'
+import {laserHit} from '../simulation/scenes.js'
 const PI=Math.PI
 const local=(p,[x,y])=>[p[0]+x*Math.cos(p[2])-y*Math.sin(p[2]),p[1]+y*Math.cos(p[2])+x*Math.sin(p[2])]
 const cache=new Map()

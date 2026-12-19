@@ -1,5 +1,5 @@
 import {createApp} from 'vue'
-import Walk from './pages/Walk.vue'
+import Walk from './navigation/Walk.vue'
 
 async function load(){
   const grid=JSON.parse(document.getElementById('grid').textContent)

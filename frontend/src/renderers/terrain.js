@@ -1,6 +1,6 @@
 import {sceneResources} from './resources.js'
 import * as T from 'three'
-import {elevations} from '../services/scenes.js'
+import {elevations} from '../simulation/scenes.js'
 
 async function read(url,signal){
   const response=await fetch(url,{signal,cache:'no-cache'})

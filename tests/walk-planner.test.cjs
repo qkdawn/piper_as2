@@ -1,7 +1,7 @@
 const assert=require("node:assert/strict");
 const test=require("node:test");
 const fs=require("node:fs");
-const W=require("../frontend/src/services/planner.js");
+const W=require("../frontend/src/navigation/planner.js");
 const grid=()=>({width:41,height:41,origin:[-1.025,-1.025],resolution:.05,pixels:Array(41*41).fill(254)});
 const center=20*41+20;
 

@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {nextTick} from '../frontend/node_modules/vue/index.mjs'
-import {useSimulationDraft,fromPlace} from '../frontend/src/composables/useSimulationDraft.js'
-import {arena,sceneTargets} from '../frontend/src/services/scenes.js'
+import {useSimulationDraft,fromPlace} from '../frontend/src/simulation/useSimulationDraft.js'
+import {arena,sceneTargets} from '../frontend/src/simulation/scenes.js'
 
 const defaults=sceneTargets(arena)
 
