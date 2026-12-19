@@ -89,10 +89,11 @@ class DiagnosticsTests(unittest.TestCase):
 
 class Transport:
     free_heading = True
-    def __init__(self): self.started, self.cancelled = [], []
+    def __init__(self): self.started, self.cancelled, self.path = [], [], []
     def pose(self): return [0., 0., .4]
     def ready(self): return True
     def start(self, goal, accepted, finished, feedback):
+        self.path = []
         self.started.append((goal, finished))
         accepted(len(self.started))
     def cancel(self, handle, callback):
@@ -116,10 +117,10 @@ class PatrolTests(unittest.TestCase):
         request = self.start()
         self.p.command('as2nav/'+json.dumps(request))
         self.assertEqual(len(self.transport.started), 1)
-        self.transport.started[0][1](4, 0, '')
+        self.transport.started[0][1]('')
         self.assertEqual(self.transport.started[1][0], [3, 4, 0.])
-        self.transport.started[1][1](4, 0, '')
-        self.assertEqual((self.p.index, self.p.phase), (2, 'arrived'))
+        self.transport.started[1][1]('')
+        self.assertEqual((self.p.snapshot()['completed'], self.p.phase), (2, 'arrived'))
         self.command('return', mapId=self.map)
         self.assertEqual(self.transport.started[-1][0], [0., 0., .4])
 
@@ -128,14 +129,14 @@ class PatrolTests(unittest.TestCase):
         expected = [[1,2,None],[3,4,0.],[1,2,None],[3,4,0.],[0.,0.,.4]]
         for index, point in enumerate(expected):
             self.assertEqual(self.transport.started[index][0], point)
-            self.transport.started[index][1](4,0,'')
-        self.assertEqual((self.p.index,self.p.phase),(5,'arrived'))
+            self.transport.started[index][1]('')
+        self.assertEqual((self.p.snapshot()['completed'],self.p.phase),(5,'arrived'))
 
     def test_invalid_later_station_leaves_paused_route_resumable(self):
         self.start()
-        self.transport.started[0][1](4, 0, '')
+        self.transport.started[0][1]('')
         self.command('pause')
-        self.transport.started[1][1](5, 0, '')
+        self.transport.started[1][1]('cancelled')
         previous = self.p.snapshot()
         for point in ([1, 2], [False, 2, None], [1, 2, float('inf')]):
             self.command('start', mapId=self.map, waypoints=[[9, 9, 0], point], loops=3)
@@ -164,7 +165,7 @@ class PatrolTests(unittest.TestCase):
 
     def test_finished_task_cannot_resume_or_return_on_another_map(self):
         self.command('start', mapId=self.map, waypoints=[[1,2,0]])
-        self.transport.started[0][1](4, 0, '')
+        self.transport.started[0][1]('')
         self.command('pause')
         self.command('resume')
         self.assertEqual(self.p.phase, 'arrived')
@@ -181,14 +182,14 @@ class PatrolTests(unittest.TestCase):
         module.Patrol.__init__(nav, self.transport, self.messages.append, lambda: self.map)
         nav.maps = NS(command=lambda data: None)
         nav.task_map, nav.home = self.map, [1, 2, 0]
-        nav.phase, nav.waypoints = 'paused', [[3, 4, 0]]
+        nav.phase, nav.route = 'paused', module.Route([[3, 4, 0]])
         nav.dispatch(dict(op='map_commit', mapId=self.map))
         self.assertEqual(nav.phase, 'paused')
         self.assertEqual(nav.home, [1, 2, 0])
         nav.dispatch(dict(op='map_commit', mapId='map-b'))
         self.assertEqual(nav.phase, 'idle')
         self.assertIsNone(nav.home)
-        self.assertFalse(nav.waypoints)
+        self.assertFalse(nav.route.points)
 
     def test_path_is_scoped_to_current_goal_and_map(self):
         self.start()
@@ -197,10 +198,10 @@ class PatrolTests(unittest.TestCase):
         self.map = 'map-b'
         self.assertFalse(self.p.snapshot()['path'])
         self.map = 'map-a'
-        self.transport.started[0][1](4, 0, '')
+        self.transport.started[0][1]('')
         self.assertFalse(self.p.snapshot()['path'])
         self.transport.path = [[3, 4]]
-        self.transport.started[1][1](6, 1, 'failed')
+        self.transport.started[1][1]('failed')
         self.assertFalse(self.p.snapshot()['path'])
         self.transport.pose = lambda: None
         self.command('resume')
@@ -234,19 +235,19 @@ class PatrolTests(unittest.TestCase):
         self.command('resume')
         self.assertEqual(len(self.transport.started), 1)
         self.assertTrue(self.p.pending)
-        self.transport.started[0][1](5, 0, '')
+        self.transport.started[0][1]('cancelled')
         self.command('resume')
         self.assertEqual(len(self.transport.started), 2)
         self.assertEqual(self.transport.started[-1][0], [1, 2, None])
     def test_failure_map_change_and_stop_do_not_advance(self):
         self.start()
-        self.transport.started[0][1](6, 305, 'Start occupied')
-        self.assertEqual((self.p.phase, self.p.index), ('failed', 0))
+        self.transport.started[0][1]('Start occupied')
+        self.assertEqual((self.p.phase, self.p.snapshot()['completed']), ('failed', 0))
         self.map = 'map-b'
         self.command('resume')
         self.assertEqual(len(self.transport.started), 1)
         self.command('stop')
-        self.assertEqual(self.p.waypoints, [])
+        self.assertEqual(self.p.snapshot()['waypoints'], [])
     def test_wrong_map_epoch_unavailable_or_free_heading_rejected(self):
         self.command('start', mapId='different', waypoints=[[1, 2, 0]])
         self.assertEqual(len(self.transport.started), 0)
@@ -268,6 +269,72 @@ class PatrolTests(unittest.TestCase):
         self.p.command('as2nav/'+json.dumps(dict(op='status')))
         self.assertEqual(self.p.phase, 'idle')
 
+    def test_localization_loss_between_stations_stops_drive_once(self):
+        events = []
+        self.p.drive = lambda cmd: events.append(cmd['op'])
+        self.start()
+        self.transport.pose = lambda: None
+        self.transport.started[0][1]('')
+        self.assertEqual(self.p.phase, 'failed')
+        self.assertEqual(self.p.snapshot()['completed'], 1)
+        self.command('resume')
+        self.assertEqual(events, ['enable', 'stop'])
+        self.assertEqual(len(self.transport.started), 1)
+
+    def test_stop_during_pause_does_not_cancel_twice_or_forget_home(self):
+        self.start()
+        self.command('pause')
+        self.command('stop')
+        self.assertEqual(self.transport.cancelled, [1])
+        self.assertTrue(self.p.pending)
+        self.transport.started[0][1]('cancelled')
+        self.assertEqual(self.p.snapshot()['waypoints'], [])
+        self.command('return', mapId=self.map)
+        self.assertEqual(self.transport.started[-1][0], [0., 0., .4])
+
+    def test_old_cancel_response_cannot_fail_resumed_goal(self):
+        replies = []
+        self.transport.cancel = lambda handle, reply: replies.append(reply)
+        self.start()
+        self.command('pause')
+        self.transport.started[0][1]('cancelled')
+        self.command('resume')
+        replies[0](False)
+        state = self.p.snapshot()
+        self.assertEqual((state['phase'], state['error'], state['completed']), ('running', '', 0))
+        self.assertFalse(state['cancelling'])
+
+    def test_only_current_station_can_update_feedback_or_advance(self):
+        callbacks = []
+        def start(point, accepted, finished, feedback):
+            callbacks.append((finished, feedback))
+            accepted(object())
+        self.transport.start = start
+        self.start()
+        done, old_feedback = callbacks[0]
+        done('')
+        callbacks[1][1]({'distanceRemaining': 3})
+        old_feedback({'distanceRemaining': 99})
+        done('')
+        state = self.p.snapshot()
+        self.assertEqual((state['phase'], state['completed']), ('running', 1))
+        self.assertEqual(state['feedback'], {'distanceRemaining': 3})
+        callbacks[1][0]('')
+        self.assertEqual(self.p.phase, 'arrived')
+
+    def test_cancel_refusal_keeps_goal_owned_until_terminal_result(self):
+        self.transport.cancel = lambda handle, reply: reply(False)
+        self.start()
+        self.command('pause')
+        self.assertEqual(self.p.phase, 'failed')
+        self.assertTrue(self.p.snapshot()['cancelling'])
+        self.command('resume')
+        self.assertEqual(len(self.transport.started), 1)
+        self.transport.started[0][1]('')
+        self.command('resume')
+        self.assertEqual(self.transport.started[-1][0], [1, 2, None])
+        self.assertEqual(len(self.transport.started), 2)
+
     def test_delayed_goal_acceptance_cannot_override_stop(self):
         callbacks=[]
         self.transport.start=lambda goal, accepted, finished, feedback:callbacks.append((accepted,finished))
@@ -275,7 +342,7 @@ class PatrolTests(unittest.TestCase):
         self.command('stop')
         callbacks[0][0](1)
         self.assertEqual(self.transport.cancelled, [1])
-        callbacks[0][1](5,0,'')
+        callbacks[0][1]('cancelled')
         self.assertEqual(self.p.phase, 'stopped')
         self.assertFalse(self.p.pending)
 
@@ -292,7 +359,7 @@ class PatrolTests(unittest.TestCase):
         self.assertEqual(self.transport.cancelled, [1])
         self.start()
         self.assertEqual(len(callbacks), 1)
-        callbacks[0][1](5, 0, '')
+        callbacks[0][1]('cancelled')
         self.start()
         self.assertEqual(len(callbacks), 2)
         callbacks[1][0](2)
@@ -310,6 +377,49 @@ class PatrolTests(unittest.TestCase):
         self.assertFalse(self.p.pending)
         self.command('resume')
         self.assertEqual(len(callbacks), 2)
+
+
+class RosTransportTests(unittest.TestCase):
+    def setUp(self):
+        self.transport = module.RosTransport.__new__(module.RosTransport)
+        self.transport.node = Mock()
+        self.transport.action = Mock()
+        self.transport.client = Mock()
+        self.transport.free_heading = 'free.xml'
+        self.accepted, self.finished = Mock(), Mock()
+
+    def start(self, yaw=0.):
+        self.transport.start([1, 2, yaw], self.accepted, self.finished, Mock())
+
+    def test_free_heading_without_localization_cannot_send(self):
+        self.transport.pose = lambda: None
+        self.start(None)
+        self.accepted.assert_called_once_with(None)
+        self.transport.client.send_goal_async.assert_not_called()
+
+    def test_nav2_status_and_action_error_are_both_required(self):
+        for status, code, message, expected in (
+                (4, 0, '', ''), (4, 305, 'occupied', 'occupied'),
+                (6, 0, '', 'Nav2 状态 6，错误 0')):
+            future = Mock()
+            future.result.return_value = NS(status=status, result=NS(error_code=code, error_msg=message))
+            self.assertEqual(self.transport.result_error(future), expected)
+        future.result.side_effect = RuntimeError('result unavailable')
+        self.assertEqual(self.transport.result_error(future), 'result unavailable')
+
+    def test_result_callback_exception_is_not_a_second_nav2_result(self):
+        self.start()
+        response = self.transport.client.send_goal_async.return_value
+        handle = response.result.return_value
+        handle.accepted = True
+        response.add_done_callback.call_args.args[0](response)
+        self.accepted.assert_called_once_with(handle)
+        result = handle.get_result_async.return_value
+        result.result.return_value = NS(status=4, result=NS())
+        self.finished.side_effect = RuntimeError('report failed')
+        with self.assertRaisesRegex(RuntimeError, 'report failed'):
+            result.add_done_callback.call_args.args[0](result)
+        self.finished.assert_called_once_with('')
 
 
 class Gate(unittest.TestCase):

@@ -22,7 +22,7 @@
 | 请求前缀 | 工作台请求方 | 机载处理方与状态 |
 | --- | --- | --- |
 | `as2map/` | [地图会话](../web/mapping/as2_slam.py) | [slam.py](../onboard/mapping/slam.py) 管录制、回放作业和地图分块 |
-| `as2nav/` | [巡检会话](../web/navigation/navigation_live.py) | [Patrol](../onboard/navigation/navigation.py) 管站点、进度和动作句柄 |
+| `as2nav/` | [巡检会话](../web/navigation/navigation_live.py) | [机载导航](../onboard/navigation/navigation.py) 中 `Route` 管站点和圈数，`Patrol` 管任务与运动授权，`RosTransport` 管 Nav2 回调 |
 | `as2inspect/` | 同一巡检会话的只读查询 | 本机草稿 `onboard/navigation/inspect_nav.py` 返回诊断信息 |
 | `as2cbf/` | [手动避障](../web/control/manual_cbf.py) | [cbf_preview.py](../onboard/control/cbf_preview.py) 只读返回扫描或预览 |
 
@@ -36,7 +36,7 @@
 
 ### 三处都能选点，改哪一处
 
-- **机载导航**从 [livePatrol.js](../frontend/src/navigation/livePatrol.js) 组装任务，朝向从度转弧度，留空表示自由朝向。机载 [Patrol.replace_route](../onboard/navigation/navigation.py) 校验整条路线后接管任务，圈数要求为正整数。改路径规划看 `navigation.yaml` 的 `planner_server`（Smac Lattice），跟踪看 `controller_server`（MPPI），碰撞监控看 `collision_monitor`。机载独立发布依赖[打包清单](../script/deploy-navigation.py)。
+- **机载导航**从 [livePatrol.js](../frontend/src/navigation/livePatrol.js) 组装任务，朝向从度转弧度，留空表示自由朝向。机载 [Patrol.replace_route](../onboard/navigation/navigation.py) 校验整条路线后接管任务，圈数要求为正整数。暂停后要等旧目标被拒绝或返回终态才能继续。恢复到同一站也会发起新请求，旧回调不能推进进度。改路径规划看 `navigation.yaml` 的 `planner_server`（Smac Lattice），跟踪看 `controller_server`（MPPI），碰撞监控看 `collision_monitor`。机载独立发布依赖[打包清单](../script/deploy-navigation.py)。
 - **浏览器栅格规划**在 [Walk.vue](../frontend/src/navigation/Walk.vue) 编辑草稿、播放和接管。选点投影、图层和快照看 [useWalkCanvas.js](../frontend/src/navigation/useWalkCanvas.js)，站点校验与分段规划看 [patrol.js](../frontend/src/navigation/patrol.js)，路径搜索看 [planner.js](../frontend/src/navigation/planner.js)，预演轨迹与结果看 [gridRun](../frontend/src/navigation/missionHistory.js)。[路线编辑器](../frontend/src/navigation/NavigationPanel.vue) 与[巡检资源库](../web/navigation/patrol_store.py) 按地图类型、编号、版本和坐标系匹配，改名不影响引用。保存路线最多 16 站、8 圈。
 - **ROS 仿真导航**从 `Navigation.vue` 进入。编辑看 [useSimulationDraft](../frontend/src/simulation/useSimulationDraft.js)，历史回放看 [useSimulationPlayback](../frontend/src/simulation/useSimulationPlayback.js)。网页会话和 ROS 执行器各有一个 `mission.py`。工作台启动入口不变。原先直接执行 `web/navigation.py` 的独立仿真工具，改在 `web/` 下用主站解释器运行 `python -m simulation.navigation`。
 

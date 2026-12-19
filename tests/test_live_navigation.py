@@ -24,12 +24,13 @@ class Transport:
     def pose(self): return [.2, .3, .4]
     def ready(self): return True
     def start(self, pose, accepted, finished, feedback):
+        self.path = []
         self.goals.append(pose)
         self.finish = finished
         accepted(object())
     def cancel(self, handle, callback):
         callback(True)
-        self.finish(5, 0, "")
+        self.finish('cancelled')
 
 
 class Connection:
@@ -73,11 +74,11 @@ class Roundtrip(unittest.TestCase):
         self.assertEqual(transport.goals[-1], [1., 2., None])
         self.assertEqual(client.action({"op":"pause"})["phase"], "paused")
         self.assertEqual(client.action({"op":"resume"})["phase"], "running")
-        transport.finish(4, 0, "")
+        transport.finish('')
         self.assertEqual(transport.goals[-1], [3.,4.,0.])
-        transport.finish(4, 0, "")
+        transport.finish('')
         self.assertEqual(transport.goals[-1], [.2,.3,.4])
-        transport.finish(4, 0, "")
+        transport.finish('')
         self.assertEqual(client.snapshot()["completed"], 3)
         self.assertEqual(client.snapshot()["phase"], "arrived")
         self.assertEqual(client.action({"op":"stop"})["phase"], "stopped")
@@ -113,7 +114,7 @@ class HttpNavigation(LoopbackCase):
             waypoints=[[1.,2.,None],[3.,4.,0.]],loops=2))
         self.assertEqual(len(reply['waypoints']),2)
         self.assertEqual(reply['total'],4)
-        for _ in range(4): transport.finish(4,0,'')
+        for _ in range(4): transport.finish('')
         self.assertEqual(transport.goals,[[1.,2.,None],[3.,4.,0.],[1.,2.,None],[3.,4.,0.]])
         self.assertEqual(client.snapshot()['completed'],4)
         for count in (0,-1,True,1.5):

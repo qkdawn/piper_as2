@@ -1,7 +1,7 @@
 """Nav2 action adapter over the existing AS2 uSLAM string channel.
 
-This adapter does not start navigation, publish velocity or load a map. The
-onboard launch owns sensors, localization, Nav2 configuration and map identity.
+Patrol owns the task and drive authorization. RosTransport owns Nav2 messages;
+MapRuntime owns the active map and navigation stack.
 """
 import json
 import math
@@ -28,6 +28,33 @@ def checked_waypoints(points, free_heading):
     return [list(p) for p in points]
 
 
+class Route:
+    """One copy of the stations, plus at most one final trip home."""
+    def __init__(self, points=None, loops=1, return_to=None):
+        self.points = points or []
+        self.loops = loops
+        self.return_to = return_to
+        self.completed = 0
+
+    @property
+    def total(self):
+        return len(self.points) * self.loops + int(self.return_to is not None)
+
+    @property
+    def target(self):
+        if self.completed >= self.total:
+            return None
+        if self.return_to is not None and self.completed == self.total - 1:
+            return self.return_to
+        return self.points[self.completed % len(self.points)]
+
+    def snapshot(self):
+        returning = self.return_to is not None
+        points = [*self.points, self.return_to] if returning else self.points
+        return dict(waypoints=points, completed=self.completed, total=self.total,
+                    loops=self.loops, returnHome=returning)
+
+
 class Patrol:
     """Sequential user stations using an injected native action transport."""
     def __init__(self, transport, send, map_id, drive=None):
@@ -37,16 +64,14 @@ class Patrol:
         self.phase, self.error = 'idle', ''
         self.home = None
         self.clear_route()
-        self.handle, self.pending = None, False
+        self.goal_token = self.handle = None
         self.ack = None
         self.task_map = None
         self.seen = deque(maxlen=64)
-        self.feedback = {}
 
     def clear_route(self):
-        self.waypoints, self.index = [], 0
-        self.loops, self.return_home = 1, False
-        self.transport.path = []
+        self.route = Route()
+        self.feedback = {}
 
     def gate(self, op):
         if self.drive and self.drive_task:
@@ -57,24 +82,21 @@ class Patrol:
         return self.phase in ('running', 'starting')
 
     @property
-    def total(self):
-        return len(self.waypoints) * self.loops + int(self.return_home)
+    def pending(self):
+        # An interrupted goal is still ours until rejection or a terminal result.
+        return self.goal_token is not None and not self.active
 
     def snapshot(self):
         pose, current = self.transport.pose(), self.map_id()
         same_map = bool(current and current == self.task_map)
-        route = self.waypoints if same_map else []
-        if same_map and self.return_home:
-            route = [*route, self.home]
+        route = self.route if same_map else Route()
         return dict(epoch=self.epoch, ack=self.ack, phase=self.phase, error=self.error,
                     available=bool(current and pose is not None and self.transport.ready()),
                     mapId=current, frame='map', pose=pose, home=self.home if same_map else None,
-                    waypoints=route, completed=self.index if route else 0,
-                    total=self.total if route else 0, loops=self.loops if route else 1,
-                    returnHome=bool(route and self.return_home),
-                    feedback=self.feedback if route else {},
+                    feedback=self.feedback if route.points else {},
                     path=self.transport.path if same_map and self.phase == 'running' else [],
-                    cancelling=self.pending, freeHeading=bool(self.transport.free_heading))
+                    cancelling=self.pending, freeHeading=bool(self.transport.free_heading),
+                    **route.snapshot())
 
     def report(self):
         self.send('AS2NAV '+json.dumps(self.snapshot(), allow_nan=False))
@@ -111,20 +133,19 @@ class Patrol:
         if op in ('pause', 'stop'):
             if op == 'pause' and not self.active:
                 raise ValueError('当前没有可暂停的任务')
+            # Stop can supersede pause while the same cancel request is in flight.
+            cancel = self.handle is not None and self.phase in ('running', 'failed')
             self.gate(op)
-            # A send_goal response can still be in flight without a handle.
-            # Retain ownership until rejection or the cancelled goal's result.
-            if self.phase == 'starting': self.pending = True
             self.phase = 'paused' if op == 'pause' else 'stopped'
-            if op == 'stop': self.clear_route()
-            if self.handle is not None:
-                self.pending = True
-                self.transport.cancel(self.handle, self.cancelled)
+            if op == 'stop':
+                self.clear_route()
+            if cancel:
+                self.cancel_goal()
             return
         if self.pending or self.phase == 'starting':
             raise ValueError('正在处理导航请求，请等待确认')
         if op == 'resume':
-            if self.phase not in ('paused', 'failed') or self.index >= self.total:
+            if self.phase not in ('paused', 'failed') or self.route.target is None:
                 raise ValueError('没有可继续的任务')
         elif op in ('start', 'return'):
             self.replace_route(data)
@@ -152,63 +173,76 @@ class Patrol:
             raise ValueError('等待机载 Nav2 和地图定位就绪')
 
         self.drive_task = secrets.token_hex(16)
-        self.waypoints, self.index = points, 0
-        self.loops = loops
-        self.return_home = op == 'start' and data.get('returnPose') is not None
         self.task_map = current
         if op == 'start':
             self.home = list(pose)
+        return_to = self.home if op == 'start' and data.get('returnPose') is not None else None
+        self.route = Route(points, loops, return_to)
+
+    def for_goal(self, callback):
+        # A resume or a new station can reuse both drive_task and waypoint index.
+        # Even a late cancellation response must be scoped to the original request.
+        token = self.goal_token
+
+        def receive(*args):
+            if self.goal_token is token:
+                callback(*args)
+        return receive
 
     def issue(self):
+        self.feedback = {}
         current = self.map_id()
         if not current or current != self.task_map or not self.transport.ready() or self.transport.pose() is None:
-            self.phase, self.error = 'failed', '机载定位或导航服务不可用'
+            self.end_route('机载定位或导航服务不可用')
             return
-        self.phase, self.feedback = 'starting', {}
-        self.transport.path = []
-        if self.return_home and self.index == self.total - 1:
-            goal = self.home
-        else:
-            goal = self.waypoints[self.index % len(self.waypoints)]
-        self.transport.start(goal, self.accepted, self.finished, self.update_feedback)
+        self.phase = 'starting'
+        self.goal_token = object()
+        self.transport.start(self.route.target, self.for_goal(self.accepted),
+                             self.for_goal(self.finished), self.for_goal(self.update_feedback))
 
     def accepted(self, handle):
+        if self.handle is not None:
+            return
         self.handle = handle
         if handle is None:
-            self.pending = False
-            if self.phase not in ('paused', 'stopped'):
-                self.phase, self.error = 'failed', 'Nav2 拒绝任务'
-                self.gate('stop')
-        elif self.phase in ('paused', 'stopped'):
-            self.pending = True
-            self.transport.cancel(handle, self.cancelled)
+            self.goal_token = None
+            if self.active:
+                self.end_route('Nav2 拒绝任务')
+        elif self.pending:
+            self.cancel_goal()
         else:
             self.phase = 'running'
             self.gate('enable')
         self.report()
+
+    def cancel_goal(self):
+        self.transport.cancel(self.handle, self.for_goal(self.cancelled))
 
     def cancelled(self, accepted):
         if not accepted:
             self.phase, self.error = 'failed', 'Nav2 未确认取消，请检查机载状态'
         self.report()
 
-    def finished(self, status, code, message):
-        self.handle = None
-        if self.pending or self.phase in ('paused', 'stopped'):
-            self.pending = False
-            return self.report()
-        if status != 4 or code:
-            self.phase, self.error = 'failed', message or f'Nav2 状态 {status}，错误 {code}'
-        else:
-            self.index += 1
-            if self.index == self.total: self.phase = 'arrived'
-            else: self.issue()
-        if self.phase in ('arrived', 'failed'):
+    def end_route(self, error):
+        if self.active:
             self.gate('stop')
+        self.phase = 'failed' if error else 'arrived'
+        self.error = error
+
+    def finished(self, error):
+        self.goal_token = self.handle = None
+        if self.active:
+            if not error:
+                self.route.completed += 1
+            if error or self.route.target is None:
+                self.end_route(error)
+            else:
+                self.issue()
         self.report()
 
     def update_feedback(self, data):
-        self.feedback = data
+        if self.active:
+            self.feedback = data
 
     def close(self):
         self.dispatch({'op':'stop'})
@@ -274,10 +308,12 @@ class Navigation(Patrol):
                 self.home, self.task_map = None, None
                 self.clear_route()
                 self.phase = 'idle'
-        self.error = ''
 
 
 class RosTransport:
+    """Translate Nav2 responses into acceptance, feedback and a single terminal error string."""
+    SUCCEEDED = 4  # action_msgs/GoalStatus.STATUS_SUCCEEDED
+
     def __init__(self, node):
         from nav2_msgs.action import NavigateToPose
         from rclpy.action import ActionClient
@@ -313,7 +349,19 @@ class RosTransport:
             return
         self.path = [[p.pose.position.x, p.pose.position.y] for p in msg.poses] if msg.header.frame_id == 'map' else []
 
+    @classmethod
+    def result_error(cls, future):
+        try:
+            result = future.result()
+            code = getattr(result.result, 'error_code', 0)
+            if result.status == cls.SUCCEEDED and not code:
+                return ''
+            return getattr(result.result, 'error_msg', '') or f'Nav2 状态 {result.status}，错误 {code}'
+        except Exception as exc:
+            return str(exc) or 'Nav2 结果读取失败'
+
     def start(self, point, accepted, finished, feedback):
+        self.path = []
         request = self.action.Goal()
         request.pose.header.frame_id = 'map'
         request.pose.header.stamp = self.node.get_clock().now().to_msg()
@@ -324,34 +372,47 @@ class RosTransport:
         yaw = point[2]
         if yaw is None:
             request.behavior_tree = self.free_heading
-            yaw = self.pose()[2]
+            pose = self.pose()
+            if pose is None:
+                return accepted(None)
+            yaw = pose[2]
         p.orientation.z, p.orientation.w = math.sin(yaw/2), math.cos(yaw/2)
+
         def on_feedback(msg):
             f = msg.feedback
             feedback(dict(distanceRemaining=f.distance_remaining, recoveries=f.number_of_recoveries))
+
         def on_response(future):
-            try: handle = future.result()
+            try:
+                handle = future.result()
             except Exception as exc:
                 self.node.get_logger().error(f"Nav2 请求失败 — {exc}")
-                accepted(None)
-                return
+                return accepted(None)
             if not handle.accepted:
                 return accepted(None)
             accepted(handle)
-            def result(done):
-                try:
-                    r = done.result()
-                    finished(r.status, getattr(r.result, 'error_code', 0), getattr(r.result, 'error_msg', ''))
-                except Exception as exc:
-                    finished(0, -1, str(exc))
-            handle.get_result_async().add_done_callback(result)
-        self.client.send_goal_async(request, feedback_callback=on_feedback).add_done_callback(on_response)
+            handle.get_result_async().add_done_callback(lambda done: finished(self.result_error(done)))
+
+        try:
+            response = self.client.send_goal_async(request, feedback_callback=on_feedback)
+        except Exception as exc:
+            self.node.get_logger().error(f"Nav2 请求失败 — {exc}")
+            return accepted(None)
+        response.add_done_callback(on_response)
 
     def cancel(self, handle, callback):
         def done(future):
-            try: callback(bool(future.result().goals_canceling))
-            except Exception: callback(False)
-        handle.cancel_goal_async().add_done_callback(done)
+            try:
+                confirmed = bool(future.result().goals_canceling)
+            except Exception:
+                confirmed = False
+            callback(confirmed)
+
+        try:
+            cancellation = handle.cancel_goal_async()
+        except Exception:
+            return callback(False)
+        cancellation.add_done_callback(done)
 
 
 def serve():
