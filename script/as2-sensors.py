@@ -18,7 +18,7 @@ from typing_extensions import NotRequired, TypedDict
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
 from local_http import LocalServer, json_body
 from runtime_config import SENSOR_PORT, SENSOR_CACHE as CACHE
-from mapping.as2_slam import PCD, open_map
+from mapping.local_map import PCD, open_map
 from data.console import Center
 from mapping.map_jobs import Maps
 from data import activities

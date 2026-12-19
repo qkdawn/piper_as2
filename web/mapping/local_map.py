@@ -1,11 +1,17 @@
-"""Short-range 3-D registration of IMU-covered scans. No ROS graph or live input."""
+"""Map files, point cloud conversion and short-range registration. No live input."""
 from file_digest import sha256
 import os
+import re
 from functools import lru_cache
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 
 import numpy as np
+
+from . import grid_io
+
+PCD = re.compile(r"pcd-[0-9a-f]{64}")
+FILES = ("map.pgm", "map.yaml", "grid.json", "map.ply", "info.json", "poses.json", "registration.json")
 
 
 def encode_cloud(fields, fmt):
@@ -36,6 +42,73 @@ def cloud_file(folder):
     if len(paths) > 1 or any(p.is_symlink() or not p.is_file() for p in paths):
         raise ValueError("请选择一份本地点云")
     return paths[0] if paths else None
+
+
+def map_files(folder):
+    names = [name for name in ("grid.json", "info.json", "poses.json", "registration.json") if (folder/name).is_file()]
+    if any(p.suffix.lower() in (".yaml", ".yml") for p in folder.iterdir()):
+        names.extend(p.name for p in grid_io.grid_sources(folder))
+    cloud = cloud_file(folder)
+    if cloud:
+        names.append(cloud.name)
+    return names
+
+
+def catalog_map(folder, info, *, strict):
+    """The library requires readable originals. Mapping can list damaged layers."""
+    grid = {}
+    reason = info.get("planIssue")
+    needs_grid = info.get("hasGrid", True) if strict else not reason and info.get("hasGrid") is not False
+    if needs_grid:
+        try:
+            grid = grid_io.read_map(folder, preview=True, include_pixels=False, include_format=strict)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            if strict:
+                raise
+            reason = "导航栅格不可读"
+    try:
+        cloud = cloud_file(folder)
+    except (OSError, ValueError):
+        if strict:
+            raise
+        cloud = None
+    return grid, cloud, reason or grid_io.plan_reason(grid)
+
+
+def open_map(folder, key):
+    """Verify and rewind the same handle that will be streamed to the browser."""
+    if not PCD.fullmatch(key):
+        raise ValueError("无效的地图编号")
+    path = folder / (key + ".pcd")
+    if path.is_symlink():
+        raise ValueError("无效的地图文件")
+    stream = path.open("rb")
+    try:
+        if sha256(stream) != key[4:]:
+            raise ValueError("地图文件校验失败")
+        stream.seek(0)
+        return stream
+    except BaseException:
+        stream.close()
+        raise
+
+
+def standalone_clouds(folder, names, *, skip_errors=False):
+    """Content-addressed bridge files live outside the managed map directories."""
+    for path in folder.glob("*.pcd"):
+        key = path.stem
+        try:
+            if not PCD.fullmatch(key) or path.is_symlink() or not path.is_file():
+                continue
+            stat = path.stat()
+        except OSError:
+            if skip_errors:
+                continue
+            raise
+        alias = names.get(key, (None,))[0]
+        yield path, stat, alias, dict(id=key, mode="pcd", name=alias or "机载点云 " + key[4:12],
+                                      hasGrid=False, hasCloud=True, plannable=False,
+                                      planReason=grid_io.plan_reason(None))
 
 
 def read_cloud(path):

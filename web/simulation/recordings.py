@@ -7,7 +7,7 @@ import sqlite3
 import time
 import zlib
 
-from data.resource_store import SIM, child, dump, find, folders
+from data.resource_store import RESERVE, SIM, child, dump, find, folders
 
 
 def valid_frame(f):
@@ -156,7 +156,7 @@ def write_frames(payload):
         folder.mkdir()
     else:
         folder = find("simulations", key)
-    if shutil.disk_usage(folder).free < 1024**3 and frames:
+    if shutil.disk_usage(folder).free < RESERVE and frames:
         raise ValueError("存储空间不足")
     info = dict(id=key, created=int(time.time()*1000), mode=mode,
                 full=bool(payload.get("full")), finished=bool(payload.get("finish")))

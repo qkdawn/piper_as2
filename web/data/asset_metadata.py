@@ -5,7 +5,6 @@ import re
 import sqlite3
 import zlib
 
-from simulation.lab.scenes import metadata
 from data.resource_store import database, find
 from simulation.recordings import observe_frame, scene_key, sim_db
 from .bags import bag_info, manifest, transfer_receipt
@@ -91,6 +90,7 @@ def simulation_info(folder):
 def scene_name(key, fallback):
     if not key:
         return ""
+    from simulation.lab.scenes import metadata
     try:
         return metadata(key)["name"]
     except ValueError:

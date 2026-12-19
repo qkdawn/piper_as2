@@ -169,8 +169,7 @@ def map_bundle(key):
     data = dict(width=grid["width"], height=grid["height"], resolution=grid["resolution"],
                 origin=[*grid["origin"], grid.get("yaw", 0)],
                 pixels=base64.b64encode(bytes(grid["pixels"])).decode())
-    from mapping.local_map import cloud_file
-    from mapping.as2_slam import open_map
+    from mapping.local_map import cloud_file, open_map
     from runtime_config import MAPS
     native = info.get("pcd")
     if native:

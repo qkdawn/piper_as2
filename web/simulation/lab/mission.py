@@ -1,6 +1,5 @@
 """Pipe supervisor for the local-only MuJoCo / ROS mission. No device SDK imports."""
 import base64
-import hashlib
 import json
 import math
 import queue
@@ -13,6 +12,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from control.as2_control import ACTIONS, MOVE_DEFAULTS, MOVE_LIMITS
+from mapping.grid_io import grid_version
 from runtime_config import ROOT, ROS_DISTRO
 from . import road_network
 from .scenes import WALLS, metadata
@@ -106,33 +106,36 @@ class MissionRunner:
             error = self.frame["note"] if self.frame["phase"] == "error" else ""
             return worker_health(self.worker, shutil.which("wsl.exe") is not None, error, stopping=self.stopping)
 
-    def artifact(self, name):
+    def artifact(self, name, expected=None):
         path = self.work/name
         if path.is_symlink() or path.stat().st_size > (16 if self.scene["id"]=="arena" else 128)*1024**2:
             raise ValueError("invalid simulation artifact")
         item = json.loads(path.read_text("utf8"))
-        expected = hashlib.sha256((self.work/"room.yaml").read_bytes()+(self.work/"room.pgm").read_bytes())
-        if not isinstance(item, dict) or item.get("id") != expected.hexdigest():
+        if expected is None:
+            with (self.work/"room.pgm").open("rb") as image:
+                expected = grid_version((self.work/"room.yaml").read_bytes(), image)
+        if not isinstance(item, dict) or item.get("id") != expected:
             raise ValueError("地图已更新，请重新运行演示")
         source = item.get("sceneVersion") or item.get("scene")
         if (source or self.scene["id"] != "arena") and source != self.scene["version"]:
             raise ValueError("场景已更新，请重新建图")
         return item
 
-    def has_replay(self):
+    def has_replay(self, expected):
         try:
-            return bool(self.artifact("demo.json")["frames"])
+            return bool(self.artifact("demo.json", expected)["frames"])
         except (OSError, KeyError, ValueError):
             return False
 
     def load(self):
-        self.replay_available = self.has_replay()
+        revision = None
         self.transition = self.map_meta = None
         # Scene geometry is for the viewer only. A stored map does not establish live localization.
         self.frame = dict(phase="offline", note="", truth=[0., 0., 0.], pose=[0., 0., 0.],
                           walls=WALLS if self.scene["id"] == "arena" else [])
         try:
             item = read_version(self.work, self.scene, pixels=True)
+            revision = item.survey["id"]
             if not item.compatible:
                 self.frame["note"] = "地图不支持当前场景定位，请使用 FAST-LIO2 重新建图"
             else:
@@ -140,12 +143,13 @@ class MissionRunner:
                 network = self.work/"active-network.geojson"
                 if network.is_file():
                     self.frame["networkActive"] = json.loads(network.read_bytes()).get("map") == item.survey["id"]
-                seed = self.artifact("seed.json")
+                seed = self.artifact("seed.json", revision)
                 for key in ("scan", "truth", "pose", "ground", "slope", "lidarHeight", "body", "radius"):
                     if key in seed:
                         self.frame[key] = seed[key]
         except (OSError, KeyError, TypeError, ValueError):
             pass
+        self.replay_available = self.has_replay(revision)
 
     def _versions(self, digest=None, *, pixels=False):
         rows = versions(self.indoor, [self.scene], scene_id=self.scene["id"], digest=digest, pixels=pixels)

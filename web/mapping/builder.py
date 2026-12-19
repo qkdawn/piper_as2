@@ -10,9 +10,8 @@ from mapping.grid import vote, classify, counts
 from data.bag_quality import header_time
 from perception.cloud import cloud_values
 from .local_map import transform, icp, voxel, pcl, level_basis
-from data.record import DATA
 from data.resource_store import find, BASE
-from data.bags import BAG, bag_files
+from data.bags import BAG, DATA, bag_files
 from communication.schema import CLOUD, LASER_IMU, ROBOT, decode, ros_name
 
 

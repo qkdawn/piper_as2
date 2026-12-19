@@ -8,7 +8,7 @@ from rosbags.rosbag2 import Reader, Writer
 
 from .bag_quality import Timeline, CLOUD_TOPIC, IMU_TOPIC
 from communication.schema import ROS
-from .record import RESERVE
+from .resource_store import RESERVE
 
 
 def fingerprint(h, c, t, raw):

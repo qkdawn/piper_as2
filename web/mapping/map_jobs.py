@@ -14,51 +14,23 @@ import numpy as np
 from mapping.grid import save_grid
 from mapping import grid_io
 from runtime_config import ROOT, MAPS
-from mapping.as2_slam import PCD, RECORD, open_map
+from mapping.as2_slam import RECORD
 from file_digest import sha256
 from data.resource_store import BAG, SIM, database, folders, find, labels, directories
 from data.bags import manifest, transfer_receipt
 from data.bag_quality import recording_timing
-from .local_map import encode_map, cloud_file, read_cloud
+from .local_map import (FILES, PCD, catalog_map, cloud_file, encode_map, map_files,
+                        open_map, read_cloud, standalone_clouds)
 from .builder import Builder, bag_scans
 from .scan_map import BEAMS, ScanMap, scan_frames
 from data.activities import record_mapping
 from data.asset_metadata import check_revision, source_metadata
-
-FILES = ("map.pgm", "map.yaml", "grid.json", "map.ply", "info.json", "poses.json", "registration.json")
-
 
 def map_name(data):
     name = data.get("name")
     if not isinstance(name, str) or not 1 <= len(name.strip()) <= 50:
         raise ValueError("地图名称需要 1 至 50 个字符")
     return name.strip()
-
-
-def plan_reason(grid):
-    """Limits of the offline planner, independent of live localization."""
-    if not grid:
-        return "缺少导航栅格，三维点云不能直接规划路径"
-    if grid.get("yaw") or grid.get("mode", "trinary") != "trinary":
-        return "路径规划仅支持无旋转的三值栅格"
-    if not .025 <= grid["resolution"] <= .10:
-        return "路径规划支持 2.5 至 10 cm 分辨率"
-    if grid["width"] * grid["height"] > 100000:
-        return "超出路径规划的 10 万格上限"
-    if not grid["cells"]["free"]:
-        return "栅格中没有已观测的空闲区域"
-    return ""
-
-
-def map_reason(folder, info):
-    if info.get("planIssue"):
-        return info["planIssue"]
-    if info.get("hasGrid") is False:
-        return plan_reason(None)
-    try:
-        return plan_reason(grid_io.read_map(folder, preview=True, include_pixels=False))
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return "导航栅格不可读"
 
 
 def linked_recording(job):
@@ -91,16 +63,6 @@ def verify_recording(dataset, job):
             if sha256(stream) != digest:
                 raise ValueError("本地录包与同步清单不符，未生成导航栅格")
     return recording_timing(parts)
-
-
-def map_files(folder):
-    names = [name for name in ("grid.json", "info.json", "poses.json", "registration.json") if (folder/name).is_file()]
-    if any(p.suffix.lower() in (".yaml", ".yml") for p in folder.iterdir()):
-        names.extend(p.name for p in grid_io.grid_sources(folder))
-    cloud = cloud_file(folder)
-    if cloud:
-        names.append(cloud.name)
-    return names
 
 
 def write_map(folder, info, grid, xyz, poses):
@@ -165,19 +127,11 @@ class Maps:
         for path, info in entries:
             if info.get("pcd") and (alias := names.get(info["id"], (None,))[0]):
                 info.update(name=alias, named=True)
-            reason = map_reason(path, info)
-            try:
-                has_cloud = cloud_file(path) is not None
-            except (OSError, ValueError):
-                has_cloud = False
-            items.append(dict(info, plannable=not reason, planReason=reason, hasCloud=has_cloud))
-        for path in self.folder.glob("*.pcd"):
-            if PCD.fullmatch(path.stem) and not path.is_symlink() and path.is_file():
-                created = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
-                alias = names.get(path.stem, (None,))[0]
-                items.append(dict(id=path.stem, mode="pcd", created=created.isoformat(), hasGrid=False,
-                                  hasCloud=True, plannable=False, planReason=plan_reason(None),
-                                  name=alias or "机载点云 " + path.stem[4:12], named=bool(alias)))
+            _, cloud, reason = catalog_map(path, info, strict=False)
+            items.append(dict(info, plannable=not reason, planReason=reason, hasCloud=bool(cloud)))
+        for _, stat, alias, item in standalone_clouds(self.folder, names):
+            created = datetime.fromtimestamp(stat.st_mtime, timezone.utc)
+            items.append(dict(item, created=created.isoformat(), named=bool(alias)))
         return sorted(items, key=lambda rec:rec.get("created",""), reverse=True)
 
     def grid(self, key):
@@ -478,7 +432,7 @@ class Maps:
                 return
             if self.stop.is_set() or self.state["frames"] != self.state["original"]:
                 problem = problem or "未融合完整录包，仅保留预览"
-            reason = problem or plan_reason(self.preview)
+            reason = problem or grid_io.plan_reason(self.preview)
             if reason:
                 self.state.update(planIssue=reason, message=reason + "，未自动保存")
                 return

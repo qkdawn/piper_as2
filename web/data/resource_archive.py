@@ -12,14 +12,11 @@ from zipfile import ZipFile
 import zlib
 
 from mapping import grid_io
-from mapping.as2_slam import PCD, open_map
-from data.resource_store import child, dump
+from data.resource_store import RESERVE, child, dump
 from simulation.recordings import SIM_MODES, sim_db, store_frames
 from .bags import bag_files, recording_id, transfer_receipt, validate_bag
 from perception.cloud import point_fields
-from mapping.local_map import cloud_file, read_cloud, encode_cloud
-from mapping.map_jobs import FILES, map_files
-from .record import RESERVE
+from mapping.local_map import FILES, PCD, cloud_file, encode_cloud, map_files, open_map, read_cloud
 from communication.schema import CLOUD, LASER_IMU
 from .replay import index_for, indexed_messages, recording
 

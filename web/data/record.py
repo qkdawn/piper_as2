@@ -9,14 +9,12 @@ import time
 from rosbags.rosbag2 import Writer
 from ruamel.yaml import YAML
 
-from data.resource_store import folders, BASE
+from data.resource_store import folders, BASE, RESERVE
 
 from communication.schema import root, ROS, ROBOT, ros_name
 from .adapters import RECORDABLE
 from data.body_record import BODY_TOPICS, body_store
 from .bags import DATA, recording_id, valid_dataset
-
-RESERVE = 1024**3
 
 
 def capacity(free):

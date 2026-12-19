@@ -10,9 +10,9 @@ from threading import Condition, Event, Thread
 from time import monotonic
 
 from file_digest import sha256
+from mapping.local_map import open_map
 from runtime_config import MAPS
 
-PCD = re.compile(r"pcd-[0-9a-f]{64}")
 RECORD = re.compile(r"record-[0-9a-f]{12}")
 
 
@@ -81,24 +81,6 @@ def preview_payload(meta, raw):
     if "encoding" not in meta and len(raw)%12 == 0 and meta.get("points", len(raw)//12) == len(raw)//12:
         return dict(preview=base64.b64encode(raw).decode("ascii"))
     return None
-
-
-def open_map(folder, key):
-    """Verify and rewind the same handle that will be streamed to the browser."""
-    if not PCD.fullmatch(key):
-        raise ValueError("无效的地图编号")
-    path = folder / (key + ".pcd")
-    if path.is_symlink():
-        raise ValueError("无效的地图文件")
-    stream = path.open("rb")
-    try:
-        if sha256(stream) != key[4:]:
-            raise ValueError("地图文件校验失败")
-        stream.seek(0)
-        return stream
-    except BaseException:
-        stream.close()
-        raise
 
 
 class MapTransfer:

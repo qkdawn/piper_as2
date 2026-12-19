@@ -50,6 +50,36 @@ class LibraryTests(unittest.TestCase):
         return next(r for r in self.lib.listing()["items"] if r["id"] == key)
 
 
+    def test_catalogs_share_cloud_identity_but_keep_their_own_time_and_fields(self):
+        from datetime import datetime
+        from hashlib import sha256
+        folder = self.base / "bridge"
+        folder.mkdir()
+        key = "pcd-" + sha256(b"cloud").hexdigest()
+        (folder / (key + ".pcd")).write_bytes(b"cloud")
+        with store.database() as db:
+            db.execute("INSERT INTO labels(id,name) VALUES(?,?)", (key, "机载原图"))
+        with patch.object(self.lib.maps, "folder", folder):
+            entry = next(m for m in self.lib.maps.catalog() if m["id"] == key)
+            row = self.row(key)
+        for field in ("id", "name", "hasGrid", "hasCloud", "plannable", "planReason"):
+            self.assertEqual(row[field], entry[field])
+        self.assertEqual(entry["name"], "机载原图")
+        self.assertTrue(entry["named"])
+        self.assertTrue(row["readonly"])
+        self.assertNotIn("named", row)
+        self.assertEqual(row["created"], int(datetime.fromisoformat(entry["created"]).timestamp()*1000))
+
+    def test_unreadable_original_stays_diagnosable_but_out_of_library(self):
+        files = {"site.pgm": b"P5\n1 1\n255\n\xfe", "site.yaml": b"resolution: 0.05\norigin: [0,0,0]\n"}
+        self.job(op="import", upload=self.upload(files), name="测试地图")
+        key = next(r["id"] for r in self.lib.listing()["items"] if r["name"] == "测试地图")
+        (store.find("maps", key)/"site.pgm").write_bytes(b"invalid")
+        entry = next(m for m in self.lib.maps.catalog() if m["id"] == key)
+        self.assertFalse(entry["plannable"])
+        self.assertEqual(entry["planReason"], "导航栅格不可读")
+        self.assertNotIn(key, {r["id"] for r in self.lib.listing()["items"]})
+
     def test_manual_assignment_protects_native_fields_and_readonly_files(self):
         from hashlib import sha256
 
@@ -294,6 +324,9 @@ class LibraryTests(unittest.TestCase):
         self.job(False, op="import", upload=self.upload(files), name="二楼")
         self.lib.action(dict(op="rename", ids=[k], name="会议室"))
         self.lib.action(dict(op="trash", ids=[k]))
+        self.assertNotIn(k, {m["id"] for m in self.lib.maps.catalog()})
+        self.assertTrue(self.row(k)["deleted"])
+        self.assertEqual(next(m["name"] for m in self.lib.maps.catalog(deleted=True) if m["id"] == k), "会议室")
         with self.assertRaises(ValueError):
             store.find("maps", k)
         self.lib.action(dict(op="restore", ids=[k]))

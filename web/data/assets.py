@@ -10,11 +10,10 @@ from threading import RLock, Event
 import time
 from uuid import uuid4
 
-from mapping import grid_io
 from file_digest import sha256
-from mapping.as2_slam import PCD
 from .bags import bag_files
 from data.resource_store import (
+    RESERVE,
     directories,
     child,
     roots,
@@ -24,10 +23,8 @@ from data.resource_store import (
     save_job,
     job_list,
 )
-from mapping.map_jobs import map_files, plan_reason
 from . import resource_archive as archive
-from mapping.local_map import cloud_file
-from .record import RESERVE
+from mapping.local_map import catalog_map, map_files, standalone_clouds
 from .comparison import compare_run
 from .asset_metadata import annotate, bag_details, classify, simulation_info
 
@@ -90,9 +87,8 @@ def catalog(maps):
         try:
             grid = m.get("hasGrid", True)
             # The planner validates the original YAML and grid. Do not trust a stale grid.json.
-            g = grid_io.read_map(p, preview=True, include_pixels=False) if grid else {}
+            g, cloud, reason = catalog_map(p, m, strict=True)
             res = g.get("resolution")
-            cloud = cloud_file(p)
             if not grid and not cloud:
                 continue
             ext = cloud.suffix[1:].lower() if cloud else None
@@ -101,7 +97,6 @@ def catalog(maps):
             else:
                 stat = cloud.stat()
                 version = cloud_digest(cloud, stat.st_mtime_ns, stat.st_size)
-            reason = m.get("planIssue") or plan_reason(g)
             origin, note = map_origin(m, result)
             when = (
                 int(datetime.fromisoformat(m["created"]).timestamp() * 1000)
@@ -125,28 +120,18 @@ def catalog(maps):
                 pcd=m.get("pcd"), remote=m.get("remote"),
                 frames=m.get("frames"), points=m.get("points"), rmse=m.get("rmse"),
                 origin=origin, originNote=note, plannable=not reason, planReason=reason,
-                format=grid_io.grid_sources(p)[1].suffix[1:].upper()+" / YAML" if grid else ext.upper(),
+                format=g["imageFormat"]+" / YAML" if grid else ext.upper(),
                 hasGrid=grid, cloudFormat=ext, hasCloud=bool(cloud),
                 readonly=key == "walk",
             )
         except (OSError, KeyError, ValueError, TypeError):
             continue
-    # Bridge maps are standalone content-addressed files, outside managed directories.
-    for path in maps.folder.glob("*.pcd"):
-        key = path.stem
-        try:
-            if not PCD.fullmatch(key) or path.is_symlink() or not path.is_file():
-                continue
-            info = path.stat()
-            result[key] = path, dict(
-                id=key, type="map", mode="pcd", name=names.get(key, (None,))[0] or "机载点云 " + key[4:12],
-                created=int(info.st_mtime * 1000), size=info.st_size,
-                format="PCD", version=key[4:], frame=None, hasGrid=False, hasCloud=True, cloudFormat="pcd",
-                origin="real", originNote="机载建图同步", plannable=False, planReason=plan_reason(None),
-                readonly=True, deleted=0,
-            )
-        except OSError:
-            continue
+    for path, stat, _, item in standalone_clouds(maps.folder, names, skip_errors=True):
+        result[path.stem] = path, dict(
+            item, type="map", created=int(stat.st_mtime * 1000), size=stat.st_size,
+            format="PCD", version=path.stem[4:], frame=None, cloudFormat="pcd",
+            origin="real", originNote="机载建图同步", readonly=True, deleted=0,
+        )
     annotate({key: row for key, (_, row) in result.items()})
     return result
 

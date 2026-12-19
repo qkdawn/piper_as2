@@ -12,6 +12,8 @@ from tests.as2_fixture import webrtc_imports
 
 with webrtc_imports():
     from simulation.lab.mission import MissionRunner
+    from simulation.lab.map_archive import read_version
+    from mapping import grid_io
     from simulation.lab.scenes import INDOOR
 
 
@@ -45,6 +47,36 @@ class SimulationResources(unittest.TestCase):
         code, reply = runner.request(data | args)
         self.assertEqual(code, status, reply)
         return reply
+
+    def test_original_map_bytes_bind_scene_seed_and_replay(self):
+        from ros2_ws.src.as2_localization.as2_localization.lio_map import revision
+        digest = revision(self.work)
+        self.assertEqual(grid_io.read_map(self.work)["version"], digest)
+        self.assertEqual(read_version(self.work, INDOOR).grid["version"], digest)
+        for name in ("seed.json", "demo.json"):
+            (self.work/name).write_text(json.dumps(dict(id=digest, frames=[1])))
+        self.runner.load()
+        self.assertTrue(self.runner.replay_available)
+        config = self.work/"room.yaml"
+        config.write_bytes(config.read_bytes()+b"# changed\n")
+        self.assertNotEqual(revision(self.work), digest)
+        with self.assertRaises(ValueError):
+            read_version(self.work, INDOOR)
+        with self.assertRaises(ValueError):
+            self.runner.artifact("demo.json")
+
+    def test_legacy_unknown_shade_does_not_change_revision_or_enable_localization(self):
+        (self.work/"fastlio.pcd").unlink()
+        config = b"image: room.pgm\nmode: trinary\nnegate: 0\nfree_thresh: 0.25\nresolution: 0.1\norigin: [0,0,0]\n"
+        image = b"P5\n1 1\n255\n\xcd"
+        digest = hashlib.sha256(config+image).hexdigest()
+        (self.work/"room.yaml").write_bytes(config)
+        (self.work/"room.pgm").write_bytes(image)
+        (self.work/"survey.json").write_text(json.dumps(dict(id=digest, scene=INDOOR["version"])))
+        item = read_version(self.work, INDOOR, pixels=True)
+        self.assertEqual(item.grid["pixels"], [127])
+        self.assertEqual(item.grid["version"], digest)
+        self.assertFalse(item.compatible)
 
     def test_map_storage_and_active_deletion(self):
         self.assertIsNone(self.runner.maps()["items"][0]["route"])

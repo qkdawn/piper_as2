@@ -9,6 +9,7 @@ import sqlite3
 import time
 from data.bags import BAG, data_root
 
+RESERVE = 1024**3
 BASE = Path(__file__).resolve().parents[2]
 HOME = Path(os.environ.get("AS2_RESOURCE_HOME", BASE / "as2-data")).resolve()
 SIM = r"sim-[0-9a-f]{32}"

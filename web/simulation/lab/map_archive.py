@@ -2,6 +2,7 @@
 import base64
 from dataclasses import dataclass
 import hashlib
+from io import BytesIO
 import json
 import math
 import re
@@ -44,7 +45,7 @@ def source(folder):
             raise ValueError("场景地图文件不完整")
         files[name] = path.read_bytes()
     survey = json.loads(files["survey.json"])
-    if not isinstance(survey, dict) or survey.get("id") != hashlib.sha256(files["room.yaml"]+files["room.pgm"]).hexdigest():
+    if not isinstance(survey, dict) or survey.get("id") != grid_io.grid_version(files["room.yaml"], BytesIO(files["room.pgm"])):
         raise ValueError("地图正在更换，或版本与建图记录不符")
     # Any cloud marker commits the entire set to the new format. Never
     # reinterpret a corrupt FAST-LIO2 map as a standalone occupancy grid.
@@ -141,9 +142,7 @@ def read_version(folder, scene, meta=None, *, pixels=False):
     digest = version({"id": scene["id"]}, survey)
     if not digest or (meta is not None and folder.name != digest):
         raise ValueError("地图版本与记录不匹配")
-    grid = grid_io.read_map(folder, preview=True, scene=True, include_pixels=pixels)
-    if grid["version"] != survey["id"]:
-        raise ValueError("地图文件已变化")
+    grid = grid_io.scene_grid(files, survey["id"], include_pixels=pixels)
     archived_copy = meta is not None
     stamp = int(meta["created"]) if archived_copy else int((folder/"survey.json").stat().st_mtime*1000)
     label = "FAST-LIO2" if CLOUD in files else "历史栅格"
