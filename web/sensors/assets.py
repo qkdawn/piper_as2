@@ -57,17 +57,12 @@ def cloud_digest(path, mtime_ns, size):
         return sha256(stream)
 
 
-def catalog(maps):
-    names = labels()
+def recording_catalog(names, *, simulation):
+    """Read native recording evidence without traversing unrelated maps."""
     result = {}
-
-    def add(folder, kind, title, meta):
-        key = "walk" if kind == "map" and meta.get("readonly") else folder.name
-        alias, deleted = names.get(key, (None, 0))
-        item = dict(meta, id=key, type=kind, name=alias or title, size=size(folder), deleted=deleted)
-        result[key] = folder, item
-
     for kind, tag, label in (("recordings", "bag", "录制数据"), ("simulations", "sim", "仿真记录")):
+        if tag == "sim" and not simulation:
+            continue
         for folder in directories(kind):
             try:
                 if tag == "bag":
@@ -78,10 +73,19 @@ def catalog(maps):
                         continue
                     info["format"] = "完整录制" if info["full"] else "标准录制"
                 when = datetime.fromtimestamp(info["created"] / 1000)
-                add(folder, tag, f"{label} {when:%Y-%m-%d %H:%M:%S}", info)
+                alias, deleted = names.get(folder.name, (None, 0))
+                title = alias or f"{label} {when:%Y-%m-%d %H:%M:%S}"
+                result[folder.name] = folder, dict(info, id=folder.name, type=tag, name=title,
+                                                    size=size(folder), deleted=deleted)
             except (ValueError, OSError, sqlite3.Error, KeyError, TypeError, OverflowError, AttributeError):
                 continue
 
+    return result
+
+
+def catalog(maps):
+    names = labels()
+    result = recording_catalog(names, simulation=True)
     for p, m in maps.entries(names, deleted=True):
         try:
             grid = m.get("hasGrid", True)
@@ -104,28 +108,26 @@ def catalog(maps):
                 if m.get("created")
                 else None
             )
-            add(
-                p,
-                "map",
-                m["name"],
-                dict(
-                    mode=m["mode"],
-                    created=when,
-                    resolution=res,
-                    dimensions=f"{g['width'] * res:g} × {g['height'] * res:g} m" if grid else "—",
-                    source=m.get("source") if isinstance(m.get("source"), str) else None,
-                    version=version,
-                    frame="map" if grid else None,
-                    parent=m.get("parent"), revision=m.get("revision", 1),
-                    sceneId=m.get("sceneId"), sceneName=m.get("sceneName"), sceneVersion=m.get("sceneVersion"),
-                    algorithm=m.get("algorithm"), params=m.get("params"),
-                    pcd=m.get("pcd"), remote=m.get("remote"),
-                    frames=m.get("frames"), points=m.get("points"), rmse=m.get("rmse"),
-                    origin=origin, originNote=note, plannable=not reason, planReason=reason,
-                    format=walk.grid_sources(p)[1].suffix[1:].upper()+" / YAML" if grid else ext.upper(),
-                    hasGrid=grid, cloudFormat=ext, hasCloud=bool(cloud),
-                    readonly=m["id"] == "walk",
-                ),
+            key = m["id"]
+            alias, deleted = names.get(key, (None, 0))
+            result[key] = p, dict(
+                id=key, type="map", name=alias or m["name"], size=size(p), deleted=deleted,
+                mode=m["mode"],
+                created=when,
+                resolution=res,
+                dimensions=f"{g['width'] * res:g} × {g['height'] * res:g} m" if grid else "—",
+                source=m.get("source") if isinstance(m.get("source"), str) else None,
+                version=version,
+                frame="map" if grid else None,
+                parent=m.get("parent"), revision=m.get("revision", 1),
+                sceneId=m.get("sceneId"), sceneName=m.get("sceneName"), sceneVersion=m.get("sceneVersion"),
+                algorithm=m.get("algorithm"), params=m.get("params"),
+                pcd=m.get("pcd"), remote=m.get("remote"),
+                frames=m.get("frames"), points=m.get("points"), rmse=m.get("rmse"),
+                origin=origin, originNote=note, plannable=not reason, planReason=reason,
+                format=walk.grid_sources(p)[1].suffix[1:].upper()+" / YAML" if grid else ext.upper(),
+                hasGrid=grid, cloudFormat=ext, hasCloud=bool(cloud),
+                readonly=key == "walk",
             )
         except (OSError, KeyError, ValueError, TypeError):
             continue
@@ -188,7 +190,9 @@ class Library:
         return dict(items=items, storage=storage)
 
     def recordings(self, *, simulation=False):
-        items = catalog(self.maps).values()
+        rows = recording_catalog(labels(), simulation=simulation)
+        annotate({key: item for key, (_, item) in rows.items()})
+        items = rows.values()
         bags = [dict(name=r["id"], title=r["name"], count=r["count"], seconds=r["seconds"],
                      origin=r["origin"], mappingReason=r.get("mappingReason"))
                 for _, r in items if r["type"] == "bag" and not r["deleted"]]

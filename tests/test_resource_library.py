@@ -104,8 +104,10 @@ class LibraryTests(unittest.TestCase):
         store.write_frames(dict(id=key, mode="manual", start=True, frames=frames))
         self.assertFalse(any(r["name"] == key for r in self.lib.recordings(simulation=True)))
         store.write_frames(dict(id=key, mode="manual", finish=True))
-        self.assertEqual(self.lib.recordings(simulation=True)[0]["name"], key)
-        self.assertFalse(any(r["name"] == key for r in self.lib.recordings()))
+        # A damaged or expensive map catalog must not block source selection.
+        with patch.object(self.lib.maps, "entries", side_effect=AssertionError("unexpected map scan")):
+            self.assertEqual(self.lib.recordings(simulation=True)[0]["name"], key)
+            self.assertFalse(any(r["name"] == key for r in self.lib.recordings()))
         maps = self.lib.maps
         job = maps.action(dict(op="start", mode="offline", dataset=key, resolution=.1))
         maps.thread.join(5)
