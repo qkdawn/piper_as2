@@ -46,10 +46,23 @@ export function gridPlace(map,{i,a,action,pointId}) {
     yaw:a===null?null:(a>headings/2?a-headings:a)*360/headings,action,...(pointId?{pointId}:{})}
 }
 
+function pointError(planner,pixels,start,goals,patrol){
+  for(const [k,{i,a}] of [start,...goals].entries()){
+    const name=!k?'起点':patrol?'第 '+k+' 站':'终点'
+    if(i<0)return '请选择'+name
+    if(pixels[i]!==254)return name+(pixels[i]===127?'在未知区':'在障碍物上')
+    if(!planner.count[i])return name+'在膨胀区'
+    if(a!==null&&!planner.fits(i,a))return name+'朝向受阻，请单击自动选朝向'
+  }
+  if(patrol&&goals.length<2)return '巡检至少需要两站'
+}
+
 // Keep the exact arrival heading at the leg boundary, including across loops.
 // The map and clearance are fixed during this call, so identical legs may be
 // reused, but a takeover must plan from its new start and elapsed stop count.
-export function planPatrol(planner,start,goals,loops=1,offset=0) {
+export function planPatrol(planner,pixels,{start,goals,patrol,loops=1,offset=0}) {
+  const error=pointError(planner,pixels,start,goals,patrol)
+  if(error)return {path:[],error}
   const total=goals.length*loops
   if(!validLoops(loops)||goals.length>maxGoals||!Number.isInteger(offset)||offset<0||offset>=total)
     return {path:[],error:'巡检圈数或进度无效'}

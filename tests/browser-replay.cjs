@@ -398,6 +398,13 @@ offlineBrowser({
   await planner.locator('#saveTask').click()
   await planner.getByText('已保存到本机浏览器').waitFor()
   const goals=await planner.locator('.station output').allTextContents()
+  // Changing the camera must never edit a station or its heading.
+  await planner.locator('#space').click()
+  await planner.getByText('3D 栅格',{exact:false}).waitFor()
+  await planner.getByRole('button',{name:'放大地图'}).click()
+  await planner.locator('#zoom').click()
+  await planner.locator('#flat').click()
+  assert.deepEqual(await planner.locator('.station output').allTextContents(),goals)
   if(prefix){
     await planner.locator('#manualControl').click()
     await planner.locator('.motionPad [data-command=forward]:disabled').waitFor()

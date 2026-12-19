@@ -92,3 +92,44 @@ test("shortest turn across zero and reject unverified jumps",()=>{
   assert.throws(()=>W.walkTracker(p,[{i:center,a:0},{i:center+3,a:0}]));
   assert.throws(()=>W.walkTracker(p,[]));
 });
+
+const {planPatrol,empty}=require('../frontend/src/navigation/patrol.js')
+const {gridRun}=require('../frontend/src/navigation/missionHistory.js')
+
+test('validate all selected points, then resume only the remaining patrol legs',()=>{
+  const map=grid()
+  map.pixels[0]=127
+  const planner=W.create(map,.03)
+  const start=empty(center),goals=[empty(center+2),empty(center+4)]
+  const plan=options=>planPatrol(planner,map.pixels,{start,goals,patrol:true,...options})
+  assert.match(plan({goals:[goals[0],empty(0)]}).error,/第 2 站在未知区/)
+  assert.match(plan({goals:[goals[0]]}).error,/至少需要两站/)
+  const route=plan({start:{...goals[0],manual:true},offset:1,loops:2})
+  assert.deepEqual(route.stops.map(stop=>route.path[stop.index].i),[center+4,center+2,center+4])
+})
+
+test('grid history keeps manual travel, omits manual speed and finishes once',()=>{
+  const run=gridRun({environment:'sim',binding:{name:'site'},total:2,path:[{xy:[0,0]},{xy:[3,4]}]})
+  run.observe([0,0],0,'running')
+  run.observe([0,0],1,'paused')
+  run.observe([3,0],2,'manual','sim-'+'a'.repeat(32))
+  run.observe([3,4],4,'arrived')
+  const saved=run.finish('completed',2,4)
+  assert.deepEqual(saved.plan,[[0,0],[3,4]])
+  assert.deepEqual(saved.track,[[0,0],[3,0],[3,4]])
+  assert.deepEqual(saved.telemetry.map(row=>row[1]),[null,null,2])
+  assert.equal(saved.travel,7)
+  assert.equal(saved.source,'sim-'+'a'.repeat(32))
+  run.observe([9,9],5,'preview')
+  assert.equal(saved.track.length,3)
+  assert.equal(run.finish('interrupted',2,5),undefined)
+})
+
+test('long grid runs downsample positions and timestamps together',()=>{
+  const run=gridRun({environment:'real',binding:{name:'site'},total:1,path:[]})
+  for(let i=0;i<=4096;i++)run.observe([i,0],i,'running')
+  const saved=run.finish('completed',1,4096)
+  assert.equal(saved.track.length,2049)
+  assert.deepEqual(saved.track.map(p=>p[0]),saved.telemetry.map(row=>row[0]))
+  assert.equal(saved.travel,4096)
+})
