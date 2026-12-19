@@ -22,14 +22,23 @@
 | 机载巡检 | [巡检页](../frontend/src/components/LiveNavigation.vue) → [会话协议](../web/navigation_live.py) → [机载任务](../onboard/navigation.py) → [导航栈](../onboard/nav_stack.py) | 与仿真入口同名相近。改共享几何时核对 [打包清单](../script/deploy-navigation.py)，机载独立目录不能依赖仓库导入路径。 |
 | 开发与验证 | [安装入口](../script/setup_as2.py) → [依赖分组](../requirements/) → [测试分组](testing.md) → [离线评测](navigation-bench.md) | `tests/` 同时包含 Python、Node 和浏览器用例。主站、DDS、仿真环境分别运行，单套解释器的结果不覆盖全部。长期设计依据见 [ADR](adr/)。 |
 
-## 下一轮先减什么
+## 修改前先找状态的所有者
 
-按能否减少一次修改所需的上下文排序。每次只动一个可验证的行为，避免为统一文件长度拆散同一状态的读写。
+| 要改的行为 | 修改位置与验证边界 |
+| --- | --- |
+| 选点、朝向、循环和恢复 | [草稿](../frontend/src/composables/useSimulationDraft.js)保存编辑值，按场景重置。点位 ID 留给编辑器，提交时传数值位姿。执行器可能已为自由朝向求解角度，恢复时按 `auto_yaw` 还原。见 [草稿测试](../tests/simulation-draft.test.mjs)。 |
+| 仿真地图和路线 | [会话](../web/lab/mission.py)在锁内校验实例与版本，`manage` 编辑资源，切图仍由 `change_map` 协调进程。[SceneMap](../web/lab/map_archive.py)读取版本和预览、编辑路线。地图保存检查去空白后的名称，改名检查原输入的可打印性。见 [资源测试](../tests/test_sim_resources.py)。 |
+| 定位到到站 | [地图标识与栅格编码](../ros2_ws/src/as2_localization/as2_localization/lio_map.py) → [配准](../ros2_ws/src/as2_localization/as2_localization/lio_bridge.py) → [任务执行](../ros2_ws/src/as2_localization/as2_localization/mission.py) → [站点判定测试](../tests/sim/test_navigation_stations.py)。评测从 [nav_bench.py](../ros2_ws/nav_bench.py) 启动，按地图、场景、配置摘要和提交版本对齐结果。 |
+| 录包回放、建图与归档 | [分片与完整性](../web/sensors/bags.py)供本地导入和机载回传复用。[回放](../web/sensors/replay.py)和建图各自消费录包。只选录包时跳过地图，全库才关联地图来源。[Library](../web/sensors/assets.py)管占用、取消和清理，[归档格式](../web/sensors/resource_archive.py)管暂存校验与导出。见 [往返测试](../tests/test_resource_library.py)。 |
+| 姿态显示 | [LowStateFeedback](../web/as2_motion.py)在实时会话锁内更新，按连接和数据年龄生成快照。授权、看门狗和停止顺序仍由控制链负责。 |
 
-1. **先把仿真资源编辑从任务指令中分开。** [MissionRunner.action](../web/lab/mission.py) 同时处理路线改名、地图保存、仿真生命周期与运动命令。优先将路线编辑移到现有路线读写逻辑旁，保留入口的实例校验和锁。先覆盖改名、删除、旧版本拒绝和启动时暂停。地图保存与改名对首尾不可打印字符的检查顺序不同，合并前要明确兼容行为。
-2. **把资源格式与任务生命周期分开。** [资源库](../web/sensors/assets.py) 的 `export_files` 负责格式，`Library` 同时管理上传、后台任务和清理。先用原件往返、取消及失败清理确定边界，再把导出格式放到同一处。保留目录占用和并发检查的单一入口。
-3. **减少同一页面维护的状态副本。** 仿真回放已由当前录制对象推导是否在回放，缓存与地图 ID 同存。下一处是导航页的站点草稿、场景切换和任务恢复。先核对切图、重新进入、接管后三条路径的选中点与朝向，避免把编辑中的站点误当成执行器已接收的任务。
-4. **暂缓重排高耦合控制代码。** [实时控制](../web/as2_live.py) 同时读取状态、仲裁输入并派发停止。若需要继续拆分，先分离只读诊断计算，保留控制权与停止顺序。相似的 WebRTC 握手、DDS 读端、ROS 消息处理和仿真控制具有不同运行环境，不能仅凭名称相似合并。
+配置从 [runtime_config.py](../web/runtime_config.py) 查端口与路径默认值。[资源库](../web/resource_store.py)从 `AS2_RESOURCE_HOME` 读取目录数据库，优先使用已配置的活动目录，仍会枚举旧录包目录（可设 `AS2_RECORDINGS`）和 `sensor-maps`。建图入口另读 `AS2_MAPS`。离线测试用临时目录，注意旧数据仍可见。独立相机也安装 `requirements/http.txt`，向其中移动依赖前需核对机载环境。
+
+## 后续优先级
+
+1. 给切图、接管、重新进入页面补一条跨进程回归，核对旧实例响应和新草稿，再评估简化会话分支。页面轮询、画面刷新和控制租约的停止条件各异，分别保留。
+2. 用同步关节、点云和实测外参评估动态过滤的机体残留与环境误删。当前录包可检查解码、时间覆盖和固定掩码。保留显式实验开关。
+3. `nav_drive.py` 作为驱动入口才加载 `nav_boundary.run`，后者按需加载驱动适配。更改前需覆盖独立发布包和自定义驱动入口。
 
 ## 待整理的四组改动
 
@@ -59,7 +68,7 @@
 
 ## 复核与更新
 
-在仓库根目录运行以下离线测试。本次盘点通过 42 项，覆盖自体过滤、传感器、导航会话和 WebRTC 协议。浏览器模拟与 ROS 批量仿真另见[离线验证](testing.md)。
+在仓库根目录运行以下离线测试，覆盖自体过滤、传感器、导航会话和 WebRTC 协议。浏览器模拟与 ROS 批量仿真另见[离线验证](testing.md)。
 
 ```powershell
 .venv-webrtc/Scripts/python.exe -B -X utf8 -m unittest tests.test_nav_self_filter tests.test_nav_sensors tests.test_live_navigation tests.test_as2_webrtc
