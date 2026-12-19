@@ -186,6 +186,9 @@ def require_dds():
     root = Path(__file__).resolve().parents[1]
     try:
         if version("cyclonedds") == "0.10.2" and (root / ".cache/sdk2py").exists():
+            web = str(root / "web")
+            if web not in sys.path:
+                sys.path.insert(0, web)
             return root
     except PackageNotFoundError:
         pass

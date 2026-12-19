@@ -1,7 +1,6 @@
 """Offline and simulated onboard data, without a device connection or persistent map writes."""
 from io import BytesIO
 from pathlib import Path
-import sys
 import tempfile
 import threading
 import unittest
@@ -10,8 +9,7 @@ from zipfile import ZipFile
 
 from tests.as2_fixture import require_dds
 
-ROOT = require_dds()
-sys.path.insert(0, str(ROOT/"web"))
+require_dds()
 import numpy as np
 from sensors.mapping import Builder, segments, bag_scans
 from sensors.map_jobs import Maps

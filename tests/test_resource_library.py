@@ -2,7 +2,6 @@
 
 import io
 from pathlib import Path
-import sys
 from tempfile import TemporaryDirectory
 import unittest
 from threading import Event
@@ -12,8 +11,7 @@ from zipfile import ZipFile
 
 from tests.as2_fixture import require_dds
 
-ROOT = require_dds()
-sys.path.insert(0, str(ROOT / "web"))
+require_dds()
 import resource_store as store
 from sensors import activities
 from sensors.assets import Library

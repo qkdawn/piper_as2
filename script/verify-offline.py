@@ -43,8 +43,8 @@ def verify():
         os.environ["AS2_TEST_BROWSER"] = "1"
     run("npm.cmd" if os.name == "nt" else "npm", "--prefix", "frontend", "run", "build")
     python("webrtc", "-m", "unittest", "discover", "-s", "tests")
-    for suite in ("test_as2_sensors", "test_sensor_mapping", "test_resource_library", "test_walk"):
-        python("dds310", "-m", "unittest", "discover", "-s", "tests", "-p", suite + ".py")
+    python("dds310", "-m", "unittest", "tests.test_as2_sensors", "tests.test_sensor_mapping",
+           "tests.test_resource_library", "tests.test_walk")
     python("sim", "-m", "unittest", "discover", "-s", "tests/sim")
     node_tests = sorted((ROOT / "tests").glob("*.test.*js"))
     run("node", "--test", *node_tests)

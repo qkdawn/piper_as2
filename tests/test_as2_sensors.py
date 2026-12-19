@@ -1,6 +1,5 @@
 import json
 import time
-import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -10,7 +9,6 @@ from unittest.mock import patch
 from tests.as2_fixture import LoopbackCase, require_dds, bag_db
 
 ROOT = require_dds()
-sys.path.insert(0, str(ROOT / "web"))
 import numpy as np
 from rosbags.rosbag2 import Reader, Writer
 from sensors.collector import BRIDGE_TOPICS, NORMAL, CdrSource, Capture, LASER_IMU, locators

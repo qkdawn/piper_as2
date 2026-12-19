@@ -25,10 +25,10 @@ python script/setup_as2.py sim
 
 ## 运行回归
 
-在根目录执行 `python script/verify-offline.py`。脚本按顺序构建前端，运行 WebRTC 和机载协议测试、DDS 数据测试、MuJoCo 回归与 Node 测试。若旧环境缺少读取机载冻结配置所需的 PyYAML，运行 `python script/setup_as2.py webrtc`。
+在根目录执行 `python script/verify-offline.py`。脚本按顺序构建前端，运行 WebRTC 和机载协议测试、DDS 数据与行走测试（四组共用一个 DDS 解释器）、MuJoCo 回归与 Node 测试。若旧环境缺少读取机载冻结配置所需的 PyYAML，运行 `python script/setup_as2.py webrtc`。
 
 - `--browser` 追加隔离浏览器检查，需要本地 Chrome 和回放所需的样本。测试覆盖控制、地图传输、存储确认、回放及传感器页面。
-- `--ros` 构建隔离 ROS 包，检查 CDR 并运行 T01。可加 `--bags` 指定本地样本。准备过程见 [ROS 2 环境](ros2-offline.md)。
+- `--ros` 在 WSL 中补跑站点行为与 Linux 只读诊断，构建隔离 ROS 包，检查 CDR 并运行 T01。可加 `--bags` 指定本地样本。准备过程见 [ROS 2 环境](ros2-offline.md)。
 - 使用有足够空间的临时目录。录包会保留至少 1 GiB 可用空间。可在当前 PowerShell 会话把 TEMP 和 TMP 设置为同一个空闲目录，测试会在其中创建独立子目录。
 
 在已配置的 Lyrical 环境下执行 `python -B -m unittest discover -s tests/sim -p test_navigation_stations.py`，单独检查站点、暂停恢复和到站判定。该套件不启动 DDS 节点。
