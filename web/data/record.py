@@ -13,7 +13,7 @@ from data.resource_store import folders, BASE
 
 from communication.schema import root, ROS, ROBOT, ros_name
 from .adapters import RECORDABLE
-from communication.body_record import BODY_TOPICS, body_store
+from data.body_record import BODY_TOPICS, body_store
 from .bags import DATA, recording_id, valid_dataset
 
 RESERVE = 1024**3

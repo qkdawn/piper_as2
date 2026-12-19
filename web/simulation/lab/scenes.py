@@ -3,12 +3,11 @@
 import hashlib
 import json
 import re
-import sys
 from functools import lru_cache
-from runtime_config import ROOT
+from runtime_config import ROOT, use_localization_package
 
 # Use the same MJCF digest as the simulator without importing ROS or MuJoCo.
-sys.path.insert(0, str(ROOT / "ros2_ws/src/as2_localization"))
+use_localization_package()
 from as2_localization.arena_scene import SCENE, WALLS as WALLS
 from as2_localization.levels import Levels
 

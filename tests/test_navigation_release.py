@@ -19,7 +19,7 @@ class ReleaseTests(unittest.TestCase):
     def test_prepare_is_reproducible_detects_tamper_and_keeps_source_exact(self):
         with TemporaryDirectory() as folder:
             root=Path(folder);source=root/'baseline.py';source.write_bytes(b'# exact\r\n')
-            names=m.DEFAULT_FILES+m.BASELINE_FILES
+            names=m.DEFAULT_FILES+m.SHARED_FILES
             files={name:source for name in names}
             with patch.object(m,'sources',return_value=files):
                 release=m.prepare(root/'out')
@@ -34,12 +34,15 @@ class ReleaseTests(unittest.TestCase):
             binary.write_bytes(b'fixture')
             inputs = root / 'inputs.json'
             inputs.write_text(json.dumps({'cmu_live': str(binary),
+                                          'nav_clock.py': str(m.ONBOARD / 'communication/nav_clock.py'),
                                           'nav_perception.py': str(m.ONBOARD / 'nav_perception.py')}))
             package = m.prepare(root, inputs)
             self.assertEqual(len(m.DEFAULT_FILES), len(set(m.DEFAULT_FILES)))
             for src in m.DEFAULT_SOURCES:
                 if src != 'cmu_live':
                     self.assertEqual((package / Path(src).name).read_bytes(), (m.ONBOARD / src).read_bytes())
+            for name in m.SHARED_FILES:
+                self.assertEqual((package / name).read_bytes(), (m.ROS_PACKAGE / name).read_bytes())
             self.assertEqual((package / 'cmu_live').read_bytes(), binary.read_bytes())
 
     def test_missing_inputs_fail_without_network(self):
@@ -106,7 +109,7 @@ class LaunchTests(unittest.TestCase):
         root=Path(nav_launch.__file__).parent
         manifest=json.loads((root/'configuration.json').read_bytes())
         nav_launch.verified_parameters(root/'navigation.yaml')
-        for path in (root/'navigation.yaml', root.parent/'mapping/fastlio.yaml', m.BASELINE/'scan_projection.py'):
+        for path in (root/'navigation.yaml', root.parent/'mapping/fastlio.yaml', m.ROS_PACKAGE/'scan_projection.py'):
             self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), manifest[path.stem+'_sha256'])
 
     def test_automatic_navigation_uses_mppi_and_checkbase(self):

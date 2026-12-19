@@ -12,7 +12,7 @@ import httpx
 from perception.as2_camera import Camera, CameraUnavailable
 from control.as2_motion import service_summary
 from as2_page import PAGE_HEADERS, workspace
-from as2_webrtc import SportClient
+from unitree_webrtc_sdk.as2.sport.sport_client import SportClient
 from communication.lan import SERIAL, InputError, robot_address
 from communication.browser_rtc import handle
 from local_http import CONNECTION_HEADERS, LocalServer, json_body

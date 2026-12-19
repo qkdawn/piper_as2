@@ -1,5 +1,6 @@
 """Shared loopback defaults. CLI flags override environment values."""
 import os
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -15,3 +16,10 @@ CLOUD_PORT = DASHBOARD_PORT
 ROS_DISTRO = os.getenv("AS2_ROS_DISTRO", "AS2-ROS2")
 DDS_PYTHON = ROOT / ".venv-dds310/Scripts/python.exe"
 MAPS = Path(os.getenv("AS2_MAPS", ROOT / "sensor-maps")).resolve()
+
+
+def use_localization_package():
+    """Use checkout algorithms without starting ROS or importing the simulation runtime."""
+    source = str(ROOT / "ros2_ws/src/as2_localization")
+    if source not in sys.path:
+        sys.path.insert(0, source)

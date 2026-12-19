@@ -6,7 +6,7 @@
 
 | 功能 | 页面与服务入口 | 关键实现 |
 | --- | --- | --- |
-| ① 遥操作与反馈 | [驾驶页](../frontend/src/control/Drive.vue) → [输入绑定](../frontend/src/control/useControls.js) → [控制接口](../web/control/control_api.py) → [实时会话](../web/control/as2_live.py) | [运动 SDK 扩展](../web/as2_webrtc/) · [姿态反馈](../web/control/as2_motion.py) · [手动避障](../web/control/manual_cbf.py) |
+| ① 遥操作与反馈 | [驾驶页](../frontend/src/control/Drive.vue) → [输入绑定](../frontend/src/control/useControls.js) → [控制接口](../web/control/control_api.py) → [实时会话](../web/control/as2_live.py) | [运动 SDK 扩展](../web/control/sport_client.py) · [姿态反馈](../web/control/as2_motion.py) · [手动避障](../web/control/manual_cbf.py) |
 | ② 雷达与机体过滤 | [点云页](../frontend/src/perception/PointCloud.vue) · [离线光心校正](../web/perception/jt128.py) | [JT128 数据包](../onboard/perception/nav_jt128.py) · [感知与固定掩码](../onboard/perception/nav_perception.py) · [动态过滤实验](../onboard/perception/nav_self_filter.py) |
 | ③ 建图与定位 | [建图页](../frontend/src/mapping/Mapping.vue) → [建图任务](../web/mapping/map_jobs.py) · [本地建图](../web/mapping/builder.py) | [录制与建图作业](../onboard/mapping/slam.py) → [FAST-LIO 回放](../onboard/mapping/replay.py) · [FAST-LIO 配置](../onboard/mapping/fastlio.yaml) · [点云地图定位](../onboard/mapping/nav_localization.py) |
 | ④ 自主导航与巡检 | [机载巡检页](../frontend/src/navigation/LiveNavigation.vue) → [会话协议](../web/navigation/navigation_live.py) | [站点与任务进度](../onboard/navigation/navigation.py) · [启动导航栈](../onboard/navigation/nav_stack.py) · [规划、控制和防碰撞配置](../onboard/navigation/navigation.yaml) · [运动请求](../onboard/control/nav_drive.py) |
@@ -27,6 +27,12 @@
 | `as2cbf/` | [手动避障](../web/control/manual_cbf.py) | [cbf_preview.py](../onboard/control/cbf_preview.py) 只读返回扫描或预览 |
 
 [导航打包](../script/deploy-navigation.py)和[机载采集打包](../script/deploy-as2.py)从各业务目录取文件，发布目录仍平铺。机载文件内相邻模块的导入按发布目录解释。部署脚本与服务入口见 [deployment](../onboard/deployment/)，域桥服务跟随通信代码。修改源路径时同步核对打包清单，保留发布文件名。
+
+### 跨模块代码去哪改
+
+- **共享算法**　[as2_localization](../ros2_ws/src/as2_localization/as2_localization/) 保留一份源码。ROS 按包导入，[导航发布](../script/deploy-navigation.py)按 `SHARED_FILES` 平铺配准 `lio_registration.py`、障碍提取 `recorded_obstacles.py`、雷达投影 `scan_projection.py` 和机体参数 `as2.py`。手动避障单独复用 [cbf.py](../ros2_ws/src/as2_localization/as2_localization/cbf.py)，电脑直接导入，[机载预览](../script/deploy-as2.py)随预览服务打包。
+- **地图和仿真记录**　[栅格生成](../web/mapping/grid.py)与[文件读取](../web/mapping/grid_io.py)由建图维护。[离线规划页](../web/navigation/walk.py)负责页面路由与导出。[场景地图](../web/simulation/scene_maps.py)和[仿真帧](../web/simulation/recordings.py)由仿真维护，数据模块管理存储根目录、资源编号和归档。
+- **通信和采集**　[连接诊断](../frontend/src/communication/ConnectionDiagnostics.vue)检查 WebRTC 会话，[话题诊断](../frontend/src/perception/TopicDiagnostics.vue)显示采集频率和时间戳。机载雷达与 IMU [时间对齐](../onboard/perception/nav_clock.py)属于感知，[机身录包类型](../web/data/body_record.py)由录包端生成。[音频传输](../web/communication/audio/)按会话管理音轨，独立脚本仍可从 `as2_webrtc` 导入客户端。
 
 ### 三处都能选点，改哪一处
 

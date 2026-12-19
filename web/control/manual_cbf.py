@@ -2,16 +2,15 @@
 from concurrent.futures import ThreadPoolExecutor
 import json
 import secrets
-import sys
 from threading import Event, Thread
 from time import monotonic
 
 import numpy as np
 
 from communication import USLAM_COMMAND, USLAM_REPORT
-from runtime_config import ROOT
+from runtime_config import use_localization_package
 
-sys.path.insert(0, str(ROOT / "ros2_ws/src/as2_localization"))
+use_localization_package()
 from as2_localization.cbf import filter_velocity
 from control.cbfkit_solver import KitSolver
 

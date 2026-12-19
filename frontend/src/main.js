@@ -8,7 +8,7 @@ async function start() {
   if (!response.ok) throw Error('无法读取工作台配置')
   const config = await response.json()
   const tools = {
-    diagnostics: () => import('./pages/Diagnostics.vue'),
+    diagnostics: () => import('./communication/ConnectionDiagnostics.vue'),
     onboard: () => import('./pages/Onboard.vue'),
   }
   const tool = tools[config.entry]
@@ -22,7 +22,7 @@ async function start() {
     const data = () => import('./data/Data.vue')
     const routes = config.entry === 'sensors' ? [{path:'/', name:'data', component:data}] : [
       {path:'/', name:'overview', component:() => import('./pages/Overview.vue')},
-      {path:'/diagnostics', name:'diagnostics', component:() => import('./pages/Diagnostics.vue')},
+      {path:'/diagnostics', name:'diagnostics', component:() => import('./communication/ConnectionDiagnostics.vue')},
       {path:'/real', name:'driving', component:() => import('./control/Drive.vue')},
       {path:'/storage', redirect:'/sensors/?replay=latest#onboard'},
       // A bare alias of /simulation makes an exit from /lab to the operator

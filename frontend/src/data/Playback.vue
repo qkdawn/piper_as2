@@ -6,7 +6,7 @@ import {sourceLabel} from './archive.js'
 import MapLink from '../mapping/MapLink.vue'
 import TraceReview from './TraceReview.vue'
 import Cloud from '../perception/Cloud.vue'
-import Diagnostics from '../perception/Diagnostics.vue'
+import TopicDiagnostics from '../perception/TopicDiagnostics.vue'
 import Timeline from './Timeline.vue'
 
 const {item,bags,positions}=defineProps({item:Object,bags:Array,positions:Map})
@@ -231,7 +231,7 @@ onBeforeUnmount(()=>{
 </div>
 
     <div id="topicPane" :hidden="tab!==1">
-      <Diagnostics :state="snapshot" :runtime="runtime"/>
+      <TopicDiagnostics :state="snapshot" :runtime="runtime"/>
     </div>
     <div id="inspection" :hidden="tab!==2">
       <div id="timing" v-if="quality">

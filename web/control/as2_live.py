@@ -18,7 +18,7 @@ from control.as2_control import (live_actions, live_jogs, MOVE_DEFAULTS, MOVE_LI
                          WALKING, Control, ControlError, Jog)
 from control.as2_motion import LowStateFeedback, SitStability, attitude_degrees, empty_sensor_frame, planar_velocity, service_summary
 from control.as2_feedback import FeedbackTiming
-from as2_webrtc import SportClient
+from control.sport_client import SportClient
 from unitree_webrtc_sdk.as2.audio.audio_client import AudioClient
 from control import as2_shortcuts as shortcuts
 from webrtc_server import Session

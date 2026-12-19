@@ -13,8 +13,8 @@ ROOT=Path(__file__).resolve().parents[1]
 ONBOARD = ROOT / 'onboard'
 DEFAULT_SOURCES = (
     'communication/nav_boundary.py', 'communication/as2-domain-bridge.service',
-    'communication/nav_clock.py',
     'control/nav_drive.py',
+    'perception/nav_clock.py',
     'perception/nav_jt128.py', 'perception/jt128.csv', 'perception/nav_perception.py',
     'perception/build-cmu.sh',
     'mapping/ekf.yaml', 'mapping/nav_calibration.py', 'mapping/nav_reference.py',
@@ -30,8 +30,9 @@ DEFAULT_SOURCES = (
     'cmu_live',
 )
 DEFAULT_FILES = [Path(path).name for path in DEFAULT_SOURCES]
-BASELINE_FILES=['lio_registration.py','recorded_obstacles.py','as2.py','scan_projection.py']
-BASELINE=ROOT/'ros2_ws/src/as2_localization/as2_localization'
+# Package the same Python sources used by ROS, without requiring ROS package imports on board.
+SHARED_FILES=['lio_registration.py','recorded_obstacles.py','as2.py','scan_projection.py']
+ROS_PACKAGE=ROOT/'ros2_ws/src/as2_localization/as2_localization'
 
 
 FILTER_FILES = {'nav_self_filter.py', 'nav_joints.py', 'as2.urdf', 'base_link_from_jt128.json'}
@@ -44,7 +45,7 @@ def check_filter(names):
 
 def sources(inputs=None, self_filter=None):
     files = {Path(path).name: ONBOARD / path for path in DEFAULT_SOURCES}
-    files.update({name:BASELINE/name for name in BASELINE_FILES})
+    files.update({name:ROS_PACKAGE/name for name in SHARED_FILES})
     if inputs:
         doc=json.loads(Path(inputs).read_text(encoding='utf8'))
         if not isinstance(doc,dict):raise ValueError('Release inputs must map flat filenames to source paths')
@@ -52,6 +53,8 @@ def sources(inputs=None, self_filter=None):
             if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*',name):raise ValueError('Invalid release filename')
             source = Path(path).resolve()
             # Older standing profiles point straight at the previous checkout location.
+            if name == 'nav_clock.py' and source == ONBOARD / 'communication/nav_clock.py' and not source.exists():
+                continue
             if name in DEFAULT_FILES and source == ONBOARD / name and not source.exists():
                 continue
             files[name] = source
@@ -105,7 +108,7 @@ def verify(folder):
         if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*',name) or name in names:raise ValueError('Invalid manifest file')
         names.add(name)
         if hashlib.sha256((folder/name).read_bytes()).hexdigest()!=digest:raise ValueError('Artifact digest mismatch: '+name)
-    if not set(DEFAULT_FILES+BASELINE_FILES)<=names:
+    if not set(DEFAULT_FILES+SHARED_FILES)<=names:
         raise ValueError('Incomplete navigation release')
     check_filter(names)
     if {p.name for p in folder.iterdir()} != names | {'SHA256SUMS'}:

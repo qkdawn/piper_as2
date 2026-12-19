@@ -3,7 +3,7 @@ from functools import lru_cache
 from typing import get_args, get_type_hints
 from rosbags.typesys import Stores, get_typestore, get_types_from_msg
 
-from .schema import ROBOT, ros_name
+from communication.schema import ROBOT, ros_name
 import unitree_sdk2py
 
 

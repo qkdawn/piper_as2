@@ -5,7 +5,7 @@ import queue
 import time
 from collections import defaultdict
 
-from communication.body_record import BODY_TOPICS
+from data.body_record import BODY_TOPICS
 from communication.schema import ROBOT, ros_name
 from .quality import Metric, compact
 
