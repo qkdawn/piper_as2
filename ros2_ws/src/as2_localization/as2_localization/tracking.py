@@ -113,12 +113,13 @@ def configure_lyrical(programs, params):
         params["controller_server"]["ros__parameters"]["progress_checker"]["plugin"] = (
             "nav2_controller::PoseProgressChecker")
         monitor = params["collision_monitor"]["ros__parameters"]
-        # Predict entry into the existing stop polygon, with the same scan
-        # support as CheckBase. Timing comes from Lyrical FootprintApproach.
+        # Default to the same geometry for both actions.
         monitor["polygons"].append("FootprintApproach")
         monitor["FootprintApproach"] = dict(
             monitor["CheckBase"], action_type="approach",
             time_before_collision=1.2, simulation_time_step=.1)
+        if unitree_geometry.enabled() and os.getenv("AS2_SIM_MONITOR") == "standing-capsule":
+            unitree_geometry.standing_monitor(monitor)
         routes = params["route_server"]["ros__parameters"]
         routes["edge_cost_functions"].append("CostmapScorer")
         # A blocked centerline raises edge cost. Smac still has to find a

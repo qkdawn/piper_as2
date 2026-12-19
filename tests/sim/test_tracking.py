@@ -138,6 +138,23 @@ class Tracking(unittest.TestCase):
                 self.assertEqual(safety["FootprintApproach"]["action_type"], "approach")
                 for key in ("points", "min_points"):
                     self.assertEqual(safety["CheckBase"][key], safety["FootprintApproach"][key])
+                with patch.dict("os.environ", AS2_SIM_MONITOR="standing-capsule"), patch(
+                        "as2_localization.runtime.map_server_yaml", return_value=work/"room.yaml"):
+                    nodes, trial = settings("localization", work)
+                    tracking.configure(nodes, trial)
+                zones = trial["collision_monitor"]["ros__parameters"]
+                box = np.array(json.loads(zones["CheckBase"]["points"]))
+                capsule = np.array(json.loads(zones["FootprintApproach"]["points"]))
+                np.testing.assert_allclose(np.ptp(box, axis=0), [.720, .378])
+                np.testing.assert_allclose(np.ptp(capsule, axis=0), [1.05, .70])
+                np.testing.assert_allclose(capsule[:17], -capsule[17:])
+                x, y = capsule.T
+                np.testing.assert_allclose(np.hypot(abs(x)-.175, y), .35, atol=1e-6)
+                for key in safety["polygons"]:
+                    zones[key]["points"] = safety[key]["points"]
+                self.assertEqual(zones, safety)
+                for key in ("global_costmap", "local_costmap"):
+                    self.assertEqual(trial[key], live[key])
                 self.assertIn(("nav2_route", "route_server", "-r", "plan:=route_plan"), services)
                 routes = live["route_server"]["ros__parameters"]
                 self.assertIn("CostmapScorer", routes["edge_cost_functions"])

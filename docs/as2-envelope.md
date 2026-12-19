@@ -51,3 +51,11 @@ python -m unittest discover -s tests/sim -p test_envelope.py
 物理圆柱直径 934 mm。矩形在直行方向的宽度收益无法直接用于现有底盘，斜行还可能拒绝原先可通行的姿势。
 
 可用 `python script/mapping/walk-footprint.py --payload hull.json` 合并未来机械臂和工具在全部待测姿势的扫掠凸包顶点。输入为已按安装变换转换至 base_footprint 的米制三维点数组。输出包含各方向合并宽度及超出当前物理圆的径向距离，不改运行参数。仅用已知顶点的合成测试检查计算，未获得装臂姿态与安装标定，不能据此判定负载通过性。还需独立验证高度、质量、惯性和足端响应。
+
+## AS2 站立矩形与胶囊形接近区（离线）
+
+在已有的 Unitree + CMU 隔离仿真中设置 `AS2_SIM_MONITOR=standing-capsule`，同时使用 `AS2_SIM_BASE=unitree`、`AS2_SIM_FOOTPRINT=unitree`、`AS2_UNITREE_WEB=1` 和原有 `AS2_SIM_CMU`。仅改变 Collision Monitor 的两个多边形，规划轮廓不变。
+
+以 base_footprint 原点为中心，CheckBase 长 720 mm、宽 378 mm，取 AS2 EDU 名义站立尺寸。FootprintApproach 总长 1050 mm、总宽 700 mm，两端半径 350 mm、圆心分别位于前后 175 mm，每个半圆用 16 条弦近似。两区均按 2 个扫描点触发，接近预测为 1.2 秒。若扫描点已进入接近区，即使在停车矩形外也可能输出零速。
+
+该矩形没有足端运动、安装附件或制动余量，胶囊的圆端也不保证覆盖所有步态。此配置只在隔离仿真中使用，不修改机载默认配置。
