@@ -1,56 +1,35 @@
 """Local data library. Only catalog IDs can be used to act on a resource."""
 
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing, contextmanager
-import csv
-from io import TextIOWrapper
 from datetime import datetime, timezone
 from functools import lru_cache
-import json
-from pathlib import Path
 import re
 import shutil
 import sqlite3
 from threading import RLock, Event
 import time
 from uuid import uuid4
-from zipfile import ZipFile
 
 import walk
 from file_digest import sha256
-from as2_slam import PCD, open_map
-from .bags import bag_info, bag_files, manifest, open_recording, transfer_receipt
+from as2_slam import PCD
+from .bags import bag_files
 from resource_store import (
     directories,
     child,
     roots,
     database,
-    dump,
     labels,
     configure,
-    sim_db,
     save_job,
     job_list,
-    SIM_MODES,
-    store_frames,
 )
-from .map_jobs import FILES, map_files, plan_reason
-from .local_map import cloud_file, read_cloud, encode_cloud
-from .cloud import point_fields
-from .replay import index_for, indexed_messages, recording, CLOUD, LASER_IMU
+from .map_jobs import map_files, plan_reason
+from . import resource_archive as archive
+from .local_map import cloud_file
 from .record import RESERVE
 from .comparison import compare_run
 from .asset_metadata import annotate, bag_details, classify, simulation_info
-
-
-def stamp():
-    return datetime.now(timezone.utc).strftime("as2-%Y%m%dT%H%M%S-%fZ")
-
-
-def safe_file(path, limit=4 * 1024**2):
-    if path.is_symlink() or path.stat().st_size > limit:
-        raise ValueError("文件过大或路径无效")
-    return path.read_bytes()
 
 
 def size(path):
@@ -170,46 +149,6 @@ def catalog(maps):
     return result
 
 
-def import_map(stage, title):
-    cloud = cloud_file(stage)
-    if cloud:
-        read_cloud(cloud)
-    grid = any(p.suffix.lower() in (".yaml", ".yml", ".pgm", ".png") for p in stage.iterdir())
-    if not grid and not cloud:
-        raise ValueError("缺少地图图片或点云")
-    key = uuid4().hex
-    info = dict(id=key, name=title, created=datetime.now(timezone.utc).isoformat(),
-                mode="import", phase="saved", hasGrid=grid, hasCloud=bool(cloud))
-    if grid:
-        if sum(p.suffix.lower() in (".pgm", ".png") for p in stage.iterdir()) != 1:
-            raise ValueError("请为每份地图选择一张原图")
-        data = walk.read_map(stage, preview=True, include_pixels=False)
-        info["resolution"] = data["resolution"]
-        (stage / "grid.json").write_bytes(dump(data))
-    (stage / "info.json").write_bytes(dump(info))
-    return "maps", key
-
-
-def validate_bag(stage):
-    doc, files = manifest(stage)
-    if "relative_file_paths" not in doc:
-        raise ValueError("录包缺少分片清单")
-    bag_info(stage, (doc, files))
-    for f in files:
-        with open_recording(f) as db:
-            if db.execute("PRAGMA quick_check(1)").fetchone() != ("ok",):
-                raise ValueError("录包损坏")
-            for table in ("topics", "messages"):
-                if db.execute(
-                    "SELECT type FROM sqlite_master WHERE name=?", (table,)
-                ).fetchone() != ("table",):
-                    raise ValueError("录包缺少消息表")
-            db.execute(
-                "SELECT m.timestamp,m.id,t.name,t.type,t.serialization_format,length(m.data) FROM messages m JOIN topics t ON t.id=m.topic_id LIMIT 1"
-            ).fetchone()
-    return "recordings", stamp()
-
-
 def valid_name(name):
     if (
         not isinstance(name, str)
@@ -219,165 +158,6 @@ def valid_name(name):
     ):
         raise ValueError("请输入有效的名称，最多 100 个字符")
     return name.strip()
-
-
-def part_name(name):
-    if (
-        Path(name).name != name
-        or not re.fullmatch(
-            r'[^\\/:*?"<>|\x00-\x1f]+\.(db3|ya?ml|pgm|png|zip|json|ply|pcd|jsonl)', name, re.I
-        )
-        or Path(name).is_reserved()
-    ):
-        raise ValueError("不支持的文件名或格式")
-    return name
-
-
-def stream(src, dst, check):
-    while True:
-        buf = src.read(1024**2)
-        if not buf:
-            break
-        check(len(buf))
-        dst.write(buf)
-
-
-def import_sim(stage, check):
-    info = json.loads(safe_file(stage / "simulation.json"))
-    key = "sim-" + uuid4().hex
-    if (
-        type(info.get("created")) != int
-        or not 0 <= info["created"] < 1e13
-        or type(info.get("full")) != bool
-    ):
-        raise ValueError("仿真信息无效")
-    if info["mode"] not in (*SIM_MODES, "mixed"):
-        raise ValueError("仿真模式无效")
-
-    def read_frames(stream):
-        while line := stream.readline(8 * 1024**2):
-            check(len(line))
-            yield json.loads(line)
-
-    meta = dict(id=key, finished=True, created=info["created"], full=info["full"], mode=info["mode"])
-    with (stage / "frames.jsonl").open("rb") as stream:
-        store_frames(stage, meta, read_frames(stream), importing=True)
-    (stage / "frames.jsonl").unlink()
-    (stage / "simulation.json").unlink()
-    return "simulations", key
-
-
-@contextmanager
-def csv_file(z, name, header):
-    with z.open(name, "w", force_zip64=True) as out, TextIOWrapper(out, encoding="utf8", newline="") as text:
-        writer = csv.writer(text, lineterminator="\n")
-        writer.writerow(header)
-        yield writer
-
-
-def export_files(z, folder, item, prefix, fmt, check):
-    import zlib
-
-    if PCD.fullmatch(item["id"]):
-        if fmt not in ("pcd", "raw"):
-            raise ValueError("机载点云仅支持 PCD")
-        with (
-            open_map(folder.parent, item["id"]) as src,
-            z.open(prefix + folder.name, "w", force_zip64=True) as out,
-        ):
-            stream(src, out, check)
-        return
-
-    if item["type"] == "sim":
-        with sim_db(folder) as db:
-            if fmt == "raw":
-                z.writestr(
-                    prefix + "simulation.json",
-                    db.execute("SELECT doc FROM info").fetchone()[0],
-                )
-            if fmt in ("params", "stats"):
-                keys = (
-                    ("id", "mode", "full", "scene", "created")
-                    if fmt == "params"
-                    else ("seconds", "frames", "size", "mode")
-                )
-                z.writestr(prefix + fmt + ".json", dump({k: item[k] for k in keys}))
-                return
-            rows = db.execute("SELECT raw FROM frames ORDER BY n")
-            if fmt == "track":
-                with csv_file(z, prefix + "trajectory.csv", ("time", "x", "y", "yaw")) as writer:
-                    for (raw,) in rows:
-                        frame = json.loads(zlib.decompress(raw))
-                        writer.writerow(map(float, (frame["elapsed"], *frame["truth"])))
-                        check(len(raw))
-            else:
-                with z.open(prefix + "frames.jsonl", "w", force_zip64=True) as f:
-                    for (raw,) in rows:
-                        f.write(zlib.decompress(raw) + b"\n")
-                        check(len(raw))
-        return
-    if item["type"] == "bag" and fmt != "raw":
-        key = item["id"]
-        if fmt == "quality":
-            with z.open(prefix + "quality.json", "w", force_zip64=True) as f:
-                f.write(b"[")
-                at = 0
-                while True:
-                    page, _ = recording(key, at, False)
-                    if at:
-                        f.write(b",")
-                    f.write(dump({k: page[k] for k in ("begin", "end", "quality")}))
-                    check(0)
-                    if page["end"] >= page["duration"]:
-                        break
-                    at = page["end"] + 1
-                f.write(b"]")
-            return
-        paths, tracks = index_for(key)
-        topic = LASER_IMU if fmt == "imu" else CLOUD
-        if topic not in tracks:
-            raise ValueError("录包没有对应数据")
-        messages = indexed_messages(paths, topic, tracks[topic])
-        with closing(messages):
-            if fmt == "imu":
-                header = ("arrival_ns", "device_ns", "ax", "ay", "az", "wx", "wy", "wz")
-                with csv_file(z, prefix + "imu.csv", header) as writer:
-                    for stamp, size, msg in messages:
-                        a, w, t = msg.linear_acceleration, msg.angular_velocity, msg.header.stamp
-                        writer.writerow((stamp, t.sec * 10**9 + t.nanosec, a.x, a.y, a.z, w.x, w.y, w.z))
-                        check(size)
-            else:
-                for i, (_, size, msg) in enumerate(messages):
-                    z.writestr(prefix + f"{i:08d}." + fmt, encode_cloud(point_fields(msg), fmt))
-                    check(size)
-        return
-    if item["type"] == "bag":
-        paths = bag_files(folder)
-        files = ["metadata.yaml"] + [p.name for p in paths]
-        if transfer_receipt(folder, paths)[0]:
-            files.append("transfer.json")
-    elif fmt == "grid":
-        files = [p.name for p in walk.grid_sources(folder)]
-    elif fmt in ("ply", "pcd"):
-        cloud = cloud_file(folder)
-        if not cloud or cloud.suffix.lower() != "." + fmt:
-            raise ValueError("此资源缺少所选点云")
-        files = [cloud.name]
-    elif fmt == "metadata":
-        files = ["grid.json"]
-    else:
-        files = map_files(folder)
-    for name in files:
-        path = child(folder, name)
-        if not path.is_file():
-            if fmt != "raw":
-                raise ValueError("此资源缺少所选数据")
-            continue
-        with (
-            path.open("rb") as src,
-            z.open(prefix + name, "w", force_zip64=True) as out,
-        ):
-            stream(src, out, check)
 
 
 class Library:
@@ -443,7 +223,7 @@ class Library:
     def upload(self, key, name, length, src):
         with self.lock:
             path = self.staging(key)
-            target = path / part_name(name)
+            target = path / archive.part_name(name)
             if self.locked(key) or key in self.uploads:
                 raise ValueError("正在处理此上传")
             path.mkdir(parents=True, exist_ok=True)
@@ -470,36 +250,8 @@ class Library:
 
     def import_resource(self, base, data, check):
         stage = self.staging(data["upload"])
-        for file in stage.glob("*.zip"):
-            with ZipFile(file) as z:
-                if (
-                    len(z.infolist()) > 10000
-                    or sum(f.file_size for f in z.infolist()) + RESERVE
-                    > shutil.disk_usage(base).free
-                ):
-                    raise ValueError("压缩包过大")
-                for f in z.infolist():
-                    if f.is_dir():
-                        continue
-                    name = part_name(Path(f.filename).name)
-                    with z.open(f) as src, (stage / name).open("xb") as dst:
-                        stream(src, dst, check)
-            file.unlink()
         title = valid_name(data["name"])
-        names = {x.name for x in stage.iterdir()}
-        if "metadata.yaml" in names and all(
-            x in ("metadata.yaml", "transfer.json") or x.endswith(".db3") for x in names
-        ):
-            kind, uid = validate_bag(stage)
-            if "transfer.json" in names and not transfer_receipt(stage)[0]:
-                raise ValueError("机载同步清单与录包不匹配")
-        elif names == {"simulation.json", "frames.jsonl"}:
-            kind, uid = import_sim(stage, check)
-        elif all(x in FILES or Path(x).suffix.lower() in
-                 (".pgm", ".png", ".yaml", ".yml", ".ply", ".pcd") for x in names):
-            kind, uid = import_map(stage, title)
-        else:
-            raise ValueError("请导入完整录包、地图或仿真记录")
+        kind, uid = archive.prepare_import(stage, base, title, check)
         check(0)
         taken = {r["name"] for _, r in catalog(self.maps).values()}
         label = title
@@ -515,14 +267,6 @@ class Library:
         with database() as db:
             db.execute("INSERT INTO labels(id,name) VALUES(?,?)", (uid, label))
             stage.rename(dest / uid)
-
-    def export_resource(self, target, entries, fmt, check):
-        target.parent.mkdir(exist_ok=True)
-        with ZipFile(target, "x", allowZip64=True) as z:
-            for i, (folder, item) in enumerate(entries, 1):
-                name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "-", item["name"])
-                prefix = f"{i}-{name}/" if len(entries) > 1 else ""
-                export_files(z, folder, item, prefix, fmt, check)
 
     def process(self, j, event, data, entries):
         key = j["id"]
@@ -547,7 +291,7 @@ class Library:
             j.update(phase="处理中", started_at=datetime.now(timezone.utc).isoformat())
             check(0)
             if data["op"] == "export":
-                self.export_resource(target, entries, data.get("format", "raw"), check)
+                archive.export_resource(target, entries, data.get("format", "raw"), check)
                 check(0)
                 target.replace(target.with_suffix(".zip"))
                 j["download"] = "/resources/download?id=" + key
@@ -587,8 +331,7 @@ class Library:
             title = "导入 · " + valid_name(data["name"])
             resources = [data["upload"]]
         else:
-            if data.get("format", "raw") not in ("raw", "grid", "ply", "pcd", "imu", "quality",
-                                                 "track", "params", "stats", "metadata"):
+            if data.get("format", "raw") not in archive.EXPORT_FORMATS:
                 raise ValueError("导出格式无效")
             amount = sum(item["size"] for _, item in entries)
             title = "导出 · " + (entries[0][1]["name"] if len(entries) == 1 else f"{len(entries)} 项")
@@ -640,7 +383,7 @@ class Library:
                 or (not ids and op != "import")
             ):
                 raise ValueError("请选择资源")
-            items = catalog(self.maps)
+            items = catalog(self.maps) if ids else {}
             if any(k not in items for k in ids):
                 raise ValueError("资源不存在")
             entries = [items[k] for k in ids]

@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from threading import Event
 from unittest.mock import patch
 from uuid import uuid4
 from zipfile import ZipFile
@@ -188,6 +189,34 @@ class LibraryTests(unittest.TestCase):
             self.assertTrue(self.row(key)["mappingReason"])
             self.assertNotIn(key, [r["name"] for r in self.lib.recordings(simulation=True)])
 
+    def test_cancel_during_export_releases_resources_and_keeps_original(self):
+        key = "sim-" + uuid4().hex
+        frames = [dict(elapsed=0, truth=[0, 0, 0])]
+        store.write_frames(dict(id=key, mode="manual", frames=frames, start=True, finish=True))
+        started, resume = Event(), Event()
+        original = ZipFile.open
+
+        def pause(archive, name, *args, **kwargs):
+            if name == "frames.jsonl":
+                started.set()
+                resume.wait(5)
+            return original(archive, name, *args, **kwargs)
+
+        with patch.object(ZipFile, "open", pause):
+            job = self.lib.action(dict(op="export", ids=[key]))
+            try:
+                self.assertTrue(started.wait(5))
+                with self.assertRaisesRegex(ValueError, "资源正在使用"):
+                    self.lib.action(dict(op="trash", ids=[key]))
+                self.lib.action(dict(op="cancel", id=job["id"]))
+            finally:
+                resume.set()
+            self.lib.pool.submit(lambda: None).result(timeout=10)
+        self.assertEqual(job["phase"], "已取消")
+        self.assertFalse(list((self.home/"exports").iterdir()))
+        self.assertEqual(store.read_frames(key, 0)["frames"], frames)
+        self.job(op="export", ids=[key])
+
     def test_simulation_persistence_and_import(self):
         key = "sim-" + uuid4().hex
         for n in range(3):
@@ -210,7 +239,7 @@ class LibraryTests(unittest.TestCase):
             self.assertFalse(path.with_suffix(".zip").exists())
             raise OSError("disk full")
 
-        with patch.object(self.lib, "export_resource", interrupt):
+        with patch("sensors.resource_archive.export_resource", interrupt):
             failed = self.job(False, op="export", ids=[key], format="raw")
             with self.assertRaises(ValueError):
                 self.lib.download(failed)
