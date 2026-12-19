@@ -49,14 +49,21 @@ class WholeBody(unittest.TestCase):
             if i >= 3:
                 self.assertAlmostEqual((new - volume) / 1e-6, gradient[i - 3], places=4)
 
+    def timing(self, step):
+        s = self.sim
+        return (f"step={step} mode={s.mode} QP={s.ik.ms:.3f}ms "
+                f"period={PERIOD * 1000:g}ms overruns={s.overruns} error={s.error!r}")
+
     def test_lateral_and_stop(self):
         s = self.sim
         s.command(dict(mode="WHOLE_BODY", target=[0.5, 0.54, 0.53], quat=s.down))
         old = np.zeros(9)
-        for _ in range(200):
+        for step in range(200):
             s.step(10)
-            self.assertFalse(s.error, s.error)
-            self.assertTrue(np.all(abs(s.ik.u - old) <= ACCEL * PERIOD + 1e-5))
+            if s.error:
+                self.fail(self.timing(step))
+            if not np.all(abs(s.ik.u - old) <= ACCEL * PERIOD + 1e-5):
+                self.fail(f"{self.timing(step)} previous={old} current={s.ik.u}")
             old = s.ik.u.copy()
         self.assertGreater(s.data.qpos[1], 0.12)
         self.assertLess(np.linalg.norm(s.ee - s.target), 0.01)
@@ -96,9 +103,10 @@ class WholeBody(unittest.TestCase):
         s = self.sim
         s.command(dict(mode="AUTO"))
         lifted = False
-        for _ in range(800):
+        for step in range(800):
             s.step(10)
-            self.assertFalse(s.error, s.error)
+            if s.error:
+                self.fail(self.timing(step))
             lifted |= bool(s.grip() and s.obj[2] > 0.54)
             if s.mode == "IDLE":
                 break
