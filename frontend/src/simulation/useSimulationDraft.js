@@ -1,10 +1,9 @@
 import {waypoint} from '../navigation/patrol.js'
-import {computed,shallowReactive,watch} from 'vue'
+import {computed,shallowReactive} from 'vue'
 
 const degrees=a=>Math.atan2(Math.sin(a),Math.cos(a))*180/Math.PI
 export const deg=a=>Math.round(degrees(a))
-const yawInput=goal=>goal[2]==null?'':deg(goal[2])
-const defaults=({selected,preset})=>({selected,preset,yaw:yawInput(selected),patrol:false,stops:[],loops:1,route:null})
+const defaults=({selected,preset})=>({selected,preset,patrol:false,stops:[],loops:1,route:null})
 
 // The executor reports a solved heading even when the requested heading was free.
 function requested(pose,automatic){
@@ -32,8 +31,6 @@ export function useSimulationDraft(initial,saved){
     return {x,y,yaw:a===null?null:deg(a),action:'dwell',pointId:target.pointId}
   }))
 
-  // Keep the editable input independent from incoming 10 Hz telemetry.
-  watch(()=>edit.selected,goal=>edit.yaw=yawInput(goal))
   function reset(scene){
     const custom=!!edit.stops.length||edit.preset==='custom'
     Object.assign(edit,defaults(scene))

@@ -135,7 +135,7 @@ async function save(value){
         </template>
         <template v-else-if="result">
           <MapSave v-model="name" :saved="saved" :busy="saving" @save="save"/>
-          <a v-if="saved" href="/simulation#nav" class="primary">前往导航巡检</a>
+          <a v-if="saved" href="/simulation#nav" class="primary">前往自主导航</a>
           <div class="surveyLine">
             <small>{{frame.map.w}} × {{frame.map.h}} · {{Math.round(frame.map.res*100)}} cm / 格</small>
             <button class="again" :disabled="saving" @click="dismissed=completed;completed=''">再次采集</button>

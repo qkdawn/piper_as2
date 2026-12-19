@@ -39,8 +39,32 @@ test('navigation links select the executor without sending a task',()=>{
   assert.equal(sim.map,'/simulation#nav')
   assert.equal(patrolMap(real,'hall #1'),'/real?mapId=hall%20%231#patrol')
   assert.equal(patrolMap(workspaceLinks('real',true),'hall'),'http://127.0.0.1:8765/real?mapId=hall#patrol')
-  assert.equal(workspaceRoute({name:'driving',hash:'#patrol'}).page,'patrol')
   assert.ok(patrolGrid({id:'walk',mode:'reference'}))
   for(const m of [{source:'sim-recording'},{simulation:true},{mode:'slam'},{mode:'pcd'},{hasGrid:false}])
     assert.equal(patrolGrid(m),false)
+})
+
+test('navigation shares one workspace while the URL selects the executor',()=>{
+  const real={env:'real',page:'patrol',active:'map'}
+  const sim={...real,env:'sim'}
+  assert.deepEqual(workspaceRoute({name:'driving',hash:'#patrol',query:{env:'sim'}}),real)
+  assert.deepEqual(workspaceRoute({name:'navigation',hash:'#nav',query:{env:'real'}}),sim)
+  assert.deepEqual(workspaceRoute({name:'navigation',path:'/lab',query:{}}),sim)
+  for(const standalone of [false,true]){
+    for(const {env,active} of [real,sim]){
+      const url=new URL(workspaceLinks(env,standalone)[active],'http://localhost')
+      assert.equal(url.search,'')
+      assert.equal(url.pathname+url.hash,env==='real'?'/real#patrol':'/simulation#nav')
+    }
+  }
+})
+
+test('driving, simulation capture and physics keep their own surfaces',()=>{
+  assert.deepEqual(workspaceRoute({name:'driving',query:{env:'sim'}}),
+    {env:'real',page:'driving',active:'operate'})
+  const route={name:'navigation',path:'/simulation',query:{}}
+  assert.deepEqual(workspaceRoute(route),{env:'sim',page:'navigation',active:'operate'})
+  assert.deepEqual(workspaceRoute({...route,hash:'#capture'}),{env:'sim',page:'navigation',active:'collect'})
+  assert.deepEqual(workspaceRoute({...route,hash:'#nav',query:{mode:'mujoco'}}),
+    {env:'sim',page:'physics',active:'operate'})
 })

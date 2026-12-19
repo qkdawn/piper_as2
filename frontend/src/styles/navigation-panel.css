@@ -94,8 +94,6 @@
 .stopNumber{display:grid;place-items:center;width:21px;height:21px;border-radius:50%;background:#fff1d5;color:#884705;font-weight:600}
 [aria-current=step] .stopNumber{background:#ffbe54;color:#553002}
 .visited .stopNumber{background:#d9f7ee;color:#07664f}
-.stopPosition{margin-left:3px;white-space:nowrap}
-.stopYaw{margin-left:auto;width:36px;text-align:right;color:var(--muted)}
 #patrolList button{width:25px;padding:4px}
 #patrolList .remove-stop:enabled:hover,#patrolClear:enabled:hover{background:#fff1f2;color:#b72b39}
 #patrolList button:disabled{opacity:.3}
@@ -107,3 +105,33 @@
 .routeExecution li{display:flex;gap:10px;margin:6px 0}
 .routeExecution li[aria-current]{font-weight:600;color:var(--brand)}
 .routeExecution li span:first-child{flex:1;min-width:0}
+
+.navigationBoard{
+  --panel-size:min(var(--task-width,clamp(320px,26vw,386px)),48%);
+  position:relative;display:grid;grid-template-columns:minmax(0,1fr) var(--panel-size);min-height:0
+}
+.navigationBoard #surveyInset .twin{max-width:65%;max-height:60%}
+.navigationBoard>*{min-width:0;min-height:0}
+.navigationPanel .navCommands{display:flex;gap:8px;align-items:center}
+.navigationPanel .navCommands button{flex:1;border:1px solid var(--nav-line);border-radius:7px;background:white;color:var(--nav-ink);height:36px;font:inherit;padding:0 8px}
+.navigationPanel .navCommands .primary{background:var(--nav-accent);color:white;border-color:transparent}
+.navigationPanel .navCommands [data-pause=true]{background:#b64324;border-color:transparent;color:white}
+.navigationPanel .navExecutionControls{position:sticky;bottom:0;background:white;z-index:1;padding-bottom:8px}
+.patrolEditor .columns.requiredSingle{padding-right:3px}
+.patrolEditor .add{display:block;width:100%;margin-top:6px}
+@media(max-width:820px){.navigationBoard{grid-template-columns:minmax(0,1fr)}}
+.navigationPanel .stopNumber{background:#e9f1ff;color:var(--brand)}
+.navigationPanel #patrolList{max-height:clamp(216px,32vh,360px)}
+.navigationPanel #patrolList li{height:36px}
+.navigationPanel #patrolList input{appearance:textfield;font:inherit;font-size:13px;text-align:center;padding:5px 1px;border:1px solid var(--edge);border-radius:5px;background:#fafbfd;color:inherit}
+.navigationPanel #patrolList input::-webkit-inner-spin-button{appearance:none}
+.navigationPanel #patrolList input:focus{background:white;outline:2px solid #4583ea}
+.patrolEditor .hint{text-align:center;padding:14px 4px;color:#65758b;background:#f6f8fb;border-radius:7px;font-size:12px}
+
+
+.navigationPanel .patrolEditor li:focus-within{background:#edf4ff}
+.navigationPanel .patrolEditor li:focus-within .stopNumber{background:var(--brand);color:white}
+.patrolEditor .columns{display:grid;grid-template-columns:repeat(3,1fr);padding:0 90px 3px 28px;color:#53657c;font-size:12px;text-align:center}
+.patrolEditor .columns.single{padding-right:32px}
+.patrolEditor .add{background:#f1f6ff;border-color:#dbe8fa}
+.patrolEditor .add:before{content:"＋";margin-right:4px}

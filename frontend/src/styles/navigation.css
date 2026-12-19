@@ -38,7 +38,8 @@ small,.meta,.caption,footer,.legend,.scrub{font-size:12px;color:var(--muted)}
 .viewOptions:has(#power[hidden]){display:none}
 #lens{width:106px}
 .simDesk{--side:clamp(308px,24vw,366px);position:relative;display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:calc(100dvh - var(--bench-top,58px));min-height:560px;background:white;container:lab / inline-size}
-.board{grid-row:2;display:grid;grid-template-columns:minmax(0,1fr) var(--side);min-height:0}
+.board{grid-row:2}
+.board:not(.navigationBoard){display:grid;grid-template-columns:minmax(0,1fr) var(--side);min-height:0}
 .stage,.twin,.board>aside{min-width:0;display:flex;flex-direction:column}
 .stage{position:relative;overflow:hidden}
 #view,#world{position:relative;overflow:hidden;isolation:isolate;flex:1}
@@ -243,7 +244,7 @@ button.primary:hover:enabled{color:white;background:#174aba}
   .simModes :is(.viewOptions,.recordTools){justify-content:space-between;flex-wrap:wrap;gap:4px;margin:0;width:100%}
   .simModes :is(.viewOptions,.recordTools) :is(button,select){font-size:12px;padding:4px 7px}
   .simModes #lens{width:93px}
-  .board{grid-template-columns:minmax(0,1fr)}
+  .simDesk .board{grid-template-columns:minmax(0,1fr)}
   .board>aside{border:none;overflow:visible}
   .task,.surveySettings{order:-1}
   .twin{flex:auto;height:300px;border-top:1px solid var(--edge)}
@@ -316,7 +317,6 @@ button.primary:hover:enabled{color:white;background:#174aba}
 .navigationPanel .advancedLayers label{display:flex;align-items:center;font-size:12px}
 .navigationPanel .taskResult{justify-content:space-between;background:#f0f6ff;border-radius:7px;padding:9px}
 .navigationPanel .taskResult a{color:var(--brand)}
-.navigationPanel #patrolList .stopPosition{white-space:nowrap;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .navigationPanel #device-controls{margin:0}
 #resumeSurvey{color:#2259ca}
 @media(max-width:1450px){

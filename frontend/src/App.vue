@@ -32,8 +32,12 @@ const standalone = inject('config').entry === 'sensors'
 const current = computed(() => workspaceRoute(route))
 const page = computed(() => current.value.page)
 const active = computed(() => current.value.active)
+const liveNavigation = computed(() => page.value==='patrol' && current.value.env==='real')
+// Keep the simulation surface mounted across driving, capture and navigation tabs.
+const surface = computed(() => route.name==='navigation' && page.value!=='physics' ? 'navigation' : page.value)
+const simulator = computed(() => surface.value==='navigation')
 const titles = {diagnostics:'WebRTC 只读诊断',overview:'设备概览',physics:'物理实验','controls-page':'点云示例',
-  operate:'操作',collect:'采集建图',map:'导航巡检',replay:'数据管理'}
+  operate:'操作',collect:'采集建图',map:'自主导航',replay:'数据管理'}
 const title = computed(() => ['diagnostics','overview','physics','controls-page'].includes(page.value)
   ? titles[page.value] : titles[active.value])
 useTitle(computed(() => title.value+' · Unitree AS2'))
@@ -50,7 +54,7 @@ const blocked = computed(() => {
 })
 const bench = reactive({
   navigationQuery:computed(()=>route.fullPath.split('#')[0].split('?')[1]||''),
-  page,active,blocked,env:computed(()=>current.value.env),
+  page,active,blocked,simulator,env:computed(()=>current.value.env),
   links:computed(()=>workspaceLinks(current.value.env,standalone)),
   open(url) {
     if (url.startsWith('http')) location.assign(url)
@@ -62,6 +66,8 @@ const bench = reactive({
       // Preserve the open file, selected version, and the user's data filter.
       return router.push({query:{...route.query,env:env==='sim'?'sim':undefined},hash:route.hash})
     }
+    // Pending scene requests and deep-link IDs are scoped to the previous environment.
+    bench.requestedScene=bench.requestedMapId=''
     bench.open(workspaceLinks(env,standalone)[active.value])
   },
 })
@@ -69,7 +75,7 @@ provide('bench',bench)
 const modes = {collect:'实时采集',offline:'离线建图'}
 const mode = computed(()=>page.value==='map'&&mapMode(route.hash)==='offline'?'offline':'collect')
 const styles = computed(() => [
-  ...({diagnostics:[sidebar,as2,diagnostics],navigation:[nav],physics:[base,physics],driving:[drive]}[page.value]||[base]),
+  ...({diagnostics:[sidebar,as2,diagnostics],navigation:[nav],physics:[base,physics],driving:[drive]}[surface.value]||[base]),
   platform, workspace,
   ...(route.name === 'data' ? [mapping, center] : []),
 ])
@@ -86,8 +92,8 @@ function save(key, checked) {
 }
 const foldTitle = computed(() => layout.folded ? '展开导航' : '收起导航')
 const focusTitle = computed(() => layout.immersive ? '退出沉浸模式' : '沉浸模式')
-watch([compact, () => route.name], () => {
-  layout.folded = compact.value || (page.value !== 'driving' && preference('fold'))
+watch([compact, () => route.name, () => page.value==='patrol'], () => {
+  layout.folded = compact.value || page.value==='patrol' || (page.value !== 'driving' && preference('fold'))
   layout.immersive = false
 }, {immediate:true})
 watchEffect(cleanup => {
@@ -95,7 +101,7 @@ watchEffect(cleanup => {
   if (route.name === 'data') {
     classes.push('sensors-page',page.value === 'collect' ? 'capture' : 'replay')
     if (page.value === 'map') classes.push('mapping')
-  } else classes.push(page.value)
+  } else classes.push(surface.value)
   if (layout.folded) classes.push('rail-folded')
   if (layout.immersive) classes.push('immersive')
   document.body.classList.add(...classes)
@@ -164,14 +170,14 @@ useEventListener(document, 'click', event => {
       <h1 v-else>{{ title }}</h1>
       <Environment v-if="active!=='replay'&&!['diagnostics','physics','controls-page'].includes(page)"/>
       <div id="navigationSource"></div>
-      <nav v-if="active==='collect'&&page!=='navigation'" class="captureTabs" aria-label="采集建图方式">
+      <nav v-if="active==='collect'&&!simulator" class="captureTabs" aria-label="采集建图方式">
         <a v-for="(name,key) in modes" :key="key" :href="mode===key?route.fullPath:bench.links[key]"
            :data-mode="key" :aria-current="mode===key?'page':null">{{ name }}</a>
       </nav>
       <div class="headSpace"></div>
       <TaskStatus/>
-      <DeviceLink v-if="page==='overview'||page==='patrol'"/>
-      <div v-if="page==='navigation'" id="simActions"></div>
+      <DeviceLink v-if="page==='overview'||liveNavigation"/>
+      <div v-if="simulator" id="simActions"></div>
       <div v-if="page==='physics'" id="physicsActions"></div>
       <div v-if="route.name==='data'" id="pageActions"></div>
       <LiveStop v-if="controlHeader" :live="controlHeader.live"/>
@@ -182,7 +188,7 @@ useEventListener(document, 'click', event => {
     <main class="main">
       <RouterView v-slot="{Component}">
         <Physics v-if="page==='physics'"/>
-        <LiveNavigation v-else-if="page==='patrol'" :key="route.fullPath"/>
+        <LiveNavigation v-else-if="liveNavigation" :key="route.fullPath"/>
         <component v-else :is="Component" :key="route.name==='data' ? String(route.query.replay) : route.name"/>
       </RouterView>
     </main>

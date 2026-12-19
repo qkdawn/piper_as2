@@ -3,12 +3,13 @@
 export function workspaceRoute({name, path, query, hash}) {
   const simulation = name==='navigation'
   const env = simulation || (name==='data' && query.env==='sim') ? 'sim' : 'real'
-  if (name==='driving' && hash==='#patrol') return {env,page:'patrol',active:'map'}
-  if (simulation) {
-    const physics = query.mode==='mujoco'
-    const active = hash==='#capture' ? 'collect' : hash==='#nav' || path==='/lab' ? 'map' : 'operate'
-    return {env, page:physics?'physics':'navigation', active:physics?'operate':active}
+  if (simulation && query.mode==='mujoco') return {env,page:'physics',active:'operate'}
+  // Both historical URLs open one workspace. Only the path selects its executor.
+  if ((name==='driving' && hash==='#patrol') ||
+      (simulation && (hash==='#nav' || (path==='/lab' && !hash)))) {
+    return {env,page:'patrol',active:'map'}
   }
+  if (simulation) return {env,page:'navigation',active:hash==='#capture'?'collect':'operate'}
   if (name==='data') {
     if (![query.replay].flat().some(Boolean)) return {env,page:'collect',active:'collect'}
     if (/^#map(?:\/|$)/.test(hash)) {

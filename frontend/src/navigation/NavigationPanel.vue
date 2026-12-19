@@ -1,5 +1,6 @@
 <script setup>
 import {computed,inject,ref,shallowRef,watch} from 'vue'
+import PatrolStops from './PatrolStops.vue'
 import {maxLoops} from './patrol.js'
 import {bindingKey, loadPatrols, savePatrol} from './patrolStore.js'
 
@@ -9,7 +10,8 @@ const props=defineProps({
   locked:Boolean, executing:Boolean, manual:Boolean, review:Boolean,
   route:Object
 })
-const emit=defineEmits(['mode','apply','route'])
+const emit=defineEmits(['mode','apply','route','edit','change'])
+const selectedStation=defineModel('selected',{default:-1})
 const loops=defineModel('loops',{default:1})
 const bench=inject('bench',null)
 const key=computed(()=>bench?bindingKey(props.binding):'')
@@ -129,7 +131,7 @@ watch(()=>props.patrol,()=>{form.value='';choice.value=-1})
 function edit(kind){
   if(locked.value)return
   if(form.value===kind){form.value='';return}
-  choice.value=index.value
+  choice.value=selectedStation.value>=0?selectedStation.value:index.value
   form.value=kind
   note('')
   if(kind==='point'&&currentPoint.value)pointId.value=currentPoint.value.id
@@ -202,7 +204,11 @@ const manage=()=>bench.open(bench.links.replay.replace('#library','#patrol/'+(pr
           <button class="navText" :disabled="locked||!complete(selected)" id="namePoint" :aria-expanded="form==='point'" @click="edit('point')">保存点</button>
         </div>
       </div>
-      <slot name="editor" :names="names"/>
+      <slot name="editor"/>
+      <PatrolStops v-model:selected="selectedStation" :points="props.points" :single="!patrol" :required-single="!onboard" :names="names" :locked="locked"
+                   @edit="(i,key,value)=>emit('edit',i,key,value)" @change="emit('change',$event)">
+        <template #tools><slot name="tools"/></template>
+      </PatrolStops>
       <div v-if="patrol" class="navField navCycles">
         <label for="patrolLoops">巡检圈数</label>
         <input v-if="onboard" id="patrolLoops" type="number" min="1" step="1" :disabled="locked" v-model.number="loops">
@@ -237,6 +243,7 @@ const manage=()=>bench.open(bench.links.replay.replace('#library','#patrol/'+(pr
       </div>
       <slot name="execution" :names="names"/>
     </div>
+    <slot name="details"/>
     <div v-if="$slots.actions" v-show="!manual&&!review" class="navExecutionControls"><slot name="actions"/></div>
     <details v-if="$slots.advanced" v-show="!manual" class="navAdvanced">
       <summary>高级设置</summary><slot name="advanced"/>

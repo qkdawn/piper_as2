@@ -33,7 +33,7 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
       return route.fulfill({json:data})
     }
     if(path==='/sensors/maps/list'&&!catalog)return route.fulfill({json:[{id:mapId,name:'浏览器验证地图',hasGrid:true}]})
-    if(path==='/sensors/maps/grid'&&!catalog)return route.fulfill({json:{width:80,height:80,version,resolution:.05,origin:[0,0],pixels:Array(6400).fill(254)}})
+    if(path==='/sensors/maps/grid'&&!catalog)return route.fulfill({json:{width:80,height:80,version,resolution:.05,origin:real?[0,0]:[4,0],yaw:real?0:Math.PI/2,pixels:Array(6400).fill(254)}})
     if(path==='/api/navigation/control'){
       const data=request.postDataJSON()
       requests.push(data)
@@ -59,9 +59,55 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
       await page.goto(base+'/real?mapId='+mapId+'&patrolPoint=east#patrol')
       await page.waitForFunction(()=>document.querySelector('[aria-label="第1站 X"]')?.value==='2')
       assert.equal(await page.getByLabel('第1站朝向').inputValue(),'90')
+      // The rotated grid spans [0,4]² in map coordinates. At x=2 the
+      // existing station and the map centre share a screen column.
+      const marker=page.getByRole('button',{name:'编辑第1站',exact:true})
+      await marker.click()
+      await page.locator('.viewport #plus').click()
+      const box=await page.locator('canvas[data-grid-width]').boundingBox()
+      const east=await marker.boundingBox()
+      const x=east.x+east.width/2,y=box.y+box.height/2
+      const drag=async (x,y,dx,dy)=>{
+        await page.mouse.move(x,y)
+        await page.mouse.down()
+        await page.mouse.move(x+dx,y+dy)
+        await page.mouse.up()
+      }
+      await page.locator('.viewport #pan').click()
+      await drag(x,y,40,20)
+      await page.locator('.viewport #pick').click()
+      await drag(x+40,y+20,0,40)
+      for(const axis of ['X','Y']){
+        const value=Number(await page.getByLabel('第1站 '+axis,{exact:true}).inputValue())
+        assert.ok(Math.abs(value-2)<.02,axis+' coordinate after panning: '+value)
+      }
+      assert.equal(await page.getByLabel('第1站朝向').inputValue(),'-90')
+      // Editing a marker must preserve the route length and its heading.
+      const center=async locator=>{
+        const rect=await locator.boundingBox()
+        return [rect.x+rect.width/2,rect.y+rect.height/2]
+      }
+      const before=await center(marker)
+      await drag(...before,44,-32)
+      const after=await center(marker)
+      assert.ok(Math.abs(after[0]-before[0]-44)<1&&Math.abs(after[1]-before[1]+32)<1)
+      assert.equal(await page.getByLabel('第1站朝向',{exact:true}).inputValue(),'-90')
+      const handle=page.getByRole('button',{name:'第1站的朝向手柄'})
+      const [hx,hy]=await center(handle)
+      await drag(hx,hy,after[0]+60-hx,after[1]-hy)
+      assert.ok(Math.abs(Number(await page.getByLabel('第1站朝向',{exact:true}).inputValue()))<=1)
+      await page.getByRole('button',{name:'自由朝向',exact:true}).click()
+      assert.equal(await page.getByLabel('第1站朝向',{exact:true}).inputValue(),'')
+      assert.equal(await page.locator('[data-waypoint]').count(),1)
+      assert.equal(requests.length,0)
+      await page.locator('.viewport #fit').click()
       await page.goto(base+'/real?mapId='+mapId+'&patrolRoute=loop#patrol')
       await page.getByText(/停留和快照动作仅保存在资料库/).waitFor()
       assert.equal(await page.getByLabel('巡检圈数',{exact:true}).inputValue(),'3')
+      await page.getByRole('button',{name:'编辑第2站',exact:true}).click()
+      await page.getByRole('button',{name:'提前访问'}).click()
+      assert.equal(await page.getByLabel('第1站 X',{exact:true}).inputValue(),'1')
+      await page.getByRole('button',{name:'延后访问'}).click()
       await page.getByLabel('上移第2站').click()
       await page.locator('#nameRoute').click()
       await page.locator('#patrolName').fill('反向巡检')
@@ -75,7 +121,7 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
     let panel=page.getByRole('region',{name:'真机导航巡检',exact:true})
     await panel.getByRole('button',{name:'添加巡检点',exact:true}).click()
     if(catalog){
-      await panel.locator('canvas[width="3"][height="2"]').waitFor()
+      await panel.locator('canvas[data-grid-width="3"][data-grid-height="2"]').waitFor()
       assert.equal(await panel.getByLabel('巡检地图',{exact:true}).inputValue(),mapId)
     }
     await panel.getByRole('button',{name:'添加巡检点',exact:true}).click()
@@ -89,13 +135,23 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
         await panel.getByText('暂无机载路径').waitFor()
         state={...state,path:[[1,1],[3,1]]}
         await panel.getByText('机载路径 2 点').waitFor()
-        const pixel=()=>panel.locator('canvas').evaluate(c=>Array.from(c.getContext('2d').getImageData(40,60,1,1).data))
-        assert.deepEqual(await pixel(),[22,138,206,255])
+        // A responsive canvas is sized in device pixels. Detect the measured
+        // path colour in the southern/northern half of the 4 m map.
+        const pathPixels=()=>panel.locator('canvas[data-grid-width]').evaluate(c=>{
+          const pixels=c.getContext('2d').getImageData(0,0,c.width,c.height).data
+          const count=[0,0]
+          for(let i=0;i<pixels.length;i+=4){
+            if(pixels[i]===112&&pixels[i+1]===166&&pixels[i+2]===255)count[+(i>=pixels.length/2)]++
+          }
+          return count.map(n=>n>10)
+        })
+        assert.deepEqual(await pathPixels(),[false,true])
         state={...state,path:[[1,3],[3,3]],pose:[2,2,0]}
         await panel.getByText(/机载定位 2.00, 2.00/).waitFor()
-        assert.notDeepEqual(await pixel(),[22,138,206,255])
+        assert.deepEqual(await pathPixels(),[true,false])
         state={...state,path:[],pose:null}
         await panel.getByText('暂无机载位姿').waitFor()
+        assert.deepEqual(await pathPixels(),[false,false])
         await panel.getByText('暂无机载路径').waitFor()
         state={...state,pose:[0,0,0]}
       }

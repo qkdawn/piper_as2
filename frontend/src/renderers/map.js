@@ -1,5 +1,6 @@
+import {knownArea,fitMap} from './mapView.js'
 import {onScopeDispose, watch} from 'vue'
-import {laserHit} from '../simulation/scenes.js'
+import {gridTile,gridTransform} from '../mapping/surface.js'
 const PI=Math.PI
 const local=(p,[x,y])=>[p[0]+x*Math.cos(p[2])-y*Math.sin(p[2]),p[1]+y*Math.cos(p[2])+x*Math.sin(p[2])]
 const cache=new Map()
@@ -57,10 +58,41 @@ function raster(g,style){
   return c
 }
 
+// Keep the view in map metres. Rotate only the source image, so measured
+// poses, paths and pointer headings stay in the same frame as Nav2.
+export function onboardGrid(grid){
+  const {width,height,resolution:res,origin,yaw=0}=grid
+  const {toCanvas,toMap}=gridTransform(grid)
+  const [cx,cy]=toMap(width/2,height/2)
+  const c=Math.abs(Math.cos(yaw)),s=Math.abs(Math.sin(yaw))
+  const w=width*c+height*s,h=height*c+width*s
+  const tile=gridTile(grid,0xffe5d0b9,0xff372313,0xff4f3921)
+  const area=knownArea(width,height,res,origin,yaw,i=>grid.pixels[i]===254)
+  return {area,w,h,res,x:cx-w*res/2,y:cy-h*res/2,origin,yaw,tile,
+    contains(point){
+      const [u,v]=toCanvas(point)
+      return u>=0&&u<width&&v>0&&v<=height
+    }}
+}
+
 export function chart(canvas,ui,options,select,obstacle){
   const ctx=canvas.getContext('2d')
   let state,target,preview,stops=[],editable=false,drag,scale=1,ox=0,oy=0,zoom=1,panX=0,panY=0
-  let offsetX=0,offsetY=0
+  let offsetX=0,offsetY=0,centerX=0,centerY=0
+  let fittedKey,area
+  function framing(g,s){
+    const key=g.tile||s.mapId
+    if(key!==fittedKey){
+      fittedKey=key
+      area=g.area
+      if(!g.tile&&key&&g.cells){
+        const cells=atob(g.cells)
+        area=knownArea(g.w,g.h,g.res,[g.x,g.y],0,i=>cells.charCodeAt(i)<=50)
+      }
+      zoom=1;panX=panY=0;drag=null
+    }
+    return area||{cx:g.x+g.w*g.res/2,cy:g.y+g.h*g.res/2,width:g.w*g.res,height:g.h*g.res}
+  }
   const pixel=([x,y])=>[ox+scale*x,oy-scale*y]
   const meter=([x,y])=>[(x-ox)/scale,(oy-y)/scale]
   const pos=e=>{const r=canvas.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top]}
@@ -84,16 +116,17 @@ export function chart(canvas,ui,options,select,obstacle){
       return
     }
     const mini=canvas.parentElement.id==='world'
-    const mx=mini?24:w<500?86:112,my=mini?24:w<500?86:112
-    scale=localScan?Math.min(w/12,h/9):
-      Math.min(Math.max(1,w-mx)/(g.w*g.res),Math.max(1,h-my)/(g.h*g.res))*zoom
+    const frame=localScan?null:framing(g,s)
+    const view=frame?fitMap(w,h,frame,mini):{x:w/2,y:h/2,scale:Math.min(w/12,h/9)}
+    centerX=view.x;centerY=view.y
+    scale=view.scale*(localScan||mini?1:zoom)
     const p=s.pose,tf=s.tf||[0,0,0]
-    const cx=localScan?p[0]:g.x+g.w*g.res/2,cy=localScan?p[1]:g.y+g.h*g.res/2
+    const cx=localScan?p[0]:frame.cx,cy=localScan?p[1]:frame.cy
     const follow=localScan||!mini&&options.followMap&&p
     offsetX=follow?(cx-p[0])*scale:panX
     offsetY=follow?(p[1]-cy)*scale:panY
-    ox=(w-(mini?0:46))/2-cx*scale+offsetX
-    oy=h/2+cy*scale+offsetY
+    ox=centerX-cx*scale+(mini?0:offsetX)
+    oy=centerY+cy*scale+(mini?0:offsetY)
     function line(pts,color,width,dash=[]){
       if(!pts?.length)return
       ctx.strokeStyle=color;ctx.lineWidth=width;ctx.lineJoin='round';ctx.lineCap='round';ctx.setLineDash(dash)
@@ -108,6 +141,7 @@ export function chart(canvas,ui,options,select,obstacle){
       ctx.fillStyle=color;ctx.fillText(t,x,y)
     }
     function station(point,i){
+      if(!point)return
       const [x,y]=pixel(point),r=mini?7:11,a=point[2]
       const done=i<s.completed-((s.loop||1)-1)*stops.length,active=!done&&i===s.waypoint_index
       const color=done?'#54edc4':active?'#ffbe54':'#ffdf9e'
@@ -123,6 +157,13 @@ export function chart(canvas,ui,options,select,obstacle){
     function layer(grid,name){
       if(!grid)return
       ctx.save();ctx.imageSmoothingEnabled=false
+      if(grid.tile){
+        ctx.translate(...pixel(grid.origin));ctx.rotate(-grid.yaw)
+        const height=grid.tile.height*grid.res*scale
+        ctx.drawImage(grid.tile,0,-height,grid.tile.width*grid.res*scale,height)
+        ctx.restore()
+        return
+      }
       if(name==='local'){ctx.translate(...pixel(tf));ctx.rotate(-tf[2])}
       else ctx.translate(ox,oy)
       ctx.scale(scale,-scale)
@@ -145,14 +186,13 @@ export function chart(canvas,ui,options,select,obstacle){
       const y=oy-i*gap*scale
       line([[0,y],[w,y]],(i*gap)%1===0?'#a8c9e322':'#a8c9e311',1)
     }
-    if(!p){stops.forEach(station);return}
     if(s.crate){
       const [x,y]=pixel(s.crate),r=scale*.34
       ctx.fillStyle='#ef8558';ctx.fillRect(x-r,y-r,2*r,2*r)
       line([[x-r,y-r],[x+r,y+r]],'#ffe2c3',2);line([[x-r,y+r],[x+r,y-r]],'#ffe2c3',2)
     }
-    const pc=pixel(p)
-    if(options.showLaser&&s.scan){
+    const pc=p&&pixel(p)
+    if(p&&options.showLaser&&s.scan){
       const rays=s.scan.map((r,i)=>{
         const a=i*2*PI/s.scan.length-PI
         return pixel(local(p,[r*Math.cos(a),r*Math.sin(a)]))
@@ -161,14 +201,15 @@ export function chart(canvas,ui,options,select,obstacle){
       ctx.closePath();ctx.fillStyle='#2bdac313';ctx.fill()
       rays.forEach((q,i)=>{
         if(i%6===0)line([pc,q],'#58ffe724',1)
-        if(laserHit(s.scan[i]))dot(q,w<500?1.05:1.85,'#45efd3')
+        if(options.laserHit(s.scan[i]))dot(q,w<500?1.05:1.85,'#45efd3')
       })
     }
     const path=options.showPlan===false?null:s.path?.map(pixel)
     line(path,'#071f4aa6',7);line(path,'#70a6ff',3.5)
     path?.forEach((v,i)=>{if(i%25===0)dot(v,2.2,'#dbeaff')})
     if(options.showTrail)line(s.trail?.map(pixel),'#48e4ff',3,[6,4])
-    stops.forEach(station)
+    if(!editable||!options.markers)stops.forEach(station)
+    options.markers?.(stops.map(p=>p&&pixel(p)))
     const goal=drag?.start&&ui.tool==='pick'&&!drag.pan?drag.goal:stops.length?null:target
     if(goal){
       const [x,y]=pixel(goal)
@@ -181,43 +222,45 @@ export function chart(canvas,ui,options,select,obstacle){
       const [x,y]=pixel(s.trail[0]);dot([x,y],5,'#15294b','#71eaff',2)
       if(w>500)text('起点',x+10,y-9,'#78eaff')
     }
-    ctx.save();ctx.translate(...pc);ctx.rotate(-p[2])
-    const radius=scale*s.radius
-    function envelope(points,r,fill,stroke,width){
-      if(!points?.length)return dot([0,0],r,fill,stroke,width)
-      ctx.beginPath()
-      for(const [i,[x,y]] of points.entries()){
-        if(i)ctx.lineTo(x*scale,-y*scale)
-        else ctx.moveTo(x*scale,-y*scale)
+    if(p){
+      ctx.save();ctx.translate(...pc);ctx.rotate(-p[2])
+      const radius=scale*(s.radius||0)
+      function envelope(points,r,fill,stroke,width){
+        if(!points?.length)return dot([0,0],r,fill,stroke,width)
+        ctx.beginPath()
+        for(const [i,[x,y]] of points.entries()){
+          if(i)ctx.lineTo(x*scale,-y*scale)
+          else ctx.moveTo(x*scale,-y*scale)
+        }
+        ctx.closePath()
+        ctx.fillStyle=fill;ctx.fill()
+        ctx.strokeStyle=stroke;ctx.lineWidth=width;ctx.stroke()
       }
-      ctx.closePath()
-      ctx.fillStyle=fill;ctx.fill()
-      ctx.strokeStyle=stroke;ctx.lineWidth=width;ctx.stroke()
-    }
-    envelope(s.footprint,radius,'#3887ff2c','#87c2ff',1.4)
-    if(options.showStop&&!s.footprint&&s.sweepRadius>0)dot([0,0],scale*s.sweepRadius,'transparent','#b3deff',1)
-    if(options.showStop&&s.stopZone>0){
-      ctx.setLineDash([4,3])
-      envelope(s.stopPolygon,scale*s.stopZone,'#ff785215','#ff7852',2)
-      ctx.setLineDash([])
-    }
-    if(s.body){
-      const length=scale*s.body.length,width=scale*s.body.width
-      ctx.strokeStyle='#b3deffb0';ctx.lineWidth=1.25
-      ctx.strokeRect(-length/2,-width/2,length,width)
-    }
-    ctx.scale(Math.max(10,radius*.56),Math.max(10,radius*.56))
-    ctx.beginPath();ctx.moveTo(1,0);ctx.lineTo(-.75,-.63);ctx.lineTo(-.42,0);ctx.lineTo(-.75,.63);ctx.closePath()
-    ctx.fillStyle='#2782ff';ctx.fill();ctx.lineWidth=.095;ctx.strokeStyle='#fff';ctx.stroke();ctx.restore()
-    if(options.showLocations&&s.registration?.alternatePose&&s.localized){
-      const alt=s.registration.alternatePose,[x,y]=pixel(alt),a=alt[2]
-      const r=mini?9:14
-      dot([x,y],r,'#ae50ea66','#efc8ff',2)
-      line([[x,y],[x+r*1.7*Math.cos(a),y-r*1.7*Math.sin(a)]],'#efc8ff',3)
-      const side=x<pc[0]?-1:1
-      for(const [label,u,v,color] of [['A',pc[0]-side*r,pc[1]-r,'#1658ac'],['B',x+side*r,y-r,'#8135ad']]){
-        dot([u,v],8,color,'#fff')
-        text(label,u-3.5,v+4,'#fff')
+      if(radius||s.footprint?.length)envelope(s.footprint,radius,'#3887ff2c','#87c2ff',1.4)
+      if(options.showStop&&!s.footprint&&s.sweepRadius>0)dot([0,0],scale*s.sweepRadius,'transparent','#b3deff',1)
+      if(options.showStop&&s.stopZone>0){
+        ctx.setLineDash([4,3])
+        envelope(s.stopPolygon,scale*s.stopZone,'#ff785215','#ff7852',2)
+        ctx.setLineDash([])
+      }
+      if(s.body){
+        const length=scale*s.body.length,width=scale*s.body.width
+        ctx.strokeStyle='#b3deffb0';ctx.lineWidth=1.25
+        ctx.strokeRect(-length/2,-width/2,length,width)
+      }
+      ctx.scale(Math.max(10,radius*.56),Math.max(10,radius*.56))
+      ctx.beginPath();ctx.moveTo(1,0);ctx.lineTo(-.75,-.63);ctx.lineTo(-.42,0);ctx.lineTo(-.75,.63);ctx.closePath()
+      ctx.fillStyle='#2782ff';ctx.fill();ctx.lineWidth=.095;ctx.strokeStyle='#fff';ctx.stroke();ctx.restore()
+      if(options.showLocations&&s.registration?.alternatePose&&s.localized){
+        const alt=s.registration.alternatePose,[x,y]=pixel(alt),a=alt[2]
+        const r=mini?9:14
+        dot([x,y],r,'#ae50ea66','#efc8ff',2)
+        line([[x,y],[x+r*1.7*Math.cos(a),y-r*1.7*Math.sin(a)]],'#efc8ff',3)
+        const side=x<pc[0]?-1:1
+        for(const [label,u,v,color] of [['A',pc[0]-side*r,pc[1]-r,'#1658ac'],['B',x+side*r,y-r,'#8135ad']]){
+          dot([u,v],8,color,'#fff')
+          text(label,u-3.5,v+4,'#fff')
+        }
       }
     }
     if(options.showCandidates)for(const path of s.candidates||[]){
@@ -234,10 +277,10 @@ export function chart(canvas,ui,options,select,obstacle){
     }
   }
   canvas.onpointerdown=e=>{
-    if(!state?.map||options.showTerrain)return
+    if(!state?.map||options.showTerrain||drag)return
     canvas.setPointerCapture(e.pointerId)
     const start=pos(e),pt=meter(start)
-    drag={start,px:offsetX,py:offsetY,goal:[...pt,null],
+    drag={id:e.pointerId,start,px:offsetX,py:offsetY,goal:[...pt,null],
       pan:ui.tool==='pan'||ui.tool==='pick'&&!editable||e.button===2||e.shiftKey}
   }
   canvas.oncontextmenu=e=>e.preventDefault()
@@ -246,7 +289,7 @@ export function chart(canvas,ui,options,select,obstacle){
     const q=pos(e),[x,y]=meter(q)
     const z=ui.floor?.(x,y)
     ui.cursor=x.toFixed(2)+' , '+y.toFixed(2)+' m'+(z==null?'':' · 地面 '+z.toFixed(2)+' m')
-    if(!drag)return
+    if(!drag||drag.id!==e.pointerId)return
     const dx=q[0]-drag.start[0],dy=q[1]-drag.start[1]
     if(drag.pan){
       if(dx||dy)options.followMap=false
@@ -255,19 +298,26 @@ export function chart(canvas,ui,options,select,obstacle){
     else if(Math.hypot(dx,dy)>7)drag.goal[2]=Math.atan2(-dy,dx)
     draw()
   }
-  canvas.onpointerup=()=>{
-    if(drag&&!drag.pan){
-      if(ui.tool==='pick')select(drag.goal)
+  canvas.onpointerup=e=>{
+    if(!drag||drag.id!==e.pointerId)return
+    if(!drag.pan){
+      if(ui.tool==='pick'&&editable)select(drag.goal)
       if(ui.tool==='box')obstacle(drag.goal)
     }
     drag=null;draw()
   }
-  canvas.onpointercancel=()=>{drag=null;draw()}
-  function magnify(k){
+  canvas.onpointercancel=canvas.onlostpointercapture=e=>{if(drag?.id===e.pointerId){drag=null;draw()}}
+  function magnify(k,anchor){
     if(!state?.map||options.showTerrain)return
-    zoom=Math.min(4,Math.max(.7,zoom*k));draw()
+    const next=Math.min(options.maxZoom??4,Math.max(.25,zoom*k))
+    if(canvas.parentElement.id==='world')return
+    if(anchor&&options.followMap)options.followMap=false
+    const [x,y]=anchor||[centerX,centerY]
+    panX=x-centerX+(offsetX+centerX-x)*next/zoom
+    panY=y-centerY+(offsetY+centerY-y)*next/zoom
+    zoom=next;draw()
   }
-  canvas.onwheel=e=>{e.preventDefault();magnify(Math.exp(-e.deltaY*.001)) }
+  canvas.onwheel=e=>{e.preventDefault();magnify(Math.exp(-e.deltaY*.001),pos(e)) }
   function fit(){
     options.followMap=false
     zoom=1;panX=panY=0;drag=null;draw()
@@ -277,7 +327,7 @@ export function chart(canvas,ui,options,select,obstacle){
   watch(options,draw)
   watch(()=>ui.heights,()=>{preview=null;draw()})
   onScopeDispose(()=>{observer.disconnect();cache.clear()})
-  return {fit,magnify,update(s,goal,waypoints,canPick){
+  return {fit,magnify,meter,update(s,goal,waypoints,canPick){
     state=s;target=goal;stops=waypoints;editable=canPick;draw()
   }}
 }
