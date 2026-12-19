@@ -2,6 +2,20 @@
 
 在同一个网页中操作 AS2、采集点云、建图、规划巡检路线和管理数据。真机与仿真使用独立运行环境。[操作指南](docs/workbench.md) · [工程手册](docs/AS2-development-handbook.md) · [开发索引](docs/development.md) · [术语表](docs/GLOSSARY.md)
 
+## 按模块直接查看源码
+
+| 模块 | 前端 | 电脑端 | 机载端 |
+|---|---|---|---|
+| 公共通信 | [frontend/src/communication](frontend/src/communication/) | [web/communication](web/communication/) | [onboard/communication](onboard/communication/) |
+| ①运动控制 | [frontend/src/control](frontend/src/control/) | [web/control](web/control/) | [onboard/control](onboard/control/) |
+| ②环境感知 | [frontend/src/perception](frontend/src/perception/) | [web/perception](web/perception/) | [onboard/perception](onboard/perception/) |
+| ③建图定位 | [frontend/src/mapping](frontend/src/mapping/) | [web/mapping](web/mapping/) | [onboard/mapping](onboard/mapping/) |
+| ④自主导航 | [frontend/src/navigation](frontend/src/navigation/) | [web/navigation](web/navigation/) | [onboard/navigation](onboard/navigation/) |
+| ⑤数据管理 | [frontend/src/data](frontend/src/data/) | [web/data](web/data/) | [onboard/data](onboard/data/) |
+| ⑥仿真系统 | [frontend/src/simulation](frontend/src/simulation/) | [web/simulation](web/simulation/) | — |
+
+自主导航共用地图、选点、巡检编辑和进度显示。真机与仿真分别管理授权和执行状态。跨端共用的[定位、感知与控制算法](ros2_ws/src/as2_localization/as2_localization/)由 ROS 工作区维护，调用关系见[开发索引](docs/development.md)。
+
 ## Windows 安装
 
 在仓库根目录打开 PowerShell，准备 Git、Python、uv 和 Node.js 24。首次安装需要联网。已有工作台可直接跳到[启动](#启动)。

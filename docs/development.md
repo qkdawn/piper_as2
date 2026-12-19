@@ -1,5 +1,14 @@
 # AS2 开发索引
 
+## 机器狗长期目标与交接
+
+保持六个业务模块和公共通信。沿入口、调用方、数据归属和部署关系去重。每种能力尽量只保留一套正式算法、一份默认配置、一个操作界面和一个可信结果来源。只做机器狗离线验收，不连接或部署设备。交付时核对首页的三端目录和文档链接，验证后只将本轮成果快进推送到个人 fork 的 main，回读提交和 README。
+
+- **执行基准**　[机载冻结清单](../onboard/navigation/configuration.json)决定默认配置。仿真保留时钟、路径、标定、模拟传感器、执行器及环境隔离，其他控制器和路网等走显式实验入口。T01、T12 离线实跑均无接触，最大到站误差分别为 1.87、3.19 cm。[评测位置线](navigation-bench.md)为 4 cm，Nav2 到站参数仍为 3.2 cm。规划轮廓与独立停障区保持各自配置。
+- **界面与状态**　自主导航共用[二维地图](../frontend/src/renderers/map.js)、[站点与路线](../frontend/src/navigation/NavigationPanel.vue)和[任务按钮](../frontend/src/navigation/NavigationActions.vue)。只展示执行端回传。草稿和地图版本分环境管理，切页不代表机载任务停止。[切换回归](../tests/browser-navigation-environments.cjs)使用本地模拟响应。
+- **建图证据**　[录包回放](fastlio-build.md)传回同次 FAST-LIO 点云及位姿。[投影](../web/mapping/lio_projection.py)以扫描结束时间匹配位姿，共用一次地图变换。原生点云无帧号，按 7.5 cm 内最近点恢复逐帧投票依据，未重新配准。缺失同源凭据的旧配对不用于机载定位。裸录包可单独跑 ICP，部分结果只作预览。
+- **实录复核**　办公室 record-c1cb0fde19f1 有 1196 帧点云、23923 条 IMU，1195 帧完整覆盖，1192 个位姿匹配，333555 点。两次完整回放的点云摘要及位姿逐条一致。导入、打包和本地解包后，栅格与轨迹一致，点云变换最大数值差小于 0.000001 m。独立 ICP 在第 312 帧中断。该样本有 964 个雷达轨迹采样点位于占据格，不能据此认定可通行。后续优先检查地面分类、自体回波和标定，保留原始阈值。
+
 ## AS2 机器狗代码地图
 
 先按运行位置选 [页面](../frontend/src/)、[电脑端](../web/) 或 [机载端](../onboard/)，再找同名业务目录。六块业务分别是 `control`、`perception`、`mapping`、`navigation`、`data`、`simulation`。仿真只在电脑端和 [ROS 工作区](../ros2_ws/) 运行。跨业务的设备连接和消息传输统一找 `communication`。
@@ -43,7 +52,7 @@
 - **机载导航**从 [livePatrol.js](../frontend/src/navigation/livePatrol.js) 组装任务，朝向从度转弧度，留空表示自由朝向。机载 [Patrol.replace_route](../onboard/navigation/navigation.py) 校验整条路线后接管任务，圈数要求为正整数。暂停后要等旧目标被拒绝或返回终态才能继续。恢复到同一站也会发起新请求，旧回调不能推进进度。改路径规划看 `navigation.yaml` 的 `planner_server`（Smac Lattice），跟踪看 `controller_server`（MPPI），碰撞监控看 `collision_monitor`。机载独立发布依赖[打包清单](../script/deploy-navigation.py)。
 - **操作和显示**　[机载巡检](../frontend/src/navigation/LiveNavigation.vue)只绘制当前地图的机载路径和位姿。机载 `RosTransport` 订阅 `/plan`，按消息时间接受当前目标的重规划结果，浏览器按快照替换路径。断连或地图失效时清空叠加信息。机载与仿真共用[站点顺序编辑](../frontend/src/navigation/PatrolStops.vue)、[航点换算与进度计算](../frontend/src/navigation/patrol.js)和[执行路线展示](../frontend/src/navigation/NavigationExecution.js)。编辑操作保留原始站点和自由朝向，执行进度只取执行器快照。仿真直接报告当前圈与站点，机载用累计完成数和末次返航标记表示进度。
 - **巡检存档**　[路线编辑器](../frontend/src/navigation/NavigationPanel.vue)与[巡检资源库](../web/navigation/patrol_store.py)按地图类型、编号、版本和坐标系匹配，改名不影响引用。保存路线至少需要 2 站，圈数为 1 至 8 圈。
-- **ROS 仿真导航**从 `Navigation.vue` 进入。编辑看 [useSimulationDraft](../frontend/src/simulation/useSimulationDraft.js)，历史回放看 [useSimulationPlayback](../frontend/src/simulation/useSimulationPlayback.js)。网页会话和 ROS 执行器各有一个 `mission.py`。工作台启动入口不变。原先直接执行 `web/navigation.py` 的独立仿真工具，改在 `web/` 下用主站解释器运行 `python -m simulation.navigation`。
+- **ROS 仿真导航**从 `Navigation.vue` 进入。编辑看 [useSimulationDraft](../frontend/src/simulation/useSimulationDraft.js)，历史回放看 [useSimulationPlayback](../frontend/src/simulation/useSimulationPlayback.js)。网页会话和 ROS 执行器各有一个 `mission.py`。工作台启动入口不变。独立仿真工具在 `web/` 下用主站解释器运行 `python -m simulation.navigation`。
 
 ### 机械臂代码边界
 
@@ -77,9 +86,9 @@
 2. 用同步关节、点云和实测外参评估动态过滤的机体残留与环境误删。当前录包可检查解码、时间覆盖和固定掩码。保留显式实验开关。
 3. `nav_drive.py` 作为驱动入口才加载 `nav_boundary.run`，后者按需加载驱动适配。更改前需覆盖独立发布包和自定义驱动入口。
 
-## 待整理的四组改动
+## 本机未发布草稿（历史清单）
 
-分支 `qkdawn/as2-local-development` 在 `2de5136` 时的本机快照。未提交文件不随 Git 提交同步。盘点时有 10 个已跟踪文件修改、9 个新增文件未跟踪。下面按可独立验证和回退的功能分组。路径从仓库根目录算起。先收尾前两组，再拆分连接文档，最后决定是否保留 C++ 实验。
+以下路径只用于核对原工作区草稿，不属于仓库源码索引。分支 `qkdawn/as2-local-development` 在 `2de5136` 时的本机快照。未提交文件不随 Git 提交同步。盘点时有 10 个已跟踪文件修改、9 个新增文件未跟踪。下面按可独立验证和回退的功能分组。路径从仓库根目录算起。先收尾前两组，再拆分连接文档，最后决定是否保留 C++ 实验。
 
 ### 1. JT128 启动重力复核 · 4 个文件
 
