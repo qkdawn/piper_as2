@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readLocalMap as read} from '../frontend/src/mapping/localMap.js'
 import {previewFrame} from '../frontend/src/perception/pcd.js'
-import {gridTransform} from '../frontend/src/mapping/surface.js'
-import {mapLayer} from '../frontend/src/renderers/scene.js'
+import {gridTransform,gridTrack,drawTrack} from '../frontend/src/mapping/surface.js'
+import {mapLayer,trajectory} from '../frontend/src/renderers/scene.js'
 
 test('Orin PCL 1.10 voxel I-frame decodes independently on both sides of the origin',()=>{
   // Three occupied voxels encoded on the AS2. Expand the cumulative frequency table.
@@ -111,5 +111,38 @@ test('rotated map picks and overlays agree at native and zoomed scales',()=>{
     assert.ok(Math.hypot(u-x,v-y)<1e-10)
     const [a,b]=view.toMap(x,y)
     assert.ok(Math.hypot(a-2,b)<1e-10)
+  }
+})
+
+test('measured map trajectory keeps XYZ in point-cloud space and applies grid yaw only in 2D',()=>{
+  const track3d=[[2,0,-.5],[1,1,1.25],[1,1,2]]
+  const grid={origin:[3,-2],height:100,resolution:.1,yaw:Math.PI/2,
+    track:track3d.map(p=>p.slice(0,2)),track3d}
+  const lines=[],noop=()=>{}
+  const ctx={lineTo:(x,y)=>lines.push([Math.round(x),Math.round(y)]),
+    arc:noop,fill:noop,stroke:noop,beginPath:noop}
+  drawTrack(ctx,gridTrack(grid,2),gridTransform(grid).toCanvas,'blue')
+  assert.deepEqual(lines,[[20,90],[30,80],[30,80]])
+
+  const objects=[]
+  const show=trajectory({add:(...items)=>objects.push(...items)},0x57e4ff)
+  const [line,marker]=objects
+  show(gridTrack(grid,3))
+  const xyz=o=>Array.from(o.geometry.attributes.position.array.slice(0,o.geometry.drawRange.count*3))
+  assert.deepEqual(xyz(line),track3d.flat())
+  assert.deepEqual(xyz(marker),track3d.at(-1))
+  show([])
+  assert.ok(objects.every(o=>!o.visible))
+  show(gridTrack(grid,3))
+  assert.deepEqual(xyz(line),track3d.flat())
+  show(gridTrack({track:grid.track},3))
+  assert.ok(objects.every(o=>!o.visible))
+})
+
+test('missing heights or invalid samples do not generate a flat or bridged 3D trajectory',()=>{
+  for(const track3d of [null,[[1,2]],[[1,2,null]],[[1,2,3],null,[3,4,5]],[[1,2,NaN]]]){
+    const grid={track:[[1,2]],track3d}
+    assert.deepEqual(gridTrack(grid,3),[])
+    assert.deepEqual(gridTrack(grid,2),grid.track)
   }
 })

@@ -114,13 +114,16 @@ export function vertices(object,count){
   return geo.attributes
 }
 
-export function trajectory(scene,color,z,overlay=false){
-  const line=new T.Line(new T.BufferGeometry(),new T.LineBasicMaterial({color,depthTest:!overlay}))
-  if(overlay)line.renderOrder=2
-  scene.add(line)
+export function trajectory(scene,color){
+  const line=new T.Line(new T.BufferGeometry(),new T.LineBasicMaterial({color,depthTest:false}))
+  const end=new T.Points(new T.BufferGeometry(),new T.PointsMaterial({color,depthTest:false,size:6,sizeAttenuation:false}))
+  line.renderOrder=end.renderOrder=2
+  scene.add(line,end)
   return (path=[])=>{
     const {position}=vertices(line,path.length)
-    path.forEach(([x,y],i)=>position.setXYZ(i,x,y,z))
+    path.forEach(([x,y,z],i)=>position.setXYZ(i,x,y,z))
+    const marker=vertices(end,path.length?1:0)
+    if(path.length)marker.position.setXYZ(0,...path.at(-1))
   }
 }
 

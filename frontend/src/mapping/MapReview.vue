@@ -5,6 +5,7 @@ import {fields} from '../data/library.js'
 import {sourceLabel} from '../data/archive.js'
 import ResourcePreview from '../data/ResourcePreview.vue'
 import MapLink from './MapLink.vue'
+import {gridTrack} from './surface.js'
 import ResourceFacts from '../data/ResourceFacts.vue'
 
 const {item,items}=defineProps({item:Object,items:Array})
@@ -29,7 +30,7 @@ const details=computed(()=>{
   </div>
   <div class="mapReviewActions" role="group" aria-label="地图工具">
     <a v-if="item.mode!=='slam'" :href="'#map/'+item.id"><SvgIcon name="map"/>地图详情</a>
-    <button v-if="dimension===2&&grid?.track?.length" :aria-pressed="track" @click="track=!track"><SvgIcon name="trail"/>轨迹</button>
+    <button v-if="gridTrack(grid,dimension).length" :aria-pressed="track" @click="track=!track"><SvgIcon name="trail"/>轨迹</button>
     <button v-if="dimension===2" :disabled="!grid" :aria-pressed="measure" @click="measure=!measure"><SvgIcon name="ruler"/>测距</button>
     <button title="重置视角" :disabled="dimension===2&&!grid" @click="view.reset()"><SvgIcon name="reset"/>复位</button>
     <a v-if="item.mode==='pcd'" :href="'./maps/export?id='+encodeURIComponent(item.id)" download>下载 PCD</a>

@@ -1,9 +1,10 @@
 import * as T from 'three'
+import {gridTransform,gridTile,gridTrack,drawTrack} from '../mapping/surface.js'
 import {stage,dragView,groundGrid,orbit,mapLayer,trajectory} from './scene.js'
 
 export function renderer(scaleLabel,cut,{canvas,cloud:container,viewport,scale:scaleBar}){
   const ctx=canvas.getContext('2d')
-  const tile=document.createElement('canvas')
+  let tile,showTrack=true
   let grid,dim=2,tx=0,ty=0,scene3d,cloud,route,reference
   const controls=orbit(container,draw,{home:[-1.08,.8,1],tilt:[.02,1.56],range:[1/12,4],step:.008})
   function draw(){
@@ -11,9 +12,9 @@ export function renderer(scaleLabel,cut,{canvas,cloud:container,viewport,scale:s
     if(dim===3){
       if(!scene3d)return
       const {camera,dom}=scene3d
-      const [x,y,r]=reference||[0,0,5],d=r*controls.radius*Math.max(1,dom.clientHeight/Math.max(1,dom.clientWidth))
-      camera.position.set(x,y,0).add(controls.offset(d))
-      camera.lookAt(x,y,0)
+      const [x,y,z,r]=reference||[0,0,0,5],d=r*controls.radius*Math.max(1,dom.clientHeight/Math.max(1,dom.clientWidth))
+      camera.position.set(x,y,z).add(controls.offset(d))
+      camera.lookAt(x,y,z)
       return scene3d.draw()
     }
     if(!w||!h)return
@@ -32,16 +33,9 @@ export function renderer(scaleLabel,cut,{canvas,cloud:container,viewport,scale:s
     const left=cx-grid.width*scale/2,top=cy-grid.height*scale/2
     ctx.imageSmoothingEnabled=false
     ctx.drawImage(tile,left,top,grid.width*scale,grid.height*scale)
-    ctx.strokeStyle='#2562d0';ctx.lineWidth=2.5;ctx.beginPath()
-    let last
-    for(const [x,y] of grid.track||[]){
-      last=[left+(x-grid.origin[0])*step,top+grid.height*scale-(y-grid.origin[1])*step]
-      ctx.lineTo(...last)
-    }
-    ctx.stroke()
-    if(last){
-      ctx.fillStyle='#2562d0';ctx.strokeStyle='#fff';ctx.beginPath()
-      ctx.arc(...last,5,0,Math.PI*2);ctx.fill();ctx.stroke()
+    if(showTrack){
+      const transform=gridTransform(grid,left,top+grid.height*scale,step)
+      drawTrack(ctx,gridTrack(grid,2),transform.toCanvas,'#2562d0')
     }
     const length=[.01,.02,.05,.1,.2,.5,1,2,5,10,20,50].filter(n=>n*step<=110).pop()||.01
     scaleBar.style.setProperty('--scale',length*step+'px')
@@ -63,13 +57,16 @@ export function renderer(scaleLabel,cut,{canvas,cloud:container,viewport,scale:s
       groundGrid(scene,60,60,0x42607e,0x243852,-.035)
       cloud=mapLayer(scene3d,2.25,(c,z)=>c.setHSL(.61-T.MathUtils.clamp(z/2.2,0,1)*.57,.9,.61))
       cloud.cut(cut.value?1.6:null)
-      route=trajectory(scene,0x57e4ff,.08,true)
+      route=trajectory(scene,0x57e4ff)
     }
     cloud.paint(points,step)
-    route(grid?.track)
+    const path=gridTrack(grid,3)
+    route(showTrack?path:[])
     const box=new T.Box3().setFromArray(points).expandByScalar(step/2)
+    const point=new T.Vector3()
+    for(const xyz of path)box.expandByPoint(point.fromArray(xyz))
     const center=box.getCenter(new T.Vector3()),size=box.getSize(new T.Vector3())
-    reference=[center.x,center.y,Math.max(2,size.x,size.y,size.z)*1.56]
+    reference=[center.x,center.y,center.z,Math.max(2,size.x,size.y,size.z)*1.56]
     draw()
   }
   function release(){
@@ -79,15 +76,14 @@ export function renderer(scaleLabel,cut,{canvas,cloud:container,viewport,scale:s
   }
   function setGrid(data){
     grid=data
-    if(!data){release();reset();return}
-    tile.width=grid.width;tile.height=grid.height
-    const c=tile.getContext('2d'),im=c.createImageData(tile.width,tile.height)
-    const pixels=new Uint32Array(im.data.buffer)
-    for(let y=0;y<tile.height;y++)for(let x=0;x<tile.width;x++){
-      const v=data.pixels[(tile.height-1-y)*tile.width+x]
-      pixels[y*tile.width+x]=v===0?0xff6b4c31:v===254?0xffffffff:0xffe6d9cd
-    }
-    c.putImageData(im,0,0);draw()
+    if(!data){tile=null;release();reset();return}
+    tile=gridTile(grid,0xff6b4c31,0xffe6d9cd)
+    track(showTrack)
+  }
+  function track(on){
+    showTrack=on
+    if(dim===3&&reference)route(on?gridTrack(grid,3):[])
+    draw()
   }
   function dimension(n){
     if(n===2)release()
@@ -98,5 +94,5 @@ export function renderer(scaleLabel,cut,{canvas,cloud:container,viewport,scale:s
     resize.disconnect()
     scene3d?.dispose()
   }
-  return {setGrid,renderCloud,clip,reset,zoom:controls.zoom,dimension,dispose}
+  return {setGrid,renderCloud,clip,track,reset,zoom:controls.zoom,dimension,dispose}
 }

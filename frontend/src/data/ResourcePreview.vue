@@ -41,13 +41,23 @@ watch([visible,()=>props.dimension,attempts],async([active,dimension],_,cleanup)
       return
     }
     view??=surface(host.value,canvas.value,label,props.interactive)
+    // A switch to 3D can cancel the first 2D fetch before the grid (and
+    // the measured track) arrives. The cloud remains usable without a grid.
+    if(!grid&&row.type==='map'&&row.hasGrid!==false){
+      try{
+        const next=await read((row.mode==='slam'?'./scene-maps?id=':'./maps/grid?id=')+id,signal)
+        if(signal.aborted)return
+        grid=next
+        view.grid(grid)
+        view.track(props.track||!dimension)
+        emit('grid',grid)
+      }catch(e){
+        if(signal.aborted||light.value)throw e
+        emit('error','未能加载地图轨迹：'+e.message)
+      }
+    }
     if(light.value){
-      grid??=await read((row.mode==='slam'?'./scene-maps?id=':'./maps/grid?id=')+id,signal)
-      if(signal.aborted)return
-      view.grid(grid)
       view.dimension(2)
-      view.track(props.track||!dimension)
-      emit('grid',grid)
     }else if(cloudReady){
       view.dimension(3)
     }else{

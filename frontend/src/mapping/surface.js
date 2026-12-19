@@ -13,6 +13,26 @@ export function gridTransform(grid,left=0,bottom=grid.height,scale=1/grid.resolu
   }
 }
 
+// The map server sends XY and XYZ in map coordinates. Grid yaw belongs
+// only to the raster transform. A missing Z is not a ground measurement.
+export function gridTrack(grid,dimension){
+  const points=dimension===3?grid?.track3d:grid?.track
+  return Array.isArray(points)&&points.every(p=>Array.isArray(p)&&p.length===dimension&&p.every(Number.isFinite))?points:[]
+}
+
+export function drawTrack(ctx,points,project,color){
+  if(!points.length)return
+  ctx.strokeStyle=color;ctx.lineWidth=2.5;ctx.beginPath()
+  let last
+  for(const point of points){
+    last=project(point)
+    ctx.lineTo(...last)
+  }
+  ctx.stroke()
+  ctx.fillStyle=color;ctx.strokeStyle='#fff';ctx.beginPath()
+  ctx.arc(...last,4,0,Math.PI*2);ctx.fill();ctx.stroke()
+}
+
 export function gridTile({width,height,pixels},occupied,unknown,free=0xffffffff){
   const tile=document.createElement('canvas'),ctx=tile.getContext('2d')
   tile.width=width;tile.height=height
@@ -40,37 +60,41 @@ export function surface(dom,canvas,label,interactive){
       box=gridTransform(g,l,b,k)
       ctx.imageSmoothingEnabled=false
       ctx.drawImage(g.tile,l,b-g.height*s,g.width*s,g.height*s)
-      function path(points,color,r){
-        points=points.map(box.toCanvas)
-        ctx.beginPath();ctx.strokeStyle=color;ctx.lineWidth=2
-        for(const [u,v] of points)ctx.lineTo(u,v)
-        ctx.stroke();ctx.fillStyle=color
-        if(r)for(const [u,v] of points){ctx.beginPath();ctx.arc(u,v,r,0,Math.PI*2);ctx.fill()}
-      }
-      if(track)path(g.track||[],'#2063e1')
-      path(marks,'#e27512',4)
+      if(track)drawTrack(ctx,gridTrack(g,2),box.toCanvas,'#2063e1')
+      const ruler=marks.map(box.toCanvas)
+      ctx.beginPath();ctx.strokeStyle=ctx.fillStyle='#e27512';ctx.lineWidth=2
+      for(const [u,v] of ruler)ctx.lineTo(u,v)
+      ctx.stroke()
+      for(const [u,v] of ruler){ctx.beginPath();ctx.arc(u,v,4,0,Math.PI*2);ctx.fill()}
       if(marks.length===2)label.value='距离 '+Math.hypot(marks[1][0]-marks[0][0],marks[1][1]-marks[0][1]).toFixed(3)+' m'
       return
     }
     if(!data?.length)return
     const az=orbitView.azimuth+Math.PI/2,tilt=orbitView.elevation
     const co=Math.cos(az),si=Math.sin(az),st=Math.sin(tilt),ct=Math.cos(tilt),pts=[]
+    const project=(a,b,c)=>[co*a+si*b,st*(si*a-co*b)-ct*c,c]
     for(let i=0;i<data.length;i+=3){
       const a=data[i],b=data[i+1],c=data[i+2]
-      if(Number.isFinite(a+b+c))pts.push([co*a+si*b,st*(si*a-co*b)-ct*c,c])
+      if(Number.isFinite(a+b+c))pts.push(project(a,b,c))
     }
     if(!pts.length)return
+    const route=gridTrack(grid,3).map(p=>project(...p))
+    // Toggling the overlay must not move the camera.
     const ranges=[0,1,2].map(j=>{
-      const vs=pts.map(p=>p[j]).sort((a,b)=>a-b)
+      const vs=pts.map(p=>p[j])
+      if(j!==2)for(const p of route)vs.push(p[j])
+      vs.sort((a,b)=>a-b)
       const n=grid?0:Math.floor(vs.length*.005)
       return [(vs[n]+vs[vs.length-1-n])/2,Math.max(.01,vs[vs.length-1-n]-vs[n])]
     })
     const [[a,dx],[b,dy],[c,dz]]=ranges,k=.83*z*Math.min(w/dx,h/dy)
     const palette=Array.from({length:64},(_,j)=>'hsl('+(201-j*1.9)+' 90% 63%)')
+    const screen=([u,v])=>[cx+(u-a)*k,cy+(v-b)*k]
     for(const [u,v,t] of pts){
       ctx.fillStyle=palette[Math.min(63,Math.max(0,Math.floor(32+(t-c)/dz*63)))]
       ctx.fillRect(cx+(u-a)*k,cy+(v-b)*k,1.8,1.8)
     }
+    if(track)drawTrack(ctx,route,screen,'#57e4ff')
   }
   function reset(){
     z=1;x=y=0;marks=[];label.value=''

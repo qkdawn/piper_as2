@@ -5,6 +5,7 @@ import {useRouter} from 'vue-router'
 import {SvgIcon,sensorRequest,mapMode} from '../workspace.js'
 import {positions,previewFrame} from '../perception/pcd.js'
 import {renderer} from '../renderers/mapRenderer.js'
+import {gridTrack} from './surface.js'
 import MapSave from './MapSave.vue'
 import CaptureStage from '../data/CaptureStage.vue'
 import CaptureSource from '../data/CaptureSource.vue'
@@ -27,7 +28,7 @@ const motionInUse=ref(false)
 const build=ref(true)
 const resultId=ref('')
 const real=computed(()=>bench.env==='real')
-const cut=ref(false),scaleLabel=ref(''),loading=ref(false)
+const track=ref(true),cut=ref(false),scaleLabel=ref(''),loading=ref(false)
 const go=path=>router.push({query:router.currentRoute.value.query,hash:'#'+path})
 const request=(url,payload)=>sensorRequest(url,payload,15000,url.startsWith('./maps/cloud')?positions:undefined)
 const fmt=n=>n.toLocaleString('zh-CN')
@@ -321,6 +322,7 @@ function onDrop(event){
 onMounted(()=>{
   view=renderer(scaleLabel,cut,{canvas:canvas.value,cloud:cloudHost.value,viewport:viewport.value,scale:scale.value})
   watch(cut,view.clip)
+  watch(track,view.track)
   watch([()=>props.hash,real],([hash])=>showPage(hash),{immediate:true})
 })
 onBeforeUnmount(()=>{
@@ -353,6 +355,8 @@ onBeforeUnmount(()=>{
       <button data-dim="3" :disabled="viewMode&&saved?.hasCloud===false" :aria-pressed="dim===3" @click="dimension(3)">3D</button>
     </div>
     <div v-if="hasMap&&!livePreview" id="mapZoom" class="stage-zoom">
+      <button v-if="gridTrack(grid,dim).length" class="ws-tool" aria-label="雷达轨迹" title="雷达轨迹"
+        :aria-pressed="track" @click="track=!track"><SvgIcon name="trail" :size="18"/></button>
       <button class="ws-tool" aria-label="放大地图" title="放大地图" @click="activeViewer().zoom(.8)"><SvgIcon name="plus" :size="18"/></button>
       <button class="ws-tool" aria-label="缩小地图" title="缩小地图" @click="activeViewer().zoom(1.25)"><SvgIcon name="minus" :size="18"/></button>
       <button class="ws-tool" aria-label="重置视角" title="重置视角" @click="activeViewer().reset()"><SvgIcon name="reset" :size="18"/></button>
@@ -448,7 +452,7 @@ onBeforeUnmount(()=>{
         <span v-if="own&&job.rmse!=null">配准误差 <b>{{ (job.rmse*100).toFixed(1) }} cm</b></span>
       </template>
     </div>
-    <div id="mapLegend" v-if="viewMode"><span>障碍物</span><span>空闲</span><span>未知</span><span id="trackKey" :hidden="!grid?.track?.length">雷达轨迹</span></div>
+    <div id="mapLegend" v-if="viewMode"><span>障碍物</span><span>空闲</span><span>未知</span><span id="trackKey" :hidden="!track||!gridTrack(grid,dim).length">雷达轨迹</span></div>
     <span id="mapSize" v-text="dimensions"></span>
   </div>
   <dialog ref="dropDialog" id="dropDialog" @close="onDrop" class="ws-modal" aria-labelledby="dropTitle"><h2 id="dropTitle">放弃未保存的地图？</h2><form method="dialog"><button value="cancel">取消</button><button value="drop">放弃预览</button></form></dialog>
