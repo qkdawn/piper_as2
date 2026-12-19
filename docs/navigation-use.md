@@ -8,7 +8,7 @@
 
 部署入口为 script/deploy-navigation.py 的 --prepare、--deploy、--rollback。原始地图和发布目录不会被直接覆盖。现有 config/navigation.env 保留。AS2_NAV_PREFIX 使用既有 Lyrical 1.5.2 安装。AS2_NAV_PARAMETERS 默认取发布目录的 navigation.yaml，并校验 navigation.yaml.sha256。
 
-导航配置由当前 tracking.configure 与普通导航行为树生成器冻结，未加入 Route Server、SCAN、AMCL 或新的定位算法。机载规划轮廓与接近保护区分别配置，尺寸见[导航执行链](navigation-architecture.md)。FAST-LIO 采用现有前端配置覆盖值，完整配置和来源摘要保存在 fastlio.yaml、configuration.json。CMU 使用原始源码在 ARM 编译，与 x64 使用同一批真实点云做过分类一致性检查。
+导航配置由当前 tracking.configure 与普通导航行为树生成器冻结，未加入 Route Server、SCAN、AMCL 或新的定位算法。机载规划轮廓与独立停障区分别配置，尺寸见[导航执行链](navigation-architecture.md)。FAST-LIO 采用现有前端配置覆盖值，完整配置和来源摘要保存在 fastlio.yaml、configuration.json。CMU 使用原始源码在 ARM 编译，与 x64 使用同一批真实点云做过分类一致性检查。
 
 ## 接入流程
 

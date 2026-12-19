@@ -94,12 +94,13 @@ class LaunchTests(unittest.TestCase):
         for path in (root/'navigation.yaml', root/'fastlio.yaml', m.BASELINE/'scan_projection.py'):
             self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), manifest[path.stem+'_sha256'])
 
-    def test_onboard_approach_monitor_stays_in_velocity_chain(self):
+    def test_onboard_stop_and_approach_share_the_scan_envelope(self):
         config = nav_launch.verified_parameters(Path(nav_launch.__file__).with_name('navigation.yaml'))
         monitor = config['collision_monitor']['ros__parameters']
-        self.assertEqual(monitor['polygons'], ['FootprintApproach'])
-        self.assertNotIn('CheckBase', monitor)
-        self.assertEqual(monitor['FootprintApproach']['action_type'], 'approach')
+        self.assertEqual(monitor['polygons'], ['CheckBase', 'FootprintApproach'])
+        stop, approach = monitor['CheckBase'], monitor['FootprintApproach']
+        self.assertEqual((stop['action_type'], approach['action_type']), ('stop', 'approach'))
+        self.assertEqual(json.loads(stop['points']), json.loads(approach['points']))
         self.assertEqual(monitor['observation_sources'], ['scan'])
         self.assertEqual(monitor['cmd_vel_in_topic'], 'cmd_vel_smoothed')
         self.assertEqual(monitor['cmd_vel_out_topic'], 'cmd_vel')

@@ -223,7 +223,15 @@ collision_monitor:
       type: scan
       topic: scan
     polygons:
+    - CheckBase
     - FootprintApproach
+    CheckBase:
+      type: polygon
+      action_type: stop
+      min_points: 2
+      visualize: false
+      points: '[[0.619, 0.45600000000000007], [-0.6260000000000001, 0.45600000000000007],
+        [-0.6260000000000001, -0.45600000000000007], [0.619, -0.45600000000000007]]'
     FootprintApproach:
       type: polygon
       action_type: approach
