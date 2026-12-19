@@ -1225,7 +1225,7 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
             碰撞监控停车 · {{live.stopSource}} · 当前位置 {{xy(live.pose)}} · 距目标
             {{(100*Math.hypot(live.pose[0]-live.goal[0],live.pose[1]-live.goal[1])).toFixed(1)}} cm · 未到站
           </div>
-          <div v-if="live.approachSource && live.phase==='running'" class="meta">碰撞监控 · 预测减速</div>
+          <div v-if="live.approachSource && live.phase==='running'" class="meta">碰撞监控 · {{ live.approachSource.startsWith('CBF-QP') ? live.approachSource : '预测减速' }}</div>
           <div v-if="live.networkActive && live.phase==='running' && live.routeEdge" class="meta">
             当前路段 {{live.routeEdge}}{{live.rerouted?' · 已重新选路':''}}
           </div>

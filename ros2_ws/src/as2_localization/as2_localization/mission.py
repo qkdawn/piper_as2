@@ -130,7 +130,11 @@ class Mission(Trial):
         self.costs = set()
         self.approach_source = self.stop_source = ""
         if self.mode == "localization":
-            from . import sim_terrain
+            from . import sim_terrain, unitree_geometry
+            self.cbf_enabled = unitree_geometry.capsule_enabled()
+            if self.cbf_enabled:
+                from . import cbf
+                cbf.attach(self)
             self.navigator = Navigator(self)
             self.scan_reference = bool(sim_terrain.adapter() and self.navigator.network
                                        and os.getenv("AS2_SIM_SCAN_REFERENCE") == "1")
@@ -155,7 +159,8 @@ class Mission(Trial):
     def monitor_state(self, msg):
         # The monitor owns stopping. This status is display-only.
         self.stop_source = msg.polygon_name if msg.action_type == msg.STOP else ""
-        self.approach_source = msg.polygon_name if msg.action_type == msg.APPROACH else ""
+        if not self.cbf_enabled:
+            self.approach_source = msg.polygon_name if msg.action_type == msg.APPROACH else ""
 
     def destroy_node(self):
         if self.terrain_stream:

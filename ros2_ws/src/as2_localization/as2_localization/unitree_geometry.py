@@ -1,6 +1,5 @@
 """Bare AS2 Unitree simulation. See docs/navigation-bench.md for FK coverage."""
 import json
-from math import cos, pi, sin
 import os
 
 from .as2 import LENGTH, WIDTH, PADDING, RADIUS, STOP_RADIUS
@@ -35,17 +34,12 @@ def configure(params):
     stop.update(type="polygon", points=json.dumps(stop_polygon()))
 
 
-def standing_monitor(monitor):
-    """Offline geometry comparison only. A standing box excludes moving feet."""
+def capsule_enabled():
+    from . import sim_terrain
+    return bool(enabled() and sim_terrain.adapter() and os.getenv("AS2_SIM_MONITOR") == "standing-capsule")
+
+
+def standing_box():
+    """Nominal standing body only. Does not cover the gait or payload."""
     x, y = LENGTH/2, WIDTH/2
-    monitor["CheckBase"]["points"] = json.dumps([[x, y], [-x, y], [-x, -y], [x, -y]])
-    # Two semicircles with 16 chords each, joined by the straight sides.
-    radius = .70/2
-    offset = 1.05/2 - radius
-    capsule = []
-    for sign in (1, -1):
-        for i in range(17):
-            angle = (i-8)*pi/16
-            capsule.append([round(sign*(offset + radius*cos(angle)), 6),
-                            round(sign*radius*sin(angle), 6)])
-    monitor["FootprintApproach"]["points"] = json.dumps(capsule)
+    return [[x, y], [-x, y], [-x, -y], [x, -y]]

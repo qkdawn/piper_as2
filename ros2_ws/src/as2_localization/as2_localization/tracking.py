@@ -113,13 +113,14 @@ def configure_lyrical(programs, params):
         params["controller_server"]["ros__parameters"]["progress_checker"]["plugin"] = (
             "nav2_controller::PoseProgressChecker")
         monitor = params["collision_monitor"]["ros__parameters"]
-        # Default to the same geometry for both actions.
-        monitor["polygons"].append("FootprintApproach")
-        monitor["FootprintApproach"] = dict(
-            monitor["CheckBase"], action_type="approach",
-            time_before_collision=1.2, simulation_time_step=.1)
-        if unitree_geometry.enabled() and os.getenv("AS2_SIM_MONITOR") == "standing-capsule":
-            unitree_geometry.standing_monitor(monitor)
+        if unitree_geometry.capsule_enabled():
+            monitor["CheckBase"]["points"] = json.dumps(unitree_geometry.standing_box())
+            monitor["cmd_vel_in_topic"] = "cmd_vel_cbf"
+        else:
+            monitor["polygons"].append("FootprintApproach")
+            monitor["FootprintApproach"] = dict(
+                monitor["CheckBase"], action_type="approach",
+                time_before_collision=1.2, simulation_time_step=.1)
         routes = params["route_server"]["ros__parameters"]
         routes["edge_cost_functions"].append("CostmapScorer")
         # A blocked centerline raises edge cost. Smac still has to find a

@@ -144,15 +144,12 @@ class Tracking(unittest.TestCase):
                     tracking.configure(nodes, trial)
                 zones = trial["collision_monitor"]["ros__parameters"]
                 box = np.array(json.loads(zones["CheckBase"]["points"]))
-                capsule = np.array(json.loads(zones["FootprintApproach"]["points"]))
                 np.testing.assert_allclose(np.ptp(box, axis=0), [.720, .378])
-                np.testing.assert_allclose(np.ptp(capsule, axis=0), [1.05, .70])
-                np.testing.assert_allclose(capsule[:17], -capsule[17:])
-                x, y = capsule.T
-                np.testing.assert_allclose(np.hypot(abs(x)-.175, y), .35, atol=1e-6)
-                for key in safety["polygons"]:
-                    zones[key]["points"] = safety[key]["points"]
-                self.assertEqual(zones, safety)
+                self.assertEqual(zones["polygons"], ["CheckBase"])
+                self.assertNotIn("FootprintApproach", zones)
+                self.assertEqual(zones["CheckBase"]["action_type"], "stop")
+                self.assertEqual(zones["cmd_vel_in_topic"], "cmd_vel_cbf")
+                self.assertEqual(zones["cmd_vel_out_topic"], "cmd_vel")
                 for key in ("global_costmap", "local_costmap"):
                     self.assertEqual(trial[key], live[key])
                 self.assertIn(("nav2_route", "route_server", "-r", "plan:=route_plan"), services)

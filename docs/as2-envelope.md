@@ -52,10 +52,16 @@ python -m unittest discover -s tests/sim -p test_envelope.py
 
 可用 `python script/mapping/walk-footprint.py --payload hull.json` 合并未来机械臂和工具在全部待测姿势的扫掠凸包顶点。输入为已按安装变换转换至 base_footprint 的米制三维点数组。输出包含各方向合并宽度及超出当前物理圆的径向距离，不改运行参数。仅用已知顶点的合成测试检查计算，未获得装臂姿态与安装标定，不能据此判定负载通过性。还需独立验证高度、质量、惯性和足端响应。
 
-## AS2 站立矩形与胶囊形接近区（离线）
+## AS2 站立停车区与胶囊形 CBF-QP（离线）
 
-在已有的 Unitree + CMU 隔离仿真中设置 `AS2_SIM_MONITOR=standing-capsule`，同时使用 `AS2_SIM_BASE=unitree`、`AS2_SIM_FOOTPRINT=unitree`、`AS2_UNITREE_WEB=1` 和原有 `AS2_SIM_CMU`。仅改变 Collision Monitor 的两个多边形，规划轮廓不变。
+在 Unitree + CMU 隔离仿真中设置 `AS2_SIM_MONITOR=standing-capsule`（`ros2_ws/run-unitree.sh mission --cmu`）。仅此配置把 FootprintApproach 替换为速度级 CBF-QP，规划轮廓不变。平滑器发布到 `cmd_vel_smoothed`，仿真节点将过滤结果发到 `cmd_vel_cbf`，最后由 Nav2 Collision Monitor 的 CheckBase 发布 `cmd_vel`。CheckBase 保留 720 × 378 mm 站立矩形和两个点的停车阈值。
 
-以 base_footprint 原点为中心，CheckBase 长 720 mm、宽 378 mm，取 AS2 EDU 名义站立尺寸。FootprintApproach 总长 1050 mm、总宽 700 mm，两端半径 350 mm、圆心分别位于前后 175 mm，每个半圆用 16 条弦近似。两区均按 2 个扫描点触发，接近预测为 1.2 秒。若扫描点已进入接近区，即使在停车矩形外也可能输出零速。
+CBF-QP 使用 1050 × 700 mm 胶囊，中心线沿车体 x 轴延伸至前后各 175 mm，半径 350 mm。对每个静态扫描点，取中心线上距它最近的位置 (c, 0)，向外单位法向 (nx, ny)，到胶囊边界的有符号距离 h。每个有效点产生一个约束：
 
-该矩形没有足端运动、安装附件或制动余量，胶囊的圆端也不保证覆盖所有步态。此配置只在隔离仿真中使用，不修改机载默认配置。
+```text
+nx vx + ny vy + c ny ω ≤ max(h, 0) / 1.2 s
+```
+
+外部按距离限制接近速度。缓冲区内只禁止继续靠近，不主动产生后退速度。1.2 秒是速度约束的时间常数。二次目标最小化相对平滑速度的变化，角速度按端点力臂 0.525 m 折算。每轴输出限于零与输入之间。扫描坐标系错误、扫描缺失、数据超过一秒、无法确定法向或求解失败时，该次速度输出为零。
+
+模型假定静态障碍和瞬时速度响应，未涵盖移动障碍物、腿部扫掠、安装附件、制动距离及传感器延时。隔离仿真结果不能证明真机安全。机载默认配置未改动。
