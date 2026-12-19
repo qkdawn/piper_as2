@@ -253,9 +253,10 @@ def navigation_state(request: Request):
 
 @router.post("/api/navigation/control")
 def navigation_control(request: Request):
+    from navigation.navigation_live import USER_COMMANDS
     with validation_error("无效导航任务"):
         data = NavigationCommand.model_validate_json(request.state.body, strict=True)
-    if data.op not in ("start", "pause", "resume", "stop", "return", "load_map", "configure_frames"):
+    if data.op != "load_map" and data.op not in USER_COMMANDS:
         raise HTTPException(400, "无效导航操作")
     if data.op == "configure_frames" and data.transform is None:
         raise HTTPException(400, "请填写实测安装参数")

@@ -884,7 +884,7 @@ class LiveSession(Session):
     control = slam = capture_grid = navigation = None
 
     def navigation_action(self, command):
-        from navigation.navigation_live import NavigationSession
+        from navigation.navigation_live import MOTION_COMMANDS, NavigationSession
         with self.lock:
             if not self.control or not self.conn or not self.conn.is_connected:
                 if command["op"] == "status":
@@ -892,7 +892,7 @@ class LiveSession(Session):
                 raise ValueError("请先连接 AS2")
             if not self.navigation:
                 self.navigation = NavigationSession(self.conn)
-            if command["op"] in ("start", "resume", "return") and (self.control.motion_busy() or self.control.owner):
+            if command["op"] in MOTION_COMMANDS and (self.control.motion_busy() or self.control.owner):
                 raise ValueError("请先结束人工遥控，再开始巡检")
             reply = self.navigation.action(command)
             return dict(reply, bodyVelocity=self.control.body_velocity())

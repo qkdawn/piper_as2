@@ -7,6 +7,10 @@ import uuid
 from threading import RLock, Condition, Event, Thread
 from time import monotonic
 
+MOTION_COMMANDS = ("start", "resume", "return")
+USER_COMMANDS = (*MOTION_COMMANDS, "pause", "stop", "configure_frames")
+MAP_CHUNK_BYTES = 8192
+
 
 class NavigationSession:
     def __init__(self, conn):
@@ -61,34 +65,41 @@ class NavigationSession:
         return data
 
     def action(self, command):
+        op = command["op"]
+        if op not in ("status", "load_map"):
+            key = self._publish(command)
+            return dict(self.snapshot(), pending=key)
         if not self.conn.is_connected:
             raise ValueError("请先连接 AS2")
-        command = dict(command)
-        if command["op"] == "load_map":
+        if op == "load_map":
             return self.load_map(command.get("mapId"))
-        if command["op"] in ("start", "resume", "return") and (self.uploading or self.upload_error):
+        self.conn.publish(USLAM_COMMAND, "as2nav/"+json.dumps(command))
+        return self.snapshot()
+
+    def _publish(self, command):
+        """Return the request ID even when the peer acknowledges synchronously."""
+        if not self.conn.is_connected:
+            raise ValueError("请先连接 AS2")
+        if command["op"] in MOTION_COMMANDS and (self.uploading or self.upload_error):
             raise ValueError(self.upload_error or "地图仍在传输，请等待定位完成")
-        if command["op"] == "status":
-            self.conn.publish(USLAM_COMMAND, "as2nav/"+json.dumps(command))
-            return self.snapshot()
         with self.lock:
             epoch = self.state.get("epoch")
         if not epoch:
             raise ValueError("机载导航服务尚未响应")
-        command.update(epoch=epoch, id=uuid.uuid4().hex)
-        payload = "as2nav/"+json.dumps(command, allow_nan=False)
+        key = uuid.uuid4().hex
+        payload = "as2nav/"+json.dumps(dict(command, epoch=epoch, id=key), allow_nan=False)
         # Track the last user command across page reloads. Map chunks use exchange().
-        if command["op"] in ("start", "pause", "resume", "stop", "return", "configure_frames"):
+        if command["op"] in USER_COMMANDS:
             with self.lock:
-                self.pending = command["id"]
+                self.pending = key
         try:
             self.conn.publish(USLAM_COMMAND, payload)
         except Exception:
             with self.lock:
-                if self.pending == command["id"]:
+                if self.pending == key:
                     self.pending = None
             raise
-        return dict(self.snapshot(), pending=command["id"])
+        return key
 
     def load_map(self, key):
         bundle = map_bundle(key)
@@ -103,12 +114,11 @@ class NavigationSession:
         return self.snapshot()
 
     def exchange(self, command):
-        sent = self.action(command)
+        key = self._publish(command)
         deadline = monotonic()+15
         with self.changed:
             while not self.closed.is_set():
-                ack = self.state.get("ack")
-                if ack == sent["pending"]:
+                if self.state.get("ack") == key:
                     if self.state.get("error"):
                         raise ValueError(self.state["error"])
                     return dict(self.state)
@@ -123,10 +133,11 @@ class NavigationSession:
     def upload(self, key, bundle):
         try:
             self.exchange(dict(op="map_begin", mapId=key, size=len(bundle), sha=hashlib.sha256(bundle).hexdigest()))
-            for offset in range(0, len(bundle), 8192):
+            for offset in range(0, len(bundle), MAP_CHUNK_BYTES):
+                chunk = bundle[offset:offset+MAP_CHUNK_BYTES]
                 reply = self.exchange(dict(op="map_chunk", mapId=key, offset=offset,
-                    data=base64.b64encode(bundle[offset:offset+8192]).decode()))
-                if reply.get("upload", {}).get("nextOffset") != min(len(bundle), offset+8192):
+                    data=base64.b64encode(chunk).decode()))
+                if reply.get("upload", {}).get("nextOffset") != offset + len(chunk):
                     raise ValueError("机载地图接收偏移不一致")
             self.exchange(dict(op="map_commit", mapId=key))
         except (ValueError, OSError, TypeError, KeyError) as exc:
