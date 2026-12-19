@@ -1,7 +1,7 @@
 map_server:
   ros__parameters:
     use_sim_time: true
-    yaml_filename: /mnt/d/EmbodiedAI/piper_as2/.cache/ros-lab/lyrical/runtime/nav-routecheck-dec18/room.yaml
+    yaml_filename: map.yaml
     frame_id: map
 planner_server:
   ros__parameters:
@@ -13,12 +13,12 @@ planner_server:
       plugin: nav2_smac_planner::SmacPlannerLattice
       allow_unknown: false
       tolerance: 0.12
-      lattice_filepath: /home/ubuntu/.local/share/as2-ros/lyrical/current/ros/share/nav2_smac_planner/sample_primitives/5cm_resolution/0.5m_turning_radius/omni/output.json
+      lattice_filepath: share/nav2_smac_planner/sample_primitives/5cm_resolution/0.5m_turning_radius/omni/output.json
     FreeHeading:
       plugin: nav2_smac_planner::SmacPlannerLattice
       allow_unknown: false
       tolerance: 0.12
-      lattice_filepath: /home/ubuntu/.local/share/as2-ros/lyrical/current/ros/share/nav2_smac_planner/sample_primitives/5cm_resolution/0.5m_turning_radius/omni/output.json
+      lattice_filepath: share/nav2_smac_planner/sample_primitives/5cm_resolution/0.5m_turning_radius/omni/output.json
       goal_heading_mode: ALL_DIRECTION
 lifecycle_manager:
   ros__parameters:
@@ -256,4 +256,4 @@ bt_navigator:
     - navigate_to_pose
     navigate_to_pose:
       plugin: nav2_bt_navigator::NavigateToPoseNavigator
-    default_nav_to_pose_bt_xml: /mnt/d/EmbodiedAI/piper_as2/.cache/ros-lab/lyrical/runtime/nav-routecheck-dec18/navigate.xml
+    default_nav_to_pose_bt_xml: navigate.xml

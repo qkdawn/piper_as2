@@ -170,7 +170,7 @@ class SensorPipeline(LoopbackCase):
         from zipfile import ZipFile
         import resource_store
 
-        temp = TemporaryDirectory(dir=ROOT / ".cache")
+        temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         home = Path(temp.name)
         self.enterContext(patch.object(resource_store, "HOME", home))

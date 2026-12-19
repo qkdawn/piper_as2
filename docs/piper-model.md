@@ -6,8 +6,8 @@
 $env:PYTHONPATH="web"
 .venv-sim/Scripts/python.exe script/setup-as2-sim.py --fetch
 .venv-sim/Scripts/python.exe -m simulation.piper_model
-.venv-sim/Scripts/python.exe -m unittest discover -s tests/sim -p test_piper_model.py -v
-.venv-sim/Scripts/python.exe -m unittest discover -s tests/sim -p test_offline_adapters.py -v
+.venv-sim/Scripts/python.exe -m unittest discover -s tests/sim -p test_whole_body.py -v
+.venv-sim/Scripts/python.exe -m unittest discover -s tests/sim -p test_manipulation.py -v
 ```
 
 ## 模型与坐标
@@ -21,5 +21,5 @@ $env:PYTHONPATH="web"
 
 1. [AS2 SportClient](https://github.com/unitreerobotics/unitree_sdk2_python/blob/814556d15970dd2ecf1c9984e845ca02ab07e206/unitree_sdk2py/as2/sport/sport_client.py) 使用 BSD-3-Clause。核实 Move 的机身速度与偏航符号、StopMove 回执、GetState 和实际里程计。沿用项目速度包络和 SDK 返回值检查。现有遥控间隔 100 ms 仅为项目配置。
 2. [PiPER SDK V2](https://github.com/agilexrobotics/piper_sdk/blob/b847e5393a7ce6ff8508d713eca7bdd3a42421b4/piper_sdk/interface/piper_interface_v2.py) 使用 MIT。网关必须核对固件、MOVE J 模式、使能状态、夹爪零点与方向。JointCtrl 单位为 0.001°，GripperCtrl 接收全开度 μm 和力矩 mN·m。GetArmJointMsgs 与 GetArmGripperMsgs 返回独立时间戳。发出调用无法确认物理动作完成。
-3. offline_adapters 仅用模拟客户端测试。模块不创建连接或切换控制模式，未接入真机启动路径。真实部署前须由已有设备会话统一管理控制权，核对 SDK 限位与实际机械限位的交集，测量各路时间戳时基、同步误差、反馈频率、延迟分位数、速度及制动距离。实现独立看门狗、状态过期停机和携物断联保护，并在隔离测试架复核失效处理。
+3. 真实部署前须由已有设备会话统一管理控制权，核对 SDK 限位与实际机械限位的交集，测量各路时间戳时基、同步误差、反馈频率、延迟分位数、速度及制动距离。实现独立看门狗、状态过期停机和携物断联保护，并在隔离测试架复核失效处理。
 4. 对齐现有 map、odom、base_footprint、base_link 和传感器 TF，核对静态与动态发布者唯一性。验证多姿态实测 TCP、遮挡与动态占用范围、足端接触及带载稳定性。当前平面底盘模型无法证明四足真机稳定。

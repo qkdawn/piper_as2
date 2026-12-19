@@ -6,13 +6,13 @@ import MapSave from '../components/MapSave.vue'
 import {ref,shallowRef,shallowReactive,computed,inject,watch,onMounted,onBeforeUnmount,toRefs} from 'vue'
 import {sensorRequest,SvgIcon} from '../workspace.js'
 import CumulativeCloud from './CumulativeCloud.vue'
-import {previewPoints} from './pcd.js'
+import {voxelColors} from '../renderers/voxelLayer.js'
 import {collecting, useDevice} from '../stores/device.js'
 
 const device=useDevice()
 const motionInUse=ref(false)
 const saving=ref(false),mapName=ref(''),named=ref(false),saveError=ref('')
-const pointCount=ref(0),stale=ref(false)
+const pointCount=ref(0),cellSize=ref(0),stale=ref(false)
 const frame=shallowRef(null)
 const standalone=inject('config').entry==='sensors'
 const bench=inject('bench',{env:'real'})
@@ -150,16 +150,36 @@ watch(()=>ui.task.phase==='synced'?[ui.task.id,ui.task.job,ui.task.grid?.id,ui.t
   })
 watch(()=>ui.task.preview?(ui.task.job??''):null,(job,_,cleanup)=>{
   if(job===null)return
-  const stop=watch([()=>ui.task.preview,()=>JSON.stringify(ui.task.track)],([encoded],_,invalidate)=>{
-    const xyz=previewPoints(encoded)
-    if(!xyz){stale.value=true;return}
-    pointCount.value=xyz.length/3
+  const worker=new Worker(new URL('./preview.worker.js',import.meta.url),{type:'module'})
+  stale.value=false
+  let staleTimer,pending=false,queued,track
+  // Snapshots are independent. Keep only the newest one waiting for the
+  // worker so a slow machine cannot fall further and further behind.
+  function submit(encoded){
+    if(!encoded)return
+    if(pending){queued=encoded;return}
+    track=ui.task.track
+    pending=true
+    worker.postMessage(encoded)
+  }
+  worker.onmessage=({data})=>{
+    const matchedTrack=track
+    pending=false
+    if(queued){submit(queued);queued=null}
+    if(!data){stale.value=true;return}
+    frame.value={...data,track:matchedTrack}
+    pointCount.value=data.xyz.length/3
+    cellSize.value=Math.round(data.step*100)
     stale.value=false
-    frame.value={xyz,cameraInit:encoded.startsWith('pcl:'),track:ui.task.track}
-    const timer=setTimeout(()=>stale.value=true,6500)
-    invalidate(()=>clearTimeout(timer))
-  },{immediate:true})
-  cleanup(()=>{stop();frame.value=null;pointCount.value=0})
+    clearTimeout(staleTimer)
+    staleTimer=setTimeout(()=>stale.value=true,6500)
+  }
+  worker.onerror=()=>{pending=false;queued=null;stale.value=true}
+  const stop=watch([()=>ui.task.preview,()=>JSON.stringify(ui.task.track)],([encoded])=>submit(encoded),{immediate:true})
+  cleanup(()=>{
+    stop();worker.terminate();clearTimeout(staleTimer)
+    frame.value=null;pointCount.value=0;cellSize.value=0
+  })
 },{immediate:true,flush:'post'})
 </script>
 
@@ -167,11 +187,14 @@ watch(()=>ui.task.preview?(ui.task.job??''):null,(job,_,cleanup)=>{
 <section v-if="real" id="taskDesk">
   <CaptureStage>
     <CumulativeCloud :key="task.job" capture :frame="frame" :track="frame?.track">
-      <span v-if="pointCount">{{ task.phase!=='recording'?'最后一次预览':stale?'等待更新':'回传中' }} · {{ pointCount.toLocaleString() }} 点</span>
+      <div class="cloudStatus">
+          <span v-if="pointCount">{{ task.phase!=='recording'?'最后一次预览':stale?'等待更新':'回传中' }} · {{ pointCount.toLocaleString() }} {{ cellSize?'格 · 边长 '+cellSize+' cm':'点' }}</span>
+      </div>
     </CumulativeCloud>
+    <div v-if="cellSize" class="cloudHeights">低处<i :style="{background:'linear-gradient(to right,'+voxelColors.join(',')+')'}"></i>高处</div>
     <div v-if="!pointCount" class="cloudIdle" role="status">
       <SvgIcon name="scan" :size="28"/>
-      {{ task.preview?'点云预览不可用':task.phase==='recording'?'等待 Orin 回传首帧':task.phase==='synced'?'机载点云已同步':active||task.phase==='failed'?phaseLabel:'等待采集' }}
+      {{ task.preview?(stale?'点云预览不可用':'正在生成预览'):task.phase==='recording'?'等待 Orin 回传首帧':task.phase==='synced'?'机载点云已同步':active||task.phase==='failed'?phaseLabel:'等待采集' }}
     </div>
   </CaptureStage>
   <aside>
@@ -239,4 +262,11 @@ watch(()=>ui.task.preview?(ui.task.job??''):null,(job,_,cleanup)=>{
 .captureResults{display:grid;grid-template-columns:1fr auto;gap:6px;margin:12px 0 4px;padding-top:12px;border-top:1px solid var(--edge)}
 .captureResults dd{margin:0;text-align:right}
 .captureResults a{color:var(--brand)}
+.cloudStatus{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px}
+.cloudStatus:has(span){padding:7px 12px;background:#13253ceb;border-radius:10px}
+.cloudHeights{position:absolute;bottom:14px;display:flex;align-items:center;gap:10px;
+  padding:6px 12px;background:#13253ceb;border-radius:10px;font-size:13px;font-variant-numeric:tabular-nums}
+.cloudHeights{left:16px;pointer-events:none}
+.cloudHeights i{width:clamp(60px,8vw,128px);height:6px;border-radius:3px}
+@media(max-width:980px){.cloudHeights{display:none}}
 </style>

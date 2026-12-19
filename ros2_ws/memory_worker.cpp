@@ -6,13 +6,16 @@
 #include <rtabmap/core/Memory.h>
 #include <rtabmap/core/Signature.h>
 #include <rtabmap/core/LocalGrid.h>
+#include <rtabmap/core/LocalGridMaker.h>
 #include <rtabmap/core/global_map/OccupancyGrid.h>
 #include <rtabmap/core/util3d_mapping.h>
 #include <rtabmap/core/util3d_transforms.h>
 #include <filesystem>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <fstream>
+#include <memory>
 #include <iostream>
 #include <stdexcept>
 
@@ -22,7 +25,7 @@ namespace fs = std::filesystem;
 
 // Project the nearest measured endpoint per half degree at the original body heights.
 // RTAB-Map traces rays and assembles the occupancy grid with its optimized graph.
-void addLayer(LocalGridCache & cache, int id, const cv::Mat & scan, double mount) {
+void projectBeams(LocalGridCache & cache, int id, const cv::Mat & scan, double mount) {
     std::array<cv::Vec2f,720> beams{};
     for (int i=0; i<scan.cols; ++i) {
         const auto & p = scan.at<cv::Vec3f>(0,i);
@@ -75,13 +78,33 @@ int main(int argc, char **argv) {
         {"Icp/MaxCorrespondenceDistance","0.18"}
     };
     LocalGridCache cache;
+    std::unique_ptr<LocalGridMaker> native;
     if (mapping) {
         // A new survey may start near the oldest keyframes, outside the last working set.
         config["Mem/InitWMWithAllNodes"] = "true";
         config["RGBD/LinearUpdate"] = "0.0";
         config["RGBD/AngularUpdate"] = "0.0";
         config["Grid/CellSize"] = "0.05";
+        const char * profile = std::getenv("AS2_RTAB_NATIVE_GRID");
+        if (profile && std::string(profile) == "1") {
+            // Sensor-relative input, ground-relative grid. Keep RTAB-Map's
+            // segmentation, noise, range and ray tracing defaults.
+            ParametersMap params{
+                {"Grid/Sensor","0"}, {"Grid/3D","false"},
+                {"Grid/CellSize",config.at("Grid/CellSize")}, {"Grid/MaxObstacleHeight","0.62"}
+            };
+            native = std::make_unique<LocalGridMaker>(params);
+        }
     }
+    auto addLayer = [&](LocalGridCache & target, int id, const cv::Mat & scan) {
+        if (!native) return projectBeams(target, id, scan, mount);
+        LaserScan lidar(scan, scan.cols, 0.f, LaserScan::kXYZ, Transform(0,0,mount,0,0,0));
+        SensorData data(lidar, cv::Mat(), cv::Mat(), CameraModel(), id);
+        cv::Mat ground, obstacles, empty;
+        cv::Point3f viewpoint;
+        native->createLocalMap(Signature(data), ground, obstacles, empty, viewpoint);
+        target.add(id, ground, obstacles, empty, native->getCellSize(), viewpoint);
+    };
     OccupancyGrid grid(&cache, config);
     slam.init(config, argv[1]);
     const int previous = slam.getLastLocationId();
@@ -95,7 +118,7 @@ int main(int argc, char **argv) {
             Signature s = slam.getSignatureCopy(id, false, true, false, false, false, false);
             s.sensorData().uncompressData();
             const auto & raw = s.sensorData().laserScanRaw();
-            if (!raw.empty()) addLayer(cache, id, raw.data(), mount);
+            if (!raw.empty()) addLayer(cache, id, raw.data());
         }
         snapshot(grid, poses, dir);
     }
@@ -115,7 +138,7 @@ int main(int argc, char **argv) {
         if (!slam.process(frame, Transform(h[1], h[2], h[3]), .001f, .0001f)) return 6;
         if (mapping) {
             int id = slam.getLastLocationId();
-            addLayer(cache, id, scan, mount);
+            addLayer(cache, id, scan);
             if (joined && (id == 1 || id%4 == 0)) snapshot(grid, slam.getLocalOptimizedPoses(), dir);
         }
         // Only join sessions near the independent map registration, after a second
@@ -177,7 +200,7 @@ int main(int argc, char **argv) {
             s.sensorData().uncompressData();
             const LaserScan & raw = s.sensorData().laserScanRaw();
             if (raw.empty()) return 9;
-            addLayer(finalCache, id, raw.data(), mount);
+            addLayer(finalCache, id, raw.data());
             auto aligned = util3d::transformLaserScan(raw, p);
             const auto & points = aligned.data();
             if (points.type()!=CV_32FC3 || !points.isContinuous()) return 10;

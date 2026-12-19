@@ -88,11 +88,13 @@ class Dashboard(Console):
     def create_app(self, **options):
         from control_api import router
         from sensor_api import router as sensor_router
+        from storage_api import router as storage_router
 
         app = FastAPI(**options, docs_url=None, redoc_url=None, openapi_url=None)
         app.add_exception_handler(RequestValidationError, invalid_request)
         app.add_exception_handler(HTTPException, http_error)
         app.include_router(sensor_router)
+        app.include_router(storage_router)
         app.include_router(api)
         app.include_router(router)
         return app
@@ -140,7 +142,7 @@ class Dashboard(Console):
 def make_server(port, ip="", source="", *, sensor_port=SENSOR_PORT, sensor_args=None):
     from webrtc_server import connection_routes
 
-    pages = ("/", "/simulation", "/lab", PAGE, "/real", "/diagnostics", POINTCLOUD_PAGE)
+    pages = ("/", "/simulation", "/lab", PAGE, "/real", "/storage", "/diagnostics", POINTCLOUD_PAGE)
     routes = [
         *(Route(path, workspace) for path in pages),
         Route(SENSORS, lambda _: RedirectResponse(SENSORS + "/", 302)),

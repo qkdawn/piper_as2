@@ -9,7 +9,7 @@ from runtime_config import ROOT
 
 # Use the same MJCF digest as the simulator without importing ROS or MuJoCo.
 sys.path.insert(0, str(ROOT / "ros2_ws/src/as2_localization"))
-from as2_localization.arena_scene import SCENE, WALLS
+from as2_localization.arena_scene import SCENE, WALLS as WALLS
 from as2_localization.levels import Levels
 
 BUILT = ROOT / ".cache/sim-scenes/built"

@@ -34,7 +34,7 @@
 使用项目已有的 Python 3.12 仿真环境。导入依赖单独安装，ROS 进程不加载这些包。在仓库根目录运行以下命令。下载只在主动运行安装脚本时发生，已有原件校验通过时复用。
 
 ```powershell
-uv pip install --python .venv-sim/Scripts/python.exe --target .cache/sim-scenes/packages -r requirements-scenes.txt
+python script/setup_as2.py scenes
 .\.venv-sim\Scripts\python.exe -X utf8 script/setup-mines.py
 .\.venv-sim\Scripts\python.exe -X utf8 script/setup-mines.py --offline niosh-ex
 ```
@@ -76,7 +76,7 @@ uv pip install --python .venv-sim/Scripts/python.exe --target .cache/sim-scenes/
 
 另用 AS2 的 12 关节 MuJoCo 模型，在每个原点的实际高程片区做 3 秒固定姿态站立。8 次末帧均有四足支撑，全程无其他机身部位触地。尚未做四足行走、爬坡巡航或真机验证。
 
-矿井与普通场景共用建图、定位、单点导航和多点巡检流程。已有地图仍保存在 `.cache/ros-lab/lyrical/runtime/mines/<场景编号>/`。以上为历史验证记录。安装全部场景后，使用 `node tests/browser-mines.cjs <独立工作台端口>` 检查三维预览、切换、目标点与手动建图交互。此项使用模拟回执，不启动 ROS。
+矿井与普通场景共用建图、定位、单点导航和多点巡检流程。已有地图仍保存在 `.cache/ros-lab/lyrical/runtime/mines/<场景编号>/`。
 
 ## 单点导航和多点巡检
 
@@ -96,7 +96,7 @@ uv pip install --python .venv-sim/Scripts/python.exe --target .cache/sim-scenes/
 ## 实际数据链路
 
 1. MuJoCo 以 5 ms 步长模拟底盘，每 100 ms 完成一帧带逐点时间的三维扫描，并同步输出 IMU。FAST-LIO2 估计运动，去畸变点云投影成 180 束平面扫描。
-2. [FAST-LIO2 建图](fastlio-navigation.md)保存三维点云及关联的 5 cm 栅格，地形真值不参与建图。
+2. [FAST-LIO2 建图](fastlio-build.md)保存三维点云及关联的 5 cm 栅格，地形真值不参与建图。
 3. 交互建图结束后停止建图节点，保留同一底盘、轨迹和时钟。新地图先进行点云全局定位，成功后才启动 Map Server 与 Nav2。仅有栅格的历史地图不能导航，需重新采集。目标不在已知空闲区时请重新选点或补采。二维显示使用 map → odom → base_footprint，三维机身使用 MuJoCo 真值，二者会有小幅差异。
 4. 单点预览调用 `ComputePathToPose`。巡检由 [patrol.py](../ros2_ws/src/as2_localization/as2_localization/patrol.py) 将起点和顺序站点写成有向 GeoJSON 路线图，调用 [Route Server](https://github.com/ros-navigation/navigation2/blob/1.5.2/nav2_route/src/route_server.cpp) 的 `SetRouteGraph` 和 `ComputeRoute`。起点编号为 0。使用 Smac State Lattice 的 `ComputePathThroughPoses` 检查剩余路径的可达性。当前站序由操作者指定，没有导入固定矿区路网或自动优化站序。
 5. 当前单点和多点执行均使用 BT Navigator 的 `NavigateToPose`。多点由 `mission.py` 与 `patrol.py` 逐站提交，并由 Mission 保存站点与圈数；尚未替换为整条路线的 Waypoint Follower。暂停取消当前导航，恢复沿用应用层保留的站点进度。官方接口的覆盖范围、自由朝向及循环反馈缺口见[执行链核对](navigation-architecture.md)。此前关于 `WaitAtWaypoint`、错误码 603 和 `goal_index` 的描述不代表当前执行链。
@@ -115,32 +115,15 @@ uv pip install --python .venv-sim/Scripts/python.exe --target .cache/sim-scenes/
 
 厂家发布的[关节模型](https://github.com/unitreerobotics/unitree_ros/blob/42af0795621533717003885bdcbe1c88266a1ce4/robots/as2_description/as2.xml)用于独立物理实验，其连杆质量之和为 17.64 kg。导航使用含电池整机规格，三维 AS2 根据底盘速度和逆运动学计算 12 个关节角。这里不能验证四足步态、平衡、台阶通过性或真机导航精度。
 
-## 复现和验收
 
-依赖 Windows、[D 盘 WSL2 发行版 AS2-ROS2](ros2-offline.md)、已有 Windows Python 环境和 Node.js。工作台和[双站巡检检查](ros2-offline.md#lyrical-双站巡检)共用 Cyclone DDS 回环通信域 75，禁用组播。无需机器人账号、AES、SSH 或外部 ROS 主机。网页只监听本机，仿真一次限一个实例。先关闭运行中的仿真再构建或生成实录。
+## 估计与数据边界
 
-```powershell
-# 新工作区首次准备，已有缓存可跳过下载
-wsl.exe -d AS2-ROS2 --exec python3 ros2_ws/prepare.py --lyrical --fetch
-wsl.exe -d AS2-ROS2 --exec bash ros2_ws/run-offline.sh --lyrical check
+- 按本地[机载记录](as2-sensors/onboard.md)锁定 Hesai 27838824 和 ikd-Tree e2e3f4e9。没有读取当前设备。参考 [FAST-LIO2](https://github.com/hku-mars/FAST_LIO)、[Go2 仿真与实机](https://github.com/qw-ren/go2-navigation-experiments)、[FAST-LIO 和 ICP](https://github.com/max-niuniu/go2-mid360-navigation)、[Go2W 的 NDT/GICP](https://github.com/zhuaoyuRobo/Go2W-navigate-project)。本机使用已锁定的 JT128 PointCloud2 接口，不假定 Livox 字段或安装外参。
+- [运动扫描](lidar3d.md)与 IMU 分别发布至 /lidar_points 和 /lidar_imu。仅隔离回放启用可靠订阅。0.08 m 盲距与原仿真扫描下限一致，角速度显式使用 rad/s，仿真传感器同轴同位，禁用在线外参估计。使用 0.14 m 面体素和 0.12 m 地图体素以保留近距离几何，未证明最优。保留机载配置中的每六点抽样、迭代数与 IMU 噪声参数。
+- 用同一帧末时间戳配对 /Odometry 和 /cloud_registered_body。FAST-LIO2 负责 camera_init → body。提取水平运动并通过相邻估计差分得到机体系速度，发布 odom → base_footprint 和 /odom。导航时钟对齐实际帧末，避免 TF 等待未来数据。去畸变点云经过姿态补偿和高度过滤，投影成 180 束 /scan，交给 Nav2 障碍图层与碰撞监控。保留 Smac Omni、MPPI Omni、速度平滑、巡检与接管逻辑。
+- 自动采集按 FAST-LIO2 的估计运动。建图时 map 与本次里程计系重合。相邻关键帧至少平移 8 cm 或转动 0.12 rad，点云水平变换后保存为 6.5 cm 体素去重的二进制 XYZ PCD。z 相对初始传感器高度。5 cm 栅格只更新可见射线及首个障碍端点，其他格保持未知。没有向建图器提供场景墙体、MuJoCo 根位姿、平面速度计积分或真实地图。
+- room.yaml 中包含 fastlio.pcd 的 SHA-256，原地图版本公式继续覆盖 YAML 和 PGM。survey.json 最后发布。资源库按同一版本归档、激活、预览及导出点云和栅格。恢复时按[重力对齐配准](lio-registration.md)全局搜索，再用三维最近邻 ICP 得到 map → odom。平移与航向为自由变量。局部校正按 5 帧一次检查，超过 20 帧未通过检查时阻止继续导航。启动时先匹配，再启动 Nav2。
+- 底盘仍沿平面运动，竖墙与水平地面模型无法检验真实洞顶、斜坡俯仰、多层结构、机械臂遮挡和运动标定。不同楼层、长期漂移与回环优化没有验证。实机需要实际标定与设备时间验证。本轮没有部署、连接或控制设备。
 
-# 使用临时目录验证无图启动、原位建图、暂停、切图与旧栅格拒绝加载
-wsl.exe -d AS2-ROS2 --exec python3 ros2_ws/check_survey.py
 
-# 重新建图并从原点绕障到东侧工位
-wsl.exe -d AS2-ROS2 --exec bash ros2_ws/run-offline.sh --lyrical mission --demo --rebuild > $null
-if ($LASTEXITCODE -ne 0) { throw '仿真未通过' }
-wsl.exe -d AS2-ROS2 --exec bash ros2_ws/run-offline.sh --lyrical check-patrol
-```
-
-交互模式支持 `--no-prior`，有历史地图时仍可仅用里程计启动。建图须另行发起。离线 `--demo` 复用相同场景的已存地图，无图时执行预设扫描。`--demo --rebuild` 强制重建并从原点执行导航。运行日志和派生文件在 `.cache/ros-lab/lyrical/runtime/arena/`。`survey.json` 记录建图里程和地图版本，`demo.json` 含分阶段帧、代价图及真值。实录不随 Git 提交。WSL 停止后依赖和地图均保留。
-
-浏览器验收在另一个 PowerShell 窗口进行。要求本机 Chrome 和处于待机的工作台。可用 `CHROME_PATH` 指定浏览器路径。去掉 `--run` 只测回放和界面。
-
-```powershell
-.\.venv-sim\Scripts\python.exe -B -X utf8 -m unittest discover -s tests/sim
-.\.venv-webrtc\Scripts\python.exe -B -X utf8 -m unittest discover -s tests -p test_navigation_console.py
-node tests/browser-navigation.cjs --run
-```
-
-浏览器验收检查预览时静止、两张代价地图已收到、单点绕障行程超过 5.2 m、刷新网页后暂停、续巡保留站点进度、两次任务的终点误差小于 30 cm 且无碰撞接触。重跑时 MPPI 采样和进程调度会使结果略有变化。
+环境准备与验收入口见[离线验证](testing.md)。

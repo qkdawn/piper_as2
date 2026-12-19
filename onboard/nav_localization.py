@@ -121,7 +121,7 @@ def serve():
                                 min_z=registration_min_z(registration,HEIGHT)),registration)
     map_id=folder.name
     rclpy.init();node=rclpy.create_node('as2_nav_localization')
-    buffer=Buffer();listener=TransformListener(buffer,node);broadcaster=TransformBroadcaster(node)
+    buffer=Buffer();_listener=TransformListener(buffer,node);broadcaster=TransformBroadcaster(node)
     status=node.create_publisher(String,'/as2_nav/localization',10)
     def matrix(tf):
         p,q=tf.transform.translation,tf.transform.rotation
@@ -165,7 +165,7 @@ def serve():
             except Exception as exc:
                 data['error']='Waiting for calibrated sensor frames: '+str(exc)
         status.publish(String(data=json.dumps(data,allow_nan=False)))
-    timer=node.create_timer(.1,report)
+    _timer=node.create_timer(.1,report)
     try:rclpy.spin(node)
     finally:engine.close();node.destroy_node();rclpy.shutdown()
 

@@ -22,7 +22,7 @@ from rosgraph_msgs.msg import Clock
 from .arena import Arena, DT, BINS, SURVEY
 from .arena_scene import SCENE, WALLS
 from .as2 import GOAL_XY, GOAL_YAW, SMAC_TOLERANCE, LENGTH, WIDTH, HEIGHT, MASS, RADIUS, SPEED_MAX, STOP_RADIUS, SWEEP_RADIUS
-from .experiment import Trial, publish_result, revision, save_map
+from .experiment import Trial, compatible_map, publish_result, revision, save_map
 from .sport import SportModes
 from .evaluation import Evaluation
 from .mines import Terrain
@@ -31,20 +31,9 @@ from .runtime import LYRICAL, isolated_ros, services
 from .tracking import configure
 
 from .patrol import Navigator, action_failure
-from .lio_map import TAG, PCD
+from .lio_map import PCD
 
 ZERO = (0., 0., 0.)
-
-
-def compatible_map(work, version, expected=None):
-    try:
-        previous = json.loads((work / "survey.json").read_text())
-        return (previous.get("algorithm") == "FAST-LIO2" and (work/PCD).is_file()
-                and (work/"room.yaml").read_text().startswith(TAG)
-                and previous["scene"] == version and previous["id"] == revision(work)
-                and (expected is None or previous["id"] == expected))
-    except (KeyError, TypeError, ValueError, OSError):
-        return False
 
 
 def transform(frame, x, y):
@@ -116,6 +105,7 @@ class Mission(Trial):
         self.explorer = None
         self.navigator = None
         self.terrain_stream = None
+        self.scan_reference = False
         self.clear_task()
         self.nav_params = {}
         self.candidates = []
@@ -142,7 +132,9 @@ class Mission(Trial):
         if self.mode == "localization":
             from . import sim_terrain
             self.navigator = Navigator(self)
-            if sim_terrain.adapter():
+            self.scan_reference = bool(sim_terrain.adapter() and self.navigator.network
+                                       and os.getenv("AS2_SIM_SCAN_REFERENCE") == "1")
+            if sim_terrain.adapter() and not self.scan_reference:
                 self.terrain_stream = sim_terrain.Terrain(self)
                 if self.navigator.network and os.getenv("AS2_SIM_ROUTE_FIRST") == "1":
                     self.create_subscription(RosPath, "/transformed_global_plan", self.tracked_plan, 5)
@@ -302,6 +294,9 @@ class Mission(Trial):
         self.stop("planning")
         self.auto, self.goal = auto, goal
         self.path_xy = []
+        if self.scan_reference:
+            self.preview = self.navigator.reference()
+            return
         if auto:
             return
         if self.waypoints or (self.navigator and self.navigator.network):
@@ -329,6 +324,8 @@ class Mission(Trial):
         self.phase = "starting"
 
     def ready(self):
+        if self.scan_reference:
+            return self.navigator.active and self.navigator.route.server_is_ready()
         return self.navigator.ready()
 
     def clear_task(self):
@@ -462,6 +459,8 @@ class Mission(Trial):
             self.clear_task()
             if self.navigator:
                 self.navigator.show_candidates(cmd.get("candidates") is True)
+            if direct and self.scan_reference:
+                return self.stop("blocked", "本次实验请预览路网并选择 SCAN-Planner")
             if direct:
                 self.latest_ping = time.monotonic()
             points = cmd["waypoints"] if "waypoints" in cmd else [cmd["goal"]]
@@ -477,12 +476,17 @@ class Mission(Trial):
             self.latest_ping = time.monotonic()
             if cmd.get("planner") == "scan":
                 self.evaluation = Evaluation(self.plant.d.time, self.plant.d.sensordata[[0, 1, 5]].tolist())
-                self.scan_controller().preview_route()
+                if self.scan_reference:
+                    self.scan_controller().follow_reference()
+                else:
+                    self.scan_controller().preview_route()
+            elif self.scan_reference:
+                self.stop("blocked", "本次实验请选择 SCAN-Planner")
             else:
                 self.execute()
         elif op == "resume" and self.goal and self.phase in ("paused","blocked"):
             self.latest_ping = time.monotonic()
-            if self.scan_route:
+            if self.scan_route and not self.scan_reference:
                 return self.scan_route.launch()
             self.request_plan(self.goal, True)
         elif op == "crate" and self.phase in ("preview","running","paused","blocked","ready"):
@@ -500,8 +504,8 @@ class Mission(Trial):
         if self.explorer:
             self.explorer.tick(self)
         if self.phase == "localizing":
-            if (self.grid and self.tf_pose and self.pose and self.planner.server_is_ready()
-                    and self.ready() and len(self.costs)==2 and self.iteration-self.first_tick>36
+            if (self.grid and self.tf_pose and self.pose and self.ready()
+                    and (self.scan_reference or (self.planner.server_is_ready() and len(self.costs)==2)) and self.iteration-self.first_tick>36
                     and (self.reseed_at is None or self.iteration >= self.reseed_at+10)):
                 self.phase = "paused" if self.goal else "ready"
                 self.note = "重新定位完成" if self.reseed_at is not None else ""
@@ -512,7 +516,7 @@ class Mission(Trial):
                 self.stop("blocked", "未收到新的定位结果，请重新定位")
         elif self.phase == "planning":
             if self.follow is None and (not self.done or self.done.done()):
-                if self.auto:
+                if self.auto and not self.scan_reference:
                     self.execute()
                     return
                 try:
@@ -522,7 +526,10 @@ class Mission(Trial):
                 else:
                     if preview:
                         _, self.path_xy = preview
-                        self.phase = "preview"
+                        if self.scan_reference and self.auto:
+                            self.scan_controller().follow_reference()
+                        else:
+                            self.phase = "preview"
         if self.follow and self.follow.done():
             handle = self.follow.result()
             self.follow = None
@@ -547,7 +554,7 @@ class Mission(Trial):
                     # Check the final station once, after the existing braking phase.
                     self.stop("braking")
         if self.phase == "braking" and np.linalg.norm(self.plant.d.qvel)<.015:
-            if self.scan_route:
+            if self.scan_route and not self.scan_reference:
                 self.phase = "arrived"
             else:
                 self.finish_station()
@@ -564,10 +571,14 @@ class Mission(Trial):
         free = self.auto_yaw and self.auto_yaw[self.completed]
         yaw = abs(math.remainder(position[2]-self.goal[2], math.tau))
         xy_limit = self.nav_params.get("xy_goal_tolerance", {}).get("value", GOAL_XY)
+        # Only the benchmark explicitly labels its final patrol stop as ordinary return.
+        if (os.getenv("AS2_UNITREE_WEB") == "1" and os.getenv("AS2_SIM_RETURN_LAST") == "1"
+                and self.waypoints and self.completed == len(self.waypoints)-1 and not free):
+            xy_limit = .05
         yaw_limit = self.nav_params.get("yaw_goal_tolerance", {}).get("value", GOAL_YAW)
         # Only Smac can select a nearby endpoint. Never replace a user pose
         # or accept a short route segment / failed action as a completed stop.
-        if (free and xy_limit < distance <= SMAC_TOLERANCE and self.path_xy
+        if (not getattr(self, "scan_reference", False) and free and xy_limit < distance <= SMAC_TOLERANCE and self.path_xy
                 and xy_limit < math.dist(self.goal[:2], self.path_xy[-1]) <= SMAC_TOLERANCE
                 and math.dist(position[:2], self.path_xy[-1]) <= xy_limit):
             self.nearby.append(dict(station=self.completed+1, loop=self.loop_number,

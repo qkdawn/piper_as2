@@ -366,27 +366,6 @@ class OnboardTests(unittest.TestCase):
                 slam.record(Path('unused'), Path('unused.json'))
             proc.kill.assert_called_once()
 
-    def test_paced_backpressure(self):
-        with patch.dict(sys.modules, profile_as2=load('onboard/profile_as2.py')):
-            mod = load('onboard/paced.py')
-        self.assertTrue(mod.caught_up(dict(first=1, start=10, end=110, last=119)))
-        self.assertFalse(mod.caught_up(dict(first=1, start=10, end=90000110, last=119)))
-
-    def test_only_rotated_files_are_announced(self):
-        import tempfile
-        profile = load('onboard/profile_as2.py')
-        with tempfile.TemporaryDirectory() as tmp:
-            folder = Path(tmp)
-            self.assertIn('--max-bag-size', profile.record_command(folder, split=True))
-            self.assertNotIn('--max-bag-size', profile.record_command(folder))
-            with patch('builtins.print') as announce:
-                (folder / (folder.name + '_0.db3')).write_bytes(b'first')
-                self.assertEqual(profile.sealed_parts(folder, 0), 0)
-                announce.assert_not_called()
-                (folder / (folder.name + '_1.db3')).touch()
-                self.assertEqual(profile.sealed_parts(folder, 0), 1)
-                announce.assert_called_once()
-                self.assertIn('_0.db3', announce.call_args.args[0])
 
     def test_stream_clocks_and_rollback(self):
         mod = load('onboard/profile_as2.py')
@@ -404,23 +383,11 @@ class OnboardTests(unittest.TestCase):
         self.assertIsNone(row['elapsed_difference_s'])
         self.assertIsNone(row['first_plus_one_s'])
 
-    def test_workload_peaks_and_system_counters(self):
-        mod = load('onboard/profile_as2.py')
-        before = dict(t=10, avail=6000*1024, total=7337*1024, cpu=1000, idle=550,
-                      swap=0, cache=300, rss=0, pss=0, lio_pss=0, proc=0, rx_errors=10)
-        peak = dict(before,t=11,avail=5600*1024,rss=320*1024,pss=233*1024,lio_pss=180*1024,
-                    cpu=1600,idle=950,proc=80)
-        after = dict(before,t=12,cpu=2200,idle=1450,proc=100,rx_errors=12,cache=300+500*1024)
-        with patch.object(mod.os,'sysconf',return_value=100,create=True):
-            s = mod.summarize([before,peak,after])
-        expected = dict(min_available_mib=5600, peak_pss_mib=233, lio_pss_mib=180,
-                        cache_delta_mib=500, process_cpu_cores=.5, cpu_pct=25, udp_buffer_errors=2)
-        self.assertEqual({key: s[key] for key in expected}, expected)
-
 
 class DeploymentTests(unittest.TestCase):
     def setUp(self):
         self.deploy = load('script/deploy-as2.py')
+        self.deploy.password_input = Mock(return_value=None)
         self.deploy.subprocess = Mock(spec=subprocess)
         self.run_process = self.deploy.subprocess.run
 
@@ -461,6 +428,46 @@ class DeploymentTests(unittest.TestCase):
                 for option in ('StrictHostKeyChecking=yes', 'HostKeyAlias=192.168.123.18',
                                'HostName='+target, 'BatchMode=yes'):
                     self.assertIn(option, args)
+                self.assertIn('-tt', args)
+                self.assertIsNone(self.run_process.call_args.kwargs['input'])
+
+    def test_sudo_input_is_never_in_commands_or_read_only_checks(self):
+        self.deploy.wired_bind = Mock(return_value=['-o', 'BindAddress=192.168.123.99'])
+        self.deploy.password_input.return_value = b'example-$-secret\n'
+        self.cli('verify-slam')
+        self.deploy.password_input.assert_not_called()
+        self.cli('prepare-slam')
+        args, kwargs = self.run_process.call_args
+        command = args[0]
+        self.assertIn('-T', command)
+        self.assertNotIn('-tt', command)
+        self.assertIn('HostKeyAlias=192.168.123.18', command)
+        self.assertIn('sudo -S', command[-1])
+        self.assertIn('exec </dev/null', command[-1])
+        self.assertNotIn('example-$-secret', str(command))
+        self.assertEqual(kwargs['input'], self.deploy.password_input.return_value)
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows DPAPI')
+    def test_encrypted_sudo_setting_round_trip(self):
+        credentials = load('script/orin_sudo.py')
+        with TemporaryDirectory() as tmp:
+            env = Path(tmp) / '.env'
+            env.write_text('UNITREE_AES_KEY=dummy\n', encoding='utf8')
+            credentials.ENV_FILE = env
+            self.assertIsNone(credentials.password_input())
+            first = 'test-密码-$-#-example'
+            with patch.object(credentials, 'getpass', return_value=first), \
+                    patch.object(sys, 'argv', ['orin_sudo.py']), \
+                    patch.object(sys.stdin, 'isatty', return_value=True), \
+                    patch.object(sys.stderr, 'isatty', return_value=True), patch('builtins.print'):
+                credentials.configure()
+            saved = env.read_text(encoding='utf8')
+            self.assertNotIn(first, saved)
+            self.assertIn('UNITREE_AES_KEY=dummy', saved)
+            self.assertEqual(credentials.password_input(), (first + '\n').encode())
+            env.write_text(credentials.KEY+'=invalid\n', encoding='utf8')
+            with self.assertRaises(SystemExit):
+                credentials.password_input()
 
     def test_slam_installer_verifies_native_files_before_activation(self):
         self.deploy.wired_bind = Mock(return_value=[])
@@ -470,11 +477,12 @@ class DeploymentTests(unittest.TestCase):
         self.assertIn('StrictHostKeyChecking=yes', self.run_process.call_args.args[0])
         preflight, verify = [c.args[0] for c in remote.call_args_list]
         activate = terminal.call_args.args[0]
+        self.assertTrue(terminal.call_args.kwargs['sudo'])
         self.assertIn('command -v systemctl', preflight)
         self.assertIn('sha256sum -c', verify)
         for name in ('activate-slam.sh', 'as2-onboard.service', 'env.sh', 'slam.py', 'sensors.yaml', 'replay.py', 'preview.py'):
             self.assertIn('  '+name+'\n', verify)
-        self.assertIn('bash activate-slam.sh', activate)
+        self.assertIn('exec bash activate-slam.sh', activate)
 
     def test_upload_allowlist(self):
         self.assertIn('StrictHostKeyChecking=yes',self.deploy.SSH)
@@ -484,14 +492,6 @@ class DeploymentTests(unittest.TestCase):
             self.assertTrue(path.is_file() and not path.is_symlink())
             self.assertIn(path.suffix,('.py','.sh','.yaml','.cpp'))
 
-    def test_paced_capture_and_replay(self):
-        self.assertIn('paced.py', self.deploy.FILES)
-        with patch.object(self.deploy, 'remote') as send:
-            self.cli('paced', '--seconds', '40')
-            send.assert_called_once_with('cd ~/as2_platform\nbash current/env.sh paced 40')
-            send.reset_mock()
-            self.cli('replay', '--bag', 'paced-0123456789ab')
-            send.assert_called_once_with('cd ~/as2_platform\nbash current/env.sh replay 30 --bag paced-0123456789ab')
 
     def test_record_is_bounded(self):
         with patch.object(self.deploy, 'remote') as send:

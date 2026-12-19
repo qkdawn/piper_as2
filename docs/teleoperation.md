@@ -1,8 +1,8 @@
 # AS2 与 Piper 全身协同遥操作
 
-[工程实施计划](implementation-plan.md)列出首轮任务、依赖、验收方法和已完成的基线检查。
+设备接入与故障检查见[工程手册](AS2-development-handbook.md)。
 
-团队通过通用操作终端查看状态、选择导航目标、接入 Quest 3 和采集示范。更换终端不应要求迁移机器人侧服务，也不应让另一名成员自动获得[控制权](../GLOSSARY.md)。本文记录设计目标和已核实的代码边界，真机联合控制尚未验收。
+团队通过通用操作终端查看状态、选择导航目标、接入 Quest 3 和采集示范。更换终端不应要求迁移机器人侧服务，也不应让另一名成员自动获得[控制权](GLOSSARY.md)。本文记录设计目标和已核实的代码边界，真机联合控制尚未验收。
 
 ## 部署分工
 
@@ -22,11 +22,11 @@
 
 采用二维导航、三维环境、高程、语义四层地图。操作员可在同一空间中查看机器人和目标。Quest 3、浏览器、Nav2 和学习策略共享机载控制入口。
 
-[建图与导航流程草案](navigation.md)说明首次建图、再次定位、地图更新和多场景管理的预期行为。
+地图生命周期、定位和任务控制见[巡检使用](navigation-use.md)。
 
-[ROS 2 部署与联调草案](ros2-integration.md)列出节点分工、坐标与消息接口、控制权切换和分阶段验收清单。
+机载与仿真节点的职责见[导航执行链](navigation-architecture.md)。
 
-物理仿真采用 [MuJoCo](ros2-integration.md#低算力仿真方案)，与传感器接入并行验证。团队成员通过浏览器查看结果，仿真进程可运行在独立的开发主机上。
+物理仿真采用 [MuJoCo](simulation-navigation.md)，与传感器接入并行验证。
 
 | 链路 | 选定方向 | 当前边界 |
 | --- | --- | --- |
@@ -52,11 +52,11 @@
 ## 控制与扩展
 
 - 第一阶段按单臂设计。区分手柄、机械臂和夹爪的身份，允许调整手柄与机械臂的对应关系。新增第二臂时，分别维护各臂的安装坐标、反馈、控制权和夹爪状态。
-- 保留主从采集、遥控采集和算法验证用途。失联处置见[导航与遥操作协同](navigation.md#导航与遥操作协同)。交接过程中如何划分录制片段仍待确认。
+- 保留主从采集、遥控采集和算法验证用途。失联与接管边界见[导航执行链](navigation-architecture.md)。
 
 ## 已核实的实现
 
-[AS2 控制台](../readme.md)已有键盘控制与相机预览。[传感器桥](as2-sensors/architecture.md)用于只读采集。现有本机网页不能直接作为团队共享遥控服务。
+[AS2 控制台](workbench.md)已有键盘控制与相机预览。[传感器桥](as2-sensors/README.md)用于只读采集。现有本机网页不能直接作为团队共享遥控服务。
 
 [Piper 工作台](https://github.com/selfevolv/piper-master-slave-data-collection/tree/ffd058655ac85d97caa94c23f10d1602d753ea76)已有 [Quest 输入](https://github.com/selfevolv/piper-master-slave-data-collection/blob/ffd058655ac85d97caa94c23f10d1602d753ea76/src/robot_workbench/collection/quest_input.py)、[单手接合与跟随](https://github.com/selfevolv/piper-master-slave-data-collection/blob/ffd058655ac85d97caa94c23f10d1602d753ea76/src/robot_workbench/collection/quest3.py)和[机械臂管理服务](https://github.com/selfevolv/piper-master-slave-data-collection/blob/ffd058655ac85d97caa94c23f10d1602d753ea76/docs/arm-management.md)。仿真已有头显视频回传实现，真机回传与跨网联调尚未验证。
 
@@ -99,3 +99,11 @@
 尚待确定的参数包括手柄限速、追踪超时、可接受的端到端延迟、具体安装外参、夹持恢复策略和步态控制器。真机视频回传头显还需实测。
 
 参考 [Piper 采集流程](https://github.com/selfevolv/piper-master-slave-data-collection/blob/ffd058655ac85d97caa94c23f10d1602d753ea76/docs/collection.md) 和 [机械臂管理服务](https://github.com/selfevolv/piper-master-slave-data-collection/blob/ffd058655ac85d97caa94c23f10d1602d753ea76/docs/arm-management.md)。需要该私有仓库的访问权限。
+
+## 宇树远程连接
+
+在项目根目录的本机 `.env` 中追加 [.env.example](../.env.example) 的三个键。保留现有局域网配置。将 `UNITREE_CLOUD_REGION` 设为账号所在服务区 `cn` 或 `global`，在本机填写 `UNITREE_CLOUD_EMAIL` 和 `UNITREE_CLOUD_PASSWORD`。不要提交或分享该文件。
+
+打开设备连接弹窗，选择「远程连接」。网页读取区域、脱敏邮箱和配置状态。只有点击「连接设备」才从后端重新读取凭据、登录和查询设备。单台自动选择，多台手选。未配置时可手填，临时账号只用于本次请求。配置文件中的密码不会发送到网页。仅在可信本机使用。
+
+超时消息显示当时的阶段。账号和设备列表各有独立等待时间，选设备限 120 秒。中继、ICE、会话描述和数据通道验证分别计时。阶段提示可定位中断位置，无法单凭提示判定外部服务或设备故障。

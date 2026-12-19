@@ -1,5 +1,6 @@
 """Start the existing FAST-LIO, Locator, CMU and native Nav2 deployment together."""
 import ast
+from importlib import import_module
 import json
 import os
 from pathlib import Path
@@ -50,12 +51,13 @@ def check():
     for package,name in NODES:executable(package,name,prefixes)
     for path in RELEASE.glob('*.py'):ast.parse(path.read_text(encoding='utf-8-sig'))
     for name in ('nav_localization.py','nav_perception.py','nav_clock.py','nav_sensors.py',
-                 'lio_registration.py','recorded_obstacles.py','pcd.py','fastlio.yaml','navigation_frontend.sh'):
+                 'lio_registration.py','recorded_obstacles.py','scan_projection.py','pcd.py','fastlio.yaml','navigation_frontend.sh'):
         if not (RELEASE/name).is_file():raise ValueError('Missing deployment artifact '+name)
     cmu=Path(os.environ.get('AS2_NAV_CMU',str(RELEASE/'cmu_live')))
     if not cmu.is_file() or not os.access(cmu,os.X_OK):raise ValueError('Missing native CMU stream '+str(cmu))
-    import rclpy,nav2_msgs.action,lifecycle_msgs.srv,tf2_ros,message_filters
-    import numpy,yaml
+    for module in ('rclpy', 'nav2_msgs.action', 'lifecycle_msgs.srv', 'tf2_ros',
+                   'message_filters', 'numpy', 'yaml'):
+        import_module(module)
     print(json.dumps(dict(nativeDependencies='available',requirements=requirements())))
 
 

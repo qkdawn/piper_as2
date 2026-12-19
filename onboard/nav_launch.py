@@ -62,7 +62,7 @@ def normalize(config, directory, source, prefixes):
                     path = Path(value)
                     suffix = Path(*path.parts[-1 - path.parts[::-1].index('share'):]) if 'share' in path.parts else None
                     candidates = [Path(p)/suffix for p in prefixes] if suffix else []
-                    candidates.append(path)
+                    if path.is_absolute(): candidates.append(path)
                     found = next((p for p in candidates if p.is_file()),None)
                     provenance = Path(source).parent/'configuration.json'
                     digest = json.loads(provenance.read_text()).get('lattice_sha256')
@@ -75,7 +75,7 @@ def normalize(config, directory, source, prefixes):
                     if 'behavior_trees' in path.parts:
                         suffix = Path(*path.parts[-1 - path.parts[::-1].index('share'):]) if 'share' in path.parts else Path('share/nav2_bt_navigator/behavior_trees')/path.name
                         candidates.extend(Path(p)/suffix for p in prefixes)
-                    candidates.append(path)
+                    if path.is_absolute(): candidates.append(path)
                     found = next((p for p in candidates if p.is_file()),None)
                     if found is None: raise ValueError('未安装行为树 '+path.name)
                     obj[key] = str(found.resolve())

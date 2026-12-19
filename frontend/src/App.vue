@@ -33,7 +33,7 @@ const current = computed(() => workspaceRoute(route))
 const page = computed(() => current.value.page)
 const active = computed(() => current.value.active)
 const titles = {diagnostics:'WebRTC 只读诊断',overview:'设备概览',physics:'物理实验','controls-page':'点云示例',
-  operate:'操作',collect:'采集建图',map:'导航巡检',replay:'数据'}
+  operate:'操作',collect:'采集建图',map:'导航巡检',replay:'数据管理'}
 const title = computed(() => ['diagnostics','overview','physics','controls-page'].includes(page.value)
   ? titles[page.value] : titles[active.value])
 useTitle(computed(() => title.value+' · Unitree AS2'))
@@ -162,7 +162,7 @@ useEventListener(document, 'click', event => {
       <button v-if="page!=='driving'" id="ws-toggle" class="ws-tool" :title="foldTitle" :aria-label="foldTitle"
               :aria-expanded="!layout.folded" @click="layout.folded=!layout.folded"><SvgIcon name="fold" :size="18"/></button>
       <div v-if="layout.detailTitle" class="ws-trail">
-        <button id="showLibrary" class="ws-tool" aria-label="返回数据中心" @click="router.push({query:route.query,hash:'#library'})"><SvgIcon name="back"/></button>
+        <button id="showLibrary" class="ws-tool" aria-label="返回数据管理" @click="router.push({query:route.query,hash:'#library'})"><SvgIcon name="back"/></button>
         <span class="ws-parent">{{ title }}</span><span class="ws-slash">/</span>
         <h1 :title="layout.detailTitle">{{ layout.detailTitle }}</h1>
       </div>

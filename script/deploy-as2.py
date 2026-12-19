@@ -12,6 +12,8 @@ import tempfile
 import time
 import uuid
 
+from orin_sudo import password_input
+
 ROOT = Path(__file__).resolve().parents[1]
 SSH = ['ssh.exe','-T','-o','StrictHostKeyChecking=yes','-o','BatchMode=yes',
        '-o','ForwardAgent=no','-o','ConnectTimeout=6','as2-edu']
@@ -37,7 +39,7 @@ def remote(script):
 
 
 def prepare_slam(via_dhcp):
-    """One-time network preparation. sudo reads from the operator's SSH terminal."""
+    """One-time network preparation on the pinned Orin."""
     if via_dhcp:
         source = subprocess.check_output([
             shutil.which('pwsh.exe') or 'powershell.exe', '-NoProfile', '-Command',
@@ -53,13 +55,18 @@ def prepare_slam(via_dhcp):
     else:
         opts = wired_bind() + ['-o', 'HostName=192.168.123.18']
     script = (ROOT/'onboard/prepare-slam.sh').read_text(encoding='utf8')
-    terminal(script, opts)
+    terminal(script, opts, sudo=True)
 
 
-def terminal(script, opts=None):
-    subprocess.run([SSH[0], '-tt', *SSH[2:-1], *(opts or wired_bind()),
+def terminal(script, opts=None, *, sudo=False):
+    bind = opts or wired_bind()
+    password = password_input() if sudo else None
+    if password:
+        # Never echo a password through a PTY. Only sudo may read this pipe.
+        script = "sudo -S -p '' -v || exit 1\nexec </dev/null\n" + script + "\nexit $?"
+    subprocess.run([SSH[0], '-T' if password else '-tt', *SSH[2:-1], *bind,
                     '-o', 'HostKeyAlias=192.168.123.18', SSH[-1],
-                    'bash -c '+shlex.quote(script)], check=True)
+                    'bash -c '+shlex.quote(script)], input=password, check=True)
 
 
 def arm(mode='record'):
@@ -131,10 +138,12 @@ mkdir {release}""")
 {CHECK_SCRIPTS}
 sed -i 's/\\r$//' as2-onboard.service
 """)
+    # Without a PTY, sudo's timestamp is tied to the invoking shell's PID.
+    # Replace that shell in place and keep the logger in a separate process.
     terminal(f"""set -eo pipefail
 cd ~/as2_platform/{release}
-sudo -v
-bash activate-slam.sh 2>&1 | tee ../logs/{release}.install""")
+if [[ -t 0 ]]; then sudo -v; fi
+exec bash activate-slam.sh > >(tee ../logs/{release}.install) 2>&1""", sudo=True)
 
 
 def deploy():

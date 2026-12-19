@@ -23,6 +23,18 @@ def revision(work):
     return hashlib.sha256((work/"room.yaml").read_bytes()+(work/"room.pgm").read_bytes()).hexdigest()
 
 
+def compatible_map(work, version, expected=None):
+    from .lio_map import TAG, PCD
+    try:
+        previous = json.loads((work / "survey.json").read_text())
+        return (previous.get("algorithm") == "FAST-LIO2" and (work/PCD).is_file()
+                and (work/"room.yaml").read_text().startswith(TAG)
+                and previous["scene"] == version and previous["id"] == revision(work)
+                and (expected is None or previous["id"] == expected))
+    except (KeyError, TypeError, ValueError, OSError):
+        return False
+
+
 def publish_result(work, name, data):
     tmp = work / (name+".tmp")
     tmp.write_text(json.dumps(data, allow_nan=False))

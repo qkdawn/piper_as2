@@ -24,7 +24,7 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
       const data=request.postDataJSON()
       requests.push(data)
       if(real)return route.continue()
-      if(data.op==='start')state={...state,pending:'browser-command',phase:'running',waypoints:Array.from({length:data.loops||1},()=>data.waypoints).flat(),completed:0}
+      if(data.op==='start')state={...state,pending:'browser-command',phase:'running',waypoints:data.waypoints,loops:data.loops||1,total:data.waypoints.length*(data.loops||1),completed:0}
       else if(data.op==='pause')state={...state,phase:'paused'}
       else if(data.op==='resume')state={...state,phase:'running'}
       else if(data.op==='stop')state={...state,phase:'stopped',waypoints:[]}
@@ -85,6 +85,8 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
     panel=page.getByRole('region',{name:'真机导航巡检',exact:true})
     const execution=panel.getByRole('region',{name:'执行端巡检路线'})
     await execution.getByText('执行端路线 · 已完成 1 / 2 站',{exact:true}).waitFor({timeout:60000})
+    assert.ok(await panel.getByRole('button',{name:'返航',exact:true}).isDisabled())
+    assert.ok(await panel.getByRole('button',{name:'停止',exact:true}).isEnabled())
     assert.equal(await execution.locator('[aria-current=step]').count(),1)
     assert.match(await execution.locator('[aria-current=step]').innerText(),real?/2\. 0\.00, 1\.65/:/2\. 0\.00, 2\.00/)
     assert.equal(requests.length,1)

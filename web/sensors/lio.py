@@ -7,6 +7,7 @@ from rosbags.rosbag2 import Reader, Writer
 from .bag_quality import CLOUD_TOPIC, IMU_TOPIC, Timeline, timestamps
 from .schema import ROS
 from .cloud import field_values
+from .jt128 import correct_cloud, read_angles
 
 PAIR = {CLOUD_TOPIC: ("/lidar_points", "sensor_msgs/msg/PointCloud2"),
         IMU_TOPIC: ("/lidar_imu", "sensor_msgs/msg/Imu")}
@@ -97,21 +98,35 @@ def aligned_window(q):
                 span_ns=keep[-1]["point_range_ns"][1]-keep[0]["point_range_ns"][0])
 
 
-def ordered(folder, topic, window):
+def ordered(folder, topic, window, angles=None, stats=None):
     # Independent cursors keep only one pending packet per stream in memory.
     with Reader(folder) as reader:
         channels = [c for c in reader.connections if c.topic == topic]
         for i, (c, _, raw) in enumerate(reader.messages(connections=channels), 1):
             if topic == CLOUD_TOPIC and not window["first"] <= i <= window["last"]:
                 continue
-            stamp = ROS.deserialize_cdr(raw, c.msgtype).header.stamp
+            msg = ROS.deserialize_cdr(raw, c.msgtype)
+            stamp = msg.header.stamp
+            if topic == CLOUD_TOPIC and angles is not None:
+                stats["points"] += correct_cloud(msg, angles)
+                raw = ROS.serialize_cdr(msg, c.msgtype)
             yield stamp.sec*10**9 + stamp.nanosec, topic, raw
 
 
-def prepare(folder, dest=None, *, trim_edges=False):
+def prepare(folder, dest=None, *, trim_edges=False, jt128_optical_csv=None):
+    angles = stats = None
+    if jt128_optical_csv is not None:
+        if dest is None:
+            raise ValueError("JT128 optical correction requires --output")
+        angles, digest = read_angles(jt128_optical_csv)
+        stats = dict(csv_sha256=digest, points=0)
     timing = Timeline()
     with Reader(folder) as reader:
         report = inspect(reader, timing)
+        if angles is not None:
+            if report["max_ring"] >= 128 or report["frames"][CLOUD_TOPIC] != "hesai_lidar":
+                raise ValueError("expected native hesai_lidar coordinates and rings 0..127")
+            report["jt128_optical"] = stats
         if trim_edges:
             report["window"] = aligned_window(timing.report())
         if dest is None:
@@ -124,7 +139,8 @@ def prepare(folder, dest=None, *, trim_edges=False):
             channels = {k: writer.add_connection(name, kind, typestore=ROS)
                         for k, (name, kind) in PAIR.items()}
             window = report.get("window", {"first": 1, "last": report["cloud"]})
-            streams = [ordered(folder, k, window) for k in (IMU_TOPIC, CLOUD_TOPIC)]
+            streams = [ordered(folder, IMU_TOPIC, window),
+                       ordered(folder, CLOUD_TOPIC, window, angles, stats)]
             for stamp, topic, raw in merge(*streams, key=lambda item: item[0]):
                 writer.write(channels[topic], stamp, raw)
     return report

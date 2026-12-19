@@ -89,7 +89,7 @@ wsl.exe -d AS2-ROS2 --exec bash ros2_ws/run-offline.sh check-manipulation C --wa
 
 ## 建图和重载验证
 
-在 WSL 内运行 `python3 ros2_ws/check_survey.py`，使用临时目录验证无图启动、建图、重载及拒绝纯栅格地图。使用 `bash ros2_ws/run-offline.sh nav-bench T01` 检查基于点云的定位和导航。更多用例见[导航评测](navigation-bench.md)。
+使用 `bash ros2_ws/run-offline.sh nav-bench T01` 检查基于点云的定位和导航。更多用例见[导航评测](navigation-bench.md)。
 
 ## 原生消息适配与本地录包核验
 
@@ -103,4 +103,4 @@ wsl.exe -d AS2-ROS2 --exec bash ros2_ws/run-offline.sh cdr sensor-recordings/as2
 
 ## 尚未满足的真机条件
 
-[禾赛 FAST-LIO 输入检查](../script/experiments/prepare-lio.py)只准备独立文件。上面两份短样本的点云不连续；本页的 ROS 建图和导航场景使用合成数据。另有[真实移动录包实验](development-progress.md)，独立起点重定位、安装外参与速度校验仍需现场验证。
+[禾赛 FAST-LIO 输入检查](../script/prepare-lio.py)只准备独立文件。独立起点重定位、安装外参与速度校验仍需现场验证。

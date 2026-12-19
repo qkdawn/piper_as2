@@ -1,10 +1,25 @@
-export function gridTile({width,height,pixels},occupied,unknown){
+// ROS map origin is the lower-left corner. Canvas Y increases downwards.
+export function gridTransform(grid,left=0,bottom=grid.height,scale=1/grid.resolution){
+  const [x,y]=grid.origin, yaw=grid.yaw||0
+  const c=Math.cos(yaw),s=Math.sin(yaw)
+  return {
+    toCanvas([u,v]){
+      return [left+((u-x)*c+(v-y)*s)*scale,bottom-((v-y)*c-(u-x)*s)*scale]
+    },
+    toMap(u,v){
+      const a=(u-left)/scale,b=(bottom-v)/scale
+      return [x+a*c-b*s,y+a*s+b*c]
+    }
+  }
+}
+
+export function gridTile({width,height,pixels},occupied,unknown,free=0xffffffff){
   const tile=document.createElement('canvas'),ctx=tile.getContext('2d')
   tile.width=width;tile.height=height
   const image=ctx.createImageData(width,height),out=new Uint32Array(image.data.buffer)
   for(let y=0;y<height;y++)for(let x=0;x<width;x++){
     const v=pixels[(height-1-y)*width+x]
-    out[y*width+x]=v===0?occupied:v===254?0xffffffff:unknown
+    out[y*width+x]=v===0?occupied:v===254?free:unknown
   }
   ctx.putImageData(image,0,0)
   return tile
@@ -22,19 +37,15 @@ export function surface(dom,canvas,label,interactive){
     if(dim===2&&grid){
       const g=grid,s=Math.min((w-30)/g.width,(h-30)/g.height)*z
       const l=cx-g.width*s/2,b=cy+g.height*s/2,k=s/g.resolution
-      box={l,b,k}
+      box=gridTransform(g,l,b,k)
       ctx.imageSmoothingEnabled=false
       ctx.drawImage(g.tile,l,b-g.height*s,g.width*s,g.height*s)
       function path(points,color,r){
-        const c=Math.cos(g.yaw),s=Math.sin(g.yaw)
-        points=points.map(([u,v])=>{
-          const a=u-g.origin[0],b=v-g.origin[1]
-          return [g.origin[0]+a*c+b*s,g.origin[1]-a*s+b*c]
-        })
+        points=points.map(box.toCanvas)
         ctx.beginPath();ctx.strokeStyle=color;ctx.lineWidth=2
-        for(const [u,v] of points)ctx.lineTo(l+(u-g.origin[0])*k,b-(v-g.origin[1])*k)
+        for(const [u,v] of points)ctx.lineTo(u,v)
         ctx.stroke();ctx.fillStyle=color
-        if(r)for(const [u,v] of points){ctx.beginPath();ctx.arc(l+(u-g.origin[0])*k,b-(v-g.origin[1])*k,r,0,Math.PI*2);ctx.fill()}
+        if(r)for(const [u,v] of points){ctx.beginPath();ctx.arc(u,v,r,0,Math.PI*2);ctx.fill()}
       }
       if(track)path(g.track||[],'#2063e1')
       path(marks,'#e27512',4)
@@ -69,10 +80,7 @@ export function surface(dom,canvas,label,interactive){
   const resize=new ResizeObserver(draw)
   resize.observe(dom)
   if(interactive){
-    const xy=e=>{
-      const a=(e.offsetX-box.l)/box.k,b=(box.b-e.offsetY)/box.k,c=Math.cos(grid.yaw),s=Math.sin(grid.yaw)
-      return [grid.origin[0]+a*c-b*s,grid.origin[1]+a*s+b*c]
-    }
+    const xy=e=>box.toMap(e.offsetX,e.offsetY)
     canvas.onwheel=e=>{e.preventDefault();z=Math.max(.1,Math.min(30,z*Math.exp(-e.deltaY*.001)));draw()}
     canvas.onpointerdown=e=>{
       if(dim===2&&measuring&&box){if(marks.length===2)marks=[];marks.push(xy(e));draw();return}

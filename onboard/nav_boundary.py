@@ -1,6 +1,5 @@
 """Two ROS contexts in separate processes. Only application data crosses the socket."""
 import json
-import os
 from pathlib import Path
 import socket
 import subprocess

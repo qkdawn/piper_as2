@@ -1,10 +1,14 @@
 """Measured registration orchestration, without ROS, sockets or a robot."""
+import json
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from pathlib import Path
 import sys
 import unittest
 import numpy as np
 sys.path.append(str(Path(__file__).resolve().parents[1]/'onboard'))
-from nav_localization import Registration,planar,xya,matching_map,registration_min_z
+import nav_calibration as calibration
+from nav_localization import Registration,planar,matching_map,registration_min_z
 
 class Solver:
     score=.9
@@ -88,3 +92,38 @@ class Localization(unittest.TestCase):
         low=registration_min_z({'heightFrame':'ground','lidarHeight':height},.457)
         self.assertAlmostEqual(low+height,.457/2-.16)
         self.assertAlmostEqual(registration_min_z({},.457),-.16)
+
+
+class Calibration(unittest.TestCase):
+    def test_no_mount_is_invented_and_operator_value_persists(self):
+        with TemporaryDirectory() as tmp, patch.dict('os.environ', {'AS2_HOME': tmp}, clear=True):
+            self.assertEqual(calibration.load(), (None, None))
+            first = [.1, -.2, .3, 0., 0., 0., 1.]
+            calibration.save(first)
+            self.assertEqual(calibration.load(), (first, 'operator'))
+            second = [.2, -.2, .3, 0., 0., 0., 1.]
+            calibration.save(second)
+            saved = json.loads(calibration.filename().with_suffix('.previous.json').read_bytes())
+            self.assertEqual(saved['transform'], first)
+            self.assertEqual(calibration.load()[0], second)
+
+    def test_bad_input_does_not_overwrite_valid_value(self):
+        with TemporaryDirectory() as tmp, patch.dict('os.environ', {'AS2_HOME': tmp}, clear=True):
+            value = [.1, 0., .3, 0., 0., 0., 1.]
+            calibration.save(value)
+            raw = calibration.filename().read_bytes()
+            for invalid in ([0.]*7, [0., 0., float('nan'), 0., 0., 0., 1.], [True]*7, []):
+                with self.assertRaises(ValueError):
+                    calibration.save(invalid)
+                self.assertEqual(calibration.filename().read_bytes(), raw)
+
+    def test_saved_operator_value_overrides_env_without_editing_env(self):
+        text = '[0,0,0,0,0,0,1]'
+        with TemporaryDirectory() as tmp, patch.dict('os.environ', {
+                'AS2_HOME': tmp, 'AS2_NAV_BASE_FROM_BODY': text}, clear=True):
+            self.assertEqual(calibration.load()[1], 'environment')
+            value = [.1, .2, .3, 0., 0., 0., 1.]
+            calibration.save(value)
+            self.assertEqual(calibration.load(), (value, 'operator'))
+            import os
+            self.assertEqual(os.environ['AS2_NAV_BASE_FROM_BODY'], text)

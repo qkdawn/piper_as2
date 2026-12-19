@@ -3,7 +3,7 @@
 在项目根目录执行以下检查。依赖本地 AS2 模型缓存、MuJoCo、NumPy、SciPy 和 Node。均不启动 ROS 或设备服务。
 
 ```powershell
-python script/experiments/walk-footprint.py
+python script/mapping/walk-footprint.py
 python -m unittest discover -s tests/sim -p test_envelope.py
 ```
 
@@ -23,22 +23,18 @@ python -m unittest discover -s tests/sim -p test_envelope.py
 
 `envelope.sampled_footprint` 合并名义盒体和采样极值。加一次 80 mm 余量后，沿通道中心直行的候选矩形宽 712 mm，原规划圆直径 973.19 mm，停止圆直径 1113.19 mm。这些是几何宽度，未计栅格、定位和制动误差。矩形转动时后角可超出原规划圆，单换规划轮廓也无法改变停止区。保留原地图哈希与停止区，候选轮廓仅供评测，后续替换需联合验证物理碰撞、规划、控制、制动与地图复用。
 
-## 独立物理检查
+## 平面仿真多边形模式
 
-平面测试覆盖前进、后退、横移、斜行、原地旋转及组合运动，以及 0°、45°、90° 通道宽度相对扫掠圆直径正负 2 mm 的接触分界。组合指令 (-0.5, 0.25, -1.4) 持续 1.5 秒后，传感器速度为 (-0.522, 0.190, -1.400)。惯性下横向响应有偏差。原先读取落后一个 5 ms 物理步，积分与真值相差 7.08 mm、0.007 rad。现在跳过重复的首帧，用 mj_forward 刷新末帧，并用步末航向投影速度。组合、转向和停车测试中，含独立平移旋转的里程计坐标系，积分与参考位姿差低于 1e−9 m、1e−9 rad。测试只核对理想传感器积分，未把真值用于定位修正。
+在本机隔离的平面仿真进程中设置 `AS2_SIM_BASE=planar AS2_SIM_FOOTPRINT=polygon` 可联动切换几何体。未设置时仍用圆形基线。此开关不适用于 Unitree 关节仿真、SCAN-Planner 或硬件。
 
-四足模型在各起点地形上执行 3 秒固定关节目标测试。四处末帧均有四足支撑，全程非足触地计数为零。下表保留历史结果和场景版本前缀。
+| 用途 | 前缘 / 后缘 / 半宽（mm） |
+|---|---|
+| MuJoCo 无质量扫掠盒 | 360 / 436 / 276 |
+| Smac 与 MPPI 全局、局部代价地图 | 440 / 516 / 356 |
+| Collision Monitor 停止区 | 510 / 586 / 426 |
 
-| 场景 | 版本 | 局部坡度 | 末帧机身离地 |
-|---|---|---:|---:|
-| MineXplore | 2c41dbd71746 | 5.00° | 0.3330 m |
-| PERSEPHONE | d6bade9da864 | 1.26° | 0.3276 m |
-| NIOSH EX | 4cadb55b25a3 | 2.55° | 0.3315 m |
-| NIOSH SR | da6f7332276f | 3.49° | 0.3305 m |
+三者取自同一份 `sampled_footprint`。代价地图额外填充为零，MPPI 的 CostCritic 和 TrajectoryValidator 均启用轮廓检查。停止层在规划余量外保留原有 70 mm 差值。网页半径字段和探索筛选仍采用原圆形估计，不能据此判断多边形是否加载。可查询两张代价地图的 `footprint` 与监控节点的 `CheckBase.points` 核对。该轮廓未覆盖装臂与真实步态。
 
-同次测试从释放至首次四足同时接触需 110–116 ms。机身竖轴相对世界竖直方向的最大倾角在智利、希腊、NIOSH EX 和 SR 分别为 5.594°、1.280°、3.265°、1.750°，末帧水平漂移 28.53、12.53、23.86、22.34 mm。按足端接触点雅可比、步前速度和接触切平面，积分每足每步首个接触点的切向速率，最大 31.59 mm，包含落地瞬态。结果保存在各自 standing.json，不代表行走打滑率。
-
-以上仅验证局部地形定姿支撑。另见[四足短时步态响应](as2-gait-response.md)。
 
 ## 方向与负载
 
@@ -54,4 +50,4 @@ python -m unittest discover -s tests/sim -p test_envelope.py
 
 物理圆柱直径 934 mm。矩形在直行方向的宽度收益无法直接用于现有底盘，斜行还可能拒绝原先可通行的姿势。
 
-可用 `python script/experiments/walk-footprint.py --payload hull.json` 合并未来机械臂和工具在全部待测姿势的扫掠凸包顶点。输入为已按安装变换转换至 base_footprint 的米制三维点数组。输出包含各方向合并宽度及超出当前物理圆的径向距离，不改运行参数。仅用已知顶点的合成测试检查计算，未获得装臂姿态与安装标定，不能据此判定负载通过性。还需独立验证高度、质量、惯性和足端响应。
+可用 `python script/mapping/walk-footprint.py --payload hull.json` 合并未来机械臂和工具在全部待测姿势的扫掠凸包顶点。输入为已按安装变换转换至 base_footprint 的米制三维点数组。输出包含各方向合并宽度及超出当前物理圆的径向距离，不改运行参数。仅用已知顶点的合成测试检查计算，未获得装臂姿态与安装标定，不能据此判定负载通过性。还需独立验证高度、质量、惯性和足端响应。

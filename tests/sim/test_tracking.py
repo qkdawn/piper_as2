@@ -30,6 +30,12 @@ class Tracking(unittest.TestCase):
             result = route_first_tree(hybrid, share, planner, controller, checker)
             route = result.find(".//Sequence[@name='TrackDenseRoute']")
             self.assertEqual(route.find("ValidatePath").get("consider_unknown_as_obstacle"), "true")
+            self.assertIsNone(route.find("ValidatePath").get("layer_name"))
+            with patch.dict("os.environ", AS2_SIM_ROUTE_STATIC_CHECK="1"):
+                probe = route_first_tree(hybrid, share, planner, controller, checker)
+            check = probe.find(".//Sequence[@name='TrackDenseRoute']/ValidatePath")
+            self.assertEqual(check.attrib.pop("layer_name"), "static_layer")
+            self.assertEqual(ET.tostring(probe.getroot()), ET.tostring(result.getroot()))
             self.assertEqual(route.find("FollowPath").get("controller_id"), controller)
             self.assertEqual(route.find("FollowPath").get("goal_checker_id"), checker)
             self.assertEqual(route.find("FollowPath").get("path"), "{route_path}")

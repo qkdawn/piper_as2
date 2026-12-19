@@ -1,60 +1,13 @@
-"""Provision the read-only acquisition environment without modifying the WebRTC venv."""
-
+"""Compatibility entry point for the original DDS and UI installation commands."""
 import argparse
-import os
-import subprocess
-import shutil
-from pathlib import Path
 
-BASE = Path(__file__).resolve().parents[1]
-SDK = "814556d15970dd2ecf1c9984e845ca02ab07e206"
-VENV = BASE / ".venv-dds310"
-PYTHON = VENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-
-
-def run(*cmd):
-    subprocess.run(cmd, cwd=BASE, check=True)
-
-
-def setup_ui():
-    npm = shutil.which("npm.cmd" if os.name == "nt" else "npm") or "npm"
-    run(npm, "--prefix", "frontend", "ci", "--no-audit", "--no-fund", "--cache", ".cache/npm")
-    run(npm, "--prefix", "frontend", "run", "build")
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--ui-only", action="store_true", help="Install and compile only local browser assets")
-    args = parser.parse_args()
-    setup_ui()
-    if args.ui_only:
-        return
-    os.environ["UV_CACHE_DIR"] = str(BASE / ".cache/uv-sensors")
-    os.environ["UV_PYTHON_INSTALL_DIR"] = str(BASE / ".cache/python-sensors")
-    if not PYTHON.exists():
-        run("uv", "venv", "--no-project", "--python", "3.10", str(VENV))
-    run("uv", "pip", "install", "--python", str(PYTHON), "-r", "requirements-dds.txt")
-    sdk = BASE / ".cache/sdk2py"
-    if not sdk.exists():
-        run(
-            "git",
-            "clone",
-            "--filter=blob:none",
-            "--no-checkout",
-            "https://github.com/unitreerobotics/unitree_sdk2_python.git",
-            str(sdk),
-        )
-        run("git", "-C", str(sdk), "checkout", "--detach", SDK)
-    if subprocess.check_output(["git", "-C", str(sdk), "rev-parse", "HEAD"], text=True).strip() != SDK:
-        raise SystemExit(
-            "The local SDK checkout has a different revision. Preserve it and restore the pinned checkout."
-        )
-    run(
-        str(PYTHON),
-        "-c",
-        "import sys;sys.path.insert(0,'web');import sensors.schema;print('AS2 DDS ready')",
-    )
+from setup_as2 import install, setup_ui
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--ui-only", action="store_true")
+    args = parser.parse_args()
+    setup_ui()
+    if not args.ui_only:
+        install("dds")

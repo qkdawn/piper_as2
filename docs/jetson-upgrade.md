@@ -1,6 +1,6 @@
 # Jetson Orin Nano 升级与恢复
 
-[返回遥操作主方案](teleoperation.md) · [机载环境记录](as2-sensors/architecture.md) · [传感器实测](as2-sensors/results.md)
+[返回遥操作主方案](teleoperation.md) · [机载维护](as2-sensors/onboard.md)
 
 **状态**　规划中。尚未确认载板适配、备份和恢复路径，未执行升级。本附录用于安排后续维护，不要求在架构讨论期间连接真机。
 

@@ -1,4 +1,4 @@
-import {octreePoints} from './octree.js'
+import {octreeFrame} from './octree.js'
 
 // Use the same Three.js addon for the map and data-center thumbnails.
 export async function positions(response){
@@ -13,16 +13,16 @@ export async function positions(response){
   return xyz
 }
 
-export function previewPoints(encoded){
+export function previewFrame(encoded){
   if(typeof encoded!=='string')return null
   const compressed=encoded.startsWith('pcl:')
   if(compressed)encoded=encoded.slice(4)
   if(!encoded.length||encoded.length>49152||encoded.length%4)return null
   try{
     const bytes=Uint8Array.from(atob(encoded),c=>c.charCodeAt(0))
-    if(compressed)return octreePoints(bytes)
+    if(compressed)return octreeFrame(bytes)
     if(bytes.length%12)return null
     const xyz=new Float32Array(bytes.buffer)
-    return xyz.every(Number.isFinite)?xyz:null
+    return xyz.every(Number.isFinite)?{xyz,step:0}:null
   }catch{return null}
 }

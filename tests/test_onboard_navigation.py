@@ -1,4 +1,6 @@
 """No ROS, network or motion. Native-action lifecycle contract for the bridge."""
+from types import SimpleNamespace as NS
+from onboard import nav_drive
 import importlib.util
 import json
 from pathlib import Path
@@ -52,6 +54,81 @@ class PatrolTests(unittest.TestCase):
             self.assertEqual(self.transport.started[index][0], point)
             self.transport.started[index][1](4,0,'')
         self.assertEqual((self.p.index,self.p.phase),(5,'arrived'))
+
+    def test_rejected_replacement_preserves_drive_until_stop(self):
+        sent = []
+        gate = nav_drive.DriveGate(lambda *args: sent.append(args))
+        self.p.drive = gate.control
+        self.start()
+        owner = gate.task
+        self.assertIsNotNone(owner)
+        self.command('return', mapId=self.map)
+        self.start()
+        self.assertEqual(gate.task, owner)
+        self.command('stop')
+        self.assertIsNone(gate.task)
+        self.assertEqual([event[0] for event in sent], [1003])
+        self.assertEqual(self.transport.cancelled, [1])
+
+    def test_finished_task_cannot_resume_or_return_on_another_map(self):
+        self.command('start', mapId=self.map, waypoints=[[1,2,0]])
+        self.transport.started[0][1](4, 0, '')
+        self.command('pause')
+        self.command('resume')
+        self.assertEqual(self.p.phase, 'arrived')
+        self.map = 'map-b'
+        self.command('return', mapId=self.map)
+        self.assertIn('地图', self.p.error)
+        self.assertIsNone(self.p.snapshot()['home'])
+        self.assertFalse(self.p.snapshot()['waypoints'])
+        self.assertEqual(len(self.transport.started), 1)
+
+    def test_map_commit_discards_only_foreign_task_state(self):
+        nav = module.Navigation.__new__(module.Navigation)
+        module.Patrol.__init__(nav, self.transport, self.messages.append, lambda: self.map)
+        nav.maps = NS(command=lambda data: None)
+        nav.task_map, nav.home = self.map, [1, 2, 0]
+        nav.phase, nav.waypoints = 'paused', [[3, 4, 0]]
+        nav.dispatch(dict(op='map_commit', mapId=self.map))
+        self.assertEqual(nav.phase, 'paused')
+        self.assertEqual(nav.home, [1, 2, 0])
+        nav.dispatch(dict(op='map_commit', mapId='map-b'))
+        self.assertEqual(nav.phase, 'idle')
+        self.assertIsNone(nav.home)
+        self.assertFalse(nav.waypoints)
+
+    def test_path_is_scoped_to_current_goal_and_map(self):
+        self.start()
+        self.transport.path = [[1, 2]]
+        self.assertTrue(self.p.snapshot()['path'])
+        self.map = 'map-b'
+        self.assertFalse(self.p.snapshot()['path'])
+        self.map = 'map-a'
+        self.transport.started[0][1](4, 0, '')
+        self.assertFalse(self.p.snapshot()['path'])
+        self.transport.path = [[3, 4]]
+        self.transport.started[1][1](6, 1, 'failed')
+        self.assertFalse(self.p.snapshot()['path'])
+        self.transport.pose = lambda: None
+        self.command('resume')
+        self.assertIn('不可用', self.p.error)
+
+    def test_large_loop_count_keeps_one_route(self):
+        self.command('start', mapId=self.map, waypoints=[[1,2,0]], loops=10000)
+        state = self.p.snapshot()
+        self.assertEqual(len(state['waypoints']), 1)
+        self.assertEqual(state['total'], 10000)
+
+    def test_delayed_old_plan_does_not_replace_current_path(self):
+        transport = module.RosTransport.__new__(module.RosTransport)
+        transport.goal_stamp = (12, 3)
+        msg = NS(header=NS(stamp=NS(sec=12, nanosec=4), frame_id='map'),
+                 poses=[NS(pose=NS(position=NS(x=4, y=5)))])
+        transport.plan(msg)
+        msg.header.stamp.nanosec = 2
+        msg.poses = []
+        transport.plan(msg)
+        self.assertEqual(transport.path, [[4, 5]])
 
     def test_invalid_loop_count_does_not_start(self):
         for loops in (0,-1,True,1.5,'2'):
@@ -140,6 +217,37 @@ class PatrolTests(unittest.TestCase):
         self.assertFalse(self.p.pending)
         self.command('resume')
         self.assertEqual(len(callbacks), 2)
+
+
+class Gate(unittest.TestCase):
+    def test_startup_and_ungated_velocities_never_send_requests(self):
+        sent=[];g=nav_drive.DriveGate(lambda *v:sent.append(v))
+        g.velocity(1,2,3)
+        g.control({'op':'pause','taskid':'x'})
+        self.assertEqual(sent,[])
+    def test_native_body_velocity_then_user_stop_once(self):
+        sent=[];g=nav_drive.DriveGate(lambda *v:sent.append(v))
+        g.control({'op':'enable','taskid':'task'})
+        self.assertEqual(sent,[])
+        g.velocity(.1,-.2,.3)
+        self.assertEqual(sent,[(1008,{'x':.1,'y':-.2,'z':.3},0,True)])
+        g.control({'op':'pause','taskid':'different'})
+        self.assertEqual(len(sent),1)
+        g.control({'op':'pause','taskid':'task'})
+        self.assertEqual(sent[-1],(1003,{},1,False))
+        g.control({'op':'stop','taskid':'task'});g.velocity(1,1,1)
+        self.assertEqual(len(sent),2)
+    def test_original_protection_and_task_identity_are_preserved(self):
+        g=nav_drive.DriveGate(lambda *v:None);g.control({'op':'enable','taskid':'a'})
+        with self.assertRaises(ValueError):g.control({'op':'enable','taskid':'b'})
+        with self.assertRaises(ValueError):g.velocity(float('nan'),0,0)
+        with self.assertRaises(ValueError):g.control({'op':'enable','taskid':''})
+    def test_exact_existing_request_schema(self):
+        def kind():return NS(header=NS(identity=NS(id=0,api_id=0),policy=NS(priority=0,noreply=False)),parameter='')
+        msg=nav_drive.request(kind,1008,{'x':.1,'y':.2,'z':.3},0,True)
+        self.assertEqual(msg.header.identity.api_id,1008)
+        self.assertTrue(msg.header.policy.noreply)
+        self.assertEqual(json.loads(msg.parameter),{'x':.1,'y':.2,'z':.3})
 
 
 if __name__ == '__main__': unittest.main()

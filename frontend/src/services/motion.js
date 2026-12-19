@@ -1,6 +1,5 @@
 import {shallowRef} from 'vue'
-
-const fallback = {defaults:[.12,.08,.25], limits:[.48,.24,.85]}
+import fallback from '../../../web/motion.json' with {type:'json'}
 
 // Only the next gesture reads these magnitudes. No watcher dispatches a move.
 export function createMotionSettings(config = {}) {

@@ -14,7 +14,7 @@ ROOT = require_dds()
 sys.path.insert(0, str(ROOT/"web"))
 import numpy as np
 from sensors.mapping import Builder, segments, bag_scans
-from sensors.map_jobs import Maps, FILES
+from sensors.map_jobs import Maps
 from sensors.record import DATA
 
 BAG = "as2-20261201T161000-123456Z"
@@ -100,11 +100,19 @@ class MapTest(unittest.TestCase):
         self.assertEqual(reopened.cloud(key), cloud)
         for field in ("pixels", "cells", "track", "origin", "resolution"):
             self.assertEqual(reopened.grid(key)[field], grid[field], field)
-        output = BytesIO()
-        reopened.export(key, output)
-        with ZipFile(output) as archive:
-            self.assertEqual(set(archive.namelist()), set(FILES))
-            self.assertIsNone(archive.testzip())
+        folder = reopened.directory(key)
+        expected = {"map.pgm", "map.yaml", "grid.json", "map.ply", "info.json", "poses.json"}
+        for registered in (False, True):
+            with self.subTest(registered=registered):
+                if registered:
+                    (folder / "registration.json").write_bytes(b'{"frame":"map"}')
+                    expected.add("registration.json")
+                output = BytesIO()
+                reopened.export(key, output)
+                with ZipFile(output) as archive:
+                    self.assertCountEqual(archive.namelist(), expected)
+                    for name in expected:
+                        self.assertEqual(archive.read(name), (folder / name).read_bytes())
 
     def test_insufficient_scans_do_not_save(self):
         key = self.offline(2)

@@ -5,3 +5,4 @@ onboard/*.json text eol=lf
 onboard/*.sha256 text eol=lf
 onboard/navigation.yaml text eol=lf
 onboard/fastlio.yaml text eol=lf
+ros2_ws/src/as2_localization/as2_localization/scan_projection.py text eol=lf

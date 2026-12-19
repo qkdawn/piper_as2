@@ -21,16 +21,6 @@
 .experiment .transport [data-op=stop]{margin-left:auto;color:var(--danger);background:#fff4f4;border-color:#edbdc0}
 .experiment .transport [data-op=stop]:enabled:hover{color:white;background:var(--danger)}
 .experiment .instrument{border-left:1px solid var(--edge)}
-.experiment #twin{flex:1;min-height:0;position:relative}
-.experiment #twin.expanded{position:fixed;bottom:72px}
-.experiment:has(#twin.expanded) .transport{position:fixed;inset:auto 3% 10px;background:white;border:0;border-radius:10px;z-index:16}
-.physics #twin:not(.expanded) #robot{height:auto;min-height:212px;flex:1}
-.platform.physics #twin:not(.expanded) .bar{position:absolute;inset:0 0 auto;z-index:2;padding:14px 16px;pointer-events:none}
-.physics #twin:not(.expanded) .indicators{top:56px;left:16px}
-.physics #twin:not(.expanded) .views{padding:8px var(--pad)}
-.experiment #angles{justify-content:center;color:var(--muted);font-size:12px;min-height:34px;display:flex;align-items:center}
-.experiment #mode{font-weight:600;color:#1853a6}
-.experiment .transport{display:flex;align-items:center;gap:7px;border-top:1px solid var(--edge);padding:12px var(--pad);flex-wrap:wrap}
 .experiment .transport button{padding:6px 10px;min-height:35px;font-size:13px;font-weight:500;border-radius:7px}
 .transport button[hidden]{display:none}
 .transport .go{border-color:#215bcc;background:#215bcc;color:white}

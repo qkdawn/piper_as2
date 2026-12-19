@@ -1,29 +1,16 @@
 <script setup>
-import {computed,ref,shallowRef,onMounted,onBeforeUnmount,watch,nextTick} from 'vue'
+import {computed,inject,ref,shallowRef,onMounted,onBeforeUnmount,watch,nextTick} from 'vue'
+import {gridTransform,gridTile} from '../sensors/surface.js'
 import {sensorRequest} from '../workspace.js'
 import NavigationExecution from './NavigationExecution.js'
-const calibration=ref(['','','','','','',''])
-const calibrationNames=['x','y','z','qx','qy','qz','qw']
-const needsCalibration=computed(()=>!state.value.frameCalibration||
- state.value.runtime?.requirements?.includes('AS2_NAV_BASE_FROM_BODY'))
-async function saveCalibration(){
- if(busy.value)return
- busy.value=true;error.value=''
- try{
-  if(calibration.value.some(v=>v===''||v===null||!Number.isFinite(Number(v))))throw Error('请填写七项实测安装参数')
-  const reply=await sensorRequest('/api/navigation/control',{op:'configure_frames',transform:calibration.value.map(Number)})
-  if(reply.error)throw Error(reply.error)
-  state.value=reply
-  await refresh()
- }catch(e){error.value=e.message}finally{busy.value=false}
-}
+const bench=inject('bench')
 const maps=shallowRef([]),mapId=ref(''),grid=shallowRef(null),canvas=ref(null)
 const state=shallowRef({available:false,phase:'offline'}),error=ref(''),busy=ref(false),points=ref([]),returnHome=ref(true)
 const loops=ref(1)
 const taskPresent=computed(()=>Array.isArray(state.value.waypoints)&&state.value.waypoints.length>0&&['running','starting','paused','failed','canceling','returning'].includes(state.value.phase))
 const active=computed(()=>['running','starting','canceling','returning'].includes(state.value.phase))
 const loading=computed(()=>['uploading','loading','localizing'].includes(state.value.phase))
-const labels={uploading:'正在传输地图',loading:'正在加载地图',localizing:'正在自动定位',idle:'待巡检',failed:'未完成',stopped:'已停止',offline:'机载导航未连接',ready:'待命',running:'巡检中',starting:'正在启动',paused:'已暂停',arrived:'已完成',blocked:'未完成',error:'运行异常',canceled:'已停止',stopped:'已停止',returning:'返航中',canceling:'正在停车'}
+const labels={uploading:'正在传输地图',loading:'正在加载地图',localizing:'正在自动定位',idle:'待巡检',failed:'未完成',stopped:'已停止',offline:'机载导航未连接',ready:'待命',running:'巡检中',starting:'正在启动',paused:'已暂停',arrived:'已完成',blocked:'未完成',error:'运行异常',canceled:'已停止',returning:'返航中',canceling:'正在停车'}
 let timer,disposed=false,polling=false
 async function refresh(){
  if(polling)return
@@ -33,36 +20,40 @@ async function refresh(){
  }catch(e){state.value={available:false,phase:'offline',note:e.message}}finally{polling=false}
 }
 async function loadMap(){
- if(!mapId.value||busy.value||taskPresent.value||active.value)return
+ if(!mapId.value||mapId.value==='walk'||busy.value||taskPresent.value||active.value)return
  busy.value=true;error.value=''
  try{state.value=await sensorRequest('/api/navigation/control',{op:'load_map',mapId:mapId.value});await refresh()}catch(e){error.value=e.message}finally{busy.value=false}
 }
-watch(()=>[mapId.value,state.value.connected,state.value.epoch],([id,connected,epoch])=>{if(id&&connected&&epoch&&state.value.mapId!==id&&!loading.value&&!taskPresent.value&&!active.value)loadMap()})
-async function mapList(){try{maps.value=(await sensorRequest('/sensors/maps/list')).filter(m=>m.hasGrid!==false&&!String(m.source||'').startsWith('sim-')&&!m.simulation);if(!mapId.value)mapId.value=state.value.mapId||maps.value[0]?.id||''}catch(e){error.value=e.message}}
-watch(mapId,async id=>{
+async function mapList(){try{maps.value=(await sensorRequest('/sensors/maps/list')).filter(m=>m.hasGrid!==false&&!String(m.source||'').startsWith('sim-')&&!m.simulation);if(!mapId.value)mapId.value=state.value.mapId||maps.value.find(m=>m.id===bench.mapId)?.id||maps.value[0]?.id||''}catch(e){error.value=e.message}}
+watch(mapId,async (id,_,onCleanup)=>{
+ let stale=false
+ onCleanup(()=>{stale=true})
  points.value=[];grid.value=null;error.value=''
  if(!id)return
- try{const item=await sensorRequest('/sensors/maps/grid?id='+encodeURIComponent(id));if(mapId.value!==id)return;grid.value=item;await nextTick();draw()}catch(e){error.value=e.message}
+ try{
+  const item=await sensorRequest('/sensors/maps/grid?id='+encodeURIComponent(id))
+  if(stale)return
+  grid.value={...item,...gridTransform(item),tile:gridTile(item,0xff65564b,0xffbeb4aa,0xfff5f0eb)}
+  await nextTick();draw()
+ }catch(e){if(!stale)error.value=e.message}
 })
 function draw(){
  const g=grid.value,c=canvas.value
  if(!g||!c)return
  c.width=g.width;c.height=g.height
- const ctx=c.getContext('2d'),image=ctx.createImageData(g.width,g.height)
- for(let i=0;i<g.pixels.length;i++){const v=g.pixels[i],color=v===0?[75,86,101,255]:v===254?[235,240,245,255]:[170,180,190,255];image.data.set(color,4*((g.height-1-Math.floor(i/g.width))*g.width+i%g.width))}
- ctx.putImageData(image,0,0)
- const at=p=>{const dx=p[0]-g.origin[0],dy=p[1]-g.origin[1],a=g.yaw||0;return [(dx*Math.cos(a)+dy*Math.sin(a))/g.resolution,g.height-(-dx*Math.sin(a)+dy*Math.cos(a))/g.resolution]}
+ const ctx=c.getContext('2d'),at=g.toCanvas
+ ctx.drawImage(g.tile,0,0)
  const line=state.value.mapId===mapId.value?state.value.path:[]
  if(line?.length){ctx.strokeStyle='#168ace';ctx.lineWidth=2;ctx.beginPath();line.forEach((p,i)=>{const [x,y]=at(p);i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.stroke()}
- const route=taskPresent.value?state.value.waypoints:points.value
+ const route=taskPresent.value?(state.value.mapId===mapId.value?state.value.waypoints:[]):points.value
  route.forEach((p,i)=>{const [x,y]=at(p);ctx.fillStyle='#1477db';ctx.beginPath();ctx.arc(x,y,4,0,Math.PI*2);ctx.fill();ctx.font='12px sans-serif';ctx.fillText(String(i+1),x+5,y-4)})
- if(state.value.mapId===mapId.value&&state.value.pose){const p=state.value.pose,[x,y]=at(p);ctx.fillStyle='#d47020';ctx.beginPath();ctx.arc(x,y,4,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#d47020';ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+10*Math.cos(p[2]),y-10*Math.sin(p[2]));ctx.stroke()}
+ if(state.value.mapId===mapId.value&&state.value.pose){const p=state.value.pose,[x,y]=at(p),yaw=p[2]-(g.yaw||0);ctx.fillStyle='#d47020';ctx.beginPath();ctx.arc(x,y,4,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#d47020';ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+10*Math.cos(yaw),y-10*Math.sin(yaw));ctx.stroke()}
 }
 function pick(event){
  if(active.value||taskPresent.value||!grid.value)return
  const g=grid.value,b=canvas.value.getBoundingClientRect()
- const u=(event.clientX-b.left)/b.width*g.width*g.resolution,v=(1-(event.clientY-b.top)/b.height)*g.height*g.resolution,a=g.yaw||0
- points.value.push([+(g.origin[0]+u*Math.cos(a)-v*Math.sin(a)).toFixed(3),+(g.origin[1]+u*Math.sin(a)+v*Math.cos(a)).toFixed(3),null])
+ const [x,y]=g.toMap((event.clientX-b.left)*g.width/b.width,(event.clientY-b.top)*g.height/b.height)
+ points.value.push([+x.toFixed(3),+y.toFixed(3),null])
 }
 watch(()=>[state.value.epoch,state.value.mapId,taskPresent.value],()=>{if(taskPresent.value&&state.value.mapId)mapId.value=state.value.mapId})
 watch([points,state],draw,{deep:true,flush:'post'})
@@ -92,13 +83,18 @@ onBeforeUnmount(()=>{disposed=true;clearInterval(timer)})
 
 <template>
  <section class="live-navigation" aria-label="真机导航巡检">
-  <div class="heading"><strong>导航巡检</strong><span>{{labels[state.phase]||state.phase}}</span></div>
+  <div class="map-view">
+  <canvas v-if="grid" :style="{'--ratio':grid.width/grid.height}"  ref="canvas" aria-label="点击地图添加巡检点" @click="pick"/>
+  <p v-if="grid" class="note">点击地图添加巡检点，坐标单位为米。朝向留空可自由停靠。</p>
+   <a v-if="!maps.length" :href="bench.links.collect">前往采集建图</a>
+  </div>
+  <div class="patrol-controls">
+  <div class="heading"><strong>巡检任务</strong><span>{{labels[state.phase]||state.phase}}</span></div>
   <p v-if="state.note" class="note" role="status">{{state.note}}</p>
   <label>地图 <select v-model="mapId" :disabled="active||taskPresent||busy" aria-label="巡检地图"><option value="">选择已保存地图</option><option v-for="m in maps" :key="m.id" :value="m.id">{{m.name||m.id}}</option></select></label>
-  <button :disabled="busy||active||taskPresent||loading||!mapId||!state.connected" @click="loadMap">加载地图并定位</button>
+  <button :disabled="busy||active||taskPresent||loading||!mapId||mapId==='walk'||!state.connected" @click="loadMap">加载地图并定位</button>
   <p v-if="!maps.length" class="note">暂无地图，请先前往采集建图保存地图。</p>
-  <canvas v-if="grid" ref="canvas" aria-label="点击地图添加巡检点" @click="pick"/>
-  <p v-if="grid" class="note">点击地图添加巡检点，坐标单位为米。朝向留空可自由停靠。</p>
+  <p v-if="mapId==='walk'" class="note">这张栅格可用于规划。机载定位需选择采集建图中保存的导航地图。</p>
   <ol v-if="!taskPresent">
    <li v-for="(p,i) in points" :key="i"><span>{{i+1}}</span><input v-model.number="p[0]" type="number" step="0.01" :disabled="active" :aria-label="'第'+(i+1)+'站 X'"><input v-model.number="p[1]" type="number" step="0.01" :disabled="active" :aria-label="'第'+(i+1)+'站 Y'"><input v-model="p[2]" type="number" step="1" placeholder="朝向 °" :disabled="active" :aria-label="'第'+(i+1)+'站朝向'"><button :disabled="active" @click="points.splice(i,1)" :aria-label="'删除第'+(i+1)+'站'">×</button></li>
   </ol>
@@ -108,23 +104,27 @@ onBeforeUnmount(()=>{disposed=true;clearInterval(timer)})
   <div class="actions">
    <button v-if="!taskPresent" :disabled="busy||active||loading||!state.available||state.mapId!==mapId||!points.length" @click="send('start')">开始巡检</button>
    <button v-if="active" :disabled="busy" @click="send('pause')">暂停</button>
-   <button v-if="['paused','failed'].includes(state.phase)" :disabled="busy||!state.available" @click="send('resume')">继续</button>
+   <button v-if="taskPresent&&['paused','failed'].includes(state.phase)" :disabled="busy||state.cancelling||!state.available" @click="send('resume')">继续</button>
    <button :disabled="busy||!state.connected" @click="send('stop')">停止</button>
-   <button :disabled="busy||!state.available" @click="send('return')">返航</button>
+   <button :disabled="busy||active||loading||state.cancelling||state.home===null||!state.available||state.mapId!==mapId" @click="send('return')">返航</button>
   </div>
   <NavigationExecution :state="state"/>
   <p v-if="state.pending && state.pending!==state.ack" role="status" class="note">指令已发送，等待机载确认</p>
-  <details v-if="needsCalibration" class="frame-calibration">
-   <summary>安装参数</summary>
-   <p class="note">机身至雷达 IMU 的实测安装参数。平移单位为米，旋转为四元数 XYZW。</p>
-   <div class="frame-fields">
-    <label v-for="(name,i) in calibrationNames" :key="name">{{name}}<input v-model="calibration[i]" type="number" step="any" :aria-label="'安装参数 '+name" :disabled="busy||active||state.phase==='paused'||state.cancelling"></label>
-   </div>
-   <button :disabled="busy||active||state.cancelling||!state.connected" @click="saveCalibration">保存安装参数</button>
-  </details>
   <p v-if="error" role="alert">{{error}}</p>
+  </div>
  </section>
 </template>
 <style scoped>
-.live-navigation{max-width:760px;margin:auto;padding:24px;box-sizing:border-box;max-height:calc(100dvh - var(--bench-top));overflow:auto}.heading{display:flex;justify-content:space-between;gap:8px;margin-bottom:12px}.heading span,.note,small{font-size:12px;color:#66758a}.live-navigation label{display:flex;align-items:center;gap:8px}.live-navigation select{min-width:0;flex:1}.live-navigation canvas{width:100%;height:auto;display:block;margin:12px 0;cursor:crosshair;background:#aab4be}.live-navigation ol{padding:0;list-style:none}.live-navigation li{display:flex;gap:5px;align-items:center;margin:6px 0}.live-navigation li input{width:0;min-width:0;flex:1;padding:5px}.live-navigation li button{padding:4px 7px}.return{margin:12px 0;font-size:12px}.actions{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}.frame-calibration{margin-top:14px}.frame-calibration summary{cursor:pointer;font-size:12px}.frame-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:10px 0}.frame-fields label{display:flex;flex-direction:column;align-items:stretch;font-size:12px}.frame-fields input{min-width:0;width:100%;box-sizing:border-box}.live-navigation [role=alert]{color:#a52929;font-size:12px}
+.live-navigation{display:grid;grid-template-columns:minmax(0,1fr) minmax(320px,30%);gap:16px;height:calc(100dvh - var(--bench-top) - 2 * var(--pad))}.heading{display:flex;justify-content:space-between;gap:8px;margin-bottom:12px}.heading span,.note,small{font-size:12px;color:#66758a}.live-navigation label{display:flex;align-items:center;gap:8px}.live-navigation select{min-width:0;flex:1}.live-navigation canvas{width:min(100%,calc((100dvh - var(--bench-top) - 2 * var(--pad) - 76px) * var(--ratio)));height:auto;display:block;cursor:crosshair;background:#aab4be}.live-navigation ol{padding:0;list-style:none}.live-navigation li{display:flex;gap:5px;align-items:center;margin:6px 0}.live-navigation li input{width:0;min-width:0;flex:1;padding:5px}.live-navigation li button{padding:4px 7px}.return{margin:12px 0;font-size:12px}.actions{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}.live-navigation [role=alert]{color:#a52929;font-size:12px}
+.map-view,.patrol-controls{min-height:0;border-radius:12px;border:1px solid var(--edge);background:white}
+.map-view{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:#f4f7fa;padding:12px}
+.patrol-controls{overflow:auto;padding:20px;font-size:14px;overflow-wrap:anywhere}
+.patrol-controls :is(input:not([type=checkbox]),select,button){min-width:0;max-width:100%;border:1px solid var(--edge);border-radius:7px;padding:7px 9px;background:white;color:inherit;font:inherit}
+.patrol-controls button:disabled{opacity:.52;cursor:default}
+.patrol-controls button:not(:disabled):hover{border-color:var(--brand)}
+.patrol-controls>button{margin-top:10px;width:100%}
+.patrol-controls input[aria-label="巡检圈数"]{width:84px}
+.actions{margin-top:18px}.actions button:first-child{background:var(--brand);color:white;flex:1}
+.note{line-height:1.6;margin:8px 0}
+@media(max-width:890px){.live-navigation{grid-template-columns:1fr;height:auto}.map-view{min-height:240px}}
 </style>

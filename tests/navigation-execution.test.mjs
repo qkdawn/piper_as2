@@ -30,3 +30,13 @@ test('paused task retains route; completed task has no current station',async()=
   assert.equal((arrived.match(/<span>已完成<\/span>/g)||[]).length,3)
   assert.doesNotMatch(await render({phase:'idle'}),/执行端巡检路线/)
 })
+
+test('compact route shows the current lap and a single final return',async()=>{
+  const route={...snapshot,loops:3,returnHome:true,total:7}
+  const next=await render({...route,completed:2})
+  assert.match(next,/已完成 2 \/ 7 站/)
+  assert.match(next,/第 2 \/ 3 圈/)
+  assert.match(next,/aria-current="step"[^>]*><span>1\./)
+  const home=await render({...route,completed:6})
+  assert.match(home,/aria-current="step"[^>]*><span>3\./)
+})

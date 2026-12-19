@@ -19,9 +19,12 @@ def boxes(walls):
 
 
 def scene(terrain=None, *, sweep=True):
+    from .envelope import polygon_sim, sweep_box
     # Preserve nominal body inertia. Laser rays already exclude the entire base.
     guard = (f'<geom name="sweep" type="cylinder" size="{SWEEP_RADIUS} {HEIGHT/2}" mass="0"/>'
              if sweep else "")
+    if sweep and polygon_sim():
+        guard = sweep_box()
     return f"""<mujoco>
       <option timestep="{STEP}" integrator="implicitfast"/>
       <worldbody>

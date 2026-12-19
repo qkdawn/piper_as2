@@ -1,5 +1,5 @@
 import * as T from 'three'
-import {stage,dragView,groundGrid,orbit,pointLayer,trajectory} from './scene.js'
+import {stage,dragView,groundGrid,orbit,mapLayer,trajectory} from './scene.js'
 
 export function renderer(scaleLabel,cut,{canvas,cloud:container,viewport,scale:scaleBar}){
   const ctx=canvas.getContext('2d')
@@ -51,29 +51,29 @@ export function renderer(scaleLabel,cut,{canvas,cloud:container,viewport,scale:s
   dragView(canvas,(dx,dy)=>{tx+=dx;ty+=dy;draw()},delta=>controls.zoom(Math.exp(delta)))
   const resize=new ResizeObserver(draw)
   resize.observe(viewport)
-  const ceiling=new T.Plane(new T.Vector3(0,0,-1),1.6)
+  resize.observe(container) // The first preview can arrive before Vue reveals the 3D canvas.
   function clip(){
-    if(scene3d)scene3d.renderer.clippingPlanes=cut.value?[ceiling]:[]
+    cloud?.cut(cut.value?1.6:null)
     draw()
   }
-  function renderCloud(points){
+  function renderCloud(points,step=0){
     if(!scene3d){
       scene3d=stage(container,{bg:0x101e32})
       const {scene}=scene3d
-      clip()
       groundGrid(scene,60,60,0x42607e,0x243852,-.035)
-      cloud=pointLayer(scene,2.25,(c,z)=>c.setHSL(.61-T.MathUtils.clamp(z/2.2,0,1)*.57,.9,.61))
+      cloud=mapLayer(scene3d,2.25,(c,z)=>c.setHSL(.61-T.MathUtils.clamp(z/2.2,0,1)*.57,.9,.61))
+      cloud.cut(cut.value?1.6:null)
       route=trajectory(scene,0x57e4ff,.08,true)
     }
-    cloud(points)
+    cloud.paint(points,step)
     route(grid?.track)
-    const box=new T.Box3().setFromArray(points)
+    const box=new T.Box3().setFromArray(points).expandByScalar(step/2)
     const center=box.getCenter(new T.Vector3()),size=box.getSize(new T.Vector3())
     reference=[center.x,center.y,Math.max(2,size.x,size.y,size.z)*1.56]
     draw()
   }
   function release(){
-    cloud?.(null)
+    cloud?.paint()
     route?.()
     reference=null
   }

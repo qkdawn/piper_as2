@@ -6,6 +6,7 @@ import numpy as np
 
 from .arena_scene import scene
 from .as2 import HEIGHT
+from .scan_projection import gravity_frame as gravity_frame
 
 POINT = np.dtype([(name, '<f4') for name in ('x', 'y', 'z', 'intensity')]
                  + [('ring', '<u2'), ('timestamp', '<f8')])
@@ -45,16 +46,6 @@ class _RayWindow:
             crate[:] = current
             mj.mj_forward(self.model, self.data)
         return self.model, self.data, self.base
-
-
-def gravity_frame(acceleration):
-    """Level camera_init with stationary accelerometer samples, preserving zero heading."""
-    up = acceleration / np.linalg.norm(acceleration)
-    left = np.cross(up, [1., 0., 0.])
-    left /= np.linalg.norm(left)
-    frame = np.eye(4)
-    frame[:3, :3] = [np.cross(left, up), left, up]
-    return frame
 
 
 class Lidar3D:

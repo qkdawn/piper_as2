@@ -19,3 +19,9 @@
 ## 设备回退
 
 当前 Lyrical 版只支持 JT128 UDP。先按上述域隔离文档回退整套服务。若还要将旧版导航切回 DDS，确认导航无任务，保留现有其他环境变量，将 navigation.env 中 AS2_NAV_SENSOR_SOURCE 改为 dds 或移除此项，然后重启用户服务 as2-navigation.service。原 DDS 入口要求 /utlidar/cloud_livox_mid360 和 /utlidar/imu_livox_mid360 恢复发布。切换前的环境文件保存在机载 logs/ekf-audit/navigation.env.before。发布脚本的 --rollback 只回退上一版程序和 unit，不恢复独立配置。
+
+## 离线光心补偿
+
+保留原始录包。对独立输出目录，使用 `script/prepare-lio.py` 的 `--jt128-optical-csv` 参数传入已核对的本机通道表。CSV 的 Channel 1 至 128 对应点云 ring 0 至 127，角度单位为度。实现见 [jt128.py](../../web/sensors/jt128.py)。
+
+相对 ring 0 推算的角度表、标准型号的几何尺寸和实际的机身安装外参各有用途。不能将相对角度表作为机载绝对标定，或从单次重力方向推断完整安装位姿。使用前先确认输入是否已经做过光心补偿，避免重复修正。

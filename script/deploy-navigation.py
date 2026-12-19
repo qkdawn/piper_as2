@@ -12,14 +12,15 @@ ROOT=Path(__file__).resolve().parents[1]
 DEFAULT_FILES=['lyrical-env.sh','nav_boundary.py','as2-domain-bridge.service','ekf.yaml','navigation.py','navigation.sh','navigation_frontend.sh','as2-navigation.service',
  'nav_runtime.py','nav_calibration.py','nav_reference.py','nav_stack.py','nav_launch.py','nav_localization.py','nav_sensors.py','nav_clock.py','nav_jt128.py','jt128.csv',
  'pcd.py','navigation.yaml','navigation.yaml.sha256','fastlio.yaml','configuration.json',
- 'activate-navigation.sh','verify-navigation.sh','nav_perception.py','scan_projection.py',
- 'navigate.xml','navigate-free.xml','nav_drive.py','navigation.provenance.json','build-cmu.sh','cmu_live']
+ 'activate-navigation.sh','verify-navigation.sh','nav_perception.py',
+ 'navigate.xml','navigate-free.xml','nav_drive.py','build-cmu.sh','cmu_live']
+BASELINE_FILES=['lio_registration.py','recorded_obstacles.py','as2.py','scan_projection.py']
 BASELINE=ROOT/'ros2_ws/src/as2_localization/as2_localization'
 
 
 def sources(inputs=None):
     files={name:ROOT/'onboard'/name for name in DEFAULT_FILES}
-    files.update({name:BASELINE/name for name in ['lio_registration.py','recorded_obstacles.py','as2.py']})
+    files.update({name:BASELINE/name for name in BASELINE_FILES})
     if inputs:
         doc=json.loads(Path(inputs).read_text(encoding='utf8'))
         if not isinstance(doc,dict):raise ValueError('Release inputs must map flat filenames to source paths')
@@ -57,7 +58,7 @@ def verify(folder):
         if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*',name) or name in names:raise ValueError('Invalid manifest file')
         names.add(name)
         if hashlib.sha256((folder/name).read_bytes()).hexdigest()!=digest:raise ValueError('Artifact digest mismatch: '+name)
-    if not set(DEFAULT_FILES+['lio_registration.py','recorded_obstacles.py','as2.py'])<=names:
+    if not set(DEFAULT_FILES+BASELINE_FILES)<=names:
         raise ValueError('Incomplete navigation release')
     return folder
 

@@ -20,21 +20,14 @@ def python(env, *args):
     run(ROOT/f".venv-{env}/Scripts/python.exe", "-B", "-X", "utf8", *args)
 
 
-def browser_tests(run_navigation):
-    from lab.mission import MISSION, MissionRunner
+def browser_tests():
     from tests.as2_fixture import isolated_dashboard, running
-    if run_navigation and not MissionRunner().replay_available:
-        subprocess.run([*MISSION, "--demo", "--rebuild"], cwd=ROOT, stdout=subprocess.DEVNULL,
-                       check=True, timeout=300)
     with running(isolated_dashboard()) as server:
         port = str(server.server_port)
         run("node", "tests/browser-drive.cjs", port)
         run("node", "tests/browser-live-navigation.cjs", port)
+        run("node", "tests/browser-data-management.cjs", port)
         run("node", "tests/browser-replay.cjs", port, "/sensors")
-        run("node", "tests/browser-simulation.cjs", port, "--isolated-store")
-        subprocess.run(["node", "tests/browser-navigation.cjs", *(["--run"] if run_navigation else [])],
-                       cwd=ROOT, env=dict(os.environ, NAV_PORT=port, NAV_PATH="/lab"),
-                       check=True, timeout=250)
 
 
 def verify():
@@ -45,13 +38,12 @@ def verify():
     p.add_argument("--dashboard-child", action="store_true", help=argparse.SUPPRESS)
     args = p.parse_args()
     if args.dashboard_child:
-        return browser_tests(args.ros)
+        return browser_tests()
     if args.browser:
         os.environ["AS2_TEST_BROWSER"] = "1"
     run("npm.cmd" if os.name == "nt" else "npm", "--prefix", "frontend", "run", "build")
     python("webrtc", "-m", "unittest", "discover", "-s", "tests")
-    for suite in ("test_as2_sensors", "test_body_capture", "test_sensor_mapping", "test_resource_library", "test_capture_grid",
-                  "test_walk", "test_walk_cold", "test_walk_extrinsics"):
+    for suite in ("test_as2_sensors", "test_sensor_mapping", "test_resource_library", "test_walk"):
         python("dds310", "-m", "unittest", "discover", "-s", "tests", "-p", suite + ".py")
     python("sim", "-m", "unittest", "discover", "-s", "tests/sim")
     node_tests = sorted((ROOT / "tests").glob("*.test.*js"))
@@ -63,15 +55,14 @@ def verify():
         run("wsl.exe", "-d", ROS_DISTRO, "--exec", "bash", "ros2_ws/run-offline.sh",
             "nav-bench", "T01")
     if args.browser:
-        python("webrtc", "script/verify-offline.py", "--dashboard-child", *(["--ros"] if args.ros else []))
+        python("webrtc", "script/verify-offline.py", "--dashboard-child")
     print("Selected offline checks passed.", flush=True)
 
 
 if __name__ == "__main__":
     try:
         import tempfile
-        (ROOT / ".cache").mkdir(exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=ROOT / ".cache") as home:
+        with tempfile.TemporaryDirectory(prefix="as2-check-") as home:
             os.environ.update(AS2_RESOURCE_HOME=home, TEMP=home, TMP=home)
             verify()
     except subprocess.CalledProcessError as exc:

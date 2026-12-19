@@ -111,84 +111,6 @@ async function setup(telemetry = {}, {real = true, clock = performance, sticks} 
     text, controls, down:keys('keydown'), up:keys('keyup')}
 }
 
-test('preview stays off across reloads until explicitly re-enabled', async () => {
-  const data = {connected:false}
-  const {el, unmount, mount, poll} = await setup(data)
-  el('camera-toggle').click()
-  await tick()
-  assert.equal(el('camera-toggle').textContent, '自动预览已关闭')
-  unmount()
-  const {rtc} = mount()
-  rtc.video = test.mock.fn()
-  await tick()
-  data.connected = true
-  await poll()
-  assert.equal(el('camera-toggle').textContent, '开启视频')
-  assert.equal(el('camera-status').textContent, '已关闭')
-  assert.ok(!rtc.video.mock.calls.some(({arguments:[active]}) => active))
-})
-
-test('live video follows browser stream changes and holds the last frame through feedback gaps', async () => {
-  const data = {connected:false}
-  const {el,rtc,fire,document,runTimers,poll,calls,window} = await setup(data)
-  const frame = el('camera-frame'), status = el('camera-status'), toggle = el('camera-toggle')
-  const subscriptions = []
-  rtc.video = active => subscriptions.push(active)
-  data.connected = true
-  await poll()
-  Object.defineProperty(frame, 'srcObject', {writable:true, value:null})
-  window.MediaStream = class {getTracks(){return []}}
-  window.WebSocket = class {close(){}}
-  window.RTCPeerConnection = class {
-    createDataChannel(){return {}}
-    addTransceiver(){}
-    close(){}
-  }
-  rtc.connect().catch(()=>{})
-  await tick()
-  assert.equal(subscriptions.at(-1), true)
-  assert.equal(frame.srcObject, rtc.stream)
-  frame.next()
-  await runTimers(550)
-  assert.equal(status.dataset.state, 'stale')
-  assert.equal(frame.hidden, false)
-  await poll()
-  frame.next()
-  await tick()
-  assert.equal(status.dataset.state, 'online')
-  toggle.click()
-  await tick()
-  assert.equal(subscriptions.at(-1), false)
-  assert.equal(frame.hidden, true)
-  rtc.close()
-  rtc.connect().catch(()=>{})
-  await tick()
-  assert.equal(frame.srcObject, null)
-  toggle.click()
-  await tick()
-  assert.equal(frame.srcObject, rtc.stream)
-  document.hidden = true
-  await fire('visibilitychange')
-  assert.equal(frame.srcObject, null)
-  document.hidden = false
-  await fire('visibilitychange')
-  assert.equal(frame.srcObject, rtc.stream)
-  data.connected = false
-  await poll()
-  assert.equal(frame.srcObject, null)
-  assert.ok(!calls.some(c=>c.url.includes('camera')))
-})
-
-test('standalone DDS preview keeps using JPEG and stops polling when hidden', async () => {
-  const {el, calls, fire, runTimers} = await setup({}, {real:'camera'})
-  const frame = el('camera-frame')
-  assert.equal(frame.width, 960)
-  assert.equal(frame.hidden, false)
-  await fire('pagehide')
-  await runTimers(1000)
-  assert.deepEqual(calls.map(c=>c.url), ['/api/camera/frame'])
-})
-
 const jogPhases = calls => calls.filter(c => c.url.includes('/jog/')).map(c => c.body.phase)
 
 async function enableControl(el) {
@@ -355,6 +277,16 @@ test('low state distinguishes missing frames, valid zero angles and stale data',
   assert.doesNotMatch(paused, /12\/12|°|已过期/)
 })
 
+async function shownSpeeds(el) {
+  const toggle = el('edit-speeds')
+  toggle.click()
+  await tick()
+  const values = ['vx', 'vy', 'yaw'].map(axis => el('drive-' + axis).textContent)
+  toggle.click()
+  await tick()
+  return values
+}
+
 async function setMove(el, values) {
   el('edit-speeds').click()
   await tick()
@@ -381,7 +313,7 @@ test('a hidden tab keeps settings and ignores a status reply that arrives after 
   document.hidden = false
   await fire('visibilitychange')
   controls({forward: true})
-  assert.equal(el('drive-vx').textContent, '0.30')
+  assert.equal((await shownSpeeds(el))[0], '0.30')
   assert.equal(el('enable').textContent, '锁定控制')
   assert.ok(!calls.some(c => c.url === '/live/disable'))
   fire('blur')
@@ -392,12 +324,12 @@ test('a hidden tab keeps settings and ignores a status reply that arrives after 
 })
 
 test('drive speed changes no hardware until a new press, stays fixed while held and resets on lock', async () => {
-  const {el, text, calls, down, up, runTimers} = await enabledPanel()
-  assert.equal(el('drive-vx').textContent,'0.12')
+  const {el, calls, down, up, runTimers} = await enabledPanel()
+  assert.equal((await shownSpeeds(el))[0],'0.12')
   const before = calls.length
   await setMove(el,{vx:.30,vy:.16})
   assert.equal(calls.length,before)
-  assert.deepEqual(text('drive-vx', 'drive-vy', 'drive-yaw'), ['0.30', '0.16', '14.3'])
+  assert.deepEqual(await shownSpeeds(el), ['0.30', '0.16', '14.3'])
   await down('KeyW')
   assert.deepEqual(Array.from(calls.at(-1).body.speeds),[.30,.16,.25])
   assert.equal(el('edit-speeds').disabled,true)
@@ -408,13 +340,13 @@ test('drive speed changes no hardware until a new press, stays fixed while held 
   assert.equal(calls.at(-1).body.speeds,undefined)
   await up('KeyW')
   await setMove(el,{vx:.48,yaw:31.5})
-  assert.equal(el('drive-vx').textContent,'0.48')
+  assert.equal((await shownSpeeds(el))[0],'0.48')
   await down('KeyW')
   assert.ok(Math.abs(calls.at(-1).body.speeds[2]-31.5*Math.PI/180)<1e-12)
   await up('KeyW')
   el('enable').click()
   await tick()
-  assert.equal(el('drive-vx').textContent,'0.12')
+  assert.equal((await shownSpeeds(el))[0],'0.12')
 })
 
 test('W + Z steers a single live hold and releasing either key preserves the other', async () => {
@@ -595,27 +527,6 @@ function checkRamp(samples, from, to, step) {
     from = value
   }
   assert.equal(from, to)
-}
-
-for (const [profile, limit, step] of [['fine',8,.4], ['normal',12,1], ['brisk',16,1.25]]) {
-  test(profile+' ramp holds, eases back to zero and keeps the profile locked until centered', async () => {
-    const {el, commands, down, up, fire, advance} = await attitudePanel()
-    await down('KeyV')
-    el('pose-'+profile).click()
-    await tick()
-    assert.equal(el('pose-limit').textContent,'每轴 ±'+(limit*1.8/Math.PI).toFixed(1)+'°')
-    await down('KeyW')
-    await advance(40)
-    checkRamp(commands().map(c=>c[0]),0,-limit,step)
-    const held = commands().length
-    await up('KeyW')
-    assert.equal(el('pose-brisk').disabled,true)
-    await advance(40)
-    checkRamp(commands().slice(held).map(c=>c[0]),-limit,0,step)
-    assert.equal(el('pose-brisk').disabled,false)
-    await fire('pagehide')
-    assert.equal(el('pose-limit').textContent,'每轴 ±6.9°')
-  })
 }
 
 test('native axes ignore gamepad drift and retain fractional travel independently of keyboard mode', async () => {

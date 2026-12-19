@@ -165,8 +165,12 @@ def route_first_tree(tree, share, planner, controller, checker):
     # Validate the assembled path before handoff. ValidatePath writes
     # collision_poses on a validity result, not on service / TF failure.
     ET.SubElement(direct, "UnsetBlackboard", key="dense_collisions")
-    ET.SubElement(direct, "ValidatePath", path="{route_path}",
-                  consider_unknown_as_obstacle="true", collision_poses="{dense_collisions}")
+    check = ET.SubElement(direct, "ValidatePath", path="{route_path}",
+                          consider_unknown_as_obstacle="true", collision_poses="{dense_collisions}")
+    # Only the graph reference is checked against the static layer here.
+    # MPPI, the trajectory validator and Smac retain the live costmaps.
+    if os.getenv("AS2_SIM_ROUTE_STATIC_CHECK") == "1":
+        check.set("layer_name", "static_layer")
     ET.SubElement(direct, "UnsetBlackboard", key="dense_collisions")
     action = upstream.find(".//FollowPath")
     action.attrib.update(path="{route_path}", controller_id=controller, goal_checker_id=checker)
@@ -369,7 +373,16 @@ def _processes(node, work, configure):
             programs[:] = [p for p in programs if p[1] != "route_server"]
             config.pop("route_server", None)
             config["lifecycle_manager"]["ros__parameters"]["node_names"].remove("route_server")
-        configure_navigation(config, work, network)
+        if getattr(node, "scan_reference", False):
+            unused = {"planner_server", "controller_server", "behavior_server", "bt_navigator"}
+            programs[:] = [p for p in programs if p[1] not in unused]
+            names = config["lifecycle_manager"]["ros__parameters"]["node_names"]
+            names[:] = [name for name in names if name not in unused]
+            config["route_server"]["ros__parameters"].update(
+                graph_filepath=str(network), edge_cost_functions=["DistanceScorer"])
+            config["route_server"]["ros__parameters"].pop("operations", None)
+        else:
+            configure_navigation(config, work, network)
         from .tracking import parameter_summary
         node.nav_params.update(parameter_summary(config))
     controller_env = timing_environment(node, config)

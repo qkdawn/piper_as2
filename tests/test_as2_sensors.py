@@ -271,6 +271,41 @@ class SensorTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "device_gap"):
             aligned_window({"cloud": {"frames": frames}, "issues": [{"reasons": ["device_gap"]}]})
 
+    def test_jt128_optical_projection(self):
+        from sensors.jt128 import correct_cloud, read_angles
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "angles.csv"
+            header = "Channel,Elevation,Azimuth\n"
+            rows = "".join(f"{i+1},0,{i}\n" for i in range(128))
+            path.write_text(header + rows + "a"*64 + ",,\n")
+            angles, _ = read_angles(path)
+            path.write_text(header + rows.replace("128,0,127", "127,0,127"))
+            with self.assertRaises(ValueError):
+                read_angles(path)
+
+        # Forward projection at independent motor angles, including wraparound.
+        motor = np.linspace(-np.pi, np.pi, 128)
+        c, s = np.cos(motor), np.sin(motor)
+        a = np.deg2rad(np.arange(128))
+        xp, yp = 2*np.sin(a), 2*np.cos(a)
+        raw = np.zeros(131, dtype=[("x","<f4"), ("y","<f4"), ("z","<f4"), ("ring","<u2")])
+        raw["ring"][:128] = np.arange(128)
+        raw["x"][:128], raw["y"][:128] = xp*c + yp*s, yp*c - xp*s
+        raw["x"][128:] = [0., .09, np.nan]
+        fields = [SimpleNamespace(name=k, count=1, offset=i*4, datatype=4 if i == 3 else 7)
+                  for i, k in enumerate(raw.dtype.names)]
+        msg = SimpleNamespace(fields=fields, height=1, width=len(raw), point_step=14,
+                              row_step=raw.nbytes, is_bigendian=False, data=raw.view(np.uint8))
+        self.assertEqual(correct_cloud(msg, angles), 128)
+        out = msg.data.view(raw.dtype)
+        xp -= .00760
+        yp += .01367
+        np.testing.assert_allclose(out["x"][:128], xp*c + yp*s, atol=3e-7)
+        np.testing.assert_allclose(out["y"][:128], yp*c - xp*s, atol=3e-7)
+        np.testing.assert_allclose(out["z"][:128], .01274)
+        self.assertEqual(out[128:].tobytes(), raw[128:].tobytes())
+        np.testing.assert_array_equal(out["ring"], raw["ring"])
+
     def test_lio_cdr_export_and_incomplete_rejection(self):
         import struct
         from sensors.lio import PAIR, CLOUD_TOPIC, IMU_TOPIC, prepare, scan_layout

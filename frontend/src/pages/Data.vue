@@ -9,6 +9,8 @@ import {catalogRows,patrolRow} from '../sensors/library.js'
 import Library from '../sensors/Library.vue'
 import ResourceDialog from '../sensors/ResourceDialog.vue'
 
+const Storage=defineAsyncComponent(()=>import('./Storage.vue'))
+const dashboard=inject('config').entry==='dashboard'
 const TaskDesk=defineAsyncComponent(()=>import('../sensors/TaskDesk.vue'))
 const Playback=defineAsyncComponent(()=>import('../sensors/Playback.vue'))
 const Mapping=defineAsyncComponent(()=>import('../sensors/Mapping.vue'))
@@ -22,7 +24,9 @@ const map=computed(()=>route.hash==='#map'||route.hash.startsWith('#map/'))
 const patrol=computed(()=>route.hash.startsWith('#patrol')?route.hash.split('/'):null)
 const trash=computed(()=>route.hash==='#trash')
 const library=computed(()=>route.hash==='#library'||trash.value||!!patrol.value&&!patrol.value[2])
-const review=computed(()=>!!requested.value&&!map.value&&!library.value)
+const onboard=computed(()=>dashboard&&route.hash==='#onboard')
+const managing=computed(()=>dashboard&&!trash.value&&(library.value||onboard.value))
+const review=computed(()=>!!requested.value&&!map.value&&!library.value&&!onboard.value)
 const items=shallowRef([]),scenes=shallowRef([]),revision=ref(0),storage=shallowRef({})
 const error=ref(''),toast=ref(''),dialog=ref(),pending=ref(false)
 const available=computed(()=>items.value.filter(x=>!x.deleted))
@@ -90,8 +94,11 @@ useEventListener(document,'keydown',event=>{
       <button v-if="item" id="resourceExport" @click="action('export',[item])"><SvgIcon name="download"/>导出</button>
     </div>
   </Teleport>
+  <div class="dataShelf" :class="{'managed-library':managing&&!onboard}">
+  <Storage v-if="managing" :onboard="onboard" @show="show" @refresh="refresh"/>
   <Library :visible="library" :trash="trash" :items="items" :scenes="scenes" :tab="patrol?.[1]" :pending="pending"
     :storage="storage" :error="error" @refresh="refresh" @show="show" @action="action" @notify="notify"/>
+  </div>
   <ResourceDialog ref="dialog" :storage="storage" :items="items" :revision="revision" :scenes="scenes" @refresh="refresh" @notify="notify"/>
   <div id="dcToast" role="status" v-if="toast">{{ toast }}</div>
   <div id="walkPanel" v-if="map"><Mapping :hash="route.hash"/></div>
@@ -113,3 +120,9 @@ useEventListener(document,'keydown',event=>{
   </div>
 </template>
 </template>
+
+<style>
+.dataShelf{display:contents}
+.dataShelf.managed-library{display:flex;flex-direction:column;height:calc(100dvh - var(--bench-top,58px));min-height:520px}
+.managed-library #libraryPanel{height:auto;flex:1;min-height:320px}
+</style>

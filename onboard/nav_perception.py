@@ -51,7 +51,7 @@ def serve():
     rclpy.init()
     node = rclpy.create_node('as2_nav_cmu')
     buffer = Buffer()
-    listener = TransformListener(buffer, node)
+    _listener = TransformListener(buffer, node)
     tf = TransformBroadcaster(node)
     hits = node.create_publisher(PointCloud2, '/measured_hits', 5)
     floor = node.create_publisher(PointCloud2, '/measured_ground', 5)
@@ -143,7 +143,7 @@ def serve():
                 error = str(exc)
         status.publish(String(data=json.dumps(dict(frames=terrain.frames, error=error))))
 
-    timer = node.create_timer(.02, update)
+    _timer = node.create_timer(.02, update)
     try:
         rclpy.spin(node)
     finally:

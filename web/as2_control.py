@@ -1,8 +1,12 @@
 """AS2 SportClient operations and the onboard jog watchdog."""
 
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from itertools import product
+from math import sqrt
+import json
 import logging
+from pathlib import Path
 from threading import Event, Lock, Thread
 import time
 from typing import Optional, Tuple
@@ -12,8 +16,9 @@ WALKING = frozenset((3, 4, 5))
 POSE_MODES = frozenset((13, 14, 15))
 STANDING = WALKING | POSE_MODES | {2}
 # Command magnitudes in m/s, m/s and rad/s. Separate from robot SpeedLevel.
-MOVE_DEFAULTS = (0.12, 0.08, 0.25)
-MOVE_LIMITS = (0.48, 0.24, 0.85)
+_motion = json.loads(Path(__file__).with_name("motion.json").read_text(encoding="utf-8"))
+MOVE_DEFAULTS = tuple(_motion["defaults"])
+MOVE_LIMITS = tuple(_motion["limits"])
 # Absolute pitch/yaw targets in hundredths of a radian. One step per acknowledged update.
 POSE_PROFILES = {
     "fine": {"step": 0.4, "limit": 8, "interval": 25},
@@ -68,6 +73,34 @@ ACTIONS = {
     "speed-low": Action("SpeedLevel", WALKING, (0,), ("speed_level", 0)),
     "speed-high": Action("SpeedLevel", WALKING, (1,), ("speed_level", 1)),
 }
+
+
+def live_jogs():
+    # Accept only named axes. Keep diagonal translation within the same speed
+    # envelope as a single key, independently of the requested yaw rate.
+    jogs = {}
+    for x, y, turn in product(("", "forward", "back"), ("", "left", "right"),
+                              ("", "turn-left", "turn-right")):
+        if not (x or y or turn):
+            continue
+        scale = sqrt(0.5) if x and y else 1.0
+        name = "+".join(filter(None, (x, y, turn)))
+        jogs[name] = (JOGS[x][0] * scale if x else 0.0,
+                      JOGS[y][1] * scale if y else 0.0,
+                      JOGS[turn][2] if turn else 0.0)
+    return jogs
+
+
+def live_actions():
+    # Compose fixed presets only. Zero angles keep Euler mode, unlike BalanceStand.
+    # The streaming topic has no speed_level field. Report acceptance only.
+    actions = {k: replace(a, target=None) if a.method == "SpeedLevel" else a
+               for k, a in ACTIONS.items() if a.method not in ("BodyPosition", "Euler")}
+    for pitch, yaw in product(("", "pitch-up", "pitch-down"), ("", "yaw-left", "yaw-right")):
+        name = "+".join(filter(None, (pitch, yaw))) or "euler-neutral"
+        angles = (0.0, ACTIONS[pitch].args[1] if pitch else 0.0, ACTIONS[yaw].args[2] if yaw else 0.0)
+        actions[name] = replace(ACTIONS["pitch-up"], args=angles)
+    return actions
 
 
 class ControlError(Exception):

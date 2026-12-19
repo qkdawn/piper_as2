@@ -20,12 +20,16 @@ bash ros2_ws/build-memory.sh -I/usr/include/pcl-1.14 -I/usr/include/eigen3
 export AS2_RTAB_SURVEY=1
 export AS2_MEMORY_DIR="$HOME/.local/share/as2-ros/memory-lab"
 bash ros2_ws/run-offline.sh --lyrical nav-bench T01 T02 T01
-python3 ros2_ws/check_memory.py "$AS2_MEMORY_DIR" --interrupt-copy
+
 ```
 
-检查每个用例工作目录的 memory.json。导航成功与记忆写入状态独立，必须单独检查 error、dropped、nodesAfter、joins、proximity。每个版本只保留最近写入会话的 session.txt、worker.log，最近运行的 status.json 和用于去重的 coverage.json。数据库检查工具以只读方式打开原库，异常退出测试只改临时副本。该测试不能代替硬件掉电实验。
+检查每个用例工作目录的 memory.json。导航成功与记忆写入状态独立，必须单独检查 error、dropped、nodesAfter、joins、proximity。每个版本只保留最近写入会话的 session.txt、worker.log，最近运行的 status.json 和用于去重的 coverage.json。
 
 ## 从优化图建图
+
+在隔离仿真中对比二维栅格时，重新编译上面的 worker，保留 `AS2_RTAB_SURVEY=1`，额外设置 `AS2_RTAB_NATIVE_GRID=1`。仅本机测试进程读取此开关。取消设置后恢复原有最近射线投影。两次使用独立的空输出目录和相同的关键帧流，避免将旧图或另一组的数据库带入结果。
+
+实验模式将已调平的传感器系 XYZ 和安装高度传给 RTAB-Map 0.23 的 `LocalGridMaker::createLocalMap`。历史关键帧、预览和优化后的最终输出共用该入口。局部栅格以地面为高度原点，ICP 和 PCD 保留原传感器系。只指定激光输入、二维输出、5 cm 分辨率和 0.62 m 障碍高度上限。地面分割、聚类、去噪、量程和射线追踪沿用库默认值。验证时应对照多帧回波核查遗漏和误占，单独检查低矮障碍、细腿和悬空物体。空闲面积不代表通行能力。
 
 AS2_RTAB_SURVEY=1 为隔离仿真选择 RTAB-Map 全局后端。该模式只启动一个建图器，不并行运行旧 Survey。为避免覆盖正式工作地图，评测用独立的 -rtab-lattice 缓存。重建使用未降精度的三维去畸变点云。栅格适配器保留原有高度区间和最近观测，调用 RTAB-Map occupancy2DFromLaserScan、LocalGridCache 和 OccupancyGrid。最终按全图优化位姿重新组装栅格，RTAB-Map transformLaserScan 把三维扫描转换到同一参考系，按原 6.5 cm 体素规格导出 PCD。原点用奇数个栅格宽度抵消库中半格边距，不平移观测。保存兼容性字段 algorithm=FAST-LIO2，并用 backend=RTAB-Map 区分图来源。
 

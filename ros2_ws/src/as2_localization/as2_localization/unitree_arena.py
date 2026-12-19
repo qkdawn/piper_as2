@@ -88,8 +88,8 @@ class UnitreeArena(Arena):
     def __init__(self, terrain=None, start=None):
         if "1" not in (os.getenv("AS2_NAV_BENCH"), os.getenv("AS2_UNITREE_WEB")) or {n for _, n in socket.if_nameindex()} != {"lo"}:
             raise RuntimeError("Unitree bench requires an isolated loopback network namespace")
-        sys.path[:0] = [str(DEPS / "python"), str(ROOT / "script/experiments")]
-        from as2_walk import Walk
+        sys.path.insert(0, str(DEPS / "python"))
+        from .as2_walk import Walk
 
         self.policy = w = Walk(ROOT / ".cache/as2-offline-policy/walk.zip")
         xml = scene(terrain, start)

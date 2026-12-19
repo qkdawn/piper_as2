@@ -12,24 +12,47 @@ from collections import deque
 
 class Patrol:
     """Sequential user stations using an injected native action transport."""
-    def __init__(self, transport, send, map_id):
+    def __init__(self, transport, send, map_id, drive=None):
+        self.drive, self.drive_task = drive, None
         self.transport, self.send, self.map_id = transport, send, map_id
         self.epoch = secrets.token_hex(8)
         self.phase, self.error = 'idle', ''
-        self.waypoints, self.index, self.home = [], 0, None
+        self.home = None
+        self.clear_route()
         self.handle, self.pending = None, False
         self.ack = None
         self.task_map = None
         self.seen = deque(maxlen=64)
         self.feedback = {}
 
+    def clear_route(self):
+        self.waypoints, self.index = [], 0
+        self.loops, self.return_home = 1, False
+        self.transport.path = []
+
+    def gate(self, op):
+        if self.drive and self.drive_task:
+            self.drive(dict(op=op, taskid=self.drive_task))
+
+    @property
+    def total(self):
+        return len(self.waypoints) * self.loops + int(self.return_home)
+
     def snapshot(self):
-        pose = self.transport.pose()
+        pose, current = self.transport.pose(), self.map_id()
+        same_map = bool(current and current == self.task_map)
+        route = self.waypoints if same_map else []
+        if same_map and self.return_home:
+            route = [*route, self.home]
         return dict(epoch=self.epoch, ack=self.ack, phase=self.phase, error=self.error,
-                    available=bool(self.map_id() and pose is not None and self.transport.ready()),
-                    mapId=self.map_id(), frame='map', pose=pose, home=self.home,
-                    waypoints=self.waypoints, completed=self.index,
-                    feedback=self.feedback, path=getattr(self.transport, 'path', []), cancelling=self.pending, freeHeading=bool(self.transport.free_heading))
+                    available=bool(current and pose is not None and self.transport.ready()),
+                    mapId=current, frame='map', pose=pose, home=self.home if same_map else None,
+                    waypoints=route, completed=self.index if route else 0,
+                    total=self.total if route else 0, loops=self.loops if route else 1,
+                    returnHome=bool(route and self.return_home),
+                    feedback=self.feedback if route else {},
+                    path=self.transport.path if same_map and self.phase == 'running' else [],
+                    cancelling=self.pending, freeHeading=bool(self.transport.free_heading))
 
     def report(self):
         self.send('AS2NAV '+json.dumps(self.snapshot(), allow_nan=False))
@@ -52,9 +75,10 @@ class Patrol:
             if key in self.seen:
                 self.ack = key
                 return self.report()
+            self.error = ''
             self.dispatch(data)
             self.seen.append(key)
-            self.ack, self.error = key, ''
+            self.ack = key
         except (ValueError, TypeError, KeyError) as exc:
             self.ack = data.get('id') if isinstance(data, dict) else None
             self.error = str(exc)
@@ -63,11 +87,14 @@ class Patrol:
     def dispatch(self, data):
         op = data['op']
         if op in ('pause', 'stop'):
+            if op == 'pause' and self.phase not in ('running', 'starting'):
+                raise ValueError('当前没有可暂停的任务')
+            self.gate(op)
             # A send_goal response can still be in flight without a handle.
             # Retain ownership until rejection or the cancelled goal's result.
             if self.phase == 'starting': self.pending = True
             self.phase = 'paused' if op == 'pause' else 'stopped'
-            if op == 'stop': self.waypoints = []
+            if op == 'stop': self.clear_route()
             if self.handle is not None:
                 self.pending = True
                 self.transport.cancel(self.handle, self.cancelled)
@@ -75,7 +102,7 @@ class Patrol:
         if self.pending or self.phase == 'starting':
             raise ValueError('正在处理导航请求，请等待确认')
         if op == 'resume':
-            if self.phase not in ('paused', 'failed') or not self.waypoints:
+            if self.phase not in ('paused', 'failed') or self.index >= self.total:
                 raise ValueError('没有可继续的任务')
         elif op in ('start', 'return'):
             loops = data.get('loops', 1) if op == 'start' else 1
@@ -85,6 +112,8 @@ class Patrol:
                 raise ValueError('请先暂停当前任务')
             if data.get('mapId') != self.map_id() or not self.map_id():
                 raise ValueError('任务地图与机载定位地图不一致')
+            if op == 'return' and (self.home is None or self.task_map != self.map_id()):
+                raise ValueError('当前地图没有返航点，请先开始巡检')
             points = [self.home] if op == 'return' else data['waypoints']
             if not isinstance(points, list) or not points:
                 raise ValueError('请选择巡检点，或先开始任务以记录返航点')
@@ -97,14 +126,17 @@ class Patrol:
                     raise ValueError('巡检朝向无效')
                 if p[2] is None and not self.transport.free_heading:
                     raise ValueError('机载 Nav2 尚未配置自由朝向行为树')
-            if not self.transport.ready() or self.transport.pose() is None:
+            pose = self.transport.pose()
+            if not self.transport.ready() or pose is None:
                 raise ValueError('等待机载 Nav2 和地图定位就绪')
-            self.waypoints, self.index = [list(p) for _ in range(loops) for p in points], 0
-            self.task_map = self.map_id()
+            # A rejected replacement must leave drive ownership intact.
+            self.drive_task = secrets.token_hex(16)
+            self.waypoints, self.index = [list(p) for p in points], 0
+            self.loops = loops
+            self.return_home = op == 'start' and data.get('returnPose') is not None
+            self.task_map = data['mapId']
             if op == 'start':
-                self.home = list(self.transport.pose())
-                if data.get('returnPose') is not None:
-                    self.waypoints.append(list(self.home))
+                self.home = list(pose)
         else:
             raise ValueError('不支持的导航操作')
         self.issue()
@@ -114,7 +146,10 @@ class Patrol:
             self.phase, self.error = 'failed', '机载定位或导航服务不可用'
             return
         self.phase, self.feedback = 'starting', {}
-        self.transport.start(self.waypoints[self.index], self.accepted, self.finished, self.update_feedback)
+        self.transport.path = []
+        count = len(self.waypoints)
+        goal = self.home if self.index == count * self.loops else self.waypoints[self.index % count]
+        self.transport.start(goal, self.accepted, self.finished, self.update_feedback)
 
     def accepted(self, handle):
         self.handle = handle
@@ -122,11 +157,13 @@ class Patrol:
             self.pending = False
             if self.phase not in ('paused', 'stopped'):
                 self.phase, self.error = 'failed', 'Nav2 拒绝任务'
+                self.gate('stop')
         elif self.phase in ('paused', 'stopped'):
             self.pending = True
             self.transport.cancel(handle, self.cancelled)
         else:
             self.phase = 'running'
+            self.gate('enable')
         self.report()
 
     def cancelled(self, accepted):
@@ -143,8 +180,10 @@ class Patrol:
             self.phase, self.error = 'failed', message or f'Nav2 状态 {status}，错误 {code}'
         else:
             self.index += 1
-            if self.index == len(self.waypoints): self.phase = 'arrived'
+            if self.index == self.total: self.phase = 'arrived'
             else: self.issue()
+        if self.phase in ('arrived', 'failed'):
+            self.gate('stop')
         self.report()
 
     def update_feedback(self, data):
@@ -157,29 +196,15 @@ class Patrol:
 class Navigation(Patrol):
     """Attach to an existing spinning rclpy node and String bridge sender."""
     def __init__(self, node, send, map_id):
-        super().__init__(RosTransport(node), send, map_id)
-        self.maps = None
-        self.drive_task = None
         from std_msgs.msg import String
-        self.drive_output = node.create_publisher(String, '/as2_nav/task_control', 1)
+        output = node.create_publisher(String, '/as2_nav/task_control', 1)
+        super().__init__(RosTransport(node), send, map_id,
+                         lambda cmd: output.publish(String(data=json.dumps(cmd))))
+        self.maps = None
         self.timer = node.create_timer(.5, self.report)
 
-    def gate(self, op):
-        if self.drive_task is not None:
-            from std_msgs.msg import String
-            self.drive_output.publish(String(data=json.dumps(dict(op=op, taskid=self.drive_task))))
-
-    def accepted(self, handle):
-        super().accepted(handle)
-        if handle is not None and self.phase == 'running':
-            self.gate('enable')
-
-    def finished(self, status, code, message):
-        super().finished(status, code, message)
-        if self.phase in ('arrived', 'failed', 'paused', 'stopped'):
-            self.gate('stop')
-
     def snapshot(self):
+        runtime = self.maps.snapshot() if self.maps else None
         data = super().snapshot()
         from nav_calibration import load
         try:
@@ -187,8 +212,7 @@ class Navigation(Patrol):
             data.update(frameCalibration=values, frameCalibrationSource=source)
         except (ValueError, KeyError, OSError) as exc:
             data.update(frameCalibration=None, frameCalibrationError=str(exc), available=False)
-        if self.maps:
-            runtime = self.maps.snapshot()
+        if runtime:
             data.update(candidateMapId=runtime.get('candidateMapId'), upload=runtime.get('upload'),
                         runtime=runtime.get('runtime'))
             if self.phase in ('idle', 'stopped', 'arrived') and runtime['phase'] != 'ready':
@@ -211,18 +235,16 @@ class Navigation(Patrol):
             except OSError as exc:
                 raise ValueError('安装参数保存或重新加载失败：' + str(exc)) from exc
             return
-        if data['op'] in ('start', 'return'):
-            self.drive_task = secrets.token_hex(16)
-        elif data['op'] == 'resume' and self.drive_task is None:
-            self.drive_task = secrets.token_hex(16)
-        elif data['op'] in ('pause', 'stop'):
-            self.gate(data['op'])
         if data['op'] in ('map_begin', 'map_chunk', 'map_commit'):
             if self.phase in ('running', 'starting') or self.pending:
                 raise ValueError('请先暂停巡检，再切换地图')
             if not self.maps:
                 raise ValueError('机载地图启动服务未配置')
             self.maps.command(data)
+            if data['op'] == 'map_commit' and data['mapId'] != self.task_map:
+                self.home, self.task_map = None, None
+                self.clear_route()
+                self.phase = 'idle'
             self.error = ''
             return
         return super().dispatch(data)
@@ -235,6 +257,7 @@ class RosTransport:
         from tf2_ros import Buffer, TransformListener
         from nav_msgs.msg import Path as RosPath
         self.path = []
+        self.goal_stamp = None
         self.path_sub = node.create_subscription(RosPath, '/plan', self.plan, 5)
         self.node, self.action = node, NavigateToPose
         self.client = ActionClient(node, NavigateToPose, '/navigate_to_pose')
@@ -257,12 +280,18 @@ class RosTransport:
             return None
 
     def plan(self, msg):
+        # /plan can still deliver messages queued for the previous station.
+        stamp = msg.header.stamp
+        if self.goal_stamp is None or (stamp.sec, stamp.nanosec) < self.goal_stamp:
+            return
         self.path = [[p.pose.position.x, p.pose.position.y] for p in msg.poses] if msg.header.frame_id == 'map' else []
 
     def start(self, point, accepted, finished, feedback):
         request = self.action.Goal()
         request.pose.header.frame_id = 'map'
         request.pose.header.stamp = self.node.get_clock().now().to_msg()
+        stamp = request.pose.header.stamp
+        self.goal_stamp = (stamp.sec, stamp.nanosec)
         p = request.pose.pose
         p.position.x, p.position.y = map(float, point[:2])
         yaw = point[2]
@@ -276,6 +305,7 @@ class RosTransport:
         def on_response(future):
             try: handle = future.result()
             except Exception as exc:
+                self.node.get_logger().error(f"Nav2 请求失败 — {exc}")
                 accepted(None)
                 return
             if not handle.accepted:

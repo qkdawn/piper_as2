@@ -6,15 +6,10 @@ camera_init→body; this node only attaches its gravity-leveled reference.
 import math
 import numpy as np
 
-
-def gravity_frame(acceleration):
-    """Level camera_init with stationary accelerometer samples, preserving zero heading."""
-    up = acceleration / np.linalg.norm(acceleration)
-    left = np.cross(up, [1., 0., 0.])
-    left /= np.linalg.norm(left)
-    frame = np.eye(4)
-    frame[:3, :3] = [np.cross(left, up), left, up]
-    return frame
+if __package__:
+    from ros2_ws.src.as2_localization.as2_localization.scan_projection import gravity_frame
+else:  # Standalone navigation bundle
+    from scan_projection import gravity_frame
 
 
 def quaternion(rotation):
@@ -82,7 +77,7 @@ def serve():
         t.transform.rotation.x,t.transform.rotation.y,t.transform.rotation.z,t.transform.rotation.w=map(float,q)
         broadcaster.sendTransform(t)
         output.publish(Float64MultiArray(data=frame.reshape(-1).tolist()))
-    subs=[node.create_subscription(Imu,'/as2_nav/lidar_imu',imu,qos_profile_sensor_data),
+    _subs=[node.create_subscription(Imu,'/as2_nav/lidar_imu',imu,qos_profile_sensor_data),
           node.create_subscription(Odometry,'/Odometry',odometry,qos_profile_sensor_data)]
     try:rclpy.spin(node)
     finally:node.destroy_node();rclpy.shutdown()

@@ -21,8 +21,12 @@ const controls=useControls(live,config,{movementOnly:true})
 provide('controls',controls)
 useControlHeader(live,controls)
 // The lease belongs to this surface. Background capture survives route changes.
-onBeforeRouteLeave(()=>live.lock())
-onBeforeRouteUpdate(()=>live.lock())
+// Vue Router treats a returned response object as a redirect.
+async function releaseControl() {
+  await live.lock()
+}
+onBeforeRouteLeave(releaseControl)
+onBeforeRouteUpdate(releaseControl)
 const {area,focusout,control}=controls
 const inUse=defineModel('inUse')
 watch(()=>!!panel.lease||!!panel.pending||!!panel.current.stop_pending,value=>inUse.value=value,{immediate:true})

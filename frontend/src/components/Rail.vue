@@ -9,7 +9,7 @@ const items = [
   ['operate', '操作', 'M7 5h10q3 0 4 7l1 5q0 4-4 2l-3-3H9l-3 3q-4 2-4-2l1-5q1-7 4-7zM6 10.5h5M8.5 8v5M15 11h.1M18 9h.1'],
   ['collect', '采集建图', paths.scan],
   ['map', '导航巡检', 'M6 7a2.5 2.5 0 1 0 0-5 2.5 2.5 0 1 0 0 5Zm0 0v8a4 4 0 1 0 8 0v-5a3 3 0 0 1 6 0v7m-3-3 3 3 3-3'],
-  ['replay', '数据', paths.data],
+  ['replay', '数据管理', paths.data],
 ]
 </script>
 <template>

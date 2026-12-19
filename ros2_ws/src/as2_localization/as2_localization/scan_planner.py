@@ -71,6 +71,17 @@ class ScanPlanner:
         self.path = []
         self.index = 0
 
+    def follow_reference(self):
+        """One ComputeRoute leg. Mission owns station order and final acceptance."""
+        n = self.node
+        self.taught = False
+        self.origin = n.plant.travel
+        self.route = [[x, y, 0., n.goal[2], None] for x, y in n.path_xy]
+        self.stations = [len(self.route)-1]
+        self.index = 0
+        self.pause_until = None
+        self.launch()
+
     def preview_route(self):
         """Use the validated global guide for arbitrary UI goals without a teaching."""
         n = self.node
@@ -125,7 +136,8 @@ class ScanPlanner:
         self.subs = [n.create_subscription(Marker, topic+"/optimal", self.optimal, 2),
                      n.create_subscription(Twist, topic+"/velocity", self.command, 1),
                      n.create_subscription(Bspline, topic+"/spline", self.spline, 1)]
-        n.goal = n.waypoints[n.completed]
+        if not n.scan_reference:
+            n.goal = n.waypoints[n.completed]
         n.phase, n.note = "running", "正在加载 SCAN-Planner"
         n.latest_ping = time.monotonic()
         self.log = n.work/"scan.log"
@@ -141,6 +153,13 @@ class ScanPlanner:
                             "grid_map.double_cylinder_offset":0.,
                             "grid_map.obstacles_inflation_z_down":max(.4, HEIGHT-n.lio.mount),
                             "manager.max_vel":CRUISE, "optimization.max_vel":CRUISE})
+                if n.scan_reference:
+                    from .unitree_geometry import stop_polygon
+                    # Each circle circumscribes half of the protected rectangle.
+                    corners = stop_polygon()
+                    offset = max(abs(x) for x, _ in corners)/2
+                    cfg["grid_map.double_cylinder_offset"] = offset
+                    cfg["grid_map.double_cylinder_radius"] = math.hypot(offset, max(abs(y) for _, y in corners))
             else:
                 cfg.update(max_vx=CRUISE, max_vy=SIDESTEP, max_vyaw=TURN, kp_pos=2.4, finish_dist=.02)
             config[name] = params
@@ -230,13 +249,16 @@ class ScanPlanner:
         pose = pose3(n)
         xyz = pose[:3,3]
         pos = n.position()
-        end = self.stations[n.completed]
+        end = self.stations[0 if n.scan_reference else n.completed]
         distance = math.dist(pos[:2], n.goal[:2])
         yaw = math.remainder(n.goal[2]-pos[2], math.tau)
+        if n.scan_reference and n.auto_yaw[n.completed]:
+            yaw = 0.
         point = (*pos[:2], n.lio.sensor_pose[2, 3]) if self.taught else pos[:2]
         # Use the same 3D waypoint capture radius for station alignment.
         in_range = math.dist(point, self.route[end][:len(point)]) < .25
-        station = self.index == end and in_range
+        # Dense road samples are guidance, never mandatory teaching stops.
+        station = (n.scan_reference or self.index == end) and in_range
         at_goal = station and distance <= .032 and abs(yaw) <= GOAL_YAW
         if self.pause_until is not None and not at_goal:
             self.pause_until = None
@@ -246,6 +268,8 @@ class ScanPlanner:
             if n.iteration < self.pause_until:
                 return
             self.pause_until = None
+            if n.scan_reference:
+                return n.stop("braking")
             n.completed += 1
             self.index = end+1
             if n.completed == len(self.stations):
@@ -263,7 +287,7 @@ class ScanPlanner:
         index = advance(self.route, self.index, end, point, self.travel)
         if index != self.index:
             self.index, self.travel = index, 0.
-        if self.index == end and in_range and distance <= .032:
+        if station and distance <= .032:
             self.align = True
         if self.align and in_range and distance <= .08:
             turn = Twist()

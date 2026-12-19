@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readLocalMap as read} from '../frontend/src/services/localMap.js'
-import {previewPoints} from '../frontend/src/sensors/pcd.js'
+import {previewFrame} from '../frontend/src/sensors/pcd.js'
+import {gridTransform} from '../frontend/src/sensors/surface.js'
+import {mapLayer} from '../frontend/src/renderers/scene.js'
 
 test('Orin PCL 1.10 voxel I-frame decodes independently on both sides of the origin',()=>{
   // Three occupied voxels encoded on the AS2. Expand the cumulative frequency table.
@@ -16,9 +18,10 @@ test('Orin PCL 1.10 voxel I-frame decodes independently on both sides of the ori
   frame.writeBigUInt64LE(32n,100)
   for(let i=0;i<=256;i++)frame.writeUInt32LE(i+(i>=2?13:0)+(i>=129?12:0),108+4*i)
   frame.write('8cc73a9dc80bfa8f969dc3ea2940d1510d7986ff51de',1136,'hex')
-  const readFrame=data=>previewPoints('pcl:'+data.toString('base64'))
+  const readFrame=data=>previewFrame('pcl:'+data.toString('base64'))?.xyz??null
   const xyz=new Float32Array([-.09,-.15,-.21,.03,.03,.03,.09,.15,.21])
   assert.deepEqual(readFrame(frame),xyz)
+  assert.equal(previewFrame('pcl:'+frame.toString('base64')).step,.06)
   assert.equal(readFrame(frame.subarray(0,-1)),null)
   for(const index of [0,24,25,26,34,107,108,1135]){
     const bad=Buffer.from(frame)
@@ -26,7 +29,37 @@ test('Orin PCL 1.10 voxel I-frame decodes independently on both sides of the ori
     assert.equal(readFrame(bad),null)
   }
   assert.deepEqual(readFrame(frame),xyz)
-  assert.deepEqual(previewPoints('A'.repeat(16)),new Float32Array(3))
+  assert.deepEqual(previewFrame('A'.repeat(16)).xyz,new Float32Array(3))
+  assert.equal(previewFrame('A'.repeat(16)).step,0)
+})
+
+test('occupied cells fill one box each at the current resolution, raw XYZ stays points',()=>{
+  const objects=[],scene={add:o=>objects.push(o)}
+  const layer=mapLayer({scene,renderer:{}},2,c=>c.set(0xffffff))
+  const cells=objects.find(o=>o.isMesh),points=objects.find(o=>o.isPoints)
+  const g=cells.geometry,u=cells.material.uniforms
+  g.computeBoundingBox()
+  assert.deepEqual(g.boundingBox.min.toArray(),[-.5,-.5,-.5])
+  assert.deepEqual(g.boundingBox.max.toArray(),[.5,.5,.5])
+  layer.cut(1.5)
+  for(const [step,x] of [[.06,[-1,0,4]],[.48,[0]],[.12,[-3,-1,0,1]]]){
+    const xyz=Float32Array.from(x.flatMap(i=>[i+.5,.5,.5]),v=>v*step)
+    layer.paint(xyz,step)
+    assert.ok(cells.visible&&!points.visible)
+    assert.equal(g.instanceCount,x.length)
+    assert.deepEqual(g.attributes.cellCenter.array,xyz)
+    assert.equal(u.cellSize.value,step)
+    assert.equal(u.ceiling.value,1.5)
+    assert.ok(u.heights.value.y>u.heights.value.x)
+  }
+  layer.cut(null)
+  assert.equal(u.ceiling.value,Infinity)
+  layer.paint(new Float32Array(6))
+  assert.ok(!cells.visible&&points.visible)
+  assert.equal(g.instanceCount,0)
+  assert.equal(points.geometry.drawRange.count,2)
+  layer.paint()
+  assert.ok(!points.visible&&!cells.visible)
 })
 
 async function fixture() {
@@ -70,3 +103,13 @@ test("hybrid replay separates mapping poses and localized scans", async () => {
   meta.poses[1].rmse_m = null;
   await assert.rejects(read(buf,meta), /定位帧/);
 });
+
+test('rotated map picks and overlays agree at native and zoomed scales',()=>{
+  const grid={origin:[3,-2],height:100,resolution:0.1,yaw:Math.PI/2}
+  for(const [view,x,y] of [[gridTransform(grid),20,90],[gridTransform(grid,5,70,3),11,67]]){
+    const [u,v]=view.toCanvas([2,0])
+    assert.ok(Math.hypot(u-x,v-y)<1e-10)
+    const [a,b]=view.toMap(x,y)
+    assert.ok(Math.hypot(a-2,b)<1e-10)
+  }
+})

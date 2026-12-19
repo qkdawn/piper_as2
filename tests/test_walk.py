@@ -11,7 +11,9 @@ if not all(importlib.util.find_spec(name) for name in ("rosbags", "cyclonedds", 
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script/experiments"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script/mapping"))
+from relocalize_walk import solve, cKDTree, level_scan, hypotheses
+from walk_extrinsics import calibrate
 from refine_walk import floor_frame, fuse, transform
 from sensors.local_map import read_reference_map
 from walk_grid import votes, classify, FREE, UNKNOWN, OCCUPIED
@@ -66,7 +68,7 @@ class WalkTests(unittest.TestCase):
             (root / "fastlio.pcd").write_bytes(
                 b"FIELDS x y z\nSIZE 4 4 4\nTYPE F F F\nCOUNT 1 1 1\n"
                 b"POINTS 2\nDATA binary\n" + points.tobytes())
-            for path, options, scans in (("experiments", {"until_ns": 9}, 10), (".", {}, 11)):
+            for path, options, scans in (("mapping", {"until_ns": 9}, 10), (".", {}, 11)):
                 assemble = runpy.run_path(str(scripts / path / "assemble-lio.py"))["assemble"]
                 output = root / str(scans)
                 assemble(root, output, up=[0, 0, 9.81], **options)
@@ -74,3 +76,63 @@ class WalkTests(unittest.TestCase):
                 self.assertEqual(record["map_scans"], scans)
                 self.assertEqual(len(record["poses"]), scans)
                 np.testing.assert_allclose(read_reference_map(output, record), points, atol=1e-5)
+
+
+class ColdStartTest(unittest.TestCase):
+    def test_unknown_position_and_heading(self):
+        rng = np.random.default_rng(42)
+        floor = rng.uniform([-2, -2, 0], [2, 2, 0], (500, 3))
+        structures = rng.uniform([-2, -2, .15], [2, 2, 2.9], (1200, 3))
+        model = np.vstack((floor, structures))
+        yaw = np.radians(-57)
+        c, s = np.cos(yaw), np.sin(yaw)
+        rotation = np.array([[c, 0, s], [s, 0, -c], [0, 1, 0]])
+        scan = (model-[.6, -.4, .4]) @ rotation
+        result = solve(model, cKDTree(model), scan, np.array([0., 9.81, 0.]))
+        np.testing.assert_allclose(result["xy"], [.6, -.4], atol=.005)
+        self.assertAlmostEqual(result["yaw"], yaw, places=3)
+
+    def test_reject_floor_only_and_ambiguous_geometry(self):
+        with self.assertRaises(ValueError):
+            level_scan(np.zeros((10, 3)), np.array([0., 9.8, 0.]))
+        line = np.column_stack((np.linspace(-1, 1, 100), np.zeros(100), np.ones(100)))
+        with self.assertRaises(ValueError):
+            hypotheses(line, line)
+
+
+class SurveyTests(unittest.TestCase):
+    def setUp(self):
+        self.rotation = np.array([[0, 0, 1], [1, 0, 0], [0, 1, 0]])
+        self.translation = np.array([.2, -.03, .08])
+        x = np.random.default_rng(24).uniform(-1., 1., (10, 3))
+        y = x @ self.rotation.T + self.translation
+        pairs = [dict(id=i, lidar=a.tolist(), base=b.tolist()) for i,(a,b) in enumerate(zip(x,y))]
+        self.data = dict(parent="base_link", child="hesai_lidar", units="m", fit=pairs[:6], holdout=pairs[6:])
+
+    def test_sensor_to_base_direction(self):
+        result = calibrate(self.data, .001)
+        m = np.array(result["base_T_lidar"])
+        np.testing.assert_allclose(m[:3, :3], self.rotation, atol=1e-10)
+        np.testing.assert_allclose(m[:3, 3], self.translation, atol=1e-10)
+        self.assertLess(result["holdout"]["max_m"], 1e-10)
+
+    def test_reject_wrong_scale_or_frame(self):
+        for key, value in (("parent","map"),("units","mm"),("child","base_link")):
+            with self.assertRaises(ValueError):
+                calibrate({**self.data, key:value}, .01)
+
+    def test_reject_reused_targets(self):
+        self.data["holdout"][0] = dict(self.data["fit"][0], id=40)
+        with self.assertRaises(ValueError):
+            calibrate(self.data, .01)
+
+    def test_bad_holdout(self):
+        self.data["holdout"][0]["base"][0] += .05
+        with self.assertRaises(ValueError):
+            calibrate(self.data, .01)
+
+    def test_collinear(self):
+        for i, row in enumerate(self.data["fit"]):
+            row["lidar"] = [i, 0, 0]
+        with self.assertRaises(ValueError):
+            calibrate(self.data, .01)

@@ -17,12 +17,13 @@ import SceneChoice from '../components/SceneChoice.vue'
 import MotionPad from '../components/MotionPad.vue'
 import {computed, inject, ref, shallowReactive, watch, watchEffect, onMounted, onBeforeUnmount, useTemplateRef} from 'vue'
 import {useRoute} from 'vue-router'
-import {sample,posture} from '../renderers/gait.js'
+import {useNavigationTelemetry,formatReading as n} from '../composables/useNavigationTelemetry.js'
+import {sample} from '../renderers/gait.js'
 import {useTeleop} from '../composables/useTeleop.js'
 import {manualSurvey,settled,useSimulationControl,useSimulationModes} from '../composables/useSimulationControl.js'
 import {useSticks} from '../composables/useSticks.js'
 import {chart} from '../renderers/map.js'
-import {arena,laserHit,sceneCatalog,sceneFor,sceneTargets} from '../services/scenes.js'
+import {arena,sceneCatalog,sceneFor,sceneTargets} from '../services/scenes.js'
 
 const {standalone=false}=defineProps({standalone:Boolean})
 const route=standalone?null:useRoute()
@@ -51,7 +52,6 @@ function panels(ui,signal){
     if(e.key==='Escape')ui.feedback=ui.layers=false
   },{signal})
 }
-const n=(v,k=2)=>Number.isFinite(v)?(Math.abs(v)<.5*10**-k?0:v).toFixed(k):'—'
 const deg=h=>Math.round(Math.atan2(Math.sin(h),Math.cos(h))*180/Math.PI)
 const phases={unmapped:'无图待命',manual:'遥操作',offline:'待启动',boot:'启动中',mapping:'建图中',localizing:'定位中',ready:'待命',planning:'规划中',
   preview:'已规划',starting:'启动跟踪',running:'导航中',braking:'制动中',arrived:'已到达',blocked:'未通过',
@@ -136,7 +136,6 @@ const locations=computed(()=>{
   return {id:search.id,poses:[s.pose,r.alternatePose],scores:[search.recovered??search.best,search.alternative]}
 })
 watch(()=>locations.value?.id,()=>{options.showLocations=false})
-function heading(yaw){return Math.round(Math.atan2(Math.sin(yaw),Math.cos(yaw))*180/Math.PI)}
 const searchMargin=computed(()=>{
   const search=live.value.registration?.search
   if(!live.value.localized||search?.alternative==null||search.recovered!=null)return null
@@ -861,8 +860,6 @@ onBeforeUnmount(()=>{
 })
 
 const space=computed(()=>ui.space&&!!ui.world)
-const metrics=computed(()=>readings(current.value))
-const feedback=computed(()=>joints(current.value))
 const permission=computed(()=>{
   if(session.failed)return '反馈中断'
   if(playback.replaying)return '只读回放'
@@ -877,51 +874,7 @@ const archive=computed(()=>{
   const last=recorder.value?.summary
   return last&&playback.clip.length&&last.scene===live.value.scene&&last.version===live.value.sceneVersion?last:null
 })
-const surveyDuration=ref(null)
-let surveyStart=0
-watch(live,(s,last)=>{
-  if(s.scene!==last.scene||s.run!==last.run)surveyDuration.value=null
-  if(s.phase==='mapping'&&Number.isFinite(s.t)){
-    if(last.phase!=='mapping')surveyStart=s.t
-    surveyDuration.value=s.t-surveyStart
-  }
-})
-const survey=computed(()=>{
-  const {map,scan,maps,registrations,travel,elapsed,phase}=current.value
-  const ranges=scan?.filter(laserHit)||[]
-  const mapping=phase==='mapping'
-  const recording=archive.value
-  const duration=playback.replaying?elapsed:recorder.value?.active?recording?.duration:surveyDuration.value??recording?.duration
-  return [
-    [playback.replaying?'回放时长':mapping&&!recorder.value?.active?'建图时长':'采集时长',
-      Number.isFinite(duration)?n(duration,1)+' s':'—'],
-    ['激光回波',scan?.length?ranges.length+' / '+scan.length:'—'],
-    ['最近距离',ranges.length?n(Math.min(...ranges))+' m':'—'],
-    ['行程',Number.isFinite(travel)?n(travel)+' m':'—'],
-    ['占据栅格',map?map.w+' × '+map.h:'—'],
-    mapping?['地图更新',maps!=null?maps+' 次':'—']:
-      ['点云配准',registrations!=null?registrations+' 次':'—']
-  ]
-})
-function readings(s){
-  return [
-    ['speed','线速度 · m/s',n(s.speed)],['spin','角速度 · rad/s',n(s.yaw_rate)],
-    ['travel','行程 · m',n(s.travel)],['registrations','点云配准 · 次',s.registrations??'—'],
-    ['contacts','碰撞接触',s.contacts??'—'],['clock','仿真时间 · s',n(s.t,1)]
-  ]
-}
-
-function joints(s){
-  if(!s.motion)return {sensor:'',legs:{}}
-  const {joints,height}=posture(s)
-  const ranges=s.scan?.filter(laserHit)||[]
-  const distance=ranges.length?n(Math.min(...ranges)):'—'
-  const legs={}
-  for(const [i,leg] of ['右前','左前','右后','左后'].entries()){
-    legs[leg]=joints.slice(i*3,i*3+3).map(v=>n(v*180/Math.PI,1)+'°').join(' / ')
-  }
-  return {legs,sensor:'髋 / 大腿 / 小腿　腿部高度 '+n(height*100,1)+' cm　最近激光 '+distance+' m'}
-}
+const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,recorder,archive})
 </script>
 
 <template>
@@ -1171,7 +1124,7 @@ function joints(s){
               <small>二维图中箭头表示朝向。分数来自最近一次全图搜索。</small>
               <div v-for="(p,i) in locations.poses" :key="i">
                 <strong :class="i?'alternate':'primaryPose'">{{i?'B 备选':'A 当前'}}</strong>
-                <span>{{n(p[0])}}, {{n(p[1])}} m · {{heading(p[2])}}°</span>
+                <span>{{n(p[0])}}, {{n(p[1])}} m · {{deg(p[2])}}°</span>
                 <span>{{n(100*locations.scores[i])}} 分</span>
               </div>
               <button :disabled="!canLocate" @click="act(()=>send('relocalize',{candidate:locations.id}))">按 B 重新定位</button>

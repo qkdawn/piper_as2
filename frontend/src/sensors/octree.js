@@ -1,6 +1,6 @@
 // Reader for the uncoloured voxel I-frames produced by PCL OctreePointCloudCompression.
 // The string bridge carries the native PCL stream, including its static range model.
-export function octreePoints(bytes){
+export function octreeFrame(bytes){
   const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength)
   const u32=i=>view.getUint32(i,true), f64=i=>view.getFloat64(i,true)
   const count=Number(view.getBigUint64(27,true)),branches=Number(view.getBigUint64(100,true))
@@ -58,5 +58,5 @@ export function octreePoints(bytes){
     }
   }
   visit(0,0,0,depth)
-  return pos===bytes.length&&nodes===branches&&j===xyz.length&&xyz.every(Number.isFinite)?xyz:null
+  return pos===bytes.length&&nodes===branches&&j===xyz.length&&xyz.every(Number.isFinite)?{xyz,step}:null
 }

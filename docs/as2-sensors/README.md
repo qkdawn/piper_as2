@@ -2,12 +2,12 @@
 
 日常使用从[工作台](http://127.0.0.1:8765/sensors/)进入。主站负责浏览器 WebRTC 会话，独立的 Python 3.10 服务负责 DDS、数据管理和回放。启动工作台不会自动连接设备。
 
-- [选型、通信边界与后续坐标系](architecture.md)
-- [Orin 机载部署、录包、FAST-LIO 回放和内存实测](onboard.md)
-- [测试口径、性能对照和故障记录](results.md)
-- [运动反馈中断实测与 DDS 控制链路设计](control-links.md)
-- [125 个 ROS 图名称和 DDS 发布者清单](topics.csv)
-- [逐项测试与证据索引](evidence.json)
+- [JT128 广播、光心和坐标约定](jt128-udp.md)
+- [Orin 机载部署与录包](onboard.md)
+
+## 通信边界
+
+工作台把设备连接、只读传感器订阅和运动控制分开管理。保留原始消息时间戳、坐标系、话题、类型和录包来源。转发或回放时隔离设备域，避免把测试消息发布到真机。诊断丢帧时分别核对源时间、接收间隔和队列积压。发现设备话题不能证明控制链路已通过验收。
 
 ## 采集来源
 
@@ -22,7 +22,7 @@
 
 ## Windows
 
-按[安装说明](../../readme.md)准备环境。日常启动使用 `.\script\start-as2.ps1`。如需单独检查数据服务，可在主站停止后执行以下命令。
+按[安装说明](../../README.md)准备环境。日常启动使用 `.\script\start-as2.ps1`。如需单独检查数据服务，可在主站停止后执行以下命令。
 
 ```powershell
 Set-Location D:\EmbodiedAI\piper_as2
@@ -58,7 +58,7 @@ if ($bag) { .\.venv-dds310\Scripts\python.exe script/check-as2-bag.py $bag.FullN
 
 ### AS2 姿态数字孪生
 
-右侧三维视图使用 [Unitree 官方 AS2 描述文件](https://github.com/unitreerobotics/unitree_ros/tree/42af0795621533717003885bdcbe1c88266a1ce4/robots/as2_description)。项目内的 `web/sensors/ui/as2/` 包含索引化网格、关节树和原始 BSD 3-Clause 许可证。原模型以米为单位，网页为区分连杆使用分色材质。可用 `.venv-dds310/Scripts/python.exe script/build-as2-twin.py` 重建，用 Node 24 执行 `node --test tests/as2-twin.test.mjs` 检查装配与取景。
+右侧三维视图使用 [Unitree 官方 AS2 描述文件](https://github.com/unitreerobotics/unitree_ros/tree/42af0795621533717003885bdcbe1c88266a1ce4/robots/as2_description)。项目内的 `web/sensors/ui/as2/` 包含索引化网格、关节树和原始 BSD 3-Clause 许可证。原模型以米为单位，网页为区分连杆使用分色材质。可用 `.venv-dds310/Scripts/python.exe script/build-as2-twin.py` 重建。
 
 模型按同版本 MJCF 的 jointpos 顺序将 LowState 前 12 路 motor_state.q 映射到右前、左前、右后、左后，每腿依次为髋、大腿、小腿。角度以弧度表示。优先用 LowState 自带的 wxyz 四元数，缺失时使用有效的 SportModeState 姿态。实时页面沿用约 350 ms 的查询周期。缺少完整有效角度时隐藏腿部，缺少有效姿态时提示朝向未知，两者都不可用时隐藏模型。显示用地面以最低足端估算，模型以机身为中心，不表示全局位置、实际地形或接触力。
 

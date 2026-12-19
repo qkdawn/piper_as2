@@ -1,4 +1,6 @@
+import {sceneResources} from './resources.js'
 import * as T from 'three'
+import {voxelLayer} from './voxelLayer.js'
 import {previewLayout,exteriorView,interiorView,eyeBlocked} from './previewView.js'
 
 export function dragView(surface, move, zoom, hover) {
@@ -48,16 +50,7 @@ export function stage(dom, {fov=48, near=.02, far=240, pixels=1.7, bg}){
   function dispose(){
     observer?.disconnect()
     cancelAnimationFrame(frame)
-    const resources=new Set()
-    scene.traverse(node=>{
-      if(node.geometry)resources.add(node.geometry)
-      for(const material of [node.material].flat()){
-        if(!material)continue
-        resources.add(material)
-        for(const value of Object.values(material))if(value?.isTexture)resources.add(value)
-      }
-    })
-    for(const resource of resources)resource.dispose()
+    for(const resource of sceneResources(scene))resource.dispose()
     renderer.dispose()
     renderer.forceContextLoss()
     canvas.remove()
@@ -148,8 +141,25 @@ export function pointLayer(scene,size,heightColor){
   }
 }
 
+// Only a PCL preview has a measured cell size. Keep legacy XYZ and saved
+// clouds as points, even when switching formats in an existing view.
+export function mapLayer({scene,renderer},size,heightColor){
+  const points=pointLayer(scene,size,heightColor),cells=voxelLayer(scene)
+  return {
+    paint(xyz,step=0){
+      cells.paint(xyz,step)
+      points(step>0?null:xyz)
+    },
+    cut(z){
+      renderer.clippingPlanes=z==null?[]:[new T.Plane(new T.Vector3(0,0,-1),z)]
+      cells.cut(z)
+    }
+  }
+}
+
 export function lidar(host,{cumulative=false,capture}={}){
-  const {dom,scene,camera,renderer,draw,onResize,dispose}=stage(host,{bg:0x101d2f})
+  const world=stage(host,{bg:0x101d2f})
+  const {dom,scene,camera,draw,onResize,dispose}=world
   const grid=groundGrid(scene,24,24,0x446281,0x233950,-.31)
   const axes=new T.AxesHelper(.45)
   scene.add(axes)
@@ -168,7 +178,8 @@ export function lidar(host,{cumulative=false,capture}={}){
     }
     return c.setHSL(.63-.6*T.MathUtils.clamp((z+.45)/2.1,0,1),.94,.55)
   }
-  const points=pointLayer(scene,cumulative?1.45:2.2,tint)
+  const map=cumulative?mapLayer(world,1.7,tint):null
+  const points=cumulative?null:pointLayer(scene,2.2,tint)
   const focus=new T.Vector3()
   const bounds=cumulative?new T.Box3():null
   let autoFit=cumulative,inside=false,layout,cutMode='auto'
@@ -218,9 +229,6 @@ export function lidar(host,{cumulative=false,capture}={}){
     draw(null,lens)
     capture?.project(lens,dom.clientWidth,dom.clientHeight)
   }
-  function clip(z){
-    renderer.clippingPlanes=z==null?[]:[new T.Plane(new T.Vector3(0,0,-1),z)]
-  }
   function cutZ(){return cutMode==='auto'?layout?.cut??null:cutMode}
   function frame(){
     if(!autoFit||!layout)return view()
@@ -238,7 +246,7 @@ export function lidar(host,{cumulative=false,capture}={}){
     inside=false
     autoFit=true
     cutMode='auto'
-    clip(cutZ())
+    map.cut(cutZ())
     frame()
   }
   function enter(){
@@ -247,14 +255,14 @@ export function lidar(host,{cumulative=false,capture}={}){
     inside=true
     autoFit=false
     cutMode=null
-    clip(null)
+    map.cut(null)
     focus.fromArray(pose.position)
     controls.reset([pose.heading,-.18,4.8])
     return true
   }
   dom.oncontextmenu=e=>e.preventDefault()
   onResize(frame)
-  points(null)
+  points?.(null)
   view()
   const viewer={zoom(factor){autoFit=false;controls.zoom(factor)},reset,dispose}
   if(cumulative)return {
@@ -262,14 +270,14 @@ export function lidar(host,{cumulative=false,capture}={}){
     get interior(){return inside},
     get cutZ(){return cutZ()},
     get autoCut(){return layout?.cut??null},
-    cut(z){cutMode=z;clip(cutZ());frame()},
+    cut(z){cutMode=z;map.cut(cutZ());frame()},
     paint({xyz,step=0,cameraInit}){
       layout=previewLayout(xyz,step,cameraInit)
-      points(layout.xyz)
+      map.paint(layout.xyz,step)
       bounds.setFromArray(layout.xyz).expandByScalar(step/2)
       grid.position.z=layout.lo[2]-.02
       if(typeof cutMode==='number'&&(cutMode<=bounds.min.z||cutMode>=bounds.max.z))cutMode='auto'
-      clip(cutZ())
+      map.cut(cutZ())
       if(inside&&(!layout.cameraInit||eyeBlocked(layout,focus.toArray()))){
         if(!enter())reset()
         return

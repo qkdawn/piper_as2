@@ -1,4 +1,4 @@
-"""Install native PCL for local mapping after setup-dds.py. No system packages are changed."""
+"""Install native PCL for local mapping after DDS setup. No system packages are changed."""
 import asyncio
 import os
 import subprocess
@@ -11,7 +11,7 @@ cache = base / ".cache"
 windows = os.name == "nt"
 python = base / ".venv-dds310" / ("Scripts/python.exe" if windows else "bin/python")
 if not python.exists():
-    raise SystemExit("Run python script/setup-dds.py first")
+    raise SystemExit("Run python script/setup_as2.py dds first")
 if sys.argv[1:] != ["--build"]:
     os.environ["UV_CACHE_DIR"] = str(cache / "uv-sensors")
     deps = ["pybind11==3.1.0", "setuptools==84.2.1"]

@@ -366,7 +366,7 @@ def main():
     if modes["AS2_SIM_BASE"] == "unitree":
         from as2_localization.unitree_arena import DEPS
         for path in (DEPS/"unitree-as2", DEPS/"revisions.txt", ROOT/"ros2_ws/build-unitree.sh",
-                     ROOT/"ros2_ws/unitree_bench.cpp", ROOT/"script/experiments/as2_walk.py"):
+                     ROOT/"ros2_ws/unitree_bench.cpp", ROOT/"ros2_ws/src/as2_localization/as2_localization/as2_walk.py"):
             sources[path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
     if modes["AS2_SAM_SURVEY"] == "1":
         from as2_localization.sam_survey import ROOT as sam

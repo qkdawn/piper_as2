@@ -1,4 +1,6 @@
 """Release identity and packaging tests. SSH commands are never called."""
+import copy
+from onboard import nav_launch
 import hashlib
 import importlib.util
 import json
@@ -17,7 +19,7 @@ class ReleaseTests(unittest.TestCase):
     def test_prepare_is_reproducible_detects_tamper_and_keeps_source_exact(self):
         with TemporaryDirectory() as folder:
             root=Path(folder);source=root/'baseline.py';source.write_bytes(b'# exact\r\n')
-            names=m.DEFAULT_FILES+['lio_registration.py','recorded_obstacles.py','as2.py']
+            names=m.DEFAULT_FILES+m.BASELINE_FILES
             files={name:source for name in names}
             with patch.object(m,'sources',return_value=files):
                 release=m.prepare(root/'out')
@@ -69,6 +71,80 @@ class ReleaseTests(unittest.TestCase):
                 self.assertEqual(os.readlink(platform/'navigation-current'),previous.name)
                 self.assertEqual(unit.read_text(),'actual edited installed unit')
                 self.assertFalse(unit.is_symlink())
+
+
+class LaunchTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
+        self.root=Path(self.tmp.name)
+        self.source=self.root/'frozen.yaml'
+        self.config={name:{'ros__parameters':dict(use_sim_time=True)} for _,name in nav_launch.NODES}
+        self.config.update(global_costmap=dict(global_costmap={'ros__parameters':dict(use_sim_time=True,footprint='[[.6,.4],[-.6,.4],[-.6,-.4],[.6,-.4]]',observation_sources='scan')}),local_costmap=dict(local_costmap={'ros__parameters':dict(use_sim_time=True)}))
+        self.config['controller_server']['ros__parameters']['FollowPath']=dict(plugin='nav2_mppi_controller::MPPIController',motion_model='Omni',cost_weight=3.81)
+        self.config['amcl']={'ros__parameters':{'min_particles':100}}
+        self.config['route_server']={'ros__parameters':{'graph_filepath':'old'}}
+    def save(self):
+        import yaml
+        self.source.write_text(yaml.safe_dump(self.config),encoding='utf8')
+        Path(str(self.source)+'.sha256').write_text(hashlib.sha256(self.source.read_bytes()).hexdigest()+'  frozen.yaml')
+    def test_frozen_navigation_inputs_match_provenance(self):
+        root=Path(nav_launch.__file__).parent
+        manifest=json.loads((root/'configuration.json').read_bytes())
+        nav_launch.verified_parameters(root/'navigation.yaml')
+        for path in (root/'navigation.yaml', root/'fastlio.yaml', m.BASELINE/'scan_projection.py'):
+            self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), manifest[path.stem+'_sha256'])
+
+    def test_digest_is_mandatory_and_mismatch_rejected(self):
+        self.save();self.assertEqual(nav_launch.verified_parameters(self.source),self.config)
+        self.source.write_text('changed')
+        with self.assertRaisesRegex(ValueError,'摘要'):nav_launch.verified_parameters(self.source)
+        Path(str(self.source)+'.sha256').unlink()
+        with self.assertRaises(FileNotFoundError):nav_launch.verified_parameters(self.source)
+    def test_only_paths_clock_and_owned_lifecycles_change(self):
+        frozen=copy.deepcopy(self.config)
+        result=nav_launch.normalize(self.config,self.root,self.source,[])
+        self.assertEqual(self.config,frozen)
+        self.assertNotIn('amcl',result);self.assertNotIn('route_server',result)
+        self.assertEqual(result['controller_server']['ros__parameters']['FollowPath'],frozen['controller_server']['ros__parameters']['FollowPath'])
+        self.assertEqual(result['global_costmap']['global_costmap']['ros__parameters']['footprint'],frozen['global_costmap']['global_costmap']['ros__parameters']['footprint'])
+        self.assertFalse(result['global_costmap']['global_costmap']['ros__parameters']['use_sim_time'])
+        self.assertEqual(result['map_server']['ros__parameters']['yaml_filename'],str(self.root/'map.yaml'))
+        self.assertEqual(result['lifecycle_manager']['ros__parameters']['node_names'],nav_launch.MANAGED)
+    def test_missing_nodes_and_invalid_behavior_tree_fail_before_launch(self):
+        del self.config['controller_server'];self.save()
+        with self.assertRaisesRegex(ValueError,'controller_server'):nav_launch.verified_parameters(self.source)
+        self.config['bt_navigator']['ros__parameters']['default_nav_to_pose_bt_xml']='/old/share/nav2_bt_navigator/behavior_trees/custom.xml'
+        with self.assertRaisesRegex(ValueError,'custom.xml'):nav_launch.normalize(self.config,self.root,self.source,[])
+    def test_lattice_relocation_requires_exact_recorded_source_hash(self):
+        rel=Path('share/nav2_smac_planner/lattice_primitives/omni.json')
+        lattice=self.root/'ros'/rel;lattice.parent.mkdir(parents=True);lattice.write_bytes(b'original primitives')
+        self.config['planner_server']['ros__parameters']['lattice_filepath']='/old/.local/share/as2/ros/'+rel.as_posix()
+        (self.root/'configuration.json').write_text(json.dumps(dict(lattice_sha256=hashlib.sha256(lattice.read_bytes()).hexdigest())))
+        result=nav_launch.normalize(self.config,self.root,self.source,[self.root/'ros'])
+        self.assertEqual(result['planner_server']['ros__parameters']['lattice_filepath'],str(lattice.resolve()))
+        lattice.write_bytes(b'changed primitives')
+        with self.assertRaisesRegex(ValueError,'冻结配置'):nav_launch.normalize(self.config,self.root,self.source,[self.root/'ros'])
+
+    def test_as2_trees_have_distinct_entry_points_and_goal_policies(self):
+        from xml.etree import ElementTree
+        ids = {'NavigateToPoseWReplanningAndRecovery'}
+        for name, planner, checker in [('navigate.xml', 'GridBased', 'goal_checker'),
+                                       ('navigate-free.xml', 'FreeHeading', 'position_checker')]:
+            root = ElementTree.parse(Path(nav_launch.__file__).parent/name).getroot()
+            entry = root.get('main_tree_to_execute')
+            self.assertTrue(entry)
+            self.assertNotIn(entry, ids)
+            ids.add(entry)
+            self.assertEqual([bt.get('ID') for bt in root.findall('BehaviorTree')], [entry])
+            self.assertEqual(root.find('.//PlannerSelector').get('default_planner'), planner)
+            self.assertEqual(root.find('.//FollowPath').get('goal_checker_id'), checker)
+
+    def test_behavior_tree_resolves_to_installed_native_prefix(self):
+        rel=Path('share/nav2_bt_navigator/behavior_trees/navigate.xml')
+        tree=self.root/'ros'/rel;tree.parent.mkdir(parents=True);tree.write_text('<root/>')
+        self.config['bt_navigator']['ros__parameters']['default_nav_to_pose_bt_xml']='/old/.local/share/as2/ros/'+rel.as_posix()
+        result=nav_launch.normalize(self.config,self.root,self.source,[self.root/'ros'])
+        self.assertEqual(result['bt_navigator']['ros__parameters']['default_nav_to_pose_bt_xml'],str(tree.resolve()))
 
 
 if __name__=='__main__':unittest.main()

@@ -203,6 +203,19 @@ class Navigator:
                     yield result.path, [list(p) for p in xy]
             start = point
 
+    def reference(self):
+        node = self.node
+        result = yield from compute(self.route, ComputeRoute.Goal(
+            start=pose(node.position()), goal=pose(node.goal), use_start=True, use_poses=True),
+            "路网不连通，请检查引导路线")
+        node.route_ids = [p.nodeid for p in result.route.nodes]
+        xy = [[p.pose.position.x, p.pose.position.y] for p in result.path.poses]
+        if not xy or result.path.header.frame_id != "map":
+            raise ValueError("没有有效的地图参考路径")
+        if xy[-1] != list(node.goal[:2]):
+            xy.append(list(node.goal[:2]))
+        yield result.path, xy
+
     def preview(self):
         node = self.node
         yield from self.resolve_headings()

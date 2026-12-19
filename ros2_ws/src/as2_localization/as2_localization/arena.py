@@ -3,7 +3,7 @@ from math import atan2, cos, sin, pi, hypot
 import mujoco as mj
 import numpy as np
 
-from .arena_scene import STEP, WALLS, boxes, scene
+from .arena_scene import STEP, WALLS as WALLS, boxes as boxes, scene
 from .as2 import CRUISE, TURN
 
 SURVEY = [(0., -2.), (5., -2.), (5., 2.), (0., 2.), (0., 0.)]

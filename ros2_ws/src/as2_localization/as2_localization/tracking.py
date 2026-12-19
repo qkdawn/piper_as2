@@ -38,6 +38,9 @@ def configure(programs, params, *, diagnostics=None):
                  plugins=["obstacle_layer", "inflation_layer"], **deepcopy(common))
     params["local_costmap"] = {"local_costmap":{"ros__parameters":local}}
     configure_lyrical(programs, params)
+    from .envelope import polygon_sim, configure_polygon
+    if polygon_sim():
+        configure_polygon(params)
     if diagnostics is not None:
         diagnostics.update(parameter_summary(params))
 

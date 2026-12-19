@@ -5,8 +5,7 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from contextlib import suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
-from itertools import product
-from math import isfinite, sqrt
+from math import isfinite
 import secrets
 from threading import Lock, Thread, current_thread
 from time import monotonic
@@ -15,7 +14,7 @@ from unitree_webrtc_sdk.core.channel import ChannelSubscriber
 from unitree_webrtc_sdk.as2.sport.sport_state import fsm_name
 from unitree_webrtc_sdk.rpc.internal import RPC_ERR_CLIENT_API_TIMEOUT, RPC_ERR_SERVER_API_NOT_IMPL
 
-from as2_control import (ACTIONS, JOGS, MOVE_DEFAULTS, MOVE_LIMITS, POSE_PROFILES, POSE_MODES,
+from as2_control import (live_actions, live_jogs, MOVE_DEFAULTS, MOVE_LIMITS, POSE_PROFILES, POSE_MODES,
                          WALKING, Control, ControlError, Jog)
 from as2_motion import SitStability, attitude_degrees, empty_sensor_frame, service_summary
 from as2_feedback import FeedbackTiming
@@ -51,46 +50,17 @@ WIRELESS_MODES = WALKING | POSE_MODES
 WIRELESS_TIMEOUT = .22
 
 
-def _live_jogs():
-    # Accept only named axes. Keep diagonal translation within the same speed
-    # envelope as a single key, independently of the requested yaw rate.
-    jogs = {}
-    for x, y, turn in product(("", "forward", "back"), ("", "left", "right"),
-                              ("", "turn-left", "turn-right")):
-        if not (x or y or turn):
-            continue
-        scale = sqrt(0.5) if x and y else 1.0
-        name = "+".join(filter(None, (x, y, turn)))
-        jogs[name] = (JOGS[x][0] * scale if x else 0.0,
-                      JOGS[y][1] * scale if y else 0.0,
-                      JOGS[turn][2] if turn else 0.0)
-    return jogs
-
-
-def _live_attitudes():
-    # Compose fixed presets only. Zero angles keep Euler mode, unlike BalanceStand.
-    actions = {}
-    for pitch, yaw in product(("", "pitch-up", "pitch-down"), ("", "yaw-left", "yaw-right")):
-        name = "+".join(filter(None, (pitch, yaw))) or "euler-neutral"
-        angles = (0.0, ACTIONS[pitch].args[1] if pitch else 0.0, ACTIONS[yaw].args[2] if yaw else 0.0)
-        actions[name] = replace(ACTIONS["pitch-up"], args=angles)
-    return actions
-
-
 class LiveControl(Control):
     """Only fresh, valid motion frames can authorize an action or another Move."""
 
     stop_ack_timeout = 1.0  # WebRTC reply budget in seconds, not a delay before sending.
     move_interval = 0.05  # 20 Hz target, with margin above the SDK's 10 Hz minimum.
     idle_read_confirms_stop = False  # A cached frame cannot acknowledge an in-flight StopMove.
-    jogs = _live_jogs()
+    jogs = live_jogs()
     # Older clients can still complete a jog without sending a speed vector.
     legacy_profiles = {"fine": MOVE_DEFAULTS, "normal": (.30, .16, .55), "brisk": MOVE_LIMITS}
 
-    # The streaming topic has no speed_level field. Report acceptance only.
-    actions = {k: replace(a, target=None) if a.method == "SpeedLevel" else a
-               for k, a in ACTIONS.items() if a.method not in ("BodyPosition", "Euler")}
-    actions.update(_live_attitudes())
+    actions = live_actions()
 
     def __init__(self, conn, sport):
         self.conn = conn

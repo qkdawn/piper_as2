@@ -11,6 +11,9 @@ offlineBrowser({
   await p.route(base+'/patrols',route=>route.request().method()==='GET'?route.fallback():
     route.fulfill({json:{id:'test'}}))
   await p.route('**/live/status',route=>route.fulfill({json:{connected:false}}))
+  await p.route('**/api/storage/scan/local', route => route.fulfill({
+    json: {free: 500, total: 1000, rows: [], details: {}, groups: {}}
+  }))
   let task={phase:'idle'}
   await p.route('**/slam',route=>route.fulfill({json:task}))
   if(prefix)await testMappingChannel(p,base)

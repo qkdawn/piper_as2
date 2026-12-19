@@ -3,7 +3,7 @@ import NavigationMap, {navigable} from '../components/NavigationMap.vue'
 import {computed,inject,shallowReactive,shallowRef,toRefs,onMounted,onBeforeUnmount,ref,watch,defineAsyncComponent,useTemplateRef} from 'vue'
 import {useRouter} from 'vue-router'
 import {SvgIcon,sensorRequest,mapMode} from '../workspace.js'
-import {positions,previewPoints} from './pcd.js'
+import {positions,previewFrame} from './pcd.js'
 import {renderer} from '../renderers/mapRenderer.js'
 import MapSave from '../components/MapSave.vue'
 import CaptureStage from './CaptureStage.vue'
@@ -64,6 +64,7 @@ const canStart=computed(()=>!ui.busy&&!locked.value&&(ui.mode==='onboard'?real.v
   ui.mode==='offline'&&!!dataset.value&&!dataset.value.mappingReason))
 const fixed=computed(()=>running.value&&ui.mode==='onboard'&&['capture','sync'].includes(ui.job.stage))
 const incoming=computed(()=>running.value&&!ui.job.frames&&ui.job.preview)
+const previewStats=ref(null)
 const planReason=computed(()=>{
   const map=data.value,grid=ui.grid
   if(map?.planReason||map?.planIssue)return map.planReason||map.planIssue
@@ -103,7 +104,7 @@ const message=computed(()=>{
 })
 const stats=computed(()=>{
   const d=data.value,{grid}=ui,rows=[]
-  if(incoming.value)rows.push(['scan','预览点数',fmt(incoming.value.length/16)])
+  if(incoming.value&&previewStats.value)rows.push(previewStats.value)
   if(d?.timing?.cloud&&d.timing.imu){
     rows.push(['clock','点云最大间隔',d.timing.cloud.max_ms+' ms'],['clock','IMU 最大间隔',d.timing.imu.max_ms+' ms'],
       ['pulse','点云新增滞后',d.timing.cloud.lag_ms+' ms'])
@@ -142,15 +143,17 @@ async function preview(){
     const key='preview/'+ui.job.id
     if(activeKey!==key){
       registered.value=null
-      activeKey=key;loaded='';ui.grid=null;ui.hasCloud=false;ui.pending=null
+      activeKey=key;loaded='';ui.grid=null;ui.hasCloud=false;ui.pending=null;previewStats.value=null
       view.setGrid(null)
       ui.dim=3
       view.dimension(3)
     }
     if(loaded!==incoming.value){
-      const xyz=previewPoints(incoming.value)
-      if(xyz){
-        registered.value={xyz,cameraInit:incoming.value.startsWith('pcl:')}
+      const frame=previewFrame(incoming.value)
+      if(frame){
+        const {xyz,step}=frame,count=fmt(xyz.length/3)
+        registered.value=frame
+        previewStats.value=step?['scan','预览体素',count+' 格 · '+Math.round(step*100)+' cm / 格']:['scan','预览点数',count]
         loaded=incoming.value
         ui.hasCloud=true
       }else{registered.value=null;ui.hasCloud=false;loaded=''}

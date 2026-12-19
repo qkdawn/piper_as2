@@ -8,7 +8,7 @@ import {glyph} from './library.js'
 import {channel,readTrace} from './archive.js'
 import RunChart from './RunChart.vue'
 
-const props=defineProps({item:Object,interactive:Boolean,dimension:Number,track:Boolean,measure:Boolean})
+const props=defineProps({item:Object,interactive:Boolean,dimension:Number,track:Boolean,measure:Boolean,base:String})
 const emit=defineEmits(['grid','error'])
 const host=ref(),canvas=ref(),label=ref(''),failed=ref(false)
 const visible=useElementVisibility(host)
@@ -20,7 +20,7 @@ const light=ref(false)
 const attempts=ref(0),loading=ref(false)
 let view,grid,cloudReady=false
 async function read(url,signal,decode=res=>res.json()){
-  const res=await fetch(url,{signal})
+  const res=await fetch(props.base?new URL(url,new URL(props.base,location.href)):url,{signal})
   if(!res.ok||res.status===204)throw Error('预览不可用')
   return decode(res)
 }

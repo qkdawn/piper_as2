@@ -9,7 +9,7 @@ from worker_io import launch, read_lines, send_line, stop_worker, worker_health
 from .assets import CACHE, ROOT
 
 PYTHON = ROOT / ".venv-sim" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-SETUP = "请按 readme.md 准备 .venv-sim 和模型资源"
+SETUP = "请运行 python script/setup_as2.py sim 并按 docs/testing.md 准备模型资源"
 
 
 class Simulation:

@@ -77,7 +77,7 @@ def serve():
     static = StaticTransformBroadcaster(node)
     output = node.create_publisher(Odometry,"/as2_nav/lio_odom",10)
     buffer = Buffer()
-    listener = TransformListener(buffer,node)
+    _listener = TransformListener(buffer,node)
     def receive(msg):
         if msg.header.frame_id.lstrip('/') != 'camera_init' or msg.child_frame_id.lstrip('/') != 'body':
             node.get_logger().error("Unexpected FAST-LIO odometry frames")
@@ -116,7 +116,7 @@ def serve():
         if velocity is not None:
             odom.twist.twist.linear.x,odom.twist.twist.linear.y,odom.twist.twist.angular.z = map(float,velocity)
             output.publish(odom)
-    sub = node.create_subscription(Odometry,"/Odometry",receive,qos_profile_sensor_data)
+    _sub = node.create_subscription(Odometry,"/Odometry",receive,qos_profile_sensor_data)
     try:rclpy.spin(node)
     finally:node.destroy_node();rclpy.shutdown()
 

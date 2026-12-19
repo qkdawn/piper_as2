@@ -4,12 +4,12 @@ from pathlib import Path
 from types import SimpleNamespace
 import sys
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import numpy as np
 
 try:
-    import rclpy
+    import rclpy  # noqa: F401 - verify that the native ROS bindings load
 except ImportError:
     raise unittest.SkipTest("Requires ROS 2 Lyrical")
 
@@ -64,6 +64,7 @@ class RouteStatus(unittest.TestCase):
 class Stations(unittest.TestCase):
     def setUp(self):
         n = self.node = Mission.__new__(Mission)
+        n.scan_reference = False
         n.mapping = n.manual_mapping = n.cancel_sent = False
         n.scan_route = n.explorer = n.done = n.follow = None
         n.phase, n.iteration, n.work = "ready", 0, Path("map")
@@ -96,6 +97,39 @@ class Stations(unittest.TestCase):
         n.done.set_result(SimpleNamespace(status=4 if not code else 6,
                           result=SimpleNamespace(error_code=code, error_msg="test")))
         n.update()
+
+    @patch.dict("os.environ", AS2_UNITREE_WEB="1", AS2_SIM_RETURN_LAST="1")
+    def test_ordinary_return_only_changes_final_xy_review(self):
+        n = self.node
+        n.process(dict(op="go", waypoints=[[1., 0., 0.], [0., 0., 0.]]))
+        self.dispatch()
+        self.arrive([1.04, 0., 0.])
+        self.assertEqual(n.phase, "blocked")
+        for pos, status in (([1., 0., 0.], "planning"), ([.04, 0., .5], "blocked"),
+                            ([.051, 0., 0.], "blocked"), ([.04, 0., 0.], "arrived")):
+            if n.phase == "blocked":
+                n.process(dict(op="resume"))
+            self.dispatch()
+            self.arrive(pos)
+            self.assertEqual(n.phase, status)
+
+    def test_scan_uses_dense_route_and_exact_stop_without_smac(self):
+        from as2_localization.patrol import pose
+        n = self.node
+        n.scan_reference = True
+        n.process(dict(op="patrol", waypoints=[[1., 0., None], [0., 0., 0.]]))
+        result = SimpleNamespace(path=SimpleNamespace(header=SimpleNamespace(frame_id="map"),
+            poses=[pose([x, 0., 0.]) for x in (0., .01, .99)]),
+            route=SimpleNamespace(nodes=[SimpleNamespace(nodeid=12)]))
+        def routed(*args):
+            yield from ()
+            return result
+        with patch("as2_localization.patrol.compute", routed):
+            n.update()
+        self.assertEqual(n.phase, "preview")
+        self.assertEqual(n.route_ids, [12])
+        self.assertEqual([p[0] for p in n.path_xy], [0., .01, .99, 1.])
+        self.assertEqual(n.completed, 0)
 
     def test_mixed_patrol_preserves_original_return_goal(self):
         n = self.node

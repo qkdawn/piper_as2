@@ -24,6 +24,7 @@ async function start() {
       {path:'/', name:'overview', component:() => import('./pages/Overview.vue')},
       {path:'/diagnostics', name:'diagnostics', component:() => import('./pages/Diagnostics.vue')},
       {path:'/real', name:'driving', component:() => import('./pages/Drive.vue')},
+      {path:'/storage', redirect:'/sensors/?replay=latest#onboard'},
       // A bare alias of /simulation makes an exit from /lab to the operator
       // page a duplicate navigation. Canonicalize before installing the controls.
       {path:'/lab',redirect:to=>({name:'navigation',query:to.query,hash:to.hash||'#nav'})},
