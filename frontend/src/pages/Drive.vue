@@ -152,10 +152,11 @@ onBeforeUnmount(() => lifetime.abort())
     </section>
     <div class="drive-pad-title">
       <h2>运动遥控</h2>
-      <button id="stick-toggle" class="icon-btn" type="button" aria-label="虚拟摇杆" title="原生四轴摇杆，速度和模式由设备决定" :aria-pressed="sticks.state.visible" :disabled="sticks.state.blocked" @click="sticks.toggle">
+      <small v-if="data.manualCBF">手动 CBFKit · {{ data.manualCBF }} · 仅方向键</small>
+      <button v-if="!data.manualCBF" id="stick-toggle" class="icon-btn" type="button" aria-label="虚拟摇杆" title="原生四轴摇杆，速度和模式由设备决定" :aria-pressed="sticks.state.visible" :disabled="sticks.state.blocked" @click="sticks.toggle">
         <svg viewBox="0 0 24 24"><path d="M4 16h16l2 5H2zM12 16V9m-4-4a4 4 0 1 0 8 0 4 4 0 1 0-8 0"/></svg>
       </button>
-      <button id="pad-toggle" class="icon-btn" type="button" :aria-label="padLabel" :title="padLabel" :aria-pressed="sticks.state.selected !== null" :disabled="sticks.state.blocked" @click="sticks.togglePad" :hidden="!sticks.state.available">
+      <button v-if="!data.manualCBF" id="pad-toggle" class="icon-btn" type="button" :aria-label="padLabel" :title="padLabel" :aria-pressed="sticks.state.selected !== null" :disabled="sticks.state.blocked" @click="sticks.togglePad" :hidden="!sticks.state.available">
         <svg viewBox="0 0 24 24"><path d="M7 5h10q3 0 4 7l1 5q0 4-4 2l-3-3H9l-3 3q-4 2-4-2l1-5q1-7 4-7zM6 10.5h5M8.5 8v5M15 11h.1M18 9h.1"/></svg>
       </button>
     </div>

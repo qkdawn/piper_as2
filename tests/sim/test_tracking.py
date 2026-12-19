@@ -148,7 +148,7 @@ class Tracking(unittest.TestCase):
                 self.assertEqual(zones["polygons"], ["CheckBase"])
                 self.assertNotIn("FootprintApproach", zones)
                 self.assertEqual(zones["CheckBase"]["action_type"], "stop")
-                self.assertEqual(zones["cmd_vel_in_topic"], "cmd_vel_cbf")
+                self.assertEqual(zones["cmd_vel_in_topic"], "cmd_vel_smoothed")
                 self.assertEqual(zones["cmd_vel_out_topic"], "cmd_vel")
                 for key in ("global_costmap", "local_costmap"):
                     self.assertEqual(trial[key], live[key])

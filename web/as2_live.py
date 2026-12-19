@@ -79,6 +79,7 @@ class LiveControl(Control):
         self._neutral_ticks = 0
         self._next_wireless = 0.
         self._move_loop = conn.loop if isinstance(conn.loop, asyncio.AbstractEventLoop) else None
+        self.manual_cbf = None
         self._pending_move = None
         self._last_move = None
         self._velocity = (0., 0., 0.)
@@ -471,6 +472,10 @@ class LiveControl(Control):
 
     def jog(self, direction, phase, token, profile="fine", *, speeds=None):
         # A token-specific stop must still work while feedback is paused.
+        if phase in ("start", "tap") and self.manual_cbf is not None:
+            if (not self.manual_cbf.solver.done() or self.manual_cbf.solver.exception()
+                    or self.manual_cbf.points() is None):
+                return 409, {"error": self.manual_cbf.status()}
         if phase != "stop" and not self._input_ready():
             return 403, {"error": "移动输入已失效"}
         return super().jog(direction, phase, token, profile, speeds=speeds)
@@ -487,6 +492,8 @@ class LiveControl(Control):
     def wireless(self, permit, token, revision, axes):
         if not any(axes):
             return self._stop(token)
+        if self.manual_cbf is not None:
+            return 409, {"error": "CBF-QP 模式下请使用速度方向键，原生四轴不提供速度单位"}
         received = monotonic()
 
         def accept(generation):
@@ -606,17 +613,22 @@ class LiveControl(Control):
         fraction = elapsed / (.2 * distance)
         return tuple(start + d * fraction for start, d in zip(previous, delta))
 
-    def _dispatch_move(self):
+    def _dispatch_move(self, solved=None):
         # Running on the SDK loop makes its no-reply Move publish inline.
         # Never block that loop behind HTTP or a stop request.
         if self._closed.is_set():
             return
         if not self._motion.acquire(blocking=False):
-            self._move_loop.call_later(.001, self._dispatch_move)
+            self._move_loop.call_later(.001, self._dispatch_move, solved)
             return
         try:
-            jog, queued = self._pending_move
-            self._pending_move = None
+            if solved is None:
+                jog, queued = self._pending_move
+                self._pending_move = None
+            else:
+                jog, queued, revision, future = solved
+                if revision != jog.revision:
+                    return
             if jog is None or self._current is not jog or self._stop_required:
                 return
             with self.guard:
@@ -625,7 +637,27 @@ class LiveControl(Control):
                 if not self._can_walk_locked(state) or not self._valid_input(self.jog_permit) or now >= jog.expires:
                     self._retire_current_locked(now)
                     return
-                args = self._ramp_velocity(jog, now)
+                if solved is None:
+                    args = self._ramp_velocity(jog, now)
+                    if self.manual_cbf is not None:
+                        revision = jog.revision
+                        work = self.manual_cbf.executor.submit(self.manual_cbf.apply, args)
+
+                        def finished(future):
+                            if not self._closed.is_set():
+                                self._move_loop.call_soon_threadsafe(
+                                    self._dispatch_move, (jog, queued, revision, future))
+                        work.add_done_callback(finished)
+                        return
+                else:
+                    # Recheck ownership, expiry and revision after solving. A stop
+                    # retires this jog even when the solver is still running.
+                    if (now - queued > self.move_interval or future.cancelled()
+                            or future.exception() or self.manual_cbf.points() is None):
+                        self._retire_current_locked(now)
+                        self.issue = "CBFKit 扫描或求解不可用，已取消本次按键"
+                        return
+                    args = future.result()
                 try:
                     self._invoke(self.sport, "Move", *args, timeout=.15)
                 except ControlError:
@@ -745,7 +777,7 @@ class LiveControl(Control):
                 seat_only=mine and self.seat_only,
                 stop_pending=self._stop_required, stop_failed=bool(self._stop_attempts),
                 sport_frames=self.sport_count, lowstate=self._low_snapshot(),
-                timing=timing,
+                timing=timing, manualCBF=self.manual_cbf.status() if self.manual_cbf else None,
                 armed=mine and ready, paused=mine and not ready,
                 input_epoch=self.input_epoch if mine else 0,
                 input_reason=self.input_reason if mine else "",
@@ -852,9 +884,12 @@ class LiveControl(Control):
                             for a in self.actions.values())
             if not valid:
                 raise ControlError("当前 WebRTC 状态不允许此动作")
-            if method == "Move" and self._move_loop is not None:
-                self._schedule_move_locked(monotonic())
-                return
+            if method == "Move":
+                if self._move_loop is not None:
+                    self._schedule_move_locked(monotonic())
+                    return
+                if self.manual_cbf is not None:
+                    raise ControlError("CBF-QP 需要实时 WebRTC 通道")
         super()._call(method, *args, timeout=timeout)
 
     def close(self):
@@ -862,6 +897,8 @@ class LiveControl(Control):
             self.owner = None
         with self._motion:
             self._closed.set()
+        if self.manual_cbf is not None:
+            self.manual_cbf.close()
         self._stop_worker.shutdown(wait=True)
         super().close()
         with suppress(Exception):
@@ -903,6 +940,9 @@ class LiveSession(Session):
     def attach(self, conn):
         super().attach(conn)
         self.control = LiveControl(conn, self.sport)
+        if getattr(conn, "manual_cbf", False) is True:
+            from manual_cbf import ManualCBF
+            self.control.manual_cbf = ManualCBF(conn)
         conn.wireless_frame = self.control.wireless_frame
         diagnostic = SportClient(connection=conn)
         diagnostic.Init()

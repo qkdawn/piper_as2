@@ -45,3 +45,7 @@ def local_device():
 def key_for_ip(ip):
     configured, key = local_device()
     return key if configured == ip else ""
+
+
+def manual_cbf_ip():
+    return dotenv_values(ENV_FILE, encoding="utf-8-sig", interpolate=False).get("AS2_MANUAL_CBF_IP")

@@ -115,7 +115,6 @@ def configure_lyrical(programs, params):
         monitor = params["collision_monitor"]["ros__parameters"]
         if unitree_geometry.capsule_enabled():
             monitor["CheckBase"]["points"] = json.dumps(unitree_geometry.standing_box())
-            monitor["cmd_vel_in_topic"] = "cmd_vel_cbf"
         else:
             monitor["polygons"].append("FootprintApproach")
             monitor["FootprintApproach"] = dict(

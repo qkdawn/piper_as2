@@ -94,13 +94,14 @@ class LaunchTests(unittest.TestCase):
         for path in (root/'navigation.yaml', root/'fastlio.yaml', m.BASELINE/'scan_projection.py'):
             self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), manifest[path.stem+'_sha256'])
 
-    def test_onboard_stop_and_approach_share_the_scan_envelope(self):
+    def test_automatic_navigation_uses_mppi_and_checkbase(self):
         config = nav_launch.verified_parameters(Path(nav_launch.__file__).with_name('navigation.yaml'))
+        self.assertEqual(config['controller_server']['ros__parameters']['FollowPath']['plugin'],
+                         'nav2_mppi_controller::MPPIController')
         monitor = config['collision_monitor']['ros__parameters']
-        self.assertEqual(monitor['polygons'], ['CheckBase', 'FootprintApproach'])
-        stop, approach = monitor['CheckBase'], monitor['FootprintApproach']
-        self.assertEqual((stop['action_type'], approach['action_type']), ('stop', 'approach'))
-        self.assertEqual(json.loads(stop['points']), json.loads(approach['points']))
+        self.assertEqual(monitor['polygons'], ['CheckBase'])
+        self.assertNotIn('FootprintApproach', monitor)
+        self.assertEqual(monitor['CheckBase']['action_type'], 'stop')
         self.assertEqual(monitor['observation_sources'], ['scan'])
         self.assertEqual(monitor['cmd_vel_in_topic'], 'cmd_vel_smoothed')
         self.assertEqual(monitor['cmd_vel_out_topic'], 'cmd_vel')

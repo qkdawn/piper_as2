@@ -1,0 +1,17 @@
+[Unit]
+Description=AS2 passive scan and CBF-QP diagnostics
+After=as2-domain-bridge.service
+
+[Service]
+WorkingDirectory=%h/as2_platform/cbf-preview-current
+ExecStart=/bin/bash -ec 'source "$HOME/as2_platform/navigation-current/lyrical-env.sh" && exec python -Bu cbf_preview.py'
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=true
+Environment=ROS_LOG_DIR=/tmp/as2-cbf-preview
+
+[Install]
+WantedBy=default.target

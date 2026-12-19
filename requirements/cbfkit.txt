@@ -1,0 +1,2 @@
+# Optional Windows manual navigation filter (Python 3.12).
+cbfkit @ https://github.com/bardhh/cbfkit/archive/29f887fd2d40ce3ca232e9b77428b7ab613588d8.zip

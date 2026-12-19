@@ -120,6 +120,26 @@ def upload(paths, release):
     return f"sha256sum -c - <<'EOF'\n{checks}EOF"
 
 
+def install_cbf_preview():
+    release = "cbf-preview-" + uuid.uuid4().hex[:12]
+    files = [ROOT/"onboard/cbf_preview.py", ROOT/"onboard/as2-cbf-preview.service",
+             ROOT/"ros2_ws/src/as2_localization/as2_localization/cbf.py"]
+    remote("cd ~/as2_platform && mkdir " + release)
+    checks = upload(files, release)
+    remote(f"""cd ~/as2_platform/{release}
+{checks}
+source "$HOME/as2_platform/navigation-current/lyrical-env.sh"
+python -B -c 'import cbf_preview, sensor_msgs.msg'
+cd ..
+ln -s {release} .{release}-link
+mv -Tf .{release}-link cbf-preview-current
+install -m 644 {release}/as2-cbf-preview.service "$HOME/.config/systemd/user/as2-cbf-preview.service"
+systemctl --user daemon-reload
+systemctl --user enable as2-cbf-preview.service
+systemctl --user restart as2-cbf-preview.service
+systemctl --user is-active as2-cbf-preview.service""")
+
+
 def install_slam():
     release = 'slam-' + uuid.uuid4().hex[:12]
     names = ('env.sh', 'profile_as2.py', 'sensors.yaml', 'replay.py', 'preview.py', 'preview.cpp', 'slam.py',
@@ -211,7 +231,7 @@ mv -T lio ../../ros2_ws/src/fast_lio
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action',choices=['prepare-slam','install-slam','verify-slam','inspect-sensors','install','status','rollback','record','idle','arm','arm-body','arm-paced','arm-paced-body','paced','paced-body','body','pair','imu','cloud','lio-idle','stage-lio','build-lio','logs','replay'])
+    parser.add_argument('action',choices=['prepare-slam','install-cbf-preview','install-slam','verify-slam','inspect-sensors','install','status','rollback','record','idle','arm','arm-body','arm-paced','arm-paced-body','paced','paced-body','body','pair','imu','cloud','lio-idle','stage-lio','build-lio','logs','replay'])
     parser.add_argument('--via-dhcp', action='store_true', help='Prepare via the previous Orin DHCP address')
     parser.add_argument('--bag')
     parser.add_argument('--seconds',type=int,default=30)
@@ -223,6 +243,8 @@ def main():
         parser.error('--via-dhcp only applies to prepare-slam')
     if a.action == 'prepare-slam':
         prepare_slam(a.via_dhcp)
+    elif a.action == 'install-cbf-preview':
+        install_cbf_preview()
     elif a.action == 'install-slam':
         install_slam()
     elif a.action == 'verify-slam':

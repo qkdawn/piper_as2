@@ -588,6 +588,31 @@ class DashboardTest(LoopbackCase):
         self.assertNotIn("forward", state["allowed"])
         self.assertFalse(self.sport.mock_calls)
 
+    def test_cbfkit_move_is_filtered_and_stale_completion_cannot_restart(self):
+        from concurrent.futures import Future
+        self.enable()
+        loop = self.control._move_loop = Mock()
+        gate = self.control.manual_cbf = Mock()
+        gate.status.return_value = "ready"
+        gate.solver.exception.return_value = None
+        for delayed in (False, True):
+            token = f"cbf-{delayed}"
+            future = gate.executor.submit.return_value = Future()
+            self.jog_forward("start", token)
+            loop.call_soon_threadsafe.call_args.args[0]()
+            if delayed:
+                self.jog_forward("stop", token)
+            future.set_result((.01, 0., 0.))
+            fn, solved = loop.call_soon_threadsafe.call_args.args
+            fn(solved)
+            if not delayed:
+                self.jog_forward("stop", token)
+        self.sport.Move.assert_called_once_with(.01, 0., 0.)
+        self.assertEqual(self.stop.StopMove.call_count, 2)
+        gate.points.return_value = None
+        self.jog_forward("start", "blocked-cbf", expected=409)
+        self.assertEqual(self.control.wireless(None, "blocked-stick", 0, (1, 0, 0, 0))[0], 409)
+
     def test_delayed_move_loop_only_dispatches_latest_direction_and_drops_released_input(self):
         self.enable()
         loop = self.control._move_loop = Mock()

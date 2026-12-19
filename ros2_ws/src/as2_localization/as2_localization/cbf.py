@@ -1,6 +1,5 @@
-"""Velocity-level CBF-QP for static scan returns in the isolated Unitree simulator."""
+"""Velocity-level CBF-QP for static scan returns in a body-aligned frame."""
 import math
-import time
 
 import numpy as np
 
@@ -42,7 +41,7 @@ def _project(target, rows, limits):
     raise ArithmeticError("CBF-QP did not converge")
 
 
-def filter_velocity(command, points):
+def filter_velocity(command, points, *, project=_project):
     """Project (vx, vy, yaw rate) without adding, reversing or increasing any axis."""
     target = np.array(command, dtype=float)
     if target.shape != (3,) or not np.isfinite(target).all():
@@ -67,15 +66,17 @@ def filter_velocity(command, points):
     upper, lower = np.maximum(target, 0.), np.minimum(target, 0.)
     rows = np.vstack((rows, np.eye(3), -np.eye(3)))
     limits = np.concatenate((limits, upper, -lower))
-    result = np.clip(_project(target, rows, limits), lower, upper)
+    result = np.clip(project(target, rows, limits), lower, upper)
+    if not np.isfinite(result).all() or np.any(rows @ result > limits + 1e-7):
+        raise ArithmeticError("invalid CBF solution")
     result[np.abs(result) < 1e-10] = 0.
     result[2] /= TIP
     return tuple(map(float, result))
 
 
-def scan_points(scan):
+def scan_points(scan, *, frame="virtual_scan"):
     # Trial publishes virtual_scan with an identity transform to base_footprint.
-    if scan.header.frame_id != "virtual_scan" or not (0 < scan.range_min < scan.range_max
+    if scan.header.frame_id != frame or not (0 < scan.range_min < scan.range_max
             and scan.angle_increment > 0 and math.isfinite(scan.angle_min)
             and math.isfinite(scan.angle_increment) and math.isfinite(scan.range_max)):
         raise ValueError("invalid scan geometry")
@@ -85,42 +86,3 @@ def scan_points(scan):
     valid = ranges <= scan.range_max
     angle = scan.angle_min + np.flatnonzero(valid)*scan.angle_increment
     return ranges[valid, None] * np.column_stack((np.cos(angle), np.sin(angle)))
-
-
-def attach(node):
-    """Only the simulation mission subscribes. CheckBase still owns cmd_vel."""
-    from geometry_msgs.msg import TwistStamped
-    from rclpy.qos import qos_profile_sensor_data
-    from rclpy.time import Time
-    from sensor_msgs.msg import LaserScan
-
-    pub = node.create_publisher(TwistStamped, "cmd_vel_cbf", 1)
-    latest = None
-
-    def receive(scan):
-        nonlocal latest
-        latest = scan, time.monotonic()
-
-    def update(msg):
-        out = TwistStamped()
-        out.header = msg.header
-        v = msg.twist
-        requested = (v.linear.x, v.linear.y, v.angular.z)
-        try:
-            if latest is None or getattr(node, "stamp", None) is None:
-                raise ValueError("missing scan")
-            scan, received = latest
-            now = Time.from_msg(node.stamp)
-            ages = [(now - Time.from_msg(stamp)).nanoseconds / 1e9
-                    for stamp in (scan.header.stamp, msg.header.stamp)]
-            if min(ages) < 0 or max(ages) > 1. or time.monotonic() - received > 1.:
-                raise ValueError("stale scan or command")
-            result = filter_velocity(requested, scan_points(scan))
-            out.twist.linear.x, out.twist.linear.y, out.twist.angular.z = result
-            node.approach_source = "CBF-QP" if result != requested else ""
-        except (ArithmeticError, ValueError, np.linalg.LinAlgError) as exc:
-            node.approach_source = "CBF-QP: " + str(exc)
-        pub.publish(out)
-
-    node.create_subscription(LaserScan, "scan", receive, qos_profile_sensor_data)
-    node.create_subscription(TwistStamped, "cmd_vel_smoothed", update, 1)

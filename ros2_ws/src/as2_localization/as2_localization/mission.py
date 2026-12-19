@@ -129,12 +129,10 @@ class Mission(Trial):
         self.latest_ping = 0.
         self.costs = set()
         self.approach_source = self.stop_source = ""
+        from . import sim_terrain, unitree_geometry
+        self.cbf_enabled = unitree_geometry.capsule_enabled()
+        self.manual_scan = None
         if self.mode == "localization":
-            from . import sim_terrain, unitree_geometry
-            self.cbf_enabled = unitree_geometry.capsule_enabled()
-            if self.cbf_enabled:
-                from . import cbf
-                cbf.attach(self)
             self.navigator = Navigator(self)
             self.scan_reference = bool(sim_terrain.adapter() and self.navigator.network
                                        and os.getenv("AS2_SIM_SCAN_REFERENCE") == "1")
@@ -242,6 +240,31 @@ class Mission(Trial):
         self.pacing_ms = (self.released-begin)*1000.
         self.next_release += DT
 
+    def manual_velocity(self, requested):
+        from .cbf import filter_velocity
+        self.approach_source = ""
+        if not self.cbf_enabled or not any(requested):
+            return requested
+        if self.manual_scan is None or self.iteration - self.manual_scan[0] > 1:
+            self.approach_source = "CBF-QP · 等待扫描"
+            return ZERO
+        scan = self.manual_scan[1]
+        r = np.asarray(scan["ranges"])
+        angles = scan["angle_min"] + np.arange(len(r))*scan["angle_increment"]
+        valid = np.isfinite(r)
+        if not valid.any() or np.isnan(r).any() or (r < scan["range_min"]).any():
+            self.approach_source = "CBF-QP · 扫描无效"
+            return ZERO
+        xy = r[valid, None] * np.column_stack((np.cos(angles[valid]), np.sin(angles[valid])))
+        try:
+            result = filter_velocity(requested, xy)
+        except (ValueError, ArithmeticError, np.linalg.LinAlgError):
+            self.approach_source = "CBF-QP · 无解"
+            return ZERO
+        if tuple(requested) != result:
+            self.approach_source = "CBF-QP"
+        return result
+
     def advance(self, drive):
         a = self.plant
         a.step(drive)
@@ -269,6 +292,8 @@ class Mission(Trial):
             if self.lio.correction is not None:
                 self.lio.publish_tf(stamp)
             self.rays = np.minimum(frame[2]["ranges"], 15.)
+            if self.cbf_enabled:
+                self.manual_scan = (self.iteration, frame[2])
             self.publish(frame, stamp)
             if self.terrain_stream:
                 self.terrain_stream.offer(self.lio, BINS, stamp)
@@ -735,8 +760,8 @@ class Mission(Trial):
             if self.phase in ("manual", "unmapped") or self.manual_mapping:
                 if time.monotonic() > self.manual_until:
                     self.vel = ZERO
-                drive = self.vel
-                if self.phase == "manual" and drive == ZERO and np.linalg.norm(self.plant.d.qvel) < .005:
+                drive = self.manual_velocity(self.vel)
+                if self.phase == "manual" and self.vel == ZERO and np.linalg.norm(self.plant.d.qvel) < .005:
                     self.stop("paused" if self.goal else "ready")
             if self.mapping:
                 if not self.grid and time.monotonic() > self.startup_deadline:
