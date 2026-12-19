@@ -4,9 +4,31 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import math
 import os
+from pathlib import Path
 import subprocess
 import numpy as np
-from recorded_obstacles import endpoints
+
+
+def load_echo_mask(directory):
+    path = Path(directory) / 'fixed_echoes.npz'
+    if not path.exists():
+        return None
+    with np.load(path, allow_pickle=False) as data:
+        mask = data['mask']
+    if mask.dtype != np.bool_ or mask.shape != (173, 173, 173):
+        raise ValueError('Invalid JT128 fixed echo calibration')
+    return mask
+
+
+def filter_echoes(points, mask):
+    """Mask only calibrated 2 mm cells in FAST-LIO body coordinates, before TF."""
+    if mask is None:
+        return points
+    near = np.flatnonzero(np.einsum('ij,ij->i', points, points) < .165**2)
+    indices = np.rint(points[near] * 500).astype(int) + 86
+    keep = np.ones(len(points), dtype=bool)
+    keep[near] = ~mask[tuple(indices.T)]
+    return points[keep]
 
 
 class Terrain:
@@ -15,6 +37,7 @@ class Terrain:
         self.frames = 0
 
     def compute(self, cloud, pose, bins=180):
+        from recorded_obstacles import endpoints
         relative = cloud @ pose[:3, :3].T
         p = np.asarray(pose[:3, 3], dtype='<f8')
         frame = len(cloud).to_bytes(4, 'little') + p.tobytes() + (relative+p).astype('<f4').tobytes()
@@ -47,6 +70,7 @@ def serve():
     from tf2_ros import Buffer, TransformListener, TransformBroadcaster
     from nav_sensors import rigid, yaw
     from scan_projection import project
+    echo_mask = load_echo_mask(Path(__file__).resolve().parent)
     terrain = Terrain(os.environ['AS2_NAV_CMU'])
     rclpy.init()
     node = rclpy.create_node('as2_nav_cmu')
@@ -130,7 +154,8 @@ def serve():
             try:
                 calibrated = buffer.lookup_transform('base_footprint', 'body', Time.from_msg(stamp)).transform
                 p, q = calibrated.translation, calibrated.rotation
-                values = project(points, rigid([p.x, p.y, p.z, q.x, q.y, q.z, q.w]),
+                filtered = filter_echoes(points, echo_mask)
+                values = project(filtered, rigid([p.x, p.y, p.z, q.x, q.y, q.z, q.w]),
                                  height=(.065, .62), distance=(.08, 15.),
                                  self_box=(-.04, -.04, .04, .04), bins=180)
                 msg = LaserScan()

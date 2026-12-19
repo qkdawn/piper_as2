@@ -35,6 +35,19 @@
 
 各层独立采样。非零数和总数只统计收到的样本，开始或继续任务时重新计数。无线延迟或采样丢失可能造成缺数，未收到或过期不能当作零速。防碰撞事件只在状态变化时更新。暂停、停止、失败或到达后可查看「上次快照」，仅保留最近一次结束时的机载数据，不含工作台单独接收的机身实测。重新加载地图或重启机载导航会清空快照。
 
+## AS2 站姿静态复核
+
+本机专用的静态验证配置将 CheckBase 设为前 340、后 405、左 233、右 226 mm，保持两点停车和原有 MPPI 代价地图轮廓。尺寸来自一次实测站姿，无摆腿和制动余量，不能据此判定行走安全。常规部署仍使用基线配置。
+
+在工作站使用 NumPy、SciPy 和 PyYAML。为同一台 JT128 提供至少四个不同场景的独立原始点云片段，保存为一个 NPZ，每个键对应一个 N×3 米制 XYZ 数组。采样时需排除贴在设备上的外物。要求雷达至 FAST-LIO body 为单位变换。更换设备、安装方式或标定后应重新采集。
+
+```powershell
+python script/standing-checkbase.py reference.npz .cache/standing-profile
+python script/deploy-navigation.py --prepare --inputs .cache/standing-profile/inputs.json
+```
+
+已有冻结输入时向第一条命令追加 `--inputs` 和原清单路径。核对生成版本的 SHA256SUMS 后，按导航版本流程部署或回退。仅此版本包含 `fixed_echoes.npz`。过滤器在二维投影前对距雷达 165 mm 内、在各片段均出现的体素做匹配，分辨率 2 mm，每段容差为 3 个体素半径。与固定回波重合的真实近障也可能被滤掉。所有订阅 `/scan` 的模块共用结果，包括手动 CBFKit。原始点云、FAST-LIO 和 CMU 地形处理保留原输入。未启用关节动态模型过滤。
+
 ## 局域网手动 CBFKit
 
 工作台需 Python 3.12，使用 `uv pip install --python .venv-webrtc/Scripts/python.exe -r requirements/cbfkit.txt` 安装可选依赖。也可将独立环境的 site-packages 挂接到本地 `.cache/cbfkit-site`。用 `python script/deploy-as2.py install-cbf-preview` 安装只读扫描服务。该服务只订阅扫描和查询请求，只向 uSLAM 日志通道回传结果。它不发布运动指令。
