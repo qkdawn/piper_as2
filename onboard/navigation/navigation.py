@@ -10,6 +10,24 @@ import secrets
 from collections import deque
 
 
+def checked_waypoints(points, free_heading):
+    def finite(value):
+        return type(value) in (float, int) and math.isfinite(value)
+
+    if not isinstance(points, list) or not points:
+        raise ValueError('请选择巡检点，或先开始任务以记录返航点')
+    for p in points:
+        if not isinstance(p, (list, tuple)) or len(p) != 3:
+            raise ValueError('巡检点需要地图坐标 x、y 和朝向')
+        if not all(finite(x) for x in p[:2]):
+            raise ValueError('巡检坐标无效')
+        if p[2] is not None and not finite(p[2]):
+            raise ValueError('巡检朝向无效')
+        if p[2] is None and not free_heading:
+            raise ValueError('机载 Nav2 尚未配置自由朝向行为树')
+    return [list(p) for p in points]
+
+
 class Patrol:
     """Sequential user stations using an injected native action transport."""
     def __init__(self, transport, send, map_id, drive=None):
@@ -33,6 +51,10 @@ class Patrol:
     def gate(self, op):
         if self.drive and self.drive_task:
             self.drive(dict(op=op, taskid=self.drive_task))
+
+    @property
+    def active(self):
+        return self.phase in ('running', 'starting')
 
     @property
     def total(self):
@@ -87,7 +109,7 @@ class Patrol:
     def dispatch(self, data):
         op = data['op']
         if op in ('pause', 'stop'):
-            if op == 'pause' and self.phase not in ('running', 'starting'):
+            if op == 'pause' and not self.active:
                 raise ValueError('当前没有可暂停的任务')
             self.gate(op)
             # A send_goal response can still be in flight without a handle.
@@ -105,50 +127,49 @@ class Patrol:
             if self.phase not in ('paused', 'failed') or self.index >= self.total:
                 raise ValueError('没有可继续的任务')
         elif op in ('start', 'return'):
-            loops = data.get('loops', 1) if op == 'start' else 1
-            if type(loops) is not int or loops < 1:
-                raise ValueError('巡检圈数必须为正整数')
-            if self.phase in ('running', 'starting'):
-                raise ValueError('请先暂停当前任务')
-            if data.get('mapId') != self.map_id() or not self.map_id():
-                raise ValueError('任务地图与机载定位地图不一致')
-            if op == 'return' and (self.home is None or self.task_map != self.map_id()):
-                raise ValueError('当前地图没有返航点，请先开始巡检')
-            points = [self.home] if op == 'return' else data['waypoints']
-            if not isinstance(points, list) or not points:
-                raise ValueError('请选择巡检点，或先开始任务以记录返航点')
-            for p in points:
-                if not isinstance(p, (list, tuple)) or len(p) != 3:
-                    raise ValueError('巡检点需要地图坐标 x、y 和朝向')
-                if any(type(x) not in (float, int) or not math.isfinite(x) for x in p[:2]):
-                    raise ValueError('巡检坐标无效')
-                if p[2] is not None and (type(p[2]) not in (float, int) or not math.isfinite(p[2])):
-                    raise ValueError('巡检朝向无效')
-                if p[2] is None and not self.transport.free_heading:
-                    raise ValueError('机载 Nav2 尚未配置自由朝向行为树')
-            pose = self.transport.pose()
-            if not self.transport.ready() or pose is None:
-                raise ValueError('等待机载 Nav2 和地图定位就绪')
-            # A rejected replacement must leave drive ownership intact.
-            self.drive_task = secrets.token_hex(16)
-            self.waypoints, self.index = [list(p) for p in points], 0
-            self.loops = loops
-            self.return_home = op == 'start' and data.get('returnPose') is not None
-            self.task_map = data['mapId']
-            if op == 'start':
-                self.home = list(pose)
+            self.replace_route(data)
         else:
             raise ValueError('不支持的导航操作')
         self.issue()
 
+    def replace_route(self, data):
+        """Check the entire replacement before changing the task or drive owner."""
+        op = data['op']
+        loops = data.get('loops', 1) if op == 'start' else 1
+        if type(loops) is not int or loops < 1:
+            raise ValueError('巡检圈数必须为正整数')
+        if self.active:
+            raise ValueError('请先暂停当前任务')
+        current = self.map_id()
+        if not current or data.get('mapId') != current:
+            raise ValueError('任务地图与机载定位地图不一致')
+        if op == 'return' and (self.home is None or self.task_map != current):
+            raise ValueError('当前地图没有返航点，请先开始巡检')
+        points = [self.home] if op == 'return' else data['waypoints']
+        points = checked_waypoints(points, self.transport.free_heading)
+        pose = self.transport.pose()
+        if not self.transport.ready() or pose is None:
+            raise ValueError('等待机载 Nav2 和地图定位就绪')
+
+        self.drive_task = secrets.token_hex(16)
+        self.waypoints, self.index = points, 0
+        self.loops = loops
+        self.return_home = op == 'start' and data.get('returnPose') is not None
+        self.task_map = current
+        if op == 'start':
+            self.home = list(pose)
+
     def issue(self):
-        if self.task_map != self.map_id() or not self.map_id() or not self.transport.ready() or self.transport.pose() is None:
+        current = self.map_id()
+        if not current or current != self.task_map or not self.transport.ready() or self.transport.pose() is None:
             self.phase, self.error = 'failed', '机载定位或导航服务不可用'
             return
         self.phase, self.feedback = 'starting', {}
         self.transport.path = []
-        count = len(self.waypoints)
-        goal = self.home if self.index == count * self.loops else self.waypoints[self.index % count]
+        if self.return_home and self.index == self.total - 1:
+            goal = self.home
+        else:
+            goal = self.waypoints[self.index % len(self.waypoints)]
         self.transport.start(goal, self.accepted, self.finished, self.update_feedback)
 
     def accepted(self, handle):
@@ -226,9 +247,13 @@ class Navigation(Patrol):
         return data
 
     def dispatch(self, data):
-        if data['op'] == 'configure_frames':
-            if self.phase in ('running', 'starting') or self.pending:
-                raise ValueError('请先暂停巡检，再修改安装参数')
+        op = data['op']
+        if op not in ('configure_frames', 'map_begin', 'map_chunk', 'map_commit'):
+            return super().dispatch(data)
+        if self.active or self.pending:
+            change = '修改安装参数' if op == 'configure_frames' else '切换地图'
+            raise ValueError('请先暂停巡检，再' + change)
+        if op == 'configure_frames':
             if self.maps and self.maps.upload:
                 raise ValueError('请等待地图传输完成')
             from nav_calibration import save
@@ -239,21 +264,17 @@ class Navigation(Patrol):
             except OSError as exc:
                 raise ValueError('安装参数保存或重新加载失败：' + str(exc)) from exc
             return
-        if data['op'] in ('map_begin', 'map_chunk', 'map_commit'):
-            if self.phase in ('running', 'starting') or self.pending:
-                raise ValueError('请先暂停巡检，再切换地图')
-            if not self.maps:
-                raise ValueError('机载地图启动服务未配置')
-            self.maps.command(data)
-            if data['op'] == 'map_commit':
-                self.diagnostics.reset()
-            if data['op'] == 'map_commit' and data['mapId'] != self.task_map:
+
+        if not self.maps:
+            raise ValueError('机载地图启动服务未配置')
+        self.maps.command(data)
+        if op == 'map_commit':
+            self.diagnostics.reset()
+            if data['mapId'] != self.task_map:
                 self.home, self.task_map = None, None
                 self.clear_route()
                 self.phase = 'idle'
-            self.error = ''
-            return
-        return super().dispatch(data)
+        self.error = ''
 
 
 class RosTransport:

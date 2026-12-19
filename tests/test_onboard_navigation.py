@@ -131,6 +131,22 @@ class PatrolTests(unittest.TestCase):
             self.transport.started[index][1](4,0,'')
         self.assertEqual((self.p.index,self.p.phase),(5,'arrived'))
 
+    def test_invalid_later_station_leaves_paused_route_resumable(self):
+        self.start()
+        self.transport.started[0][1](4, 0, '')
+        self.command('pause')
+        self.transport.started[1][1](5, 0, '')
+        previous = self.p.snapshot()
+        for point in ([1, 2], [False, 2, None], [1, 2, float('inf')]):
+            self.command('start', mapId=self.map, waypoints=[[9, 9, 0], point], loops=3)
+            state = self.p.snapshot()
+            self.assertTrue(state['error'])
+            for key in ('phase', 'waypoints', 'home', 'completed', 'total', 'loops'):
+                self.assertEqual(state[key], previous[key])
+        self.command('resume')
+        self.assertEqual([goal for goal, _ in self.transport.started],
+                         [[1, 2, None], [3, 4, 0.], [3, 4, 0.]])
+
     def test_rejected_replacement_preserves_drive_until_stop(self):
         sent = []
         gate = nav_drive.DriveGate(lambda *args: sent.append(args))
