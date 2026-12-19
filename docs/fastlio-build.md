@@ -43,7 +43,8 @@ cache="$(mktemp -d)"
 
 ## 接口与限制
 
-- 直接编译上游 laserMapping、preprocess 和 ikd-Tree。编译适配仅涉及内部 IMU 历史结构、PointCloud2 与 PCL 转换、回放 QoS 和禁用 PCD 文件写入。仿真用 `/cloud_registered_body` 导出点云，保持 `pcd_save.pcd_save_en=false`，调用内置 PCD 写入会报错。
+- 直接编译上游 laserMapping、preprocess 和 ikd-Tree。仿真仍用 `/cloud_registered_body` 导出点云，默认关闭 PCD 保存。回放录包时复用机载的体素滤波和保存服务，离线版只替换最终的二进制 PointXYZINormal 写盘，免装 VTK 和 OpenNI。
+- 在仓库根目录运行 `bash ros2_ws/run-offline.sh replay-map as2-data/recordings/<录包目录名>`。仅接受含 transfer.json 的单库录包，在 /dev/shm 创建临时快照并核验原件摘要，以只读方式回放。共享内存需能容纳单份录包。输出位于 `.cache/ros-lab/lyrical/runtime/maps/<任务名>-<随机后缀>/`，保留 fastlio.pcd 与 poses.json。回放与机载预览使用仓库 onboard/mapping/fastlio.yaml。旧离线二进制需重新构建。
 - 与 `onboard/mapping/build-lio.sh` 一致，节点进程设置 `AS2_REPLAY_ONLY=1` 后，`/lidar_points` 和 `/lidar_imu` 订阅使用可靠传输，深度分别为 5 和 256。未设置时保留上游 SensorDataQoS。发布端也需采用可靠传输。
 - JT128 输入的 x、y、z、intensity 为 float32，ring 为 uint16，timestamp 为 float64 秒，仿真紧排每点 26 字节。角速度单位 rad/s，帧头采用首点时间，IMU 须覆盖帧末。输出 `/Odometry` 为 camera_init 到 body，不能将未填写的 twist 当作实测速度。
 

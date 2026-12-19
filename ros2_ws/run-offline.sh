@@ -56,6 +56,39 @@ if [[ "$1" == mission || "$1" == nav-bench ]]; then
     done
 fi
 case "$1" in
+    replay-map)
+        export PYTHONPATH="$root/onboard/mapping:$root/onboard/data"
+        mkdir -p maps
+        recording="${2:?Expected recording directory}"
+        [[ "$recording" = /* ]] || recording="$caller/$recording"
+        exec python -u - "$lab/fastlio/fastlio_mapping" "$recording" <<'PY'
+import hashlib, json, re, sqlite3, sys, tempfile
+from pathlib import Path
+import replay, slam
+
+replay.BIN = sys.argv[1]
+folder = Path(sys.argv[2])
+receipt = json.loads((folder/'transfer.json').read_bytes())
+job = receipt['remote']
+if not re.fullmatch(r'(?:record|paced|paced-body|body)-[0-9a-f]{12}', job):
+    raise ValueError('Expected a synchronized JT128 recording')
+bag, = folder.glob('*.db3')
+# Read a single verified snapshot. Per-message SQLite reads across the
+# Windows mount can otherwise take longer than their sensor intervals.
+with tempfile.TemporaryDirectory(dir='/dev/shm') as temp:
+    snapshot = Path(temp)/bag.name
+    digest = hashlib.sha256()
+    with bag.open('rb') as src, snapshot.open('xb') as dst:
+        while chunk := src.read(1024**2):
+            digest.update(chunk)
+            dst.write(chunk)
+    if digest.hexdigest() != receipt['sha256'][bag.name]:
+        raise ValueError('Recording does not match transfer receipt')
+    with sqlite3.connect(snapshot.as_uri()+'?mode=ro&immutable=1', uri=True) as db:
+        events = replay.check(db, job.startswith(('paced-', 'body-')))
+        print(json.dumps(slam.point_map(replay.run(db, events, job))))
+PY
+        ;;
     walk-grid)
         export PYTHONPATH="$root/ros2_ws/src/as2_localization"
         cd "$caller"

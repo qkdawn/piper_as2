@@ -22,5 +22,5 @@ def profiles(lyrical):
 
 
 if __name__ == "__main__":
-    replay = sys.argv[1] in ("mission", "nav-bench", "check-patrol", "check-manipulation")
+    replay = sys.argv[1] in ("mission", "nav-bench", "replay-map", "check-patrol", "check-manipulation")
     print(profiles(True)[replay])
