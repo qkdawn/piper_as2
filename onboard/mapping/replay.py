@@ -20,7 +20,7 @@ from std_srvs.srv import Trigger
 from profile_as2 import TOPICS, BODY, OPTIONAL, ros_node, stamp_ns
 
 BIN = 'ros2_ws/install/fast_lio/lib/fast_lio/fastlio_mapping'
-PARAMS = 'ros2_ws/src/fast_lio/config/jt128.yaml'
+PARAMS = str(Path(__file__).resolve().with_name("fastlio.yaml"))
 
 
 def check(db, paced=False):
@@ -148,7 +148,7 @@ def replay(node, db, events, bag):
         save_map(node, saver, pcd)
         result=dict(odom=len(poses),last_xyz=poses[-1][1:4],calibrated=False,
                     output=str(output), scans=sum(key==TOPICS[0] for _,key,_,_ in events))
-        (output/'poses.json').write_text(json.dumps(dict(**result,poses=poses)))
+        (output/'poses.json').write_text(json.dumps(dict(**result,job=bag,poses=poses)))
         print(json.dumps(result),flush=True)
         return result
     finally:

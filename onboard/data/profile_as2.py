@@ -334,7 +334,7 @@ def main():
     if mode in ('lio-idle','replay'):
         isolate_replay()
         command = ['ros2_ws/install/fast_lio/lib/fast_lio/fastlio_mapping','--ros-args',
-                   '--params-file','ros2_ws/src/fast_lio/config/jt128.yaml']
+                   '--params-file',str(HERE/'fastlio.yaml')]
         if mode=='replay':
             command = [sys.executable,'-B','-u',HERE/'replay.py',args.bag]
     profile(mode, args.seconds, label, command, split)

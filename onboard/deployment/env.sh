@@ -22,7 +22,7 @@ if [[ "$1" == slam-check ]]; then
     test -r /opt/ros/foxy/lib/libsqlite3_storage_plugin.so || ros2 pkg prefix rosbag2_storage_default_plugins >/dev/null
     python3 -B -c 'import numpy, yaml, rclpy, sensor_msgs.msg, nav_msgs.msg, std_msgs.msg, std_srvs.srv'
     bin=ros2_ws/install/fast_lio/lib/fast_lio/fastlio_mapping
-    test -x "$bin" && test -r ros2_ws/src/fast_lio/config/jt128.yaml || exit 1
+    test -x "$bin" && test -r "$release/fastlio.yaml" || exit 1
     deps=$(ldd "$bin")
     if grep -q 'not found' <<<"$deps"; then echo "$deps" >&2; exit 1; fi
     for d in logs recordings maps; do test -w "$d"; done

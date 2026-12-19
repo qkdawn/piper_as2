@@ -168,7 +168,7 @@ class SlamSession:
         self.issue = ""
         self.last = (0, {})
         self.pending = None
-        self.transfer = self.saved = self.failure = None
+        self.transfer = self.saved = self.failure = self.synced = None
         self.preview_transfer = None
         self.snapshot = (None, None, None)
         self.closed = Event()
@@ -220,6 +220,11 @@ class SlamSession:
             raise ValueError("真机控制占用中，暂停同步")
         self.conn.publish(USLAM_COMMAND, "as2map/" + command)
 
+    @staticmethod
+    def identity(state):
+        track = state.get("trajectory")
+        return state.get("job"), state.get("sha"), track.get("sha") if isinstance(track, dict) else None
+
     def sync(self, state):
         transfer = MapTransfer(state)
         key = "pcd-" + transfer.sha
@@ -232,7 +237,25 @@ class SlamSession:
             self.transfer = transfer
             transfer.download(self.send, partial)
             partial.replace(path)
+        if "trajectory" in state:
+            track = MapTransfer(state["trajectory"])
+            target = path.with_suffix(".poses.json")
+            if target.is_symlink():
+                raise ValueError("无效的机载轨迹文件")
+            if target.exists():
+                if hashlib.sha256(target.read_bytes()).hexdigest() != track.sha:
+                    raise ValueError("已保存轨迹与机载清单不符")
+            else:
+                partial = self.folder / (track.sha + ".poses.part")
+                self.transfer = track
+                track.download(self.send, partial)
+                data = json.loads(partial.read_bytes())
+                if (not isinstance(data, dict) or data.get("pcd_sha256") != transfer.sha
+                        or data.get("job") != state["job"]):
+                    raise ValueError("机载轨迹与点云不匹配")
+                partial.replace(target)
         self.saved = key
+        self.synced = self.identity(state)
 
     def preview(self, state):
         job = state.get("job")
@@ -285,7 +308,7 @@ class SlamSession:
                         pass  # A missed snapshot must never mask Stop or block final sync.
                 if (monotonic()-stamp < 8 and state.get("phase") == "ready"
                         and not self.pending and not self.failure and not self.motion_busy()
-                        and self.saved != "pcd-" + str(state.get("sha"))):
+                        and self.synced != self.identity(state)):
                     try:
                         self.sync(state)
                     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
@@ -293,7 +316,7 @@ class SlamSession:
                     finally:
                         self.transfer = None
                 if (self.capture_grid and state.get("phase") == "ready"
-                        and self.saved == "pcd-" + str(state.get("sha"))):
+                        and self.synced == self.identity(state)):
                     self.capture_grid.submit(state.get("job"), self.saved)
             except (ValueError, OSError, RuntimeError) as exc:
                 self.issue = str(exc)[:120]
@@ -316,7 +339,7 @@ class SlamSession:
         elif pending := self.pending:
             data["phase"] = "starting" if pending[0] != "recording" else "closing"
         elif phase == "ready":
-            if self.saved == "pcd-" + str(state.get("sha")):
+            if self.synced == self.identity(state):
                 data.update(phase="synced", id=self.saved)
                 if self.capture_grid and self.capture_grid.job and self.capture_grid.job == data.get("job"):
                     data["grid"] = self.capture_grid.result or dict(pending=True)

@@ -215,7 +215,9 @@ class OnboardTests(unittest.TestCase):
             records = np.arange(900*8, dtype='<f4').reshape(900,8)
             native = root/'fastlio.pcd'
             native.write_bytes(header + records.tobytes())
-            meta = mod.point_map(dict(output=tmp, odom=2, scans=2))
+            job = 'record-123456789abc'
+            (root/'poses.json').write_text(json.dumps(dict(job=job, poses=[[t,0,0,0,0,0,0,1] for t in (1,2)])))
+            meta = dict(mod.point_map(dict(output=tmp, odom=2, scans=2)), job=job)
             self.assertFalse((root/'map.pcd').exists())
             self.assertEqual(meta['points'], 900)
             mod.save(mod.LATEST, meta)
@@ -245,6 +247,25 @@ class OnboardTests(unittest.TestCase):
             transfer.download(retry, partial, timeout=0)
             self.assertEqual(partial.read_bytes(), native.read_bytes())
             self.assertEqual(transfer.received, meta['size'])
+
+            # Exercise both directions of the chunk protocol without ROS or WebRTC.
+            client = load('web/mapping/as2_slam.py').SlamSession
+            session = client.__new__(client)
+            session.folder = root/'local'
+            def deliver(command):
+                server.command('as2map/'+command)
+                while server.block is not None:
+                    server.tick()
+                    session.transfer.receive(sent[-1])
+            session.send = deliver
+            session.sync(meta)
+            track = session.folder/(session.saved+'.poses.json')
+            self.assertEqual(json.loads(track.read_bytes())['pcd_sha256'], meta['sha'])
+            self.assertEqual(track.read_bytes(), (root/'poses.json').read_bytes())
+            track.write_bytes(b'{}')
+            with self.assertRaisesRegex(ValueError, '轨迹'):
+                session.sync(meta)
+
             partial.write_bytes(bytes(meta['block']))
             transfer = MapTransfer(meta)
             with self.assertRaisesRegex(ValueError, 'SHA-256'):
@@ -480,9 +501,16 @@ class DeploymentTests(unittest.TestCase):
         self.assertTrue(terminal.call_args.kwargs['sudo'])
         self.assertIn('command -v systemctl', preflight)
         self.assertIn('sha256sum -c', verify)
-        for name in ('activate-slam.sh', 'as2-onboard.service', 'env.sh', 'slam.py', 'sensors.yaml', 'replay.py', 'preview.py'):
+        for name in ('activate-slam.sh', 'as2-onboard.service', 'env.sh', 'slam.py', 'sensors.yaml', 'fastlio.yaml', 'replay.py', 'preview.py'):
             self.assertIn('  '+name+'\n', verify)
         self.assertIn('exec bash activate-slam.sh', activate)
+
+    def test_changed_fastlio_config_cannot_be_uploaded(self):
+        self.assertIn('mapping/fastlio.yaml', self.deploy.FILES)
+        with patch.object(self.deploy.json, 'loads', return_value={'fastlio_sha256': 'changed'}):
+            with self.assertRaisesRegex(ValueError, 'FAST-LIO'):
+                self.deploy.upload([ROOT/'onboard/mapping/fastlio.yaml'], 'release')
+        self.run_process.assert_not_called()
 
     def test_upload_allowlist(self):
         self.assertIn('StrictHostKeyChecking=yes',self.deploy.SSH)

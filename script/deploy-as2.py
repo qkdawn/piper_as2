@@ -1,6 +1,7 @@
 """AS2 telemetry releases over the existing, pinned SSH alias."""
 import argparse
 import hashlib
+import json
 from functools import lru_cache
 from ipaddress import IPv4Address
 from pathlib import Path
@@ -18,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SSH = ['ssh.exe','-T','-o','StrictHostKeyChecking=yes','-o','BatchMode=yes',
        '-o','ForwardAgent=no','-o','ConnectTimeout=6','as2-edu']
 FILES = ['deployment/env.sh','data/arm.py','data/paced.py','data/profile_as2.py',
-         'communication/receive.py','mapping/replay.py','mapping/preview.py','mapping/preview.cpp','data/sensors.yaml','mapping/build-lio.sh']
+         'communication/receive.py','mapping/fastlio.yaml', 'mapping/replay.py','mapping/preview.py','mapping/preview.cpp','data/sensors.yaml','mapping/build-lio.sh']
 SOURCES = [
     ('HesaiTechnology-Spatial-Perception/FAST_LIO_Hesai','2783882405484c0c852eaffc3b07b26d1fff2556'),
     ('hku-mars/ikd-Tree','e2e3f4e9d3b95a9e66b1ba83dc98d4a05ed8a3c4'),
@@ -115,6 +116,11 @@ python3 -B -c 'from preview import compress, np; assert compress(np.array([[.03,
 
 
 def upload(paths, release):
+    config = ROOT / 'onboard/mapping/fastlio.yaml'
+    if config in paths:
+        frozen = json.loads((ROOT / 'onboard/navigation/configuration.json').read_bytes())
+        if hashlib.sha256(config.read_bytes()).hexdigest() != frozen['fastlio_sha256']:
+            raise ValueError('FAST-LIO parameters differ from the frozen navigation release')
     checks = ''.join(hashlib.sha256(p.read_bytes()).hexdigest()+'  '+p.name+'\n' for p in paths)
     subprocess.run(['scp.exe','-q',*wired_bind(),'-o','BatchMode=yes','-o','StrictHostKeyChecking=yes',
                     *paths,'as2-edu:as2_platform/'+release+'/'],check=True)
@@ -143,13 +149,12 @@ systemctl --user is-active as2-cbf-preview.service""")
 
 def install_slam():
     release = 'slam-' + uuid.uuid4().hex[:12]
-    names = ('deployment/env.sh', 'data/profile_as2.py', 'data/sensors.yaml', 'mapping/replay.py',
+    names = ('deployment/env.sh', 'data/profile_as2.py', 'data/sensors.yaml', 'mapping/fastlio.yaml', 'mapping/replay.py',
              'mapping/preview.py', 'mapping/preview.cpp', 'mapping/slam.py',
              'deployment/as2-onboard.service', 'deployment/activate-slam.sh', 'deployment/verify-slam.sh')
     files = [ROOT/'onboard'/name for name in names]
     remote(f"""cd ~/as2_platform
 test -x ros2_ws/install/fast_lio/lib/fast_lio/fastlio_mapping
-grep -E 'lid_topic|imu_topic|pcd_save_en|extrinsic_est_en|lidar_type|scan_line' ros2_ws/src/fast_lio/config/jt128.yaml
 test -d maps && test -d logs && test -d recordings
 systemctl --user show-environment >/dev/null
 command -v systemctl >/dev/null

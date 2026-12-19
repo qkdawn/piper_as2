@@ -47,8 +47,17 @@ def point_map(result):
             raise ValueError('empty FAST-LIO map')
         for chunk in iter(lambda: stream.read(1024*1024), b''):
             digest.update(chunk)
+    sha = digest.hexdigest()
+    poses = path.with_name('poses.json')
+    data = json.loads(poses.read_bytes())
+    if len(data['poses']) != result['odom'] or not data['poses']:
+        raise ValueError('incomplete FAST-LIO trajectory')
+    save(poses, dict(data, pcd_sha256=sha))
+    trajectory = dict(size=poses.stat().st_size, points=result['odom'], block=BLOCK,
+                      sha=hashlib.sha256(poses.read_bytes()).hexdigest())
     return dict(output=result['output'], native=True, points=points, scans=result['scans'],
-                odom=result['odom'], size=path.stat().st_size, sha=digest.hexdigest(), block=BLOCK)
+                odom=result['odom'], size=path.stat().st_size, sha=sha, block=BLOCK,
+                trajectory=trajectory)
 
 
 def record(folder, state):
@@ -212,9 +221,15 @@ class Adapter:
                 self.sending = match[1], self.snapshots[match[1]], int(match[2])
         elif self.latest and not self.job:
             m = re.fullmatch('as2map/read/([a-f0-9]{64})/([0-9]+)', cmd)
-            if m and m[1] == self.latest['sha'] and int(m[2])*BLOCK < self.latest['size']:
-                self.block = int(m[2])
-                self.end = self.block + WINDOW
+            if not m:
+                return
+            # Only the current capture's two fixed files are addressable.
+            for name, meta in (('fastlio.pcd' if self.latest.get('native') else 'map.pcd', self.latest),
+                               ('poses.json', self.latest.get('trajectory'))):
+                if meta and m[1] == meta['sha'] and int(m[2])*BLOCK < meta['size']:
+                    self.block = name, meta, int(m[2])
+                    self.end = int(m[2]) + WINDOW
+                    break
 
     def tick(self):
         if self.job and self.proc and self.proc.poll() is None and time.monotonic()-self.started > LIMIT+240:
@@ -239,13 +254,12 @@ class Adapter:
             return
         if self.block is None:
             return
-        i = self.block
-        filename = 'fastlio.pcd' if self.latest.get('native') else 'map.pcd'
+        filename, meta, i = self.block
         with (Path(self.latest['output']) / filename).open('rb') as f:
             f.seek(i*BLOCK)
             data = f.read(BLOCK)
-        self.send('AS2PCD ' + self.latest['sha'] + ' ' + str(i) + ' ' + base64.b64encode(data).decode())
-        self.block = i+1 if i+1 < self.end and (i+1)*BLOCK < self.latest['size'] else None
+        self.send('AS2PCD ' + meta['sha'] + ' ' + str(i) + ' ' + base64.b64encode(data).decode())
+        self.block = (filename, meta, i+1) if i+1 < self.end and (i+1)*BLOCK < meta['size'] else None
 
 
 def notify(address, message):
