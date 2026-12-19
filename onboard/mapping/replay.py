@@ -104,6 +104,15 @@ def run(db,events,bag):
         return replay(node, db, events, bag)
 
 
+def spin_until(node, target):
+    # Slow SQLite reads may exhaust the sensor interval. Still service
+    # odometry on every publication or DDS retains only the last 100.
+    while True:
+        rclpy.spin_once(node, timeout_sec=max(0., target-time.monotonic()))
+        if time.monotonic() >= target:
+            break
+
+
 def replay(node, db, events, bag):
     pubs={TOPICS[0]:node.create_publisher(PointCloud2,'/lidar_points',5),
           TOPICS[1]:node.create_publisher(Imu,'/lidar_imu',256)}
@@ -137,8 +146,7 @@ def replay(node, db, events, bag):
         for stamp,key,idx,_ in events:
             raw=db.execute('SELECT data FROM messages WHERE id=?',(idx,)).fetchone()[0]
             target=start+(stamp-events[0][0])*1e-9
-            while time.monotonic()<target:
-                rclpy.spin_once(node,timeout_sec=max(0.,target-time.monotonic()))
+            spin_until(node, target)
             pubs[key].publish(raw)
         until=time.monotonic()+1.0
         while time.monotonic()<until:

@@ -55,11 +55,22 @@ class OnboardTests(unittest.TestCase):
         for line in ('User=unitree', 'Type=notify', 'Restart=on-failure', 'WatchdogSec=25'):
             self.assertIn(line, unit.splitlines())
 
-    def test_native_save_requires_service_success_and_file(self):
+    def load_replay(self):
         modules = {name: Mock() for name in ('rclpy','rclpy.serialization','std_srvs.srv',
                     'sensor_msgs.msg','nav_msgs.msg')}
         with patch.dict(sys.modules, modules, profile_as2=load('onboard/data/profile_as2.py')):
-            replay = load('onboard/mapping/replay.py')
+            return load('onboard/mapping/replay.py')
+
+    def test_overdue_replay_still_services_odometry(self):
+        replay = self.load_replay()
+        node = Mock()
+        with patch.object(replay, 'time') as clock:
+            clock.monotonic.return_value = 20.
+            replay.spin_until(node, 19.)
+        replay.rclpy.spin_once.assert_called_once_with(node, timeout_sec=0.)
+
+    def test_native_save_requires_service_success_and_file(self):
+        replay = self.load_replay()
         node, client = Mock(), Mock()
         future = client.call_async.return_value
         with TemporaryDirectory() as tmp:
