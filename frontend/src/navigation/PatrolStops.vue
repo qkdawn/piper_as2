@@ -32,6 +32,7 @@ watch([()=>props.points.length,()=>props.active],([count,index],[prev])=>{
       <slot name="tools"/>
       <button id="patrolClear" :disabled="locked||!points.length" @click="emit('change',[])">清空</button>
     </div>
+    <slot v-if="points.length" name="columns"/>
     <ol id="patrolList" ref="list" aria-label="巡检顺序，坐标单位米">
       <li v-for="(point,i) in points" :key="i" :data-waypoint="i"
           :aria-current="i===active&&i>=visited?'step':null" :class="{visited:i<visited}">

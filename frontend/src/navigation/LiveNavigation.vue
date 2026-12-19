@@ -1,5 +1,5 @@
 <script setup>
-import {computed,inject,ref,shallowRef,onMounted,onBeforeUnmount,watch,nextTick} from 'vue'
+import {computed,inject,ref,shallowRef,onMounted,onBeforeUnmount,watch} from 'vue'
 import {gridTransform,gridTile} from '../mapping/surface.js'
 import {sensorRequest} from '../workspace.js'
 import {patrolGrid} from '../services/workspaceRoutes.js'
@@ -8,8 +8,15 @@ import NavigationPanel from './NavigationPanel.vue'
 import PatrolStops from './PatrolStops.vue'
 import NavigationExecution from './NavigationExecution.js'
 import MotionDiagnostics from './MotionDiagnostics.vue'
+import PatrolMap from './PatrolMap.vue'
+const editor=ref(null)
+function focusStation(index){
+ const input=editor.value?.querySelectorAll('[data-waypoint] input:first-of-type')[index]
+ input?.focus()
+ input?.select()
+}
 const bench=inject('bench')
-const maps=shallowRef([]),mapId=ref(''),grid=shallowRef(null),canvas=ref(null)
+const maps=shallowRef([]),mapId=ref(''),grid=shallowRef(null)
 const state=shallowRef({available:false,phase:'offline'}),error=ref(''),busy=ref(false),points=ref([]),returnHome=ref(true)
 const requested=new URLSearchParams(bench.navigationQuery)
 const loops=ref(1),patrol=ref(!requested.has('patrolPoint'))
@@ -72,30 +79,11 @@ watch(mapId,async (id,_,onCleanup)=>{
  try{
   const item=await sensorRequest('/sensors/maps/grid?id='+encodeURIComponent(id))
   if(stale)return
-  grid.value={...item,...gridTransform(item),tile:gridTile(item,0xff65564b,0xffbeb4aa,0xfff5f0eb)}
-  await nextTick();draw()
+  grid.value={...item,...gridTransform(item),tile:gridTile(item,0xff584533,0xfff0e8e1,0xffffffff)}
  }catch(e){if(!stale)error.value=e.message}
 })
-function draw(){
- const g=grid.value,c=canvas.value
- if(!g||!c)return
- if(c.width!==g.width||c.height!==g.height){c.width=g.width;c.height=g.height}
- const ctx=c.getContext('2d'),at=g.toCanvas
- ctx.drawImage(g.tile,0,0)
- const line=path.value
- if(line?.length){ctx.strokeStyle='#168ace';ctx.lineWidth=2;ctx.beginPath();line.forEach((p,i)=>{const [x,y]=at(p);i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.stroke()}
- const route=taskPresent.value?(current.value?.waypoints||[]):waypoints.value
- route.forEach((p,i)=>{const [x,y]=at(p);ctx.fillStyle='#1477db';ctx.beginPath();ctx.arc(x,y,4,0,Math.PI*2);ctx.fill();ctx.font='12px sans-serif';ctx.fillText(String(i+1),x+5,y-4)})
- if(pose.value){const p=pose.value,[x,y]=at(p),yaw=p[2]-(g.yaw||0);ctx.fillStyle='#d47020';ctx.beginPath();ctx.arc(x,y,4,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#d47020';ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+10*Math.cos(yaw),y-10*Math.sin(yaw));ctx.stroke()}
-}
-function pick(event){
- if(locked.value||busy.value||!grid.value)return
- const g=grid.value,b=canvas.value.getBoundingClientRect()
- const [x,y]=g.toMap((event.clientX-b.left)*g.width/b.width,(event.clientY-b.top)*g.height/b.height)
- addPoint(+x.toFixed(3),+y.toFixed(3))
-}
 watch(()=>[state.value.epoch,state.value.mapId,taskPresent.value],()=>{if(taskPresent.value&&state.value.mapId)mapId.value=state.value.mapId})
-watch([targets,state],draw,{deep:true,flush:'post'})
+
 async function send(op){
  if(busy.value)return
  if(op==='load_map'&&(locked.value||!mapId.value||mapId.value==='walk'))return
@@ -118,37 +106,54 @@ onBeforeUnmount(()=>{disposed=true;clearInterval(timer)})
 <template>
  <section class="live-navigation" aria-label="真机导航巡检">
   <div class="map-view">
-  <canvas v-if="grid" :style="{'--ratio':grid.width/grid.height}"  ref="canvas" aria-label="点击地图添加巡检点" @click="pick"/>
-  <div v-if="mapId" class="telemetry" role="status">
-    <span class="position">{{pose?'机载定位 '+pose.slice(0,2).map(x=>x.toFixed(2)).join(', ')+' m · '+Math.round(pose[2]*180/Math.PI)+'°':'暂无机载位姿'}}</span>
-    <span class="path">{{path.length?'机载路径 '+path.length+' 点':'暂无机载路径'}}</span>
-    <span v-if="current?.age!=null">快照距今 {{current.age.toFixed(1)}} 秒</span>
-  </div>
-   <a v-if="!maps.length" :href="bench.links.collect">前往采集建图</a>
-  </div>
-  <div class="patrol-controls">
-  <div class="heading"><strong>巡检任务</strong><span>{{labels[state.phase]||state.phase}}</span></div>
-  <p v-if="state.note" class="note" role="status">{{state.note}}</p>
+   <div class="map-bar">
   <label>地图 <select v-model="mapId" :disabled="locked||busy" aria-label="巡检地图"><option value="">选择已保存地图</option><option v-for="m in maps" :key="m.id" :value="m.id">{{m.name||m.id}}</option></select></label>
   <button :disabled="busy||locked||loading||!mapId||mapId==='walk'||!state.connected" @click="send('load_map')">加载地图并定位</button>
+   </div>
+   <PatrolMap v-if="grid" :grid="grid" :pose="pose" :path="path" :locked="locked||busy"
+     :route="taskPresent?(current?.waypoints||[]):waypoints" @pick="addPoint" @select="focusStation"/>
+   <div v-else class="empty">
+    <a v-if="!maps.length" :href="bench.links.collect">前往采集建图</a>
+    <span v-else>{{error|| (mapId?'正在加载地图…':'请选择巡检地图')}}</span>
+   </div>
+  <div v-if="mapId" class="telemetry" role="status">
+    <span class="position" :class="{active:pose}">{{pose?'机载定位 '+pose.slice(0,2).map(x=>x.toFixed(2)).join(', ')+' m · '+Math.round(pose[2]*180/Math.PI)+'°':'暂无机载位姿'}}</span>
+    <span class="path" :class="{active:path.length}">{{path.length?'机载路径 '+path.length+' 点':'暂无机载路径'}}</span>
+    <span v-if="current?.age!=null">快照距今 {{current.age.toFixed(1)}} 秒</span>
+  </div>
+  </div>
+  <div class="patrol-controls">
+   <div ref="editor" class="scroll">
+  <NavigationExecution v-if="current&&locked" :state="current"/>
   <p v-if="!maps.length" class="note">暂无地图，请先前往采集建图保存地图。</p>
   <p v-if="mapId==='walk'" class="note">机载定位需选择采集建图中保存的导航地图。</p>
   <NavigationPanel v-if="mapId&&!locked" onboard :binding="binding" :points="places" :patrol="patrol"
                    v-model:loops="loops" :locked="busy" @mode="patrol=$event" @apply="applyPlaces">
    <template #editor>
-    <span class="note">点击地图选点，坐标单位为米。朝向留空可自由停靠。</span>
     <PatrolStops :points="targets" :single="!patrol" :locked="busy" @change="points=$event">
+     <template #columns>
+      <div class="columns" :class="{single:!patrol}"><span>X (m)</span><span>Y (m)</span><span>朝向 (°)</span></div>
+     </template>
+     <template #empty><div class="hint">在地图上点击选点，或手动添加坐标</div></template>
      <template #default="{point:p,index:i}">
       <input v-model.number="p.x" type="number" step="0.01" :disabled="busy" :aria-label="'第'+(i+1)+'站 X'">
       <input v-model.number="p.y" type="number" step="0.01" :disabled="busy" :aria-label="'第'+(i+1)+'站 Y'">
-      <input v-model.number="p.yaw" type="number" step="1" placeholder="朝向 °" :disabled="busy" :aria-label="'第'+(i+1)+'站朝向'">
+      <input v-model.number="p.yaw" type="number" step="1" placeholder="自由" :disabled="busy" :aria-label="'第'+(i+1)+'站朝向'">
      </template>
     </PatrolStops>
-    <button v-if="patrol||!targets.length" :disabled="busy" @click="addPoint(0,0)">添加巡检点</button>
+    <button class="add" aria-label="添加巡检点" v-if="patrol||!targets.length" :disabled="busy" @click="addPoint(0,0)">添加巡检点</button>
     <span v-if="places.some(p=>p.action&&p.action!=='arrive')" class="note" role="status">机载仅执行站点与朝向，路线中的停留和快照动作仅保存在资料库。</span>
    </template>
   </NavigationPanel>
   <label v-if="!taskPresent" class="return"><input v-model="returnHome" type="checkbox" :disabled="active||busy">完成后返回本次起点和朝向</label>
+  <NavigationExecution v-if="current&&!locked" :state="current"/>
+  <MotionDiagnostics v-if="state.connected||state.motion||state.lastMotion" :state="state"/>
+   </div>
+   <div class="footer">
+    <div class="phase" :class="{connected:state.connected}">{{labels[state.phase]||state.phase}}</div>
+    <p v-if="state.note" class="note" role="status">{{state.note}}</p>
+  <p v-if="state.pending && state.pending!==state.ack" role="status" class="note">指令已发送，等待机载确认</p>
+  <p v-if="error" role="alert">{{error}}</p>
   <div class="actions">
    <button v-if="!taskPresent" :disabled="!ready||!targets.length" @click="send('start')">开始巡检</button>
    <button v-if="active" :disabled="busy" @click="send('pause')">暂停</button>
@@ -156,27 +161,58 @@ onBeforeUnmount(()=>{disposed=true;clearInterval(timer)})
    <button :disabled="busy||!state.connected" @click="send('stop')">停止</button>
    <button :disabled="!ready||state.cancelling||state.home===null" @click="send('return')">返航</button>
   </div>
-  <p v-if="state.pending && state.pending!==state.ack" role="status" class="note">指令已发送，等待机载确认</p>
-  <p v-if="error" role="alert">{{error}}</p>
-  <MotionDiagnostics :state="state"/>
-  <NavigationExecution v-if="current" :state="current"/>
+   </div>
   </div>
  </section>
 </template>
 <style scoped>
-.live-navigation{display:grid;grid-template-columns:minmax(0,1fr) minmax(320px,30%);gap:16px;height:calc(100dvh - var(--bench-top) - 2 * var(--pad))}.heading{display:flex;justify-content:space-between;gap:8px;margin-bottom:12px}.heading span,.note,small{font-size:12px;color:#66758a}.live-navigation label{display:flex;align-items:center;gap:8px}.live-navigation select{min-width:0;flex:1}.live-navigation canvas{width:min(100%,calc((100dvh - var(--bench-top) - 2 * var(--pad) - 76px) * var(--ratio)));height:auto;display:block;cursor:crosshair;background:#aab4be}.return{margin:12px 0;font-size:12px}.actions{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}.live-navigation [role=alert]{color:#a52929;font-size:12px}
-.map-view,.patrol-controls{min-height:0;border-radius:12px;border:1px solid var(--edge);background:white}
-.map-view{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:#f4f7fa;padding:12px}
-.patrol-controls{overflow:auto;padding:20px;font-size:14px;overflow-wrap:anywhere}
-.patrol-controls :is(input:not([type=checkbox]),select,button){min-width:0;max-width:100%;border:1px solid var(--edge);border-radius:7px;padding:7px 9px;background:white;color:inherit;font:inherit}
-.patrol-controls button:disabled{opacity:.52;cursor:default}
-.patrol-controls button:not(:disabled):hover{border-color:var(--brand)}
-.patrol-controls>button{margin-top:10px;width:100%}
-.patrol-controls .navigationPanel{border:0;padding:0;overflow:visible}
-.patrol-controls :deep(#patrolLoops){width:80px;padding:6px;border:1px solid var(--edge);border-radius:7px}
-.telemetry{display:flex;gap:12px;flex-wrap:wrap;justify-content:center;font-size:12px}
-.position{color:#9d4900}.path{color:#006aa9}
-.actions{margin-top:12px;position:sticky;top:0;z-index:1;background:white;padding:6px 0}.actions button:first-child{background:var(--brand);color:white;flex:1}
-.note{line-height:1.6;margin:8px 0}
-@media(max-width:890px){.live-navigation{grid-template-columns:1fr;height:auto}.map-view{min-height:240px}}
+.live-navigation{display:grid;grid-template-columns:minmax(0,1fr) clamp(348px,27vw,410px);height:calc(100dvh - var(--bench-top));margin:calc(-1 * var(--pad));background:white;font-size:13px}
+.map-view,.patrol-controls{display:grid;min-height:0;min-width:0}
+.map-view{grid-template-rows:auto minmax(0,1fr) auto}
+.map-bar,.map-bar label,.actions,.return,.telemetry{display:flex;align-items:center;gap:9px}
+.map-bar{padding:10px 14px;border-bottom:1px solid var(--edge);flex-wrap:wrap}
+.map-bar label{min-width:0;flex:1 1 160px;font-weight:600}
+.map-bar select{min-width:0;flex:1;max-width:360px;text-overflow:ellipsis}
+.map-bar :is(button,select),.actions button,.add,.scroll :deep(#patrolLoops){
+ border:1px solid #d4deeb;border-radius:7px;padding:0 10px;height:32px;font:inherit;background:white;color:#243854;font-size:13px
+}
+.map-bar button:enabled,.add{color:var(--brand)}
+.live-navigation button:disabled{opacity:.55;cursor:default}
+.live-navigation button:enabled:hover{border-color:var(--brand);background:#edf4ff}
+.empty{display:grid;place-items:center;background:#f1f5fa}
+.telemetry{gap:18px;padding:9px 14px;color:#53657c;font-size:12px;flex-wrap:wrap;border-top:1px solid var(--edge)}
+.telemetry span:before,.phase:before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:#96a5b8;margin-right:6px}
+.position.active:before{background:#df690d}
+.path.active:before{background:#168ace}
+.phase.connected:before{background:#15956d}
+.patrol-controls{grid-template-rows:minmax(0,1fr) auto;border-left:1px solid var(--edge)}
+.scroll,.footer{padding:0 16px 14px;overflow:auto;scrollbar-width:thin;overflow-wrap:anywhere}
+.scroll .navigationPanel{border:0;padding:0;overflow:visible;gap:12px}
+.scroll :deep(.navSetup){gap:10px}
+.scroll :deep(.navPanelTitle strong),.scroll :deep(.diagnostics header strong){font-size:16px}
+.scroll :deep(#patrolLoops){width:76px}
+.scroll :deep(.stopNumber){background:#e9f1ff;color:var(--brand)}
+.scroll :deep(#patrolList){max-height:clamp(216px,32vh,360px)}
+.scroll :deep(#patrolList li){height:36px}
+.scroll :deep(#patrolList input){appearance:textfield;font:inherit;font-size:13px;text-align:center;padding:5px 1px;border:1px solid var(--edge);border-radius:5px;background:#fafbfd;color:inherit}
+.scroll :deep(#patrolList input::-webkit-inner-spin-button){appearance:none}
+.scroll :deep(#patrolList input:focus){background:white;outline:2px solid #4583ea}
+.hint{text-align:center;padding:14px 4px;color:#65758b;background:#f6f8fb;border-radius:7px;font-size:12px}
+.scroll :deep(.taskModes button[aria-pressed=false]){background:transparent;box-shadow:none;color:#55667b}
+.scroll :deep(.taskModes button[aria-pressed=true]){background:white;color:var(--brand);font-weight:600}
+.scroll :deep(.patrolEditor li:focus-within){background:#edf4ff}
+.scroll :deep(.patrolEditor li:focus-within .stopNumber){background:var(--brand);color:white}
+.columns{display:grid;grid-template-columns:repeat(3,1fr);padding:0 90px 3px 28px;color:#53657c;font-size:12px;text-align:center}
+.columns.single{padding-right:32px}
+.add{background:#f1f6ff;border-color:#dbe8fa}
+.add:before{content:"＋";margin-right:4px}
+.return{margin:14px 0;font-size:13px}
+.footer{border-top:1px solid var(--edge);padding-top:12px;max-height:42vh}
+.phase{font-weight:600}
+.actions{margin-top:10px}
+.actions button{height:36px;flex:1}
+.actions button:first-child{background:var(--brand);color:white;flex:2}
+.actions button:first-child:enabled:hover{background:#174da9}
+.note,[role=alert]{font-size:12px;color:#607087;margin:4px 0}
+[role=alert]{color:#ae2831}
 </style>
