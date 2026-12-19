@@ -1,12 +1,12 @@
 """Measured frame geometry without ROS or a robot."""
 import struct
-from onboard import nav_reference as r
-from onboard.nav_jt128 import Decoder, HEADER, TAIL
+from onboard.mapping import nav_reference as r
+from onboard.perception.nav_jt128 import Decoder, HEADER, TAIL
 import importlib.util
 from pathlib import Path
 import unittest
 import numpy as np
-spec = importlib.util.spec_from_file_location('nav_sensors',Path(__file__).parents[1]/'onboard/nav_sensors.py')
+spec = importlib.util.spec_from_file_location('nav_sensors',Path(__file__).parents[1]/'onboard/mapping/nav_sensors.py')
 m = importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 
 
@@ -41,7 +41,7 @@ class SensorFrames(unittest.TestCase):
 
 class SensorClock(unittest.TestCase):
     def test_shared_constant_integer_offset_preserves_pair_deltas(self):
-        clock_spec=importlib.util.spec_from_file_location('nav_clock',Path(__file__).parents[1]/'onboard/nav_clock.py')
+        clock_spec=importlib.util.spec_from_file_location('nav_clock',Path(__file__).parents[1]/'onboard/communication/nav_clock.py')
         clock_module=importlib.util.module_from_spec(clock_spec);clock_spec.loader.exec_module(clock_module)
         clock=clock_module.SensorClock()
         def ns(stamp):return stamp[0]*10**9+stamp[1]

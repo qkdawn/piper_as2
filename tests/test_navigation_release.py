@@ -1,6 +1,6 @@
 """Release identity and packaging tests. SSH commands are never called."""
 import copy
-from onboard import nav_launch
+from onboard.navigation import nav_launch
 import hashlib
 import importlib.util
 import json
@@ -27,6 +27,21 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual((release/'lio_registration.py').read_bytes(),source.read_bytes())
             (release/'lio_registration.py').write_bytes(b'changed')
             with self.assertRaisesRegex(ValueError,'digest'):m.verify(release)
+    def test_checkout_layout_keeps_flat_release_and_legacy_standing_inputs(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            binary = root / 'cmu_live'
+            binary.write_bytes(b'fixture')
+            inputs = root / 'inputs.json'
+            inputs.write_text(json.dumps({'cmu_live': str(binary),
+                                          'nav_perception.py': str(m.ONBOARD / 'nav_perception.py')}))
+            package = m.prepare(root, inputs)
+            self.assertEqual(len(m.DEFAULT_FILES), len(set(m.DEFAULT_FILES)))
+            for src in m.DEFAULT_SOURCES:
+                if src != 'cmu_live':
+                    self.assertEqual((package / Path(src).name).read_bytes(), (m.ONBOARD / src).read_bytes())
+            self.assertEqual((package / 'cmu_live').read_bytes(), binary.read_bytes())
+
     def test_missing_inputs_fail_without_network(self):
         with TemporaryDirectory() as folder:
             doc=Path(folder)/'inputs.json';doc.write_text(json.dumps({'navigation.py':str(Path(folder)/'missing.py')}))
@@ -49,7 +64,7 @@ class ReleaseTests(unittest.TestCase):
                 previous=platform/'nav-web-53c167401834';previous.mkdir()
                 (previous/'as2-navigation.service').write_text('old archived unit')
                 release=platform/('nav-'+'a'*16);release.mkdir()
-                source=Path(__file__).parents[1]/'onboard/activate-navigation.sh'
+                source=Path(__file__).parents[1]/'onboard/deployment/activate-navigation.sh'
                 (release/'activate-navigation.sh').write_bytes(source.read_bytes())
                 (release/'verify-navigation.sh').write_text('exit 0\n')
                 (release/'as2-navigation.service').write_text('new unit')
@@ -91,7 +106,7 @@ class LaunchTests(unittest.TestCase):
         root=Path(nav_launch.__file__).parent
         manifest=json.loads((root/'configuration.json').read_bytes())
         nav_launch.verified_parameters(root/'navigation.yaml')
-        for path in (root/'navigation.yaml', root/'fastlio.yaml', m.BASELINE/'scan_projection.py'):
+        for path in (root/'navigation.yaml', root.parent/'mapping/fastlio.yaml', m.BASELINE/'scan_projection.py'):
             self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), manifest[path.stem+'_sha256'])
 
     def test_automatic_navigation_uses_mppi_and_checkbase(self):

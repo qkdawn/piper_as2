@@ -9,11 +9,11 @@ import sys
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT), str(ROOT/'web'), str(ROOT/'onboard'),
+sys.path[:0] = [str(ROOT), str(ROOT/'web'),
                 str(ROOT/'ros2_ws/src/as2_localization/as2_localization')]
-from nav_perception import filter_echoes, load_echo_mask, navigation_scan
-from nav_self_filter import JointHistory, Model
-from nav_sensors import rigid
+from onboard.perception.nav_perception import filter_echoes, load_echo_mask, navigation_scan
+from onboard.perception.nav_self_filter import JointHistory, Model
+from onboard.mapping.nav_sensors import rigid
 
 
 def bag_frames(db, history, footprint, snapshot):

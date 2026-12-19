@@ -7,15 +7,15 @@
 | 功能 | 页面与服务入口 | 关键实现 |
 | --- | --- | --- |
 | ① 遥操作与反馈 | [驾驶页](../frontend/src/control/Drive.vue) → [输入绑定](../frontend/src/control/useControls.js) → [控制接口](../web/control_api.py) → [实时会话](../web/as2_live.py) | [WebRTC 通信](../web/as2_webrtc/) · [姿态反馈](../web/as2_motion.py) · [手动避障](../web/manual_cbf.py) |
-| ② 雷达与机体过滤 | [点云页](../frontend/src/perception/PointCloud.vue) · [离线光心校正](../web/sensors/jt128.py) | [JT128 数据包](../onboard/nav_jt128.py) · [感知与固定掩码](../onboard/nav_perception.py) · [动态过滤实验](../onboard/nav_self_filter.py) |
-| ③ 建图与定位 | [建图页](../frontend/src/mapping/Mapping.vue) → [建图任务](../web/sensors/map_jobs.py) · [本地建图](../web/sensors/mapping.py) | [uSLAM 建图接口](../onboard/slam.py) · [FAST-LIO 配置](../onboard/fastlio.yaml) · [点云地图定位](../onboard/nav_localization.py) |
-| ④ 自主导航与巡检 | [机载巡检页](../frontend/src/components/LiveNavigation.vue) → [会话协议](../web/navigation_live.py) | [站点与任务进度](../onboard/navigation.py) · [启动导航栈](../onboard/nav_stack.py) · [规划、控制和防碰撞配置](../onboard/navigation.yaml) · [运动请求](../onboard/nav_drive.py) |
+| ② 雷达与机体过滤 | [点云页](../frontend/src/perception/PointCloud.vue) · [离线光心校正](../web/sensors/jt128.py) | [JT128 数据包](../onboard/perception/nav_jt128.py) · [感知与固定掩码](../onboard/perception/nav_perception.py) · [动态过滤实验](../onboard/perception/nav_self_filter.py) |
+| ③ 建图与定位 | [建图页](../frontend/src/mapping/Mapping.vue) → [建图任务](../web/sensors/map_jobs.py) · [本地建图](../web/sensors/mapping.py) | [uSLAM 建图接口](../onboard/mapping/slam.py) · [FAST-LIO 配置](../onboard/mapping/fastlio.yaml) · [点云地图定位](../onboard/mapping/nav_localization.py) |
+| ④ 自主导航与巡检 | [机载巡检页](../frontend/src/components/LiveNavigation.vue) → [会话协议](../web/navigation_live.py) | [站点与任务进度](../onboard/navigation/navigation.py) · [启动导航栈](../onboard/navigation/nav_stack.py) · [规划、控制和防碰撞配置](../onboard/navigation/navigation.yaml) · [运动请求](../onboard/control/nav_drive.py) |
 | ⑤ 录包、回放与资源 | [数据页](../frontend/src/data/Data.vue) · [传感器服务入口](../script/as2-sensors.py) · [录包](../web/sensors/record.py) · [回放](../web/sensors/replay.py) | [机载回传](../web/sensors/onboard_capture.py) · [资源目录](../web/sensors/assets.py) · [存储位置](../web/resource_store.py) |
 | ⑥ 机器狗仿真 | [导航页](../frontend/src/simulation/Navigation.vue) → [仿真接口](../web/navigation.py) → [会话与进程](../web/lab/mission.py) | [ROS 任务执行](../ros2_ws/src/as2_localization/as2_localization/mission.py) · [四足步态](../web/simulation/locomotion.py) · [AS2 物理模型](../web/simulation/assets.py) |
 
 ### 三处都能选点，改哪一处
 
-- **机载导航**改站点顺序看 `onboard/navigation.py`。改路径规划看 `navigation.yaml` 的 `planner_server`（Smac Lattice），跟踪看 `controller_server`（MPPI），碰撞监控看 `collision_monitor`。机载独立发布依赖[打包清单](../script/deploy-navigation.py)。
+- **机载导航**改站点顺序看 `onboard/navigation/navigation.py`。改路径规划看 `navigation.yaml` 的 `planner_server`（Smac Lattice），跟踪看 `controller_server`（MPPI），碰撞监控看 `collision_monitor`。机载独立发布依赖[打包清单](../script/deploy-navigation.py)。
 - **浏览器栅格规划**从 [Walk.vue](../frontend/src/navigation/Walk.vue) 进入，用 [planner.js](../frontend/src/navigation/planner.js) 规划、[patrol.js](../frontend/src/navigation/patrol.js) 编排巡检。
 - **ROS 仿真导航**从 `Navigation.vue` 进入。编辑看 [useSimulationDraft](../frontend/src/simulation/useSimulationDraft.js)，历史回放看 [useSimulationPlayback](../frontend/src/simulation/useSimulationPlayback.js)。网页会话和 ROS 执行器各有一个 `mission.py`。
 
@@ -23,14 +23,14 @@
 
 只开发机器狗时，可以跳过 [Piper 面板](../frontend/src/components/PiperPanel.vue)、[机械臂模型](../web/simulation/piper_model.py)、[协同搬运](../web/simulation/mobile.py)、[抓取编排](../web/simulation/manipulation.py) 和 [全身 QP](../web/simulation/whole_body.py)。
 
-[物理页](../frontend/src/pages/Physics.vue)、[进程管理](../web/simulation/manager.py) 和 [仿真入口](../web/simulation/worker.py) 是共用代码。`start` 进入 AS2 落体实验，`start_piper` 才进入协同搬运。另一个容易误读的文件是 [onboard/arm.py](../onboard/arm.py)，它负责有线连接断开后的录包触发，属于数据采集。
+[物理页](../frontend/src/pages/Physics.vue)、[进程管理](../web/simulation/manager.py) 和 [仿真入口](../web/simulation/worker.py) 是共用代码。`start` 进入 AS2 落体实验，`start_piper` 才进入协同搬运。另一个容易误读的文件是 [onboard/data/arm.py](../onboard/data/arm.py)，它负责有线连接断开后的录包触发，属于数据采集。
 
 ## 从任务找代码
 
 | 要查的问题 | 从哪里读起 | 当前边界 |
 | --- | --- | --- |
-| 雷达为什么把机体当成障碍 | [固定掩码和扫描投影](../onboard/nav_perception.py) → [关节插值与碰撞体](../onboard/nav_self_filter.py) → [回放对照](as2-sensors/self-filter.md) | 固定掩码和站姿配置见 `b4f0f23`，动态过滤见 `da7382c`。动态过滤需显式打包。现有历史点云缺同步关节，无法据此确认行走误删率。 |
-| 机器人为什么停车 | [自动导航与手动遥控](navigation-architecture.md#自动导航与手动遥控) → [源配置](../onboard/navigation.yaml) | `f3e4098` 区分自动 MPPI 与手动 CBF。先核对实际发布包的 YAML 和摘要，站姿覆盖、仓库默认值和仿真配置可能不同。 |
+| 雷达为什么把机体当成障碍 | [固定掩码和扫描投影](../onboard/perception/nav_perception.py) → [关节插值与碰撞体](../onboard/perception/nav_self_filter.py) → [回放对照](as2-sensors/self-filter.md) | 固定掩码和站姿配置见 `b4f0f23`，动态过滤见 `da7382c`。动态过滤需显式打包。现有历史点云缺同步关节，无法据此确认行走误删率。 |
+| 机器人为什么停车 | [自动导航与手动遥控](navigation-architecture.md#自动导航与手动遥控) → [源配置](../onboard/navigation/navigation.yaml) | `f3e4098` 区分自动 MPPI 与手动 CBF。先核对实际发布包的 YAML 和摘要，站姿覆盖、仓库默认值和仿真配置可能不同。 |
 | 算法改动有没有收益 | [离线对照方案](navigation-bench.md#离线对照方案) → [用例与判定](../ros2_ws/nav_bench.py) | 先看批次是否完整，再分场景比较。当前没有针对本版本的新批量仿真结论。 |
 
 ## 修改前先找状态的所有者
@@ -57,7 +57,7 @@
 
 ### 1. JT128 启动重力复核 · 4 个文件
 
-- `onboard/nav_reference.py` 在启动阶段统计 IMU 质量。`script/check-jt128-frames.py` 复核历史录包。重力对齐、雷达到机体的刚性外参、站姿地面高度是三个不同量。
+- `onboard/mapping/nav_reference.py` 在启动阶段统计 IMU 质量。`script/check-jt128-frames.py` 复核历史录包。重力对齐、雷达到机体的刚性外参、站姿地面高度是三个不同量。
 - `tests/test_nav_sensors.py` 覆盖参考冻结和异常样本。复现参数及历史结果见 `docs/as2-sensors/jt128-frames.md`。收尾时核对静止段与运动段的输出，保留没有轨迹真值的限制。
 
 ### 2. 机载只读诊断 · 9 个独占文件

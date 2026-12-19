@@ -31,7 +31,7 @@ $tool = 'script/deploy-as2.py'
 
 ### Orin 接收缓冲
 
-本机已将 [99-as2-dds.conf](../../onboard/99-as2-dds.conf) 安装到 `/etc/sysctl.d/`，由 `systemd-sysctl` 在开机时加载。参数沿用 [AS2 现场修复记录](https://github.com/yaochenseu/unitree_dog/blob/29934eafa6d83ee510874ac9080263d627bf60e4/as2_nav/docs/b_mode_fixes_2026-12-04.md#L9-L15)。接收缓冲上限为 25 MiB，新建套接字默认值为 8 MiB，IPv4 分片重组高水位为 64 MiB。作用范围为整台 Orin，已有套接字的缓冲大小不会随默认值更新。
+本机已将 [99-as2-dds.conf](../../onboard/communication/99-as2-dds.conf) 安装到 `/etc/sysctl.d/`，由 `systemd-sysctl` 在开机时加载。参数沿用 [AS2 现场修复记录](https://github.com/yaochenseu/unitree_dog/blob/29934eafa6d83ee510874ac9080263d627bf60e4/as2_nav/docs/b_mode_fixes_2026-12-04.md#L9-L15)。接收缓冲上限为 25 MiB，新建套接字默认值为 8 MiB，IPv4 分片重组高水位为 64 MiB。作用范围为整台 Orin，已有套接字的缓冲大小不会随默认值更新。
 
 重装系统时单独部署这份主机配置。将文件传到 Orin 的 `~/as2_platform/`，在 Orin 上执行以下命令。日常升级建图服务不需要重复安装。
 

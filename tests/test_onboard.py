@@ -24,8 +24,8 @@ def load(path):
 
 
 def load_slam():
-    with patch.dict(sys.modules, profile_as2=load('onboard/profile_as2.py'), fcntl=Mock()):
-        return load('onboard/slam.py')
+    with patch.dict(sys.modules, profile_as2=load('onboard/data/profile_as2.py'), fcntl=Mock()):
+        return load('onboard/mapping/slam.py')
 
 
 class OnboardTests(unittest.TestCase):
@@ -51,15 +51,15 @@ class OnboardTests(unittest.TestCase):
             send = socket.socket.return_value.__enter__.return_value.sendto
             send.assert_any_call(b'READY=1', '\0manager')
             send.assert_any_call(b'WATCHDOG=1', '/run/notify')
-        unit = (ROOT/'onboard/as2-onboard.service').read_text()
+        unit = (ROOT/'onboard/deployment/as2-onboard.service').read_text()
         for line in ('User=unitree', 'Type=notify', 'Restart=on-failure', 'WatchdogSec=25'):
             self.assertIn(line, unit.splitlines())
 
     def test_native_save_requires_service_success_and_file(self):
         modules = {name: Mock() for name in ('rclpy','rclpy.serialization','std_srvs.srv',
                     'sensor_msgs.msg','nav_msgs.msg')}
-        with patch.dict(sys.modules, modules, profile_as2=load('onboard/profile_as2.py')):
-            replay = load('onboard/replay.py')
+        with patch.dict(sys.modules, modules, profile_as2=load('onboard/data/profile_as2.py')):
+            replay = load('onboard/mapping/replay.py')
         node, client = Mock(), Mock()
         future = client.call_async.return_value
         with TemporaryDirectory() as tmp:
@@ -82,7 +82,7 @@ class OnboardTests(unittest.TestCase):
         import numpy as np
         mod = load_slam()
         with patch.dict(sys.modules, profile_as2=mod.profile_as2):
-            preview = load('onboard/preview.py')
+            preview = load('onboard/mapping/preview.py')
         with TemporaryDirectory() as tmp:
             folder = Path(tmp)
             batches = preview.batches(folder)
@@ -302,7 +302,7 @@ class OnboardTests(unittest.TestCase):
         self.assertEqual(conn.publish.call_count, 3)
 
     def test_ros_node_releases_graph_on_failure(self):
-        profile = load('onboard/profile_as2.py')
+        profile = load('onboard/data/profile_as2.py')
         ros = Mock()
         with patch.dict(sys.modules, rclpy=ros):
             with self.assertRaisesRegex(RuntimeError, "recording"):
@@ -313,7 +313,7 @@ class OnboardTests(unittest.TestCase):
 
 
     def test_link_loss_requires_heartbeat_and_respects_cancel(self):
-        arm = load('onboard/arm.py')
+        arm = load('onboard/data/arm.py')
         for beats, expect in [([], False), (['beat']*4, True), (['beat']*4+['cancel'], False)]:
             now = [0]
             path = SimpleNamespace(
@@ -348,7 +348,7 @@ class OnboardTests(unittest.TestCase):
                     slam.record(folder, state)
                 self.assertEqual(progress, [(1, 2), (2, 3)])
                 self.assertEqual(start.call_args.args[0], ['ros2','bag','record','-s','sqlite3',
-                    '--qos-profile-overrides-path', ROOT/'onboard/sensors.yaml','-o',folder,cloud,imu])
+                    '--qos-profile-overrides-path', ROOT/'onboard/data/sensors.yaml','-o',folder,cloud,imu])
                 proc.send_signal.assert_called_once_with(signal.SIGINT)
                 proc.wait.assert_called_once_with(timeout=15)
 
@@ -368,7 +368,7 @@ class OnboardTests(unittest.TestCase):
 
 
     def test_stream_clocks_and_rollback(self):
-        mod = load('onboard/profile_as2.py')
+        mod = load('onboard/data/profile_as2.py')
         seen = {}
         mod.observe(seen, 'cloud', 10, 80, 100)
         mod.observe(seen, 'cloud', 100000010, 1200000080, 100)

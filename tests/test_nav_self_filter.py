@@ -7,7 +7,7 @@ import unittest
 
 import numpy as np
 
-from onboard.nav_self_filter import JointHistory, Model
+from onboard.perception.nav_self_filter import JointHistory, Model
 
 ROOT = Path(__file__).resolve().parents[1]
 URDF = ROOT/'.cache/sensors/as2_model/as2.urdf'

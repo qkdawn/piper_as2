@@ -1,6 +1,8 @@
 """No ROS, network or motion. Native-action lifecycle contract for the bridge."""
 from types import SimpleNamespace as NS
-from onboard import nav_boundary, nav_drive, nav_diagnostics
+from onboard.communication import nav_boundary
+from onboard.control import nav_drive
+from onboard.navigation import nav_diagnostics
 from unittest.mock import Mock, patch
 import sys
 import importlib.util
@@ -8,7 +10,7 @@ import json
 from pathlib import Path
 import unittest
 
-spec = importlib.util.spec_from_file_location('onboard_navigation', Path(__file__).parents[1]/'onboard/navigation.py')
+spec = importlib.util.spec_from_file_location('onboard_navigation', Path(__file__).parents[1]/'onboard/navigation/navigation.py')
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 

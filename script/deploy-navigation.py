@@ -9,11 +9,27 @@ import shutil
 import sys
 
 ROOT=Path(__file__).resolve().parents[1]
-DEFAULT_FILES=['lyrical-env.sh','nav_boundary.py','as2-domain-bridge.service','ekf.yaml','navigation.py','navigation.sh','navigation_frontend.sh','as2-navigation.service',
- 'nav_runtime.py','nav_calibration.py','nav_reference.py','nav_stack.py','nav_launch.py','nav_localization.py','nav_sensors.py','nav_clock.py','nav_jt128.py','jt128.csv',
- 'pcd.py','navigation.yaml','navigation.yaml.sha256','fastlio.yaml','configuration.json',
- 'activate-navigation.sh','verify-navigation.sh','nav_perception.py',
- 'navigate.xml','navigate-free.xml','nav_drive.py','nav_diagnostics.py','build-cmu.sh','cmu_live']
+# Repository paths are grouped by responsibility. The installed release stays flat.
+ONBOARD = ROOT / 'onboard'
+DEFAULT_SOURCES = (
+    'communication/nav_boundary.py', 'communication/as2-domain-bridge.service',
+    'communication/nav_clock.py',
+    'control/nav_drive.py',
+    'perception/nav_jt128.py', 'perception/jt128.csv', 'perception/nav_perception.py',
+    'perception/build-cmu.sh',
+    'mapping/ekf.yaml', 'mapping/nav_calibration.py', 'mapping/nav_reference.py',
+    'mapping/nav_localization.py', 'mapping/nav_sensors.py', 'mapping/pcd.py',
+    'mapping/fastlio.yaml',
+    'navigation/navigation.py', 'navigation/nav_runtime.py', 'navigation/nav_stack.py',
+    'navigation/nav_launch.py', 'navigation/navigation.yaml', 'navigation/navigation.yaml.sha256',
+    'navigation/configuration.json', 'navigation/navigate.xml', 'navigation/navigate-free.xml',
+    'navigation/nav_diagnostics.py',
+    'deployment/lyrical-env.sh', 'deployment/navigation.sh', 'deployment/navigation_frontend.sh',
+    'deployment/as2-navigation.service', 'deployment/activate-navigation.sh',
+    'deployment/verify-navigation.sh',
+    'cmu_live',
+)
+DEFAULT_FILES = [Path(path).name for path in DEFAULT_SOURCES]
 BASELINE_FILES=['lio_registration.py','recorded_obstacles.py','as2.py','scan_projection.py']
 BASELINE=ROOT/'ros2_ws/src/as2_localization/as2_localization'
 
@@ -27,29 +43,34 @@ def check_filter(names):
 
 
 def sources(inputs=None, self_filter=None):
-    files={name:ROOT/'onboard'/name for name in DEFAULT_FILES}
+    files = {Path(path).name: ONBOARD / path for path in DEFAULT_SOURCES}
     files.update({name:BASELINE/name for name in BASELINE_FILES})
     if inputs:
         doc=json.loads(Path(inputs).read_text(encoding='utf8'))
         if not isinstance(doc,dict):raise ValueError('Release inputs must map flat filenames to source paths')
         for name,path in doc.items():
             if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*',name):raise ValueError('Invalid release filename')
-            files[name]=Path(path).resolve()
+            source = Path(path).resolve()
+            # Older standing profiles point straight at the previous checkout location.
+            if name in DEFAULT_FILES and source == ONBOARD / name and not source.exists():
+                continue
+            files[name] = source
     if self_filter:
         mount, urdf = map(Path, self_filter)
         # A standing profile can pin an older launcher and perception node.
-        for name in ('nav_perception.py','navigation_frontend.sh','nav_self_filter.py','nav_joints.py'):
-            files[name] = ROOT/'onboard'/name
+        for path in ('perception/nav_perception.py', 'deployment/navigation_frontend.sh',
+                     'perception/nav_self_filter.py', 'perception/nav_joints.py'):
+            files[Path(path).name] = ONBOARD / path
         files['base_link_from_jt128.json'] = mount
         files['as2.urdf'] = urdf
     check_filter(files)
     missing=[str(path) for path in files.values() if not path.is_file()]
     if missing:raise ValueError('Missing release artifacts:\n'+'\n'.join(missing))
     if FILTER_FILES.issubset(files):
-        sys.path.insert(0,str(ROOT/'onboard'))
+        sys.path.insert(0, str(ROOT))
         try:
-            from nav_self_filter import Model
-            from nav_sensors import rigid
+            from onboard.perception.nav_self_filter import Model
+            from onboard.mapping.nav_sensors import rigid
             mount = rigid(json.loads(files['base_link_from_jt128.json'].read_bytes()))
             model = Model(files['as2.urdf'], mount)
             model.poses(model.limits.mean(axis=1))

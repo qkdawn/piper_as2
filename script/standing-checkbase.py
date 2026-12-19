@@ -10,7 +10,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from onboard.nav_perception import ECHO_RADIUS_M, ECHO_SHAPE, echo_cells
+from onboard.perception.nav_perception import ECHO_RADIUS_M, ECHO_SHAPE, echo_cells
 
 
 def calibration(clouds):
@@ -37,9 +37,9 @@ def calibration(clouds):
 
 
 def prepare(reference, output, inputs):
-    root = ROOT / 'onboard'
+    root = ROOT / 'onboard/navigation'
     files = json.loads(inputs.read_text(encoding='utf8')) if inputs else {}
-    files['nav_perception.py'] = str(root / 'nav_perception.py')
+    files['nav_perception.py'] = str(ROOT / 'onboard/perception/nav_perception.py')
     with np.load(reference, allow_pickle=False) as data:
         mask = calibration(data[key] for key in data.files)
     output.mkdir(parents=True, exist_ok=True)

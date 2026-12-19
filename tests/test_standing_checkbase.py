@@ -7,8 +7,8 @@ import unittest
 
 import numpy as np
 
-from onboard.nav_launch import verified_parameters
-from onboard.nav_perception import filter_echoes, load_echo_mask
+from onboard.navigation.nav_launch import verified_parameters
+from onboard.perception.nav_perception import filter_echoes, load_echo_mask
 
 
 class StandingProfileTests(unittest.TestCase):
@@ -37,7 +37,7 @@ class StandingProfileTests(unittest.TestCase):
             np.testing.assert_array_equal(filter_echoes(scan, mask), scan[1:])
             self.assertIs(filter_echoes(scan, None), scan)
             self.assertEqual(filter_echoes(scan[:0], mask).shape, (0, 3))
-            original = verified_parameters(root / 'onboard/navigation.yaml')
+            original = verified_parameters(root / 'onboard/navigation/navigation.yaml')
             candidate = verified_parameters(folder / 'navigation.yaml')
             def take_points(config):
                 return json.loads(config['collision_monitor']['ros__parameters']['CheckBase'].pop('points'))

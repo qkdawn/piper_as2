@@ -12,7 +12,7 @@
 
 - 原厂 Foxy 保持域 0。导航、建图适配器和桥的 Lyrical 端使用回环域 94。建图采集域 193，预览和回放域 195。通过 /proc 的 environ 和 maps 核实运行域及 RMW 路径。勿在原厂域直接启动 Lyrical 命令行工具。
 - nav_boundary.py 通过本地 socketpair 连接两个独立进程。工作台转发 /uslam/client_command 和 /uslam/server_log 字符串。导航加载时原任务门控在 Lyrical 内处理速度，Foxy 端封装原厂请求并返回停止结果。不转发发现信息、传感器、TF 或原始速度话题。
-- 机载沿用原有 Lyrical 前缀和 EKF 覆盖。先安装同级 lyrical-env.sh，按 onboard/build-lyrical-lio.sh 构建，再按 [建图部署说明](../onboard/lyrical_rtab/README.md)准备适配器。RTAB-Map 原生 worker 不使用 DDS。导航使用原有发布脚本和 jt128_udp 配置。激活后将 as2-domain-bridge.service 安装到用户单元目录并 enable --now。两个建图服务分别使用 90-as2-lyrical.conf 覆盖并重启。仅在无任务时切换。
+- 机载沿用原有 Lyrical 前缀和 EKF 覆盖。先安装同级 lyrical-env.sh，按 onboard/mapping/build-lyrical-lio.sh 构建，再按 [建图部署说明](../onboard/lyrical_rtab/README.md)准备适配器。RTAB-Map 原生 worker 不使用 DDS。导航使用原有发布脚本和 jt128_udp 配置。激活后将 as2-domain-bridge.service 安装到用户单元目录并 enable --now。两个建图服务分别使用 90-as2-lyrical.conf 覆盖并重启。仅在无任务时切换。
 
 ## 静态验收
 

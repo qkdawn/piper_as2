@@ -6,7 +6,7 @@ from pathlib import Path
 
 from lio_export import export, trajectory
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "onboard"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "onboard/mapping"))
 from pcd import xyz as read_xyz
 
 

@@ -9,10 +9,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-sys.path.append(str(Path(__file__).resolve().parents[1] / 'onboard'))
+board = Path(__file__).resolve().parents[1] / 'onboard'
+sys.path.extend([str(board / 'navigation'), str(board / 'mapping')])
 import nav_stack as stack_module
 
-spec = importlib.util.spec_from_file_location('nav_runtime', Path(__file__).parents[1]/'onboard/nav_runtime.py')
+spec = importlib.util.spec_from_file_location('nav_runtime', Path(__file__).parents[1]/'onboard/navigation/nav_runtime.py')
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 

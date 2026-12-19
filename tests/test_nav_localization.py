@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 import unittest
 import numpy as np
-sys.path.append(str(Path(__file__).resolve().parents[1]/'onboard'))
+sys.path.append(str(Path(__file__).resolve().parents[1]/'onboard/mapping'))
 import nav_calibration as calibration
 from nav_localization import Registration,planar,matching_map,registration_min_z
 

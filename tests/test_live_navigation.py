@@ -11,7 +11,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT/"web"))
 from navigation_live import NavigationSession
-spec = importlib.util.spec_from_file_location("nav_onboard", ROOT/"onboard/navigation.py")
+spec = importlib.util.spec_from_file_location("nav_onboard", ROOT/"onboard/navigation/navigation.py")
 nav = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(nav)
 

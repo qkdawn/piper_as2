@@ -17,7 +17,8 @@ from orin_sudo import password_input
 ROOT = Path(__file__).resolve().parents[1]
 SSH = ['ssh.exe','-T','-o','StrictHostKeyChecking=yes','-o','BatchMode=yes',
        '-o','ForwardAgent=no','-o','ConnectTimeout=6','as2-edu']
-FILES = ['env.sh','arm.py','paced.py','profile_as2.py','receive.py','replay.py','preview.py','preview.cpp','sensors.yaml','build-lio.sh']
+FILES = ['deployment/env.sh','data/arm.py','data/paced.py','data/profile_as2.py',
+         'communication/receive.py','mapping/replay.py','mapping/preview.py','mapping/preview.cpp','data/sensors.yaml','mapping/build-lio.sh']
 SOURCES = [
     ('HesaiTechnology-Spatial-Perception/FAST_LIO_Hesai','2783882405484c0c852eaffc3b07b26d1fff2556'),
     ('hku-mars/ikd-Tree','e2e3f4e9d3b95a9e66b1ba83dc98d4a05ed8a3c4'),
@@ -54,7 +55,7 @@ def prepare_slam(via_dhcp):
         opts = ['-o', 'HostName=192.168.3.4', '-o', 'BindAddress='+source]
     else:
         opts = wired_bind() + ['-o', 'HostName=192.168.123.18']
-    script = (ROOT/'onboard/prepare-slam.sh').read_text(encoding='utf8')
+    script = (ROOT/'onboard/deployment/prepare-slam.sh').read_text(encoding='utf8')
     terminal(script, opts, sudo=True)
 
 
@@ -122,7 +123,7 @@ def upload(paths, release):
 
 def install_cbf_preview():
     release = "cbf-preview-" + uuid.uuid4().hex[:12]
-    files = [ROOT/"onboard/cbf_preview.py", ROOT/"onboard/as2-cbf-preview.service",
+    files = [ROOT/"onboard/control/cbf_preview.py", ROOT/"onboard/control/as2-cbf-preview.service",
              ROOT/"ros2_ws/src/as2_localization/as2_localization/cbf.py"]
     remote("cd ~/as2_platform && mkdir " + release)
     checks = upload(files, release)
@@ -142,8 +143,9 @@ systemctl --user is-active as2-cbf-preview.service""")
 
 def install_slam():
     release = 'slam-' + uuid.uuid4().hex[:12]
-    names = ('env.sh', 'profile_as2.py', 'sensors.yaml', 'replay.py', 'preview.py', 'preview.cpp', 'slam.py',
-             'as2-onboard.service', 'activate-slam.sh', 'verify-slam.sh')
+    names = ('deployment/env.sh', 'data/profile_as2.py', 'data/sensors.yaml', 'mapping/replay.py',
+             'mapping/preview.py', 'mapping/preview.cpp', 'mapping/slam.py',
+             'deployment/as2-onboard.service', 'deployment/activate-slam.sh', 'deployment/verify-slam.sh')
     files = [ROOT/'onboard'/name for name in names]
     remote(f"""cd ~/as2_platform
 test -x ros2_ws/install/fast_lio/lib/fast_lio/fastlio_mapping
@@ -248,9 +250,9 @@ def main():
     elif a.action == 'install-slam':
         install_slam()
     elif a.action == 'verify-slam':
-        terminal((ROOT/'onboard/verify-slam.sh').read_text(encoding='utf8'))
+        terminal((ROOT/'onboard/deployment/verify-slam.sh').read_text(encoding='utf8'))
     elif a.action == 'inspect-sensors':
-        remote((ROOT/'onboard'/'inspect-sensors.sh').read_text())
+        remote((ROOT/'onboard/deployment/inspect-sensors.sh').read_text())
     elif a.action == 'install':
         deploy()
     elif a.action in ('arm', 'arm-body', 'arm-paced', 'arm-paced-body'):

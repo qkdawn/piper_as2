@@ -10,7 +10,7 @@
 
 ## 数据转换与验证
 
-解析本机 1100 字节、双块、128 线报文，布局参考[禾赛 UDP 1.4 定义](https://github.com/HesaiTechnology/HesaiLidar_SDK_2.0/blob/master/libhesai/UdpProtocol/udp_protocol_v1_4.h)。[通道表](../../onboard/jt128.csv)的仰角与相对方位来自本机六组历史点云。以本机原始包和 DDS 中同块同通道点对齐，得到 ring 0 相对编码器的公共方位偏移约 89.01645°。发射时序来自[禾赛 JT128 发射时间表](https://github.com/HesaiTechnology/HesaiLidar_SDK_2.0/blob/master/correction/firetime_correction/JT128_Firetime%20Correction%20File.csv)，源文件 SHA256 为 ffaa1d2c6bd2f6f2cfaf2011020a4db755b83fa7344ac28951246e4efbf8ce5d。换机或更换雷达需要重新校核。
+解析本机 1100 字节、双块、128 线报文，布局参考[禾赛 UDP 1.4 定义](https://github.com/HesaiTechnology/HesaiLidar_SDK_2.0/blob/master/libhesai/UdpProtocol/udp_protocol_v1_4.h)。[通道表](../../onboard/perception/jt128.csv)的仰角与相对方位来自本机六组历史点云。以本机原始包和 DDS 中同块同通道点对齐，得到 ring 0 相对编码器的公共方位偏移约 89.01645°。发射时序来自[禾赛 JT128 发射时间表](https://github.com/HesaiTechnology/HesaiLidar_SDK_2.0/blob/master/correction/firetime_correction/JT128_Firetime%20Correction%20File.csv)，源文件 SHA256 为 ffaa1d2c6bd2f6f2cfaf2011020a4db755b83fa7344ac28951246e4efbf8ce5d。换机或更换雷达需要重新校核。
 
 四个可完整配对的扫描中，ring 和强度一致，各坐标轴最大差小于 0.09 mm。首帧 27,200 点的相对时间最大差小于 0.5 微秒。该批样本没有覆盖全部通道。IMU 将传感器计数按报文单位转换后取 (y, -x, z)，连续重复六轴值只发布一次，时间取包内出现新值的时刻。一次配对中 995 条原厂 IMU 六轴读数均能匹配，未证明绝对时间逐条相同。原始包和扫描使用同一固定时间偏移。按编码器回绕分圈，跳号后丢弃残圈，完整圈不限定为恰好 450 包。
 

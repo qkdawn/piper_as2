@@ -6,10 +6,10 @@
 
 | 入口 | 执行与状态所有者 | 当前导航动作 |
 | --- | --- | --- |
-| 真机网页 `LiveNavigation.vue` | `web/navigation_live.py` 经既有 uSLAM String 通道提交；`onboard/navigation.py:Patrol` 保存任务、索引、返航点和动作句柄，周期上报 | `RosTransport.start` 每站调用 `NavigateToPose`；成功后 `Patrol.finished` 自行递增并提交下一站 |
+| 真机网页 `LiveNavigation.vue` | `web/navigation_live.py` 经既有 uSLAM String 通道提交；`onboard/navigation/navigation.py:Patrol` 保存任务、索引、返航点和动作句柄，周期上报 | `RosTransport.start` 每站调用 `NavigateToPose`；成功后 `Patrol.finished` 自行递增并提交下一站 |
 | 隔离仿真导航 | `mission.py` 保存站点、圈数、暂停和评测状态；`patrol.py:Navigator` 适配 Nav2 | `Navigator.execute` 每站调用 `NavigateToPose`；`Mission.finish_station` 推进站点与圈数 |
 
-这两条链目前都不是整条路线的 `FollowWaypoints`。`onboard/navigation.yaml` 的 lifecycle 列表也没有 waypoint_follower。`patrol.py` 中 Route Server 用于可选路网预览与引导，不负责巡检进度。
+这两条链目前都不是整条路线的 `FollowWaypoints`。`onboard/navigation/navigation.yaml` 的 lifecycle 列表也没有 waypoint_follower。`patrol.py` 中 Route Server 用于可选路网预览与引导，不负责巡检进度。
 
 关闭真机网页会停止轮询，关闭后端会话会取消订阅。机载任务独立继续执行。重新打开页面时，`NavigationExecution.js` 从机载快照恢复进度，编辑草稿单独维护。仿真切页规则见 [仿真导航](simulation-navigation.md)。
 
@@ -37,7 +37,7 @@
 
 ## 机载 EKF
 
-机载导航独立使用 [ekf.yaml](../onboard/ekf.yaml)，不读取仿真开关。加载地图且具备机身安装标定时，nav_sensors 将调平并换算至底盘的 FAST-LIO 位姿与协方差发到 /as2_nav/lio_odom。robot_localization 只取 x、y、yaw，独占 /odom 和 odom → base_footprint。未重复融合差分速度、IMU 或 SportModeState。Locator 继续使用原始同戳点云和位姿做地图配准。传感器超时后 EKF 可以继续预测，不能以 /odom 有输出判断雷达仍有新数据。
+机载导航独立使用 [ekf.yaml](../onboard/mapping/ekf.yaml)，不读取仿真开关。加载地图且具备机身安装标定时，nav_sensors 将调平并换算至底盘的 FAST-LIO 位姿与协方差发到 /as2_nav/lio_odom。robot_localization 只取 x、y、yaw，独占 /odom 和 odom → base_footprint。未重复融合差分速度、IMU 或 SportModeState。Locator 继续使用原始同戳点云和位姿做地图配准。传感器超时后 EKF 可以继续预测，不能以 /odom 有输出判断雷达仍有新数据。
 
 ## 机身轮廓与保护区
 
