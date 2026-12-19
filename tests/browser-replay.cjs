@@ -320,12 +320,11 @@ offlineBrowser({
   await p.locator('[data-mode=collect][aria-current=page]').waitFor()
   assert.equal(await p.inputValue('#captureSource'),'onboard')
   // Exercise the PCD decoder and grid viewer even when no maps are installed.
-  const walk=await p.locator('#mapChoice option[value="walk"]').count()
   const onboardId='pcd-'+'a'.repeat(64)
   await p.route(base+'/maps/list',r=>r.fulfill({json:[
     {id:'points',mode:'pcd',name:'离线测试'},
     {id:onboardId,mode:'pcd',name:'机载室内点云'},
-    {id:'walk',mode:'reference',name:'栅格地图'},
+    {id:'walk',mode:'reference',name:'栅格地图',hasGrid:true,hasCloud:false},
   ]}))
   // Two horizontal planes in AS2 camera_init, where +Y is approximately up.
   const room=[]
@@ -341,7 +340,7 @@ offlineBrowser({
     contentType:'application/vnd.pointcloud.pcd',
     body:'VERSION 0.7\nFIELDS x y z\nSIZE 4 4 4\nTYPE F F F\nCOUNT 1 1 1\nWIDTH 2\nHEIGHT 1\nPOINTS 2\nDATA ascii\n0 0 0\n1 1 1\n',
   }))
-  if(!walk)await p.route(base+'/maps/grid?id=walk',r=>r.fulfill({json:{
+  await p.route(base+'/maps/grid?id=walk',r=>r.fulfill({json:{
     version:'test',origin:[0,0],resolution:.1,width:40,height:40,
     pixels:Array(1600).fill(254),cells:{free:1600,occupied:0},
   }}))
@@ -365,7 +364,8 @@ offlineBrowser({
   await showAll.waitFor()
   await p.selectOption('#mapChoice','walk')
   await p.waitForURL(base+'/?replay=latest#map/walk')
-  await p.click('[data-dim="2"]')
+  await p.locator('[data-dim="2"][aria-pressed="true"]').waitFor()
+  assert.ok(await p.locator('[data-dim="3"]').isDisabled())
   await p.locator('#mapPatrol').waitFor()
   const patrol=new URL(await p.getAttribute('#mapPatrol','href'),base)
   assert.equal(patrol.pathname,'/real')
