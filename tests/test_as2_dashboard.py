@@ -473,6 +473,14 @@ class DashboardTest(LoopbackCase):
         self.request("/live/escape", key, expected=409, **{"X-AS2-Input-Epoch":str(status["input_epoch"])})
         self.sport.Sit.assert_not_called()
 
+    def test_incomplete_joint_frame_cannot_reuse_or_shift_previous_angles(self):
+        motors = [{"q": 0.1}] * 13
+        self.low_callback({"data": {"motor_state": motors}})
+        motors[4:6] = [{"q": False}, {"q": float("nan")}]
+        self.low_callback({"data": {"motor_state": motors}})
+        self.assert_fields(self.live_status()["lowstate"], frames=2, joint_positions=10, joints_rad=None)
+        self.assertIsNone(self.control.observation()["joints_rad"])
+
     def test_lowstate_has_independent_freshness_and_no_control_authority(self):
         self.assert_fields(self.live_status()["lowstate"], frames=0, age_ms=None)
         packet = {"data": {"imu_state": {"rpy": [0, 0, 0], "quaternion": [1, 0, 0, 0]},
@@ -483,7 +491,7 @@ class DashboardTest(LoopbackCase):
         self.assert_fields(data["lowstate"], fresh=True, rpy_deg=[0, 0, 0], joint_positions=12, joints_rad=[.1]*12)
         self.request("/live/enable", {}, expected=409)
         with self.control.guard:
-            self.control.low_received -= LOWSTATE_MAX_AGE + .1
+            self.control.low.received -= LOWSTATE_MAX_AGE + .1
         self.enable()
         stale = self.live_status()["lowstate"]
         self.assert_fields(stale, frames=1, fresh=False, rpy_deg=None, joint_positions=None, joints_rad=None)
@@ -504,7 +512,7 @@ class DashboardTest(LoopbackCase):
             for i in range(2):
                 control.preview_budget.last_sport = time.monotonic() - 1
                 self.frame()
-                self.assertEqual(control.low_paused, bool(i))
+                self.assertEqual(control.low.paused, bool(i))
             control._sample_link(time.monotonic())
             pause.assert_called_once()
             sport_close.assert_not_called()
@@ -518,10 +526,10 @@ class DashboardTest(LoopbackCase):
         control.preview_budget.reduced_until = now - 1
         control.preview_budget.last_recovery = now - 91
         control._sample_link(now)
-        self.assertTrue(control.low_paused)
+        self.assertTrue(control.low.paused)
         control.disable(self.lease)
         control._sample_link(now)
-        self.assertFalse(control.low_paused)
+        self.assertFalse(control.low.paused)
         self.assertFalse(control.snapshot()["lowstate"]["fresh"])
         self.low_callback({"data": {"motor_state": [{"q": 1}]}})
         self.assertEqual(control.snapshot()["lowstate"]["joint_positions"], 1)
@@ -883,8 +891,8 @@ class DashboardTest(LoopbackCase):
     def test_lowstate_delay_and_frame_counts_do_not_gate_control(self):
         self.enable()
         with self.control.guard:
-            self.control.sport_count = self.control.low_count = 1001
-            self.control.low_received = time.monotonic() - 1.2
+            self.control.sport_count = self.control.low.frames = 1001
+            self.control.low.received = time.monotonic() - 1.2
         data = self.control.snapshot(self.lease)
         self.assertGreaterEqual(data["lowstate"]["age_ms"], 1200)
         self.assertTrue(data["armed"])

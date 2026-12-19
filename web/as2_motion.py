@@ -64,6 +64,43 @@ def attitude_degrees(frame):
     return [round(degrees(x), 2) for x in rpy]
 
 
+class LowStateFeedback:
+    """Read-only diagnostics, updated and sampled under the existing session guard."""
+
+    def __init__(self):
+        self.frames = 0
+        self.set_paused(False)
+
+    def set_paused(self, paused):
+        self.paused = paused
+        self.received = self.rpy = None
+        self.angles = ()
+
+    @staticmethod
+    def joint_angles(msg):
+        motors = msg.get("motor_state") if isinstance(msg, dict) else None
+        slots = motors[:12] if isinstance(motors, (tuple, list)) else ()
+        return tuple(m["q"] for m in slots if isinstance(m, dict)
+                     and type(m.get("q")) in (int, float) and isfinite(m["q"]))
+
+    def receive(self, now, msg, angles):
+        if not self.paused:
+            self.frames += 1
+            self.received = now
+            self.angles = angles
+            self.rpy = attitude_degrees(msg)
+
+    def snapshot(self, now, connected, max_age):
+        age = now - self.received if self.received is not None else None
+        fresh = age is not None and age <= max_age and connected
+        # Missing slots must never shift later joints in the displayed pose.
+        return dict(source="webrtc", frames=self.frames, fresh=fresh, paused=self.paused,
+                    age_ms=round(age * 1000) if age is not None else None,
+                    rpy_deg=self.rpy if fresh else None,
+                    joints_rad=list(self.angles) if fresh and len(self.angles) == 12 else None,
+                    joint_positions=len(self.angles) if fresh else None)
+
+
 def empty_sensor_frame(frame):
     """Recognise the observed placeholder even when the FSM itself is live."""
     imu, stamp = frame.get("imu_state"), frame.get("stamp")

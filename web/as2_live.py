@@ -16,7 +16,7 @@ from unitree_webrtc_sdk.rpc.internal import RPC_ERR_CLIENT_API_TIMEOUT, RPC_ERR_
 
 from as2_control import (live_actions, live_jogs, MOVE_DEFAULTS, MOVE_LIMITS, POSE_PROFILES, POSE_MODES,
                          WALKING, Control, ControlError, Jog)
-from as2_motion import SitStability, attitude_degrees, empty_sensor_frame, planar_velocity, service_summary
+from as2_motion import LowStateFeedback, SitStability, attitude_degrees, empty_sensor_frame, planar_velocity, service_summary
 from as2_feedback import FeedbackTiming
 from as2_webrtc import SportClient
 from unitree_webrtc_sdk.as2.audio.audio_client import AudioClient
@@ -105,14 +105,10 @@ class LiveControl(Control):
         self._body_velocity = None
         self.issue = "等待运动状态订阅"
         self.diagnostic = ""
-        self.sport_count = self.low_count = 0
-        self.low_received = None
-        self.low_paused = False
+        self.sport_count = 0
+        self.low = LowStateFeedback()
         self.low_retry_at = 0.0
         self._low_lock = Lock()
-        self.low_rpy = None
-        self.low_joints = 0
-        self.low_angles = None
         self.preview_budget = FeedbackTiming(pause_gap=MAX_AGE)
         self.low_sub = ChannelSubscriber("rt/lowstate", connection=conn)
         self.sub = ChannelSubscriber("rt/sportmodestate", connection=conn)
@@ -131,7 +127,7 @@ class LiveControl(Control):
             return
         budget = self.preview_budget
         pause = now < budget.reduced_until
-        if pause == self.low_paused or now < self.low_retry_at:
+        if pause == self.low.paused or now < self.low_retry_at:
             return
         with self._low_lock:
             if self._closed.is_set():
@@ -149,10 +145,7 @@ class LiveControl(Control):
             else:
                 self.low_sub.Init(self.receive_low)
             with self.guard:
-                self.low_paused = pause
-                self.low_received = self.low_rpy = None
-                self.low_joints = 0
-                self.low_angles = None
+                self.low.set_paused(pause)
 
     @staticmethod
     def _transitioning(state):
@@ -165,30 +158,12 @@ class LiveControl(Control):
 
     def receive_low(self, msg):
         # The slow sensor topic is diagnostic only. It never refreshes control.
-        motors = msg.get("motor_state") if isinstance(msg, dict) else None
-        joints = 0
-        if isinstance(motors, (list, tuple)):
-            joints = sum(isinstance(m, dict) and type(m.get("q")) in (int, float)
-                         and isfinite(m["q"]) for m in motors[:12])
+        angles = self.low.joint_angles(msg)
         with self.guard:
-            if self.low_paused:
-                return
-            self.low_count += 1
-            self.low_received = monotonic()
-            self.low_joints = joints
-            self.low_angles = [m["q"] for m in motors[:12]] if joints == 12 else None
-            self.low_rpy = attitude_degrees(msg)
+            self.low.receive(monotonic(), msg, angles)
 
     def _low_snapshot(self):
-        now = monotonic()
-        age = now - self.low_received if self.low_received is not None else None
-        fresh = age is not None and age <= LOWSTATE_MAX_AGE and self.conn.is_connected
-        return dict(source="webrtc",
-                    frames=self.low_count, fresh=fresh, paused=self.low_paused,
-                    age_ms=round(age * 1000) if age is not None else None,
-                    rpy_deg=self.low_rpy if fresh else None,
-                    joints_rad=self.low_angles if fresh and not self.low_paused else None,
-                    joint_positions=self.low_joints if fresh else None)
+        return self.low.snapshot(monotonic(), self.conn.is_connected, LOWSTATE_MAX_AGE)
 
     def receive(self, msg):
         # This callback runs on the SDK event loop. Never block on an RPC here.
@@ -730,8 +705,6 @@ class LiveControl(Control):
             age = monotonic() - self.received
             sport = self.frame if not self.issue and age <= MAX_AGE else None
             low = self._low_snapshot()
-            if not low["fresh"] or low["paused"]:
-                low = {}
             return dict(connected=True, ip=self.conn.ip or self.conn.serial_number,
                         mode=sport["fsm_id"] if sport else None,
                         age_ms=round(age * 1000) if sport else None,
