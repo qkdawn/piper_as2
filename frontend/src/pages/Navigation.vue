@@ -18,6 +18,7 @@ import MotionPad from '../components/MotionPad.vue'
 import {computed, inject, ref, shallowReactive, watch, onMounted, onBeforeUnmount, useTemplateRef} from 'vue'
 import {useRoute} from 'vue-router'
 import {useNavigationTelemetry,formatReading as n} from '../composables/useNavigationTelemetry.js'
+import {deg,fromPlace,singleGoal,useSimulationDraft} from '../composables/useSimulationDraft.js'
 import {useSimulationPlayback} from '../composables/useSimulationPlayback.js'
 import {sample} from '../renderers/gait.js'
 import {useTeleop} from '../composables/useTeleop.js'
@@ -53,7 +54,6 @@ function panels(ui,signal){
     if(e.key==='Escape')ui.feedback=ui.layers=false
   },{signal})
 }
-const deg=h=>Math.round(Math.atan2(Math.sin(h),Math.cos(h))*180/Math.PI)
 const phases={unmapped:'无图待命',manual:'遥操作',offline:'待启动',boot:'启动中',mapping:'建图中',localizing:'定位中',ready:'待命',planning:'规划中',
   preview:'已规划',starting:'启动跟踪',running:'导航中',braking:'制动中',arrived:'已到达',blocked:'未通过',
   paused:'已暂停',stopping:'关闭中',error:'运行异常'}
@@ -63,10 +63,10 @@ const session=shallowReactive({live:{},shown:{},pending:null,busy:false,failed:f
 const maxStops=16
 const views={operate:true,...draft?.views,capture:true,nav:true}
 const scenes=shallowReactive({items:[arena],switching:'',loadingMap:'',error:''})
-const initialGoal=sceneTargets(arena)
-const ui=shallowReactive({task:routeTask(),patrol:false,stops:[],loops:1,route:null,yaw:90,scene:arena,sceneNotice:'',sceneError:false,options,
-  selected:initialGoal.selected,preset:initialGoal.preset,
-  tool:'pick',cursor:'map · m',lens:'follow',...draft?.edit,
+const {edit,targets:editTargets,cycles,total,places,reset:resetDraft,select,restoreTask,matchesTask,planTarget}=
+  useSimulationDraft(sceneTargets(arena),draft?.edit)
+const ui=shallowReactive({task:routeTask(),scene:arena,sceneNotice:'',sceneError:false,options,
+  tool:'pick',cursor:'map · m',lens:draft?.lens??'follow',
   space:views[routeTask()],world:null,modelHint:'加载 AS2 模型…',feedback:false,layers:false,inset:true})
 const navigation=computed(()=>ui.task==='nav')
 const floating=computed(()=>ui.task!=='operate')
@@ -80,21 +80,6 @@ const {signal}=lifetime
 panels(ui,signal)
 let mapper
 const inflight=computed(()=>['boot','mapping','localizing','planning','starting','braking','stopping'].includes(session.live.phase))
-// A patrol preview belongs to the entire ordered set, including headings.
-const singleGoal=s=>s.goal&&s.auto_yaw?.[0]?[s.goal[0],s.goal[1],null]:s.goal
-function matchesTask(s){
-  if(s.scanPlanner&&s.goal)return true
-  const same=(a,b)=>b&&a.every((v,i)=>v===b[i]||v!=null&&b[i]!=null&&Math.abs(v-b[i])<1e-5)
-  if(!ui.patrol)return !s.waypoints?.length&&same(ui.selected,singleGoal(s))
-  return (s.loops||1)===ui.loops&&ui.stops.length>=2&&ui.stops.length===s.waypoints?.length&&ui.stops.every((p,i)=>
-    (p[2]===null)===!!s.auto_yaw?.[i]&&same(p[2]===null?p.slice(0,2):p,s.waypoints[i]))
-}
-function restoreTask(s){
-  ui.patrol=!!s.waypoints?.length
-  ui.loops=s.loops||1
-  if(ui.patrol)ui.stops=s.waypoints.map((p,i)=>s.auto_yaw?.[i]?[p[0],p[1],null]:p)
-  else if(s.goal){ui.selected=singleGoal(s);ui.preset='custom'}
-}
 const live=computed(()=>session.live)
 const mine=computed(()=>ui.scene.id!==arena.id)
 const playback=useSimulationPlayback(session,{signal,capture,mine,onStart(){
@@ -168,11 +153,11 @@ async function repeatRoute(){
     const keys=taught.value.keys
     const points=keys.filter((k,i)=>i&& (k[4]!=null||i===keys.length-1||i%Math.ceil(keys.length/14)===0))
     if(backHome.value)points.push(keys[0])
-    ui.patrol=points.length>1
-    ui.loops=repeatLoops.value
+    edit.patrol=points.length>1
+    edit.loops=repeatLoops.value
     const stops=points.map(k=>[k[0],k[1],k===keys[0]||k[4]!=null?k[3]:null])
-    if(ui.patrol)ui.stops=stops
-    else {ui.selected=stops[0];ui.preset='custom'}
+    if(edit.patrol)edit.stops=stops
+    else select(stops[0])
     return
   }
   const version=binding.value.version
@@ -180,12 +165,6 @@ async function repeatRoute(){
   if(live.value.active)return send('repeat',repeat)
   if(await send('launch'))session.pending={repeat,version,start:performance.now()}
 }
-const places=computed(()=>(ui.patrol?ui.stops:[ui.selected]).map(target=>{
-  const [x,y,a]=target
-  return {x,y,yaw:a===null?null:deg(a),action:'dwell',pointId:target.pointId}
-}))
-const cycles=computed(()=>ui.patrol?ui.loops:1)
-const total=computed(()=>ui.patrol?ui.stops.length*cycles.value:1)
 // A detour through the library releases motion but keeps the same mission log.
 const result=bench.missionReport??=shallowReactive({record:null})
 const history=bench.missionHistory??=missionHistory(saveResult,r=>{result.record=r})
@@ -199,16 +178,11 @@ const canLocate=computed(()=>!!binding.value&&online.value&&!lock.value&&!editin
   settled(live.value))
 function applyPlaces({patrol,points,loops}){
   if(goalLocked.value||!binding.value)return
-  const targets=points.map(p=>{
-    const target=[p.x,p.y,p.yaw===null?null:p.yaw*Math.PI/180]
-    // Keep the point reference attached through reordering. Only the numeric pose goes to Nav2.
-    if(p.pointId)target.pointId=p.pointId
-    return target
-  })
+  const targets=points.map(fromPlace)
   setPatrol(patrol)
   if(patrol)editStops(targets)
-  else {ui.selected=targets[0];ui.preset='custom'}
-  ui.loops=loops
+  else select(targets[0])
+  edit.loops=loops
 }
 function pauseSurvey(){
   if((!autoSurvey.value&&live.value.phase!=='boot')||live.value.surveyPaused)return
@@ -287,8 +261,8 @@ function inMap([x,y]){
   const i=Math.floor((x-g.x)/g.res),j=Math.floor((y-g.y)/g.res)
   return i>=0&&j>=0&&i<g.w&&j<g.h
 }
-const outside=computed(()=>!!binding.value&&!(ui.patrol?ui.stops:[ui.selected]).every(inMap))
-const planLocked=computed(()=>goalLocked.value||outside.value||live.value.active&&!live.value.localized||ui.scene.missing||session.failed||live.value.phase==='manual'||ui.patrol&&ui.stops.length<2)
+const outside=computed(()=>!!binding.value&&!editTargets.value.every(inMap))
+const planLocked=computed(()=>goalLocked.value||outside.value||live.value.active&&!live.value.localized||ui.scene.missing||session.failed||live.value.phase==='manual'||edit.patrol&&edit.stops.length<2)
 const resumable=computed(()=>{
   const s=live.value
   const retry=s.phase==='blocked'&&s.goal&&planner.value==='Nav2'&&!s.scanPlanner
@@ -341,15 +315,15 @@ const phaseLabel=computed(()=>{
   const label=phase==='arrived'&&current.value.nearby?.length?'含就近停靠':phases[phase]
   return (playback.replaying?'回放 · ':'')+(label||'—')
 })
-const patrol=computed(()=>playback.replaying?!!current.value.waypoints?.length:ui.patrol)
+const patrol=computed(()=>playback.replaying?!!current.value.waypoints?.length:edit.patrol)
 const stops=computed(()=>{
   const s=current.value
   if(playback.replaying)return s.waypoints||[]
-  if(!ui.patrol||!matchesTask(s)||!['preview','starting','running','paused','braking','arrived'].includes(s.phase))return ui.stops
+  if(!edit.patrol||!matchesTask(s)||!['preview','starting','running','paused','braking','arrived'].includes(s.phase))return edit.stops
   return s.waypoints
 })
 function automatic(i){
-  return playback.replaying?current.value.auto_yaw?.[i]:ui.stops[i]?.[2]===null
+  return playback.replaying?current.value.auto_yaw?.[i]:edit.stops[i]?.[2]===null
 }
 const activeStop=computed(()=>current.value.waypoint_index??-1)
 const names=ref([])
@@ -368,7 +342,7 @@ const goal=computed(()=>{
   if(s.phase==='mapping'||(!navigation.value||!binding.value)&&!playback.replaying)return null
   if(s.scanPlanner&&s.goal)return s.goal
   if(patrol.value)return stops.value[Math.max(0,activeStop.value)]||null
-  return playback.replaying?singleGoal(s)||(playback.isClip?null:sceneTargetsNow.value.selected):ui.selected
+  return playback.replaying?singleGoal(s)||(playback.isClip?null:sceneTargetsNow.value.selected):edit.selected
 })
 watch([current,goal,()=>ui.space,()=>ui.world,stops,patrol,goalLocked,options,capture],([s,target,space,scene],[prev,oldGoal,oldSpace,oldScene])=>{
   if(!s.phase)return
@@ -420,7 +394,7 @@ async function send(op,params={}){
       // The direct-start receipt may still carry the previous task's final frame.
       const initial=op==='go'&&('x' in params||params.waypoints)
         ?{...live.value,completed:0,path:[],waypoints:params.waypoints}:live.value
-      history.begin(initial,taskBinding,ui.patrol?ui.route:null,total.value,sourceRecording())
+      history.begin(initial,taskBinding,edit.patrol?edit.route:null,total.value,sourceRecording())
     }
     if(op==='cancel')history.finish('cancelled')
     if(op==='shutdown')history.finish('interrupted','已结束仿真')
@@ -453,8 +427,7 @@ function act(task){
 function plan(execute=false){
   if(planLocked.value)return
   leave()
-  const pose=([x,y,a])=>({x,y,yaw:a===null?null:Math.atan2(Math.sin(a),Math.cos(a))*180/Math.PI})
-  const target=ui.patrol?{waypoints:ui.stops.map(pose),loops:ui.loops}:pose(ui.selected)
+  const target=planTarget()
   const version=binding.value?.version
   const {run,revision,phase}=live.value
   act(async()=>{
@@ -589,10 +562,8 @@ function adoptScene(next,initial){
     control.returnRun=null
     session.notice=''
     playback.reset()
-    const {selected,preset}=sceneTargetsNow.value
-    Object.assign(ui,{stops:[],patrol:false,route:null,loops:1,tool:'pick',cursor:'map · m',lens:'follow',
-      space:!navigation.value||id!==arena.id,selected,preset})
-    ui.yaw=ui.selected[2]==null?'':deg(ui.selected[2])
+    resetDraft(sceneTargetsNow.value)
+    Object.assign(ui,{tool:'pick',cursor:'map · m',lens:'follow',space:!navigation.value||id!==arena.id})
     mapper.fit()
   }
   if(next.active&&next.goal&&(changed||!draft))restoreTask(next)
@@ -626,9 +597,7 @@ async function poll(){
       playback.cancelLoad()
     }
     if(lastMap&&(next.mapId&&lastMap!==next.mapId||['mapping','unmapped'].includes(next.phase))){
-      const custom=ui.stops.length||ui.preset==='custom'
-      ui.stops=[];ui.patrol=false;ui.loops=1;ui.route=null
-      ui.selected=sceneTargetsNow.value.selected;ui.preset=sceneTargetsNow.value.preset
+      const custom=resetDraft(sceneTargetsNow.value)
       control.returnRun=null
       if(custom&&navigation.value)session.notice='地图已更新，旧版目标已清除'
       mapper.fit()
@@ -675,18 +644,18 @@ async function poll(){
 function setPatrol(enabled){
   if(goalLocked.value)return
   session.notice=''
-  ui.patrol=enabled
+  edit.patrol=enabled
   ui.tool='pick'
 }
 function editStops(points){
   if(goalLocked.value)return
   if(points.length>maxStops){fail('一次巡检最多添加 '+maxStops+' 站');return}
   session.notice=''
-  ui.stops=points
+  edit.stops=points
   ui.tool='pick'
 }
 function moveStop(index,offset){
-  const points=[...ui.stops]
+  const points=[...edit.stops]
   const [point]=points.splice(index,1)
   points.splice(index+offset,0,point)
   editStops(points)
@@ -699,9 +668,8 @@ function point(goal){
   }
   leave();session.notice=''
   const pose=[x,y,goal[2]===null?null:deg(goal[2])*Math.PI/180]
-  if(ui.patrol){editStops([...ui.stops,pose]);return}
-  ui.selected=pose
-  ui.preset='custom'
+  if(edit.patrol){editStops([...edit.stops,pose]);return}
+  select(pose)
 }
 function obstacle([x,y]){
   if(!boxLocked.value)act(()=>send('crate',{x,y}))
@@ -712,24 +680,22 @@ function shutdown(){
 }
 function cancel(){access.release();if(session.live.goal)act(()=>send('cancel'))}
 function chooseGoal(e){
-  ui.preset=e.target.value
+  edit.preset=e.target.value
   leave();session.notice=''
   if(e.target.value!=='custom'){
     const [x,y,a]=e.target.value.split(',').map(Number)
-    ui.selected=[x,y,a*Math.PI/180]
+    edit.selected=[x,y,a*Math.PI/180]
   }
 }
-// Keep draft input independent from incoming 10 Hz telemetry.
-watch(()=>ui.selected,goal=>ui.yaw=goal[2]==null?'':deg(goal[2]))
 function changeYaw(e){
   leave()
   if(!e.target.value&&!e.target.validity.badInput){
-    ui.selected=[ui.selected[0],ui.selected[1],null]
+    edit.selected=[edit.selected[0],edit.selected[1],null]
     return
   }
   const a=e.target.valueAsNumber
-  if(!Number.isFinite(a)||Math.abs(a)>180){ui.yaw=ui.selected[2]==null?'':deg(ui.selected[2]);fail('朝向范围 −180° 到 180°');return}
-  ui.selected=[ui.selected[0],ui.selected[1],Math.round(a)*Math.PI/180]
+  if(!Number.isFinite(a)||Math.abs(a)>180){edit.yaw=edit.selected[2]==null?'':deg(edit.selected[2]);fail('朝向范围 −180° 到 180°');return}
+  edit.selected=[edit.selected[0],edit.selected[1],Math.round(a)*Math.PI/180]
 }
 const controls=useTeleop({ui,config,act,signal,available:()=>movable.value,
   device:useSimulationModes(live,movable,send),
@@ -772,10 +738,9 @@ function releasePage(event){
 }
 window.addEventListener('pagehide',releasePage,{signal})
 onBeforeUnmount(()=>{
-  const {patrol,stops,preset,selected,yaw,lens,loops,route}=ui
   views[ui.task]=ui.space
   bench.simulationDraft={scene:ui.scene.id,version:ui.scene.version,views,
-    mapVersion:live.value.mapId,edit:{patrol,stops,preset,selected,yaw,lens,loops,route},returnRun:control.returnRun}
+    mapVersion:live.value.mapId,edit:{...edit},lens:ui.lens,returnRun:control.returnRun}
   releasePage()
   clearInterval(timer)
   lifetime.abort()
@@ -792,7 +757,7 @@ const permission=computed(()=>{
   return '控制已锁定'
 })
 const remaining=computed(()=>patrol.value?'第 '+(live.value.loop||1)+' 圈 · 剩余 '+Math.max(0,total.value-completed.value)+' 站':
-  '目标 '+xy(ui.selected))
+  '目标 '+xy(edit.selected))
 const archive=computed(()=>{
   const last=recorder.value?.summary
   return last&&playback.hasClip&&last.scene===live.value.scene&&last.version===live.value.sceneVersion?last:null
@@ -1011,8 +976,8 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
       </aside>
       <NavigationPanel v-show="navigation" :unavailable="!binding" :binding="binding" :points="places" :patrol="patrol"
                        :teaching="live.scanPlanner?.taught?taught?.name:null" :locked="!!goalLocked" :executing="executing" :manual="manual" :review="playback.replaying" :progress="completed"
-                       :total="total" v-model:loops="ui.loops" :route="ui.route"
-                       @route="ui.route=$event" @names="names=$event" @apply="applyPlaces" @mode="setPatrol">
+                       :total="total" v-model:loops="edit.loops" :route="edit.route"
+                       @route="edit.route=$event" @names="names=$event" @apply="applyPlaces" @mode="setPatrol">
         <template #status><div id="navSticks"></div><span v-if="navigation" id="phase" :data-phase="current.phase">{{phaseLabel}}</span></template>
         <template #caption>
           <div id="taskSession">
@@ -1091,17 +1056,17 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
                   <span class="stopYaw" :data-auto="!!automatic(i)" :title="automatic(i)?'自动选择到站朝向':'手动指定朝向'">{{stop[2]===null?'自动':deg(stop[2])+'°'}}</span>
                   <button class="move-up" :disabled="goalLocked||!i" title="上移" :aria-label="'上移第 '+(i+1)+' 站'" @click="moveStop(i,-1)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></button>
                   <button class="move-down" :disabled="goalLocked||i===stops.length-1" title="下移" :aria-label="'下移第 '+(i+1)+' 站'" @click="moveStop(i,1)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
-                  <button class="remove-stop" :disabled="goalLocked" title="删除" :aria-label="'删除第 '+(i+1)+' 站'" @click="editStops(ui.stops.filter((_,j)=>j!==i))"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+                  <button class="remove-stop" :disabled="goalLocked" title="删除" :aria-label="'删除第 '+(i+1)+' 站'" @click="editStops(edit.stops.filter((_,j)=>j!==i))"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
                 </li>
               </ol>
               <div v-if="!stops.length" class="patrolEmpty" title="默认自动选择朝向，拖动可指定朝向">{{space?'切换至二维地图添加站点':'在地图上选择 2–'+maxStops+' 个站点'}}</div>
             </div>
-            <div v-else class="fields"><label>目标点<select id="goal" :disabled="goalLocked||ui.scene.missing" :value="ui.preset" @change="chooseGoal">
+            <div v-else class="fields"><label>目标点<select id="goal" :disabled="goalLocked||ui.scene.missing" :value="edit.preset" @change="chooseGoal">
               <option v-for="p in sceneTargetsNow.presets" :key="p.value" :value="p.value">{{p.label}}</option>
               <option value="custom">地图选点</option></select></label>
-            <label>朝向 °<input id="yaw" placeholder="自动" title="留空自动选择朝向，输入角度指定朝向" :disabled="goalLocked" v-model="ui.yaw" @change="changeYaw" type="number" min="-180" max="180" step="1"></label></div>
+            <label>朝向 °<input id="yaw" placeholder="自动" title="留空自动选择朝向，输入角度指定朝向" :disabled="goalLocked" v-model="edit.yaw" @change="changeYaw" type="number" min="-180" max="180" step="1"></label></div>
             <div class="meta">
-              <span v-if="!patrol" id="target">{{xy(playback.replaying&&goal?goal:ui.selected)}}</span>
+              <span v-if="!patrol" id="target">{{xy(playback.replaying&&goal?goal:edit.selected)}}</span>
               <span v-else-if="stops.length===1">再添加至少 1 站</span>
               <span v-else-if="current.phase!=='arrived'&&activeStop>=0">目标站 {{activeStop+1}}</span>
               <span v-else-if="stops.length" title="坐标 X、Y，单位米">按顺序逐站导航</span>
@@ -1124,7 +1089,7 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
           <span v-if="patrol" id="patrolProgress" :data-completed="completed">
             第 {{live.loop||1}} / {{cycles}} 圈 · {{names[activeStop]||'目标站 '+(activeStop+1)}}
           </span>
-          <span v-else>目标 {{xy(live.scanPlanner?live.goal:ui.selected)}}</span>
+          <span v-else>目标 {{xy(live.scanPlanner?live.goal:edit.selected)}}</span>
           <div class="executionStats">
             <span><small>当前速度 · m/s</small><strong>{{n(current.speed)}}</strong></span>
             <span v-if="live.scanPlanner"><small>已行走 · m</small><strong>{{n(live.scanPlanner.distance)}}</strong></span>
