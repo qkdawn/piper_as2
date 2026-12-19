@@ -1,6 +1,7 @@
 <script setup>
 import {computed,inject,ref,shallowRef,watch} from 'vue'
-import {sameBinding, loadPatrols, savePatrol} from './patrolStore.js'
+import {maxGoals,maxLoops} from './patrol.js'
+import {bindingKey, loadPatrols, savePatrol} from './patrolStore.js'
 
 const props=defineProps({
   teaching:String,
@@ -11,34 +12,39 @@ const props=defineProps({
 const emit=defineEmits(['mode','apply','route','names'])
 const loops=defineModel('loops',{default:1})
 const bench=inject('bench',null)
-const enabled=computed(()=>bench && sameBinding(props.binding,props.binding))
-const key=computed(()=>enabled.value ? JSON.stringify([props.binding.kind,props.binding.id,props.binding.version,props.binding.frame]):'')
+const key=computed(()=>bench?bindingKey(props.binding):'')
 const store=shallowRef(null), busy=ref(false), notice=ref(''), error=ref(false)
 const pointId=ref(''),routeId=ref(''),form=ref(''),name=ref(''),choice=ref(-1)
-const matches=item=>sameBinding(item.binding,props.binding)
+const matches=item=>key.value&&bindingKey(item.binding)===key.value
 const points=computed(()=>store.value?.points.filter(matches)||[])
+const byId=computed(()=>new Map(points.value.map(p=>[p.id,p])))
 const routes=computed(()=>store.value?.routes.filter(matches)||[])
 const existing=computed(()=>routes.value.find(r=>r.id===routeId.value))
-const index=computed(()=>form.value==='point'&&choice.value>=0?choice.value:
-  props.active>=0&&props.active<props.points.length?props.active:
-  Math.min(props.points.length-1,choice.value>=0?choice.value:props.points.length-1))
+const index=computed(()=>{
+  const last=props.points.length-1
+  if(form.value==='point'&&choice.value>=0)return choice.value
+  if(props.active>=0&&props.active<=last)return props.active
+  return choice.value<0?last:Math.min(last,choice.value)
+})
 const selected=computed(()=>props.points[index.value])
 const complete=p=>p&&[p.x,p.y].every(Number.isFinite)&&(p.yaw===null||Number.isFinite(p.yaw))
 const same=(a,b)=>complete(a)&&complete(b)&&Math.hypot(a.x-b.x,a.y-b.y)<1e-5&&
   (a.yaw===b.yaw||a.yaw!=null&&b.yaw!=null&&Math.abs(a.yaw-b.yaw)<1e-4)
-const reusable=p=>points.value.find(a=>a.id===p?.pointId&&same(a,p))||
-  points.value.find(a=>same(a,p))
-const valid=computed(()=>props.points.length>=2&&props.points.length<=16&&props.points.every(complete))
+function reusable(p){
+  const saved=byId.value.get(p?.pointId)
+  return same(saved,p)?saved:points.value.find(a=>same(a,p))
+}
+const valid=computed(()=>props.points.length>=2&&props.points.length<=maxGoals&&props.points.every(complete))
 const action=p=>props.grid?p.action||'arrive':'dwell'
 const currentPoint=computed(()=>reusable(selected.value))
-const canUpdate=computed(()=>form.value==='route'?existing.value:points.value.find(p=>p.id===pointId.value))
+const canUpdate=computed(()=>form.value==='route'?existing.value:byId.value.get(pointId.value))
 const locked=computed(()=>busy.value||props.locked||props.executing||props.manual)
 const routeMatch=computed(()=>{
   const r=existing.value
   return props.patrol&&r&&valid.value&&r.loops===loops.value&&r.stops.length===props.points.length&&
     r.stops.every((stop,i)=>stop.action===action(props.points[i])&&
       (!props.points[i].pointId||props.points[i].pointId===stop.pointId)&&
-      same(points.value.find(p=>p.id===stop.pointId),props.points[i]))?r:null
+      same(byId.value.get(stop.pointId),props.points[i]))?r:null
 })
 watch(routeMatch,r=>emit('route',r))
 watch(()=>props.points.map(p=>reusable(p)?.name||''),names=>emit('names',names),{immediate:true})
@@ -55,7 +61,7 @@ function chooseRoute(id){
   const route=routes.value.find(r=>r.id===id)
   if(!route)return note('路线与地图版本或坐标系不匹配，请切换至原地图。',true)
   const places=route.stops.map(s=>{
-    const p=points.value.find(a=>a.id===s.pointId)
+    const p=byId.value.get(s.pointId)
     return p?{...p,pointId:p.id,action:s.action}:null
   })
   if(!places.every(complete))return note('路线引用的巡检点不可用，请在数据中复核。',true)
@@ -66,31 +72,37 @@ function chooseRoute(id){
 }
 function choosePoint(id,append=false){
   if(locked.value)return
-  const p=points.value.find(a=>a.id===id)
+  const p=byId.value.get(id)
   if(!p)return note('巡检点与地图版本或坐标系不匹配，请切换至原地图。',true)
   const list=props.patrol?[...props.points]:[]
   let at=props.patrol&&append?list.length:Math.max(0,index.value)
   const vacant=list.findIndex(place=>!complete(place))
   if(append&&vacant>=0)at=vacant
-  if(at>=16)return note('每条路线最多 16 站。',true)
+  if(at>=maxGoals)return note(`每条路线最多 ${maxGoals} 站。`,true)
   pointId.value=p.id
   list[at]={...p,pointId:p.id,action:action(list[at]||{})}
   update(props.patrol,list,loops.value,at)
   note('')
 }
 let revision=0
-async function refresh(){
-  if(!key.value)return
+async function syncCatalog(request,apply){
   const ticket=++revision
   busy.value=true
   try{
-    const data=await loadPatrols()
+    const data=await request()
     if(ticket!==revision)return
     store.value=data
-    if(props.route?.id&&routes.value.some(r=>r.id===props.route.id))routeId.value=props.route.id
-    note('')
+    busy.value=false
+    apply(data)
   }catch(e){if(ticket===revision)note(e.message,true)}
   finally{if(ticket===revision)busy.value=false}
+}
+function refresh(){
+  if(!key.value)return
+  return syncCatalog(loadPatrols,()=>{
+    if(props.route?.id&&routes.value.some(r=>r.id===props.route.id))routeId.value=props.route.id
+    note('')
+  })
 }
 const requested=computed(()=>{
   // A data-library link can only fill an idle editor. It never starts a worker or task.
@@ -126,7 +138,7 @@ function edit(kind){
   if(kind==='point'&&currentPoint.value)pointId.value=currentPoint.value.id
   name.value=canUpdate.value?.name||''
 }
-async function save(replace){
+function save(replace){
   const kind=form.value,title=name.value.trim()
   if(locked.value||!title||!store.value||!key.value)return
   const editing=props.points
@@ -145,22 +157,15 @@ async function save(replace){
     const {x,y,yaw}=selected.value
     Object.assign(entry,{x,y,yaw})
   }
-  const ticket=++revision
-  busy.value=true
-  try{
-    const next=await savePatrol(kind,entry,store.value.revision)
-    if(ticket!==revision)return
-    store.value=next
+  return syncCatalog(()=>savePatrol(kind,entry,store.value.revision),next=>{
     // Bind newly created points by ID, even when two stations have identical poses.
-    busy.value=false
     if(props.points===editing&&!locked.value){
       if(kind==='route')chooseRoute(next.saved.id)
       else choosePoint(next.saved.id)
     }
     form.value=''
     note('已保存「'+next.saved.name+'」')
-  }catch(e){if(ticket===revision)note(e.message,true)}
-  finally{if(ticket===revision)busy.value=false}
+  })
 }
 const manage=()=>bench.open(bench.links.replay.replace('#library','#patrol/'+(props.patrol?'routes':'points')))
 </script>
@@ -169,7 +174,7 @@ const manage=()=>bench.open(bench.links.replay.replace('#library','#patrol/'+(pr
   <aside class="navigationPanel" :class="{activeTask:manual||executing}" aria-label="导航任务">
     <div class="navPanelTitle">
       <strong>{{review?'回放详情':manual?'人工接管':executing?'任务执行':'任务设置'}}</strong>
-      <button v-if="enabled&&!executing&&!manual&&!review" class="navText" @click="manage"
+      <button v-if="key&&!executing&&!manual&&!review" class="navText" @click="manage"
         :title="points.length+' 个巡检点 · '+routes.length+' 条路线'">管理巡检</button>
       <slot name="status"><span role="status">{{status}}</span></slot>
     </div>
@@ -182,7 +187,7 @@ const manage=()=>bench.open(bench.links.replay.replace('#library','#patrol/'+(pr
         <button :id="grid?'single':'singleMode'" :disabled="locked" :aria-pressed="!patrol" @click="emit('mode',false)">单点导航</button>
         <button :id="grid?'patrol':'patrolMode'" :disabled="locked" :aria-pressed="patrol" @click="emit('mode',true)">多点巡检</button>
       </div>
-      <div v-if="enabled" class="navSaved">
+      <div v-if="key" class="navSaved">
         <div v-if="patrol" class="navField">
           <label for="savedRoute">巡检路线</label>
           <select id="savedRoute" :disabled="locked||!routes.length" :value="routeId" @change="chooseRoute($event.target.value)">
@@ -204,11 +209,11 @@ const manage=()=>bench.open(bench.links.replay.replace('#library','#patrol/'+(pr
       <div v-if="patrol" class="navField navCycles">
         <label for="patrolLoops">巡检圈数</label>
         <select id="patrolLoops" :disabled="locked" v-model.number="loops">
-          <option v-for="n in 8" :key="n" :value="n">{{n}} 圈</option>
+          <option v-for="n in maxLoops" :key="n" :value="n">{{n}} 圈</option>
         </select>
-        <button v-if="enabled" id="nameRoute" :disabled="locked||!valid" :aria-expanded="form==='route'" @click="edit('route')">保存路线</button>
+        <button v-if="key" id="nameRoute" :disabled="locked||!valid" :aria-expanded="form==='route'" @click="edit('route')">保存路线</button>
       </div>
-      <form v-if="form&&enabled" class="patrolNaming" @submit.prevent="save(false)">
+      <form v-if="form&&key" class="patrolNaming" @submit.prevent="save(false)">
         <label v-if="patrol&&form==='point'" class="navField">保存站点
           <select :disabled="locked" :value="index" @change="choice=Number($event.target.value);pointId=currentPoint?.id||'';name=currentPoint?.name||''">
             <option v-for="(place,i) in props.points" :key="i" :value="i" :disabled="!place">第 {{i+1}} 站</option>
@@ -223,7 +228,7 @@ const manage=()=>bench.open(bench.links.replay.replace('#library','#patrol/'+(pr
           <button type="button" @click="form=''">取消</button>
         </div>
       </form>
-      <div v-if="enabled&&notice" class="navCatalog">
+      <div v-if="key&&notice" class="navCatalog">
         <span role="status" :class="{navError:error}">{{notice}}</span>
         <button v-if="error" class="navText" @click="refresh">刷新</button>
       </div>

@@ -1,6 +1,8 @@
 import {angle, headings, walkTracker} from './planner.js'
 
 export const maxGoals = 16
+export const maxLoops = 8
+export const empty = (i=-1)=>({i,a:null,action:'arrive'})
 export const actions = {arrive:'仅到达', wait:'停留 5 秒', snapshot:'地图快照'}
 
 export function draftKey(map) {
@@ -22,12 +24,12 @@ export function readDraft(raw,map) {
   } catch { return null }
 }
 
-const validLoops = loops => Number.isInteger(loops) && loops>=1 && loops<=8
+const validLoops = loops => Number.isInteger(loops) && loops>=1 && loops<=maxLoops
 
 // Assets are in the map frame. Only this adapter knows the planner's cell and
 // heading lattice. An invalid coordinate must never wrap into an adjacent row.
 export function gridTarget(map, point) {
-  if (!point) return {i:-1,a:null,action:'arrive'}
+  if (!point) return empty()
   const {x,y,yaw,action='arrive'}=point
   if (![x,y].every(Number.isFinite) || !(yaw===null || Number.isFinite(yaw) && Math.abs(yaw)<=180) ||
       !Object.hasOwn(actions,action)) throw Error('巡检点格式或到站动作无效')

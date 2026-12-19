@@ -2,15 +2,20 @@
 import {computed,inject,ref,shallowRef,onMounted,onBeforeUnmount,watch,nextTick} from 'vue'
 import {gridTransform,gridTile} from '../mapping/surface.js'
 import {sensorRequest} from '../workspace.js'
+import {startPatrol} from './livePatrol.js'
 import NavigationExecution from './NavigationExecution.js'
 import MotionDiagnostics from './MotionDiagnostics.vue'
 const bench=inject('bench')
 const maps=shallowRef([]),mapId=ref(''),grid=shallowRef(null),canvas=ref(null)
 const state=shallowRef({available:false,phase:'offline'}),error=ref(''),busy=ref(false),points=ref([]),returnHome=ref(true)
 const loops=ref(1)
-const taskPresent=computed(()=>Array.isArray(state.value.waypoints)&&state.value.waypoints.length>0&&['running','starting','paused','failed','canceling','returning'].includes(state.value.phase))
 const active=computed(()=>['running','starting','canceling','returning'].includes(state.value.phase))
 const loading=computed(()=>['uploading','loading','localizing'].includes(state.value.phase))
+const resumable=computed(()=>['paused','failed'].includes(state.value.phase))
+const taskPresent=computed(()=>(active.value||resumable.value)&&Array.isArray(state.value.waypoints)&&state.value.waypoints.length>0)
+const locked=computed(()=>active.value||taskPresent.value)
+const current=computed(()=>state.value.mapId===mapId.value?state.value:null)
+const ready=computed(()=>!busy.value&&!active.value&&!loading.value&&current.value?.available)
 const labels={uploading:'正在传输地图',loading:'正在加载地图',localizing:'正在自动定位',idle:'待巡检',failed:'未完成',stopped:'已停止',offline:'机载导航未连接',ready:'待命',running:'巡检中',starting:'正在启动',paused:'已暂停',arrived:'已完成',blocked:'未完成',error:'运行异常',canceled:'已停止',returning:'返航中',canceling:'正在停车'}
 let timer,disposed=false,polling=false
 async function refresh(){
@@ -20,12 +25,13 @@ async function refresh(){
   state.value=await sensorRequest('/api/navigation/state',undefined,5000)
  }catch(e){state.value={available:false,phase:'offline',note:e.message}}finally{polling=false}
 }
-async function loadMap(){
- if(!mapId.value||mapId.value==='walk'||busy.value||taskPresent.value||active.value)return
- busy.value=true;error.value=''
- try{state.value=await sensorRequest('/api/navigation/control',{op:'load_map',mapId:mapId.value});await refresh()}catch(e){error.value=e.message}finally{busy.value=false}
+async function mapList(){
+ try{
+  const list=await sensorRequest('/sensors/maps/list')
+  maps.value=list.filter(m=>m.hasGrid!==false&&!String(m.source||'').startsWith('sim-')&&!m.simulation)
+  if(!mapId.value)mapId.value=state.value.mapId||maps.value.find(m=>m.id===bench.mapId)?.id||maps.value[0]?.id||''
+ }catch(e){error.value=e.message}
 }
-async function mapList(){try{maps.value=(await sensorRequest('/sensors/maps/list')).filter(m=>m.hasGrid!==false&&!String(m.source||'').startsWith('sim-')&&!m.simulation);if(!mapId.value)mapId.value=state.value.mapId||maps.value.find(m=>m.id===bench.mapId)?.id||maps.value[0]?.id||''}catch(e){error.value=e.message}}
 watch(mapId,async (id,_,onCleanup)=>{
  let stale=false
  onCleanup(()=>{stale=true})
@@ -44,14 +50,14 @@ function draw(){
  c.width=g.width;c.height=g.height
  const ctx=c.getContext('2d'),at=g.toCanvas
  ctx.drawImage(g.tile,0,0)
- const line=state.value.mapId===mapId.value?state.value.path:[]
+ const line=current.value?.path
  if(line?.length){ctx.strokeStyle='#168ace';ctx.lineWidth=2;ctx.beginPath();line.forEach((p,i)=>{const [x,y]=at(p);i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.stroke()}
- const route=taskPresent.value?(state.value.mapId===mapId.value?state.value.waypoints:[]):points.value
+ const route=taskPresent.value?(current.value?.waypoints||[]):points.value
  route.forEach((p,i)=>{const [x,y]=at(p);ctx.fillStyle='#1477db';ctx.beginPath();ctx.arc(x,y,4,0,Math.PI*2);ctx.fill();ctx.font='12px sans-serif';ctx.fillText(String(i+1),x+5,y-4)})
- if(state.value.mapId===mapId.value&&state.value.pose){const p=state.value.pose,[x,y]=at(p),yaw=p[2]-(g.yaw||0);ctx.fillStyle='#d47020';ctx.beginPath();ctx.arc(x,y,4,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#d47020';ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+10*Math.cos(yaw),y-10*Math.sin(yaw));ctx.stroke()}
+ if(current.value?.pose){const p=current.value.pose,[x,y]=at(p),yaw=p[2]-(g.yaw||0);ctx.fillStyle='#d47020';ctx.beginPath();ctx.arc(x,y,4,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#d47020';ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+10*Math.cos(yaw),y-10*Math.sin(yaw));ctx.stroke()}
 }
 function pick(event){
- if(active.value||taskPresent.value||!grid.value)return
+ if(locked.value||!grid.value)return
  const g=grid.value,b=canvas.value.getBoundingClientRect()
  const [x,y]=g.toMap((event.clientX-b.left)*g.width/b.width,(event.clientY-b.top)*g.height/b.height)
  points.value.push([+x.toFixed(3),+y.toFixed(3),null])
@@ -60,20 +66,14 @@ watch(()=>[state.value.epoch,state.value.mapId,taskPresent.value],()=>{if(taskPr
 watch([points,state],draw,{deep:true,flush:'post'})
 async function send(op){
  if(busy.value)return
+ if(op==='load_map'&&(locked.value||!mapId.value||mapId.value==='walk'))return
  busy.value=true;error.value=''
  try{
-  const body={op}
-  if(op==='return')body.mapId=mapId.value
-  if(op==='start'){
-   if(!Number.isInteger(loops.value)||loops.value<1)throw Error('巡检圈数必须为正整数')
-   if(!points.value.length)throw Error('请在地图上选择巡检点')
-   if(points.value.some(p=>!Number.isFinite(p[0])||!Number.isFinite(p[1])||(p[2]!==null&&p[2]!==''&&!Number.isFinite(Number(p[2])))))throw Error('请输入有效坐标和朝向')
-   Object.assign(body,{mapId:mapId.value,waypoints:points.value.map(([x,y,a])=>[x,y,a===null||a===''?null:Number(a)*Math.PI/180])})
-   if(loops.value!==1)body.loops=loops.value
-   if(returnHome.value){if(!state.value.pose)throw Error('等待机载定位后可设置返航');body.returnPose=state.value.pose}
-  }
+  let body={op}
+  if(op==='return'||op==='load_map')body.mapId=mapId.value
+  if(op==='start')body=startPatrol(mapId.value,points.value,loops.value,{returnHome:returnHome.value,pose:state.value.pose})
   const reply=await sensorRequest('/api/navigation/control',body)
-  if(reply.error)throw Error(reply.error)
+  if(op!=='load_map'&&reply.error)throw Error(reply.error)
   state.value=reply
   await refresh()
  }catch(e){error.value=e.message}finally{busy.value=false}
@@ -92,22 +92,22 @@ onBeforeUnmount(()=>{disposed=true;clearInterval(timer)})
   <div class="patrol-controls">
   <div class="heading"><strong>巡检任务</strong><span>{{labels[state.phase]||state.phase}}</span></div>
   <p v-if="state.note" class="note" role="status">{{state.note}}</p>
-  <label>地图 <select v-model="mapId" :disabled="active||taskPresent||busy" aria-label="巡检地图"><option value="">选择已保存地图</option><option v-for="m in maps" :key="m.id" :value="m.id">{{m.name||m.id}}</option></select></label>
-  <button :disabled="busy||active||taskPresent||loading||!mapId||mapId==='walk'||!state.connected" @click="loadMap">加载地图并定位</button>
+  <label>地图 <select v-model="mapId" :disabled="locked||busy" aria-label="巡检地图"><option value="">选择已保存地图</option><option v-for="m in maps" :key="m.id" :value="m.id">{{m.name||m.id}}</option></select></label>
+  <button :disabled="busy||locked||loading||!mapId||mapId==='walk'||!state.connected" @click="send('load_map')">加载地图并定位</button>
   <p v-if="!maps.length" class="note">暂无地图，请先前往采集建图保存地图。</p>
   <p v-if="mapId==='walk'" class="note">这张栅格可用于规划。机载定位需选择采集建图中保存的导航地图。</p>
   <ol v-if="!taskPresent">
    <li v-for="(p,i) in points" :key="i"><span>{{i+1}}</span><input v-model.number="p[0]" type="number" step="0.01" :disabled="active" :aria-label="'第'+(i+1)+'站 X'"><input v-model.number="p[1]" type="number" step="0.01" :disabled="active" :aria-label="'第'+(i+1)+'站 Y'"><input v-model="p[2]" type="number" step="1" placeholder="朝向 °" :disabled="active" :aria-label="'第'+(i+1)+'站朝向'"><button :disabled="active" @click="points.splice(i,1)" :aria-label="'删除第'+(i+1)+'站'">×</button></li>
   </ol>
-  <button v-if="mapId&&!active&&!taskPresent" @click="points.push([0,0,null])">添加巡检点</button>
+  <button v-if="mapId&&!locked" @click="points.push([0,0,null])">添加巡检点</button>
   <label v-if="!taskPresent" class="return"><input v-model="returnHome" type="checkbox" :disabled="active">完成后返回本次起点和朝向</label>
   <label v-if="!taskPresent">圈数 <input v-model.number="loops" type="number" min="1" step="1" :disabled="active||busy" aria-label="巡检圈数"></label>
   <div class="actions">
-   <button v-if="!taskPresent" :disabled="busy||active||loading||!state.available||state.mapId!==mapId||!points.length" @click="send('start')">开始巡检</button>
+   <button v-if="!taskPresent" :disabled="!ready||!points.length" @click="send('start')">开始巡检</button>
    <button v-if="active" :disabled="busy" @click="send('pause')">暂停</button>
-   <button v-if="taskPresent&&['paused','failed'].includes(state.phase)" :disabled="busy||state.cancelling||!state.available" @click="send('resume')">继续</button>
+   <button v-if="taskPresent&&resumable" :disabled="busy||state.cancelling||!state.available" @click="send('resume')">继续</button>
    <button :disabled="busy||!state.connected" @click="send('stop')">停止</button>
-   <button :disabled="busy||active||loading||state.cancelling||state.home===null||!state.available||state.mapId!==mapId" @click="send('return')">返航</button>
+   <button :disabled="!ready||state.cancelling||state.home===null" @click="send('return')">返航</button>
   </div>
   <p v-if="state.pending && state.pending!==state.ack" role="status" class="note">指令已发送，等待机载确认</p>
   <p v-if="error" role="alert">{{error}}</p>

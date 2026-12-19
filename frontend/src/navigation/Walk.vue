@@ -2,7 +2,7 @@
 import {computed, effectScope, inject, nextTick, reactive, shallowReactive, shallowRef, watch, useTemplateRef, onMounted, onBeforeUnmount} from 'vue'
 import {useEventListener, useResizeObserver} from '@vueuse/core'
 import {body, angle, headings, create} from './planner.js'
-import {actions, draftKey, gridPlace, gridTarget, readDraft, manualStep, maxGoals, patrolTracker, planPatrol} from './patrol.js'
+import {actions, draftKey, empty, gridPlace, gridTarget, readDraft, manualStep, maxGoals, patrolTracker, planPatrol} from './patrol.js'
 import {saveResult} from './patrolStore.js'
 import {linkRecording,plannedPath} from './missionHistory.js'
 import {gridView,gridWalls} from './gridView.js'
@@ -34,12 +34,12 @@ const binding=computed(()=>bench&&mapId&&draftMap.frame==='map'&&/^[a-f0-9]{64}$
   {kind:'grid',id:mapId,version:map.version,frame:'map',name:mapName||mapId}:null)
 const canArchive=computed(()=>simulated.value&&workspace&&!!binding.value)
 const key=draftKey(draftMap)
-const empty=(i=-1)=>({i,a:null,action:'arrive'})
 const draft=reactive({start:empty(),goals:[empty()],patrol:false,loops:1})
 const goals=computed(()=>draft.patrol?draft.goals:draft.goals.slice(0,1))
 const places=computed(()=>goals.value.map(goal=>gridPlace(map,goal)))
 const markers=computed(()=>[draft.start,...goals.value])
-const total=computed(()=>goals.value.length*(draft.patrol?draft.loops:1))
+const cycles=computed(()=>draft.patrol?draft.loops:1)
+const total=computed(()=>goals.value.length*cycles.value)
 const routeAsset=shallowRef(null)
 const host=useTemplateRef('host')
 const surface=useTemplateRef('surface')
@@ -254,14 +254,14 @@ function rebuild(){
   paintGrid()
   plan()
 }
+function loadDraft({start,goals,patrol,loops,pad}){
+  Object.assign(draft,{start,goals,patrol,loops:loops||1})
+  ui.active=start.i<0?0:1
+  if(ui.pad===pad)rebuild()
+  else ui.pad=pad
+}
 function reset(){
-  draft.start=empty(example?7044:-1)
-  draft.goals=[empty(example?9847:-1)]
-  draft.patrol=false
-  draft.loops=1
-  ui.active=example?1:0
-  if(ui.pad===3)rebuild()
-  else ui.pad=3
+  loadDraft({start:empty(example?7044:-1),goals:[empty(example?9847:-1)],patrol:false,pad:3})
 }
 function restore(){
   let raw=bench?.drafts?.get(key)
@@ -272,11 +272,8 @@ function restore(){
     const previous=draftKey(map)
     try{saved=readDraft(localStorage.getItem(previous),map)}catch{}
   }
-  if(!saved)return reset()
-  Object.assign(draft,{start:saved.start,goals:saved.goals,patrol:saved.patrol,loops:saved.loops||1})
-  ui.active=draft.start.i<0?0:1
-  if(ui.pad===saved.pad)rebuild()
-  else ui.pad=saved.pad
+  if(saved)loadDraft(saved)
+  else reset()
 }
 function persist(){
   const raw=JSON.stringify({key,...draft,pad:ui.pad})
@@ -351,7 +348,7 @@ function plan(start=draft.start,offset=0){
     if(error)break
   }
   if(!error&&draft.patrol&&goals.value.length<2)error='巡检至少需要两站'
-  ui.route=error?{path:[]}:planPatrol(p,start,goals.value,draft.patrol?draft.loops:1,offset)
+  ui.route=error?{path:[]}:planPatrol(p,start,goals.value,cycles.value,offset)
   ui.error=error||ui.route.error
   seek(0)
 }
@@ -560,7 +557,7 @@ function save(){
   const route=ui.route;
   if(!route.path.length)return;
   const data={offline_only:true,map_sha256:map.version,frame:draftMap.frame,resolution:r,origin:map.origin,
-    body_m:body,margin_m:p.pad,loops:draft.patrol?draft.loops:1,length_m:route.length,stations:route.stops,poses:route.path.map(({xy,yaw})=>({xy_m:xy,yaw_rad:yaw}))};
+    body_m:body,margin_m:p.pad,loops:cycles.value,length_m:route.length,stations:route.stops,poses:route.path.map(({xy,yaw})=>({xy_m:xy,yaw_rad:yaw}))};
   const a=document.createElement("a");
   a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:"application/json"}));
   a.download="as2-offline-"+map.version.slice(0,8)+".json";a.click();

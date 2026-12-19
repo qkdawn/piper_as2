@@ -30,8 +30,8 @@
 
 ### 三处都能选点，改哪一处
 
-- **机载导航**改站点顺序看 `onboard/navigation/navigation.py`。改路径规划看 `navigation.yaml` 的 `planner_server`（Smac Lattice），跟踪看 `controller_server`（MPPI），碰撞监控看 `collision_monitor`。机载独立发布依赖[打包清单](../script/deploy-navigation.py)。
-- **浏览器栅格规划**从 [Walk.vue](../frontend/src/navigation/Walk.vue) 进入，用 [planner.js](../frontend/src/navigation/planner.js) 规划、[patrol.js](../frontend/src/navigation/patrol.js) 编排巡检。
+- **机载导航**从 [livePatrol.js](../frontend/src/navigation/livePatrol.js) 组装任务，朝向从度转弧度，留空表示自由朝向。机载 [Patrol.replace_route](../onboard/navigation/navigation.py) 校验整条路线后接管任务，圈数要求为正整数。改路径规划看 `navigation.yaml` 的 `planner_server`（Smac Lattice），跟踪看 `controller_server`（MPPI），碰撞监控看 `collision_monitor`。机载独立发布依赖[打包清单](../script/deploy-navigation.py)。
+- **浏览器栅格规划**从 [Walk.vue](../frontend/src/navigation/Walk.vue) 进入，用 [planner.js](../frontend/src/navigation/planner.js) 规划、[patrol.js](../frontend/src/navigation/patrol.js) 编排巡检。[路线编辑器](../frontend/src/navigation/NavigationPanel.vue) 与[巡检资源库](../web/navigation/patrol_store.py) 按地图类型、编号、版本和坐标系匹配，改名不影响引用。保存路线最多 16 站、8 圈。
 - **ROS 仿真导航**从 `Navigation.vue` 进入。编辑看 [useSimulationDraft](../frontend/src/simulation/useSimulationDraft.js)，历史回放看 [useSimulationPlayback](../frontend/src/simulation/useSimulationPlayback.js)。网页会话和 ROS 执行器各有一个 `mission.py`。工作台启动入口不变。原先直接执行 `web/navigation.py` 的独立仿真工具，改在 `web/` 下用主站解释器运行 `python -m simulation.navigation`。
 
 ### 机械臂代码边界

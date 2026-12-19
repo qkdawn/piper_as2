@@ -6,10 +6,16 @@ function request(data,query=''){
   return sensorRequest(prefix+'/patrols'+query,data)
 }
 
+export function bindingKey(binding){
+  if(!binding)return ''
+  const {kind,id,version,frame}=binding
+  if(frame!=='map'||!['scene','grid'].includes(kind)||!id||!/^[a-f0-9]{64}$/.test(version))return ''
+  return JSON.stringify([kind,id,version,frame])
+}
+
 export function sameBinding(a,b){
-  return !!a&&!!b&&a.frame==='map'&&b.frame==='map'&&
-    (a.kind==='scene'||a.kind==='grid')&&a.kind===b.kind&&
-    !!a.id&&a.id===b.id&&/^[a-f0-9]{64}$/.test(a.version)&&a.version===b.version
+  const key=bindingKey(a)
+  return !!key&&key===bindingKey(b)
 }
 
 export const loadPatrols=(deleted=false)=>request(undefined,deleted?'?deleted=1':'')
