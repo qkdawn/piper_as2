@@ -1,6 +1,6 @@
 import {computed, onScopeDispose, shallowReactive, shallowRef, watch} from 'vue'
+import {settled} from '../control/motion.js'
 
-export const settled=frame=>[frame.speed,frame.yaw_rate].every(v=>Number.isFinite(v)&&Math.abs(v)<.02)
 const autonomous=phase=>['planning','starting','running'].includes(phase)
 export const manualSurvey=s=>s.phase==='mapping'&&s.manualMapping===true
 const idle=s=>manualSurvey(s)||['ready','arrived','unmapped'].includes(s.phase)

@@ -6,7 +6,8 @@ async function extend(mapId){
 }
 import {computed, ref, watch} from 'vue'
 import MapSave from '../mapping/MapSave.vue'
-import {manualSurvey, settled} from './useSimulationControl.js'
+import {settled} from '../control/motion.js'
+import {manualSurvey} from './useSimulationControl.js'
 
 const props=defineProps({
   visible:Boolean, presetSurvey:Boolean, frame:Object, sceneName:String, blocked:Boolean, review:Boolean,

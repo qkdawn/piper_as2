@@ -1,6 +1,8 @@
 import {shallowRef} from 'vue'
 import fallback from '../../../web/control/motion.json' with {type:'json'}
 
+export const settled=frame=>[frame.speed,frame.yaw_rate].every(v=>Number.isFinite(v)&&Math.abs(v)<.02)
+
 // Only the next gesture reads these magnitudes. No watcher dispatches a move.
 export function createMotionSettings(config = {}) {
   const {defaults, limits} = config?.motion ?? fallback

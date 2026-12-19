@@ -1,6 +1,6 @@
 import {sensorRequest} from '../workspace.js'
 import {recordMetrics} from '../navigation/missionHistory.js'
-import {settled} from '../simulation/useSimulationControl.js'
+import {settled} from '../control/motion.js'
 
 const endpoint=()=>location.pathname==='/'?'/activities':'/sensors/activities'
 const writes=new Set()

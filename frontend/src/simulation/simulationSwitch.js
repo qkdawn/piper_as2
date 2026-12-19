@@ -1,4 +1,4 @@
-import {settled} from './useSimulationControl.js'
+import {settled} from '../control/motion.js'
 
 const idle=s=>['ready','arrived','unmapped'].includes(s.phase)
 const still=s=>settled(s)&&!s.cmd?.some(v=>v!==0)

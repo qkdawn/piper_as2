@@ -31,7 +31,9 @@
 ### 跨模块代码去哪改
 
 - **共享算法**　[as2_localization](../ros2_ws/src/as2_localization/as2_localization/) 保留一份源码。ROS 按包导入，[导航发布](../script/deploy-navigation.py)按 `SHARED_FILES` 平铺配准 `lio_registration.py`、障碍提取 `recorded_obstacles.py`、雷达投影 `scan_projection.py` 和机体参数 `as2.py`。手动避障单独复用 [cbf.py](../ros2_ws/src/as2_localization/as2_localization/cbf.py)，电脑直接导入，[机载预览](../script/deploy-as2.py)随预览服务打包。
-- **地图和仿真记录**　[栅格生成](../web/mapping/grid.py)与[文件读取](../web/mapping/grid_io.py)由建图维护。[离线规划页](../web/navigation/walk.py)负责页面路由与导出。[场景地图](../web/simulation/scene_maps.py)和[仿真帧](../web/simulation/recordings.py)由仿真维护，数据模块管理存储根目录、资源编号和归档。
+- **地图目录**　[建图列表](../web/mapping/map_jobs.py)和[资源库](../web/data/assets.py)共用 [local_map](../web/mapping/local_map.py) 的地图文件、点云枚举和原件校验规则。损坏的栅格在建图页显示原因，资源库跳过无法核验的原件。两页保留各自的时间格式和回收站规则。
+- **地图版本**　[栅格生成](../web/mapping/grid.py)后，[grid_io](../web/mapping/grid_io.py) 按 YAML 和图片原始字节顺序计算版本，和独立运行的 [ROS revision](../ros2_ws/src/as2_localization/as2_localization/lio_map.py) 保持一致。[仿真归档](../web/simulation/lab/map_archive.py)另绑定场景版本，历史栅格可查看，定位还要求匹配的场景和点云。
+- **地图选择**　[选择控件](../frontend/src/mapping/MapChoice.vue)共用。[离线规划](../frontend/src/mapping/Mapping.vue)筛选可规划栅格，[页面与导出](../web/navigation/walk.py)由导航维护。[仿真导航](../frontend/src/simulation/NavigationMap.vue)读取[场景地图](../web/simulation/scene_maps.py)。[仿真帧](../web/simulation/recordings.py)由仿真维护，数据模块管理存储根目录、资源编号和归档。
 - **通信和采集**　[连接诊断](../frontend/src/communication/ConnectionDiagnostics.vue)检查 WebRTC 会话，[话题诊断](../frontend/src/perception/TopicDiagnostics.vue)显示采集频率和时间戳。机载雷达与 IMU [时间对齐](../onboard/perception/nav_clock.py)属于感知，[机身录包类型](../web/data/body_record.py)由录包端生成。[音频传输](../web/communication/audio/)按会话管理音轨，独立脚本仍可从 `as2_webrtc` 导入客户端。
 
 ### 三处都能选点，改哪一处

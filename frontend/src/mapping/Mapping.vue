@@ -1,5 +1,5 @@
 <script setup>
-import NavigationMap, {navigable} from '../simulation/NavigationMap.vue'
+import MapChoice from './MapChoice.vue'
 import {computed,inject,shallowReactive,shallowRef,toRefs,onMounted,onBeforeUnmount,ref,watch,defineAsyncComponent,useTemplateRef} from 'vue'
 import {useRouter} from 'vue-router'
 import {SvgIcon,sensorRequest,mapMode} from '../workspace.js'
@@ -55,7 +55,19 @@ const locked=computed(()=>['running','stopping','ready'].includes(ui.job.phase))
 const other=computed(()=>locked.value&&!own.value)
 const running=computed(()=>own.value&&['running','stopping'].includes(ui.job.phase))
 const saved=computed(()=>ui.catalog.find(m=>m.id===ui.choice))
-const candidates=computed(()=>ui.catalog.filter(navigable))
+const choiceError=ref('')
+const candidates=computed(()=>ui.catalog.filter(m=>m.mode!=='pcd'&&m.hasGrid!==false&&m.plannable!==false&&!m.planIssue))
+const mapOptions=computed(()=>{
+  const items=candidates.value.map(m=>({id:m.id,label:m.name+(m.revision?' · v'+m.revision:'')}))
+  if(!ui.choice)items.unshift({id:'',label:'未选择地图',disabled:true})
+  return items
+})
+async function chooseGrid(id,name){
+  choiceError.value=bench.blocked
+  if(choiceError.value)return
+  if(bench.checkGridSwitch&&!await bench.checkGridSwitch('地图',name))return
+  go('map/plan/'+id)
+}
 const pcd=computed(()=>viewMode.value&&(saved.value?.mode==='pcd'||saved.value?.hasGrid===false))
 const dataset=computed(()=>ui.bags.find(b=>b.name===ui.bag))
 const algorithm=computed(()=>dataset.value?.laser?'二维激光射线投票':'PCL ICP · 局部栅格融合')
@@ -271,6 +283,7 @@ async function showPage(hash){
   resultId.value=''
   visible=true;loaded='';activeKey='';registered.value=null;loading.value=true
   const previous=ui.mode
+  choiceError.value=''
   Object.assign(ui,{error:'',pending:null,grid:null,hasCloud:false,mode:mapMode(hash)})
   if(previous!==ui.mode)ui.resolution=ui.mode==='onboard'?0.1:0.05
   if(planning.value||previous!==ui.mode)ui.dim=2
@@ -357,8 +370,8 @@ onBeforeUnmount(()=>{
 
 <template>
 <div id="mapDesk" :class="{planning,wired,three:dim===3,building:!viewMode}">
-  <NavigationMap v-if="planning" :maps="candidates" :choice="choice" :version="grid?.version"
-                 :state="!real?'本地预演':'真机定位未接入'" @choose="go('map/plan/'+$event)" @back="go('map/'+choice)"/>
+  <MapChoice v-if="planning" :options="mapOptions" :value="choice" :title="saved?.name" :back="!!choice" :error="choiceError"
+             :state="!real?'本地预演':'真机定位未接入'" @choose="chooseGrid" @back="go('map/'+choice)"/>
   <div ref="mapViewport" id="mapViewport">
     <CaptureStage v-if="livePreview">
       <CumulativeCloud capture :key="job.id" :frame="incoming?registered:null" :track="job.track"/>
