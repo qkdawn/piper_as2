@@ -1,6 +1,6 @@
 # AS2 × PiPER 工作台
 
-在同一个网页中操作 AS2、采集点云、建图、规划巡检路线和管理数据。真机与仿真使用独立运行环境。[操作指南](docs/workbench.md) · [工程手册](docs/AS2-development-handbook.md) · [术语表](docs/GLOSSARY.md)
+在同一个网页中操作 AS2、采集点云、建图、规划巡检路线和管理数据。真机与仿真使用独立运行环境。[操作指南](docs/workbench.md) · [工程手册](docs/AS2-development-handbook.md) · [开发索引](docs/development.md) · [术语表](docs/GLOSSARY.md)
 
 ## Windows 安装
 
