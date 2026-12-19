@@ -25,7 +25,7 @@ wsl.exe @launch --scaling 3 --reason "Test inflation gradient in constrained cor
 
 ### 先核对批次完整性
 
-`summary.json` 在每次尝试后更新，`passRate` 的分母是已有结果数。先从 `version.json` 读取 `options.cases` 和 `options.repeat`，按执行顺序展开，逐项核对 `report.json` 中的 `case`。重复用例保留次数。缺文件、顺序不符或缺结果须单列，不能用已完成部分代表整批。进程异常已写入报告时计为失败，保留 `failure` 和 `processCrashes`。
+[报告模块](../ros2_ws/bench_report.py)在每次尝试后更新 `report.json` 和 `summary.json`。新批次先看 `planned`（计划次数）、`trials`（已有结果数）和 `complete`（次数是否相等）。`complete` 不表示全部通过。`passRate` 仍以已有结果数为分母。先从 `version.json` 读取 `options.cases` 和 `options.repeat`，按执行顺序展开，逐项核对 `report.json` 中的 `case`。重复用例保留次数。缺文件、顺序不符或缺结果须单列，不能用已完成部分代表整批。进程异常已写入报告时计为失败，保留 `failure` 和 `processCrashes`。
 
 例如本机历史批次 `C-fnzbi7pv` 计划 9 次，只写入 2 次且两次通过。应记为“计划 9，已记录 2，通过 2，缺 7”，其余结果未知。本机盘点的 168 个目录中，156 个用例序列与计划一致，1 个只有部分结果，1 个有版本记录但缺报告，10 个缺版本记录。目录来自不同版本，不能混算成当前导航成功率。
 
