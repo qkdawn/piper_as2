@@ -1,6 +1,5 @@
 """ROS bridge and linked occupancy grid export for FAST-LIO2 missions."""
 import base64
-import hashlib
 import json
 import math
 import numpy as np
@@ -16,15 +15,10 @@ from sensor_msgs.msg import LaserScan
 from tf2_ros import TransformBroadcaster, StaticTransformBroadcaster
 
 from .messages import planar_messages, laser_message
-from .runtime import FREE_THRESHOLD
-
-
-def revision(work):
-    return hashlib.sha256((work/"room.yaml").read_bytes()+(work/"room.pgm").read_bytes()).hexdigest()
+from .lio_map import FREE_THRESHOLD, PCD, TAG, revision
 
 
 def compatible_map(work, version, expected=None):
-    from .lio_map import TAG, PCD
     try:
         previous = json.loads((work / "survey.json").read_text())
         return (previous.get("algorithm") == "FAST-LIO2" and (work/PCD).is_file()
@@ -54,7 +48,6 @@ def save_map(work, msg, *, cloud_sha):
     q = info.origin.orientation
     meta = dict(image=name, resolution=info.resolution, origin=[p.x, p.y, 2*math.atan2(q.z, q.w)],
                 negate=0, occupied_thresh=.65, free_thresh=FREE_THRESHOLD, mode="trinary")
-    from .lio_map import TAG
     header = TAG+cloud_sha+"\n"
     (work/"room.yaml").write_text(header+yaml.safe_dump(meta), encoding="utf8")
     publish_result(work, "grid.json", dict(id=revision(work), source="FAST-LIO2", simulation=True,

@@ -12,8 +12,8 @@ import numpy as np
 from nav_msgs.msg import OccupancyGrid
 
 from as2_localization.as2 import HEIGHT
-from as2_localization.experiment import revision, save_map, publish_result
-from as2_localization.lio_map import RESOLUTION, save_cloud, load_cloud
+from as2_localization.experiment import save_map, publish_result
+from as2_localization.lio_map import RESOLUTION, revision, save_cloud, load_cloud
 from as2_localization.memory import WORKER
 
 

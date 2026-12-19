@@ -22,7 +22,7 @@ from rosgraph_msgs.msg import Clock
 from .arena import Arena, DT, BINS, SURVEY
 from .arena_scene import SCENE, WALLS
 from .as2 import GOAL_XY, GOAL_YAW, SMAC_TOLERANCE, LENGTH, WIDTH, HEIGHT, MASS, RADIUS, SPEED_MAX, STOP_RADIUS, SWEEP_RADIUS
-from .experiment import Trial, compatible_map, publish_result, revision, save_map
+from .experiment import Trial, compatible_map, publish_result, save_map
 from .sport import SportModes
 from .evaluation import Evaluation
 from .mines import Terrain
@@ -31,7 +31,7 @@ from .runtime import LYRICAL, isolated_ros, services
 from .tracking import configure
 
 from .patrol import Navigator, action_failure
-from .lio_map import PCD
+from .lio_map import PCD, revision
 
 ZERO = (0., 0., 0.)
 

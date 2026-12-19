@@ -18,7 +18,7 @@ import yaml
 from .as2 import HEIGHT
 from .lidar3d import gravity_frame
 from .geometry import Odometry as Difference, planar, project, transform
-from .lio_map import Survey, load_cloud, RESOLUTION, scan_time_ns
+from .lio_map import Survey, load_cloud, RESOLUTION, revision, scan_time_ns
 from .lio_registration import Locator, distinct
 from .messages import cloud_xyz
 
@@ -79,7 +79,6 @@ class FastLio:
         memory_root = os.getenv("AS2_MEMORY_DIR")
         if memory_root and not node.mapping:
             from .memory import Memory
-            from .experiment import revision
             self.memory = Memory(Path(memory_root)/revision(node.work))
         self.rtab = node.mapping and not getattr(node, "teach", None) and os.getenv("AS2_RTAB_SURVEY") == "1"
         self.sam = node.mapping and os.getenv("AS2_NAV_BENCH") == "1" and os.getenv("AS2_SAM_SURVEY") == "1"

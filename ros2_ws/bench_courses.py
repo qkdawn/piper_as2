@@ -5,7 +5,7 @@ import json
 import os
 from pathlib import Path
 
-from as2_localization.experiment import revision
+from as2_localization.lio_map import revision
 from as2_localization.runtime import services
 
 WIDTHS = {"T08": 1.6, "T08-medium": 1.35, "T08-narrow": 1.15}

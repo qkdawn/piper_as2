@@ -17,7 +17,7 @@ from geometry_msgs.msg import TwistStamped
 
 from bench_report import outcome, rejected_goal, write_batch
 from bench_courses import Course, WIDTHS, survey
-from as2_localization.experiment import revision
+from as2_localization.lio_map import revision
 from as2_localization.runtime import isolated_ros, services
 
 ROOT = Path(__file__).resolve().parents[1]

@@ -9,13 +9,10 @@ import subprocess
 import tempfile
 import time
 
-from .lio_map import TAG, PCD
+from .lio_map import FREE_THRESHOLD, TAG, PCD
 from .loopback import profiles
 
 LYRICAL = os.getenv("ROS_DISTRO") == "lyrical"
-# Native maps encode unknown cells as 205. Their occupancy of 50/255 must
-# remain above Nav2's free threshold even when loading a historical map.
-FREE_THRESHOLD = .196
 
 
 def map_server_yaml(work):

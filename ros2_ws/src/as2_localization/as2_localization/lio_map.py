@@ -5,10 +5,17 @@ from math import cos, sin
 import numpy as np
 
 RESOLUTION = .05
+# Native maps encode unknown cells as 205. Their occupancy of 50/255 must
+# remain above Nav2's free threshold even when loading a historical map.
+FREE_THRESHOLD = .196
 PCD = "fastlio.pcd"
 TAG = "# fastlio.pcd sha256="
 HEADER = ("VERSION 0.7\nFIELDS x y z\nSIZE 4 4 4\nTYPE F F F\nCOUNT 1 1 1\nWIDTH {n}\n"
           "HEIGHT 1\nVIEWPOINT 0 0 0 1 0 0 0\nPOINTS {n}\nDATA binary\n")
+
+
+def revision(work):
+    return hashlib.sha256((work/"room.yaml").read_bytes()+(work/"room.pgm").read_bytes()).hexdigest()
 
 
 class SurveyHandoff:

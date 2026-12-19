@@ -9,7 +9,8 @@ import time
 import rclpy
 from geometry_msgs.msg import TwistStamped
 
-from as2_localization.experiment import publish_result, revision
+from as2_localization.experiment import publish_result
+from as2_localization.lio_map import revision
 from as2_localization.mission import Mission, SCENE, ZERO
 from as2_localization.runtime import LYRICAL, isolated_ros, services
 from as2_localization.tracking import configure
