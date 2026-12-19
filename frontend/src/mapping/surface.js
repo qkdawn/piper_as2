@@ -20,6 +20,21 @@ export function gridTrack(grid,dimension){
   return Array.isArray(points)&&points.every(p=>Array.isArray(p)&&p.length===dimension&&p.every(Number.isFinite))?points:[]
 }
 
+// Count lidar samples, including repeated visits. This is not a clearance test.
+export function trackOccupancy(grid){
+  const points=gridTrack(grid,2)
+  if(!points.length||grid.pixels?.length!==grid.width*grid.height)return null
+  const {toCanvas}=gridTransform(grid,0,0)
+  let occupied=0,inside=0
+  for(const point of points){
+    const [u,v]=toCanvas(point),x=Math.floor(u),y=Math.floor(-v)
+    if(x<0||x>=grid.width||y<0||y>=grid.height)continue
+    inside++
+    if(grid.pixels[y*grid.width+x]===0)occupied++
+  }
+  return inside?{occupied,inside}:null
+}
+
 export function drawTrack(ctx,points,project,color){
   if(!points.length)return
   ctx.strokeStyle=color;ctx.lineWidth=2.5;ctx.beginPath()

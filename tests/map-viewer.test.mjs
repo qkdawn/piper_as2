@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readLocalMap as read} from '../frontend/src/mapping/localMap.js'
 import {previewFrame} from '../frontend/src/perception/pcd.js'
-import {gridTransform,gridTrack,drawTrack} from '../frontend/src/mapping/surface.js'
+import {gridTransform,gridTrack,drawTrack,trackOccupancy} from '../frontend/src/mapping/surface.js'
 import {mapLayer,trajectory} from '../frontend/src/renderers/scene.js'
 
 test('Orin PCL 1.10 voxel I-frame decodes independently on both sides of the origin',()=>{
@@ -145,4 +145,12 @@ test('missing heights or invalid samples do not generate a flat or bridged 3D tr
     assert.deepEqual(gridTrack(grid,3),[])
     assert.deepEqual(gridTrack(grid,2),grid.track)
   }
+})
+
+test('trajectory occupancy uses map yaw, excludes outside points and counts repeat visits',()=>{
+  const grid={origin:[2,3],yaw:Math.PI/2,resolution:.5,width:2,height:2,pixels:[254,0,127,254]}
+  assert.equal(trackOccupancy(grid),null)
+  grid.track=[[1.75,3.75],[1.75,3.75],[1.25,3.25],[1.75,3.25],[2.25,3.25]]
+  assert.deepEqual(trackOccupancy(grid),{occupied:2,inside:4})
+  assert.equal(trackOccupancy({...grid,pixels:[]}),null)
 })

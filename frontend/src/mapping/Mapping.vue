@@ -5,7 +5,7 @@ import {useRouter} from 'vue-router'
 import {SvgIcon,sensorRequest,mapMode} from '../workspace.js'
 import {positions,previewFrame} from '../perception/pcd.js'
 import {renderer} from '../renderers/mapRenderer.js'
-import {gridTrack} from './surface.js'
+import {gridTrack,trackOccupancy} from './surface.js'
 import MapSave from './MapSave.vue'
 import CaptureStage from '../data/CaptureStage.vue'
 import CaptureSource from '../data/CaptureSource.vue'
@@ -56,7 +56,8 @@ const running=computed(()=>own.value&&['running','stopping'].includes(ui.job.pha
 const saved=computed(()=>ui.catalog.find(m=>m.id===ui.choice))
 const pcd=computed(()=>viewMode.value&&(saved.value?.mode==='pcd'||saved.value?.hasGrid===false))
 const dataset=computed(()=>ui.bags.find(b=>b.name===ui.bag))
-const algorithm=computed(()=>dataset.value?.laser?'二维激光射线投票':'PCL ICP · 局部栅格融合')
+const algorithm=computed(()=>own.value&&ui.job.source===ui.bag&&ui.job.algorithm||
+  (dataset.value?.laser?'二维激光射线投票':'按录包与配套轨迹确定'))
 const versions=computed(()=>ui.catalog.filter(m=>m.id!=='walk'))
 const canStart=computed(()=>!ui.busy&&!locked.value&&(ui.mode==='onboard'?real.value:
   ui.mode==='offline'&&!!dataset.value&&!dataset.value.mappingReason))
@@ -94,6 +95,7 @@ const stats=computed(()=>{
     rows.push(['clock','点云最大间隔',d.timing.cloud.max_ms+' ms'],['clock','IMU 最大间隔',d.timing.imu.max_ms+' ms'],
       ['pulse','点云新增滞后',d.timing.cloud.lag_ms+' ms'])
   }
+  if(viewMode.value&&d?.algorithm)rows.push(['layers','建图算法',d.algorithm])
   if(d?.remote)rows.push(['chip','机载原件',d.remote])
   if(d?.parent)rows.push(['layers','地图版本','第 '+d.revision+' 版'])
   if(d?.record_result)rows.push(['pulse','录包点云 / IMU',fmt(d.record_result.clouds)+' / '+fmt(d.record_result.imu)])
@@ -110,6 +112,8 @@ const stats=computed(()=>{
   if(grid){
     rows.push(['grid','已观测面积',((grid.cells.free+grid.cells.occupied)*grid.resolution**2).toFixed(2)+' m²'])
     rows.push(['map','栅格尺寸',grid.width+' × '+grid.height])
+    const samples=trackOccupancy(grid)
+    if(samples)rows.push([samples.occupied?'warning':'grid','落在占据格的轨迹点',fmt(samples.occupied)+' / '+fmt(samples.inside)])
     if(viewMode.value&&d?.rmse!=null)rows.push(['pulse','末帧配准误差',(d.rmse*100).toFixed(1)+' cm'])
   }
   if(d?.created)rows.push(['clock','保存时间',date(d.created)])
@@ -377,7 +381,7 @@ onBeforeUnmount(()=>{
         <div v-else-if="!bags.length&&!loading" class="map-pair"><a :href="bench.links.replay">前往数据页导入</a></div>
         <div v-if="dataset&&!dataset.mappingReason" class="map-field">
           <span>建图算法</span>
-          <span id="mapAlgorithm" :title="dataset.laser?'根据录制的平面位姿和激光重建栅格':'根据连续点云进行配准与局部栅格融合'">{{ algorithm }}</span>
+          <span id="mapAlgorithm" :title="dataset.laser?'根据录制的平面位姿和激光重建栅格':'有同源点云和轨迹时使用 FAST-LIO2，仅有录包时独立运行 ICP'">{{ algorithm }}</span>
         </div>
       </div>
       <div id="mapSaved" :hidden="!viewMode">
