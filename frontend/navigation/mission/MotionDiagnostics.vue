@@ -13,13 +13,15 @@ watch(()=>props.state,(state,old)=>{
 onMounted(()=>{timer=setInterval(()=>{elapsed.value=(performance.now()-received)/1000},500)})
 onBeforeUnmount(()=>clearInterval(timer))
 
-const channels=[
+// Older onboard releases report a separate final output.
+const legacy=computed(()=>Object.hasOwn(motion.value||{},'output'))
+const channels=computed(()=>[
   ['nav','控制器','/cmd_vel_nav'],
-  ['smooth','平滑器','/cmd_vel_smoothed'],
-  ['output','防碰撞后','/cmd_vel'],
+  ['smooth','平滑器',legacy.value?'/cmd_vel_smoothed':'/cmd_vel'],
+  ...(legacy.value?[['output','防碰撞后','/cmd_vel']]:[]),
   ['published','底盘请求','/api/sport/request · Move'],
   ['body','机身实测','rt/sportmodestate']
-]
+])
 const actions={none:'无干预',stop:'停车',slowdown:'减速',approach:'接近保护',limit:'限速',unknown:'未知'}
 const phases={stopped:'已停止',paused:'已暂停',failed:'未完成',arrived:'已到达'}
 const motion=computed(()=>history.value?props.state.lastMotion:props.state.motion)
@@ -31,7 +33,7 @@ const lag=computed(()=>history.value?0:seconds(props.state.age)+elapsed.value)
 const age=(sample,body=false)=>seconds(sample?.age)+(body?elapsed.value:lag.value)
 const duration=t=>Number.isFinite(t)?t.toFixed(1)+' 秒':'时间未知'
 const velocity=v=>Number.isFinite(v)?v.toFixed(3):'—'
-const rows=computed(()=>channels.filter(([key])=>key!=='body'||!history.value).map(([key,label,topic])=>{
+const rows=computed(()=>channels.value.filter(([key])=>key!=='body'||!history.value).map(([key,label,topic])=>{
   const body=key==='body'
   const sample=body?props.state.bodyVelocity:motion.value?.[key]
   const delay=age(sample,body)
@@ -61,12 +63,12 @@ const summary=computed(()=>{
   if(!motion.value)return props.state.epoch?'当前机载版本未提供速度诊断':'等待机载状态'
   if(lag.value>2)return '机载快照已过期'
   if(!running.value)return '当前没有执行中的巡检'
-  const [nav,smooth,output,published,body]=rows.value
-  for(const row of [nav,smooth,output]){
+  const [published,body]=rows.value.slice(channels.value.length-2)
+  for(const row of rows.value.slice(0,channels.value.length-2)){
     if(row.status)return row.label+'信号'+row.status
     if(!row.nonzero){
       const event=motion.value.collision
-      if(row===output&&event?.action==='stop'&&age(event)<=2){
+      if(row.key==='output'&&event?.action==='stop'&&age(event)<=2){
         return '平滑器有速度，防碰撞后为零 · 近期停车事件 '+(event.zone||'')
       }
       return row.label+'当前为零'
@@ -106,12 +108,12 @@ const summary=computed(()=>{
       <p>前向、侧向 m/s · 转向 rad/s · 超过 2 秒标记过期</p>
       <div v-if="motion" class="signals">
         <span>驱动</span><b>{{drive}}</b>
-        <span>防碰撞事件</span><b>{{collision}}</b>
+        <template v-if="legacy"><span>防碰撞事件</span><b>{{collision}}</b></template>
       </div>
       <details v-if="motion">
         <summary>话题与计数说明</summary>
         <p v-for="row in rows" :key="row.key">{{row.label}} · {{row.topic}}</p>
-        <p>开始或继续巡检时重新计数。防碰撞仅在状态变化时上报。</p>
+        <p>开始或继续巡检时重新计数。<span v-if="legacy">防碰撞仅在状态变化时上报。</span></p>
       </details>
       <p>各层独立采样。底盘请求只表示发布，执行情况以机身反馈为准。</p>
     </template>

@@ -23,16 +23,15 @@ class DiagnosticsTests(unittest.TestCase):
         d.velocity('nav', d.start, 0, 0, 0)
         d.velocity('nav', d.start, float('nan'), 0, 0)
         d.authorization(NS(data=json.dumps(dict(enabled=True, taskid='private'))))
-        d.protection(NS(action_type=1, polygon_name='CheckBase'))
         live = d.snapshot('running', 'private', 'office')
         self.assertTrue(live['motion']['drive']['matched'])
         self.assertNotIn('private', json.dumps(live, allow_nan=False))
         self.assertIsNone(d.snapshot('starting', 'private', 'office')['lastMotion'])
         frozen = d.snapshot('paused', 'other', 'office')['lastMotion']
         self.assertFalse(frozen['drive']['matched'])
-        self.assertEqual(frozen['collision']['action'], 'stop')
         self.assertEqual((frozen['nav']['count'], frozen['nav']['nonzero']), (2, 1))
-        self.assertIsNone(frozen['output'])
+        self.assertNotIn('output', frozen)
+        self.assertNotIn('collision', frozen)
         before = d.start
         d.snapshot('running', 'private', 'office')
         d.velocity('published', before-1, .3, 0, 0)
@@ -41,11 +40,9 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertIsNone(current['motion']['published'])
         self.assertEqual(current['motion']['nav']['count'], 1)
         self.assertEqual(current['lastMotion']['nav']['v'], [0, 0, 0])
-        self.assertEqual(current['motion']['collision']['zone'], 'CheckBase')
         d.reset()
         cleared = d.snapshot('idle', None, 'new-map')
         self.assertIsNone(cleared['lastMotion'])
-        self.assertIsNone(cleared['motion']['collision'])
 
     def test_only_successful_move_publications(self):
         node, events = Mock(), []
@@ -62,7 +59,7 @@ class DiagnosticsTests(unittest.TestCase):
                 publish([1008, values, 0, True])
             self.assertEqual(events, [values])
 
-    @unittest.skipUnless(sys.platform.startswith('linux') and importlib.util.find_spec('nav2_msgs'),
+    @unittest.skipUnless(sys.platform.startswith('linux') and importlib.util.find_spec('geometry_msgs'),
                          'requires onboard ROS message definitions')
     def test_linux_telemetry_without_ros_graph(self):
         d, callbacks = nav_diagnostics.MotionDiagnostics(), {}
@@ -71,17 +68,15 @@ class DiagnosticsTests(unittest.TestCase):
             callbacks[topic] = (cls, cb)
         d.attach(NS(create_subscription=subscribe))
         d.snapshot('running', 'id', 'office')
-        for topic in ('/cmd_vel_nav', '/cmd_vel_smoothed', '/cmd_vel'):
+        for topic in ('/cmd_vel_nav', '/cmd_vel'):
             cls, receive = callbacks[topic]
             msg = cls()
             msg.twist.linear.x = .1
             receive(msg)
-        cls, receive = callbacks['/collision_monitor_state']
-        receive(cls(action_type=1, polygon_name='CheckBase'))
         record = nav_diagnostics.publication_observer()
         record(dict(x=.1, y=0., z=0.))
         motion = d.snapshot('running', 'id', 'office')['motion']
-        for key in ('nav', 'smooth', 'output', 'published'):
+        for key in ('nav', 'smooth', 'published'):
             self.assertEqual(motion[key]['v'], [.1, 0., 0.])
         d.close()
         record(dict(x=.1, y=0., z=0.))

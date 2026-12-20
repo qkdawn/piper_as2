@@ -12,7 +12,7 @@ import subprocess
 NODES = [('nav2_map_server','map_server'), ('nav2_planner','planner_server'),
          ('nav2_controller','controller_server'), ('nav2_behaviors','behavior_server'),
          ('nav2_bt_navigator','bt_navigator'), ('nav2_velocity_smoother','velocity_smoother'),
-         ('nav2_collision_monitor','collision_monitor'), ('nav2_lifecycle_manager','lifecycle_manager')]
+         ('nav2_lifecycle_manager','lifecycle_manager')]
 MANAGED = [name for _,name in NODES if name != 'lifecycle_manager']
 
 

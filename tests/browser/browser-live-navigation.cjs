@@ -169,6 +169,9 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
       assert.match(await diagnostics.innerText(),/9\/12/)
       state={...state,motion:{...motion,collision:{...motion.collision,age:.1}}}
       await diagnostics.getByText(/近期停车事件 CheckBase/).waitFor()
+      state={...state,motion:{nav:sample,smooth:sample,drive:motion.drive,published:sample}}
+      await diagnostics.getByText('已发布非零请求，请对照机身实测').waitFor()
+      assert.doesNotMatch(await diagnostics.innerText(),/防碰撞后|防碰撞事件/)
       state={...state,age:5}
       await diagnostics.getByText('机载快照已过期').waitFor()
       assert.match(await diagnostics.innerText(),/0\.002/)

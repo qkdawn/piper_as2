@@ -12,8 +12,9 @@ from nav_launch import NavLauncher, Processes, NODES, executable, verified_param
 
 RELEASE = Path(__file__).resolve().parent
 REMAPS = {
-    name: [('cmd_vel', 'cmd_vel_nav')]
-    for name in ('controller_server', 'behavior_server', 'velocity_smoother')
+    'controller_server': [('cmd_vel', 'cmd_vel_nav')],
+    'behavior_server': [('cmd_vel', 'cmd_vel_nav')],
+    'velocity_smoother': [('cmd_vel', 'cmd_vel_nav'), ('cmd_vel_smoothed', 'cmd_vel')],
 }
 
 

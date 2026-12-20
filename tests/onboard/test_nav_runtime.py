@@ -167,6 +167,12 @@ class MapRuntimeTests(unittest.TestCase):
 
 
 class StackTests(unittest.TestCase):
+    def test_smoother_is_the_final_velocity_publisher(self):
+        for name in ('controller_server', 'behavior_server'):
+            self.assertEqual(stack_module.REMAPS[name], [('cmd_vel', 'cmd_vel_nav')])
+        self.assertEqual(stack_module.REMAPS['velocity_smoother'],
+                         [('cmd_vel', 'cmd_vel_nav'), ('cmd_vel_smoothed', 'cmd_vel')])
+
     def test_native_requires_active_lifecycles_and_action_server(self):
         launcher = Mock(remappings={})
         client = launcher.node.create_client.return_value

@@ -2,7 +2,7 @@
 
 Uses installed unitree_api/Request, same sport1008/1003 wire API as the existing
 AS2 SDK. Startup creates publishers/subscribers only, never a motor request.
-The final /cmd_vel source must be Nav2 Collision Monitor, not raw controller output.
+Nav2 velocity_smoother publishes the final /cmd_vel for both tracking and recovery.
 """
 import json
 import math

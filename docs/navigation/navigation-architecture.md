@@ -32,7 +32,7 @@
 | 每站自由/指定朝向 | FollowWaypoints 请求没有 behavior_tree，内部子目标只设置 pose。当前实现逐站切换自由朝向行为树，直接改为 FollowWaypoints 会丢失该语义；需先验证兼容的官方配置或最小适配，不能偷偷将空朝向固定为当前航向 |
 | 连续经过点与路径跟踪 | 分别使用 NavigateThroughPoses、FollowPath；不能用它们替代要求到站停留的巡检 |
 
-保留 AS2 速度输出适配、定位、碰撞监控与既有控制权交接。迁移不增加目标筛选、验收阈值、自动降级或新决策状态机。
+保留 AS2 速度输出适配、定位、MPPI 碰撞检查与既有控制权交接。迁移不增加目标筛选、验收阈值、自动降级或新决策状态机。
 
 
 ## 机载 EKF
@@ -54,7 +54,7 @@
 
 ### 自动导航与手动遥控
 
-机载自动导航由 MPPI 输出速度，平滑后通过 Nav2 的全向 VelocityPolygon。CheckBase 按平移速度向量选择八个方向之一，斜向同时扩展两个方向。零平移优先采用原地旋转区域。所有区域均保留站姿范围，触发点数为 2。速度带角速度时仍按平移方向选区。该配置不加载 FootprintApproach 或手动 CBF，也不产生绕障或后退指令。
+机载自动导航使用 MPPI 的 CostCritic 和 TrajectoryValidator 按机身轮廓检查局部代价地图。路径跟踪与恢复行为分别向 /cmd_vel_nav 发速度，velocity_smoother 平滑后直接发布 /cmd_vel。恢复行为沿用 Nav2 自身检查，不经过 MPPI。自动导航不再通过 Collision Monitor 按 /scan 区域或扫描超时停车。
 
 局域网手动方向键走工作台的速度接口。Orin 只读服务提供机身坐标系的扫描，工作台按[胶囊形约束](../architecture/as2-envelope.md)构建二次规划，使用 CBFKit 的 PDIPM 求解器。求解前后检查手动授权，过期、已松手或转向前的结果不能发送。急停不经过求解器。单独运行的原厂 App 和外部物理手柄不经过工作台。
 

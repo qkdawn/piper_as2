@@ -46,12 +46,10 @@ class MotionDiagnostics:
 
     def reset(self):
         self.running = False
-        self.collision = None
         self.last = None
         self.reset_segment()
 
     def reset_segment(self):
-        # CollisionMonitor reports changes only, including between tasks.
         self.start = time.monotonic()
         self.samples = {}
         self.drive = None
@@ -64,17 +62,13 @@ class MotionDiagnostics:
 
     def attach(self, node):
         from geometry_msgs.msg import TwistStamped
-        from nav2_msgs.msg import CollisionMonitorState
         from rclpy.qos import qos_profile_sensor_data
         from std_msgs.msg import String
-        for key, topic in [('nav', '/cmd_vel_nav'), ('smooth', '/cmd_vel_smoothed'),
-                           ('output', '/cmd_vel')]:
+        for key, topic in [('nav', '/cmd_vel_nav'), ('smooth', '/cmd_vel')]:
             def receive(msg, stage=key):
                 t = msg.twist
                 self.velocity(stage, time.monotonic(), t.linear.x, t.linear.y, t.angular.z)
             node.create_subscription(TwistStamped, topic, receive, qos_profile_sensor_data)
-        node.create_subscription(CollisionMonitorState, '/collision_monitor_state',
-                                 self.protection, qos_profile_sensor_data)
         node.create_subscription(String, '/as2_nav/drive_state', self.authorization, 10)
         channel = None
         try:
@@ -95,11 +89,6 @@ class MotionDiagnostics:
         old = self.samples.get(stage, {})
         self.samples[stage] = dict(stamp=stamp, v=[x, y, yaw], count=old.get('count', 0)+1,
                                    nonzero=old.get('nonzero', 0)+int(any((x, y, yaw))))
-
-    def protection(self, msg):
-        actions = ('none', 'stop', 'slowdown', 'approach', 'limit')
-        action = actions[msg.action_type] if 0 <= msg.action_type < len(actions) else 'unknown'
-        self.collision = dict(stamp=time.monotonic(), action=action, zone=msg.polygon_name)
 
     def authorization(self, msg):
         try:
@@ -133,12 +122,12 @@ class MotionDiagnostics:
             result['age'] = round(max(0., now-result.pop('stamp')), 3)
             return result
 
-        motion = {k: sample(self.samples.get(k)) for k in ('nav', 'smooth', 'output', 'published')}
+        motion = {k: sample(self.samples.get(k)) for k in ('nav', 'smooth', 'published')}
         drive = sample(self.drive)
         if drive:
             owner = drive.pop('owner')
             drive['matched'] = bool(task and drive['enabled'] and task == owner)
-        motion.update(drive=drive, collision=sample(self.collision))
+        motion['drive'] = drive
         if self.running and not active:
             self.running = False
             self.last = dict(motion, phase=phase, mapId=map_id,

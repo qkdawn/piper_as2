@@ -112,30 +112,17 @@ class LaunchTests(unittest.TestCase):
         for path in (root/'navigation.yaml', root.parents[1]/'mapping/fastlio/fastlio.yaml', m.ROS_PACKAGE/'scan_projection.py'):
             self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), manifest[path.stem+'_sha256'])
 
-    def test_automatic_navigation_uses_mppi_and_checkbase(self):
+    def test_automatic_navigation_uses_mppi_footprint_checks(self):
         config = nav_launch.verified_parameters((Path(nav_launch.__file__).parents[1]/'config/navigation.yaml'))
         self.assertEqual(config['controller_server']['ros__parameters']['FollowPath']['plugin'],
                          'nav2_mppi_controller::MPPIController')
-        monitor = config['collision_monitor']['ros__parameters']
-        self.assertEqual(monitor['polygons'], ['CheckBase'])
-        self.assertNotIn('FootprintApproach', monitor)
-        self.assertEqual(monitor['CheckBase']['action_type'], 'stop')
-        zone = monitor['CheckBase']
-        self.assertEqual(zone['type'], 'velocity_polygon')
-        self.assertTrue(zone['holonomic'])
-        self.assertEqual(zone['min_points'], 2)
-        self.assertEqual(zone['velocity_polygons'][0], 'Rotation')
-        self.assertEqual(zone['Rotation']['linear_max'], 0.)
-        self.assertGreater(zone['Reverse']['direction_start_angle'], zone['Reverse']['direction_end_angle'])
-        for name in zone['velocity_polygons']:
-            bounds = json.loads(zone[name]['points'])
-            self.assertGreaterEqual(max(x for x, _ in bounds), .34)
-            self.assertLessEqual(min(x for x, _ in bounds), -.405)
-            self.assertGreaterEqual(max(y for _, y in bounds), .233)
-            self.assertLessEqual(min(y for _, y in bounds), -.226)
-        self.assertEqual(monitor['observation_sources'], ['scan'])
-        self.assertEqual(monitor['cmd_vel_in_topic'], 'cmd_vel_smoothed')
-        self.assertEqual(monitor['cmd_vel_out_topic'], 'cmd_vel')
+        follow = config['controller_server']['ros__parameters']['FollowPath']
+        self.assertIn('CostCritic', follow['critics'])
+        for key in ('CostCritic', 'TrajectoryValidator'):
+            self.assertTrue(follow[key]['consider_footprint'])
+        self.assertNotIn('collision_monitor', config)
+        self.assertNotIn('collision_monitor', nav_launch.MANAGED)
+        self.assertNotIn('collision_monitor', config['lifecycle_manager']['ros__parameters']['node_names'])
 
     def test_digest_is_mandatory_and_mismatch_rejected(self):
         self.save();self.assertEqual(nav_launch.verified_parameters(self.source),self.config)

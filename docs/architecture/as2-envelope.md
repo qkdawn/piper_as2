@@ -54,7 +54,7 @@ python -m unittest discover -s tests/simulation -p test_envelope.py
 
 ## AS2 站立停车区与胶囊形 CBF-QP（离线）
 
-在 Unitree + CMU 隔离仿真中设置 `AS2_NAV_PROFILE=experimental AS2_SIM_MONITOR=standing-capsule`（`ros2_ws/bench/run-unitree.sh mission --cmu`）。自动巡检使用 MPPI、速度平滑器和 CheckBase，保留 720 × 378 mm 站立矩形与两个点的停车阈值。仅手动速度进入胶囊形 CBF-QP。没有有效扫描时，手动输出为零。该仿真矩形小于真机停车区。
+在 Unitree + CMU 隔离仿真中设置 `AS2_NAV_PROFILE=experimental AS2_SIM_MONITOR=standing-capsule`（`ros2_ws/bench/run-unitree.sh mission --cmu`）。自动巡检使用 MPPI、速度平滑器和 CheckBase，保留 720 × 378 mm 站立矩形与两个点的停车阈值。仅手动速度进入胶囊形 CBF-QP。没有有效扫描时，手动输出为零。该停车区仅用于仿真对照。
 
 CBF-QP 使用 1050 × 700 mm 胶囊，中心线沿车体 x 轴延伸至前后各 175 mm，半径 350 mm。对每个静态扫描点，取中心线上距它最近的位置 (c, 0)，向外单位法向 (nx, ny)，到胶囊边界的有符号距离 h。每个有效点产生一个约束：
 
