@@ -22,8 +22,8 @@ def run(*cmd):
 
 def setup_ui():
     npm = shutil.which("npm.cmd" if os.name == "nt" else "npm") or "npm"
-    run(npm, "ci", "--no-audit", "--no-fund", "--cache", ".cache/npm")
-    run(npm, "run", "build")
+    run(npm, "--prefix", "requirements/node", "ci", "--no-audit", "--no-fund", "--cache", str(BASE / ".cache/npm"))
+    run(npm, "--prefix", "requirements/node", "run", "build")
 
 
 def install(name):
@@ -39,7 +39,7 @@ def install(name):
             raise SystemExit("Run python script/setup/setup_as2.py sim first")
         run("uv", "venv", "--no-project", "--python", version, str(venv))
     target = ["--target", ".cache/sim-scenes/packages"] if name == "scenes" else []
-    run("uv", "pip", "install", "--python", str(python), *target, "-r", f"requirements/{name}.txt")
+    run("uv", "pip", "install", "--python", str(python), *target, "-r", f"requirements/python/{name}.txt")
     if name == "dds":
         setup_sdk(python)
 

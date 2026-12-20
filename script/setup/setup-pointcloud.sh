@@ -29,4 +29,4 @@ if [[ ! -e "$CYCLONEDDS_HOME/lib/libddsc.dylib" ]]; then
     cmake --build "$cyclone_build" --target install --parallel 6
 fi
 
-uv sync --locked --python 3.12
+uv sync --project requirements/python --locked --python 3.12

@@ -23,7 +23,7 @@ sensor-recordings/
 sensor-maps/
 .venv-sim/
 
-/node_modules/
+node_modules
 frontend/dist/
 
 as2-data/

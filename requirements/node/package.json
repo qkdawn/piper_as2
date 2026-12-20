@@ -3,9 +3,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "vite build --config frontend/build/vite.config.js && vite build --config frontend/build/vite.config.js --mode viewer",
-    "dev": "vite --config frontend/build/vite.config.js",
-    "test": "node --test tests/frontend/*.test.*js"
+    "postinstall": "node ../../script/setup/link-node.mjs",
+    "build": "cd ../.. && vite build --config frontend/build/vite.config.mjs && vite build --config frontend/build/vite.config.mjs --mode viewer",
+    "dev": "cd ../.. && vite --config frontend/build/vite.config.mjs",
+    "test": "cd ../.. && node --test tests/frontend/*.test.*js"
   },
   "dependencies": {
     "@vueuse/core": "^15.1.0",

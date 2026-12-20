@@ -44,13 +44,13 @@ def verify():
     if args.browser:
         os.environ["AS2_TEST_BROWSER"] = "1"
     npm = "npm.cmd" if os.name == "nt" else "npm"
-    run(npm, "run", "build")
+    run(npm, "--prefix", "requirements/node", "run", "build")
     for suite in ("backend", "onboard"):
         python("webrtc", "-m", "unittest", "discover", "-s", f"tests/{suite}")
     python("dds310", "-m", "unittest", "tests.backend.test_as2_sensors", "tests.backend.test_sensor_mapping",
            "tests.backend.test_resource_library", "tests.backend.test_walk")
     python("sim", "-m", "unittest", "discover", "-s", "tests/simulation")
-    run(npm, "test")
+    run(npm, "--prefix", "requirements/node", "test")
     if args.ros:
         for mode in ("check", "build", "cdr"):
             run("wsl.exe", "-d", ROS_DISTRO, "--exec", "bash", "ros2_ws/bench/run-offline.sh",

@@ -12,12 +12,13 @@ const page = name => resolve(entries, name)
 
 export default defineConfig(({mode}) => ({
   root: entries,
+  cacheDir: resolve(frontend, '../.cache/vite'),
   resolve: {alias: {'/app': resolve(frontend, 'app')}},
   plugins: [vue(), mode === 'viewer' && viteSingleFile()],
   server: {
     host: '127.0.0.1',
     strictPort: true,
-    fs: {allow: [frontend, resolve(frontend, '../node_modules'), resolve(frontend, '../backend/control/teleop/motion.json')]},
+    fs: {allow: [frontend, resolve(frontend, '../requirements/node/node_modules'), resolve(frontend, '../backend/control/teleop/motion.json')]},
     proxy: {
       '^/(api/|diagnostics/|live/|rtc$|check$|disconnect$|snapshot$|status$|cloud$|pointcloud/viewer|as2/|sensors/[^?])': {
         target, changeOrigin: true, ws: true,

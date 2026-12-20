@@ -65,10 +65,10 @@ code = audio.PlayStream("assistant", "reply-1", pcm_chunk)
 ```bash
 ./script/setup/setup-pointcloud.sh
 iface=$(route -n get 192.168.123.18 | awk '/interface:/{print $2}')
-UV_CACHE_DIR="$PWD/.cache/uv" uv run --locked --no-sync python script/launch/as2-pointcloud.py --interface "$iface" --list-topics
-UV_CACHE_DIR="$PWD/.cache/uv" uv run --locked --no-sync python script/launch/as2-pointcloud.py --interface "$iface"
+UV_CACHE_DIR="$PWD/.cache/uv" uv run --project requirements/python --locked --no-sync python script/launch/as2-pointcloud.py --interface "$iface" --list-topics
+UV_CACHE_DIR="$PWD/.cache/uv" uv run --project requirements/python --locked --no-sync python script/launch/as2-pointcloud.py --interface "$iface"
 ```
 
 打开[本地点云页](http://127.0.0.1:8765/pointcloud)。默认话题为 `rt/utlidar/cloud_livox_mid360`，可用 `--topic` 和 `--domain` 调整。若发现不到雷达，在机载端运行 `script/communication/inspect-as2-ros.sh`，从 `lidar_driver` 的发现记录中读取当前单播地址，通过 `--peer IP:端口` 指定。设备重启后端口可能变化。
 
-点云可独立使用。动作控制和前置相机另需通过 SSH 将本机回环端口 8766、8767 分别转发到机载同名端口。在机载 SDK 的 Python 3.10 或更高版本环境中先运行 `python3 -m pip install -r requirements/http.txt`。机载相机服务用 `python3 backend/app/standalone/server.py --camera-only --interface eth0` 启动，网口按设备实际配置选择。
+点云可独立使用。动作控制和前置相机另需通过 SSH 将本机回环端口 8766、8767 分别转发到机载同名端口。在机载 SDK 的 Python 3.10 或更高版本环境中先运行 `python3 -m pip install -r requirements/python/http.txt`。机载相机服务用 `python3 backend/app/standalone/server.py --camera-only --interface eth0` 启动，网口按设备实际配置选择。

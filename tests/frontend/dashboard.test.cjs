@@ -13,7 +13,7 @@ test.before(async () => {
   const result = await build({
     define:{'process.env.NODE_ENV':'"production"'}, resolve:{dedupe:['three','vue-router']}, configFile:false, plugins:[vue()], logLevel:'error',
     build:{
-      lib:{entry:path.join(__dirname, 'control.js'), name:'fixture', formats:['iife']},
+      lib:{entry:path.join(__dirname, 'control.js'), name:'fixture', fileName:'fixture', formats:['iife']},
       write:false, minify:false,
     },
   })
