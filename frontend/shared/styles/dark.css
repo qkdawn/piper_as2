@@ -1,0 +1,176 @@
+
+body.platform.driving{background:#101216}
+body.platform .rail{background:#101318;border-right:1px solid #282d36;color:#a7b1c2}
+body.platform .rail nav a[aria-current]{background:#1d304e;color:#8abbff;box-shadow:inset 3px 0 #528fff}
+body.platform .rail :is(nav a,.preferences):hover{background:#212934;color:#ecf3ff}
+#driver{
+  --ink:#ebeff6;--muted:#a2afc2;--edge:#2a303a;--brand:#387bf0;
+  --tint:#203454;--key:#242b36;--dim:#94a1b5;--accent:#8cbbff;
+  color:var(--ink);background:#171b22;font-variant-numeric:tabular-nums
+}
+#drive-top,.drive-bottom{background:#14181e}
+#driver .drive-side{scrollbar-color:#394555 transparent}
+#driver .drive-tools{background:#171b22;justify-content:center}
+#driver :is(.control-card,#device-controls,#live,.action-group,#drive-state,.device-status){background:transparent;color:var(--ink)}
+#driver :is(.ws-switch,.motionSegments){background:#0e1219}
+#driver :is(.ws-switch,.motionSegments) button{color:var(--muted)}
+#driver :is(.ws-switch,.motionSegments) button[aria-pressed=true]{color:var(--accent);background:#203454;box-shadow:none}
+.driving #driver #drive-top .envSwitch button[data-env=real][aria-pressed=true]{background:#3b3021;color:#ffc173}
+#driver :is(.ws-switch,.motionSegments) button:enabled:hover{background:#29374b;color:#e3edff}
+#driver :is(.motionMode,.extra summary,.motionRates summary){color:#bfccdd}
+#driver .motionSegments button:disabled:not([aria-pressed=true]){color:var(--dim)}
+#driver .motionReceipt:empty{display:none}
+#driver :is(.motionReceipt.failed,.failed){color:#ff9191}
+#driver .drive-side :is(.keyboard-key,.sdk-key),#driver #keyboard-tray .keyboard-key,
+#driver :is(#camera-toggle,#refresh,#mode-toggle,#stick-toggle,#rig-reset,#hud-toggle,.pane-actions button){
+  color:#dce6f5;background:var(--key);border:1px solid #323b49
+}
+#driver .action-group .keyboard-key kbd,#driver :is(.keyboard-key,.sdk-key) kbd{color:#a6b7cf;background:transparent}
+#driver :is(.keyboard-key,.sdk-key) small{color:inherit}
+#driver :is(.drive-side,#keyboard-tray) :is(.keyboard-key,.sdk-key):disabled,
+#driver :is(#mode-toggle,#stick-toggle,#edit-speeds,#emergency-stop,#enable):disabled,.driving #driver #drive-top #lockMotion:disabled{
+  color:var(--dim);background:#202630;border-color:#29313c
+}
+#driver :is(.drive-side,#keyboard-tray) :is(.keyboard-key,.sdk-key):enabled:hover,
+#driver :is(.pane-actions,.drive-pad-title,#drive-top) button:enabled:not(#device-link,#lockMotion,.envSwitch *):hover{
+  color:#edf5ff;background:#2b405d;border-color:#4f78ac
+}
+#driver :is(.drive-side,#keyboard-tray) .keyboard-key:is(.pressed,:enabled:active){background:var(--brand);color:white}
+#driver #brake:enabled,#driver #drive-top #lockMotion:enabled{background:#41232b;color:#ff9393;border-color:#70343f}
+#driver #brake:enabled:hover,#driver #drive-top #lockMotion:enabled:hover{background:#b72e3b;color:white}
+#driver #brake kbd{border-color:currentColor}
+#driver :is(#keyboard-tray,#notice:not(:empty)){background:#191f28}
+#driver #connection[data-state=online]{color:#50d9b2}
+#driver #drive-stage #live-camera{background:radial-gradient(ellipse at center,#141c26,#090d13 85%)}
+#driver #drive-model{background:radial-gradient(ellipse at 50% 58%,#283749,#141c28 70%,#101720)}
+#driver .cameraSplit .divider{background:#222934}
+#driver .cameraSplit .divider::before{background:#667589}
+#driver .cameraSplit .divider:is(:hover,:focus-visible,:active)::before{background:var(--accent)}
+#driver #drive-stage :is(#camera-status,#rig-source),#driver #hud span{
+  color:#c8d4e5;background:#0c111abe;border:1px solid #ffffff14;backdrop-filter:blur(10px);border-radius:7px
+}
+#driver #drive-stage #camera-status[data-state=stale]{color:#ffd59b;background:#482e17}
+#driver #drive-stage #camera-placeholder svg{color:#56657b;width:44px;height:44px}
+
+#driver .pane-actions button:not(:disabled){background:#101722ce;border:1px solid #ffffff18;color:#b6c5da;font-size:12px}
+#driver .pane-actions #hud-toggle[aria-pressed=true]{color:var(--accent)}
+#driver #hud b{color:#f3f7ff;font-family:Consolas,monospace}
+#driver #rail-toggle[aria-expanded=true]{background:transparent;color:var(--muted)}
+.driving #driver #drive-top #device-link.online{color:#66e1b8;background:#12332d;border-color:#235248}
+#driver #device-link .link-detail{color:inherit}
+#driver .drive-side .action-group .keyboard-key{background:var(--key);color:var(--ink)}
+#driver .drive-side .action-group .keyboard-key:disabled{background:#202630;color:var(--dim)}
+#driver .drive-side .action-group .keyboard-key.pressed{background:var(--brand);color:white}
+#driver .drive-side .action-group .keyboard-key:enabled:hover{background:#293f5c;color:white}
+#driver .motionPad .speedInputs input,#driver .motionPad .speedActions button{background:#10151c;color:var(--ink)}
+#driver .motionPad .motionRates [role=alert]{color:#ff9292}
+#driver :is(#sdk-dialog,#device-dialog){--ink:#152840;--edge:#dce6f2;--muted:#52657c;color:var(--ink)}
+#driver #telemetry :is(th,td,dt,dd){color:var(--ink);background:#171b22;border-color:var(--edge)}
+
+/* Workspace chrome and shared controls */
+body.platform{
+  color-scheme:dark;--ink:#ebeff6;--muted:#a2afc2;--edge:#303743;--surface:#101318;
+  --brand:#4383f5;--tint:#203454;--danger:#ff8989;--positive:#50d9b2;
+  --panel:#171b22;--field:#232a35;--accent:#91bdff;
+  background:var(--surface);color:var(--ink);scrollbar-color:#414c5d transparent
+}
+body.platform:not(.driving) .platform-head,body.platform .ws-modal>.ws-heading{background:#14181e;color:var(--ink);border-color:var(--edge)}
+body.platform :is(.ws-modal,.ws-card,.overview-grid>section,.dcMenu,.dcModal,.dcModal .dcActions,.rateMenu){
+  background-color:var(--panel);border-color:var(--edge);color:var(--ink)
+}
+body.platform .ws-modal::backdrop{background:#050912a6;backdrop-filter:blur(5px)}
+body.platform .ws-heading :is(h1,h2,h3),body.platform .workspace :is(h1,h2,h3,h4){color:var(--ink)}
+body.platform .rail .preferences{border-top:1px solid var(--edge);border-radius:0;color:var(--muted);padding-top:5px}
+body.platform :is(.ws-switch,.simModes,.motionSegments,.taskModes){background:#0e1219;border-color:var(--edge)}
+body.platform :is(.ws-switch,.simModes,.motionSegments,.taskModes) button{background:transparent;color:var(--muted);border-color:transparent}
+body.platform :is(.ws-switch,.motionSegments,.taskModes) button[aria-pressed=true],
+body.platform :is(.captureTabs,.simTabs) a:is([aria-current],:hover),body.platform button.ws-tool:enabled:is(:hover,[aria-expanded=true],[aria-pressed=true]){
+  background:var(--tint);color:var(--accent);box-shadow:none
+}
+body.platform .envSwitch button[data-env=real][aria-pressed=true]{background:#3b3021;color:#ffc173}
+body.platform :is(.captureTabs a,.simTabs a,.sample-link,.ws-tool,.sceneLabel,.leaseLabel){color:var(--muted)}
+body.platform :is(.ws-field,.ws-action:not(.primary),select,input:not([type]),input:is([type=text],[type=number],[type=search]),textarea){
+  color:var(--ink);border-color:var(--edge);background-color:var(--field)
+}
+body.platform :is(input,textarea)::placeholder{color:#96a4b8}
+body.platform option{background:var(--panel);color:var(--ink)}
+body.platform :is(.ws-action.primary,.dcPrimary:not(.destructive)){background:#2867d6;color:white;border-color:transparent}
+body.platform #lockMotion:disabled,body.platform #simStop:disabled{color:#94a1b5;background:var(--field);border-color:var(--edge)}
+body.platform #device-link.online{background:#12332d;border-color:#235248;color:#69debd}
+body.platform #device-link .link-detail{color:inherit}
+body.platform :is(#device-dialog,#sdk-dialog){color-scheme:light;--ink:#152840;--muted:#52657c;--edge:#dce6f2;color:var(--ink)}
+body.platform .overview-grid :is(#twin,.model-card){background:radial-gradient(ellipse,#29384a,#121924)}
+body.platform #recentList a>span{background:#1d3540;color:#73d4de}
+body.platform :is(#twin button,#robot #mode,#jointCount:not(:empty)){color:var(--ink);background-color:var(--field);border-color:var(--edge)}
+
+/* Capture, simulation and mapping */
+body.platform :is(#taskDesk,#taskDesk>aside,#mapDesk,#mapActions,.simDesk,#transportBar,.replayViews,.kpis,.map-tools,#mapBottom,.simActions){
+  background:var(--panel);color:var(--ink);border-color:var(--edge)
+}
+body.platform:is(.navigation,.physics) .workspace>.main{background:var(--surface)}
+body.platform :is(#taskDesk,#mapDesk,.simDesk,.navigationPanel) :is(label,summary,.motionMode,.motionReceipt,.motionRates,#taskPhase){color:var(--muted)}
+body.platform :is(#taskDesk,#mapDesk,.simDesk,.navigationPanel) :is(select,input[type=number],input[type=text],.keyboard-key,.speedActions button,.ws-field),
+body.platform :is(#camera-toggle,#edit-speeds,#transportBar button,#mapActions button:not(.map-primary),.motionAccess button,.captureMotion button:not(.motionPad *),.simActions select,.simModes select){
+  background-color:var(--field);color:var(--ink);border-color:#333d4c
+}
+body.platform .motionPad .keyboard-key:disabled,body.platform .motionPad .motionSegments button:disabled:not([aria-pressed=true]){color:#94a1b5}
+body.platform .motionPad .keyboard-key:is(.pressed,:active:enabled){background:var(--brand);color:white}
+body.platform :is(.motionPad .gripper:enabled,#simStop:enabled,#mapActions #mapEnd,#lockMotion:enabled){color:#ff9da1;background:#44252e;border-color:#73333e}
+body.platform :is(.motionPad .gripper:enabled,#simStop:enabled,#mapActions #mapEnd,#lockMotion:enabled):hover{background:#b42c37;color:white}
+body.platform :is(#taskNote.warning,.captureNote.warning,.sceneNotice,#mapMessage,.feedback){color:#ffc17b;background-color:#382c1e;border-color:#634928}
+body.platform :is(.captureCamera,#mapEmpty){background:#0d141e;color:var(--muted)}
+body.platform :is(.map-caption,#mapScale,#phase,#terrainReadout,.stage-zoom){background:#182231ee;color:#dce6f5;border-color:var(--edge)}
+body.platform .cameraSplit .divider{background:#222934}
+
+/* Navigation */
+body.platform :is(.live-navigation,.navigationPanel,.navigationPanel .navExecutionControls,.map-bar,.telemetry,.navigationPanel .navExecution,.navigationPanel .taskResult){
+  background:var(--panel);color:var(--ink);border-color:var(--edge);--nav-accent:var(--accent)
+}
+body.platform .live-navigation :is(.picker,.empty){background:var(--surface);color:var(--ink)}
+body.platform .picker :is(p,small span),body.platform .live-navigation :is(.note,.telemetry summary,.preview-tag,.telemetry span){color:var(--muted)}
+body.platform .picker :is(a,small),body.platform .live-navigation .telemetry .robotLocation b{color:var(--accent)}
+body.platform .picker .cards button{background:var(--panel);color:var(--ink);border-color:var(--edge)}
+body.platform .picker .cards button:is(:focus-visible,:hover){background:#1c2532;border-color:var(--brand)}
+body.platform .picker .thumb{background:#101b2a}
+body.platform .live-navigation .map-bar :is(button,select),
+body.platform .navigationPanel :is(.navField select,.navField input,.navField button,.navCommands button:not(.primary),.navCatalog,.navSummary,.patrolEditor input,#nameRoute,#patrolLoops){
+  background:var(--field);color:var(--ink);border-color:var(--edge)
+}
+body.platform .navigationPanel .navCommands button.primary{background:#2967d5;color:white}
+body.platform .navigationPanel .navCommands button[data-pause=true]{background:#b64324}
+body.platform .navigationPanel .stopNumber{background:var(--tint);color:var(--accent)}
+body.platform .live-navigation :is([role=alert],.navError){color:var(--danger)}
+
+/* Data management */
+body.platform :is(#libraryPanel,#resourceDetail,#resourceDetail .ws-heading,#localReview,#patrolDesk,#playback,.libraryTools,.dcMenu,#libraryFoot,#resourceHeader){background:var(--panel);color:var(--ink);border-color:var(--edge)}
+body.platform :is(#columns,#resourceTypes small,#bulk,.dcDrop,.dataState button,#qStats thead th,.traceScene,.resource:hover,.dcMenu button:hover){background:var(--field);color:var(--muted);border-color:var(--edge)}
+body.platform :is(.resource.chosen,#resourceTypes button[aria-pressed=true] small,#resourceLayout .ws-tool[aria-pressed=true]){background:var(--tint);color:var(--accent)}
+body.platform #resourceTypes button[aria-pressed=true]{color:var(--accent)}
+body.platform #resourceList .resourceOrigin[data-origin=real]{background:#173932;color:#7ddcc0}
+body.platform #resourceList .resourceOrigin[data-origin=sim]{background:#372c52;color:#c7b4ff}
+body.platform :is(.libraryTools,#resourceHeader,#detailActions,.reviewTools,.dcActions) button:not(.ws-tool,.dcPrimary,#resourceTypes *){color:var(--ink);background:var(--field);border-color:var(--edge)}
+body.platform #twin #poseTitle{color:var(--ink)}
+body.platform .ws-modal button:disabled{opacity:.55}
+body.platform #taskDesk .captureTask #taskNote.warning{background:transparent;color:#ffc17b}
+body.platform #taskDesk .motionPad .keyboard-key:disabled{color:#97a6bb}
+body.platform #taskDesk .motionPad .keyboard-key:is(.pressed,:active:enabled){color:white;background:#387bf0}
+body.platform #taskDesk .motionPad .gripper:enabled{background:#42232b;color:#ff9da1;border-color:#73333e}
+body.platform .navigationPanel .patrolEditor :is(.hint,.add,.columns,li:focus-within),
+body.platform .navigationPanel #patrolList input{background:var(--field);color:var(--muted);border-color:var(--edge)}
+body.platform .workspace .storage.compact,body.platform .storage :is(.block,.empty,.notice,.hero,dialog){
+  background:var(--panel);border-color:var(--edge);color:var(--ink)
+}
+body.platform .storage :is(.tools,.localCapacity,.stamp,.switch button,small,p,td,th,.capacity,.legend,.line){color:var(--muted);border-color:var(--edge)}
+body.platform .storage :is(.switch,.meter){background:var(--surface)}
+body.platform .storage :is(.outline,.search,select,th,tbody tr:hover){background:var(--field);color:var(--ink);border-color:var(--edge)}
+body.platform .storage :is(.switch button[aria-pressed=true],.batch){background:var(--tint);color:var(--accent)}
+body.platform .storage :is(.capacity b,td button,h2,h3){color:var(--ink)}
+body.platform .storage :is(.notice,.danger,.FAILED){color:var(--danger)}
+body.platform #libraryPanel :is(.dcCell,.libraryTools select,.librarySearch input,#resourceList .resourceMain .resourceOrigin:not([data-origin=real],[data-origin=sim])){
+  color:var(--muted);border-color:var(--edge)
+}
+body.platform #resourceList .resourceMain .resourceOrigin:not([data-origin=real],[data-origin=sim]){background:var(--field)}
+body.platform #libraryPanel :is(.resource,#columns){border-color:var(--edge)}
+body.platform #libraryPanel .resourceMain svg{color:var(--accent)}
+body.platform #libraryPanel .map .resourceMain svg{color:var(--positive)}
+body.platform #libraryPanel .sim .resourceMain svg{color:#be9aff}

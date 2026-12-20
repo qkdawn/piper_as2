@@ -1,6 +1,6 @@
 <script setup>
 import {inject, ref, watch} from 'vue'
-import {sensorRequest, SvgIcon} from '../../app/workspace.js'
+import {sensorRequest} from '../../app/workspace.js'
 
 const props = defineProps({fold:Boolean})
 const emit = defineEmits(['save','busy'])
@@ -38,7 +38,17 @@ async function storage(op) {
 
 <template>
   <fieldset>
-    <legend><SvgIcon name="fold"/>工作区</legend>
+    <legend>外观</legend>
+    <div class="themes">
+      <button v-for="[key,name] in [['light','浅色'],['dark','深色']]" :key="key" type="button"
+        :class="key" :aria-pressed="layout.theme===key" @click="layout.theme=key">
+        <span class="mini" aria-hidden="true"><i/><i/><i/></span>
+        <span>{{name}}<b aria-hidden="true">{{layout.theme===key?'✓':''}}</b></span>
+      </button>
+    </div>
+  </fieldset>
+  <fieldset>
+    <legend>工作区</legend>
     <label class="preference-row">默认折叠导航栏
       <input type="checkbox" :checked="fold" @change="emit('save','fold',$event.target.checked)">
     </label>
@@ -47,7 +57,7 @@ async function storage(op) {
     </label>
   </fieldset>
   <fieldset :disabled="!!pending">
-    <legend><SvgIcon name="data"/>数据与存储</legend>
+    <legend>数据与存储</legend>
     <form class="storage-setting" @submit.prevent="storage('configure')">
       <label for="storagePath">新资源存储目录</label>
       <input id="storagePath" class="ws-field" v-model="path" placeholder="输入本机绝对路径" :title="path"
@@ -68,9 +78,26 @@ async function storage(op) {
 fieldset{min-width:0;margin:0;padding:0;border:none}
 fieldset+fieldset{margin-top:12px;border-top:1px solid var(--edge);padding-top:16px}
 legend{display:flex;align-items:center;gap:8px;float:left;width:100%;padding:0;margin-bottom:6px;font-size:15px;font-weight:600}
-legend svg{color:var(--muted)}
+
 .preference-row{clear:both;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 0;font-size:14px;font-weight:400;color:var(--ink)}
-.preference-row input{cursor:pointer;accent-color:var(--brand);width:17px;height:17px;margin:0 2px}
+.themes{display:grid;clear:both;grid-template-columns:1fr 1fr;gap:14px;padding:6px 0}
+.themes button{display:grid;gap:9px;height:auto;padding:5px 5px 8px;border:1px solid var(--edge);border-radius:12px;background:transparent;color:var(--ink);font-weight:500}
+.themes button[aria-pressed=true]{border-color:#518fff;box-shadow:0 0 0 1px #518fff}
+.themes button>span:last-child{display:flex;justify-content:space-between;padding:0 7px}
+.themes b{color:#518fff}
+.mini{display:grid;grid-template-columns:22% 1fr 28%;gap:4px;height:74px;padding:6px;border-radius:8px;background:#e7edf6}
+.mini i{background:#fff;border-radius:4px}
+.mini i:first-child{background:#132239}
+.mini i:first-child:before{content:'';display:block;height:8px;margin:14px 4px;background:#427df0;border-radius:2px}
+.mini i:nth-child(2){background:linear-gradient(#14253a 48%,transparent 48% 53%,#c7d5e9 53%)}
+.dark .mini{background:#101318}
+.dark i{background:#242d3c}
+.dark i:first-child{background:#191f2a}
+.dark i:nth-child(2){background:linear-gradient(#182333 48%,transparent 48% 53%,#28384d 53%)}
+.preference-row input{appearance:none;cursor:pointer;width:36px;height:21px;min-height:0;margin:0;padding:3px;border:none;border-radius:14px;background:#8290a4}
+.preference-row input:checked{background:#387bf0}
+.preference-row input:before{content:'';display:block;width:15px;height:15px;border-radius:50%;background:white}
+.preference-row input:checked:before{transform:translateX(15px)}
 .storage-setting{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:stretch;gap:6px 8px;clear:both;padding:8px 0;margin:0}
 .storage-setting label{grid-column:1/-1;font-size:13px;color:var(--muted);font-weight:500}
 .storage-setting input{cursor:text}

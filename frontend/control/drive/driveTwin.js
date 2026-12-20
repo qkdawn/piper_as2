@@ -43,5 +43,5 @@ export async function init(signal, source, host){
     placeFloor(rig.feet,true)
     draw()
   }
-  return {update, reset:() => controls.reset()}
+  return {update, setDark(on){placeFloor.setDark(on);draw()}, reset:() => controls.reset()}
 }

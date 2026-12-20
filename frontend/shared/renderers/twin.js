@@ -72,12 +72,12 @@ export function assemble(links,buffer){
 }
 
 export function floor(scene,{dark=false}={}){
-  const grid=groundGrid(scene,4,40,dark?0x6985ad:0xb0c4d6,dark?0x506987:0xcbdbe8)
-  grid.material.transparent=true;grid.material.opacity=dark ? .29:.56
+  const grid=groundGrid(scene,4,40,0xb0c4d6,0xcbdbe8)
+  grid.material.transparent=true
   const canvas=document.createElement('canvas')
   canvas.width=canvas.height=128
   const ctx=canvas.getContext('2d'),radial=ctx.createRadialGradient(64,64,0,64,64,64)
-  const shade=dark?'#010611':'#163044'
+  const shade='#111f32'
   radial.addColorStop(0,shade);radial.addColorStop(1,shade+'00')
   ctx.fillStyle=radial;ctx.fillRect(0,0,128,128)
   const texture=new T.CanvasTexture(canvas)
@@ -89,7 +89,14 @@ export function floor(scene,{dark=false}={}){
     return obj
   }
   const main=shadow(.88,.54,dark ? .85 : .23),pads=Array.from({length:4},()=>shadow(.16,.12,.48))
-  return (feet,active,position)=>{
+  function setDark(on){
+    grid.material.opacity=on ? .25 : .56
+    grid.material.color.setScalar(on ? .32 : 1)
+    main.material.opacity=on ? .85 : .23
+    main.material.color.setScalar(on ? .12 : 1)
+  }
+  setDark(dark)
+  function place(feet,active,position){
     const xyz=feet.map(node=>node.getWorldPosition(new T.Vector3()))
     // Display reference plane at lowest sole. This is not measured terrain or odometry.
     const z=position?0:active?Math.min(...xyz.map(p=>p.z))-.027:-.32
@@ -102,13 +109,21 @@ export function floor(scene,{dark=false}={}){
     })
     return z
   }
+  return Object.assign(place,{setDark})
 }
 
-export function body(host,ui,{physical,previewJoints,onTarget}){
+export function body(host,ui,{dark=false,physical,previewJoints,onTarget}){
   const {dom,scene,camera,draw,onResize,dispose,canvas:surface}=stage(host,{bg:0xecf3fa})
-  const plane=floor(scene)
+  const plane=floor(scene,{dark})
   let arm,combined=false
-  scene.fog=new T.FogExp2(0xecf3fa,.22)
+  scene.background=new T.Color(dark?0x17202e:0xecf3fa)
+  scene.fog=new T.FogExp2(scene.background,.22)
+  function setDark(on){
+    scene.background.setHex(on?0x17202e:0xecf3fa)
+    scene.fog.color.copy(scene.background)
+    plane.setDark(on)
+    view()
+  }
   const key=new T.DirectionalLight(0xfffbef,2.4),rim=new T.DirectionalLight(0xc5deff,2.2)
   key.position.set(.8,-1,2);rim.position.set(-2,1,1)
   scene.add(key,rim,new T.HemisphereLight(0xffffff,0xaabbd5,1.8))
@@ -193,7 +208,7 @@ export function body(host,ui,{physical,previewJoints,onTarget}){
     arm?.dispose()
     dispose()
   }
-  return {update, preset, dispose:release, toggleFollow(){
+  return {update, preset, setDark, dispose:release, toggleFollow(){
     ui.follow=!ui.follow
     view()
   }, toggleMarkers(){

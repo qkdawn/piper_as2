@@ -1,7 +1,7 @@
 <script setup>
 import {computed, defineAsyncComponent, inject, provide, reactive, ref, shallowRef, watch, watchEffect} from 'vue'
 import {useRouter, useRoute} from 'vue-router'
-import {useElementSize, useEventListener, useMediaQuery, useTitle} from '@vueuse/core'
+import {useLocalStorage, useElementSize, useEventListener, useMediaQuery, useTitle} from '@vueuse/core'
 import {workspaceLinks, workspaceRoute} from './workspaceRoutes'
 import {useDevice} from '../communication/device'
 import Environment from '../shared/components/Environment.vue'
@@ -15,6 +15,7 @@ import Rail from '../shared/components/Rail.vue'
 import base from '../shared/styles/sensors.css?url'
 import nav from '../shared/styles/navigation.css?url'
 import physics from '../shared/styles/physics.css?url'
+import dark from '../shared/styles/dark.css?url'
 import drive from '../shared/styles/drive.css?url'
 import platform from '../shared/styles/platform.css?url'
 import workspace from '../shared/styles/workspace.css?url'
@@ -76,15 +77,17 @@ const bench = reactive({
 provide('bench',bench)
 const modes = {collect:'实时采集',offline:'离线建图'}
 const mode = computed(()=>page.value==='map'&&mapMode(route.hash)==='offline'?'offline':'collect')
+const theme=useLocalStorage('as2_theme','dark')
 const styles = computed(() => [
   ...({diagnostics:[sidebar,as2,diagnostics],navigation:[nav],physics:[base,physics],driving:[drive]}[surface.value]||[base]),
   platform, workspace,
   ...(route.name === 'data' ? [mapping, center] : []),
+  ...(theme.value==='dark' ? [dark] : []),
 ])
 
 const compact = useMediaQuery('(max-width:820px)')
 const preference = key => document.cookie.split('; ').includes('as2_'+key+'=1')
-const layout = reactive({tasks:[], tasksVersion:0, detailTitle:'', storage:'', folded:false, immersive:false, hideRecent:preference('hideRecent')})
+const layout = reactive({theme, tasks:[], tasksVersion:0, detailTitle:'', storage:'', folded:false, immersive:false, hideRecent:preference('hideRecent')})
 provide('layout', layout)
 const defaultFold = ref(preference('fold'))
 function save(key, checked) {
@@ -228,7 +231,7 @@ useEventListener(document, 'click', event => {
 
 <style>
 #pageActions, #simActions, #navigationSource, #physicsActions { display:contents }
-.platform .preferences-modal { width:480px }
+.platform .preferences-modal { width:520px; padding:0 24px 20px; border-radius:18px }
 .route-retry { position:fixed;bottom:16px;left:50%;transform:translateX(-50%);z-index:1000;
   background:#10243e;color:white;padding:12px 16px;border-radius:8px;font-size:14px;width:max-content;max-width:90vw }
 .route-retry a { color:#92d8ff;margin:0 12px }

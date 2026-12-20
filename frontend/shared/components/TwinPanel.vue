@@ -1,5 +1,5 @@
 <script setup>
-import {onBeforeUnmount, onMounted, ref, shallowReactive, useTemplateRef} from 'vue'
+import {inject, watch, onBeforeUnmount, onMounted, ref, shallowReactive, useTemplateRef} from 'vue'
 import {useEventListener} from '@vueuse/core'
 import {SvgIcon} from '../../app/workspace'
 import {posture} from '../renderers/gait.js'
@@ -20,13 +20,15 @@ const ui = shallowReactive({message:'加载 AS2 模型…', view:0, follow:false
 const gaits={stand:'站立',standing:'站立',trot:'对角小跑',walk:'行走',idle:'待机'}
 const feet=['右前','左前','右后','左后']
 let model
+const layout = inject('layout',null)
+watch(()=>layout?.theme,theme=>model?.setDark(theme==='dark'))
 useEventListener(document, 'keydown', event => {
   if (event.key === 'Escape') expanded.value = false
 })
 onMounted(() => {
   try {
     const previewJoints = posture({truth:[0,0,0],motion:{vx:0,vy:0,w:0,down:0,phase:0,hz:1}}).joints
-    model = body(host.value, ui, {physical:props.physical,previewJoints,onTarget:p=>emit('target',p)})
+    model = body(host.value, ui, {dark:layout?.theme==='dark',physical:props.physical,previewJoints,onTarget:p=>emit('target',p)})
   } catch {
     ui.message = props.physical ? 'WebGL 不可用，可查看右侧状态' : 'WebGL 暂不可用'
   }

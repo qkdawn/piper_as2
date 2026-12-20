@@ -1,5 +1,5 @@
 <script setup>
-import {computed, inject, onBeforeUnmount, onMounted, provide, ref, useTemplateRef, watchEffect} from 'vue'
+import {computed, inject, onBeforeUnmount, onMounted, provide, ref, useTemplateRef, watch, watchEffect} from 'vue'
 import {SvgIcon} from '../../app/workspace'
 import {onBeforeRouteLeave} from 'vue-router'
 import {useControls} from './useControls'
@@ -49,6 +49,10 @@ function angle(index) {
 
 const lifetime = new AbortController()
 let twin
+watch(()=>layout.theme, async theme=>{
+  const rig=await twin
+  if(!lifetime.signal.aborted)rig?.setDark(theme==='dark')
+})
 async function resetView() {
   const rig = await twin
   rig?.reset()
@@ -60,7 +64,11 @@ onMounted(() => {
     if (view.value === 'video') return
     let stale = false
     cleanup(() => { stale = true })
-    twin ??= import('./driveTwin').then(module => module.init(lifetime.signal, source, rigHost.value))
+    twin ??= import('./driveTwin').then(async module => {
+      const rig=await module.init(lifetime.signal, source, rigHost.value)
+      rig?.setDark(layout.theme==='dark')
+      return rig
+    })
       .catch(() => { source.value = '三维模型不可用' })
     const rig = await twin
     if (!stale) rig?.update(current)
