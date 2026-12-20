@@ -16,6 +16,34 @@
 
 自主导航共用地图、选点、巡检编辑和进度显示。真机与仿真分别管理授权和执行状态。跨端共用的[定位、感知与控制算法](ros2_ws/src/as2_localization/as2_localization/)由 ROS 工作区维护，调用关系见[开发索引](docs/development/development.md)。
 
+<details>
+<summary>展开查看各模块的二级目录</summary>
+
+| 模块 | [前端](frontend/src/) | [电脑端](backend/) | [机载端](onboard/) |
+|---|---|---|---|
+| 公共通信 | [直接查看源码](frontend/src/communication/) | [audio](backend/communication/audio/) · [dds](backend/communication/dds/) · [http](backend/communication/http/) · [ros](backend/communication/ros/) · [webrtc](backend/communication/webrtc/) | [直接查看源码](onboard/communication/) |
+| 运动控制 | [drive](frontend/src/control/drive/) · [input](frontend/src/control/input/) | [safety](backend/control/safety/) · [sport](backend/control/sport/) · [teleop](backend/control/teleop/) | [直接查看源码](onboard/control/) |
+| 环境感知 | [cloud](frontend/src/perception/cloud/) · [diagnostics](frontend/src/perception/diagnostics/) | [camera](backend/perception/camera/) · [lidar](backend/perception/lidar/) · [state](backend/perception/state/) | [body](onboard/perception/body/) · [lidar](onboard/perception/lidar/) |
+| 建图定位 | [viewer](frontend/src/mapping/viewer/) · [workspace](frontend/src/mapping/workspace/) | [capture](backend/mapping/capture/) · [grid](backend/mapping/grid/) · [jobs](backend/mapping/jobs/) · [registration](backend/mapping/registration/) | [fastlio](onboard/mapping/fastlio/) · [localization](onboard/mapping/localization/) · [preview](onboard/mapping/preview/) |
+| 自主导航 | [map](frontend/src/navigation/map/) · [mission](frontend/src/navigation/mission/) · [patrol](frontend/src/navigation/patrol/) | [mission](backend/navigation/mission/) · [patrol](backend/navigation/patrol/) | [config](onboard/navigation/config/) · [mission](onboard/navigation/mission/) · [stack](onboard/navigation/stack/) |
+| 数据管理 | [capture](frontend/src/data/capture/) · [library](frontend/src/data/library/) · [replay](frontend/src/data/replay/) | [capture](backend/data/capture/) · [library](backend/data/library/) · [quality](backend/data/quality/) · [replay](backend/data/replay/) | [直接查看源码](onboard/data/) |
+| 仿真系统 | [evaluation](frontend/src/simulation/evaluation/) · [scenes](frontend/src/simulation/scenes/) · [session](frontend/src/simulation/session/) | [evaluation](backend/simulation/evaluation/) · [navigation](backend/simulation/navigation/) · [runtime](backend/simulation/runtime/) · [scenes](backend/simulation/scenes/) | — |
+
+电脑端源码已从 `web/` 迁至 [backend/](backend/)。WebRTC 信令与 SDK 在 [communication/webrtc](backend/communication/webrtc/)，运动指令在 [control/sport](backend/control/sport/)。
+
+| 其他目录 | 用途与入口 |
+|---|---|
+| 前端应用 | [应用入口](frontend/src/app/) · [共用组件、渲染与样式](frontend/src/shared/) |
+| 电脑端服务 | [服务入口](backend/app/) · [运行配置与子进程](backend/runtime/) · [静态资源](backend/assets/) |
+| 机载支持 | [部署](onboard/deployment/) · [实验](onboard/experiments/) |
+| [ros2_ws/](ros2_ws/) | [bench](ros2_ws/bench/) · [build](ros2_ws/build/) · [experiments](ros2_ws/experiments/) · [include](ros2_ws/include/) · [src](ros2_ws/src/) |
+| [script/](script/) | [communication](script/communication/) · [data](script/data/) · [deployment](script/deployment/) · [launch](script/launch/) · [mapping](script/mapping/) · [setup](script/setup/) · [simulation](script/simulation/) · [verification](script/verification/) |
+| [tests/](tests/) | [backend](tests/backend/) · [browser](tests/browser/) · [fixtures](tests/fixtures/) · [frontend](tests/frontend/) · [onboard](tests/onboard/) · [simulation](tests/simulation/) |
+| [docs/](docs/) | [architecture](docs/architecture/) · [deployment](docs/deployment/) · [development](docs/development/) · [guides](docs/guides/) · [navigation](docs/navigation/) · [sensors](docs/sensors/) · [simulation](docs/simulation/) |
+| [requirements/](requirements/) | 各运行环境的 Python 依赖清单 |
+
+</details>
+
 ## Windows 安装
 
 在仓库根目录打开 PowerShell，准备 Git、Python、uv 和 Node.js 24。首次安装需要联网。已有工作台可直接跳到[启动](#启动)。
