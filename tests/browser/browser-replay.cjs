@@ -40,11 +40,12 @@ offlineBrowser({
     const videoPane=p.locator('#captureStage .captureCamera')
     const mapPane=p.locator('#captureStage .reconstruction')
     const initial=await videoPane.boundingBox()
+    assert.ok(Math.abs(initial.height-(await mapPane.boundingBox()).height)<=1)
     assert.ok(initial.y+initial.height<(await mapPane.boundingBox()).y)
     await divider.press('ArrowDown')
     assert.ok((await videoPane.boundingBox()).height>initial.height)
     await divider.dblclick()
-    assert.equal(await divider.getAttribute('aria-valuenow'),'40')
+    assert.equal(await divider.getAttribute('aria-valuenow'),'50')
     for(const main of ['camera','cloud']){
       await p.getByTitle(main==='camera'?'放大前置相机':'放大建图',{exact:true}).click()
       await p.waitForSelector('#captureStage[data-main='+main+']')

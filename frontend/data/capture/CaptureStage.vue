@@ -7,7 +7,8 @@ import {SvgIcon} from '../../app/workspace'
 const device=useDevice()
 const standalone=inject('config').entry==='sensors'
 const focus=ref(standalone?'cloud':'split')
-const ratio=ref(40)
+const defaultRatio=50
+const ratio=ref(defaultRatio)
 const resize=value=>{ratio.value=Math.max(20,Math.min(75,Math.round(value)))}
 function drag(event){
   const handle=event.currentTarget
@@ -35,7 +36,7 @@ const {visible,state,label,status,toggle}=useVideo(computed(()=>!standalone&&dev
     </div>
     <div v-if="focus==='split'" class="divider" role="separator" tabindex="0" aria-orientation="horizontal"
          aria-label="前置相机高度" aria-valuemin="20" aria-valuemax="75" :aria-valuenow="ratio"
-         title="拖动调整高度，双击复位" @dblclick="resize(40)"
+         title="拖动调整高度，双击复位" @dblclick="resize(defaultRatio)"
          @keydown.up.prevent="resize(ratio-5)" @keydown.down.prevent="resize(ratio+5)"
          @pointerdown="$event.button===0&&$event.currentTarget.setPointerCapture($event.pointerId)" @pointermove="drag"/>
     <div v-show="focus!=='camera'" class="reconstruction">
