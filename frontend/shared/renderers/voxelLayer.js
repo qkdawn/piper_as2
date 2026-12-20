@@ -76,5 +76,5 @@ export function voxelLayer(scene){
     cellSize.value=step
     heights.value.fromArray(heightRange(xyz,step))
   }
-  return {paint,cut(z){ceiling.value=z??Infinity}}
+  return {paint,show(visible){mesh.visible=visible&&geometry.instanceCount>0},cut(z){ceiling.value=z??Infinity}}
 }

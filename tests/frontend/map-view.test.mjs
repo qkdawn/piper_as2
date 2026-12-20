@@ -35,3 +35,18 @@ test('simulation voxels stay on the grid when new hits move the point centroid',
   assert.deepEqual(paint({...scene,run:2},true),{xyz,offset:0})
   assert.deepEqual(paint({},false),{xyz:new Float32Array(),offset:0})
 })
+
+test('missing scans and layer switches keep history, seeking and scene changes discard it',()=>{
+  const paint=sceneCloud()
+  const frame=(seq,version=1)=>({scene:'arena',sceneVersion:version,run:1,t:seq,
+    previewXYZ:{seq,data:Buffer.from(new Float32Array([seq,0,0]).buffer).toString('base64')}})
+  paint(frame(1),true)
+  assert.equal(paint(frame(2),true).xyz.length,6)
+  assert.equal(paint({...frame(3),previewXYZ:undefined},true),undefined)
+  assert.equal(paint(frame(4),false).xyz.length,3)
+  const restored=paint(frame(4),true)
+  assert.equal(restored.xyz.length,9)
+  assert.equal(restored.offset,0)
+  assert.equal(paint(frame(2),true).xyz.length,3)
+  assert.equal(paint(frame(3,2),true).xyz.length,3)
+})

@@ -301,7 +301,9 @@ class Mission(Trial):
             # Advance Nav2 to the actual end of the deskewed scan. Advancing
             # ahead of TF blocks Collision Monitor on a future lookup.
             stamp = Time(nanoseconds=self.lio.last).to_msg()
-            if self.mode == "localization" and self.phase != "localizing":
+            # Manual mapping also runs on wall time. Include physics and scan
+            # registration in the tick budget, just as in localized driving.
+            if (self.mode == "localization" and self.phase != "localizing") or self.manual_mapping:
                 self.pace()
             else:
                 self.next_release = self.released = None

@@ -1,5 +1,5 @@
 import * as T from 'three'
-import {posture} from './gait.js'
+import {mixPose,posture} from './gait.js'
 import {stage,groundGrid,orbit,vertices} from './scene.js'
 import {attitude,loadTerrain} from './terrain.js'
 import {arena,laserHit} from '../../simulation/scenes/scenes.js'
@@ -34,7 +34,7 @@ function captureSweep(scene){
       dots.geometry.setDrawRange(0,count)
     }
     last=s
-    dots.visible=!!(count&&options.showHistory)
+    dots.visible=!!(count&&options.showLaser&&options.showHistory)
     rays.visible=!!(hits&&options.showLaser)
     if(!rays.visible)return
     const [x,y]=s.truth,z=(s.ground??0)+(s.lidarHeight??.2285)
@@ -44,6 +44,55 @@ function captureSweep(scene){
       segments.copyAt(j++,position,i)
     }
   }
+}
+
+// Only interpolate the display. Telemetry, recording and control retain the measured samples.
+export function poseStream(){
+  let target,from,start,duration=0,period=100,physical
+  const a=new T.Quaternion(),b=new T.Quaternion()
+  function at(now){
+    // Carry the last 30% into a smooth stop if a poll misses a sample.
+    // The cubic joins the linear segment at matching speed and ends at zero speed.
+    const t=duration?Math.max(0,(now-start)/duration):1.6
+    const f=t<=.7?t:1-.3*Math.max(0,(1.6-t)/.9)**3
+    let pose
+    if(physical){
+      const position=target.position_m.map((v,i)=>from.position[i]+(v-from.position[i])*f)
+      const joints=target.angles.map((v,i)=>from.joints[i]+(v-from.joints[i])*f)
+      const q=a.copy(from.orientation).slerp(b,f)
+      pose={position,joints,orientation:q.clone(),height:position[2],truth:mixPose(from.truth,target.truth,f)}
+    }else pose=posture(target,from,f)
+    pose.ground=target.ground
+    if(Number.isFinite(from.ground)&&Number.isFinite(target.ground))
+      pose.ground=from.ground+(target.ground-from.ground)*f
+    pose.moving=f<1
+    return pose
+  }
+  function push(s,now,snap){
+    const measured=!!(s.angles?.length===12&&s.position_m&&s.quaternion_wxyz)
+    const dt=s.t-target?.t
+    const continuous=!snap&&target&&measured===physical&&s.run===target.run&&s.scene===target.scene&&
+      s.sceneVersion===target.sceneVersion&&(s.elapsed==null)===(target.elapsed==null)&&dt>=0&&dt<.6&&now-start<600
+    if(continuous&&dt===0)return
+    if(continuous){
+      from=at(now)
+      // Smooth varying delivery intervals, without extrapolating past a stopped stream.
+      period=.75*period+.25*(now-start)
+      duration=Math.min(150,Math.max(40,period*1.3))
+    }else{
+      period=100
+      duration=0
+    }
+    physical=measured
+    if(physical){
+      const [w,x,y,z]=s.quaternion_wxyz
+      b.set(x,y,z,w).normalize()
+    }
+    if(!continuous)from=physical?{position:s.position_m,joints:s.angles,orientation:b.clone(),truth:s.truth,ground:s.ground}:s
+    target=s
+    start=now
+  }
+  return {push,at}
 }
 
 export async function world(signal,ui,host,viewport){
@@ -63,6 +112,7 @@ export async function world(signal,ui,host,viewport){
   const voxels=voxelLayer(scene), cloud=sceneCloud()
   const scanBackground=new T.Color(0x101f34),mineBackground=new T.Color(0x263445)
   const sole=-rig.feet[0].geometry.boundingBox.min.z
+  const stream=poseStream()
   let pose,animation,queued,next
   scene.add(rig.root)
   const shade=new T.Mesh(new T.CircleGeometry(.44,48),new T.MeshBasicMaterial({color:0x344a62,transparent:true,opacity:.17}))
@@ -176,6 +226,7 @@ export async function world(signal,ui,host,viewport){
   function update(s,t,snap=false){
     next={s,t,snap}
     if(queued)return
+    cancelAnimationFrame(animation)
     queued=requestAnimationFrame(now=>{
       queued=null
       present(next.s,next.t,next.snap,now)
@@ -184,42 +235,42 @@ export async function world(signal,ui,host,viewport){
   function present(s,target,snap,start){
     if(s?.simBase&&s.pose)s={...s,truth:s.pose}
     const item=ui.scene||arena
-    const prev=item===spec?state:null
-    if(item!==spec)switchScene(item)
+    if(item!==spec){snap=true;switchScene(item)}
     state=s
     cancelAnimationFrame(animation)
     const physical=s?.angles?.length===12&&s.position_m&&s.quaternion_wxyz
     if(!physical&&!s?.motion)return
-    const dt=s.t-prev?.t
-    const duration=!physical&&!snap&&canvas.parentElement.id==='view'&&prev?.motion&&dt>0&&dt<.6?Math.min(210,1000*dt):0
+    stream.push(s,start,snap||canvas.parentElement.id!=='view')
     function frame(now){
-      const f=duration?Math.min(1,Math.max(0,(now-start)/duration)):1
-      pose=physical?{truth:s.truth,height:s.position_m[2]}:posture(s,duration?prev:s,f)
+      pose=stream.at(now)
       const [x,y,a]=pose.truth
-      pose.ground=s.ground??floor(x,y)??0
-      if(duration&&Number.isFinite(prev.ground))pose.ground=prev.ground+(pose.ground-prev.ground)*f
+      pose.ground??=floor(x,y)??0
       const [dx,dy]=s.slope||[0,0]
       pose.dx=dx
       pose.dy=dy
       const q=attitude(a,dx,dy)
-      if(physical)rig.pose(s.quaternion_wxyz,s.angles,s.position_m)
+      if(physical){
+        const {w,x,y,z}=pose.orientation
+        rig.pose([w,x,y,z],pose.joints,pose.position)
+      }
       else rig.pose([q.w,q.x,q.y,q.z],pose.joints,[x,y,pose.ground+(pose.height+sole)*Math.hypot(dx,dy,1)])
       shade.position.set(x,y,pose.ground+.014)
       shade.quaternion.copy(q)
       draw()
       if(terrain&&canvas.dataset.scene!==item.id)canvas.dataset.scene=item.id
-      if(f<1)animation=requestAnimationFrame(frame)
+      if(pose.moving)animation=requestAnimationFrame(frame)
     }
     const indoor=item.id===arena.id
     // A mine's projected height is unknown until its terrain is ready.
     const capture=ui.task==='capture'&&s.scan?.length&&(indoor||!!terrain)
-    const display=ui.task!=='operate'&&ui.options.showLaser?s:{}
+    const display=ui.task!=='operate'?s:{}
     const liveCloud=display.previewXYZ
     const batch=cloud(display,ui.options.showHistory)
     if(batch){
       voxels.paint(batch.xyz,cellSize,batch.offset)
       canvas.dataset.voxels=batch.xyz.length/3
     }
+    voxels.show(!!ui.options.showLaser)
     const isolated=!!(capture||liveCloud||display.cloud)&&!ui.options.showModel
     scene.background=isolated?scanBackground:indoor?null:mineBackground
     room.visible=indoor&&!isolated

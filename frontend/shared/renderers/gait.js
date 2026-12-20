@@ -17,6 +17,10 @@ export function solve(x,y,z,side){
 export function sample(s,previous){
   if(!s?.truth||s.motion)return
   const dt=s.t-previous?.t
+  if(dt===0&&previous.motion){
+    s.motion=previous.motion
+    return
+  }
   const last=dt>0&&dt<=1&&previous?.motion?previous:null
   const [x,y,a]=s.truth
   let velocity=s.velocity
@@ -30,6 +34,11 @@ export function sample(s,previous){
   const down=+!!s.down
   const body=last?last.motion.down+clamp(down-last.motion.down,-dt*1.8,dt*1.8):down
   s.motion={vx,vy,w,hz,down:body,phase:last?last.motion.phase+dt*hz:0}
+}
+
+export function mixPose(from,to,f){
+  const delta=to[2]-from[2]
+  return [mix(from[0],to[0],f),mix(from[1],to[1],f),from[2]+atan2(sin(delta),cos(delta))*f]
 }
 
 export function posture(s,from=s,f=1){
@@ -50,6 +59,6 @@ export function posture(s,from=s,f=1){
     const scale=Math.min(1,.12/Math.max(.001,hypot(dx,dy)))*(1-down)
     joints.push(...solve(dx*scale,side*hip+dy*scale,-height+lift,side))
   }
-  const truth=s.truth.map((v,i)=>mix(from.truth[i],v,f))
-  return {joints,truth,height}
+  const truth=mixPose(from.truth,s.truth,f)
+  return {joints,truth,height,motion:{vx,vy,w,hz,down,phase}}
 }
