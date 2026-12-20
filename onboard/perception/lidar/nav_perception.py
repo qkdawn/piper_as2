@@ -1,4 +1,4 @@
-"""Measured ROS input for the existing CMU stream and projection functions."""
+"""Measured AS2 terrain and independent manual scan projection."""
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 import json
@@ -129,14 +129,31 @@ def serve():
     if mount_file.exists():
         from nav_self_filter import JointFilter
         joint_filter = JointFilter(directory, rigid(json.loads(mount_file.read_bytes())), factory=factory)
-    terrain = Terrain(os.environ['AS2_NAV_CMU'])
+    native = factory and (directory/'libas2_layer.so').is_file()
+    if native:
+        from nav_terrain import Maps, compute as compute_map
+        from nav_self_filter import interpolate
+        from nav_map_stream import ROUNDING_NS
+        from nav_msgs.msg import OccupancyGrid
+        if joint_filter is None or not hasattr(joint_filter.model, 'grids'):
+            raise RuntimeError('AS2 terrain requires calibrated link meshes')
+        mount = rigid(json.loads(os.environ['AS2_NAV_BASE_FROM_BODY']))
+        terrain = Maps(directory)
+        attitudes = deque(maxlen=5)
+    else:
+        terrain = Terrain(os.environ['AS2_NAV_CMU'])
+    map_stats = {}
+    map_error = ''
     rclpy.init()
-    node = rclpy.create_node('as2_nav_cmu')
+    node = rclpy.create_node('as2_nav_terrain' if native else 'as2_nav_cmu')
     buffer = Buffer()
     _listener = TransformListener(buffer, node)
     tf = TransformBroadcaster(node)
-    hits = node.create_publisher(PointCloud2, '/measured_hits', 5)
-    floor = node.create_publisher(PointCloud2, '/measured_ground', 5)
+    if native:
+        grid_pub = node.create_publisher(OccupancyGrid, '/as2_nav/terrain', 1)
+    else:
+        hits = node.create_publisher(PointCloud2, '/measured_hits', 5)
+        floor = node.create_publisher(PointCloud2, '/measured_ground', 5)
     scan_depth = 5
     scan = node.create_publisher(LaserScan, '/scan', scan_depth)
     status = node.create_publisher(String, '/as2_nav/perception', 5)
@@ -181,6 +198,9 @@ def serve():
             error = 'Invalid measured deskewed cloud'
             return
         stamp = cloud.header.stamp
+        if native:
+            scans.append((stamp, points))
+            return
 
         def compute():
             return stamp, pose, points, terrain.compute(points, pose)
@@ -200,6 +220,15 @@ def serve():
                          Subscriber(node, PointCloud2, cloud_topic, qos_profile=qos_profile_sensor_data)]
         synchronizer = TimeSynchronizer(subscriptions, 20)
         synchronizer.registerCallback(pair)
+        if native:
+            def attitude(msg):
+                if (msg.header.frame_id, msg.child_frame_id) != ('utlidar_odom', 'utlidar_body'):
+                    return
+                t = msg.header.stamp
+                p, q = msg.pose.pose.position, msg.pose.pose.orientation
+                attitudes.append((t.sec*10**9 + t.nanosec, rigid([p.x, p.y, p.z, q.x, q.y, q.z, q.w])))
+
+            node.create_subscription(Odometry, '/as2_nav/vendor_pose', attitude, qos_profile_sensor_data)
     else:
         raise ValueError('Unknown AS2_OBSTACLE_SOURCE')
 
@@ -245,10 +274,61 @@ def serve():
         scans.append((stamp, points))
         pending = pool.submit(lambda: (stamp, pose, points, terrain.compute(points, pose)))
 
+    map_work = None
+
+    def publish_map():
+        nonlocal map_error, map_stats, map_work
+        if not terrain.thread.is_alive():
+            raise RuntimeError('Unitree map reader exited')
+        if map_work is not None:
+            future, ns, span = map_work
+            if not future.done():
+                return
+            grid, map_stats = future.result()
+            map_work = None
+            msg = OccupancyGrid()
+            msg.header = Header(stamp=Time(nanoseconds=ns+clock_offset).to_msg(), frame_id='base_footprint')
+            msg.info.resolution = .05
+            msg.info.height = msg.info.width = 128
+            msg.info.origin.position.x = msg.info.origin.position.y = -3.2
+            msg.info.origin.orientation.w = 1.
+            msg.data = grid.ravel().tolist()
+            grid_pub.publish(msg)
+            terrain.frames += 1
+            map_stats.update(sourceStamp=ns, jointSpanMs=span)
+            map_error = ''
+        # Under load, match the newest common source stamp. Never drain a
+        # queue of old terrain into the controller as if it were current.
+        while terrain.latest and attitudes and clock_offset is not None:
+            while len(terrain.latest) > 1 and terrain.latest[1][0] + clock_offset <= attitudes[-1][0] + ROUNDING_NS:
+                terrain.latest.popleft()
+            ns, surface, layers, volume, origin = terrain.latest[0]
+            stamp, raw = attitudes[0]
+            delta = ns + clock_offset - stamp
+            if abs(delta) > ROUNDING_NS:
+                (terrain.latest if delta < 0 else attitudes).popleft()
+                map_error = 'Waiting for simultaneous Unitree maps and attitude'
+                continue
+            q, span = interpolate(joint_filter.samples, ns)
+            if q is None:
+                map_error = 'Waiting for joints bracketing Unitree maps'
+                if not joint_filter.samples or joint_filter.samples[-1][0] < ns:
+                    return
+                terrain.latest.popleft()
+                continue
+            terrain.latest.popleft()
+            attitudes.popleft()
+            future = pool.submit(compute_map, surface, layers, volume, origin, raw,
+                                 mount, joint_filter.model, q)
+            map_work = future, ns, span
+            return
+
     def update():
         nonlocal pending, error, joint_status, factory_stamp
         if joint_filter is not None:
             joint_filter.drain()
+        if native:
+            publish_map()
         if pending is not None and pending.done():
             future, pending = pending, None
             try:
@@ -303,7 +383,8 @@ def serve():
                 error = ''
             except Exception as exc:
                 error = str(exc)
-        status.publish(String(data=json.dumps(dict(frames=terrain.frames, error=error, joints=joint_status,
+        status.publish(String(data=json.dumps(dict(frames=terrain.frames, error=map_error or error, joints=joint_status,
+                                                  terrain=map_stats,
                                                   source=source, odometry='robot_pose' if factory else 'fastlio',
                                                   factoryStamp=factory_stamp))))
 

@@ -83,6 +83,9 @@ def normalize(config, directory, source, prefixes):
         elif isinstance(obj,list):
             for item in obj:walk(item)
     walk(result)
+    if os.getenv('AS2_NAV_ODOMETRY') == 'robot_pose' and Path(__file__).with_name('libas2_layer.so').is_file():
+        from nav_terrain import configure_layer
+        configure_layer(result)
     result['map_server']['ros__parameters']['yaml_filename'] = str(Path(directory,'map.yaml').resolve())
     life = result['lifecycle_manager']['ros__parameters']
     life.update(node_names=MANAGED, autostart=True)

@@ -39,7 +39,12 @@ ROS_PACKAGE=ROOT/'ros2_ws/src/as2_localization/as2_localization'
 FILTER_FILES = {'nav_self_filter.py', 'nav_joints.py', 'as2.urdf', 'base_link_from_jt128.json'}
 
 
+TERRAIN = {'nav_map_stream.py', 'nav_vendor_maps.py', 'nav_terrain.py'}
+
+
 def check_filter(names):
+    if 'libas2_layer.so' in names and not (TERRAIN | {'as2_mesh.npz', 'voxel_reader'}).issubset(names):
+        raise ValueError('Incomplete Unitree terrain layer')
     if ('as2_mesh.npz' in names) != ('base_link_from_factory_body.json' in names):
         raise ValueError('Factory mesh and sensor transform must be packaged together')
     if (FILTER_FILES.intersection(names) or 'as2_mesh.npz' in names) and not FILTER_FILES.issubset(names):
@@ -74,6 +79,9 @@ def sources(inputs=None, self_filter=None):
             files[Path(path).name] = ONBOARD / path
         files['base_link_from_jt128.json'] = mount
         files['as2.urdf'] = urdf
+    if 'libas2_layer.so' in files:
+        for name in TERRAIN:
+            files.setdefault(name, ONBOARD/'perception/lidar'/name)
     check_filter(files)
     missing=[str(path) for path in files.values() if not path.is_file()]
     if missing:raise ValueError('Missing release artifacts:\n'+'\n'.join(missing))
@@ -144,7 +152,7 @@ def deploy(folder):
     name=folder.name
     remote.remote('cd ~/as2_platform\nmkdir '+name)
     checks=remote.upload(sorted(folder.iterdir()),name)
-    remote.remote('cd ~/as2_platform/'+name+'\n'+checks+'\nchmod 755 cmu_live\nbash verify-navigation.sh\nbash activate-navigation.sh')
+    remote.remote('cd ~/as2_platform/'+name+'\n'+checks+'\nchmod 755 cmu_live\nif test -f voxel_reader; then chmod 755 voxel_reader; fi\nbash verify-navigation.sh\nbash activate-navigation.sh')
 
 
 def rollback():

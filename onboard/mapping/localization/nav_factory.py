@@ -65,6 +65,7 @@ def serve():
     offset = node.create_publisher(Int64, '/as2_nav/factory_offset_ns',
                                    QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
     odom = node.create_publisher(Odometry, '/as2_nav/factory_odom', 10)
+    raw_poses = node.create_publisher(Odometry, '/as2_nav/vendor_pose', 5)
     poses = node.create_publisher(Odometry, '/as2_nav/deskew_pose', 5)
     clouds = node.create_publisher(PointCloud2, '/as2_nav/deskew_body', 5)
     static = StaticTransformBroadcaster(node)
@@ -103,6 +104,7 @@ def serve():
                 offset.publish(Int64(data=clock.offset))
             body = message(sensor, 'lidar_odom', 'body', stamp)
             if count:
+                raw_poses.publish(message(rigid(values), 'utlidar_odom', 'utlidar_body', stamp))
                 poses.publish(body)
                 clouds.publish(create_cloud_xyz32(Header(frame_id='body', stamp=stamp), points))
             else:
