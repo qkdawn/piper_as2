@@ -192,6 +192,13 @@ class MapRuntime:
         (folder / 'bundle.json').touch()
         self.upload = dict(mapId=map_id, size=size, sha=digest, nextOffset=0, folder=folder)
         self.candidate_map_id = map_id
+        # An older sender expects offset zero. Reuse only by negotiation and
+        # keep the normal commit path (including its digest and map checks).
+        saved = self.root / map_id / 'bundle.json'
+        if data.get('reuse') is True and saved.is_file() and saved.stat().st_size == size:
+            if hashlib.sha256(saved.read_bytes()).hexdigest() == digest:
+                shutil.copyfile(saved, folder / 'bundle.json')
+                self.upload['nextOffset'] = size
 
     def chunk(self, data):
         upload = self.require_upload(data)

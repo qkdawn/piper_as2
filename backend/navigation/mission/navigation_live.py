@@ -138,8 +138,14 @@ class NavigationSession:
 
     def upload(self, key, bundle):
         try:
-            self.exchange(dict(op="map_begin", mapId=key, size=len(bundle), sha=hashlib.sha256(bundle).hexdigest()))
-            for offset in range(0, len(bundle), MAP_CHUNK_BYTES):
+            digest = hashlib.sha256(bundle).hexdigest()
+            reply = self.exchange(dict(op="map_begin", mapId=key, size=len(bundle), sha=digest, reuse=True))
+            upload = reply.get("upload") or {}
+            start = upload.get("nextOffset", 0)
+            if start and (upload.get("mapId") != key or upload.get("sha") != digest or
+                          upload.get("size") != len(bundle) or type(start) is not int or not 0 < start <= len(bundle)):
+                raise ValueError("机载地图接收偏移不一致")
+            for offset in range(start, len(bundle), MAP_CHUNK_BYTES):
                 chunk = bundle[offset:offset+MAP_CHUNK_BYTES]
                 reply = self.exchange(dict(op="map_chunk", mapId=key, offset=offset,
                     data=base64.b64encode(chunk).decode()))

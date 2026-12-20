@@ -149,6 +149,10 @@ class Stack:
         lib = prefix / 'lib/libgomp.so.1'
         if not lib.is_file():
             raise ValueError('Missing localization OpenMP runtime ' + str(lib))
+        # On ARM64 the wheel's private OpenMP runtime needs static TLS before
+        # ROS loads its plugins. Keep both preloads local to this child.
+        gomp = RELEASE.parent / 'packages/small-gicp-1.0.1/lib/small_gicp.libs'
+        preload = os.pathsep.join(map(str, [lib, *gomp.glob('libgomp*.so*')]))
 
         start = self.processes.start
         from nav_deskew import factory_mode
@@ -168,7 +172,7 @@ class Stack:
         start(
             'nav_localization',
             python + [str(RELEASE / 'nav_localization.py')],
-            dict(env, LD_PRELOAD=str(lib)),
+            dict(env, LD_PRELOAD=preload),
         )
         start('nav_perception', python + [str(RELEASE / 'nav_perception.py')], env)
         if Path(driver).is_file():
