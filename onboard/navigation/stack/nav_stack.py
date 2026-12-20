@@ -1,4 +1,4 @@
-"""Start the existing FAST-LIO, Locator, CMU and native Nav2 deployment together."""
+"""Start measured odometry, Locator, CMU and native Nav2 deployment together."""
 
 import ast
 from importlib import import_module
@@ -62,6 +62,8 @@ def check():
     for path in RELEASE.glob('*.py'):
         ast.parse(path.read_text(encoding='utf-8-sig'))
     for name in (
+        'nav_deskew.py',
+        'nav_factory.py',
         'nav_localization.py',
         'nav_perception.py',
         'nav_clock.py',
@@ -149,13 +151,20 @@ class Stack:
             raise ValueError('Missing localization OpenMP runtime ' + str(lib))
 
         start = self.processes.start
-        start('sensor_clock', frontend + ['clock'], env)
-        start('fastlio_mapping', frontend + ['lio'], env)
-        start('nav_reference', python + [str(RELEASE / 'nav_reference.py')], env)
+        from nav_deskew import factory_mode
+        factory = factory_mode()
+        if not factory:
+            start('sensor_clock', frontend + ['clock'], env)
+            start('fastlio_mapping', frontend + ['lio'], env)
+            start('nav_reference', python + [str(RELEASE / 'nav_reference.py')], env)
         if calibration is not None:
             ekf_env = env.copy()
-            start('as2_ekf', ekf_command(ekf_env), ekf_env)
-            start('nav_sensors', python + [str(RELEASE / 'nav_sensors.py')], env)
+            command = ekf_command(ekf_env)
+            if factory:
+                command += ['-r', '/as2_nav/lio_odom:=/as2_nav/factory_odom']
+            start('as2_ekf', command, ekf_env)
+            adapter = 'nav_factory' if factory else 'nav_sensors'
+            start(adapter, python + [str(RELEASE / (adapter + '.py'))], env)
         start(
             'nav_localization',
             python + [str(RELEASE / 'nav_localization.py')],

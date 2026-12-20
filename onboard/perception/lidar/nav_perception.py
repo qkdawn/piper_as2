@@ -143,17 +143,23 @@ def serve():
     scans = deque(maxlen=scan_depth)
     error = ''
 
+    from nav_deskew import factory_mode
+    factory = factory_mode()
+    parent = 'lidar_odom' if factory else 'camera_init'
+    odom_topic = '/as2_nav/deskew_pose' if factory else '/Odometry'
+    cloud_topic = '/as2_nav/deskew_body' if factory else '/cloud_registered_body'
+
     def pair(odom, cloud):
         nonlocal pending, error
         if pending is not None:
             return
-        if (odom.header.frame_id.lstrip('/'), odom.child_frame_id.lstrip('/'), cloud.header.frame_id.lstrip('/')) != ('camera_init', 'body', 'body'):
-            error = 'Unexpected measured FAST-LIO frames'
+        if (odom.header.frame_id.lstrip('/'), odom.child_frame_id.lstrip('/'), cloud.header.frame_id.lstrip('/')) != (parent, 'body', 'body'):
+            error = 'Unexpected measured navigation frames'
             return
         p, q = odom.pose.pose.position, odom.pose.pose.orientation
         pose = rigid([p.x, p.y, p.z, q.x, q.y, q.z, q.w])
         try:
-            level = buffer.lookup_transform('lidar_odom', 'camera_init', Time()).transform
+            level = buffer.lookup_transform('lidar_odom', parent, Time()).transform
             t, r = level.translation, level.rotation
             pose = rigid([t.x, t.y, t.z, r.x, r.y, r.z, r.w]) @ pose
         except Exception as exc:
@@ -174,13 +180,13 @@ def serve():
     reader = None
     factory_stamp = None
     waiting = deque(maxlen=scan_depth)
-    if source == 'utlidar':
+    if source == 'utlidar' and not factory:
         from nav_deskew import body_points
         mount = rigid(json.loads(os.environ['AS2_NAV_BASE_FROM_BODY']))
         reader = FactoryReader(directory)
-    elif source == 'fastlio':
-        subscriptions = [Subscriber(node, Odometry, '/Odometry', qos_profile=qos_profile_sensor_data),
-                         Subscriber(node, PointCloud2, '/cloud_registered_body', qos_profile=qos_profile_sensor_data)]
+    elif source == 'fastlio' or factory:
+        subscriptions = [Subscriber(node, Odometry, odom_topic, qos_profile=qos_profile_sensor_data),
+                         Subscriber(node, PointCloud2, cloud_topic, qos_profile=qos_profile_sensor_data)]
         synchronizer = TimeSynchronizer(subscriptions, 20)
         synchronizer.registerCallback(pair)
     else:
@@ -279,7 +285,8 @@ def serve():
             except Exception as exc:
                 error = str(exc)
         status.publish(String(data=json.dumps(dict(frames=terrain.frames, error=error, joints=joint_status,
-                                                  source=source, factoryStamp=factory_stamp))))
+                                                  source=source, odometry='robot_pose' if factory else 'fastlio',
+                                                  factoryStamp=factory_stamp))))
 
     _timer = node.create_timer(.02, update)
     try:

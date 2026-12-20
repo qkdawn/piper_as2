@@ -17,7 +17,7 @@ DEFAULT_SOURCES = (
     'perception/lidar/nav_clock.py', 'perception/lidar/nav_deskew.py',
     'perception/lidar/nav_jt128.py', 'perception/lidar/jt128.csv', 'perception/lidar/nav_perception.py',
     'perception/lidar/build-cmu.sh',
-    'mapping/localization/ekf.yaml', 'mapping/localization/nav_calibration.py', 'mapping/localization/nav_reference.py',
+    'mapping/localization/ekf.yaml', 'mapping/localization/nav_factory.py', 'mapping/localization/nav_calibration.py', 'mapping/localization/nav_reference.py',
     'mapping/localization/nav_localization.py', 'mapping/localization/nav_sensors.py', 'mapping/localization/pcd.py',
     'mapping/fastlio/fastlio.yaml',
     'navigation/mission/navigation.py', 'navigation/stack/nav_runtime.py', 'navigation/stack/nav_stack.py',

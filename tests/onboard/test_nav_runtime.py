@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 board = Path(__file__).resolve().parents[2] / 'onboard'
-sys.path.extend([str(board / 'navigation/stack'), str(board / 'mapping/localization')])
+sys.path.extend([str(board / 'navigation/stack'), str(board / 'mapping/localization'), str(board / 'perception/lidar')])
 import nav_stack as stack_module
 
 import nav_launch
@@ -231,6 +231,21 @@ class StackTests(unittest.TestCase):
                 stack.close();stack.close()
                 self.assertEqual(kill.call_count,len(calls));native.close.assert_not_called()
                 nav.assert_not_called()
+    def test_factory_pose_is_the_only_ekf_input(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root/'lib').mkdir()
+            (root/'lib/libgomp.so.1').touch()
+            env = dict(AS2_HOME=folder, AS2_NAV_PREFIX=folder, AS2_NAV_ODOMETRY='robot_pose',
+                       AS2_NAV_BASE_FROM_BODY='[0.3,0,0.4,0,0,0,1]')
+            with (patch.dict('os.environ', env, clear=True), patch.object(stack_module, 'RELEASE', root),
+                  patch.object(stack_module.Processes, 'start') as start):
+                stack = stack_module.Stack(Mock(), root, 'map-a')
+                commands = {call.args[0]: call.args[1] for call in start.call_args_list}
+                self.assertEqual(set(commands), {'as2_ekf', 'nav_factory', 'nav_localization', 'nav_perception'})
+                self.assertIn('/as2_nav/lio_odom:=/as2_nav/factory_odom', commands['as2_ekf'])
+                stack.close()
+
     def test_child_exit_is_error_and_native_creation_failure_reaps(self):
         with TemporaryDirectory() as folder:
             root=Path(folder);(root/'lib').mkdir();(root/'lib/libgomp.so.1').touch()

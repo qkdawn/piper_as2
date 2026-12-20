@@ -1,6 +1,7 @@
 """Foxy domain 0, read-only. Send leveled scans over a private pipe to Lyrical."""
 from collections import deque
 import math
+import os
 import struct
 import sys
 import time
@@ -9,6 +10,16 @@ import numpy as np
 
 
 HEADER = struct.Struct('<QQI')
+POSE = struct.Struct('<7d')
+
+
+def factory_mode():
+    source = os.getenv('AS2_NAV_ODOMETRY', 'fastlio')
+    if source not in ('fastlio', 'robot_pose'):
+        raise ValueError('Unknown AS2_NAV_ODOMETRY')
+    if source == 'robot_pose' and os.getenv('AS2_OBSTACLE_SOURCE', 'utlidar') != 'utlidar':
+        raise ValueError('robot_pose requires utlidar obstacle input')
+    return source == 'robot_pose'
 
 
 def interpolate(left, right, ns):
@@ -52,6 +63,7 @@ def serve():
     poses = deque(maxlen=128)
     scans = deque(maxlen=5)
     output = sys.stdout.buffer
+    factory = factory_mode()
 
     def pair():
         while scans and len(poses) >= 2:
@@ -63,7 +75,7 @@ def serve():
                 return
             while poses[1][0] < ns:
                 poses.popleft()
-            p, yaw = interpolate(poses[0], poses[1], ns)
+            p, yaw = interpolate(poses[0][:3], poses[1][:3], ns)
             scans.popleft()
             if msg.is_bigendian or [(f.name, f.offset, f.datatype) for f in msg.fields[:3]] != [
                     ('x', 0, 7), ('y', 4, 7), ('z', 8, 7)]:
@@ -71,7 +83,17 @@ def serve():
             xyz = np.ndarray((msg.height, msg.width, 3), '<f4', buffer=msg.data,
                              strides=(msg.row_step, msg.point_step, 4)).reshape(-1, 3)
             points = leveled(xyz, p, yaw).astype('<f4', order='C', copy=False)
+            if not len(points):
+                continue
             output.write(HEADER.pack(received, ns, len(points)))
+            if factory:
+                left, right = poses[0], poses[1]
+                u = (ns-left[0])/(right[0]-left[0])
+                q0, q1 = left[3], right[3]
+                if q0 @ q1 < 0:
+                    q1 = -q1
+                q = (1-u)*q0 + u*q1
+                output.write(POSE.pack(*p, *(q / np.linalg.norm(q))))
             output.write(points)
             output.flush()
 
@@ -82,7 +104,12 @@ def serve():
             scans.clear()
         p, q = msg.pose.position, msg.pose.orientation
         yaw = math.atan2(2*(q.w*q.z + q.x*q.y), 1-2*(q.y*q.y + q.z*q.z))
-        poses.append((ns, np.array([p.x, p.y, p.z], dtype=np.float32), yaw))
+        orientation = np.array([q.x, q.y, q.z, q.w])
+        if factory:
+            output.write(HEADER.pack(time.time_ns(), ns, 0))
+            output.write(POSE.pack(p.x, p.y, p.z, *orientation))
+            output.flush()
+        poses.append((ns, np.array([p.x, p.y, p.z], dtype=np.float32), yaw, orientation))
         pair()
 
     def cloud(msg):

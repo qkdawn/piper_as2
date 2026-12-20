@@ -1,4 +1,4 @@
-"""Measured FAST-LIO scan-to-map localization using the existing project Locator."""
+"""Measured scan-to-map localization using the existing project Locator."""
 from concurrent.futures import ThreadPoolExecutor
 import json
 import math
@@ -102,6 +102,7 @@ class Registration:
 def serve():
     import rclpy
     from rclpy.time import Time
+    from rclpy.executors import ExternalShutdownException
     from rclpy.qos import qos_profile_sensor_data
     from nav_msgs.msg import Odometry
     from sensor_msgs.msg import PointCloud2
@@ -126,25 +127,31 @@ def serve():
     def matrix(tf):
         p,q=tf.transform.translation,tf.transform.rotation
         return rigid([p.x,p.y,p.z,q.x,q.y,q.z,q.w])
+    from nav_deskew import factory_mode
+    factory = factory_mode()
+    parent = 'lidar_odom' if factory else 'camera_init'
+    odom_topic = '/as2_nav/deskew_pose' if factory else '/Odometry'
+    cloud_topic = '/as2_nav/deskew_body' if factory else '/cloud_registered_body'
+
     def pair(odom,cloud):
-        if (odom.header.frame_id.lstrip('/'),odom.child_frame_id.lstrip('/'),cloud.header.frame_id.lstrip('/'))!=('camera_init','body','body'):
-            engine.error='Unexpected FAST-LIO odometry/cloud frames';return
+        if (odom.header.frame_id.lstrip('/'),odom.child_frame_id.lstrip('/'),cloud.header.frame_id.lstrip('/'))!=(parent,'body','body'):
+            engine.error='Unexpected navigation odometry/cloud frames';return
         p,q=odom.pose.pose.position,odom.pose.pose.orientation
         points=read_points_numpy(cloud,field_names=('x','y','z'),skip_nans=False)
         if not len(points) or not np.isfinite(points).all():
             engine.error='Invalid measured deskewed cloud';return
         try:
-            level_from_camera=matrix(buffer.lookup_transform('lidar_odom','camera_init',Time()))
+            level_from_camera=matrix(buffer.lookup_transform('lidar_odom',parent,Time()))
         except Exception as exc:
             engine.error='Waiting for measured gravity frame: '+str(exc)
             return
         engine.observe(level_from_camera@rigid([p.x,p.y,p.z,q.x,q.y,q.z,q.w]),points)
-    odom=Subscriber(node,Odometry,'/Odometry',qos_profile=qos_profile_sensor_data)
-    cloud=Subscriber(node,PointCloud2,'/cloud_registered_body',qos_profile=qos_profile_sensor_data)
+    odom=Subscriber(node,Odometry,odom_topic,qos_profile=qos_profile_sensor_data)
+    cloud=Subscriber(node,PointCloud2,cloud_topic,qos_profile=qos_profile_sensor_data)
     synchronizer=TimeSynchronizer([odom,cloud],10);synchronizer.registerCallback(pair)
     def report():
         engine.poll()
-        data=dict(mapId=map_id,localized=False,pose=None,sensorPose=None,score=engine.locator.score,
+        data=dict(mapId=map_id,odometry='robot_pose' if factory else 'fastlio',localized=False,pose=None,sensorPose=None,score=engine.locator.score,
                   alternative=engine.locator.alternative,alternativePose=engine.locator.alternative_pose,
                   error=engine.error,scans=engine.iteration,matched=engine.matched)
         if engine.correction is not None:
@@ -167,7 +174,12 @@ def serve():
         status.publish(String(data=json.dumps(data,allow_nan=False)))
     _timer=node.create_timer(.1,report)
     try:rclpy.spin(node)
-    finally:engine.close();node.destroy_node();rclpy.shutdown()
+    except (KeyboardInterrupt, ExternalShutdownException):
+        pass
+    finally:
+        engine.close()
+        node.destroy_node()
+        rclpy.try_shutdown()
 
 
 if __name__=='__main__':serve()

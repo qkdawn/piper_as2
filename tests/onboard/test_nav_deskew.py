@@ -7,6 +7,7 @@ import numpy as np
 from onboard.perception.lidar.nav_deskew import body_points, interpolate, leveled
 from onboard.perception.lidar.nav_perception import navigation_scan
 from onboard.mapping.localization.nav_sensors import rigid
+from onboard.mapping.localization.nav_factory import FactoryFrames
 
 
 class FactoryDeskew(unittest.TestCase):
@@ -31,3 +32,17 @@ class FactoryDeskew(unittest.TestCase):
         ranges = navigation_scan(body, current)['ranges']
         self.assertEqual(np.flatnonzero(np.isfinite(ranges)).tolist(), [90])
         self.assertAlmostEqual(ranges[90], 1.)
+
+    def test_factory_origin_motion_and_sensor_offset(self):
+        mount = rigid([.3, 0, .4, .5, .5, .5, .5])
+        frames = FactoryFrames(mount)
+        k = math.sqrt(.5)
+        start, sensor, _ = frames.convert([2, 3, .30, 0, 0, k, k])
+        np.testing.assert_allclose(start, np.eye(4), atol=1e-9)
+        np.testing.assert_allclose(sensor[:3, 3], [.3, 0, 0], atol=1e-9)
+        # A metre along initial heading, then a clockwise quarter-turn.
+        base, sensor, cloud = frames.convert([2, 4, .32, 0, 0, 0, 1], np.array([[1, 0, -.4]]))
+        np.testing.assert_allclose(base[:2, 3], [1, 0], atol=1e-9)
+        np.testing.assert_allclose(sensor[:3, 3], [1, -.3, .02], atol=1e-9)
+        np.testing.assert_allclose(cloud @ sensor[:3, :3].T + sensor[:3, 3],
+                                   [[1, -1, -.38]], atol=1e-6)

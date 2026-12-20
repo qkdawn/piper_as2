@@ -1,6 +1,14 @@
 # AS2 导航使用 JT128 广播
 
-本机 Orin 的 ~/as2_platform/config/navigation.env 使用 `AS2_NAV_SENSOR_SOURCE=jt128_udp`。加载地图时由 navigation_frontend.sh 启动 nav_jt128.py，直接接收 192.168.123.161 发往 192.168.123.255 的 UDP 2368 广播，向 FAST-LIO 提供 /as2_nav/lidar_points 和 /as2_nav/lidar_imu。机载建图也通过同一驱动接入，详见 [Lyrical 域隔离和回退](../deployment/lyrical-isolation.md)。
+FAST-LIO2 对照配置在 ~/as2_platform/config/navigation.env 使用 `AS2_NAV_SENSOR_SOURCE=jt128_udp`。加载地图时由 navigation_frontend.sh 启动 nav_jt128.py，直接接收 192.168.123.161 发往 192.168.123.255 的 UDP 2368 广播，向 FAST-LIO 提供 /as2_nav/lidar_points 和 /as2_nav/lidar_imu。机载建图也通过同一驱动接入，详见 [Lyrical 域隔离和回退](../deployment/lyrical-isolation.md)。
+
+## 原厂导航里程计
+
+本机在 ~/as2_platform/config/navigation.env 显式设置 `AS2_NAV_ODOMETRY=robot_pose`，障碍物来源为 utlidar。此时导航不启动 UDP 解码、FAST-LIO2 和重力参考节点。普通建图不受该设置影响。删除这一行或设为 `fastlio` 后重启导航服务并重载地图，可恢复 FAST-LIO2 定位与原厂避障。两种里程计不会并行提供 TF。未配置的设备仍使用 FAST-LIO2。
+
+- Foxy 读取 /utlidar/robot_pose 与 /utlidar/cloud_deskewed。按原厂时间插值，导航域使用 Orin 收帧时间。nav_factory 将首次平面位姿设为局部原点，以首次高度为竖向基准，使用已有雷达安装参数。/as2_nav/factory_odom 仅向原有二维 EKF 输入位置与航向，PoseStamped 没有给出协方差和速度。/odom、速度和 odom 到 base_footprint 的 TF 由 EKF 发布。
+- /as2_nav/deskew_pose 和 /as2_nav/deskew_body 供地图匹配与避障共用。全局定位沿用 Locator，独占 map 到 odom 的 TF。原厂里程计不提供办公室地图绝对坐标。未验证原厂坐标重置、搬动恢复、行走速度与漂移。
+- nav-4f2cab28dbfd70f3 沿用机载旧版进程启动器，单独适配了与仓库相同的里程计选项。办公室地图静态观测 15 秒，原厂位姿 772 条，/odom 301 条，/scan 151 条，扫描从机载收帧到发布的延迟中位约 83 ms。CBF 查询 141 次均有效，其中 137 个不同时间戳。不能据此推断动态避障性能。
 
 ## 复现与判断
 
