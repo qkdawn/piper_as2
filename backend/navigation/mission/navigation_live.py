@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 import uuid
+import zlib
 from threading import RLock, Condition, Event, Thread
 from time import monotonic
 
@@ -24,12 +25,45 @@ class NavigationSession:
         self.state = {}
         self.pending = None
         self.received = None
+        self.view_parts = {}
         self.unsubscribe = conn.subscribe(USLAM_REPORT, self.receive)
+
+    def receive_view(self, text):
+        # Only complete frames belonging to the latest status may become visible.
+        # Display traffic must never renew a command acknowledgement or its age.
+        try:
+            _, key, index, total, part = text.split(" ", 4)
+            index, total = int(index), int(total)
+            if not (0 <= index < total <= 1024 and 0 < len(part) <= 12000):
+                return
+            with self.lock:
+                if self.state.get("viewId") != key or "localView" not in self.state:
+                    return
+                self.view_parts[index] = part
+                if len(self.view_parts) != total:
+                    return
+                encoded = "".join(self.view_parts[i] for i in range(total))
+                self.view_parts.clear()
+            decoder = zlib.decompressobj()
+            raw = decoder.decompress(base64.b64decode(encoded, validate=True), 64*1024*1024)
+            if not decoder.eof or decoder.unused_data:
+                return
+            layers = json.loads(raw)
+            if not isinstance(layers, dict) or layers.keys() - {"cloud","occupied","inflated","attempts"}:
+                return
+            with self.lock:
+                if self.state.get("viewId") == key:
+                    self.state["localView"] = {**self.state["localView"], **layers}
+        except (ValueError, TypeError, KeyError, zlib.error):
+            return
 
     def receive(self, message):
         text = message.get("data")
         if isinstance(text, dict):
             text = text.get("data")
+        if isinstance(text, str) and text.startswith("AS2VIEW "):
+            self.receive_view(text)
+            return
         if not isinstance(text, str) or not text.startswith("AS2NAV "):
             return
         try:
@@ -41,6 +75,7 @@ class NavigationSession:
         with self.lock:
             if data["epoch"] != self.state.get("epoch") or data.get("ack") == self.pending:
                 self.pending = None
+            self.view_parts.clear()
             self.state = data
             self.received = monotonic()
             self.changed.notify_all()

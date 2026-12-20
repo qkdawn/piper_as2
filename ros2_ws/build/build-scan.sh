@@ -29,8 +29,13 @@ sed -i 's/rmw_qos_profile_sensor_data/rclcpp::SensorDataQoS()/g' plan_env/src/gr
 # a subsequent replan cannot turn back towards a stale progress sample.
 # Use one extra footprint diameter of the guide when its near section is
 # occupied. Keep SCAN's own target, spline and collision checks in force.
-sed -i 's/\r$//' plan_manage/src/scan_replan_fsm.cpp
-patch -p1 --batch --fuzz=0 < "$ws/../experiments/scan/scan-reference.patch"
+if [[ ${AS2_SCAN_TRANSPORT:-0} == 1 ]]; then
+    # Exercise the on-board adapter in an isolated Lyrical build.
+    (cd "$s" && python3 "$ws/scan_transport.py")
+else
+    sed -i 's/\r$//' plan_manage/src/scan_replan_fsm.cpp
+    patch -p1 --batch --fuzz=0 < "$ws/../experiments/scan/scan-reference.patch"
+fi
 inc=(-I"$ws/../include" -I"$pcl/include/pcl-1.14" -I"$pcl/include/eigen3" -I"$pcl/include" -I"$p/include/opencv5" -I"$p/include" -I"$s/install/include/scan_planner_msgs")
 for d in */include "$p"/include/*; do
     if [[ "$d" == */include || -d "$d/${d##*/}" ]]; then inc+=(-I"$d"); fi

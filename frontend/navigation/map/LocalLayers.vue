@@ -17,7 +17,15 @@ const view=computed(()=>props.state?.connected&&props.state?.pose?props.state.lo
 const age=item=>item?.age+props.state?.age+elapsed.value
 const fresh=item=>item&&age(item)>=0&&age(item)<2
 const grid=computed(()=>fresh(view.value?.grid)?view.value.grid:null)
-const cloud=computed(()=>fresh(view.value?.cloud)?view.value.cloud.data:null)
+const cloud=computed(()=>fresh(view.value?.cloud)?view.value.cloud:null)
+const occupied=computed(()=>fresh(view.value?.occupied)?view.value.occupied.data:null)
+const inflated=computed(()=>fresh(view.value?.inflated)?view.value.inflated.data:null)
+const attempts=computed(previous=>{
+ const list=view.value?.attempts
+ if(!Array.isArray(list)||!['running','returning'].includes(props.state?.phase))return null
+ const valid=list.filter(fresh)
+ return previous?.length===valid.length&&valid.every((item,i)=>item===previous[i])?previous:valid
+})
 const fan=computed(()=>['running','returning'].includes(props.state?.phase)&&fresh(view.value?.fan)?view.value.fan.data:null)
 const prediction=computed(()=>{
  const t=view.value?.trajectory
@@ -72,8 +80,10 @@ const tile=computed(()=>{
  ctx.putImageData(image,0,0)
  return {...g,tile:canvas,hits:show.hits?data:null}
 })
-watch(()=>[show.plan,show.prediction,prediction.value,tile.value,cloud.value,fan.value],()=>{
- emit('update',{plan:show.plan,trajectory:show.prediction?prediction.value:null,grid:tile.value,cloud:cloud.value,fan:show.prediction?fan.value:null})
+watch(()=>[show.plan,show.prediction,prediction.value,tile.value,cloud.value,fan.value,occupied.value,inflated.value,attempts.value],()=>{
+ emit('update',{plan:show.plan,trajectory:show.prediction?prediction.value:null,grid:tile.value,cloud:cloud.value,
+  heights:prediction.value?view.value.trajectory.heights:null,
+  occupied:occupied.value,inflated:inflated.value,attempts:attempts.value,fan:show.prediction?fan.value:null})
 },{immediate:true})
 const status=computed(()=>{
  if(!props.state?.connected)return '未连接'

@@ -105,3 +105,80 @@ edit('bspline_opt/src/bspline_optimizer.cpp',
         return false;
       }
       force_stop_type_ = STOP_FOR_REBOUND;''', 1))
+
+# Keep occupancy visualization on the input clock. Upstream uses wall time
+# even when visCallback is republishing the same frozen map.
+edit('plan_env/src/grid_map.cpp',
+     *[(f'cloud_msg.header.stamp = node_->now();\n  {pub}->publish(cloud_msg);',
+        f'cloud_msg.header.stamp = fused_cloud_;\n  {pub}->publish(cloud_msg);', 1)
+       for pub in ('map_pub_', 'map_inf_pub_')],
+     ('  publishMap();\n  publishMapInflate(true);', '''  const auto tick = std::chrono::steady_clock::now();
+  if (tick >= next_display_) {
+    next_display_ = tick + std::chrono::milliseconds(250);
+    publishMap();
+    publishMapInflate(true);
+  }''', 1))
+edit('plan_env/include/plan_env/grid_map.h',
+     ('  inline double getResolution();', '''  inline double getResolution();
+  std::chrono::steady_clock::time_point next_display_{};''', 1))
+
+# Sample actual OPEN pops in order and successful subpaths, including searches
+# triggered inside L-BFGS. Bound observer work without pruning planner nodes.
+edit('path_searching/include/path_searching/dyn_a_star.h',
+     ('\tAStar(){};', '''    bool tracing = false;
+    std::vector<Eigen::Vector3d> expanded;
+    std::vector<std::vector<Eigen::Vector3d>> detours;
+    AStar(){};''', 1))
+edit('path_searching/src/dyn_a_star.cpp',
+     ('        openSet_.pop();', '''        openSet_.pop();
+        if (tracing && expanded.size() < 512)
+            expanded.push_back(Index2Coord(current->index));''', 1),
+     ('            gridPath_ = retrievePath(current);', '''            gridPath_ = retrievePath(current);
+            if (tracing && detours.size() < 8) detours.push_back(getPath());''', 1))
+edit('plan_manage/include/plan_manage/planner_manager.h',
+     ('#include <stdlib.h>', '''#include <stdlib.h>
+#include <sensor_msgs/msg/point_cloud.hpp>''', 1),
+     ('    GridMap::Ptr grid_map_;', '''    GridMap::Ptr grid_map_;
+    rclcpp::Publisher<sensor_msgs::msg::PointCloud>::SharedPtr attempts_;
+    std::chrono::steady_clock::time_point next_attempt_{};''', 1))
+edit('plan_manage/src/planner_manager.cpp',
+     ('    visualization_ = vis;', '''    visualization_ = vis;
+    attempts_ = node_->create_publisher<sensor_msgs::msg::PointCloud>("attempts", rclcpp::SensorDataQoS());''', 1),
+     ('    vector<vector<Eigen::Vector3d>> a_star_paths;', '''    auto search = bspline_optimizer_rebound_->a_star_;
+    const auto tick = std::chrono::steady_clock::now();
+    search->tracing = tick >= next_attempt_ && attempts_->get_subscription_count() != 0;
+    search->expanded.clear();
+    search->detours.clear();
+    const auto attempted_at = node_->now();
+    vector<vector<Eigen::Vector3d>> a_star_paths;''', 1),
+     ('    if (!flag_step_1_success)', '''    if (search->tracing) {
+      search->tracing = false;
+      next_attempt_ = tick + std::chrono::milliseconds(100);
+      sensor_msgs::msg::PointCloud msg;
+      msg.header.frame_id = "odom";
+      msg.header.stamp = attempted_at;
+      msg.channels.resize(1);
+      auto &channel = msg.channels.front();
+      channel.name = "stage";
+      auto append = [&](const Eigen::Vector3d &p, int stage) {
+        geometry_msgs::msg::Point32 q;
+        q.x = p.x(); q.y = p.y(); q.z = p.z();
+        msg.points.push_back(q);
+        channel.values.push_back(stage);
+      };
+      for (const auto &p : search->expanded) append(p, 0);
+      for (const auto &p : point_set) append(p, 1);
+      int branch = 4;
+      for (const auto &path : search->detours) {
+        for (const auto &p : path) append(p, branch);
+        ++branch;
+      }
+      // The rebound result may still fail refinement. Only /spline is final.
+      if (ctrl_pts.cols() >= 4 && ctrl_pts.allFinite() && ts > 0 && std::isfinite(ts)) {
+        UniformBspline trial(ctrl_pts, 3, ts);
+        for (int i=0; i<=40; ++i)
+          append(trial.evaluateDeBoorT(trial.getTimeSum()*i/40.), flag_step_1_success ? 2 : 3);
+      }
+      attempts_->publish(msg);
+    }
+    if (!flag_step_1_success)''', 1))

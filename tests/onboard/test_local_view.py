@@ -6,19 +6,48 @@ import struct
 import unittest
 import zlib
 
-from onboard.navigation.mission.nav_diagnostics import LocalView, encode_grid, display_cloud, display_fan
+from onboard.navigation.mission.nav_diagnostics import LocalView, encode_grid, display_cloud, display_fan, scan_layers
 
 
 class LayerTests(unittest.TestCase):
     def test_display_samples(self):
         import numpy as np
         points = np.array([[.2, -.1, .3], [4., 0., 0.], [0., np.nan, 1.]])
-        self.assertEqual(base64.b64decode(display_cloud(points)), bytes([10, 251, 207]))
+        self.assertEqual(struct.unpack('<6h', base64.b64decode(display_cloud(points))),
+                         (20, -10, 30, 380, 10, -30))
         marker = NS(ns='Candidate Trajectories', type=4, action=0, header=True,
                     color=NS(r=1., g=0., b=1.), points=[NS(x=0, y=0), NS(x=1, y=0)])
         data = display_fan([marker, NS(ns='other')], (.1, 0, pi/2))
         self.assertEqual(struct.unpack('<BBBBhhhh', base64.b64decode(data)),
                          (255, 0, 255, 2, 100, 0, 100, 1000))
+
+    def test_dense_cloud_has_no_fixed_sample_count(self):
+        import numpy as np
+        x, y = np.mgrid[-40:40,-35:35]
+        points = np.column_stack([x.ravel(), y.ravel(), np.zeros(x.size)])*.1
+        packet = display_cloud(np.vstack([points, points]))
+        delta = np.frombuffer(base64.b64decode(packet), '<i2').reshape(-1, 3)
+        np.testing.assert_array_equal(np.cumsum(delta, axis=0), np.rint(points*100))
+
+    def test_attempts_respect_goal_and_grid_freshness(self):
+        import numpy as np
+        h = NS(stamp=NS(sec=10,nanosec=0), frame_id='odom')
+        attempt = NS(header=h, channels=[NS(name='stage',values=[0,1,3,4])],
+                     points=[NS(x=1,y=2,z=.4)]*4)
+        grid = NS(header=h, width=1)
+        def snapshot(goal, now=11):
+            view = {}
+            scan_layers(view, {'occupied':grid}, [attempt], now*10**9, goal,
+                        (1.,2.,-.1,pi/2), lambda _: np.array([[1.,2.,.4]]))
+            return view
+        view = snapshot((10,0))
+        stages = view['attempts'][0]['stages']
+        self.assertEqual(set(stages), {'0','1','3','4'})
+        self.assertEqual(stages['3'],view['occupied']['data'])
+        self.assertEqual(struct.unpack('<3h',base64.b64decode(stages['3'])),(-100,300,30))
+        self.assertNotIn('attempts',snapshot(None))
+        self.assertNotIn('attempts',snapshot((10,1)))
+        self.assertEqual(snapshot((10,0),12),{})
 
     def test_grid_palette_and_bounds(self):
         grid = NS(info=NS(width=5, height=1), data=bytes([0, 1, 99, 100, 255]))

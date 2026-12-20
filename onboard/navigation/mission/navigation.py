@@ -102,7 +102,21 @@ class Patrol:
                     **route.snapshot())
 
     def report(self):
-        self.send('AS2NAV '+json.dumps(self.snapshot(), allow_nan=False, separators=(',', ':')))
+        data = self.snapshot()
+        view = data.get('localView', {})
+        layers = {k: view.pop(k) for k in ('cloud', 'occupied', 'inflated', 'attempts') if k in view}
+        if layers:
+            data['viewId'] = secrets.token_hex(8)
+        self.send('AS2NAV '+json.dumps(data, allow_nan=False, separators=(',', ':')))
+        if layers:
+            import base64
+            import zlib
+            payload = json.dumps(layers, allow_nan=False, separators=(',', ':')).encode()
+            encoded = base64.b64encode(zlib.compress(payload, 1)).decode('ascii')
+            size = 12000
+            total = math.ceil(len(encoded)/size)
+            for i in range(total):
+                self.send(f"AS2VIEW {data['viewId']} {i} {total} "+encoded[i*size:(i+1)*size])
 
     def command(self, text):
         if text.startswith('"'):

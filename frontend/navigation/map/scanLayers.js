@@ -1,0 +1,93 @@
+import * as THREE from 'three'
+import {Line2} from 'three/addons/lines/Line2.js'
+import {LineGeometry} from 'three/addons/lines/LineGeometry.js'
+import {LineMaterial} from 'three/addons/lines/LineMaterial.js'
+
+// The bridge encodes the first point followed by signed centimetre deltas.
+// Convert ROS forward/left/up to Three.js -Z/-X/+Y.
+export function scanXYZ(data){
+ if(!data)return new Float32Array()
+ const raw=atob(data)
+ if(raw.length%6)throw Error('Invalid SCAN XYZ payload')
+ const xyz=new Float32Array(raw.length/2),p=new Int16Array(3)
+ for(let i=0,j=0;i<raw.length;i+=6,j+=3){
+  for(let k=0;k<3;k++)p[k]+=raw.charCodeAt(i+2*k)|(raw.charCodeAt(i+2*k+1)<<8)
+  xyz[j]=-p[1]/100;xyz[j+1]=p[2]/100;xyz[j+2]=-p[0]/100
+ }
+ return xyz
+}
+
+export function scanScene(scene){
+ const groups={}
+ for(const key of ['occupied','inflated','search','trials']){
+  groups[key]=new THREE.Group()
+  scene.add(groups[key])
+ }
+ function clear(group){
+  for(const child of group.children){
+   child.geometry.dispose()
+   child.material.dispose()
+   child.dispose?.()
+  }
+  group.clear()
+ }
+ function draw(group,xyz,color,opacity,size){
+  if(xyz.length<(size?3:6))return
+  const style={color,transparent:true,opacity,depthWrite:false,depthTest:false}
+  const obj=size?new THREE.Points(
+   new THREE.BufferGeometry().setAttribute('position',new THREE.BufferAttribute(xyz,3)),
+   new THREE.PointsMaterial({...style,size})):
+   new Line2(new LineGeometry().setPositions(xyz),new LineMaterial({...style,linewidth:2.5}))
+  obj.renderOrder=size?1:2
+  group.add(obj)
+ }
+ return {
+  toggle(key,on){groups[key].visible=on},
+  dispose(){Object.values(groups).forEach(clear)},
+  voxels(key,data){
+   const group=groups[key]
+   clear(group)
+   const xyz=scanXYZ(data)
+   if(!xyz.length)return 0
+   if(key==='inflated')draw(group,xyz,0xff953e,.13,.042)
+   else{
+    // SCAN's AS2 profile uses 5 cm voxels. Leave a small gap between them.
+    const mesh=new THREE.InstancedMesh(new THREE.BoxGeometry(.044,.044,.044),
+     new THREE.MeshBasicMaterial({transparent:true,opacity:.5,depthWrite:false}),xyz.length/3)
+    const m=new THREE.Matrix4(),color=new THREE.Color()
+    // SCAN also marks ground returns occupied. Height is a colour scale only.
+    for(let i=0;i<xyz.length;i+=3){
+     mesh.setMatrixAt(i/3,m.makeTranslation(xyz[i],xyz[i+1],xyz[i+2]))
+     color.setHSL(.66*(1-THREE.MathUtils.clamp(xyz[i+1]/.6,0,1)),.96,.53)
+     mesh.setColorAt(i/3,color)
+    }
+    group.add(mesh)
+   }
+   return xyz.length/3
+  },
+  attempts(records){
+   clear(groups.search);clear(groups.trials)
+   let nodes=0,branches=0,candidates=0,rejected=0
+   for(const [index,record] of records.entries()){
+    const opacity=.52+.48*(index+1)/records.length
+    for(const [key,data] of Object.entries(record.stages)){
+     const stage=Number(key),xyz=scanXYZ(data)
+     if(stage===0){
+      nodes+=xyz.length/3
+      draw(groups.search,xyz,0xc175ff,opacity,.05)
+     }else if(stage>=4){
+      branches++
+      draw(groups.search,xyz,0x27edff,opacity)
+     }else if(stage===1){
+      draw(groups.trials,xyz,0xffdc50,opacity)
+     }else if(stage===2||stage===3){
+      candidates++
+      if(stage===3)rejected++
+      draw(groups.trials,xyz,stage===3?0xff598c:0x4cf494,opacity)
+     }
+    }
+   }
+   return {nodes,branches,candidates,rejected}
+  }
+ }
+}

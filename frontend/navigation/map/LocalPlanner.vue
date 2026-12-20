@@ -2,11 +2,32 @@
 import {computed,onMounted,onBeforeUnmount,ref,watch} from 'vue'
 import * as THREE from 'three'
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js'
+import {scanScene,scanXYZ} from './scanLayers.js'
 
 const props=defineProps(['layers','pose','state','planner','path'])
 const scan=computed(()=>props.planner==='SCAN')
 const canvas=ref(null),count=ref(0),samples=ref(0),error=ref('')
 let renderer,controls,resize,scene,camera,cloud,fan,best,obstacles,guide
+let debug
+const overlays=ref({occupied:true,inflated:false,search:true,trials:true})
+const totals=ref({occupied:0,inflated:0}),stats=ref({})
+function toggle(key){
+ overlays.value[key]=!overlays.value[key]
+ debug?.toggle(key,overlays.value[key])
+ render()
+}
+function updateOverlay(key,data){
+ if(!debug)return
+ try{
+  if(key==='attempts')stats.value=debug.attempts(data||[])
+  else totals.value[key]=debug.voxels(key,data)
+ }catch{
+  if(key==='attempts')stats.value=debug.attempts([])
+  else totals.value[key]=debug.voxels(key,null)
+ }
+ render()
+}
+for(const key of ['occupied','inflated','attempts'])watch(()=>props.layers[key],data=>updateOverlay(key,data))
 function render(){renderer?.render(scene,camera)}
 const cameraKey='as2.patrol.localCamera.v1'
 function rememberCamera(){
@@ -41,13 +62,16 @@ function updateCloud(){
  if(!cloud)return
  const coords=[],colors=[]
  try{
-  const packed=new Int8Array(bytes(props.layers.cloud||'').buffer)
+  const data=props.layers.cloud
+  const modern=data?.format==='delta16cm'
+  const packed=modern?scanXYZ(data.data):new Int8Array(bytes(data?.data||'').buffer)
   if(packed.length%3)throw Error()
   const color=new THREE.Color()
   for(let i=0;i<packed.length;i+=3){
-   const z=(packed[i+2]+64)/50
+   const z=modern?packed[i+1]:(packed[i+2]+64)/50
    // Robot X forward, Y left, Z up. Three.js looks along negative Z.
-   coords.push(-packed[i+1]/50,z,-packed[i]/50)
+   if(modern)coords.push(packed[i],z,packed[i+2])
+   else coords.push(-packed[i+1]/50,z,-packed[i]/50)
    color.setHSL(.66-.66*THREE.MathUtils.clamp(z/1.2,0,1),.98,.54)
    colors.push(color.r,color.g,color.b)
   }
@@ -113,7 +137,7 @@ function updateBest(){
  const points=props.layers.trajectory||[]
  const [x,y,a]=props.pose||[]
  const c=Math.cos(a),s=Math.sin(a)
- const vertices=points.map(([u,v])=>new THREE.Vector3((u-x)*s-(v-y)*c,.045,-(u-x)*c-(v-y)*s))
+ const vertices=points.map(([u,v],i)=>new THREE.Vector3((u-x)*s-(v-y)*c,props.layers.heights?.[i]??.045,-(u-x)*c-(v-y)*s))
  best.geometry.dispose()
  best.visible=vertices.length>1&&Number.isFinite(a)
  best.geometry=best.visible?new THREE.TubeGeometry(new THREE.CatmullRomCurve3(vertices),vertices.length*2,.023,6,false):new THREE.BufferGeometry()
@@ -130,6 +154,8 @@ onMounted(()=>{
  renderer.setClearColor(0x0a1727)
  renderer.setPixelRatio(Math.min(2,devicePixelRatio))
  scene=new THREE.Scene()
+ debug=scanScene(scene)
+ debug.toggle('inflated',false)
  camera=new THREE.PerspectiveCamera(56,1,.025,50)
  controls=new OrbitControls(camera,el)
  controls.enablePan=false
@@ -169,11 +195,13 @@ onMounted(()=>{
  let saved
  try{saved=JSON.parse(sessionStorage.getItem(cameraKey))}catch{}
  setView(saved);updateCloud();updateFan();updateMap();updateBest()
+ for(const key of ['occupied','inflated','attempts'])updateOverlay(key,props.layers[key])
 })
 onBeforeUnmount(()=>{
  resize?.disconnect()
  controls?.removeEventListener('end',rememberCamera)
  controls?.dispose()
+ debug?.dispose()
  scene?.traverse(o=>{o.geometry?.dispose();o.material?.dispose()})
  renderer?.dispose()
 })
@@ -183,11 +211,17 @@ onBeforeUnmount(()=>{
   <div class="local-title"><b>局部规划</b><span>{{planner||'等待规划器信息'}}</span><button type="button" @click="reset">视角复位</button></div>
   <div class="plot">
    <canvas ref="canvas" :aria-label="scan?'三维点云与 SCAN 轨迹':planner==='MPPI'?'三维点云与 MPPI 候选轨迹':'三维点云与局部轨迹'" title="拖动旋转，滚轮缩放"/>
-   <div v-if="error||!count" class="notice">{{error||(!state?.connected?'等待机载连接':!pose?'等待定位':'等待三维点云')}}</div>
+   <div v-if="error||(!count&&!totals.occupied)" class="notice">{{error||(!state?.connected?'等待机载连接':!pose?'等待定位':'等待三维点云')}}</div>
    <div class="legend">低 <i/> 高 <span>■ 障碍投影</span></div>
   </div>
-  <footer><div>{{count}} 个采样点 · <template v-if="scan">{{layers.trajectory?'B 样条轨迹':'等待 SCAN 轨迹'}}</template><template v-else-if="!planner">等待局部轨迹</template><template v-else>{{samples?samples+' 条候选轨迹':'暂无候选轨迹'}}</template></div>
-   <div v-if="samples"><em>低代价</em> → <strong>高代价</strong> · <b>碰撞</b> · 白线为最优轨迹</div>
+  <footer>
+   <div v-if="scan" class="scan-switches">
+    <button v-for="(label,key) in {occupied:'占用',inflated:'膨胀',search:'A* 搜索',trials:'候选'}" :key="key"
+     type="button" :aria-pressed="overlays[key]" @click="toggle(key)">{{label}} {{totals[key]??(key==='search'?stats.nodes:stats.candidates)}}</button>
+   </div>
+   <div>{{count}} 个采样点 · <template v-if="scan">{{layers.trajectory?'B 样条轨迹':'等待 SCAN 轨迹'}}</template><template v-else-if="!planner">等待局部轨迹</template><template v-else>{{samples?samples+' 条候选轨迹':'暂无候选轨迹'}}</template></div>
+   <div v-if="scan&&layers.attempts?.length" class="trace-key">紫点 搜索 · 青线 绕行 {{stats.branches}} · 黄线 初始 · 绿线 候选 · 粉线 优化失败 {{stats.rejected}} · 白线 最终</div>
+   <div v-else-if="samples"><em>低代价</em> → <strong>高代价</strong> · <b>碰撞</b> · 白线为最优轨迹</div>
    <div v-else>蓝虚线 全局路径 · 白线 局部轨迹 · 网格 0.5 m</div>
   </footer>
  </section>
@@ -200,6 +234,13 @@ onBeforeUnmount(()=>{
 .local-title span,em{color:#66edb2;font-style:normal}
 .local-title button{pointer-events:auto;margin-left:auto;padding:4px 8px;border:1px solid #486078;border-radius:6px;color:#d5eaff;background:#152e48;cursor:pointer}
 footer{color:#bdd4ec;line-height:1.7;font-variant-numeric:tabular-nums}
+.scan-switches{display:flex;gap:5px;flex-wrap:wrap;margin-bottom:4px}
+.scan-switches button{color:#ff8096;border:1px solid currentColor;background:#112940;font:inherit;border-radius:5px;padding:1px 6px;cursor:pointer}
+.scan-switches button:nth-child(2){color:#ffb464}
+.scan-switches button:nth-child(3){color:#d3a1ff}
+.scan-switches button:nth-child(4){color:#72edb1}
+.scan-switches button[aria-pressed=false]{opacity:.55;text-decoration:line-through}
+.trace-key{font-size:11px}
 footer b{color:#ff5ffb}strong{color:#ff7562}
 .plot{position:relative;display:grid;place-items:center;min-height:0}
 canvas{position:absolute;inset:0;width:100%;height:100%;cursor:grab}

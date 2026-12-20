@@ -160,22 +160,68 @@ def project_xy(transform, x, y):
     return [round(tx+c*x-s*y, 4), round(ty+s*x+c*y, 4)]
 
 
-def display_cloud(points):
-    """Sample actual XYZ returns in base_footprint. Signed XY and offset Z at 2 cm."""
+def xyz_packet(points):
+    """First XYZ and successive deltas, little-endian signed centimetres."""
     import base64
     import numpy as np
-    xyz = np.rint(points * 50)
-    xyz[:, 2] -= 64
-    xyz = xyz[((xyz >= -128) & (xyz <= 127)).all(axis=1)].astype(np.int8)
+    xyz = np.rint(points * 100)
+    if not ((xyz >= -32768) & (xyz <= 32767)).all():
+        raise ValueError("invalid display coordinates")
+    xyz = xyz.astype('<i2')
+    xyz[1:] -= xyz[:-1]
+    return base64.b64encode(xyz.tobytes()).decode('ascii')
+
+
+def display_cloud(points):
+    """Retain one finite measured XYZ return per 5 cm voxel, without a point quota."""
+    import numpy as np
+    xyz = points[np.isfinite(points).all(axis=1)]
     if not len(xyz):
         return None
-    # Keep a measured return per 5 cm cube before limiting display bandwidth.
-    bins = np.floor(xyz.astype(np.float32) * .4).astype(np.int32)
-    key = bins[:, 0]*65536 + bins[:, 1]*256 + bins[:, 2]
+    bins = np.floor(xyz*20).astype(np.int64)
+    if np.any(np.abs(bins) > 6553):
+        raise ValueError("cloud outside display range")
+    key = (bins[:, 0]*16384 + bins[:, 1])*16384 + bins[:, 2]
     _, indices = np.unique(key, return_index=True)
-    if len(indices) > 1024:
-        indices = indices[np.linspace(0, len(indices)-1, 1024, dtype=int)]
-    return base64.b64encode(xyz[indices].tobytes()).decode('ascii')
+    return xyz_packet(xyz[indices])
+
+
+def scan_layers(view, grids, attempts, now, goal, transform, read_xyz):
+    """Project odom samples using the same current base_footprint for every stage."""
+    import numpy as np
+    tx, ty, tz, yaw = transform
+    c, s = math.cos(yaw), math.sin(yaw)
+    rotation = np.array([[c, s, 0], [-s, c, 0], [0, 0, 1]])
+
+    def packet(points):
+        return xyz_packet(points @ rotation + [tx, ty, tz])
+
+    def age(msg, start=None):
+        stamp = msg.header.stamp
+        if msg.header.frame_id != 'odom' or (start and (stamp.sec, stamp.nanosec) < start):
+            return None
+        dt = (now - stamp.sec*10**9 - stamp.nanosec)/1e9
+        return round(dt, 3) if 0 <= dt < 2 else None
+
+    for name, grid in grids.items():
+        dt = age(grid)
+        if dt is not None and grid.width:
+            view[name] = dict(age=dt, data=packet(read_xyz(grid)))
+    if not goal:
+        return
+    trials = []
+    for msg in attempts:
+        dt = age(msg, goal)
+        if dt is None or len(msg.channels) != 1 or msg.channels[0].name != 'stage':
+            continue
+        stages = np.asarray(msg.channels[0].values)
+        if len(stages) != len(msg.points) or not len(stages):
+            continue
+        xyz = np.array([(p.x, p.y, p.z) for p in msg.points])
+        stages_out = {str(i): packet(xyz[stages == i]) for i in range(12) if (stages == i).any()}
+        trials.append(dict(age=dt, stages=stages_out))
+    if trials:
+        view['attempts'] = trials
 
 
 def display_fan(markers, transform):
@@ -217,7 +263,17 @@ class LocalView:
         node.create_subscription(OccupancyGrid, '/local_costmap/costmap',
                                  lambda m: setattr(self, 'grid', m), qos_profile_sensor_data)
         if self.scan:
+            from collections import deque
+            from sensor_msgs.msg import PointCloud
             from nav_msgs.msg import Path as Route
+            self.voxels = {}
+            self.attempts = deque(maxlen=6)
+            node.create_subscription(PointCloud, '/as2_scan/attempts', self.attempts.append,
+                                     qos_profile_sensor_data)
+            for key, topic in [('occupied', 'occupancy'), ('inflated', 'occupancy_inflate')]:
+                node.create_subscription(PointCloud2, '/as2_scan/grid_map/'+topic,
+                                         lambda m, name=key: self.voxels.__setitem__(name, m),
+                                         qos_profile_sensor_data)
             node.create_subscription(Route, '/as2_scan/spline',
                                      lambda m: setattr(self, 'trajectory', m), qos_profile_sensor_data)
         else:
@@ -239,6 +295,19 @@ class LocalView:
         scan = getattr(self, "scan", False)
         view = {"planner": "SCAN"} if scan else {}
         now = self.node.get_clock().now().nanoseconds
+        odom_z = None
+        if scan and hasattr(self, 'voxels') and (self.voxels or self.attempts):
+            try:
+                from rclpy.time import Time
+                from sensor_msgs_py.point_cloud2 import read_points_numpy
+                tf = self.buffer.lookup_transform('base_footprint', 'odom', Time()).transform
+                t, q = tf.translation, tf.rotation
+                odom_z = t.z
+                yaw = math.atan2(2*(q.w*q.z+q.x*q.y), 1-2*(q.y*q.y+q.z*q.z))
+                scan_layers(view, self.voxels, self.attempts, now, goal, (t.x, t.y, t.z, yaw),
+                            lambda msg: read_points_numpy(msg, field_names=['x','y','z']))
+            except Exception as exc:
+                self.node.get_logger().warning(f'SCAN display: {exc}', throttle_duration_sec=10.)
         for name, msg in [('grid', self.grid), ('trajectory', self.trajectory)]:
             if msg is None:
                 continue
@@ -270,6 +339,8 @@ class LocalView:
                         points = msg.points
                     layer = dict(points=[project_xy(tf, p.pose.position.x, p.pose.position.y)
                                          for p in points])
+                    if scan and odom_z is not None and msg.header.frame_id == 'odom':
+                        layer['heights'] = [round(p.pose.position.z + odom_z, 4) for p in points]
                 layer['age'] = round(age, 3)
                 json.dumps(layer, allow_nan=False)
                 view[name] = layer
@@ -305,6 +376,8 @@ class LocalView:
                     packet = display_fan(msg.markers, (tf.translation.x, tf.translation.y, yaw))
                 if packet:
                     view[name] = dict(age=round(age, 3), data=packet)
+                    if name == 'cloud':
+                        view[name]['format'] = 'delta16cm'
             except Exception as exc:
                 self.node.get_logger().warning(f'Local display {name}: {exc}', throttle_duration_sec=10.)
         return view
