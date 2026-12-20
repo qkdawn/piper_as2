@@ -12,6 +12,7 @@ from uuid import uuid4
 from zipfile import ZipFile, ZIP_DEFLATED
 
 import numpy as np
+from mapping.jobs.static_layer import StaticLayer
 from mapping.grid.grid import save_grid
 from mapping.grid import grid_io
 from runtime.config.runtime_config import ROOT, MAPS
@@ -171,6 +172,20 @@ class Maps:
             points = read_cloud(cloud_file(self.directory(key)))
         return memoryview(np.ascontiguousarray(points)).cast("B") if points.size else b""
 
+    def static_cloud(self, key):
+        with self.lock:
+            if key == self.state.get("id") and self.state.get("staticPoints") and self.state["phase"] == "ready":
+                return self.builder.static_xyz.tobytes()
+        folder = self.directory(key)
+        path = folder / "static.xyz"
+        if path.is_symlink() or not path.is_file():
+            raise ValueError("地图没有静态体素")
+        raw = path.read_bytes()
+        info = json.loads((folder / "info.json").read_bytes())
+        if not raw or len(raw) != info.get("staticPoints", 0)*12 or hashlib.sha256(raw).hexdigest() != info.get("staticSha256"):
+            raise ValueError("静态体素校验失败")
+        return raw
+
     def export(self, key, out):
         directory = self.directory(key)
         with ZipFile(out,"w",compression=ZIP_DEFLATED) as z:
@@ -309,6 +324,8 @@ class Maps:
                     if job and (key := linked_cloud(self.folder, job)):
                         builder = FastLioBuilder(resolution)
                         extra.update(dataset=source, remote=job, pcd=key, stage="verify")
+                if mode == "offline" and not simulated and data.get("staticLayer") is True:
+                    extra["staticLayer"] = True
                 self._start(builder, mode, source, **extra)
             elif not state.get("id") or data.get("id") != state["id"]:
                 raise ValueError("建图任务已变化，请刷新")
@@ -351,6 +368,10 @@ class Maps:
                 with tempfile.TemporaryDirectory(dir=folder) as tmp:
                     stage = Path(tmp)/"map"
                     stage.mkdir()
+                    if info.get("staticPoints"):
+                        raw = self.builder.static_xyz.tobytes()
+                        (stage/"static.xyz").write_bytes(raw)
+                        info["staticSha256"] = hashlib.sha256(raw).hexdigest()
                     write_map(stage, info, self.preview, self.builder.xyz, self.builder.poses,
                               getattr(self.builder, "registration", None))
                     if state["mode"] == "survey":
@@ -451,6 +472,8 @@ class Maps:
             native = isinstance(self.builder, FastLioBuilder)
             source = self.state["source"]
             scans = scan_frames(source) if simulated else bag_scans(source, scan_end=native)
+            if self.state.get("staticLayer"):
+                self.builder.static_layer = StaticLayer()
             published = 0
             for stamp, points, reference, total, original in scans:
                 if self.stop.is_set():
@@ -477,6 +500,26 @@ class Maps:
             failed = True
             logging.exception("AS2 mapping")
             problem = "点云读取或配准失败"
+        layer = getattr(self.builder, "static_layer", None)
+        if layer:
+            try:
+                complete = not isinstance(self.builder, FastLioBuilder) or (
+                    not failed and layer.count == len(self.builder.stamps))
+                if complete and not self.stop.is_set() and layer.count >= 3:
+                    self._publish()
+                    with self.lock:
+                        self.state.update(stage="static")
+                    xyz = layer.finish(self.stop)
+                    if xyz is not None and not self.stop.is_set():
+                        with self.lock:
+                            self.builder.static_xyz = xyz
+                            self.state.update(staticPoints=len(xyz), staticStep=.05)
+            except (ValueError, OSError) as exc:
+                logging.exception("Static display layer")
+                problem = (problem + " 静态体素未生成，原图可用：" + str(exc)).strip()[:160]
+            finally:
+                layer.close()
+                self.builder.static_layer = None
         try:
             if self.builder.poses:
                 self._publish()
@@ -505,6 +548,8 @@ class Maps:
                 self.state["partial"] = True
                 problem = (f"仅部分预览，已融合 {self.state['frames']}/{self.state['original']} 帧"
                            + ("，" + problem if problem else ""))
+            if self.state.get("stage") == "static":
+                self.state["stage"] = "done"
             self.state.update(phase="ready" if usable else "error", finished_at=datetime.now(timezone.utc).isoformat(),
                               message=problem or ("" if usable else "连续有效点云不足，未生成地图"))
             if not usable:

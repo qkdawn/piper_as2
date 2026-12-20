@@ -270,6 +270,7 @@ class MapAction(TypedDict):
     retry: NotRequired[StrictBool]
     auto: NotRequired[StrictBool]
     build: NotRequired[StrictBool]
+    staticLayer: NotRequired[StrictBool]
     parent: NotRequired[str]
 
 
@@ -353,6 +354,7 @@ def make_server(port, opts, *, workspace=False):
         Route("/maps/status", map_read(lambda maps, _: JSONResponse(maps.status()))),
         Route("/maps/grid", map_read(lambda maps, key: JSONResponse(maps.grid(key)))),
         Route("/maps/cloud", map_read(map_cloud)),
+        Route("/maps/static", map_read(lambda maps, key: Response(maps.static_cloud(key), media_type=BINARY))),
         Route("/maps/export", map_read(export)),
         write("/start", Start, capture(Center.start), "未配置此来源"),
         write("/stop", Stop, capture(Center.stop), "采集会话已变更"),

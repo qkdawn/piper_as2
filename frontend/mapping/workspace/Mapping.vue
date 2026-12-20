@@ -17,7 +17,7 @@ const side=useTemplateRef('mapSide')
 const canvas=useTemplateRef('mapGrid')
 const cloudHost=useTemplateRef('mapCloud')
 const registered=shallowRef(null),registeredView=useTemplateRef('registeredView')
-const activeViewer=()=>registeredView.value??view
+const activeViewer=()=>ui.dim===3&&registeredView.value?registeredView.value:view
 const viewport=useTemplateRef('mapViewport')
 const scale=useTemplateRef('mapScale')
 const router=useRouter()
@@ -25,12 +25,13 @@ const bench=inject('bench')
 const props=defineProps({hash:String})
 const standalone=inject('config').entry==='sensors'
 const motionInUse=ref(false)
-const build=ref(true)
+const build=ref(true),cleanOffline=ref(true),showStatic=ref(true)
 const resultId=ref('')
 const real=computed(()=>bench.env==='real')
 const track=ref(true),cut=ref(false),scaleLabel=ref(''),loading=ref(false)
 const go=path=>router.push({query:router.currentRoute.value.query,hash:'#'+path})
-const request=(url,payload)=>sensorRequest(url,payload,15000,url.startsWith('./maps/cloud')?positions:undefined)
+const request=(url,payload)=>sensorRequest(url,payload,15000,
+  url.startsWith('./maps/cloud?')||url.startsWith('./maps/static?')?positions:undefined)
 const fmt=n=>n.toLocaleString('zh-CN')
 const date=s=>new Date(s).toLocaleString('zh-CN',{hour12:false,timeZone:'Asia/Shanghai'})
 const defaultName=()=>'地图 '+date(Date.now()).replaceAll('/','-').replaceAll(':','-')
@@ -79,6 +80,7 @@ const captureLabel=computed(()=>{
   return '原始录包已校验并保存。'
 })
 const data=computed(()=>viewMode.value?saved.value:own.value?ui.job:null)
+const staticView=computed(()=>!!data.value?.staticPoints&&showStatic.value&&ui.dim===3)
 const jobProgress=computed(()=>ui.job.total?Math.min(1,(ui.job.frames||0)/ui.job.total):null)
 const jobTime=ref(0)
 function updateTime(job){
@@ -163,7 +165,8 @@ async function preview(){
   const id=current()
   if(pcd.value&&ui.dim!==3)return dimension(3)
   if(viewMode.value&&saved.value?.hasCloud===false&&ui.dim!==2)return dimension(2)
-  const key=id+':'+(viewMode.value?0:ui.job.frames)+':'+ui.dim
+  const cleaned=staticView.value
+  const key=id+':'+(viewMode.value?0:ui.job.frames)+':'+ui.dim+':'+cleaned
   if(activeKey!==id||(!id&&registered.value)){
     registered.value=null
     activeKey=id;loaded='';ui.grid=null;ui.hasCloud=false;ui.pending=null
@@ -173,15 +176,18 @@ async function preview(){
   const ticket=ui.pending=Symbol(key)
   const query='?id='+encodeURIComponent(id)
   try{
-    const [grid,xyz]=await Promise.all([pcd.value?null:request('./maps/grid'+query),ui.dim===3?request('./maps/cloud'+query):null])
+    const [grid,xyz]=await Promise.all([pcd.value?null:request('./maps/grid'+query),ui.dim===3?request((cleaned?'./maps/static':'./maps/cloud')+query):null])
     if(ui.pending!==ticket||current()!==id)return
     ui.grid=grid
     view.setGrid(grid)
     // Only the Orin sync store uses pcd-<SHA256>. Imported PCD/PLY files
     // and levelled maps have their own coordinate systems.
-    if(xyz&&pcd.value&&saved.value.mode==='pcd'&&/^pcd-[0-9a-f]{64}$/.test(id)){
+    if(cleaned&&xyz){
+      registered.value={xyz,step:data.value.staticStep,cameraInit:false}
+      ui.hasCloud=true
+    }else if(xyz&&pcd.value&&saved.value.mode==='pcd'&&/^pcd-[0-9a-f]{64}$/.test(id)){
       registered.value={xyz,cameraInit:true}
-    }else if(xyz)view.renderCloud(xyz)
+    }else if(xyz){registered.value=null;view.renderCloud(xyz)}
     if(pcd.value){saved.value.points=xyz.length/3;ui.hasCloud=true}
     loaded=key
   }catch(e){
@@ -205,7 +211,9 @@ async function tick(){
         ||next.phase==='saved'&&ui.mode==='offline'&&props.hash.split('/')[2]===next.source&&ui.bag===next.source)){
       resultId.value=next.id
     }
+    const finished=next.staticPoints&&next.phase==='ready'&&(ui.job.id!==next.id||ui.job.phase!=='ready')&&next.mode===ui.mode
     ui.job=next
+    if(finished&&own.value){showStatic.value=true;dimension(3)}
     updateTime(next)
     if(own.value&&locked.value){
       ui.resolution=next.resolution
@@ -241,6 +249,7 @@ async function action(op,retry=false){
       radius:surveyKind.value==='patch'?radius.value:undefined
     }:{op,id:ui.job.id,mode:ui.mode,retry,seconds:seconds.value,
       build:!wired.value||build.value,
+      staticLayer:op==='start'&&ui.mode==='offline'&&!dataset.value?.laser&&cleanOffline.value||undefined,
       parent:op==='save'?(survey.value?ui.job.parent:parent.value):'',dataset:ui.bag,resolution:ui.resolution,name:ui.name.trim()})
     if(token!==sequence)return
     if(startingSurvey)openSurvey(job)
@@ -287,6 +296,7 @@ async function showPage(hash){
   startPose.value='auto'
   initialPose.value=['','','']
   resultId.value=''
+  showStatic.value=true
   visible=true;loaded='';activeKey='';registered.value=null;loading.value=true
   const previous=ui.mode
   Object.assign(ui,{error:'',pending:null,grid:null,hasCloud:false,mode:mapMode(hash)})
@@ -308,6 +318,10 @@ async function showPage(hash){
     }else{
       ui.choice=maps.find(m=>m.id===ui.choice)?.id||maps[0]?.id||''
     }
+    if(viewMode.value&&saved.value?.staticPoints){
+      ui.dim=3
+      view.dimension(3)
+    }
     if(!records.some(r=>r.name===ui.bag))ui.bag=records.find(r=>!r.mappingReason)?.name||records[0]?.name||''
     if(ui.mode==='offline'&&dataset){
       ui.bag=records.some(r=>r.name===dataset)?dataset:''
@@ -328,12 +342,12 @@ async function showPage(hash){
 
 const {mode,dim,job,catalog,bags,grid,hasCloud,name,choice,bag,resolution,error,busy}=toRefs(ui)
 const ready=computed(()=>own.value&&ui.job.phase==='ready')
-const title=computed(()=>ready.value||completed.value?'建图完成':titles[ui.mode])
+const title=computed(()=>ready.value||completed.value?(ui.job.partial?'部分建图预览':'建图完成'):titles[ui.mode])
 const versionChoice=computed(()=>versions.value.length>0&&!completed.value&&
   (wired.value?ready.value:ui.mode==='offline'&&!!dataset.value&&!dataset.value.mappingReason))
 const detailStats=computed(()=>stats.value.length&&(!wired.value||completed.value||ready.value))
 const requests={start:'正在提交',survey:'正在提交',stop:'正在请求停止',discard:'正在放弃预览'}
-const status=computed(()=>requests[ui.busy]|| (viewMode.value?other.value?'建图任务':'':!own.value?'':ui.job.stage==='verify'&&running.value?'校验原包':fixed.value?
+const status=computed(()=>requests[ui.busy]|| (viewMode.value?other.value?'建图任务':'':!own.value?'':ui.job.stage==='static'&&running.value?'清理静态体素':ui.job.stage==='verify'&&running.value?'校验原包':fixed.value?
   ui.job.stage==='capture'?(ui.job.parts?'录制与同步中':'机载录制中'):'校验同步中':labels[ui.job.phase]||''))
 const hasMap=computed(()=>!!ui.grid||ui.hasCloud)
 const empty=computed(()=>{
@@ -383,7 +397,7 @@ onBeforeUnmount(()=>{
       <div ref="mapCloud" class="mapScene" :hidden="!!registered"></div>
       <CumulativeCloud v-if="registered&&!livePreview" ref="registeredView" :frame="registered" :key="activeKey" external-reset/>
     </div>
-    <div class="map-caption" v-if="viewMode&&hasMap"><b id="mapCaption" v-text="saved?.name"></b><span id="mapBadge" v-text="dim===2?'二维栅格':'三维点云'"></span></div>
+    <div class="map-caption" v-if="viewMode&&hasMap"><b id="mapCaption" v-text="saved?.name"></b><span id="mapBadge" v-text="dim===2?'二维栅格':staticView?'静态体素':'三维点云'"></span></div>
     <div id="mapEmpty" v-if="empty&&!livePreview" role="status">
       <SvgIcon :name="error||(mode==='offline'&&dataset?.mappingReason)?'warning':'map'" :size="28"/>
       {{ empty }}
@@ -395,7 +409,7 @@ onBeforeUnmount(()=>{
       <button data-dim="3" :disabled="viewMode&&saved?.hasCloud===false" :aria-pressed="dim===3" @click="dimension(3)">3D</button>
     </div>
     <div v-if="hasMap&&!livePreview" id="mapZoom" class="stage-zoom">
-      <button v-if="gridTrack(grid,dim).length" class="ws-tool" aria-label="雷达轨迹" title="雷达轨迹"
+      <button v-if="!staticView&&gridTrack(grid,dim).length" class="ws-tool" aria-label="雷达轨迹" title="雷达轨迹"
         :aria-pressed="track" @click="track=!track"><SvgIcon name="trail" :size="18"/></button>
       <button class="ws-tool" aria-label="放大地图" title="放大地图" @click="activeViewer().zoom(.8)"><SvgIcon name="plus" :size="18"/></button>
       <button class="ws-tool" aria-label="缩小地图" title="缩小地图" @click="activeViewer().zoom(1.25)"><SvgIcon name="minus" :size="18"/></button>
@@ -419,6 +433,18 @@ onBeforeUnmount(()=>{
           <span>建图算法</span>
           <span id="mapAlgorithm" :title="dataset.laser?'根据录制的平面位姿和激光重建栅格':'有同源点云和轨迹时使用 FAST-LIO2，仅有录包时独立运行 ICP'">{{ algorithm }}</span>
         </div>
+        <label v-if="dataset&&!dataset.laser&&!dataset.mappingReason&&!locked" class="static-option">
+          <input type="checkbox" v-model="cleanOffline" :disabled="!!busy">生成静态体素 · DUFOMap
+        </label>
+        <div v-if="job.stage==='static'&&running&&own" role="status">正在清理动态回波，原图将保留</div>
+      </div>
+      <div v-if="data?.staticPoints" class="static-choice">
+        <strong>静态体素 · {{fmt(data.staticPoints)}} 格</strong>
+        <div class="ws-switch">
+          <button :aria-pressed="staticView" @click="showStatic=true;dimension(3)">静态体素</button>
+          <button :aria-pressed="dim===3&&!showStatic" @click="showStatic=false;dimension(3)">原始点云</button>
+        </div>
+        <small>DUFOMap · 5 cm · dₚ = 1 · SOR</small>
       </div>
       <div id="mapSaved" :hidden="!viewMode">
         <label for="mapChoice">已保存的地图</label><select id="mapChoice" :disabled="!!busy" :value="choice" @change="go('map/'+$event.target.value)">
@@ -541,4 +567,12 @@ onBeforeUnmount(()=>{
 #surveyForm button{height:32px;padding:0 14px;border-radius:7px;background:var(--brand);color:white;border:0}
 #surveyForm button:disabled{opacity:.5}
 #surveyForm .map-pair{line-height:1.5}
+</style>
+
+<style scoped>
+.static-choice{display:grid;gap:8px;margin:12px 0}
+.static-choice small{color:#52657e}
+.static-choice .ws-switch{width:fit-content}
+#mapOffline .static-option{display:flex;align-items:center;gap:8px;margin-top:12px;cursor:pointer}
+.static-option input{width:16px;height:16px}
 </style>

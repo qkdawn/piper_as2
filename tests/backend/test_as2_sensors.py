@@ -29,6 +29,14 @@ class SensorHTTP(LoopbackCase):
         self.service = run_path(str(ROOT / "script/launch/as2-sensors.py"))
         self.serve(self.service["make_server"](0, {"rtc": {"robot": "127.0.0.1"}}))
 
+    def test_static_layer_request_reaches_mapping_job(self):
+        with patch.object(self.app.maps, "action", return_value={"phase": "running"}) as action:
+            self.request("/maps/action", dict(op="start", mode="offline", staticLayer=True))
+            self.assertIs(action.call_args.args[0]["staticLayer"], True)
+        with patch.object(self.app.maps, "static_cloud", return_value=b"xyz") as cloud:
+            self.assertEqual(self.request("/maps/static?id=office"), b"xyz")
+            cloud.assert_called_once_with("office")
+
     def test_browser_ownership_and_strict_subscription(self):
         self.assertEqual(self.request("/slam", {"action": "status"})["phase"], "offline")
         self.request("/start", {"source": "rtc", "owner": "tab"})

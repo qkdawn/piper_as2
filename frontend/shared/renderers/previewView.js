@@ -22,7 +22,7 @@ export function previewLayout(xyz,step=0,cameraInit=step>0){
   }
   const floor=axis[Math.floor(n*.05)],height=axis[Math.floor(n*.95)]-floor
   let cut=null
-  if(cameraInit&&n>=128&&height>1.8){
+  if((cameraInit||step>0)&&n>=128&&height>1.8){
     // Require an overhead surface across the footprint. A tall wall or a
     // handful of high points alone shouldn't switch on the roof cut.
     const tiles=new Set()
@@ -33,7 +33,7 @@ export function previewLayout(xyz,step=0,cameraInit=step>0){
       const y=Math.floor(10*(xyz[j+1]-lo[1])/(hi[1]-lo[1]))
       if(x>0&&x<9&&y>0&&y<9)tiles.add(10*y+x)
     }
-    if(tiles.size>=16)cut=Math.round((floor+Math.min(1.8,.55*height))*10)/10
+    if(tiles.size>=16)cut=!cameraInit?floor+.84*height:Math.round((floor+Math.min(1.8,.55*height))*10)/10
   }
   return {xyz,step,cameraInit,lo,hi,floor,cut}
 }

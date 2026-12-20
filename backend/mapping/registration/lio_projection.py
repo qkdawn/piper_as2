@@ -98,4 +98,6 @@ class FastLioBuilder(GridBuilder):
         if not len(hits):
             raise ValueError("录包扫描与 FAST-LIO 地图没有重合")
         vote(self.counts, hits, pose[:2, 3], *self.indices(hits))
+        if getattr(self, "static_layer", None):
+            self.static_layer.add(hits, pose[:3, 3])
         self.poses.append(dict(stamp_ns=int(self.stamps[i]), map_T_sensor=pose.tolist()))

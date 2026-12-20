@@ -165,6 +165,8 @@ class Builder(GridBuilder):
         vote(self.counts, world, pose[:2, 3], x, y)
         self.error = None if self.pose is None else error
         self.pose, self.stamp = pose, stamp
+        if getattr(self, "static_layer", None):
+            self.static_layer.add(world, pose[:3, 3])
         self.poses.append(dict(stamp=stamp, map_T_sensor=pose.tolist()))
         self.xyz = cloud
         recent = scan if self.reference is None else np.vstack([scan, self.reference])

@@ -81,6 +81,33 @@ class MapTest(unittest.TestCase):
             self.service.thread.join(5)
         return job["id"]
 
+    def test_static_layer_is_separate_and_verified(self):
+        scans = [(i*.2, room(), UP, 4, 4) for i in range(4)]
+        points = np.array([[.025, .025, .025]], dtype="<f4")
+        api = self.service
+        with patch("mapping.jobs.map_jobs.bag_scans", return_value=scans), \
+                patch("mapping.jobs.map_jobs.StaticLayer.finish", autospec=True, return_value=points) as finish:
+            key = api.action(dict(op="start", mode="offline", dataset=BAG,
+                                  resolution=.1, staticLayer=True))["id"]
+            api.thread.join(10)
+        self.assertEqual(api.status()["phase"], "ready", api.status())
+        self.assertEqual(finish.call_args.args[0].count, 4)
+        self.assertEqual(api.static_cloud(key), points.tobytes())
+        raw = bytes(api.cloud(key))
+        self.assertNotEqual(raw, points.tobytes())
+        api.action(dict(op="save", id=key, name="静态地图"))
+        saved = Maps(None, self.folder)
+        self.assertEqual(saved.catalog()[0]["staticPoints"], 1)
+        self.assertEqual(saved.static_cloud(key), points.tobytes())
+        self.assertEqual(saved.cloud(key), raw)
+        package = BytesIO()
+        saved.export(key, package)
+        with ZipFile(package) as archive:
+            self.assertEqual(archive.read("static.xyz"), points.tobytes())
+        (saved.directory(key)/"static.xyz").write_bytes(bytes(12))
+        with self.assertRaisesRegex(ValueError, "校验"):
+            saved.static_cloud(key)
+
     def test_save_only_on_request_and_round_trip(self):
         key = self.offline(4)
         api = self.service
