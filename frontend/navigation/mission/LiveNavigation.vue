@@ -110,7 +110,7 @@ async function send(op){
  busy.value=true;error.value=''
  try{
   let body={op}
-  if(op==='return'||op==='load_map')body.mapId=mapId.value
+  if(op==='return'||op==='load_map'||op==='relocalize')body.mapId=mapId.value
   if(op==='start')body=startPatrol(mapId.value,waypoints.value,patrol.value?loops.value:1,{returnHome:returnHome.value,pose:pose.value})
   const reply=await sensorRequest('/api/navigation/control',body)
   if(disposed)return
@@ -130,6 +130,8 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearInterval(timer)})
    <div class="map-bar">
   <label>地图 <select v-model="mapId" :disabled="locked||busy" aria-label="巡检地图"><option value="">选择已保存地图</option><option v-for="m in maps" :key="m.id" :value="m.id">{{m.name||m.id}}</option></select></label>
   <button :disabled="busy||locked||loading||!mapId||mapId==='walk'||!state.connected" @click="send('load_map')">加载地图并定位</button>
+  <button :disabled="busy||locked||loading||!current||!state.connected||state.cancelling"
+    title="保留当前地图和里程计，重新搜索全图并清除旧返航点" @click="send('relocalize')">全局重定位</button>
    </div>
    <PatrolMap v-if="grid" :grid="grid" :pose="pose" :path="path" :locked="locked||busy"
      :route="waypoints" :task="taskPresent?current:null" @pick="addPoint"  :selected="selected"

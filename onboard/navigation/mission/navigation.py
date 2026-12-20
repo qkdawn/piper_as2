@@ -260,6 +260,8 @@ class Navigation(Patrol):
         super().__init__(RosTransport(node), send, map_id,
                          lambda cmd: output.publish(String(data=json.dumps(cmd))))
         self.maps = None
+        self.relocalize_pub = node.create_publisher(String, '/as2_nav/relocalize', 1)
+        self.relocalizing = None
         self.diagnostics = MotionDiagnostics()
         self.diagnostics.attach(node)
         self.timer = node.create_timer(.5, self.report)
@@ -281,9 +283,36 @@ class Navigation(Patrol):
                 data.update(phase=runtime['phase'], available=False)
             if runtime.get('error'):
                 data.update(error=runtime['error'], available=False)
+            if self.relocalizing:
+                stack, request_id = self.relocalizing
+                loc = (runtime.get('runtime') or {}).get('localization') or {}
+                if stack is not self.maps.runtime or (
+                        loc.get('relocalizationId') == request_id and loc.get('localized')):
+                    self.relocalizing = None
+                elif runtime['phase'] != 'error':
+                    data.update(phase='localizing', pose=None, available=False, path=[])
+                    if loc.get('error'):
+                        data['error'] = loc['error']
         return data
 
+    def request_relocalization(self, data):
+        from std_msgs.msg import String
+        if self.phase in ('running', 'starting') or self.pending:
+            raise ValueError('请先停止导航，再全局重定位')
+        if not self.maps or self.maps.upload or not self.maps.runtime or (
+                not data.get('mapId') or data['mapId'] != self.maps.runtime_map_id):
+            raise ValueError('请先加载所选地图')
+        if not self.relocalize_pub.get_subscription_count():
+            raise ValueError('机载定位服务尚未连接')
+        self.relocalizing = (self.maps.runtime, data['id'])
+        self.home = None
+        self.relocalize_pub.publish(String(data=data['mapId'] + '/' + data['id']))
+
     def dispatch(self, data):
+        if data['op'] == 'relocalize':
+            return self.request_relocalization(data)
+        if self.relocalizing and data['op'] in ('start', 'return', 'resume'):
+            raise ValueError('正在全局重定位')
         op = data['op']
         if op not in ('configure_frames', 'map_begin', 'map_chunk', 'map_commit'):
             return super().dispatch(data)

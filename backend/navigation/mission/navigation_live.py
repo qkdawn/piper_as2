@@ -8,7 +8,7 @@ from threading import RLock, Condition, Event, Thread
 from time import monotonic
 
 MOTION_COMMANDS = ("start", "resume", "return")
-USER_COMMANDS = (*MOTION_COMMANDS, "pause", "stop", "configure_frames")
+USER_COMMANDS = (*MOTION_COMMANDS, "pause", "stop", "configure_frames", "relocalize")
 MAP_CHUNK_BYTES = 8192
 
 

@@ -41,7 +41,8 @@ class Registration:
         self.locator=locator
         self.metadata=metadata
         self.iteration=self.matched=0
-        self.correction=self.recovery=None
+        self.correction=None
+        self.request_id=None
         self.future=None
         self.pool=ThreadPoolExecutor(max_workers=1)
         self.raw=np.eye(4)
@@ -52,6 +53,17 @@ class Registration:
         if self.ground and (not isinstance(self.height,(int,float)) or not math.isfinite(self.height)):
             raise ValueError('Ground-frame map requires its recorded lidarHeight')
 
+    def relocalize(self, request_id):
+        # Drop the outstanding result, even if native registration is already
+        # running. The single worker serializes it with the new global solve.
+        if self.future is not None:
+            self.future.cancel()
+            self.future=None
+        self.correction=None
+        self.request_id=request_id
+        self.iteration=self.matched=0
+        self.error=''
+
     def poll(self):
         if self.future is None or not self.future.done():return
         future,self.future=self.future,None
@@ -59,16 +71,15 @@ class Registration:
             iteration,flat,match=future.result()
             if match is None:
                 if self.correction is not None and self.iteration-self.matched>20:
-                    self.recovery,self.correction=self.correction,None
+                    self.correction=None
             else:
-                self.recovery=None
                 self.correction=planar(*match)@np.linalg.inv(flat)
                 self.matched=iteration
             self.error=''
         except Exception as exc:
             self.error=str(exc)
             if self.correction is not None and self.iteration-self.matched>20:
-                self.recovery,self.correction=self.correction,None
+                self.correction=None
 
     def observe(self, raw, points):
         self.iteration+=1
@@ -84,10 +95,9 @@ class Registration:
         # relative-height exports additionally retain the current sensor z.
         if self.relative or self.ground:level[:,2]+=raw[2,3]
         prior=xya(self.correction@flat) if self.correction is not None else None
-        predicted=xya(self.recovery@flat) if prior is None and self.recovery is not None else None
         iteration=self.iteration
         def solve():
-            return iteration,flat,self.locator.locate(level,prior,dense=prior is None,recovery=predicted)
+            return iteration,flat,self.locator.locate(level,prior,dense=prior is None)
         self.future=self.pool.submit(solve)
 
     def map_from_lidar(self):
@@ -113,17 +123,22 @@ def serve():
     from message_filters import Subscriber,TimeSynchronizer
     from nav_sensors import rigid
     from pcd import xyz
-    from lio_registration import Locator
+    from nav_gicp import GlobalLocator
     from as2 import HEIGHT
     folder=Path(os.environ['AS2_NAV_MAP_FOLDER'])
     metadata=json.loads((folder/'metadata.json').read_bytes())
     registration=metadata.get('registration') or metadata.get('grid') or metadata.get('info') or {}
-    engine=Registration(Locator(matching_map(xyz(folder/'map.pcd'),registration),
+    engine=Registration(GlobalLocator(matching_map(xyz(folder/'map.pcd'),registration),
                                 min_z=registration_min_z(registration,HEIGHT)),registration)
     map_id=folder.name
     rclpy.init();node=rclpy.create_node('as2_nav_localization')
     buffer=Buffer();_listener=TransformListener(buffer,node);broadcaster=TransformBroadcaster(node)
     status=node.create_publisher(String,'/as2_nav/localization',10)
+    def relocalize(msg):
+        target, _, request_id = msg.data.partition('/')
+        if target == map_id and request_id and request_id != engine.request_id:
+            engine.relocalize(request_id)
+    node.create_subscription(String,'/as2_nav/relocalize',relocalize,1)
     def matrix(tf):
         p,q=tf.transform.translation,tf.transform.rotation
         return rigid([p.x,p.y,p.z,q.x,q.y,q.z,q.w])
@@ -153,7 +168,8 @@ def serve():
         engine.poll()
         data=dict(mapId=map_id,odometry='robot_pose' if factory else 'fastlio',localized=False,pose=None,sensorPose=None,score=engine.locator.score,
                   alternative=engine.locator.alternative,alternativePose=engine.locator.alternative_pose,
-                  error=engine.error,scans=engine.iteration,matched=engine.matched)
+                  error=engine.error,scans=engine.iteration,matched=engine.matched,
+                  relocalizationId=engine.request_id)
         if engine.correction is not None:
             map_from_lidar=engine.map_from_lidar()
             sensor=map_from_lidar@engine.raw

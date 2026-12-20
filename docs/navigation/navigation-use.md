@@ -4,7 +4,17 @@
 
 切换到仿真会切换地图、编辑草稿和执行器，机载任务仍可继续运行。回到真机后以机载回报为准。新建 FAST-LIO 地图使用与栅格同坐标系的 map.pcd，并核对栅格版本、点云、轨迹和配准摘要。原始 fastlio.pcd 保留采集坐标，供下载复核。旧配对缺少这些凭据时需要重新建图。
 
+初次加载地图和定位丢失后的全图搜索使用 FFT 生成候选位姿，由 small_gicp 执行三维 GICP 精配准。局部跟踪仍沿用原有平面匹配。若跟踪稳定但地图位置明显错误，停止任务后点击「全局重定位」。该操作保留已加载地图、里程计和 EKF，清除旧定位先验与返航点，不发起行走。
+
 ## 当前部署
+
+机载 Lyrical Python 3.14 使用 [small_gicp 1.0.1](https://pypi.org/project/small-gicp/1.0.1/) 的 ARM64 官方 wheel。新设备将对应 wheel 放入下列目录后安装，导航发布时检查该依赖。
+
+```bash
+cd ~/as2_platform/packages/small-gicp-1.0.1
+source ../../config/navigation.env
+"$AS2_NAV_PREFIX/bin/python" -m pip install --no-index --no-deps --target ./lib small_gicp-1.0.1-cp314-cp314-*aarch64.whl
+```
 
 机载独立 user 服务为 as2-navigation.service，源码由 navigation-current 指向不可变发布目录。沿用已有固定 SSH 别名与有线源地址。发布前校验全部文件 SHA256、冻结导航参数及官方运动原语，激活时保存实际已安装 unit、旧链接和服务状态，失败自动恢复。原建图服务保持独立。
 
