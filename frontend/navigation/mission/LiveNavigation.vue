@@ -9,6 +9,7 @@ import NavigationActions from './NavigationActions.vue'
 import NavigationExecution from './NavigationExecution.js'
 import RobotLocalization from './RobotLocalization.js'
 import MotionDiagnostics from './MotionDiagnostics.vue'
+import NavigationMapPicker from '../map/NavigationMapPicker.vue'
 import PatrolMap from '../map/PatrolMap.vue'
 const selected=ref(-1)
 function editStation(index,patch){
@@ -79,7 +80,11 @@ async function refresh(){
   if(ticket===sequence)state.value=next
  }catch(e){if(ticket===sequence)state.value={available:false,phase:'offline',note:e.message}}finally{polling=false}
 }
+const listing=ref(true)
+const choosing=computed(()=>!mapId.value&&!locked.value&&!loading.value&&!busy.value)
 async function mapList(){
+ listing.value=true
+ error.value=''
  try{
   const list=await sensorRequest('/sensors/maps/list')
   maps.value=list.filter(patrolGrid)
@@ -89,8 +94,8 @@ async function mapList(){
    error.value='所选地图不可用，请重新选择。'
    return
   }
-  mapId.value=id||state.value.mapId||maps.value[0]?.id||''
- }catch(e){error.value=e.message}
+  mapId.value=id||(state.value.connected&&maps.value.find(m=>m.id===state.value.mapId)?.id)||''
+ }catch(e){error.value=e.message}finally{listing.value=false}
 }
 watch(mapId,async (id,_,onCleanup)=>{
  let stale=false
@@ -126,11 +131,15 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearInterval(timer)})
 </script>
 
 <template>
- <section class="live-navigation navigationBoard" aria-label="真机导航巡检">
-  <div class="map-view">
+ <section class="live-navigation navigationBoard" :class="{picking:choosing&&!state.connected}" aria-label="真机导航巡检">
+  <NavigationMapPicker v-if="choosing" :maps="maps" :pending="listing" :error="error" :collect="bench.links.collect"
+    @select="mapId=$event" @retry="mapList"/>
+  <div v-else class="map-view">
    <div class="map-bar">
-  <label>地图 <select v-model="mapId" :disabled="locked||busy" aria-label="巡检地图"><option value="">选择已保存地图</option><option v-for="m in maps" :key="m.id" :value="m.id">{{m.name||m.id}}</option></select></label>
-  <button :disabled="busy||locked||loading||!mapId||mapId==='walk'||!state.connected" @click="send('load_map')">加载地图并定位</button>
+  <button v-if="mapId&&!locked" :disabled="busy||loading" @click="mapId=''">地图列表</button>
+  <label><select v-model="mapId" :disabled="locked||busy" aria-label="巡检地图"><option disabled value="">选择地图</option><option v-for="m in maps" :key="m.id" :value="m.id">{{m.name||m.id}}</option></select></label>
+  <span v-if="grid&&(!state.connected||!current)" class="preview-tag">本地预览</span>
+  <button :disabled="busy||locked||loading||!grid||!mapId||mapId==='walk'||!state.connected" @click="send('load_map')">加载地图并定位</button>
   <button :disabled="busy||locked||loading||!current||!state.connected||state.cancelling"
     title="保留当前地图和里程计，重新搜索全图并清除旧返航点" @click="send('relocalize')">全局重定位</button>
    </div>
@@ -147,19 +156,20 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearInterval(timer)})
     <span v-if="path.length" class="path">路径 {{path.length}} 点</span>
   </div>
   </div>
+  <template v-if="!choosing||state.connected">
   <ResizeGrip/>
   <NavigationPanel onboard v-model:selected="selected" :unavailable="!mapId" :binding="binding" :points="places" :patrol="patrol"
                    v-model:loops="loops" :locked="busy||locked" :executing="locked"
                    @mode="patrol=$event;selected=targets.length-1" @apply="applyPlaces" @change="points=$event"
                    @edit="(i,key,value)=>points[i][key]=value">
    <template #status><span class="phase" :class="{connected:state.connected}">{{labels[state.phase]||state.phase}}</span></template>
-   <template #empty>暂无地图</template>
+   <template #empty>尚未选择地图</template>
    <template #editor>
     <p v-if="mapId==='walk'" class="note">请选择导航地图</p>
     <span v-if="places.some(p=>p.action&&p.action!=='arrive')" class="note" role="status">真机不执行停留和快照动作</span>
    </template>
    <template #details>
-    <label v-if="!locked" class="return"><input v-model="returnHome" type="checkbox" :disabled="busy">完成后返回本次起点和朝向</label>
+    <label v-if="!locked&&mapId" class="return"><input v-model="returnHome" type="checkbox" :disabled="busy">完成后返回本次起点和朝向</label>
     <NavigationExecution v-if="current" :state="current"/>
     <MotionDiagnostics v-if="state.connected||state.motion||state.lastMotion" :state="state"/>
    </template>
@@ -175,6 +185,7 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearInterval(timer)})
     </NavigationActions>
    </template>
   </NavigationPanel>
+  </template>
  </section>
 </template>
 <style scoped>
@@ -211,4 +222,6 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearInterval(timer)})
 }
 .note,[role=alert]{font-size:12px;color:#607087;margin:4px 0}
 [role=alert]{color:#ae2831}
+.live-navigation.picking{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr);height:calc(100dvh - var(--bench-top))}
+.preview-tag{font-size:12px;color:#53657c}
 </style>
