@@ -78,3 +78,30 @@ edit('plan_manage/src/closed_loop_controller.cpp',
   }
   builtin_interfaces::msg::Time source_stamp_;
   rclcpp::Publisher<geometry_msgs::msg::TwistStamped>::SharedPtr cmd_vel_pub_;''', 1))
+
+# Foxy uses a single executor for perception, trajectory checks and planning.
+# An overrun must leave a turn for queued sensor subscriptions before retry.
+edit('plan_manage/src/scan_replan_fsm.cpp',
+     ('std::bind(&SCANReplanFSM::execFSMCallback, this)', '''[this]() {
+      execFSMCallback();
+      if (exec_timer_->is_ready()) exec_timer_->reset();
+    }''', 1),
+     ('std::bind(&SCANReplanFSM::checkCollisionCallback, this)', '''[this]() {
+      checkCollisionCallback();
+      if (safety_timer_->is_ready()) safety_timer_->reset();
+    }''', 1))
+
+# A failed A* search can erase every segment. Retrying L-BFGS with no
+# new direction repeats the same search inside a single executor callback.
+edit('bspline_opt/src/bspline_optimizer.cpp',
+     ('      /*** Assign parameters to each segment ***/', '''      bool added_direction = false;
+      /*** Assign parameters to each segment ***/''', 1),
+     ('        //step 3\n        if (got_intersection_id >= 0)\n        {', '''        //step 3
+        if (got_intersection_id >= 0)
+        {
+          added_direction = true;''', 1),
+     ('      force_stop_type_ = STOP_FOR_REBOUND;', '''      if (!added_direction) {
+        force_stop_type_ = STOP_FOR_ERROR;
+        return false;
+      }
+      force_stop_type_ = STOP_FOR_REBOUND;''', 1))

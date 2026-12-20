@@ -1,10 +1,10 @@
 <script setup>
 import {computed,reactive,shallowRef,watch,onBeforeUnmount,ref} from 'vue'
 
-const props=defineProps(['state'])
+const props=defineProps(['state','planner'])
 const emit=defineEmits(['update'])
 const layers=[
- ['plan','全局路径','#70a6ff'],['prediction','MPPI 预测','#43ec9d'],
+ ['plan','全局路径','#70a6ff'],['prediction','局部轨迹','#43ec9d'],
  ['hits','局部障碍','#ff4755'],['inflation','地形与膨胀区','#ffab43'],['unknown','未知','#a7a2cd']
 ]
 const show=reactive(Object.fromEntries(layers.map(([key])=>[key,true])))
@@ -80,8 +80,8 @@ const status=computed(()=>{
 <template>
  <div class="layers" role="group" aria-label="导航图层">
   <button v-for="([key,label,color],i) in layers" :key="key" type="button" :aria-pressed="show[key]"
-    @click="show[key]=!show[key]"><i :class="{line:i<2}" :style="{background:color}"/>{{key==='prediction'&&view?.planner==='SCAN'?'SCAN 轨迹':label}}</button>
-  <small>{{status}} · {{prediction?'预测已更新':state?.phase==='running'?'等待预测':'等待巡检'}}</small>
+    @click="show[key]=!show[key]"><i :class="{line:i<2}" :style="{background:color}"/>{{key==='prediction'&&planner?planner+' 轨迹':label}}</button>
+  <small>{{status}} · {{prediction?(planner==='SCAN'?'轨迹已更新':'预测已更新'):state?.phase==='running'?'等待局部轨迹':'等待巡检'}}</small>
  </div>
 </template>
 

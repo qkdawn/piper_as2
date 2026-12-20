@@ -13,6 +13,10 @@ const canvas=ref(null),markers=shallowRef([])
 const map=computed(()=>onboardGrid(props.grid))
 const ui=reactive({tool:'pick',cursor:''})
 const options=reactive({maxZoom:8,markers:points=>{markers.value=points}})
+const planner=computed(()=>{
+ const view=props.state?.connected?props.state.localView:null
+ return view?.planner || (view?.fan?'MPPI':'')
+})
 const layers=shallowRef({plan:true})
 const split=ref(true)
 let mapper
@@ -40,12 +44,12 @@ onMounted(()=>{
 <template>
  <div class="planner">
   <div class="planner-bar">
-   <LocalLayers :state="state" @update="layers=$event"/>
+   <LocalLayers :planner="planner" :state="state" @update="layers=$event"/>
    <button type="button" class="split" :aria-pressed="split" @click="split=!split">双视图</button>
   </div>
   <div class="planner-views" :class="{dual:split}">
    <div class="viewport">
-    <span v-if="split" class="global">二维导航 <b>Smac + {{state?.localView?.planner || 'MPPI'}}</b></span>
+    <span v-if="split" class="global">二维导航 <b>Smac{{planner?' + '+planner:''}}</b></span>
     <canvas ref="canvas" :data-tool="locked?'pan':ui.tool" :data-grid-width="grid.width" :data-grid-height="grid.height"
       :aria-label="locked?'巡检地图，拖动平移，滚轮缩放':'点击地图添加巡检点，拖动设置朝向，滚轮缩放'"/>
     <RouteOverlay v-if="!locked" :markers="markers" :route="route" :selected="selected"
@@ -55,7 +59,7 @@ onMounted(()=>{
     <MapTools v-model:tool="ui.tool" :manual="locked" @magnify="mapper.magnify($event)" @fit="mapper.fit()"/>
     <span class="cursor">{{ui.cursor}}</span>
    </div>
-   <LocalPlanner v-if="split" :state="state" :layers="layers" :pose="pose" :path="path"/>
+   <LocalPlanner :planner="planner" v-if="split" :state="state" :layers="layers" :pose="pose" :path="path"/>
   </div>
  </div>
 </template>
