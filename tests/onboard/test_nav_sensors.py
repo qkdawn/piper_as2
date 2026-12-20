@@ -53,6 +53,27 @@ class SensorClock(unittest.TestCase):
 
 
 class GravityReference(unittest.TestCase):
+    def test_startup_quality_is_observational(self):
+        for mode in ('quiet', 'short', 'gap', 'spin', 'bump', 'bad'):
+            ref = r.Reference()
+            for i in range(99 if mode == 'short' else 100):
+                stamp = i*.005 + (.02 if mode == 'gap' and i >= 50 else 0.)
+                a = 1. if mode == 'bump' and i == 20 else 0.
+                ref.imu(np.array([a, 9.8, 0.]), [.1 if mode == 'spin' else 0., 0., 0.], stamp)
+            if mode == 'bad':
+                ref.imu(np.array([np.nan, 0., 0.]), [0., 0., 0.], .5)
+            self.assertEqual(ref.quality()['quiet'], mode == 'quiet', mode)
+            self.assertTrue(np.isfinite(ref.freeze()).all())
+
+    def test_undefined_gravity_does_not_poison_later_samples(self):
+        ref = r.Reference()
+        ref.imu(np.zeros(3))
+        ref.imu(np.full(3, np.nan))
+        self.assertIsNone(ref.freeze())
+        ref.imu(np.array([0., 9.8, 0.]))
+        self.assertTrue(np.isfinite(ref.freeze()).all())
+        self.assertEqual(ref.quality()['invalid'], 2)
+
     def test_freeze_levels_average_and_ignores_later_motion(self):
         ref=r.Reference()
         self.assertIsNone(ref.freeze())
