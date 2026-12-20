@@ -21,6 +21,10 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
     const request=route.request(),url=new URL(request.url()),path=url.pathname
     if(url.origin!==base){errors.push(request.url());return route.abort()}
     if(path==='/live/status')return route.fulfill({json:{connected:false,armed:false}})
+    if(path==='/api/navigation/inspect')return route.fulfill({json:url.searchParams.has('source')?
+      {text:'sample log',modified:1700000000}:
+      {load:1,free:1024,memory:1024,clock:1700000000,uptime:80,total:1,logs:['nav_localization'],
+       maps:[{id:mapId,name:'sample map',bytes:42,missing:[]}]}})
     if(path==='/api/navigation/state')return real?route.continue():route.fulfill({json:state})
     if(path==='/sensors/patrols'&&!catalog&&!real){
       const data={revision:1,points,routes:[routeAsset]}
@@ -120,6 +124,12 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
     }
     let panel=page.getByRole('region',{name:'真机导航巡检',exact:true})
     await panel.getByRole('button',{name:'添加巡检点',exact:true}).click()
+    await panel.locator('.inspection summary').click()
+    await panel.getByText('sample map',{exact:false}).first().waitFor()
+    await panel.getByRole('button',{name:'读取所选地图日志'}).click()
+    await panel.getByText('sample log').waitFor({timeout:3000})
+    await panel.locator('.inspection summary').click()
+    assert.equal(requests.length,0)
     if(catalog){
       await panel.locator('canvas[data-grid-width="3"][data-grid-height="2"]').waitFor()
       assert.equal(await panel.getByLabel('巡检地图',{exact:true}).inputValue(),mapId)

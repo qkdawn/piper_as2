@@ -1,5 +1,13 @@
 # AS2 独立工具
 
+## 机载诊断、地图与日志
+
+在 Orin 上安装导航和域桥后，把 `onboard/` 下的 `inspect_nav.py`、`as2-inspect.service`、`install-inspect.sh` 放在同一目录，以运行导航的用户执行 `bash install-inspect.sh`。安装器只重启查询服务。可用 `systemctl --user disable --now as2-inspect` 停用。
+
+工作台通过局域网连接 AS2，在「真机巡检」中展开「机载诊断、地图与日志」。刷新可查看机载时间、负载、内存、磁盘和地图文件清单。选中同 ID 的本地地图会清空未提交的巡检点，实际加载仍需单独操作。日志按地图和模块读取，最多显示最近 12 行、1200 字符，可能包含上次运行的记录。
+
+查询经 uSLAM 的 `as2inspect/` 与 `AS2INSPECT` 消息传递。已接入同一消息通道的客户端可能看到回包，日志仅限固定导航模块。Python 单连接工具在握手阶段限定本机和对端地址，共用一个 ICE 传输；网页连接独立使用浏览器 WebRTC。
+
 ## AS2 WebRTC 客户端扩展
 
 [扩展包](../../backend/communication/webrtc/) 继承 `unitree-webrtc-sdk==1.3.1`。从仓库根目录运行脚本可按下面的写法复用现有连接。在 `backend/` 内运行脚本时改用 `from communication.webrtc.sdk import ...`。不会改写虚拟环境或替换第三方模块。

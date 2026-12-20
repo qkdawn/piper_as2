@@ -7,6 +7,7 @@ import ResizeGrip from '../map/ResizeGrip.vue'
 import NavigationPanel from '../patrol/NavigationPanel.vue'
 import NavigationActions from './NavigationActions.vue'
 import NavigationExecution from './NavigationExecution.js'
+import OnboardInspection from './OnboardInspection.vue'
 import RobotLocalization from './RobotLocalization.js'
 import MotionDiagnostics from './MotionDiagnostics.vue'
 import NavigationMapPicker from '../map/NavigationMapPicker.vue'
@@ -172,6 +173,7 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearInterval(timer)})
     <label v-if="!locked&&mapId" class="return"><input v-model="returnHome" type="checkbox" :disabled="busy">完成后返回本次起点和朝向</label>
     <NavigationExecution v-if="current" :state="current"/>
     <MotionDiagnostics v-if="state.connected||state.motion||state.lastMotion" :state="state"/>
+    <OnboardInspection :active-id="state.mapId" :maps="maps" :locked="locked||busy||loading" @select="mapId=$event"/>
    </template>
    <template #actions>
     <p v-if="state.note" class="note" role="status">{{state.note}}</p>

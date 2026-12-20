@@ -43,6 +43,43 @@ class Connection:
 
 
 class Roundtrip(unittest.TestCase):
+    def test_inspect_isolated_from_navigation(self):
+        conn = Connection()
+        client = NavigationSession(conn)
+        def publish(topic, text):
+            self.assertEqual(topic, 'rt/uslam/client_command')
+            self.assertTrue(text.startswith('as2inspect/'))
+            query = json.loads(text[11:])
+            for key in ('foreign', query['id']):
+                conn.callback({'data': {'data': 'AS2INSPECT '+json.dumps(dict(id=key, total=3))}})
+        conn.publish = publish
+        client.pending = 'unrelated'
+        report = client.inspect(dict(op='overview'))
+        self.assertNotEqual(report['id'], 'foreign')
+        self.assertEqual(report['total'], 3)
+        self.assertEqual(client.pending, 'unrelated')
+        self.assertFalse(client.inspections)
+        client.close()
+        with self.assertRaises(ValueError):
+            client.inspect(dict(op='overview'))
+
+    def test_onboard_log_limits(self):
+        from tempfile import TemporaryDirectory
+        from onboard.navigation.mission.inspect_nav import inspect_nav
+        with TemporaryDirectory() as path:
+            root = Path(path)
+            folder = root/('a'*32)
+            folder.mkdir()
+            (folder/'nav_driver.log').write_text('x'*9000+'\ntoken=private\nlast')
+            query = dict(op='log', mapId=folder.name, source='nav_driver')
+            text = inspect_nav(root, query)['text']
+            self.assertTrue(text.endswith('last'))
+            self.assertNotIn('private', text)
+            self.assertLessEqual(len(text), 1200)
+            for bad in [dict(op='delete'), dict(mapId='..'), dict(source='../secret')]:
+                with self.assertRaises(ValueError):
+                    inspect_nav(root, {**query, **bad})
+
     def test_pending_survives_status_reads_until_ack_or_new_epoch(self):
         conn = Connection()
         client = NavigationSession(conn)

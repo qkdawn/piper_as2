@@ -24,9 +24,31 @@ class NavigationSession:
         self.upload_error = ""
         self.state = {}
         self.pending = None
+        self.inspections = {}
         self.received = None
         self.view_parts = {}
         self.unsubscribe = conn.subscribe(USLAM_REPORT, self.receive)
+
+    def inspect(self, query):
+        key = uuid.uuid4().hex
+        with self.changed:
+            if self.closed.is_set() or not self.conn.is_connected:
+                raise ValueError("请先连接 AS2")
+            self.inspections[key] = None
+        try:
+            payload = json.dumps(dict(query, id=key))
+            self.conn.publish(USLAM_COMMAND, "as2inspect/"+payload)
+            with self.changed:
+                self.changed.wait_for(lambda: self.inspections[key] or self.closed.is_set(), 4)
+                result = self.inspections[key]
+                if not result:
+                    raise ValueError("机载查询未响应，请检查连接和 as2-inspect 服务")
+                if result.get("error"):
+                    raise ValueError(result["error"])
+                return result
+        finally:
+            with self.changed:
+                self.inspections.pop(key, None)
 
     def receive_view(self, text):
         # Only complete frames belonging to the latest status may become visible.
@@ -61,6 +83,16 @@ class NavigationSession:
         text = message.get("data")
         if isinstance(text, dict):
             text = text.get("data")
+        if isinstance(text, str) and text.startswith("AS2INSPECT "):
+            try:
+                report = json.loads(text[11:])
+                with self.changed:
+                    if isinstance(report, dict) and report.get("id") in self.inspections:
+                        self.inspections[report["id"]] = report
+                        self.changed.notify_all()
+            except (ValueError, TypeError):
+                pass
+            return
         if isinstance(text, str) and text.startswith("AS2VIEW "):
             self.receive_view(text)
             return

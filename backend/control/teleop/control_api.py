@@ -246,6 +246,26 @@ class NavigationCommand(BaseModel, extra="forbid"):
     transform: tuple[FiniteFloat, FiniteFloat, FiniteFloat, FiniteFloat, FiniteFloat, FiniteFloat, FiniteFloat] | None = None
 
 
+@router.get("/api/navigation/inspect")
+def navigation_inspect(request: Request, page: int = 0, mapId: str = "", source: str = ""):
+    from navigation.mission.navigation_live import NavigationSession
+    session = request.app.state.server.session
+    with session.lock:
+        conn = session.conn
+        if not conn or not conn.is_connected or getattr(conn, "link_mode", "") == "STA-T":
+            raise HTTPException(409, "请通过局域网连接 AS2")
+        if not session.navigation:
+            session.navigation = NavigationSession(conn)
+        navigation = session.navigation
+    if not 0 <= page <= 10000 or len(mapId) > 32 or len(source) > 32:
+        raise HTTPException(400, "无效的机载查询参数")
+    query = dict(op="log", mapId=mapId, source=source) if source else dict(op="overview", page=page)
+    try:
+        return navigation.inspect(query)
+    except ValueError as exc:
+        raise HTTPException(503, str(exc)) from exc
+
+
 @router.get("/api/navigation/state")
 def navigation_state(request: Request):
     return request.app.state.server.session.navigation_action(dict(op="status"))
