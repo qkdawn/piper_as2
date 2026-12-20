@@ -7,6 +7,7 @@ import ResizeGrip from '../map/ResizeGrip.vue'
 import NavigationPanel from '../patrol/NavigationPanel.vue'
 import NavigationActions from './NavigationActions.vue'
 import NavigationExecution from './NavigationExecution.js'
+import RobotLocalization from './RobotLocalization.js'
 import MotionDiagnostics from './MotionDiagnostics.vue'
 import PatrolMap from '../map/PatrolMap.vue'
 const selected=ref(-1)
@@ -141,6 +142,7 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearInterval(timer)})
     <span v-else>{{error|| (mapId?'正在加载地图…':'请选择巡检地图')}}</span>
    </div>
   <div v-if="mapId" class="telemetry" role="status">
+    <RobotLocalization :state="state" :map-id="mapId"/>
     <span class="position" :class="{active:pose}">{{pose?'机载定位 '+pose.slice(0,2).map(x=>x.toFixed(2)).join(', ')+' m · '+Math.round(pose[2]*180/Math.PI)+'°':'暂无机载位姿'}}</span>
     <span class="path" :class="{active:path.length}">{{path.length?'机载路径 '+path.length+' 点':'暂无机载路径'}}</span>
     <span v-if="current?.age!=null">快照距今 {{current.age.toFixed(1)}} 秒</span>
@@ -195,7 +197,11 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearInterval(timer)})
 .live-navigation button:disabled{opacity:.55;cursor:default}
 .live-navigation button:enabled:hover{border-color:var(--brand);background:#edf4ff}
 .empty{display:grid;place-items:center;background:#f1f5fa}
-.telemetry{gap:18px;padding:9px 14px;color:#53657c;font-size:12px;flex-wrap:wrap;border-top:1px solid var(--edge)}
+.telemetry :deep(.robotLocation){flex-basis:100%;display:flex;align-items:center;gap:5px 18px;flex-wrap:wrap;font-variant-numeric:tabular-nums}
+.telemetry :deep(.robotLocation b){color:#183755}
+.telemetry :deep(.robotLocation .tracking){color:#087956}
+.telemetry :deep(.robotLocation em){font-style:normal;overflow-wrap:anywhere}
+.telemetry{gap:6px 18px;padding:9px 14px;color:#53657c;font-size:12px;flex-wrap:wrap;border-top:1px solid var(--edge)}
 .telemetry span:before,.phase:before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:#96a5b8;margin-right:6px}
 .position.active:before{background:#df690d}
 .path.active:before{background:#168ace}

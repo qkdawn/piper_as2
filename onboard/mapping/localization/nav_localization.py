@@ -146,7 +146,7 @@ class Registration:
             match=self.locator.locate(level,prior,dense=prior is None)
             summary=None
             if prior is None:
-                summary=dict(frames=len(frames),iteration=iteration,score=self.locator.score,
+                summary=dict(search="FFT",frames=len(frames),iteration=iteration,score=self.locator.score,
                              alternative=self.locator.alternative)
             return iteration,flat,match,summary
         self.future=self.pool.submit(solve)

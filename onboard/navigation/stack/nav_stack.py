@@ -125,6 +125,7 @@ class Stack:
         self.nav = nav
         self.directory, self.map_id = Path(directory), map_id
         self.nav.localization = {}
+        self.odometry_filter = None
         self.native = None
         self.failure = ''
         self.closed = False
@@ -168,6 +169,7 @@ class Stack:
             if factory:
                 command += ['-r', '/as2_nav/lio_odom:=/as2_nav/factory_odom']
             start('as2_ekf', command, ekf_env)
+            self.odometry_filter = 'EKF'
             adapter = 'nav_factory' if factory else 'nav_sensors'
             start(adapter, python + [str(RELEASE / (adapter + '.py'))], env)
         start(
@@ -187,6 +189,9 @@ class Stack:
         failure = self.failure or ('Navigation stack closed' if self.closed else self.processes.failure())
         if failure:
             return dict(result, phase='error', error=failure)
+
+        if self.odometry_filter:
+            result['odometryFilter'] = self.odometry_filter
 
         # The same map solution and transform gate startup and continued readiness.
         localized = (

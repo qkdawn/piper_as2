@@ -219,6 +219,7 @@ class StackTests(unittest.TestCase):
             nav=Mock(return_value=native)
             with patch.dict('os.environ',{'AS2_HOME':str(root/'home'),'AS2_NAV_PREFIX':str(root)},clear=True),patch.object(stack_module,'RELEASE',release),patch.object(stack_module.subprocess,'Popen',popen),patch.object(stack_module.os,'killpg',create=True) as kill:
                 stack=stack_module.Stack(nav,maps,'map-a')
+                self.assertNotIn('odometryFilter',stack.snapshot())
                 commands=[r[0] for r in calls]
                 self.assertEqual([c[-1] for c in commands[:2]],['clock','lio'])
                 self.assertFalse(any(str(release/'nav_sensors.py') in c for c in commands))
@@ -249,6 +250,7 @@ class StackTests(unittest.TestCase):
                 stack = stack_module.Stack(Mock(), root, 'map-a')
                 commands = {call.args[0]: call.args[1] for call in start.call_args_list}
                 self.assertEqual(set(commands), {'as2_ekf', 'nav_factory', 'nav_localization', 'nav_perception'})
+                self.assertEqual(stack.snapshot()['odometryFilter'], 'EKF')
                 self.assertIn('/as2_nav/lio_odom:=/as2_nav/factory_odom', commands['as2_ekf'])
                 stack.close()
 
