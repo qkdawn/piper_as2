@@ -15,6 +15,19 @@ class LayerTests(unittest.TestCase):
         grid.info.width = 6
         self.assertIsNone(encode_grid(grid))
 
+    def test_dense_terrain_preserves_palette_and_payload_limit(self):
+        import random
+        rng = random.Random(42)
+        palette = bytes([0, 1, 99, 100, 255])
+        cells = b''.join(bytes([rng.randrange(5)]) * 6 for _ in range(10417))[:62500]
+        grid = NS(info=NS(width=250, height=250), data=bytes(palette[i] for i in cells))
+        self.assertGreater(len(zlib.compress(cells, 3)), 5400)
+        packet = encode_grid(grid)
+        self.assertLessEqual(len(packet), 7200)
+        self.assertEqual(zlib.decompress(base64.b64decode(packet)), cells)
+        grid.data = bytes(rng.choice(palette) for _ in range(62500))
+        self.assertIsNone(encode_grid(grid))
+
     def test_transform_and_goal_freshness(self):
         view = LocalView.__new__(LocalView)
         view.node = NS(get_clock=lambda: NS(now=lambda: NS(nanoseconds=10100000000)))

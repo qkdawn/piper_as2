@@ -3,6 +3,7 @@ import {computed,onMounted,reactive,ref,shallowRef,watchEffect} from 'vue'
 import {chart,onboardGrid} from '../../shared/renderers/map.js'
 import {routeProgress,waypoint} from '../patrol/patrol.js'
 import RouteOverlay from './RouteOverlay.vue'
+import LocalPlanner from './LocalPlanner.vue'
 import LocalLayers from './LocalLayers.vue'
 import MapTools from './MapTools.vue'
 
@@ -13,6 +14,7 @@ const map=computed(()=>onboardGrid(props.grid))
 const ui=reactive({tool:'pick',cursor:''})
 const options=reactive({maxZoom:8,markers:points=>{markers.value=points}})
 const layers=shallowRef({plan:true})
+const split=ref(true)
 let mapper
 
 function pick([x,y,a]){
@@ -29,27 +31,47 @@ onMounted(()=>{
   watchEffect(()=>{
     const {task,pose,path,route,locked}=props
     const {visited,active}=routeProgress(task||{})
-    mapper.update({map:map.value,pose,path:layers.value.plan?path:[],localView:layers.value,completed:visited,waypoint_index:active},
+    mapper.update({map:map.value,pose,path:layers.value.plan?path:[],localView:split.value?null:layers.value,completed:visited,waypoint_index:active},
       null,task?.waypoints||route.map(editorPoint),!locked)
   })
 })
 </script>
 
 <template>
-  <div class="viewport">
+ <div class="planner">
+  <div class="planner-bar">
+   <LocalLayers :state="state" @update="layers=$event"/>
+   <button type="button" class="split" :aria-pressed="split" @click="split=!split">双视图</button>
+  </div>
+  <div class="planner-views" :class="{dual:split}">
+   <div class="viewport">
+    <span v-if="split" class="global">全局规划 <b>Smac Lattice</b></span>
     <canvas ref="canvas" :data-tool="locked?'pan':ui.tool" :data-grid-width="grid.width" :data-grid-height="grid.height"
       :aria-label="locked?'巡检地图，拖动平移，滚轮缩放':'点击地图添加巡检点，拖动设置朝向，滚轮缩放'"/>
     <RouteOverlay v-if="!locked" :markers="markers" :route="route" :selected="selected"
       :editable="ui.tool==='pick'" :project-back="point=>mapper.meter(point)" :contains="map.contains"
       @select="emit('select',$event)" @edit="(i,patch)=>emit('edit',i,patch)" @remove="emit('remove',$event)"
       @swap="(from,to)=>emit('swap',from,to)"/>
-    <LocalLayers :state="state" @update="layers=$event"/>
     <MapTools v-model:tool="ui.tool" :manual="locked" @magnify="mapper.magnify($event)" @fit="mapper.fit()"/>
     <span class="cursor">{{ui.cursor}}</span>
+   </div>
+   <LocalPlanner v-if="split" :state="state" :layers="layers" :pose="pose" :path="path"/>
   </div>
+ </div>
 </template>
 
 <style scoped>
+.planner{container-type:inline-size;display:grid;grid-template-rows:auto minmax(0,1fr);min-height:0;min-width:0;background:#294158}
+.planner-bar{display:flex;align-items:center;gap:8px;background:#0b1d32;padding:5px 9px;border-bottom:1px solid #30465d}
+.split{margin-left:auto;border:1px solid #4e6883;border-radius:6px;background:transparent;color:#c3dcef;cursor:pointer;font-size:12px;padding:5px 9px;white-space:nowrap}
+.split[aria-pressed=true]{background:#19447d;color:#edf7ff;border-color:#447fc1}
+.planner-views{display:grid;gap:1px;min-height:0;min-width:0;grid-template-rows:minmax(0,1fr)}
+.planner-views.dual{grid-template-columns:minmax(0,3fr) minmax(300px,2fr)}
+.global{position:absolute;z-index:1;pointer-events:none;top:9px;left:10px;padding:5px 9px;border-radius:6px;background:#0b1d32ed;color:#edf6ff;font-size:13px;font-weight:650}
+.global b{color:#87b6ff;margin-left:6px;font-size:12px}
+@container (max-width:760px){
+ .planner-views.dual{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(0,1fr)}
+}
 .viewport{position:relative;overflow:hidden;min-width:0;min-height:0;background:#101f34}
 canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
 canvas[data-tool=pan]{cursor:grab}

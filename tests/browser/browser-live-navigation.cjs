@@ -154,6 +154,15 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
         const trajectory={age:.1,points:[[1,2],[3,2]]}
         state={...state,age:.1,localView:{grid,trajectory}}
         await panel.getByText(/障碍 1 格 · 未知 25% · 预测已更新/).waitFor()
+        const local=panel.getByLabel('机头朝上的局部代价地图与最优轨迹')
+        await local.waitFor()
+        assert.equal(await local.evaluate(c=>{
+          const data=c.getContext('2d').getImageData(0,0,c.width,c.height).data
+          for(let i=0;i<data.length;i+=4)if(data[i]===67&&data[i+1]===236&&data[i+2]===157)return true
+          return false
+        }),true)
+        await panel.getByRole('button',{name:'双视图'}).click()
+        await local.waitFor({state:'detached'})
         const colors=()=>panel.locator('canvas[data-grid-width]').evaluate(c=>{
           const data=c.getContext('2d').getImageData(0,0,c.width,c.height).data
           const seen=[false,false]

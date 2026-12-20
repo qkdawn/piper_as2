@@ -5,7 +5,7 @@ const props=defineProps(['state'])
 const emit=defineEmits(['update'])
 const layers=[
  ['plan','全局路径','#70a6ff'],['prediction','MPPI 预测','#43ec9d'],
- ['hits','局部障碍','#ff4755'],['inflation','膨胀区','#ffab43'],['unknown','未知','#a7a2cd']
+ ['hits','局部障碍','#ff4755'],['inflation','地形与膨胀区','#ffab43'],['unknown','未知','#a7a2cd']
 ]
 const show=reactive(Object.fromEntries(layers.map(([key])=>[key,true])))
 const raster=shallowRef(null),elapsed=ref(0)
@@ -19,7 +19,7 @@ const fresh=item=>item&&age(item)>=0&&age(item)<2
 const grid=computed(()=>fresh(view.value?.grid)?view.value.grid:null)
 const prediction=computed(()=>{
  const t=view.value?.trajectory
- return props.state?.phase==='running'&&fresh(t)&&Array.isArray(t.points)&&
+ return ['running','returning'].includes(props.state?.phase)&&fresh(t)&&Array.isArray(t.points)&&
    t.points.every(p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite))?t.points:null
 })
 watch(grid,async (g,_,cleanup)=>{
@@ -84,8 +84,7 @@ const status=computed(()=>{
 </template>
 
 <style scoped>
-.layers{position:absolute;left:12px;top:12px;display:flex;gap:3px;align-items:center;flex-wrap:wrap;
- max-width:calc(100% - 88px);padding:5px;background:#0b1d32f2;border:1px solid #ffffff25;border-radius:10px;color:#edf5ff}
+.layers{display:flex;gap:3px;align-items:center;flex-wrap:wrap;color:#edf5ff}
 .layers button{display:inline-flex;align-items:center;gap:5px;background:transparent;color:inherit;
  font:500 12px system-ui;padding:5px 6px;border:0;border-radius:5px;cursor:pointer}
 .layers button:enabled:hover{background:#ffffff20;color:white}

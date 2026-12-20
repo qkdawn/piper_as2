@@ -145,7 +145,12 @@ def encode_grid(grid):
     w, h = grid.info.width, grid.info.height
     if not (0 < w <= 512 and 0 < h <= 512 and len(grid.data) == w*h):
         return None
-    packed = zlib.compress(bytes(grid.data).translate(_PALETTE), 3)
+    # Graded terrain creates many short runs. Preserve every display cell
+    # and the existing WebRTC packet budget; retry only oversized frames.
+    cells = bytes(grid.data).translate(_PALETTE)
+    packed = zlib.compress(cells)
+    if len(packed) > 5400:
+        packed = zlib.compress(cells, zlib.Z_BEST_COMPRESSION)
     if len(packed) > 5400:
         return None
     return base64.b64encode(packed).decode('ascii')
