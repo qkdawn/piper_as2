@@ -86,22 +86,12 @@ onBeforeUnmount(() => lifetime.abort())
     </button>
   </div>
   <div class="drive-tools">
-    <div class="segments ws-switch" id="drive-views" role="group" aria-label="主视图">
-      <button data-view="video" id="camera-heading" type="button" :aria-pressed="view === 'video'" @click="view = 'video'">前置相机</button>
-      <button data-view="model" type="button" :aria-pressed="view === 'model'" @click="view = 'model'">三维姿态</button>
-      <button data-view="split" type="button" :aria-pressed="view === 'split'" @click="view = 'split'">分屏</button>
-    </div>
-    <div class="fill"></div>
-    <button id="camera-toggle" type="button" :title="connected ? label : '连接设备后自动预览前置相机'" @click="toggle">{{ label }}</button>
-    <button class="icon-btn" type="button" id="hud-toggle" title="姿态读数" aria-label="姿态读数" :aria-pressed="hud" @click="hud = !hud">
-      <svg viewBox="0 0 24 24"><path d="M2 12q10-16 20 0-10 16-20 0M9 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0"/></svg>
-    </button>
     <div id="drive-tools-slot"><ControlTools/></div>
   </div>
   <div id="drive-stage" :data-view="view">
     <CameraSplit :split="view === 'split'">
       <template #camera>
-        <div id="live-camera" aria-labelledby="camera-heading">
+        <div id="live-camera" aria-label="前置相机">
           <div class="camera-preview">
             <video autoplay muted playsinline id="camera-frame" role="img" aria-label="机械狗前置相机画面" aria-describedby="camera-status" ref="video" :hidden="!visible"></video>
             <span id="camera-placeholder" :hidden="visible" aria-hidden="true">
@@ -110,15 +100,29 @@ onBeforeUnmount(() => lifetime.abort())
               </svg>
             </span>
           </div>
-          <span id="camera-status" role="status" :data-state="state">{{ status }}</span>
+          <span id="camera-status" role="status" :data-state="state">前置相机 · {{ status }}</span>
+          <div class="pane-actions">
+            <button id="camera-toggle" type="button" :title="connected ? label : '连接设备后自动预览前置相机'" @click="toggle">{{ label }}</button>
+            <button type="button" class="icon-btn" :title="view === 'video' ? '恢复上下布局' : '放大前置相机'" @click="view = view === 'video' ? 'split' : 'video'">
+              <SvgIcon :name="view === 'video' ? 'focus' : 'expand'"/>
+            </button>
+          </div>
         </div>
       </template>
       <div id="drive-model">
         <div ref="rigHost" id="rig-view"></div>
         <span id="rig-source" role="status">{{ source }}</span>
-        <button id="rig-reset" @click="resetView" type="button" class="icon-btn" title="重置视角" aria-label="重置视角">
-          <SvgIcon name="reset" :size="18"/>
-        </button>
+        <div class="pane-actions">
+          <button class="icon-btn" type="button" id="hud-toggle" title="姿态读数" aria-label="姿态读数" :aria-pressed="hud" @click="hud = !hud">
+            <svg viewBox="0 0 24 24"><path d="M2 12q10-16 20 0-10 16-20 0M9 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0"/></svg>
+          </button>
+          <button id="rig-reset" @click="resetView" type="button" class="icon-btn" title="重置视角" aria-label="重置视角">
+            <SvgIcon name="reset" :size="18"/>
+          </button>
+          <button type="button" class="icon-btn" :title="view === 'model' ? '恢复上下布局' : '放大三维姿态'" @click="view = view === 'model' ? 'split' : 'model'">
+            <SvgIcon :name="view === 'model' ? 'focus' : 'expand'"/>
+          </button>
+        </div>
       </div>
     </CameraSplit>
     <div id="hud" :hidden="!connected || !hud">

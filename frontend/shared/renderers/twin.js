@@ -71,13 +71,14 @@ export function assemble(links,buffer){
   return {root,drives,feet,pose,fit}
 }
 
-export function floor(scene){
-  const grid=groundGrid(scene,4,40,0xb0c4d6,0xcbdbe8)
-  grid.material.transparent=true;grid.material.opacity=.56
+export function floor(scene,{dark=false}={}){
+  const grid=groundGrid(scene,4,40,dark?0x6985ad:0xb0c4d6,dark?0x506987:0xcbdbe8)
+  grid.material.transparent=true;grid.material.opacity=dark ? .29:.56
   const canvas=document.createElement('canvas')
   canvas.width=canvas.height=128
   const ctx=canvas.getContext('2d'),radial=ctx.createRadialGradient(64,64,0,64,64,64)
-  radial.addColorStop(0,'#163044');radial.addColorStop(1,'#16304400')
+  const shade=dark?'#010611':'#163044'
+  radial.addColorStop(0,shade);radial.addColorStop(1,shade+'00')
   ctx.fillStyle=radial;ctx.fillRect(0,0,128,128)
   const texture=new T.CanvasTexture(canvas)
   function shadow(w,h,opacity){
@@ -87,7 +88,7 @@ export function floor(scene){
     scene.add(obj)
     return obj
   }
-  const main=shadow(.88,.54,.23),pads=Array.from({length:4},()=>shadow(.16,.12,.48))
+  const main=shadow(.88,.54,dark ? .85 : .23),pads=Array.from({length:4},()=>shadow(.16,.12,.48))
   return (feet,active,position)=>{
     const xyz=feet.map(node=>node.getWorldPosition(new T.Vector3()))
     // Display reference plane at lowest sole. This is not measured terrain or odometry.

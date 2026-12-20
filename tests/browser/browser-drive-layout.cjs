@@ -17,9 +17,12 @@ offlineBrowser({port:process.argv[2] || 8780, allow:method=>method==='GET'}, asy
     await divider.dblclick()
     assert.equal(await divider.getAttribute('aria-valuenow'),'50')
   }
-  for(const view of ['model','video','split']){
-    await p.locator('#drive-views [data-view='+view+']').click()
+  await p.setViewportSize({width:1360,height:840})
+  for(const view of ['model','video']){
+    await p.getByTitle(view==='model'?'放大三维姿态':'放大前置相机').click()
     assert.equal(await camera.isVisible(),view!=='model')
     assert.equal(await model.isVisible(),view!=='video')
+    await p.getByTitle('恢复上下布局').click()
+    assert.ok(await divider.isVisible())
   }
 })
