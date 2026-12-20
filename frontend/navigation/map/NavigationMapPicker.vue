@@ -20,12 +20,11 @@ defineEmits(['select','retry'])
       <p v-else-if="error&& !maps.length" role="alert">{{error}} <button @click="$emit('retry')">重试</button></p>
       <p v-else-if="!maps.length">还没有可用于真机导航的地图</p>
       <p v-else-if="error" role="alert">{{error}}</p>
-      <p v-else>点击预览，不会自动加载到 AS2。</p>
       <div class="cards">
         <button v-for="m in maps" :key="m.id" type="button" @click="$emit('select',m.id)">
-          <ResourcePreview class="thumb" base="/sensors/" :dimension="2" :item="{...m,type:'map'}"/>
+          <ResourcePreview aria-hidden="true" class="thumb" base="/sensors/" :dimension="2" :item="{...m,type:'map'}"/>
           <strong>{{m.name||m.id}}</strong>
-          <small><span>{{metadata(m)}}</span>预览 →</small>
+          <small>{{metadata(m)}}</small>
         </button>
       </div>
     </div>
@@ -35,10 +34,10 @@ defineEmits(['select','retry'])
 <style scoped>
 .picker{overflow:auto;background:#f4f7fb;color:#172d49;padding:clamp(18px,3vh,36px) 5%}
 .catalog{max-width:860px;margin:0 auto}
-.heading,small{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.heading{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:18px}
 h2{font-size:21px;margin:0}
-a,small{color:#245bcc;text-decoration:none}
-p,small span{color:#5a6f89}
+a{color:#245bcc;text-decoration:none}
+p,small{color:#5a6f89}
 p{margin:8px 0 22px}
 .cards{display:grid;gap:18px;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr))}
 .cards button{display:grid;text-align:left;border:1px solid #dae3ef;border-radius:12px;overflow:hidden;background:white;color:inherit;cursor:pointer;padding:0;min-width:0;box-shadow:0 3px 10px #21376608}
