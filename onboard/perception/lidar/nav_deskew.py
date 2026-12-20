@@ -1,0 +1,105 @@
+"""Foxy domain 0, read-only. Send leveled scans over a private pipe to Lyrical."""
+from collections import deque
+import math
+import struct
+import sys
+import time
+
+import numpy as np
+
+
+HEADER = struct.Struct('<QQI')
+
+
+def interpolate(left, right, ns):
+    t0, p0, a0 = left
+    t1, p1, a1 = right
+    if not t0 <= ns <= t1 or t0 == t1:
+        raise ValueError('Pose timestamps do not bracket cloud')
+    fraction = (ns-t0)/(t1-t0)
+    return p0 + (p1-p0)*fraction, a0 + math.remainder(a1-a0, 2*math.pi)*fraction
+
+
+def leveled(world, position, yaw):
+    # robot_pose supplies the horizontal body origin and the vertical lidar
+    # datum on this AS2. The vendor cloud is already gravity-aligned in odom.
+    c, s = math.cos(yaw), math.sin(yaw)
+    return (world-position) @ np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]], dtype=np.float32)
+
+
+def body_points(level, footprint_from_body, mount):
+    # Undo the footprint TF once for the existing body-space filters and CMU.
+    footprint = level.copy()
+    footprint[:, 2] += mount[2, 3]
+    return (footprint-footprint_from_body[:3, 3]) @ footprint_from_body[:3, :3]
+
+
+def timestamp(msg):
+    if msg.header.frame_id.lstrip('/') != 'odom':
+        raise ValueError('Expected factory odom frame')
+    t = msg.header.stamp
+    return t.sec*10**9 + t.nanosec
+
+
+def serve():
+    import rclpy
+    from rclpy.qos import qos_profile_sensor_data
+    from geometry_msgs.msg import PoseStamped
+    from sensor_msgs.msg import PointCloud2
+
+    rclpy.init()
+    node = rclpy.create_node('as2_deskew_reader', enable_rosout=False, start_parameter_services=False)
+    poses = deque(maxlen=128)
+    scans = deque(maxlen=5)
+    output = sys.stdout.buffer
+
+    def pair():
+        while scans and len(poses) >= 2:
+            ns, received, msg = scans[0]
+            if ns < poses[0][0]:
+                scans.popleft()
+                continue
+            if ns > poses[-1][0]:
+                return
+            while poses[1][0] < ns:
+                poses.popleft()
+            p, yaw = interpolate(poses[0], poses[1], ns)
+            scans.popleft()
+            if msg.is_bigendian or [(f.name, f.offset, f.datatype) for f in msg.fields[:3]] != [
+                    ('x', 0, 7), ('y', 4, 7), ('z', 8, 7)]:
+                raise ValueError('Unexpected factory point layout')
+            xyz = np.ndarray((msg.height, msg.width, 3), '<f4', buffer=msg.data,
+                             strides=(msg.row_step, msg.point_step, 4)).reshape(-1, 3)
+            points = leveled(xyz, p, yaw).astype('<f4', order='C', copy=False)
+            output.write(HEADER.pack(received, ns, len(points)))
+            output.write(points)
+            output.flush()
+
+    def pose(msg):
+        ns = timestamp(msg)
+        if poses and ns <= poses[-1][0]:
+            poses.clear()
+            scans.clear()
+        p, q = msg.pose.position, msg.pose.orientation
+        yaw = math.atan2(2*(q.w*q.z + q.x*q.y), 1-2*(q.y*q.y + q.z*q.z))
+        poses.append((ns, np.array([p.x, p.y, p.z], dtype=np.float32), yaw))
+        pair()
+
+    def cloud(msg):
+        # Joint feedback and the navigation TF clock use Orin wall time.
+        # Pair in factory time; never stamp a delayed result at publication.
+        scans.append((timestamp(msg), time.time_ns(), msg))
+        pair()
+
+    node.create_subscription(PoseStamped, '/utlidar/robot_pose', pose, qos_profile_sensor_data)
+    node.create_subscription(PointCloud2, '/utlidar/cloud_deskewed', cloud, qos_profile_sensor_data)
+    try:
+        rclpy.spin(node)
+    except (KeyboardInterrupt, BrokenPipeError):
+        pass
+    finally:
+        node.destroy_node()
+
+
+if __name__ == '__main__':
+    serve()

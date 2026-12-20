@@ -14,7 +14,7 @@ ONBOARD = ROOT / 'onboard'
 DEFAULT_SOURCES = (
     'communication/nav_boundary.py', 'communication/as2-domain-bridge.service',
     'control/nav_drive.py',
-    'perception/lidar/nav_clock.py',
+    'perception/lidar/nav_clock.py', 'perception/lidar/nav_deskew.py',
     'perception/lidar/nav_jt128.py', 'perception/lidar/jt128.csv', 'perception/lidar/nav_perception.py',
     'perception/lidar/build-cmu.sh',
     'mapping/localization/ekf.yaml', 'mapping/localization/nav_calibration.py', 'mapping/localization/nav_reference.py',

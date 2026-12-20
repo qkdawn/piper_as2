@@ -38,7 +38,11 @@ def main():
 
     def observe(scan):
         nonlocal latest
-        latest = scan, time.monotonic()
+        # The deskew adapter timestamps the scan at Orin receipt. Account
+        # for TF and projection latency before measuring time in this cache.
+        t = scan.header.stamp
+        delay = (time.time_ns() - (t.sec*10**9 + t.nanosec))*1e-9
+        latest = scan, time.monotonic() - max(0., delay)
 
     def query(msg):
         nonlocal last

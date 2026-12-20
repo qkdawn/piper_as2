@@ -6,6 +6,7 @@ import math
 import os
 from pathlib import Path
 import subprocess
+from threading import Thread
 import numpy as np
 
 
@@ -75,9 +76,40 @@ def navigation_scan(points, transform):
                    self_box=(-.04, -.04, .04, .04), bins=180)
 
 
+class FactoryReader:
+    def __init__(self, directory):
+        self.latest = deque(maxlen=5)
+        self.child = subprocess.Popen(['/bin/bash', str(directory/'navigation_frontend.sh'), 'deskew'],
+                                      stdout=subprocess.PIPE)
+        self.thread = Thread(target=self.read, daemon=True)
+        self.thread.start()
+
+    def read(self):
+        from nav_deskew import HEADER
+        stream = self.child.stdout
+        while True:
+            data = stream.read(HEADER.size)
+            if len(data) != HEADER.size:
+                return
+            received, factory, count = HEADER.unpack(data)
+            raw = stream.read(count*12)
+            if len(raw) != count*12:
+                return
+            self.latest.append((received, factory, np.frombuffer(raw, '<f4').reshape(-1, 3)))
+
+    def close(self):
+        if self.child.poll() is None:
+            self.child.terminate()
+        self.child.wait()
+        self.thread.join()
+        self.child.stdout.close()
+
+
 def serve():
     import rclpy
     from rclpy.time import Time
+    from rclpy.clock import ClockType
+    from rclpy.executors import ExternalShutdownException
     from rclpy.qos import qos_profile_sensor_data
     from message_filters import Subscriber, TimeSynchronizer
     from nav_msgs.msg import Odometry
@@ -138,10 +170,63 @@ def serve():
 
         pending = pool.submit(compute)
 
-    subscriptions = [Subscriber(node, Odometry, '/Odometry', qos_profile=qos_profile_sensor_data),
-                     Subscriber(node, PointCloud2, '/cloud_registered_body', qos_profile=qos_profile_sensor_data)]
-    synchronizer = TimeSynchronizer(subscriptions, 20)
-    synchronizer.registerCallback(pair)
+    source = os.environ.get('AS2_OBSTACLE_SOURCE', 'utlidar')
+    reader = None
+    factory_stamp = None
+    waiting = deque(maxlen=scan_depth)
+    if source == 'utlidar':
+        from nav_deskew import body_points
+        mount = rigid(json.loads(os.environ['AS2_NAV_BASE_FROM_BODY']))
+        reader = FactoryReader(directory)
+    elif source == 'fastlio':
+        subscriptions = [Subscriber(node, Odometry, '/Odometry', qos_profile=qos_profile_sensor_data),
+                         Subscriber(node, PointCloud2, '/cloud_registered_body', qos_profile=qos_profile_sensor_data)]
+        synchronizer = TimeSynchronizer(subscriptions, 20)
+        synchronizer.registerCallback(pair)
+    else:
+        raise ValueError('Unknown AS2_OBSTACLE_SOURCE')
+
+    def lookup(target, when):
+        tf_msg = buffer.lookup_transform(target, 'body', when).transform
+        p, q = tf_msg.translation, tf_msg.rotation
+        return rigid([p.x, p.y, p.z, q.x, q.y, q.z, q.w])
+
+    def receive_factory():
+        nonlocal pending, error, factory_stamp
+        if not reader.thread.is_alive():
+            error = 'Factory deskew reader exited'
+            return
+        while reader.latest:
+            waiting.append(reader.latest.popleft())
+        if pending is not None or not waiting:
+            return
+        # A newer scan may already have TF after a startup delay. Never replay
+        # an old backlog as fresh collision observations.
+        for received, factory, level in reversed(waiting):
+            when = Time(nanoseconds=received, clock_type=ClockType.ROS_TIME)
+            if (buffer.can_transform('base_footprint', 'body', when)
+                    and buffer.can_transform('lidar_odom', 'body', when)):
+                break
+        else:
+            if len(waiting) == waiting.maxlen:
+                error = 'Waiting for navigation TF at factory scan receipt'
+            return
+        while waiting.popleft()[0] != received:
+            pass
+        try:
+            footprint = lookup('base_footprint', when)
+            pose = lookup('lidar_odom', when)
+        except Exception as exc:
+            error = 'Waiting for navigation TF: ' + str(exc)
+            return
+        points = body_points(level, footprint, mount)
+        if not len(points) or not np.isfinite(points).all():
+            error = 'Invalid factory deskewed cloud'
+            return
+        factory_stamp = factory
+        stamp = when.to_msg()
+        scans.append((stamp, points))
+        pending = pool.submit(lambda: (stamp, pose, points, terrain.compute(points, pose)))
 
     def update():
         nonlocal pending, error, joint_status
@@ -160,9 +245,12 @@ def serve():
                     xyz = np.zeros((len(xy), 3), dtype=np.float32)
                     xyz[:, :2] = xy
                     pub.publish(create_cloud_xyz32(Header(stamp=stamp, frame_id='virtual_scan'), xyz))
-                scans.append((stamp, points))
+                if reader is None:
+                    scans.append((stamp, points))
             except Exception as exc:
                 error = str(exc)
+        if reader is not None:
+            receive_factory()
         # The EKF can publish TF after the corresponding cloud. Never project
         # using a different timestamp or block the executor that receives TF.
         while scans:
@@ -176,13 +264,12 @@ def serve():
                 continue
             scans.popleft()
             try:
-                calibrated = buffer.lookup_transform('base_footprint', 'body', Time.from_msg(stamp)).transform
-                p, q = calibrated.translation, calibrated.rotation
+                calibrated = lookup('base_footprint', Time.from_msg(stamp))
                 filtered = filter_echoes(points, echo_mask)
                 if joint_filter is not None:
                     filtered, joint_status = joint_filter.filter(filtered, stamp.sec*10**9 + stamp.nanosec)
                     joint_status['stamp'] = stamp.sec*10**9 + stamp.nanosec
-                values = navigation_scan(filtered, rigid([p.x, p.y, p.z, q.x, q.y, q.z, q.w]))
+                values = navigation_scan(filtered, calibrated)
                 msg = LaserScan()
                 msg.header = Header(stamp=stamp, frame_id='base_footprint')
                 for name, value in values.items():
@@ -191,18 +278,23 @@ def serve():
                 error = ''
             except Exception as exc:
                 error = str(exc)
-        status.publish(String(data=json.dumps(dict(frames=terrain.frames, error=error, joints=joint_status))))
+        status.publish(String(data=json.dumps(dict(frames=terrain.frames, error=error, joints=joint_status,
+                                                  source=source, factoryStamp=factory_stamp))))
 
     _timer = node.create_timer(.02, update)
     try:
         rclpy.spin(node)
+    except (KeyboardInterrupt, ExternalShutdownException):
+        pass
     finally:
+        if reader is not None:
+            reader.close()
         if joint_filter is not None:
             joint_filter.close()
         terrain.close()
         pool.shutdown(wait=True, cancel_futures=True)
         node.destroy_node()
-        rclpy.shutdown()
+        rclpy.try_shutdown()
 
 
 if __name__ == '__main__':

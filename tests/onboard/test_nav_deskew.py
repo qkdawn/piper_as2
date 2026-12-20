@@ -1,0 +1,33 @@
+"""Vendor-frame conversion without ROS, hardware or motion commands."""
+import math
+import unittest
+
+import numpy as np
+
+from onboard.perception.lidar.nav_deskew import body_points, interpolate, leveled
+from onboard.perception.lidar.nav_perception import navigation_scan
+from onboard.mapping.localization.nav_sensors import rigid
+
+
+class FactoryDeskew(unittest.TestCase):
+    def test_bracket_and_wrap(self):
+        left = (100, np.zeros(3), math.radians(179))
+        right = (120, np.array([2, 4, 6]), math.radians(-179))
+        position, yaw = interpolate(left, right, 110)
+        np.testing.assert_allclose(position, [1, 2, 3])
+        self.assertAlmostEqual(yaw, math.pi)
+        with self.assertRaises(ValueError):
+            interpolate(left, right, 121)
+
+    def test_deskewed_odom_round_trip_and_scan(self):
+        # Forward wall and ground with a nontrivial heading and tilted body.
+        position = np.array([3, 2, .3])
+        level = leveled(np.array([[3, 3, .1], [3, 2.5, -.1]]), position, math.pi/2)
+        mount = rigid([.3, 0, .4, .5, .5, .5, .5])
+        current = rigid([.31, .02, .39, .51, .48, .52, .49])
+        body = body_points(level, current, mount)
+        np.testing.assert_allclose(body @ current[:3, :3].T + current[:3, 3],
+                                   [[1, 0, .2], [.5, 0, 0]], atol=1e-6)
+        ranges = navigation_scan(body, current)['ranges']
+        self.assertEqual(np.flatnonzero(np.isfinite(ranges)).tolist(), [90])
+        self.assertAlmostEqual(ranges[90], 1.)

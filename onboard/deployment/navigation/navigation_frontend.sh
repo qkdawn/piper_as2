@@ -3,7 +3,7 @@
 set -eo pipefail
 release_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 mode=${1:?clock or lio}
-if [[ $mode == vendor || $mode == joints ]]; then
+if [[ $mode == vendor || $mode == joints || $mode == deskew ]]; then
     unset CYCLONEDDS_URI ROS_DISTRO LD_PRELOAD PYTHONPATH LD_LIBRARY_PATH AMENT_PREFIX_PATH CMAKE_PREFIX_PATH COLCON_PREFIX_PATH CONDA_PREFIX
     export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
     source /opt/ros/foxy/setup.bash
@@ -14,6 +14,9 @@ if [[ $mode == vendor || $mode == joints ]]; then
     export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
     export PYTHONDONTWRITEBYTECODE=1
     export CYCLONEDDS_URI='<CycloneDDS><Domain><General><Interfaces><NetworkInterface address="192.168.123.18"/></Interfaces><AllowMulticast>spdp</AllowMulticast></General></Domain></CycloneDDS>'
+    if [[ $mode == deskew ]]; then
+        exec /usr/bin/python3 -B "$release_dir/nav_deskew.py"
+    fi
     if [[ $mode == joints ]]; then
         source "$HOME/as2_platform/hg-668d1ec5/install/local_setup.bash"
         if [[ $2 == --check ]]; then

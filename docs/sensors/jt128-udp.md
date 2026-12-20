@@ -25,3 +25,11 @@
 保留原始录包。对独立输出目录，使用 `script/mapping/prepare-lio.py` 的 `--jt128-optical-csv` 参数传入已核对的本机通道表。CSV 的 Channel 1 至 128 对应点云 ring 0 至 127，角度单位为度。实现见 [jt128.py](../../backend/perception/lidar/jt128.py)。
 
 相对 ring 0 推算的角度表、标准型号的几何尺寸和实际的机身安装外参各有用途。不能将相对角度表作为机载绝对标定，或从单次重力方向推断完整安装位姿。使用前先确认输入是否已经做过光心补偿，避免重复修正。
+
+## 原厂去畸变点云用于导航感知与手动避障
+
+当地图运行时，nav_perception 默认使用 AS2_OBSTACLE_SOURCE=utlidar。独立 Foxy 读端在域 0 配对 /utlidar/cloud_deskewed 与 /utlidar/robot_pose，在原厂时间轴插值位置与航向。调平后用进程私有管道交给 Lyrical。两套系统的时钟不同，导航 TF 和机身关节过滤按 Orin 收帧时间查询。基于本机静态观测，水平原点取 robot_pose，竖直参考取 pose.z 加上地面参考换算所需的安装高度。运动下的时差与姿态影响仍需验证。
+
+- CMU 产生 /measured_hits、/measured_ground，供 Nav2 全局和局部代价地图使用。机身过滤和扫描投影并行产生 /scan，供碰撞监控和手动 CBF 共用。手动查询返回的年龄包含从机载收帧到扫描发布的耗时。工作台仍按原 300 ms 新鲜度要求检查数据。
+- FAST-LIO2 继续提供定位与 TF。切换感知输入不会启动独立于地图的常驻扫描。检查 /as2_nav/perception 的 source、factoryStamp、frames 和 joints，以及扫描时间、驱动状态和地图定位。要复现旧感知，在 navigation.env 设置 AS2_OBSTACLE_SOURCE=fastlio，导航服务下次启动并加载地图后生效。不会自动切源。
+- AS2 静止部署 nav-d8f53309b0ff87fb 仅相对 nav-69bb331dd4562bfe 更新了 nav_deskew.py、nav_perception.py 和 navigation_frontend.sh。CBF 查询端 cbf-preview-deskew-1 保留原机求解器。10 秒观测三路约 10 Hz，机载收帧到 /scan 中位 169 ms，90 次机载扫描查询有效，未包含 WebRTC 往返。未进行运动试验。重载同一地图后全局估计与重载前相差约 4.6 m，未验证实际位置，不能依据 localized 标志判断已正确定位。
