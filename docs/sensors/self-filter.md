@@ -10,9 +10,9 @@
 
 ## 离线准备
 
-本机 AS2 EDU 的原厂点云可在发布输入 JSON 中加入 `factory_echoes.json`，值为[该机标定文件](../../onboard/perception/body/geometry/as2-edu/factory_echoes.json)的绝对路径。每个 `bounds_mm` 在对应 URDF 连杆系中给出最小、最大坐标，单位毫米。左前脚与小腿末端固定相连，两块实测回波区域随左前脚移动，不再叠加 10 mm 余量。它们只用于原厂点云模式，不改动原厂 URDF、导航碰撞体或雷达外参。不要将本机标定作为其他设备的默认值。
+原厂点云模式按 URDF 关节变换查询机身、四髋、四大腿、四小腿和四足的官方 STL 网格。运行 `python script/deployment/build-as2-mesh.py .cache/sensors/as2_model as2_mesh.npz` 生成 2 mm 体素模型，构建环境需要 NumPy、SciPy 和 trimesh。将 `as2_mesh.npz` 和[本机过滤外参](../../onboard/perception/body/geometry/as2-edu/base_link_from_factory_body.json)以原文件名一起列入发布输入，去掉旧的单脚补偿文件。腿部保留 10 mm 余量，躯干不扩张。邻近物体进入模型范围也可能被过滤。
 
-该区域按站立时的散射范围标定。落入同一区域的贴身障碍物也会被过滤。实测点位不能证明全身外参存在同一偏移，不能将其外推到其他腿部。验收时分别统计关节插值覆盖率、左前脚残留和保护区内其他回波。
+本机过滤外参从两组静止 IMU 和关节姿态约束倾角，保留原安装航向基准，以站姿地面和足端高度约束垂向，在前腿 STL 表面拟合水平偏移，再用静止场景点云配准补偿原始雷达系与原厂去畸变输出的差异。该结果是原厂点云到机身的有效变换，只用于自身过滤。它不校准全局定位，也不替换 FAST-LIO 的原始安装外参。后腿缺少直接观测，行走效果未验证。
 
 使用现有站姿配置的 inputs.json。外参文件为 7 个数字组成的 JSON 数组，顺序 x y z qx qy qz qw，平移单位为米。它把 JT128 点变换到 URDF 的 base_link。地面投影用的 base_footprint 变换不能代替刚性安装外参。当前假设 FAST-LIO 的雷达到 body 外参为单位变换。
 

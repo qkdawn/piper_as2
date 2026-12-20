@@ -1,4 +1,4 @@
-"""AS2 URDF collision containment in the deskewed JT128 frame. No shadow removal."""
+"""Link-local AS2 geometry in the deskewed cloud frame. No shadow removal."""
 from collections import deque
 import ctypes
 import json
@@ -71,23 +71,38 @@ class Model:
         if len(self.shapes) != 31 or np.any(self.limits[:, 0] >= self.limits[:, 1]):
             raise ValueError('Incomplete AS2 collision model')
 
-    def load_echo_geometry(self, path):
-        """Measured return bounds already include scatter. Never pad them again."""
-        boxes = json.loads(path.read_bytes())
-        links = {name for name, *_ in self.shapes}
-        for box in boxes:
-            link = box['link']
-            bounds = np.asarray(box['bounds_mm'], dtype=float) / 1000
-            if (link not in links or bounds.shape != (2, 3) or not np.isfinite(bounds).all()
-                    or not (bounds[0] < bounds[1]).all()):
-                raise ValueError('Invalid link-local echo geometry')
-            offset = np.eye(4)
-            offset[:3, 3] = bounds.mean(axis=0)
-            self.shapes.append((link, offset, 'echo_box', (bounds[1] - bounds[0])/2))
+    def load_mesh(self, path, calibration=None):
+        if __package__:
+            from onboard.mapping.localization.nav_sensors import rigid
+        else:
+            from nav_sensors import rigid
+        calibration = calibration or path.with_name('base_link_from_factory_body.json')
+        self.mount = rigid(json.loads(calibration.read_bytes()))
+        with np.load(path, allow_pickle=False) as data:
+            self.pitch = float(data['pitch'])
+            self.grids = {}
+            for name in self.poses(self.limits.mean(axis=1)):
+                grid, start = data[name], data[name + '_origin']
+                if (grid.ndim != 3 or grid.dtype != np.bool_ or not grid.any()
+                        or start.shape != (3,) or not np.isfinite(start).all()):
+                    raise ValueError('Invalid mesh for ' + name)
+                self.grids[name] = grid, start
+            if self.pitch != .002 or len(self.grids) != 17:
+                raise ValueError('Unexpected AS2 mesh resolution or link count')
 
-    @staticmethod
-    def padding(name, kind):
-        return 0. if name == 'base_link' or kind == 'echo_box' else .01
+    def mesh_mask(self, points, frames, counts):
+        own = np.zeros(len(points), dtype=bool)
+        for name, (grid, start) in self.grids.items():
+            pose = frames[name]
+            local = (points - pose[:3, 3]) @ pose[:3, :3]
+            indices = np.rint((local - start) / self.pitch).astype(np.int32)
+            inside = ((indices >= 0) & (indices < grid.shape)).all(axis=1)
+            candidates = np.flatnonzero(inside & ~own)
+            hits = candidates[grid[tuple(indices[candidates].T)]]
+            own[hits] = True
+            if counts is not None and hits.size:
+                counts[name] = counts.get(name, 0) + len(hits)
+        return own
 
     def poses(self, q):
         frames = {'base_link': np.eye(4)}
@@ -115,7 +130,7 @@ class Model:
                 row[:3] = 2, size[0], 2*size[1]
             else:
                 row[0], row[1:4] = 3, 2*size
-            row[4] = self.padding(name, kind)
+            row[4] = 0. if name == 'base_link' else .01
             row[5:] = (frames[name] @ offset)[:3].ravel()
         result = np.zeros(len(points), dtype=np.uint8)
         if self.native(np.ascontiguousarray(points, dtype=np.float64), len(points), rows, len(rows), result):
@@ -127,7 +142,9 @@ class Model:
         # Broad phase only. The URDF is rigidly attached to the sensor, not the floor.
         ix = np.flatnonzero(np.einsum('ij,ij->i', cloud, cloud) < 1.2**2)
         points = cloud[ix] @ self.mount[:3, :3].T + self.mount[:3, 3]
-        if counts is None and hasattr(self, 'native'):
+        if hasattr(self, 'grids'):
+            own = self.mesh_mask(points, frames, counts)
+        elif counts is None and hasattr(self, 'native'):
             own = self.native_mask(points, frames)
         else:
             own = self.reference_mask(points, frames, counts)
@@ -141,9 +158,9 @@ class Model:
             transform = frames[name] @ offset
             local = (points - transform[:3, 3]) @ transform[:3, :3]
             # No expansion of the head or torso into the sensor aperture.
-            pad = self.padding(name, kind)
+            pad = 0. if name == 'base_link' else .01
             before = own.sum() if counts is not None else 0
-            if kind in ('box', 'echo_box'):
+            if kind == 'box':
                 own |= (np.abs(local) <= size + pad).all(axis=1)
             elif kind == 'sphere':
                 own |= np.einsum('ij,ij->i', local, local) <= (size + pad)**2
@@ -189,13 +206,13 @@ class JointHistory:
 class JointFilter(JointHistory):
     def __init__(self, directory, mount, *, factory=False):
         super().__init__(Model(directory / 'as2.urdf', mount))
-        geometry = directory / 'factory_echoes.json'
+        geometry = directory / 'as2_mesh.npz'
         if factory and geometry.exists():
-            self.model.load_echo_geometry(geometry)
+            self.model.load_mesh(geometry)
+        elif (directory / 'libas2_contains.so').exists():
+            self.model.load_native(directory / 'libas2_contains.so')
         # Full-rate LowState needs more than 32 samples during deskew and CMU.
         self.samples = deque(maxlen=1024)
-        if (directory / 'libas2_contains.so').exists():
-            self.model.load_native(directory / 'libas2_contains.so')
         self.sock, peer = socket.socketpair(type=socket.SOCK_DGRAM)
         self.sock.setblocking(False)
         with peer:
@@ -230,6 +247,6 @@ if __name__ == '__main__':
     root = Path(__file__).resolve().parent
     mount = rigid(json.loads((root/'base_link_from_jt128.json').read_bytes()))
     model = Model(root/'as2.urdf', mount)
-    if (root/'factory_echoes.json').exists():
-        model.load_echo_geometry(root/'factory_echoes.json')
+    if (root/'as2_mesh.npz').exists():
+        model.load_mesh(root/'as2_mesh.npz')
     model.filter(np.zeros((1, 3)), model.limits.mean(axis=1))

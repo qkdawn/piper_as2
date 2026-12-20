@@ -69,19 +69,25 @@ class JointTests(unittest.TestCase):
             deploy['check_filter']({'base_link_from_jt128.json'})
 
     @unittest.skipUnless(URDF.exists(), 'AS2 URDF cache required')
-    def test_factory_echoes_follow_foot_without_expanding_nearby_space(self):
+    def test_dynamic_mesh_tracks_all_links(self):
         model = Model(URDF, np.eye(4))
-        q = np.array([.012, .852, -1.444, .01994, .70279, -1.55642,
-                      .03786, .74367, -1.47758, -.07386, .90038, -1.43732])
-        foot = model.poses(q)['FL_foot']
-        xyz = np.array([[35, -29, 2], [39, -25, 20], [33, -40, 0],
-                        [26, -28, 12], [49, -25, 20], [33, -49, 0]]) / 1000
-        points = xyz @ foot[:3, :3].T + foot[:3, 3]
-        np.testing.assert_allclose(model.filter(points, q), points)
-        model.load_echo_geometry(ROOT/'onboard/perception/body/geometry/as2-edu/factory_echoes.json')
-        np.testing.assert_allclose(model.filter(points, q), points[4:])
-        q[4] += .5
-        np.testing.assert_allclose(model.filter(points, q), points)
+        q = model.limits.mean(axis=1)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/'as2_mesh.npz'
+            data = dict(pitch=.002)
+            for name in model.poses(q):
+                data[name] = np.ones((3, 3, 3), dtype=bool)
+                data[name+'_origin'] = np.full(3, -.002)
+            np.savez(path, **data)
+            path.with_name('base_link_from_factory_body.json').write_text('[0,0,0,0,0,0,1]')
+            model.load_mesh(path)
+            for angles in (q, q + .2):
+                frames = model.poses(angles)
+                pts = np.array([frame[:3, 3] for frame in frames.values()])
+                counts = {}
+                result = model.filter(np.vstack([pts, [.7, 0, 0]]), angles, counts)
+                np.testing.assert_allclose(result, [[.7, 0, 0]])
+                self.assertEqual(set(counts), set(frames))
 
     @unittest.skipUnless(URDF.exists(), 'AS2 URDF cache required')
     def test_packaged_model_and_replay(self):
