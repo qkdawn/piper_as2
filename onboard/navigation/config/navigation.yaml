@@ -63,6 +63,7 @@ global_costmap:
           obstacle_max_range: 10.0
           raytrace_max_range: 12.0
           min_obstacle_height: -0.1
+          max_obstacle_height: 2.0
         ground:
           topic: /measured_ground
           data_type: PointCloud2
@@ -71,6 +72,7 @@ global_costmap:
           obstacle_max_range: 10.0
           raytrace_max_range: 12.0
           min_obstacle_height: -0.1
+          max_obstacle_height: 2.0
         combination_method: 0
       inflation_layer:
         plugin: nav2_costmap_2d::InflationLayer
@@ -169,6 +171,7 @@ local_costmap:
           obstacle_max_range: 10.0
           raytrace_max_range: 12.0
           min_obstacle_height: -0.1
+          max_obstacle_height: 2.0
         ground:
           topic: /measured_ground
           data_type: PointCloud2
@@ -177,6 +180,7 @@ local_costmap:
           obstacle_max_range: 10.0
           raytrace_max_range: 12.0
           min_obstacle_height: -0.1
+          max_obstacle_height: 2.0
         combination_method: 0
       inflation_layer:
         plugin: nav2_costmap_2d::InflationLayer

@@ -112,6 +112,20 @@ class LaunchTests(unittest.TestCase):
         for path in (root/'navigation.yaml', root.parents[1]/'mapping/fastlio/fastlio.yaml', m.ROS_PACKAGE/'scan_projection.py'):
             self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), manifest[path.stem+'_sha256'])
 
+    def test_cmu_sources_accept_transformed_virtual_scan_height(self):
+        config = nav_launch.verified_parameters(Path(nav_launch.__file__).parents[1]/'config/navigation.yaml')
+        for name in ('global_costmap', 'local_costmap'):
+            layer = config[name][name]['ros__parameters']['obstacle_layer']
+            for key, topic in [('scan', '/measured_hits'), ('ground', '/measured_ground')]:
+                with self.subTest(costmap=name, source=key):
+                    source = layer[key]
+                    self.assertEqual(source['topic'], topic)
+                    self.assertTrue(source['clearing'])
+                    self.assertEqual(source['marking'], key == 'scan')
+                    # Nav2 filters after transforming virtual_scan into map or odom.
+                    self.assertLessEqual(source['min_obstacle_height'], .388)
+                    self.assertGreaterEqual(source['max_obstacle_height'], .40)
+
     def test_automatic_navigation_uses_mppi_footprint_checks(self):
         config = nav_launch.verified_parameters((Path(nav_launch.__file__).parents[1]/'config/navigation.yaml'))
         self.assertEqual(config['controller_server']['ros__parameters']['FollowPath']['plugin'],

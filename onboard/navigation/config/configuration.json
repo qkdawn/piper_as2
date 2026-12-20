@@ -1,7 +1,7 @@
 {
   "nav2_version": "1.5.2",
   "source": "current validated project configuration generator",
-  "navigation_sha256": "1c0774730945d98531249c8dceb78f402ea026b944fcb4addaa0a646e023c757",
+  "navigation_sha256": "8ab8b8ed439b5990830c35ec9a3aca4efa55925e8a38f792cea7af835120f5e2",
   "lattice_sha256": "ad16937f9c0bb5a472f748fcfcc7061f6d82ded2bcb768a489f4712316f8be61",
   "sources": {
     "tracking.py": "1d96e009b5be47eaf263c39cadd8e5bfaea21461ff3275ef2c58b865c3158e7b",
@@ -20,7 +20,8 @@
     "use_sim_time false",
     "map_server map path",
     "MPPI footprint collision checks, velocity smoother publishes cmd_vel directly, manual CBF runs separately",
-    "AS2 measured walking footprint in base_footprint: front 485, rear 476, symmetric half-width 306 mm (capture-7cbe9jYH and capture-jE5pAnwa)"
+    "AS2 measured walking footprint in base_footprint: front 485, rear 476, symmetric half-width 306 mm (capture-7cbe9jYH and capture-jE5pAnwa)",
+    "CMU hits and ground: explicit 2.0 m source ceiling in both costmap frames"
   ],
   "fastlio_sha256": "9756d1cfe85a1c2f2bb1b3d5b468fa2784d063414284411bd53c4d2e2aa7a060",
   "fastlio_source_sha256": "8c6aa099194fefb722e5e98be0ef0f921fcc6f510f8aa48744a41decd7d9820e",
