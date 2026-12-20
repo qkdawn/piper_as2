@@ -22,6 +22,12 @@ source ../../config/navigation.env
 
 部署入口为 script/deployment/deploy-navigation.py 的 --prepare、--deploy、--rollback。原始地图和发布目录不会被直接覆盖。现有 config/navigation.env 保留。AS2_NAV_PREFIX 使用既有 Lyrical 1.5.2 安装。AS2_NAV_PARAMETERS 默认取发布目录的 navigation.yaml，并校验 navigation.yaml.sha256。
 
+### AS2 原厂高度基准
+
+在 robot_pose 模式下，`/utlidar/robot_pose` 的 Z 用于把同一 odom 坐标系的去畸变点云还原到雷达相对高度。机身离地高度取 `/odommodestate.body_height`（米），按原厂时间戳与位姿精确配对，再插值到点云时刻。缺失、非正或非有限的高度不作为位姿样本。不要用 `/sportmodestate.body_height` 替代，本机该字段实测为零。
+
+雷达离地高度等于机身高度加上 `base_link_from_factory_body.json` 的安装平移经实时姿态旋转后的垂直分量。固定的 odom 到 lidar_odom 变换只提供参考高度，动态 TF 抵消这项参考值。地形图和 SCAN 点云共享同一个雷达高度。此变换保留单帧内的地形起伏，不能据此推断跨楼层绝对高程。发布时同步打包 nav_deskew.py、nav_factory.py、nav_perception.py 和标定文件，原厂位姿管道现含八个双精度值。
+
 ### 真机 SCAN 局部规划
 
 带有 `libas2_scan.so` 的宇树原厂感知版本在运行时将 FollowPath 注册为 `as2::ScanController`，全局仍由 Smac 规划。用当前地图目录的 `nav2.yaml` 与 `controller_server.log` 核对加载结果。私有导航域的 `/as2_scan/fused` 为最近融合点云的时间戳，`/as2_scan/spline` 为原版 B 样条采样，`/as2_scan/tracking` 为带路线编号的跟踪反馈。只有 Nav2 控制器向后续速度链发布。空闲时 SCAN 等待目标。Foxy 和 Lyrical 的图发现信息存在兼容性警告，诊断时检查实际消息时效、路线编号和控制器日志。

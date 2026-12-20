@@ -227,13 +227,15 @@ def serve():
         synchronizer.registerCallback(pair)
         if native:
             def attitude(msg):
-                if (msg.header.frame_id, msg.child_frame_id) != ('utlidar_odom', 'utlidar_body'):
+                if (msg.header.frame_id, msg.child_frame_id) != ('lidar_odom', 'body'):
                     return
                 t = msg.header.stamp
                 p, q = msg.pose.pose.position, msg.pose.pose.orientation
-                attitudes.append((t.sec*10**9 + t.nanosec, rigid([p.x, p.y, p.z, q.x, q.y, q.z, q.w])))
+                raw = rigid([p.x, p.y, p.z, q.x, q.y, q.z, q.w])
+                raw[:3, :3] = raw[:3, :3] @ mount[:3, :3].T
+                attitudes.append((t.sec*10**9 + t.nanosec, raw))
 
-            node.create_subscription(Odometry, '/as2_nav/vendor_pose', attitude, qos_profile_sensor_data)
+            node.create_subscription(Odometry, odom_topic, attitude, qos_profile_sensor_data)
     else:
         raise ValueError('Unknown AS2_OBSTACLE_SOURCE')
 
@@ -329,8 +331,11 @@ def serve():
                 continue
             terrain.latest.popleft()
             attitudes.popleft()
+            # Same ray origin as odom -> lidar_odom -> body at the cloud stamp.
+            current_mount = mount.copy()
+            current_mount[2, 3] += raw[2, 3]
             future = pool.submit(project, surface, layers, level_rotation(raw),
-                                 mount, joint_filter.model, q, resolution=resolution, split_layers=True, with_volume=True)
+                                 current_mount, joint_filter.model, q, resolution=resolution, split_layers=True, with_volume=True)
             map_work = future, ns, span, resolution
             return
 

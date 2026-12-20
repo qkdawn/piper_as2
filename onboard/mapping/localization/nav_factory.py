@@ -17,23 +17,25 @@ else:
 class FactoryFrames:
     """Keep the local odom origin fixed. Only the map matcher owns map -> odom."""
 
-    def __init__(self, mount):
+    def __init__(self, mount, base_from_sensor):
+        self.offset = base_from_sensor[:3, 3].copy()
         self.mount = mount
         self.origin = None
 
-    def convert(self, values, level=None):
+    def convert(self, values, body_height, level=None):
+        if not np.isfinite(body_height) or body_height <= 0:
+            raise ValueError("Missing factory body height")
         raw = rigid(values)
         flat = planar(*raw[:2, 3], yaw(raw))
         if self.origin is None:
             self.origin = np.linalg.inv(flat)
-            self.z0 = raw[2, 3]
         base = self.origin @ flat
-        # /robot_pose has footprint XY and a separate vertical datum. Preserve
-        # measured height changes relative to the first pose, and apply the
-        # mounting rotation only to express points in the physical body axes.
+        # robot_pose.z already canceled the cloud's odom datum in leveled().
+        # odom -> lidar_odom contributes the nominal standing height once.
+        # Express the measured ray origin relative to that fixed reference.
         sensor = self.mount.copy()
         sensor[:3, :3] = flat[:3, :3].T @ raw[:3, :3] @ self.mount[:3, :3]
-        sensor[2, 3] = raw[2, 3] - self.z0
+        sensor[2, 3] = body_height + raw[2, :3] @ self.offset - self.mount[2, 3]
         points = None
         if level is not None:
             offset = [*self.mount[:2, 3], 0.]
@@ -58,7 +60,8 @@ def serve():
     if not factory_mode():
         raise ValueError('Expected AS2_NAV_ODOMETRY=robot_pose')
     mount = rigid(json.loads(os.environ['AS2_NAV_BASE_FROM_BODY']))
-    frames = FactoryFrames(mount)
+    extrinsic = Path(__file__).with_name('base_link_from_factory_body.json')
+    frames = FactoryFrames(mount, rigid(json.loads(extrinsic.read_bytes())))
     rclpy.init()
     node = rclpy.create_node('as2_factory_odom')
     clock = SensorClock()
@@ -93,9 +96,9 @@ def serve():
             if not packet:
                 raise RuntimeError('Factory pose reader exited')
             received, source_ns, count = HEADER.unpack(packet)
-            values = POSE.unpack(stream.read(POSE.size))
+            *values, body_height = POSE.unpack(stream.read(POSE.size))
             level = np.frombuffer(stream.read(count*12), '<f4').reshape(count, 3) if count else None
-            base, sensor, points = frames.convert(values, level)
+            base, sensor, points = frames.convert(values, body_height, level)
             # The reader always sends poses before their interpolated cloud.
             # Anchor once, preserving factory intervals despite deskew latency.
             first = clock.offset is None

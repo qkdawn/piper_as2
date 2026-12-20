@@ -10,7 +10,7 @@ import numpy as np
 
 
 HEADER = struct.Struct('<QQI')
-POSE = struct.Struct('<7d')
+POSE = struct.Struct('<8d')  # raw xyz, xyzw and simultaneous factory body height
 
 
 def factory_mode():
@@ -50,6 +50,25 @@ def timestamp(msg):
         raise ValueError('Expected factory odom frame')
     t = msg.header.stamp
     return t.sec*10**9 + t.nanosec
+
+
+class HeightPairs:
+    """Join the two Foxy topics by source time, regardless of callback order."""
+    def __init__(self, emit):
+        self.emit = emit
+        self.pending = ({}, {})
+
+    def add(self, side, ns, value):
+        own, other = self.pending[side], self.pending[1-side]
+        if ns in other:
+            pair = (value, other.pop(ns))
+            pose, height = pair if side == 0 else pair[::-1]
+            if math.isfinite(height) and height > 0:
+                self.emit(pose, height)
+        else:
+            own[ns] = value
+            if len(own) > 128:
+                del own[next(iter(own))]
 
 
 def serve():
@@ -93,11 +112,12 @@ def serve():
                 if q0 @ q1 < 0:
                     q1 = -q1
                 q = (1-u)*q0 + u*q1
-                output.write(POSE.pack(*p, *(q / np.linalg.norm(q))))
+                height = left[4] + u*(right[4]-left[4])
+                output.write(POSE.pack(*p, *(q / np.linalg.norm(q)), height))
             output.write(points)
             output.flush()
 
-    def pose(msg):
+    def pose(msg, height=None):
         ns = timestamp(msg)
         if poses and ns <= poses[-1][0]:
             poses.clear()
@@ -107,9 +127,9 @@ def serve():
         orientation = np.array([q.x, q.y, q.z, q.w])
         if factory:
             output.write(HEADER.pack(time.time_ns(), ns, 0))
-            output.write(POSE.pack(p.x, p.y, p.z, *orientation))
+            output.write(POSE.pack(p.x, p.y, p.z, *orientation, height))
             output.flush()
-        poses.append((ns, np.array([p.x, p.y, p.z], dtype=np.float32), yaw, orientation))
+        poses.append((ns, np.array([p.x, p.y, p.z], dtype=np.float32), yaw, orientation, height))
         pair()
 
     def cloud(msg):
@@ -118,7 +138,20 @@ def serve():
         scans.append((timestamp(msg), time.time_ns(), msg))
         pair()
 
-    node.create_subscription(PoseStamped, '/utlidar/robot_pose', pose, qos_profile_sensor_data)
+    receive_pose = pose
+    if factory:
+        from unitree_go.msg import SportModeState
+        pairs = HeightPairs(pose)
+
+        def receive_pose(msg):
+            pairs.add(0, timestamp(msg), msg)
+
+        def receive_height(msg):
+            ns = msg.stamp.sec*10**9 + msg.stamp.nanosec
+            pairs.add(1, ns, msg.body_height)
+
+        node.create_subscription(SportModeState, '/odommodestate', receive_height, qos_profile_sensor_data)
+    node.create_subscription(PoseStamped, '/utlidar/robot_pose', receive_pose, qos_profile_sensor_data)
     node.create_subscription(PointCloud2, '/utlidar/cloud_deskewed', cloud, qos_profile_sensor_data)
     try:
         rclpy.spin(node)
