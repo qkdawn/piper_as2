@@ -133,3 +133,90 @@ class MotionDiagnostics:
             self.last = dict(motion, phase=phase, mapId=map_id,
                              completedAt=datetime.now(timezone.utc).isoformat(timespec='seconds'))
         return dict(motion=motion, lastMotion=self.last)
+
+
+# Keep unknown separate from clear. Quantize inflation only in the display copy.
+_PALETTE = bytes([0] + [1]*49 + [2]*50 + [3] + [4]*155)
+
+
+def encode_grid(grid):
+    import base64
+    import zlib
+    w, h = grid.info.width, grid.info.height
+    if not (0 < w <= 512 and 0 < h <= 512 and len(grid.data) == w*h):
+        return None
+    packed = zlib.compress(bytes(grid.data).translate(_PALETTE), 3)
+    if len(packed) > 5400:
+        return None
+    return base64.b64encode(packed).decode('ascii')
+
+
+def planar_pose(pose):
+    p, q = pose.position, pose.orientation
+    return p.x, p.y, math.atan2(2*(q.w*q.z+q.x*q.y), 1-2*(q.y*q.y+q.z*q.z))
+
+
+def project_xy(transform, x, y):
+    tx, ty, angle = transform
+    c, s = math.cos(angle), math.sin(angle)
+    return [round(tx+c*x-s*y, 4), round(ty+s*x+c*y, 4)]
+
+
+class LocalView:
+    """Read-only display of the costmap and MPPI output in the current map frame."""
+
+    def __init__(self, node, buffer):
+        from nav_msgs.msg import OccupancyGrid, Trajectory
+        from rclpy.qos import qos_profile_sensor_data
+        self.node, self.buffer = node, buffer
+        self.grid = self.trajectory = None
+        node.create_subscription(OccupancyGrid, '/local_costmap/costmap',
+                                 lambda m: setattr(self, 'grid', m), qos_profile_sensor_data)
+        node.create_subscription(Trajectory, '/controller_server/optimal_trajectory',
+                                 lambda m: setattr(self, 'trajectory', m), qos_profile_sensor_data)
+
+    def project(self, frame):
+        from rclpy.time import Time
+        if frame == 'map':
+            return (0., 0., 0.)
+        # Both odom layers use the latest localization correction, like the live robot marker.
+        stamped = self.buffer.lookup_transform('map', frame, Time())
+        t = stamped.transform
+        q = t.rotation
+        return (t.translation.x, t.translation.y,
+                math.atan2(2*(q.w*q.z+q.x*q.y), 1-2*(q.y*q.y+q.z*q.z)))
+
+    def snapshot(self, goal):
+        view = {}
+        now = self.node.get_clock().now().nanoseconds
+        for name, msg in [('grid', self.grid), ('trajectory', self.trajectory)]:
+            if msg is None:
+                continue
+            try:
+                stamp = msg.header.stamp
+                age = (now - stamp.sec*10**9 - stamp.nanosec)/1e9
+                if not 0 <= age < 2 or not msg.header.frame_id:
+                    continue
+                if name == 'trajectory' and (not goal or (stamp.sec, stamp.nanosec) < goal):
+                    continue
+                tf = self.project(msg.header.frame_id)
+                if name == 'grid':
+                    info = msg.info
+                    x, y, yaw = planar_pose(info.origin)
+                    cells = encode_grid(msg)
+                    if not cells:
+                        continue
+                    layer = dict(origin=project_xy(tf, x, y), yaw=yaw+tf[2], res=info.resolution,
+                                 w=info.width, h=info.height, cells=cells)
+                else:
+                    if not 2 <= len(msg.points) <= 128:
+                        continue
+                    layer = dict(points=[project_xy(tf, p.pose.position.x, p.pose.position.y)
+                                         for p in msg.points])
+                layer['age'] = round(age, 3)
+                json.dumps(layer, allow_nan=False)
+                view[name] = layer
+            except Exception as exc:
+                # A missing TF or malformed display packet must never block task feedback.
+                self.node.get_logger().warning(f'Local display {name}: {exc}', throttle_duration_sec=10.)
+        return view

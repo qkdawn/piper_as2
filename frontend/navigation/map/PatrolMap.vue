@@ -3,14 +3,16 @@ import {computed,onMounted,reactive,ref,shallowRef,watchEffect} from 'vue'
 import {chart,onboardGrid} from '../../shared/renderers/map.js'
 import {routeProgress,waypoint} from '../patrol/patrol.js'
 import RouteOverlay from './RouteOverlay.vue'
+import LocalLayers from './LocalLayers.vue'
 import MapTools from './MapTools.vue'
 
-const props=defineProps(['grid','route','pose','path','locked','task','selected'])
+const props=defineProps(['grid','state','route','pose','path','locked','task','selected'])
 const emit=defineEmits(['pick','select','edit','remove','swap'])
 const canvas=ref(null),markers=shallowRef([])
 const map=computed(()=>onboardGrid(props.grid))
 const ui=reactive({tool:'pick',cursor:''})
 const options=reactive({maxZoom:8,markers:points=>{markers.value=points}})
+const layers=shallowRef({plan:true})
 let mapper
 
 function pick([x,y,a]){
@@ -27,7 +29,7 @@ onMounted(()=>{
   watchEffect(()=>{
     const {task,pose,path,route,locked}=props
     const {visited,active}=routeProgress(task||{})
-    mapper.update({map:map.value,pose,path,completed:visited,waypoint_index:active},
+    mapper.update({map:map.value,pose,path:layers.value.plan?path:[],localView:layers.value,completed:visited,waypoint_index:active},
       null,task?.waypoints||route.map(editorPoint),!locked)
   })
 })
@@ -41,6 +43,7 @@ onMounted(()=>{
       :editable="ui.tool==='pick'" :project-back="point=>mapper.meter(point)" :contains="map.contains"
       @select="emit('select',$event)" @edit="(i,patch)=>emit('edit',i,patch)" @remove="emit('remove',$event)"
       @swap="(from,to)=>emit('swap',from,to)"/>
+    <LocalLayers :state="state" @update="layers=$event"/>
     <MapTools v-model:tool="ui.tool" :manual="locked" @magnify="mapper.magnify($event)" @fit="mapper.fit()"/>
     <span class="cursor">{{ui.cursor}}</span>
   </div>

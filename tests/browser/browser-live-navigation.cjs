@@ -149,7 +149,28 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
         state={...state,path:[[1,3],[3,3]],pose:[2,2,0]}
         await panel.getByText(/机载定位 2.00, 2.00/).waitFor()
         assert.deepEqual(await pathPixels(),[true,false])
-        state={...state,path:[],pose:null}
+        const cells=require('node:zlib').deflateSync(Buffer.from([3,2,1,4])).toString('base64')
+        const grid={origin:[.4,.4],res:.25,w:2,h:2,yaw:0,cells,age:.1}
+        const trajectory={age:.1,points:[[1,2],[3,2]]}
+        state={...state,age:.1,localView:{grid,trajectory}}
+        await panel.getByText(/障碍 1 格 · 未知 25% · 预测已更新/).waitFor()
+        const colors=()=>panel.locator('canvas[data-grid-width]').evaluate(c=>{
+          const data=c.getContext('2d').getImageData(0,0,c.width,c.height).data
+          const seen=[false,false]
+          for(let i=0;i<data.length;i+=4){
+            if(data[i]===255&&data[i+1]===71&&data[i+2]===85)seen[0]=true
+            if(data[i]===67&&data[i+1]===236&&data[i+2]===157)seen[1]=true
+          }
+          return seen
+        })
+        assert.deepEqual(await colors(),[true,true])
+        await panel.getByRole('button',{name:'局部障碍'}).click()
+        assert.deepEqual(await colors(),[false,true])
+        await panel.getByRole('button',{name:'局部障碍'}).click()
+        state={...state,age:4}
+        await panel.getByText(/局部图已过期/).waitFor()
+        assert.deepEqual(await colors(),[false,false])
+        state={...state,path:[],pose:null,localView:null,age:0}
         await panel.getByText('暂无机载位姿').waitFor()
         assert.deepEqual(await pathPixels(),[false,false])
         await panel.getByText('暂无机载路径').waitFor()

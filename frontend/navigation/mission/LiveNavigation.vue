@@ -120,7 +120,7 @@ async function send(op){
   await refresh()
  }catch(e){error.value=e.message}finally{busy.value=false}
 }
-onMounted(async()=>{await refresh();if(!disposed)await mapList();if(!disposed)timer=setInterval(refresh,1000)})
+onMounted(async()=>{await refresh();if(!disposed)await mapList();if(!disposed)timer=setInterval(refresh,500)})
 onBeforeUnmount(()=>{disposed=true;sequence++;clearInterval(timer)})
 </script>
 
@@ -133,7 +133,7 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearInterval(timer)})
   <button :disabled="busy||locked||loading||!current||!state.connected||state.cancelling"
     title="保留当前地图和里程计，重新搜索全图并清除旧返航点" @click="send('relocalize')">全局重定位</button>
    </div>
-   <PatrolMap v-if="grid" :grid="grid" :pose="pose" :path="path" :locked="locked||busy"
+   <PatrolMap v-if="grid" :grid="grid" :state="current" :pose="pose" :path="path" :locked="locked||busy"
      :route="waypoints" :task="taskPresent?current:null" @pick="addPoint"  :selected="selected"
      @select="selected=$event" @edit="editStation" @remove="removeStation" @swap="swapStations"/>
    <div v-else class="empty">

@@ -175,6 +175,15 @@ export function chart(canvas,ui,options,select,obstacle){
       ctx.restore()
     }
     layer(g,'map')
+    if(s.localView?.grid){
+      const grid=s.localView.grid
+      layer(grid,'local')
+      ctx.save()
+      ctx.translate(...pixel(grid.origin));ctx.rotate(-grid.yaw)
+      ctx.strokeStyle='#d7d8ff99';ctx.lineWidth=1;ctx.setLineDash([5,4])
+      ctx.strokeRect(0,0,grid.w*grid.res*scale,-grid.h*grid.res*scale)
+      ctx.restore()
+    }
     if(options.showGlobal)layer(s.global,'global')
     if(options.showLocal)layer(s.local,'local')
     const gap=scale>85?.25:scale>32?.5:scale>16?1:scale>6?2:5
@@ -207,6 +216,11 @@ export function chart(canvas,ui,options,select,obstacle){
     const path=options.showPlan===false?null:s.path?.map(pixel)
     line(path,'#071f4aa6',7);line(path,'#70a6ff',3.5)
     path?.forEach((v,i)=>{if(i%25===0)dot(v,2.2,'#dbeaff')})
+    if(s.localView?.trajectory?.length){
+      const arc=s.localView.trajectory.map(pixel)
+      line(arc,'#052f29',7);line(arc,'#43ec9d',3.5)
+      dot(arc.at(-1),4,'#43ec9d','#052f29',1.5)
+    }
     if(options.showTrail)line(s.trail?.map(pixel),'#48e4ff',3,[6,4])
     if(!editable||!options.markers)stops.forEach(station)
     options.markers?.(stops.map(p=>p&&pixel(p)))

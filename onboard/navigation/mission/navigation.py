@@ -255,7 +255,7 @@ class Navigation(Patrol):
     """Attach to an existing spinning rclpy node and String bridge sender."""
     def __init__(self, node, send, map_id):
         from std_msgs.msg import String
-        from nav_diagnostics import MotionDiagnostics
+        from nav_diagnostics import MotionDiagnostics, LocalView
         output = node.create_publisher(String, '/as2_nav/task_control', 1)
         super().__init__(RosTransport(node), send, map_id,
                          lambda cmd: output.publish(String(data=json.dumps(cmd))))
@@ -264,6 +264,7 @@ class Navigation(Patrol):
         self.relocalizing = None
         self.diagnostics = MotionDiagnostics()
         self.diagnostics.attach(node)
+        self.local_view = LocalView(node, self.transport.buffer)
         self.timer = node.create_timer(.5, self.report)
 
     def snapshot(self):
@@ -293,6 +294,9 @@ class Navigation(Patrol):
                     data.update(phase='localizing', pose=None, available=False, path=[])
                     if loc.get('error'):
                         data['error'] = loc['error']
+        if data.get('mapId') and data.get('pose') and data.get('available'):
+            goal = self.transport.goal_stamp if data['phase'] == 'running' else None
+            data['localView'] = self.local_view.snapshot(goal)
         return data
 
     def request_relocalization(self, data):
