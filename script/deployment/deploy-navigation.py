@@ -39,7 +39,7 @@ FILTER_FILES = {'nav_self_filter.py', 'nav_joints.py', 'as2.urdf', 'base_link_fr
 
 
 def check_filter(names):
-    if FILTER_FILES.intersection(names) and not FILTER_FILES.issubset(names):
+    if (FILTER_FILES.intersection(names) or 'factory_echoes.json' in names) and not FILTER_FILES.issubset(names):
         raise ValueError('Incomplete dynamic self-filter: '+str(sorted(FILTER_FILES.difference(names))))
 
 
@@ -81,6 +81,8 @@ def sources(inputs=None, self_filter=None):
             from onboard.mapping.localization.nav_sensors import rigid
             mount = rigid(json.loads(files['base_link_from_jt128.json'].read_bytes()))
             model = Model(files['as2.urdf'], mount)
+            if 'factory_echoes.json' in files:
+                model.load_echo_geometry(files['factory_echoes.json'])
             model.poses(model.limits.mean(axis=1))
         finally:
             sys.path.pop(0)

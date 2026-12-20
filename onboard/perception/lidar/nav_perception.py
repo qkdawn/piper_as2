@@ -119,6 +119,8 @@ def serve():
     from geometry_msgs.msg import TransformStamped
     from tf2_ros import Buffer, TransformListener, TransformBroadcaster
     from nav_sensors import rigid, yaw
+    from nav_deskew import factory_mode
+    factory = factory_mode()
     directory = Path(__file__).resolve().parent
     echo_mask = load_echo_mask(directory)
     joint_filter = None
@@ -126,7 +128,7 @@ def serve():
     mount_file = directory / 'base_link_from_jt128.json'
     if mount_file.exists():
         from nav_self_filter import JointFilter
-        joint_filter = JointFilter(directory, rigid(json.loads(mount_file.read_bytes())))
+        joint_filter = JointFilter(directory, rigid(json.loads(mount_file.read_bytes())), factory=factory)
     terrain = Terrain(os.environ['AS2_NAV_CMU'])
     rclpy.init()
     node = rclpy.create_node('as2_nav_cmu')
@@ -143,8 +145,6 @@ def serve():
     scans = deque(maxlen=scan_depth)
     error = ''
 
-    from nav_deskew import factory_mode
-    factory = factory_mode()
     clock_offset = None if factory else 0
     if factory:
         from std_msgs.msg import Int64

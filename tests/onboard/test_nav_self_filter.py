@@ -69,6 +69,21 @@ class JointTests(unittest.TestCase):
             deploy['check_filter']({'base_link_from_jt128.json'})
 
     @unittest.skipUnless(URDF.exists(), 'AS2 URDF cache required')
+    def test_factory_echoes_follow_foot_without_expanding_nearby_space(self):
+        model = Model(URDF, np.eye(4))
+        q = np.array([.012, .852, -1.444, .01994, .70279, -1.55642,
+                      .03786, .74367, -1.47758, -.07386, .90038, -1.43732])
+        foot = model.poses(q)['FL_foot']
+        xyz = np.array([[35, -29, 2], [39, -25, 20], [33, -40, 0],
+                        [26, -28, 12], [49, -25, 20], [33, -49, 0]]) / 1000
+        points = xyz @ foot[:3, :3].T + foot[:3, 3]
+        np.testing.assert_allclose(model.filter(points, q), points)
+        model.load_echo_geometry(ROOT/'onboard/perception/body/geometry/as2-edu/factory_echoes.json')
+        np.testing.assert_allclose(model.filter(points, q), points[4:])
+        q[4] += .5
+        np.testing.assert_allclose(model.filter(points, q), points)
+
+    @unittest.skipUnless(URDF.exists(), 'AS2 URDF cache required')
     def test_packaged_model_and_replay(self):
         deploy = runpy.run_path(str(ROOT/'script/deployment/deploy-navigation.py'))
         replay = runpy.run_path(str(ROOT/'script/verification/replay-self-filter.py'))
