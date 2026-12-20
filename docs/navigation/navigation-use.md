@@ -32,7 +32,7 @@ source ../../config/navigation.env
 
 带有 `libas2_scan.so` 的宇树原厂感知版本在运行时将 FollowPath 注册为 `as2::ScanController`，全局仍由 Smac 规划。用当前地图目录的 `nav2.yaml` 与 `controller_server.log` 核对加载结果。私有导航域的 `/as2_scan/fused` 为最近融合点云的时间戳，`/as2_scan/spline` 为原版 B 样条采样，`/as2_scan/tracking` 为带路线编号的跟踪反馈。只有 Nav2 控制器向后续速度链发布。空闲时 SCAN 等待目标。Foxy 和 Lyrical 的图发现信息存在兼容性警告，诊断时检查实际消息时效、路线编号和控制器日志。
 
-用 `bash ros2_ws/build/build-scan-foxy.sh <上游仓库> <新工作区> nav` 构建带通信适配的固定版本。发布清单需包含 scan_planner_node、closed_loop_controller、planner.yaml、controllers.yaml、scan_planner_msgs 的 C++ 与 introspection C++ 类型支持库，以及 nav_scan.py。在 Lyrical 环境中用 `build-scan-controller.sh` 指定含同版 libas2_layer.so 的目录构建控制器，将两个库一起打包。用无底盘桥的隔离域验证 FollowPath 换路、断流、取消和机身相交。真机重启后核对定位再试走。
+用 `bash ros2_ws/build/build-scan-foxy.sh <上游仓库> <新工作区> nav` 构建带通信适配的固定版本。发布清单需包含 scan_planner_node、closed_loop_controller、planner.yaml、controllers.yaml、scan_planner_msgs 的 C++ 与 introspection C++ 类型支持库，以及 nav_scan.py。在 Lyrical 环境中用 `build-scan-controller.sh` 指定输出目录构建独立的 libas2_scan.so。代价地图仍需单独打包 libas2_layer.so。SCAN 使用自身的双圆柱模型避障，跟踪输出只校验路线、数据时效、数值和速度限制，不再按 AS2 关节碰撞体逐腿否决速度。低矮物可能进入腿部扫掠范围。用无底盘桥的隔离域验证 FollowPath 换路、断流和取消。真机重启后核对定位再试走。
 
 仅在已确认静止且复用同一地图时，可向用户运行目录写入一次性 `<发布目录名>-<地图ID>.sensor-seed`，JSON 中 created 为机载单调时钟秒数，sensorPose 为地图坐标下的水平雷达位姿 [x, y, yaw]。启动读取后删除，60 秒内有效，仅供首次 GICP 求解使用。手动全局重定位会丢弃初值。
 

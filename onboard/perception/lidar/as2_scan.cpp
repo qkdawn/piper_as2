@@ -4,11 +4,13 @@
 #include <nav2_core/controller_exceptions.hpp>
 #include <nav2_costmap_2d/costmap_2d_ros.hpp>
 #include <pluginlib/class_list_macros.hpp>
-#include "as2_volume.hpp"
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <mutex>
 
 namespace as2 {
 using Map = nav2_costmap_2d::Costmap2DROS;
-std::shared_ptr<const Volume> snapshot(Map &);
 using Path = nav_msgs::msg::Path;
 using Pose = geometry_msgs::msg::PoseStamped;
 using Cmd = geometry_msgs::msg::TwistStamped;
@@ -33,7 +35,7 @@ class ScanController final : public nav2_core::Controller {
   Path guide_;
   std::string route_;
   std::atomic<double> limit_{0.5};
-  double tolerance_{}, period_{};
+  double tolerance_{};
   static void require(bool ok, const char *reason) {
     if (!ok)
       throw nav2_core::NoValidControl(reason);
@@ -46,7 +48,6 @@ public:
     map_ = map;
     tf_ = tf;
     clock_ = node->get_clock();
-    period_ = 1.0 / node->get_parameter("controller_frequency").as_double();
     tolerance_ = map_->get_parameter("transform_tolerance").as_double();
     auto box = inbox_ = std::make_shared<Inbox>();
     path_ = node->create_publisher<Path>("/as2_scan/initial_path", rclcpp::QoS(1));
@@ -94,7 +95,7 @@ public:
   void setSpeedLimit(const double &value, const bool &percentage) override {
     limit_ = value == 0 ? .5 : std::clamp(percentage ? .005 * value : value, 0., .5);
   }
-  Cmd computeVelocityCommands(const Pose &pose, const geometry_msgs::msg::Twist &velocity,
+  Cmd computeVelocityCommands(const Pose &pose, const geometry_msgs::msg::Twist &,
                               nav2_core::GoalChecker *checker, const Path &local,
                               const Pose &goal) override {
     Cmd result;
@@ -161,22 +162,6 @@ public:
     double scale = std::min(1., limit_.load() / std::max(1e-9, std::hypot(v.linear.x, v.linear.y)));
     v.linear.x *= scale;
     v.linear.y *= scale;
-    auto grid = map_->getCostmap();
-    std::lock_guard<nav2_costmap_2d::Costmap2D::mutex_t> lock(*grid->getMutex());
-    auto scene = snapshot(*map_);
-    require(bool(scene), "SCAN: missing AS2 scene");
-    // Keep the articulated model in the drive path, independent of SCAN's
-    // double-cylinder optimization. Only validate the command for its own control cycle.
-    for (const auto &twist : {velocity, v}) {
-      double x = pose.pose.position.x, y = pose.pose.position.y, a = angle(pose.pose.orientation);
-      {
-        require(!scene->hit(x, y, a), "SCAN: AS2 volume intersects obstacle");
-        x += period_ * (cos(a) * twist.linear.x - sin(a) * twist.linear.y);
-        y += period_ * (sin(a) * twist.linear.x + cos(a) * twist.linear.y);
-        a += period_ * twist.angular.z;
-        require(!scene->hit(x, y, a), "SCAN: AS2 volume intersects obstacle");
-      }
-    }
     result.twist = v;
     return result;
   }
