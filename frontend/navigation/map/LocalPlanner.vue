@@ -8,12 +8,25 @@ const scan=computed(()=>props.planner==='SCAN')
 const canvas=ref(null),count=ref(0),samples=ref(0),error=ref('')
 let renderer,controls,resize,scene,camera,cloud,fan,best
 function render(){renderer?.render(scene,camera)}
-function reset(){
+const cameraKey='as2.patrol.localCamera.v1'
+function rememberCamera(){
+ try{sessionStorage.setItem(cameraKey,JSON.stringify(camera.position.toArray()))}catch{}
+}
+function setView(position){
  if(!controls)return
- camera.position.set(0,2.55,3.3)
- controls.target.set(0,.1,-.6)
+ controls.target.set(0,.1,-.72)
+ camera.position.set(1.14,1.94,.64)
+ if(Array.isArray(position)&&position.length===3&&position.every(Number.isFinite)){
+  const saved=new THREE.Vector3(...position)
+  const distance=saved.distanceTo(controls.target)
+  if(distance>=controls.minDistance&&distance<=controls.maxDistance)camera.position.copy(saved)
+ }
  controls.update()
  render()
+}
+function reset(){
+ setView()
+ try{sessionStorage.removeItem(cameraKey)}catch{}
 }
 function positions(object,xyz,colors){
  const g=new THREE.BufferGeometry()
@@ -97,6 +110,7 @@ onMounted(()=>{
  controls.maxDistance=10
  controls.maxPolarAngle=Math.PI/2-.02
  controls.addEventListener('change',render)
+ controls.addEventListener('end',rememberCamera)
  const grid=new THREE.GridHelper(6,12,0x39546f,0x22384e)
  grid.position.y=-.035
  scene.add(grid)
@@ -121,10 +135,13 @@ onMounted(()=>{
   render()
  })
  resize.observe(el)
- reset();updateCloud();updateFan();updateBest()
+ let saved
+ try{saved=JSON.parse(sessionStorage.getItem(cameraKey))}catch{}
+ setView(saved);updateCloud();updateFan();updateBest()
 })
 onBeforeUnmount(()=>{
  resize?.disconnect()
+ controls?.removeEventListener('end',rememberCamera)
  controls?.dispose()
  scene?.traverse(o=>{o.geometry?.dispose();o.material?.dispose()})
  renderer?.dispose()
@@ -156,6 +173,7 @@ footer b{color:#ff5ffb}strong{color:#ff7562}
 .plot{position:relative;display:grid;place-items:center;min-height:0}
 canvas{position:absolute;inset:0;width:100%;height:100%;cursor:grab}
 .notice,.legend{position:absolute;pointer-events:none;background:#0c1d30df;color:#c2d8ed;font-size:12px;padding:6px 10px;border-radius:6px}
+.notice{top:8px}
 .legend{left:8px;bottom:8px}
 .legend i{display:inline-block;width:72px;height:5px;vertical-align:middle;background:linear-gradient(90deg,#416fff,cyan,lime,yellow,#ff3624)}
 </style>
