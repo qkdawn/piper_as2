@@ -123,13 +123,12 @@ defineExpose({zoom:factor=>scene?.zoom(factor),reset:()=>changeView(false)})
 .cloudTools button[aria-pressed=true]{background:#f5f9ff;color:#194caa;font-weight:600}
 .cloudOptions{position:relative}
 .cloudMenu{position:absolute;z-index:2;top:calc(100% + 10px);right:0;flex-direction:column;min-width:160px;
-  padding:6px;color:white}
+  padding:6px;color:white;max-height:calc(100cqh - 80px);overflow:auto}
 .cloudMenu label{display:flex;align-items:center;gap:8px;min-height:32px;padding:0 8px;cursor:pointer;white-space:nowrap}
 .cloudMenu label:hover{background:#ffffff18;border-radius:5px}
 .cloudMenu input{margin:0;accent-color:#3074eb}
 .cloudMenu label:has(:disabled){opacity:.55;cursor:default}
 .cloudMenu span{font-size:12px;line-height:1.5;color:#bccee8;padding:6px 8px 3px;border-top:1px solid #ffffff26}
-.captureInset .cloudTools{display:none}
 .cloudBar{flex-wrap:wrap;color:white}
 .cloudViews{display:flex;margin-left:auto;gap:8px}
 .cloudNotice{width:100%;text-align:right}

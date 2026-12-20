@@ -36,9 +36,22 @@ offlineBrowser({
   if(prefix){
     const camera=await p.waitForSelector('#camera-frame',{state:'attached'})
     const cloud=await p.waitForSelector('.taskCloud canvas')
+    const divider=p.getByRole('separator',{name:'前置相机高度'})
+    const videoPane=p.locator('#captureStage .captureCamera')
+    const mapPane=p.locator('#captureStage .reconstruction')
+    const initial=await videoPane.boundingBox()
+    assert.ok(initial.y+initial.height<(await mapPane.boundingBox()).y)
+    await divider.press('ArrowDown')
+    assert.ok((await videoPane.boundingBox()).height>initial.height)
+    await divider.dblclick()
+    assert.equal(await divider.getAttribute('aria-valuenow'),'40')
     for(const main of ['camera','cloud']){
-      await p.click('.captureSwap')
+      await p.getByTitle(main==='camera'?'放大前置相机':'放大建图',{exact:true}).click()
       await p.waitForSelector('#captureStage[data-main='+main+']')
+      assert.equal(await videoPane.isVisible(),main==='camera')
+      assert.equal(await mapPane.isVisible(),main==='cloud')
+      await p.getByTitle('恢复上下布局',{exact:true}).click()
+      await divider.waitFor()
       assert.ok(await camera.evaluate(el=>el.isConnected))
       assert.ok(await cloud.evaluate(el=>el.isConnected))
     }
