@@ -76,7 +76,7 @@ global_costmap:
         combination_method: 0
       inflation_layer:
         plugin: nav2_costmap_2d::InflationLayer
-        inflation_radius: 0.86
+        inflation_radius: 0.60
         cost_scaling_factor: 4.0
       footprint: '[[0.485, 0.306], [-0.476, 0.306], [-0.476, -0.306], [0.485, -0.306]]'
       footprint_padding: 0.0
@@ -184,7 +184,7 @@ local_costmap:
         combination_method: 0
       inflation_layer:
         plugin: nav2_costmap_2d::InflationLayer
-        inflation_radius: 0.86
+        inflation_radius: 0.60
         cost_scaling_factor: 4.0
       footprint: '[[0.485, 0.306], [-0.476, 0.306], [-0.476, -0.306], [0.485, -0.306]]'
       footprint_padding: 0.0
