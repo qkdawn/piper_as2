@@ -81,6 +81,26 @@ class TerrainTests(unittest.TestCase):
         self.g.fill(0)
         self.assertTrue((self.terrain(.125) == -1).all())
 
+    def test_floor_quantization_and_leg_shadow_do_not_create_lethal_cells(self):
+        # AS2 in place: columns 3/4/5 and 3/5, 5 cm voxels. A nearby
+        # lower floor sample used to turn a surface into a lethal cell.
+        self.h[63, 64] = -.425
+        self.h[64, 64:67] = -.325
+        self.g[3:6, 64, 64] = 1
+        self.g[[3, 5], 64, 65] = 1
+        self.g[5, 64, 66] = 1
+        self.assertEqual(self.terrain()[64, 64:67].tolist(), [-1, -1, 100])
+        self.g[6, 64, 64:66] = 1
+        self.assertEqual(self.terrain()[64, 64:66].tolist(), [100, 100])
+
+    def test_footprint_is_not_a_blanket_mask(self):
+        self.h[64, 64:67] = -.375
+        self.g[4, 64, 64:67] = 1
+        self.g[8, 64, 64] = 1
+        self.g[5, 64, 65] = 1
+        self.h[64, 65] = np.nan
+        self.assertEqual(self.terrain()[64, 64:67].tolist(), [100, 100, 0])
+
     def test_articulated_clearance(self):
         self.g[18, 65, 65] = 1
         self.assertEqual(self.terrain()[65, 65], -1)

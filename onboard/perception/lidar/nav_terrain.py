@@ -111,25 +111,42 @@ def project(surface, bits, tilt, mount, model, joints, voxels=None):
         idx = near[near >= split]
         own[idx] = self_voxels(local[idx], rotation @ axes, model, frames)
 
-    # A valid height may be a box top. Only foot-level surfaces can support
-    # free space. Use adjacent lower support to distinguish edges from slopes.
+    # Both maps quantize surfaces. A voxel and the standing plane can
+    # represent the same ground when their vertical intervals overlap.
+    # Do not use the lowest neighbour (often below the actual floor).
     yy, xx = (np.indices(surface.shape) - 63.5)*.05
     h = xx*tilt[2, 0] + yy*tilt[2, 1] + surface*tilt[2, 2] + mount[2, 3]
-    support = (h >= -.03) & (h < .065)
-    padded = np.pad(np.where(support, h, np.inf), 1, constant_values=np.inf)
-    floor = np.minimum.reduce([padded[i:i+128, j:j+128] for i in range(3) for j in range(3)])
-    floor = np.where(np.isfinite(floor), floor, 0.)[y, x]
-    height = xyz[:, 2] - floor
-    # Do not clear a column from a sentinel, self return or ceiling alone.
-    clear = support[y, x] & (np.abs(xyz[:, 2]-h[y, x]) <= .05) & (height < .065)
-    hit = (height >= .065) & (height <= top + .025)
+    half = .025 * np.abs(tilt[2]).sum()
+    depth = xyz[:, 2]
+    ground = (~own & (np.abs(depth) <= half + .025))
+    # HeightMap can resolve the surface within a collision voxel. Accept
+    # it only if its own interval meets the plane and the voxel overlaps.
+    refined = (~own & (np.abs(h[y, x]) <= .025 + 1e-7)
+               & (np.abs(depth - h[y, x]) < half + .025 - 1e-7))
+    support = np.full(surface.shape, -np.inf)
+    np.maximum.at(support, (y[ground], x[ground]), depth[ground])
+    # Legs may occlude a floor cell. Use the interval of adjacent
+    # ground surfaces too, but never bridge across a missing layer.
+    padded = np.pad(support, 1, constant_values=-np.inf)
+    upper = np.maximum.reduce([padded[i:i+128, j:j+128] for i in range(3) for j in range(3)])
+    level = upper[y, x]
+    ground |= refined
+    measured = np.isfinite(h[y, x])
+    # An occupied layer touching the ground voxel has no resolved gap.
+    # Preserve uncertainty, not a free ray. A separated layer, a taller
+    # column, or a return without ground support still marks an obstacle.
+    elevated = ~ground & (depth > 0) & (depth - half <= top)
+    uncertain = elevated & measured & (depth - half <= level + half + .05*np.abs(tilt[2, :2]).sum() + 1e-9)
+    hit = elevated & ~uncertain
+    clear = ground & measured & (np.abs(depth - h[y, x]) <= half + .025)
     u, v = np.floor(xyz[:, :2].T/.05 + 64).astype(int)
     valid = ~own & (u >= 0) & (u < 128) & (v >= 0) & (v < 128)
     grid = np.full((128, 128), -1, np.int8)
-    for select, value in ((clear, 0), (hit, 100)):
+    for select, value in ((clear, 0), (uncertain, -1), (hit, 100)):
         keep = valid & select
         grid[v[keep], u[keep]] = value
     return grid, dict(selfVoxels=int(own.sum()), clearance=float(top),
+                      ambiguousVoxels=int((valid & uncertain).sum()),
                       validHeights=int(np.isfinite(surface).sum()), collision=int(bits.sum()),
                       lethal=int((grid == 100).sum()), free=int((grid == 0).sum()))
 
