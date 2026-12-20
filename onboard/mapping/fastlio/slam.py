@@ -112,7 +112,7 @@ def worker(job):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             with profile_as2.preview_worker(folder):
                 record(folder, state)
-            save(state, dict(phase='processing'))
+            save(state, dict(phase='processing', algorithm='FAST-LIO2'))
             # Use a fresh process so the capture DDS participant cannot be reused.
             subprocess.run([sys.executable, '-Bu', __file__, 'replay', job], check=True)
     except Exception as e:
@@ -127,9 +127,18 @@ def process(job):
     try:
         file, counts = profile_as2.verify_bag(Path('recordings') / job)
         print(json.dumps(counts), flush=True)
-        with closing(sqlite3.connect(file.resolve().as_uri()+'?mode=ro&immutable=1', uri=True)) as db:
-            result = replay.run(db, replay.check(db), job)
-        meta = dict(point_map(result), job=job)
+        from registered_survey import RegisteredSurvey
+        survey = RegisteredSurvey()
+        def progress(cleanup=None):
+            save(Path('logs')/(job+'.json'), dict(phase='processing',
+                 algorithm=survey.graph.algorithm, cleanup=cleanup))
+        try:
+            progress()
+            with closing(sqlite3.connect(file.resolve().as_uri()+'?mode=ro&immutable=1', uri=True)) as db:
+                result = replay.run(db, replay.check(db), job, survey=survey, progress=progress)
+        finally:
+            survey.graph.close()
+        meta = dict(point_map(result), job=job, algorithm=result['algorithm'], cleanup=result['cleanup'])
         save(LATEST, meta)
         save(Path('logs') / (job + '.json'), dict(phase='ready', **meta))
     except Exception as e:
@@ -174,6 +183,7 @@ class Adapter:
     def report(self, force=False):
         state = self.state()
         if state['phase'] == 'recording':
+            state['algorithm'] = 'FAST-LIO2 · 实时预览'
             item = profile_as2.snapshot(self.job)
             if item:
                 digest, data = item

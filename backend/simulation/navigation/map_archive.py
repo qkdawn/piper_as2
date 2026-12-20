@@ -72,6 +72,17 @@ def version(scene, survey):
     return navigation_map(scene, dict(map=True, phase="offline", id=survey.get("id"), scene=survey.get("scene")))
 
 
+def algorithm_name(files, survey):
+    if CLOUD not in files:
+        return "历史栅格"
+    label = "FAST-LIO2"
+    if isinstance(survey.get("backend"), str) and survey["backend"]:
+        label += " + " + survey["backend"]
+    if isinstance(survey.get("cleanup"), str) and survey["cleanup"]:
+        label += " → " + survey["cleanup"]
+    return label
+
+
 @dataclass
 class SceneMap:
     digest: str
@@ -87,7 +98,7 @@ class SceneMap:
 
     @property
     def algorithm(self):
-        return "FAST-LIO2" if CLOUD in self.files else "历史栅格"
+        return algorithm_name(self.files, self.survey)
 
     @property
     def saved(self):
@@ -145,7 +156,7 @@ def read_version(folder, scene, meta=None, *, pixels=False):
     grid = grid_io.scene_grid(files, survey["id"], include_pixels=pixels)
     archived_copy = meta is not None
     stamp = int(meta["created"]) if archived_copy else int((folder/"survey.json").stat().st_mtime*1000)
-    label = "FAST-LIO2" if CLOUD in files else "历史栅格"
+    label = algorithm_name(files, survey)
     name = (meta or {}).get("mapName") or f"{scene['name']} · {label} {digest[:7]}"
     compatible = (CLOUD in files and scene.get("version") == survey["scene"]
                   and grid["yaw"] == 0 and grid["mode"] == "trinary")

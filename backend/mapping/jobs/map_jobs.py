@@ -446,6 +446,9 @@ class Maps:
                         self.center.release_onboard()
             elif self.state.get("pcd"):
                 self.builder.load(self.folder, self.state["pcd"], self.state["remote"])
+                if self.builder.pipeline:
+                    with self.lock:
+                        self.state["params"]["pipeline"] = self.builder.pipeline
                 dataset = self.state["dataset"]
                 quality = verify_recording(dataset, self.state["remote"])
             if quality is not None:

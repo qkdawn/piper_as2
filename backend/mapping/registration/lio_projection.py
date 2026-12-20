@@ -42,6 +42,7 @@ class FastLioBuilder(GridBuilder):
         from scipy.spatial.transform import Rotation
 
         doc = sidecar(folder, key, job) or {}
+        self.pipeline = " → ".join(str(doc[k]) for k in ("algorithm", "cleanup") if doc.get(k))
         rows = doc.get("poses")
         if (not isinstance(rows, list) or doc.get("odom") != len(rows)
                 or not 3 <= len(rows) <= 12000):

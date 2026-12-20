@@ -33,6 +33,8 @@ candidate="$(readlink -e "$store/current")"
 prefix="$candidate/ros"
 [[ -x "$prefix/bin/python" ]] || { echo "$ROS_DISTRO prefix unavailable" >&2; exit 2; }
 export AS2_SCAN_ROOT="${AS2_SCAN_ROOT:-$HOME/.local/share/as2-scan}"
+export AS2_STATIC_PACKAGES="${AS2_STATIC_PACKAGES:-$HOME/.local/share/as2-static/pkgs}"
+export AS2_STATIC_SCRIPT="$root/script/mapping/static_cloud.py"
 export HOME="$lab/runtime" TMPDIR="$lab/runtime" ROS_HOME="$lab/runtime/.ros"
 export ROS_LOG_DIR="$ROS_HOME/log" ROS_DOMAIN_ID="$domain"
 export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp

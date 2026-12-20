@@ -1,4 +1,7 @@
-"""RTAB-Map native mapping process adapter for local isolated surveys."""
+"""FAST-LIO2 keyframes to RTAB-Map and static map export, shared with Orin."""
+import os
+import subprocess
+import time
 import math
 from pathlib import Path
 import shutil
@@ -6,8 +9,12 @@ import tempfile
 
 import numpy as np
 
-from .memory import Memory
-from .lio_map import RESOLUTION
+if __package__:
+    from .memory import Memory
+    from .lio_map import RESOLUTION
+else:  # flat Orin release
+    from memory import Memory
+    RESOLUTION = .05
 
 
 def install(stage, target):
@@ -22,12 +29,16 @@ def install(stage, target):
 
 
 class RtabSurvey:
+    algorithm = "FAST-LIO2 + RTAB-Map"
+    cleanup = "DUFOMap + SOR"
+
     def __init__(self, mount, prior=None):
         self.temp = tempfile.TemporaryDirectory(prefix="as2-survey-", dir="/tmp")
         self.folder = Path(self.temp.name)
         if prior:
             shutil.copyfile(prior/"memory.db", self.folder/"memory.db")
         self.mem = Memory(self.folder, mapping=mount)
+        self.stamps = []
         self.last = self.image = self.version = None
         self.origin = None
 
@@ -37,6 +48,7 @@ class RtabSurvey:
         if (not self.last or math.dist(self.last[:2], pose[:2]) >= .08
                 or abs(math.remainder(pose[2]-self.last[2], math.tau)) >= .12):
             if self.mem.offer(stamp, pose, pose, body):
+                self.stamps.append(stamp)
                 self.last = tuple(pose)
         return self.read()
 
@@ -54,7 +66,7 @@ class RtabSurvey:
     def pixels(self):
         return self.image
 
-    def finish(self, stage):
+    def finish(self, stage, progress=None):
         self.mem.close()
         if self.mem.error or self.mem.dropped or not self.mem.sent:
             raise RuntimeError(self.mem.error or f"Incomplete RTAB-Map keyframe stream: {self.mem.sent} sent, {self.mem.dropped} dropped")
@@ -65,16 +77,46 @@ class RtabSurvey:
             raise ValueError("Invalid RTAB-Map occupancy map")
         for name in ("memory.db", "session.txt", "status.json"):
             shutil.copyfile(self.folder/name, stage/name)
+        shutil.copyfile(self.folder/"rays.txt", stage/"rays.txt")
         sessions = {}
         for line in (self.folder/"session.txt").read_text().splitlines():
             if line.startswith("trace "):
                 _, key, x, y = line.split()
                 sessions.setdefault(key, []).append([float(x), float(y)])
         self.traces = list(sessions.values())
-        xyz = np.fromfile(self.folder/"xyz.bin", "<f4").reshape(-1,3)
-        # Preserve the existing PCD voxel resolution and binary interchange format.
-        keys = np.floor(xyz/.065).astype("<i4").view("V12").ravel()
-        return xyz[np.unique(keys, return_index=True)[1]]
+        script = Path(os.environ["AS2_STATIC_SCRIPT"])
+        output = self.folder/"static.pcd"
+        env = {k:v for k,v in os.environ.items() if k not in ("LD_LIBRARY_PATH","PYTHONPATH","PYTHONHOME","CONDA_PREFIX")}
+        if os.getenv("AS2_STATIC_PACKAGES"):
+            env["PYTHONPATH"] = os.environ["AS2_STATIC_PACKAGES"]
+        with (stage/"cleanup.log").open("wb") as log:
+            with subprocess.Popen([os.environ.get("AS2_STATIC_PYTHON","/usr/bin/python3"),
+                                   str(script), str(self.folder), str(output)],
+                                  stdout=log, stderr=subprocess.STDOUT, env=env) as result:
+                deadline = time.monotonic()+300
+                try:
+                    while result.poll() is None:
+                        if progress:
+                            progress(self.cleanup)
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError("DUFOMap + SOR timeout")
+                        try:
+                            result.wait(timeout=1)
+                        except subprocess.TimeoutExpired:
+                            pass
+                finally:
+                    if result.poll() is None:
+                        result.kill()
+        if result.returncode:
+            raise RuntimeError("DUFOMap + SOR failed: "+(stage/"cleanup.log").read_text()[-400:])
+        with output.open("rb") as stream:
+            for line in stream:
+                if line.strip() == b"DATA binary":
+                    break
+            xyz = np.fromfile(stream, "<f4").reshape(-1,3)
+        if len(xyz)<100 or not np.isfinite(xyz).all():
+            raise RuntimeError("Invalid static map")
+        return xyz
 
     def close(self):
         self.mem.close()

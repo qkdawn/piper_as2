@@ -38,6 +38,7 @@ class Session(Model):
     version: Digest | None = None
     frame: Literal["map"] | None = None
     resolution: Measure | None = None
+    algorithm: Name | None = None
     speedMax: Measure | None = None
     contacts: int | None = Field(default=None, ge=0, le=10**12)
     travel: Measure | None = None
@@ -134,8 +135,8 @@ def record(db, item):
         data["originNote"] = "仿真实例反馈"
         if item.version:
             data["mapId"] = "slam-" + item.version
-        if item.mode == "mapping":
-            data["algorithm"] = "FAST-LIO2"
+        if item.mode != "mapping":
+            data.pop("algorithm", None)
         if item.resolution is not None:
             data["params"] = {"resolution": data.pop("resolution")}
     return insert(db, uuid4().hex, title, data)

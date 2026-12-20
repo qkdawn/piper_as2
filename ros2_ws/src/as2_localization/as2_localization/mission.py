@@ -714,10 +714,17 @@ class Mission(Trial):
                 out.update(angles=self.plant.joints, quaternion_wxyz=quat.tolist(),
                            position_m=[*p[:2], self.lio.mount+float(world[2,3])])
             out.update(simBase="Unitree C++ · SDK2", lidarHeight=self.plant.lidar3d.mount,
-                       localization="FAST-LIO2 · 三维示教" if self.teach else "FAST-LIO2 + RTAB-Map" if self.mapping else out["localization"])
+                       localization=self.lio.map.algorithm if self.mapping and self.lio.rtab else
+                       "FAST-LIO2 + KISS-Matcher-SAM" if self.mapping and self.lio.sam else
+                       "FAST-LIO2 · 三维示教" if self.teach else "FAST-LIO2" if self.mapping else out["localization"])
         emit(**out, **self.dirty)
         self.dirty = {}
         return out
+
+    def cleanup_progress(self, algorithm):
+        self.note = algorithm
+        self.saving = True
+        self.report()
 
     def finish_survey(self, demo):
         # Build a complete candidate before touching the compatible working map.
@@ -727,9 +734,12 @@ class Mission(Trial):
             from .lio_map import save_cloud
             extra = ()
             if self.lio.rtab or self.lio.sam:
-                xyz = self.lio.map.finish(stage)
+                if self.lio.rtab:
+                    xyz = self.lio.map.finish(stage, self.cleanup_progress)
+                else:
+                    xyz = self.lio.map.finish(stage)
                 self.grid = self.lio.publish_grid(self.stamp)
-                extra = ("session.txt",) if self.lio.sam else ("memory.db", "session.txt", "status.json")
+                extra = ("session.txt",) if self.lio.sam else ("memory.db", "session.txt", "status.json", "cleanup.log", "rays.txt")
             else:
                 xyz = self.lio.map.cloud()
             summary = save_map(stage, self.grid, cloud_sha=save_cloud(stage, xyz))
@@ -739,7 +749,7 @@ class Mission(Trial):
             if self.lio.sam:
                 summary.update(backend="KISS-Matcher-SAM")
             elif self.lio.rtab:
-                summary.update(backend="RTAB-Map")
+                summary.update(backend="RTAB-Map", cleanup=self.lio.map.cleanup)
                 root = os.environ.get("AS2_MEMORY_DIR")
                 if root:
                     from .rtab_survey import install
@@ -819,12 +829,15 @@ class Mission(Trial):
                         try:
                             self.finish_survey(demo)
                         except ValueError:
-                            if demo:
+                            if demo or self.lio.rtab:
                                 raise
                             surveyed, self.saving = None, False
                             self.survey_paused = not self.manual_mapping
                             self.note = "观测不足，请继续扫描后再保存"
                             continue
+                        if not demo:
+                            self.phase, self.note, self.saving = "localizing", "正在载入新地图", False
+                            self.report()
                         return "localization"
             elif self.phase == "running" and self.iteration-self.received < 4:
                 drive = self.vel

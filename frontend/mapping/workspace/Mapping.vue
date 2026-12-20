@@ -62,7 +62,7 @@ const running=computed(()=>own.value&&['running','stopping'].includes(ui.job.pha
 const saved=computed(()=>ui.catalog.find(m=>m.id===ui.choice))
 const pcd=computed(()=>viewMode.value&&(saved.value?.mode==='pcd'||saved.value?.hasGrid===false))
 const dataset=computed(()=>ui.bags.find(b=>b.name===ui.bag))
-const algorithm=computed(()=>own.value&&ui.job.source===ui.bag&&ui.job.algorithm||
+const algorithm=computed(()=>own.value&&ui.job.source===ui.bag&&(ui.job.params?.pipeline||ui.job.algorithm)||
   (dataset.value?.laser?'二维激光射线投票':'按录包与配套轨迹确定'))
 const versions=computed(()=>ui.catalog.filter(m=>m.id!=='walk'))
 const canStart=computed(()=>!ui.busy&&!locked.value&&(ui.mode==='onboard'?real.value:
@@ -102,7 +102,7 @@ const stats=computed(()=>{
     rows.push(['clock','点云最大间隔',d.timing.cloud.max_ms+' ms'],['clock','IMU 最大间隔',d.timing.imu.max_ms+' ms'],
       ['pulse','点云新增滞后',d.timing.cloud.lag_ms+' ms'])
   }
-  if(viewMode.value&&d?.algorithm)rows.push(['layers','建图算法',d.algorithm])
+  if(viewMode.value&&d?.algorithm)rows.push(['layers','建图算法',d.params?.pipeline||d.algorithm])
   if(d?.mode==='survey'&&(viewMode.value||d.phase==='ready')){
     if(grid?.track?.length)rows.push(['map','首帧位置 (m)',grid.track[0].map(x=>x.toFixed(2)).join(', ')])
     if(d.score!=null)rows.push(['pulse','配准得分',fmt(d.score)])

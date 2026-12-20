@@ -330,7 +330,7 @@ class SlamSession:
             expected, until = pending
             if phase != expected or now >= until:
                 self.pending = None
-        data = {k:state[k] for k in ("phase","job","limit","seconds","frames","imu","size","points","error") if k in state}
+        data = {k:state[k] for k in ("phase","job","limit","seconds","frames","imu","size","points","error","algorithm","cleanup") if k in state}
         transfer = self.transfer
         if transfer:
             data.update(phase="syncing", received=transfer.received, size=transfer.size)

@@ -512,8 +512,11 @@ class DeploymentTests(unittest.TestCase):
         self.assertTrue(terminal.call_args.kwargs['sudo'])
         self.assertIn('command -v systemctl', preflight)
         self.assertIn('sha256sum -c', verify)
-        for name in ('activate-slam.sh', 'as2-onboard.service', 'env.sh', 'slam.py', 'sensors.yaml', 'fastlio.yaml', 'replay.py', 'preview.py'):
+        for name in ('activate-slam.sh', 'as2-onboard.service', 'env.sh', 'slam.py', 'sensors.yaml', 'fastlio.yaml', 'replay.py', 'preview.py',
+                     'registered_survey.py', 'rtab_survey.py', 'memory.py', 'lio_map.py',
+                     'memory_worker.cpp', 'static_cloud.py', 'CMakeLists.txt'):
             self.assertIn('  '+name+'\n', verify)
+        self.assertIn('bash env.sh slam-check', verify)
         self.assertIn('exec bash activate-slam.sh', activate)
 
     def test_changed_fastlio_config_cannot_be_uploaded(self):

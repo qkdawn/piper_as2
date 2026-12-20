@@ -154,7 +154,17 @@ def install_slam():
              'mapping/preview/preview.py', 'mapping/preview/preview.cpp', 'mapping/fastlio/slam.py',
              'deployment/mapping/as2-onboard.service', 'deployment/mapping/activate-slam.sh', 'deployment/mapping/verify-slam.sh')
     files = [ROOT/'onboard'/name for name in names]
+    shared = ROOT/'ros2_ws/src/as2_localization/as2_localization'
+    files.extend(shared/name for name in ('rtab_survey.py','memory.py','lio_map.py'))
+    files.extend([ROOT/'onboard/mapping/fastlio/registered_survey.py',
+                  ROOT/'onboard/mapping/localization/nav_sensors.py',
+                  ROOT/'onboard/mapping/localization/nav_calibration.py',
+                  ROOT/'ros2_ws/src/as2_localization/src/memory_worker.cpp',
+                  ROOT/'onboard/deployment/mapping/CMakeLists.txt',
+                  ROOT/'script/mapping/static_cloud.py'])
     remote(f"""cd ~/as2_platform
+test -x static-map/bin/python && test -r config/navigation-frames.json || exit 1
+command -v cmake >/dev/null
 test -x ros2_ws/install/fast_lio/lib/fast_lio/fastlio_mapping
 test -d maps && test -d logs && test -d recordings
 systemctl --user show-environment >/dev/null
@@ -164,6 +174,10 @@ mkdir {release}""")
     remote(f"""cd ~/as2_platform/{release}
 {checks}
 {CHECK_SCRIPTS}
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel 2
+cp build/worker ./worker
+bash env.sh slam-check
 sed -i 's/\\r$//' as2-onboard.service
 """)
     # Without a PTY, sudo's timestamp is tied to the invoking shell's PID.

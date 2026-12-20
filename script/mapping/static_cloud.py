@@ -5,7 +5,7 @@
 """Export a static 5 cm visualization from registered scans, preserving the input.
 
 uv run script/mapping/static_cloud.py SOURCE OUTPUT.pcd
-SOURCE is an AS2T replay or a poses.json + registered NPY directory as in
+SOURCE is an RTAB-Map export (xyz.bin + rays.txt), an AS2T replay or a poses.json + registered NPY directory as in
 assemble-lio.py. Output coordinates remain in the original registered frame.
 """
 
@@ -21,7 +21,27 @@ from scipy.spatial import cKDTree
 STEP = 0.05
 
 
+def rtab_frames(source):
+    index = source/"rays.txt"
+    if not index.is_file():
+        raise ValueError("Missing ray origins. Rebuild the RTAB-Map worker.")
+    with (source/"xyz.bin").open("rb") as stream:
+        previous = 0
+        for row in index.read_text().splitlines():
+            key, count, x, y, z, yaw = row.split()
+            n = int(count)
+            if int(key)<=previous or not 30<=n<=1000000:
+                raise ValueError("Invalid RTAB ray index")
+            previous = int(key)
+            yield np.fromfile(stream,"<f4",count=3*n).reshape(n,3), [float(x),float(y),float(z)]
+        if stream.read(1):
+            raise ValueError("Trailing RTAB cloud data")
+
+
 def frames(source):
+    if (source/"xyz.bin").is_file():
+        yield from rtab_frames(source)
+        return
     if source.is_dir():
         data = json.loads((source / "poses.json").read_bytes())
         stamps = set(data["registered"])

@@ -191,6 +191,9 @@ int main(int argc, char **argv) {
         if (poses.empty()) return 8;
         std::ofstream out(dir/"xyz.bin", std::ios::binary);
         out.exceptions(std::ios::failbit | std::ios::badbit);
+        std::ofstream rays(dir/"rays.txt");
+        rays.exceptions(std::ios::failbit | std::ios::badbit);
+        rays.precision(12);
         LocalGridCache finalCache;
         float extent = 0;
         for (auto & [id,p] : poses) {
@@ -208,8 +211,11 @@ int main(int argc, char **argv) {
                 auto v = points.at<cv::Vec3f>(0,j);
                 extent = std::max(extent, std::max(std::abs(v[0]), std::abs(v[1])));
             }
+            rays << id << ' ' << points.cols << ' ' << p.x() << ' ' << p.y() << ' '
+                 << p.z() << ' ' << p.theta() << '\n';
             out.write(reinterpret_cast<const char*>(points.data), points.total()*points.elemSize());
         }
+        rays.close();
         out.close();
         // RTAB-Map subtracts a half-cell margin. An odd cell count puts the
         // exported origin exactly on the Nav2 global lattice without moving hits.

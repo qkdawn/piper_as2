@@ -117,7 +117,7 @@ async function save(value){
         </template>
         <template v-else-if="mapping||recording">
           <div class="surveyLine">
-            <span>{{finishing?'正在生成地图':description}}</span>
+            <span>{{finishing?(frame.saving&&frame.note||'正在生成地图'):description}}</span>
             <small v-if="recording">原始数据 · {{archive?.frames||0}} 帧</small>
             <small v-else>{{frame.surveyPaused?'已暂停':frame.localization||'建图中'}}</small>
           </div>
@@ -134,6 +134,7 @@ async function save(value){
           </div>
         </template>
         <template v-else-if="result">
+          <small v-if="frame.mapAlgorithm">{{frame.mapAlgorithm}}</small>
           <MapSave v-model="name" :saved="saved" :busy="saving" @save="save"/>
           <a v-if="saved" href="/simulation#nav" class="primary">前往自主导航</a>
           <div class="surveyLine">

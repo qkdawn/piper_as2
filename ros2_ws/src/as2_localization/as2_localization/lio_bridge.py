@@ -72,8 +72,10 @@ class FastLio:
         if memory_root and not node.mapping:
             from .memory import Memory
             self.memory = Memory(Path(memory_root)/revision(node.work))
-        self.rtab = experimental() and node.mapping and not getattr(node, "teach", None) and os.getenv("AS2_RTAB_SURVEY") == "1"
         self.sam = experimental() and node.mapping and os.getenv("AS2_NAV_BENCH") == "1" and os.getenv("AS2_SAM_SURVEY") == "1"
+        self.rtab = (node.mapping and not self.sam and not getattr(node, "teach", None)
+                     and (os.getenv("AS2_UNITREE_WEB") == "1" or
+                          (experimental() and os.getenv("AS2_RTAB_SURVEY") == "1")))
         if self.sam:
             from .sam_survey import SamSurvey
             self.map = SamSurvey(self.mount)

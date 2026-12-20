@@ -56,6 +56,17 @@
 
 工作台统一入口为 [感知采集](http://127.0.0.1:8765/sensors/)。统一启动时，原有 8780 页面书签自动转到工作台，并保留录包和地图链接。单独运行 `script/launch/start-as2-sensors.ps1` 时仍可在 8780 独立访问本地数据中心和地图查看器，导航入口指向主工作台。地图和点云浏览使用 Three.js。仅电脑端离线点云配准和体素降采样需要 PCL。完成 DDS 环境安装后运行 `python script/setup/setup-pcl.py`。Windows x64 需要 Visual Studio 2022 C++ 工具和支持 AVX 的处理器，Linux 需要 libpcl-dev、C++17 编译器和 pkg-config。
 
+标准新建地图由 FAST-LIO2 配准点云和 IMU，RTAB-Map 优化平面关键帧和轨迹。停止采集后，用优化后的各帧雷达原点做 DUFOMap 动态去除（5 cm，d_p=1），再对 5 cm 格心做 SOR（20 邻居，2.5 倍标准差）。实时预览只显示 FAST-LIO2，最终结果以任务返回的算法和清理状态为准。
+
+安装前在 Orin 准备 CMake、C++17、RTAB-Map 0.23 开发包、OpenCV、PCL、系统 Python 的 NumPy 和 SciPy，以及已标定的 `~/as2_platform/config/navigation-frames.json`。清理程序使用独立环境。以下命令中的 `DUFOMAP_WHEEL` 指向预先构建的 ARM64 Python 3.11 版 dufomap 1.1.1 wheel。不可复制仿真的 x86 包。
+
+```bash
+python3.11 -m venv ~/as2_platform/static-map
+~/as2_platform/static-map/bin/python -m pip install --only-binary=:all: "${DUFOMAP_WHEEL:?}" numpy==1.26.4 scipy==1.15.3
+```
+
+`install-slam` 校验上传文件，在新版本目录编译 RTAB-Map 工作进程，检查标定和运行环境后再切换服务。缺依赖时先补齐依赖，保留当前服务。
+
 Orin 需已配置 FAST-LIO、JT128、ROS 2 Foxy、rosbag2 SQLite 插件和 CycloneDDS。机载服务由系统级 systemd 以普通用户 unitree 运行。以下命令仅在已授权的设备部署窗口使用，先核实设备空闲和 SSH 主机密钥。
 
 Windows 上运行 `python script/deployment/orin_sudo.py` 可设置或更新 Orin 的 sudo 密码。脚本用当前 Windows 账户的 DPAPI 加密后写入本机 `.env`，仅 `prepare-slam` 和 `install-slam` 自动读取。未配置时按 SSH 终端提示输入。不要分享 `.env`，同一账户下运行的程序也能解密。
@@ -71,11 +82,11 @@ Windows 上运行 `python script/deployment/orin_sudo.py` 可设置或更新 Ori
 
 累计预览和「地图查看」里的机载 PCD 共用视角控制。两者按 AS2 雷达的安装方向将 +Y 作为近似竖直方向。默认视角和「重置视角」会在检测到大面积顶面时自动去顶。用底部滑块调整相对建图原点的剖切高度，点「显示全部」可恢复顶面。「内部视角」会选择空旷位置，可拖动环视。该位置仅供看图，不代表机械狗的实时位置。旋转和剖切只影响显示，下载的 PCD 保留全部点和原始坐标。自行导入的点云沿用原坐标系。
 
-最长采集 120 秒。Orin 使用 ROS 2 的 `ros2 bag record` 持续订阅雷达点云和 IMU，按 `onboard/data/sensors.yaml` 配置 QoS。页面显示已写入 SQLite 的消息数。停止后先检查录包元数据、消息数和时间戳，再由 FAST-LIO 建图。连续录制模式下相邻点云时间差上限为 150 毫秒，IMU 为 20 毫秒，重复或倒退的时间戳也会中止建图。原始录包保留在 `~/as2_platform/recordings/record-*`。
+最长采集 120 秒。Orin 使用 ROS 2 的 `ros2 bag record` 持续订阅雷达点云和 IMU，按 `onboard/data/sensors.yaml` 配置 QoS。页面显示已写入 SQLite 的消息数。停止后先检查录包元数据、消息数和时间戳，再回放给 FAST-LIO2 和 RTAB-Map。连续录制模式下相邻点云时间差上限为 150 毫秒，IMU 为 20 毫秒，重复或倒退的时间戳也会中止建图。原始录包保留在 `~/as2_platform/recordings/record-*`。
 
 局域网模式下留空时使用本机 `.env` 的地址和密钥。主站在控制会话有效时向 8780 打开本机 WebSocket，接收独立页面的建图请求。断线或会话变更后不重放请求。
 
-FAST-LIO 在隔离回放中使用 PCL 的 5 cm 体素滤波，通过 `/map_save` 把带附加字段的二进制 `fastlio.pcd` 保存到每次任务独立的地图目录。网站按原文件分块同步并校验 SHA-256。地图和缩略图使用 Three.js PCDLoader 读取坐标，下载保留全部点和字段。离线工具 `script/mapping/assemble.py` 使用完整的 `fastlio.pcd` 和 `poses.json` 导出 PLY 和轨迹，不再读取旧的分帧 NPY 或支持事后按时间截断地图。
+每次任务保留原始 `fastlio-original.pcd`、原始轨迹、RTAB-Map 数据库和清理日志。工作台分块同步并校验清理后的二进制 XYZ 点云 `fastlio.pcd` 和校正后的 `poses.json`。清理失败时任务报错，不发布未清理的替代品。离线工具 `script/mapping/assemble.py` 使用完整的 `fastlio.pcd` 和 `poses.json` 导出 PLY 和轨迹，不再读取旧的分帧 NPY 或支持事后按时间截断地图。
 
 浏览器持有 WebRTC 会话，控制、相机和机载采集共享连接。本机服务负责信令、控制权管理和地图保存。关闭或刷新承载连接的页面会断开会话，Orin 可继续独立采集。电脑通过 uSLAM 话题同步最新 PCD 和同次回放轨迹。SHA-256 校验通过后存入 `sensor-maps`，可从[数据中心](http://127.0.0.1:8765/sensors/?replay=latest#library)查看和下载。断线后重新连接并打开机载采集页即可查询最新结果，未完成的文件从已保存的完整分块继续。只有 PCD 时可查看原始点云。电脑也有同次校验录包和匹配轨迹时，建图使用同一条 FAST-LIO 轨迹和同一个坐标变换生成三维地图与二维栅格。地图详情显示落在占据格的轨迹采样点数，供复核地面和障碍分类。仅有录包时可独立运行 ICP，部分预览不作为同源地图。
 

@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.16)
+project(as2_mapping LANGUAGES C CXX)
+find_package(RTABMap 0.23 REQUIRED COMPONENTS core)
+find_package(OpenCV REQUIRED COMPONENTS core)
+add_executable(worker memory_worker.cpp)
+target_compile_features(worker PRIVATE cxx_std_17)
+target_link_libraries(worker PRIVATE rtabmap::core rtabmap::utilite opencv_core)

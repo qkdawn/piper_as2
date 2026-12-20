@@ -99,9 +99,9 @@ def save_map(node, saver, path):
         raise RuntimeError('FAST-LIO did not write the requested PCD')
 
 
-def run(db,events,bag):
+def run(db,events,bag, *, survey=None, progress=None):
     with ros_node('as2_isolated_replay') as node:
-        return replay(node, db, events, bag)
+        return replay(node, db, events, bag, survey, progress)
 
 
 def spin_until(node, target):
@@ -113,7 +113,7 @@ def spin_until(node, target):
             break
 
 
-def replay(node, db, events, bag):
+def replay(node, db, events, bag, survey=None, progress=None):
     pubs={TOPICS[0]:node.create_publisher(PointCloud2,'/lidar_points',5),
           TOPICS[1]:node.create_publisher(Imu,'/lidar_imu',256)}
     poses=[]
@@ -126,10 +126,19 @@ def replay(node, db, events, bag):
         pos=msg.pose.pose.position
         q=msg.pose.pose.orientation
         poses.append([ros_time_ns(msg),pos.x,pos.y,pos.z,q.x,q.y,q.z,q.w])
+        if survey:
+            if (msg.header.frame_id,msg.child_frame_id)!=('camera_init','body'):
+                raise ValueError('Unexpected FAST-LIO odometry frame')
+            survey.collect(poses[-1][0],0,poses[-1])
     node.create_subscription(Odometry,'/Odometry',receive,100)
+    if survey:
+        from registered_survey import xyz
+        from rclpy.qos import qos_profile_sensor_data
+        node.create_subscription(PointCloud2,'/cloud_registered_body',
+            lambda msg: survey.collect(ros_time_ns(msg),1,xyz(msg)),qos_profile_sensor_data)
     pcd = output.resolve() / 'fastlio.pcd'
     args = [BIN, '--ros-args', '--params-file', PARAMS,
-            '-p', 'publish.scan_publish_en:=false', '-p', 'pcd_save.pcd_save_en:=true',
+            '-p', f'publish.scan_publish_en:={str(bool(survey)).lower()}', '-p', 'pcd_save.pcd_save_en:=true',
             '-p', 'pcd_save.interval:=-1', '-p', 'pcd_save.leaf_size:=0.05',
             '-p', f'map_file_path:={pcd}']
     proc=subprocess.Popen(args,
@@ -154,8 +163,13 @@ def replay(node, db, events, bag):
         if not poses or not np.isfinite(poses).all() or proc.poll()!=None:
             raise RuntimeError('no usable odometry')
         save_map(node, saver, pcd)
+        if survey:
+            pcd.rename(output/'fastlio-original.pcd')
+            poses = survey.finish(output, poses, progress)
         result=dict(odom=len(poses),last_xyz=poses[-1][1:4],calibrated=False,
                     output=str(output), scans=sum(key==TOPICS[0] for _,key,_,_ in events))
+        if survey:
+            result.update(algorithm=survey.graph.algorithm,cleanup=survey.graph.cleanup)
         (output/'poses.json').write_text(json.dumps(dict(**result,job=bag,poses=poses)))
         print(json.dumps(result),flush=True)
         return result

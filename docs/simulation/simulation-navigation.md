@@ -4,6 +4,15 @@
 
 默认 `AS2_NAV_PROFILE=onboard`，共用[机载冻结配置](../../onboard/navigation/config/configuration.json)、两棵行为树、FAST-LIO 和 EKF。代价地图轮廓 0.961 × 0.612 m，CheckBase 独立配置方向性停车区。Unitree 需预先安装 `ros2_ws/build/install-cmu-stream.sh` 的点云适配器。缺少依赖时启动报错。
 
+工作台普通新建地图默认使用 FAST-LIO2 + RTAB-Map。结束采集后，DUFOMap（d_p=1）和 SOR 清理三维点云，二维占据图由 RTAB-Map 单独生成。示教、历史地图和指定实验算法分别保留其原有路径。
+
+在 AS2-ROS2 的仓库根目录准备 x86_64 依赖。RTAB_ROOT 指向解包的 Noble RTAB-Map 0.23、OpenCV 依赖根目录。编译时需有 PCL 和 Eigen 头文件。升级旧工作进程时需要重新构建，以导出每个关键帧的射线原点。
+
+```bash
+RTAB_ROOT="${RTAB_ROOT:?}" bash ros2_ws/build/build-memory.sh $(pkg-config --cflags pcl_common)
+/usr/bin/python3 -m pip install --only-binary=:all: --target "$HOME/.local/share/as2-static/pkgs" dufomap==1.1.1 numpy==1.26.4 scipy==1.15.3
+```
+
 如需路网、SCAN、RTAB-Map 续建、FootprintApproach 或站姿试验，在启动工作台前设置 `$env:AS2_NAV_PROFILE='experimental'` 并按实验选择对应选项。恢复默认时移除该变量并重启工作台。配置和[离线评测](../navigation/navigation-bench.md)均不写回机载端。
 
 ## 共用仿真与巡检任务
@@ -100,7 +109,7 @@ python script/setup/setup_as2.py scenes
 ## 实际数据链路
 
 1. MuJoCo 以 5 ms 步长模拟底盘，每 100 ms 完成一帧带逐点时间的三维扫描，并同步输出 IMU。FAST-LIO2 估计运动，去畸变点云投影成 180 束平面扫描。
-2. [FAST-LIO2 建图](../sensors/fastlio-build.md)保存三维点云及关联的 5 cm 栅格，地形真值不参与建图。
+2. [FAST-LIO2 建图](../sensors/fastlio-build.md)经 RTAB-Map 优化后保存清理过的三维点云及关联的 5 cm 栅格，地形真值不参与建图。
 3. 交互建图结束后停止建图节点，保留同一底盘、轨迹和时钟。新地图先进行点云全局定位，成功后才启动 Map Server 与 Nav2。仅有栅格的历史地图不能导航，需重新采集。目标不在已知空闲区时请重新选点或补采。二维显示使用 map → odom → base_footprint，三维机身使用 MuJoCo 真值，二者会有小幅差异。
 4. 单点预览调用 `ComputePathToPose`，多点预览通过 `ComputePathThroughPoses` 核对剩余站点。实验配置载入路网后可额外调用 Route Server。
 5. 当前单点和多点执行均使用 BT Navigator 的 `NavigateToPose`。多点由 `mission.py` 与 `patrol.py` 逐站提交，并由 Mission 保存站点与圈数；尚未替换为整条路线的 Waypoint Follower。暂停取消当前导航，恢复沿用应用层保留的站点进度。官方接口的覆盖范围、自由朝向及循环反馈缺口见[执行链核对](../navigation/navigation-architecture.md)。此前关于 `WaitAtWaypoint`、错误码 603 和 `goal_index` 的描述不代表当前执行链。

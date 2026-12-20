@@ -40,6 +40,15 @@ class SimulationResources(unittest.TestCase):
         self.key = self.runner.snapshot()["mapId"]
         self.folder = root/"scene-maps"/"arena"/self.key
 
+    def test_map_algorithm_uses_survey_metadata(self):
+        self.assertEqual(self.runner.snapshot()["mapAlgorithm"], "FAST-LIO2")
+        path = self.work/"survey.json"
+        path.write_text(json.dumps(dict(json.loads(path.read_text()), backend="RTAB-Map", cleanup="DUFOMap + SOR")))
+        self.runner.load()
+        label = "FAST-LIO2 + RTAB-Map → DUFOMap + SOR"
+        self.assertEqual(self.runner.snapshot()["mapAlgorithm"], label)
+        self.assertEqual(self.runner.maps()["items"][0]["algorithm"], label)
+
     def test_long_patrol_keeps_every_station(self):
         from simulation.navigation.mission import Patrol
         stations = [dict(x=i, y=0, yaw=None) for i in range(24)]

@@ -191,7 +191,7 @@ class MissionRunner:
             preserve(self.work, self.scene, name=name, expected=key)
             if self.profile == "experimental":
                 road_network.generate(next(self._versions(key)))
-            self.map_meta = (key, name, True)
+            self.map_meta = None
             return {"mapId": key, "name": name}
 
         key = data.get("mapId") if op in ("rename_map", "delete_map") else data["mapId"]
@@ -226,7 +226,7 @@ class MissionRunner:
         with self.guard:
             current = navigation_map(self.scene, self.frame) if not self.transition else None
             items = [dict(mapId=m.digest, name=m.name, created=m.created,
-                          algorithm=m.survey.get("backend", m.algorithm), height=m.survey.get("lidarHeight", 0),
+                          algorithm=m.algorithm, height=m.survey.get("lidarHeight", 0),
                           extendable=self.profile == "experimental" and (m.folder/"memory.db").is_file(),
                           resolution=m.grid["resolution"],
                           current=m.digest == current, saved=m.saved, route=m.route(),
@@ -239,10 +239,10 @@ class MissionRunner:
             try:
                 item = next(self._versions(key), None)
             except (OSError, sqlite3.Error):
-                return None, False
+                return None, False, None
             saved = bool(item and item.saved)
-            self.map_meta = (key, item.name if saved else None, saved)
-        return self.map_meta[1:] if key else (None, False)
+            self.map_meta = (key, item.name if saved else None, saved, item.algorithm if item else None)
+        return self.map_meta[1:] if key else (None, False, None)
 
     def select(self, key):
         if self.worker or self.stopping or self.closed:
@@ -260,10 +260,10 @@ class MissionRunner:
             age = self.touch-self.last
             phase = "stopping" if self.stopping else "boot" if self.transition else self.frame["phase"]
             map_id = navigation_map(self.scene, self.frame) if phase != "boot" else None
-            name, saved = self._label(map_id)
+            name, saved, algorithm = self._label(map_id)
             return dict(self.frame, navProfile=self.profile, run=self.run, revision=self.revision, replay_available=self.replay_available,
                         scene=self.scene["id"], sceneVersion=self.scene["version"],
-                        mapId=map_id, mapFrame="map" if map_id else None, mapName=name, mapSaved=saved,
+                        mapId=map_id, mapFrame="map" if map_id else None, mapName=name, mapSaved=saved, mapAlgorithm=algorithm,
                         localized=bool(map_id and self.worker and not self.stopping and age <= 4
                                        and self.frame.get("localized") is True),
                         active=bool(self.worker), age=round(age, 3), phase=phase)

@@ -76,6 +76,7 @@ function sample(task,s,source){
   recordMetrics(item,s,origin)
   if(!item.source&&/^sim-[a-f0-9]{32}$/.test(source))item.source=source
   if(item.mode==='mapping'){
+    if(s.localization)item.algorithm=s.localization
     if(Number.isFinite(s.map?.res))item.resolution=s.map.res
     return
   }
@@ -129,6 +130,7 @@ export function simulationActivity(save=writer()){
         if(mode==='mapping'&&s.phase!=='mapping'){
           if(s.phase==='stopping')continue
           if(s.mapFrame==='map'&&digest(s.mapId))Object.assign(item,{version:s.mapId,frame:'map'})
+          if(s.mapAlgorithm)item.algorithm=s.mapAlgorithm
           if(item.version||s.phase==='ready')finish(mode,'completed')
           continue
         }

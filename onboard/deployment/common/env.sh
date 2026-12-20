@@ -16,7 +16,22 @@ ldd /opt/ros/foxy/lib/librmw_cyclonedds_cpp.so | grep -F "$HOME/cyclonedds_ws/in
 test "$(basename "$(readlink -f "$HOME/cyclonedds_ws/install/cyclonedds/lib/libddsc.so.0")")" = libddsc.so.0.10.2
 cd "$AS2_HOME"
 ulimit -c 0
+if [[ "$1" == slam-check || "$1" == slam ]]; then
+    export AS2_RTAB_WORKER="$release/worker"
+    export AS2_STATIC_SCRIPT="$release/static_cloud.py"
+    export AS2_STATIC_PYTHON="$AS2_HOME/static-map/bin/python"
+fi
 if [[ "$1" == slam-check ]]; then
+    test -x "$AS2_RTAB_WORKER" && test -x "$AS2_STATIC_PYTHON" || exit 1
+    env -u LD_LIBRARY_PATH -u PYTHONPATH "$AS2_STATIC_PYTHON" -B "$AS2_STATIC_SCRIPT" --help >/dev/null
+    env -u LD_LIBRARY_PATH -u PYTHONPATH "$AS2_STATIC_PYTHON" -B -c '
+from importlib.metadata import version
+from dufomap import dufomap
+if version("dufomap") != "1.1.1":
+    raise SystemExit("Expected dufomap 1.1.1")
+dufomap(.05, .05, 1, num_threads=1)'
+    env -u LD_LIBRARY_PATH "$AS2_RTAB_WORKER" </dev/null || test "$?" = 2
+    (cd "$release" && python3 -B -c 'import registered_survey as r; r.mounting()')
     test -r "$release/sensors.yaml"
     ros2 bag record --help | grep -F -- '--qos-profile-overrides-path' >/dev/null
     test -r /opt/ros/foxy/lib/libsqlite3_storage_plugin.so || ros2 pkg prefix rosbag2_storage_default_plugins >/dev/null

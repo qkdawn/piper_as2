@@ -4,7 +4,7 @@ import {sample} from '../../shared/renderers/gait.js'
 // Keep the frame arrays and their costmaps out of Vue's deep reactivity.
 export function useSimulationPlayback(session,{signal,capture,mine,onStart}){
   let since=0
-  const fields=['scene','sceneVersion','run','revision','mapId','frame','phase','note','waypoint_index','completed']
+  const fields=['scene','sceneVersion','run','revision','mapId','frame','phase','saving','note','waypoint_index','completed']
   function showLive(force=false){
     const {live,shown}=session
     if(!live.phase||playback.replaying)return

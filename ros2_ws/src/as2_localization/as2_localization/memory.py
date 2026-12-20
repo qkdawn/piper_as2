@@ -1,4 +1,4 @@
-"""Optional, one-way FAST-LIO to RTAB-Map bridge for isolated replay."""
+"""FAST-LIO to RTAB-Map keyframe writer for surveys and isolated replay."""
 import json
 import math
 import os
@@ -10,7 +10,8 @@ import threading
 
 import numpy as np
 
-WORKER = Path(__file__).resolve().parents[4]/".cache/ros-lab/lyrical/memory/worker"
+WORKER = Path(os.environ["AS2_RTAB_WORKER"]) if "AS2_RTAB_WORKER" in os.environ else (
+    Path(__file__).resolve().parents[4]/".cache/ros-lab/lyrical/memory/worker")
 
 
 def near(a, b):
@@ -91,18 +92,20 @@ class Memory:
                         args.extend([root, str(self.mapping)])
                     child = subprocess.Popen(args, stdin=subprocess.PIPE,
                         stdout=log, stderr=log, env=dict(os.environ, LD_LIBRARY_PATH="", OMP_NUM_THREADS="1"))
-                    from .geometry import planar
-                    anchor = planar(*pose) @ np.linalg.inv(planar(*odom))
+                    if self.mapping is None:
+                        from .geometry import planar
+                        anchor = planar(*pose) @ np.linalg.inv(planar(*odom))
                 # Seed a new session with the last shared observation for registration.
                 frames = [(stamp, odom, pose, cloud)]
                 if overlap:
                     frames.insert(0, overlap)
                     overlap = None
                 for ns, local, location, scan in frames:
-                    mat = anchor @ planar(*local)
+                    if self.mapping is None:
+                        mat = anchor @ planar(*local)
+                        location = (mat[0,3], mat[1,3], math.atan2(mat[1,0], mat[0,0]))
                     xyz = np.ascontiguousarray(scan, dtype="<f4")
-                    child.stdin.write(struct.pack("<5d", ns*1e-9, mat[0,3], mat[1,3],
-                                                  math.atan2(mat[1,0], mat[0,0]), len(xyz)))
+                    child.stdin.write(struct.pack("<5d", ns*1e-9, *location, len(xyz)))
                     child.stdin.write(xyz.tobytes())
                     child.stdin.flush()
                     self.sent += 1
