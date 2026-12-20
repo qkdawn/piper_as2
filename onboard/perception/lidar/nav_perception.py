@@ -115,7 +115,9 @@ def serve():
     from nav_msgs.msg import Odometry
     from sensor_msgs.msg import PointCloud2, LaserScan
     from sensor_msgs_py.point_cloud2 import read_points_numpy, create_cloud_xyz32
-    from std_msgs.msg import Header, String
+    from std_msgs.msg import Header, String, UInt8MultiArray
+    import struct
+    from array import array
     from geometry_msgs.msg import TransformStamped
     from tf2_ros import Buffer, TransformListener, TransformBroadcaster
     from nav_sensors import rigid, yaw
@@ -151,6 +153,7 @@ def serve():
     tf = TransformBroadcaster(node)
     if native:
         display_pub = node.create_publisher(PointCloud2, '/as2_nav/display_cloud', qos_profile_sensor_data)
+        scene_pub = node.create_publisher(UInt8MultiArray, '/as2_nav/collision_scene', 1)
         grid_pub = node.create_publisher(OccupancyGrid, '/as2_nav/terrain', 1)
         blockers_pub = node.create_publisher(OccupancyGrid, '/as2_nav/blockers', 1)
     else:
@@ -286,7 +289,7 @@ def serve():
             future, ns, span, resolution = map_work
             if not future.done():
                 return
-            grid, blockers, map_stats = future.result()
+            grid, blockers, map_stats, volume = future.result()
             map_work = None
             msg = OccupancyGrid()
             msg.header = Header(stamp=Time(nanoseconds=ns+clock_offset).to_msg(), frame_id='base_footprint')
@@ -296,6 +299,10 @@ def serve():
             msg.info.origin.orientation.w = 1.
             msg.data = grid.ravel().tolist()
             grid_pub.publish(msg)
+            scene = UInt8MultiArray()
+            scene.data = array('B', struct.pack('<4sq', b'AS31', ns+clock_offset) +
+                               grid.tobytes() + volume)
+            scene_pub.publish(scene)
             msg.data = blockers.ravel().tolist()
             blockers_pub.publish(msg)
             terrain.frames += 1
@@ -323,7 +330,7 @@ def serve():
             terrain.latest.popleft()
             attitudes.popleft()
             future = pool.submit(project, surface, layers, level_rotation(raw),
-                                 mount, joint_filter.model, q, resolution=resolution, split_layers=True)
+                                 mount, joint_filter.model, q, resolution=resolution, split_layers=True, with_volume=True)
             map_work = future, ns, span, resolution
             return
 

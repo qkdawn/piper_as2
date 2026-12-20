@@ -144,8 +144,28 @@ def blockage_grid(valid, u, v, hit, supported, height, depth, half, x, y, z, pit
     return out
 
 
+def collision_volume(model, frames, base, obstacles):
+    """AS31 body primitives and level-frame JT128 voxel centers, little-endian."""
+    if len(model.shapes) != 31:
+        raise ValueError('Expected AS2 URDF collision set')
+    parts = np.zeros((31, 15), dtype='<f4')
+    for row, (link, offset, kind, size) in zip(parts, model.shapes):
+        row[:12] = (base @ frames[link] @ offset)[:3].ravel()
+        if kind == 'sphere':
+            row[12] = size
+        elif kind == 'box':
+            row[12:] = size
+        elif kind == 'cylinder':
+            row[[12, 14]] = size
+        else:
+            raise ValueError('Unexpected AS2 collision geometry')
+    if not np.isfinite(parts).all() or not np.isfinite(obstacles).all():
+        raise ValueError('Nonfinite AS2 collision scene')
+    return parts.tobytes() + obstacles.astype('<f4').tobytes()
+
+
 def project(surface, bits, tilt, mount, model, joints, voxels=None, *, resolution=.05,
-            split_layers=False):
+            split_layers=False, with_volume=False):
     if split_layers and voxels is not None:
         raise ValueError('Full volume is verification-only')
     frames = model.poses(joints)
@@ -236,6 +256,8 @@ def project(surface, bits, tilt, mount, model, joints, voxels=None, *, resolutio
                                  depth, half, x, y, z, resolution, belly)
         stats.update(globalBlockers=int((blockers == 100).sum()), belly=float(belly),
                      globalGraded=int(((blockers > 0) & (blockers < 100)).sum()))
+        if with_volume:
+            return grid, blockers, stats, collision_volume(model, frames, base, xyz[valid & hit])
         return grid, blockers, stats
     return grid, stats
 
@@ -290,7 +312,8 @@ def configure_layer(config):
         tmp = TemporaryDirectory(prefix='as2-costmap-')
         root = Path(tmp.name)
         index = root/'share/ament_index/resource_index'
-        for kind, content in [('packages', ''), ('nav2_costmap_2d__pluginlib__plugin', 'layer.xml')]:
+        for kind, content in [('packages', ''), ('nav2_costmap_2d__pluginlib__plugin', 'layer.xml'),
+                              ('nav2_mppi_controller__pluginlib__plugin', 'volume.xml')]:
             folder = index/kind
             folder.mkdir(parents=True)
             (folder/'as2_terrain').write_text(content)
@@ -301,10 +324,18 @@ def configure_layer(config):
                                       'base_class_type="nav2_costmap_2d::Layer"/>'
                                       '<class type="as2::BlockageLayer" '
                                       'base_class_type="nav2_costmap_2d::Layer"/></library>')
+        (root/'volume.xml').write_text(
+            '<library path="as2_layer">'
+            '<class type="mppi::critics::AS2VolumeCritic" base_class_type="mppi::critics::CriticFunction"/>'
+            '<class type="as2::VolumeValidator" base_class_type="mppi::OptimalTrajectoryValidator"/>'
+            '</library>')
         os.environ['AMENT_PREFIX_PATH'] = tmp.name + os.pathsep + os.environ['AMENT_PREFIX_PATH']
         _plugin = tmp
     # Only decimate visualization markers. Keep the optimizer batch and horizon.
     controller = config['controller_server']['ros__parameters']['FollowPath']
+    if 'AS2VolumeCritic' not in controller['critics']:
+        controller['critics'].append('AS2VolumeCritic')
+    controller['TrajectoryValidator']['plugin'] = 'as2::VolumeValidator'
     controller.update(visualize=True, TrajectoryVisualizer={
         'trajectory_step': (controller['batch_size'] + 31)//32,
         'time_step': (controller['time_steps'] + 7)//8})
