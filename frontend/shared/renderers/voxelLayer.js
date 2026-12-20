@@ -54,14 +54,21 @@ export function voxelLayer(scene){
   mesh.visible=false
   scene.add(mesh)
   function paint(xyz,step){
-    if(mesh.visible){
-      geometry.dispose()
-      geometry.deleteAttribute('cellCenter')
-    }
     mesh.visible=step>0&&!!xyz?.length
     geometry.instanceCount=mesh.visible?xyz.length/3:0
     if(!mesh.visible)return
-    geometry.setAttribute('cellCenter',new T.InstancedBufferAttribute(xyz,3))
+    let centers=geometry.getAttribute('cellCenter')
+    if(!centers||centers.array.length<xyz.length){
+      if(centers)geometry.dispose()
+      const capacity=3*2**Math.ceil(Math.log2(geometry.instanceCount))
+      centers=new T.InstancedBufferAttribute(new Float32Array(capacity),3)
+      centers.setUsage(T.DynamicDrawUsage)
+      geometry.setAttribute('cellCenter',centers)
+    }
+    centers.array.set(xyz)
+    centers.clearUpdateRanges()
+    centers.addUpdateRange(0,xyz.length)
+    centers.needsUpdate=true
     cellSize.value=step
     heights.value.fromArray(heightRange(xyz,step))
   }

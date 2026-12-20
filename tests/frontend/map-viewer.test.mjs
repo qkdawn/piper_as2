@@ -41,13 +41,16 @@ test('occupied cells fill one box each at the current resolution, raw XYZ stays 
   g.computeBoundingBox()
   assert.deepEqual(g.boundingBox.min.toArray(),[-.5,-.5,-.5])
   assert.deepEqual(g.boundingBox.max.toArray(),[.5,.5,.5])
+  let buffer
   layer.cut(1.5)
   for(const [step,x] of [[.06,[-1,0,4]],[.48,[0]],[.12,[-3,-1,0,1]]]){
     const xyz=Float32Array.from(x.flatMap(i=>[i+.5,.5,.5]),v=>v*step)
     layer.paint(xyz,step)
     assert.ok(cells.visible&&!points.visible)
     assert.equal(g.instanceCount,x.length)
-    assert.deepEqual(g.attributes.cellCenter.array,xyz)
+    buffer ??= g.attributes.cellCenter.array
+    assert.equal(g.attributes.cellCenter.array,buffer)
+    assert.deepEqual(buffer.subarray(0,g.instanceCount*3),xyz)
     assert.equal(u.cellSize.value,step)
     assert.equal(u.ceiling.value,1.5)
     assert.ok(u.heights.value.y>u.heights.value.x)

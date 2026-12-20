@@ -28,5 +28,7 @@ test('simulation voxels stay on the grid when new hits move the point centroid',
   assert.deepEqual(paint(scene,true),expected)
   const scan=new Float32Array([.063,.062,.061,-.06,.05,.04])
   scene.previewXYZ={seq:1,data:Buffer.from(scan.buffer).toString('base64')}
-  assert.deepEqual(paint(scene,true),expected)
+  assert.equal(paint(scene,true),undefined) // no new cells to upload
+  scene.previewXYZ={seq:2,data:Buffer.from(new Float32Array([.08,.01,.02]).buffer).toString('base64')}
+  assert.deepEqual(paint(scene,true),new Float32Array([...expected,1.5*cellSize,.5*cellSize,.5*cellSize]))
 })

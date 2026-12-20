@@ -147,17 +147,17 @@ test('command speed edits stay local and cannot override active motion',async t=
   assert.equal(tasks.length,0)
 })
 
-test('WASD and Z/C use independent speed magnitudes, never Q/E or an unarmed command',async t=>{
+test('W/S, Q/E and A/D use independent speed magnitudes, never Z/C or an unarmed command',async t=>{
   const {controls,key,up,tasks,moves,allowed}=teleop(t)
   assert.equal(controls.setSpeeds([.27,.13,.48]),true)
   allowed.value=false
-  key('KeyZ')
+  key('KeyA')
   controls.posture(true)
   allowed.value=true
-  for(const code of ['KeyQ','KeyE'])key(code)
-  key('KeyC',{repeat:true})
+  for(const code of ['KeyZ','KeyC'])key(code)
+  key('KeyD',{repeat:true})
   assert.equal(tasks.length,0)
-  for(const code of ['W','S','A','D','Z','C']){
+  for(const code of ['W','S','Q','E','A','D']){
     key('Key'+code)
     await tasks.shift()()
     up('Key'+code)
@@ -180,7 +180,7 @@ test('opposed directions cancel all inputs including a previously queued combina
 test('combined directions normalize translation independently of the chosen turn rate',async t=>{
   const {controls,key,tasks,moves}=teleop(t)
   assert.equal(controls.setSpeeds([.48,.24,.85]),true)
-  for(const code of ['KeyW','KeyA','KeyZ'])key(code)
+  for(const code of ['KeyW','KeyQ','KeyA'])key(code)
   await tasks.shift()()
   const [{vx,vy,wz}]=moves
   assert.ok(Math.abs(Math.hypot(vx/.48,vy/.24)-1)<1e-8)

@@ -28,6 +28,7 @@ import {useSimulationPlayback} from '../evaluation/useSimulationPlayback.js'
 import {sample} from '../../shared/renderers/gait.js'
 import {useTeleop} from '../../control/input/useTeleop.js'
 import {settled} from '../../control/input/motion.js'
+import fallbackMotion from '../../../backend/control/teleop/motion.json' with {type:'json'}
 import {manualSurvey,useSimulationControl,useSimulationModes} from './useSimulationControl.js'
 import {useSticks} from '../../control/input/useSticks.js'
 import {chart} from '../../shared/renderers/map.js'
@@ -704,7 +705,10 @@ function editStation(index,patch){
   if(edit.patrol)editStops(edit.stops.with(index,target))
   else select(target)
 }
-const controls=useTeleop({ui,config,act,signal,available:()=>movable.value,
+// Simulation uses its own manual rates within the server's per-axis limits.
+const limits=config.motion?.limits??fallbackMotion.limits
+const simMotion={limits,defaults:[.36,.20,.65].map((v,i)=>Math.min(v,limits[i]))}
+const controls=useTeleop({ui,config:{motion:simMotion},act,signal,available:()=>movable.value,
   device:useSimulationModes(live,movable,send),
   drive:params=>send('drive',live.value.sport?params:{...params,gait:live.value.gait||'trot'}),stop,suspend
 })

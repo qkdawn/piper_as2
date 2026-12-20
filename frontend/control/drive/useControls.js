@@ -33,8 +33,8 @@ export function useControls(live, config, {movementOnly = false} = {}) {
       [code,[command,label,'workflow',sdk+'()']])),
     ...Object.fromEntries(Object.entries(motionButtons).map(([code,{command,label,group,key}])=>
       [code,[command,label,group,key?'Move()':'StopMove()']])),
-    KeyQ: ['raise-body', '高 34 cm', 'rotation', 'BodyHeight(0.34)'],
-    KeyE: ['lower-body', '高 30 cm', 'rotation', 'BodyHeight(0.30)'],
+    KeyZ: ['raise-body', '高 34 cm', 'rotation', 'BodyHeight(0.34)'],
+    KeyC: ['lower-body', '高 30 cm', 'rotation', 'BodyHeight(0.30)'],
     KeyR: ['body-reset', '机身复位', 'rotation', 'BalanceStand()'],
     KeyJ: ['pitch-up', '抬头', 'rotation', 'Euler()'],
     KeyL: ['pitch-down', '低头', 'rotation', 'Euler()'],

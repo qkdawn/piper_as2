@@ -16,15 +16,15 @@ export function createMotionSettings(config = {}) {
   return {speeds, limits, defaults, setSpeeds, resetSpeeds:()=>setSpeeds(defaults)}
 }
 
-export const motionAxes = [['W','S'],['A','D'],['Z','C']]
+export const motionAxes = [['W','S'],['Q','E'],['A','D']]
 // The order here defines both rows on every control surface.
 export const directions = {
-  Z:{command:'turn-left',label:'左转',path:'M4 5v6h6M4 11a8 8 0 1 1 2 7'},
+  Q:{command:'left',label:'左移',path:'M20 12H4m7-7-7 7 7 7'},
   W:{command:'forward',label:'前进',path:'M12 20V4M5 11l7-7 7 7'},
-  C:{command:'turn-right',label:'右转',path:'M20 5v6h-6m6 0a8 8 0 1 0-2 7'},
-  A:{command:'left',label:'左移',path:'M20 12H4m7-7-7 7 7 7'},
+  E:{command:'right',label:'右移',path:'M4 12h16m-7-7 7 7-7 7'},
+  A:{command:'turn-left',label:'左转',path:'M4 5v6h6M4 11a8 8 0 1 1 2 7'},
   S:{command:'back',label:'后退',path:'M12 4v16M5 13l7 7 7-7'},
-  D:{command:'right',label:'右移',path:'M4 12h16m-7-7 7 7-7 7'},
+  D:{command:'turn-right',label:'右转',path:'M20 5v6h-6m6 0a8 8 0 1 0-2 7'},
 }
 
 export const motionButtons = Object.fromEntries([

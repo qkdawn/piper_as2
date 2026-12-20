@@ -49,7 +49,7 @@ const {poses} = inject('config')
         机身调节
       </h3>
       <div class="action-grid paired">
-      <ControlKey v-for="code in (control.poseMode ? '' : 'KeyQ KeyE KeyJ KeyL KeyU KeyO').split(' ').filter(Boolean)" :key="code" :code="code"/>
+      <ControlKey v-for="code in (control.poseMode ? '' : 'KeyZ KeyC KeyJ KeyL KeyU KeyO').split(' ').filter(Boolean)" :key="code" :code="code"/>
     </div>
     </div>
   </details>

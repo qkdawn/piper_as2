@@ -136,7 +136,7 @@ test('dual sticks share a leased four-axis stream and stop on final release', as
   const event = {button:0,clientX:25,clientY:25,pointerId:1,preventDefault(){}}
   dispatch(left, 'pointerdown', event)
   await tick()
-  fire('keydown','KeyZ')
+  fire('keydown','KeyA')
   dispatch(right, 'pointerdown', {...event,pointerId:2})
   await runTimers(50)
   dispatch(right, 'pointerup', {pointerId:2})
@@ -353,19 +353,19 @@ test('W + Z steers a single live hold and releasing either key preserves the oth
   const token = calls.at(-1).body.token
   await poll({allowed:['stop']})
   controls({'turn-left': true, 'stand-down': false})
-  down('KeyZ')
-  await fire('keydown','KeyZ',{repeat:true})
+  down('KeyA')
+  await fire('keydown','KeyA',{repeat:true})
   assert.equal(calls.at(-1).url, '/live/steer')
   assert.deepEqual(calls.at(-1).body,{token,revision:1,direction:'forward+turn-left'})
   await runTimers(90)
   assert.equal(calls.at(-1).url, '/live/api/jog/forward+turn-left')
   assert.deepEqual(calls.at(-1).body,{token,phase:'renew'})
-  await up('KeyZ')
+  await up('KeyA')
   assert.deepEqual(calls.at(-1).body,{token,revision:2,direction:'forward'})
-  down('KeyZ')
+  down('KeyA')
   await up('KeyW')
   assert.deepEqual(calls.at(-1).body,{token,revision:4,direction:'turn-left'})
-  await up('KeyZ')
+  await up('KeyA')
   const movement = calls.filter(c=>c.url.includes('/jog/'))
   assert.deepEqual(movement.map(c=>c.url),['/live/api/jog/forward','/live/api/jog/forward+turn-left','/live/api/jog/turn-left'])
   assert.deepEqual(movement.at(-1).body,{phase:'stop',token})
@@ -374,8 +374,8 @@ test('W + Z steers a single live hold and releasing either key preserves the oth
 for (const release of [false, true]) {
   test(`a pending turn is ${release ? 'discarded on release' : 'coalesced behind start'}`, async () => {
     const {calls, down, up, fire} = await enabledPanel()
-    down('KeyW', 'KeyA', 'KeyC')
-    if (release) up('KeyC', 'KeyA', 'KeyW')
+    down('KeyW', 'KeyQ', 'KeyD')
+    if (release) up('KeyD', 'KeyQ', 'KeyW')
     await tick()
     const changes = calls.filter(c => c.url.endsWith('/steer')).map(c => c.body.direction)
     assert.deepEqual(changes, release ? [] : ['forward+left+turn-right'])
@@ -425,11 +425,11 @@ test('attitude contacts compose and released axes stay clear through delayed rep
 test('opposing keys cancel all held axes and cannot resume on release', async () => {
   const {calls, down, up, fire} = await enabledPanel()
   await down('KeyW')
-  await down('KeyZ')
+  await down('KeyA')
   await down('KeyS')
   up('KeyS')
   fire('keydown','KeyW',{repeat:true})
-  await up('KeyW', 'KeyZ')
+  await up('KeyW', 'KeyA')
   assert.deepEqual(jogPhases(calls),['start','stop'])
   assert.equal(calls.filter(c=>c.url.endsWith('/steer')).length,1)
 })
@@ -457,7 +457,7 @@ test('V remaps WASD to pitch and yaw, keeps combinations, and blocks all driving
   assert.equal(el('device-controls').dataset.mode,'pose')
   assert.equal(el('action-groups').querySelector('[data-command=forward]'), null)
   assert.deepEqual(commands(),[])
-  for (const code of ['KeyZ','KeyC']) {
+  for (const code of ['KeyQ','KeyE']) {
     down(code)
     up(code)
   }
