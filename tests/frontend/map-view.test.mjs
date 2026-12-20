@@ -1,4 +1,5 @@
 import test from 'node:test'
+import {cellSize,sceneCloud} from '../../frontend/shared/renderers/sceneVoxels.js'
 import assert from 'node:assert/strict'
 import {knownArea,fitMap} from '../../frontend/shared/renderers/mapView.js'
 
@@ -18,4 +19,14 @@ test('rotated cells stay inside the viewport after resizing',()=>{
     assert.ok(x-area.width*scale/2>=24&&x+area.width*scale/2<=w-64)
     assert.ok(y-area.height*scale/2>=59&&y+area.height*scale/2<=h-59)
   }
+})
+
+test('simulation voxels stay on the grid when new hits move the point centroid',()=>{
+  const paint=sceneCloud()
+  const scene={cloud:new Float32Array([-.001,.002,.003, .004,.005,.006]),lidarHeight:0}
+  const expected=new Float32Array([-.5,.5,.5, .5,.5,.5].map(v=>v*cellSize))
+  assert.deepEqual(paint(scene,true),expected)
+  const scan=new Float32Array([.063,.062,.061,-.06,.05,.04])
+  scene.previewXYZ={seq:1,data:Buffer.from(scan.buffer).toString('base64')}
+  assert.deepEqual(paint(scene,true),expected)
 })

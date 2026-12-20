@@ -1,28 +1,21 @@
-// Render-only VoxelGrid centroids in map coordinates. Never modify the PCD.
+// Render-only grid cell centers in map coordinates. Never modify the PCD.
 export const cellSize = .065
 
 export function accumulate(cells, points, height = 0) {
   for (let i = 0; i < points.length; i += 3) {
     const x = points[i], y = points[i+1], z = points[i+2] + height
     if (!Number.isFinite(x+y+z)) continue
-    const key = [x,y,z].map(v => Math.floor(v / cellSize)).join('/')
-    const cell = cells.get(key)
-    if (cell) {
-      cell[0] += x
-      cell[1] += y
-      cell[2] += z
-      cell[3]++
-    } else cells.set(key, [x,y,z,1])
+    const index = [x,y,z].map(v => Math.floor(v / cellSize))
+    const key = index.join('/')
+    if (!cells.has(key)) cells.set(key, index)
   }
 }
 
-export function centroids(cells) {
+function cellCenters(cells) {
   const xyz = new Float32Array(3*cells.size)
   let i = 0
-  for (const [x,y,z,count] of cells.values()) {
-    xyz[i++] = x/count
-    xyz[i++] = y/count
-    xyz[i++] = z/count
+  for (const index of cells.values()) {
+    for (const axis of index) xyz[i++] = (axis + .5) * cellSize
   }
   return xyz
 }
@@ -48,6 +41,6 @@ export function sceneCloud() {
     height = s.lidarHeight
     last = frame?.seq
     history = cumulative
-    return centroids(cells)
+    return cellCenters(cells)
   }
 }
