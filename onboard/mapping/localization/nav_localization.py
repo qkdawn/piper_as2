@@ -1,4 +1,5 @@
 """Measured scan-to-map localization using the existing project Locator."""
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 import json
 import math
@@ -35,14 +36,33 @@ def registration_min_z(metadata, nominal_height):
     return nominal_height/2-.16-map_height
 
 
+def aligned_cloud(frames, flat, use_odom_height):
+    """Express each synchronized body cloud in the newest level sensor frame."""
+    anchor = flat.copy()
+    if not use_odom_height:
+        anchor[2, 3] = frames[-1][0][2, 3]
+    inverse = np.linalg.inv(anchor)
+    cloud = np.empty((sum(len(points) for _, points in frames), 3), np.float32)
+    offset = 0
+    for pose, points in frames:
+        relative = (inverse @ pose).astype(np.float32)
+        block = cloud[offset:offset+len(points)]
+        np.matmul(points, relative[:3, :3].T, out=block)
+        block += relative[:3, 3]
+        offset += len(points)
+    return cloud
+
+
 class Registration:
-    """Same matching cadence and loss policy as lio_bridge.register, off the ROS thread."""
-    def __init__(self, locator, metadata):
+    """Keep scan assembly and registration off the ROS callback thread."""
+    def __init__(self, locator, metadata, *, global_frames=1):
         self.locator=locator
         self.metadata=metadata
         self.iteration=self.matched=0
         self.correction=None
         self.request_id=None
+        self.frames=deque(maxlen=global_frames)
+        self.global_result=None
         self.future=None
         self.pool=ThreadPoolExecutor(max_workers=1)
         self.raw=np.eye(4)
@@ -61,6 +81,8 @@ class Registration:
             self.future=None
         self.correction=None
         self.request_id=request_id
+        self.frames.clear()
+        self.global_result=None
         self.iteration=self.matched=0
         self.error=''
 
@@ -68,7 +90,9 @@ class Registration:
         if self.future is None or not self.future.done():return
         future,self.future=self.future,None
         try:
-            iteration,flat,match=future.result()
+            iteration,flat,match,global_result=future.result()
+            if global_result is not None:
+                self.global_result=global_result
             if match is None:
                 if self.correction is not None and self.iteration-self.matched>20:
                     self.correction=None
@@ -84,20 +108,25 @@ class Registration:
     def observe(self, raw, points):
         self.iteration+=1
         self.raw=np.array(raw,copy=True)
+        self.frames.append((self.raw,np.array(points,dtype=np.float32,copy=True)))
         self.poll()
         if self.future is not None:return
         if self.correction is not None and self.matched>=self.iteration-self.iteration%5:return
-        if self.correction is None and (self.iteration-1)%15:return
+        if self.correction is None:
+            if len(self.frames)<self.frames.maxlen:return
+            if (self.iteration-self.frames.maxlen)%15:return
         flat=planar(*xya(raw))
-        tilt=np.linalg.inv(flat)@raw
-        level=np.asarray(points,dtype=np.float32)@tilt[:3,:3].T
-        # Native camera_init maps keep FAST-LIO's measured z datum. Explicit
-        # relative-height exports additionally retain the current sensor z.
-        if self.relative or self.ground:level[:,2]+=raw[2,3]
         prior=xya(self.correction@flat) if self.correction is not None else None
+        frames=tuple(self.frames) if prior is None else (self.frames[-1],)
         iteration=self.iteration
         def solve():
-            return iteration,flat,self.locator.locate(level,prior,dense=prior is None)
+            level=aligned_cloud(frames,flat,self.relative or self.ground)
+            match=self.locator.locate(level,prior,dense=prior is None)
+            summary=None
+            if prior is None:
+                summary=dict(frames=len(frames),iteration=iteration,score=self.locator.score,
+                             alternative=self.locator.alternative)
+            return iteration,flat,match,summary
         self.future=self.pool.submit(solve)
 
     def map_from_lidar(self):
@@ -129,7 +158,8 @@ def serve():
     metadata=json.loads((folder/'metadata.json').read_bytes())
     registration=metadata.get('registration') or metadata.get('grid') or metadata.get('info') or {}
     engine=Registration(GlobalLocator(matching_map(xyz(folder/'map.pcd'),registration),
-                                min_z=registration_min_z(registration,HEIGHT)),registration)
+                                min_z=registration_min_z(registration,HEIGHT)),registration,
+                        global_frames=10)
     map_id=folder.name
     rclpy.init();node=rclpy.create_node('as2_nav_localization')
     buffer=Buffer();_listener=TransformListener(buffer,node);broadcaster=TransformBroadcaster(node)
@@ -169,7 +199,7 @@ def serve():
         data=dict(mapId=map_id,odometry='robot_pose' if factory else 'fastlio',localized=False,pose=None,sensorPose=None,score=engine.locator.score,
                   alternative=engine.locator.alternative,alternativePose=engine.locator.alternative_pose,
                   error=engine.error,scans=engine.iteration,matched=engine.matched,
-                  relocalizationId=engine.request_id)
+                  relocalizationId=engine.request_id,globalMatch=engine.global_result,tracking='GICP')
         if engine.correction is not None:
             map_from_lidar=engine.map_from_lidar()
             sensor=map_from_lidar@engine.raw

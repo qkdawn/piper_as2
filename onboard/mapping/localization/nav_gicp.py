@@ -1,4 +1,4 @@
-"""Onboard FFT hypotheses, refined against a cached 3D small_gicp map."""
+"""GICP against a cached 3D map, seeded by global FFT or local odometry."""
 import sys
 from math import atan2, cos, sin
 from pathlib import Path
@@ -30,22 +30,19 @@ class GlobalLocator(Locator):
         return xyz[np.isfinite(xyz).all(axis=1) & (xyz[:, 2] > self.min_z)]
 
     def locate(self, scan_xyz, prior=None, *, dense=False):
-        # Keep the existing high-rate planar tracker. Only global searches
-        # need a covariance cloud, shared across all FFT hypotheses.
-        if prior is not None:
-            return super().locate(scan_xyz, prior, dense=dense)
+        # Both modes use the entire obstacle cloud for GICP. Locator's
+        # subsample is only used for FFT seeds and the planar report score.
+        self.score = self.alternative = self.alternative_pose = None
         points = self.obstacles(scan_xyz)
         if len(points) < 3:
             return None
         self.source, _ = self.gicp.preprocess_points(points)
         try:
-            return super().locate(scan_xyz, dense=dense)
+            return super().locate(scan_xyz, prior, dense=dense)
         finally:
             self.source = None
 
     def _align(self, scan, seed):
-        if self.source is None:
-            return super()._align(scan, seed)
         x, y, yaw = seed
         c, s = cos(yaw), sin(yaw)
         initial = np.array([[c, -s, 0., x], [s, c, 0., y],
