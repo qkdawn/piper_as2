@@ -1,4 +1,4 @@
-"""AS2 telemetry releases over the existing, pinned SSH alias."""
+"""AS2 telemetry releases over pinned SSH or paired local WebRTC."""
 import argparse
 import hashlib
 import json
@@ -10,12 +10,18 @@ import shlex
 import shutil
 import subprocess
 import tempfile
+import sys
 import time
 import uuid
 
 from orin_sudo import password_input
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.append(str(ROOT))
+from onboard.deployment.common import release_actions as actions
+from onboard.deployment.common.release_actions import CHECK_SCRIPTS
+
 SSH = ['ssh.exe','-T','-o','StrictHostKeyChecking=yes','-o','BatchMode=yes',
        '-o','ForwardAgent=no','-o','ConnectTimeout=6','as2-edu']
 FILES = ['deployment/common/env.sh','data/arm.py','data/paced.py','data/profile_as2.py',
@@ -109,19 +115,16 @@ done""".replace("MODE", mode)
             pass
 
 
-CHECK_SCRIPTS = """sed -i 's/\\r$//' *.sh
-for f in *.sh; do bash -n "$f"; done
-python3 -B -c 'import ast,glob; [ast.parse(open(p).read()) for p in glob.glob("*.py")]'
-nice -n 10 c++ -std=c++17 -O2 -fPIC -shared -Wl,-z,defs preview.cpp -o libpreview.so $(pkg-config --cflags --libs pcl_octree-1.10 eigen3)
-python3 -B -c 'from preview import compress, np; assert compress(np.array([[.03,.03,.03]], dtype="<f4"), .06)'"""
-
-
-def upload(paths, release):
+def validate_config(paths):
     config = ROOT / 'onboard/mapping/fastlio/fastlio.yaml'
     if config in paths:
         frozen = json.loads((ROOT / 'onboard/navigation/config/configuration.json').read_bytes())
         if hashlib.sha256(config.read_bytes()).hexdigest() != frozen['fastlio_sha256']:
             raise ValueError('FAST-LIO parameters differ from the frozen navigation release')
+
+
+def upload(paths, release):
+    validate_config(paths)
     checks = ''.join(hashlib.sha256(p.read_bytes()).hexdigest()+'  '+p.name+'\n' for p in paths)
     subprocess.run(['scp.exe','-q',*wired_bind(),'-o','BatchMode=yes','-o','StrictHostKeyChecking=yes',
                     *paths,'as2-edu:as2_platform/'+release+'/'],check=True)
@@ -133,60 +136,62 @@ def install_storage():
     files = [ROOT/"onboard/data/storage_service.py", ROOT/"onboard/data/as2-storage.service",
              ROOT/"script/data/as2_storage_remote.py", ROOT/"script/data/storage_wire.py",
              ROOT/"onboard/deployment/common/env.sh"]
+    install_paired("storage", release, files)
+
+
+def install_deployer():
+    release = "deploy-" + uuid.uuid4().hex[:12]
+    files = [ROOT/"onboard/deployment/common"/name for name in
+             ("deploy_service.py", "as2-deploy.service", "env.sh", "release_actions.py")]
+    install_paired("deploy", release, files + [ROOT/"script/data/storage_wire.py"])
+
+
+def install_paired(service, release, files):
     remote(f"""cd ~/as2_platform
 test -d recordings && test -d logs || exit 1
 mkdir -p config
 mkdir {release}
-if ! test -e config/storage.key; then
-    python3 -c 'import secrets; open("config/storage.key","xb").write(secrets.token_bytes(32))'
+if ! test -e config/{service}.key; then
+    python3 -c 'import secrets; open("config/{service}.key","xb").write(secrets.token_bytes(32))'
 fi
-chmod 600 config/storage.key""")
+chmod 600 config/{service}.key""")
     checks = upload(files, release)
     remote(f"""cd ~/as2_platform/{release}
 {checks}
-bash env.sh storage-check
+bash env.sh {service}-check
 systemctl --user show-environment >/dev/null""")
     # Use the pinned host only. Never print the pairing key or send it to the browser.
-    key = subprocess.check_output(SSH[:-1]+wired_bind()+[SSH[-1], 'cat ~/as2_platform/config/storage.key'])
+    key = subprocess.check_output(SSH[:-1]+wired_bind()+[SSH[-1], f'cat ~/as2_platform/config/{service}.key'])
     if len(key) != 32:
-        raise ValueError("Invalid storage pairing key")
-    target = Path.home()/".config/as2/storage.key"
+        raise ValueError(f"Invalid {service} pairing key")
+    target = Path.home()/f".config/as2/{service}.key"
     target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     if target.exists() and target.read_bytes() != key:
-        raise ValueError("Storage is already paired with another device")
+        raise ValueError("This computer is already paired with another device")
     if not target.exists():
         with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as tmp:
             tmp.write(key)
         Path(tmp.name).replace(target)
     remote(f"""cd ~/as2_platform
 ln -s {release} {release}.next
-mv -Tf {release}.next storage-current
-install -Dm644 storage-current/as2-storage.service "$HOME/.config/systemd/user/as2-storage.service"
+mv -Tf {release}.next {service}-current
+install -Dm644 {service}-current/as2-{service}.service "$HOME/.config/systemd/user/as2-{service}.service"
 systemctl --user daemon-reload
-systemctl --user enable as2-storage.service
-systemctl --user restart as2-storage.service
+systemctl --user enable as2-{service}.service
+systemctl --user restart as2-{service}.service
 sleep 3
-systemctl --user is-active as2-storage.service""")
+systemctl --user is-active as2-{service}.service""")
 
 
-def install_cbf_preview():
+def install_cbf_preview(wireless=False):
     release = "cbf-preview-" + uuid.uuid4().hex[:12]
     files = [ROOT/"onboard/control/cbf_preview.py", ROOT/"onboard/control/as2-cbf-preview.service",
              ROOT/"ros2_ws/src/as2_localization/as2_localization/cbf.py"]
+    if wireless:
+        return wireless_deploy("cbf", files)
     remote("cd ~/as2_platform && mkdir " + release)
     checks = upload(files, release)
-    remote(f"""cd ~/as2_platform/{release}
-{checks}
-source "$HOME/as2_platform/navigation-current/lyrical-env.sh"
-python -B -c 'import cbf_preview, sensor_msgs.msg'
-cd ..
-ln -s {release} .{release}-link
-mv -Tf .{release}-link cbf-preview-current
-install -m 644 {release}/as2-cbf-preview.service "$HOME/.config/systemd/user/as2-cbf-preview.service"
-systemctl --user daemon-reload
-systemctl --user enable as2-cbf-preview.service
-systemctl --user restart as2-cbf-preview.service
-systemctl --user is-active as2-cbf-preview.service""")
+    remote(f"cd ~/as2_platform/{release}\n{checks}\n" + actions.cbf(release))
 
 
 def install_slam():
@@ -241,23 +246,7 @@ mkdir {release}
 """)
     paths = [ROOT/'onboard'/f for f in FILES]
     checks = upload(paths, release)
-    remote(f"""
-cd ~/as2_platform
-exec 8>logs/acquire.lock
-flock -n 8
-cd {release}
-{checks}
-{CHECK_SCRIPTS}
-cd ../..
-test ! -e current || test -L current
-ln -s {release} {release}/link
-if test -L current; then
-    ln -s "$(readlink current)" {release}/old
-    mv -Tf {release}/old previous
-fi
-mv -Tf {release}/link current
-readlink current
-""")
+    remote(actions.install(release, checks))
 
 
 def stage_lio():
@@ -292,10 +281,16 @@ mv -T lio ../../ros2_ws/src/fast_lio
 """)
 
 
+def wireless_deploy(action, paths=()):
+    from script.deployment.wireless import run
+    run(action, paths)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action',choices=['prepare-slam','install-storage','install-cbf-preview','install-slam','verify-slam','inspect-sensors','install','status','rollback','record','idle','arm','arm-body','arm-paced','arm-paced-body','paced','paced-body','body','pair','imu','cloud','lio-idle','stage-lio','build-lio','logs','replay'])
+    parser.add_argument('action',choices=['install-deployer','prepare-slam','install-storage','install-cbf-preview','install-slam','verify-slam','inspect-sensors','install','status','rollback','record','idle','arm','arm-body','arm-paced','arm-paced-body','paced','paced-body','body','pair','imu','cloud','lio-idle','stage-lio','build-lio','logs','replay'])
     parser.add_argument('--via-dhcp', action='store_true', help='Prepare via the previous Orin DHCP address')
+    parser.add_argument('--wireless', action='store_true', help='Use paired local WebRTC instead of SSH')
     parser.add_argument('--bag')
     parser.add_argument('--seconds',type=int,default=30)
     a = parser.parse_args()
@@ -304,7 +299,19 @@ def main():
     cd = 'cd ~/as2_platform\n'
     if a.via_dhcp and a.action != 'prepare-slam':
         parser.error('--via-dhcp only applies to prepare-slam')
-    if a.action == 'prepare-slam':
+    if a.wireless:
+        if a.action == 'install':
+            paths = [ROOT/'onboard'/f for f in FILES]
+            validate_config(paths)
+            return wireless_deploy("install", paths)
+        if a.action == 'install-cbf-preview':
+            return install_cbf_preview(True)
+        if a.action in ('status', 'rollback'):
+            return wireless_deploy(a.action)
+        parser.error('Wireless supports install, install-cbf-preview, status and rollback')
+    if a.action == 'install-deployer':
+        install_deployer()
+    elif a.action == 'prepare-slam':
         prepare_slam(a.via_dhcp)
     elif a.action == 'install-storage':
         install_storage()
@@ -325,12 +332,7 @@ def main():
     elif a.action == 'logs':
         remote(cd+'ls -t logs/*.json | head -6 | xargs -r -n1 python3 -c \'import json,sys; print(json.load(open(sys.argv[1]))["report"])\'')
     elif a.action == 'rollback':
-        remote(cd+"""exec 8>logs/acquire.lock
-flock -n 8
-test -L previous && test -d previous || exit 1
-ln -s "$(readlink previous)" previous/restore-link
-mv -Tf previous/restore-link current
-readlink current""")
+        remote(cd+actions.ROLLBACK)
     elif a.action == 'stage-lio':
         stage_lio()
     elif a.action == 'build-lio':

@@ -1,4 +1,4 @@
-"""Package and install the web navigation bridge via the pinned AS2 SSH alias."""
+"""Package and install the web navigation bridge via pinned SSH or paired local WebRTC."""
 import argparse
 import hashlib
 import importlib.util
@@ -152,16 +152,12 @@ def deploy(folder):
     name=folder.name
     remote.remote('cd ~/as2_platform\nmkdir '+name)
     checks=remote.upload(sorted(folder.iterdir()),name)
-    remote.remote('cd ~/as2_platform/'+name+'\n'+checks+'\nchmod 755 cmu_live\nif test -f voxel_reader; then chmod 755 voxel_reader; fi\nbash verify-navigation.sh\nbash activate-navigation.sh')
+    remote.remote('cd ~/as2_platform/'+name+'\n'+checks+'\n'+remote.actions.NAV)
 
 
 def rollback():
-    connection().remote('''cd ~/as2_platform
-current=$(readlink navigation-current)
-[[ $current =~ ^nav-[0-9a-f]{16}$ && -d $current ]]
-cd "$current"
-sha256sum -c SHA256SUMS
-bash activate-navigation.sh --rollback''')
+    remote = connection()
+    remote.remote(remote.actions.NAV_ROLLBACK)
 
 
 def main():
@@ -170,6 +166,7 @@ def main():
     actions.add_argument('--prepare',action='store_true')
     actions.add_argument('--deploy',action='store_true')
     actions.add_argument('--rollback',action='store_true')
+    parser.add_argument('--wireless',action='store_true',help='Use paired local WebRTC instead of SSH')
     parser.add_argument('--inputs',help='JSON object mapping artifact names to existing source paths')
     parser.add_argument('--output',type=Path,default=ROOT/'.cache/navigation-releases')
     parser.add_argument('--release',type=Path,help='Previously prepared immutable release')
@@ -178,10 +175,16 @@ def main():
     args=parser.parse_args()
     if args.self_filter and (args.release or args.rollback):
         parser.error('--self-filter requires preparing a new release')
-    if args.rollback:return rollback()
+    if args.prepare and args.wireless:
+        parser.error('--wireless requires --deploy or --rollback')
+    if args.rollback:
+        return connection().wireless_deploy("nav-rollback") if args.wireless else rollback()
     release=verify(args.release) if args.release else prepare(args.output,args.inputs,args.self_filter)
     print(release)
-    if args.deploy:deploy(release)
+    if args.deploy:
+        if args.wireless:
+            return connection().wireless_deploy("nav", sorted(release.iterdir()))
+        deploy(release)
 
 
 if __name__=='__main__':main()

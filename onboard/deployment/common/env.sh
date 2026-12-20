@@ -16,6 +16,14 @@ ldd /opt/ros/foxy/lib/librmw_cyclonedds_cpp.so | grep -F "$HOME/cyclonedds_ws/in
 test "$(basename "$(readlink -f "$HOME/cyclonedds_ws/install/cyclonedds/lib/libddsc.so.0")")" = libddsc.so.0.10.2
 cd "$AS2_HOME"
 ulimit -c 0
+if [[ "$1" == deploy || "$1" == deploy-check ]]; then
+    cd "$release"
+    if [[ "$1" == deploy-check ]]; then
+        python3 -B -c 'import deploy_service, rclpy, std_msgs.msg; deploy_service.wire.load_key(deploy_service.Path("../config/deploy.key"))'
+        exit 0
+    fi
+    exec python3 -Bu deploy_service.py
+fi
 if [[ "$1" == storage || "$1" == storage-check ]]; then
     export ROS_LOG_DIR=/tmp/as2-storage
     if [[ "$1" == storage-check ]]; then

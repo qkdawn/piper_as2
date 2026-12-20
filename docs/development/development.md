@@ -43,6 +43,28 @@
 
 [导航打包](../../script/deployment/deploy-navigation.py)和[机载采集打包](../../script/deployment/deploy-as2.py)从各业务目录取文件，发布目录仍平铺。机载文件内相邻模块的导入按发布目录解释。部署脚本与服务入口见 [deployment](../../onboard/deployment/)，域桥服务跟随通信代码。修改源路径时同步核对打包清单，保留发布文件名。
 
+### 无线机载部署
+
+首次用网线直连已有 AS2 环境的 Orin。安装器沿用 SSH 主机密钥校验、Foxy 域 0 和 systemd 用户服务，机载 Python 需有 `cryptography`。部署密钥分别保存在电脑的 `~/.config/as2/deploy.key` 和 Orin 的 `~/as2_platform/config/deploy.key`。持有密钥能以机载用户身份部署可执行代码，不要共享或提交。存储密钥不能用于部署。
+
+```powershell
+$py = ".\.venv-webrtc\Scripts\python.exe"
+& $py script/deployment/deploy-as2.py install-deployer
+```
+
+拔线后核对项目 `.env` 的 `UNITREE_ROBOT_IP` 和 `UNITREE_AES_KEY`。脚本独立建立局域网 WebRTC 连接，地址为 `192.168.12.1` 时使用热点模式。先结束导航和采集，断开工作台连接，再按需运行以下命令。导航沿用原有输入或已校验的 `--release` 目录。
+
+```powershell
+& $py script/deployment/deploy-as2.py status --wireless
+& $py script/deployment/deploy-navigation.py --deploy --wireless --inputs .cache/standing-profile/inputs.json
+& $py script/deployment/deploy-as2.py install --wireless
+& $py script/deployment/deploy-as2.py install-cbf-preview --wireless
+```
+
+[无线部署脚本](../../script/deployment/wireless.py) 通过 `as2deploy/` 与[部署服务](../../onboard/deployment/common/deploy_service.py) 通信。服务从当前版本复制摘要相同的文件，只上传缺少或变化的文件。上传中断后可重跑，未完成的分块不跨会话保留。提交后断线时安装仍可继续，先用 `status --wireless` 对照任务编号、当前链接和日志末尾。最近任务状态保留到服务重启，完整日志在机载 `~/as2_platform/logs/deploy-<任务编号>.log`。导航用 `deploy-navigation.py --rollback --wireless` 恢复上次快照，独立采集工具用 `deploy-as2.py rollback --wireless` 恢复上一版。
+
+`install` 更新独立采集工具。系统级建图服务 `install-slam`、网络配置和部署服务自身的更新仍走有线 SSH。无线命令不会自动切换到 SSH。
+
 ### 跨模块代码去哪改
 
 - **共享算法**　[as2_localization](../../ros2_ws/src/as2_localization/as2_localization/) 保留一份源码。ROS 按包导入，[导航发布](../../script/deployment/deploy-navigation.py)按 `SHARED_FILES` 平铺配准 `lio_registration.py`、障碍提取 `recorded_obstacles.py`、雷达投影 `scan_projection.py` 和机体参数 `as2.py`。手动避障单独复用 [cbf.py](../../ros2_ws/src/as2_localization/as2_localization/cbf.py)，电脑直接导入，[机载预览](../../script/deployment/deploy-as2.py)随预览服务打包。

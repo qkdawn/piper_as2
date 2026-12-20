@@ -19,7 +19,8 @@ class StorageBusy(ValueError):
 
 
 class Wireless:
-    def __init__(self, conn, cipher):
+    def __init__(self, conn, cipher, command=wire.COMMAND, reply=wire.REPLY):
+        self.command, self.reply = command, reply
         self.conn, self.cipher = conn, cipher
         self.session, self.seq = None, 0
         self.responses = Queue()
@@ -29,7 +30,7 @@ class Wireless:
         text = message.get("data")
         if isinstance(text, dict):
             text = text.get("data")
-        packet = wire.unseal(self.cipher, wire.REPLY, text)
+        packet = wire.unseal(self.cipher, self.reply, text)
         if packet and len(packet) >= wire.HEADER.size and packet[:16] == self.ticket:
             self.responses.put(packet)
 
@@ -44,7 +45,10 @@ class Wireless:
             self.ticket = os.urandom(16)
             args = dict(op=op, offset=offset, session=self.session, seq=self.seq, **fields)
             data = self.ticket + json.dumps(args).encode()
-            self.conn.publish(USLAM_COMMAND, wire.seal(self.cipher, wire.COMMAND, data))
+            message = wire.seal(self.cipher, self.command, data)
+            if len(message) > 14000:
+                raise ValueError("uSLAM request too large")
+            self.conn.publish(USLAM_COMMAND, message)
             parts = {}
             deadline = monotonic() + timeout
             while monotonic() < deadline:
@@ -58,15 +62,15 @@ class Wireless:
                 if ticket != self.ticket:
                     continue
                 if error:
-                    raise ValueError("Storage operation rejected")
+                    raise ValueError("Operation rejected")
                 size = min(total-offset, wire.WINDOW*wire.BLOCK)
                 chunk = packet[wire.HEADER.size:]
                 if size < 0 or index >= wire.WINDOW or len(chunk) != min(wire.BLOCK, size-index*wire.BLOCK):
-                    raise ValueError("Invalid storage frame")
+                    raise ValueError("Invalid uSLAM frame")
                 parts[index] = chunk
                 if sum(map(len, parts.values())) == size:
                     return total, b"".join(parts[i] for i in sorted(parts))
-        raise TimeoutError("No storage reply")
+        raise TimeoutError("No uSLAM reply")
 
     def open(self):
         _, session = self.window("open")
