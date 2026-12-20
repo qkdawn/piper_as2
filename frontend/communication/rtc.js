@@ -19,7 +19,7 @@ function session(endpoint) {
       const stream = new MediaStream()
       const listeners = new Map(), sdk = new Set()
       const remote = options.mode === 'STA-T'
-      let timer
+      let timer, finishGathering
       function timeout(ms, stage="连接") {
         clearTimeout(timer)
         timer = setTimeout(() => close(stage+'超时，请重试'), ms)
@@ -63,6 +63,7 @@ function session(endpoint) {
         context?.close()
         for (const track of stream.getTracks()) track.stop()
         listeners.clear()
+        finishGathering?.()
         pc.close()
         ws.close()
         reject(Error(reason || '连接已断开'))
@@ -90,11 +91,37 @@ function session(endpoint) {
         stream.addTrack(track)
         triggerRef(current)
       }
+      pc.oniceconnectionstatechange = () => {
+        if (pc.iceConnectionState === 'failed') close('ICE 连接失败，请核对所选网卡和设备地址')
+      }
       ws.onerror = ws.onclose = channel.onerror = channel.onclose = fail
       async function sendOffer(fields) {
         await pc.setLocalDescription(await pc.createOffer())
         if (pc.iceGatheringState !== 'complete') await new Promise(done => {
-          pc.onicegatheringstatechange = () => { if (pc.iceGatheringState === 'complete') done() }
+          // An idle virtual adapter must not hold a usable LAN offer open.
+          let fallback
+          finishGathering = () => {
+            clearTimeout(fallback)
+            pc.onicegatheringstatechange = pc.onicecandidate = null
+            finishGathering = null
+            done()
+          }
+          pc.onicegatheringstatechange = () => {
+            if (pc.iceGatheringState === 'complete') finishGathering?.()
+          }
+          if (!remote) {
+            const check = () => {
+              const candidates = pc.localDescription?.sdp.split('\n') || []
+              const usable = candidates.some(line => {
+                const parts = line.trim().split(/\s+/)
+                return line.startsWith('a=candidate:') && parts[2]?.toLowerCase()==='udp' &&
+                  parts[1]==='1' && parts[4]===fields.source
+              })
+              if (usable && !fallback) fallback=setTimeout(finishGathering, 500)
+            }
+            pc.onicecandidate=check
+            check()
+          }
         })
         if (current.value?.close === close) {
           if(remote)timeout(22000,'WebRTC 交换会话描述')
@@ -129,7 +156,7 @@ function session(endpoint) {
             return await sendOffer({})
           }
           if (m.answer) {
-            if(remote)timeout(17000,'WebRTC 数据通道验证')
+            timeout(remote ? 17000 : 12000,'WebRTC 数据通道验证')
             return await pc.setRemoteDescription(m.answer)
           }
           if (m.response) {

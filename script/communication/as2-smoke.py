@@ -144,7 +144,8 @@ def main():
     conn = RobotConnection(ip=ip, method="LocalSTA", robot="As2", aes_key=key)
     try:
         print("Connecting", flush=True)
-        conn.connect()
+        from communication.webrtc.local_peer import connect_local
+        connect_local(conn, ip)
         print("Connected", conn.is_connected, flush=True)
         check(conn, sound)
     except Exception as exc:
