@@ -860,8 +860,8 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
           <div id="surveyInset"></div>
           <div id="surveyTools" :hidden="standalone&&!floating"></div>
           <div class="stageBadge" :hidden="!live.active&&!current.map&&!space&&!overview&&!playback.replaying"><span id="source" :data-live="!!live.active&&!session.failed&&!playback.replaying" v-text="overview&&!space?'地形预览':source"></span>
-            <small v-if="current.simBase">{{current.simBase}}</small>
-            <small v-if="current.localization">{{current.localization}}</small>
+            <small v-if="current.simBase&&!current.localization">{{current.simBase}}</small>
+            <small v-if="current.localization" :title="current.simBase">{{current.localization}}</small>
           </div>
           <div id="layerMenu" class="mapLayerMenu" :hidden="!ui.layers">
             <label v-if="mine&&current.map&&ui.heights&&!live.active&&!playback.replaying">

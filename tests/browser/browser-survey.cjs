@@ -32,7 +32,7 @@ offlineBrowser({port:process.argv[2],allow:method=>method==='GET'},async (p,base
   assert.deepEqual(actions[0],{op:'survey',id:'office',kind:'patch',radius:2.5,seconds:5})
   job={...job,phase:'ready',frames:10,points:333,score:.783,alternative:.661,observedCells:123}
   await p.reload()
-  await p.getByText('保存前请核对雷达位置和墙体是否与底图对齐。').waitFor()
+  await p.getByText('保存前核对雷达和墙体对齐情况').waitFor()
   for(const value of ['0.783','0.661','123 格'])await p.locator('#mapStats b').filter({hasText:value}).waitFor()
   await p.fill('#mapName','会议室补扫')
   await p.click('#mapSave')

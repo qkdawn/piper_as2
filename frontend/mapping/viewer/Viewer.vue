@@ -88,7 +88,7 @@ async function openMap(input) {
     local.value = {poses, lio}
     const hybrid = lio && poses.at(-1).stage === 'localize'
     topic.value = hybrid ? '移动段建图 · 停稳后逐帧匹配冻结地图 · 未验证闭环' :
-      lio ? '青色轨迹为机体估计位置 · 未验证闭环' : '青色标记为雷达位置 · 轨迹按真实比例显示'
+      lio ? '青线为机体估计轨迹 · 未验证闭环' : '青色标记为雷达位置'
     stats.value = (points.length/3).toLocaleString()+' 点 · '+(hybrid ? 'FAST-LIO + ICP' : lio ? 'FAST-LIO' : '局部 ICP')
     warning.value = ''
     state.value = 'map'

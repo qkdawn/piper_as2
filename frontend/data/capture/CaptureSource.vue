@@ -25,7 +25,7 @@ const seconds=defineModel('seconds',{type:Number,default:30})
         {{ build?'PCL ICP · 栅格与点云':'仅录制' }}
       </label>
     </template>
-    <template v-else-if="!compact"><span>SLAM 建图</span><b>{{algorithm||'等待机载上报'}}</b></template>
+    <template v-else-if="!compact&&algorithm"><span>建图</span><b>{{algorithm}}</b></template>
     <template v-if="!compact"><span>保存原始数据</span><b>{{ wired?'机载与本机':'机载保留' }}</b></template>
   </div>
 </template>

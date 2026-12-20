@@ -57,7 +57,7 @@ async function change(op,mapId,network=false){
 <template>
   <div class="library">
     <small v-if="error">{{error}}</small>
-    <p v-else-if="!rows.length">当前场景暂无已保存地图</p>
+    <p v-else-if="!rows.length">当前场景暂无地图</p>
     <section v-for="m in rows" :key="m.mapId" :class="{chosen:m.mapId===frame.mapId}">
       <div class="summary">
         <canvas :ref="el=>thumbnail(el,m.mapId)"/>

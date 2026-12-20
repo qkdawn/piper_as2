@@ -87,14 +87,18 @@ watch(()=>[show.plan,show.prediction,prediction.value,tile.value,cloud.value,fan
   cylinders:cylinders.value,
   occupied:occupied.value,inflated:inflated.value,attempts:attempts.value,fan:show.prediction?fan.value:null})
 },{immediate:true})
+const gridStats=computed(()=>{
+ if(!displayed.value)return ''
+ const {obstacles,unknown}=displayed.value
+ return '障碍 '+obstacles+' 格 · 未知 '+unknown+'%'
+})
 const status=computed(()=>{
  if(!props.state?.connected)return '未连接'
  if(!props.state?.pose)return '等待定位'
  if(!view.value)return '暂无局部数据'
  if(!grid.value)return view.value.grid?'局部图已过期':'等待局部图'
  if(!tile.value)return '读取局部图中'
- const {sampled,obstacles,unknown}=displayed.value
- return '局部图 '+((received-sampled)/1000+elapsed.value).toFixed(1)+' 秒前 · 障碍 '+obstacles+' 格 · 未知 '+unknown+'%'
+ return '局部图 '+((received-displayed.value.sampled)/1000+elapsed.value).toFixed(1)+' 秒前'
 })
 </script>
 
@@ -102,7 +106,9 @@ const status=computed(()=>{
  <div class="layers" role="group" aria-label="导航图层">
   <button v-for="([key,label,color],i) in layers" :key="key" type="button" :aria-pressed="show[key]"
     @click="show[key]=!show[key]"><i :class="{line:i<2}" :style="{background:color}"/>{{key==='prediction'&&planner?planner+' 轨迹':label}}</button>
-  <small>{{status}} · {{prediction?(planner==='SCAN'?'轨迹已更新':'预测已更新'):state?.phase==='running'?'等待局部轨迹':'等待巡检'}}</small>
+  <small v-if="state?.connected&&state.pose" :title="gridStats">
+    {{status}}<template v-if="!prediction&&state.phase==='running'"> · 等待轨迹</template>
+  </small>
  </div>
 </template>
 
@@ -114,5 +120,5 @@ const status=computed(()=>{
 button[aria-pressed=false]{opacity:.54;text-decoration:line-through}
 i{width:9px;height:9px;border-radius:2px}
 i.line{width:15px;height:3px}
-small{flex-basis:100%;font-size:11px;color:#bfd0e6;padding:1px 6px;font-variant-numeric:tabular-nums}
+small{margin-left:auto;cursor:help;font-size:11px;color:#bfd0e6;padding:1px 6px;font-variant-numeric:tabular-nums}
 </style>

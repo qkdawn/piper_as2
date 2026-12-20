@@ -93,7 +93,7 @@ run({port:process.argv[2], allow:method => method === 'GET'}, async (page, base)
   assert.ok(await page.isDisabled('.envSwitch [data-env=sim]'))
   const pad=()=>page.locator('.motionPad [data-command]').evaluateAll(rows=>rows.map(b=>b.dataset.command))
   const commands=await pad()
-  assert.deepEqual(commands,['turn-left','forward','turn-right','left','back','right','stop'])
+  assert.deepEqual(commands,['left','forward','right','turn-left','back','turn-right','stop'])
   await page.keyboard.down('w')
   await page.waitForFunction(() => trace.actions.some(([,phase]) => phase === 'start'))
   for (let i=0; i<4; i++) {

@@ -12,7 +12,7 @@ export default function NavigationExecution({state,names=[]}) {
   return h('section',{class:'routeExecution','aria-label':'执行端巡检路线'},[
     h('p',{id:'patrolProgress','data-completed':completed,role:'status'},`执行端路线 · 已完成 ${completed} / ${total} 站`),
     h('progress',{value:completed,max:total,'aria-label':'任务进度'}),
-    state.mapId?h('small',`地图 ${state.mapId} · ${frame||'未知坐标系'}`):null,
+    state.mapId?h('small',{title:`地图 ${state.mapId} · ${frame||'未知坐标系'}`},'地图 '+state.mapId.slice(0,8)):null,
     loops>1?h('small',` 第 ${loop} / ${loops} 圈`):null,
     h('ol',points.map((point,index)=>h('li',{
       key:index,'aria-current':index===active?'step':undefined

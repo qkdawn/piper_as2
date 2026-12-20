@@ -18,7 +18,7 @@ const labels={gridSize:'网格边长 (格)',beams:'每帧激光束数',resolutio
       :title="r.name" @click="$emit('select',r.id)">
       <span>{{ r.deleted?'已回收':kind(r) }}</span><b>{{ r.name }}</b><SvgIcon v-if="!r.deleted" name="next" :size="14"/>
     </button>
-    <p v-if="item.missingMap">原地图版本未找到或已回收，无法确认当前地图与任务匹配。</p>
+    <p v-if="item.missingMap">原地图缺失，无法核对任务版本</p>
     <p v-if="item.source&&!related.some(r=>r.id===item.source)">原始资源不可用 · {{ item.source }}</p>
   </div>
   <dl v-if="!linksOnly" id="detailFields">

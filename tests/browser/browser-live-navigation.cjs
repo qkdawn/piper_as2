@@ -102,7 +102,7 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
       assert.equal(requests.length,0)
       await page.locator('.viewport #fit').click()
       await page.goto(base+'/real?mapId='+mapId+'&patrolRoute=loop#patrol')
-      await page.getByText(/停留和快照动作仅保存在资料库/).waitFor()
+      await page.getByText(/真机不执行停留和快照动作/).waitFor()
       assert.equal(await page.getByLabel('巡检圈数',{exact:true}).inputValue(),'3')
       await page.getByRole('button',{name:'编辑第2站',exact:true}).click()
       await page.getByRole('button',{name:'提前访问'}).click()
@@ -132,9 +132,9 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
     await panel.getByRole('button',{name:'开始巡检',exact:true}).click()
     if(!real){
       if(!catalog){
-        await panel.getByText('暂无机载路径').waitFor()
+        await panel.locator('.telemetry .path').waitFor({state:'detached'})
         state={...state,path:[[1,1],[3,1]]}
-        await panel.getByText('机载路径 2 点').waitFor()
+        await panel.getByText('路径 2 点',{exact:true}).waitFor()
         // A responsive canvas is sized in device pixels. Detect the measured
         // path colour in the southern/northern half of the 4 m map.
         const pathPixels=()=>panel.locator('canvas[data-grid-width]').evaluate(c=>{
@@ -146,8 +146,15 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
           return count.map(n=>n>10)
         })
         assert.deepEqual(await pathPixels(),[false,true])
-        state={...state,path:[[1,3],[3,3]],pose:[2,2,0]}
-        await panel.getByText(/机载定位 2.00, 2.00/).waitFor()
+        state={...state,path:[[1,3],[3,3]],pose:[2,2,0],runtime:{phase:'ready',
+          localization:{mapId,localized:true,odometry:'robot_pose',tracking:'GICP'}}}
+        await panel.locator('.telemetry').getByText(/2.00, 2.00/).waitFor()
+        const location=panel.locator('.robotLocation')
+        await location.getByText('定位跟踪中').waitFor()
+        assert.doesNotMatch(await location.innerText(),/GICP/)
+        await location.locator('summary').click()
+        await location.getByText('地图匹配 GICP').waitFor()
+        await location.locator('summary').click()
         assert.deepEqual(await pathPixels(),[true,false])
         const cells=require('node:zlib').deflateSync(Buffer.from([3,2,1,4])).toString('base64')
         const grid={origin:[.4,.4],res:.25,w:2,h:2,yaw:0,cells,age:.1}
@@ -155,10 +162,10 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
         const cloud={age:.1,data:Buffer.from([0,0,192,10,10,200]).toString('base64')}
         const fan={age:.1,data:Buffer.from([0,255,0,2,0,0,0,0,100,0,30,0]).toString('base64')}
         state={...state,age:.1,localView:{grid,trajectory,cloud,fan}}
-        await panel.getByText(/障碍 1 格 · 未知 25% · 预测已更新/).waitFor()
+        await panel.getByTitle(/障碍 1 格 · 未知 25%/).waitFor()
         const local=panel.getByLabel('三维点云与 MPPI 候选轨迹')
         await local.waitFor()
-        await panel.getByText('2 个采样点 · 1 条候选轨迹').waitFor()
+        await panel.getByText('2 点 · 1 条候选').waitFor()
         const colors=()=>panel.locator('canvas[data-grid-width]').evaluate(c=>{
           const data=c.getContext('2d').getImageData(0,0,c.width,c.height).data
           const seen=[false,false]
@@ -178,12 +185,12 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
         await panel.getByText(/局部图已过期/).waitFor()
         assert.deepEqual(await colors(),[false,false])
         state={...state,path:[],pose:null,localView:null,age:0}
-        await panel.getByText('暂无机载位姿').waitFor()
+        await panel.locator('.telemetry .position').waitFor({state:'detached'})
         assert.deepEqual(await pathPixels(),[false,false])
-        await panel.getByText('暂无机载路径').waitFor()
+        await panel.locator('.telemetry .path').waitFor({state:'detached'})
         state={...state,pose:[0,0,0]}
       }
-      const acknowledgement=panel.getByText('指令已发送，等待机载确认',{exact:true})
+      const acknowledgement=panel.getByText('等待机载确认',{exact:true})
       await acknowledgement.waitFor()
       const diagnostics=panel.getByRole('region',{name:'速度诊断'})
       await diagnostics.getByText('当前机载版本未提供速度诊断').waitFor()
@@ -198,7 +205,7 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
       state={...state,motion:{...motion,collision:{...motion.collision,age:.1}}}
       await diagnostics.getByText(/近期停车事件 CheckBase/).waitFor()
       state={...state,motion:{nav:sample,smooth:sample,drive:motion.drive,published:sample}}
-      await diagnostics.getByText('已发布非零请求，请对照机身实测').waitFor()
+      await diagnostics.getByText('底盘请求已发布').waitFor()
       assert.doesNotMatch(await diagnostics.innerText(),/防碰撞后|防碰撞事件/)
       state={...state,age:5}
       await diagnostics.getByText('机载快照已过期').waitFor()

@@ -112,7 +112,7 @@ async function save(value){
       <template v-if="visible&&!review">
         <SceneMaps v-if="!mapping&&!recording&&section==='地图管理'" :frame="frame" :send="send" @extend="extend"/>
         <template v-else-if="!mapping&&!recording&&section==='离线建图'">
-          <small>从已保存的仿真采集记录生成地图</small>
+          <small>使用仿真录包</small>
           <a :href="records+'map/offline'" @click="emit('leave')">选择历史采集记录</a>
         </template>
         <template v-else-if="mapping||recording">
@@ -169,8 +169,8 @@ async function save(value){
           </fieldset>
           <small v-if="!slam&&!raw">请选择建图或保存原始数据</small>
           <small v-else-if="slam&&access.state.granted">请先停止并锁定控制</small>
-          <small v-else-if="slam&&method==='explore'">Explore Lite · 探索可直达的地图边界</small>
-          <small v-else-if="slam&&method==='rebuild'">开始后将沿预设路线自动行走</small>
+          <small v-else-if="slam&&method==='explore'">Explore Lite</small>
+          <small v-else-if="slam&&method==='rebuild'">将沿预设路线自动行走</small>
           <button id="capture" class="primary" :disabled="!allowed" @click="start">{{starting?'正在启动…':slam&&method==='teach'?'开始示教':'开始采集'}}</button>
         </template>
         <a v-if="!recording&&archive?.saved&&archive.frames>=3" id="rebuildRecord" :href="records+'map/offline/'+archive.id" @click="emit('leave')">从记录建图</a>

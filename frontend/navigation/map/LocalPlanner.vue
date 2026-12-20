@@ -218,7 +218,7 @@ onBeforeUnmount(()=>{
 </script>
 <template>
  <section class="local-planner" aria-label="三维局部规划">
-  <div class="local-title"><b>局部规划</b><span>{{planner||'等待规划器信息'}}</span>
+  <div class="local-title"><b>局部规划</b><span v-if="planner">{{planner}}</span>
    <button v-if="layers.cylinders" type="button" @click="sideView">侧视</button>
    <button type="button" @click="reset">视角复位</button>
   </div>
@@ -227,7 +227,7 @@ onBeforeUnmount(()=>{
    <div v-if="error||(!count&&!totals.occupied)" class="notice">{{error||(!state?.connected?'等待机载连接':!pose?'等待定位':'等待三维点云')}}</div>
    <div class="legend">低 <i/> 高 <span>■ 障碍投影</span></div>
   </div>
-  <footer>
+  <footer v-if="count||totals.occupied||scan">
    <div v-if="scan" class="scan-switches">
     <button v-if="layers.cylinders" type="button" :aria-pressed="overlays.cylinders"
      :title="'半径 '+(layers.cylinders.radius*100).toFixed(1)+' cm，球心为实际查询点'"
@@ -235,10 +235,12 @@ onBeforeUnmount(()=>{
     <button v-for="(label,key) in {occupied:'占用',inflated:'膨胀',search:'A* 搜索',trials:'候选'}" :key="key"
      type="button" :class="key" :aria-pressed="overlays[key]" @click="toggle(key)">{{label}} {{totals[key]??(key==='search'?stats.nodes:stats.candidates)}}</button>
    </div>
-   <div>{{count}} 个采样点 · <template v-if="scan">{{layers.trajectory?'B 样条轨迹':'等待 SCAN 轨迹'}}</template><template v-else-if="!planner">等待局部轨迹</template><template v-else>{{samples?samples+' 条候选轨迹':'暂无候选轨迹'}}</template></div>
+   <div v-if="count">{{count.toLocaleString()}} 点<template v-if="scan&&layers.trajectory"> · B 样条</template><template v-else-if="samples"> · {{samples}} 条候选</template></div>
+   <details><summary>图例</summary>
    <div v-if="scan&&layers.attempts?.length" class="trace-key">紫点 搜索 · 青线 绕行 {{stats.branches}} · 黄线 初始 · 绿线 候选 · 粉线 优化失败 {{stats.rejected}} · 白线 最终</div>
    <div v-else-if="samples"><em>低代价</em> → <strong>高代价</strong> · <b>碰撞</b> · 白线为最优轨迹</div>
    <div v-else>蓝虚线 全局路径 · 白线 局部轨迹 · 网格 0.5 m</div>
+   </details>
   </footer>
  </section>
 </template>
@@ -250,7 +252,10 @@ onBeforeUnmount(()=>{
 .local-title span,em{color:#66edb2;font-style:normal}
 .local-title button{pointer-events:auto;margin-left:auto;padding:4px 8px;border:1px solid #486078;border-radius:6px;color:#d5eaff;background:#152e48;cursor:pointer}
 .local-title button+button{margin-left:0}
-footer{color:#bdd4ec;line-height:1.7;font-variant-numeric:tabular-nums}
+footer details{margin-left:auto}
+footer summary{cursor:pointer}
+footer details[open],.scan-switches{flex-basis:100%}
+footer{display:flex;align-items:center;flex-wrap:wrap;padding:5px 12px;color:#bdd4ec;line-height:1.7;font-variant-numeric:tabular-nums}
 .scan-switches{display:flex;gap:5px;flex-wrap:wrap;margin-bottom:4px}
 .scan-switches button{color:#ff8096;border:1px solid currentColor;background:#112940;font:inherit;border-radius:5px;padding:1px 6px;cursor:pointer}
 .scan-switches button.inflated{color:#ffb464}

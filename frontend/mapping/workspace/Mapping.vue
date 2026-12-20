@@ -76,8 +76,8 @@ const captureLabel=computed(()=>{
   if(!own.value)return ''
   if(j.phase==='error')return retryable.value?'可重试同步，无需重新录制。':''
   if(j.stage==='capture')return j.parts?'已接收 '+j.parts+' 个分片 · '+(j.received/1048576).toFixed(1)+' MiB':'机载录制中，等待首个录包分片。'
-  if(j.stage==='sync')return j.part_count?'已校验 '+j.checked+' / '+j.part_count+' 个分片':'正在核对机载录包清单'
-  return '原始录包已校验并保存。'
+  if(j.stage==='sync')return j.part_count?'已校验 '+j.checked+' / '+j.part_count+' 个分片':'核对机载录包'
+  return '原包已校验并保存'
 })
 const data=computed(()=>viewMode.value?saved.value:own.value?ui.job:null)
 const staticView=computed(()=>!!data.value?.staticPoints&&showStatic.value&&ui.dim===3)
@@ -92,7 +92,7 @@ const originalBag=computed(()=>data.value?.dataset||(data.value?.mode==='offline
 const message=computed(()=>{
   const d=data.value
   const gap=d?.total<d?.original?'雷达时间不连续，选用最长连续段 '+d.total+' 帧。':''
-  if(other.value&&!real.value&&ui.job.mode==='onboard'&&!viewMode.value)return '机载建图任务仍在处理中，本机暂时无法启动新任务。'
+  if(other.value&&!real.value&&ui.job.mode==='onboard'&&!viewMode.value)return '机载建图中，请稍后再试'
   return ui.error||d?.message||(viewMode.value?d?.planReason:ui.mode==='offline'&&!own.value?dataset.value?.mappingReason:'')||gap
 })
 const stats=computed(()=>{
@@ -484,10 +484,10 @@ onBeforeUnmount(()=>{
           </div>
           <p class="map-pair">使用底图坐标，朝向从 +X 逆时针计算。</p>
         </template>
-        <p class="map-pair">{{ surveyKind==='patch'?'以首帧雷达位置为圆心，仅更新圈内。':'' }}只采集，不控制移动。预览后另存新版本。</p>
+        <p class="map-pair">{{ surveyKind==='patch'?'仅更新首帧雷达周围圈内区域。':'' }}仅采集，不控制移动。另存为新版。</p>
       </form>
       <p v-if="survey&&own">{{ surveyTitle(job.kind) }} · {{ saved?.name }} · 另存新版本</p>
-      <p v-if="survey&&ready">保存前请核对雷达位置和墙体是否与底图对齐。</p>
+      <p v-if="survey&&ready">保存前核对雷达和墙体对齐情况</p>
       <div id="mapSetup" v-if="!survey&&!viewMode&&(!wired||build&&!ready)">
         <div class="map-field">
           <label for="mapResolution">栅格分辨率</label>

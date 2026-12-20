@@ -216,7 +216,7 @@ watch(source,()=>{dialog.value?.close();confirmDialog.value?.close();scan()},{im
           <div>{{s.label}} · {{s.rows.length}} 组<small>{{s.hint}}</small></div>
           <span>{{size(sum(s.rows))}}</span><Icon name="arrow"/>
         </button>
-        <p v-if="!suggestions.length">暂未发现需要优先检查的录包。</p>
+        <p v-if="!suggestions.length">暂无待检查录包</p>
       </div>
     </div>
     <div ref="list" class="block library">
@@ -275,10 +275,10 @@ watch(source,()=>{dialog.value?.close();confirmDialog.value?.close();scan()},{im
       <template v-if="previewId">
         <ResourcePreview v-if="!previewFailed" :key="previewId" class="cloudPreview" base="/sensors/"
                          :item="{type:'bag',id:previewId}" interactive @error="previewFailed=true"/>
-        <small>{{previewFailed?'本机点云预览暂不可用':'本机录包点云 · 拖动旋转，滚轮缩放'}}</small>
+        <small>{{previewFailed?'本机点云预览暂不可用':'本机录包点云'}}</small>
         <p>本机地图引用　{{references||'正在查询…'}}</p>
       </template>
-      <p v-if="detail.stamp">设备记录时间　{{new Date(detail.stamp*1000).toLocaleString('zh-CN')}}<small>设备时钟可能存在偏差，时间仅供参考。</small></p>
+      <p v-if="detail.stamp">设备记录时间　{{new Date(detail.stamp*1000).toLocaleString('zh-CN')}}<small>设备时间仅供参考</small></p>
       <p v-if="detail.duration!=null">实际时长　{{detail.duration.toFixed(1)}} 秒</p>
       <p v-else-if="detail.planned">计划时长　{{detail.planned}} 秒</p>
       <p v-if="detail.topics?.length">传感器话题<small v-for="t in detail.topics" :key="t">{{t}}</small></p>

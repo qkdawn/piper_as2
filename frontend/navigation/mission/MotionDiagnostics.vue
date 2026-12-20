@@ -62,7 +62,7 @@ const summary=computed(()=>{
   if(offline.value)return '设备未连接'
   if(!motion.value)return props.state.epoch?'当前机载版本未提供速度诊断':'等待机载状态'
   if(lag.value>2)return '机载快照已过期'
-  if(!running.value)return '当前没有执行中的巡检'
+  if(!running.value)return ''
   const [published,body]=rows.value.slice(channels.value.length-2)
   for(const row of rows.value.slice(0,channels.value.length-2)){
     if(row.status)return row.label+'信号'+row.status
@@ -79,7 +79,7 @@ const summary=computed(()=>{
   if(!published.nonzero)return '底盘请求当前为零'
   if(!body)return '已记录非零底盘请求'
   if(body.status)return '机身实测信号'+body.status
-  return '已发布非零请求，请对照机身实测'
+  return '底盘请求已发布'
 })
 </script>
 
@@ -89,7 +89,7 @@ const summary=computed(()=>{
       <button v-if="state.lastMotion" type="button" @click="history=!history">{{history?'返回实时':'上次快照'}}</button>
     </header>
     <p v-if="history">冻结快照 · {{phases[motion.phase]||motion.phase}} · {{new Date(motion.completedAt).toLocaleString()}}</p>
-    <p class="summary">{{summary}}</p>
+    <p v-if="summary" class="summary">{{summary}}</p>
     <template v-if="!offline&&(motion||state.bodyVelocity)">
       <table aria-label="各层速度">
         <thead><tr><th>来源</th><th>前向</th><th>侧向</th><th>转向</th><th>距采样</th><th>非零/总</th></tr></thead>
@@ -105,17 +105,17 @@ const summary=computed(()=>{
           </tr>
         </tbody>
       </table>
-      <p>前向、侧向 m/s · 转向 rad/s · 超过 2 秒标记过期</p>
+      <p>移动 m/s · 转向 rad/s</p>
       <div v-if="motion" class="signals">
         <span>驱动</span><b>{{drive}}</b>
         <template v-if="legacy"><span>防碰撞事件</span><b>{{collision}}</b></template>
       </div>
-      <details v-if="motion">
-        <summary>话题与计数说明</summary>
+      <details>
+        <summary>采样说明</summary>
+        <p>各层独立采样，超过 2 秒标记过期。实际运动以机身实测为准。</p>
         <p v-for="row in rows" :key="row.key">{{row.label}} · {{row.topic}}</p>
         <p>开始或继续巡检时重新计数。<span v-if="legacy">防碰撞仅在状态变化时上报。</span></p>
       </details>
-      <p>各层独立采样。底盘请求只表示发布，执行情况以机身反馈为准。</p>
     </template>
   </section>
 </template>

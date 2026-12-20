@@ -8,8 +8,8 @@ defineEmits(['show'])
 const bench=inject('bench')
 const bag=computed(()=>item.type==='bag'||item.type==='sim')
 const reason=computed(()=>bag.value?item.mappingReason:item.planReason||
-  (item.hasGrid===false||item.mode==='pcd'?'缺少导航栅格，三维点云不能直接规划路径':
-    item.plannable===false?'当前地图不支持路径规划':''))
+  (item.hasGrid===false||item.mode==='pcd'?'缺少导航栅格，无法规划':
+    item.plannable===false?'地图不支持规划':''))
 function openScene(){
   bench.requestedScene=item.sceneId
   bench.requestedMapId=item.version

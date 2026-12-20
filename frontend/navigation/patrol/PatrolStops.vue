@@ -71,7 +71,7 @@ watch(()=>props.points.length,(count,prev)=>{
         <button v-if="!single||!requiredSingle" class="remove-stop" :disabled="locked" title="删除" :aria-label="'删除第'+(i+1)+'站'" @click="remove(i)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
       </li>
     </ol>
-    <div v-if="!points.length" class="hint"><slot name="empty">点击地图添加站点，按住拖动设置朝向</slot></div>
+    <div v-if="!points.length" class="hint"><slot name="empty">点击加点，拖动定向</slot></div>
     <button class="add" aria-label="添加巡检点" v-if="!single||!points.length" :disabled="locked"
             @click="add">手动输入坐标</button>
   </div>

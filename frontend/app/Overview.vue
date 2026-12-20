@@ -104,7 +104,7 @@ async function recent(signal){
       <h2>关节反馈</h2>
       <JointTable class="legs" :hidden="!joints" :angles="joints"/>
       <p v-if="!joints" class="device-hint" role="status">
-        {{ device===null?'无法读取状态，正在重试':device?.connected?'等待关节数据':'连接设备后显示关节角度' }}
+        {{ device===null?'状态读取失败，重试中':device?.connected?'等待关节数据':'未连接设备' }}
       </p>
       <RouterLink class="drive-link ws-action primary" to="/real">进入真机控制<SvgIcon name="next"/></RouterLink>
     </section>

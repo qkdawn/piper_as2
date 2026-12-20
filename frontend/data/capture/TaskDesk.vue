@@ -32,11 +32,11 @@ const phaseLabel=computed(()=>busy.value?requests[ui.pending]:disconnected.value
   device.connected&&ui.task.phase==='offline'?'采集不可用':labels[ui.task.phase]||'未连接')
 const note=computed(()=>{
   const {phase,limit,error,warning}=ui.task
-  if(disconnected.value)return '连接 AS2 后可采集'
+  if(disconnected.value)return ui.error||error||warning||''
   return ui.error||error||warning||({
     idle:'最长 '+(limit||120)+' 秒',
     ready:'移动结束后同步点云',
-    processing:ui.task.cleanup?'正在清理三维点云':'正在融合点云与 IMU',
+    processing:ui.task.cleanup?'清理点云':'',
     retry:'检查无线连接后重新同步',
   }[phase]||'')
 })
@@ -202,7 +202,7 @@ watch(()=>ui.task.preview?(ui.task.job??''):null,(job,_,cleanup)=>{
       <div class="ws-heading"><h2>{{ synced?(target?'建图完成':'采集结果'):'采集设置' }}</h2><strong id="taskPhase" role="status" v-text="phaseLabel"></strong></div>
       <CaptureSource :algorithm="task.algorithm" :locked="motionInUse||active||busy||saving" :compact="!!synced"/>
       <p v-if="note" id="taskNote" :class="{warning:ui.error||task.error||task.warning}" role="status" v-text="note"></p>
-      <p v-if="task.cleanup||synced&&task.algorithm" class="captureNote">{{[task.algorithm,task.cleanup].filter(Boolean).join(' → ')}}</p>
+      <p v-if="task.cleanup||synced&&task.algorithm" class="captureNote">{{[synced?task.algorithm:null,task.cleanup].filter(Boolean).join(' → ')}}</p>
       <progress id="taskProgress" aria-label="机载点云同步进度" :hidden="task.phase!=='syncing'" :value="task.size&&task.received?task.received/task.size:0" max="1"></progress>
       <template v-if="synced">
         <MapSave v-if="target" v-model="mapName" :saved="named" :busy="saving" @save="saveMap"/>
