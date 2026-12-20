@@ -48,6 +48,6 @@ export function sceneCloud() {
     last = frame?.seq
     history = cumulative
     if (append && previous === cells.size) return
-    return centers.subarray(0, cells.size * 3)
+    return {xyz:centers.subarray(0, cells.size * 3), offset:append ? previous * 3 : 0}
   }
 }

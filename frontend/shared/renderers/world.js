@@ -215,10 +215,10 @@ export async function world(signal,ui,host,viewport){
     const capture=ui.task==='capture'&&s.scan?.length&&(indoor||!!terrain)
     const display=ui.task!=='operate'&&ui.options.showLaser?s:{}
     const liveCloud=display.previewXYZ
-    const xyz=cloud(display,ui.options.showHistory)
-    if(xyz){
-      voxels.paint(xyz,cellSize)
-      canvas.dataset.voxels=xyz.length/3
+    const batch=cloud(display,ui.options.showHistory)
+    if(batch){
+      voxels.paint(batch.xyz,cellSize,batch.offset)
+      canvas.dataset.voxels=batch.xyz.length/3
     }
     const isolated=!!(capture||liveCloud||display.cloud)&&!ui.options.showModel
     scene.background=isolated?scanBackground:indoor?null:mineBackground

@@ -25,10 +25,13 @@ test('simulation voxels stay on the grid when new hits move the point centroid',
   const paint=sceneCloud()
   const scene={cloud:new Float32Array([-.001,.002,.003, .004,.005,.006]),lidarHeight:0}
   const expected=new Float32Array([-.5,.5,.5, .5,.5,.5].map(v=>v*cellSize))
-  assert.deepEqual(paint(scene,true),expected)
+  assert.deepEqual(paint(scene,true),{xyz:expected,offset:0})
   const scan=new Float32Array([.063,.062,.061,-.06,.05,.04])
   scene.previewXYZ={seq:1,data:Buffer.from(scan.buffer).toString('base64')}
   assert.equal(paint(scene,true),undefined) // no new cells to upload
   scene.previewXYZ={seq:2,data:Buffer.from(new Float32Array([.08,.01,.02]).buffer).toString('base64')}
-  assert.deepEqual(paint(scene,true),new Float32Array([...expected,1.5*cellSize,.5*cellSize,.5*cellSize]))
+  const xyz=new Float32Array([...expected,1.5*cellSize,.5*cellSize,.5*cellSize])
+  assert.deepEqual(paint(scene,true),{xyz,offset:expected.length})
+  assert.deepEqual(paint({...scene,run:2},true),{xyz,offset:0})
+  assert.deepEqual(paint({},false),{xyz:new Float32Array(),offset:0})
 })

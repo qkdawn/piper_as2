@@ -2,7 +2,7 @@ import test from 'node:test'
 import * as Vue from 'vue'
 import assert from 'node:assert/strict'
 import {useTeleop} from '../../frontend/control/input/useTeleop.js'
-import {useSimulationControl,useSimulationModes} from '../../frontend/simulation/session/useSimulationControl.js'
+import {simulationControlConfig,useSimulationControl,useSimulationModes} from '../../frontend/simulation/session/useSimulationControl.js'
 
 function teleop(t,config,device){
   const win=new EventTarget(),doc=new EventTarget(),tasks=[],moves=[],stops=[]
@@ -145,6 +145,17 @@ test('command speed edits stay local and cannot override active motion',async t=
   assert.equal(controls.resetSpeeds(),true)
   assert.deepEqual(controls.speeds.value,defaults)
   assert.equal(tasks.length,0)
+})
+
+test('simulation rates respect per-axis limits without changing hardware defaults',async t=>{
+  const config={motion:{defaults:[.12,.08,.25],limits:[.3,.24,.5]}}
+  assert.deepEqual(simulationControlConfig().motion.defaults,[.36,.20,.65])
+  const {controls,key,tasks,moves}=teleop(t,simulationControlConfig(config))
+  assert.deepEqual(controls.speeds.value,[.3,.20,.5])
+  key('KeyQ')
+  await tasks.shift()()
+  assert.equal(moves[0].vy,.20)
+  assert.deepEqual(config.motion.defaults,[.12,.08,.25])
 })
 
 test('W/S, Q/E and A/D use independent speed magnitudes, never Z/C or an unarmed command',async t=>{

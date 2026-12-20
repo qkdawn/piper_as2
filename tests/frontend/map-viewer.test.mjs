@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {readLocalMap as read} from '../../frontend/mapping/viewer/localMap.js'
 import {previewFrame} from '../../frontend/perception/cloud/pcd.js'
 import {gridTransform,gridTrack,drawTrack,trackOccupancy} from '../../frontend/mapping/viewer/surface.js'
+import {voxelLayer} from '../../frontend/shared/renderers/voxelLayer.js'
 import {mapLayer,trajectory} from '../../frontend/shared/renderers/scene.js'
 
 test('Orin PCL 1.10 voxel I-frame decodes independently on both sides of the origin',()=>{
@@ -63,6 +64,31 @@ test('occupied cells fill one box each at the current resolution, raw XYZ stays 
   assert.equal(points.geometry.drawRange.count,2)
   layer.paint()
   assert.ok(!points.visible&&!cells.visible)
+})
+
+test('voxel uploads include pending scans and rebuild after growth or reset',()=>{
+  let g
+  const layer=voxelLayer({add:mesh=>{g=mesh.geometry}})
+  const cells=Float32Array.from({length:27},(_,i)=>i+1)
+  const draw=(n,offset)=>{
+    layer.paint(cells.subarray(0,n),.065,offset)
+    return g.attributes.cellCenter
+  }
+  const a=draw(15,0)
+  a.onUploadCallback()
+  draw(18,15)
+  assert.deepEqual(a.updateRanges,[{start:15,count:3}])
+  draw(24,18)
+  assert.deepEqual(a.updateRanges,[{start:15,count:9}])
+  assert.deepEqual(a.array,cells.subarray(0,24))
+  const b=draw(27,24)
+  assert.notEqual(b,a)
+  assert.deepEqual(b.array.subarray(0,27),cells)
+  assert.deepEqual(b.updateRanges,[{start:0,count:27}])
+  layer.paint(new Float32Array([3,2,1]),.065)
+  assert.equal(g.instanceCount,1)
+  assert.deepEqual(b.updateRanges,[{start:0,count:3}])
+  assert.deepEqual([...b.array.subarray(0,3)],[3,2,1])
 })
 
 async function fixture() {

@@ -1,5 +1,13 @@
 import {computed, onScopeDispose, shallowReactive, shallowRef, watch} from 'vue'
 import {settled} from '../../control/input/motion.js'
+import fallbackMotion from '../../../backend/control/teleop/motion.json' with {type:'json'}
+
+// Manual simulation rates respect each server limit without changing hardware defaults.
+export function simulationControlConfig(config={}){
+  const limits=config.motion?.limits??fallbackMotion.limits
+  const defaults=[.36,.20,.65].map((v,i)=>Math.min(v,limits[i]))
+  return {motion:{limits,defaults}}
+}
 
 const autonomous=phase=>['planning','starting','running'].includes(phase)
 export const manualSurvey=s=>s.phase==='mapping'&&s.manualMapping===true

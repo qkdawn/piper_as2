@@ -53,7 +53,7 @@ export function voxelLayer(scene){
   mesh.frustumCulled=false
   mesh.visible=false
   scene.add(mesh)
-  function paint(xyz,step){
+  function paint(xyz,step,offset=0){
     mesh.visible=step>0&&!!xyz?.length
     geometry.instanceCount=mesh.visible?xyz.length/3:0
     if(!mesh.visible)return
@@ -63,11 +63,15 @@ export function voxelLayer(scene){
       const capacity=3*2**Math.ceil(Math.log2(geometry.instanceCount))
       centers=new T.InstancedBufferAttribute(new Float32Array(capacity),3)
       centers.setUsage(T.DynamicDrawUsage)
+      centers.onUpload(()=>centers.clearUpdateRanges())
       geometry.setAttribute('cellCenter',centers)
+      offset=0
     }
-    centers.array.set(xyz)
+    centers.array.set(xyz.subarray(offset),offset)
+    // Several scans can arrive before the next draw. Keep all pending components.
+    const start=Math.min(offset,centers.updateRanges[0]?.start??offset)
     centers.clearUpdateRanges()
-    centers.addUpdateRange(0,xyz.length)
+    centers.addUpdateRange(start,xyz.length-start)
     centers.needsUpdate=true
     cellSize.value=step
     heights.value.fromArray(heightRange(xyz,step))
