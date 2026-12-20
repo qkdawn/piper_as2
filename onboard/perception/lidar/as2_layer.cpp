@@ -1,4 +1,5 @@
 // Native Nav2 adapter for the current, self-filtered Unitree terrain snapshot.
+#include <algorithm>
 #include <cmath>
 #include <mutex>
 #include <nav2_costmap_2d/layer.hpp>
@@ -10,26 +11,34 @@ namespace as2 {
 using Grid = nav_msgs::msg::OccupancyGrid;
 using namespace nav2_costmap_2d;
 
-class TerrainLayer final : public Layer {
+class TerrainLayer : public Layer {
+  const bool global_;
   std::mutex mutex_;
   Grid::ConstSharedPtr latest_, active_;
   nav2::Subscription<Grid>::SharedPtr sub_;
   double x_{}, y_{}, c_{}, s_{}, tolerance_{};
 
+protected:
+  explicit TerrainLayer(bool global) : global_(global) {}
+
 public:
+  TerrainLayer() : TerrainLayer(false) {}
   void onInitialize() override {
     auto node = node_.lock();
     if (!node) throw std::runtime_error("Missing costmap node");
     enabled_ = true;
     current_ = false;
     tolerance_ = node->get_parameter("transform_tolerance").as_double();
-    sub_ = node->create_subscription<Grid>("/as2_nav/terrain",
+    sub_ = node->create_subscription<Grid>(
+      global_ ? "/as2_nav/blockers" : "/as2_nav/terrain",
       [this](Grid::ConstSharedPtr msg) {
         auto &g = msg->info;
         if (msg->header.frame_id != "base_footprint" || g.width != 128 || g.height != 128 ||
             msg->data.size() != 16384 || !(std::abs(g.resolution - .05) < 1e-6) ||
             g.origin.position.x != -3.2 || g.origin.position.y != -3.2 ||
-            g.origin.orientation.w != 1.) return;
+            g.origin.orientation.w != 1. ||
+            std::any_of(msg->data.begin(), msg->data.end(),
+                        [](int value){return value < -1 || value > 100;})) return;
         std::lock_guard<std::mutex> lock(mutex_);
         latest_ = std::move(msg);
       }, rclcpp::SensorDataQoS().keep_last(1), callback_group_);
@@ -89,8 +98,14 @@ public:
         if (u<0 || u>=128 || v<0 || v>=128) continue;
         auto cost = active_->data[v*128+u];
         if (cost == 100) master.setCost(i, j, LETHAL_OBSTACLE);
-        else if (cost == 0 && master.getCost(i, j) == NO_INFORMATION)
-          master.setCost(i, j, FREE_SPACE);
+        else if (cost >= 0) {
+          // Never open unknown static space. Values 1..99 stay below inscribed.
+          const auto old = master.getCost(i, j);
+          const auto graded = static_cast<unsigned char>(
+            std::lround(cost * (INSCRIBED_INFLATED_OBSTACLE - 1) / 99.));
+          if ((old == NO_INFORMATION && !global_) || (old != NO_INFORMATION && graded > old))
+            master.setCost(i, j, graded);
+        }
       }
     }
     // A rotated 5 cm obstacle can fall between global master cell centers.
@@ -104,5 +119,11 @@ public:
     }
   }
 };
+
+class BlockageLayer final : public TerrainLayer {
+public:
+  BlockageLayer() : TerrainLayer(true) {}
+};
 }
+PLUGINLIB_EXPORT_CLASS(as2::BlockageLayer, nav2_costmap_2d::Layer)
 PLUGINLIB_EXPORT_CLASS(as2::TerrainLayer, nav2_costmap_2d::Layer)

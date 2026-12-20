@@ -151,6 +151,7 @@ def serve():
     tf = TransformBroadcaster(node)
     if native:
         grid_pub = node.create_publisher(OccupancyGrid, '/as2_nav/terrain', 1)
+        blockers_pub = node.create_publisher(OccupancyGrid, '/as2_nav/blockers', 1)
     else:
         hits = node.create_publisher(PointCloud2, '/measured_hits', 5)
         floor = node.create_publisher(PointCloud2, '/measured_ground', 5)
@@ -284,7 +285,7 @@ def serve():
             future, ns, span, resolution = map_work
             if not future.done():
                 return
-            grid, map_stats = future.result()
+            grid, blockers, map_stats = future.result()
             map_work = None
             msg = OccupancyGrid()
             msg.header = Header(stamp=Time(nanoseconds=ns+clock_offset).to_msg(), frame_id='base_footprint')
@@ -294,6 +295,8 @@ def serve():
             msg.info.origin.orientation.w = 1.
             msg.data = grid.ravel().tolist()
             grid_pub.publish(msg)
+            msg.data = blockers.ravel().tolist()
+            blockers_pub.publish(msg)
             terrain.frames += 1
             map_stats.update(sourceStamp=ns, jointSpanMs=span)
             map_error = ''
@@ -319,7 +322,7 @@ def serve():
             terrain.latest.popleft()
             attitudes.popleft()
             future = pool.submit(project, surface, layers, level_rotation(raw),
-                                 mount, joint_filter.model, q, resolution=resolution)
+                                 mount, joint_filter.model, q, resolution=resolution, split_layers=True)
             map_work = future, ns, span, resolution
             return
 

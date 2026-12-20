@@ -1,4 +1,4 @@
-"""AS2 5 cm body voxels -> leveled, ternary Nav2 terrain snapshot."""
+"""AS2 height-led local traversability and independently confirmed global blockages."""
 from collections import deque
 import subprocess
 from threading import Thread
@@ -13,9 +13,9 @@ def level_rotation(pose):
     return np.array([[c, s, 0], [-s, c, 0], [0, 0, 1]]) @ r
 
 
-def clearance(model, frames, base):
-    """Highest point of the articulated URDF and the calibrated mesh bounds."""
-    top = -np.inf
+def envelope(model, frames, base):
+    """Vertical extent of the articulated model and underside of the rigid body."""
+    top, belly = -np.inf, np.inf
     for link, offset, kind, size in model.shapes:
         t = base @ frames[link] @ offset
         z = t[2, :3]
@@ -26,14 +26,19 @@ def clearance(model, frames, base):
         else:
             radius = np.hypot(*z[:2])*size[0] + abs(z[2])*size[1]
         top = max(top, t[2, 3] + radius)
+        if link == "base_link":
+            belly = min(belly, t[2, 3] - radius)
     for name, (grid, start) in model.grids.items():
         t = base @ frames[name]
         center = start + (np.array(grid.shape)-1)*model.pitch/2
         radius = np.abs(t[2, :3]) @ (np.array(grid.shape)*model.pitch/2)
-        top = max(top, t[2, 3] + t[2, :3] @ center + radius)
+        middle = t[2, 3] + t[2, :3] @ center
+        top = max(top, middle + radius)
+        if name == "base_link":
+            belly = min(belly, middle - radius)
     if not np.isfinite(top):
         raise ValueError('Missing articulated geometry')
-    return top
+    return top, belly
 
 
 def self_voxels(local, rotation, model, frames, half):
@@ -90,12 +95,66 @@ def verify_volume(surface, layers, volume, origin, raw, mount, model, q):
     return grid, stats
 
 
-def project(surface, bits, tilt, mount, model, joints, voxels=None, *, resolution=.05):
+def surface_cost(height, resolution):
+    """Steepest measured uphill grade, as a fraction of a right angle.
+
+    Charge the higher surface, not its flat neighbour. Missing heights
+    never participate in a difference. No fabricated ground in blind spots.
+    """
+    rise = np.zeros_like(height)
+    for axis in (0, 1):
+        a, b = [slice(None)]*2, [slice(None)]*2
+        a[axis], b[axis] = slice(None, -1), slice(1, None)
+        a, b = tuple(a), tuple(b)
+        delta = height[b] - height[a]
+        np.fmax(rise[b], delta, out=rise[b])
+        np.fmax(rise[a], -delta, out=rise[a])
+    return np.rint(99 * np.arctan2(rise, resolution) / (np.pi/2)).astype(np.int8)
+
+
+def blockage_grid(valid, u, v, hit, supported, height, depth, half, x, y, z, pitch, belly):
+    """Only promote solid, height-confirmed vertical faces to global obstacles.
+
+    A disjoint voxel or a partial column remains lethal locally. Never mark
+    global free space from terrain, even where the height map is clear.
+    """
+    shape = height.shape
+    ceiling = height[y, x]
+    floor = np.full(shape, -1, np.int32)
+    np.maximum.at(floor, (y[supported], x[supported]), z[supported])
+    in_column = valid & (z > floor[y, x]) & (floor[y, x] >= 0)
+    # Each occupied bit appears exactly once. A run has no holes iff its
+    # occupied count equals the distance in layers from the floor.
+    count = np.zeros(shape, np.int32)
+    np.add.at(count, (y[in_column], x[in_column]), 1)
+    peak = np.full(shape, -1, np.int32)
+    np.maximum.at(peak, (y[in_column], x[in_column]), z[in_column])
+    solid = (peak - floor == count) & (floor >= 0)
+    confirmed = in_column & hit & solid[y, x] & (np.abs(ceiling-depth) <= half + pitch/2)
+    out = np.full(shape, -1, np.int8)
+    # Global routing: a continuous face reaching the rigid torso blocks the
+    # route. Shorter solid steps carry graded cost, never clearance permission.
+    # The local full footprint still treats BOTH as lethal.
+    upper = depth[confirmed] + half
+    penalty = np.full(len(upper), 100, np.int8)
+    if belly > 0:
+        low = upper < belly
+        penalty[low] = np.ceil(99 * upper[low] / belly).astype(np.int8)
+    np.maximum.at(out, (v[confirmed], u[confirmed]), penalty)
+    return out
+
+
+def project(surface, bits, tilt, mount, model, joints, voxels=None, *, resolution=.05,
+            split_layers=False):
+    if split_layers and voxels is not None:
+        raise ValueError('Full volume is verification-only')
     frames = model.poses(joints)
     sensor = mount.copy()
     sensor[:3, :3] = tilt @ mount[:3, :3]
     base = sensor @ np.linalg.inv(model.mount)
-    top = clearance(model, frames, base)
+    top, belly = envelope(model, frames, base)
+    if split_layers and not np.isfinite(belly):
+        raise ValueError('Missing base_link geometry')
     index = np.flatnonzero(bits)
     x, y, z = index & 127, (index >> 7) & 127, index >> 14
     # This JT128 profile is centered on the body origin in all three axes.
@@ -155,14 +214,30 @@ def project(surface, bits, tilt, mount, model, joints, voxels=None, *, resolutio
     clear = ground & measured & (np.abs(depth - h[y, x]) <= half + cell_half)
     u, v = np.floor(xyz[:, :2].T/resolution + center[0]).astype(int)
     valid = ~own & (u >= 0) & (u < 128) & (v >= 0) & (v < 128)
-    grid = np.full((128, 128), -1, np.int8)
-    for select, value in ((clear, 0), (uncertain, -1), (hit, 100)):
+    # HeightMap is the source of graded terrain. A voxel must witness the
+    # surface before assigning traversable cost. Unsupported volumes, gaps
+    # and overhangs are not converted to free space by a low height reading.
+    grid = np.full(surface.shape, -1, np.int8)
+    witnessed = valid & clear
+    surface_z = np.full(surface.shape, np.nan)
+    surface_z[y[witnessed], x[witnessed]] = h[y[witnessed], x[witnessed]]
+    costs = surface_cost(surface_z, resolution)
+    np.maximum.at(grid, (v[witnessed], u[witnessed]), costs[y[witnessed], x[witnessed]])
+    for select, value in ((uncertain, -1), (hit, 100)):
         keep = valid & select
         grid[v[keep], u[keep]] = value
-    return grid, dict(selfVoxels=int(own.sum()), clearance=float(top),
-                      ambiguousVoxels=int((valid & uncertain).sum()),
-                      validHeights=int(np.isfinite(surface).sum()), collision=int(bits.sum()),
-                      lethal=int((grid == 100).sum()), free=int((grid == 0).sum()))
+    stats = dict(selfVoxels=int(own.sum()), clearance=float(top),
+                 graded=int(((grid > 0) & (grid < 100)).sum()),
+                 ambiguousVoxels=int((valid & uncertain).sum()),
+                 validHeights=int(np.isfinite(surface).sum()), collision=int(bits.sum()),
+                 lethal=int((grid == 100).sum()), free=int((grid == 0).sum()))
+    if split_layers:
+        blockers = blockage_grid(valid, u, v, hit, valid & ground, h,
+                                 depth, half, x, y, z, resolution, belly)
+        stats.update(globalBlockers=int((blockers == 100).sum()), belly=float(belly),
+                     globalGraded=int(((blockers > 0) & (blockers < 100)).sum()))
+        return grid, blockers, stats
+    return grid, stats
 
 
 class Maps:
@@ -223,9 +298,12 @@ def configure_layer(config):
         (root/'lib/libas2_layer.so').symlink_to(Path(__file__).with_name('libas2_layer.so').resolve())
         (root/'package.xml').write_text('<package><name>as2_terrain</name></package>')
         (root/'layer.xml').write_text('<library path="as2_layer"><class type="as2::TerrainLayer" '
+                                      'base_class_type="nav2_costmap_2d::Layer"/>'
+                                      '<class type="as2::BlockageLayer" '
                                       'base_class_type="nav2_costmap_2d::Layer"/></library>')
         os.environ['AMENT_PREFIX_PATH'] = tmp.name + os.pathsep + os.environ['AMENT_PREFIX_PATH']
         _plugin = tmp
     for name in ('local_costmap', 'global_costmap'):
         params = config[name][name]['ros__parameters']
-        params['obstacle_layer'] = {'plugin': 'as2::TerrainLayer'}
+        plugin = 'as2::BlockageLayer' if name == 'global_costmap' else 'as2::TerrainLayer'
+        params['obstacle_layer'] = {'plugin': plugin}
