@@ -42,6 +42,8 @@ const title = computed(() => ['diagnostics','overview','physics','controls-page'
   ? titles[page.value] : titles[active.value])
 useTitle(computed(() => title.value+' · Unitree AS2'))
 const device = useDevice()
+const retryPage = ref('')
+watch(()=>route.fullPath,()=>{retryPage.value=''})
 const controlHeader = shallowRef(null)
 provide('controlHeader',controlHeader)
 const top = ref()
@@ -148,7 +150,20 @@ useEventListener(document, 'click', event => {
       }
       settingsReturn=route.fullPath
     }
-    router.push(link.pathname+link.search+link.hash)
+    const destination=link.href
+    const source=route.fullPath
+    retryPage.value=''
+    router.push(link.pathname+link.search+link.hash).catch(error=>{
+      if(!/dynamically imported module|importing a module script|preload CSS|module script failed/i.test(error.message)){
+        console.error(error)
+        return
+      }
+      if(source!==route.fullPath)return
+      // An old tab can reference a lazy chunk removed by the next build.
+      // Direct navigation uses the new entry document without retrying the router.
+      if(page.value==='driving'&&!device.connected&&!device.panel.pending&&!settings.value)location.assign(destination)
+      else retryPage.value=destination
+    })
   }
 })
 </script>
@@ -193,6 +208,11 @@ useEventListener(document, 'click', event => {
       </RouterView>
     </main>
   </div>
+  <div v-if="retryPage" role="alert" class="route-retry">
+    页面资源加载失败，请先保存编辑内容。重新加载会断开当前连接。
+    <a :href="retryPage" @click.stop>重新加载目标页</a>
+    <button type="button" @click="retryPage=''">关闭</button>
+  </div>
   <dialog ref="modal" class="ws-modal" :class="settings?'preferences-modal':'sample-dialog'"
           :aria-label="settings?'系统设置':'点云示例'" @cancel="saving&&$event.preventDefault()" @close="close">
     <DialogHeading :title="settings?'系统设置':'点云示例'" :busy="saving"
@@ -205,4 +225,7 @@ useEventListener(document, 'click', event => {
 <style>
 #pageActions, #simActions, #navigationSource, #physicsActions { display:contents }
 .platform .preferences-modal { width:480px }
+.route-retry { position:fixed;bottom:16px;left:50%;transform:translateX(-50%);z-index:1000;
+  background:#10243e;color:white;padding:12px 16px;border-radius:8px;font-size:14px;width:max-content;max-width:90vw }
+.route-retry a { color:#92d8ff;margin:0 12px }
 </style>
