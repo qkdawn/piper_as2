@@ -7,11 +7,16 @@ precision without changing the required scan-relative timing.
 
 
 class SensorClock:
-    def __init__(self): self.offset = None
+    def __init__(self):
+        self.offset = None
+
+    def translate_ns(self, stamp, now_ns):
+        if self.offset is None:
+            self.offset = now_ns - stamp
+        return stamp + self.offset
+
     def translate(self, sec, nanosec, now_ns):
-        stamp = sec*1_000_000_000+nanosec
-        if self.offset is None:self.offset=now_ns-stamp
-        return divmod(stamp+self.offset,1_000_000_000)
+        return divmod(self.translate_ns(sec*10**9 + nanosec, now_ns), 10**9)
 
 
 def serve():

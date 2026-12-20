@@ -113,8 +113,8 @@ def serve():
         pair()
 
     def cloud(msg):
-        # Joint feedback and the navigation TF clock use Orin wall time.
-        # Pair in factory time; never stamp a delayed result at publication.
+        # Keep both clocks. Factory navigation uses the source stamp for TF
+        # and joints, while the legacy FAST-LIO bridge uses receipt time.
         scans.append((timestamp(msg), time.time_ns(), msg))
         pair()
 

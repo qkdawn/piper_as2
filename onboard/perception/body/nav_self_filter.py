@@ -1,6 +1,7 @@
 """AS2 URDF collision containment in the deskewed JT128 frame. No shadow removal."""
 from collections import deque
 import ctypes
+from itertools import islice
 import math
 import socket
 import struct
@@ -136,8 +137,8 @@ class Model:
 
 
 def interpolate(samples, stamp):
-    # LowState has no ROS header. Bracket the cloud end with local receipt times.
-    for (left, a), (right, b) in zip(samples, list(samples)[1:]):
+    # Compare in one domain: factory source time or legacy local time.
+    for (right, b), (left, a) in zip(reversed(samples), islice(reversed(samples), 1, None)):
         if left <= stamp <= right and 0 < right - left <= 80_000_000:
             return a + (b-a)*((stamp-left)/(right-left)), (right-left)/1e6
     return None, None
@@ -169,6 +170,8 @@ class JointHistory:
 class JointFilter(JointHistory):
     def __init__(self, directory, mount):
         super().__init__(Model(directory / 'as2.urdf', mount))
+        # Full-rate LowState needs more than 32 samples during deskew and CMU.
+        self.samples = deque(maxlen=1024)
         if (directory / 'libas2_contains.so').exists():
             self.model.load_native(directory / 'libas2_contains.so')
         self.sock, peer = socket.socketpair(type=socket.SOCK_DGRAM)
@@ -177,7 +180,7 @@ class JointFilter(JointHistory):
             self.reader = subprocess.Popen(['/bin/bash', str(directory / 'navigation_frontend.sh'),
                                             'joints', str(peer.fileno())], pass_fds=(peer.fileno(),))
 
-    def filter(self, points, stamp):
+    def drain(self):
         while True:
             try:
                 raw = self.sock.recv(128)
@@ -185,6 +188,9 @@ class JointFilter(JointHistory):
                 break
             ns, *values = struct.unpack('<Q12f', raw)
             self.add(ns, values)
+
+    def filter(self, points, stamp):
+        self.drain()
         if self.reader.poll() is not None:
             return points, dict(active=False, removed=0, reason='reader_exited')
         return super().filter(points, stamp)

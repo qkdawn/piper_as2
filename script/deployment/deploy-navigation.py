@@ -65,6 +65,8 @@ def sources(inputs=None, self_filter=None):
         mount, urdf = map(Path, self_filter)
         # A standing profile can pin an older launcher and perception node.
         for path in ('perception/lidar/nav_perception.py', 'deployment/navigation/navigation_frontend.sh',
+                     'mapping/localization/nav_factory.py', 'perception/lidar/nav_clock.py',
+                     'perception/lidar/nav_deskew.py',
                      'perception/body/nav_self_filter.py', 'perception/body/nav_joints.py'):
             files[Path(path).name] = ONBOARD / path
         files['base_link_from_jt128.json'] = mount

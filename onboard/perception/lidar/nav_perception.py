@@ -145,6 +145,17 @@ def serve():
 
     from nav_deskew import factory_mode
     factory = factory_mode()
+    clock_offset = None if factory else 0
+    if factory:
+        from std_msgs.msg import Int64
+        from rclpy.qos import QoSProfile, DurabilityPolicy
+
+        def set_offset(msg):
+            nonlocal clock_offset
+            clock_offset = msg.data
+
+        node.create_subscription(Int64, '/as2_nav/factory_offset_ns', set_offset,
+                                 QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
     parent = 'lidar_odom' if factory else 'camera_init'
     odom_topic = '/as2_nav/deskew_pose' if factory else '/Odometry'
     cloud_topic = '/as2_nav/deskew_body' if factory else '/cloud_registered_body'
@@ -235,7 +246,9 @@ def serve():
         pending = pool.submit(lambda: (stamp, pose, points, terrain.compute(points, pose)))
 
     def update():
-        nonlocal pending, error, joint_status
+        nonlocal pending, error, joint_status, factory_stamp
+        if joint_filter is not None:
+            joint_filter.drain()
         if pending is not None and pending.done():
             future, pending = pending, None
             try:
@@ -261,6 +274,9 @@ def serve():
         # using a different timestamp or block the executor that receives TF.
         while scans:
             stamp, points = scans[0]
+            if clock_offset is None:
+                error = 'Waiting for factory clock offset'
+                break
             if not buffer.can_transform('base_footprint', 'body', Time.from_msg(stamp)):
                 if not buffer.can_transform('base_footprint', 'body', Time.from_msg(scans[-1][0])):
                     if len(scans) == scans.maxlen:
@@ -272,9 +288,12 @@ def serve():
             try:
                 calibrated = lookup('base_footprint', Time.from_msg(stamp))
                 filtered = filter_echoes(points, echo_mask)
+                scan_ns = stamp.sec*10**9 + stamp.nanosec
+                if factory:
+                    factory_stamp = scan_ns - clock_offset
                 if joint_filter is not None:
-                    filtered, joint_status = joint_filter.filter(filtered, stamp.sec*10**9 + stamp.nanosec)
-                    joint_status['stamp'] = stamp.sec*10**9 + stamp.nanosec
+                    filtered, joint_status = joint_filter.filter(filtered, scan_ns - clock_offset)
+                    joint_status['stamp'] = scan_ns
                 values = navigation_scan(filtered, calibrated)
                 msg = LaserScan()
                 msg.header = Header(stamp=stamp, frame_id='base_footprint')

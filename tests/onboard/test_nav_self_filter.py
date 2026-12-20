@@ -8,6 +8,7 @@ import unittest
 import numpy as np
 
 from onboard.perception.body.nav_self_filter import JointHistory, Model
+from onboard.perception.lidar.nav_clock import SensorClock
 
 ROOT = Path(__file__).resolve().parents[2]
 URDF = ROOT/'.cache/sensors/as2_model/as2.urdf'
@@ -46,6 +47,21 @@ class JointTests(unittest.TestCase):
             result, status = h.filter(self.points, stamp)
             self.assertIs(result, self.points)
             self.assertFalse(status['active'])
+
+    def test_factory_cloud_and_joints_ignore_different_transport_delays(self):
+        clock = SensorClock()
+        source = 1_797_756_468_400_000_000
+        local = 1_759_139_711_111_000_000
+        first = clock.translate_ns(source, local)
+        # A delayed cloud arrives after a newer pose. Both stay in source order.
+        pose = clock.translate_ns(source + 40_000_000, local + 43_000_000)
+        cloud = clock.translate_ns(source + 20_000_000, local + 71_000_000)
+        self.assertEqual((cloud-first, pose-cloud), (20_000_000, 20_000_000))
+        for ms, angle in [(19, -.05), (21, .05), (70, 1.), (72, 1.)]:
+            self.history.add(source + ms*10**6, np.full(12, angle))
+        result, status = self.history.filter(self.points, cloud - clock.offset)
+        self.assertEqual(status, dict(active=True, removed=1, span_ms=2.))
+        np.testing.assert_array_equal(result, self.points[1:])
 
     def test_release_rejects_partial_filter(self):
         deploy = runpy.run_path(str(ROOT/'script/deployment/deploy-navigation.py'))
