@@ -94,10 +94,14 @@ function save(key, checked) {
 }
 const foldTitle = computed(() => layout.folded ? '展开导航' : '收起导航')
 const focusTitle = computed(() => layout.immersive ? '退出沉浸模式' : '沉浸模式')
-watch([compact, () => route.name, () => page.value==='patrol'], () => {
-  layout.folded = compact.value || page.value==='patrol' || (page.value !== 'driving' && preference('fold'))
-  layout.immersive = false
+// Carry the operator's rail choice across tools. Only a breakpoint change
+// switches between the desktop rail and the narrow overlay.
+watch(compact, narrow => {
+  layout.folded = narrow || defaultFold.value
 }, {immediate:true})
+watch([compact, () => route.name, () => page.value==='patrol'], () => {
+  layout.immersive = false
+})
 watchEffect(cleanup => {
   const classes = ['platform']
   if (route.name === 'data') {
@@ -140,7 +144,7 @@ useEventListener(document, 'click', event => {
     event.preventDefault()
     sample.value = true
     modal.value.showModal()
-  } else if (!(link.hash && link.pathname === '/real') && router.getRoutes().some(r => r.path === link.pathname)) {
+  } else if ((link.pathname !== '/real' || !link.hash || link.hash === '#patrol') && router.getRoutes().some(r => r.path === link.pathname)) {
     event.preventDefault()
     if (link.classList.contains('preferences')) {
       // Keep the read-only viewer mounted. Motion pages still release control on departure.

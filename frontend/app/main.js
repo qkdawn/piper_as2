@@ -48,6 +48,12 @@ async function start() {
         return {name:'data', query:{replay:'latest',env:'sim'}, hash:'#map', replace:true}
       }
     })
+    // Resolve the patrol view before replacing the previous workspace content.
+    router.beforeResolve(async to => {
+      if (to.name === 'driving' && to.hash === '#patrol') {
+        await import('../navigation/mission/LiveNavigation.vue')
+      }
+    })
     app.use(router)
     await router.isReady()
   }
