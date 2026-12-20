@@ -37,6 +37,8 @@ def size(path):
 
 def map_origin(info, resources):
     source = info.get("source")
+    if info["mode"] == "survey":
+        return "real", "机载原厂去畸变点云 · RTAB-Map"
     if info["mode"] == "onboard":
         return "real", "机载录制建图"
     if info["mode"] == "offline" and isinstance(source, str):

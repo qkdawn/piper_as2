@@ -12,7 +12,7 @@ import numpy as np
 from mapping.grid import grid_io
 
 PCD = re.compile(r"pcd-[0-9a-f]{64}")
-FILES = ("map.pgm", "map.yaml", "grid.json", "map.ply", "map.pcd", "info.json", "poses.json", "registration.json")
+FILES = ("map.pgm", "map.yaml", "grid.json", "map.ply", "map.pcd", "info.json", "poses.json", "registration.json", "memory.db")
 
 
 def encode_cloud(fields, fmt):
@@ -46,7 +46,7 @@ def cloud_file(folder):
 
 
 def map_files(folder):
-    names = [name for name in ("grid.json", "info.json", "poses.json", "registration.json") if (folder/name).is_file()]
+    names = [name for name in ("grid.json", "info.json", "poses.json", "registration.json", "memory.db") if (folder/name).is_file()]
     if any(p.suffix.lower() in (".yaml", ".yml") for p in folder.iterdir()):
         names.extend(p.name for p in grid_io.grid_sources(folder))
     cloud = cloud_file(folder)

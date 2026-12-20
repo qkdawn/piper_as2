@@ -22,6 +22,7 @@ from data.library.bags import manifest, transfer_receipt
 from data.quality.bag_quality import recording_timing
 from mapping.registration.local_map import (FILES, PCD, catalog_map, cloud_file, encode_cloud, encode_map, map_files,
                         open_map, read_cloud, standalone_clouds)
+from mapping.registration.survey import SurveyBuilder, available
 from mapping.registration.builder import Builder, bag_scans
 from mapping.registration.lio_projection import FastLioBuilder, linked_cloud
 from mapping.grid.scan_map import BEAMS, ScanMap, scan_frames
@@ -140,7 +141,10 @@ class Maps:
         for path, info in entries:
             if info.get("pcd") and (alias := names.get(info["id"], (None,))[0]):
                 info.update(name=alias, named=True)
-            _, cloud, reason = catalog_map(path, info, strict=False)
+            grid, cloud, reason = catalog_map(path, info, strict=False)
+            info.pop("surveyAvailable", None)
+            if available(path, info, grid, cloud):
+                info["surveyAvailable"] = True
             items.append(dict(info, plannable=not reason, planReason=reason, hasCloud=bool(cloud)))
         for _, stat, alias, item in standalone_clouds(self.folder, names):
             created = datetime.fromtimestamp(stat.st_mtime, timezone.utc)
@@ -209,18 +213,20 @@ class Maps:
         params = dict(resolution=builder.resolution, gridSize=builder.size)
         if simulated:
             params["beams"] = BEAMS
-        algorithm = ("二维激光射线投票" if simulated else "FAST-LIO2" if isinstance(builder, FastLioBuilder)
+        algorithm = ("原厂点云 + RTAB-Map" if mode == "survey" else "二维激光射线投票" if simulated
+                     else "FAST-LIO2" if isinstance(builder, FastLioBuilder)
                      else "PCL ICP · 局部栅格融合")
         self.state = dict(id=uuid4().hex, mode=mode, source=source, resolution=builder.resolution,
                           algorithm=algorithm, params=params,
                           started_at=datetime.now(timezone.utc).isoformat(),
                           phase="running", frames=0, points=0, message="", **extra)
         self.stop.clear()
-        self.thread = threading.Thread(target=self._run, daemon=mode!="onboard", name="as2-local-map")
+        self.thread = threading.Thread(target=self._survey if mode == "survey" else self._run,
+                                       daemon=mode!="onboard", name="as2-local-map")
         try:
             self.thread.start()
         except Exception:
-            if extra.get("stage") == "capture":
+            if mode == "survey" or extra.get("stage") == "capture":
                 self.center.release_onboard()
             self.state = dict(phase="idle")
             self.thread = None
@@ -255,7 +261,17 @@ class Maps:
             return self.save_capture(data)
         with self.lock:
             state = self.state
-            if op == "start":
+            if op == "survey":
+                if state["phase"] in ("running", "stopping", "ready"):
+                    raise ValueError("请先结束当前任务并保存或放弃预览")
+                folder = self.directory(data.get("id"))
+                parent = next((m for m in self.catalog() if m["id"] == folder.name), None)
+                if not parent or not parent.get("surveyAvailable"):
+                    raise ValueError("请选择带地面参考和点云的真机地图")
+                builder = SurveyBuilder(folder, parent, data)
+                self.center.reserve_onboard()
+                self._start(builder, "survey", parent["id"], **builder.options)
+            elif op == "start":
                 if state["phase"] in ("running","stopping","ready"):
                     raise ValueError("请先结束当前任务并保存或放弃预览")
                 mode, resolution = data.get("mode"), data.get("resolution")
@@ -309,6 +325,10 @@ class Maps:
             elif op == "save" and state["phase"] == "ready":
                 name = map_name(data)
                 parent = data.get("parent")
+                if state["mode"] == "survey":
+                    if parent != state["parent"]:
+                        raise ValueError("续建结果只能另存为原地图的新版本")
+                    self.builder.check_parent()
                 version = {}
                 if parent:
                     previous = next((m for m in self.catalog() if m["id"] == parent and parent != "walk"), None)
@@ -333,6 +353,8 @@ class Maps:
                     stage.mkdir()
                     write_map(stage, info, self.preview, self.builder.xyz, self.builder.poses,
                               getattr(self.builder, "registration", None))
+                    if state["mode"] == "survey":
+                        (stage/"memory.db").write_bytes(self.builder.memory)
                     stage.rename(folder/state["id"])
                 self.state = info
                 self._record("saved")
@@ -363,6 +385,25 @@ class Maps:
             self.state.update(frames=len(builder.poses), points=len(builder.xyz),
                               free=grid["cells"]["free"], occupied=grid["cells"]["occupied"],
                               rmse=builder.error)
+
+    def _survey(self):
+        try:
+            self.builder.run(self.stop)
+            with self.lock:
+                if self.stop.is_set():
+                    raise ValueError("已放弃本次采集")
+                self._publish()
+                self.state.update(phase="ready", finished_at=datetime.now(timezone.utc).isoformat(),
+                                  **self.builder.stats)
+        except Exception as exc:
+            if not isinstance(exc, ValueError):
+                logging.exception("AS2 survey")
+            with self.lock:
+                self.state.update(phase="error", finished_at=datetime.now(timezone.utc).isoformat(),
+                                  message=str(exc)[:120] if isinstance(exc, ValueError) else "原厂点云续建失败")
+                self._record("cancelled" if self.stop.is_set() else "error")
+        finally:
+            self.center.release_onboard()
 
     def _run(self):
         problem = ""

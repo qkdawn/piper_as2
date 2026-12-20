@@ -29,6 +29,7 @@ def browser_tests():
         run("node", "tests/browser/browser-simulation-navigation.cjs", port)
         run("node", "tests/browser/browser-navigation-environments.cjs", port)
         run("node", "tests/browser/browser-data-management.cjs", port)
+        run("node", "tests/browser/browser-survey.cjs", port)
         run("node", "tests/browser/browser-replay.cjs", port, "/sensors")
 
 
@@ -48,7 +49,7 @@ def verify():
     for suite in ("backend", "onboard"):
         python("webrtc", "-m", "unittest", "discover", "-s", f"tests/{suite}")
     python("dds310", "-m", "unittest", "tests.backend.test_as2_sensors", "tests.backend.test_sensor_mapping",
-           "tests.backend.test_resource_library", "tests.backend.test_walk")
+           "tests.backend.test_survey_merge", "tests.backend.test_resource_library", "tests.backend.test_walk")
     python("sim", "-m", "unittest", "discover", "-s", "tests/simulation")
     run(npm, "--prefix", "requirements/node", "test")
     if args.ros:
