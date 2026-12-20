@@ -6,6 +6,7 @@ import {useControls} from './useControls'
 import {useLive} from './useLive'
 import {useVideo} from '../../communication/useVideo'
 import DeviceLink from '../../communication/DeviceLink.vue'
+import CameraSplit from '../../shared/components/CameraSplit.vue'
 import Environment from '../../shared/components/Environment.vue'
 import TaskStatus from '../../data/capture/TaskStatus.vue'
 import LiveStop from './LiveStop.vue'
@@ -29,8 +30,7 @@ const {panel, data, low, valid, degrees, age, interruptions, ready, warning, tog
 const {control, sticks} = controls
 const connected = computed(() => live.connected)
 const {visible, state, label, status, toggle} = useVideo(connected)
-const manual = ref(null), hud = ref(true)
-const view = computed(() => manual.value || (connected.value ? 'video' : 'model'))
+const view = ref('split'), hud = ref(true)
 const foldLabel = computed(() => layout.folded ? '展开导航' : '收起导航')
 const padLabel = computed(() => sticks.state.selected === null ? '启用手柄' : '停用手柄')
 const rigHost = useTemplateRef('rigHost')
@@ -87,9 +87,9 @@ onBeforeUnmount(() => lifetime.abort())
   </div>
   <div class="drive-tools">
     <div class="segments ws-switch" id="drive-views" role="group" aria-label="主视图">
-      <button data-view="video" id="camera-heading" type="button" :aria-pressed="view === 'video'" @click="manual = 'video'">前置相机</button>
-      <button data-view="model" type="button" :aria-pressed="view === 'model'" @click="manual = 'model'">三维姿态</button>
-      <button data-view="split" type="button" :aria-pressed="view === 'split'" @click="manual = 'split'">分屏</button>
+      <button data-view="video" id="camera-heading" type="button" :aria-pressed="view === 'video'" @click="view = 'video'">前置相机</button>
+      <button data-view="model" type="button" :aria-pressed="view === 'model'" @click="view = 'model'">三维姿态</button>
+      <button data-view="split" type="button" :aria-pressed="view === 'split'" @click="view = 'split'">分屏</button>
     </div>
     <div class="fill"></div>
     <button id="camera-toggle" type="button" :title="connected ? label : '连接设备后自动预览前置相机'" @click="toggle">{{ label }}</button>
@@ -99,24 +99,28 @@ onBeforeUnmount(() => lifetime.abort())
     <div id="drive-tools-slot"><ControlTools/></div>
   </div>
   <div id="drive-stage" :data-view="view">
-    <div id="live-camera" aria-labelledby="camera-heading">
-      <div class="camera-preview">
-    <video autoplay muted playsinline id="camera-frame" role="img" aria-label="机械狗前置相机画面" aria-describedby="camera-status" ref="video" :hidden="!visible"></video>
-    <span id="camera-placeholder" :hidden="visible" aria-hidden="true">
-      <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round">
-        <rect x="2" y="5" width="14" height="14" rx="3"/><path d="m16 10 6-3v10l-6-3"/>
-      </svg>
-    </span>
-  </div>
-      <span id="camera-status" role="status" :data-state="state">{{ status }}</span>
-    </div>
-    <div id="drive-model">
-      <div ref="rigHost" id="rig-view"></div>
-      <span id="rig-source" role="status">{{ source }}</span>
-      <button id="rig-reset" @click="resetView" type="button" class="icon-btn" title="重置视角" aria-label="重置视角">
-        <SvgIcon name="reset" :size="18"/>
-      </button>
-    </div>
+    <CameraSplit :split="view === 'split'">
+      <template #camera>
+        <div id="live-camera" aria-labelledby="camera-heading">
+          <div class="camera-preview">
+            <video autoplay muted playsinline id="camera-frame" role="img" aria-label="机械狗前置相机画面" aria-describedby="camera-status" ref="video" :hidden="!visible"></video>
+            <span id="camera-placeholder" :hidden="visible" aria-hidden="true">
+              <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round">
+                <rect x="2" y="5" width="14" height="14" rx="3"/><path d="m16 10 6-3v10l-6-3"/>
+              </svg>
+            </span>
+          </div>
+          <span id="camera-status" role="status" :data-state="state">{{ status }}</span>
+        </div>
+      </template>
+      <div id="drive-model">
+        <div ref="rigHost" id="rig-view"></div>
+        <span id="rig-source" role="status">{{ source }}</span>
+        <button id="rig-reset" @click="resetView" type="button" class="icon-btn" title="重置视角" aria-label="重置视角">
+          <SvgIcon name="reset" :size="18"/>
+        </button>
+      </div>
+    </CameraSplit>
     <div id="hud" :hidden="!connected || !hud">
       <span>横滚 <b id="hud-roll">{{ angle(0) }}</b></span>
       <span>俯仰 <b id="hud-pitch">{{ angle(1) }}</b></span>

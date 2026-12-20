@@ -34,8 +34,9 @@ body.platform.driving{--side:clamp(326px,26vw,390px);height:100dvh;min-height:0;
 #driver #emergency-stop kbd{font:12px var(--ui-font);padding:0 4px;border:1px solid currentColor;border-radius:4px}
 #driver #live[data-armed=true] #enable:enabled{background:#183957}
 #drive-stage{position:relative;display:flex;min-height:0;isolation:isolate;overflow:hidden}
+#drive-stage>.cameraSplit{flex:1}
 #drive-stage[data-view=video] #drive-model,#drive-stage[data-view=model] #live-camera{display:none}
-#drive-stage #live-camera,#drive-model{position:relative;min-width:0;flex:1;overflow:hidden;background:#101f32;display:block}
+#drive-stage #live-camera,#drive-model{position:relative;min-width:0;min-height:0;overflow:hidden;background:#101f32;display:block}
 #drive-stage #live-camera :is(.camera-preview,#camera-frame,#camera-placeholder),#rig-view,#rig-view canvas{width:100%;height:100%;margin:0;padding:0;max-height:none;object-fit:contain;border-radius:0;aspect-ratio:auto}
 #drive-stage #camera-placeholder{background:transparent}
 #drive-stage #camera-placeholder svg{width:54px;height:54px;stroke-width:1.2}
@@ -97,7 +98,6 @@ body.platform.driving{--side:clamp(326px,26vw,390px);height:100dvh;min-height:0;
 #keyboard-tray{position:absolute;bottom:0;left:0;right:0;z-index:3;background:white}
 @media(min-width:821px){
   #drive-stage:has(.keyboard-scroll:not([hidden])){display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto}
-  #drive-stage[data-view=split]:has(.keyboard-scroll:not([hidden])){grid-template-columns:repeat(2,minmax(0,1fr))}
   #keyboard-tray:has(.keyboard-scroll:not([hidden])){position:static;grid-column:1/-1;min-width:0}
 }
 #keyboard-tray .keyboard-scroll{max-height:52vh;overflow:auto;padding:6px}
@@ -179,7 +179,6 @@ body.platform.driving{--side:clamp(326px,26vw,390px);height:100dvh;min-height:0;
   #driver #drive-tools-slot{margin-left:auto}
   #driver .drive-pad-title{margin-bottom:4px}
   #driver .drive-side{padding:10px 12px}
-  #driver #drive-stage[data-view=split]{flex-direction:column}
   #driver #notice:not(:empty),#driver #live-warning{right:8px;left:8px;top:145px;bottom:auto}
   #keyboard-tray .keyboard-scroll{max-height:36dvh}
   #sticks{bottom:52px}
