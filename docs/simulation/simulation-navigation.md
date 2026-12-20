@@ -2,7 +2,7 @@
 
 在仓库根目录运行 `.\script\launch\start-as2.ps1`，打开[仿真导航](http://127.0.0.1:8765/simulation#nav)。在「操作」「采集建图」「自主导航」顶部的仿真场景菜单中选择室内实验场或已安装的矿井。打开页面不会连接设备。机载和仿真共用路线编辑器，仿真路径与状态由独立的仿真执行器返回。
 
-默认 `AS2_NAV_PROFILE=onboard`，共用[机载冻结配置](../../onboard/navigation/config/configuration.json)、两棵行为树、FAST-LIO 和 EKF。代价地图轮廓 1.205 × 0.872 m，CheckBase 独立停车区 1.245 × 0.912 m。Unitree 需预先安装 `ros2_ws/build/install-cmu-stream.sh` 的点云适配器。缺少依赖时启动报错。
+默认 `AS2_NAV_PROFILE=onboard`，共用[机载冻结配置](../../onboard/navigation/config/configuration.json)、两棵行为树、FAST-LIO 和 EKF。代价地图轮廓 0.961 × 0.612 m，CheckBase 独立配置方向性停车区。Unitree 需预先安装 `ros2_ws/build/install-cmu-stream.sh` 的点云适配器。缺少依赖时启动报错。
 
 如需路网、SCAN、RTAB-Map 续建、FootprintApproach 或站姿试验，在启动工作台前设置 `$env:AS2_NAV_PROFILE='experimental'` 并按实验选择对应选项。恢复默认时移除该变量并重启工作台。配置和[离线评测](../navigation/navigation-bench.md)均不写回机载端。
 

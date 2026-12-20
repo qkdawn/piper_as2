@@ -76,7 +76,8 @@ class OnboardTracking(unittest.TestCase):
             for key in ("global_costmap", "local_costmap"):
                 layer = params[key][key]["ros__parameters"]
                 self.assertTrue(layer["use_sim_time"])
-                np.testing.assert_allclose(np.ptp(json.loads(layer["footprint"]), axis=0), [1.205, .872])
+                np.testing.assert_allclose(json.loads(layer["footprint"]),
+                                           [[.485, .306], [-.476, .306], [-.476, -.306], [.485, -.306]])
                 sensors = layer["obstacle_layer"]
                 self.assertEqual([sensors[k]["topic"] for k in sensors["observation_sources"].split()],
                                  ["/measured_hits", "/measured_ground"])
