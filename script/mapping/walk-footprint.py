@@ -21,7 +21,7 @@ from simulation.runtime.physics import Drop, REV, mj
 def gait_samples():
     # Use the actual frontend IK, motor order and step amplitude limits.
     program = """
-    import {sample,posture} from './frontend/src/shared/renderers/gait.js'
+    import {sample,posture} from './frontend/shared/renderers/gait.js'
     const [x,y,w]=JSON.parse(process.argv[1])
     const samples={}
     for(const vx of [-x,0,x]) for(const vy of [-y,0,y]) for(const wz of [-w,0,w]){

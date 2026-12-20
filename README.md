@@ -6,34 +6,34 @@
 
 | 模块 | 前端 | 电脑端 | 机载端 |
 |---|---|---|---|
-| 公共通信 | [frontend/src/communication](frontend/src/communication/) | [backend/communication](backend/communication/) | [onboard/communication](onboard/communication/) |
-| ①运动控制 | [frontend/src/control](frontend/src/control/) | [backend/control](backend/control/) | [onboard/control](onboard/control/) |
-| ②环境感知 | [frontend/src/perception](frontend/src/perception/) | [backend/perception](backend/perception/) | [onboard/perception](onboard/perception/) |
-| ③建图定位 | [frontend/src/mapping](frontend/src/mapping/) | [backend/mapping](backend/mapping/) | [onboard/mapping](onboard/mapping/) |
-| ④自主导航 | [frontend/src/navigation](frontend/src/navigation/) | [backend/navigation](backend/navigation/) | [onboard/navigation](onboard/navigation/) |
-| ⑤数据管理 | [frontend/src/data](frontend/src/data/) | [backend/data](backend/data/) | [onboard/data](onboard/data/) |
-| ⑥仿真系统 | [frontend/src/simulation](frontend/src/simulation/) | [backend/simulation](backend/simulation/) | — |
+| 公共通信 | [frontend/communication](frontend/communication/) | [backend/communication](backend/communication/) | [onboard/communication](onboard/communication/) |
+| ①运动控制 | [frontend/control](frontend/control/) | [backend/control](backend/control/) | [onboard/control](onboard/control/) |
+| ②环境感知 | [frontend/perception](frontend/perception/) | [backend/perception](backend/perception/) | [onboard/perception](onboard/perception/) |
+| ③建图定位 | [frontend/mapping](frontend/mapping/) | [backend/mapping](backend/mapping/) | [onboard/mapping](onboard/mapping/) |
+| ④自主导航 | [frontend/navigation](frontend/navigation/) | [backend/navigation](backend/navigation/) | [onboard/navigation](onboard/navigation/) |
+| ⑤数据管理 | [frontend/data](frontend/data/) | [backend/data](backend/data/) | [onboard/data](onboard/data/) |
+| ⑥仿真系统 | [frontend/simulation](frontend/simulation/) | [backend/simulation](backend/simulation/) | — |
 
 自主导航共用地图、选点、巡检编辑和进度显示。真机与仿真分别管理授权和执行状态。跨端共用的[定位、感知与控制算法](ros2_ws/src/as2_localization/as2_localization/)由 ROS 工作区维护，调用关系见[开发索引](docs/development/development.md)。
 
 <details>
 <summary>展开查看各模块的二级目录</summary>
 
-| 模块 | [前端](frontend/src/) | [电脑端](backend/) | [机载端](onboard/) |
+| 模块 | [前端](frontend/) | [电脑端](backend/) | [机载端](onboard/) |
 |---|---|---|---|
-| 公共通信 | [直接查看源码](frontend/src/communication/) | [audio](backend/communication/audio/) · [dds](backend/communication/dds/) · [http](backend/communication/http/) · [ros](backend/communication/ros/) · [webrtc](backend/communication/webrtc/) | [直接查看源码](onboard/communication/) |
-| 运动控制 | [drive](frontend/src/control/drive/) · [input](frontend/src/control/input/) | [safety](backend/control/safety/) · [sport](backend/control/sport/) · [teleop](backend/control/teleop/) | [直接查看源码](onboard/control/) |
-| 环境感知 | [cloud](frontend/src/perception/cloud/) · [diagnostics](frontend/src/perception/diagnostics/) | [camera](backend/perception/camera/) · [lidar](backend/perception/lidar/) · [state](backend/perception/state/) | [body](onboard/perception/body/) · [lidar](onboard/perception/lidar/) |
-| 建图定位 | [viewer](frontend/src/mapping/viewer/) · [workspace](frontend/src/mapping/workspace/) | [capture](backend/mapping/capture/) · [grid](backend/mapping/grid/) · [jobs](backend/mapping/jobs/) · [registration](backend/mapping/registration/) | [fastlio](onboard/mapping/fastlio/) · [localization](onboard/mapping/localization/) · [preview](onboard/mapping/preview/) |
-| 自主导航 | [map](frontend/src/navigation/map/) · [mission](frontend/src/navigation/mission/) · [patrol](frontend/src/navigation/patrol/) | [mission](backend/navigation/mission/) · [patrol](backend/navigation/patrol/) | [config](onboard/navigation/config/) · [mission](onboard/navigation/mission/) · [stack](onboard/navigation/stack/) |
-| 数据管理 | [capture](frontend/src/data/capture/) · [library](frontend/src/data/library/) · [replay](frontend/src/data/replay/) | [capture](backend/data/capture/) · [library](backend/data/library/) · [quality](backend/data/quality/) · [replay](backend/data/replay/) | [直接查看源码](onboard/data/) |
-| 仿真系统 | [evaluation](frontend/src/simulation/evaluation/) · [scenes](frontend/src/simulation/scenes/) · [session](frontend/src/simulation/session/) | [evaluation](backend/simulation/evaluation/) · [navigation](backend/simulation/navigation/) · [runtime](backend/simulation/runtime/) · [scenes](backend/simulation/scenes/) | — |
+| 公共通信 | [直接查看源码](frontend/communication/) | [audio](backend/communication/audio/) · [dds](backend/communication/dds/) · [http](backend/communication/http/) · [ros](backend/communication/ros/) · [webrtc](backend/communication/webrtc/) | [直接查看源码](onboard/communication/) |
+| 运动控制 | [drive](frontend/control/drive/) · [input](frontend/control/input/) | [safety](backend/control/safety/) · [sport](backend/control/sport/) · [teleop](backend/control/teleop/) | [直接查看源码](onboard/control/) |
+| 环境感知 | [cloud](frontend/perception/cloud/) · [diagnostics](frontend/perception/diagnostics/) | [camera](backend/perception/camera/) · [lidar](backend/perception/lidar/) · [state](backend/perception/state/) | [body](onboard/perception/body/) · [lidar](onboard/perception/lidar/) |
+| 建图定位 | [viewer](frontend/mapping/viewer/) · [workspace](frontend/mapping/workspace/) | [capture](backend/mapping/capture/) · [grid](backend/mapping/grid/) · [jobs](backend/mapping/jobs/) · [registration](backend/mapping/registration/) | [fastlio](onboard/mapping/fastlio/) · [localization](onboard/mapping/localization/) · [preview](onboard/mapping/preview/) |
+| 自主导航 | [map](frontend/navigation/map/) · [mission](frontend/navigation/mission/) · [patrol](frontend/navigation/patrol/) | [mission](backend/navigation/mission/) · [patrol](backend/navigation/patrol/) | [config](onboard/navigation/config/) · [mission](onboard/navigation/mission/) · [stack](onboard/navigation/stack/) |
+| 数据管理 | [capture](frontend/data/capture/) · [library](frontend/data/library/) · [replay](frontend/data/replay/) | [capture](backend/data/capture/) · [library](backend/data/library/) · [quality](backend/data/quality/) · [replay](backend/data/replay/) | [直接查看源码](onboard/data/) |
+| 仿真系统 | [evaluation](frontend/simulation/evaluation/) · [scenes](frontend/simulation/scenes/) · [session](frontend/simulation/session/) | [evaluation](backend/simulation/evaluation/) · [navigation](backend/simulation/navigation/) · [runtime](backend/simulation/runtime/) · [scenes](backend/simulation/scenes/) | — |
 
 电脑端源码已从 `web/` 迁至 [backend/](backend/)。WebRTC 信令与 SDK 在 [communication/webrtc](backend/communication/webrtc/)，运动指令在 [control/sport](backend/control/sport/)。
 
 | 其他目录 | 用途与入口 |
 |---|---|
-| 前端应用 | [应用入口](frontend/src/app/) · [共用组件、渲染与样式](frontend/src/shared/) |
+| 前端应用 | [应用入口](frontend/app/) · [页面](frontend/entries/) · [构建](frontend/build/) · [测试](tests/frontend/) · [共用组件、渲染与样式](frontend/shared/) |
 | 电脑端服务 | [服务入口](backend/app/) · [运行配置与子进程](backend/runtime/) · [静态资源](backend/assets/) |
 | 机载支持 | [部署](onboard/deployment/) · [实验](onboard/experiments/) |
 | [ros2_ws/](ros2_ws/) | [bench](ros2_ws/bench/) · [build](ros2_ws/build/) · [experiments](ros2_ws/experiments/) · [include](ros2_ws/include/) · [src](ros2_ws/src/) |
@@ -52,13 +52,13 @@
 python script/setup/setup_as2.py
 ```
 
-默认安装 WebRTC 主站、前端和 DDS 数据服务。安装脚本复用已有虚拟环境，缺少时才创建。更新 Python 包时可单独运行对应命令。前端使用 `npm ci`，会按锁文件重建 `frontend/node_modules`。
+默认安装 WebRTC 主站、前端和 DDS 数据服务。安装脚本复用已有虚拟环境，缺少时才创建。更新 Python 包时可单独运行对应命令。前端使用 `npm ci`，会按锁文件重建 `node_modules`。
 
 | 组件 | 安装命令 | 环境和依赖 |
 |---|---|---|
 | 主站与遥控 | `python script/setup/setup_as2.py webrtc` | Python 3.12 · `.venv-webrtc` · [webrtc.txt](requirements/webrtc.txt) |
 | 采集与回放 | `python script/setup/setup_as2.py dds` | Python 3.10 · `.venv-dds310` · [dds.txt](requirements/dds.txt) |
-| 前端与浏览器测试 | `python script/setup/setup_as2.py ui` | [npm 锁文件](frontend/package-lock.json) |
+| 前端与浏览器测试 | `python script/setup/setup_as2.py ui` | [npm 锁文件](package-lock.json) |
 | MuJoCo 仿真 | `python script/setup/setup_as2.py sim` | Python 3.12 · `.venv-sim` · [sim.txt](requirements/sim.txt) |
 | 矿井场景导入 | `python script/setup/setup_as2.py scenes` | 先安装仿真环境，导入依赖放在 `.cache/sim-scenes/packages` · [scenes.txt](requirements/scenes.txt) |
 
@@ -92,10 +92,12 @@ python script/setup/setup_as2.py
 
 ### 前端开发
 
-前端源码在 `frontend/src`。单独更新时运行 `python script/setup/setup_as2.py ui`。依赖由 npm 锁文件固定，包含浏览器测试使用的 Playwright Core。
+在仓库根目录运行 `npm test`，执行 [前端测试](tests/frontend/)。[浏览器端到端测试](tests/browser/)使用独立的本地工作台。
 
-- `script/launch/start-as2.ps1` 先执行 `npm --prefix frontend run build`，随后由主站 从 `frontend/dist` 提供入口和静态资源。安装依赖后，构建和运行无需访问 CDN 或 npm。替换构建产物后重启本机服务以刷新静态资源列表。
-- 热更新开发时先启动本地工作台，再运行 `npm --prefix frontend run dev`，打开 [Vite 开发入口](http://127.0.0.1:5173/)。开发代理转发到本机 8765，包括控制请求。调试时保持设备断开。
+前端源码在 [frontend/](frontend/)。单独更新时运行 `python script/setup/setup_as2.py ui`。依赖由 npm 锁文件固定，包含浏览器测试使用的 Playwright Core。
+
+- `script/launch/start-as2.ps1` 先执行 `npm run build`，随后由主站从 `frontend/dist` 提供入口和静态资源。安装依赖后，构建和运行无需访问 CDN 或 npm。替换构建产物后重启本机服务以刷新静态资源列表。
+- 热更新开发时先启动本地工作台，再运行 `npm run dev`，打开 [Vite 开发入口](http://127.0.0.1:5173/)。开发代理转发到本机 8765，包括控制请求。调试时保持设备断开。
 - Vue Router 管理主工作台和旧书签。Pinia 的 `useRtc` 管理浏览器连接、媒体与订阅。控制租约仅属于驾驶页，切出即锁定，返回需要重新授权。设备观测通过只读接口刷新。页面的局部参数、采集状态和仿真反馈由对应组件管理。
 - 独立导航、路径规划和点云查看器与工作台共用渲染模块。导出工具使用 `dist/export` 中的自包含 HTML，插入数据后可在断网环境直接打开。
 

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {useSimulationDraft,fromPlace} from '../../frontend/src/simulation/session/useSimulationDraft.js'
-import {arena,sceneTargets} from '../../frontend/src/simulation/scenes/scenes.js'
+import {useSimulationDraft,fromPlace} from '../../frontend/simulation/session/useSimulationDraft.js'
+import {arena,sceneTargets} from '../../frontend/simulation/scenes/scenes.js'
 
 const defaults=sceneTargets(arena)
 

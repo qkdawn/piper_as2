@@ -1,8 +1,8 @@
-import {workspaceLinks, workspaceRoute, patrolMap, patrolGrid} from '../../frontend/src/app/workspaceRoutes.js'
+import {workspaceLinks, workspaceRoute, patrolMap, patrolGrid} from '../../frontend/app/workspaceRoutes.js'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {startPatrol} from '../../frontend/src/navigation/patrol/livePatrol.js'
-import {sameBinding} from '../../frontend/src/navigation/patrol/patrolStore.js'
+import {startPatrol} from '../../frontend/navigation/patrol/livePatrol.js'
+import {sameBinding} from '../../frontend/navigation/patrol/patrolStore.js'
 
 test('only valid bindings for the same map revision match, independent of name',()=>{
   const map={kind:'grid',id:'hall',frame:'map',version:'a'.repeat(64)}

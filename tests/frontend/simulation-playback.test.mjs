@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {effectScope,shallowReactive} from '../../frontend/node_modules/vue/index.mjs'
-import {useSimulationPlayback} from '../../frontend/src/simulation/evaluation/useSimulationPlayback.js'
+import {effectScope,shallowReactive} from 'vue'
+import {useSimulationPlayback} from '../../frontend/simulation/evaluation/useSimulationPlayback.js'
 
 function player(t){
   const scope=effectScope()

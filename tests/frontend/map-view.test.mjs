@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {knownArea,fitMap} from '../../frontend/src/shared/renderers/mapView.js'
+import {knownArea,fitMap} from '../../frontend/shared/renderers/mapView.js'
 
 test('frame uses the open floor, ignoring unknown borders and isolated obstacle returns',()=>{
   const cells=[0,127,127,127,127,127,254,254,127,127,254,254]

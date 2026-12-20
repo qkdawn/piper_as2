@@ -3,8 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "vite build && vite build --config vite.viewer.config.js",
-    "dev": "vite"
+    "build": "vite build --config frontend/build/vite.config.js && vite build --config frontend/build/vite.config.js --mode viewer",
+    "dev": "vite --config frontend/build/vite.config.js",
+    "test": "node --test tests/frontend/*.test.*js"
   },
   "dependencies": {
     "@vueuse/core": "^15.1.0",

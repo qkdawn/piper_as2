@@ -3,19 +3,17 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const path = require('node:path')
 const vm = require('node:vm')
-const root = path.resolve(__dirname, '../../frontend')
-const frontend = require('node:module').createRequire(path.join(root, 'package.json'))
-const {Window} = frontend('happy-dom')
+const {Window} = require('happy-dom')
 const tick = () => new Promise(resolve => setImmediate(resolve))
 let bundle
 
 test.before(async () => {
-  const {build} = frontend('vite')
-  const vue = frontend('@vitejs/plugin-vue').default
+  const {build} = require('vite')
+  const vue = require('@vitejs/plugin-vue').default
   const result = await build({
-    root, define:{'process.env.NODE_ENV':'"production"'}, resolve:{dedupe:['three','vue-router']}, configFile:false, plugins:[vue()], logLevel:'error',
+    define:{'process.env.NODE_ENV':'"production"'}, resolve:{dedupe:['three','vue-router']}, configFile:false, plugins:[vue()], logLevel:'error',
     build:{
-      lib:{entry:path.join(root, 'tests/control.js'), name:'fixture', formats:['iife']},
+      lib:{entry:path.join(__dirname, 'control.js'), name:'fixture', formats:['iife']},
       write:false, minify:false,
     },
   })

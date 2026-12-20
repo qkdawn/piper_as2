@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {createSSRApp,h} from '../../frontend/node_modules/vue/index.mjs'
-import {renderToString} from '../../frontend/node_modules/@vue/server-renderer/dist/server-renderer.esm-browser.js'
-import NavigationExecution from '../../frontend/src/navigation/mission/NavigationExecution.js'
+import {createSSRApp,h} from 'vue'
+import {renderToString} from 'vue/server-renderer'
+import NavigationExecution from '../../frontend/navigation/mission/NavigationExecution.js'
 
 const snapshot={phase:'running',mapId:'robot-map',frame:'map',completed:1,
   waypoints:[[1,2,null],[3,4,Math.PI/2],[0,0,0]]}

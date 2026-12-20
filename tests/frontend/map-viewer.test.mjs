@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {readLocalMap as read} from '../../frontend/src/mapping/viewer/localMap.js'
-import {previewFrame} from '../../frontend/src/perception/cloud/pcd.js'
-import {gridTransform,gridTrack,drawTrack,trackOccupancy} from '../../frontend/src/mapping/viewer/surface.js'
-import {mapLayer,trajectory} from '../../frontend/src/shared/renderers/scene.js'
+import {readLocalMap as read} from '../../frontend/mapping/viewer/localMap.js'
+import {previewFrame} from '../../frontend/perception/cloud/pcd.js'
+import {gridTransform,gridTrack,drawTrack,trackOccupancy} from '../../frontend/mapping/viewer/surface.js'
+import {mapLayer,trajectory} from '../../frontend/shared/renderers/scene.js'
 
 test('Orin PCL 1.10 voxel I-frame decodes independently on both sides of the origin',()=>{
   // Three occupied voxels encoded on the AS2. Expand the cumulative frequency table.

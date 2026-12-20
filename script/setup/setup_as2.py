@@ -22,8 +22,8 @@ def run(*cmd):
 
 def setup_ui():
     npm = shutil.which("npm.cmd" if os.name == "nt" else "npm") or "npm"
-    run(npm, "--prefix", "frontend", "ci", "--no-audit", "--no-fund", "--cache", ".cache/npm")
-    run(npm, "--prefix", "frontend", "run", "build")
+    run(npm, "ci", "--no-audit", "--no-fund", "--cache", ".cache/npm")
+    run(npm, "run", "build")
 
 
 def install(name):

@@ -1,8 +1,8 @@
 import test from 'node:test'
-import * as Vue from '../../frontend/node_modules/vue/index.mjs'
+import * as Vue from 'vue'
 import assert from 'node:assert/strict'
-import {useTeleop} from '../../frontend/src/control/input/useTeleop.js'
-import {useSimulationControl,useSimulationModes} from '../../frontend/src/simulation/session/useSimulationControl.js'
+import {useTeleop} from '../../frontend/control/input/useTeleop.js'
+import {useSimulationControl,useSimulationModes} from '../../frontend/simulation/session/useSimulationControl.js'
 
 function teleop(t,config,device){
   const win=new EventTarget(),doc=new EventTarget(),tasks=[],moves=[],stops=[]
