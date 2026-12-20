@@ -392,10 +392,13 @@ def serve():
                     setattr(msg, name, value.tolist() if isinstance(value, np.ndarray) else float(value))
                 scan.publish(msg)
                 error = ''
-                if native and joint_status.get('active') and display_pub.get_subscription_count():
+                if native and joint_status.get('active') and (planner or display_pub.get_subscription_count()):
                     try:
                         xyz = filtered @ calibrated[:3, :3].T + calibrated[:3, 3]
-                        display_pub.publish(create_cloud_xyz32(msg.header, xyz.astype(np.float32)))
+                        if planner:
+                            planner.latest = stamp, xyz
+                        if display_pub.get_subscription_count():
+                            display_pub.publish(create_cloud_xyz32(msg.header, xyz.astype(np.float32)))
                     except Exception as exc:
                         node.get_logger().warning(f'Display cloud: {exc}', throttle_duration_sec=10.)
             except Exception as exc:
@@ -405,12 +408,19 @@ def serve():
                                                   source=source, odometry='robot_pose' if factory else 'fastlio',
                                                   factoryStamp=factory_stamp))))
 
+    planner = None
+    if native and (directory/'libas2_scan.so').is_file():
+        from nav_scan import Scan
+        planner = Scan(node, buffer)
+        node.create_timer(.02, planner.pump)
     _timer = node.create_timer(.02, update)
     try:
         rclpy.spin(node)
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
+        if planner:
+            planner.close()
         if reader is not None:
             reader.close()
         if joint_filter is not None:

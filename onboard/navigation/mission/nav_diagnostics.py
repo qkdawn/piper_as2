@@ -205,6 +205,8 @@ class LocalView:
         from rclpy.qos import qos_profile_sensor_data
         self.node, self.buffer = node, buffer
         from visualization_msgs.msg import MarkerArray
+        from pathlib import Path
+        self.scan = Path(__file__).with_name('libas2_scan.so').is_file()
         from sensor_msgs.msg import PointCloud2
         self.cloud = self.candidates = None
         self.grid = self.trajectory = None
@@ -214,8 +216,13 @@ class LocalView:
                                  lambda m: setattr(self, 'candidates', m), qos_profile_sensor_data)
         node.create_subscription(OccupancyGrid, '/local_costmap/costmap',
                                  lambda m: setattr(self, 'grid', m), qos_profile_sensor_data)
-        node.create_subscription(Trajectory, '/controller_server/optimal_trajectory',
-                                 lambda m: setattr(self, 'trajectory', m), qos_profile_sensor_data)
+        if self.scan:
+            from nav_msgs.msg import Path as Route
+            node.create_subscription(Route, '/as2_scan/spline',
+                                     lambda m: setattr(self, 'trajectory', m), qos_profile_sensor_data)
+        else:
+            node.create_subscription(Trajectory, '/controller_server/optimal_trajectory',
+                                     lambda m: setattr(self, 'trajectory', m), qos_profile_sensor_data)
 
     def project(self, frame):
         from rclpy.time import Time
@@ -229,7 +236,8 @@ class LocalView:
                 math.atan2(2*(q.w*q.z+q.x*q.y), 1-2*(q.y*q.y+q.z*q.z)))
 
     def snapshot(self, goal):
-        view = {}
+        scan = getattr(self, "scan", False)
+        view = {"planner": "SCAN"} if scan else {}
         now = self.node.get_clock().now().nanoseconds
         for name, msg in [('grid', self.grid), ('trajectory', self.trajectory)]:
             if msg is None:
@@ -251,10 +259,17 @@ class LocalView:
                     layer = dict(origin=project_xy(tf, x, y), yaw=yaw+tf[2], res=info.resolution,
                                  w=info.width, h=info.height, cells=cells)
                 else:
-                    if not 2 <= len(msg.points) <= 128:
-                        continue
+                    if scan:
+                        if len(msg.poses) < 2:
+                            continue
+                        step = math.ceil((len(msg.poses)-1)/127)
+                        points = list(msg.poses[:-1:step]) + [msg.poses[-1]]
+                    else:
+                        if not 2 <= len(msg.points) <= 128:
+                            continue
+                        points = msg.points
                     layer = dict(points=[project_xy(tf, p.pose.position.x, p.pose.position.y)
-                                         for p in msg.points])
+                                         for p in points])
                 layer['age'] = round(age, 3)
                 json.dumps(layer, allow_nan=False)
                 view[name] = layer

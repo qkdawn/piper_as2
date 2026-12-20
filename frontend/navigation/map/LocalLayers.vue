@@ -80,7 +80,7 @@ const status=computed(()=>{
 <template>
  <div class="layers" role="group" aria-label="导航图层">
   <button v-for="([key,label,color],i) in layers" :key="key" type="button" :aria-pressed="show[key]"
-    @click="show[key]=!show[key]"><i :class="{line:i<2}" :style="{background:color}"/>{{label}}</button>
+    @click="show[key]=!show[key]"><i :class="{line:i<2}" :style="{background:color}"/>{{key==='prediction'&&view?.planner==='SCAN'?'SCAN 轨迹':label}}</button>
   <small>{{status}} · {{prediction?'预测已更新':state?.phase==='running'?'等待预测':'等待巡检'}}</small>
  </div>
 </template>

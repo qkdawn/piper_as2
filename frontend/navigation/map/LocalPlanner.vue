@@ -1,9 +1,10 @@
 <script setup>
-import {onMounted,onBeforeUnmount,ref,watch} from 'vue'
+import {computed,onMounted,onBeforeUnmount,ref,watch} from 'vue'
 import * as THREE from 'three'
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js'
 
 const props=defineProps(['layers','pose','state'])
+const scan=computed(()=>props.state?.localView?.planner==='SCAN')
 const canvas=ref(null),count=ref(0),samples=ref(0),error=ref('')
 let renderer,controls,resize,scene,camera,cloud,fan,best
 function render(){renderer?.render(scene,camera)}
@@ -131,13 +132,13 @@ onBeforeUnmount(()=>{
 </script>
 <template>
  <section class="local-planner" aria-label="三维局部规划">
-  <header><b>三维局部点云</b><span>MPPI</span><button type="button" @click="reset">视角复位</button></header>
+  <header><b>三维局部点云</b><span>{{scan?'SCAN':'MPPI'}}</span><button type="button" @click="reset">视角复位</button></header>
   <div class="plot">
-   <canvas ref="canvas" aria-label="三维点云与 MPPI 候选轨迹" title="拖动旋转，滚轮缩放"/>
+   <canvas ref="canvas" :aria-label="scan?'三维点云与 SCAN 轨迹':'三维点云与 MPPI 候选轨迹'" title="拖动旋转，滚轮缩放"/>
    <div v-if="error||!count" class="notice">{{error||(!state?.connected?'等待机载连接':!pose?'等待定位':'等待三维点云')}}</div>
    <div class="legend">低 <i/> 高</div>
   </div>
-  <footer><div>{{count}} 个采样点 · {{samples?samples+' 条候选轨迹':'暂无候选轨迹'}}</div>
+  <footer><div>{{count}} 个采样点 · <template v-if="scan">{{layers.trajectory?'B 样条轨迹':'等待 SCAN 轨迹'}}</template><template v-else>{{samples?samples+' 条候选轨迹':'暂无候选轨迹'}}</template></div>
    <div v-if="samples"><em>低代价</em> → <strong>高代价</strong> · <b>碰撞</b> · 白线为最优轨迹</div>
    <div v-else>拖动旋转 · 滚轮缩放 · 网格 0.5 m</div>
   </footer>

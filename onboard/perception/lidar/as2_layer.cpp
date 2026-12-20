@@ -202,7 +202,7 @@ PLUGINLIB_EXPORT_CLASS(as2::TerrainLayer, nav2_costmap_2d::Layer)
 
 namespace as2 {
 using namespace mppi;
-static std::shared_ptr<const Volume> snapshot(nav2_costmap_2d::Costmap2DROS &map) {
+std::shared_ptr<const Volume> snapshot(nav2_costmap_2d::Costmap2DROS &map) {
   for (auto &p : *map.getLayeredCostmap()->getPlugins()) {
     auto layer = std::dynamic_pointer_cast<TerrainLayer>(p);
     if (layer)

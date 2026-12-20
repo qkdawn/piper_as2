@@ -45,7 +45,7 @@ onMounted(()=>{
   </div>
   <div class="planner-views" :class="{dual:split}">
    <div class="viewport">
-    <span v-if="split" class="global">二维导航 <b>Smac + MPPI</b></span>
+    <span v-if="split" class="global">二维导航 <b>Smac + {{state?.localView?.planner || 'MPPI'}}</b></span>
     <canvas ref="canvas" :data-tool="locked?'pan':ui.tool" :data-grid-width="grid.width" :data-grid-height="grid.height"
       :aria-label="locked?'巡检地图，拖动平移，滚轮缩放':'点击地图添加巡检点，拖动设置朝向，滚轮缩放'"/>
     <RouteOverlay v-if="!locked" :markers="markers" :route="route" :selected="selected"

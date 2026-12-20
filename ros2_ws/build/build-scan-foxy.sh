@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Build pristine SCAN-Planner algorithms in a new, non-active Foxy workspace.
-# Usage: bash build-scan-foxy.sh /path/to/SCAN-Planner /new/workspace
+# Usage: bash build-scan-foxy.sh /path/to/SCAN-Planner /new/workspace [nav]
 set -e
+here=$(dirname "$(realpath "$0")")
 rev=d0b921c9b05a6d291d144d60882b2e0e88d2c0e0
 repo=$(realpath "${1:?upstream repository}")
 mkdir "${2:?new workspace}"
@@ -18,6 +19,7 @@ find src/planner \( -name '*.cpp' -o -name '*.h' \) -exec \
 # Resolve the imported FLANN target in each PCL consumer on Ubuntu 20.04.
 sed -i '/^find_package(ament_cmake REQUIRED)/a find_package(PCL REQUIRED COMPONENTS common io filters)' \
   src/planner/{path_searching,bspline_opt,traj_utils,plan_manage}/CMakeLists.txt
+if [[ ${3:-} == nav ]]; then python3 "$here/scan_transport.py"; fi
 export MAKEFLAGS=-j2 CMAKE_BUILD_PARALLEL_LEVEL=2
 nice -n 16 colcon build --executor parallel --parallel-workers 2 --cmake-args \
   -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release '-DCMAKE_CXX_FLAGS_RELEASE=-O1 -DNDEBUG'

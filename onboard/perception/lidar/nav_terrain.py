@@ -329,6 +329,14 @@ def configure_layer(config):
             '<class type="mppi::critics::AS2VolumeCritic" base_class_type="mppi::critics::CriticFunction"/>'
             '<class type="as2::VolumeValidator" base_class_type="mppi::OptimalTrajectoryValidator"/>'
             '</library>')
+        scan = Path(__file__).with_name('libas2_scan.so')
+        if scan.is_file():
+            folder = index/'nav2_core__pluginlib__plugin'
+            folder.mkdir()
+            (folder/'as2_terrain').write_text('scan.xml')
+            (root/'lib'/scan.name).symlink_to(scan.resolve())
+            (root/'scan.xml').write_text('<library path="as2_scan"><class type="as2::ScanController" '
+                                         'base_class_type="nav2_core::Controller"/></library>')
         os.environ['AMENT_PREFIX_PATH'] = tmp.name + os.pathsep + os.environ['AMENT_PREFIX_PATH']
         _plugin = tmp
     # Only decimate visualization markers. Keep the optimizer batch and horizon.
@@ -339,6 +347,8 @@ def configure_layer(config):
     controller.update(visualize=True, TrajectoryVisualizer={
         'trajectory_step': (controller['batch_size'] + 31)//32,
         'time_step': (controller['time_steps'] + 7)//8})
+    if Path(__file__).with_name('libas2_scan.so').is_file():
+        config['controller_server']['ros__parameters']['FollowPath'] = {'plugin': 'as2::ScanController'}
     for name in ('local_costmap', 'global_costmap'):
         params = config[name][name]['ros__parameters']
         plugin = 'as2::BlockageLayer' if name == 'global_costmap' else 'as2::TerrainLayer'
