@@ -152,17 +152,13 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
         const cells=require('node:zlib').deflateSync(Buffer.from([3,2,1,4])).toString('base64')
         const grid={origin:[.4,.4],res:.25,w:2,h:2,yaw:0,cells,age:.1}
         const trajectory={age:.1,points:[[1,2],[3,2]]}
-        state={...state,age:.1,localView:{grid,trajectory}}
+        const cloud={age:.1,data:Buffer.from([0,0,192,10,10,200]).toString('base64')}
+        const fan={age:.1,data:Buffer.from([0,255,0,2,0,0,0,0,100,0,30,0]).toString('base64')}
+        state={...state,age:.1,localView:{grid,trajectory,cloud,fan}}
         await panel.getByText(/障碍 1 格 · 未知 25% · 预测已更新/).waitFor()
-        const local=panel.getByLabel('机头朝上的局部代价地图与最优轨迹')
+        const local=panel.getByLabel('三维点云与 MPPI 候选轨迹')
         await local.waitFor()
-        assert.equal(await local.evaluate(c=>{
-          const data=c.getContext('2d').getImageData(0,0,c.width,c.height).data
-          for(let i=0;i<data.length;i+=4)if(data[i]===67&&data[i+1]===236&&data[i+2]===157)return true
-          return false
-        }),true)
-        await panel.getByRole('button',{name:'双视图'}).click()
-        await local.waitFor({state:'detached'})
+        await panel.getByText('2 个采样点 · 1 条候选轨迹').waitFor()
         const colors=()=>panel.locator('canvas[data-grid-width]').evaluate(c=>{
           const data=c.getContext('2d').getImageData(0,0,c.width,c.height).data
           const seen=[false,false]
@@ -173,6 +169,8 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
           return seen
         })
         assert.deepEqual(await colors(),[true,true])
+        await panel.getByRole('button',{name:'双视图'}).click()
+        await local.waitFor({state:'detached'})
         await panel.getByRole('button',{name:'局部障碍'}).click()
         assert.deepEqual(await colors(),[false,true])
         await panel.getByRole('button',{name:'局部障碍'}).click()

@@ -303,6 +303,11 @@ def configure_layer(config):
                                       'base_class_type="nav2_costmap_2d::Layer"/></library>')
         os.environ['AMENT_PREFIX_PATH'] = tmp.name + os.pathsep + os.environ['AMENT_PREFIX_PATH']
         _plugin = tmp
+    # Only decimate visualization markers. Keep the optimizer batch and horizon.
+    controller = config['controller_server']['ros__parameters']['FollowPath']
+    controller.update(visualize=True, TrajectoryVisualizer={
+        'trajectory_step': (controller['batch_size'] + 31)//32,
+        'time_step': (controller['time_steps'] + 7)//8})
     for name in ('local_costmap', 'global_costmap'):
         params = config[name][name]['ros__parameters']
         plugin = 'as2::BlockageLayer' if name == 'global_costmap' else 'as2::TerrainLayer'

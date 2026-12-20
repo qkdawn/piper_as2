@@ -145,14 +145,7 @@ def encode_grid(grid):
     w, h = grid.info.width, grid.info.height
     if not (0 < w <= 512 and 0 < h <= 512 and len(grid.data) == w*h):
         return None
-    # Graded terrain creates many short runs. Preserve every display cell
-    # and the existing WebRTC packet budget; retry only oversized frames.
-    cells = bytes(grid.data).translate(_PALETTE)
-    packed = zlib.compress(cells)
-    if len(packed) > 5400:
-        packed = zlib.compress(cells, zlib.Z_BEST_COMPRESSION)
-    if len(packed) > 5400:
-        return None
+    packed = zlib.compress(bytes(grid.data).translate(_PALETTE))
     return base64.b64encode(packed).decode('ascii')
 
 
@@ -167,6 +160,43 @@ def project_xy(transform, x, y):
     return [round(tx+c*x-s*y, 4), round(ty+s*x+c*y, 4)]
 
 
+def display_cloud(points):
+    """Sample actual XYZ returns in base_footprint. Signed XY and offset Z at 2 cm."""
+    import base64
+    import numpy as np
+    xyz = np.rint(points * 50)
+    xyz[:, 2] -= 64
+    xyz = xyz[((xyz >= -128) & (xyz <= 127)).all(axis=1)].astype(np.int8)
+    if not len(xyz):
+        return None
+    # Keep a measured return per 5 cm cube before limiting display bandwidth.
+    bins = np.floor(xyz.astype(np.float32) * .4).astype(np.int32)
+    key = bins[:, 0]*65536 + bins[:, 1]*256 + bins[:, 2]
+    _, indices = np.unique(key, return_index=True)
+    if len(indices) > 1024:
+        indices = indices[np.linspace(0, len(indices)-1, 1024, dtype=int)]
+    return base64.b64encode(xyz[indices].tobytes()).decode('ascii')
+
+
+def display_fan(markers, transform):
+    """Encode Nav2 LINE_STRIPs with native cost/collision colors, millimetre XY."""
+    import base64
+    tx, ty, angle = transform
+    c, s = math.cos(angle), math.sin(angle)
+    data = bytearray()
+    first = markers[0].header
+    for m in markers:
+        if (m.ns != 'Candidate Trajectories' or m.type != 4 or m.action != 0 or
+                m.header != first or not 2 <= len(m.points) <= 24):
+            continue
+        rgb = [round(255*v) for v in (m.color.r, m.color.g, m.color.b)]
+        data.extend((*rgb, len(m.points)))
+        for p in m.points:
+            data.extend(struct.pack('<hh', round(1000*(tx+c*p.x-s*p.y)),
+                                    round(1000*(ty+s*p.x+c*p.y))))
+    return base64.b64encode(data).decode('ascii') if data else None
+
+
 class LocalView:
     """Read-only display of the costmap and MPPI output in the current map frame."""
 
@@ -174,7 +204,14 @@ class LocalView:
         from nav_msgs.msg import OccupancyGrid, Trajectory
         from rclpy.qos import qos_profile_sensor_data
         self.node, self.buffer = node, buffer
+        from visualization_msgs.msg import MarkerArray
+        from sensor_msgs.msg import PointCloud2
+        self.cloud = self.candidates = None
         self.grid = self.trajectory = None
+        node.create_subscription(PointCloud2, '/as2_nav/display_cloud',
+                                 lambda m: setattr(self, 'cloud', m), qos_profile_sensor_data)
+        node.create_subscription(MarkerArray, '/controller_server/candidate_trajectories',
+                                 lambda m: setattr(self, 'candidates', m), qos_profile_sensor_data)
         node.create_subscription(OccupancyGrid, '/local_costmap/costmap',
                                  lambda m: setattr(self, 'grid', m), qos_profile_sensor_data)
         node.create_subscription(Trajectory, '/controller_server/optimal_trajectory',
@@ -223,5 +260,36 @@ class LocalView:
                 view[name] = layer
             except Exception as exc:
                 # A missing TF or malformed display packet must never block task feedback.
+                self.node.get_logger().warning(f'Local display {name}: {exc}', throttle_duration_sec=10.)
+        cloud = getattr(self, 'cloud', None)
+        fan = getattr(self, 'candidates', None)
+        for name, msg in [('cloud', cloud), ('fan', fan)]:
+            if msg is None:
+                continue
+            try:
+                if name == 'fan' and (not goal or not msg.markers):
+                    continue
+                header = msg.header if name == 'cloud' else msg.markers[0].header
+                stamp = header.stamp
+                age = (now - stamp.sec*10**9 - stamp.nanosec)/1e9
+                if not 0 <= age < 2:
+                    continue
+                if name == 'cloud':
+                    from sensor_msgs_py.point_cloud2 import read_points_numpy
+                    if header.frame_id != 'base_footprint':
+                        continue
+                    packet = display_cloud(read_points_numpy(msg, field_names=['x', 'y', 'z']))
+                else:
+                    from rclpy.time import Time
+                    if (stamp.sec, stamp.nanosec) < goal:
+                        continue
+                    tf = self.buffer.lookup_transform('base_footprint', header.frame_id,
+                                                      Time.from_msg(stamp)).transform
+                    q = tf.rotation
+                    yaw = math.atan2(2*(q.w*q.z+q.x*q.y), 1-2*(q.y*q.y+q.z*q.z))
+                    packet = display_fan(msg.markers, (tf.translation.x, tf.translation.y, yaw))
+                if packet:
+                    view[name] = dict(age=round(age, 3), data=packet)
+            except Exception as exc:
                 self.node.get_logger().warning(f'Local display {name}: {exc}', throttle_duration_sec=10.)
         return view

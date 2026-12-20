@@ -1,99 +1,160 @@
 <script setup>
 import {onMounted,onBeforeUnmount,ref,watch} from 'vue'
+import * as THREE from 'three'
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js'
 
-const props=defineProps(['layers','pose','path','state'])
-const canvas=ref(null)
-let resize
-
-function draw(){
- const el=canvas.value
- if(!el)return
- const w=el.clientWidth,h=el.clientHeight,dpr=window.devicePixelRatio||1
- if(!w||!h)return
- if(el.width!==Math.round(w*dpr))el.width=Math.round(w*dpr)
- if(el.height!==Math.round(h*dpr))el.height=Math.round(h*dpr)
- const ctx=el.getContext('2d')
- ctx.setTransform(dpr,0,0,dpr,0,0)
- ctx.clearRect(0,0,w,h)
- const {grid:g,trajectory,plan}=props.layers
- if(!g||!props.pose?.slice(0,3).every(Number.isFinite))return
- const [x,y,yaw]=props.pose,s=Math.sin(yaw),c=Math.cos(yaw)
- const size=Math.min(w-24,h-62)
- if(size<=0)return
- const scale=size/(Math.max(g.w,g.h)*g.res)
- ctx.translate(w/2,h/2)
- // Map coordinates to a heading-up view. The map origin and yaw belong
- // to the costmap at sample time, independently of the current robot yaw.
- function xy([a,b]){
-  return [scale*((a-x)*s-(b-y)*c),-scale*((a-x)*c+(b-y)*s)]
- }
- ctx.save()
- ctx.translate(...xy(g.origin))
- ctx.rotate(yaw-g.yaw-Math.PI/2)
- const gw=g.w*g.res*scale,gh=g.h*g.res*scale
- ctx.imageSmoothingEnabled=false
- ctx.fillStyle='#19384c'
- ctx.fillRect(0,-gh,gw,gh)
- ctx.drawImage(g.tile,0,-gh,gw,gh)
- ctx.restore()
- function line(points,color,width){
-  if(!points?.length)return
-  ctx.beginPath()
-  for(const [u,v] of points)ctx.lineTo(u,v)
-  ctx.strokeStyle=color;ctx.lineWidth=width;ctx.stroke()
- }
- for(let i=0;i<size/2;i+=scale){
-  for(const pos of i?[i,-i]:[0]){
-   line([[pos,-size/2],[pos,size/2]],'#b4dcff30',1)
-   line([[-size/2,pos],[size/2,pos]],'#b4dcff30',1)
-  }
- }
- ctx.save()
- ctx.beginPath();ctx.rect(-size/2,-size/2,size,size);ctx.clip()
- ctx.lineCap='round';ctx.lineJoin='round'
- if(plan&&props.path?.length){
-  ctx.setLineDash([6,5]);line(props.path.map(xy),'#70a6ff',2.5);ctx.setLineDash([])
- }
- if(trajectory?.length){
-  const arc=trajectory.map(xy)
-  line(arc,'#092721',7);line(arc,'#43ec9d',3.5)
-  ctx.beginPath();ctx.arc(...arc.at(-1),4,0,2*Math.PI);ctx.fillStyle='#43ec9d';ctx.fill()
- }
- // AS2 walking footprint from onboard/navigation/config/navigation.yaml.
- ctx.strokeStyle='#edfaff';ctx.lineWidth=1.6
- ctx.strokeRect(-.306*scale,-.485*scale,.612*scale,.961*scale)
- ctx.beginPath();ctx.moveTo(0,-11);ctx.lineTo(8,9);ctx.lineTo(0,5);ctx.lineTo(-8,9)
- ctx.closePath();ctx.fillStyle='#65e5ff';ctx.fill();ctx.strokeStyle='#081829';ctx.stroke()
- ctx.restore()
- ctx.fillStyle='#d0e5f7';ctx.font='12px system-ui';ctx.textAlign='center'
- ctx.fillText('前方 ↑',0,-size/2-10)
- const bar=Math.min(1,Math.max(g.w,g.h)*g.res)
- line([[-size/2,size/2+12],[-size/2+bar*scale,size/2+12]],'#c3dcef',2)
- ctx.textAlign='left';ctx.fillText(bar+' m',-size/2+bar*scale+6,size/2+16)
+const props=defineProps(['layers','pose','state'])
+const canvas=ref(null),count=ref(0),samples=ref(0),error=ref('')
+let renderer,controls,resize,scene,camera,cloud,fan,best
+function render(){renderer?.render(scene,camera)}
+function reset(){
+ if(!controls)return
+ camera.position.set(0,2.55,3.3)
+ controls.target.set(0,.1,-.6)
+ controls.update()
+ render()
 }
-onMounted(()=>{resize=new ResizeObserver(draw);resize.observe(canvas.value);draw()})
-watch(()=>[props.layers,props.pose,props.path],draw,{flush:'post'})
-onBeforeUnmount(()=>resize?.disconnect())
+function positions(object,xyz,colors){
+ const g=new THREE.BufferGeometry()
+ g.setAttribute('position',new THREE.Float32BufferAttribute(xyz,3))
+ if(colors)g.setAttribute('color',new THREE.Float32BufferAttribute(colors,3))
+ object.geometry.dispose()
+ object.geometry=g
+ object.visible=xyz.length>0
+}
+const bytes=data=>Uint8Array.from(atob(data),c=>c.charCodeAt(0))
+function updateCloud(){
+ if(!cloud)return
+ const coords=[],colors=[]
+ try{
+  const packed=new Int8Array(bytes(props.layers.cloud||'').buffer)
+  if(packed.length%3)throw Error()
+  const color=new THREE.Color()
+  for(let i=0;i<packed.length;i+=3){
+   const z=(packed[i+2]+64)/50
+   // Robot X forward, Y left, Z up. Three.js looks along negative Z.
+   coords.push(-packed[i+1]/50,z,-packed[i]/50)
+   color.setHSL(.64-.63*THREE.MathUtils.clamp(z/1.2,0,1),.95,.59)
+   colors.push(color.r,color.g,color.b)
+  }
+ }catch{coords.length=colors.length=0}
+ count.value=coords.length/3
+ positions(cloud,coords,colors)
+ render()
+}
+function updateFan(){
+ if(!fan)return
+ const coords=[],colors=[]
+ samples.value=0
+ try{
+  const data=new DataView(bytes(props.layers.fan||'').buffer)
+  for(let i=0;i<data.byteLength;){
+   const color=new THREE.Color().setRGB(data.getUint8(i)/255,data.getUint8(i+1)/255,data.getUint8(i+2)/255,THREE.SRGBColorSpace)
+   const n=data.getUint8(i+3)
+   i+=4
+   if(n<2||i+n*4>data.byteLength)throw Error()
+   let last
+   for(let j=0;j<n;j++,i+=4){
+    const point=[-data.getInt16(i+2,true)/1000,.03,-data.getInt16(i,true)/1000]
+    if(last){
+     coords.push(...last,...point)
+     colors.push(color.r,color.g,color.b,color.r,color.g,color.b)
+    }
+    last=point
+   }
+   samples.value++
+  }
+ }catch{coords.length=colors.length=samples.value=0}
+ positions(fan,coords,colors)
+ render()
+}
+function updateBest(){
+ if(!best)return
+ const points=props.layers.trajectory||[]
+ const [x,y,a]=props.pose||[]
+ const c=Math.cos(a),s=Math.sin(a)
+ const vertices=points.map(([u,v])=>new THREE.Vector3((u-x)*s-(v-y)*c,.045,-(u-x)*c-(v-y)*s))
+ best.geometry.dispose()
+ best.visible=vertices.length>1&&Number.isFinite(a)
+ best.geometry=best.visible?new THREE.TubeGeometry(new THREE.CatmullRomCurve3(vertices),vertices.length*2,.012,6,false):new THREE.BufferGeometry()
+ render()
+}
+watch(()=>props.layers.cloud,updateCloud)
+watch(()=>props.layers.fan,updateFan)
+watch(()=>[props.layers.trajectory,props.pose],updateBest)
+onMounted(()=>{
+ const el=canvas.value
+ try{renderer=new THREE.WebGLRenderer({canvas:el,antialias:true})}
+ catch{error.value='浏览器未启用 WebGL，二维图仍可使用';return}
+ renderer.setClearColor(0x0a1727)
+ renderer.setPixelRatio(Math.min(2,devicePixelRatio))
+ scene=new THREE.Scene()
+ camera=new THREE.PerspectiveCamera(56,1,.025,50)
+ controls=new OrbitControls(camera,el)
+ controls.enablePan=false
+ controls.minDistance=.65
+ controls.maxDistance=10
+ controls.maxPolarAngle=Math.PI/2-.02
+ controls.addEventListener('change',render)
+ const grid=new THREE.GridHelper(6,12,0x39546f,0x22384e)
+ grid.position.y=-.035
+ scene.add(grid)
+ cloud=new THREE.Points(new THREE.BufferGeometry(),new THREE.PointsMaterial({vertexColors:true,size:.039}))
+ fan=new THREE.LineSegments(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({vertexColors:true,depthTest:false,transparent:true,opacity:.92}))
+ fan.renderOrder=2
+ best=new THREE.Mesh(new THREE.BufferGeometry(),new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,depthTest:false}))
+ best.renderOrder=3
+ scene.add(cloud,fan,best)
+ const outline=new THREE.LineLoop(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:0x9be7ff}))
+ positions(outline,[-.306,0,-.485,.306,0,-.485,.306,0,.476,-.306,0,.476])
+ const arrow=new THREE.Mesh(new THREE.ConeGeometry(.095,.29,3),new THREE.MeshBasicMaterial({color:0x92ecff}))
+ arrow.rotation.x=-Math.PI/2
+ arrow.position.y=.07
+ scene.add(outline,arrow)
+ resize=new ResizeObserver(()=>{
+  const {clientWidth:w,clientHeight:h}=el
+  if(!w||!h)return
+  renderer.setSize(w,h,false)
+  camera.aspect=w/h
+  camera.updateProjectionMatrix()
+  render()
+ })
+ resize.observe(el)
+ reset();updateCloud();updateFan();updateBest()
+})
+onBeforeUnmount(()=>{
+ resize?.disconnect()
+ controls?.dispose()
+ scene?.traverse(o=>{o.geometry?.dispose();o.material?.dispose()})
+ renderer?.dispose()
+})
 </script>
-
 <template>
- <section aria-label="局部规划器" class="local-planner">
-  <header><b>局部规划</b><span>MPPI</span><small>{{layers.grid?(layers.grid.w*layers.grid.res).toFixed(1)+' × '+(layers.grid.h*layers.grid.res).toFixed(1)+' m':''}}</small></header>
+ <section class="local-planner" aria-label="三维局部规划">
+  <header><b>三维局部点云</b><span>MPPI</span><button type="button" @click="reset">视角复位</button></header>
   <div class="plot">
-   <canvas ref="canvas" aria-label="机头朝上的局部代价地图与最优轨迹"/>
-   <span v-if="!layers.grid||!pose">{{!state?.connected?'等待机载连接':!pose?'等待定位':'等待实时局部图'}}</span>
+   <canvas ref="canvas" aria-label="三维点云与 MPPI 候选轨迹" title="拖动旋转，滚轮缩放"/>
+   <div v-if="error||!count" class="notice">{{error||(!state?.connected?'等待机载连接':!pose?'等待定位':'等待三维点云')}}</div>
+   <div class="legend">低 <i/> 高</div>
   </div>
-  <footer>{{layers.trajectory&&layers.grid?'绿色实线为 MPPI 最优轨迹':state?.phase==='running'?'暂无实时预测轨迹':'等待巡检启动'}} · 白框为行走轮廓</footer>
+  <footer><div>{{count}} 个采样点 · {{samples?samples+' 条候选轨迹':'暂无候选轨迹'}}</div>
+   <div v-if="samples"><em>低代价</em> → <strong>高代价</strong> · <b>碰撞</b> · 白线为最优轨迹</div>
+   <div v-else>拖动旋转 · 滚轮缩放 · 网格 0.5 m</div>
+  </footer>
  </section>
 </template>
-
 <style scoped>
 .local-planner{display:grid;grid-template-rows:auto minmax(0,1fr) auto;min-height:0;min-width:0;background:#0e1f32;color:#edf6ff}
-header,footer{display:flex;align-items:center;gap:9px;padding:9px 13px;font-size:12px}
+header,footer{padding:10px 13px;font-size:12px}
+header{display:flex;align-items:center;gap:9px}
 header b{font-size:13px}
-header span{color:#66edb2;font-weight:650}
-header small{margin-left:auto;font-size:12px}
-footer,header small,.plot span{color:#b2c9dd}
+header span,em{color:#66edb2;font-style:normal}
+header button{margin-left:auto;padding:4px 8px;border:1px solid #486078;border-radius:6px;color:#d5eaff;background:#152e48;cursor:pointer}
+footer{color:#bdd4ec;line-height:1.7;font-variant-numeric:tabular-nums}
+footer b{color:#ff5ffb}strong{color:#ff7562}
 .plot{position:relative;display:grid;place-items:center;min-height:0}
-canvas{position:absolute;inset:0;width:100%;height:100%}
+canvas{position:absolute;inset:0;width:100%;height:100%;cursor:grab}
+.notice,.legend{position:absolute;pointer-events:none;background:#0c1d30df;color:#c2d8ed;font-size:12px;padding:6px 10px;border-radius:6px}
+.legend{left:8px;bottom:8px}
+.legend i{display:inline-block;width:72px;height:5px;vertical-align:middle;background:linear-gradient(90deg,#416fff,cyan,lime,yellow,#ff3624)}
 </style>

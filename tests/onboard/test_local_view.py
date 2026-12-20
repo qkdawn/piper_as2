@@ -2,20 +2,31 @@
 import base64
 from math import pi
 from types import SimpleNamespace as NS
+import struct
 import unittest
 import zlib
 
-from onboard.navigation.mission.nav_diagnostics import LocalView, encode_grid
+from onboard.navigation.mission.nav_diagnostics import LocalView, encode_grid, display_cloud, display_fan
 
 
 class LayerTests(unittest.TestCase):
+    def test_display_samples(self):
+        import numpy as np
+        points = np.array([[.2, -.1, .3], [4., 0., 0.], [0., np.nan, 1.]])
+        self.assertEqual(base64.b64decode(display_cloud(points)), bytes([10, 251, 207]))
+        marker = NS(ns='Candidate Trajectories', type=4, action=0, header=True,
+                    color=NS(r=1., g=0., b=1.), points=[NS(x=0, y=0), NS(x=1, y=0)])
+        data = display_fan([marker, NS(ns='other')], (.1, 0, pi/2))
+        self.assertEqual(struct.unpack('<BBBBhhhh', base64.b64decode(data)),
+                         (255, 0, 255, 2, 100, 0, 100, 1000))
+
     def test_grid_palette_and_bounds(self):
         grid = NS(info=NS(width=5, height=1), data=bytes([0, 1, 99, 100, 255]))
         self.assertEqual(zlib.decompress(base64.b64decode(encode_grid(grid))), bytes(range(5)))
         grid.info.width = 6
         self.assertIsNone(encode_grid(grid))
 
-    def test_dense_terrain_preserves_palette_and_payload_limit(self):
+    def test_dense_terrain_preserves_palette_without_packet_cutoff(self):
         import random
         rng = random.Random(42)
         palette = bytes([0, 1, 99, 100, 255])
@@ -23,10 +34,12 @@ class LayerTests(unittest.TestCase):
         grid = NS(info=NS(width=250, height=250), data=bytes(palette[i] for i in cells))
         self.assertGreater(len(zlib.compress(cells, 3)), 5400)
         packet = encode_grid(grid)
-        self.assertLessEqual(len(packet), 7200)
         self.assertEqual(zlib.decompress(base64.b64decode(packet)), cells)
         grid.data = bytes(rng.choice(palette) for _ in range(62500))
-        self.assertIsNone(encode_grid(grid))
+        packet = encode_grid(grid)
+        self.assertGreater(len(packet), 7200)
+        self.assertEqual(zlib.decompress(base64.b64decode(packet)),
+                         bytes(palette.index(i) for i in grid.data))
 
     def test_transform_and_goal_freshness(self):
         view = LocalView.__new__(LocalView)

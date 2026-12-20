@@ -17,6 +17,8 @@ const view=computed(()=>props.state?.connected&&props.state?.pose?props.state.lo
 const age=item=>item?.age+props.state?.age+elapsed.value
 const fresh=item=>item&&age(item)>=0&&age(item)<2
 const grid=computed(()=>fresh(view.value?.grid)?view.value.grid:null)
+const cloud=computed(()=>fresh(view.value?.cloud)?view.value.cloud.data:null)
+const fan=computed(()=>['running','returning'].includes(props.state?.phase)&&fresh(view.value?.fan)?view.value.fan.data:null)
 const prediction=computed(()=>{
  const t=view.value?.trajectory
  return ['running','returning'].includes(props.state?.phase)&&fresh(t)&&Array.isArray(t.points)&&
@@ -29,7 +31,7 @@ watch(grid,async (g,_,cleanup)=>{
  try{
   const {w,h,origin,yaw,res,cells}=g
   if(![w,h].every(n=>Number.isInteger(n)&&n>0&&n<=512)||!(res>0)||
-    origin.length!==2||![...origin,res,yaw].every(Number.isFinite)||cells.length>7200)throw Error()
+    origin.length!==2||![...origin,res,yaw].every(Number.isFinite)||typeof cells!=='string')throw Error()
   const packed=Uint8Array.from(atob(cells),c=>c.charCodeAt(0))
   const reader=new Blob([packed]).stream().pipeThrough(new DecompressionStream('deflate')).getReader()
   const data=new Uint8Array(w*h)
@@ -40,7 +42,7 @@ watch(grid,async (g,_,cleanup)=>{
    if(cancelled||offset+value.length>data.length){await reader.cancel();throw Error()}
    data.set(value,offset);offset+=value.length
   }
-  if(offset!==data.length)throw Error()
+  if(offset!==data.length||data.some(v=>v>4))throw Error()
   if(!cancelled)raster.value={g,data,
    unknown:Math.round(100*data.reduce((n,v)=>n+(v===4),0)/data.length),
    obstacles:data.reduce((n,v)=>n+(v===3),0)}
@@ -62,8 +64,8 @@ const tile=computed(()=>{
  ctx.putImageData(image,0,0)
  return {...g,tile:canvas}
 })
-watch(()=>[show.plan,show.prediction,prediction.value,tile.value],()=>{
- emit('update',{plan:show.plan,trajectory:show.prediction?prediction.value:null,grid:tile.value})
+watch(()=>[show.plan,show.prediction,prediction.value,tile.value,cloud.value,fan.value],()=>{
+ emit('update',{plan:show.plan,trajectory:show.prediction?prediction.value:null,grid:tile.value,cloud:cloud.value,fan:show.prediction?fan.value:null})
 },{immediate:true})
 const status=computed(()=>{
  if(!props.state?.connected)return '未连接'

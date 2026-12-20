@@ -150,6 +150,7 @@ def serve():
     _listener = TransformListener(buffer, node)
     tf = TransformBroadcaster(node)
     if native:
+        display_pub = node.create_publisher(PointCloud2, '/as2_nav/display_cloud', qos_profile_sensor_data)
         grid_pub = node.create_publisher(OccupancyGrid, '/as2_nav/terrain', 1)
         blockers_pub = node.create_publisher(OccupancyGrid, '/as2_nav/blockers', 1)
     else:
@@ -384,6 +385,12 @@ def serve():
                     setattr(msg, name, value.tolist() if isinstance(value, np.ndarray) else float(value))
                 scan.publish(msg)
                 error = ''
+                if native and joint_status.get('active') and display_pub.get_subscription_count():
+                    try:
+                        xyz = filtered @ calibrated[:3, :3].T + calibrated[:3, 3]
+                        display_pub.publish(create_cloud_xyz32(msg.header, xyz.astype(np.float32)))
+                    except Exception as exc:
+                        node.get_logger().warning(f'Display cloud: {exc}', throttle_duration_sec=10.)
             except Exception as exc:
                 error = str(exc)
         status.publish(String(data=json.dumps(dict(frames=terrain.frames, error=map_error or error, joints=joint_status,
