@@ -178,6 +178,7 @@ class PatrolTests(unittest.TestCase):
 
     def test_map_commit_discards_only_foreign_task_state(self):
         nav = module.Navigation.__new__(module.Navigation)
+        nav.relocalizing = None
         nav.diagnostics = nav_diagnostics.MotionDiagnostics()
         module.Patrol.__init__(nav, self.transport, self.messages.append, lambda: self.map)
         nav.maps = NS(command=lambda data: None)

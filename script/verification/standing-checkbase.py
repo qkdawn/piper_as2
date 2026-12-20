@@ -1,4 +1,4 @@
-"""Generate per-unit static CheckBase overrides for deploy-navigation.py --inputs."""
+"""Package fixed JT128 echoes without overriding the frozen Nav2 monitor."""
 import argparse
 import hashlib
 import json
@@ -6,7 +6,6 @@ import sys
 from pathlib import Path
 
 import numpy as np
-import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -44,19 +43,13 @@ def prepare(reference, output, inputs):
         mask = calibration(data[key] for key in data.files)
     output.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(output / 'fixed_echoes.npz', mask=mask)
-    config = yaml.safe_load((root / 'navigation.yaml').read_bytes())
-    monitor = config['collision_monitor']['ros__parameters']
-    # Measured standing pose, rounded out to mm. No gait or braking margin.
-    monitor['CheckBase']['points'] = json.dumps([
-        [.340, .233], [-.405, .233], [-.405, -.226], [.340, -.226]])
-    raw = yaml.safe_dump(config, sort_keys=False).encode()
+    raw = (root / 'navigation.yaml').read_bytes()
     digest = hashlib.sha256(raw).hexdigest()
     (output / 'navigation.yaml').write_bytes(raw)
     (output / 'navigation.yaml.sha256').write_bytes((digest + '  navigation.yaml\n').encode())
     meta = json.loads((root / 'configuration.json').read_bytes())
     meta['navigation_sha256'] = digest
-    meta['adapters'] = [s for s in meta['adapters'] if 'footprints inset' not in s]
-    meta['adapters'].append('AS2 static CheckBase 745 x 459 mm, unchanged costmaps, JT128 fixed echo mask on scan only')
+    meta['adapters'].append('JT128 fixed echo mask on scan only')
     meta['reference_sha256'] = hashlib.sha256(reference.read_bytes()).hexdigest()
     (output / 'configuration.json').write_bytes(json.dumps(meta, indent=2).encode())
     for name in ('navigation.yaml', 'navigation.yaml.sha256', 'configuration.json', 'fixed_echoes.npz'):

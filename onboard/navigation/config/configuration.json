@@ -1,7 +1,7 @@
 {
   "nav2_version": "1.5.2",
   "source": "current validated project configuration generator",
-  "navigation_sha256": "342391b7422340ffc35d6a2d38da988fdf8e0ead8cdfbca97f8e1ba79b5250da",
+  "navigation_sha256": "4134a3423a5759b0193c2d18615ac4633121baeecdc85d13fb3aaa539deefa7a",
   "lattice_sha256": "ad16937f9c0bb5a472f748fcfcc7061f6d82ded2bcb768a489f4712316f8be61",
   "sources": {
     "tracking.py": "1d96e009b5be47eaf263c39cadd8e5bfaea21461ff3275ef2c58b865c3158e7b",
@@ -19,8 +19,8 @@
     "native deployment paths",
     "use_sim_time false",
     "map_server map path",
-    "onboard global and local costmap footprints inset 20 mm per side from the unchanged stop polygon",
-    "automatic MPPI navigation retains CheckBase only, manual CBF runs separately"
+    "automatic MPPI navigation retains CheckBase only, manual CBF runs separately",
+    "Nav2 holonomic VelocityPolygon: rotation and eight translation directions, unchanged costmaps"
   ],
   "fastlio_sha256": "9756d1cfe85a1c2f2bb1b3d5b468fa2784d063414284411bd53c4d2e2aa7a060",
   "fastlio_source_sha256": "8c6aa099194fefb722e5e98be0ef0f921fcc6f510f8aa48744a41decd7d9820e",

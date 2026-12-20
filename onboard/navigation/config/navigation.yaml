@@ -225,12 +225,91 @@ collision_monitor:
     polygons:
     - CheckBase
     CheckBase:
-      type: polygon
+      type: velocity_polygon
       action_type: stop
       min_points: 2
       visualize: false
-      points: '[[0.619, 0.45600000000000007], [-0.6260000000000001, 0.45600000000000007],
-        [-0.6260000000000001, -0.45600000000000007], [0.619, -0.45600000000000007]]'
+      holonomic: true
+      velocity_polygons:
+      - Rotation
+      - Forward
+      - ForwardLeft
+      - Left
+      - RearLeft
+      - Reverse
+      - RearRight
+      - Right
+      - ForwardRight
+      Rotation:
+        points: '[[0.468, 0.468], [-0.468, 0.468], [-0.468, -0.468], [0.468, -0.468]]'
+        linear_min: 0.0
+        linear_max: 0.0
+        theta_min: -2.0
+        theta_max: 2.0
+      Forward:
+        points: '[[0.619, 0.233], [-0.405, 0.233], [-0.405, -0.226], [0.619, -0.226]]'
+        linear_min: 0.0
+        linear_max: 1.0
+        theta_min: -2.0
+        theta_max: 2.0
+        direction_start_angle: -0.39269908169872414
+        direction_end_angle: 0.39269908169872414
+      ForwardLeft:
+        points: '[[0.619, 0.456], [-0.405, 0.456], [-0.405, -0.226], [0.619, -0.226]]'
+        linear_min: 0.0
+        linear_max: 1.0
+        theta_min: -2.0
+        theta_max: 2.0
+        direction_start_angle: 0.39269908169872414
+        direction_end_angle: 1.1780972450961724
+      Left:
+        points: '[[0.34, 0.456], [-0.405, 0.456], [-0.405, -0.226], [0.34, -0.226]]'
+        linear_min: 0.0
+        linear_max: 1.0
+        theta_min: -2.0
+        theta_max: 2.0
+        direction_start_angle: 1.1780972450961724
+        direction_end_angle: 1.9634954084936207
+      RearLeft:
+        points: '[[0.34, 0.456], [-0.626, 0.456], [-0.626, -0.226], [0.34, -0.226]]'
+        linear_min: 0.0
+        linear_max: 1.0
+        theta_min: -2.0
+        theta_max: 2.0
+        direction_start_angle: 1.9634954084936207
+        direction_end_angle: 2.748893571891069
+      Reverse:
+        points: '[[0.34, 0.233], [-0.626, 0.233], [-0.626, -0.226], [0.34, -0.226]]'
+        linear_min: 0.0
+        linear_max: 1.0
+        theta_min: -2.0
+        theta_max: 2.0
+        direction_start_angle: 2.748893571891069
+        direction_end_angle: -2.748893571891069
+      RearRight:
+        points: '[[0.34, 0.233], [-0.626, 0.233], [-0.626, -0.456], [0.34, -0.456]]'
+        linear_min: 0.0
+        linear_max: 1.0
+        theta_min: -2.0
+        theta_max: 2.0
+        direction_start_angle: -2.748893571891069
+        direction_end_angle: -1.9634954084936207
+      Right:
+        points: '[[0.34, 0.233], [-0.405, 0.233], [-0.405, -0.456], [0.34, -0.456]]'
+        linear_min: 0.0
+        linear_max: 1.0
+        theta_min: -2.0
+        theta_max: 2.0
+        direction_start_angle: -1.9634954084936207
+        direction_end_angle: -1.1780972450961724
+      ForwardRight:
+        points: '[[0.619, 0.233], [-0.405, 0.233], [-0.405, -0.456], [0.619, -0.456]]'
+        linear_min: 0.0
+        linear_max: 1.0
+        theta_min: -2.0
+        theta_max: 2.0
+        direction_start_angle: -1.1780972450961724
+        direction_end_angle: -0.39269908169872414
 behavior_server:
   ros__parameters:
     use_sim_time: true

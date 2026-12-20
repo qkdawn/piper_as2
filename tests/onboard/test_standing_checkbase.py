@@ -1,5 +1,4 @@
 """Offline profile checks without ROS, real scans or robot access."""
-import json
 from pathlib import Path
 import runpy
 import tempfile
@@ -39,10 +38,6 @@ class StandingProfileTests(unittest.TestCase):
             self.assertEqual(filter_echoes(scan[:0], mask).shape, (0, 3))
             original = verified_parameters(root / 'onboard/navigation/config/navigation.yaml')
             candidate = verified_parameters(folder / 'navigation.yaml')
-            def take_points(config):
-                return json.loads(config['collision_monitor']['ros__parameters']['CheckBase'].pop('points'))
-            take_points(original)
-            self.assertEqual(take_points(candidate), [[.34,.233],[-.405,.233],[-.405,-.226],[.34,-.226]])
             self.assertEqual(original, candidate)
             with self.assertRaises(ValueError):
                 build['calibration']([clouds['0']] * 4)
