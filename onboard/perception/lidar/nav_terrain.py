@@ -14,9 +14,8 @@ def level_rotation(pose):
 
 
 def clearance(model, frames, base):
-    # Support along gravity for the articulated URDF, retaining the existing
-    # 62 cm navigation envelope even when the robot crouches.
-    top = .62
+    """Highest point of the articulated URDF and the calibrated mesh bounds."""
+    top = -np.inf
     for link, offset, kind, size in model.shapes:
         t = base @ frames[link] @ offset
         z = t[2, :3]
@@ -27,14 +26,20 @@ def clearance(model, frames, base):
         else:
             radius = np.hypot(*z[:2])*size[0] + abs(z[2])*size[1]
         top = max(top, t[2, 3] + radius)
+    for name, (grid, start) in model.grids.items():
+        t = base @ frames[name]
+        center = start + (np.array(grid.shape)-1)*model.pitch/2
+        radius = np.abs(t[2, :3]) @ (np.array(grid.shape)*model.pitch/2)
+        top = max(top, t[2, 3] + t[2, :3] @ center + radius)
+    if not np.isfinite(top):
+        raise ValueError('Missing articulated geometry')
     return top
 
 
-def self_voxels(local, rotation, model, frames):
+def self_voxels(local, rotation, model, frames, half):
     # Model grids use 2 mm samples. A 5 cm occupied voxel can straddle a limb
     # even if its center is outside. Test its interior at center, faces, edges
     # and corners, preselecting only cells intersecting each link's bounds.
-    half = .025
     samples = (np.indices((3, 3, 3)).reshape(3, -1).T - 1) * (half - model.pitch/2)
     own = np.zeros(len(local), bool)
     for name, (grid, start) in model.grids.items():
@@ -85,7 +90,7 @@ def verify_volume(surface, layers, volume, origin, raw, mount, model, q):
     return grid, stats
 
 
-def project(surface, bits, tilt, mount, model, joints, voxels=None):
+def project(surface, bits, tilt, mount, model, joints, voxels=None, *, resolution=.05):
     frames = model.poses(joints)
     sensor = mount.copy()
     sensor[:3, :3] = tilt @ mount[:3, :3]
@@ -93,7 +98,11 @@ def project(surface, bits, tilt, mount, model, joints, voxels=None):
     top = clearance(model, frames, base)
     index = np.flatnonzero(bits)
     x, y, z = index & 127, (index >> 7) & 127, index >> 14
-    body = (np.column_stack((x, y, z)) + .5)*.05 - [3.2, 3.2, .60]
+    # This JT128 profile is centered on the body origin in all three axes.
+    # Derive physical extents from the validated packet, including Z pitch.
+    cell_half = resolution / 2
+    center = np.asarray(bits.shape[::-1]) / 2
+    body = (np.column_stack((x, y, z)) + .5 - center)*resolution
     split = len(body)
     if voxels is not None:
         points, indices, rotation = voxels
@@ -102,33 +111,38 @@ def project(surface, bits, tilt, mount, model, joints, voxels=None):
     xyz = body @ tilt.T
     xyz[:, 2] += mount[2, 3]
     local = (xyz - base[:3, 3]) @ base[:3, :3]
-    near = np.flatnonzero(np.einsum('ij,ij->i', local, local) < 1.2**2)
-    own = np.zeros(len(local), bool)
     axes = tilt.T @ base[:3, :3]
-    idx = near[near < split]
-    own[idx] = self_voxels(local[idx], axes, model, frames)
+    own = self_voxels(local[:split], axes, model, frames, cell_half)
     if voxels is not None:
-        idx = near[near >= split]
-        own[idx] = self_voxels(local[idx], rotation @ axes, model, frames)
+        own = np.concatenate((own, self_voxels(local[split:], rotation @ axes,
+                                                model, frames, cell_half)))
 
     # Both maps quantize surfaces. A voxel and the standing plane can
     # represent the same ground when their vertical intervals overlap.
     # Do not use the lowest neighbour (often below the actual floor).
-    yy, xx = (np.indices(surface.shape) - 63.5)*.05
+    yy, xx = (np.indices(surface.shape) + .5 - center[0])*resolution
     h = xx*tilt[2, 0] + yy*tilt[2, 1] + surface*tilt[2, 2] + mount[2, 3]
-    half = .025 * np.abs(tilt[2]).sum()
+    half = cell_half * np.abs(tilt[2]).sum()
+    # Round-off only: HeightMap stores float32; spatial uncertainty comes
+    # from the projected voxel dimensions, not a configurable height gate.
+    eps = np.spacing(np.float32(abs(mount[2, 3])))
     depth = xyz[:, 2]
-    ground = (~own & (np.abs(depth) <= half + .025))
+    ground = (~own & (np.abs(depth) <= half + cell_half))
     # HeightMap can resolve the surface within a collision voxel. Accept
     # it only if its own interval meets the plane and the voxel overlaps.
-    refined = (~own & (np.abs(h[y, x]) <= .025 + 1e-7)
-               & (np.abs(depth - h[y, x]) < half + .025 - 1e-7))
+    refined = (~own & (np.abs(h[y, x]) <= cell_half + eps)
+               & (np.abs(depth - h[y, x]) < half + cell_half - eps))
     support = np.full(surface.shape, -np.inf)
     np.maximum.at(support, (y[ground], x[ground]), depth[ground])
     # Legs may occlude a floor cell. Use the interval of adjacent
     # ground surfaces too, but never bridge across a missing layer.
     padded = np.pad(support, 1, constant_values=-np.inf)
-    upper = np.maximum.reduce([padded[i:i+128, j:j+128] for i in range(3) for j in range(3)])
+    # Project each touching neighbour independently instead of applying
+    # the diagonal allowance to every column, including the center.
+    rows, cols = surface.shape
+    upper = np.maximum.reduce([
+        padded[i:i+rows, j:j+cols] - resolution*((i-1)*tilt[2, 1] + (j-1)*tilt[2, 0])
+        for i in range(3) for j in range(3)])
     level = upper[y, x]
     ground |= refined
     measured = np.isfinite(h[y, x])
@@ -136,10 +150,10 @@ def project(surface, bits, tilt, mount, model, joints, voxels=None):
     # Preserve uncertainty, not a free ray. A separated layer, a taller
     # column, or a return without ground support still marks an obstacle.
     elevated = ~ground & (depth > 0) & (depth - half <= top)
-    uncertain = elevated & measured & (depth - half <= level + half + .05*np.abs(tilt[2, :2]).sum() + 1e-9)
+    uncertain = elevated & measured & (depth - half <= level + half + eps)
     hit = elevated & ~uncertain
-    clear = ground & measured & (np.abs(depth - h[y, x]) <= half + .025)
-    u, v = np.floor(xyz[:, :2].T/.05 + 64).astype(int)
+    clear = ground & measured & (np.abs(depth - h[y, x]) <= half + cell_half)
+    u, v = np.floor(xyz[:, :2].T/resolution + center[0]).astype(int)
     valid = ~own & (u >= 0) & (u < 128) & (v >= 0) & (v < 128)
     grid = np.full((128, 128), -1, np.int8)
     for select, value in ((clear, 0), (uncertain, -1), (hit, 100)):
@@ -171,7 +185,7 @@ class Maps:
             data = self.child.stdout.read(size)
             if len(data) != size:
                 return
-            ns, *origin = header.unpack_from(data)
+            ns, resolution, *origin = header.unpack_from(data)
             h = np.frombuffer(data, '<f4', 16384, header.size).reshape(128, 128)
             packed = np.frombuffer(data, np.uint8, offset=header.size+h.nbytes)
             layers = np.unpackbits(packed[:49152]).reshape(24, 128, 128)
@@ -179,7 +193,7 @@ class Maps:
                 volume = np.unpackbits(packed[49152:]).reshape(38, 128, 128)
                 self.latest.append((ns, h, layers, volume, origin))
             else:
-                self.latest.append((ns, h, layers))
+                self.latest.append((ns, h, layers, resolution))
 
     def close(self):
         self.child.terminate()

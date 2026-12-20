@@ -13,7 +13,11 @@ class TerrainTests(unittest.TestCase):
     def setUp(self):
         self.mount = np.eye(4)
         self.mount[:3, 3] = [.3, 0, .4]
-        self.model = SimpleNamespace(mount=self.mount, shapes=[], poses=lambda q: q,
+        body = np.eye(4)
+        body[2, 3] = .3
+        shapes = [('base', body, 'box', np.array([.2, .1, .2]))]
+        self.model = SimpleNamespace(mount=self.mount, shapes=shapes,
+                                     poses=lambda q: q or {'base': np.eye(4)},
                                      grids={}, pitch=.002)
         self.h = np.full((128, 128), np.nan)
         self.g = np.zeros((24, 128, 128), np.uint8)
@@ -73,7 +77,7 @@ class TerrainTests(unittest.TestCase):
         def poses(x):
             link = np.eye(4)
             link[:3, 3] = [x, .025, .175]
-            return {'leg': link}
+            return {'base': np.eye(4), 'leg': link}
 
         self.model.poses = poses
         self.assertEqual(self.terrain(.075)[64, 65:67].tolist(), [-1, 100])
@@ -102,12 +106,25 @@ class TerrainTests(unittest.TestCase):
         self.assertEqual(self.terrain()[64, 64:67].tolist(), [100, 100, 0])
 
     def test_articulated_clearance(self):
-        self.g[18, 65, 65] = 1
+        self.g[15, 65, 65] = 1
         self.assertEqual(self.terrain()[65, 65], -1)
         raised = np.eye(4)
         raised[2, 3] = .7
         self.model.shapes = [('link', np.eye(4), 'box', np.array([.1, .1, .05]))]
         self.assertEqual(self.terrain({'link': raised})[65, 65], 100)
+
+    def test_mesh_extends_above_urdf_primitive(self):
+        self.g[15, 64, 72] = 1
+        self.assertEqual(self.terrain()[64, 72], -1)
+        self.model.grids = {'base': (np.ones((1, 1, 1), bool), np.array([0., 0., .56]))}
+        self.assertEqual(self.terrain()[64, 72], 100)
+
+    def test_supported_packet_pitch_and_clear_floor(self):
+        self.h.fill(-.375)
+        self.g[4] = 1
+        grid, _ = project(self.h, self.g, np.eye(3), self.mount, self.model, None,
+                          resolution=float(np.float32(.05)))
+        self.assertTrue((grid == 0).all())
 
     def test_remove_yaw(self):
         r = np.array([[0., -1, 0], [1, 0, 0], [0, 0, 1]])

@@ -139,8 +139,19 @@ class Model:
 
     def filter(self, cloud, q, counts=None):
         frames = self.poses(q)
-        # Broad phase only. The URDF is rigidly attached to the sensor, not the floor.
-        ix = np.flatnonzero(np.einsum('ij,ij->i', cloud, cloud) < 1.2**2)
+        ix = np.arange(len(cloud))
+        if hasattr(self, 'grids'):
+            # Bound the articulated meshes in sensor coordinates, including
+            # the half-sample margin of nearest-neighbour grid lookup.
+            sensor = np.linalg.inv(self.mount)
+            lo, hi = np.full(3, np.inf), np.full(3, -np.inf)
+            for name, (grid, start) in self.grids.items():
+                t = sensor @ frames[name]
+                size = np.array(grid.shape) * self.pitch
+                center = t[:3, 3] + t[:3, :3] @ (start + (size - self.pitch)/2)
+                extent = np.abs(t[:3, :3]) @ (size/2)
+                lo, hi = np.minimum(lo, center - extent), np.maximum(hi, center + extent)
+            ix = np.flatnonzero(((cloud >= lo) & (cloud <= hi)).all(axis=1))
         points = cloud[ix] @ self.mount[:3, :3].T + self.mount[:3, 3]
         if hasattr(self, 'grids'):
             own = self.mesh_mask(points, frames, counts)

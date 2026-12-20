@@ -28,6 +28,14 @@ class JointTests(unittest.TestCase):
         self.history = JointHistory(model)
         self.points = np.array([[-.1, .3, 0], [-.1, .34, 0], [-.1, .6, 0], [-.1, 0, .3]])
 
+    def test_mesh_bounds_follow_rotated_link_without_range_cutoff(self):
+        model = self.history.model
+        model.pitch = .002
+        model.grids = {'foot': (np.ones((1, 1, 1), bool), np.array([0., 1.4, 0.]))}
+        points = np.array([[-.1, 0., 1.4009], [-.1, 0., 1.4011], [-.1, 1.4, 0.]])
+        np.testing.assert_array_equal(model.filter(points, [np.pi/2]), points[1:])
+        np.testing.assert_array_equal(model.filter(points, [0.]), points[:2])
+
     def test_interpolation_adjacent_obstacle_and_shadow(self):
         h = self.history
         h.add(0, np.full(12, -np.pi/2))

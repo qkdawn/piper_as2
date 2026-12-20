@@ -10,8 +10,8 @@ import sys
 
 import numpy as np
 
-HEADER = struct.Struct('<Q')
-VERIFY_HEADER = struct.Struct('<Q3d')
+HEADER = struct.Struct('<Qd')
+VERIFY_HEADER = struct.Struct('<Q4d')
 VOXEL = struct.Struct('<4dI')
 # Float seconds and ROS integer stamps differ by sub-microsecond rounding.
 ROUNDING_NS = 1000
@@ -55,7 +55,7 @@ def serve(verify_volume=False):
 
     def grid(msg):
         t = msg.header.stamp
-        grids.append((t.sec*10**9 + t.nanosec, collision_layers(msg)))
+        grids.append((t.sec*10**9 + t.nanosec, collision_layers(msg), msg.info.resolution))
 
     node.create_subscription(HeightMap, '/utlidar/height_map_array',
                              lambda m: heights.append((round(m.stamp*1e9), height_surface(m))),
@@ -65,8 +65,8 @@ def serve(verify_volume=False):
     if not verify_volume:
         while rclpy.ok():
             rclpy.spin_once(node)
-            for (_, surface), (ns, layers) in join(heights, grids):
-                out.write(HEADER.pack(ns))
+            for (_, surface), (ns, layers, resolution) in join(heights, grids):
+                out.write(HEADER.pack(ns, resolution))
                 out.write(surface.astype('<f4', copy=False))
                 out.write(np.packbits(layers))
                 out.flush()
@@ -80,8 +80,8 @@ def serve(verify_volume=False):
     try:
         while reader.is_alive():
             rclpy.spin_once(node, timeout_sec=.005)
-            for (_, surface), (ns, layers), (_, origin, bits) in join(heights, grids, volume):
-                out.write(VERIFY_HEADER.pack(ns, *origin))
+            for (_, surface), (ns, layers, resolution), (_, origin, bits) in join(heights, grids, volume):
+                out.write(VERIFY_HEADER.pack(ns, resolution, *origin))
                 out.write(surface.astype('<f4', copy=False))
                 out.write(np.packbits(layers))
                 out.write(np.packbits(bits))

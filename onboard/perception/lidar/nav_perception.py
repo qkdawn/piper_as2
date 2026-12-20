@@ -281,16 +281,16 @@ def serve():
         if not terrain.thread.is_alive():
             raise RuntimeError('Unitree map reader exited')
         if map_work is not None:
-            future, ns, span = map_work
+            future, ns, span, resolution = map_work
             if not future.done():
                 return
             grid, map_stats = future.result()
             map_work = None
             msg = OccupancyGrid()
             msg.header = Header(stamp=Time(nanoseconds=ns+clock_offset).to_msg(), frame_id='base_footprint')
-            msg.info.resolution = .05
+            msg.info.resolution = resolution
             msg.info.height = msg.info.width = 128
-            msg.info.origin.position.x = msg.info.origin.position.y = -3.2
+            msg.info.origin.position.x = msg.info.origin.position.y = -3.2  # Exact validated JT128 origin
             msg.info.origin.orientation.w = 1.
             msg.data = grid.ravel().tolist()
             grid_pub.publish(msg)
@@ -302,7 +302,7 @@ def serve():
         while terrain.latest and attitudes and clock_offset is not None:
             while len(terrain.latest) > 1 and terrain.latest[1][0] + clock_offset <= attitudes[-1][0] + ROUNDING_NS:
                 terrain.latest.popleft()
-            ns, surface, layers = terrain.latest[0]
+            ns, surface, layers, resolution = terrain.latest[0]
             stamp, raw = attitudes[0]
             delta = ns + clock_offset - stamp
             if abs(delta) > ROUNDING_NS:
@@ -319,8 +319,8 @@ def serve():
             terrain.latest.popleft()
             attitudes.popleft()
             future = pool.submit(project, surface, layers, level_rotation(raw),
-                                 mount, joint_filter.model, q)
-            map_work = future, ns, span
+                                 mount, joint_filter.model, q, resolution=resolution)
+            map_work = future, ns, span, resolution
             return
 
     def update():
