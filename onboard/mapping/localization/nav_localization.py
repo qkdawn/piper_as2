@@ -53,9 +53,28 @@ def aligned_cloud(frames, flat, use_odom_height):
     return cloud
 
 
+def startup_seed(folder, release):
+    """Consume an operator-confirmed, stationary sensor prior for one map load."""
+    import time
+    path = Path('/run/user') / str(os.getuid()) / f'{release}-{folder.name}.sensor-seed'
+    try:
+        packet = path.read_bytes()
+    except FileNotFoundError:
+        return None
+    path.unlink()
+    data = json.loads(packet)
+    if not 0 <= time.monotonic() - data['created'] <= 60:
+        return None
+    pose = data['sensorPose']
+    if np.shape(pose) != (3,) or not np.isfinite(pose).all():
+        raise ValueError('Invalid GICP startup prior')
+    return pose
+
+
 class Registration:
     """Keep scan assembly and registration off the ROS callback thread."""
-    def __init__(self, locator, metadata, *, global_frames=1):
+    def __init__(self, locator, metadata, *, global_frames=1, startup_prior=None):
+        self.startup_prior = startup_prior
         self.locator=locator
         self.metadata=metadata
         self.iteration=self.matched=0
@@ -80,6 +99,7 @@ class Registration:
             self.future.cancel()
             self.future=None
         self.correction=None
+        self.startup_prior = None
         self.request_id=request_id
         self.frames.clear()
         self.global_result=None
@@ -118,6 +138,8 @@ class Registration:
         flat=planar(*xya(raw))
         prior=xya(self.correction@flat) if self.correction is not None else None
         frames=tuple(self.frames) if prior is None else (self.frames[-1],)
+        if prior is None:
+            prior, self.startup_prior = self.startup_prior, None
         iteration=self.iteration
         def solve():
             level=aligned_cloud(frames,flat,self.relative or self.ground)
@@ -159,7 +181,7 @@ def serve():
     registration=metadata.get('registration') or metadata.get('grid') or metadata.get('info') or {}
     engine=Registration(GlobalLocator(matching_map(xyz(folder/'map.pcd'),registration),
                                 min_z=registration_min_z(registration,HEIGHT)),registration,
-                        global_frames=10)
+                        global_frames=10, startup_prior=startup_seed(folder, Path(__file__).resolve().parent.name))
     map_id=folder.name
     rclpy.init();node=rclpy.create_node('as2_nav_localization')
     buffer=Buffer();_listener=TransformListener(buffer,node);broadcaster=TransformBroadcaster(node)

@@ -37,6 +37,26 @@ class Localization(unittest.TestCase):
             for i in range(24):r.observe(raw,np.ones((4,3)));self.finish(r)
             self.assertIsNone(r.correction)
         finally:r.close()
+    def test_stationary_seed_requires_a_match_and_is_not_reused(self):
+        solver = Solver()
+        solver.result = None
+        seed = [1., 2., .1]
+        r = Registration(solver, {}, global_frames=2, startup_prior=seed)
+        try:
+            for _ in range(2):
+                r.observe(np.eye(4), np.ones((4,3)))
+                self.finish(r)
+            self.assertEqual(solver.calls[0][1], seed)
+            self.assertEqual(len(solver.calls[0][0]), 8)
+            self.assertIsNone(r.map_from_lidar())
+            r.relocalize('retry')
+            for _ in range(2):
+                r.observe(np.eye(4), np.ones((4,3)))
+                self.finish(r)
+            self.assertIsNone(solver.calls[1][1])
+        finally:
+            r.close()
+
     def test_unlocated_global_search_every_fifteen_observations(self):
         solver=Solver();solver.result=None;r=Registration(solver,{})
         try:
