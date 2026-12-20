@@ -28,6 +28,8 @@ watch(grid,async (g,_,cleanup)=>{
  let cancelled=false
  cleanup(()=>{cancelled=true})
  if(!g){raster.value=null;return}
+ const {mapId,epoch}=props.state
+ const sampled=received-1000*(g.age+props.state.age)
  try{
   const {w,h,origin,yaw,res,cells}=g
   if(![w,h].every(n=>Number.isInteger(n)&&n>0&&n<=512)||!(res>0)||
@@ -43,14 +45,20 @@ watch(grid,async (g,_,cleanup)=>{
    data.set(value,offset);offset+=value.length
   }
   if(offset!==data.length||data.some(v=>v>4))throw Error()
-  if(!cancelled)raster.value={g,data,
+  if(!cancelled)raster.value={g,data,mapId,epoch,sampled,
    unknown:Math.round(100*data.reduce((n,v)=>n+(v===4),0)/data.length),
    obstacles:data.reduce((n,v)=>n+(v===3),0)}
  }catch{if(!cancelled)raster.value=null}
 },{immediate:true})
+// Keep the last complete frame during decode, with its own expiry and map binding.
+const displayed=computed(()=>{
+ const r=raster.value
+ if(!grid.value||!r||r.mapId!==props.state.mapId||r.epoch!==props.state.epoch)return null
+ return received+1000*elapsed.value-r.sampled<2000?r:null
+})
 const tile=computed(()=>{
- if(!grid.value||raster.value?.g!==grid.value)return null
- const {g,data}=raster.value
+ if(!displayed.value)return null
+ const {g,data}=displayed.value
  const canvas=document.createElement('canvas')
  canvas.width=g.w;canvas.height=g.h
  const ctx=canvas.getContext('2d'),image=ctx.createImageData(g.w,g.h)
@@ -73,7 +81,8 @@ const status=computed(()=>{
  if(!view.value)return '暂无局部数据'
  if(!grid.value)return view.value.grid?'局部图已过期':'等待局部图'
  if(!tile.value)return '读取局部图中'
- return '局部图 '+age(grid.value).toFixed(1)+' 秒前 · 障碍 '+raster.value.obstacles+' 格 · 未知 '+raster.value.unknown+'%'
+ const {sampled,obstacles,unknown}=displayed.value
+ return '局部图 '+((received-sampled)/1000+elapsed.value).toFixed(1)+' 秒前 · 障碍 '+obstacles+' 格 · 未知 '+unknown+'%'
 })
 </script>
 
@@ -93,5 +102,5 @@ const status=computed(()=>{
 button[aria-pressed=false]{opacity:.54;text-decoration:line-through}
 i{width:9px;height:9px;border-radius:2px}
 i.line{width:15px;height:3px}
-small{font-size:11px;color:#bfd0e6;padding:1px 6px;font-variant-numeric:tabular-nums}
+small{flex-basis:100%;font-size:11px;color:#bfd0e6;padding:1px 6px;font-variant-numeric:tabular-nums}
 </style>
