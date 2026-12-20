@@ -4,6 +4,7 @@ import {chart,onboardGrid} from '../../shared/renderers/map.js'
 import {routeProgress,waypoint} from '../patrol/patrol.js'
 import RouteOverlay from './RouteOverlay.vue'
 import LocalPlanner from './LocalPlanner.vue'
+import PatrolCamera from './PatrolCamera.vue'
 import LocalLayers from './LocalLayers.vue'
 import MapTools from './MapTools.vue'
 
@@ -19,6 +20,7 @@ const planner=computed(()=>{
 })
 const layers=shallowRef({plan:true})
 const split=ref(true)
+const camera=ref(true)
 let mapper
 
 function pick([x,y,a]){
@@ -46,10 +48,11 @@ onMounted(()=>{
   <div class="planner-bar">
    <LocalLayers :planner="planner" :state="state" @update="layers=$event"/>
    <button type="button" class="split" :aria-pressed="split" @click="split=!split">双视图</button>
+   <button type="button" class="split" :aria-pressed="camera&&split" @click="camera=!split||!camera;split=true">实拍</button>
   </div>
-  <div class="planner-views" :class="{dual:split}">
+  <div class="planner-views" :class="{dual:split,live:split&&camera}">
    <div class="viewport">
-    <span v-if="split" class="global">二维导航 <b>Smac{{planner?' + '+planner:''}}</b></span>
+    <span v-if="split" class="global">全局规划 <b>Smac{{planner?' + '+planner:''}}</b></span>
     <canvas ref="canvas" :data-tool="locked?'pan':ui.tool" :data-grid-width="grid.width" :data-grid-height="grid.height"
       :aria-label="locked?'巡检地图，拖动平移，滚轮缩放':'点击地图添加巡检点，拖动设置朝向，滚轮缩放'"/>
     <RouteOverlay v-if="!locked" :markers="markers" :route="route" :selected="selected"
@@ -59,7 +62,8 @@ onMounted(()=>{
     <MapTools v-model:tool="ui.tool" :manual="locked" @magnify="mapper.magnify($event)" @fit="mapper.fit()"/>
     <span class="cursor">{{ui.cursor}}</span>
    </div>
-   <LocalPlanner :planner="planner" v-if="split" :state="state" :layers="layers" :pose="pose" :path="path"/>
+   <LocalPlanner :planner="planner" v-if="split" :state="state" :layers="layers" :pose="pose" :path="layers.plan?path:[]"/>
+   <PatrolCamera v-if="split&&camera"/>
   </div>
  </div>
 </template>
@@ -69,12 +73,19 @@ onMounted(()=>{
 .planner-bar{display:flex;align-items:center;gap:8px;background:#0b1d32;padding:5px 9px;border-bottom:1px solid #30465d}
 .split{margin-left:auto;border:1px solid #4e6883;border-radius:6px;background:transparent;color:#c3dcef;cursor:pointer;font-size:12px;padding:5px 9px;white-space:nowrap}
 .split[aria-pressed=true]{background:#19447d;color:#edf7ff;border-color:#447fc1}
+.split+.split{margin-left:0}
 .planner-views{display:grid;gap:1px;min-height:0;min-width:0;grid-template-rows:minmax(0,1fr)}
 .planner-views.dual{grid-template-columns:minmax(0,3fr) minmax(300px,2fr)}
+.planner-views.live{grid-template-columns:minmax(0,2fr) minmax(205px,1fr);grid-template-rows:minmax(0,42fr) minmax(0,58fr)}
+.live :deep(.patrol-camera){grid-column:2;grid-row:1/3}
 .global{position:absolute;z-index:1;pointer-events:none;top:9px;left:10px;padding:5px 9px;border-radius:6px;background:#0b1d32ed;color:#edf6ff;font-size:13px;font-weight:650}
 .global b{color:#87b6ff;margin-left:6px;font-size:12px}
 @container (max-width:760px){
- .planner-views.dual{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(0,1fr)}
+ .planner-views.dual:not(.live){grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(0,1fr)}
+}
+@container (max-width:580px){
+ .planner-views.live{grid-template-columns:minmax(0,1fr);grid-template-rows:32fr 41fr 27fr}
+ .live :deep(.patrol-camera){grid-column:1;grid-row:3}
 }
 .viewport{position:relative;overflow:hidden;min-width:0;min-height:0;background:#101f34}
 canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}

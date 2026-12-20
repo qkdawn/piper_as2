@@ -70,7 +70,7 @@ const tile=computed(()=>{
   if(color)image.data.set(color,4*((g.h-1-y)*g.w+x))
  }
  ctx.putImageData(image,0,0)
- return {...g,tile:canvas}
+ return {...g,tile:canvas,hits:show.hits?data:null}
 })
 watch(()=>[show.plan,show.prediction,prediction.value,tile.value,cloud.value,fan.value],()=>{
  emit('update',{plan:show.plan,trajectory:show.prediction?prediction.value:null,grid:tile.value,cloud:cloud.value,fan:show.prediction?fan.value:null})

@@ -3,10 +3,10 @@ import {computed,onMounted,onBeforeUnmount,ref,watch} from 'vue'
 import * as THREE from 'three'
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js'
 
-const props=defineProps(['layers','pose','state','planner'])
+const props=defineProps(['layers','pose','state','planner','path'])
 const scan=computed(()=>props.planner==='SCAN')
 const canvas=ref(null),count=ref(0),samples=ref(0),error=ref('')
-let renderer,controls,resize,scene,camera,cloud,fan,best
+let renderer,controls,resize,scene,camera,cloud,fan,best,obstacles,guide
 function render(){renderer?.render(scene,camera)}
 const cameraKey='as2.patrol.localCamera.v1'
 function rememberCamera(){
@@ -14,8 +14,8 @@ function rememberCamera(){
 }
 function setView(position){
  if(!controls)return
- controls.target.set(0,.1,-.72)
- camera.position.set(1.14,1.94,.64)
+ controls.target.set(0,.13,-.88)
+ camera.position.set(.16,1.36,1.55)
  if(Array.isArray(position)&&position.length===3&&position.every(Number.isFinite)){
   const saved=new THREE.Vector3(...position)
   const distance=saved.distanceTo(controls.target)
@@ -48,7 +48,7 @@ function updateCloud(){
    const z=(packed[i+2]+64)/50
    // Robot X forward, Y left, Z up. Three.js looks along negative Z.
    coords.push(-packed[i+1]/50,z,-packed[i]/50)
-   color.setHSL(.64-.63*THREE.MathUtils.clamp(z/1.2,0,1),.95,.59)
+   color.setHSL(.66-.66*THREE.MathUtils.clamp(z/1.2,0,1),.98,.54)
    colors.push(color.r,color.g,color.b)
   }
  }catch{coords.length=colors.length=0}
@@ -82,6 +82,32 @@ function updateFan(){
  positions(fan,coords,colors)
  render()
 }
+function updateMap(){
+ if(!obstacles)return
+ const [x,y,a]=props.pose||[]
+ const c=Math.cos(a),s=Math.sin(a)
+ const grid=props.layers.grid
+ const cells=[],line=[]
+ if(Number.isFinite(a)){
+  if(grid?.hits){
+   const {origin,res,w,hits,yaw}=grid
+   const dx=origin[0]-x,dy=origin[1]-y
+   const left=dx*s-dy*c,back=-dx*c-dy*s
+   const ca=Math.cos(yaw-a)*res,sa=Math.sin(yaw-a)*res
+   // Occupied cells are a 2D projection. Never infer vertical extent from them.
+   for(let i=0;i<hits.length;i++)if(hits[i]===3){
+    const u=i%w+.5,v=Math.floor(i/w)+.5
+    cells.push(left-sa*u-ca*v,.005,back-ca*u+sa*v)
+   }
+   obstacles.material.size=res*1.5
+  }
+  for(const [u,v] of props.path||[])line.push((u-x)*s-(v-y)*c,.025,-(u-x)*c-(v-y)*s)
+ }
+ positions(obstacles,cells)
+ positions(guide,line)
+ guide.computeLineDistances()
+ render()
+}
 function updateBest(){
  if(!best)return
  const points=props.layers.trajectory||[]
@@ -90,12 +116,13 @@ function updateBest(){
  const vertices=points.map(([u,v])=>new THREE.Vector3((u-x)*s-(v-y)*c,.045,-(u-x)*c-(v-y)*s))
  best.geometry.dispose()
  best.visible=vertices.length>1&&Number.isFinite(a)
- best.geometry=best.visible?new THREE.TubeGeometry(new THREE.CatmullRomCurve3(vertices),vertices.length*2,.012,6,false):new THREE.BufferGeometry()
+ best.geometry=best.visible?new THREE.TubeGeometry(new THREE.CatmullRomCurve3(vertices),vertices.length*2,.023,6,false):new THREE.BufferGeometry()
  render()
 }
 watch(()=>props.layers.cloud,updateCloud)
 watch(()=>props.layers.fan,updateFan)
 watch(()=>[props.layers.trajectory,props.pose],updateBest)
+watch(()=>[props.layers.grid,props.path,props.pose],updateMap)
 onMounted(()=>{
  const el=canvas.value
  try{renderer=new THREE.WebGLRenderer({canvas:el,antialias:true})}
@@ -114,12 +141,16 @@ onMounted(()=>{
  const grid=new THREE.GridHelper(6,12,0x39546f,0x22384e)
  grid.position.y=-.035
  scene.add(grid)
- cloud=new THREE.Points(new THREE.BufferGeometry(),new THREE.PointsMaterial({vertexColors:true,size:.039}))
+ cloud=new THREE.Points(new THREE.BufferGeometry(),new THREE.PointsMaterial({vertexColors:true,size:.072}))
+ obstacles=new THREE.Points(new THREE.BufferGeometry(),new THREE.PointsMaterial({color:0xff3049,transparent:true,opacity:.78,depthWrite:false}))
+ guide=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineDashedMaterial({color:0x80b7ff,dashSize:.11,gapSize:.06}))
  fan=new THREE.LineSegments(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({vertexColors:true,depthTest:false,transparent:true,opacity:.92}))
  fan.renderOrder=2
  best=new THREE.Mesh(new THREE.BufferGeometry(),new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,depthTest:false}))
  best.renderOrder=3
- scene.add(cloud,fan,best)
+ const axes=new THREE.AxesHelper(.42)
+ axes.setRotationFromMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(0,0,-1),new THREE.Vector3(-1,0,0),new THREE.Vector3(0,1,0)))
+ scene.add(cloud,fan,best,guide,obstacles,axes)
  const outline=new THREE.LineLoop(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:0x9be7ff}))
  positions(outline,[-.306,0,-.485,.306,0,-.485,.306,0,.476,-.306,0,.476])
  const arrow=new THREE.Mesh(new THREE.ConeGeometry(.095,.29,3),new THREE.MeshBasicMaterial({color:0x92ecff}))
@@ -137,7 +168,7 @@ onMounted(()=>{
  resize.observe(el)
  let saved
  try{saved=JSON.parse(sessionStorage.getItem(cameraKey))}catch{}
- setView(saved);updateCloud();updateFan();updateBest()
+ setView(saved);updateCloud();updateFan();updateMap();updateBest()
 })
 onBeforeUnmount(()=>{
  resize?.disconnect()
@@ -149,31 +180,32 @@ onBeforeUnmount(()=>{
 </script>
 <template>
  <section class="local-planner" aria-label="三维局部规划">
-  <header><b>三维局部点云</b><span>{{planner||'等待规划器信息'}}</span><button type="button" @click="reset">视角复位</button></header>
+  <div class="local-title"><b>局部规划</b><span>{{planner||'等待规划器信息'}}</span><button type="button" @click="reset">视角复位</button></div>
   <div class="plot">
    <canvas ref="canvas" :aria-label="scan?'三维点云与 SCAN 轨迹':planner==='MPPI'?'三维点云与 MPPI 候选轨迹':'三维点云与局部轨迹'" title="拖动旋转，滚轮缩放"/>
    <div v-if="error||!count" class="notice">{{error||(!state?.connected?'等待机载连接':!pose?'等待定位':'等待三维点云')}}</div>
-   <div class="legend">低 <i/> 高</div>
+   <div class="legend">低 <i/> 高 <span>■ 障碍投影</span></div>
   </div>
   <footer><div>{{count}} 个采样点 · <template v-if="scan">{{layers.trajectory?'B 样条轨迹':'等待 SCAN 轨迹'}}</template><template v-else-if="!planner">等待局部轨迹</template><template v-else>{{samples?samples+' 条候选轨迹':'暂无候选轨迹'}}</template></div>
    <div v-if="samples"><em>低代价</em> → <strong>高代价</strong> · <b>碰撞</b> · 白线为最优轨迹</div>
-   <div v-else>拖动旋转 · 滚轮缩放 · 网格 0.5 m</div>
+   <div v-else>蓝虚线 全局路径 · 白线 局部轨迹 · 网格 0.5 m</div>
   </footer>
  </section>
 </template>
 <style scoped>
-.local-planner{display:grid;grid-template-rows:auto minmax(0,1fr) auto;min-height:0;min-width:0;background:#0e1f32;color:#edf6ff}
-header,footer{background:#0e1f32;color:#edf6ff;padding:10px 13px;font-size:12px}
-header{display:flex;align-items:center;gap:9px}
-header b{font-size:13px}
-header span,em{color:#66edb2;font-style:normal}
-header button{margin-left:auto;padding:4px 8px;border:1px solid #486078;border-radius:6px;color:#d5eaff;background:#152e48;cursor:pointer}
+.local-planner{position:relative;display:grid;grid-template-rows:minmax(0,1fr) auto;min-height:0;min-width:0;background:#0e1f32;color:#edf6ff;overflow:hidden}
+.local-title,footer{background:#0e1f32;color:#edf6ff;padding:10px 13px;font-size:12px}
+.local-title{position:absolute;top:0;left:0;right:0;z-index:1;display:flex;align-items:center;gap:9px;background:linear-gradient(#091928,transparent);padding:6px 10px;pointer-events:none}
+.local-title b{font-size:13px}
+.local-title span,em{color:#66edb2;font-style:normal}
+.local-title button{pointer-events:auto;margin-left:auto;padding:4px 8px;border:1px solid #486078;border-radius:6px;color:#d5eaff;background:#152e48;cursor:pointer}
 footer{color:#bdd4ec;line-height:1.7;font-variant-numeric:tabular-nums}
 footer b{color:#ff5ffb}strong{color:#ff7562}
 .plot{position:relative;display:grid;place-items:center;min-height:0}
 canvas{position:absolute;inset:0;width:100%;height:100%;cursor:grab}
 .notice,.legend{position:absolute;pointer-events:none;background:#0c1d30df;color:#c2d8ed;font-size:12px;padding:6px 10px;border-radius:6px}
-.notice{top:8px}
-.legend{left:8px;bottom:8px}
+.notice{top:40px}
+.legend{left:8px;bottom:8px;white-space:nowrap}
+.legend span{margin-left:8px;color:#ff697b}
 .legend i{display:inline-block;width:72px;height:5px;vertical-align:middle;background:linear-gradient(90deg,#416fff,cyan,lime,yellow,#ff3624)}
 </style>
