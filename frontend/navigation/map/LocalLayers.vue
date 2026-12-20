@@ -19,6 +19,7 @@ const fresh=item=>item&&age(item)>=0&&age(item)<2
 const grid=computed(()=>fresh(view.value?.grid)?view.value.grid:null)
 const cloud=computed(()=>fresh(view.value?.cloud)?view.value.cloud:null)
 const occupied=computed(()=>fresh(view.value?.occupied)?view.value.occupied.data:null)
+const cylinders=computed(()=>fresh(view.value?.cylinders)?view.value.cylinders:null)
 const inflated=computed(()=>fresh(view.value?.inflated)?view.value.inflated.data:null)
 const attempts=computed(previous=>{
  const list=view.value?.attempts
@@ -80,9 +81,10 @@ const tile=computed(()=>{
  ctx.putImageData(image,0,0)
  return {...g,tile:canvas,hits:show.hits?data:null}
 })
-watch(()=>[show.plan,show.prediction,prediction.value,tile.value,cloud.value,fan.value,occupied.value,inflated.value,attempts.value],()=>{
+watch(()=>[show.plan,show.prediction,prediction.value,tile.value,cloud.value,fan.value,occupied.value,inflated.value,attempts.value,cylinders.value],()=>{
  emit('update',{plan:show.plan,trajectory:show.prediction?prediction.value:null,grid:tile.value,cloud:cloud.value,
   heights:prediction.value?view.value.trajectory.heights:null,
+  cylinders:cylinders.value,
   occupied:occupied.value,inflated:inflated.value,attempts:attempts.value,fan:show.prediction?fan.value:null})
 },{immediate:true})
 const status=computed(()=>{

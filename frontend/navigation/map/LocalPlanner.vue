@@ -9,7 +9,8 @@ const scan=computed(()=>props.planner==='SCAN')
 const canvas=ref(null),count=ref(0),samples=ref(0),error=ref('')
 let renderer,controls,resize,scene,camera,cloud,fan,best,obstacles,guide
 let debug
-const overlays=ref({occupied:true,inflated:false,search:true,trials:true})
+const overlays=ref({occupied:true,inflated:false,search:true,trials:true,cylinders:true})
+const collisionLabel=hit=>hit===1?'命中':hit===0?'未命中':'越界'
 const totals=ref({occupied:0,inflated:0}),stats=ref({})
 function toggle(key){
  overlays.value[key]=!overlays.value[key]
@@ -28,6 +29,7 @@ function updateOverlay(key,data){
  render()
 }
 for(const key of ['occupied','inflated','attempts'])watch(()=>props.layers[key],data=>updateOverlay(key,data))
+watch(()=>props.layers.cylinders,data=>{debug?.cylinders(data);render()})
 function render(){renderer?.render(scene,camera)}
 const cameraKey='as2.patrol.localCamera.v1'
 function rememberCamera(){
@@ -48,6 +50,13 @@ function setView(position){
 function reset(){
  setView()
  try{sessionStorage.removeItem(cameraKey)}catch{}
+}
+function sideView(){
+ if(!controls)return
+ controls.target.set(0,.24,0)
+ camera.position.set(2.1,.48,0)
+ controls.update()
+ render()
 }
 function positions(object,xyz,colors){
  const g=new THREE.BufferGeometry()
@@ -155,6 +164,7 @@ onMounted(()=>{
  renderer.setPixelRatio(Math.min(2,devicePixelRatio))
  scene=new THREE.Scene()
  debug=scanScene(scene)
+ debug.cylinders(props.layers.cylinders)
  debug.toggle('inflated',false)
  camera=new THREE.PerspectiveCamera(56,1,.025,50)
  controls=new OrbitControls(camera,el)
@@ -208,7 +218,10 @@ onBeforeUnmount(()=>{
 </script>
 <template>
  <section class="local-planner" aria-label="三维局部规划">
-  <div class="local-title"><b>局部规划</b><span>{{planner||'等待规划器信息'}}</span><button type="button" @click="reset">视角复位</button></div>
+  <div class="local-title"><b>局部规划</b><span>{{planner||'等待规划器信息'}}</span>
+   <button v-if="layers.cylinders" type="button" @click="sideView">侧视</button>
+   <button type="button" @click="reset">视角复位</button>
+  </div>
   <div class="plot">
    <canvas ref="canvas" :aria-label="scan?'三维点云与 SCAN 轨迹':planner==='MPPI'?'三维点云与 MPPI 候选轨迹':'三维点云与局部轨迹'" title="拖动旋转，滚轮缩放"/>
    <div v-if="error||(!count&&!totals.occupied)" class="notice">{{error||(!state?.connected?'等待机载连接':!pose?'等待定位':'等待三维点云')}}</div>
@@ -216,8 +229,11 @@ onBeforeUnmount(()=>{
   </div>
   <footer>
    <div v-if="scan" class="scan-switches">
+    <button v-if="layers.cylinders" type="button" :aria-pressed="overlays.cylinders"
+     :title="'半径 '+(layers.cylinders.radius*100).toFixed(1)+' cm，球心为实际查询点'"
+     :class="{clear:layers.cylinders.hits.every(v=>v===0)}" @click="toggle('cylinders')">双圆柱 · 前{{collisionLabel(layers.cylinders.hits[0])}} / 后{{collisionLabel(layers.cylinders.hits[1])}}</button>
     <button v-for="(label,key) in {occupied:'占用',inflated:'膨胀',search:'A* 搜索',trials:'候选'}" :key="key"
-     type="button" :aria-pressed="overlays[key]" @click="toggle(key)">{{label}} {{totals[key]??(key==='search'?stats.nodes:stats.candidates)}}</button>
+     type="button" :class="key" :aria-pressed="overlays[key]" @click="toggle(key)">{{label}} {{totals[key]??(key==='search'?stats.nodes:stats.candidates)}}</button>
    </div>
    <div>{{count}} 个采样点 · <template v-if="scan">{{layers.trajectory?'B 样条轨迹':'等待 SCAN 轨迹'}}</template><template v-else-if="!planner">等待局部轨迹</template><template v-else>{{samples?samples+' 条候选轨迹':'暂无候选轨迹'}}</template></div>
    <div v-if="scan&&layers.attempts?.length" class="trace-key">紫点 搜索 · 青线 绕行 {{stats.branches}} · 黄线 初始 · 绿线 候选 · 粉线 优化失败 {{stats.rejected}} · 白线 最终</div>
@@ -233,12 +249,13 @@ onBeforeUnmount(()=>{
 .local-title b{font-size:13px}
 .local-title span,em{color:#66edb2;font-style:normal}
 .local-title button{pointer-events:auto;margin-left:auto;padding:4px 8px;border:1px solid #486078;border-radius:6px;color:#d5eaff;background:#152e48;cursor:pointer}
+.local-title button+button{margin-left:0}
 footer{color:#bdd4ec;line-height:1.7;font-variant-numeric:tabular-nums}
 .scan-switches{display:flex;gap:5px;flex-wrap:wrap;margin-bottom:4px}
 .scan-switches button{color:#ff8096;border:1px solid currentColor;background:#112940;font:inherit;border-radius:5px;padding:1px 6px;cursor:pointer}
-.scan-switches button:nth-child(2){color:#ffb464}
-.scan-switches button:nth-child(3){color:#d3a1ff}
-.scan-switches button:nth-child(4){color:#72edb1}
+.scan-switches button.inflated{color:#ffb464}
+.scan-switches button.search{color:#d3a1ff}
+.scan-switches button.trials,.scan-switches button.clear{color:#72edb1}
 .scan-switches button[aria-pressed=false]{opacity:.55;text-decoration:line-through}
 .trace-key{font-size:11px}
 footer b{color:#ff5ffb}strong{color:#ff7562}

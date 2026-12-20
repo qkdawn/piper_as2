@@ -10,6 +10,23 @@ from onboard.navigation.mission.nav_diagnostics import LocalView, encode_grid, d
 
 
 class LayerTests(unittest.TestCase):
+    def test_cylinder_probes_use_native_result_and_expire_without_a_goal(self):
+        model = NS(header=NS(stamp=NS(sec=10, nanosec=0),frame_id='odom'),
+                   points=[NS(x=1.,y=2.+d,z=.4) for d in (.2425,-.2425)],
+                   channels=[NS(name=k,values=v) for k,v in
+                             dict(hit=[1,0],radius=[.39]*2,up=[.1]*2,down=[.4]*2).items()])
+        def snapshot(now):
+            state = {}
+            scan_layers(state, {}, [], now*10**9, None, (-2.,1.,0.,-pi/2), None, model)
+            return state.get('cylinders')
+        self.assertEqual(snapshot(11)['probes'], [[.2425,0.,.4],[-.2425,0.,.4]])
+        self.assertEqual(snapshot(11)['hits'], [1,0])
+        self.assertIsNone(snapshot(12))
+        model.channels[0].values = [-1,0]
+        self.assertEqual(snapshot(11)['hits'], [-1,0])
+        model.channels[0].values = [0]
+        self.assertIsNone(snapshot(11))
+
     def test_display_samples(self):
         import numpy as np
         points = np.array([[.2, -.1, .3], [4., 0., 0.], [0., np.nan, 1.]])

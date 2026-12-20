@@ -19,7 +19,7 @@ export function scanXYZ(data){
 
 export function scanScene(scene){
  const groups={}
- for(const key of ['occupied','inflated','search','trials']){
+ for(const key of ['occupied','inflated','search','trials','cylinders']){
   groups[key]=new THREE.Group()
   scene.add(groups[key])
  }
@@ -44,6 +44,36 @@ export function scanScene(scene){
  return {
   toggle(key,on){groups[key].visible=on},
   dispose(){Object.values(groups).forEach(clear)},
+  cylinders(model){
+   const group=groups.cylinders
+   clear(group)
+   if(!model)return
+   const {radius,up,down,probes,hits}=model
+   // SCAN self_inflation marker extends from probe Z - down to Z + up.
+   // Occupancy comes only from the two native buffer queries at probe Z.
+   probes.forEach(([x,y,z],i)=>{
+    const color=hits[i]===1?0xff3455:hits[i]===0?0x52fbd5:0xffb03d
+    const shell=new THREE.Mesh(new THREE.CylinderGeometry(radius,radius,up+down,64),
+     new THREE.MeshBasicMaterial({color,transparent:true,opacity:.12,depthWrite:false,side:THREE.DoubleSide}))
+    shell.position.set(-y,z+(up-down)/2,-x)
+    group.add(shell)
+    const lines=[]
+    for(let j=0;j<64;j++){
+     const point=(k,h)=>[-y+radius*Math.cos(k*Math.PI/32),h,-x+radius*Math.sin(k*Math.PI/32)]
+     for(const h of [z-down,z+up])lines.push(...point(j,h),...point(j+1,h))
+     if(j%8===0)lines.push(...point(j,z-down),...point(j,z+up))
+    }
+    const edge=new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position',
+     new THREE.Float32BufferAttribute(lines,3)),new THREE.LineBasicMaterial({color,transparent:true,opacity:.9,depthTest:false}))
+    edge.renderOrder=4
+    group.add(edge)
+    const probe=new THREE.Mesh(new THREE.SphereGeometry(.035,16,12),
+     new THREE.MeshBasicMaterial({color,transparent:true,depthTest:false}))
+    probe.position.set(-y,z,-x)
+    probe.renderOrder=5
+    group.add(probe)
+   })
+  },
   voxels(key,data){
    const group=groups[key]
    clear(group)

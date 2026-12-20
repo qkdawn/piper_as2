@@ -186,7 +186,7 @@ def display_cloud(points):
     return xyz_packet(xyz[indices])
 
 
-def scan_layers(view, grids, attempts, now, goal, transform, read_xyz):
+def scan_layers(view, grids, attempts, now, goal, transform, read_xyz, cylinders=None):
     """Project odom samples using the same current base_footprint for every stage."""
     import numpy as np
     tx, ty, tz, yaw = transform
@@ -203,6 +203,17 @@ def scan_layers(view, grids, attempts, now, goal, transform, read_xyz):
         dt = (now - stamp.sec*10**9 - stamp.nanosec)/1e9
         return round(dt, 3) if 0 <= dt < 2 else None
 
+    if cylinders is not None and (dt := age(cylinders)) is not None:
+        channels = {ch.name: ch.values for ch in cylinders.channels}
+        if (len(cylinders.points) == 2 and
+                all(len(channels.get(k, ())) == 2 for k in ('hit', 'radius', 'up', 'down'))):
+            xyz = np.array([(p.x, p.y, p.z) for p in cylinders.points])
+            probes = xyz @ rotation + [tx, ty, tz]
+            radius, up, down = (float(channels[k][0]) for k in ('radius', 'up', 'down'))
+            if (np.isfinite(probes).all() and 0 < radius < 10 and 0 <= up < 10 and 0 <= down < 10
+                    and all(v in (-1, 0, 1) for v in channels['hit'])):
+                view['cylinders'] = dict(age=dt, probes=probes.round(5).tolist(),
+                                         hits=list(map(int, channels['hit'])), radius=radius, up=up, down=down)
     for name, grid in grids.items():
         dt = age(grid)
         if dt is not None and grid.width:
@@ -268,6 +279,9 @@ class LocalView:
             from nav_msgs.msg import Path as Route
             self.voxels = {}
             self.attempts = deque(maxlen=6)
+            self.cylinders = None
+            node.create_subscription(PointCloud, '/as2_scan/cylinders',
+                                     lambda m: setattr(self, 'cylinders', m), qos_profile_sensor_data)
             node.create_subscription(PointCloud, '/as2_scan/attempts', self.attempts.append,
                                      qos_profile_sensor_data)
             for key, topic in [('occupied', 'occupancy'), ('inflated', 'occupancy_inflate')]:
@@ -296,7 +310,7 @@ class LocalView:
         view = {"planner": "SCAN"} if scan else {}
         now = self.node.get_clock().now().nanoseconds
         odom_z = None
-        if scan and hasattr(self, 'voxels') and (self.voxels or self.attempts):
+        if scan and hasattr(self, 'voxels') and (self.voxels or self.attempts or self.cylinders is not None):
             try:
                 from rclpy.time import Time
                 from sensor_msgs_py.point_cloud2 import read_points_numpy
@@ -305,7 +319,7 @@ class LocalView:
                 odom_z = t.z
                 yaw = math.atan2(2*(q.w*q.z+q.x*q.y), 1-2*(q.y*q.y+q.z*q.z))
                 scan_layers(view, self.voxels, self.attempts, now, goal, (t.x, t.y, t.z, yaw),
-                            lambda msg: read_points_numpy(msg, field_names=['x','y','z']))
+                            lambda msg: read_points_numpy(msg, field_names=['x','y','z']), self.cylinders)
             except Exception as exc:
                 self.node.get_logger().warning(f'SCAN display: {exc}', throttle_duration_sec=10.)
         for name, msg in [('grid', self.grid), ('trajectory', self.trajectory)]:

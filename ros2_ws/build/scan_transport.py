@@ -14,6 +14,9 @@ def edit(name, *changes):
 
 edit('plan_env/include/plan_env/grid_map.h',
      ('  inline double getResolution();', '''  inline double getResolution();
+  int displayProbe(const Eigen::Vector3d &p) {
+    return getInflateOccupancyFromBuffer(p, md_.occupancy_buffer_inflate_);
+  }
   builtin_interfaces::msg::Time pending_cloud_, fused_cloud_;''', 1))
 edit('plan_env/src/grid_map.cpp',
      ('  md_.use_cloud_update_ = true;', '''  pending_cloud_ = img->header.stamp;
@@ -23,12 +26,17 @@ edit('plan_env/src/grid_map.cpp',
 edit('plan_manage/include/plan_manage/scan_replan_fsm.h',
      ('  private:', '''  private:
     rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr trace_pub_;
+    rclcpp::Publisher<sensor_msgs::msg::PointCloud>::SharedPtr cylinders_pub_;
+    builtin_interfaces::msg::Time body_stamp_;
     int64_t route_id_{0};
     rclcpp::Publisher<std_msgs::msg::Header>::SharedPtr fused_pub_;''', 1))
 edit('plan_manage/src/scan_replan_fsm.cpp',
      ('    bspline_pub_ =', '''    trace_pub_ = node_->create_publisher<nav_msgs::msg::Path>("spline", 1);
+    cylinders_pub_ = node_->create_publisher<sensor_msgs::msg::PointCloud>("cylinders", rclcpp::SensorDataQoS());
     fused_pub_ = node_->create_publisher<std_msgs::msg::Header>("fused", 1);
     bspline_pub_ =''', 1),
+     ('    odom_pos_(0) = msg->pose.pose.position.x;', '''    body_stamp_ = msg->header.stamp;
+    odom_pos_(0) = msg->pose.pose.position.x;''', 1),
      ('    bool success = planGlobalTrajByWaypoints(waypoints);',
       '''    bool success = planGlobalTrajByWaypoints(waypoints);
     route_id_ = success ? rclcpp::Time(msg->header.stamp).nanoseconds() : 0;''', 1),
@@ -58,6 +66,31 @@ edit('plan_manage/src/scan_replan_fsm.cpp',
     ack.frame_id = "odom";
     ack.stamp = map->fused_cloud_;
     fused_pub_->publish(ack);
+    if (have_odom_ && cylinders_pub_->get_subscription_count() && rclcpp::Time(ack.stamp).nanoseconds() > 0) {
+      // Match the upstream self_inflation marker, but query the native buffer
+      // at odom Z. Testing the whole marker against inflated voxels doubles inflation.
+      sensor_msgs::msg::PointCloud model;
+      model.header.frame_id = "odom";
+      model.header.stamp = std::min(rclcpp::Time(ack.stamp), rclcpp::Time(body_stamp_));
+      const auto yaw = getOdomYaw();
+      Eigen::Vector3d heading(std::cos(yaw), std::sin(yaw), 0.);
+      model.channels.resize(4);
+      model.channels[0].name = "hit";
+      model.channels[1].name = "radius";
+      model.channels[2].name = "up";
+      model.channels[3].name = "down";
+      for (double sign : {1., -1.}) {
+        const Eigen::Vector3d center = odom_pos_ + sign * self_double_cylinder_offset_ * heading;
+        geometry_msgs::msg::Point32 point;
+        point.x = center.x(); point.y = center.y(); point.z = center.z();
+        model.points.push_back(point);
+        model.channels[0].values.push_back(map->displayProbe(center));
+        model.channels[1].values.push_back(self_double_cylinder_radius_);
+        model.channels[2].values.push_back(self_inflation_z_up_);
+        model.channels[3].values.push_back(self_inflation_z_down_);
+      }
+      cylinders_pub_->publish(model);
+    }
 
     if (exec_state_ == WAIT_TARGET''', 1))
 edit('plan_manage/src/closed_loop_controller.cpp',
