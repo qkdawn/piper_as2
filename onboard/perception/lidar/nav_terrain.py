@@ -76,7 +76,7 @@ def fuse(bits, volume, origin, pose):
     return extra, body[valid], indices
 
 
-def compute(surface, layers, volume, origin, raw, mount, model, q):
+def verify_volume(surface, layers, volume, origin, raw, mount, model, q):
     extra, points, indices = fuse(layers, volume, origin, raw)
     grid, stats = project(surface, extra, level_rotation(raw), mount, model, q,
                           (points, indices, raw[:3, :3]))
@@ -130,31 +130,39 @@ def project(surface, bits, tilt, mount, model, joints, voxels=None):
         keep = valid & select
         grid[v[keep], u[keep]] = value
     return grid, dict(selfVoxels=int(own.sum()), clearance=float(top),
+                      validHeights=int(np.isfinite(surface).sum()), collision=int(bits.sum()),
                       lethal=int((grid == 100).sum()), free=int((grid == 0).sum()))
 
 
 class Maps:
-    def __init__(self, directory):
+    def __init__(self, directory, *, verify_volume=False):
+        self.verify_volume = verify_volume
         self.frames = 0
         self.latest = deque(maxlen=5)
-        self.child = subprocess.Popen(['/bin/bash', str(directory/'navigation_frontend.sh'), 'maps'],
-                                      stdout=subprocess.PIPE)
+        args = ['/bin/bash', str(directory/'navigation_frontend.sh'), 'maps']
+        if verify_volume:
+            args.append('--verify-volume')
+        self.child = subprocess.Popen(args, stdout=subprocess.PIPE)
         self.thread = Thread(target=self.read, daemon=True)
         self.thread.start()
 
     def read(self):
-        from nav_map_stream import HEADER
-        size = HEADER.size + 128*128*7 + 77824
+        from nav_map_stream import HEADER, VERIFY_HEADER
+        header = VERIFY_HEADER if self.verify_volume else HEADER
+        size = header.size + 128*128*7 + (77824 if self.verify_volume else 0)
         while True:
             data = self.child.stdout.read(size)
             if len(data) != size:
                 return
-            ns, *origin = HEADER.unpack_from(data)
-            h = np.frombuffer(data, '<f4', 16384, HEADER.size).reshape(128, 128)
-            packed = np.frombuffer(data, np.uint8, offset=HEADER.size+h.nbytes)
-            layers = np.unpackbits(packed[:-77824]).reshape(24, 128, 128)
-            volume = np.unpackbits(packed[-77824:]).reshape(38, 128, 128)
-            self.latest.append((ns, h, layers, volume, origin))
+            ns, *origin = header.unpack_from(data)
+            h = np.frombuffer(data, '<f4', 16384, header.size).reshape(128, 128)
+            packed = np.frombuffer(data, np.uint8, offset=header.size+h.nbytes)
+            layers = np.unpackbits(packed[:49152]).reshape(24, 128, 128)
+            if self.verify_volume:
+                volume = np.unpackbits(packed[49152:]).reshape(38, 128, 128)
+                self.latest.append((ns, h, layers, volume, origin))
+            else:
+                self.latest.append((ns, h, layers))
 
     def close(self):
         self.child.terminate()

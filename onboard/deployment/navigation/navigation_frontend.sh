@@ -15,7 +15,7 @@ if [[ $mode == vendor || $mode == joints || $mode == deskew || $mode == maps ]];
     export PYTHONDONTWRITEBYTECODE=1
     export CYCLONEDDS_URI='<CycloneDDS><Domain><General><Interfaces><NetworkInterface address="192.168.123.18"/></Interfaces><AllowMulticast>spdp</AllowMulticast></General></Domain></CycloneDDS>'
     if [[ $mode == maps ]]; then
-        exec /usr/bin/python3 -B "$release_dir/nav_map_stream.py"
+        exec /usr/bin/python3 -B "$release_dir/nav_map_stream.py" "${@:2}"
     fi
     if [[ $mode == deskew ]]; then
         exec /usr/bin/python3 -B "$release_dir/nav_deskew.py"

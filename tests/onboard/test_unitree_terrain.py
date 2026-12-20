@@ -6,7 +6,7 @@ import unittest
 import numpy as np
 
 from onboard.perception.lidar.nav_map_stream import join
-from onboard.perception.lidar.nav_terrain import compute, fuse, level_rotation, project
+from onboard.perception.lidar.nav_terrain import fuse, level_rotation, project, verify_volume
 
 
 class TerrainTests(unittest.TestCase):
@@ -29,6 +29,10 @@ class TerrainTests(unittest.TestCase):
                          [((100000, 'new'), (100297, 'match'), (99999, 'vol'))])
         self.assertFalse(heights or grids or volume)
 
+    def test_production_pair_without_volume(self):
+        h, c = deque([(400, 'height')]), deque([(650, 'bits')])
+        self.assertEqual(list(join(h, c)), [((400, 'height'), (650, 'bits'))])
+
     def test_moving_odom_origin_rotation_and_missing_volume(self):
         pose = np.eye(4)
         pose[:3, 3] = [5., 6., 2.]
@@ -49,7 +53,7 @@ class TerrainTests(unittest.TestCase):
         volume = np.zeros((38, 128, 128), np.uint8)
         volume[0, 0, 0] = 1
         # Actual height 5.1 cm. Snapping to the collision center makes it 7.5 cm.
-        grid, info = compute(self.h, self.g, volume, [.05, 0., -.374], np.eye(4),
+        grid, info = verify_volume(self.h, self.g, volume, [.05, 0., -.374], np.eye(4),
                              self.mount, self.model, None)
         self.assertEqual(info['collisionOnly'], 1)
         self.assertEqual(grid[64, 65:67].tolist(), [0, 100])

@@ -1,4 +1,4 @@
-"""Foxy read-only map triplets. Keep the wire format independent of ROS ABI."""
+"""Foxy read-only maps and optional three-way verification. Keep the wire format independent of ROS ABI."""
 from collections import deque
 import os
 from pathlib import Path
@@ -10,18 +10,19 @@ import sys
 
 import numpy as np
 
-HEADER = struct.Struct('<Q3d')
+HEADER = struct.Struct('<Q')
+VERIFY_HEADER = struct.Struct('<Q3d')
 VOXEL = struct.Struct('<4dI')
 # Float seconds and ROS integer stamps differ by sub-microsecond rounding.
 ROUNDING_NS = 1000
 
 
-def join(heights, grids, volume):
-    queues = heights, grids, volume
+def join(heights, grids, *extra):
+    queues = (heights, grids, *extra)
     while all(queues):
         stamps = [q[0][0] for q in queues]
         if max(stamps) - min(stamps) <= ROUNDING_NS:
-            yield heights.popleft(), grids.popleft(), volume.popleft()
+            yield tuple(q.popleft() for q in queues)
         else:
             queues[stamps.index(min(stamps))].popleft()
 
@@ -41,7 +42,7 @@ def voxels(stream, queue):
         queue.append((round(stamp*1e9), origin, bits))
 
 
-def serve():
+def serve(verify_volume=False):
     import rclpy
     from rclpy.qos import qos_profile_sensor_data
     from unitree_go.msg import HeightMap
@@ -60,17 +61,27 @@ def serve():
                              lambda m: heights.append((round(m.stamp*1e9), height_surface(m))),
                              qos_profile_sensor_data)
     node.create_subscription(OccupancyGrid, '/utlidar/collision_grid', grid, qos_profile_sensor_data)
+    out = sys.stdout.buffer
+    if not verify_volume:
+        while rclpy.ok():
+            rclpy.spin_once(node)
+            for (_, surface), (ns, layers) in join(heights, grids):
+                out.write(HEADER.pack(ns))
+                out.write(surface.astype('<f4', copy=False))
+                out.write(np.packbits(layers))
+                out.flush()
+        return
+
     volume = deque(maxlen=5)
     child = subprocess.Popen([str(Path(__file__).with_name('voxel_reader'))], stdout=subprocess.PIPE,
                              env=dict(os.environ, LD_LIBRARY_PATH='/usr/local/lib'))
     reader = Thread(target=voxels, args=(child.stdout, volume), daemon=True)
     reader.start()
-    out = sys.stdout.buffer
     try:
         while reader.is_alive():
             rclpy.spin_once(node, timeout_sec=.005)
             for (_, surface), (ns, layers), (_, origin, bits) in join(heights, grids, volume):
-                out.write(HEADER.pack(ns, *origin))
+                out.write(VERIFY_HEADER.pack(ns, *origin))
                 out.write(surface.astype('<f4', copy=False))
                 out.write(np.packbits(layers))
                 out.write(np.packbits(bits))
@@ -82,4 +93,4 @@ def serve():
 
 
 if __name__ == '__main__':
-    serve()
+    serve(sys.argv[1:] == ['--verify-volume'])

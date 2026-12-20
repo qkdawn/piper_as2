@@ -131,7 +131,7 @@ def serve():
         joint_filter = JointFilter(directory, rigid(json.loads(mount_file.read_bytes())), factory=factory)
     native = factory and (directory/'libas2_layer.so').is_file()
     if native:
-        from nav_terrain import Maps, compute as compute_map
+        from nav_terrain import Maps, level_rotation, project
         from nav_self_filter import interpolate
         from nav_map_stream import ROUNDING_NS
         from nav_msgs.msg import OccupancyGrid
@@ -302,7 +302,7 @@ def serve():
         while terrain.latest and attitudes and clock_offset is not None:
             while len(terrain.latest) > 1 and terrain.latest[1][0] + clock_offset <= attitudes[-1][0] + ROUNDING_NS:
                 terrain.latest.popleft()
-            ns, surface, layers, volume, origin = terrain.latest[0]
+            ns, surface, layers = terrain.latest[0]
             stamp, raw = attitudes[0]
             delta = ns + clock_offset - stamp
             if abs(delta) > ROUNDING_NS:
@@ -318,7 +318,7 @@ def serve():
                 continue
             terrain.latest.popleft()
             attitudes.popleft()
-            future = pool.submit(compute_map, surface, layers, volume, origin, raw,
+            future = pool.submit(project, surface, layers, level_rotation(raw),
                                  mount, joint_filter.model, q)
             map_work = future, ns, span
             return

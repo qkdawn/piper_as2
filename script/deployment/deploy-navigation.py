@@ -43,7 +43,7 @@ TERRAIN = {'nav_map_stream.py', 'nav_vendor_maps.py', 'nav_terrain.py'}
 
 
 def check_filter(names):
-    if 'libas2_layer.so' in names and not (TERRAIN | {'as2_mesh.npz', 'voxel_reader'}).issubset(names):
+    if 'libas2_layer.so' in names and not (TERRAIN | {'as2_mesh.npz'}).issubset(names):
         raise ValueError('Incomplete Unitree terrain layer')
     if ('as2_mesh.npz' in names) != ('base_link_from_factory_body.json' in names):
         raise ValueError('Factory mesh and sensor transform must be packaged together')
