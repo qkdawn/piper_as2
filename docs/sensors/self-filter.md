@@ -33,3 +33,9 @@ $release = & $py -B script/deployment/deploy-navigation.py --prepare --inputs .c
 | 12 月 17 日办公室原始 | 1196 | standingj | 7229 | 564 | 0 |
 
 互换两组站姿后前两行分别只移除 1 和 0 点。原始点云两行使用 rawnow 的固定投影，包含运动，不能评估真实腿部去除率。另用 probe02 前 12 帧和模拟 LowState CDR 测试，故意中断 3 帧，9 帧插值成功，断流时保留输入。正式评估还需要同步行走数据、实测刚性外参及贴身障碍物对照。
+
+## 可选的机载碰撞体库
+
+在 Orin 独立构建目录中使用 [leggedrobotics/robot_self_filter 4c3badd](https://github.com/leggedrobotics/robot_self_filter/tree/4c3badd7135066762d65549224fad3b319f0d754) 的 bodies.cpp 和 shapes.cpp。将 onboard/perception/body 下的 build-self-filter.sh 和 urdf_contains.cpp 放在一起，执行 `bash build-self-filter.sh /path/to/robot_self_filter`。编译使用 Foxy 的 tf2 头文件、Eigen 与 Bullet。无需启动上游 ROS 节点。将 libas2_contains.so 和上游许可证加入 --inputs 清单，仍需 --self-filter。只向目标架构分发同版本适配库。未带库的版本及按连杆统计的离线回放使用 NumPy。
+
+上机前先让 Model.load_native 加载候选库，逐点比较 native_mask 与 reference_mask。机载验证须单独检查 /as2_nav/perception 中 joints.active、span_ms 和 removed。导航桥启动成功不能证明关节流已接通。关节时间使用 Orin 本地接收时刻，按扫描结束时间插值，未覆盖逐点摆腿补偿。

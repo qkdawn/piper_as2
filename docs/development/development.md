@@ -114,7 +114,7 @@
 
 ### 4. C++ 碰撞体实验 · 2 个文件
 
-`onboard/perception/body/build-self-filter.sh` 构建 `onboard/perception/body/urdf_contains.cpp`。当前运行路径使用 NumPy，未调用该库。先保留本机草稿。若后续实测过滤耗时成为瓶颈，再用同一批点云和姿态比较逐点掩码、耗时与构建成本。
+机载动态过滤可选用 [robot_self_filter 碰撞体库](../sensors/self-filter.md)。离线 NumPy 实现用于逐点对照与按部件统计。
 
 ## 复核与更新
 

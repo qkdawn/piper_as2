@@ -1,5 +1,6 @@
 """AS2 URDF collision containment in the deskewed JT128 frame. No shadow removal."""
 from collections import deque
+import ctypes
 import math
 import socket
 import struct
@@ -77,11 +78,44 @@ class Model:
             frames[child] = pose
         return frames
 
+    def load_native(self, library):
+        fn = ctypes.CDLL(str(library)).as2_contains
+        matrix = np.ctypeslib.ndpointer(np.float64, ndim=2, flags='C_CONTIGUOUS')
+        fn.argtypes = [matrix, ctypes.c_size_t, matrix, ctypes.c_size_t,
+                       np.ctypeslib.ndpointer(np.uint8, ndim=1, flags='C_CONTIGUOUS')]
+        fn.restype = ctypes.c_int
+        self.native = fn
+
+    def native_mask(self, points, frames):
+        rows = np.zeros((len(self.shapes), 17))
+        for row, (name, offset, kind, size) in zip(rows, self.shapes):
+            if kind == 'sphere':
+                row[:2] = 1, size
+            elif kind == 'cylinder':
+                row[:3] = 2, size[0], 2*size[1]
+            else:
+                row[0], row[1:4] = 3, 2*size
+            row[4] = 0. if name == 'base_link' else .01
+            row[5:] = (frames[name] @ offset)[:3].ravel()
+        result = np.zeros(len(points), dtype=np.uint8)
+        if self.native(np.ascontiguousarray(points, dtype=np.float64), len(points), rows, len(rows), result):
+            raise ValueError('Invalid robot_self_filter shape')
+        return result.view(bool)
+
     def filter(self, cloud, q, counts=None):
         frames = self.poses(q)
         # Broad phase only. The URDF is rigidly attached to the sensor, not the floor.
         ix = np.flatnonzero(np.einsum('ij,ij->i', cloud, cloud) < 1.2**2)
         points = cloud[ix] @ self.mount[:3, :3].T + self.mount[:3, 3]
+        if counts is None and hasattr(self, 'native'):
+            own = self.native_mask(points, frames)
+        else:
+            own = self.reference_mask(points, frames, counts)
+        keep = np.ones(len(cloud), dtype=bool)
+        keep[ix[own]] = False
+        return cloud[keep]
+
+    def reference_mask(self, points, frames, counts):
         own = np.zeros(len(points), dtype=bool)
         for name, offset, kind, size in self.shapes:
             transform = frames[name] @ offset
@@ -98,9 +132,7 @@ class Model:
                 own |= (x*x + y*y <= (size[0] + pad)**2) & (np.abs(z) <= size[1] + pad)
             if counts is not None and own.sum() > before:
                 counts[name] = counts.get(name, 0) + int(own.sum()-before)
-        keep = np.ones(len(cloud), dtype=bool)
-        keep[ix[own]] = False
-        return cloud[keep]
+        return own
 
 
 def interpolate(samples, stamp):
@@ -137,6 +169,8 @@ class JointHistory:
 class JointFilter(JointHistory):
     def __init__(self, directory, mount):
         super().__init__(Model(directory / 'as2.urdf', mount))
+        if (directory / 'libas2_contains.so').exists():
+            self.model.load_native(directory / 'libas2_contains.so')
         self.sock, peer = socket.socketpair(type=socket.SOCK_DGRAM)
         self.sock.setblocking(False)
         with peer:
