@@ -17,6 +17,7 @@ from data.library.resource_store import roots
 if str(ROOT) not in sys.path:
     sys.path.append(str(ROOT))
 from script.data import as2_storage as storage
+from data.library.storage_link import StorageBusy, transport
 
 router = APIRouter(prefix="/api/storage")
 transfer = Lock()
@@ -71,23 +72,28 @@ def computer():
 
 
 @router.post("/scan/{source}")
-def scan(source: Literal["local", "orin"]):
+def scan(source: Literal["local", "orin"], request: Request):
     try:
         if source == "local":
             return computer()
-        data = storage.remote("overview")
+        with transport(request) as (remote, channel):
+            data = remote("overview")
+            data["channel"] = channel
         copies = replicas()
         for _, key, _ in data["rows"]:
             if key in copies:
                 data["details"][key]["copy"] = str(copies[key])
         return data
+    except StorageBusy as exc:
+        raise HTTPException(409, str(exc)) from exc
     except (OSError, ValueError, subprocess.SubprocessError, SystemExit) as exc:
-        message = "无法读取机载存储，请检查 AS2 有线连接和 SSH 配置" if source == "orin" else "本机资源目录不可用"
+        message = "请连接 AS2 并检查机载存储服务，或接入网线" if source == "orin" else "本机资源目录不可用"
         raise HTTPException(503, message) from exc
 
 
 class Recording(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    channel: Literal["rtc", "ssh"] | None = None
     key: str = Field(pattern=r"^(record|paced|capture|static)-[A-Za-z0-9_-]+$", max_length=128)
 
 
@@ -106,19 +112,20 @@ def recording(action: Literal["verify", "backup"], request: Request):
             raise HTTPException(409, "发现已有副本，请刷新后校验")
         if action == "verify" and not target:
             raise HTTPException(409, "未找到本机副本，请刷新列表")
-        if action == "backup":
-            base = roots()[0]
-            if storage.remote("bytes", key) > shutil.disk_usage(base).free:
-                raise HTTPException(409, "本机资源盘空间不足，请更换存储目录")
-        hashes = storage.remote("manifest", key)
-        if action == "backup":
-            # Standard ROS bags enter the existing resource catalog. Other formats retain every original file.
-            bag = "metadata.yaml" in hashes and any(n.endswith(".db3") for n in hashes) and all(
-                n == "metadata.yaml" or n.endswith(".db3") for n in hashes)
-            target = base / "recordings" / ("rosbag2_as2_" + key) if bag else base / "orin-backups" / key
-            storage.backup(key, target, hashes)
-        else:
-            storage.verify(target, hashes)
+        with transport(request, body.channel) as (remote, _):
+            if action == "backup":
+                base = roots()[0]
+                if remote("bytes", key) > shutil.disk_usage(base).free:
+                    raise HTTPException(409, "本机资源盘空间不足，请更换存储目录")
+            hashes = remote("manifest", key)
+            if action == "backup":
+                # Standard ROS bags enter the existing resource catalog. Other formats retain every original file.
+                bag = "metadata.yaml" in hashes and any(n.endswith(".db3") for n in hashes) and all(
+                    n == "metadata.yaml" or n.endswith(".db3") for n in hashes)
+                target = base / "recordings" / ("rosbag2_as2_" + key) if bag else base / "orin-backups" / key
+                storage.backup(key, target, hashes, fetch=remote)
+            else:
+                storage.verify(target, hashes)
         return dict(copy=str(target), files=len(hashes))
     except (OSError, ValueError, subprocess.SubprocessError, SystemExit) as exc:
         raise HTTPException(409, "未能完成传输或校验，请检查连接、可用空间及录包状态") from exc
@@ -140,7 +147,8 @@ def delete_selected(request: Request):
     if not transfer.acquire(blocking=False):
         raise HTTPException(409, "请等待当前操作完成")
     try:
-        return storage.remote("delete_selected", item.key, expected=item.version)
+        with transport(request, item.channel) as (remote, _):
+            return remote("delete_selected", item.key, expected=item.version)
     except (OSError, ValueError, subprocess.SubprocessError, SystemExit) as exc:
         raise HTTPException(409, "无法确认删除结果，请刷新并检查录包是否在用或已变化") from exc
     finally:

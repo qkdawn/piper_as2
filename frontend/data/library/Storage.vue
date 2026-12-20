@@ -1,5 +1,7 @@
 <script setup>
 import {computed, defineAsyncComponent, h, ref, watch} from 'vue'
+import DeviceLink from '../../communication/DeviceLink.vue'
+import {useDevice} from '../../communication/device.js'
 import {sensorRequest} from '../../app/workspace.js'
 const ResourcePreview=defineAsyncComponent(()=>import('./ResourcePreview.vue'))
 
@@ -19,6 +21,7 @@ const paths={
   search:'M17 10A7 7 0 1 1 3 10a7 7 0 0 1 14 0zm-2 5 6 6',
 }
 const Icon=({name})=>h('svg',{viewBox:'0 0 24 24',width:18,height:18,fill:'none',stroke:'currentColor','stroke-width':1.7,'stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':true},[h('path',{d:paths[name]})])
+const device=useDevice()
 const props=defineProps({onboard:Boolean})
 const emit=defineEmits(['show','refresh'])
 const source=computed(()=>props.onboard?'orin':'local')
@@ -90,7 +93,7 @@ function reset(){ selected.value=[]; message.value='' }
 let revision=0
 async function scan(){
   const next=source.value, current=++revision
-  if(data.value?.source!==next)data.value=null
+  if(data.value?.source!==next||next==='orin')data.value=null
   loading.value=true; error.value=''; reset()
   try{
     const reply=await sensorRequest('/api/storage/scan/'+next,{},45000)
@@ -127,7 +130,7 @@ async function transfer(batch){
     for(const r of batch){
       const op=r.copy?'verify':'backup'
       working.value=(r.copy?'校验':'下载')+'中 · '+(done+1)+' / '+batch.length+' · '+r.key
-      const result=await sensorRequest('/api/storage/recording/'+op,{key:r.key},3600000)
+      const result=await sensorRequest('/api/storage/recording/'+op,{key:r.key,channel:dataset.channel},3600000)
       Object.assign(dataset.details[r.key],result,{verified:true})
       if(detail.value?.key===r.key)Object.assign(detail.value,result,{verified:true})
       done++
@@ -147,7 +150,7 @@ async function removeSelected(){
     for(const r of deleting.value){
       working.value='正在删除机载录包 · '+r.key
       await sensorRequest('/api/storage/delete-selected',{
-        key:r.key,version:r.version,confirm:'permanently-delete-onboard'
+        key:r.key,channel:data.value.channel,version:r.version,confirm:'permanently-delete-onboard'
       },45000)
       count++
     }
@@ -159,9 +162,19 @@ async function removeSelected(){
     message.value='已删除 '+count+' 组机载录包。'+failure
   }
 }
+watch(()=>device.connected,connected=>{
+  if(props.onboard&&!working.value&&(connected||data.value?.channel==='rtc')){
+    dialog.value?.close()
+    confirmDialog.value?.close()
+    scan()
+  }
+})
 watch(source,()=>{dialog.value?.close();confirmDialog.value?.close();scan()},{immediate:true})
 </script>
 <template>
+<Teleport v-if="onboard" to="#pageActions" defer>
+  <DeviceLink :locked="!!working"/>
+</Teleport>
 <div class="storage" :class="{compact:local}">
   <div class="tools">
     <div class="switch" aria-label="存储位置">
@@ -178,9 +191,9 @@ watch(source,()=>{dialog.value?.close();confirmDialog.value?.close();scan()},{im
     <span class="stamp" v-if="updated&&data">{{updated}} 更新</span>
     <button class="outline" :disabled="busy" @click="scan();if(local)emit('refresh')"><Icon name="refresh"/>{{loading?'读取中':'刷新'}}</button>
   </div>
-  <div v-if="error" class="notice" role="alert">{{error}} {{data?'下方保留上次读取结果。':''}}</div>
+  <div v-if="error&&local" class="notice" role="alert">{{error}}</div>
   <div v-if="!data&&!local" class="empty" role="status"><Icon :name="local?'pc':'disk'"/>
-    {{loading?'正在读取存储空间…':'暂时无法读取存储空间'}}
+    <span :role="error?'alert':null">{{loading?'读取中…':error||'存储暂不可用'}}</span>
     <button v-if="!loading" class="outline" @click="scan()">重试</button>
   </div>
   <template v-if="data&&!local">
@@ -195,7 +208,7 @@ watch(source,()=>{dialog.value?.close();confirmDialog.value?.close();scan()},{im
           <circle cx="55" cy="44" r="2" fill="#62eed2"/>
           <path d="M15 44h20M24 14h24m-25 4h26m-27 4h28" stroke="#879cb9" stroke-width="2" stroke-linecap="round"/>
         </svg>
-        <div><h2>AS2 · Orin</h2><small>机载固态硬盘</small></div>
+        <div><h2>AS2 · Orin</h2><small>{{data.channel==='rtc'?'WebRTC':data.channel==='ssh'?'有线 SSH':'机载固态硬盘'}}</small></div>
         <div class="capacity"><b>{{size(data.free)}}</b> 可用<small>总容量 {{size(data.total)}}</small></div>
       </div>
       <div class="meter" :aria-label="'可用 '+size(data.free)">

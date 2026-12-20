@@ -9,7 +9,7 @@ run({port:process.argv[2],allow:(method,path)=>method==='GET' || path==='/api/st
     const path=new URL(route.request().url()).pathname
     if(path==='/api/storage/scan/local')return route.fulfill({json:{free:500,total:1000,rows:[],details:{},groups:{}}})
     if(path==='/api/storage/scan/orin')return route.fulfill({json:{
-      total:10000000,free:8000000,groups:{},rows:removed?[]:[[1000,key,'PARTIAL']],
+      channel:'rtc',total:10000000,free:8000000,groups:{},rows:removed?[]:[[1000,key,'PARTIAL']],
       details:{[key]:{version}}
     }})
     actions.push([path,route.request().postDataJSON()])
@@ -21,6 +21,8 @@ run({port:process.argv[2],allow:(method,path)=>method==='GET' || path==='/api/st
   const onboard=page.getByRole('button',{name:'机载电脑',exact:true})
   const local=page.getByRole('button',{name:'本机存储',exact:true})
   await page.getByRole('button',{name:key,exact:true}).waitFor()
+  await page.locator('#device-link').waitFor()
+  await page.getByText('WebRTC',{exact:true}).waitFor()
   await local.click()
   await page.locator('#resourceTypes').waitFor()
   await page.locator('#resourceSearch').fill('test-query')
@@ -38,7 +40,7 @@ run({port:process.argv[2],allow:(method,path)=>method==='GET' || path==='/api/st
   await del.click()
   await confirm.getByRole('button',{name:'永久删除机载原件'}).click()
   await page.getByText('没有符合条件的录包',{exact:true}).waitFor()
-  assert.deepEqual(actions,[['/api/storage/delete-selected',{key,version,confirm:'permanently-delete-onboard'}]])
+  assert.deepEqual(actions,[['/api/storage/delete-selected',{key,channel:'rtc',version,confirm:'permanently-delete-onboard'}]])
   await local.click()
   assert.equal(await page.locator('#resourceSearch').inputValue(),'test-query')
   await page.locator('#trash').click()

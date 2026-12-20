@@ -501,6 +501,19 @@ class DeploymentTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 credentials.password_input()
 
+    def test_storage_install_pairs_over_pinned_ssh_before_start(self):
+        self.deploy.subprocess.check_output.return_value = b"x"*32
+        with TemporaryDirectory() as root, patch.object(Path, "home", return_value=Path(root)), \
+                patch.object(self.deploy, "remote") as remote, patch.object(self.deploy, "wired_bind", return_value=[]):
+            self.cli("install-storage")
+            self.assertEqual((Path(root)/".config/as2/storage.key").read_bytes(), b"x"*32)
+            self.assertIn("StrictHostKeyChecking=yes", self.deploy.subprocess.check_output.call_args.args[0])
+            verify, activate = [c.args[0] for c in remote.call_args_list[-2:]]
+            for name in ("storage_wire.py", "as2_storage_remote.py", "storage_service.py", "as2-storage.service"):
+                self.assertIn("  "+name+"\n", verify)
+            self.assertIn("bash env.sh storage-check", verify)
+            self.assertIn("systemctl --user restart as2-storage.service", activate)
+
     def test_slam_installer_verifies_native_files_before_activation(self):
         self.deploy.wired_bind = Mock(return_value=[])
         with patch.object(self.deploy, 'remote') as remote, patch.object(self.deploy, 'terminal') as terminal:

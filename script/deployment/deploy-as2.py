@@ -128,6 +128,47 @@ def upload(paths, release):
     return f"sha256sum -c - <<'EOF'\n{checks}EOF"
 
 
+def install_storage():
+    release = "storage-" + uuid.uuid4().hex[:12]
+    files = [ROOT/"onboard/data/storage_service.py", ROOT/"onboard/data/as2-storage.service",
+             ROOT/"script/data/as2_storage_remote.py", ROOT/"script/data/storage_wire.py",
+             ROOT/"onboard/deployment/common/env.sh"]
+    remote(f"""cd ~/as2_platform
+test -d recordings && test -d logs || exit 1
+mkdir -p config
+mkdir {release}
+if ! test -e config/storage.key; then
+    python3 -c 'import secrets; open("config/storage.key","xb").write(secrets.token_bytes(32))'
+fi
+chmod 600 config/storage.key""")
+    checks = upload(files, release)
+    remote(f"""cd ~/as2_platform/{release}
+{checks}
+bash env.sh storage-check
+systemctl --user show-environment >/dev/null""")
+    # Use the pinned host only. Never print the pairing key or send it to the browser.
+    key = subprocess.check_output(SSH[:-1]+wired_bind()+[SSH[-1], 'cat ~/as2_platform/config/storage.key'])
+    if len(key) != 32:
+        raise ValueError("Invalid storage pairing key")
+    target = Path.home()/".config/as2/storage.key"
+    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if target.exists() and target.read_bytes() != key:
+        raise ValueError("Storage is already paired with another device")
+    if not target.exists():
+        with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as tmp:
+            tmp.write(key)
+        Path(tmp.name).replace(target)
+    remote(f"""cd ~/as2_platform
+ln -s {release} {release}.next
+mv -Tf {release}.next storage-current
+install -Dm644 storage-current/as2-storage.service "$HOME/.config/systemd/user/as2-storage.service"
+systemctl --user daemon-reload
+systemctl --user enable as2-storage.service
+systemctl --user restart as2-storage.service
+sleep 3
+systemctl --user is-active as2-storage.service""")
+
+
 def install_cbf_preview():
     release = "cbf-preview-" + uuid.uuid4().hex[:12]
     files = [ROOT/"onboard/control/cbf_preview.py", ROOT/"onboard/control/as2-cbf-preview.service",
@@ -253,7 +294,7 @@ mv -T lio ../../ros2_ws/src/fast_lio
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action',choices=['prepare-slam','install-cbf-preview','install-slam','verify-slam','inspect-sensors','install','status','rollback','record','idle','arm','arm-body','arm-paced','arm-paced-body','paced','paced-body','body','pair','imu','cloud','lio-idle','stage-lio','build-lio','logs','replay'])
+    parser.add_argument('action',choices=['prepare-slam','install-storage','install-cbf-preview','install-slam','verify-slam','inspect-sensors','install','status','rollback','record','idle','arm','arm-body','arm-paced','arm-paced-body','paced','paced-body','body','pair','imu','cloud','lio-idle','stage-lio','build-lio','logs','replay'])
     parser.add_argument('--via-dhcp', action='store_true', help='Prepare via the previous Orin DHCP address')
     parser.add_argument('--bag')
     parser.add_argument('--seconds',type=int,default=30)
@@ -265,6 +306,8 @@ def main():
         parser.error('--via-dhcp only applies to prepare-slam')
     if a.action == 'prepare-slam':
         prepare_slam(a.via_dhcp)
+    elif a.action == 'install-storage':
+        install_storage()
     elif a.action == 'install-cbf-preview':
         install_cbf_preview()
     elif a.action == 'install-slam':

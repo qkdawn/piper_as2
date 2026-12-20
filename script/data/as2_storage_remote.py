@@ -1,4 +1,4 @@
-"""Standard-library worker streamed to the Orin over SSH, never installed."""
+"""Shared recording checks for the SSH and WebRTC transports."""
 import hashlib
 import json
 import os

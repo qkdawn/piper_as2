@@ -94,6 +94,14 @@ Windows 上运行 `python script/deployment/orin_sudo.py` 可设置或更新 Ori
 
 - 电脑本地录包入库目录是 `sensor-recordings/`。启动工作台前可设置 `$env:AS2_RECORDINGS='D:\AS2\recordings'`，录制、同步、回放和离线地图将读取同一目录。切换目录不会迁移旧文件。超过 64 MiB 的包按需读取点云，IMU 曲线使用抽样数据。
 
+## 机载存储
+
+打开「数据管理 → 机载电脑」。顶部的「连接 AS2」复用当前工作台连接，支持局域网和设备热点。连接后自动刷新，容量旁显示 WebRTC 或有线 SSH。未连接或无线服务握手超时时可用原有有线 SSH。传输开始后固定通道，断开后刷新列表再操作。远程云连接不提供此服务。
+
+首次启用无线管理时，通过已核验 SSH 主机密钥的直连网口执行 `python script/deployment/deploy-as2.py install-storage`。Orin 需要现有 ROS 2 Foxy 和 CycloneDDS 环境、系统 Python 的 `cryptography`、可用的 systemd 用户服务。安装器校验文件，在机载端创建独立的配对密钥并经 SSH 保存到当前电脑用户的 `~/.config/as2/storage.key`。请勿共享或提交此文件。机载服务 `as2-storage.service` 独立于导航和采集，不需要重启这两项服务。
+
+页面支持查看空间分布、下载录包、校验副本和确认删除所选录包。下载写入临时目录，全部文件 SHA-256 一致后才入库。删除前核对版本、采集锁和文件占用，确认结果未知时只刷新，不自动重试。
+
 ## 有线连接与地图查看
 
 - 有线连接会复用以太网上已有的 `192.168.123.0/24` 地址。运行 `.\script\communication\as2-ssh.ps1 -ResolveOnly` 可查看识别结果，默认不改网卡。仅在确认网线直连且需要临时配置时，使用 `.\script\communication\as2-ssh.ps1 -ConfigureOnly` 添加 `192.168.123.99/24`。

@@ -40,6 +40,80 @@ class StorageAPI(LoopbackCase):
             self.addCleanup(change.stop)
         self.serve(make_server(0))
 
+    def wireless(self):
+        from tests.fixtures.as2_fixture import FakeAS2
+        from data.library import storage_link
+        from onboard.data.storage_service import StorageService
+        from script.data import storage_wire as wire
+        path = self.base / "storage.key"
+        path.write_bytes(os.urandom(32))
+        self.enterContext(patch.object(storage_link, "PAIRING", path))
+        service = StorageService(self.base/"as2_platform", wire.load_key(path))
+
+        class Peer(FakeAS2):
+            drop = disconnect = False
+            link_mode = "AP"
+
+            def publish(peer, topic, text):
+                self.assertEqual(topic, "rt/uslam/client_command")
+                self.assertNotIn("part.db3", text)
+                peer.sent.append(text)
+                replies = list(service.respond(json.dumps(text)))
+                if len(replies) > 1 and peer.disconnect:
+                    peer.is_connected = False
+                    return
+                if len(replies) > 1 and peer.drop:
+                    peer.drop = False
+                    replies.pop()
+                callback = peer.callbacks["rt/uslam/server_log"]
+                for reply in reversed(replies):
+                    callback({"data": {"data": reply}})
+        peer = Peer(threaded=False)
+        self.app.session.conn = peer
+        return peer, service
+
+    def test_wifi_inventory_loss_and_verified_copy(self):
+        peer, service = self.wireless()
+        data = os.urandom(160000)
+        (self.original/"part.db3").write_bytes(data)
+        with patch.object(api.storage, "remote", side_effect=AssertionError("unexpected SSH")):
+            listing = self.request("/api/storage/scan/orin", {})
+            self.assertEqual(listing["channel"], "rtc")
+            self.assertEqual(listing["details"][self.key]["duration"], 3)
+            peer.drop = True
+            selection = dict(key=self.key, channel="rtc")
+            copied = self.request("/api/storage/recording/backup", selection, timeout=8)
+            self.assertFalse(peer.drop)
+            self.assertEqual((Path(copied["copy"])/"part.db3").read_bytes(), data)
+            peer.link_mode = "STA-L"
+            self.assertEqual(self.request("/api/storage/recording/verify", selection)["files"], 2)
+            self.assertFalse(peer.callbacks)
+            self.assertEqual(list(service.respond(peer.sent[-1])), [])
+            self.assertEqual(list(service.respond("as2storage/invalid")), [])
+
+    def test_wifi_disconnect_no_partial_copy_or_ssh_delete(self):
+        peer, _ = self.wireless()
+        (self.original/"part.db3").write_bytes(os.urandom(90000))
+        peer.disconnect = True
+        with patch.object(api.storage, "remote") as remote:
+            selection = dict(key=self.key, channel="rtc")
+            self.request("/api/storage/recording/backup", selection, expected=409)
+            self.assertFalse(list(self.archive.iterdir()))
+            self.request("/api/storage/delete-selected", dict(selection, version="a"*64,
+                         confirm="permanently-delete-onboard"), expected=409)
+            remote.assert_not_called()
+
+    def test_wifi_confirm_and_replay(self):
+        peer, service = self.wireless()
+        data = dict(key=self.key, channel="rtc", version="b"*64)
+        self.request("/api/storage/delete-selected", data, expected=400)
+        self.assertFalse(peer.sent)
+        with patch.object(tool.agent, "worker", return_value={"removed": self.key}) as worker:
+            data["confirm"] = "permanently-delete-onboard"
+            self.request("/api/storage/delete-selected", data)
+            self.assertEqual(list(service.respond(peer.sent[-1])), [])
+            worker.assert_called_once_with(self.base/"as2_platform", "delete_selected", self.key, expected=data["version"])
+
     def test_backup_verify_and_scan(self):
         data = dict(key=self.key)
         endpoint = "/api/storage/recording/"

@@ -16,6 +16,15 @@ ldd /opt/ros/foxy/lib/librmw_cyclonedds_cpp.so | grep -F "$HOME/cyclonedds_ws/in
 test "$(basename "$(readlink -f "$HOME/cyclonedds_ws/install/cyclonedds/lib/libddsc.so.0")")" = libddsc.so.0.10.2
 cd "$AS2_HOME"
 ulimit -c 0
+if [[ "$1" == storage || "$1" == storage-check ]]; then
+    export ROS_LOG_DIR=/tmp/as2-storage
+    if [[ "$1" == storage-check ]]; then
+        cd "$release"
+        python3 -B -c 'import storage_service, rclpy, std_msgs.msg; storage_service.wire.load_key(storage_service.Path("../config/storage.key"))'
+        exit 0
+    fi
+    exec python3 -Bu "$release/storage_service.py"
+fi
 if [[ "$1" == slam-check || "$1" == slam ]]; then
     export AS2_RTAB_WORKER="$release/worker"
     export AS2_STATIC_SCRIPT="$release/static_cloud.py"
