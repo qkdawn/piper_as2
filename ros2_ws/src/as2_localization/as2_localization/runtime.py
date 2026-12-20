@@ -112,12 +112,12 @@ def timing_environment(node, config):
         raise ValueError("Invalid timing overlay")
     overlay = lab/name
     prefix = Path(os.environ["CONDA_PREFIX"]).resolve()
-    files = (source/"timed_mppi.cpp", source/"lyrical-linux-64.lock", overlay/"lib/libas2_timed_mppi.so")
+    files = (source/"bench/timed_mppi.cpp", source/"build/lyrical-linux-64.lock", overlay/"lib/libas2_timed_mppi.so")
     if ((overlay/"ros-prefix").read_text().strip() != str(prefix)
             or (overlay/"sha256").read_text().splitlines() !=
             [hashlib.sha256(file.read_bytes()).hexdigest() for file in files]):
         if not required:
-            node.get_logger().warning("Ignoring stale timing overlay, rebuild with ros2_ws/build-timing.sh")
+            node.get_logger().warning("Ignoring stale timing overlay, rebuild with ros2_ws/build/build-timing.sh")
             return None
         raise RuntimeError("Rebuild the local Lyrical timing overlay")
     server = config["controller_server"]["ros__parameters"]

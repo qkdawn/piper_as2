@@ -29,7 +29,7 @@
 - **计算与部署。** 根据实时性、带宽、算力和可靠性选择执行位置，减少数据搬运和跨网络依赖。实时控制与控制权仲裁留在机器人侧。
 - **数据资产。** 分别管理原始观测、人工成果和可重建的派生结果。保留原件、完整字段、来源关系与必要的生成条件，验证原件导出与输入一致。
 
-AS2 与 Piper 保持独立仓库，通过明确接口集成。架构决策见[分布式遥操作](docs/adr/0001-distributed-teleoperation.md)和[控制与地图](docs/adr/0002-control-and-maps.md)。
+AS2 与 Piper 保持独立仓库，通过明确接口集成。架构决策见[分布式遥操作](docs/architecture/0001-distributed-teleoperation.md)和[控制与地图](docs/architecture/0002-control-and-maps.md)。
 
 ## 4. 产品体验与交互设计
 
@@ -60,7 +60,7 @@ AS2 与 Piper 保持独立仓库，通过明确接口集成。架构决策见[�
 
 默认在本机隔离环境中验证，保持离线流程与真机控制隔离。真机操作、部署和网络变更遵循当前任务授权与现场条件。
 
-离线回归入口为 `python script/verify-offline.py`，环境与选项见[离线验证](docs/testing.md)。
+离线回归入口为 `python script/verification/verify-offline.py`，环境与选项见[离线验证](docs/development/testing.md)。
 
 ## 6. 开发协作与交付
 

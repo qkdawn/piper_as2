@@ -1,6 +1,6 @@
 import {computed, inject, reactive, shallowReactive} from 'vue'
 import {defineStore} from 'pinia'
-import {sensorRequest} from '../workspace'
+import {sensorRequest} from '../app/workspace'
 import {useRtc} from './rtc'
 
 export const collecting = phase => ['starting','recording','closing','processing','syncing'].includes(phase)

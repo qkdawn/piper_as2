@@ -1,0 +1,238 @@
+// Production UI with mock responses by default; --ros uses the isolated ROS
+// simulator through the production HTTP adapter. Never connects to a robot.
+const assert = require('node:assert/strict')
+const run = require('../fixtures/offline-browser.cjs')
+
+run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
+  const real=process.argv.includes('--ros')
+  const catalog=process.argv.includes('--catalog')
+  const context=await original.context().browser().newContext({viewport:{width:1440,height:1000}})
+  const requests=[],errors=[]
+  const mapId=real?(await (await fetch(base+'/api/navigation/state')).json()).mapId:
+    catalog?(await (await fetch(base+'/sensors/maps/list')).json()).find(map=>map.source==='offline-fixture').id:'a'.repeat(32)
+  const version='b'.repeat(64),binding={kind:'grid',id:mapId,version,frame:'map'}
+  const points=[{id:'east',name:'东门',x:2,y:1,yaw:90,binding},{id:'west',name:'西门',x:1,y:3,yaw:null,binding}]
+  const routeAsset={id:'loop',name:'巡检路线',binding,loops:3,stops:[{pointId:'east',action:'wait'},{pointId:'west',action:'snapshot'}]}
+  const saved=[]
+  let state={epoch:'browser-probe',mapId,frame:'map',phase:'idle',available:true,connected:true,
+    pose:[0,0,0],waypoints:[],completed:0,path:[],freeHeading:true}
+  context.on('page',page=>page.on('pageerror',error=>errors.push(error.message)))
+  await context.route('**/*',async route=>{
+    const request=route.request(),url=new URL(request.url()),path=url.pathname
+    if(url.origin!==base){errors.push(request.url());return route.abort()}
+    if(path==='/live/status')return route.fulfill({json:{connected:false,armed:false}})
+    if(path==='/api/navigation/state')return real?route.continue():route.fulfill({json:state})
+    if(path==='/sensors/patrols'&&!catalog&&!real){
+      const data={revision:1,points,routes:[routeAsset]}
+      if(request.method()==='POST'){
+        const item=request.postDataJSON().item
+        saved.push(item)
+        data.saved={...item,id:'saved'}
+        data.routes.push(data.saved)
+      }
+      return route.fulfill({json:data})
+    }
+    if(path==='/sensors/maps/list'&&!catalog)return route.fulfill({json:[{id:mapId,name:'浏览器验证地图',hasGrid:true}]})
+    if(path==='/sensors/maps/grid'&&!catalog)return route.fulfill({json:{width:80,height:80,version,resolution:.05,origin:real?[0,0]:[4,0],yaw:real?0:Math.PI/2,pixels:Array(6400).fill(254)}})
+    if(path==='/api/navigation/control'){
+      const data=request.postDataJSON()
+      requests.push(data)
+      if(real)return route.continue()
+      if(data.op==='start')state={...state,pending:'browser-command',phase:'running',waypoints:data.waypoints,loops:data.loops||1,total:data.waypoints.length*(data.loops||1),completed:0}
+      else if(data.op==='pause')state={...state,phase:'paused'}
+      else if(data.op==='resume')state={...state,phase:'running'}
+      else if(data.op==='stop')state={...state,phase:'stopped',waypoints:[]}
+      else {errors.push('unexpected navigation command '+data.op);return route.abort()}
+      return route.fulfill({json:state})
+    }
+    if(request.method()==='GET')return route.continue()
+    errors.push(request.method()+' '+path)
+    return route.abort()
+  })
+  try{
+    let page=await context.newPage()
+    await page.goto(base+'/real')
+    await page.locator('#driver').waitFor()
+    assert.equal(await page.locator('.live-navigation').count(),0)
+    await page.locator('.rail [data-page=map]').click()
+    if(!catalog&&!real){
+      await page.goto(base+'/real?mapId='+mapId+'&patrolPoint=east#patrol')
+      await page.waitForFunction(()=>document.querySelector('[aria-label="第1站 X"]')?.value==='2')
+      assert.equal(await page.getByLabel('第1站朝向').inputValue(),'90')
+      // The rotated grid spans [0,4]² in map coordinates. At x=2 the
+      // existing station and the map centre share a screen column.
+      const marker=page.getByRole('button',{name:'编辑第1站',exact:true})
+      await marker.click()
+      await page.locator('.viewport #plus').click()
+      const box=await page.locator('canvas[data-grid-width]').boundingBox()
+      const east=await marker.boundingBox()
+      const x=east.x+east.width/2,y=box.y+box.height/2
+      const drag=async (x,y,dx,dy)=>{
+        await page.mouse.move(x,y)
+        await page.mouse.down()
+        await page.mouse.move(x+dx,y+dy)
+        await page.mouse.up()
+      }
+      await page.locator('.viewport #pan').click()
+      await drag(x,y,40,20)
+      await page.locator('.viewport #pick').click()
+      await drag(x+40,y+20,0,40)
+      for(const axis of ['X','Y']){
+        const value=Number(await page.getByLabel('第1站 '+axis,{exact:true}).inputValue())
+        assert.ok(Math.abs(value-2)<.02,axis+' coordinate after panning: '+value)
+      }
+      assert.equal(await page.getByLabel('第1站朝向').inputValue(),'-90')
+      // Editing a marker must preserve the route length and its heading.
+      const center=async locator=>{
+        const rect=await locator.boundingBox()
+        return [rect.x+rect.width/2,rect.y+rect.height/2]
+      }
+      const before=await center(marker)
+      await drag(...before,44,-32)
+      const after=await center(marker)
+      assert.ok(Math.abs(after[0]-before[0]-44)<1&&Math.abs(after[1]-before[1]+32)<1)
+      assert.equal(await page.getByLabel('第1站朝向',{exact:true}).inputValue(),'-90')
+      const handle=page.getByRole('button',{name:'第1站的朝向手柄'})
+      const [hx,hy]=await center(handle)
+      await drag(hx,hy,after[0]+60-hx,after[1]-hy)
+      assert.ok(Math.abs(Number(await page.getByLabel('第1站朝向',{exact:true}).inputValue()))<=1)
+      await page.getByRole('button',{name:'自由朝向',exact:true}).click()
+      assert.equal(await page.getByLabel('第1站朝向',{exact:true}).inputValue(),'')
+      assert.equal(await page.locator('[data-waypoint]').count(),1)
+      assert.equal(requests.length,0)
+      await page.locator('.viewport #fit').click()
+      await page.goto(base+'/real?mapId='+mapId+'&patrolRoute=loop#patrol')
+      await page.getByText(/停留和快照动作仅保存在资料库/).waitFor()
+      assert.equal(await page.getByLabel('巡检圈数',{exact:true}).inputValue(),'3')
+      await page.getByRole('button',{name:'编辑第2站',exact:true}).click()
+      await page.getByRole('button',{name:'提前访问'}).click()
+      assert.equal(await page.getByLabel('第1站 X',{exact:true}).inputValue(),'1')
+      await page.getByRole('button',{name:'延后访问'}).click()
+      await page.getByLabel('上移第2站').click()
+      await page.locator('#nameRoute').click()
+      await page.locator('#patrolName').fill('反向巡检')
+      await page.locator('.patrolNaming button[type=submit]').click()
+      await page.getByText('已保存「反向巡检」').waitFor()
+      assert.deepEqual(saved[0].stops,[...routeAsset.stops].reverse())
+      assert.equal(saved[0].binding.version,version)
+      assert.equal(requests.length,0)
+      await page.goto(base+'/real#patrol')
+    }
+    let panel=page.getByRole('region',{name:'真机导航巡检',exact:true})
+    await panel.getByRole('button',{name:'添加巡检点',exact:true}).click()
+    if(catalog){
+      await panel.locator('canvas[data-grid-width="3"][data-grid-height="2"]').waitFor()
+      assert.equal(await panel.getByLabel('巡检地图',{exact:true}).inputValue(),mapId)
+    }
+    await panel.getByRole('button',{name:'添加巡检点',exact:true}).click()
+    await panel.getByLabel(real?'第1站 Y':'第1站 X',{exact:true}).fill(real?'0.85':'1')
+    await panel.getByLabel('第2站 Y',{exact:true}).fill(real?'1.65':'2')
+    await panel.getByLabel('第2站朝向',{exact:true}).fill('90')
+    await panel.getByRole('checkbox').uncheck()
+    await panel.getByRole('button',{name:'开始巡检',exact:true}).click()
+    if(!real){
+      if(!catalog){
+        await panel.getByText('暂无机载路径').waitFor()
+        state={...state,path:[[1,1],[3,1]]}
+        await panel.getByText('机载路径 2 点').waitFor()
+        // A responsive canvas is sized in device pixels. Detect the measured
+        // path colour in the southern/northern half of the 4 m map.
+        const pathPixels=()=>panel.locator('canvas[data-grid-width]').evaluate(c=>{
+          const pixels=c.getContext('2d').getImageData(0,0,c.width,c.height).data
+          const count=[0,0]
+          for(let i=0;i<pixels.length;i+=4){
+            if(pixels[i]===112&&pixels[i+1]===166&&pixels[i+2]===255)count[+(i>=pixels.length/2)]++
+          }
+          return count.map(n=>n>10)
+        })
+        assert.deepEqual(await pathPixels(),[false,true])
+        state={...state,path:[[1,3],[3,3]],pose:[2,2,0]}
+        await panel.getByText(/机载定位 2.00, 2.00/).waitFor()
+        assert.deepEqual(await pathPixels(),[true,false])
+        state={...state,path:[],pose:null}
+        await panel.getByText('暂无机载位姿').waitFor()
+        assert.deepEqual(await pathPixels(),[false,false])
+        await panel.getByText('暂无机载路径').waitFor()
+        state={...state,pose:[0,0,0]}
+      }
+      const acknowledgement=panel.getByText('指令已发送，等待机载确认',{exact:true})
+      await acknowledgement.waitFor()
+      const diagnostics=panel.getByRole('region',{name:'速度诊断'})
+      await diagnostics.getByText('当前机载版本未提供速度诊断').waitFor()
+      const sample={age:.1,count:12,nonzero:9,v:[.12,0,0]}
+      const motion={nav:sample,smooth:sample,output:{...sample,v:[0,0,0]},published:null,
+        drive:{age:.1,enabled:true,matched:true},collision:{age:4,zone:'CheckBase',action:'stop'}}
+      state={...state,motion,age:.1,bodyVelocity:{age:.1,v:[.002,0,null]},
+        lastMotion:{...motion,phase:'stopped',completedAt:'2026-01-02T10:20:30Z'}}
+      await diagnostics.getByText('防碰撞后当前为零').waitFor()
+      assert.match(await diagnostics.innerText(),/停车 · CheckBase/)
+      assert.match(await diagnostics.innerText(),/9\/12/)
+      state={...state,motion:{...motion,collision:{...motion.collision,age:.1}}}
+      await diagnostics.getByText(/近期停车事件 CheckBase/).waitFor()
+      state={...state,age:5}
+      await diagnostics.getByText('机载快照已过期').waitFor()
+      assert.match(await diagnostics.innerText(),/0\.002/)
+      await diagnostics.getByRole('button',{name:'上次快照'}).click()
+      assert.match(await diagnostics.innerText(),/冻结快照/)
+      assert.doesNotMatch(await diagnostics.innerText(),/机身实测/)
+      state={...state,age:.1}
+      assert.equal(await panel.locator('[role=alert]').count(),0)
+      await page.reload()
+      await acknowledgement.waitFor()
+      assert.equal(requests.length,1)
+      state={...state,pending:undefined,ack:'browser-command'}
+      await acknowledgement.waitFor({state:'hidden'})
+    }
+    await panel.getByRole('region',{name:'执行端巡检路线'}).waitFor()
+    assert.deepEqual(requests,[{op:'start',mapId,waypoints:real?[[0,.85,null],[0,1.65,Math.PI/2]]:[[1,0,null],[0,2,Math.PI/2]]}])
+    await page.close()
+    // Observe executor progress while no browser page exists. Only mock mode
+    // advances the fixture here; ROS mode waits for the independent simulator.
+    if(real){
+      const deadline=Date.now()+45000
+      let progress
+      do{
+        progress=await (await fetch(base+'/api/navigation/state')).json()
+        if(Date.now()>deadline)throw Error('Executor did not progress with browser closed: '+JSON.stringify(progress))
+        if(progress.completed<1)await new Promise(resolve=>setTimeout(resolve,100))
+      }while(progress.completed<1)
+      assert.equal(progress.completed,1)
+      assert.equal(progress.phase,'running')
+    }else state={...state,completed:1}
+    page=await context.newPage()
+    await page.goto(base+'/real#patrol')
+    panel=page.getByRole('region',{name:'真机导航巡检',exact:true})
+    const execution=panel.getByRole('region',{name:'执行端巡检路线'})
+    await execution.getByText('执行端路线 · 已完成 1 / 2 站',{exact:true}).waitFor({timeout:60000})
+    assert.ok(await panel.getByRole('button',{name:'返航',exact:true}).isDisabled())
+    assert.ok(await panel.getByRole('button',{name:'停止',exact:true}).isEnabled())
+    assert.equal(await execution.locator('[aria-current=step]').count(),1)
+    assert.match(await execution.locator('[aria-current=step]').innerText(),real?/2\. 0\.00, 1\.65/:/2\. 0\.00, 2\.00/)
+    assert.equal(requests.length,1)
+    await panel.getByRole('button',{name:'暂停',exact:true}).click()
+    const resume=panel.getByRole('button',{name:'继续',exact:true})
+    await resume.waitFor()
+    if(real)await page.waitForFunction(async()=>!(await (await fetch('/api/navigation/state')).json()).cancelling)
+    await resume.click()
+    assert.deepEqual(requests.map(request=>request.op),['start','pause','resume'])
+    if(!real){assert.equal(state.completed,1);state={...state,phase:'arrived',completed:2}}
+    await execution.getByText('执行端路线 · 已完成 2 / 2 站',{exact:true}).waitFor({timeout:60000})
+    assert.equal(await execution.locator('[aria-current=step]').count(),0)
+    if(!real){
+      await panel.getByRole('button',{name:'添加巡检点',exact:true}).click()
+      await panel.getByRole('button',{name:'添加巡检点',exact:true}).click()
+      await panel.getByRole('checkbox').uncheck()
+      await panel.getByLabel('巡检圈数',{exact:true}).fill('1.5')
+      await panel.getByRole('button',{name:'开始巡检',exact:true}).click()
+      await panel.getByRole('alert').getByText('巡检圈数必须为正整数',{exact:true}).waitFor()
+      assert.equal(requests.length,3)
+      await panel.getByLabel('巡检圈数',{exact:true}).fill('2')
+      await panel.getByRole('button',{name:'开始巡检',exact:true}).click()
+      await execution.getByText('执行端路线 · 已完成 0 / 4 站',{exact:true}).waitFor()
+      assert.equal(requests.at(-1).loops,2)
+      assert.equal(requests.at(-1).waypoints.length,2)
+    }
+    assert.deepEqual(errors,[])
+    console.log('Production browser UI: submit, close/reopen, executor progress, pause/resume passed ('+(real?'real isolated Nav2 simulation':'mock device responses')+')')
+  }finally{await context.close()}
+})

@@ -16,8 +16,8 @@ MAPPING = ONBOARD / "mapping"
 
 
 def fastlio_settings():
-    data = (MAPPING / "fastlio.yaml").read_bytes()
-    manifest = json.loads((ONBOARD / "navigation/configuration.json").read_bytes())
+    data = (MAPPING / "fastlio/fastlio.yaml").read_bytes()
+    manifest = json.loads((ONBOARD / "navigation/config/configuration.json").read_bytes())
     if hashlib.sha256(data).hexdigest() != manifest["fastlio_sha256"]:
         raise ValueError("fastlio.yaml does not match configuration.json")
     # FAST-LIO drains on its wall timer before the simulator advances /clock.
@@ -34,7 +34,7 @@ def filter_mode():
 
 
 def ekf_settings(mode):
-    settings = yaml.safe_load((MAPPING / "ekf.yaml").read_bytes())["as2_ekf"]["ros__parameters"]
+    settings = yaml.safe_load((MAPPING / "localization/ekf.yaml").read_bytes())["as2_ekf"]["ros__parameters"]
     settings["use_sim_time"] = True
     if mode in ("fusion", "slip"):
         settings.update(twist0="/bench_filter/velocity", twist0_config=[i in (6, 7) for i in range(15)])
@@ -42,7 +42,7 @@ def ekf_settings(mode):
 
 
 def odometry_frames():
-    spec = importlib.util.spec_from_file_location("as2_nav_sensors", MAPPING / "nav_sensors.py")
+    spec = importlib.util.spec_from_file_location("as2_nav_sensors", MAPPING / "localization/nav_sensors.py")
     sensors = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(sensors)
     # The simulated LiDAR and IMU share the chassis origin and axes.

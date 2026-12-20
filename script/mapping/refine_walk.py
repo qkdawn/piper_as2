@@ -14,10 +14,10 @@ import numpy as np
 from scipy.spatial import cKDTree
 from rosbags.rosbag2 import Reader
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "web"))
-from mapping.lio import CLOUD_TOPIC, messages, scan_layout, timestamps
-from perception.cloud import cloud_xyz
-from mapping.local_map import encode_map, level_basis, read_reference_map, transform, pcl, register
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend"))
+from mapping.registration.lio import CLOUD_TOPIC, messages, scan_layout, timestamps
+from perception.lidar.cloud import cloud_xyz
+from mapping.registration.local_map import encode_map, level_basis, read_reference_map, transform, pcl, register
 
 
 def voxel(points, size):

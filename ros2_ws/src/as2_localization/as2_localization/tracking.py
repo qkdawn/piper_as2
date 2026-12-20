@@ -9,7 +9,8 @@ from pathlib import Path
 from .as2 import GOAL_XY, GOAL_YAW, RADIUS, CRUISE, SIDESTEP, SMAC_TOLERANCE, STOP_RADIUS, TURN
 
 
-ONBOARD = Path(__file__).resolve().parents[4] / "onboard/navigation"
+NAVIGATION = Path(__file__).resolve().parents[4] / "onboard/navigation"
+ONBOARD = NAVIGATION / "config"
 
 
 def experimental():
@@ -21,7 +22,7 @@ def experimental():
 
 def onboard_settings(map_yaml):
     """Use the release loader directly, without installing ROS or simulation code onboard."""
-    spec = importlib.util.spec_from_file_location("as2_nav_launch", ONBOARD / "nav_launch.py")
+    spec = importlib.util.spec_from_file_location("as2_nav_launch", NAVIGATION / "stack/nav_launch.py")
     launch = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(launch)
     source = ONBOARD / "navigation.yaml"
@@ -93,7 +94,7 @@ def configure_lyrical(programs, params):
     if metadata["motion_model"] != "omni" or metadata["grid_resolution"] != resolution:
         raise ValueError("Omni lattice and global costmap resolution must match")
     # Only Smac consumes the lattice. MPPI needs finer near-wall costs than
-    # the global grid can represent (see docs/navigation-bench.md).
+    # the global grid can represent (see docs/navigation/navigation-bench.md).
     params["local_costmap"]["local_costmap"]["ros__parameters"]["resolution"] = .02
     planner = params["planner_server"]["ros__parameters"]
     planner["GridBased"] = dict(

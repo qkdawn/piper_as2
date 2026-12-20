@@ -12,16 +12,16 @@ import numpy as np
 from scipy.spatial import ConvexHull
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "web"), str(ROOT / "ros2_ws/src/as2_localization")]
+sys.path[:0] = [str(ROOT / "backend"), str(ROOT / "ros2_ws/src/as2_localization")]
 from as2_localization.as2 import SWEEP_RADIUS, LENGTH, WIDTH, CRUISE, SIDESTEP, TURN, RADIUS, PADDING, STOP_RADIUS
 from as2_localization.envelope import sampled_footprint
-from simulation.physics import Drop, REV, mj
+from simulation.runtime.physics import Drop, REV, mj
 
 
 def gait_samples():
     # Use the actual frontend IK, motor order and step amplitude limits.
     program = """
-    import {sample,posture} from './frontend/src/renderers/gait.js'
+    import {sample,posture} from './frontend/src/shared/renderers/gait.js'
     const [x,y,w]=JSON.parse(process.argv[1])
     const samples={}
     for(const vx of [-x,0,x]) for(const vy of [-y,0,y]) for(const wz of [-w,0,w]){

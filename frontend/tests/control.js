@@ -1,9 +1,9 @@
 import {createApp, reactive} from 'vue'
 import {createPinia} from 'pinia'
 import {useRtc} from '../src/communication/rtc'
-import Drive from '../src/control/Drive.vue'
-import Onboard from '../src/pages/Onboard.vue'
-import Camera from '../src/components/Camera.vue'
+import Drive from '../src/control/drive/Drive.vue'
+import Onboard from '../src/app/Onboard.vue'
+import Camera from '../src/shared/components/Camera.vue'
 
 export function mount(mode, config) {
   const app = createApp({drive:Drive, onboard:Onboard, camera:Camera}[mode])

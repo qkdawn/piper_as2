@@ -1,0 +1,199 @@
+"""Nav2 requests over the existing AS2 WebRTC uSLAM channel."""
+from communication.webrtc.topics import USLAM_COMMAND, USLAM_REPORT
+import base64
+import hashlib
+import json
+import uuid
+from threading import RLock, Condition, Event, Thread
+from time import monotonic
+
+MOTION_COMMANDS = ("start", "resume", "return")
+USER_COMMANDS = (*MOTION_COMMANDS, "pause", "stop", "configure_frames")
+MAP_CHUNK_BYTES = 8192
+
+
+class NavigationSession:
+    def __init__(self, conn):
+        self.conn = conn
+        self.lock = RLock()
+        self.changed = Condition(self.lock)
+        self.closed = Event()
+        self.transfer = None
+        self.uploading = None
+        self.upload_error = ""
+        self.state = {}
+        self.pending = None
+        self.received = None
+        self.unsubscribe = conn.subscribe(USLAM_REPORT, self.receive)
+
+    def receive(self, message):
+        text = message.get("data")
+        if isinstance(text, dict):
+            text = text.get("data")
+        if not isinstance(text, str) or not text.startswith("AS2NAV "):
+            return
+        try:
+            data = json.loads(text[7:])
+        except (ValueError, TypeError):
+            return
+        if not isinstance(data, dict) or not isinstance(data.get("epoch"), str):
+            return
+        with self.lock:
+            if data["epoch"] != self.state.get("epoch") or data.get("ack") == self.pending:
+                self.pending = None
+            self.state = data
+            self.received = monotonic()
+            self.changed.notify_all()
+
+    def snapshot(self):
+        with self.lock:
+            data = dict(self.state)
+            if self.pending:
+                data["pending"] = self.pending
+            age = None if self.received is None else monotonic()-self.received
+        if self.uploading:
+            data.update(available=False, phase="uploading", candidateMapId=self.uploading)
+        if self.upload_error:
+            data.update(available=False, phase="error", error=self.upload_error)
+        data.update(connected=bool(self.conn.is_connected), age=age)
+        data["note"] = data.get("error") or data.get("frameCalibrationError") or (data.get("runtime") or {}).get("message") or (
+            "机载导航尚未就绪，请检查导航服务、定位和当前地图" if not data.get("available") else "")
+        if not self.conn.is_connected:
+            data.update(available=False, phase="offline", note="请先连接 AS2")
+        elif not data.get("epoch"):
+            data.update(available=False, phase="offline", note="等待机载导航服务响应")
+        # Keep old map geometry out of offline, loading and unlocalized views.
+        if (not data.get("mapId") or data.get("frame") != "map" or
+                data.get("phase") in ("offline", "uploading", "loading", "localizing", "error")):
+            data.update(pose=None, path=[])
+        elif data.get("phase") != "running":
+            data.update(path=[])
+        return data
+
+    def action(self, command):
+        op = command["op"]
+        if op not in ("status", "load_map"):
+            key = self._publish(command)
+            return dict(self.snapshot(), pending=key)
+        if not self.conn.is_connected:
+            raise ValueError("请先连接 AS2")
+        if op == "load_map":
+            return self.load_map(command.get("mapId"))
+        self.conn.publish(USLAM_COMMAND, "as2nav/"+json.dumps(command))
+        return self.snapshot()
+
+    def _publish(self, command):
+        """Return the request ID even when the peer acknowledges synchronously."""
+        if not self.conn.is_connected:
+            raise ValueError("请先连接 AS2")
+        if command["op"] in MOTION_COMMANDS and (self.uploading or self.upload_error):
+            raise ValueError(self.upload_error or "地图仍在传输，请等待定位完成")
+        with self.lock:
+            epoch = self.state.get("epoch")
+        if not epoch:
+            raise ValueError("机载导航服务尚未响应")
+        key = uuid.uuid4().hex
+        payload = "as2nav/"+json.dumps(dict(command, epoch=epoch, id=key), allow_nan=False)
+        # Track the last user command across page reloads. Map chunks use exchange().
+        if command["op"] in USER_COMMANDS:
+            with self.lock:
+                self.pending = key
+        try:
+            self.conn.publish(USLAM_COMMAND, payload)
+        except Exception:
+            with self.lock:
+                if self.pending == key:
+                    self.pending = None
+            raise
+        return key
+
+    def load_map(self, key):
+        bundle = map_bundle(key)
+        with self.lock:
+            if not self.state.get("epoch"):
+                raise ValueError("等待机载导航服务响应")
+            if self.transfer and self.transfer.is_alive():
+                raise ValueError("正在传输地图，请等待完成")
+            self.uploading, self.upload_error = key, ""
+            self.transfer = Thread(target=self.upload, args=(key, bundle), daemon=True)
+            self.transfer.start()
+        return self.snapshot()
+
+    def exchange(self, command):
+        key = self._publish(command)
+        deadline = monotonic()+15
+        with self.changed:
+            while not self.closed.is_set():
+                if self.state.get("ack") == key:
+                    if self.state.get("error"):
+                        raise ValueError(self.state["error"])
+                    return dict(self.state)
+                if not self.conn.is_connected:
+                    raise ValueError("地图传输连接已断开")
+                remaining = deadline-monotonic()
+                if remaining <= 0:
+                    raise ValueError("地图传输等待机载确认超时")
+                self.changed.wait(remaining)
+            raise ValueError("地图传输已关闭")
+
+    def upload(self, key, bundle):
+        try:
+            self.exchange(dict(op="map_begin", mapId=key, size=len(bundle), sha=hashlib.sha256(bundle).hexdigest()))
+            for offset in range(0, len(bundle), MAP_CHUNK_BYTES):
+                chunk = bundle[offset:offset+MAP_CHUNK_BYTES]
+                reply = self.exchange(dict(op="map_chunk", mapId=key, offset=offset,
+                    data=base64.b64encode(chunk).decode()))
+                if reply.get("upload", {}).get("nextOffset") != offset + len(chunk):
+                    raise ValueError("机载地图接收偏移不一致")
+            self.exchange(dict(op="map_commit", mapId=key))
+        except (ValueError, OSError, TypeError, KeyError) as exc:
+            self.upload_error = str(exc)
+        finally:
+            self.uploading = None
+
+    def close(self):
+        self.closed.set()
+        with self.changed:
+            self.changed.notify_all()
+        self.unsubscribe()
+
+
+def map_bundle(key):
+    """Resolve only the server catalog. Browser pixels and paths are never trusted."""
+    import re
+    from data.library.resource_store import find
+    from mapping.grid import grid_io
+    if not isinstance(key, str) or not re.fullmatch(r"[a-f0-9]{32}", key):
+        raise ValueError("请选择已保存的真实导航栅格")
+    folder = find("maps", key)
+    if any((folder/name).is_symlink() for name in ("info.json", "poses.json", "grid.json", "registration.json")):
+        raise ValueError("地图文件无效")
+    info = json.loads((folder/"info.json").read_bytes())
+    if str(info.get("source", "")).startswith("sim-") or info.get("simulation"):
+        raise ValueError("仿真地图不能加载到真机")
+    grid = grid_io.read_map(folder, preview=True)
+    data = dict(width=grid["width"], height=grid["height"], resolution=grid["resolution"],
+                origin=[*grid["origin"], grid.get("yaw", 0)],
+                pixels=base64.b64encode(bytes(grid["pixels"])).decode())
+    from mapping.registration.local_map import cloud_file, verified_geometry
+    metadata = dict(info=info)
+    if info.get("pcd"):
+        # camera_init is not the grid frame. Send the verified projection.
+        raw, poses, registration = verified_geometry(folder, info, grid["version"])
+        name = "map.pcd"
+        metadata.update(poses=json.loads(poses), registration=json.loads(registration))
+    else:
+        path = cloud_file(folder)
+        if path is None or path.suffix.lower() != ".pcd":
+            raise ValueError("地图缺少关联的原始三维 PCD，无法启动点云定位，请重新保存完整地图")
+        raw, name = path.read_bytes(), path.name
+    cloud = dict(format="pcd", name=name, sha256=hashlib.sha256(raw).hexdigest(),
+                 data=base64.b64encode(raw).decode())
+    for filename in ("poses.json", "grid.json", "registration.json"):
+        if filename.removesuffix(".json") in metadata:
+            continue
+        path = folder/filename
+        if path.is_file() and not path.is_symlink():
+            metadata[filename.removesuffix(".json")] = json.loads(path.read_bytes())
+    return json.dumps(dict(mapId=key, grid=data, cloud=cloud, metadata=metadata),
+                      separators=(",", ":"), allow_nan=False).encode()

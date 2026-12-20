@@ -1,8 +1,8 @@
 <script setup>
 import {ref, computed, reactive, onMounted, onUnmounted, useTemplateRef, inject} from 'vue'
 import {useDiagnosticRtc, useRtc} from './rtc'
-import {SvgIcon} from '../workspace.js'
-import DeviceLayout from '../components/DeviceLayout.vue'
+import {SvgIcon} from '../app/workspace.js'
+import DeviceLayout from '../shared/components/DeviceLayout.vue'
 
 const config = inject('config')
 const standalone = config.entry === 'diagnostics'

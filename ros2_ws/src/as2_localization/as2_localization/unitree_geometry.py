@@ -1,4 +1,4 @@
-"""Bare AS2 Unitree simulation. See docs/navigation-bench.md for FK coverage."""
+"""Bare AS2 Unitree simulation. See docs/navigation/navigation-bench.md for FK coverage."""
 import json
 import os
 

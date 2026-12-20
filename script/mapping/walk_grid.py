@@ -9,8 +9,8 @@ import numpy as np
 from PIL import Image
 from scipy import ndimage
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "web"))
-from mapping.grid import vote, counts, save_grid, classify as classify_grid, FREE, UNKNOWN, OCCUPIED
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend"))
+from mapping.grid.grid import vote, counts, save_grid, classify as classify_grid, FREE, UNKNOWN, OCCUPIED
 
 RES = 0.05
 

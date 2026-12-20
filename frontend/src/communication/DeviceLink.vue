@@ -1,7 +1,7 @@
 <script setup>
 import {computed, ref, onBeforeUnmount} from 'vue'
 import {useDevice} from './device'
-import DialogHeading from '../components/DialogHeading.vue'
+import DialogHeading from '../shared/components/DialogHeading.vue'
 
 const props = defineProps({locked:Boolean})
 const emit = defineEmits(['changed'])

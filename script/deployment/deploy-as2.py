@@ -1,0 +1,290 @@
+"""AS2 telemetry releases over the existing, pinned SSH alias."""
+import argparse
+import hashlib
+import json
+from functools import lru_cache
+from ipaddress import IPv4Address
+from pathlib import Path
+import re
+import shlex
+import shutil
+import subprocess
+import tempfile
+import time
+import uuid
+
+from orin_sudo import password_input
+
+ROOT = Path(__file__).resolve().parents[2]
+SSH = ['ssh.exe','-T','-o','StrictHostKeyChecking=yes','-o','BatchMode=yes',
+       '-o','ForwardAgent=no','-o','ConnectTimeout=6','as2-edu']
+FILES = ['deployment/common/env.sh','data/arm.py','data/paced.py','data/profile_as2.py',
+         'communication/receive.py','mapping/fastlio/fastlio.yaml','mapping/fastlio/replay.py',
+         'mapping/preview/preview.py','mapping/preview/preview.cpp','data/sensors.yaml','mapping/fastlio/build-lio.sh']
+SOURCES = [
+    ('HesaiTechnology-Spatial-Perception/FAST_LIO_Hesai','2783882405484c0c852eaffc3b07b26d1fff2556'),
+    ('hku-mars/ikd-Tree','e2e3f4e9d3b95a9e66b1ba83dc98d4a05ed8a3c4'),
+]
+
+
+@lru_cache(maxsize=1)
+def wired_bind():
+    address = subprocess.check_output([
+        shutil.which('pwsh.exe') or 'powershell.exe', '-NoProfile', '-File', str(ROOT/'script/communication/as2-ssh.ps1'), '-ResolveOnly'
+    ], text=True).strip()
+    if not address:
+        raise SystemExit('No AS2 Ethernet address. Check the cable and IPv4 settings.')
+    return ['-o', 'BindAddress=' + str(IPv4Address(address))]
+
+
+def remote(script):
+    subprocess.run(SSH[:-1]+wired_bind()+[SSH[-1], 'bash -se'],input=('umask 077\n'+script+'\n').encode(),check=True)
+
+
+def prepare_slam(via_dhcp):
+    """One-time network preparation on the pinned Orin."""
+    if via_dhcp:
+        source = subprocess.check_output([
+            shutil.which('pwsh.exe') or 'powershell.exe', '-NoProfile', '-Command',
+            "Get-NetAdapter -Physical | Where-Object { $_.Status -eq 'Up' -and $_.InterfaceType -eq 6 } | "
+            "ForEach-Object { Get-NetIPAddress -InterfaceIndex $_.ifIndex -AddressFamily IPv4 "
+            "-AddressState Preferred -ErrorAction SilentlyContinue } | "
+            "Where-Object { $_.PrefixLength -eq 24 -and $_.IPAddress -eq '192.168.3.99' } | "
+            "Select-Object -ExpandProperty IPAddress"
+        ], text=True).strip()
+        if source != '192.168.3.99':
+            raise SystemExit('Need 192.168.3.99/24 on a direct Ethernet interface.')
+        opts = ['-o', 'HostName=192.168.3.4', '-o', 'BindAddress='+source]
+    else:
+        opts = wired_bind() + ['-o', 'HostName=192.168.123.18']
+    script = (ROOT/'onboard/deployment/mapping/prepare-slam.sh').read_text(encoding='utf8')
+    terminal(script, opts, sudo=True)
+
+
+def terminal(script, opts=None, *, sudo=False):
+    bind = opts or wired_bind()
+    password = password_input() if sudo else None
+    if password:
+        # Never echo a password through a PTY. Only sudo may read this pipe.
+        script = "sudo -S -p '' -v || exit 1\nexec </dev/null\n" + script + "\nexit $?"
+    subprocess.run([SSH[0], '-T' if password else '-tt', *SSH[2:-1], *bind,
+                    '-o', 'HostKeyAlias=192.168.123.18', SSH[-1],
+                    'bash -c '+shlex.quote(script)], input=password, check=True)
+
+
+def arm(mode='record'):
+    """An SSH interruption after ARMED triggers one 120 s capture, never motion."""
+    command = """cd ~/as2_platform || exit 1
+if [ MODE = body ]; then grep -q body current/arm.py || exit 2; fi
+umask 077
+link=$(mktemp logs/link-XXXXXX) || exit 1
+echo "$link.out"
+nohup setsid python3 -B current/arm.py "$link" MODE </dev/null >"$link.out" 2>&1 &
+while read beat; do
+    echo "$beat" >>"$link"
+    if grep -q ARMED "$link.out"; then echo ARMED; fi
+done""".replace("MODE", mode)
+    with subprocess.Popen(SSH[:-1]+wired_bind()+['-o','ServerAliveInterval=2','-o','ServerAliveCountMax=2',
+                          SSH[-1],command], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          text=True) as child:
+        log = child.stdout.readline().strip()
+        if not re.fullmatch(r'logs/link-[A-Za-z0-9]{6}\.out', log):
+            raise RuntimeError("could not create recording session")
+        print(log, flush=True)
+        try:
+            for i in range(230):
+                if child.poll() is not None:
+                    break
+                child.stdin.write('beat\n')
+                child.stdin.flush()
+                if i == 6:
+                    if child.stdout.readline().strip() != 'ARMED':
+                        raise RuntimeError("arming not confirmed")
+                    print("ARMED: disconnecting SSH now triggers sensor recording", flush=True)
+                time.sleep(1)
+            else:
+                child.stdin.write('cancel\n')
+                child.stdin.flush()
+        except BrokenPipeError:
+            pass
+
+
+CHECK_SCRIPTS = """sed -i 's/\\r$//' *.sh
+for f in *.sh; do bash -n "$f"; done
+python3 -B -c 'import ast,glob; [ast.parse(open(p).read()) for p in glob.glob("*.py")]'
+nice -n 10 c++ -std=c++17 -O2 -fPIC -shared -Wl,-z,defs preview.cpp -o libpreview.so $(pkg-config --cflags --libs pcl_octree-1.10 eigen3)
+python3 -B -c 'from preview import compress, np; assert compress(np.array([[.03,.03,.03]], dtype="<f4"), .06)'"""
+
+
+def upload(paths, release):
+    config = ROOT / 'onboard/mapping/fastlio/fastlio.yaml'
+    if config in paths:
+        frozen = json.loads((ROOT / 'onboard/navigation/config/configuration.json').read_bytes())
+        if hashlib.sha256(config.read_bytes()).hexdigest() != frozen['fastlio_sha256']:
+            raise ValueError('FAST-LIO parameters differ from the frozen navigation release')
+    checks = ''.join(hashlib.sha256(p.read_bytes()).hexdigest()+'  '+p.name+'\n' for p in paths)
+    subprocess.run(['scp.exe','-q',*wired_bind(),'-o','BatchMode=yes','-o','StrictHostKeyChecking=yes',
+                    *paths,'as2-edu:as2_platform/'+release+'/'],check=True)
+    return f"sha256sum -c - <<'EOF'\n{checks}EOF"
+
+
+def install_cbf_preview():
+    release = "cbf-preview-" + uuid.uuid4().hex[:12]
+    files = [ROOT/"onboard/control/cbf_preview.py", ROOT/"onboard/control/as2-cbf-preview.service",
+             ROOT/"ros2_ws/src/as2_localization/as2_localization/cbf.py"]
+    remote("cd ~/as2_platform && mkdir " + release)
+    checks = upload(files, release)
+    remote(f"""cd ~/as2_platform/{release}
+{checks}
+source "$HOME/as2_platform/navigation-current/lyrical-env.sh"
+python -B -c 'import cbf_preview, sensor_msgs.msg'
+cd ..
+ln -s {release} .{release}-link
+mv -Tf .{release}-link cbf-preview-current
+install -m 644 {release}/as2-cbf-preview.service "$HOME/.config/systemd/user/as2-cbf-preview.service"
+systemctl --user daemon-reload
+systemctl --user enable as2-cbf-preview.service
+systemctl --user restart as2-cbf-preview.service
+systemctl --user is-active as2-cbf-preview.service""")
+
+
+def install_slam():
+    release = 'slam-' + uuid.uuid4().hex[:12]
+    names = ('deployment/common/env.sh', 'data/profile_as2.py', 'data/sensors.yaml', 'mapping/fastlio/fastlio.yaml', 'mapping/fastlio/replay.py',
+             'mapping/preview/preview.py', 'mapping/preview/preview.cpp', 'mapping/fastlio/slam.py',
+             'deployment/mapping/as2-onboard.service', 'deployment/mapping/activate-slam.sh', 'deployment/mapping/verify-slam.sh')
+    files = [ROOT/'onboard'/name for name in names]
+    remote(f"""cd ~/as2_platform
+test -x ros2_ws/install/fast_lio/lib/fast_lio/fastlio_mapping
+test -d maps && test -d logs && test -d recordings
+systemctl --user show-environment >/dev/null
+command -v systemctl >/dev/null
+mkdir {release}""")
+    checks = upload(files, release)
+    remote(f"""cd ~/as2_platform/{release}
+{checks}
+{CHECK_SCRIPTS}
+sed -i 's/\\r$//' as2-onboard.service
+""")
+    # Without a PTY, sudo's timestamp is tied to the invoking shell's PID.
+    # Replace that shell in place and keep the logger in a separate process.
+    terminal(f"""set -eo pipefail
+cd ~/as2_platform/{release}
+if [[ -t 0 ]]; then sudo -v; fi
+exec bash activate-slam.sh > >(tee ../logs/{release}.install) 2>&1""", sudo=True)
+
+
+def deploy():
+    release = 'releases/'+uuid.uuid4().hex[:12]
+    remote(f"""
+test "$(uname -m)" = aarch64
+test -f /opt/ros/foxy/setup.bash
+mkdir -p ~/as2_platform
+cd ~/as2_platform
+mkdir -p ros2_ws/src releases logs maps recordings config models
+mkdir {release}
+""")
+    paths = [ROOT/'onboard'/f for f in FILES]
+    checks = upload(paths, release)
+    remote(f"""
+cd ~/as2_platform
+exec 8>logs/acquire.lock
+flock -n 8
+cd {release}
+{checks}
+{CHECK_SCRIPTS}
+cd ../..
+test ! -e current || test -L current
+ln -s {release} {release}/link
+if test -L current; then
+    ln -s "$(readlink current)" {release}/old
+    mv -Tf {release}/old previous
+fi
+mv -Tf {release}/link current
+readlink current
+""")
+
+
+def stage_lio():
+    """Send the two pinned Git trees only. No Jetson internet or sudo needed."""
+    cache = ROOT/'.cache/fast-lio-as2'
+    with tempfile.TemporaryDirectory() as tmp:
+        paths = []
+        for i, ((repo,rev),source) in enumerate(zip(SOURCES,[cache,cache/'include/ikd-Tree'])):
+            if not (source/'.git').exists():
+                source = Path(tmp)/str(i)
+                subprocess.run(['git','init','-q',source],check=True)
+                subprocess.run(['git','-C',source,'fetch','--depth=1',
+                                'https://github.com/'+repo+'.git',rev],check=True)
+            out = Path(tmp)/('source%d.tar.gz'%i)
+            args = ['git','-C',source,'archive','--format=tar.gz','-o',out,rev]
+            if i==0:
+                args += ['CMakeLists.txt','package.xml','LICENSE','THIRD_PARTY_NOTICES.md',
+                         'include','src','msg','tools','config','launch','rviz']
+            subprocess.run(args,check=True)
+            paths.append(out)
+        stage = 'releases/src-'+uuid.uuid4().hex[:12]
+        remote(f'cd ~/as2_platform && test ! -e ros2_ws/src/fast_lio && mkdir {stage} || exit 1')
+        checks = upload(paths, stage)
+        remote(f"""cd ~/as2_platform/{stage}
+{checks}
+mkdir lio
+tar -mxzf source0.tar.gz -C lio
+mkdir -p lio/include/ikd-Tree
+tar -mxzf source1.tar.gz -C lio/include/ikd-Tree
+test ! -e ../../ros2_ws/src/fast_lio
+mv -T lio ../../ros2_ws/src/fast_lio
+""")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('action',choices=['prepare-slam','install-cbf-preview','install-slam','verify-slam','inspect-sensors','install','status','rollback','record','idle','arm','arm-body','arm-paced','arm-paced-body','paced','paced-body','body','pair','imu','cloud','lio-idle','stage-lio','build-lio','logs','replay'])
+    parser.add_argument('--via-dhcp', action='store_true', help='Prepare via the previous Orin DHCP address')
+    parser.add_argument('--bag')
+    parser.add_argument('--seconds',type=int,default=30)
+    a = parser.parse_args()
+    if not 5 <= a.seconds <= (180 if a.action == 'replay' else 120):
+        parser.error('duration must be 5..120 seconds (replay up to 180)')
+    cd = 'cd ~/as2_platform\n'
+    if a.via_dhcp and a.action != 'prepare-slam':
+        parser.error('--via-dhcp only applies to prepare-slam')
+    if a.action == 'prepare-slam':
+        prepare_slam(a.via_dhcp)
+    elif a.action == 'install-cbf-preview':
+        install_cbf_preview()
+    elif a.action == 'install-slam':
+        install_slam()
+    elif a.action == 'verify-slam':
+        terminal((ROOT/'onboard/deployment/mapping/verify-slam.sh').read_text(encoding='utf8'))
+    elif a.action == 'inspect-sensors':
+        remote((ROOT/'onboard/deployment/common/inspect-sensors.sh').read_text())
+    elif a.action == 'install':
+        deploy()
+    elif a.action in ('arm', 'arm-body', 'arm-paced', 'arm-paced-body'):
+        arm(a.action[4:] if a.action != 'arm' else 'record')
+    elif a.action == 'status':
+        remote(cd+'readlink current; free -m; df -h .; timedatectl show -p NTPSynchronized; du -sh recordings; ls -t logs/*.json | head')
+    elif a.action == 'logs':
+        remote(cd+'ls -t logs/*.json | head -6 | xargs -r -n1 python3 -c \'import json,sys; print(json.load(open(sys.argv[1]))["report"])\'')
+    elif a.action == 'rollback':
+        remote(cd+"""exec 8>logs/acquire.lock
+flock -n 8
+test -L previous && test -d previous || exit 1
+ln -s "$(readlink previous)" previous/restore-link
+mv -Tf previous/restore-link current
+readlink current""")
+    elif a.action == 'stage-lio':
+        stage_lio()
+    elif a.action == 'build-lio':
+        remote(cd+'bash current/build-lio.sh')
+    elif a.action == 'replay':
+        if not re.fullmatch('(?:record|paced|paced-body|body)-[0-9a-f]{12}',a.bag or ''):
+            parser.error('supply a recording directory name using --bag')
+        remote(cd+f'bash current/env.sh replay {a.seconds} --bag {a.bag}')
+    else:
+        remote(cd+f'bash current/env.sh {a.action} {a.seconds}')
+
+
+if __name__ == '__main__':
+    main()

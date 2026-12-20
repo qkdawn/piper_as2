@@ -29,7 +29,7 @@ BINARY = ROOT/".cache/ros-lab/lyrical/fastlio/fastlio_mapping"
 
 def configure_lio(programs, config):
     if not BINARY.is_file():
-        raise RuntimeError("Build the pinned ROS node with ros2_ws/build-fastlio.sh first")
+        raise RuntimeError("Build the pinned ROS node with ros2_ws/build/build-fastlio.sh first")
     config["laser_mapping"] = fastlio_settings()
     programs.insert(0, (str(BINARY.parent), BINARY.name))
 

@@ -1,0 +1,59 @@
+# 网页巡检部署与使用
+
+本机入口为[自主导航 · 真机](http://127.0.0.1:8765/real#patrol)。连接 AS2 后，在自主导航面板选择已保存的真实地图。网页会通过现有 WebRTC uSLAM 通道上传同坐标系的二维栅格、定位 PCD 和配准元数据，然后请求机载加载。支持单点、多点、暂停继续、停止、人工接管及按启动位姿返航。
+
+切换到仿真会切换地图、编辑草稿和执行器，机载任务仍可继续运行。回到真机后以机载回报为准。新建 FAST-LIO 地图使用与栅格同坐标系的 map.pcd，并核对栅格版本、点云、轨迹和配准摘要。原始 fastlio.pcd 保留采集坐标，供下载复核。旧配对缺少这些凭据时需要重新建图。
+
+## 当前部署
+
+机载独立 user 服务为 as2-navigation.service，源码由 navigation-current 指向不可变发布目录。沿用已有固定 SSH 别名与有线源地址。发布前校验全部文件 SHA256、冻结导航参数及官方运动原语，激活时保存实际已安装 unit、旧链接和服务状态，失败自动恢复。原建图服务保持独立。
+
+部署入口为 script/deployment/deploy-navigation.py 的 --prepare、--deploy、--rollback。原始地图和发布目录不会被直接覆盖。现有 config/navigation.env 保留。AS2_NAV_PREFIX 使用既有 Lyrical 1.5.2 安装。AS2_NAV_PARAMETERS 默认取发布目录的 navigation.yaml，并校验 navigation.yaml.sha256。
+
+导航配置由当前 tracking.configure 与普通导航行为树生成器冻结，未加入 Route Server、SCAN、AMCL 或新的定位算法。机载规划轮廓与独立停障区分别配置，尺寸见[导航执行链](navigation-architecture.md)。FAST-LIO 采用现有前端配置覆盖值，完整配置和来源摘要保存在 fastlio.yaml、configuration.json。CMU 使用原始源码在 ARM 编译，与 x64 使用同一批真实点云做过分类一致性检查。
+
+## 接入流程
+
+- 机载启动原传感器时基适配与 FAST-LIO，依次接入实测重力参考、现有 Locator 和 CMU。
+- 原始点数据不改写，共用固定 header 时间偏移。逐点时间保持原始精度。
+- 地图传输校验 SHA256、原点和分辨率，底向上像素转换为标准 PGM。三维地图保留原始字节，定位高度转换只作用于内存副本。
+- Locator 使用当前测量的重力方向，沿用原有全局搜索、跟踪和失效处理。历史地图转换矩阵仅作为来源依据，不用作冷启动位姿初值。
+- 得到当前地图的定位与实际 map→base_footprint 后自动启动原生 Nav2。原生生命周期和动作服务均就绪才显示可巡检。
+- 底盘接口启动时只监听。用户开始的任务被 Nav2 接受后，才允许最终 Collision Monitor 速度转到原厂 API。没有用户任务时不发送零速、停车或其他动作请求。
+
+机身至 JT128 IMU 的安装外参需按实际设备核验。AS2_NAV_BASE_FROM_BODY 对应 base_footprint→FAST-LIO body 的 xyz+xyzw；不得以仿真值或其他机型参数代填。缺失时仍能加载地图、接收传感器和运行点云匹配，但不会声称已得到机身位姿或启动依赖该位姿的 Nav2。
+
+巡检页只显示机载反馈，不需要操作员手填安装参数。机载优先读取 config/navigation-frames.json，其次读取 AS2_NAV_BASE_FROM_BODY。该变换将 FAST-LIO 的 body 坐标转换到 base_footprint，与 FAST-LIO 内部雷达到 IMU 的外参不同。
+
+## 地图与位姿
+
+同一地图版本的栅格、PCD 与配准元数据需成套保留。先核对机载定位和实时障碍，再规划路线。仿真数据链路见[仿真导航](../simulation/simulation-navigation.md)。
+
+## 无线速度诊断
+
+更新机载导航包并重启新版工作台后，通过 Wi-Fi 连接 AS2，在「自主导航 → 真机 → 速度诊断」查看。面板复用现有 WebRTC 导航状态和运动反馈，无需 SSH。打开面板不会下发运动指令。旧机载包无法补录此前任务。
+
+按控制器、平滑器、防碰撞后、底盘请求、机身实测的顺序对照前向、侧向和转向速度。若平滑器有速度而防碰撞后为零，查看最近的停车区域和时间。若防碰撞后仍有速度，继续查看驱动授权是否匹配、底盘请求和机身反馈。Move 请求记录只证明发布调用已返回，不能证明底盘已执行。
+
+各层独立采样。非零数和总数只统计收到的样本，开始或继续任务时重新计数。无线延迟或采样丢失可能造成缺数，未收到或过期不能当作零速。防碰撞事件只在状态变化时更新。暂停、停止、失败或到达后可查看「上次快照」，仅保留最近一次结束时的机载数据，不含工作台单独接收的机身实测。重新加载地图或重启机载导航会清空快照。
+
+## AS2 站姿静态复核
+
+本机专用的静态验证配置将 CheckBase 设为前 340、后 405、左 233、右 226 mm，保持两点停车和原有 MPPI 代价地图轮廓。尺寸来自一次实测站姿，无摆腿和制动余量，不能据此判定行走安全。常规部署仍使用基线配置。
+
+在工作站使用主站环境中的 NumPy 和 PyYAML。为同一台 JT128 提供至少四个不同场景的独立原始点云片段，保存为一个 NPZ，每个键对应一个 N×3 米制 XYZ 数组。采样时需排除贴在设备上的外物。要求雷达至 FAST-LIO body 为单位变换。更换设备、安装方式或标定后应重新采集。
+
+```powershell
+.venv-webrtc/Scripts/python.exe -B script/verification/standing-checkbase.py reference.npz .cache/standing-profile
+python script/deployment/deploy-navigation.py --prepare --inputs .cache/standing-profile/inputs.json
+```
+
+已有冻结输入时向第一条命令追加 `--inputs` 和原清单路径。核对生成版本的 SHA256SUMS 后，按导航版本流程部署或回退。仅此版本包含 `fixed_echoes.npz`。过滤器在二维投影前对距雷达 165 mm 内、在各片段均出现的体素做匹配，分辨率 2 mm，每段容差为 3 个体素半径。与固定回波重合的真实近障也可能被滤掉。所有订阅 `/scan` 的模块共用结果，包括手动 CBFKit。原始点云、FAST-LIO 和 CMU 地形处理保留原输入。未启用关节动态模型过滤。
+
+## 局域网手动 CBFKit
+
+工作台需 Python 3.12，使用 `uv pip install --python .venv-webrtc/Scripts/python.exe -r requirements/cbfkit.txt` 安装可选依赖。也可将独立环境的 site-packages 挂接到本地 `.cache/cbfkit-site`。用 `python script/deployment/deploy-as2.py install-cbf-preview` 安装只读扫描服务。该服务只订阅扫描和查询请求，只向 uSLAM 日志通道回传结果。它不发布运动指令。
+
+在本机私有 `.env` 设置 `AS2_MANUAL_CBF_IP` 为目标局域网地址。连接对应 IP 后，检查运动遥控区的 CBFKit 状态。导航地图加载后才有机载扫描。首次使用需等待求解器预热。工作台以 10 Hz 查询扫描，按机载接收后的时间加完整往返耗时判断新鲜度。超过 300 ms 不接受新的移动；求解超出一个 50 ms 发送周期或数据失效时撤销本次输入。扫描缺失或安装不完整时不会回退到未经处理的移动。四轴原生摇杆与游戏手柄直接传轴值，启用该配置后不提供这两个入口。
+
+只在指定局域网 IP 的工作台方向键速度上生效。热点、云端连接、原厂遥控器和姿态或特技指令不受此过滤器保护。扫描无回波不代表方向安全。尤其要核对后方盲区、机体反射、传感器外参和真实制动距离。
