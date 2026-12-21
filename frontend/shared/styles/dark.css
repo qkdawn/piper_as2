@@ -1,4 +1,5 @@
 
+body.platform :is(.cameraPane,.reconstruction){background:radial-gradient(ellipse at center,#141c26,#090d13 85%)}
 body.platform.driving{background:#101216}
 body.platform .rail{background:#101318;border-right:1px solid #282d36;color:#a7b1c2}
 body.platform .rail :is(nav a,.preferences):hover{background:#212934;color:#ecf3ff}

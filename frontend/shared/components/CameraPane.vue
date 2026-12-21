@@ -23,7 +23,7 @@ const {visible,state,status}=useVideo(computed(()=>props.connected))
 </template>
 
 <style scoped>
-#live-camera.cameraPane{position:relative;display:grid;place-items:center;min-width:0;min-height:0;overflow:hidden;container-type:inline-size;background:radial-gradient(ellipse at center,#141c26,#090d13 85%)}
+#live-camera.cameraPane{position:relative;display:grid;place-items:center;min-width:0;min-height:0;overflow:hidden;container-type:inline-size}
 video{position:absolute;width:100%;height:100%;object-fit:contain}
 .cameraEmpty{color:#667a94;width:44px}
 .cameraPane:has([data-state=stale]){outline:2px solid #d59224;outline-offset:-2px}

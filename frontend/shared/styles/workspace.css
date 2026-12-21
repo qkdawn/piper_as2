@@ -173,7 +173,8 @@ body.platform:is(.navigation,.physics) .workspace>.main{padding:0;max-width:none
 .taskActions a{color:var(--brand)}
 #taskStart,#taskStop,#taskSync{width:100%;background:var(--brand);color:white;font-weight:600}
 #taskStop{background:#b73536}
-.reconstruction{position:relative;background:#101d2f;color:white;overflow:hidden}
+.cameraPane,.reconstruction{background:#101d2f}
+.reconstruction{color:white}
 .taskCloud,.cloudIdle{position:absolute;inset:0}
 .taskCloud canvas{width:100%;height:100%;display:block}
 .cloudIdle{display:grid;place-items:center;color:#adc1db;font-size:14px;pointer-events:none}

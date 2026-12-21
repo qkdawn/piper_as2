@@ -35,7 +35,7 @@ function enlarge(pane){
 </template>
 
 <style scoped>
-#captureStage{position:relative;background:#151e29}
+#captureStage{position:relative}
 .reconstruction{position:relative;min-height:0;overflow:hidden;container-type:size}
 .cloudExpand{position:absolute;right:14px;top:14px}
 .reconstruction:has(.cloudExpand) :deep(.cloudBar){right:52px}
