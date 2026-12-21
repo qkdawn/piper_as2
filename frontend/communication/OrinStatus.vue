@@ -1,5 +1,5 @@
 <script setup>
-import {computed, onMounted} from 'vue'
+import {computed} from 'vue'
 import {storeToRefs} from 'pinia'
 import OnboardInspection from '../navigation/mission/OnboardInspection.vue'
 import ReleaseRecord from './ReleaseRecord.vue'
@@ -10,7 +10,6 @@ const device = useDevice()
 const orin = useOrin()
 const {report,error,busy,history,view,selected} = storeToRefs(orin)
 const {query} = orin
-onMounted(() => query())
 const states = {active:'运行中',inactive:'未运行',failed:'失败',activating:'启动中',deactivating:'停止中',unknown:'未知'}
 const modules = computed(() => report.value?.modules || [])
 const labels = computed(() => Object.fromEntries(modules.value.map(m=>[m.id,m.label])))

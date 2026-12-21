@@ -4,6 +4,7 @@ import {useRouter, useRoute} from 'vue-router'
 import {useLocalStorage, useElementSize, useEventListener, useMediaQuery, useTitle} from '@vueuse/core'
 import {workspaceLinks, workspaceRoute} from './workspaceRoutes'
 import {useDevice} from '../communication/device'
+import {useOrin} from '../communication/orin'
 import Environment from '../shared/components/Environment.vue'
 import LiveStop from '../control/drive/LiveStop.vue'
 import DeviceLink from '../communication/DeviceLink.vue'
@@ -43,6 +44,13 @@ const title = computed(() => ['diagnostics','overview','physics','controls-page'
   ? titles[page.value] : titles[active.value])
 useTitle(computed(() => title.value+' · Unitree AS2'))
 const device = useDevice()
+const orin = useOrin()
+// Either the paired device or the management view can own this tab's SSH session.
+watch([()=>device.connected, ()=>page.value==='orin'], ([connected, managing], [wasConnected])=>{
+  if(standalone)return
+  if(!connected && !managing)orin.close()
+  else if(managing || (connected && !wasConnected && device.form.mode!=='STA-T'))orin.query()
+}, {immediate:true})
 const retryPage = ref('')
 watch(()=>route.fullPath,()=>{retryPage.value=''})
 const controlHeader = shallowRef(null)

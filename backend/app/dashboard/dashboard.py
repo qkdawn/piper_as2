@@ -32,6 +32,8 @@ from app.dashboard.as2_page import (workspace, CAMERA_PAGE, PAGE_HEADERS, PAGE, 
                       POINTCLOUD_VIEWER, viewer)
 from starlette.responses import JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
+from starlette.websockets import WebSocket, WebSocketDisconnect
+from functools import partial
 
 
 def ui_config(request):
@@ -69,6 +71,40 @@ def orin_status(request: Request):
         return query(**command.model_dump())
     except ValueError:
         raise HTTPException(400, "Invalid Orin query") from None
+
+
+@api.websocket("/api/orin")
+async def orin_stream(ws: WebSocket):
+    from runtime.config.as2_config import local_device
+    from script.deployment.orin import query
+    from app.dashboard.orin_session import OrinSession
+
+    await ws.accept()
+    session = OrinSession()
+    try:
+        while True:
+            raw = await ws.receive_text()
+            if len(raw) > 256:
+                await ws.close(code=1009)
+                return
+            peer = ws.app.state.server.session.conn
+            if peer and peer.is_connected and (peer.link_mode == "STA-T" or peer.ip != local_device()[0]):
+                await ws.send_json({"error": "当前 AS2 与无线 SSH 配置不匹配，未连接 Orin"})
+                await ws.close()
+                return
+            try:
+                command = OrinQuery.model_validate_json(raw, strict=True)
+                read = partial(query, session=session, **command.model_dump())
+                result = await anyio.to_thread.run_sync(read)
+            except ValueError:
+                await ws.close(code=1008)
+                return
+            await ws.send_json(result)
+    except WebSocketDisconnect:
+        pass
+    finally:
+        with anyio.CancelScope(shield=True):
+            await anyio.to_thread.run_sync(session.close)
 
 
 @api.get("/health/live")

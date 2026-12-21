@@ -38,6 +38,20 @@ class OrinTests(unittest.TestCase):
                 self.assertIsNone(row["active_match"])
                 self.assertIsNone(row["local"])
 
+    def test_persistent_details_do_not_scan_other_modules_or_accept_shell_input(self):
+        from unittest.mock import Mock
+        session = Mock()
+        session.run.return_value = [json.dumps({"modules": {"ssh": {"logs": "sample"}}})]
+        with patch.object(orin.releases, "credentials", return_value="true"):
+            for name in ("../other", "ssh; id"):
+                with self.assertRaises(ValueError):
+                    orin.query("wireless", "logs", name, session=session)
+            session.run.assert_not_called()
+            result = orin.query("wireless", "logs", "ssh", session=session)
+            self.assertEqual([row["id"] for row in result["modules"]], ["ssh"])
+            self.assertEqual(result["modules"][0]["logs"], "sample")
+            self.assertNotIn("as2-navigation.service", session.run.call_args.args[0])
+
     def test_auto_only_switches_for_missing_ethernet(self):
         with patch.object(orin, "read_remote", side_effect=[
             orin.ssh.WiredUnavailable("no cable"), {"modules": {}},

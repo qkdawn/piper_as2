@@ -21,6 +21,11 @@ from script.deployment.releases import MODULES
 PROFILE = ROOT/".cache/standing-profile/inputs.json"
 
 
+def manifest_digest(hashes):
+    raw = "".join(f"{digest}  {name}\n" for name, digest in sorted(hashes.items()))
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
 def local_files(key, row, inputs):
     defaults = {}
     if key == "nav":
@@ -46,8 +51,7 @@ def local_files(key, row, inputs):
             data = data.replace(b"\r\n", b"\n")
         hashes[name] = hashlib.sha256(data).hexdigest()
     if len(hashes) == len(files):
-        raw = "".join(f"{digest}  {name}\n" for name, digest in sorted(hashes.items()))
-        row["local"] = ("nav-" if key == "nav" else "sha256-") + hashlib.sha256(raw.encode()).hexdigest()[:16]
+        row["local"] = ("nav-" if key == "nav" else "sha256-") + manifest_digest(hashes)[:16]
     return hashes, list(files)
 
 
@@ -56,7 +60,7 @@ def clean(text):
         r"(?i)password|token|secret|authorization|aes.key|private.key|deploy.key|ssh.key", line))
 
 
-def read_remote(transport, items, log_id, task, offset):
+def read_remote(transport, items, log_id, task, offset, session=None):
     wireless = transport == "wireless"
     opts = ssh.tunnel_options() if wireless else ssh.wired_bind()
     source = Path(__file__).with_name("orin_probe.py").read_text(encoding="utf8")
@@ -72,14 +76,20 @@ def read_remote(transport, items, log_id, task, offset):
         warning = "发布记录不可用或部署配对未通过"
     except SystemExit:
         warning = "未配对部署密钥，无法读取发布记录"
-    p = subprocess.run([ssh.SSH[0], *opts, *ssh.SSH[1:], "bash -se"],
-                       input=script.encode(), capture_output=True, timeout=50)
-    if p.returncode:
-        message = clean(p.stderr.decode(errors="replace"))[-400:] or f"SSH exit {p.returncode}"
-        if not wireless and re.search(r"(?im)^ssh: connect to host .+ port \d+: ", message):
-            raise ssh.WiredUnavailable(message)
-        raise RuntimeError(message)
-    lines = p.stdout.decode().splitlines()
+    if session is not None:
+        try:
+            lines = session.run(script)
+        except ConnectionError as exc:
+            raise RuntimeError(clean(str(exc))) from exc
+    else:
+        p = subprocess.run([ssh.SSH[0], *opts, *ssh.SSH[1:], "bash -se"],
+                           input=script.encode(), capture_output=True, timeout=50)
+        if p.returncode:
+            message = clean(p.stderr.decode(errors="replace"))[-400:] or f"SSH exit {p.returncode}"
+            if not wireless and re.search(r"(?im)^ssh: connect to host .+ port \d+: ", message):
+                raise ssh.WiredUnavailable(message)
+            raise RuntimeError(message)
+        lines = p.stdout.decode().splitlines()
     if not lines:
         raise ValueError("SSH 未返回快照")
     result = json.loads(lines[0])
@@ -118,6 +128,9 @@ def compare(row, hashes, remote, detail):
     issues = row.pop("issues")
     if issues:
         errors.append("；".join(f"{kind} × {count}" for kind, count in Counter(issues.values()).items()))
+    digest = row.pop("digest", None)
+    if digest and row["local"]:
+        row["match"] = digest == manifest_digest(hashes)
     if actual is not None and row["local"]:
         row["match"] = hashes == actual
     if detail:
@@ -138,7 +151,9 @@ def compare(row, hashes, remote, detail):
         row["logs"] = clean(row["logs"])
 
 
-def query(transport, view="status", module=None, *, inputs=None, task=None, offset=0):
+def query(transport, view="status", module=None, *, inputs=None, task=None, offset=0, session=None):
+    if session is not None and transport != "wireless":
+        raise ValueError("Only wireless queries can use a persistent session")
     if transport not in ("auto", "wired", "wireless") or view not in ("status", "diff", "logs", "task", "history"):
         raise ValueError("无效连接或查询")
     if type(offset) is not int or offset < 0 or (offset and view != "history"):
@@ -151,6 +166,8 @@ def query(transport, view="status", module=None, *, inputs=None, task=None, offs
         raise ValueError("该模块没有独立发布清单")
     rows, items, local = [], [], {}
     for key, (label, stem, link, entry) in MODULES.items():
+        if session and view != "status" and key != module:
+            continue
         unit = f"as2-{stem}.service" if stem else ""
         row = dict(id=key, label=label, unit=unit, versioned=bool(link), state="unknown", local=None,
                    installed=None, running=None, match=None, active_match=None, issues={})
@@ -161,11 +178,15 @@ def query(transport, view="status", module=None, *, inputs=None, task=None, offs
                 local[key], names = local_files(key, row, inputs)
             except (OSError, ValueError, TypeError, RuntimeError) as exc:
                 row["issues"]["清单"] = str(exc)
-        items.append(dict(id=key, link=link, entry=entry, unit=unit, names=names))
+        items.append(dict(id=key, link=link, entry=entry, unit=unit, names=names,
+                          summary=session is not None and view == "logs",
+                          compact=session is not None and view == "status"))
     auto = transport == "auto"
     if auto:
         transport = "wired"
     args = (items, module if view == "logs" else None, task, offset if view == "history" else None)
+    if session is not None:
+        args += (session,)
     try:
         try:
             result = read_remote(transport, *args)

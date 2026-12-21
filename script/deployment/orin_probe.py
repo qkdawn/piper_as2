@@ -60,6 +60,8 @@ def installed(root, row, item):
     if folder.resolve(strict=True) != folder or not folder.is_dir():
         raise ValueError("发布路径无效")
     row["installed"] = target
+    if item.get("summary"):
+        return
     names = set(item["names"])
     if item["id"] == "nav":
         manifest = folder/"SHA256SUMS"
@@ -89,7 +91,11 @@ def installed(root, row, item):
         row["errors"].append("导航清单与实际文件不符")
     if os.readlink(link) != target:
         raise ValueError("查询期间发布链接已切换，请重新读取")
-    row["hashes"] = hashes
+    if item.get("compact"):
+        raw = "".join(f"{digest}  {name}\n" for name, digest in sorted(hashes.items()))
+        row["digest"] = hashlib.sha256(raw.encode()).hexdigest()
+    else:
+        row["hashes"] = hashes
 
 
 def recovery(root, key):
