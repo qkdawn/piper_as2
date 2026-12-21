@@ -108,21 +108,31 @@ python script/mapping/calibrate_front.py <列数> <行数> <录制文件.camera.
 | model、intrinsics、distortion | OpenCV fisheye 或 plumb_bob，依次为 [fx,fy,cx,cy]（像素）和相应模型的畸变系数 |
 | body_from_optical | 从光学系（右、下、前）到 FAST-LIO body 的 [x,y,z,qx,qy,qz,qw]，平移用米。需核对本机雷达轴向、安装和 FAST-LIO 外参 |
 | time_sync | `openvins` 启用在线时间标定和运动补偿。省略或设为 `fixed` 保留原有固定偏移配对 |
+| calibrate_camera | 默认关闭。在 `openvins` 和 `fisheye` 模式下设为 `true`，同时估计内参、四项畸变和相机到 IMU 的外参 |
 | offset_ns | 雷达 IMU 时间减去视频展示时间，单位 ns。固定模式必填，OpenVINS 模式作为初值，省略时从零开始。展示时间由 GStreamer PTS 换算到 Orin 系统时钟，未直接测量曝光时刻 |
 | max_skew_ns | 本次同步标定允许的配对残差，单位 ns。最近帧超过该误差时任务报错并保留录包 |
 
 ### OpenVINS 在线标定
 
-用 [OpenVINS 独立库](https://github.com/rpng/open_vins/tree/69488123ed9362dd44b6f28e7f4680abbff1442b) 的单目惯性估计器，只取相机到 IMU 的时间偏移。Orin 需 OpenCV 4、Eigen3、Boost 和 Ceres 开发包。将上述版本的源码放在 `~/as2_platform/open_vins`，在该目录构建库。安装器检测到库后随 `install-slam` 编译独立的 `camera_clock` 进程。
+用 [OpenVINS 独立库](https://github.com/rpng/open_vins/tree/69488123ed9362dd44b6f28e7f4680abbff1442b) 的单目惯性估计器。Orin 需 OpenCV 4、Eigen3、Boost 和 Ceres 开发包。将上述版本的源码放在 `~/as2_platform/open_vins`，在该目录构建库。安装器检测到库后随 `install-slam` 编译独立的 `camera_clock` 进程。
 
 ~~~bash
 cmake -S ov_msckf -B ov_msckf/build -DENABLE_ROS=OFF -DENABLE_ARUCO_TAGS=OFF -DCMAKE_BUILD_TYPE=Release
 cmake --build ov_msckf/build --target ov_msckf_lib
 ~~~
 
-在已有相机配置里加入 `"time_sync": "openvins"`。需校准的相机内外参和共享时钟的雷达、IMU，沿用 FAST-LIO 的雷达与 IMU 同轴同原点配置。采集时读取同一录包已写入的 IMU 和去畸变灰度帧，沿用 OpenVINS 初始化和噪声默认值。建议起步前保持静止，随后正常移动并转向。采集页显示初始化状态及当前估计。录包旁的 `record-<任务号>.clock.jsonl` 按帧记录估计及滤波标准差，末行保存最终值和配置。初始化成功不代表已收敛。静止、纹理不足或初值偏差过大都可能使估计无效。
+在已有相机配置里加入 `"time_sync": "openvins"`。需校准的相机内外参和共享时钟的雷达、IMU，沿用 FAST-LIO 的雷达与 IMU 同轴同原点配置。采集时读取同一录包已写入的 IMU 和相机灰度帧，仅标定时间时使用去畸变图像，沿用 OpenVINS 初始化和噪声默认值。建议起步前保持静止，随后正常移动并转向。采集页显示初始化状态及当前估计。录包旁的 `record-<任务号>.clock.jsonl` 按帧记录估计及滤波标准差，末行保存最终值和配置。初始化成功不代表已收敛。静止、纹理不足或初值偏差过大都可能使估计无效。
 
 回放用同一任务的最终偏移校正整段视频时间，再在相邻 FAST-LIO 位姿之间插值平移和旋转（SLERP），将相机光心和朝向变换到扫描时刻。深度投影、上色和 RTAB-Map 相机模型共用此变换。只选位姿覆盖范围内的图像，不外推。该模型估计一次录制的共同偏移，无法分离每帧的网络抖动和滚动快门效应。配置与记录不符或未初始化时不能按在线模式出图，保留原始录包。可在单次任务的相机配置中显式选择固定偏移复算。
+
+### 鱼眼相机联合标定（实验）
+
+在上述在线模式下启用 `calibrate_camera` 后，OpenVINS 直接读取未去畸变的灰度帧，使用 CamEqui 模型。保留配置里的四项 `distortion` 初值。显式提供的 `intrinsics` 和 `body_from_optical` 优先，省略时仅在采集开始时推算。
+
+- 720p 内参初值为 [400, 400, 640, 360]。假设焦距 1.5 mm、像元 2.5 μm、1080p 全幅等比缩放且主点居中。像元尺寸来自候选芯片，未确认。
+- 外参初值使用[宇树机身几何](https://doc-cdn.unitree.com/33/1393/zh/33_1393_zh)的相机和雷达标称位置、相机安装方向及 navigation-frames.json 中的 body 方向。假设机身与站立参考系轴向对齐、雷达和 IMU 原点重合，光学系右、下、前分别沿安装系 +Y、+X、−Z。若设备不满足这些假设，请提供实测变换。
+
+逐帧估计保存在 `.clock.jsonl`，回放用当次最终参数重建去畸变映射，供 RTAB-Map、深度投影和点云上色共用。`poses.json` 的 `visual.initial` 和 `visual.calibration` 分别保留初值和使用值，不回写设备配置。OpenVINS 默认先验约束较强，初始化偏差大或运动激励不足时，估计可能偏离真值。应使用独立观测复核投影误差。
 
 ### 结果核对
 

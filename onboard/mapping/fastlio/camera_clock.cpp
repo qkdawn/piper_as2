@@ -1,5 +1,7 @@
 // OpenVINS standalone adapter. One process per recording, no ROS publishers.
 #include <cmath>
+#include <cstring>
+#include "cam/CamEqui.h"
 #include <cstdio>
 #include <unistd.h>
 #include "core/VioManager.h"
@@ -8,7 +10,9 @@
 #include "utils/sensor_data.h"
 #include "utils/print.h"
 
-int main() {
+int main(int argc, char **argv) {
+    const bool calibrate = argc == 2 && std::strcmp(argv[1], "--fisheye") == 0;
+    if (argc != 1 && !calibrate) return 1;
     // Keep native library diagnostics out of the result stream.
     FILE *reply = fdopen(dup(STDOUT_FILENO), "wb");
     if (!reply || dup2(STDERR_FILENO, STDOUT_FILENO) < 0) return 1;
@@ -18,6 +22,8 @@ int main() {
     if (fread(h, sizeof(h), 1, stdin) != 1) return 2;
     ov_msckf::VioManagerOptions options;
     options.state_options.do_calib_camera_timeoffset = true;
+    options.state_options.do_calib_camera_intrinsics = calibrate;
+    options.state_options.do_calib_camera_pose = calibrate;
     options.use_stereo = options.init_options.use_stereo = false;
     options.use_aruco = false;
     options.use_multi_threading_subs = false;
@@ -28,9 +34,15 @@ int main() {
     options.vec_tg.setZero();
     options.q_ACCtoIMU << 0,0,0,1;
     options.q_GYROtoIMU = options.q_ACCtoIMU;
-    auto camera = std::make_shared<ov_core::CamRadtan>(1280,720);
+    std::shared_ptr<ov_core::CamBase> camera;
     Eigen::VectorXd k(8), ext(7);
     k << h[0],h[1],h[2],h[3],0,0,0,0;
+    if (calibrate) {
+        if (fread(k.data()+4, sizeof(double), 4, stdin) != 4) return 2;
+        camera = std::make_shared<ov_core::CamEqui>(1280,720);
+    } else {
+        camera = std::make_shared<ov_core::CamRadtan>(1280,720);
+    }
     camera->set_value(k);
     Eigen::Map<Eigen::Matrix<double,3,4,Eigen::RowMajor>> mount(h+4);
     Eigen::Matrix3d R = mount.leftCols<3>().transpose();
@@ -68,7 +80,18 @@ int main() {
         const auto dt = state->_calib_dt_CAMtoIMU;
         const double variance = ov_msckf::StateHelper::get_marginal_covariance(state, {dt})(0,0);
         const double result[] = {vio.initialized() ? 1.0 : 0.0, dt->value()(0), std::sqrt(variance)};
-        if (fwrite(result,sizeof(result),1,reply)!=1 || fflush(reply)) return 7;
+        if (fwrite(result,sizeof(result),1,reply)!=1) return 7;
+        if (calibrate) {
+            // OpenVINS stores IMU in camera coordinates. Export the inverse as xyz, xyzw.
+            const auto pose = state->_calib_IMUtoCAM.at(0);
+            const Eigen::Matrix3d body_from_camera = pose->Rot().transpose();
+            Eigen::Matrix<double,15,1> geometry;
+            geometry.head<8>() = state->_cam_intrinsics.at(0)->value();
+            geometry.segment<3>(8) = -body_from_camera * pose->pos();
+            geometry.tail<4>() = Eigen::Quaterniond(body_from_camera).coeffs();
+            if (fwrite(geometry.data(), sizeof(double), 15, reply)!=15) return 7;
+        }
+        if (fflush(reply)) return 7;
     }
     return fclose(reply) == 0 ? 0 : 8;
 }

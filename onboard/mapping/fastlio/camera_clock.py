@@ -37,15 +37,21 @@ class Stream:
     def __init__(self, worker, doc, mount, maps):
         self.worker = worker
         self.offset = doc.get("offset_ns", 0)
+        self.calibrate = doc.get("calibrate_camera", False)
         self.maps = maps
         self.origin = self.last_imu = None
         self.pending = deque()
         self.cursor = self.pts = -1
         self.latest = None
         worker.stdin.write(struct.pack("<17d", *doc["intrinsics"], *mount[:3].ravel(), self.offset*1e-9))
-        u, v = maps
-        invalid = (u < 0) | (u > 1279) | (v < 0) | (v > 719)
-        worker.stdin.write((invalid.astype(np.uint8)*255).tobytes())
+        if self.calibrate:
+            # OpenVINS must see the original lens distortion to estimate it.
+            worker.stdin.write(struct.pack("<4d", *doc["distortion"]))
+            worker.stdin.write(bytes(1280*720))
+        else:
+            u, v = maps
+            invalid = (u < 0) | (u > 1279) | (v < 0) | (v > 719)
+            worker.stdin.write((invalid.astype(np.uint8)*255).tobytes())
 
     def feed(self, pts, jpeg):
         import cv2
@@ -60,21 +66,26 @@ class Stream:
         image = cv2.imdecode(np.frombuffer(jpeg,np.uint8), cv2.IMREAD_GRAYSCALE)
         if image is None or image.shape != (720,1280):
             raise ValueError("Invalid OpenVINS camera frame")
-        image = cv2.remap(image, *self.maps, cv2.INTER_LINEAR)
+        if not self.calibrate:
+            image = cv2.remap(image, *self.maps, cv2.INTER_LINEAR)
         pipe = self.worker.stdin
         pipe.write(struct.pack("<dI", (pts-self.origin)*1e-9, len(packet)//56))
         pipe.write(packet)
         pipe.write(image.tobytes())
         pipe.flush()
-        raw = self.worker.stdout.read(24)
-        if len(raw) != 24:
-            raise RuntimeError("OpenVINS stopped before returning its time estimate")
-        ready, dt, sigma = struct.unpack("<3d", raw)
-        if not math.isfinite(dt) or not math.isfinite(sigma):
-            raise ValueError("Nonfinite OpenVINS clock estimate")
+        layout = struct.Struct("<18d" if self.calibrate else "<3d")
+        raw = self.worker.stdout.read(layout.size)
+        if len(raw) != layout.size:
+            raise RuntimeError("OpenVINS stopped before returning its calibration")
+        ready, dt, sigma, *geometry = layout.unpack(raw)
+        if not all(map(math.isfinite, (dt, sigma, *geometry))):
+            raise ValueError("Nonfinite OpenVINS calibration")
         self.offset = round(dt*1e9)
         self.latest = dict(pts_ns=pts, initialized=bool(ready), offset_ns=self.offset,
                            sigma_ns=round(sigma*1e9))
+        if self.calibrate:
+            self.latest["camera"] = dict(intrinsics=geometry[:4], distortion=geometry[4:8],
+                                         body_from_optical=geometry[8:])
         return self.latest
 
     def update(self, file, video, log, session):
@@ -109,8 +120,9 @@ class Stream:
 def estimate(folder, doc, mount, maps, wake, done, session):
     video = folder.with_suffix(".camera.sqlite")
     log_path = folder.with_suffix(".clock.jsonl")
+    args = [WORKER, "--fisheye"] if doc.get("calibrate_camera") else [WORKER]
     with log_path.open("x") as log, subprocess.Popen(
-            [WORKER], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             env=dict(os.environ, LD_LIBRARY_PATH="")) as proc:
         stream = Stream(proc, doc, mount, maps)
         while True:
@@ -137,4 +149,6 @@ def result(video, doc):
         raise ValueError("Missing completed OpenVINS estimate matching this calibration")
     if not last.get("final") or not last["final"]["initialized"]:
         raise ValueError("OpenVINS did not initialize from this recording")
+    if doc.get("calibrate_camera") and not last["final"].get("camera"):
+        raise ValueError("Missing OpenVINS camera geometry")
     return last["final"]

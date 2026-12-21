@@ -14,11 +14,43 @@ import numpy as np
 CONFIG = Path("config/visual-survey.json")
 
 
+def initial_camera(doc):
+    """Resolve the AS2 geometry once and store it with this recording."""
+    if not doc.get("calibrate_camera") or doc.get("capture_only"):
+        return doc
+    doc = doc.copy()
+    if "intrinsics" not in doc:
+        # Candidate 2.5 um photosites, 1.5 mm lens, full-frame 1080p -> 720p.
+        f = 1.5 / .0025 * 720 / 1080
+        doc["intrinsics"] = [f, f, 640., 360.]
+    if "body_from_optical" not in doc:
+        from scipy.spatial.transform import Rotation
+        from nav_calibration import load
+        body, _ = load()
+        if body is None:
+            raise ValueError("AS2 camera initialization needs navigation-frames.json")
+        # Nominal mechanical origins in base, metres. Use the calibrated body
+        # axes, not the raw scanner axes, for the decoded FAST-LIO observations.
+        camera_xyz = np.array([.260949879, .058425665, .083565534])
+        lidar_xyz = np.array([.276663160, 0., .078862547])
+        base_from_housing = Rotation.from_euler("xyz", [0, 84, 180], degrees=True)
+        # Optical right, down, forward = housing +Y, +X, -Z.
+        housing_from_optical = Rotation.from_matrix([[0,1,0],[1,0,0],[0,0,-1]])
+        body_from_base = Rotation.from_quat(body[3:]).inv()
+        q = body_from_base * base_from_housing * housing_from_optical
+        doc["body_from_optical"] = body_from_base.apply(camera_xyz-lidar_xyz).tolist() + q.as_quat().tolist()
+    return doc
+
+
 def calibration(doc):
     import cv2
     from nav_sensors import rigid
     if doc.get("time_sync", "fixed") not in ("fixed", "openvins"):
         raise ValueError("Unknown camera time_sync setting")
+    if type(doc.get("calibrate_camera", False)) is not bool:
+        raise ValueError("calibrate_camera must be boolean")
+    if doc.get("calibrate_camera") and (doc.get("time_sync") != "openvins" or doc["model"] != "fisheye"):
+        raise ValueError("Joint camera calibration requires OpenVINS and raw fisheye frames")
     initial = doc.get("offset_ns", 0 if doc.get("time_sync") == "openvins" else None)
     w, h = doc["size"]
     fx, fy, cx, cy = doc["intrinsics"]
@@ -88,7 +120,7 @@ def recording(folder):
         yield
         return
     from concurrent.futures import ThreadPoolExecutor
-    doc = json.loads(CONFIG.read_bytes())
+    doc = initial_camera(json.loads(CONFIG.read_bytes()))
     session = SimpleNamespace(clock=None, camera=None)
     online = doc.get("time_sync") == "openvins" and not doc.get("capture_only")
     if doc.get("capture_only") is not True:
@@ -175,11 +207,16 @@ class Camera:
             self.doc = json.loads(override.read_bytes())
         if self.doc.get("capture_only") is True:
             raise ValueError("Calibration capture only, missing " + override.name)
-        self.mount, self.maps = calibration(self.doc)
+        self.initial = self.doc
         self.clock = None
         if self.doc.get("time_sync") == "openvins":
             from camera_clock import result
             self.clock = result(path, self.doc)
+            if self.doc.get("calibrate_camera"):
+                geometry = self.clock["camera"]
+                self.doc = dict(self.initial, intrinsics=geometry["intrinsics"],
+                                distortion=geometry["distortion"], body_from_optical=geometry["body_from_optical"])
+        self.mount, self.maps = calibration(self.doc)
         w, h = self.doc["size"]
         u, v = self.maps
         self.valid = (u >= 0) & (u <= w-1) & (v >= 0) & (v <= h-1)

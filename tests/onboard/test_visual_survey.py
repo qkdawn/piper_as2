@@ -1,12 +1,47 @@
 """Offline camera-to-RTAB projection contracts. No ROS or robot connection."""
+import json
+from pathlib import Path
+import sqlite3
+import sys
+from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
-from onboard.mapping.fastlio.visual_survey import Camera, compensated_mount, project
+from onboard.mapping.fastlio.visual_survey import Camera, compensated_mount, initial_camera, project
 
 
 class VisualSurveyTest(unittest.TestCase):
+    def test_joint_replay_uses_final_geometry_without_replacing_seed(self):
+        root = Path(__file__).resolve().parents[2]/"onboard/mapping"
+        with TemporaryDirectory() as tmp, patch.object(sys, "path", [
+                str(root/"fastlio"), str(root/"localization"), *sys.path]):
+            with patch("nav_calibration.load", return_value=([0,0,.4,0,0,0,1],"operator")):
+                seed = initial_camera(dict(time_sync="openvins", calibrate_camera=True,
+                    model="fisheye", size=[1280,720], distortion=[.2,0,0,0], max_skew_ns=50))
+            self.assertEqual(seed["intrinsics"], [400,400,640,360])
+            np.testing.assert_allclose(seed["body_from_optical"][:3], [-.015713281,.058425665,.004702987])
+            path = Path(tmp)/"record-example.camera.sqlite"
+            db = sqlite3.connect(path)
+            try:
+                db.executescript("CREATE TABLE calibration(doc TEXT); CREATE TABLE frames(pts_ns INTEGER);"
+                                 "INSERT INTO frames VALUES(100);")
+                db.execute("INSERT INTO calibration VALUES(?)", (json.dumps(seed),))
+                db.commit()
+            finally:
+                db.close()
+            geometry = dict(intrinsics=[401,402,641,361], distortion=[.21,0,0,0],
+                            body_from_optical=[.01,.02,.03,0,0,0,1])
+            final = dict(initialized=True, offset_ns=20, camera=geometry)
+            (Path(tmp)/"record-example.clock.jsonl").write_text(json.dumps(dict(final=final, calibration=seed)))
+            camera = Camera(path)
+            self.assertEqual(camera.initial, seed)
+            self.assertEqual(camera.doc["intrinsics"], geometry["intrinsics"])
+            self.assertEqual(camera.doc["distortion"], geometry["distortion"])
+            np.testing.assert_allclose(camera.mount[:3,3], [.01,.02,.03])
+            self.assertEqual(camera.match(120), (100,0))
+
     def test_nearest_optical_z_after_translation_and_invalid_pixels(self):
         image = np.full((3, 3, 3), [5, 10, 20], np.uint8)
         field = np.ones((3,3), bool)
