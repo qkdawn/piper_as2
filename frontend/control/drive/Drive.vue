@@ -1,6 +1,6 @@
 <script setup>
 import {computed, inject, onBeforeUnmount, onMounted, provide, ref, useTemplateRef, watch, watchEffect} from 'vue'
-import {SvgIcon} from '../../app/workspace'
+import {pageTitles, SvgIcon} from '../../app/workspace'
 import {onBeforeRouteLeave} from 'vue-router'
 import {useControls} from './useControls'
 import {useLive} from './useLive'
@@ -79,11 +79,11 @@ onBeforeUnmount(() => lifetime.abort())
 
 <template>
 <div id="driver">
-  <div id="drive-top">
+  <div id="drive-top" class="platform-head">
     <button class="ws-tool" type="button" id="rail-toggle" :aria-label="foldLabel" :title="foldLabel" :aria-expanded="!layout.folded" @click="layout.folded = !layout.folded">
       <SvgIcon name="fold" :size="18"/>
     </button>
-    <h1>操作</h1>
+    <h1>{{ pageTitles.operate }}</h1>
     <Environment v-if="bench"/>
     <div class="fill"></div>
     <TaskStatus v-if="bench"/>

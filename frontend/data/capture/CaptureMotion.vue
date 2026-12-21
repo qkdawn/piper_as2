@@ -49,7 +49,7 @@ watch(()=>!!panel.lease||!!panel.pending||!!panel.current.stop_pending,value=>in
   <div ref="area" role="group" aria-label="遥控按键" tabindex="-1" @focusout="focusout">
     <MotionPad/>
   </div>
-  <p class="motionNote" role="status">{{ warning || control.notice || (panel.current.check_sit?'请在「操作」页退出坐姿。':'') }}</p>
+  <p class="motionNote" role="status">{{ warning || control.notice || (panel.current.check_sit?'请在「运动控制」页退出坐姿。':'') }}</p>
 </section>
 </template>
 

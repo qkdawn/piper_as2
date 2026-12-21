@@ -16,9 +16,8 @@ body.platform.rail-folded{--rail:60px}
 body.platform.immersive{--rail:0px}
 .platform.immersive .rail,.immersive #ws-toggle{display:none}
 .platform:not(.driving) .workspace{padding:0;max-width:none}
-.platform:not(.driving) .platform-head{height:auto;min-height:58px;background:white;border-bottom:1px solid var(--edge);padding:8px var(--pad);display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-.platform .platform-head h1{font-size:20px;letter-spacing:-.2px;white-space:nowrap;margin:0 auto 0 0;font-weight:650}
-.platform .platform-head>h1{margin-right:4px}
+.platform .platform-head{grid-column:1/-1;min-width:0;height:auto;min-height:58px;background:white;border-bottom:1px solid var(--edge);padding:6px var(--pad);display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.platform .platform-head h1{font-size:20px;letter-spacing:-.2px;white-space:nowrap;margin:0;font-weight:650}
 .headSpace{flex:1}
 .mapping #capture{display:inline-flex;align-items:center;gap:7px;border-radius:7px;padding:0 12px;min-height:34px;background:white;color:#39516a;border:1px solid var(--edge);font-size:13px}
 .mapping #capture::before{content:"";width:8px;height:8px;border-radius:50%;background:#df4047}
@@ -44,15 +43,18 @@ body.platform.immersive{--rail:0px}
 .platform .captureTabs a:hover{background:#f4f7fa}
 .platform .captureTabs a[aria-current]{background:var(--tint);color:var(--brand);font-weight:600}
 @media(max-width:1170px){
-  .sceneLabel,#drive-top .leaseLabel:not(.enabled){display:none}
-  #drive-top{gap:7px}
+  .platform .platform-head{gap:7px}
+  .sceneLabel{display:none}
 }
-@media(max-width:880px){
-  .headSpace{display:none}
+@media(max-width:1000px){
   .envSwitch svg{display:none}
   .platform .envSwitch button,#driver #drive-top .envSwitch button{padding:0 8px}
-  .platform .captureTabs{gap:2px;padding-inline:8px}
-  .platform .captureTabs a{padding:0 9px}
+  .platform .captureTabs{gap:2px;padding-left:5px}
+  .platform .captureTabs a{padding:0 5px}
+}
+@media(min-width:821px) and (max-width:880px){
+  .platform:not(.rail-folded,.immersive) .platform-head:has(#lockMotion):has(.captureTabs){padding-top:12px}
+  .platform:not(.rail-folded,.immersive) .platform-head:has(#lockMotion) .captureTabs{order:1;flex-basis:100%;padding:0;border:0}
 }
 .platform:not(.driving,.capture) .workspace>.main{padding:var(--pad);max-width:1800px;margin:auto}
 .platform button.ws-tool{display:inline-flex;align-items:center;justify-content:center;flex:none;padding:0;width:var(--control-height);height:var(--control-height);min-height:0;background:transparent;color:var(--muted);border:none;border-radius:6px;box-shadow:none}
@@ -111,7 +113,12 @@ body.platform:is(.navigation,.physics) .workspace>.main{padding:0;max-width:none
 .platform.controls-page .workspace>.main{padding:0;max-width:none}
 .platform .pointcloud-viewer{display:block;border:0;border-radius:0;width:100%;height:calc(100dvh - var(--bench-top,58px))}
 @media(max-width:1100px){
-  body.platform:not(.driving){--side:277px;--pad:13px}
+  body.platform{--pad:13px}
+  body.platform:not(.driving){--side:277px}
+}
+@media(min-width:821px) and (max-width:1050px){
+  body.platform:not(.rail-folded,.immersive){--rail:150px}
+  .platform .rail .platform-logo{font-size:15px;padding:0}
 }
 @media(max-width:965px){
   .replay .replayViews button{font-size:12px;padding:0 8px}
@@ -125,13 +132,13 @@ body.platform:is(.navigation,.physics) .workspace>.main{padding:0;max-width:none
   .platform:not(.driving).rail-folded .rail{display:none}
   .platform:not(.driving,.rail-folded,.immersive) #ws-toggle{position:relative;left:184px;z-index:42;background:white;box-shadow:0 0 0 1px var(--edge)}
   .platform .platform-head h1{font-size:18px}
-  .platform:not(.driving) .platform-head{gap:7px}
+  .platform .platform-head{gap:4px}
   #ws-focus{margin-left:0}
   .platform.replay .grid{grid-template-columns:1fr}
   .replay #imuPanel{min-height:260px}
 }
 @media(max-width:700px){
-  body.platform:not(.driving){--pad:10px}
+  body.platform{--pad:10px}
   .platform.replay .replayViews{order:4;width:100%;margin:0}
   .replayViews button{flex:1}
   .ws-modal{padding:0 10px 10px}

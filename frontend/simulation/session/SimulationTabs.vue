@@ -10,7 +10,7 @@ const emit=defineEmits(['switch'])
     </a>
   </div>
   <div v-else-if="standalone" class="ws-switch simTabs" role="group" aria-label="仿真任务">
-    <button v-for="[name,id,label] in [['operate','manual','操作'],['capture','simCaptureMode','采集建图'],['nav','auto','自主导航']]"
+    <button v-for="[name,id,label] in [['operate','manual','运动控制'],['capture','simCaptureMode','采集建图'],['nav','auto','自主导航']]"
       :key="name" :id="id" :aria-pressed="task===name" @click="emit('switch',name)">{{label}}</button>
   </div>
   <a v-else id="experiment" :href="dashboard+'/simulation?mode=mujoco'" title="独立实验 · 平地四足动力学">

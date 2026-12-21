@@ -11,7 +11,7 @@ import DeviceLink from '../communication/DeviceLink.vue'
 import TaskStatus from '../data/capture/TaskStatus.vue'
 import Preferences from '../shared/components/Preferences.vue'
 import DialogHeading from '../shared/components/DialogHeading.vue'
-import {mapMode, SvgIcon} from './workspace.js'
+import {mapMode, pageTitles, SvgIcon} from './workspace.js'
 import Rail from '../shared/components/Rail.vue'
 import base from '../shared/styles/sensors.css?url'
 import nav from '../shared/styles/navigation.css?url'
@@ -38,8 +38,8 @@ const liveNavigation = computed(() => page.value==='patrol' && current.value.env
 // Keep the simulation surface mounted across driving, capture and navigation tabs.
 const surface = computed(() => route.name==='navigation' && page.value!=='physics' ? 'navigation' : page.value)
 const simulator = computed(() => surface.value==='navigation')
-const titles = {diagnostics:'WebRTC 只读诊断',overview:'设备概览',orin:'机载管理',physics:'物理实验','controls-page':'点云示例',
-  operate:'操作',collect:'采集建图',map:'自主导航',replay:'数据管理'}
+const titles = {diagnostics:'WebRTC 只读诊断',overview:'设备概览',physics:'物理实验','controls-page':'点云示例',
+  ...pageTitles}
 const title = computed(() => ['diagnostics','overview','physics','controls-page'].includes(page.value)
   ? titles[page.value] : titles[active.value])
 useTitle(computed(() => title.value+' · Unitree AS2'))

@@ -8,7 +8,7 @@ body.platform .rail nav a[aria-current]{background:#1d304e;color:#8abbff}
   --tint:#203454;--key:#242b36;--dim:#94a1b5;--accent:#8cbbff;
   color:var(--ink);background:#171b22;font-variant-numeric:tabular-nums
 }
-#drive-top,.drive-bottom{background:#14181e}
+.drive-bottom{background:#14181e}
 #driver .drive-side{scrollbar-color:#394555 transparent}
 #driver .drive-tools{background:#171b22;justify-content:center}
 #driver :is(.control-card,#device-controls,#live,.action-group,#drive-state,.device-status){background:transparent;color:var(--ink)}
@@ -74,7 +74,7 @@ body.platform{
   --panel:#171b22;--field:#232a35;--accent:#91bdff;
   background:var(--surface);color:var(--ink);scrollbar-color:#414c5d transparent
 }
-body.platform:not(.driving) .platform-head,body.platform .ws-modal>.ws-heading{background:#14181e;color:var(--ink);border-color:var(--edge)}
+body.platform .platform-head,body.platform .ws-modal>.ws-heading{background:#14181e;color:var(--ink);border-color:var(--edge)}
 body.platform :is(.ws-modal,.ws-card,.overview-grid>section,.dcMenu,.dcModal,.dcModal .dcActions,.rateMenu){
   background-color:var(--panel);border-color:var(--edge);color:var(--ink)
 }

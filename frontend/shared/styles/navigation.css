@@ -321,7 +321,6 @@ button.primary:hover:enabled{color:white;background:#174aba}
 #resumeSurvey{color:#2259ca}
 @media(max-width:1450px){
   .platform-head:has(.navMapSelect) .simActions{gap:6px}
-  .platform:not(.driving) .platform-head:has(.navMapSelect,.captureTabs){gap:8px}
   .platform-head:has(.captureTabs) .sceneChoice svg{display:none}
   .platform-head:has(.captureTabs) .sceneChoice select{max-width:178px}
   .platform-head:has(.captureTabs) .simActions{gap:5px}
@@ -332,9 +331,6 @@ button.primary:hover:enabled{color:white;background:#174aba}
   .platform-head:has(.navMapSelect) #simPermission:not([data-granted=true]){display:none}
 }
 @media(max-width:1220px){
-  .platform:not(.driving) .platform-head:has(.sceneMaps){gap:6px;padding-inline:12px}
-  .platform-head:has(.sceneMaps) :is(.envSwitch,.sceneChoice) svg{display:none}
-  .platform-head:has(.sceneMaps) .envSwitch button{padding-inline:8px}
 }
 @media(min-width:701px) and (max-width:1130px){
   .platform-head:has(.sceneMaps) #simSceneChoice{display:flex;order:1;flex:1 0 calc(100% - 270px)}

@@ -6,17 +6,14 @@ body.platform.driving{--side:clamp(326px,26vw,390px);height:100dvh;min-height:0;
 .rail-folded #rail-toggle svg{transform:scaleX(-1)}
 .driving .workspace{height:100%;width:100%;min-width:0;max-width:none;padding:0;overflow:hidden}
 .driving .workspace .main{height:100%;display:block;padding:0}
-#driver{display:grid;height:100%;grid-template-columns:minmax(0,1fr) var(--side);grid-template-rows:58px 48px minmax(0,1fr) 38px;position:relative;font-size:14px}
+#driver{display:grid;height:100%;grid-template-columns:minmax(0,1fr) var(--side);grid-template-rows:minmax(58px,auto) 48px minmax(0,1fr) 38px;position:relative;font-size:14px}
 #driver button:not(.motionPad *,.ws-switch *,.ws-tool){font-family:inherit;cursor:pointer;box-shadow:none;border-radius:7px;transition:background-color .12s}
 #driver button:disabled{cursor:default}
 #driver button:focus-visible,#driver summary:focus-visible{outline:2px solid #568af0;outline-offset:1px}
 #driver :is(.control-card,#live){margin:0;padding:0;border:0;border-radius:0;container-type:normal;display:block}
 #driver :is(h2,h3){color:var(--ink);font-size:16px;font-weight:600;margin:0;line-height:1.5}
-#drive-top,.drive-tools,.drive-bottom,.drive-pad-title,.control-header-actions,#drive-tools-slot,#driver .access-row{display:flex;align-items:center;gap:8px}
-#drive-top,.drive-tools,.drive-bottom{grid-column:1/-1;padding:0 var(--pad);border-bottom:1px solid var(--edge);min-width:0}
-#drive-top{gap:12px}
-#rail-toggle{margin-left:-7px}
-#drive-top h1{margin:0;font-size:20px;letter-spacing:-.2px;font-weight:650;white-space:nowrap}
+.drive-tools,.drive-bottom,.drive-pad-title,.control-header-actions,#drive-tools-slot,#driver .access-row{display:flex;align-items:center;gap:8px}
+.drive-tools,.drive-bottom{grid-column:1/-1;padding:0 var(--pad);border-bottom:1px solid var(--edge);min-width:0}
 .fill{flex:1}
 #driver button:not(.keyboard-key,.sdk-key,.motionPad *,.ws-switch *,.ws-tool){display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:32px;padding:0 12px;font-size:13px;white-space:nowrap;border:1px solid var(--edge);background:#fff;color:var(--ink);font-weight:500}
 #driver button:not(.keyboard-key,.sdk-key,.motionPad *,.ws-switch *,.ws-tool):disabled{background:#f5f7fa;color:#748398}
@@ -131,7 +128,7 @@ body.platform.driving{--side:clamp(326px,26vw,390px);height:100dvh;min-height:0;
 #sticks b{position:absolute;top:100%;font-size:12px;color:white;text-shadow:0 1px 3px #0c1e38}
 #sticks:has([data-stick="0"][hidden]){justify-content:flex-end}
 @media(max-height:940px){
-  #driver{grid-template-rows:58px 46px minmax(0,1fr) 36px}
+  #driver{grid-template-rows:minmax(58px,auto) 46px minmax(0,1fr) 36px}
   #driver .drive-side{padding:8px 16px 4px}
   #driver .extra{margin-top:0}
   #driver .extra summary{line-height:30px}
@@ -167,8 +164,7 @@ body.platform.driving{--side:clamp(326px,26vw,390px);height:100dvh;min-height:0;
   .driving:not(.rail-folded,.immersive) #drive-top{padding-left:calc(var(--rail) + 8px)}
   #driver{grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto minmax(160px,34dvh) minmax(0,1fr) auto}
   #driver .drive-side{border-left:none;border-top:1px solid var(--edge)}
-  #drive-top,.drive-tools,.drive-bottom{padding:6px 9px;flex-wrap:wrap;gap:4px}
-  #drive-top h1{font-size:16px}
+  .drive-tools,.drive-bottom{padding:6px 9px;flex-wrap:wrap;gap:4px}
   #driver #robot-address,#drive-top strong,#driver #refresh,#driver .device-status dt{display:none}
   #driver .segments button{padding:0 6px;font-size:12px}
   #driver #camera-toggle{font-size:11px}
@@ -202,6 +198,5 @@ body.platform.driving{--side:clamp(326px,26vw,390px);height:100dvh;min-height:0;
   #driver #drive-stage :is(#camera-status,#rig-source){top:6px;left:6px;font-size:11px;padding:4px 6px}
 }
 @media(min-width:821px) and (max-width:1050px){
-  body.platform.driving:not(.rail-folded,.immersive){--rail:150px;--side:304px}
-  .platform.driving .rail .platform-logo{font-size:15px;padding:0}
+  body.platform.driving:not(.rail-folded,.immersive){--side:304px}
 }
