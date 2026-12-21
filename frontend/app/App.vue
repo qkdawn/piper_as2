@@ -45,13 +45,10 @@ const title = computed(() => ['diagnostics','overview','physics','controls-page'
 useTitle(computed(() => title.value+' · Unitree AS2'))
 const device = useDevice()
 const orin = useOrin()
-// Either the paired device or the management view can own this tab's SSH session.
-watch([()=>device.connected, ()=>page.value==='orin'], ([connected, managing], [wasConnected])=>{
+watch([()=>orin.localConnected, ()=>page.value==='orin'], ([connected, managing], [wasConnected])=>{
   if(standalone)return
-  if(connected!==wasConnected && wasConnected!==undefined)orin.reset()
-  if(!connected && !managing)orin.close()
-  else if(managing && !connected && wasConnected)return
-  else if(managing || (!wasConnected && device.form.mode!=='STA-T'))orin.query()
+  if(!connected)orin.reset()
+  else if(managing || !wasConnected)orin.query()
 }, {immediate:true})
 const retryPage = ref('')
 watch(()=>route.fullPath,()=>{retryPage.value=''})
@@ -208,7 +205,7 @@ useEventListener(document, 'click', event => {
       </nav>
       <div class="headSpace"></div>
       <TaskStatus/>
-      <DeviceLink v-if="page==='overview'||liveNavigation"/>
+      <DeviceLink v-if="page==='overview'||page==='orin'||liveNavigation"/>
       <div v-if="simulator" id="simActions"></div>
       <div v-if="page==='physics'" id="physicsActions"></div>
       <div v-if="route.name==='data'||page==='orin'" id="pageActions"></div>

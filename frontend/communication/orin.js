@@ -1,6 +1,6 @@
 import {defineStore} from 'pinia'
-import {useSessionStorage} from '@vueuse/core'
-import {ref, shallowRef} from 'vue'
+import {computed, ref, shallowRef} from 'vue'
+import {useDevice} from './device'
 
 export const links = {wired:'有线 SSH', wireless:'无线 SSH'}
 export const date = value => value ? new Date(value).toLocaleString() : '未知'
@@ -9,8 +9,9 @@ export const hasDifferences = m => m.versioned && (m.match===false || m.active_m
 export const serviceState = m => m.unit ? states[m.state]||m.state||'未知' : '按需执行'
 
 export const useOrin = defineStore('orin', () => {
-  const snapshot = useSessionStorage('as2.orin.versions', {}, {shallow:true})
-  const report = shallowRef(snapshot.value?.at ? snapshot.value : null)
+  const device = useDevice()
+  const localConnected = computed(()=>device.connected && device.form.mode!=='STA-T')
+  const report = shallowRef(null)
   const error = ref(''), busy = ref(false)
   const history = shallowRef(), view = ref(''), selected = ref('')
   let socket, timer
@@ -25,7 +26,6 @@ export const useOrin = defineStore('orin', () => {
 
   function reset(){
     close()
-    snapshot.value = {}
     report.value = history.value = null
     error.value = ''
     selected.value = view.value = ''
@@ -46,8 +46,6 @@ export const useOrin = defineStore('orin', () => {
     }
     if(mode==='status'){
       report.value = data
-      // Session storage never contains command output or logs.
-      snapshot.value = {target:data.target, profile:data.profile,host:data.host, at:data.at, transport:data.transport, modules:data.modules}
       return
     }
     const previous = report.value
@@ -64,7 +62,7 @@ export const useOrin = defineStore('orin', () => {
   }
 
   function query(mode='status', id='', offset=0){
-    if(busy.value)return
+    if(!localConnected.value || busy.value)return
     busy.value = true
     selected.value = id
     view.value = mode
@@ -88,5 +86,5 @@ export const useOrin = defineStore('orin', () => {
     if(ws.readyState===WebSocket.OPEN)send()
     else ws.onopen = send
   }
-  return {report,error,busy,history,view,selected,query,close,reset}
+  return {localConnected,report,error,busy,history,view,selected,query,reset}
 })
