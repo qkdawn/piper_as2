@@ -35,10 +35,10 @@ def xyz(msg):
 
 
 class RegisteredSurvey:
-    def __init__(self):
+    def __init__(self, camera=None):
         mount = mounting()
         self.level = mount[:3,:3]
-        self.graph = RtabSurvey(float(mount[2,3]))
+        self.graph = RtabSurvey(float(mount[2,3]), camera=camera)
         self.pending = {}
         self.paired = []
 
@@ -59,7 +59,7 @@ class RegisteredSurvey:
         base = body @ self.level.T
         yaw = math.atan2(base[1,0],base[0,0])
         tilt = Rotation.from_rotvec([0,0,-yaw]).as_matrix() @ body
-        self.graph.add(stamp,(x,y,yaw),points @ tilt.T)
+        self.graph.add(stamp,(x,y,yaw),points @ tilt.T, tilt)
 
     def finish(self, output, rows, progress):
         if self.pending or self.paired != [row[0] for row in rows] or len(rows)<3:
@@ -88,5 +88,13 @@ class RegisteredSurvey:
         corrected = [[stamp,*pos,*q] for stamp,pos,q in zip(self.paired,shifted @ self.level,rotations)]
         (output/"fastlio-original.poses.json").write_text(json.dumps(rows))
         from lio_map import save_cloud
-        save_cloud(output,points @ self.level)
+        colors = None
+        if self.graph.mem.camera:
+            camera = self.graph.mem.camera
+            if len(camera.matches) != len(keys) or list(poses[:,1].astype(int)) != camera.counts:
+                raise ValueError("Camera and optimized scan order differ")
+            (output/"camera-pairs.json").write_text(json.dumps(dict(
+                fields=["lio_ns", "camera_pts_ns", "residual_ns"], pairs=camera.matches)))
+            colors = np.fromfile(self.graph.folder/"static.rgb", dtype="<u4")
+        save_cloud(output,points @ self.level, colors)
         return corrected

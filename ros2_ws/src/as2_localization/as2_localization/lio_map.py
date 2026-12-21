@@ -42,11 +42,18 @@ def scan_time_ns(raw_ns, last_sample_s):
     return measured if abs(raw_ns-measured) <= 2 else raw_ns
 
 
-def save_cloud(work, xyz):
+def save_cloud(work, xyz, colors=None):
     points = np.asarray(xyz, dtype="<f4")
     if points.ndim != 2 or points.shape[1] != 3 or not np.isfinite(points).all() or len(points) < 100:
         raise ValueError("Insufficient registered points")
-    raw = HEADER.format(n=len(points)).encode()+points.tobytes()
+    header = HEADER
+    if colors is not None:
+        if colors.shape != (len(points),):
+            raise ValueError("Static colors and points differ")
+        header = ("VERSION 0.7\nFIELDS x y z rgb\nSIZE 4 4 4 4\nTYPE F F F F\nCOUNT 1 1 1 1\n"
+                  "WIDTH {n}\nHEIGHT 1\nVIEWPOINT 0 0 0 1 0 0 0\nPOINTS {n}\nDATA binary\n")
+        points = np.column_stack((points, colors.astype("<u4").view("<f4")))
+    raw = header.format(n=len(points)).encode()+points.tobytes()
     (work/PCD).write_bytes(raw)
     return hashlib.sha256(raw).hexdigest()
 

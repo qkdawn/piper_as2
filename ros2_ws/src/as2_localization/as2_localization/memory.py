@@ -21,7 +21,8 @@ def near(a, b):
 class Memory:
     """One writer per map revision. No database or pipe I/O on the control thread."""
 
-    def __init__(self, folder, worker=WORKER, mapping=None):
+    def __init__(self, folder, worker=WORKER, mapping=None, camera=None):
+        self.camera = camera
         self.mapping = mapping
         self.folder = folder
         self.worker = worker
@@ -33,12 +34,12 @@ class Memory:
         self.thread = threading.Thread(target=self.run, daemon=True)
         self.thread.start()
 
-    def offer(self, ns, odom, pose, level):
+    def offer(self, ns, odom, pose, level, tilt=None):
         if self.done.is_set() or (self.mapping is None and self.last is not None
                                  and near(pose, self.last)):
             return
         try:
-            self.pending.put_nowait((ns, odom, pose, level))
+            self.pending.put_nowait((ns, odom, pose, level, tilt))
             self.last = pose
             return True
         except queue.Full:
@@ -76,11 +77,11 @@ class Memory:
             before = count
             while not self.done.is_set() or not self.pending.empty():
                 try:
-                    stamp, odom, pose, cloud = self.pending.get(timeout=.1)
+                    stamp, odom, pose, cloud, tilt = self.pending.get(timeout=.1)
                 except queue.Empty:
                     continue
                 if not child and any(near(pose, p) for p in covered):
-                    overlap = stamp, odom, pose, cloud
+                    overlap = stamp, odom, pose, cloud, tilt
                     self.skipped += 1
                     continue
                 if shutil.disk_usage(root).free < 512*1024**2:
@@ -90,23 +91,27 @@ class Memory:
                     args = [self.worker, db, root/"session.txt"]
                     if self.mapping is not None:
                         args.extend([root, str(self.mapping)])
+                    if self.camera:
+                        args.append("--visual")
                     child = subprocess.Popen(args, stdin=subprocess.PIPE,
                         stdout=log, stderr=log, env=dict(os.environ, LD_LIBRARY_PATH="", OMP_NUM_THREADS="1"))
                     if self.mapping is None:
                         from .geometry import planar
                         anchor = planar(*pose) @ np.linalg.inv(planar(*odom))
                 # Seed a new session with the last shared observation for registration.
-                frames = [(stamp, odom, pose, cloud)]
+                frames = [(stamp, odom, pose, cloud, tilt)]
                 if overlap:
                     frames.insert(0, overlap)
                     overlap = None
-                for ns, local, location, scan in frames:
+                for ns, local, location, scan, rotation in frames:
                     if self.mapping is None:
                         mat = anchor @ planar(*local)
                         location = (mat[0,3], mat[1,3], math.atan2(mat[1,0], mat[0,0]))
                     xyz = np.ascontiguousarray(scan, dtype="<f4")
                     child.stdin.write(struct.pack("<5d", ns*1e-9, *location, len(xyz)))
                     child.stdin.write(xyz.tobytes())
+                    if self.camera:
+                        self.camera.write(child.stdin, root, ns, xyz, rotation)
                     child.stdin.flush()
                     self.sent += 1
                     if self.mapping is None and not any(near(location, p) for p in covered):
@@ -134,6 +139,9 @@ class Memory:
                 peakWM=max([int(s.split()[2]) for s in lines if s.startswith("frame ")] or [0]),
                 bytesAfter=db.stat().st_size if db.exists() else 0, sent=self.sent,
                 skipped=self.skipped, dropped=self.dropped)
+            if self.camera:
+                self.stats.update(cameraFrames=len(self.camera.times), maxSkewNs=self.camera.max_skew,
+                    loopClosures=sum(int(s.split()[4]) > 0 for s in lines if s.startswith("frame ")))
             (root/"status.json").write_text(json.dumps(self.stats))
         except Exception as exc:
             self.error = str(exc)

@@ -7,6 +7,8 @@ export async function positions(response){
   const {PCDLoader}=await import('three/addons/loaders/PCDLoader.js')
   const cloud=new PCDLoader().parse(buffer)
   const xyz=cloud.geometry.getAttribute('position')?.array
+  const rgb=cloud.geometry.getAttribute('color')?.array
+  if(xyz&&rgb?.length===xyz.length)xyz.rgb=rgb
   cloud.geometry.dispose()
   cloud.material.dispose()
   if(!xyz?.length||!xyz.every(Number.isFinite))throw Error('地图缺少有效的 XYZ 坐标')

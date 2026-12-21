@@ -59,8 +59,9 @@ void snapshot(OccupancyGrid & grid, const std::map<int,Transform> & poses, const
 }
 
 int main(int argc, char **argv) {
-    if (argc != 3 && argc != 5) return 2;
-    const bool mapping = argc == 5;
+    const bool visual = argc == 6 && std::string(argv[5]) == "--visual";
+    if (argc != 3 && argc != 5 && !visual) return 2;
+    const bool mapping = argc >= 5;
     const fs::path dir(mapping ? argv[3] : ".");
     const double mount = mapping ? std::stod(argv[4]) : 0;
     ULogger::setLevel(ULogger::kError);
@@ -77,6 +78,11 @@ int main(int argc, char **argv) {
         {"Optimizer/Strategy","1"}, {"Icp/VoxelSize","0.08"},
         {"Icp/MaxCorrespondenceDistance","0.18"}
     };
+    if (visual) {
+        config.erase("Kp/MaxFeatures");
+        config["Reg/Strategy"] = "2"; // RTAB-Map VisIcp
+        config["Grid/Sensor"] = "0"; // Navigation geometry stays laser-based.
+    }
     LocalGridCache cache;
     std::unique_ptr<LocalGridMaker> native;
     if (mapping) {
@@ -133,8 +139,24 @@ int main(int argc, char **argv) {
         stamp = h[0];
         cv::Mat scan(1, static_cast<int>(h[4]), CV_32FC3);
         if (!std::cin.read(reinterpret_cast<char*>(scan.data), scan.total()*scan.elemSize())) return 5;
+        cv::Mat image, depth;
+        CameraModel model;
+        if (visual) {
+            uint32_t size[2];
+            double k[4];
+            cv::Mat local(3, 4, CV_32FC1);
+            if (!std::cin.read(reinterpret_cast<char*>(size), sizeof(size)) ||
+                size[0] != 1280 || size[1] != 720 ||
+                !std::cin.read(reinterpret_cast<char*>(k), sizeof(k)) ||
+                !std::cin.read(reinterpret_cast<char*>(local.data), 12*sizeof(float))) return 12;
+            image.create(size[1], size[0], CV_8UC3);
+            depth.create(image.size(), CV_32FC1);
+            if (!std::cin.read(reinterpret_cast<char*>(image.data), image.total()*image.elemSize()) ||
+                !std::cin.read(reinterpret_cast<char*>(depth.data), depth.total()*depth.elemSize())) return 12;
+            model = CameraModel(k[0], k[1], k[2], k[3], Transform(local), 0, image.size());
+        }
         SensorData frame(LaserScan(scan, scan.cols, 0.f, LaserScan::kXYZ),
-                         cv::Mat(), cv::Mat(), CameraModel(), 0, stamp);
+                         image, depth, model, 0, stamp);
         if (!slam.process(frame, Transform(h[1], h[2], h[3]), .001f, .0001f)) return 6;
         if (mapping) {
             int id = slam.getLastLocationId();

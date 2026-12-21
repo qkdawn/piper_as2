@@ -86,19 +86,40 @@ def static_cloud(source):
     model.oncePropagateCluster(if_propagate=True, if_cluster=False)
 
     cells = set()
+    # Packed BGR + valid flag follows the exact keyframe and point order of xyz.bin.
+    color_file = source/"colors.bin"
+    colors = None
+    if color_file.is_file():
+        if color_file.stat().st_size*3 != (source/"xyz.bin").stat().st_size:
+            raise ValueError("RTAB scan and camera return counts differ")
+        colors = np.memmap(color_file, dtype="<u4", mode="r")
+    offset = 0
+    observed = {}
     dynamic = 0
     for xyz, pose in scans(source):
         mask = model.segment(xyz, pose, cloud_transform=False).reshape(-1) == 1
         dynamic += int(mask.sum())
         indices = np.floor(xyz[~mask].astype(np.float64) / STEP).astype(np.int64)
         cells.update(map(tuple, indices))
+        if colors is not None:
+            packed = colors[offset:offset+len(xyz)][~mask]
+            offset += len(xyz)
+            valid = packed >> 24 != 0
+            observed.update(zip(map(tuple, indices[valid]), packed[valid] & 0xffffff))
     if len(cells) <= 20:
         raise ValueError("Insufficient static cells for 20-neighbor SOR")
-    centers = ((np.asarray(sorted(cells)) + .5) * STEP).astype("<f4")
+    ordered = sorted(cells)
+    centers = ((np.asarray(ordered) + .5) * STEP).astype("<f4")
     # Match the preview: SOR on equal-volume cells, excluding self.
     distances = cKDTree(centers).query(centers, k=21)[0][:, 1:].mean(axis=1)
     keep = distances <= distances.mean() + 2.5 * distances.std()
     print(f"{count} frames, {dynamic} dynamic returns, {len(cells)} cells, {keep.sum()} retained")
+    if colors is not None:
+        # Unobserved parts of the laser field remain in the map, in neutral grey.
+        if not any(k in observed for k, retain in zip(ordered, keep) if retain):
+            raise ValueError("No static laser returns with camera color")
+        rgb = np.fromiter((observed.get(k, 0x808080) for k in ordered), dtype="<u4")
+        rgb[keep].tofile(source/"static.rgb")
     return centers[keep]
 
 

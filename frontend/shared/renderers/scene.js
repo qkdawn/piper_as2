@@ -131,13 +131,14 @@ export function pointLayer(scene,size,heightColor){
   const points=new T.Points(new T.BufferGeometry(),new T.PointsMaterial({size,sizeAttenuation:false,vertexColors:true}))
   const tint=new T.Color()
   scene.add(points)
-  return (data,cols=3,intensity=false)=>{
+  return (data,cols=3,intensity=false,rgb=data?.rgb)=>{
     const count=data?data.length/cols:0
     const {position,color}=vertices(points,count)
     for(let i=0,j=0;i<count;i++,j+=cols){
       const z=data[j+2]
       position.setXYZ(i,data[j],data[j+1],z)
-      if(intensity)tint.setHSL(.63-.6*Math.min(1,Math.sqrt(Math.max(0,data[j+3])/255)),.94,.55)
+      if(rgb)tint.fromArray(rgb,j)
+      else if(intensity)tint.setHSL(.63-.6*Math.min(1,Math.sqrt(Math.max(0,data[j+3])/255)),.94,.55)
       else heightColor(tint,z)
       color.setXYZ(i,tint.r,tint.g,tint.b)
     }
@@ -149,9 +150,9 @@ export function pointLayer(scene,size,heightColor){
 export function mapLayer({scene,renderer},size,heightColor){
   const points=pointLayer(scene,size,heightColor),cells=voxelLayer(scene)
   return {
-    paint(xyz,step=0){
+    paint(xyz,step=0,rgb=xyz?.rgb){
       cells.paint(xyz,step)
-      points(step>0?null:xyz)
+      points(step>0?null:xyz,3,false,rgb)
     },
     cut(z){
       renderer.clippingPlanes=z==null?[]:[new T.Plane(new T.Vector3(0,0,-1),z)]
@@ -276,7 +277,7 @@ export function lidar(host,{cumulative=false,capture}={}){
     cut(z){cutMode=z;map.cut(cutZ());frame()},
     paint({xyz,step=0,cameraInit}){
       layout=previewLayout(xyz,step,cameraInit)
-      map.paint(layout.xyz,step)
+      map.paint(layout.xyz,step,xyz.rgb)
       bounds.setFromArray(layout.xyz).expandByScalar(step/2)
       grid.position.z=layout.lo[2]-.02
       if(typeof cutMode==='number'&&(cutMode<=bounds.min.z||cutMode>=bounds.max.z))cutMode='auto'

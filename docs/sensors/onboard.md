@@ -85,3 +85,33 @@ sysctl net.core.rmem_max net.core.rmem_default net.ipv4.ipfrag_high_thresh
 网页 DDS 和桥接录制可勾选已订阅且有样本的上述状态及对应高频话题，WebRTC 不生成原始 CDR。低层消息也带遥控器原始字段，录包留在本机。网页预览仍以雷达为主。新版服务需重新加载 Python 代码后生效。
 
 在 Windows 端使用 `.\.venv-dds310\Scripts\python.exe -B script/data/body_inventory.py <录包.db3>` 检查接收频率、缺流、异常四元数、tick 变化、零时间戳、足端力非零样本以及 TF 帧对。报告不会假定两个时钟已对齐。再用 script/verification/onboard_timing.py 对比双流基线。
+
+## 前置单目与激光联合建图（实验）
+
+适用于 Orin 上的工作台新建地图。默认保持原激光流程。按宇树 [As2 机身参数](https://doc-cdn.unitree.com/33/1393/zh/33_1393_zh) 和 [多媒体接口](https://doc-cdn.unitree.com/33/1410/zh/33_1410_zh)，相机传感器输出 1920×1080，实际从 eth0 订阅的 RTP/H.264 流为 1280×720、15 Hz，组播地址 230.1.1.1，端口 1720。两种分辨率不能混用内参。机身页中的相机安装系也不同于 OpenCV 光学系。
+
+Orin 系统 Python 需能导入 cv2、gi 和 Gst 1.0，GStreamer 需提供 udpsrc、rtph264depay、h264parse、avdec_h264、videoconvert、jpegenc 和 appsink。由 install-slam 一同部署新版 Python 与 C++ 工作进程。每次开始任务时读取 ~/as2_platform/config/visual-survey.json，移走文件后新采集恢复激光模式。已录任务按录制时的配置回放。
+
+### 取得标定
+
+将配置设为 {"capture_only":true} 并使用机载仅录制模式。让棋盘在画面中央、边缘和四角以不同倾角出现。录包旁的 recordings/record-<任务号>.camera.sqlite 保存解码后重新编码的 JPEG、展示时间及配置快照。视频库留在机载盘，地图同步不含原视频。用支持 findChessboardCornersSB 的 OpenCV 在电脑上运行以下命令，列数和行数均指内角点。
+
+~~~text
+python script/mapping/calibrate_front.py <列数> <行数> <录制文件.camera.sqlite 或多张原始图片>
+~~~
+
+检查逐视角重投影误差，并用留出的图像核对边缘。只有内参的结果还缺少相机到雷达的刚体变换及时间标定。完整 JSON 使用以下字段，复算单次录包时可用同目录的 record-<任务号>.camera.json 覆盖快照。
+
+| 字段 | 含义 |
+| --- | --- |
+| size | [1280,720] |
+| model、intrinsics、distortion | OpenCV fisheye 或 plumb_bob，依次为 [fx,fy,cx,cy]（像素）和相应模型的畸变系数 |
+| body_from_optical | 从光学系（右、下、前）到 FAST-LIO body 的 [x,y,z,qx,qy,qz,qw]，平移用米。需核对本机雷达轴向、安装和 FAST-LIO 外参 |
+| offset_ns | 雷达时间减去对应视频展示时间，单位 ns，包含两时钟差和链路延迟。展示时间由 GStreamer PTS 换算到 Orin 系统时钟，未直接测量曝光时刻 |
+| max_skew_ns | 本次同步标定允许的配对残差，单位 ns。最近帧超过该误差时任务报错并保留录包 |
+
+### 结果核对
+
+实时预览继续使用 FAST-LIO2。回放按关键帧时间取去畸变图像，按当帧姿态调整光学系，雷达投影保留每像素最近的光轴深度。RTAB-Map 使用 VisIcp，平面位姿图和激光栅格保持原有坐标约定。相机不提供稠密深度，运动时仍有帧间时间差。
+
+查看机载结果目录的 camera-pairs.json 核对配对残差，status.json 中的 loopClosures 为 RTAB-Map 报告的回环次数，proximity 单独计数。poses.json 保存视觉配置和统计。DUFOMap 与 SOR 清理后，每个静态体素使用最后一次有效观测的颜色，未被相机观察到的体素为灰色。同步后的原始 PCD 使用打包 RGB，工作台以实色显示。栅格与定位仍使用 XYZ。尚未验证运动下的回环质量或真机通行。

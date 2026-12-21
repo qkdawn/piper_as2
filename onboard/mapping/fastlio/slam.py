@@ -18,6 +18,7 @@ import sys
 import time
 
 import profile_as2
+import visual_survey
 
 MAPS = Path('maps')
 LATEST = MAPS / 'as2-latest.json'
@@ -60,7 +61,7 @@ def point_map(result):
                 trajectory=trajectory)
 
 
-def record(folder, state, duration=0, build=True):
+def record(folder, state, duration=0, build=True, camera=None):
     counts = Counter()
     cursor = 0
     started = time.monotonic()
@@ -68,6 +69,8 @@ def record(folder, state, duration=0, build=True):
     child = subprocess.Popen(profile_as2.record_command(folder), stdin=subprocess.DEVNULL)
     try:
         while True:
+            if camera and camera.done():
+                camera.result()
             if child.poll() is not None:
                 raise RuntimeError(f'rosbag2 exited early ({child.returncode})')
             if shutil.disk_usage(folder.parent).free < 3 * 1024**3:
@@ -111,8 +114,8 @@ def worker(job, duration=0, build=True):
     try:
         with open('logs/acquire.lock', 'a') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            with profile_as2.preview_worker(folder):
-                elapsed = record(folder, state, duration, build)
+            with profile_as2.preview_worker(folder), visual_survey.recording(folder) as camera:
+                elapsed = record(folder, state, duration, build, camera=camera)
             if not build:
                 _, counts = profile_as2.verify_bag(folder)
                 cloud, imu = profile_as2.TOPICS
@@ -135,7 +138,8 @@ def process(job):
         file, counts = profile_as2.verify_bag(Path('recordings') / job)
         print(json.dumps(counts), flush=True)
         from registered_survey import RegisteredSurvey
-        survey = RegisteredSurvey()
+        camera = Path('recordings') / (job + '.camera.sqlite')
+        survey = RegisteredSurvey(visual_survey.Camera(camera) if camera.exists() else None)
         def progress(cleanup=None):
             save(Path('logs')/(job+'.json'), dict(phase='processing',
                  algorithm=survey.graph.algorithm, cleanup=cleanup))

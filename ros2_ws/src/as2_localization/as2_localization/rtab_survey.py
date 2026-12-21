@@ -32,22 +32,26 @@ class RtabSurvey:
     algorithm = "FAST-LIO2 + RTAB-Map"
     cleanup = "DUFOMap + SOR"
 
-    def __init__(self, mount, prior=None):
+    def __init__(self, mount, prior=None, camera=None):
         self.temp = tempfile.TemporaryDirectory(prefix="as2-survey-", dir="/tmp")
         self.folder = Path(self.temp.name)
         if prior:
             shutil.copyfile(prior/"memory.db", self.folder/"memory.db")
-        self.mem = Memory(self.folder, mapping=mount)
+        if camera:
+            if prior:
+                raise ValueError("Visual survey requires a new map")
+            self.algorithm = "FAST-LIO2 + RTAB-Map (VisIcp)"
+        self.mem = Memory(self.folder, mapping=mount, camera=camera)
         self.stamps = []
         self.last = self.image = self.version = None
         self.origin = None
 
-    def add(self, stamp, pose, body):
+    def add(self, stamp, pose, body, tilt=None):
         if self.mem.error:
             raise RuntimeError(self.mem.error)
         if (not self.last or math.dist(self.last[:2], pose[:2]) >= .08
                 or abs(math.remainder(pose[2]-self.last[2], math.tau)) >= .12):
-            if self.mem.offer(stamp, pose, pose, body):
+            if self.mem.offer(stamp, pose, pose, body, tilt):
                 self.stamps.append(stamp)
                 self.last = tuple(pose)
         return self.read()
