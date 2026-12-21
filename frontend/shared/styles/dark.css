@@ -106,7 +106,7 @@ body.platform :is(#taskDesk,#taskDesk>aside,#mapDesk,#mapActions,.simDesk,#trans
   background:var(--panel);color:var(--ink);border-color:var(--edge)
 }
 body.platform:is(.navigation,.physics) .workspace>.main{background:var(--surface)}
-body.platform :is(#taskDesk,#mapDesk,.simDesk,.navigationPanel) :is(label,summary,.motionMode,.motionReceipt,.motionRates,#taskPhase){color:var(--muted)}
+body.platform :is(#taskDesk,#mapDesk,.simDesk,.navigationPanel) :is(label,summary,.motionMode,.motionReceipt,.motionRates){color:var(--muted)}
 body.platform :is(#taskDesk,#mapDesk,.simDesk,.navigationPanel) :is(select,input[type=number],input[type=text],.keyboard-key,.speedActions button,.ws-field),
 body.platform :is(#edit-speeds,#transportBar button,#mapActions button:not(.map-primary),.motionAccess button,.captureMotion button:not(.motionPad *),.simActions select,.simModes select){
   background-color:var(--field);color:var(--ink);border-color:#333d4c

@@ -245,21 +245,23 @@ watch(()=>ui.task.preview?(ui.task.job??''):null,(job,_,cleanup)=>{
 <style scoped>
 .cloudIdle{color:#667a94}
 .captureTask #taskPhase{font-size:13px;color:var(--muted)}
-.captureTask:is([data-phase=recording],[data-phase=synced]) #taskPhase{color:#087358}
-#taskDesk .captureTask #taskNote.warning,.captureTask:is([data-phase=failed],[data-phase=retry]) #taskPhase{color:#a33f12}
+.captureTask:is([data-phase=recording],[data-phase=synced]) #taskPhase{color:var(--positive)}
+#taskDesk .captureTask #taskNote.warning,.captureTask:is([data-phase=failed],[data-phase=retry]) #taskPhase{color:var(--warning,#a33f12)}
 #taskDesk #taskProgress{accent-color:var(--brand)}
 .taskActions{gap:8px 16px}
 .taskActions :is(#taskStart,#taskStop,#taskSync){min-height:36px}
 .captureQuality{font-size:13px}
 .captureDetail summary{color:var(--muted);cursor:pointer;line-height:22px}
-.captureTask[data-phase=synced] #taskStart{flex:1;color:var(--ink);background:white}
+.captureTask[data-phase=synced] #taskStart{flex:1;color:var(--ink);background:var(--field,#fff);border:1px solid var(--edge)}
+.captureTask[data-phase=synced] #taskStart:enabled:hover{background:var(--tint);border-color:var(--brand)}
+.captureTask[data-phase=synced] #taskStart:disabled{color:var(--muted);opacity:1;cursor:default}
 #taskDesk p.captureNote{font-size:12px}
-#taskDesk p.saveError{color:#a33f12}
+#taskDesk p.saveError{color:var(--warning,#a33f12)}
 .captureQuality span{white-space:nowrap}
 .captureQuality b{display:inline-block;min-width:4ch}
 .captureResults{display:grid;grid-template-columns:1fr auto;gap:6px;margin:12px 0 4px;padding-top:12px;border-top:1px solid var(--edge)}
 .captureResults dd{margin:0;text-align:right}
-.captureResults a{color:var(--brand)}
+.captureResults a,.taskActions a{color:var(--accent,var(--brand))}
 .cloudHeights{position:absolute;bottom:14px;display:flex;align-items:center;gap:10px;
   padding:6px 12px;background:#0c111ad9;color:#c8d4e5;border-radius:7px;font-size:12px;font-variant-numeric:tabular-nums}
 .cloudHeights{left:16px;pointer-events:none}

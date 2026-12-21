@@ -27,11 +27,11 @@ function save(event){
 .mapSaveRow label[for=mapName]{margin:0;font-size:13px;white-space:nowrap}
 .mapSaveRow #mapName{
   width:100%;min-width:0;height:32px;padding:0 8px;font:inherit;color:var(--ink);
-  background:white;border:1px solid var(--edge);border-radius:7px;text-overflow:ellipsis
+  background:var(--field,#fff);border:1px solid var(--edge);border-radius:7px;text-overflow:ellipsis
 }
-.mapSaveRow #mapName:read-only{padding:0;border-color:transparent}
+.mapSaveRow #mapName[readonly]{padding:0;border-color:transparent;background:transparent}
 .mapSaveRow #mapSave{padding:0 10px;height:32px;font:inherit;white-space:nowrap;background:var(--brand);color:white;border:0;border-radius:7px}
 .mapSaveRow #mapSave:hover:enabled{background:#174aba}
 .mapSaveRow #mapSave:disabled{opacity:.5}
-.mapSaveRow [role=status]{color:#087358;white-space:nowrap}
+.mapSaveRow [role=status]{color:var(--positive);white-space:nowrap}
 </style>
