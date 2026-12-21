@@ -131,7 +131,7 @@ function step(e,axis){
     <Teleport :to="toolbar||'body'" :disabled="!toolbar" defer>
       <span class="viewTools deckEntry" :class="{floating:!toolbar}">
         <button type="button" aria-label="视图" :aria-expanded="menu==='layout'" @click="open($event,'layout')">
-          <SvgIcon name="cards"/>视图<span aria-hidden="true">⌄</span>
+          <SvgIcon name="cards"/>视图<span class="chevron" aria-hidden="true"></span>
         </button>
       </span>
     </Teleport>
@@ -141,7 +141,7 @@ function step(e,axis){
       <div class="deckHead viewTools">
         <button type="button" class="deckTitle" :aria-expanded="menu===id" title="切换视图 · 双击放大或恢复 · 拖动交换"
           @pointerdown="start($event,'swap',id)" @pointermove="move" @pointerup="end" @pointercancel="end"
-          @click="open($event,id)" @dblclick="zoom(id)">{{title}}<span aria-hidden="true">⌄</span></button>
+          @click="open($event,id)" @dblclick="zoom(id)">{{title}}<span class="chevron" aria-hidden="true"></span></button>
         <div class="deckActions">
           <div class="specificTools"><slot :name="id+'-tools'" :visible="visible.includes(id)"/></div>
           <button v-if="state.ids.length>1" type="button" :title="focus===id?'恢复布局':'放大'+title" @click="zoom(id)">
@@ -195,7 +195,8 @@ function step(e,axis){
 .deckBody{inset:0;display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr);z-index:0}
 .deckHead{position:absolute;top:12px;left:12px;right:12px;z-index:2;display:flex;flex-wrap:wrap;align-items:flex-start;gap:6px;pointer-events:none}
 .deckHead .deckTitle{color:#f4f8ff;background:#101d2fbf;border:1px solid transparent;padding:0 7px;font-weight:600;cursor:grab;touch-action:none;user-select:none}
-.deckTitle span,.deckEntry button span{font:15px/1 sans-serif;color:#a6bbd7;transform:translateY(-2px)}
+.chevron{display:block;flex:none;width:12px;height:12px;color:#b6c9e2;background:currentColor;clip-path:polygon(8% 33%,18% 23%,50% 55%,82% 23%,92% 33%,50% 75%)}
+button[aria-expanded=true]>.chevron{transform:rotate(180deg);color:currentColor}
 .deckActions{display:flex;gap:5px;flex-wrap:wrap;margin-left:auto;justify-content:flex-end;align-items:center}
 .specificTools{display:contents}
 .deckHead button,.deckActions,.deckEntry{pointer-events:auto}
