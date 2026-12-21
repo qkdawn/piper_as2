@@ -44,7 +44,7 @@ watch(()=>!!panel.lease||!!panel.pending||!!panel.current.stop_pending,value=>in
   </div>
   <label v-if="!panel.lease">
     <input type="checkbox" v-model="panel.consent" :disabled="!eligible||!!panel.pending">
-    {{ takeover?'已确认设备静止、周围安全且无其他控制端':'已确认周围安全且无其他控制端' }}
+    {{ takeover?'已确认设备静止、周围安全':'已确认周围安全' }}
   </label>
   <div ref="area" role="group" aria-label="遥控按键" tabindex="-1" @focusout="focusout">
     <MotionPad/>

@@ -142,7 +142,7 @@ onBeforeUnmount(() => lifetime.abort())
       <div class="live-actions" id="access-controls" :hidden="!connected">
         <div class="access-row">
           <label id="consent-label" :hidden="!connected || !!panel.lease">
-            <input type="checkbox" id="consent" v-model="panel.consent" :disabled="!ready || !!panel.lease || !!panel.pending">已确认周围安全且无其他控制端
+            <input type="checkbox" id="consent" v-model="panel.consent" :disabled="!ready || !!panel.lease || !!panel.pending">已确认周围安全
           </label>
           <span class="access-state" :hidden="!panel.lease">
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0M12 14v3"/><path class="lock-bar" d="M16 7v3"/></svg>
