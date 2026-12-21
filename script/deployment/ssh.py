@@ -1,0 +1,25 @@
+"""Pinned OpenSSH settings shared by deployment and read-only inspection."""
+from ipaddress import IPv4Address
+from pathlib import Path
+import shutil
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[2]
+SSH = ['ssh.exe','-T','-o','StrictHostKeyChecking=yes','-o','BatchMode=yes',
+       '-o','ForwardAgent=no','-o','ConnectTimeout=6','as2-edu']
+
+
+def wired_bind(check_output=subprocess.check_output):
+    address = check_output([
+        shutil.which('pwsh.exe') or 'powershell.exe', '-NoProfile', '-File', str(ROOT/'script/communication/as2-ssh.ps1'), '-ResolveOnly'
+    ], text=True, timeout=15).strip()
+    if not address:
+        raise RuntimeError('No AS2 Ethernet address. Check the cable and IPv4 settings.')
+    return ['-o', 'BindAddress=' + str(IPv4Address(address))]
+
+
+def tunnel_options():
+    python = ROOT / ".venv-webrtc/Scripts/python.exe"
+    proxy = ROOT / "script/communication/ssh_proxy.py"
+    return ['-o', 'ConnectTimeout=40', '-o', f'ProxyCommand="{python}" "{proxy}"',
+            '-o', 'HostKeyAlias=192.168.123.18']

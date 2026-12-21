@@ -7,6 +7,7 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import argparse
 import anyio
+from pydantic import BaseModel, ConfigDict
 from mapping.capture.slam_events import receive_events
 from control.teleop.as2_shortcuts import KEYS
 from app.dashboard.as2_platform import SENSORS, SENSOR_FILES, recent_recordings
@@ -25,7 +26,7 @@ from control.teleop.as2_control import MOVE_DEFAULTS, MOVE_LIMITS, POSE_PROFILES
 from simulation.runtime.as2_demo import SimulatedSport, sample_cloud
 from simulation.runtime.manager import Simulation
 from perception.state import robot_state
-from communication.http.local_http import CONNECTION_HEADERS, http_error, result, cloud
+from communication.http.local_http import CONNECTION_HEADERS, json_body, http_error, result, cloud
 from simulation.navigation.navigation import Console
 from app.dashboard.as2_page import (workspace, CAMERA_PAGE, PAGE_HEADERS, PAGE, POINTCLOUD_PAGE,
                       POINTCLOUD_VIEWER, viewer)
@@ -49,6 +50,23 @@ def live_observation(control):
 
 
 api = APIRouter()
+
+
+class OrinQuery(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    transport: str
+    view: str = "status"
+    module: str | None = None
+
+
+@api.post("/api/orin")
+def orin_status(request: Request):
+    from script.deployment.orin import query
+    try:
+        command = json_body(request, OrinQuery)
+        return query(command.transport, command.view, command.module)
+    except ValueError:
+        raise HTTPException(400, "Invalid Orin query") from None
 
 
 @api.get("/health/live")

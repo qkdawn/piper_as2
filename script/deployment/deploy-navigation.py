@@ -51,7 +51,7 @@ def check_filter(names):
         raise ValueError('Incomplete dynamic self-filter: '+str(sorted(FILTER_FILES.difference(names))))
 
 
-def sources(inputs=None, self_filter=None):
+def source_paths(inputs=None, self_filter=None):
     files = {Path(path).name: ONBOARD / path for path in DEFAULT_SOURCES}
     files.update({name:ROS_PACKAGE/name for name in SHARED_FILES})
     if inputs:
@@ -83,6 +83,11 @@ def sources(inputs=None, self_filter=None):
         for name in TERRAIN:
             files.setdefault(name, ONBOARD/'perception/lidar'/name)
     check_filter(files)
+    return files
+
+
+def sources(inputs=None, self_filter=None):
+    files = source_paths(inputs, self_filter)
     missing=[str(path) for path in files.values() if not path.is_file()]
     if missing:raise ValueError('Missing release artifacts:\n'+'\n'.join(missing))
     if FILTER_FILES.issubset(files):

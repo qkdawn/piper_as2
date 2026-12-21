@@ -1,0 +1,60 @@
+"""Isolated Orin snapshots. No SSH or robot access."""
+import hashlib
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from script.deployment import orin
+from tests.fixtures.as2_fixture import webrtc_imports
+
+
+class OrinTests(unittest.TestCase):
+    def test_uncommitted_missing_and_old_process_are_independent(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)/"slam.py"
+            path.write_bytes(b"local edit")
+            remote = dict(state="active", installed="slam-new", running="slam-old",
+                          hashes={"slam.py": hashlib.sha256(b"local edit").hexdigest()})
+
+            def snapshot(*args):
+                return {"modules": {"slam": remote.copy()}}
+
+            with patch.object(orin, "read_remote", snapshot), patch.object(orin, "package_files", return_value=[path]):
+                def current():
+                    data = orin.query("wireless", "diff", "slam")
+                    return next(m for m in data["modules"] if m["id"] == "slam")
+
+                row = current()
+                self.assertTrue(row["match"])
+                self.assertFalse(row["active_match"])
+                path.write_bytes(b"another edit")
+                self.assertEqual(current()["changes"][0]["path"], "slam.py")
+                path.unlink()
+                remote["running"] = None
+                row = current()
+                self.assertIsNone(row["match"])
+                self.assertIsNone(row["active_match"])
+                self.assertIsNone(row["local"])
+
+    def test_dashboard_rejects_custom_command_and_returns_unknown_offline(self):
+        with webrtc_imports():
+            from app.dashboard.dashboard import orin_status
+            from fastapi import HTTPException
+            from starlette.requests import Request
+
+        def post(**data):
+            request = Request({"type": "http", "headers": [(b"content-type", b"application/json")]})
+            request.state.body = json.dumps(dict(transport="wired", **data)).encode()
+            return orin_status(request)
+
+        with patch.object(orin, "read_remote", side_effect=OSError("offline")) as remote:
+            with self.assertRaises(HTTPException):
+                post(view="logs", module="nav", command="whoami")
+            with self.assertRaises(HTTPException):
+                post(view="logs", module="../other")
+            remote.assert_not_called()
+            data = post()
+            self.assertFalse(data["reachable"])
+            self.assertTrue(all(m["state"] == "unknown" and m["match"] is None for m in data["modules"]))

@@ -1,9 +1,8 @@
 """AS2 telemetry releases over pinned SSH or paired local WebRTC."""
 import argparse
+from functools import lru_cache
 import hashlib
 import json
-from functools import lru_cache
-from ipaddress import IPv4Address
 from pathlib import Path
 import re
 import shlex
@@ -22,11 +21,8 @@ if str(ROOT) not in sys.path:
 from script.deployment import releases
 from onboard.deployment.common.release_actions import CHECK_SCRIPTS
 
-SSH = ['ssh.exe','-T','-o','StrictHostKeyChecking=yes','-o','BatchMode=yes',
-       '-o','ForwardAgent=no','-o','ConnectTimeout=6','as2-edu']
-FILES = ['deployment/common/env.sh','data/arm.py','data/paced.py','data/profile_as2.py',
-         'communication/receive.py','mapping/fastlio/fastlio.yaml','mapping/fastlio/replay.py',
-         'mapping/preview/preview.py','mapping/preview/preview.cpp','data/sensors.yaml','mapping/fastlio/build-lio.sh']
+from script.deployment.ssh import SSH, wired_bind as resolve_wired, tunnel_options
+from script.deployment.artifacts import FILES, package_files
 SOURCES = [
     ('HesaiTechnology-Spatial-Perception/FAST_LIO_Hesai','2783882405484c0c852eaffc3b07b26d1fff2556'),
     ('hku-mars/ikd-Tree','e2e3f4e9d3b95a9e66b1ba83dc98d4a05ed8a3c4'),
@@ -35,19 +31,10 @@ SOURCES = [
 
 @lru_cache(maxsize=1)
 def wired_bind():
-    address = subprocess.check_output([
-        shutil.which('pwsh.exe') or 'powershell.exe', '-NoProfile', '-File', str(ROOT/'script/communication/as2-ssh.ps1'), '-ResolveOnly'
-    ], text=True).strip()
-    if not address:
-        raise SystemExit('No AS2 Ethernet address. Check the cable and IPv4 settings.')
-    return ['-o', 'BindAddress=' + str(IPv4Address(address))]
-
-
-def tunnel_options():
-    python = ROOT / ".venv-webrtc/Scripts/python.exe"
-    proxy = ROOT / "script/communication/ssh_proxy.py"
-    return ['-o', 'ConnectTimeout=40', '-o', f'ProxyCommand="{python}" "{proxy}"',
-            '-o', 'HostKeyAlias=192.168.123.18']
+    try:
+        return resolve_wired(subprocess.check_output)
+    except RuntimeError as exc:
+        raise SystemExit(str(exc)) from None
 
 
 def remote(script, opts=None, *, capture=False):
@@ -148,16 +135,13 @@ def upload(paths, release, opts=None):
 
 def install_storage():
     release = "storage-" + uuid.uuid4().hex[:12]
-    files = [ROOT/"onboard/data/storage_service.py", ROOT/"onboard/data/as2-storage.service",
-             ROOT/"script/data/as2_storage_remote.py", ROOT/"script/data/storage_wire.py",
-             ROOT/"onboard/deployment/common/env.sh"]
+    files = package_files("storage")
     install_paired("storage", release, files)
 
 
 def install_ssh():
-    files = [ROOT/"onboard/deployment/common"/name for name in
-             ("ssh_service.py", "as2-ssh.service", "env.sh")]
-    install_paired("ssh", "ssh-" + uuid.uuid4().hex[:12], files + [ROOT/"script/data/storage_wire.py"])
+    files = package_files("ssh")
+    install_paired("ssh", "ssh-" + uuid.uuid4().hex[:12], files)
 
 
 def install_deployer():
@@ -214,25 +198,13 @@ systemctl --user is-active as2-{service}.service""")
 
 
 def install_cbf_preview(wireless=False):
-    files = [ROOT/"onboard/control/cbf_preview.py", ROOT/"onboard/control/as2-cbf-preview.service",
-             ROOT/"ros2_ws/src/as2_localization/as2_localization/cbf.py"]
+    files = package_files("cbf")
     publish("cbf", files, wireless)
 
 
 def install_slam(opts=None):
     release = 'slam-' + uuid.uuid4().hex[:12]
-    names = ('deployment/common/env.sh', 'data/profile_as2.py', 'data/sensors.yaml', 'mapping/fastlio/fastlio.yaml', 'mapping/fastlio/replay.py',
-             'mapping/preview/preview.py', 'mapping/preview/preview.cpp', 'mapping/fastlio/slam.py',
-             'deployment/mapping/as2-onboard.service', 'deployment/mapping/activate-slam.sh', 'deployment/mapping/verify-slam.sh')
-    files = [ROOT/'onboard'/name for name in names]
-    shared = ROOT/'ros2_ws/src/as2_localization/as2_localization'
-    files.extend(shared/name for name in ('rtab_survey.py','memory.py','lio_map.py'))
-    files.extend([ROOT/'onboard/mapping/fastlio/registered_survey.py',
-                  ROOT/'onboard/mapping/localization/nav_sensors.py',
-                  ROOT/'onboard/mapping/localization/nav_calibration.py',
-                  ROOT/'ros2_ws/src/as2_localization/src/memory_worker.cpp',
-                  ROOT/'onboard/deployment/mapping/CMakeLists.txt',
-                  ROOT/'script/mapping/static_cloud.py'])
+    files = package_files("slam")
     remote(f"""cd ~/as2_platform
 test -x static-map/bin/python && test -r config/navigation-frames.json || exit 1
 command -v cmake >/dev/null
@@ -330,7 +302,7 @@ def main():
     elif a.action == 'inspect-sensors':
         remote((ROOT/'onboard/deployment/common/inspect-sensors.sh').read_text())
     elif a.action == 'install':
-        publish("install", [ROOT/"onboard"/name for name in FILES], a.wireless)
+        publish("install", package_files("install"), a.wireless)
     elif a.action in ('arm', 'arm-body', 'arm-paced', 'arm-paced-body'):
         arm(a.action[4:] if a.action != 'arm' else 'record')
     elif a.action == 'status' and a.wireless:
