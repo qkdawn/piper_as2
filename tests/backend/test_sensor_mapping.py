@@ -143,7 +143,7 @@ class MapTest(unittest.TestCase):
                     for name in expected:
                         self.assertEqual(archive.read(name), (folder / name).read_bytes())
 
-    def native(self, *, missing=False, bad_stamp=False):
+    def native(self, *, missing=False, bad_stamp=False, alignment=None):
         xyz = room().astype("<f4")
         raw = encode_cloud(dict(zip("xyz", xyz.T)), "pcd")
         digest = hashlib.sha256(raw).hexdigest()
@@ -155,6 +155,8 @@ class MapTest(unittest.TestCase):
             rows[-1][0] += 10000000
         if not missing:
             doc = dict(job=job, pcd_sha256=digest, odom=len(rows), poses=rows)
+            if alignment is not None:
+                doc["alignment"] = alignment
             (self.folder / (key + ".poses.json")).write_text(json.dumps(doc))
         scans = [(i*.1, xyz-[i*.01, 0, 0], UP, 5, 5) for i in range(5)]
         stats = dict(gaps=0, lag_ms=0)
@@ -165,6 +167,15 @@ class MapTest(unittest.TestCase):
             self.service.derive(job, key)
             self.service.thread.join(5)
         return self.service.status()
+
+    def test_auto_save_keeps_onboard_correction(self):
+        from mapping.registration.local_map import level_basis
+        basis = level_basis(UP / np.linalg.norm(UP))
+        with patch("mapping.grid.direction.estimate_rotation") as estimate:
+            info = self.native(alignment=dict(rotationDegrees=-12., levelFromCameraInit=basis.tolist()))
+        self.assertEqual(info["phase"], "saved", info)
+        self.assertEqual(info["onboardRotationDegrees"], -12.)
+        estimate.assert_not_called()
 
     def test_native_cloud_grid_and_track_use_one_pose_source(self):
         info = self.native()

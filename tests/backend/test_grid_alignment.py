@@ -1,21 +1,65 @@
 """The Nav2 raster, localization cloud, and trajectory must stay in one frame."""
+import hashlib
 import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 
 from tests.fixtures.as2_fixture import require_dds
 
-require_dds()
+ROOT = require_dds()
 import numpy as np
 from mapping.grid.alignment import rotate_map
 from mapping.grid.direction import estimate_rotation
 from mapping.grid.grid_io import read_map
 from mapping.jobs.map_jobs import write_map
 from mapping.registration.local_map import read_cloud, verified_geometry
+from mapping.registration.lio_projection import FastLioBuilder
 
 
 class AlignmentTest(unittest.TestCase):
+    def test_onboard_export_and_sync_keep_the_same_heading_with_tilted_lidar(self):
+        from scipy.spatial.transform import Rotation
+        paths = [str(ROOT / name) for name in ("onboard/mapping/fastlio", "onboard/mapping/localization",
+                 "ros2_ws/src/as2_localization/as2_localization", "backend/mapping/grid")]
+        with patch.object(sys, "path", paths + sys.path), patch.dict(sys.modules):
+            import registered_survey as export
+        level = Rotation.from_euler("zx", [20, 75], degrees=True).as_matrix()
+        stamps = [100, 200, 300]
+        survey = export.RegisteredSurvey.__new__(export.RegisteredSurvey)
+        survey.pending, survey.paired, survey.buffered = {}, stamps, None
+        survey.level = level
+        graph = survey.graph = Mock(stamps=stamps, origin=np.array([0., 0.]))
+        graph.mem.camera = None
+        graph.finish.return_value = np.tile([1., 0., 0.], (100, 1))
+        graph.pixels.return_value = np.array([[-1, -1], [0, 100]], np.int8)
+        rows = [[t, 0., 0., 0., 0., 0., 0., 1.] for t in stamps]
+        with tempfile.TemporaryDirectory() as tmp, patch.object(export, "estimate_rotation", return_value=30.):
+            folder = Path(tmp)
+            np.savetxt(folder/"rays.txt", [[i, 100, 1., 0., 0., 0.] for i in range(3)])
+            poses = survey.finish(folder, rows, None)
+            self.assertEqual(json.loads((folder/"fastlio-original.poses.json").read_bytes()), rows)
+            self.assertEqual(read_map(folder)["resolution"], .05)
+            cloud = folder/"fastlio.pcd"
+            digest = hashlib.sha256(cloud.read_bytes()).hexdigest()
+            key = "pcd-" + digest
+            cloud.rename(folder/(key+".pcd"))
+            (folder/(key+".poses.json")).write_text(json.dumps(dict(job="test", pcd_sha256=digest,
+                poses=poses, odom=len(poses), alignment=survey.alignment)))
+            builder = FastLioBuilder(.05)
+            builder.load(folder, key, "test")
+            floor = np.eye(4)
+            floor[:3, :3] = level
+            with patch("mapping.registration.lio_projection.level", return_value=floor):
+                builder.start(level[2]*9.81)
+            expected = Rotation.from_euler("z", 30, degrees=True).as_matrix()
+            np.testing.assert_allclose(builder.xyz[0], expected[:, 0], atol=1e-6)
+            pose = builder.frame @ builder.native[-1]
+            np.testing.assert_allclose(pose[:3, 3], expected[:, 0], atol=1e-6)
+            np.testing.assert_allclose(pose[:3, :3], expected @ level, atol=1e-6)
+
     def test_wall_correction_uses_map_y_up_and_ignores_scan_boundary(self):
         import cv2
         pixels = np.full((220, 220), 127, dtype=np.uint8)

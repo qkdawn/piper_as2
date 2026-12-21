@@ -387,7 +387,10 @@ class Maps:
                 self.builder = self.preview = self.cloud_preview = None
             elif op == "save" and state["phase"] == "ready":
                 name = map_name(data)
-                degrees = rotation_degrees(data.get("degrees", 0), self.preview)
+                angle = data.get("degrees", 0)
+                if angle == "auto" and state.get("onboardRotationDegrees") is not None:
+                    angle = 0
+                degrees = rotation_degrees(angle, self.preview)
                 if degrees:
                     check_alignment_source(state)
                 parent = data.get("parent")
@@ -497,6 +500,9 @@ class Maps:
                         self.center.release_onboard()
             elif self.state.get("pcd"):
                 self.builder.load(self.folder, self.state["pcd"], self.state["remote"])
+                if self.builder.onboard_rotation is not None:
+                    with self.lock:
+                        self.state["onboardRotationDegrees"] = self.builder.onboard_rotation
                 if self.builder.pipeline:
                     with self.lock:
                         self.state["params"]["pipeline"] = self.builder.pipeline

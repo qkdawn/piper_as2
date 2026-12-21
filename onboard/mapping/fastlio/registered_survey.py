@@ -7,6 +7,31 @@ from scipy.spatial.transform import Rotation
 from nav_calibration import load
 from nav_sensors import rigid
 from rtab_survey import RtabSurvey
+from lio_map import RESOLUTION, save_cloud
+from direction import estimate_rotation
+from grid import FREE, OCCUPIED, UNKNOWN, rotated_pixels, save_grid
+
+
+def export_grid(output, graph):
+    """Use the final optimized grid, leaving RTAB's session and database in graph axes."""
+    cells = graph.pixels()
+    # RTAB-Map's minimum square includes a large unknown margin. Preserve
+    # all observed cells and adjust the metric origin before rotating.
+    rows = np.flatnonzero((cells != -1).any(axis=1))
+    cols = np.flatnonzero((cells != -1).any(axis=0))
+    if not rows.size:
+        raise ValueError("Empty RTAB-Map grid")
+    cells = cells[rows[0]:rows[-1]+1, cols[0]:cols[-1]+1]
+    origin = (graph.origin + [cols[0], rows[0]]) * RESOLUTION
+    pixels = np.where(cells == 100, OCCUPIED, np.where(cells == 0, FREE, UNKNOWN)).astype(np.uint8)
+    grid = dict(pixels=pixels, width=pixels.shape[1], height=pixels.shape[0],
+                origin=origin, resolution=RESOLUTION)
+    degrees = estimate_rotation(grid)
+    rotation = Rotation.from_euler("z", degrees or 0., degrees=True).as_matrix()
+    if degrees:
+        pixels, origin = rotated_pixels(grid, rotation[:2, :2])
+    save_grid(output, pixels, RESOLUTION, origin)
+    return degrees, rotation
 
 
 def mounting():
@@ -84,6 +109,9 @@ class RegisteredSurvey:
             self.add(*self.buffered)
             self.buffered = None
         points = self.graph.finish(output, progress)
+        degrees, rotation = export_grid(output, self.graph)
+        self.alignment = dict(rotationDegrees=degrees, levelFromCameraInit=self.level.tolist(),
+                              grid="map.yaml", resolution=RESOLUTION)
         # Keep the original camera_init contract for the PCD and every trajectory stamp.
         # Interpolate the optimized planar correction between retained keyframes.
         keys = self.graph.stamps
@@ -103,10 +131,12 @@ class RegisteredSurvey:
         for axis in range(2):
             shift = poses[:,axis+2]-shifted[indices,axis]
             shifted[:,axis] += np.interp(t,t[indices],shift)
-        rotations = Rotation.from_matrix(self.level.T @ delta @ body).as_quat()
-        corrected = [[stamp,*pos,*q] for stamp,pos,q in zip(self.paired,shifted @ self.level,rotations)]
+        # Apply yaw in the level plane, then return both products to the
+        # tilted native convention used by the transfer and projection code.
+        aligned_to_native = self.level.T @ rotation
+        rotations = Rotation.from_matrix(aligned_to_native @ delta @ body).as_quat()
+        corrected = [[stamp,*pos,*q] for stamp,pos,q in zip(self.paired,shifted @ aligned_to_native.T,rotations)]
         (output/"fastlio-original.poses.json").write_text(json.dumps(rows))
-        from lio_map import save_cloud
         colors = None
         if self.graph.mem.camera:
             camera = self.graph.mem.camera
@@ -115,5 +145,5 @@ class RegisteredSurvey:
             (output/"camera-pairs.json").write_text(json.dumps(dict(
                 fields=["lio_ns", "camera_pts_ns", "residual_ns"], pairs=camera.matches)))
             colors = np.fromfile(self.graph.folder/"static.rgb", dtype="<u4")
-        save_cloud(output,points @ self.level, colors)
+        save_cloud(output,points @ aligned_to_native.T, colors)
         return corrected

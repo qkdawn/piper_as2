@@ -170,6 +170,7 @@ def replay(node, db, events, bag, survey=None, progress=None):
                     output=str(output), scans=sum(key==TOPICS[0] for _,key,_,_ in events))
         if survey:
             result.update(algorithm=survey.graph.algorithm,cleanup=survey.graph.cleanup)
+        result["alignment"] = survey.alignment
             if survey.graph.mem.camera:
                 camera = survey.graph.mem.camera
                 result["visual"] = dict(calibration=camera.doc, stats=survey.graph.mem.stats, clock=camera.clock)

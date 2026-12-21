@@ -4,11 +4,10 @@ import math
 from pathlib import Path
 
 import numpy as np
-from scipy.ndimage import affine_transform
 
 from data.library.file_digest import sha256
 from mapping.grid import grid_io
-from mapping.grid.grid import OCCUPIED, UNKNOWN, save_grid
+from mapping.grid.grid import rotated_pixels, save_grid
 from mapping.registration.local_map import cloud_file, verified_geometry
 
 
@@ -22,24 +21,8 @@ def _digest(path):
 
 
 def _rotate_grid(folder, grid, rotation):
-    # Array row zero is south. Rotate cell corners for bounds and centers for sampling.
-    w, h = grid["width"], grid["height"]
-    src = np.asarray(grid["pixels"], np.uint8).reshape(h, w)
-    corners = np.array([[0, 0], [w, 0], [0, h], [w, h]]) @ rotation.T
-    low = corners.min(axis=0)
-    width, height = np.ceil(corners.max(axis=0) - low).astype(int)
-    if width * height > 16 * 1024**2:
-        raise ValueError("旋转后地图超过当前栅格处理内存预算")
-    inverse = rotation.T
-    offset = inverse @ (low + .5) - .5
-    pixels = affine_transform(src, inverse[::-1, ::-1], offset[::-1], (height, width),
-                              order=0, mode="grid-constant", cval=UNKNOWN)
-    # Inverse sampling alone can skip a thin obstacle. Retain its projected center too.
-    rows, cols = np.nonzero(src == OCCUPIED)
-    hits = np.floor((np.column_stack((cols, rows)) + .5) @ rotation.T - low).astype(int)
-    pixels[hits[:, 1], hits[:, 0]] = OCCUPIED
+    pixels, origin = rotated_pixels(grid, rotation)
     resolution = grid["resolution"]
-    origin = rotation @ grid["origin"] + low * resolution
     yaml, image = grid_io.grid_sources(folder)
     save_grid(folder, pixels, resolution, origin)
     for path in (yaml, image):

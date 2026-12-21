@@ -30,6 +30,7 @@ def package_files(module):
         files = [ROOT/'onboard'/name for name in names]
         shared = ROOT/'ros2_ws/src/as2_localization/as2_localization'
         files.extend(shared/name for name in ('rtab_survey.py','memory.py','lio_map.py'))
+        files.extend(ROOT/'backend/mapping/grid'/name for name in ('direction.py', 'grid.py'))
         files.extend([ROOT/'onboard/mapping/fastlio/registered_survey.py',
                       ROOT/'onboard/mapping/fastlio/visual_survey.py',
                       ROOT/'onboard/mapping/fastlio/as2-front-720p.json',

@@ -549,7 +549,7 @@ class DeploymentTests(unittest.TestCase):
         self.assertIn('sha256sum -c', verify)
         for name in ('activate-slam.sh', 'as2-onboard.service', 'env.sh', 'slam.py', 'sensors.yaml', 'fastlio.yaml', 'replay.py', 'preview.py',
                      'registered_survey.py', 'visual_survey.py', 'as2-front-720p.json', 'camera_clock.cpp', 'camera_clock.py',
-                     'rtab_survey.py', 'memory.py', 'lio_map.py',
+                     'rtab_survey.py', 'memory.py', 'lio_map.py', 'grid.py', 'direction.py',
                      'memory_worker.cpp', 'static_cloud.py', 'CMakeLists.txt'):
             self.assertIn('  '+name+'\n', verify)
         self.assertIn('bash env.sh slam-check', verify)

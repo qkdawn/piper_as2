@@ -5,7 +5,7 @@ import numpy as np
 
 from mapping.registration.builder import GridBuilder, level
 from mapping.grid.grid import vote
-from mapping.registration.local_map import PCD, open_map, transform
+from mapping.registration.local_map import PCD, level_basis, open_map, transform
 
 
 def sidecar(folder, key, job):
@@ -37,11 +37,24 @@ def linked_cloud(folder, job):
 
 
 class FastLioBuilder(GridBuilder):
+    onboard_rotation = None
+
     def load(self, folder, key, job):
         from pypcd4 import PointCloud
         from scipy.spatial.transform import Rotation
 
         doc = sidecar(folder, key, job) or {}
+        alignment = doc.get("alignment") or {}
+        if not isinstance(alignment, dict):
+            raise ValueError("机载地图转正信息无效")
+        self.onboard_rotation = alignment.get("rotationDegrees")
+        if self.onboard_rotation is not None:
+            basis = np.asarray(alignment.get("levelFromCameraInit"), dtype=float)
+            if (type(self.onboard_rotation) not in (int, float) or not -45 <= self.onboard_rotation <= 45
+                    or basis.shape != (3, 3) or not np.isfinite(basis).all()
+                    or not np.allclose(basis.T @ basis, np.eye(3)) or np.linalg.det(basis) <= 0):
+                raise ValueError("机载地图转正坐标系无效")
+            self.onboard_basis = basis
         self.pipeline = " → ".join(str(doc[k]) for k in ("algorithm", "cleanup") if doc.get(k))
         rows = doc.get("poses")
         if (not isinstance(rows, list) or doc.get("odom") != len(rows)
@@ -71,6 +84,11 @@ class FastLioBuilder(GridBuilder):
             raise ValueError("缺少可靠的初始 IMU 重力方向")
         local = self.source[np.linalg.norm(self.source, axis=1) < 4.]
         self.frame = level(local, gravity)
+        if self.onboard_rotation is not None:
+            # Uploaded geometry already contains the yaw correction. Refine
+            # the floor normal without resetting X to the raw LiDAR axis.
+            normal = self.onboard_basis @ self.frame[2, :3]
+            self.frame[:3, :3] = level_basis(normal) @ self.onboard_basis
         self.xyz = transform(self.source, self.frame).astype("<f4")
         del self.source
         self.tree = cKDTree(self.xyz)

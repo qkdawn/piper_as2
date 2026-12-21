@@ -48,6 +48,14 @@ if version("dufomap") != "1.1.1":
     raise SystemExit("Expected dufomap 1.1.1")
 dufomap(.05, .05, 1, num_threads=1)'
     env -u LD_LIBRARY_PATH "$AS2_RTAB_WORKER" </dev/null || test "$?" = 2
+    (cd "$release" && python3 -B -c '
+import registered_survey as r
+import numpy as np
+pixels = np.full((32, 32), r.UNKNOWN, np.uint8)
+pixels[:, 16] = r.OCCUPIED
+grid = dict(width=32, height=32, pixels=pixels, origin=[0, 0], resolution=r.RESOLUTION)
+r.estimate_rotation(grid)
+r.rotated_pixels(grid, np.eye(2))')
     (cd "$release" && python3 -B -c 'import registered_survey as r; r.mounting()')
     if test -f config/visual-survey.json; then
         sync_mode=$(python3 -c '
