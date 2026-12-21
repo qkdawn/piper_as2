@@ -10,15 +10,14 @@ import yaml
 
 
 def profile(root):
-    # Keep SCAN's double-cylinder geometry and vertical inflation from planner.yaml.
+    # Inherit SCAN's geometry and speed limits from the upstream YAML files.
     result = {}
     for node, filename in [('scan_planner_node', 'planner'), ('closed_loop_controller', 'controllers')]:
         params = yaml.safe_load((root / (filename+'.yaml')).read_bytes())[node]['ros__parameters']
         if filename == 'planner':
-            params.update({'fsm.navi_mode': 3, 'manager.max_vel': .5, 'optimization.max_vel': .5,
-                           'grid_map.frame_id': 'odom'})
+            params.update({'fsm.navi_mode': 3, 'grid_map.frame_id': 'odom'})
         else:
-            params.update(max_vx=.5, max_vy=.25, finish_dist=.032)
+            params['finish_dist'] = .032
         result['/as2_scan/'+node] = {'ros__parameters': params}
     return result
 

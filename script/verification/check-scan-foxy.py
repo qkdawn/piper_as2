@@ -46,12 +46,8 @@ def run(root, scenario, as2, output):
             settings = yaml.safe_load((config/(file+'.yaml')).read_text())[name]
             if file == 'planner':
                 settings['ros__parameters']['fsm.navi_mode'] = 3
-            if as2:
-                cfg = settings['ros__parameters']
-                if file == 'planner':
-                    cfg.update({'optimization.max_vel': .5, 'manager.max_vel': .5})
-                else:
-                    cfg.update(max_vx=.5, max_vy=.25, finish_dist=.032)
+            elif as2:
+                settings['ros__parameters']['finish_dist'] = .032
             profile = Path(params.name)/(name+'.yaml')
             profile.write_text(yaml.safe_dump({ns+'/'+name:settings}))
             args = [str(binaries/name), '--ros-args', '--params-file', str(profile),
