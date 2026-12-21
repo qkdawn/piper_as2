@@ -96,7 +96,7 @@
 [aria-current=step] .stopNumber{background:#ffbe54;color:#553002}
 .visited .stopNumber{background:#d9f7ee;color:#07664f}
 #patrolList button{width:25px;padding:4px}
-#patrolList .remove-stop:enabled:hover,#patrolClear:enabled:hover{background:#fff1f2;color:#b72b39}
+#patrolList .remove-stop:enabled:hover,#patrolClear:enabled:hover{color:var(--danger);background:color-mix(in srgb,currentColor 12%,transparent)}
 #patrolList button:disabled{opacity:.3}
 .patrolEmpty{display:grid;place-items:center;height:68px;background:var(--surface);color:var(--muted);border-radius:6px}
 #patrolList svg{width:17px;height:17px;stroke:currentColor;fill:none;stroke-linejoin:round;stroke-linecap:round;stroke-width:1.7}
@@ -127,13 +127,13 @@
 .navigationPanel .stopNumber{background:#e9f1ff;color:var(--brand)}
 .navigationPanel #patrolList{max-height:clamp(216px,32vh,360px)}
 .navigationPanel #patrolList li{height:36px}
-.navigationPanel #patrolList input{appearance:textfield;font:inherit;font-size:13px;text-align:center;padding:5px 1px;border:1px solid var(--edge);border-radius:5px;background:#fafbfd;color:inherit}
+.navigationPanel #patrolList input{appearance:textfield;font:inherit;font-size:13px;text-align:center;padding:5px 1px;border:1px solid var(--edge);border-radius:5px;background:var(--field,#fafbfd);color:var(--ink)}
 .navigationPanel #patrolList input::-webkit-inner-spin-button{appearance:none}
-.navigationPanel #patrolList input:focus{background:white;outline:2px solid #4583ea}
+.navigationPanel #patrolList input:focus{outline:2px solid var(--accent,var(--brand));outline-offset:-2px}
 .patrolEditor .hint{text-align:center;padding:14px 4px;color:#65758b;background:#f6f8fb;border-radius:7px;font-size:12px}
 
 
-.navigationPanel .patrolEditor li:focus-within{background:#edf4ff}
+.navigationPanel .patrolEditor li:focus-within{background:var(--tint)}
 .navigationPanel .patrolEditor li:focus-within .stopNumber{background:var(--brand);color:white}
 .patrolEditor .columns{display:grid;grid-template-columns:repeat(3,1fr);padding:0 90px 3px 28px;color:#53657c;font-size:12px;text-align:center}
 .patrolEditor .columns.single{padding-right:32px}

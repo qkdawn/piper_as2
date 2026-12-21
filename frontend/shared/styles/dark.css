@@ -130,7 +130,7 @@ body.platform .picker .cards button{background:var(--panel);color:var(--ink);bor
 body.platform .picker .cards button:is(:focus-visible,:hover){background:#1c2532;border-color:var(--brand)}
 body.platform .picker .thumb{background:#101b2a}
 body.platform .live-navigation .map-bar :is(button,select):not(.viewTools *),
-body.platform .navigationPanel :is(.navField select,.navField input,.navField button,.navCommands button:not(.primary),.patrolNaming button:not(.navPrimary),.patrolNaming select,#patrolName,.inspection button,.diagnostics button,.patrolEditor input,#nameRoute,#patrolLoops){
+body.platform .navigationPanel :is(.navField select,.navField input,.navField button,.navCommands button:not(.primary),.patrolNaming button:not(.navPrimary),.patrolNaming select,#patrolName,.inspection button,.diagnostics button,#nameRoute,#patrolLoops){
   background:var(--field);color:var(--ink);border-color:var(--edge)
 }
 body.platform .navigationPanel :is(.diagnostics,.inspection,.patrolNaming) button:not(.navPrimary):enabled:hover{background:var(--edge);border-color:var(--muted)}
@@ -153,8 +153,7 @@ body.platform #taskDesk .captureTask #taskNote.warning{background:transparent;co
 body.platform #taskDesk .motionPad .keyboard-key:disabled{color:#97a6bb}
 body.platform #taskDesk .motionPad .keyboard-key:is(.pressed,:active:enabled){color:white;background:#387bf0}
 body.platform #taskDesk .motionPad .gripper:enabled{background:#42232b;color:#ff9da1;border-color:#73333e}
-body.platform .navigationPanel .patrolEditor :is(.hint,.add,.columns,li:focus-within),
-body.platform .navigationPanel #patrolList input{background:var(--field);color:var(--muted);border-color:var(--edge)}
+body.platform .navigationPanel .patrolEditor :is(.hint,.add,.columns){background:var(--field);color:var(--muted);border-color:var(--edge)}
 body.platform .workspace .storage.compact,body.platform .storage :is(.block,.empty,.notice,.hero,dialog){
   background:var(--panel);border-color:var(--edge);color:var(--ink)
 }

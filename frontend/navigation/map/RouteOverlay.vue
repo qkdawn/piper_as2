@@ -83,7 +83,7 @@ function heading(delta){
     <div class="legend" title="虚线表示访问顺序，实际行走路径由机载规划" v-if="segments.length"><i/>访问顺序</div>
     <div v-if="editable&&current" class="tools" :class="{above:current.y>layer?.clientHeight/2}">
       <strong>第 {{selected+1}} 站</strong>
-      <span>{{gesture?.invalid?'超出地图':current.yaw==null?'拖箭头定朝向':current.yaw+'°'}}</span>
+      <span :class="{invalid:gesture?.invalid}">{{gesture?.invalid?'超出地图':current.yaw==null?'拖箭头定朝向':current.yaw+'°'}}</span>
       <button v-if="current.yaw!=null" @click="emit('edit',selected,{yaw:null})">自由朝向</button>
       <template v-if="route.length>1">
         <button aria-label="提前访问" title="提前访问" :disabled="selected===0" @click="emit('swap',selected,selected-1)">前移</button>
@@ -116,12 +116,13 @@ function heading(delta){
 .tools,.legend{position:absolute;display:flex;align-items:center;gap:6px;border-radius:9px;font-size:12px;white-space:nowrap}
 .legend{bottom:32px;left:12px;background:#102238df;color:#f5deae;padding:6px 9px}
 .legend i{width:23px;border-top:2px dashed #ffda91}
-.tools{z-index:2;pointer-events:auto;width:max-content;max-width:calc(100% - 128px);flex-wrap:wrap;justify-content:center;bottom:42px;left:50%;transform:translateX(-50%);background:white;color:#142841;padding:6px 10px;box-shadow:0 4px 16px #03142650}
+.tools{z-index:2;pointer-events:auto;width:max-content;max-width:calc(100% - 128px);flex-wrap:wrap;justify-content:center;bottom:42px;left:50%;transform:translateX(-50%);background:var(--panel,#fff);color:var(--ink);border:1px solid var(--edge);padding:6px 8px 6px 12px;box-shadow:0 4px 16px #03142650}
 .tools.above{top:60px;bottom:auto}
 .tools strong{font-size:13px;font-weight:600}
-.tools span{color:#51617a}
-.tools button{border:0;background:#edf4ff;color:#225bc5;padding:5px 8px;border-radius:5px;font:inherit}
+.tools span{color:var(--muted);margin-right:4px}
+.tools .invalid{color:var(--danger)}
+.tools button{border:0;background:var(--tint);color:var(--accent,var(--brand));padding:5px 8px;border-radius:5px;font:inherit}
 .tools button:disabled{opacity:.45}
-.tools button:enabled:hover{filter:brightness(.94)}
-.tools .remove{color:#b83239;background:#fff1f1}
+.tools .remove{color:var(--danger);background:color-mix(in srgb,currentColor 11%,transparent)}
+.tools button:enabled:hover{background:color-mix(in srgb,currentColor 20%,transparent)}
 </style>

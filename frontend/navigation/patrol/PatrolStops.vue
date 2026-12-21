@@ -78,10 +78,12 @@ watch(()=>props.points.length,(count,prev)=>{
 </template>
 
 <style scoped>
-#patrolList .station{display:flex;align-items:center;gap:6px;flex:1;min-width:0;justify-content:space-between;color:#243854;font:inherit}
+#patrolList .station{display:flex;align-items:center;gap:6px;flex:1;min-width:0;justify-content:space-between;color:var(--ink);font:inherit}
 .station b{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-weight:500}
-.station span{white-space:nowrap;font-size:12px;color:#60728a}
-#patrolList li.chosen{background:#e9f2ff}
-#patrolList li.chosen .stopNumber{background:var(--brand);color:white}
-.patrolTools button[aria-pressed]{color:var(--brand)}
+.station span{white-space:nowrap;font-size:12px;color:var(--muted)}
+#patrolList li.chosen{background:var(--tint)}
+#patrolList li.chosen .stopNumber{background:var(--accent,var(--brand));color:var(--panel,#fff)}
+.patrolTools button[aria-pressed]{color:var(--accent,var(--brand))}
+.patrolTools button[aria-pressed]:hover,#patrolList :is(.move-up,.move-down):enabled:hover{background:var(--tint);color:var(--accent,var(--brand))}
+#patrolList .station:focus-visible{outline-offset:-2px}
 </style>
