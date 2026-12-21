@@ -55,7 +55,12 @@ body.platform .rail nav a[aria-current]{background:#1d304e;color:#8abbff}
 #driver .drive-side .action-group .keyboard-key:enabled:hover{background:#293f5c;color:white}
 #driver .motionPad .speedInputs input,#driver .motionPad .speedActions button{background:#10151c;color:var(--ink)}
 #driver .motionPad .motionRates [role=alert]{color:#ff9292}
-#driver :is(#sdk-dialog,#device-dialog){--ink:#152840;--edge:#dce6f2;--muted:#52657c;color:var(--ink)}
+#driver #sdk-dialog{background:var(--panel);color:var(--ink);border-color:var(--edge)}
+#driver #sdk-method{color:var(--muted)}
+#driver #sdk-fields :is(input:not([type=checkbox]),select),#driver #sdk-cancel{background:var(--field);color:var(--ink);border-color:var(--edge)}
+#driver #sdk-error{color:var(--danger)}
+#driver #sdk-dialog #sdk-lock{background:#392328;border-color:#713940;color:var(--danger)}
+#driver #sdk-dialog #sdk-lock:hover{background:#502b30}
 #driver #telemetry :is(th,td,dt,dd){color:var(--ink);background:#171b22;border-color:var(--edge)}
 
 /* Workspace chrome and shared controls */
@@ -89,7 +94,9 @@ body.platform :is(.ws-action.primary,.dcPrimary:not(.destructive)){background:#2
 body.platform #lockMotion:disabled,body.platform #simStop:disabled{color:#94a1b5;background:var(--field);border-color:var(--edge)}
 body.platform #device-link.online{background:#12332d;border-color:#235248;color:#69debd}
 body.platform #device-link .link-detail{color:inherit}
-body.platform :is(#device-dialog,#sdk-dialog){color-scheme:light;--ink:#152840;--muted:#52657c;--edge:#dce6f2;color:var(--ink)}
+#device-dialog>.ws-heading{background:var(--panel)}
+#device-dialog .ws-action:not(.primary):enabled:hover,#driver #sdk-cancel:enabled:hover{background:var(--edge)}
+#device-dialog #disconnect:enabled:hover{background:#392328;border-color:#713940}
 body.platform .overview-grid :is(#twin,.model-card){background:radial-gradient(ellipse,#29384a,#121924)}
 body.platform #recentList a>span{background:#1d3540;color:#73d4de}
 body.platform :is(#twin button,#robot #mode,#jointCount:not(:empty)){color:var(--ink);background-color:var(--field);border-color:var(--edge)}

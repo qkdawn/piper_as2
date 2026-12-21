@@ -59,10 +59,10 @@ async function operate(action) {
           </label>
           <template v-else-if="panel.cloud?.configured&&!panel.temporary">
             <p>已配置 · {{panel.cloud.region==='cn'?'中国大陆':'国际'}} · {{panel.cloud.email}}</p>
-            <button type="button" :disabled="busy" @click="panel.temporary=true">临时使用其他账号</button>
+            <button class="ws-action" type="button" :disabled="busy" @click="panel.temporary=true">临时使用其他账号</button>
           </template>
           <template v-else-if="panel.pending !== 'connect'">
-            <button v-if="panel.cloud?.configured" type="button" :disabled="busy" @click="form.password='';panel.temporary=false">使用本机配置</button>
+            <button class="ws-action" v-if="panel.cloud?.configured" type="button" :disabled="busy" @click="form.password='';panel.temporary=false">使用本机配置</button>
             <label>宇树账号区域<select v-model="form.region" :disabled="busy" id="cloud-region">
               <option value="cn">中国大陆</option><option value="global">国际</option>
             </select></label>
@@ -79,8 +79,8 @@ async function operate(action) {
           </details>
         </template>
         <div class="device-actions">
-          <button v-if="!remote" id="check" @click="operate('check')" type="button" :hidden="connected" :disabled="busy||!(form.mode==='AP'?form.ap:form.target).trim()">{{ panel.pending === 'check' ? '检测中…' : '检测地址' }}</button>
-          <button v-else-if="panel.pending" type="button" @click="device.cancelRemote">取消</button>
+          <button class="ws-action" v-if="!remote" id="check" @click="operate('check')" type="button" :hidden="connected" :disabled="busy||!(form.mode==='AP'?form.ap:form.target).trim()">{{ panel.pending === 'check' ? '检测中…' : '检测地址' }}</button>
+          <button class="ws-action" v-else-if="panel.pending" type="button" @click="device.cancelRemote">取消</button>
           <button class="ws-action primary" id="connect" :hidden="connected" :disabled="panel.devices ? !form.serial : busy">
             {{ panel.pending === 'connect' ? '连接中…' : panel.pending === 'login' ? '登录中…' : remote && !panel.devices ? (panel.cloud?.configured&&!panel.temporary?'连接设备':'登录并获取设备') : '连接 AS2' }}
           </button>
@@ -110,20 +110,20 @@ async function operate(action) {
 #device-link.online #link-state::before{content:"";display:block;width:7px;height:7px;border-radius:50%;background:#12956c}
 #device-link .link-detail{color:#43675f;max-width:230px;overflow:hidden;text-overflow:ellipsis}
 @media(max-width:1250px){#device-link .link-detail{display:none}}
-#device-dialog{width:410px;box-sizing:border-box;background:white;font-size:14px}
+#device-dialog{width:410px;box-sizing:border-box;font-size:14px}
 #device-dialog #live-form:not([hidden]),#device-dialog .connected-device{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;margin:0;padding:0;border:0}
 #device-dialog #live-form[hidden]{display:none}
 #device-dialog #live-form>*{grid-column:1;grid-row:auto;min-width:0;justify-self:stretch}
-#device-dialog #live-form label{display:grid;gap:6px;font-size:13px;color:#304761}
-#device-dialog :is(input,select){width:100%;height:36px;box-sizing:border-box;border:1px solid #ccd8e7;border-radius:7px;background:white;color:#122945;font:inherit;padding:0 10px}
+#device-dialog #live-form label{display:grid;gap:6px;font-size:13px;color:var(--ink)}
+#device-dialog :is(input,select){width:100%;height:36px;box-sizing:border-box;border:1px solid var(--edge);border-radius:7px;background:var(--field,#fff);color:var(--ink);font:inherit;padding:0 10px}
 #device-dialog details{padding:0;margin:0}
-#device-dialog summary{cursor:pointer;color:#526882;font-size:13px}
+#device-dialog summary{cursor:pointer;color:var(--muted);font-size:13px}
 #device-dialog details label{margin-top:8px}
 #device-dialog .device-actions{display:flex;gap:8px}
-#device-dialog :is(.connected-device,.device-actions) button{flex:1;padding:0 8px;min-height:36px;border-radius:7px;font:inherit;cursor:pointer;background:white;color:#28486a;border:1px solid #d2dfed}
+#device-dialog :is(.connected-device,.device-actions) button{flex:1;padding:0 8px;min-height:36px;font:inherit}
 #device-dialog #link-modes button{flex:1;min-width:0;line-height:1.4}
-#device-dialog button#connect{color:white;background:var(--brand);border-color:transparent}
 #device-dialog button#disconnect{color:var(--danger)}
+#device-dialog .ws-action[hidden]{display:none}
 #device-dialog button:disabled{opacity:.55;cursor:default}
 #device-dialog p{margin:12px 0 0;line-height:1.5;overflow-wrap:anywhere}
 </style>
