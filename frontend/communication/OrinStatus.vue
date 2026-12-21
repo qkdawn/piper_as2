@@ -17,16 +17,13 @@ const {report,error,busy,history,view,selected}=storeToRefs(orin)
 const {query}=orin
 const modules=computed(()=>report.value?.modules||[])
 const labels=computed(()=>Object.fromEntries(modules.value.map(m=>[m.id,m.label])))
-const release=computed(()=>report.value?.release)
-const task=computed(()=>report.value?.task?.token?report.value.task:null)
-const latestDetails=computed(()=>!!task.value&&task.value.token===release.value?.token)
-const historical=computed(()=>!!task.value&&!latestDetails.value&&
-  history.value?.items.some(item=>item.token===task.value.token))
+const task=computed(()=>report.value?.task)
 const unavailable=computed(()=>busy.value||!report.value?.reachable)
 const currentId=ref('')
 const current=computed(()=>modules.value.find(m=>m.id===currentId.value))
 const historyPanel=ref(null)
-const showTask=ref(false)
+const expanded=ref('')
+const isExpanded=item=>!!expanded.value&&expanded.value===item.token&&task.value?.token===item.token
 watch(historyPanel,panel=>panel?.scrollIntoView({block:'start'}),{flush:'post'})
 watch(()=>[report.value?.target,report.value?.profile,report.value?.host],(next,prev)=>{
   if(next.some((v,i)=>v!==prev[i]))currentId.value=''
@@ -38,24 +35,21 @@ function showService(id,mode){
   currentId.value=id
   if(mode)query(mode,id)
 }
-function showHistory(){
+function showHistory(toggle=true){
   const panel=historyPanel.value
   if(!panel)return query('history')
-  panel.open=!panel.open
+  panel.open=!toggle||!panel.open
   if(panel.open)panel.scrollIntoView({block:'start'})
 }
 function details(token){
-  if(task.value?.token===token)showTask.value=!showTask.value
-  else{
-    showTask.value=true
-    query('task',token)
-  }
+  expanded.value=expanded.value===token&&task.value?.token===token?'':token
+  if(expanded.value&&task.value?.token!==token)query('task',token)
 }
 </script>
 
 <template>
   <Teleport to="#pageActions" defer>
-    <button class="orin-action" :disabled="unavailable" @click="showHistory"><SvgIcon name="replay"/>部署历史</button>
+    <button class="orin-action" :disabled="unavailable" @click="showHistory()"><SvgIcon name="replay"/>部署历史</button>
     <button class="orin-action" :disabled="busy" @click="query()"><SvgIcon name="loop"/>刷新</button>
   </Teleport>
   <div class="orin-page">
@@ -81,36 +75,25 @@ function details(token){
       <p v-if="error||report?.error" role="alert">{{error||report.error}}</p>
       <OrinResources :metrics="report?.metrics" :resources="report?.resources"/>
 
-      <div class="releases">
-        <h2>最近部署</h2>
-        <ReleaseRecord v-if="release?.action" :record="latestDetails&&showTask?task:release" :labels="labels" :detailed="latestDetails&&showTask">
-          <button v-if="release.token" class="more" :disabled="unavailable" @click="details(release.token)">
-            {{latestDetails&&showTask?'收起详情':'查看详情'}}<SvgIcon name="next" :size="14"/>
+      <details v-if="history" ref="historyPanel" open>
+        <summary>部署历史 · {{date(history.at)}}</summary>
+        <small v-if="!history.items.length">未获取到历史记录</small>
+        <ReleaseRecord v-for="item in history.items" :key="item.token" class="entry" :labels="labels" historical
+          :record="isExpanded(item)?task:item" :detailed="isExpanded(item)">
+          <button v-if="item.token" class="more" :disabled="unavailable" @click="details(item.token)">
+            {{isExpanded(item)?'收起详情':'查看详情'}}<SvgIcon name="next" :size="14"/>
           </button>
         </ReleaseRecord>
-        <span v-else class="muted">{{busy?'正在读取…':'未获取到发布记录'}}</span>
-        <ReleaseRecord v-if="task&&!latestDetails&&!historical&&showTask" class="entry" :record="task" :labels="labels" detailed/>
-        <details v-if="history" ref="historyPanel" open>
-          <summary>部署历史 · {{date(history.at)}}</summary>
-          <small v-if="!history.items.length">未获取到历史记录</small>
-          <ReleaseRecord v-for="item in history.items" :key="item.token" class="entry" :labels="labels" historical
-            :record="historical&&task.token===item.token&&showTask?task:item" :detailed="historical&&task.token===item.token&&showTask">
-            <button v-if="item.token!==release?.token" class="more" :disabled="unavailable" @click="details(item.token)">
-              {{historical&&task.token===item.token&&showTask?'收起详情':'查看详情'}}<SvgIcon name="next" :size="14"/>
-            </button>
-            <small v-else>最近部署</small>
-          </ReleaseRecord>
-          <div v-if="history.offset||history.more" class="pages">
-            <button class="ws-action" :disabled="busy||!history.offset" @click="query('history','',Math.max(0,history.offset-20))">上一页</button>
-            <button class="ws-action" :disabled="busy||!history.more" @click="query('history','',history.offset+history.items.length)">下一页</button>
-          </div>
-        </details>
-      </div>
+        <div v-if="history.offset||history.more" class="pages">
+          <button class="ws-action" :disabled="busy||!history.offset" @click="query('history','',Math.max(0,history.offset-20))">上一页</button>
+          <button class="ws-action" :disabled="busy||!history.more" @click="query('history','',history.offset+history.items.length)">下一页</button>
+        </div>
+      </details>
       <OrinServices :modules="modules" :current="currentId" :busy="busy" :unavailable="unavailable" @select="showService"/>
       <OnboardInspection v-if="device.connected&&device.form.mode!=='STA-T'" :maps="[]" locked/>
     </div>
     <OrinDetail v-if="current" :key="current.id" :service="current" :mode="selected===current.id?view:''"
-      :busy="busy" :unavailable="unavailable" @close="currentId=''" @read="query($event,current.id)"/>
+      :busy="busy" :unavailable="unavailable" @close="currentId=''" @history="showHistory(false)" @read="query($event,current.id)"/>
   </div>
 </template>
 
@@ -134,13 +117,11 @@ function details(token){
 .state.online::before,.orin-page :deep(.service-state.active::before){background:var(--positive)}
 .state.failed::before,.orin-page :deep(.service-state.failed::before){background:var(--danger)}
 .orin-page :deep(.service-state.failed),[role=alert]{color:var(--danger)}
-[role=status],.target,small,.muted{color:var(--muted);font-size:12px}
+[role=status],.target,small{color:var(--muted);font-size:12px}
 [role=status],.more{margin-left:auto}
 .more{color:var(--link)}
 .target{margin-top:3px}
-.releases{border-block:1px solid var(--edge);margin-block:18px;padding-block:16px}
 .orin-page :deep(h2){font-size:17px;font-weight:600}
-.releases h2{margin-bottom:10px}
 details{margin-top:12px;padding:0}
 summary{font-weight:600;cursor:pointer}
 .entry{border-top:1px solid var(--edge);padding:10px 0}

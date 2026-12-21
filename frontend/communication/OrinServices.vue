@@ -1,7 +1,7 @@
 <script setup>
 import {computed,nextTick,ref,watch} from 'vue'
 import {SvgIcon} from '../app/workspace'
-import {serviceState} from './orin'
+import {hasDifferences,serviceState} from './orin'
 
 const props=defineProps({modules:Array,current:String,busy:Boolean,unavailable:Boolean})
 const emit=defineEmits(['select'])
@@ -9,7 +9,7 @@ const icons={nav:'trail',slam:'map',cbf:'cam',install:'layers',ssh:'wifi',storag
 const filter=ref('all'), differences=ref(false)
 const table=ref(null)
 const rows=computed(()=>props.modules.filter(m=>{
-  if(differences.value&&(!m.versioned||(m.match!==false&&m.active_match!==false)))return false
+  if(differences.value&&!hasDifferences(m))return false
   if(filter.value==='active')return m.unit&&m.state==='active'
   if(filter.value==='other')return m.unit&&m.state!=='active'
   if(filter.value==='script')return !m.unit
@@ -55,19 +55,19 @@ function shortVersion(value){
           <td><span class="service-state" :class="m.unit&&m.state">{{serviceState(m)}}</span></td>
           <template v-if="m.versioned">
             <td :class="{warning:m.active_match===false||(!m.running&&m.unit&&m.state==='active')}" :title="m.running||''">
-              <span v-if="m.active_match===true">与机载一致</span>
-              <span v-else-if="!m.running">{{m.unit?'待确认':'—'}}</span>
-              <code v-else>{{shortVersion(m.running)}}</code>
+              <span v-if="m.unit&&m.active_match===true" class="same" role="img" aria-label="运行与机载一致"><SvgIcon name="checked" :size="15"/></span>
+              <code v-else-if="m.unit&&m.running">{{shortVersion(m.running)}}</code>
+              <span v-else>{{m.unit?'待确认':'—'}}</span>
             </td>
             <td :title="m.installed||''"><code>{{shortVersion(m.installed)}}</code></td>
             <td :title="m.local||''" :class="{changed:m.match===false}">
-              <span v-if="m.match===true">与机载一致</span>
+              <span v-if="m.match===true" class="same" role="img" aria-label="本地与机载一致"><SvgIcon name="checked" :size="15"/></span>
               <code v-else>{{shortVersion(m.local)}}</code>
             </td>
           </template>
           <td v-else colspan="3" class="muted">仅服务状态与日志</td>
           <td>
-            <button class="action" :disabled="unavailable" :aria-label="m.label+(m.versioned?'差异':'日志')"
+            <button v-if="!m.versioned||hasDifferences(m)" class="action" :disabled="unavailable" :aria-label="m.label+(m.versioned?'差异':'日志')"
               @click.stop="emit('select',m.id,m.versioned?'diff':'logs')">
               {{m.versioned?'差异':'日志'}}<SvgIcon name="next" :size="14"/>
             </button>
@@ -81,7 +81,7 @@ function shortVersion(value){
 
 <style scoped>
 .tools,.tools button,.name,.action{display:flex;align-items:center;gap:8px}
-.tools{flex-wrap:wrap;gap:10px 16px;margin-bottom:9px}
+.tools{flex-wrap:wrap;gap:10px 16px;margin:18px 0 9px;padding-top:16px;border-top:1px solid var(--edge)}
 .tools select{margin-left:auto}
 button{padding:0;border:0;background:none;color:inherit;min-height:32px}
 button:hover:enabled{color:var(--link)}
@@ -100,6 +100,7 @@ tbody tr.selected{background:var(--tint)}
 .name{font-weight:550;gap:7px}
 .action,.changed{color:var(--link)}
 .action{gap:4px}
+.same{display:inline-flex;color:var(--positive);vertical-align:middle}
 .warning{color:var(--amber)}
 .muted,p{color:var(--muted)}
 p{text-align:center;padding:20px}

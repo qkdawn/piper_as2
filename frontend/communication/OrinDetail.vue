@@ -2,13 +2,13 @@
 import {computed,ref,watch,nextTick} from 'vue'
 import {useClipboard} from '@vueuse/core'
 import {SvgIcon} from '../app/workspace'
-import {serviceState} from './orin'
+import {hasDifferences,serviceState} from './orin'
 
 const props=defineProps({service:Object,mode:String,busy:Boolean,unavailable:Boolean})
-defineEmits(['close','read'])
-const versions=[
+defineEmits(['close','read','history'])
+const versions=computed(()=>[
   ['running','运行版本'],['installed','机载版本'],['local','本地版本'],['previous','上一版本']
-]
+].filter(([key])=>key!=='running'||props.service.unit))
 const process=computed(()=>props.service.evidence?.match(/^PID (\d+) · (.+)$/))
 const {copy,copied}=useClipboard({legacy:true})
 const copying=ref(''),copyError=ref(false)
@@ -41,12 +41,12 @@ watch(()=>props.busy,async busy=>{
           <dd>
             <div>
               <code v-if="service[key]">{{service[key]}}</code>
-              <span v-else :class="{pending:key==='running'&&service.unit}">{{key==='running'&&!service.unit?'—':'待确认'}}</span>
-              <small v-if="key==='running'&&service.running" :class="{pending:service.active_match===false}">
-                {{service.active_match==null?'与机载版本未核对':service.active_match?'与机载一致':'与机载不同'}}
+              <span v-else :class="{pending:key==='running'&&service.unit}">待确认</span>
+              <small v-if="key==='running'&&service.running&&service.active_match!==true" :class="{pending:service.active_match===false}">
+                {{service.active_match==null?'与机载版本未核对':'与机载不同'}}
               </small>
-              <small v-if="key==='local'&&service.local" :class="{changed:service.match===false}">
-                {{service.match==null?'与机载版本未核对':service.match?'与机载一致':'与机载不同'}}
+              <small v-if="key==='local'&&service.local&&service.match!==true" :class="{changed:service.match===false}">
+                {{service.match==null?'与机载版本未核对':'与机载不同'}}
               </small>
             </div>
             <button v-if="service[key]" class="ws-tool" :aria-label="'复制'+label" :title="'复制'+label" @click="copyVersion(key)">
@@ -72,11 +72,14 @@ watch(()=>props.busy,async busy=>{
     </template>
     <div v-if="service.error" class="issue" role="alert"><SvgIcon name="warning" :size="17"/>{{service.error}}</div>
     <div class="queries">
-      <button v-if="service.versioned" :disabled="unavailable" :aria-expanded="mode==='diff'" @click="$emit('read','diff')">
+      <button v-if="hasDifferences(service)" :disabled="unavailable" :aria-expanded="mode==='diff'" @click="$emit('read','diff')">
         <SvgIcon name="list"/>查看版本差异<SvgIcon name="next"/>
       </button>
       <button :disabled="unavailable" :aria-expanded="mode==='logs'" @click="$emit('read','logs')">
         <SvgIcon name="tasks"/>{{service.unit?'查看运行日志':'查看发布日志'}}<SvgIcon name="next"/>
+      </button>
+      <button v-if="service.versioned" :disabled="unavailable" @click="$emit('history')">
+        <SvgIcon name="replay"/>查看全部部署历史<SvgIcon name="next"/>
       </button>
     </div>
     <div v-if="mode==='diff'||mode==='logs'" ref="result" class="result" role="status">

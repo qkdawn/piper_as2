@@ -30,7 +30,7 @@ const matches = value => value===true?'一致':value===false?'不同':'未确认
     <template v-if="detailed">
       <p>任务 {{record.token}} · 开始 {{date(record.started)}}</p>
       <p>原版本 {{record.before||'未知'}} · 目标 {{record.release||'未知'}} · 完成后 {{record.after||'未知'}}（与目标{{matches(record.installed_match)}}）</p>
-      <p>当时进程 {{record.running||'未确认'}}（与安装版本{{matches(record.active_match)}}） · 服务 {{record.state||'未知'}} {{record.evidence}}</p>
+      <p v-if="record.module!=='install'">当时进程 {{record.running||'未确认'}}（与安装版本{{matches(record.active_match)}}） · 服务 {{record.state||'未知'}} {{record.evidence}}</p>
       <details v-if="record.events?.length">
         <summary>阶段记录</summary>
         <div v-for="event in record.events" :key="event.at">{{date(event.at)}} · {{phases[event.phase]||event.phase}} · {{results[event.result]||event.result}}</div>
