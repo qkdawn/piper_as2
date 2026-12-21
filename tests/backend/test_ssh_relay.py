@@ -1,15 +1,14 @@
-"""Two proxies on one browser-owned channel. No robot or real SSH daemon."""
+"""Two proxies on one independent SDK channel. No robot or real SSH daemon."""
 import json
 import os
 from pathlib import Path
-import time
+from queue import Queue
 from unittest.mock import patch
 
-from tests.fixtures.as2_fixture import LoopbackCase, webrtc_imports
+from tests.fixtures.as2_fixture import FakeAS2, LoopbackCase, webrtc_imports
 
 with webrtc_imports():
-    from app.dashboard.dashboard import make_server
-    from communication.webrtc.browser_driver import BrowserConnection
+    from script.communication.ssh_peer import PeerServer, route
     from communication.webrtc.topics import USLAM_REPORT, USLAM_COMMAND
     from onboard.deployment.common.ssh_service import SSHMultiplexer
     from script.communication.ssh_proxy import connect
@@ -18,11 +17,14 @@ with webrtc_imports():
 
 class SharedSSH(LoopbackCase):
     def test_crossed_replies_and_independent_close(self):
-        self.serve(make_server(0))
-        conn = self.app.session.conn = BrowserConnection("192.168.1.96")
         cipher = wire.AESGCM(os.urandom(32))
         self.enterContext(patch.object(wire, "load_key", return_value=cipher))
         service = SSHMultiplexer(Path("."), cipher)
+        requests = Queue()
+        server = PeerServer(0, [route])
+        conn = server.conn = FakeAS2(threaded=False)
+        conn.publish = lambda topic, data: requests.put((topic, data))
+        self.serve(server)
 
         def client():
             ws = self.enterContext(connect(self.app.server_port))
@@ -35,15 +37,11 @@ class SharedSSH(LoopbackCase):
             return ticket
 
         def exchange(count):
-            commands = []
-            deadline = time.monotonic() + 2
-            while len(commands) < count and time.monotonic() < deadline:
-                commands.extend(f["data"] for f in conn.exchange([]) if f.get("topic") == USLAM_COMMAND)
-                time.sleep(.005)
-            self.assertEqual(len(commands), count)
-            replies = [dict(topic=USLAM_REPORT, type="msg", data={"data": reply})
-                       for text in reversed(commands) for reply in service.respond(text)]
-            conn.exchange(replies)
+            commands = [requests.get(timeout=2) for _ in range(count)]
+            for topic, text in reversed(commands):
+                self.assertEqual(topic, USLAM_COMMAND)
+                for reply in service.respond(text):
+                    conn.callbacks[USLAM_REPORT]({"data": {"data": reply}})
 
         def result(ws, ticket):
             packet = wire.unseal(cipher, wire.SSH_REPLY, ws.recv(timeout=2))

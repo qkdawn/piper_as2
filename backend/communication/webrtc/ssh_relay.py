@@ -58,36 +58,16 @@ class Relay:
 
 
 async def handle(ws):
-    server = ws.app.state.server
-    await ws.accept()
+    relay = ws.app.state.server.relay
+    relay.users += 1
     try:
-        session = server.session
-        conn = session.conn
-        if conn is None:
-            diagnostics = getattr(server, "diagnostics", None)
-            busy = (getattr(session, "socket_owner", None) is not None
-                    or getattr(diagnostics, "socket_owner", None) is not None
-                    or getattr(diagnostics, "conn", None) is not None)
-            await ws.send_text("busy" if busy else "offline")
-            return
-        if not conn.is_connected or getattr(conn, "link_mode", "STA-L") not in ("STA-L", "AP"):
-            await ws.send_text("busy")
-            return
-        relay = getattr(conn, "_ssh_relay", None)
-        if relay is None:
-            relay = conn._ssh_relay = Relay(conn)
-        relay.users += 1
-        try:
-            await relay.stream(ws)
-        finally:
-            relay.users -= 1
-            if not relay.users:
-                conn._ssh_relay = None
-                relay.unsubscribe()
+        await ws.accept()
+        await relay.stream(ws)
     except (WebSocketDisconnect, OSError):
         pass
     finally:
-        with suppress(RuntimeError, OSError):
+        relay.users -= 1
+        with suppress(RuntimeError, OSError, WebSocketDisconnect):
             await ws.close()
 
 

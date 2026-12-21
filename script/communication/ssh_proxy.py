@@ -76,21 +76,8 @@ def connect(port):
 
 @contextmanager
 def shared_peer():
-    from runtime.config.runtime_config import DASHBOARD_PORT
     from communication.webrtc.ssh_relay import PORT
 
-    try:
-        dashboard = connect(DASHBOARD_PORT)
-    except ConnectionRefusedError:
-        pass
-    else:
-        with dashboard:
-            state = dashboard.recv(timeout=5)
-            if state == "ready":
-                yield SocketPeer(dashboard)
-                return
-            if state != "offline":
-                raise SystemExit("Dashboard is busy or connected through the cloud")
     try:
         peer = connect(PORT)
     except ConnectionRefusedError:

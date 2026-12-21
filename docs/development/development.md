@@ -69,9 +69,9 @@ $py = ".\.venv-webrtc\Scripts\python.exe"
 
 首次通过有线 SSH 执行 `& $py script/deployment/deploy-as2.py install-ssh`，安装独立的 `as2-ssh.service`。传输配对密钥在电脑的 `~/.config/as2/ssh.key` 和 Orin 的 `~/as2_platform/config/ssh.key`，与 SSH 登录私钥分离。服务仅连接 Orin 的 `127.0.0.1:22`。OpenSSH 仍核对 `as2-edu` 的主机密钥，使用原有用户身份和 sudo 权限。
 
-同时使用工作台和终端时，先在工作台通过局域网或热点连接 AS2，再开多个 `ssh as2-wifi`、`scp` 或 `sftp`。工作台后端用现有 WebRTC 会话转发已配对的 SSH 帧。每个终端独立登录，关闭其中一个不会断开其他终端。关闭或刷新持有连接的页面会断开这些会话。云端连接不提供 SSH。自定义工作台端口时，终端的 `AS2_DASHBOARD_PORT` 需与工作台一致。
+工作台和无线 SSH 可以任意顺序连接。工作台使用浏览器原生 WebRTC。首个 `ssh as2-wifi`、`scp` 或 `sftp` 客户端启动独立的 SDK 连接，其他终端通过本机回环端口 8771 共享它。每个终端独立登录。最后一个终端退出后，临时进程自动释放 SDK 连接。刷新或关闭工作台不会关闭 SSH，退出 SSH 也不会关闭工作台。
 
-未连接工作台时，第一个终端会启动临时进程，后续终端通过本机回环端口 8771 共享同一条 WebRTC 连接，最后一个客户端退出后自动释放。已有会话不会自动迁移到浏览器。若从独立终端切换到工作台，先结束独立会话，再从工作台连接。更新旧版单连接服务时重新执行一次 `install-ssh` 并重启工作台后端。
+SSH 侧读取项目 `.env` 的 `UNITREE_ROBOT_IP` 和 `UNITREE_AES_KEY`，不跟随工作台的设备选择。操作前确认两端指向同一台机器人。多个 WebRTC 客户端不会自动协调指令，运动控制仍由工作台管理。
 
 交互登录用 `.\script\communication\as2-ssh.ps1 -Wireless`，单条命令可追加 `-Command 'hostname'`。需要 SSH、SCP 或 SFTP 别名时，在本机 SSH 配置中为 `as2-wifi` 复用 `as2-edu` 的 HostName、User、IdentityFile 和 UserKnownHostsFile，去掉 BindAddress，保留严格主机校验，添加以下配置并按实际仓库路径调整。
 

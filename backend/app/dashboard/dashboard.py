@@ -146,7 +146,6 @@ class Dashboard(Console):
 
 def make_server(port, ip="", source="", *, sensor_port=SENSOR_PORT, sensor_args=None):
     from app.diagnostics.webrtc_server import connection_routes
-    from communication.webrtc.ssh_relay import route as ssh_route
 
     pages = ("/", "/simulation", "/lab", PAGE, "/real", "/storage", "/diagnostics", POINTCLOUD_PAGE)
     routes = [
@@ -165,7 +164,6 @@ def make_server(port, ip="", source="", *, sensor_port=SENSOR_PORT, sensor_args=
             r.app.state.server, parse_qs(r.url.query, keep_blank_values=True), body_snapshots))),
         Route("/api/simulation", lambda r: result(r.app.state.server.simulation.request("state"))),
         *connection_routes(),
-        ssh_route,
         Route(SENSORS + "/", workspace),
     ]
     return Dashboard(port, routes, files=SENSOR_FILES, headers=PAGE_HEADERS | CONNECTION_HEADERS, ip=ip, source=source,
