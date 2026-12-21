@@ -206,7 +206,7 @@ useEventListener(document, 'click', event => {
       </nav>
       <div class="headSpace"></div>
       <TaskStatus/>
-      <DeviceLink v-if="page==='overview'||page==='orin'||liveNavigation"/>
+      <DeviceLink v-if="page==='overview'||liveNavigation"/>
       <div v-if="simulator" id="simActions"></div>
       <div v-if="page==='physics'" id="physicsActions"></div>
       <div v-if="route.name==='data'||page==='orin'" id="pageActions"></div>

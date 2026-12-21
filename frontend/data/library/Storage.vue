@@ -1,6 +1,6 @@
 <script setup>
 import {computed, defineAsyncComponent, h, ref, watch} from 'vue'
-import DeviceLink from '../../communication/DeviceLink.vue'
+import OrinOffline from '../../communication/OrinOffline.vue'
 import {useDevice} from '../../communication/device.js'
 import {sensorRequest} from '../../app/workspace.js'
 const ResourcePreview=defineAsyncComponent(()=>import('./ResourcePreview.vue'))
@@ -27,6 +27,7 @@ const emit=defineEmits(['show','refresh'])
 const source=computed(()=>props.onboard?'orin':'local')
 const confirmDialog=ref(), deleting=ref([]), downloads=ref()
 const data=ref(null), loading=ref(false), error=ref(''), updated=ref('')
+const offline=computed(()=>props.onboard&&!device.connected)
 const local=computed(()=>source.value==='local')
 const filter=ref('all'), query=ref(''), selected=ref([]), dialog=ref(), detail=ref(null)
 const working=ref(''), message=ref(''), list=ref(), breakdown=ref(null)
@@ -91,7 +92,7 @@ const newFiles=computed(()=>picked.value.filter(r=>!r.copy))
 const unchecked=computed(()=>picked.value.filter(r=>r.copy&&!r.verified))
 function reset(){ selected.value=[]; message.value='' }
 const stale=ref(false)
-const summary=computed(()=>data.value||device.storage.capacity)
+const summary=computed(()=>!offline.value&&(data.value||device.storage.capacity))
 const channels={wireless:'无线 SSH',ssh:'有线 SSH',rtc:'WebRTC'}
 
 async function readInventory(response,cache){
@@ -130,6 +131,13 @@ function inventory(cache){
 let revision=0
 async function scan(){
   const next=source.value, current=++revision
+  if(offline.value){
+    data.value=null
+    loading.value=false
+    error.value=updated.value=''
+    reset()
+    return
+  }
   const cache=device.storage
   data.value=next==='orin'?cache.result||null:null
   updated.value=next==='orin'?cache.updated||'':''
@@ -224,10 +232,7 @@ watch(()=>device.storage,()=>{
 watch(source,()=>{dialog.value?.close();confirmDialog.value?.close();scan()},{immediate:true})
 </script>
 <template>
-<Teleport v-if="onboard" to="#pageActions" defer>
-  <DeviceLink :locked="!!working"/>
-</Teleport>
-<div class="storage" :class="{compact:local}">
+<div class="storage" :class="{compact:local,disconnected:offline}">
   <div class="tools">
     <div class="switch" aria-label="存储位置">
       <button v-for="[id,name,icon] in [['orin','机载电脑','disk'],['local','本机存储','pc']]" :key="id"
@@ -241,10 +246,11 @@ watch(source,()=>{dialog.value?.close();confirmDialog.value?.close();scan()},{im
       <button v-if="Object.keys(data.downloads||{}).length" class="outline" @click="downloads.showModal()">原始下载 · {{Object.keys(data.downloads).length}}</button>
     </template>
     <span class="stamp" v-if="updated&&data">{{stale?'上次读取':'更新于'}} {{updated}}</span>
-    <button class="outline" :disabled="busy" @click="scan();if(local)emit('refresh')"><Icon name="refresh"/>{{loading?'读取中':'刷新'}}</button>
+    <button v-if="!offline" class="outline" :disabled="busy" @click="scan();if(local)emit('refresh')"><Icon name="refresh"/>{{loading?'读取中':'刷新'}}</button>
   </div>
   <div v-if="error&&(local||summary)" class="notice" role="alert">{{error}}</div>
-  <div v-if="!summary&&!local" class="empty" role="status"><Icon :name="local?'pc':'disk'"/>
+  <OrinOffline v-if="offline"/>
+  <div v-else-if="!summary&&!local" class="empty" role="status"><Icon :name="local?'pc':'disk'"/>
     <span :role="error?'alert':null">{{loading?'读取中…':error||'存储暂不可用'}}</span>
     <button v-if="!loading" class="outline" @click="scan()">重试</button>
   </div>
@@ -367,6 +373,7 @@ watch(source,()=>{dialog.value?.close();confirmDialog.value?.close();scan()},{im
 </div>
 </template>
 <style scoped>
+.storage.disconnected{display:flex;flex-direction:column;box-sizing:border-box;min-height:calc(100dvh - var(--bench-top,58px));padding-bottom:80px}
 .storage.compact{max-width:none;margin:0;padding:12px var(--pad);background:white;border-bottom:1px solid var(--edge)}
 .compact .tools{margin:0}
 .compact .notice{margin:8px 0 0;padding:6px}

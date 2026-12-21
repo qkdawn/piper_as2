@@ -19,6 +19,10 @@ function switchLink(mode) {
   form.key = form.password = panel.feedback = ''
 }
 
+function open() {
+  modal.value.showModal()
+  if(remote.value)device.readCloud()
+}
 function clear() {
   form.key = form.password = panel.feedback = ''
   device.cancelRemote()
@@ -32,13 +36,15 @@ async function operate(action) {
 </script>
 
 <template>
+  <slot :open="open" :busy="busy">
   <button id="device-link" type="button" :class="{online:connected}" :disabled="(locked&&connected)||busy"
     :title="locked&&connected?'请先锁定控制并结束正在使用连接的任务':connected?'管理 AS2 连接':'连接 AS2'"
-    aria-haspopup="dialog" @click="modal.showModal();if(remote)device.readCloud()">
+    aria-haspopup="dialog" @click="open">
     <span id="link-state" role="status">{{ busy?'处理中…':connected?'AS2 已连接':'连接 AS2' }}</span>
     <span v-if="connected&&panel.identity" class="link-detail">{{ modes[form.mode] }} · {{ panel.identity }}</span>
     <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m4 6 4 4 4-4"/></svg>
   </button>
+  </slot>
   <Teleport to="body">
     <dialog ref="modal" id="device-dialog" class="ws-modal" aria-label="设备连接" @close="clear" @keydown.stop
       @cancel="busy&&!remote&&$event.preventDefault()">
