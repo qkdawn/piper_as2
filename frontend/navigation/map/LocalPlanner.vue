@@ -36,12 +36,22 @@ function watchVisible(source,update){
 }
 for(const key of ['occupied','inflated','attempts'])watchVisible(()=>props.layers[key],data=>updateOverlay(key,data))
 watchVisible(()=>props.layers.cylinders,data=>{debug?.cylinders(data);render()})
-let drawFrame=null
+let drawFrame=null,sizeDirty=true
 function render(){
  if(!props.visible||!renderer||drawFrame!==null)return
  drawFrame=requestAnimationFrame(()=>{
   drawFrame=null
-  if(props.visible)renderer.render(scene,camera)
+  if(!props.visible)return
+  // Resizing clears the WebGL buffer. Resize and paint in the same frame.
+  if(sizeDirty){
+   const {clientWidth:w,clientHeight:h}=canvas.value
+   if(!w||!h)return
+   renderer.setSize(w,h,false)
+   camera.aspect=w/h
+   camera.updateProjectionMatrix()
+   sizeDirty=false
+  }
+  renderer.render(scene,camera)
  })
 }
 const cameraKey='as2.patrol.localCamera.v1'
@@ -226,11 +236,7 @@ onMounted(()=>{
   render()
  },{immediate:true})
  resize=new ResizeObserver(()=>{
-  const {clientWidth:w,clientHeight:h}=el
-  if(!w||!h)return
-  renderer.setSize(w,h,false)
-  camera.aspect=w/h
-  camera.updateProjectionMatrix()
+  sizeDirty=true
   render()
  })
  resize.observe(el)
