@@ -54,6 +54,12 @@ class SharedSSH(LoopbackCase):
         exchange(2)
         left, right = result(first, a), result(second, b)
         self.assertNotEqual(left, right)
+        # The browser can leave while both existing Orin sessions are live.
+        conn.is_connected = False
+        reconnect = self.enterContext(patch(
+            "communication.webrtc.local_peer.connect_local",
+            side_effect=lambda peer, ip: setattr(peer, "is_connected", True),
+        ))
         ticket = send(first, op="close", session=left, seq=1)
         exchange(1)
         result(first, ticket)
@@ -62,5 +68,6 @@ class SharedSSH(LoopbackCase):
         ticket = send(second, op="close", session=right, seq=1)
         exchange(1)
         result(second, ticket)
+        reconnect.assert_called_once_with(conn, conn.ip)
         self.assertFalse(service.sessions)
         self.assertTrue(conn.is_connected)

@@ -48,7 +48,8 @@ class Wireless:
             message = wire.seal(self.cipher, self.command, data)
             if len(message) > 14000:
                 raise ValueError("uSLAM request too large")
-            self.conn.publish(USLAM_COMMAND, message)
+            if self.conn.publish(USLAM_COMMAND, message) is False:
+                continue
             parts = {}
             deadline = monotonic() + timeout
             while monotonic() < deadline:

@@ -18,6 +18,7 @@ class Relay:
         self.conn = conn
         self.cipher = wire.load_key(Path.home() / ".config/as2/ssh.key")
         self.users = 0
+        self.reconnect = asyncio.Lock()
         self.pending = {}
         self.loop = asyncio.get_running_loop()
         self.unsubscribe = conn.subscribe(USLAM_REPORT, self.receive)
@@ -35,26 +36,42 @@ class Relay:
         if future and not future.done():
             future.set_result(text)
 
+    async def ensure_connected(self):
+        # Losing the AS2 data channel does not close the Orin's SSH sockets.
+        # Reopen one SDK peer for all clients, retaining their session and turn.
+        from communication.webrtc.local_peer import connect_local
+
+        async with self.reconnect:
+            if not self.conn.is_connected:
+                await asyncio.to_thread(self.conn.close)
+                await asyncio.to_thread(connect_local, self.conn, self.conn.ip)
+
     async def stream(self, ws):
         await ws.send_text("ready")
-        while self.conn.is_connected:
+        while True:
             message = await ws.receive()
             text = message.get("text")
-            if not text or not self.conn.is_connected:
+            if not text:
                 return
             raw = wire.unseal(self.cipher, wire.SSH_COMMAND, text)
-            if not raw or len(raw) < 18 or raw[:16] in self.pending:
+            if not raw or len(raw) < 18:
                 return
             # One outstanding request per client. Only forward authenticated SSH
             # frames; the proxy owns retransmission and checks the reply again.
+            await self.ensure_connected()
             ticket = raw[:16]
+            if ticket in self.pending:
+                return
             response = self.pending[ticket] = self.loop.create_future()
             try:
                 self.conn.publish(USLAM_COMMAND, text)
-                with suppress(asyncio.TimeoutError):
-                    await ws.send_text(await asyncio.wait_for(response, 1.5))
+                reply = await asyncio.wait_for(response, 1.5)
+            except (asyncio.TimeoutError, ConnectionError):
+                # The proxy retries with a fresh authenticated sequence number.
+                reply = ""
             finally:
                 self.pending.pop(ticket, None)
+            await ws.send_text(reply)
 
 
 async def handle(ws):

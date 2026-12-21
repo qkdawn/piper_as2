@@ -52,17 +52,20 @@ class SocketPeer:
 
     def __init__(self, socket):
         self.socket = socket
-        self.is_connected = True
 
-    def listen(self, receive):
-        try:
-            for message in self.socket:
-                receive({"data": message})
-        finally:
-            self.is_connected = False
+    @property
+    def is_connected(self):
+        return self.socket.close_code is None
 
     def publish(self, topic, message):
+        # The relay owns the WebRTC handshake. Don't run the reply timer while
+        # the shared SDK connection is being re-established.
         self.socket.send(message)
+        reply = self.socket.recv()
+        if not reply:
+            return False
+        self.receive({"data": reply})
+        return True
 
 
 def connect(port):
@@ -113,7 +116,7 @@ def main():
     cipher = wire.load_key(Path.home() / ".config/as2/ssh.key")
     with output, shared_peer() as conn:
         link = Wireless(conn, cipher, wire.SSH_COMMAND, wire.SSH_REPLY)
-        Thread(target=conn.listen, args=(link.receive,), daemon=True).start()
+        conn.receive = link.receive
         try:
             link.open()
             pump(link, output)
