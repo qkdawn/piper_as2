@@ -8,7 +8,7 @@ export function bytes(n){
 }
 export const types={all:'全部资源',bag:'原始数据',map:'地图与点云',patrol:'巡检资源',sim:'运行记录'}
 export const glyph={bag:'scan',map:'map',sim:'lab',point:'grid',route:'trail',result:'pulse',activity:'clock'}
-const modes={pcd:'机载点云',onboard:'机载录制',offline:'离线建图',live:'历史地图',reference:'参考地图',import:'导入地图',slam:'场景建图',manual:'遥操作',auto:'自主导航',mujoco:'MuJoCo',grid:'平面预演',mixed:'混合实验',mapping:'建图'}
+const modes={pcd:'机载点云',onboard:'机载录制',offline:'历史录包地图',live:'历史地图',reference:'参考地图',import:'导入地图',slam:'场景建图',manual:'遥操作',auto:'自主导航',mujoco:'MuJoCo',grid:'平面预演',mixed:'混合实验',mapping:'建图'}
 const states={completed:'已完成',arrived:'已到达',interrupted:'已中断',cancelled:'已取消',failed:'失败',blocked:'受阻',paused:'已暂停'}
 export const columns={
   all:['类型','场景','文件大小','创建时间'],bag:['场景','录制时长','话题数量','文件大小','创建时间'],

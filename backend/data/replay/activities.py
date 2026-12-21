@@ -91,7 +91,7 @@ def insert(db, key, title, data):
 
 def record_mapping(job):
     """Only the terminal mapping job publishes a summary. Never interrupt map publication."""
-    if job.get("recordOnly") or job.get("phase") not in ("saved", "cancelled", "error"):
+    if job.get("phase") not in ("saved", "cancelled", "error"):
         return
     try:
         start = datetime.fromisoformat(job["started_at"])
@@ -108,13 +108,11 @@ def record_mapping(job):
             data["scene"] = job.get("sceneName") or data["sceneId"]
         if job.get("resolution"):
             data["params"] = dict(data.get("params", {}), resolution=job["resolution"])
-        onboard = job.get("mode") == "onboard" or bool(job.get("remote"))
-        origin = "real" if onboard else job.get("origin") or "unknown"
+        survey = job.get("mode") == "survey"
         data.update(mode="mapping", created=int(start.timestamp()*1000), seconds=max(0, (finish-start).total_seconds()),
-                    status=status, origin=origin, originNote="机载录制建图" if onboard else
-                    "建图时的采集来源" if origin != "unknown" else "录包未注明来源")
+                    status=status, origin="real", originNote="机载原厂去畸变点云 · RTAB-Map" if survey else "机载录制建图")
         with transaction(True) as db:
-            insert(db, job["id"], "机载建图" if onboard else "离线建图", data)
+            insert(db, job["id"], "地图续建" if survey else "机载建图", data)
     except Exception:
         logging.exception("Could not append mapping summary")
 

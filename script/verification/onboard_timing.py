@@ -10,7 +10,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend"))
 from data.quality.bag_quality import CLOUD_TOPIC, IMU_TOPIC, timing_rows
 
-# Match the input limits in onboard/mapping/fastlio/replay.py.
+# Match the input limits in onboard/mapping/fastlio/lio_session.py.
 STREAMS = {
     CLOUD_TOPIC: ("PointCloud2", 150_000_000),
     IMU_TOPIC: ("Imu", 20_000_000),

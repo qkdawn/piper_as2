@@ -175,7 +175,7 @@ button.primary:hover:enabled{color:white;background:#174aba}
 .surveySettings :is(button,select){height:32px;font-size:13px;line-height:1.35;padding:5px 9px}
 .surveySettings select{flex:1}
 .surveySettings fieldset{border:0;padding:0;margin:0;min-width:0}
-.surveySettings .form>small,.surveySettings #rebuildRecord{display:block;margin:6px 0 0}
+.surveySettings .form>small{display:block;margin:6px 0 0}
 .surveyLine,.captureLinks{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px}
 .surveyLine{min-height:28px}
 .surveyLine+.surveyLine{margin-top:7px}
@@ -333,10 +333,6 @@ button.primary:hover:enabled{color:white;background:#174aba}
 #resumeSurvey{color:#2259ca}
 @media(max-width:1450px){
   .platform-head:has(.navMapSelect) .simActions{gap:6px}
-  .platform-head:has(.captureTabs) .sceneChoice svg{display:none}
-  .platform-head:has(.captureTabs) .sceneChoice select{max-width:178px}
-  .platform-head:has(.captureTabs) .simActions{gap:5px}
-  .platform .platform-head .captureTabs a{padding-inline:8px}
   .platform-head:has(.navMapSelect) .sceneChoice select{max-width:218px}
 }
 @media(max-width:1280px){

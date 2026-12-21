@@ -1,17 +1,16 @@
-"""Local indoor LiDAR mapping. No publication or robot command paths."""
+"""Raw scan evidence and grid votes for verified onboard maps."""
 from itertools import islice
 from rosbags.rosbag2 import Reader, ReaderError
-import math
 import re
 
 import numpy as np
 
-from mapping.grid.grid import vote, classify, counts
+from mapping.grid.grid import classify, counts
 from data.quality.bag_quality import header_time, timestamps
 from perception.lidar.cloud import cloud_values
-from mapping.registration.local_map import transform, icp, voxel, pcl, level_basis
-from data.library.resource_store import find, BASE
-from data.library.bags import BAG, DATA, bag_files
+from mapping.registration.local_map import pcl, level_basis
+from data.library.resource_store import find
+from data.library.bags import BAG, bag_files
 from communication.dds.schema import CLOUD, LASER_IMU, ROBOT, decode, ros_name
 
 
@@ -25,13 +24,11 @@ def segments(rows):
     return max(groups, key=len, default=[])
 
 
-def bag_scans(name, directory=DATA, *, scan_end=False):
+def bag_scans(name):
     # Stream the chosen segment. Unlike browser playback this does not cache the bag in RAM.
     if not isinstance(name, str) or not re.fullmatch(BAG, name):
         raise ValueError("请选择本地录包")
-    if directory == BASE / 'sensor-recordings':
-        directory = find('recordings',name).parent
-    folder = directory / name
+    folder = find("recordings", name)
     bag_files(folder)  # Reject missing or redirected shards before opening the reader.
     try:
         with Reader(folder) as bag:
@@ -58,12 +55,11 @@ def bag_scans(name, directory=DATA, *, scan_end=False):
                     samples.append([a.x, a.y, a.z])
             gravity = np.median(samples, axis=0) if samples else None
             scans = islice(bag.messages(connections=clouds), part[0][0], part[-1][0]+1)
-            for (_, stamp, _), (_, _, raw) in zip(part, scans, strict=True):
+            for _, _, raw in scans:
                 cloud = decode(ROBOT[CLOUD], raw)
-                if scan_end:
-                    # FAST-LIO stamps odometry at the final JT128 return, not the scan header.
-                    stamp = float(timestamps(cloud).flat[-1])
-                yield stamp, cloud_values(cloud, 120000), gravity, len(part), len(rows)
+                # FAST-LIO stamps odometry at the final JT128 return, not the scan header.
+                stamp = float(timestamps(cloud).flat[-1])
+                yield stamp, cloud_values(cloud, 120000), gravity, len(rows)
     except ReaderError as exc:
         raise ValueError("无法读取 ROS 2 录包") from exc
 
@@ -94,19 +90,6 @@ def level(points, gravity):
     return pose
 
 
-def align(points, reference, seed):
-    """PCL scan-to-local-map ICP with overlap and motion checks."""
-    sample = voxel(points, .04)
-    if len(sample) < 100 or np.linalg.eigvalsh(np.cov(sample.T))[0] < .001:
-        raise ValueError("可用空间特征不足")
-    pose, error, _, _ = icp(sample, reference, seed, [(.32, 9), (.125, 12)],
-        overlap=.60, distinct=.28, tolerance=.0005, failure="相邻点云重叠不足")
-    if (error > .065 or np.linalg.norm(pose[:3, 3]-seed[:3, 3]) > .45
-            or np.trace(pose[:3, :3] @ seed[:3, :3].T) < 2.84):
-        raise ValueError("点云配准不可靠")
-    return pose, error
-
-
 class GridBuilder:
     # Independent votes per scan. Never label unobserved space as free.
     size = 896
@@ -116,10 +99,8 @@ class GridBuilder:
             raise ValueError("请选择 5 或 10 厘米分辨率")
         self.resolution = resolution
         self.counts = np.zeros((3, self.size, self.size), dtype=np.uint32)
-        self.pose = self.stamp = self.reference = None
         self.xyz = np.empty((0, 3), dtype=np.float32)
         self.poses = []
-        self.error = None
 
     def indices(self, world):
         x, y = (np.floor(world[:, :2] / self.resolution).astype(int) + self.size // 2).T
@@ -138,39 +119,3 @@ class GridBuilder:
         return dict(width=pixels.shape[1], height=pixels.shape[0], origin=origin,
                     resolution=self.resolution, pixels=pixels.ravel().tolist(),
                     cells=counts(pixels))
-
-
-class Builder(GridBuilder):
-    """Independent ICP map for recordings without a paired FAST-LIO result."""
-    def add(self, stamp, xyz, gravity):
-        if not math.isfinite(stamp) or stamp < 0:
-            raise ValueError("无效点云时间")
-        if self.stamp is not None and not 0 < stamp-self.stamp <= .85:
-            raise ValueError("雷达时间不连续")
-        points = xyz[:, :3]
-        distance = np.linalg.norm(points, axis=1)
-        points = points[(distance > .27) & (distance < 12)].astype(float)
-        if len(points) < 300:
-            raise ValueError("有效点云不足")
-        if self.pose is None:
-            pose = level(points, gravity)
-        else:
-            pose, error = align(points, self.reference, self.pose)
-        world = transform(points, pose)
-        x, y = self.indices(world)
-        scan = voxel(world, .04)
-        cloud = voxel(np.vstack([self.xyz, scan]), self.resolution).astype('<f4')
-        if len(cloud) > 400000:
-            raise ValueError("已达到局部点云容量")
-        vote(self.counts, world, pose[:2, 3], x, y)
-        self.error = None if self.pose is None else error
-        self.pose, self.stamp = pose, stamp
-        if getattr(self, "static_layer", None):
-            self.static_layer.add(world, pose[:3, 3])
-        self.poses.append(dict(stamp=stamp, map_T_sensor=pose.tolist()))
-        self.xyz = cloud
-        recent = scan if self.reference is None else np.vstack([scan, self.reference])
-        self.reference = voxel(recent, .04)
-        if len(self.reference) > 45000:
-            local = np.linalg.norm(self.reference - pose[:3, 3], axis=1)
-            self.reference = self.reference[np.argpartition(local, 44999)[:45000]]

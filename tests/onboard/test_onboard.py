@@ -11,6 +11,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import numpy as np
+
 from tests.fixtures.as2_fixture import bag_db
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -76,38 +78,126 @@ class OnboardTests(unittest.TestCase):
         for line in ('User=unitree', 'Type=notify', 'Restart=on-failure', 'WatchdogSec=25'):
             self.assertIn(line, unit.splitlines())
 
-    def load_replay(self):
+    def load_lio_session(self):
         modules = {name: Mock() for name in ('rclpy','rclpy.serialization','std_srvs.srv',
                     'sensor_msgs.msg','nav_msgs.msg')}
         with patch.dict(sys.modules, modules, profile_as2=load('onboard/data/profile_as2.py')):
-            return load('onboard/mapping/fastlio/replay.py')
+            return load('onboard/mapping/fastlio/lio_session.py')
 
-    def test_overdue_replay_still_services_odometry(self):
-        replay = self.load_replay()
-        node = Mock()
-        with patch.object(replay, 'time') as clock:
-            clock.monotonic.return_value = 20.
-            replay.spin_until(node, 19.)
-        replay.rclpy.spin_once.assert_called_once_with(node, timeout_sec=0.)
+    def load_live(self):
+        with patch.dict(sys.modules, lio_session=self.load_lio_session(), preview=Mock(),
+                        profile_as2=load('onboard/data/profile_as2.py')):
+            return load('onboard/mapping/fastlio/live_mapping.py')
+
+    def test_live_scan_requires_imu_coverage_and_is_sent_once(self):
+        live = self.load_live()
+        source = live.LiveInput(Path("."))
+        cloud, imu = live.profile_as2.TOPICS
+        pubs = {cloud: Mock(), imu: Mock()}
+
+        def validated(streams, idx, topic, end, raw):
+            streams[topic].append((idx, topic, idx, end))
+
+        with patch.object(live.lio_session, 'validate', validated):
+            for row in [(1, cloud, 3, b'early'), (2, imu, 2, b'a'),
+                        (4, cloud, 6, b'covered'), (6, imu, 6, b'b')]:
+                source.push(row, pubs)
+            pubs[cloud].publish.assert_not_called()
+            source.push((7, imu, 7, b'c'), pubs)
+            source.push((8, cloud, 10, b'late'), pubs)
+            pubs[cloud].publish.assert_called_once_with(b'covered')
+            with self.assertRaisesRegex(ValueError, 'counts'):
+                source.complete({cloud: 4, imu: 3})
+
+            counts = {cloud: 3, imu: 3}
+            with patch.object(live.lio_session, 'covered', return_value=[(4, cloud, 4, 6)]):
+                source.complete(counts)
+                source.sent[0] = 8
+                with self.assertRaisesRegex(ValueError, 'Incomplete'):
+                    source.complete(counts)
+
+    def test_live_result_reuses_registered_body_scans(self):
+        import io
+        live = self.load_live()
+        scans = live.BodyScans(io.BytesIO())
+        graph = Mock()
+        points = np.array([[1., 2., 3.]], dtype=np.float32)
+        scans.collect(42, points)
+        with self.assertRaisesRegex(ValueError, 'pairs'):
+            scans.transfer([[41]], graph)
+        scans.transfer([[42]], graph)
+        self.assertEqual(graph.collect.call_count, 2)
+        np.testing.assert_array_equal(graph.collect.call_args.args[2], points)
+
+    def test_mapper_runs_during_recording_and_closes_after_capture(self):
+        mod = load_slam()
+        with TemporaryDirectory() as tmp, chdir(tmp), patch.object(mod.subprocess, 'Popen') as launch:
+            Path('logs').mkdir()
+            proc = launch.return_value
+            proc.wait.return_value = 0
+            proc.poll.return_value = None
+            def recording(folder, state, duration, build, session, mapper):
+                self.assertIs(mapper, proc)
+                self.assertEqual(launch.call_args.args[0][-2:], ['live', folder.name])
+                proc.stdin.write.assert_not_called()
+                return 15
+            with patch.object(mod, 'record', recording), patch.object(mod.subprocess, 'run') as rerun:
+                mod.worker('record-123456abcdef')
+                proc.stdin.write.assert_called_once_with(b'1')
+                rerun.assert_not_called()
+
+    def test_failed_live_mapper_preserves_recording_until_stop(self):
+        slam = load_slam()
+        job = 'record-123456abcdef'
+        mapper, recorder = Mock(), Mock(returncode=2)
+        mapper.poll.return_value = 1
+        recorder.poll.return_value = None
+        with TemporaryDirectory() as tmp, chdir(tmp):
+            Path('logs').mkdir()
+            folder = Path('recordings') / job
+            folder.mkdir(parents=True)
+            state = Path('logs') / (job + '.json')
+            slam.save(state.with_suffix('.live-error'), dict(error='invalid clock'))
+
+            def stop(_):
+                status = json.loads(state.read_text())
+                self.assertEqual(status['phase'], 'recording')
+                self.assertIn('仍在录制', status['error'])
+                recorder.send_signal.assert_not_called()
+                state.with_suffix('.stop').touch()
+
+            with (patch.object(slam.subprocess, 'Popen', side_effect=[mapper, recorder]),
+                  patch.object(slam.time, 'sleep', side_effect=stop),
+                  patch.object(slam.shutil, 'disk_usage', return_value=SimpleNamespace(free=10**10))):
+                with self.assertRaisesRegex(RuntimeError, 'invalid clock'):
+                    slam.worker(job)
+            recorder.send_signal.assert_called_once_with(signal.SIGINT)
+            mapper.stdin.write.assert_not_called()
+            (folder / 'metadata.yaml').write_text('closed')
+            adapter = slam.Adapter(Mock())
+            adapter.job = job
+            adapter.report()
+            self.assertEqual(adapter.last['phase'], 'failed')
+            self.assertEqual(adapter.last['rawBytes'], len('closed'))
 
     def test_native_save_requires_service_success_and_file(self):
-        replay = self.load_replay()
+        lio_session = self.load_lio_session()
         node, client = Mock(), Mock()
         future = client.call_async.return_value
         with TemporaryDirectory() as tmp:
             path = Path(tmp)/'fastlio.pcd'
             future.done.return_value = False
             with self.assertRaises(TimeoutError):
-                replay.save_map(node, client, path)
+                lio_session.save_map(node, client, path)
             future.done.return_value = True
             future.result.return_value = SimpleNamespace(success=False, message='empty')
             with self.assertRaisesRegex(RuntimeError, 'empty'):
-                replay.save_map(node, client, path)
+                lio_session.save_map(node, client, path)
             future.result.return_value.success = True
             with self.assertRaisesRegex(RuntimeError, 'did not write'):
-                replay.save_map(node, client, path)
+                lio_session.save_map(node, client, path)
             path.write_bytes(b'PCD')
-            replay.save_map(node, client, path)
+            lio_session.save_map(node, client, path)
 
     def test_committed_batches_and_cumulative_preview(self):
         import sqlite3
@@ -337,8 +427,11 @@ class OnboardTests(unittest.TestCase):
             self.assertEqual(session.action("status")["phase"], "offline")
         with self.assertRaises(ValueError):
             session.action("start")
+        session.receive({"data": "AS2MAP " + json.dumps(dict(phase="idle", nonce="0"*16, captureOptions=True))})
+        with self.assertRaisesRegex(ValueError, "实时建图"):
+            session.action("start")
         for phase, action, nonce in [("idle", "start", "0"*16), ("recording", "stop", "1"*16)]:
-            state = json.dumps(dict(phase=phase, nonce=nonce))
+            state = json.dumps(dict(phase=phase, nonce=nonce, liveMapping=True, captureOptions=True))
             session.receive({"data": {"data": "AS2MAP " + state}})
             self.assertNotIn("nonce", session.action("status"))
             session.action(action)
@@ -449,13 +542,10 @@ class DeploymentTests(unittest.TestCase):
             self.deploy.main()
 
     def test_reject_unsafe_arguments_before_ssh(self):
-        invalid = [('replay', '--bag', ['probe02', '../other', 'x; echo hi']),
-                   ('record', '--seconds', ['500', '-1'])]
         with patch.object(self.deploy, 'remote') as send, patch('sys.stderr'):
-            for action, flag, values in invalid:
-                for value in values:
-                    with self.subTest(action=action, value=value), self.assertRaises(SystemExit):
-                        self.cli(action, flag, value)
+            for value in ['500', '-1']:
+                with self.subTest(seconds=value), self.assertRaises(SystemExit):
+                    self.cli('record', '--seconds', value)
             send.assert_not_called()
             self.run_process.assert_not_called()
 
@@ -547,7 +637,7 @@ class DeploymentTests(unittest.TestCase):
         self.assertTrue(terminal.call_args.kwargs['sudo'])
         self.assertIn('command -v systemctl', preflight)
         self.assertIn('sha256sum -c', verify)
-        for name in ('activate-slam.sh', 'as2-onboard.service', 'env.sh', 'slam.py', 'sensors.yaml', 'fastlio.yaml', 'replay.py', 'preview.py',
+        for name in ('activate-slam.sh', 'as2-onboard.service', 'env.sh', 'slam.py', 'sensors.yaml', 'fastlio.yaml', 'lio_session.py', 'live_mapping.py', 'preview.py',
                      'registered_survey.py', 'visual_survey.py', 'as2-front-720p.json', 'camera_clock.cpp', 'camera_clock.py',
                      'rtab_survey.py', 'memory.py', 'lio_map.py', 'grid.py', 'direction.py',
                      'memory_worker.cpp', 'static_cloud.py', 'CMakeLists.txt'):

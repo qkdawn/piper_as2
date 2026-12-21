@@ -3,7 +3,7 @@ import LoadingHint from '../../shared/components/LoadingHint.vue'
 import {computed,defineAsyncComponent,inject,nextTick,ref,watch} from 'vue'
 import {useEventListener,onClickOutside} from '@vueuse/core'
 import {SvgIcon} from '../../app/workspace.js'
-import {fields,bytes,types,glyph,columns,category,filtered,canClassify,rawSim} from './library.js'
+import {fields,bytes,types,glyph,columns,category,filtered,canClassify} from './library.js'
 import {origins,originOf,sourceLabel,isRun,pairFor} from './archive.js'
 import ResourceCard from './ResourceCard.vue'
 import ResourceFacts from './ResourceFacts.vue'
@@ -262,7 +262,7 @@ useEventListener(document,'keydown',e=>{
       <div class="detailBody">
       <ResourceCard id="quickView" :items="items" v-if="visible&&!trash" :item="single" interactive/>
       <template v-if="!trash">
-        <MapLink v-if="['bag','map'].includes(single.type)||rawSim(single)" :item="single" @show="$emit('show',$event)"/>
+        <MapLink v-if="single.type==='map'" :item="single"/>
         <a v-else-if="href" class="mapLink" :href="href" @click="openPatrol"><SvgIcon name="trail"/>在导航中打开</a>
         <button v-if="eligible.length" class="assignResource" @click="action('classify')">归类场景与来源</button>
       </template>

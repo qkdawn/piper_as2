@@ -5,7 +5,7 @@ import numpy as np
 
 from mapping.registration.builder import GridBuilder, level
 from mapping.grid.grid import vote
-from mapping.registration.local_map import PCD, level_basis, open_map, transform
+from mapping.registration.local_map import level_basis, open_map, transform
 
 
 def sidecar(folder, key, job):
@@ -18,22 +18,6 @@ def sidecar(folder, key, job):
     if doc.get("pcd_sha256") != key[4:]:
         raise ValueError("FAST-LIO 轨迹与点云摘要不符")
     return doc
-
-
-def linked_cloud(folder, job):
-    matches = []
-    for path in folder.glob("pcd-*.poses.json"):
-        key = path.name.removesuffix(".poses.json")
-        if not PCD.fullmatch(key) or path.is_symlink():
-            continue
-        try:
-            if sidecar(folder, key, job):
-                matches.append(key)
-        except (OSError, json.JSONDecodeError):
-            continue
-    if len(matches) > 1:
-        raise ValueError("同次采集存在多份 FAST-LIO 结果，请核对原件")
-    return next(iter(matches), None)
 
 
 class FastLioBuilder(GridBuilder):
@@ -117,6 +101,4 @@ class FastLioBuilder(GridBuilder):
         if not len(hits):
             raise ValueError("录包扫描与 FAST-LIO 地图没有重合")
         vote(self.counts, hits, pose[:2, 3], *self.indices(hits))
-        if getattr(self, "static_layer", None):
-            self.static_layer.add(hits, pose[:3, 3])
         self.poses.append(dict(stamp_ns=int(self.stamps[i]), map_T_sensor=pose.tolist()))

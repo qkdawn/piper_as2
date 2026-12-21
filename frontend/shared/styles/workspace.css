@@ -19,8 +19,6 @@ body.platform.rail-folded{--rail:64px}
 .platform.rail-folded .rail{padding:0 8px}
 .platform.rail-folded .rail :is(.platform-logo,nav a,.preferences){padding:0;font-size:0;gap:0;justify-content:center}
 .platform.rail-folded .rail nav span{font-size:0;margin:14px 7px;border-top:1px solid #ffffff20;padding:0}
-body.platform.immersive{--rail:0px}
-.platform.immersive .rail,.immersive #ws-toggle{display:none}
 .platform:not(.driving) .workspace{padding:0;max-width:none}
 .platform .platform-head{grid-column:1/-1;min-width:0;height:auto;min-height:58px;background:var(--panel);border-bottom:1px solid var(--edge);padding:6px var(--pad);display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .platform .platform-head h1{font-size:19px;letter-spacing:-.35px;white-space:nowrap;margin:0;font-weight:650}
@@ -41,10 +39,6 @@ body.platform.immersive{--rail:0px}
 
 .sceneChoice,.sceneLabel{display:inline-flex;align-items:center;gap:5px;color:#506884;font-size:13px;white-space:nowrap}
 .sceneChoice select{background:white;color:#334d6e;border:none;border-radius:5px;max-width:clamp(126px,16vw,260px);min-width:0;padding:4px 2px;font:inherit;text-overflow:ellipsis;cursor:pointer}
-.platform .captureTabs{display:inline-flex;align-items:center;gap:3px;padding-left:12px;border-left:1px solid var(--edge)}
-.platform .captureTabs a{display:inline-flex;align-items:center;justify-content:center;height:32px;white-space:nowrap;color:#47617f;font-size:13px;border-radius:7px;padding:0 11px;text-decoration:none}
-.platform .captureTabs a:hover{background:#f4f7fa}
-.platform .captureTabs a[aria-current]{background:var(--tint);color:var(--brand);font-weight:600}
 @media(max-width:1170px){
   .platform .platform-head{gap:7px}
   .sceneLabel{display:none}
@@ -53,8 +47,6 @@ body.platform.immersive{--rail:0px}
   .ws-switch.envSwitch{grid-template-columns:repeat(2,44px)}
   .envSwitch svg{display:none}
   .platform .envSwitch button,#driver #drive-top .envSwitch button{padding:0 8px}
-  .platform .captureTabs{gap:2px;padding-left:5px}
-  .platform .captureTabs a{padding:0 5px}
 }
 .platform:not(.driving,.capture) .workspace>.main{padding:var(--pad);max-width:1800px;margin:auto}
 .platform button.ws-tool{display:inline-flex;align-items:center;justify-content:center;flex:none;padding:0;width:var(--control-height);height:var(--control-height);min-height:0;background:transparent;color:var(--muted);border:none;border-radius:6px;box-shadow:none}
@@ -159,10 +151,9 @@ body.platform:is(.navigation,.physics) .workspace>.main{padding:0;max-width:none
   body.platform:not(.driving){display:block}
   .platform:not(.driving) .rail{position:fixed;inset:0 auto 0 0;z-index:40;width:var(--rail);box-shadow:12px 0 40px #08182d44}
   .platform:not(.driving).rail-folded .rail{display:none}
-  .platform:not(.driving,.rail-folded,.immersive) #ws-toggle{position:relative;left:var(--rail);z-index:42;background:white;box-shadow:0 0 0 1px var(--edge)}
+  .platform:not(.driving,.rail-folded) #ws-toggle{position:relative;left:var(--rail);z-index:42;background:white;box-shadow:0 0 0 1px var(--edge)}
   .platform .platform-head h1{font-size:18px}
   .platform .platform-head{gap:4px}
-  #ws-focus{margin-left:0}
   .platform.replay .grid{grid-template-columns:1fr}
   .replay #imuPanel{min-height:260px}
 }
@@ -213,7 +204,7 @@ body.platform:is(.navigation,.physics) .workspace>.main{padding:0;max-width:none
   display:flex;align-items:center;gap:10px;flex:1 1 0;min-width:0;
   line-height:1.4;white-space:nowrap
 }
-.platform:not(.immersive) .ws-trail::before{
+.platform .ws-trail::before{
   content:"";width:1px;height:20px;flex:none;background:var(--edge);margin-right:1px
 }
 .platform-head .ws-trail button.ws-tool{width:32px;height:32px;margin-right:-4px}

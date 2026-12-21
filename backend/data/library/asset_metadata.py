@@ -53,8 +53,6 @@ def bag_details(folder):
 
         clouds = count(CLOUD, "sensor_msgs/msg/PointCloud2")
         info["hasLidar"] = bool(clouds or count(LASER_IMU, "sensor_msgs/msg/Imu"))
-        if clouds < 3:
-            info["mappingReason"] = "离线建图至少需要 3 帧 MID-360 点云"
     return info
 
 
@@ -71,7 +69,7 @@ def _legacy_summary(folder, signature):
                     raise ValueError
                 observe_frame(summary, frame, not summary)
     except (ValueError, TypeError, zlib.error):
-        return dict(hasLidar=False, mappingReason="无法读取原始仿真帧")
+        return dict(hasLidar=False)
     return summary
 
 
@@ -81,8 +79,7 @@ def simulation_info(folder):
     if "hasLidar" not in info:
         file = (folder / "frames.db").stat()
         info.update(_legacy_summary(folder, (file.st_size, file.st_mtime_ns)))
-    if info["mode"] not in ("manual", "auto", "mixed") or not info["finished"] or info["frames"] < 3:
-        info["mappingReason"] = "请选择已完成且至少含三帧激光的仿真记录"
+    info.pop("mappingReason", None)
     info.update(origin="sim", originNote="仿真帧存档", frame="map" if info.get("mapId") else None)
     return info
 
@@ -98,10 +95,10 @@ def scene_name(key, fallback):
         return fallback if isinstance(fallback, str) and fallback.strip() else key
 
 
-def source_metadata(source, simulated):
+def source_metadata(source):
     """Persist only evidence from the original. Manual labels follow the source in the catalog."""
     try:
-        raw = simulation_info(find("simulations", source)) if simulated else bag_details(find("recordings", source))
+        raw = bag_details(find("recordings", source))
     except (OSError, sqlite3.Error, ValueError, KeyError, TypeError, AttributeError):
         return {}  # The scan reader supplies the diagnostic if the raw data are unavailable.
     fields = {}

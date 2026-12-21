@@ -1,5 +1,5 @@
 <script setup>
-defineProps({locked:Boolean,limit:Number})
+defineProps({locked:Boolean,limit:Number,liveMapping:Boolean})
 const build=defineModel('build',{type:Boolean,default:true})
 const duration=defineModel('duration',{type:Number,default:0})
 </script>
@@ -13,8 +13,10 @@ const duration=defineModel('duration',{type:Number,default:0})
         {{ n<60?n+' 秒':n/60+' 分钟' }}
       </option>
     </select>
-    <label for="buildAfter">采集后建图</label>
-    <input id="buildAfter" v-model="build" type="checkbox" role="switch" :disabled="locked">
+    <template v-if="liveMapping">
+      <label for="buildMap">实时建图</label>
+      <input id="buildMap" v-model="build" type="checkbox" role="switch" :disabled="locked">
+    </template>
   </div>
 </template>
 
@@ -23,10 +25,10 @@ const duration=defineModel('duration',{type:Number,default:0})
   margin:12px 0;font-size:13px;color:var(--muted)}
 .captureOptions label{margin:0;white-space:nowrap}
 .captureOptions select{min-width:0;width:100%;height:32px;font-size:13px}
-#buildAfter{justify-self:end;margin:0;appearance:none;width:34px;height:20px;border:0;border-radius:12px;
+#buildMap{justify-self:end;margin:0;appearance:none;width:34px;height:20px;border:0;border-radius:12px;
   padding:3px;background:var(--muted);cursor:pointer}
-#buildAfter:checked{background:var(--brand)}
-#buildAfter::before{content:'';display:block;width:14px;height:14px;background:white;border-radius:50%}
-#buildAfter:checked::before{transform:translateX(14px)}
-#buildAfter:disabled{cursor:default;opacity:.6}
+#buildMap:checked{background:var(--brand)}
+#buildMap::before{content:'';display:block;width:14px;height:14px;background:white;border-radius:50%}
+#buildMap:checked::before{transform:translateX(14px)}
+#buildMap:disabled{cursor:default;opacity:.6}
 </style>

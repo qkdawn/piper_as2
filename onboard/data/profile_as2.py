@@ -211,8 +211,6 @@ def profile(mode, seconds, label, command, split=False):
             while time.monotonic()-rows[0]['t'] < seconds:
                 time.sleep(.5)
                 if child and child.poll() is not None:
-                    if mode=='replay' and child.returncode==0:
-                        break
                     raise RuntimeError('process ended early, inspect '+str(log.name))
                 rows.append(sample(child.pid if child else None))
                 if split:
@@ -237,8 +235,6 @@ def profile(mode, seconds, label, command, split=False):
             report = dict(mode=mode, label=label, **summarize(rows)) if len(rows)>1 else {}
             output.with_suffix('.json').write_text(json.dumps(dict(report=report, samples=rows)))
             print(json.dumps(report), flush=True)
-    if mode=='replay' and not any(line.startswith('{"odom":') for line in Path(log.name).read_text().splitlines()):
-        raise RuntimeError('no completed replay, inspect '+str(log.name))
     # Foxy ros2bag returns the caught signal number. Only accept it after a
     # scheduled stop; early exits fail above, and the DB is checked below.
     if child and child.returncode not in (0, -signal.SIGINT) and not (mode in ('record', 'body') and child.returncode in (2,130)):
@@ -306,12 +302,11 @@ def verify_bag(bag, body=False, split=False):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('mode', choices=['idle','paced','paced-body','body','imu','cloud','pair','record','lio-idle','replay'])
-    parser.add_argument('--bag')
+    parser.add_argument('mode', choices=['idle','paced','paced-body','body','imu','cloud','pair','record','lio-idle'])
     parser.add_argument('seconds', type=int)
     args = parser.parse_args()
     mode = args.mode
-    if not 5 <= args.seconds <= (180 if mode == 'replay' else 120):
+    if not 5 <= args.seconds <= 120:
         parser.error('duration outside mode limits')
     label = mode+'-'+uuid.uuid4().hex[:12]
     split = mode == 'record' and os.environ.get('AS2_SPLIT_RECORD') == '1'
@@ -331,12 +326,10 @@ def main():
                        'body' if mode == 'paced-body' else 'paced']
         else:
             command = record_command(bag, body=mode == 'body', split=split)
-    if mode in ('lio-idle','replay'):
+    if mode == 'lio-idle':
         isolate_replay()
         command = ['ros2_ws/install/fast_lio/lib/fast_lio/fastlio_mapping','--ros-args',
                    '--params-file',str(HERE/'fastlio.yaml')]
-        if mode=='replay':
-            command = [sys.executable,'-B','-u',HERE/'replay.py',args.bag]
     profile(mode, args.seconds, label, command, split)
     if mode in ('record', 'body', 'paced', 'paced-body'):
         _, counts = verify_bag(bag, body=mode in ('body', 'paced-body'), split=split)

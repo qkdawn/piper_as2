@@ -21,8 +21,15 @@ offlineBrowser({
   await p.goto(base + '/')
   assert.equal(await p.locator('#captureMode,#previewHead,#captureDesk').count(),0)
   await p.locator('#taskDesk').waitFor()
+  if(!prefix)await p.locator('#taskNote').filter({hasText:'请升级 Orin'}).waitFor()
+  assert.ok(await p.isDisabled('#taskStart'))
+  task={phase:'idle',captureOptions:true,liveMapping:true}
   await p.locator(prefix?'#taskStart:disabled':'#taskStart:enabled').waitFor()
-  task={phase:'recording',frames:6,imu:400,seconds:2,limit:10,preview:'A'.repeat(16),track:[[0,0,0],[.1,.1,0]]}
+  await p.locator('#taskStart').filter({hasText:'开始建图'}).waitFor()
+  await p.uncheck('#buildMap')
+  assert.equal(await p.innerText('#taskStart'),'开始采集')
+  await p.check('#buildMap')
+  task={phase:'recording',captureOptions:true,liveMapping:true,build:true,frames:6,imu:400,seconds:2,limit:10,preview:'A'.repeat(16),track:[[0,0,0],[.1,.1,0]]}
   await p.locator('#taskStop:enabled').waitFor()
   await p.locator('.taskCloud canvas').waitFor()
   assert.equal(await p.innerText('#taskFrames'),'6')
@@ -57,6 +64,10 @@ offlineBrowser({
       assert.ok(await cloud.evaluate(el=>el.isConnected))
     }
   }
+  task={...task,error:'FAST-LIO2 已退出'}
+  await p.locator('#taskNote').filter({hasText:task.error}).waitFor()
+  assert.equal(await p.innerText('#taskPhase'),'建图中断，仍在录制')
+  assert.equal(await p.innerText('#taskStop:enabled'),'结束采集')
   task={phase:'syncing',size:100,received:50}
   await p.locator('#taskProgress').waitFor()
   assert.equal(await p.locator('.taskCloud').count(),0)
@@ -90,7 +101,7 @@ offlineBrowser({
   assert.equal(await p.inputValue('#mapName'),'北区点云')
   await p.unroute(base+'/maps/action')
   await p.unroute(base+'/maps/list')
-  task={phase:'idle'}
+  task={phase:'idle',captureOptions:true,liveMapping:true}
   const recording = () => p.waitForResponse(r => new URL(r.url()).pathname === prefix + '/replay',{timeout:45000})
   await p.goto(base+'/?replay=latest#library')
   const bags=p.locator('.resource.bag')
@@ -286,22 +297,13 @@ offlineBrowser({
   }
   await p.setViewportSize({width:1360,height:840})
   await p.goto(base+'/')
-  await p.click('[data-mode=offline]')
-  assert.equal(await p.getAttribute('.rail [aria-current=page]','data-page'),'collect')
-  await p.waitForFunction(()=>document.querySelector('#mapBag')?.options.length>=2)
-  await p.locator('#mapStart').waitFor()
-  assert.equal(await p.locator('[data-mode=live],#mapSource,#mapConnect').count(),0)
-  assert.deepEqual(await p.locator('.captureTabs a').allTextContents(),['实时采集','离线建图'])
-  assert.equal(await p.locator('.motionPad,#captureSource,#device-link,#mapPlan,#mapName').count(),0)
-  assert.equal(await p.innerText('#mapStart'),'开始建图')
-  await p.click('[data-mode=collect]')
   await p.locator('#captureDuration').waitFor()
+  assert.equal(await p.getAttribute('.rail [aria-current=page]','data-page'),'collect')
   assert.equal(await p.locator('#captureSource').count(),0)
   assert.equal(await p.inputValue('#captureDuration'),'0')
-  assert.ok(await p.isChecked('#buildAfter'))
+  await p.locator('#buildMap:checked').waitFor()
   await p.goto(base+'/?replay=latest#map/live')
   await p.locator('#taskStart').waitFor()
-  assert.equal(await p.locator('#mapStart').count(),0)
   // Exercise the PCD decoder and grid viewer even when no maps are installed.
   const onboardId='pcd-'+'a'.repeat(64)
   await p.route(base+'/maps/list',r=>r.fulfill({json:[
@@ -330,7 +332,6 @@ offlineBrowser({
   await p.goto(base+'/?replay=latest#map/points')
   await p.locator('#mapCloud canvas').waitFor()
   assert.equal(await p.getAttribute('.rail [aria-current=page]','data-page'),'replay')
-  assert.equal(await p.locator('.captureTabs').count(),0)
   await p.locator('#mapPlan').waitFor({state:'hidden'})
   await p.locator('#mapStats b',{hasText:'2'}).waitFor()
   await p.click('#mapCut')

@@ -43,7 +43,7 @@ class Orin(FakeAS2):
             self.phase = "recording"
         elif command == "stop/" + "0" * 16:
             self.phase = "ready"
-        state = dict(phase=self.phase, nonce="0" * 16, size=len(PCD), block=6144,
+        state = dict(phase=self.phase, liveMapping=True, captureOptions=True, nonce="0" * 16, size=len(PCD), block=6144,
                      points=2048, sha=hashlib.sha256(PCD).hexdigest())
         emit({"data": "AS2MAP " + json.dumps(state)})
 
@@ -141,9 +141,9 @@ class SensorPipeline(LoopbackCase):
         else:
             self.fail("No telemetry returned from browser preview")
         self.request("/sensors/stop", {"owner": batch["owner"]})
-        bag, = self.request("/sensors/library")
-        query = "?dataset=" + bag["name"]
-        self.assertEqual(self.request("/sensors/replay" + query)["name"], bag["name"])
+        bag, = (row for row in self.request("/sensors/resources")["items"] if row["type"] == "bag")
+        query = "?dataset=" + bag["id"]
+        self.assertEqual(self.request("/sensors/replay" + query)["name"], bag["id"])
         path = "/sensors/replay-cloud" + query + "&frame=1"
         payload, headers = self.request(path, with_headers=True)
         self.assertEqual(payload, POINTS)

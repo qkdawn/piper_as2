@@ -66,27 +66,22 @@ def scan_issue(pose, ranges):
 
 
 def observe_frame(info, frame, first):
-    """Compute catalog evidence from the same frames used for reconstruction."""
+    """Collect scene and sensor evidence for playback."""
     key, version = recorded_scene(frame)
     run = frame.get("run") if isinstance(frame.get("run"), str) else None
     if first:
         info.update(sceneId=key, sceneVersion=version, run=run, hasLidar=False)
     elif "hasLidar" not in info:
         return  # In-progress legacy archive. Analyze the entire file when listed.
-    elif (key, version, run) != (info["sceneId"], info["sceneVersion"], info["run"]):
-        info["mappingReason"] = "仿真场景或运行实例发生变化，不可混合建图"
-        if (key, version) != (info["sceneId"], info["sceneVersion"]):
-            info["sceneId"] = info["sceneVersion"] = None
+    elif (key, version) != (info["sceneId"], info["sceneVersion"]):
+        info["sceneId"] = info["sceneVersion"] = None
     # A grid ID alone must never establish map compatibility. Keep it only
     # alongside the independently verified, full-recording fingerprint.
     if first and "sourceMapId" in frame:
         info["sourceMapId"] = scene_key(frame["sourceMapId"])
     elif not first and frame.get("sourceMapId") != info.get("sourceMapId"):
         info["sourceMapId"] = None
-    issue = scan_issue(frame.get("pose"), frame.get("scan"))
-    if issue:
-        info.setdefault("mappingReason", issue)
-    else:
+    if not scan_issue(frame.get("pose"), frame.get("scan")):
         info["hasLidar"] = True
 
 

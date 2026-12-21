@@ -5,7 +5,7 @@ import hashlib
 import json
 import os
 from collections import Counter
-from contextlib import closing, suppress
+from contextlib import closing, suppress, contextmanager
 from pathlib import Path
 import re
 import secrets
@@ -16,6 +16,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+import tempfile
 
 import profile_as2
 import visual_survey
@@ -28,7 +29,7 @@ LIMIT = 120
 
 
 def save(path, obj):
-    tmp = path.with_suffix('.tmp')
+    tmp = path.with_name(path.name + '.tmp')
     tmp.write_text(json.dumps(obj))
     tmp.replace(path)
 
@@ -61,7 +62,38 @@ def point_map(result):
                 trajectory=trajectory)
 
 
-def record(folder, state, duration=0, build=True, session=None):
+@contextmanager
+def live_mapper(folder, state):
+    # The child owns the loopback ROS domain. Keep the recorder on the robot domain.
+    try:
+        proc = subprocess.Popen([sys.executable, '-Bu', __file__, 'live', folder.name],
+                                stdin=subprocess.PIPE)
+    except OSError as exc:
+        yield None
+        raise RuntimeError(f'无法启动实时建图：{exc}') from exc
+    try:
+        yield proc
+        if proc.poll() is None:
+            save(state, dict(phase='processing', algorithm='FAST-LIO2'))
+            with suppress(BrokenPipeError):
+                proc.stdin.write(b'1')
+                proc.stdin.close()
+            if proc.wait() == 0:
+                return
+        error = state.with_suffix('.live-error')
+        detail = json.loads(error.read_text())['error'] if error.exists() else '请检查任务日志'
+        raise RuntimeError('实时建图失败：' + detail)
+    finally:
+        with suppress(BrokenPipeError):
+            proc.stdin.close()
+        if proc.poll() is None:
+            proc.wait()
+        for ext in ('.live-error', '.oct', '.oct.tmp', '.track', '.track.tmp'):
+            with suppress(FileNotFoundError):
+                state.with_suffix(ext).unlink()
+
+
+def record(folder, state, duration=0, build=True, session=None, mapper=None):
     counts = Counter()
     cursor = 0
     started = time.monotonic()
@@ -94,6 +126,8 @@ def record(folder, state, duration=0, build=True, session=None):
             cloud, imu = profile_as2.TOPICS
             status = dict(phase='recording', duration=duration, build=build, seconds=seconds,
                           frames=counts[cloud], imu=counts[imu])
+            if build and (mapper is None or mapper.poll() is not None):
+                status['error'] = '实时建图失败，原始数据仍在录制'
             if session and session.clock:
                 status["cameraClock"] = session.clock
             save(state, status)
@@ -118,8 +152,9 @@ def worker(job, duration=0, build=True):
     try:
         with open('logs/acquire.lock', 'a') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            with profile_as2.preview_worker(folder), visual_survey.recording(folder) as session:
-                elapsed = record(folder, state, duration, build, session=session)
+            pipeline = live_mapper(folder, state) if build else profile_as2.preview_worker(folder)
+            with pipeline as mapper, visual_survey.recording(folder) as session:
+                elapsed = record(folder, state, duration, build, session=session, mapper=mapper)
                 if session and session.clock:
                     save(state, dict(phase="processing", cameraClock=session.clock, seconds=elapsed))
             if not build:
@@ -128,41 +163,44 @@ def worker(job, duration=0, build=True):
                 save(state, dict(phase='recorded', job=job, duration=duration, build=False, seconds=elapsed,
                                  frames=counts[cloud], imu=counts[imu]))
                 return
-            save(state, dict(phase='processing', algorithm='FAST-LIO2'))
-            # Use a fresh process so the capture DDS participant cannot be reused.
-            subprocess.run([sys.executable, '-Bu', __file__, 'replay', job], check=True)
     except Exception as e:
-        if not state.exists() or json.loads(state.read_text()).get('phase') != 'failed':
-            save(state, dict(phase='failed', error=str(e)[:120]))
+        save(state, dict(phase='failed', error=str(e)[:120]))
         raise
 
 
 def process(job):
-    profile_as2.isolate_replay()
-    import replay
     try:
-        file, counts = profile_as2.verify_bag(Path('recordings') / job)
-        print(json.dumps(counts), flush=True)
-        from registered_survey import RegisteredSurvey
-        camera = Path('recordings') / (job + '.camera.sqlite')
-        source = visual_survey.Camera(camera) if camera.exists() else None
-        survey = RegisteredSurvey(source)
-        timing = dict(cameraClock=source.clock) if source and source.clock else {}
-        def progress(cleanup=None):
-            save(Path('logs')/(job+'.json'), dict(phase='processing',
-                 algorithm=survey.graph.algorithm, cleanup=cleanup, **timing))
-        try:
-            progress()
-            with closing(sqlite3.connect(file.resolve().as_uri()+'?mode=ro&immutable=1', uri=True)) as db:
-                result = replay.run(db, replay.check(db), job, survey=survey, progress=progress)
-        finally:
-            survey.graph.close()
-        meta = dict(point_map(result), job=job, algorithm=result['algorithm'], cleanup=result['cleanup'], **timing)
-        save(LATEST, meta)
-        save(Path('logs') / (job + '.json'), dict(phase='ready', **meta))
+        profile_as2.isolate_replay()
+        import live_mapping
+        folder = Path('recordings') / job
+        with tempfile.TemporaryFile(dir=MAPS) as stream:
+            scans = live_mapping.BodyScans(stream)
+            registered = live_mapping.run(folder, scans)
+            finish_job(job, registered, scans)
     except Exception as e:
-        save(Path('logs') / (job + '.json'), dict(phase='failed', error=str(e)[:120]))
+        save(Path('logs') / (job + '.live-error'), dict(error=str(e)[:120]))
         raise
+
+
+def finish_job(job, registered, scans):
+    import lio_session
+    from registered_survey import RegisteredSurvey
+    camera = Path('recordings') / (job + '.camera.sqlite')
+    source = visual_survey.Camera(camera) if camera.exists() else None
+    survey = RegisteredSurvey(source)
+    timing = dict(cameraClock=source.clock) if source and source.clock else {}
+    def progress(cleanup=None):
+        save(Path('logs')/(job+'.json'), dict(phase='processing',
+             algorithm=survey.graph.algorithm, cleanup=cleanup, **timing))
+    try:
+        progress()
+        scans.transfer(registered[1], survey)
+        result = lio_session.finish(*registered, job, survey, progress)
+    finally:
+        survey.graph.close()
+    meta = dict(point_map(result), job=job, algorithm=result['algorithm'], cleanup=result['cleanup'], **timing)
+    save(LATEST, meta)
+    save(Path('logs') / (job + '.json'), dict(phase='ready', **meta))
 
 
 class Adapter:
@@ -203,8 +241,8 @@ class Adapter:
 
     def report(self, force=False):
         state = self.state()
-        if state['phase'] == 'recording':
-            state['algorithm'] = 'FAST-LIO2 · 实时预览'
+        if state['phase'] == 'recording' and not state.get('error'):
+            state['algorithm'] = 'FAST-LIO2 · 实时建图' if state.get('build') else '实时预览'
             item = profile_as2.snapshot(self.job)
             if item:
                 digest, data = item
@@ -223,7 +261,7 @@ class Adapter:
                     state['rawBytes'] = sum(p.stat().st_size for p in folder.iterdir() if p.is_file())
         if force or self.last != state:
             self.last = state
-            self.send('AS2MAP ' + json.dumps(dict(state, nonce=self.nonce, limit=LIMIT, captureOptions=True), separators=(',', ':')))
+            self.send('AS2MAP ' + json.dumps(dict(state, nonce=self.nonce, limit=LIMIT, captureOptions=True, liveMapping=True), separators=(',', ':')))
 
     def command(self, cmd):
         if len(cmd) > 150:
@@ -333,5 +371,7 @@ if __name__ == '__main__':
     elif (len(sys.argv) == 5 and sys.argv[1] == 'capture' and re.fullmatch('record-[a-f0-9]{12}', sys.argv[2])
           and sys.argv[3].isdigit() and int(sys.argv[3]) <= LIMIT and sys.argv[4] in ('0', '1')):
         worker(sys.argv[2], int(sys.argv[3]), sys.argv[4] == '1')
-    elif len(sys.argv) == 3 and re.fullmatch('record-[a-f0-9]{12}', sys.argv[2]):
-        {'capture': worker, 'replay': process}[sys.argv[1]](sys.argv[2])
+    elif len(sys.argv) == 3 and sys.argv[1] == 'live' and re.fullmatch('record-[a-f0-9]{12}', sys.argv[2]):
+        process(sys.argv[2])
+    else:
+        raise SystemExit('invalid capture command')

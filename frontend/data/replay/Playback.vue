@@ -3,7 +3,6 @@ import {ref,shallowRef,computed,onMounted,onBeforeUnmount,watch} from 'vue'
 import {SvgIcon} from '../../app/workspace.js'
 import {fmt,num} from '../../app/format.js'
 import {sourceLabel} from '../library/archive.js'
-import MapLink from '../../mapping/workspace/MapLink.vue'
 import TraceReview from './TraceReview.vue'
 import Cloud from '../../perception/cloud/Cloud.vue'
 import TopicDiagnostics from '../../perception/diagnostics/TopicDiagnostics.vue'
@@ -198,7 +197,6 @@ onBeforeUnmount(()=>{
     </div>
     <span class="historySource" :title="item.originNote">{{ sourceLabel(item) }} · 只读回放</span>
     <div id="pointOptions">
-    <MapLink v-if="item.type==='bag'" :item="item" @show="$emit('show',$event)"/>
     <button class="ws-tool" :title="wide?'显示分析面板':'收起分析面板'" aria-label="切换分析面板" :aria-expanded="!wide" @click="wide=!wide"><SvgIcon name="fold"/></button>
     </div>
   </div>

@@ -12,7 +12,7 @@ import DeviceLink from '../communication/DeviceLink.vue'
 import TaskStatus from '../data/capture/TaskStatus.vue'
 import Preferences from '../shared/components/Preferences.vue'
 import DialogHeading from '../shared/components/DialogHeading.vue'
-import {mapMode, pageTitles, SvgIcon} from './workspace.js'
+import {pageTitles, SvgIcon} from './workspace.js'
 import Rail from '../shared/components/Rail.vue'
 import {applyStyles} from './workspaceStyles.js'
 
@@ -72,14 +72,12 @@ const bench = reactive({
   },
 })
 provide('bench',bench)
-const modes = {collect:'实时采集',offline:'离线建图'}
-const mode = computed(()=>page.value==='map'&&mapMode(route.hash)==='offline'?'offline':'collect')
 const theme=useTheme()
 watchEffect(()=>applyStyles(route.name,page.value,theme.value))
 
 const compact = useMediaQuery('(max-width:820px)')
 const preference = key => document.cookie.split('; ').includes('as2_'+key+'=1')
-const layout = reactive({theme, tasks:[], tasksVersion:0, detailTitle:'', storage:'', folded:false, immersive:false, hideRecent:preference('hideRecent')})
+const layout = reactive({theme, tasks:[], tasksVersion:0, detailTitle:'', storage:'', folded:false, hideRecent:preference('hideRecent')})
 provide('layout', layout)
 const defaultFold = ref(preference('fold'))
 function save(key, checked) {
@@ -88,15 +86,11 @@ function save(key, checked) {
   document.cookie = 'as2_'+key+'='+Number(checked)+'; Max-Age=31536000; Path=/; SameSite=Strict'
 }
 const foldTitle = computed(() => layout.folded ? '展开导航' : '收起导航')
-const focusTitle = computed(() => layout.immersive ? '退出沉浸模式' : '沉浸模式')
 // Carry the operator's rail choice across tools. Only a breakpoint change
 // switches between the desktop rail and the narrow overlay.
 watch(compact, narrow => {
   layout.folded = narrow || defaultFold.value
 }, {immediate:true})
-watch([compact, () => route.name, () => page.value==='patrol'], () => {
-  layout.immersive = false
-})
 watchEffect(cleanup => {
   const classes = ['platform']
   if (route.name === 'data') {
@@ -104,7 +98,6 @@ watchEffect(cleanup => {
     if (page.value === 'map') classes.push('mapping')
   } else classes.push(surface.value)
   if (layout.folded) classes.push('rail-folded')
-  if (layout.immersive) classes.push('immersive')
   document.body.classList.add(...classes)
   cleanup(() => document.body.classList.remove(...classes))
 })
@@ -125,7 +118,6 @@ function close() {
 useEventListener(document, 'keydown', event => {
   if (event.key !== 'Escape' || page.value === 'driving' || document.querySelector('dialog[open],#twin.expanded')) return
   if (compact.value && !layout.folded) layout.folded = true
-  else layout.immersive = false
 })
 // Keep native downloads, modified clicks and links to independent tools intact.
 useEventListener(document, 'click', event => {
@@ -178,10 +170,6 @@ useEventListener(document, 'click', event => {
       <h1 v-else>{{ title }}</h1>
       <Environment v-if="active!=='replay'&&!['orin','diagnostics','physics','controls-page'].includes(page)"/>
       <div id="navigationSource"></div>
-      <nav v-if="active==='collect'&&!simulator" class="captureTabs" aria-label="采集建图方式">
-        <a v-for="(name,key) in modes" :key="key" :href="mode===key?route.fullPath:bench.links[key]"
-           :data-mode="key" :aria-current="mode===key?'page':null">{{ name }}</a>
-      </nav>
       <div class="headSpace"></div>
       <TaskStatus/>
       <div v-if="liveNavigation||simulator" id="plannerLayout"></div>
@@ -190,8 +178,6 @@ useEventListener(document, 'click', event => {
       <div v-if="page==='physics'" id="physicsActions"></div>
       <div v-if="route.name==='data'||page==='orin'" id="pageActions"></div>
       <RouterLink v-if="page==='controls-page'" class="ws-action" to="/simulation"><SvgIcon name="back"/>返回仿真操作</RouterLink>
-      <button v-if="page!=='driving'" id="ws-focus" class="ws-tool" :title="focusTitle" :aria-label="focusTitle"
-              :aria-pressed="layout.immersive" @click="layout.immersive=!layout.immersive"><SvgIcon name="focus" :size="18"/></button>
     </header>
     <main class="main">
       <RouterView v-slot="{Component}">

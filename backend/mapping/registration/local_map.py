@@ -181,13 +181,7 @@ def pcl():
         spec.loader.exec_module(module)
         return module
     except (ImportError, OSError) as exc:
-        raise ValueError("离线配准需要 PCL，请运行 python script/setup/setup-pcl.py") from exc
-
-
-def voxel(points, size=.04):
-    # Center the first voxel on the cloud minimum to preserve the existing map density.
-    origin = np.min(points, axis=0) - size / 2
-    return pcl().voxel(points - origin, size) + origin
+        raise ValueError("点云处理需要 PCL，请运行 python script/setup/setup-pcl.py") from exc
 
 
 def level_basis(z, min_horizontal=.1):
@@ -204,48 +198,16 @@ def transform(points, pose):
     return points @ pose[:3, :3].T + pose[:3, 3]
 
 
-def icp(points, target, seed, stages, *, overlap, distinct, tolerance, failure):
-    pose = seed
-    for radius, rounds in stages:
-        pose, converged, count, unique, rmse = pcl().align(points, target, pose, radius, rounds, tolerance)
-        if count < overlap * len(points) or unique < distinct * len(points):
-            raise ValueError(failure)
-    return pose.astype(float), rmse, count / len(points), converged
-
-
 def register(points, target, seed, *, iterations=45):
     if len(points) < 100 or np.linalg.matrix_rank(points-points.mean(0)) < 3:
         raise ValueError("insufficient 3D geometry")
     if iterations <= 0:
         raise ValueError("registration did not converge")
-    pose, rmse, overlap, converged = icp(points, target, seed, [(.12, iterations)],
-        overlap=.7, distinct=.35, tolerance=1e-4, failure="insufficient map overlap")
+    pose, converged, count, unique, rmse = pcl().align(points, target, seed, .12, iterations, 1e-4)
+    if count < .7 * len(points) or unique < .35 * len(points):
+        raise ValueError("insufficient map overlap")
     if not converged:
         raise ValueError("registration did not converge")
     if rmse > .045:
         raise ValueError("high registration residual")
-    return pose, rmse, overlap
-
-
-def build(scans, train, reference=None):
-    if reference is None and train < 2:
-        raise ValueError("need multiple map scans")
-    if reference is not None:
-        if train != 0:
-            raise ValueError("cannot update a frozen map")
-        model = reference
-    pose = np.eye(4)
-    frames, trajectory = [], []
-    for i, (stamp, points) in enumerate(scans):
-        if i or reference is not None:
-            pose, residual, overlap = register(points, model, pose)
-        else:
-            residual, overlap = None, None
-        if i < train:
-            frames.append(transform(points, pose))
-            model = voxel(np.vstack(frames))
-        trajectory.append(dict(stamp_ns=stamp, stage="map" if i < train else "localize",
-                               map_T_sensor=pose.tolist(), rmse_m=residual, overlap=overlap))
-    if len(trajectory) <= train:
-        raise ValueError("need held-out scans for localization")
-    return model, trajectory
+    return pose.astype(float), rmse, count / len(points)

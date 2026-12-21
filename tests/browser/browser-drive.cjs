@@ -56,11 +56,14 @@ run({port:process.argv[2], allow:method => method === 'GET'}, async (page, base)
         return Promise.resolve(Response.json({}))
       }
       if (url === './slam') {
-        const {action} = JSON.parse(options.body)
-        if (action === 'start') trace.recording = true
+        const {action,build} = JSON.parse(options.body)
+        if (action === 'start') {
+          trace.recording = true
+          trace.build = build
+        }
         if (action === 'stop') trace.recording = false
         return Promise.resolve(Response.json(trace.recording ?
-          {phase:'recording',preview:'A'.repeat(trace.armed ? 32 : 16)} : {phase:'idle'}))
+          {phase:'recording',captureOptions:true,build:trace.build,preview:'A'.repeat(trace.armed ? 32 : 16)} : {phase:'idle',captureOptions:true}))
       }
       const lease = options.headers['X-AS2-Lease']
       const payload = JSON.parse(options.body || '{}')
@@ -234,9 +237,10 @@ run({port:process.argv[2], allow:method => method === 'GET'}, async (page, base)
   assert.equal(await page.locator('#captureMode,#preview-toggle,#captureDesk').count(),0)
   assert.deepEqual(await page.evaluate(() => [trace.opened, trace.closed]), [2,1])
   assert.deepEqual(await pad(),commands)
-  assert.deepEqual(await page.locator('.captureTabs a').allTextContents(),['实时采集','离线建图'])
+  assert.equal(await page.locator('#buildMap').count(),0)
   await page.click('#taskStart:enabled')
   await page.waitForSelector('.reconstruction canvas')
+  assert.equal(await page.evaluate(()=>trace.build),false)
   await page.waitForSelector('.motionKeys [data-command=forward]:enabled')
   assert.ok(await page.isEnabled('.motionAccess'))
   assert.ok(await page.isDisabled('.envSwitch [data-env=sim]'))
@@ -278,10 +282,10 @@ run({port:process.argv[2], allow:method => method === 'GET'}, async (page, base)
   await page.waitForSelector('.motionPad [data-key=W]:enabled')
   await page.keyboard.down('w')
   await page.waitForSelector('.motionPad [data-key=W].pressed')
-  await page.click('.captureTabs [data-mode=offline]')
+  await page.click('.rail [data-page=replay]')
   await page.keyboard.up('w')
   await page.waitForFunction(() => !trace.armed)
-  await page.waitForSelector('#mapBag')
+  await page.waitForSelector('#libraryPanel')
   assert.equal(await page.locator('.motionPad,#lockMotion').count(),0)
   await page.click('.rail [href="/real"]')
   await page.waitForFunction(() => !trace.armed)

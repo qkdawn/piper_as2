@@ -88,11 +88,11 @@ body.platform .simDesk #surveyFooter #capture.on{color:#ffabb1;background:#44252
 body.platform :is(.ws-switch,.simModes,.motionSegments,.taskModes){background:#0e1219;border-color:var(--edge)}
 body.platform :is(.ws-switch,.simModes,.motionSegments,.taskModes) button{background:transparent;color:var(--muted);border-color:transparent}
 body.platform :is(.ws-switch,.motionSegments,.taskModes) button[aria-pressed=true],
-body.platform :is(.captureTabs,.simTabs) a:is([aria-current],:hover),body.platform button.ws-tool:enabled:is(:hover,[aria-expanded=true],[aria-pressed=true]){
+body.platform .simTabs a:is([aria-current],:hover),body.platform button.ws-tool:enabled:is(:hover,[aria-expanded=true],[aria-pressed=true]){
   background:var(--tint);color:var(--accent);box-shadow:none
 }
 body.platform .envSwitch button[data-env=real][aria-pressed=true]{background:#3b3021;color:#ffc173}
-body.platform :is(.captureTabs a,.simTabs a,.sample-link,.ws-tool,.sceneLabel){color:var(--muted)}
+body.platform :is(.simTabs a,.sample-link,.ws-tool,.sceneLabel){color:var(--muted)}
 body.platform :is(.ws-field,.ws-action:not(.primary),select,input:not([type]),input:is([type=text],[type=number],[type=search]),textarea){
   color:var(--ink);border-color:var(--edge);background-color:var(--field)
 }

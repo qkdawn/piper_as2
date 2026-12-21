@@ -77,7 +77,7 @@ watch([review,item,pending],()=>{
 },{immediate:true,flush:'post'})
 onBeforeUnmount(()=>{sequence++;layout.detailTitle=''})
 useEventListener(document,'keydown',event=>{
-  if(event.key==='Escape'&&review.value&&!event.defaultPrevented&&!layout.immersive&&
+  if(event.key==='Escape'&&review.value&&!event.defaultPrevented&&
     !event.target.closest('input,textarea,select')&&!document.querySelector('dialog[open]'))show('#library')
 })
 </script>

@@ -314,15 +314,14 @@ mv -T lio ../../ros2_ws/src/fast_lio
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action',choices=['install-ssh','install-deployer','prepare-slam','install-storage','install-cbf-preview','install-slam','verify-slam','inspect-sensors','install','status','rollback','record','idle','arm','arm-body','arm-paced','arm-paced-body','paced','paced-body','body','pair','imu','cloud','lio-idle','stage-lio','build-lio','logs','replay'])
+    parser.add_argument('action',choices=['install-ssh','install-deployer','prepare-slam','install-storage','install-cbf-preview','install-slam','verify-slam','inspect-sensors','install','status','rollback','record','idle','arm','arm-body','arm-paced','arm-paced-body','paced','paced-body','body','pair','imu','cloud','lio-idle','stage-lio','build-lio','logs'])
     parser.add_argument('--via-dhcp', action='store_true', help='Prepare via the previous Orin DHCP address')
     parser.add_argument('--wireless', action='store_true', help='Use pinned SSH over the paired local WebRTC tunnel')
     parser.add_argument('--device', help='Named AS2 profile for wired SSH pairing')
-    parser.add_argument('--bag')
     parser.add_argument('--seconds',type=int,default=30)
     a = parser.parse_args()
-    if not 5 <= a.seconds <= (180 if a.action == 'replay' else 120):
-        parser.error('duration must be 5..120 seconds (replay up to 180)')
+    if not 5 <= a.seconds <= 120:
+        parser.error('duration must be 5..120 seconds')
     cd = 'cd ~/as2_platform\n'
     if a.via_dhcp and a.action != 'prepare-slam':
         parser.error('--via-dhcp only applies to prepare-slam')
@@ -369,10 +368,6 @@ def main():
         stage_lio()
     elif a.action == 'build-lio':
         remote(cd+'bash current/build-lio.sh')
-    elif a.action == 'replay':
-        if not re.fullmatch('(?:record|paced|paced-body|body)-[0-9a-f]{12}',a.bag or ''):
-            parser.error('supply a recording directory name using --bag')
-        remote(cd+f'bash current/env.sh replay {a.seconds} --bag {a.bag}')
     else:
         remote(cd+f'bash current/env.sh {a.action} {a.seconds}')
 

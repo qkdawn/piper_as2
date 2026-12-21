@@ -29,10 +29,6 @@ body.platform.mapping .workspace>.main{padding:0;max-width:none}
 #mapSide .map-field{display:flex;align-items:center;gap:10px;margin-top:12px}
 #mapSide .mapSettings .map-field label{margin:0;white-space:nowrap}
 #mapSide .map-field label,#mapSide .map-field span:first-child{width:78px;flex:none;font-size:13px;color:var(--muted)}
-#mapAlgorithm{color:var(--ink);font-size:13px}
-#mapSide details.mapDetails{padding:10px 0 0;margin-top:12px;border-top:1px solid var(--edge);font-size:13px}
-#mapSide details.mapDetails summary{color:var(--muted);cursor:pointer;line-height:24px}
-#mapSide #mapParent{display:block;width:100%;min-width:0;font-size:13px;height:32px;text-overflow:ellipsis}
 #mapSide .mapSettings .mapSaveRow :is(label,input){margin:0}
 #mapSide .mapSettings .mapSaveRow input{width:100%;min-width:0}
 #mapSide .map-field :is(input,select){flex:1;min-width:0;height:32px;font-size:13px}

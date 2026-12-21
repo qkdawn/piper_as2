@@ -56,7 +56,7 @@ pixels[:, 16] = r.OCCUPIED
 grid = dict(width=32, height=32, pixels=pixels, origin=[0, 0], resolution=r.RESOLUTION)
 r.estimate_rotation(grid)
 r.rotated_pixels(grid, np.eye(2))')
-    (cd "$release" && python3 -B -c 'import registered_survey as r; r.mounting()')
+    (cd "$release" && python3 -B -c 'import live_mapping, registered_survey as r; r.mounting()')
     if test -f config/visual-survey.json; then
         sync_mode=$(python3 -c '
 import json

@@ -14,7 +14,6 @@ from tests.fixtures.as2_fixture import require_dds
 require_dds()
 from data.library import resource_store as store
 from simulation.evaluation.recordings import read_frames, write_frames
-from data.replay import activities
 from data.library.assets import Library
 from mapping.jobs.map_jobs import Maps
 
@@ -148,101 +147,6 @@ class LibraryTests(unittest.TestCase):
             write_frames(dict(id=key, mode="auto", frames=[dict(frame, elapsed=2), frame]))
         self.assertEqual(read_frames(key, 0), before)
 
-
-    def test_offline_mapping_uses_recorded_beams_and_pose_without_truth_or_map(self):
-        key = "sim-" + uuid4().hex
-        frames = [dict(elapsed=i * .1, truth=[99, 99, 0], pose=[25, -1, 0],
-                       scene="minexplore", sceneVersion="b"*64, run="test-1",
-                       scan=[1.5] * 90 + [15.] + [1.5] * 89) for i in range(4)]
-        write_frames(dict(id=key, mode="manual", start=True, frames=frames))
-        self.assertFalse(any(r["name"] == key for r in self.lib.recordings(simulation=True)))
-        write_frames(dict(id=key, mode="manual", finish=True))
-        # A damaged or expensive map catalog must not block source selection.
-        with patch.object(self.lib.maps, "entries", side_effect=AssertionError("unexpected map scan")):
-            self.assertEqual(self.lib.recordings(simulation=True)[0]["name"], key)
-            self.assertFalse(any(r["name"] == key for r in self.lib.recordings()))
-        maps = self.lib.maps
-        job = maps.action(dict(op="start", mode="offline", dataset=key, resolution=.1))
-        maps.thread.join(5)
-        self.assertEqual(maps.status()["phase"], "ready", maps.status())
-        saved = maps.action(dict(op="save", id=job["id"], name="仿真激光"))
-        grid = maps.grid(saved["id"])
-        self.assertEqual(grid["track"][-1], [25, -1])
-        self.assertGreater(grid["cells"]["free"], 100)
-        self.assertGreater(grid["cells"]["occupied"], 40)
-        self.assertEqual(saved["origin"], "sim")
-        self.assertEqual(saved["points"], grid["cells"]["occupied"])
-        self.assertTrue(maps.cloud(saved["id"]))
-        self.assertEqual(read_frames(key, 0)["frames"], frames)
-        self.assertEqual(self.row(key)["sceneId"], "minexplore")
-        row = self.row(saved["id"])
-        self.assertEqual((row["source"], row["origin"], row["sceneId"], row["sceneVersion"]),
-                         (key, "sim", "minexplore", "b"*64))
-        self.assertEqual((row["frame"], row["version"]), ("map", grid["version"]))
-        self.assertTrue(row["hasGrid"] and row["hasCloud"] and row["algorithm"])
-        self.assertEqual((row["params"]["resolution"], row["params"]["beams"]), (.1, 180))
-        job2 = maps.action(dict(op="start", mode="offline", dataset=key, resolution=.05))
-        maps.thread.join(5)
-        maps.action(dict(op="save", id=job2["id"], name="重建", parent=saved["id"]))
-        rebuilt = self.row(job2["id"])
-        self.assertEqual((rebuilt["parent"], rebuilt["revision"]), (saved["id"], 2))
-        self.assertEqual(rebuilt["source"], key)
-        self.assertNotEqual(rebuilt["version"], row["version"])
-        self.assertEqual(self.row(saved["id"])["version"], grid["version"])
-        self.assertEqual(rebuilt["sceneId"], "minexplore")
-        records = activities.read()["items"]
-        self.assertEqual([r["mapId"] for r in records], [rebuilt["id"], row["id"]])
-        self.assertEqual(records[0]["version"], rebuilt["version"])
-        self.assertEqual(records[0]["source"], key)
-        self.lib.action(dict(op="trash", ids=[key]))
-        self.assertEqual(self.row(job2["id"])["source"], key)
-        self.assertFalse(self.row(job2["id"])["deleted"])
-
-    def test_scene_annotation_flows_from_capture_to_map_and_cancel_keeps_original(self):
-        key = "sim-" + uuid4().hex
-        frames = [dict(elapsed=i / 10, truth=[0, 0, 0], pose=[0, 0, 0], scan=[2.] * 180) for i in range(4)]
-        write_frames(dict(id=key, mode="manual", start=True, finish=True, frames=frames))
-        maps = self.lib.maps
-        for op in ("save", "discard"):
-            job = maps.action(dict(op="start", mode="offline", dataset=key, resolution=.1))
-            maps.thread.join(5)
-            maps.action(dict(op=op, id=job["id"], name="重建"))
-        cancelled, saved = activities.read()["items"]
-        self.assertEqual(cancelled["status"], "cancelled")
-        self.assertNotIn("mapId", cancelled)
-        k = saved["mapId"]
-        self.assertFalse(self.row(k)["sceneId"])
-        for scene in ("site-1", "site-2"):
-            self.lib.action(dict(op="classify", ids=[key], sceneId=scene, scene=scene))
-            self.assertEqual(self.row(k)["sceneId"], scene)
-            self.assertTrue(self.row(k)["sceneLocked"])
-            self.assertFalse(self.row(key)["sceneLocked"])
-        self.assertEqual(read_frames(key, 0)["frames"], frames)
-        other = "sim-" + uuid4().hex
-        write_frames(dict(id=other, mode="manual", start=True, finish=True, frames=frames))
-        self.lib.action(dict(op="classify", ids=[other], sceneId="site-3", scene="三楼"))
-        job = maps.action(dict(op="start", mode="offline", dataset=other, resolution=.1))
-        maps.thread.join(5)
-        with self.assertRaisesRegex(ValueError, "所属场景不同"):
-            maps.action(dict(op="save", id=job["id"], name="错误的版本", parent=k))
-        self.assertEqual(maps.status()["phase"], "ready")
-        maps.action(dict(op="save", id=job["id"], name="独立地图"))
-        self.assertEqual(self.row(job["id"])["sceneId"], "site-3")
-
-    def test_offline_mapping_rejects_missing_pose_and_scene_changes(self):
-        for broken in [dict(pose=None), dict(scan=[2.] * 10), dict(scene="another")]:
-            key = "sim-" + uuid4().hex
-            frames = [dict(elapsed=i * .1, truth=[0, 0, 0], pose=[0, 0, 0],
-                           scan=[1.] * 180) for i in range(4)]
-            frames[-1].update(broken)
-            write_frames(dict(id=key, mode="manual", start=True, finish=True, frames=frames))
-            maps = self.lib.maps
-            maps.action(dict(op="start", mode="offline", dataset=key, resolution=.05))
-            maps.thread.join(5)
-            self.assertEqual(maps.status()["phase"], "error", maps.status())
-            self.assertEqual(activities.read()["items"][0]["status"], "failed")
-            self.assertTrue(self.row(key)["mappingReason"])
-            self.assertNotIn(key, [r["name"] for r in self.lib.recordings(simulation=True)])
 
     def test_cancel_during_export_releases_resources_and_keeps_original(self):
         key = "sim-" + uuid4().hex

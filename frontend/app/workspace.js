@@ -1,11 +1,6 @@
 import {h} from 'vue'
 export const pageTitles = {operate:'运动控制',collect:'采集建图',map:'自主导航',replay:'数据管理',orin:'机载管理'}
 
-export function mapMode(hash) {
-  const mode = hash.split('/')[1]
-  return mode === 'offline' ? mode : 'view'
-}
-
 export const paths={
   cards:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
   list:'M3 5h2m4 0h12M3 12h2m4 0h12M3 19h2m4 0h12',

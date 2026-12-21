@@ -14,8 +14,7 @@ export function workspaceRoute({name, path, query, hash}) {
   if (name==='data') {
     if (![query.replay].flat().some(Boolean)) return {env,page:'collect',active:'collect'}
     if (/^#map(?:\/|$)/.test(hash)) {
-      const building = /^#map\/offline(?:\/|$)/.test(hash)
-      return {env,page:'map',active:building?'collect':'replay'}
+      return {env,page:'map',active:'replay'}
     }
     return {env,page:'replay',active:'replay'}
   }
@@ -35,7 +34,7 @@ export function workspaceLinks(env, standalone) {
     collect:sim?lab+'#capture':data,
     map:sim?lab+'#nav':patrol+'#patrol', patrol,
     replay:replay+'#library', lab:lab+'#nav',
-    offline:replay+'#map/offline',view:replay+'#map',
+    view:replay+'#map',
   }
 }
 

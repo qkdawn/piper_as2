@@ -29,10 +29,13 @@ class SensorHTTP(LoopbackCase):
         self.service = run_path(str(ROOT / "script/launch/as2-sensors.py"))
         self.serve(self.service["make_server"](0, {"rtc": {"robot": "127.0.0.1"}}))
 
-    def test_static_layer_request_reaches_mapping_job(self):
-        with patch.object(self.app.maps, "action", return_value={"phase": "running"}) as action:
-            self.request("/maps/action", dict(op="start", mode="offline", staticLayer=True))
-            self.assertIs(action.call_args.args[0]["staticLayer"], True)
+    def test_retired_mapping_requests_cannot_start_a_job(self):
+        with patch.object(self.app.maps, "action") as action:
+            for mode in ("offline", "onboard"):
+                self.request("/maps/action", dict(op="start", mode=mode), expected=400)
+            action.assert_not_called()
+
+    def test_legacy_static_layer_is_readable(self):
         with patch.object(self.app.maps, "static_cloud", return_value=b"xyz") as cloud:
             self.assertEqual(self.request("/maps/static?id=office"), b"xyz")
             cloud.assert_called_once_with("office")
@@ -255,19 +258,6 @@ class SensorTests(unittest.TestCase):
             metric.add(128, now)
             metric.sample(CLOUD, dict(valid_points=points))
             self.assertEqual(metric.report(now)["valid_run"], run)
-
-    def test_local_registration_and_wrong_map(self):
-        from mapping.registration.local_map import build
-        cloud = np.random.default_rng(1).uniform(-1, 1, (1200, 3))
-        model, poses = build([(1, cloud), (2, cloud), (3, cloud - [.02, 0, 0])], 2)
-        self.assertGreater(len(model), 100)
-        self.assertEqual(poses[-1]["stage"], "localize")
-        self.assertAlmostEqual(poses[-1]["map_T_sensor"][0][3], .02, places=3)
-        frozen, localized = build([(4, cloud - [.01, 0, 0])], 0, model)
-        np.testing.assert_array_equal(frozen, model)
-        self.assertAlmostEqual(localized[0]["map_T_sensor"][0][3], .01, places=3)
-        with self.assertRaisesRegex(ValueError, "overlap"):
-            build([(1, cloud), (2, cloud), (3, cloud + 10)], 2)
 
     def test_trim_rejects_interior_holes(self):
         from mapping.registration.lio import aligned_window

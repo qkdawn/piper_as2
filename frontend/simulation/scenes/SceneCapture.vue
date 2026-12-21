@@ -100,7 +100,7 @@ async function save(value){
   <article class="surveySettings" v-show="visible">
     <span id="surveyRecent"></span>
     <div class="bar" v-if="!mapping&&!recording&&!review">
-      <button v-for="tab in ['实时建图','离线建图','地图管理']" :key="tab" :class="{primary:section===tab}" @click="section=tab">{{tab}}</button>
+      <button v-for="tab in ['实时建图','地图管理']" :key="tab" :class="{primary:section===tab}" @click="section=tab">{{tab}}</button>
     </div>
     <div v-else class="bar">
       <b>{{ review?'采集回放':result&&!recording?'建图完成':mapping||recording?'正在采集':'采集设置' }}</b>
@@ -111,10 +111,6 @@ async function save(value){
     <div class="form">
       <template v-if="visible&&!review">
         <SceneMaps v-if="!mapping&&!recording&&section==='地图管理'" :frame="frame" :send="send" @extend="extend"/>
-        <template v-else-if="!mapping&&!recording&&section==='离线建图'">
-          <small>使用仿真录包</small>
-          <a :href="records+'map/offline'" @click="emit('leave')">选择历史采集记录</a>
-        </template>
         <template v-else-if="mapping||recording">
           <div class="surveyLine">
             <span>{{finishing?(frame.saving&&frame.note||'正在生成地图'):description}}</span>
@@ -173,7 +169,6 @@ async function save(value){
           <small v-else-if="slam&&method==='rebuild'">将沿预设路线自动行走</small>
           <Teleport defer to="#surveyFooter"><button id="capture" class="primary" :disabled="!allowed" @click="start">{{starting?'正在启动…':slam&&method==='teach'?'开始示教':'开始采集'}}</button></Teleport>
         </template>
-        <a v-if="!recording&&archive?.saved&&archive.frames>=3" id="rebuildRecord" :href="records+'map/offline/'+archive.id" @click="emit('leave')">从记录建图</a>
       </template>
       <div id="surveyNotice"></div>
     </div>

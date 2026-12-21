@@ -39,7 +39,7 @@ const details=computed(()=>{
 <ResourcePreview ref="view" class="mapReview" :item="item" interactive :track="track" :measure="measure"
   :dimension="dimension" @grid="grid=$event" @error="error=$event"/>
 <aside><h2>{{ item.hasGrid===false?'点云信息':'地图信息' }}</h2><p v-if="error" role="alert">{{ error }} <button @click="view.retry()">重试</button></p>
-  <MapLink :item="item" @show="$emit('show',$event)"/>
+  <MapLink :item="item"/>
   <dl><template v-for="(v,k) in details" :key="k"><dt>{{ k }}</dt><dd :title="k==='来源'?item.originNote:undefined">{{ v??'—' }}</dd></template></dl>
   <ResourceFacts :item="item" :items="items" links-only @select="$emit('show','#view/'+$event)"/>
 </aside>

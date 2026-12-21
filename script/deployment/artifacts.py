@@ -3,7 +3,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 FILES = ['deployment/common/env.sh','data/arm.py','data/paced.py','data/profile_as2.py',
-         'communication/receive.py','mapping/fastlio/fastlio.yaml','mapping/fastlio/replay.py',
+         'communication/receive.py','mapping/fastlio/fastlio.yaml','mapping/fastlio/lio_session.py',
          'mapping/preview/preview.py','mapping/preview/preview.cpp','data/sensors.yaml','mapping/fastlio/build-lio.sh']
 
 
@@ -24,8 +24,8 @@ def package_files(module):
                  ROOT/"ros2_ws/src/as2_localization/as2_localization/cbf.py"]
         return files
     if module == "slam":
-        names = ('deployment/common/env.sh', 'data/profile_as2.py', 'data/sensors.yaml', 'mapping/fastlio/fastlio.yaml', 'mapping/fastlio/replay.py',
-                 'mapping/preview/preview.py', 'mapping/preview/preview.cpp', 'mapping/fastlio/slam.py',
+        names = ('deployment/common/env.sh', 'data/profile_as2.py', 'data/sensors.yaml', 'mapping/fastlio/fastlio.yaml', 'mapping/fastlio/lio_session.py',
+                 'mapping/preview/preview.py', 'mapping/preview/preview.cpp', 'mapping/fastlio/slam.py', 'mapping/fastlio/live_mapping.py',
                  'deployment/mapping/as2-onboard.service', 'deployment/mapping/activate-slam.sh', 'deployment/mapping/verify-slam.sh')
         files = [ROOT/'onboard'/name for name in names]
         shared = ROOT/'ros2_ws/src/as2_localization/as2_localization'

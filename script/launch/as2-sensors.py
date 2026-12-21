@@ -152,11 +152,6 @@ def resource(load):
 
 
 @resource
-def library_items(library, request):
-    return library.recordings(simulation=query(request, "simulation") == "1")
-
-
-@resource
 def simulation_frames(library, request):
     return read_frames(query(request, "id"), float(query(request, "at") or 0))
 
@@ -174,7 +169,7 @@ def task_status(request):
     task = server.maps.status()
     state = server.center.snapshot()
     rec = state["record"]
-    return JSONResponse(dict(phase=task["phase"], mode=task.get("mode"), stage=task.get("stage"),
+    return JSONResponse(dict(phase=task["phase"], mode=task.get("mode"), stage=task.get("stage"), parent=task.get("parent"),
                              frames=task.get("frames", 0), capture=state["status"],
                              recording=rec["recording"], dropped=rec.get("dropped", 0),
                              error=rec.get("error") or state.get("error") or task.get("message", "")))
@@ -255,23 +250,16 @@ class Record(TypedDict):
 
 
 class MapAction(TypedDict):
-    op: Literal["start", "stop", "save", "save_capture", "discard", "survey", "alignment", "align"]
+    op: Literal["stop", "save", "save_capture", "discard", "survey", "alignment", "align"]
     degrees: NotRequired[Literal["auto"] | float]
     kind: NotRequired[Literal["extend", "patch"]]
     radius: NotRequired[float]
     samePose: NotRequired[StrictBool]
     initialPose: NotRequired[list[float]]
     id: NotRequired[str]
-    dataset: NotRequired[str]
-    mode: NotRequired[str]
-    resolution: NotRequired[float]
     name: NotRequired[str]
     source: NotRequired[str]
     seconds: NotRequired[int]
-    retry: NotRequired[StrictBool]
-    auto: NotRequired[StrictBool]
-    build: NotRequired[StrictBool]
-    staticLayer: NotRequired[StrictBool]
     parent: NotRequired[str]
 
 
@@ -332,7 +320,6 @@ def make_server(port, opts, *, workspace=False):
                                                        headers={"Content-Encoding": "gzip"})),
         Route("/favicon.ico", lambda req: Response(status_code=204)),
         Route("/", sensor_index),
-        Route("/library", library_items),
         Route("/resources", resource(lambda library, req: library.listing(query(req, "compare")))),
         Route("/resources/tasks", resource(lambda *_: job_list())),
         Route("/resources/download", download),

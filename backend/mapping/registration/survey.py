@@ -46,7 +46,6 @@ def fingerprint(folder):
 
 class SurveyBuilder:
     size = GridBuilder.size
-    error = None
 
     def __init__(self, folder, parent, data):
         kind, seconds = data.get("kind"), data.get("seconds")

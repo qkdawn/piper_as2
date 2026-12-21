@@ -25,17 +25,27 @@ const ui=shallowReactive({pending:'', task:{}, error:''})
 const busy=computed(()=>!!ui.pending&&ui.pending!=='status')
 const active=computed(()=>collecting(ui.task.phase))
 const synced=computed(()=>ui.task.phase==='synced'&&!!ui.task.id)
-const canStart=computed(()=>(standalone||device.connected)&&['idle','recorded','synced','failed'].includes(ui.task.phase)&&!busy.value&&!saving.value&&!copying.value)
+const startPhase=computed(()=>['idle','recorded','synced','failed'].includes(ui.task.phase))
+const canStart=computed(()=>(standalone||device.connected)&&startPhase.value&&ui.task.captureOptions&&!busy.value&&!saving.value&&!copying.value)
 const size=n=>n==null?'—':(n/1048576).toFixed(1)+' MiB'
 const waiting=computed(()=>ui.task.phase==='offline'&&ui.task.error?.includes('Orin'))
 const disconnected=computed(()=>!standalone&&!device.connected&&['idle','offline'].includes(ui.task.phase))
 const requests={start:'正在请求采集',stop:'正在请求结束',sync:'正在请求同步'}
+const liveMapping=computed(()=>!!ui.task.liveMapping&&build.value)
+const mappingFailed=computed(()=>liveMapping.value&&ui.task.phase==='recording'&&!!ui.task.error)
 const phaseLabel=computed(()=>busy.value?requests[ui.pending]:disconnected.value?'未连接':waiting.value?'Orin 未响应':
+  mappingFailed.value?'建图中断，仍在录制':
+  liveMapping.value&&ui.task.phase==='recording'?'实时建图中':
+  liveMapping.value&&ui.task.phase==='processing'?'正在优化地图':
   device.connected&&ui.task.phase==='offline'?'采集不可用':labels[ui.task.phase]||'未连接')
 const note=computed(()=>{
   const {phase,error,warning}=ui.task
   if(disconnected.value)return ''
-  return ui.error||error||warning||({
+  const issue=ui.error||error||warning
+  if(issue)return issue
+  if(startPhase.value&&!ui.task.captureOptions)return '请升级 Orin 采集服务后再开始采集'
+  if(startPhase.value&&!ui.task.liveMapping)return '当前服务仅支持录制原始数据'
+  return ({
     ready:'移动结束后同步点云',
     processing:ui.task.cleanup?'清理点云':'',
     retry:'检查连接后重试点云回传',
@@ -47,7 +57,7 @@ const rate=key=>{
 }
 let revision=0
 async function send(action){
-  if(!real.value||busy.value||action==='status'&&ui.pending)return
+  if(!real.value||busy.value||action==='status'&&ui.pending||action==='start'&&!canStart.value)return
   const token=++revision
   ui.pending=action
   if(action!=='status'){
@@ -55,7 +65,7 @@ async function send(action){
     device.panel.collecting=true
   }
   try{
-    const data=await sensorRequest('./slam',action==='start'?{action,duration:duration.value,build:build.value}:{action},5000)
+    const data=await sensorRequest('./slam',action==='start'?{action,duration:duration.value,build:liveMapping.value}:{action},5000)
     if(token!==revision)return
     if(ui.task.phase!==data.phase)ui.error=''
     device.panel.collecting=collecting(data.phase)
@@ -94,10 +104,11 @@ const cloudStatus=computed(()=>{
   if(preview.value)return live.value?message.value+' · '+(live.value.xyz.length/3).toLocaleString()+' 点':message.value
   if(saved.value)return '建图结果 · '+(saved.value.xyz.length/3).toLocaleString()+' 点'
   if(pointCount.value){
-    const label=phase!=='recording'?'最后一次预览':stale.value?'等待更新':'回传中'
+    const label=phase!=='recording'||mappingFailed.value?'最后一次预览':stale.value?'等待更新':liveMapping.value?'FAST-LIO2 实时地图':'回传中'
     return label+' · '+pointCount.value.toLocaleString()+(cellSize.value?' 格 · 边长 '+cellSize.value+' cm':' 点')
   }
   if(synced.value)return resultMessage.value
+  if(mappingFailed.value)return phaseLabel.value
   if(encoded)return stale.value?'点云预览不可用':'正在生成预览'
   if(phase==='recording')return '等待 Orin 回传首帧'
   if(disconnected.value)return ''
@@ -249,8 +260,8 @@ watch(()=>ui.task.preview?(ui.task.job??''):null,(job,_,cleanup)=>{
         <button :aria-pressed="!wantsResult" @click="wantsResult=false">实时预览</button>
         <button :aria-pressed="wantsResult" @click="wantsResult=true">建图结果</button>
       </div>
-      <CaptureSource v-model:duration="duration" v-model:build="build" :limit="task.limit"
-        :locked="active||busy||saving||copying"/>
+      <CaptureSource v-model:duration="duration" v-model:build="build" :limit="task.limit" :live-mapping="task.liveMapping"
+        :locked="active||busy||saving||copying||!task.captureOptions"/>
       <div v-if="completedJob" class="rawResult">
         <span>原始录包 · 机载保留{{ task.rawBytes?' · '+size(task.rawBytes):'' }}</span>
         <a v-if="recording" :href="'./?replay=latest#view/'+recording">查看本机录包</a>
@@ -277,7 +288,7 @@ watch(()=>ui.task.preview?(ui.task.job??''):null,(job,_,cleanup)=>{
             <dt>二维栅格</dt>
             <dd>
               <a v-if="result?.phase==='saved'" :href="'./?replay=latest#map/'+result.id">查看栅格</a>
-              <a v-else-if="result?.id" :href="'./?replay=latest#map/offline/'+result.dataset">查看建图任务</a>
+              <span v-else-if="result?.id">{{ result.message || '尚未保存' }}</span>
               <template v-else>{{ task.grid?.pending?'待核对':'未生成' }}</template>
             </dd>
           </dl>
@@ -287,10 +298,9 @@ watch(()=>ui.task.preview?(ui.task.job??''):null,(job,_,cleanup)=>{
     <CaptureMotion v-if="!standalone" :locked="active||busy||saving||copying" @changed="send('status')"/>
     </div>
     <div class="taskActions" :data-phase="task.phase">
-        <button id="taskStart" :hidden="active||task.phase==='retry'||task.phase==='ready'" :disabled="!canStart" @click="send('start')">开始采集</button>
-        <button id="taskStop" :hidden="task.phase!=='recording'" :disabled="busy" @click="send('stop')">结束采集</button>
+        <button id="taskStart" :hidden="active||task.phase==='retry'||task.phase==='ready'" :disabled="!canStart" @click="send('start')">{{ liveMapping?'开始建图':'开始采集' }}</button>
+        <button id="taskStop" :hidden="task.phase!=='recording'" :disabled="busy" @click="send('stop')">{{ liveMapping&&!mappingFailed?'结束建图':'结束采集' }}</button>
         <button id="taskSync" :hidden="task.phase!=='retry'" :disabled="busy" @click="send('sync')">重试点云回传</button>
-        <a v-if="completedJob&&recording" :href="bench.links.offline+'/'+recording">离线建图</a>
         <a v-if="standalone&&task.phase==='offline'" href="http://127.0.0.1:8765/sensors/">打开工作台</a>
     </div>
   </aside>

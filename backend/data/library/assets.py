@@ -56,12 +56,10 @@ def cloud_digest(path, mtime_ns, size):
         return sha256(stream)
 
 
-def recording_catalog(names, *, simulation):
+def recording_catalog(names):
     """Read native recording evidence without traversing unrelated maps."""
     result = {}
     for kind, tag, label in (("recordings", "bag", "录制数据"), ("simulations", "sim", "仿真记录")):
-        if tag == "sim" and not simulation:
-            continue
         for folder in directories(kind):
             try:
                 if tag == "bag":
@@ -84,7 +82,7 @@ def recording_catalog(names, *, simulation):
 
 def catalog(maps):
     names = labels()
-    result = recording_catalog(names, simulation=True)
+    result = recording_catalog(names)
     for p, m in maps.entries(names, deleted=True):
         try:
             grid = m.get("hasGrid", True)
@@ -175,22 +173,6 @@ class Library:
             cache=sum(size(d / "indexes") for d in roots() if (d / "indexes").is_dir()),
         )
         return dict(items=items, storage=storage)
-
-    def recordings(self, *, simulation=False):
-        rows = recording_catalog(labels(), simulation=simulation)
-        annotate({key: item for key, (_, item) in rows.items()})
-        items = rows.values()
-        bags = [dict(name=r["id"], title=r["name"], count=r["count"], seconds=r["seconds"],
-                     origin=r["origin"], mappingReason=r.get("mappingReason"))
-                for _, r in items if r["type"] == "bag" and not r["deleted"]]
-        bags.sort(key=lambda row: row["name"], reverse=True)
-        if simulation:
-            runs = [dict(name=r["id"], title=r["name"], count=r["frames"], seconds=r["seconds"],
-                         origin="sim", laser=True, created=r["created"])
-                    for _, r in items if r["type"] == "sim" and not r["deleted"]
-                    and r.get("hasLidar") and not r.get("mappingReason")]
-            return sorted(runs, key=lambda row: row["created"], reverse=True) + bags
-        return bags
 
     def download(self, key):
         if re.fullmatch("[a-f0-9]{32}", key) and key not in self.active:

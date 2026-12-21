@@ -1,4 +1,4 @@
-"""Low-priority replay. Publish independent PCL octrees of the registered map."""
+"""Low-priority lio_session. Publish independent PCL octrees of the registered map."""
 from collections import deque
 from contextlib import closing
 import ctypes
@@ -168,7 +168,7 @@ def run(folder):
     os.nice(10)
     if sample(None)["avail"] < 2*1024**2:
         return
-    from replay import BIN, PARAMS, PointCloud2, Imu, Odometry, rclpy
+    from lio_session import BIN, PARAMS, PointCloud2, Imu, Odometry, rclpy
     from rclpy.qos import qos_profile_sensor_data
     with ros_node('as2_record_preview') as node:
         pubs = {TOPICS[0]:node.create_publisher(PointCloud2,'/lidar_points',5),

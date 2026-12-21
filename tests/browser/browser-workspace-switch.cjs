@@ -9,7 +9,8 @@ run({port:process.argv[2], allow:method=>method==='GET'}, async (page,base)=>{
   const rail=page.locator('.rail')
   const toggle=page.locator('#ws-toggle')
   const width=async()=> (await rail.boundingBox()).width
-  await page.locator('#mapOffline').waitFor()
+  await page.locator('#libraryPanel').waitFor()
+  assert.equal(new URL(page.url()).hash,'#library')
   for(const expanded of [true,false]){
     if(!expanded)await toggle.click()
     const before=await width()
@@ -18,7 +19,7 @@ run({port:process.argv[2], allow:method=>method==='GET'}, async (page,base)=>{
     assert.equal(await width(),before)
     assert.equal(await toggle.getAttribute('aria-expanded'),String(expanded))
     await page.goBack()
-    await page.locator('#mapOffline').waitFor()
+    await page.locator('#libraryPanel').waitFor()
     assert.equal(await width(),before)
   }
   await page.setViewportSize({width:800,height:760})

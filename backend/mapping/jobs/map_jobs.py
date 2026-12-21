@@ -13,7 +13,6 @@ from uuid import uuid4
 from zipfile import ZipFile, ZIP_DEFLATED
 
 import numpy as np
-from mapping.jobs.static_layer import StaticLayer
 from mapping.grid.grid import save_grid
 from mapping.grid.direction import estimate_rotation, rotation_degrees
 from mapping.grid.alignment import rotate_map
@@ -21,15 +20,14 @@ from mapping.grid import grid_io
 from runtime.config.runtime_config import ROOT, MAPS
 from mapping.capture.as2_slam import RECORD
 from data.library.file_digest import sha256
-from data.library.resource_store import BAG, SIM, database, folders, find, labels, directories
+from data.library.resource_store import database, folders, find, labels, directories
 from data.library.bags import manifest, transfer_receipt
 from data.quality.bag_quality import recording_timing
-from mapping.registration.local_map import (FILES, PCD, catalog_map, cloud_file, encode_cloud, encode_map, map_files,
+from mapping.registration.local_map import (FILES, PCD, catalog_map, cloud_file, encode_cloud, map_files,
                         open_map, read_cloud, standalone_clouds)
 from mapping.registration.survey import SurveyBuilder, available
-from mapping.registration.builder import Builder, bag_scans
-from mapping.registration.lio_projection import FastLioBuilder, linked_cloud
-from mapping.grid.scan_map import BEAMS, ScanMap, scan_frames
+from mapping.registration.builder import GridBuilder, bag_scans
+from mapping.registration.lio_projection import FastLioBuilder
 from data.replay.activities import record_mapping
 from data.library.asset_metadata import check_revision, source_metadata
 
@@ -78,24 +76,21 @@ def verify_recording(dataset, job):
     return recording_timing(parts)
 
 
-def write_map(folder, info, grid, xyz, poses, registration=None):
+def write_map(folder, info, grid, xyz, poses, registration):
     meta = grid.copy()
     pixels = np.asarray(meta.pop("pixels"), dtype=np.uint8).reshape(meta["height"], meta["width"])
     save_grid(folder, pixels, meta["resolution"], meta["origin"])
-    digest = grid_io.read_map(folder, max_cells=Builder.size**2, include_pixels=False)["version"]
+    digest = grid_io.read_map(folder, max_cells=GridBuilder.size**2, include_pixels=False)["version"]
     info.update(frame="map", version=digest)
     trajectory = json.dumps(poses, allow_nan=False).encode()
     (folder/"poses.json").write_bytes(trajectory)
-    if registration is None:
-        (folder/"map.ply").write_bytes(encode_map(xyz))
-    else:
-        cloud = encode_cloud(dict(zip("xyz", xyz.T)), "pcd")
-        frame = json.dumps(registration, allow_nan=False).encode()
-        (folder/"map.pcd").write_bytes(cloud)
-        (folder/"registration.json").write_bytes(frame)
-        info.update(cloudSha256=hashlib.sha256(cloud).hexdigest(),
-                    trajectorySha256=hashlib.sha256(trajectory).hexdigest(),
-                    registrationSha256=hashlib.sha256(frame).hexdigest())
+    cloud = encode_cloud(dict(zip("xyz", xyz.T)), "pcd")
+    frame = json.dumps(registration, allow_nan=False).encode()
+    (folder/"map.pcd").write_bytes(cloud)
+    (folder/"registration.json").write_bytes(frame)
+    info.update(cloudSha256=hashlib.sha256(cloud).hexdigest(),
+                trajectorySha256=hashlib.sha256(trajectory).hexdigest(),
+                registrationSha256=hashlib.sha256(frame).hexdigest())
     for filename, obj in (("grid.json", meta), ("info.json", info)):
         (folder/filename).write_text(json.dumps(obj, ensure_ascii=False, allow_nan=False), encoding="utf8")
 
@@ -182,9 +177,6 @@ class Maps:
         return memoryview(np.ascontiguousarray(points)).cast("B") if points.size else b""
 
     def static_cloud(self, key):
-        with self.lock:
-            if key == self.state.get("id") and self.state.get("staticPoints") and self.state["phase"] == "ready":
-                return self.builder.static_xyz.tobytes()
         folder = self.directory(key)
         path = folder / "static.xyz"
         if path.is_symlink() or not path.is_file():
@@ -218,11 +210,10 @@ class Maps:
                 if (item.get("pcd") == pcd and item.get("remote") == job
                         and item.get("algorithm") == "FAST-LIO2" and item.get("trajectorySha256")):
                     return item
-            if (self.state["phase"] in ("running", "stopping", "ready")
-                    or self.state.get("stage") == "sync"):
-                raise ValueError("本机有未结束的建图任务，请稍后从同次录包建图")
+            if self.state["phase"] in ("running", "stopping", "ready"):
+                raise ValueError("本机有未结束的建图任务，请先结束当前任务")
             dataset = linked_recording(job)
-            self._start(FastLioBuilder(.1), "offline", dataset, auto=True, name="机载地图 " + job[7:],
+            self._start(FastLioBuilder(.1), "onboard", dataset, name="机载地图 " + job[7:],
                         stage="verify", pcd=pcd, remote=job, dataset=dataset)
             return self.status()
 
@@ -233,24 +224,19 @@ class Maps:
     def _start(self, builder, mode, source, **extra):
         self.builder = builder
         self.preview = self.cloud_preview = None
-        simulated = isinstance(builder, ScanMap)
         params = dict(resolution=builder.resolution, gridSize=builder.size)
-        if simulated:
-            params["beams"] = BEAMS
-        algorithm = ("原厂点云 + RTAB-Map" if mode == "survey" else "二维激光射线投票" if simulated
-                     else "FAST-LIO2" if isinstance(builder, FastLioBuilder)
-                     else "PCL ICP · 局部栅格融合")
+        algorithm = "原厂点云 + RTAB-Map" if mode == "survey" else "FAST-LIO2"
         self.state = dict(id=uuid4().hex, mode=mode, source=source, resolution=builder.resolution,
                           algorithm=algorithm, params=params,
                           started_at=datetime.now(timezone.utc).isoformat(),
                           phase="running", frames=0, points=0, message="", **extra)
         self.stop.clear()
-        self.thread = threading.Thread(target=self._survey if mode == "survey" else self._run,
-                                       daemon=mode!="onboard", name="as2-local-map")
+        self.thread = threading.Thread(target=self._survey if mode == "survey" else self._derive,
+                                       daemon=True, name="as2-local-map")
         try:
             self.thread.start()
         except Exception:
-            if mode == "survey" or extra.get("stage") == "capture":
+            if mode == "survey":
                 self.center.release_onboard()
             self.state = dict(phase="idle")
             self.thread = None
@@ -332,52 +318,9 @@ class Maps:
                 builder = SurveyBuilder(folder, parent, data)
                 self.center.reserve_onboard()
                 self._start(builder, "survey", parent["id"], **builder.options)
-            elif op == "start":
-                if state["phase"] in ("running","stopping","ready"):
-                    raise ValueError("请先结束当前任务并保存或放弃预览")
-                mode, resolution = data.get("mode"), data.get("resolution")
-                if mode not in ("offline","onboard"):
-                    raise ValueError("请选择建图模式")
-                source = data.get("dataset")
-                simulated = mode == "offline" and isinstance(source, str) and re.fullmatch(SIM, source)
-                builder = ScanMap(resolution) if simulated else Builder(resolution)
-                extra = {}
-                if mode == "onboard":
-                    seconds = data.get("seconds")
-                    if type(seconds) is not int or not 5 <= seconds <= 120:
-                        raise ValueError("机载录制支持 5 至 120 秒")
-                    if data.get("build", True) and data.get("auto"):
-                        name = map_name(data)
-                    source = "onboard"
-                    if data.get("retry"):
-                        if (state.get("stage") != "sync" or state["phase"] != "error"
-                                or data.get("id") != state.get("id") or not state.get("remote")):
-                            raise ValueError("原任务已变化，请刷新")
-                        extra = dict(seconds=state["seconds"], stage="sync", remote=state["remote"])
-                    else:
-                        self.center.reserve_onboard()
-                        extra = dict(seconds=seconds, stage="capture")
-                    if not data.get("build", True):
-                        extra["recordOnly"] = True
-                    elif data.get("auto"):
-                        extra.update(auto=True, name=name)
-                elif simulated:
-                    extra.update(origin="sim", dataset=source)
-                elif not isinstance(source, str) or not re.fullmatch(BAG,source):
-                    raise ValueError("请选择录包")
-                elif self.managed:
-                    job, _ = transfer_receipt(find("recordings", source))
-                    if job and (key := linked_cloud(self.folder, job)):
-                        builder = FastLioBuilder(resolution)
-                        extra.update(dataset=source, remote=job, pcd=key, stage="verify")
-                if mode == "offline" and not simulated and data.get("staticLayer") is True:
-                    extra["staticLayer"] = True
-                self._start(builder, mode, source, **extra)
             elif not state.get("id") or data.get("id") != state["id"]:
                 raise ValueError("建图任务已变化，请刷新")
             elif op == "stop" and state["phase"] == "running":
-                if state.get("stage") in ("capture", "sync"):
-                    raise ValueError("机载任务按时长结束，录包校验完成后可停止融合")
                 state["phase"] = "stopping"
                 self.stop.set()
             elif op == "discard" and state["phase"] in ("ready","error","saved"):
@@ -412,20 +355,15 @@ class Maps:
                 info = dict(state, name=name, created=datetime.now(timezone.utc).isoformat(),phase="saved", **version)
                 if state.get("pcd") and state["pcd"] == data.get("source"):
                     info["named"] = True
-                if state.get("auto"):
+                if state["mode"] == "onboard":
                     info["message"] = state.get("planIssue", "")
-                if state.get("remote") or state.get("mode") == "onboard":
-                    info["origin"] = "real"
+                info["origin"] = "real"
                 # Publish only a complete set of files. A failed save retains the in-memory preview.
                 with tempfile.TemporaryDirectory(dir=folder) as tmp:
                     stage = Path(tmp)/"map"
                     stage.mkdir()
-                    if info.get("staticPoints"):
-                        raw = self.builder.static_xyz.tobytes()
-                        (stage/"static.xyz").write_bytes(raw)
-                        info["staticSha256"] = hashlib.sha256(raw).hexdigest()
                     write_map(stage, info, self.preview, self.builder.xyz, self.builder.poses,
-                              getattr(self.builder, "registration", None))
+                              self.builder.registration)
                     if state["mode"] == "survey":
                         (stage/"memory.db").write_bytes(self.builder.memory)
                     if degrees:
@@ -453,13 +391,10 @@ class Maps:
         grid = builder.grid()
         tracks = self.tracks(builder.poses)
         with self.lock:
-            self.state.pop("preview", None)
-            self.state.pop("track", None)
             self.cloud_preview = builder.xyz
             self.preview = dict(grid, version=self.state["id"], **tracks)
             self.state.update(frames=len(builder.poses), points=len(builder.xyz),
-                              free=grid["cells"]["free"], occupied=grid["cells"]["occupied"],
-                              rmse=builder.error)
+                              free=grid["cells"]["free"], occupied=grid["cells"]["occupied"])
 
     def _survey(self):
         try:
@@ -480,78 +415,39 @@ class Maps:
         finally:
             self.center.release_onboard()
 
-    def _run(self):
+    def _derive(self):
+        """Project the synchronized scans only onto their verified native trajectory."""
         problem = ""
-        quality = None
         failed = False
+        builder = self.builder
         try:
-            if self.state["mode"] == "onboard":
-                from data.capture.onboard_capture import sync_bag
-
-                def progress(**changes):
-                    with self.lock:
-                        self.state.update(changes)
-
-                key = self.state.get("remote")
-                try:
-                    dataset, quality = sync_bag(key, seconds=self.state["seconds"], progress=progress)
-                finally:
-                    if not key:
-                        self.center.release_onboard()
-            elif self.state.get("pcd"):
-                self.builder.load(self.folder, self.state["pcd"], self.state["remote"])
-                if self.builder.onboard_rotation is not None:
-                    with self.lock:
-                        self.state["onboardRotationDegrees"] = self.builder.onboard_rotation
-                if self.builder.pipeline:
-                    with self.lock:
-                        self.state["params"]["pipeline"] = self.builder.pipeline
-                dataset = self.state["dataset"]
-                quality = verify_recording(dataset, self.state["remote"])
-            if quality is not None:
-                with self.lock:
-                    self.state.update(stage="verify" if self.state.get("recordOnly") else "build",
-                                      source=dataset, dataset=dataset, timing=quality)
-                if not {"imu", "cloud"} <= quality.keys():
-                    problem = "缺少点云或 IMU 时序校验"
-                elif any(s["gaps"] or s["lag_ms"] > 280 for s in quality.values()):
-                    problem = "录包存在时间缺口或积压，请在数据中心复核"
-            if self.state.get("recordOnly"):
-                with self.lock:
-                    self.state.pop("preview", None)
-                    self.state.pop("track", None)
-                    self.state.update(phase="recorded", stage="done", message=problem,
-                                      dataset=dataset, source=dataset, finished_at=datetime.now(timezone.utc).isoformat())
-                    self.builder = None
-                return
-            simulated = isinstance(self.builder, ScanMap)
-            if self.managed and self.state["mode"] == "offline":
-                fields = source_metadata(self.state["source"], simulated)
-                with self.lock:
-                    self.state.update(fields)
-            native = isinstance(self.builder, FastLioBuilder)
-            source = self.state["source"]
-            scans = scan_frames(source) if simulated else bag_scans(source, scan_end=native)
-            if self.state.get("staticLayer"):
-                self.builder.static_layer = StaticLayer()
+            dataset, job = self.state["dataset"], self.state["remote"]
+            builder.load(self.folder, self.state["pcd"], job)
+            quality = verify_recording(dataset, job)
+            fields = source_metadata(dataset) if self.managed else {}
+            with self.lock:
+                self.state.update(stage="build", timing=quality, total=len(builder.stamps), **fields)
+                if builder.onboard_rotation is not None:
+                    self.state["onboardRotationDegrees"] = builder.onboard_rotation
+                if builder.pipeline:
+                    self.state["params"]["pipeline"] = builder.pipeline
+            if not {"imu", "cloud"} <= quality.keys():
+                problem = "缺少点云或 IMU 时序校验"
+            elif any(s["gaps"] or s["lag_ms"] > 280 for s in quality.values()):
+                problem = "录包存在时间缺口或积压，请在数据中心复核"
             published = 0
-            for stamp, points, reference, total, original in scans:
+            for stamp, points, gravity, original in bag_scans(dataset):
                 if self.stop.is_set():
                     break
-                if self.state.get("auto") and (reference is None or not 7 < np.linalg.norm(reference) < 12):
-                    problem = "缺少可靠的初始 IMU 重力方向，请复核录包"
-                self.builder.add(stamp, points, reference)
-                if native:
-                    if not self.builder.poses:
-                        continue
-                    total = len(self.builder.stamps)
+                builder.add(stamp, points, gravity)
+                if not builder.poses:
+                    continue
                 with self.lock:
-                    self.state.update(total=total, original=original)
+                    self.state["original"] = original
                 if time.monotonic()-published >= .35:
                     self._publish()
                     published = time.monotonic()
-                if len(self.builder.poses) >= 12000:
-                    problem = "已达到本次局部建图容量"
+                if len(builder.poses) == len(builder.stamps):
                     break
         except ValueError as exc:
             failed = True
@@ -559,27 +455,7 @@ class Maps:
         except Exception:
             failed = True
             logging.exception("AS2 mapping")
-            problem = "点云读取或配准失败"
-        layer = getattr(self.builder, "static_layer", None)
-        if layer:
-            try:
-                complete = not isinstance(self.builder, FastLioBuilder) or (
-                    not failed and layer.count == len(self.builder.stamps))
-                if complete and not self.stop.is_set() and layer.count >= 3:
-                    self._publish()
-                    with self.lock:
-                        self.state.update(stage="static")
-                    xyz = layer.finish(self.stop)
-                    if xyz is not None and not self.stop.is_set():
-                        with self.lock:
-                            self.builder.static_xyz = xyz
-                            self.state.update(staticPoints=len(xyz), staticStep=.05)
-            except (ValueError, OSError) as exc:
-                logging.exception("Static display layer")
-                problem = (problem + " 静态体素未生成，原图可用：" + str(exc)).strip()[:160]
-            finally:
-                layer.close()
-                self.builder.static_layer = None
+            problem = "点云读取或栅格投影失败"
         try:
             if self.builder.poses:
                 self._publish()
@@ -587,38 +463,21 @@ class Maps:
             logging.exception("AS2 map preview")
             with self.lock:
                 self.preview = self.cloud_preview = None
-                self.state.pop("preview", None)
-                self.state.pop("track", None)
                 self.state.update(phase="error", frames=0, points=0, message="生成栅格失败",
                                   finished_at=datetime.now(timezone.utc).isoformat())
                 self._record("error")
             return
         with self.lock:
-            self.state.pop("preview", None)
-            self.state.pop("track", None)
             usable = self.state["frames"] >= 3 and (self.state.get("free",0) + self.state.get("occupied",0)) > 0
-            if isinstance(self.builder, FastLioBuilder):
-                # Never pair a partial trajectory or interrupted grid with the full native PCD.
-                if failed or self.stop.is_set() or self.state["frames"] != self.state.get("total"):
-                    usable = False
-                    problem = problem or "未完整匹配 FAST-LIO 轨迹，未生成同源地图"
-            elif failed and isinstance(self.builder, ScanMap):
+            # A partial projection must never be paired with the full native PCD.
+            if failed or self.stop.is_set() or self.state["frames"] != self.state.get("total"):
                 usable = False
-            elif isinstance(self.builder, Builder) and usable and (failed or self.state["frames"] != self.state["original"]):
-                self.state["partial"] = True
-                problem = (f"仅部分预览，已融合 {self.state['frames']}/{self.state['original']} 帧"
-                           + ("，" + problem if problem else ""))
-            if self.state.get("stage") == "static":
-                self.state["stage"] = "done"
+                problem = problem or "未完整匹配 FAST-LIO 轨迹，未生成同源地图"
             self.state.update(phase="ready" if usable else "error", finished_at=datetime.now(timezone.utc).isoformat(),
                               message=problem or ("" if usable else "连续有效点云不足，未生成地图"))
             if not usable:
                 self._record("cancelled" if self.stop.is_set() and not failed else "error")
                 return
-            if not self.state.get("auto"):
-                return
-            if self.stop.is_set() or (not native and self.state["frames"] != self.state["original"]):
-                problem = problem or "未融合完整录包，仅保留预览"
             reason = problem or grid_io.plan_reason(self.preview)
             if reason:
                 self.state.update(planIssue=reason, message=reason + "，未自动保存")

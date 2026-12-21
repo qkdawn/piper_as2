@@ -337,7 +337,7 @@ class SlamSession:
             expected, until = pending
             if phase != expected or now >= until:
                 self.pending = None
-        data = {k:state[k] for k in ("phase","job","limit","duration","build","rawBytes","captureOptions","seconds","frames","imu","size","points","error","algorithm","cleanup","cameraClock") if k in state}
+        data = {k:state[k] for k in ("phase","job","limit","duration","build","rawBytes","captureOptions","liveMapping","seconds","frames","imu","size","points","error","algorithm","cleanup","cameraClock") if k in state}
         transfer = self.transfer
         if transfer:
             data.update(phase="syncing", received=transfer.received, size=transfer.size)
@@ -363,6 +363,8 @@ class SlamSession:
         if ((action == "start" and data["phase"] in ("idle","failed","recorded","synced"))
                 or (action == "stop" and data["phase"] == "recording")):
             command = action + "/" + state["nonce"]
+            if action == "start" and build and not state.get("liveMapping"):
+                raise ValueError("请先更新 Orin 采集服务以使用实时建图")
             if action == "start" and (duration or not build):
                 if not state.get("captureOptions"):
                     raise ValueError("请先更新 Orin 采集服务以使用定时录制或仅录制")

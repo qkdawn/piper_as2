@@ -46,7 +46,7 @@ Piper 搬运测试使用实际墙钟测量 [QP 求解周期](../../backend/simul
 
 离线通过只覆盖相应的模拟或录制输入。设备部署、现场定位与实机运动需要分别验证。长测、专项性能对照与历史输入保存在独立研究资料中。
 
-## 离线地图工具
+## 地图导出与定位复核
 
 `script/mapping/assemble.py` 从原生 FAST-LIO 点云导出。仅有逐帧配准 NPY 时使用 `script/mapping/assemble-lio.py`，后者支持时间截断。不要对已配准点重复变换。
 

@@ -17,8 +17,8 @@ const label = computed(() => {
   const s = status.value
   const parts = []
   if (mapping.value) {
-    const stage = {capture:'机载录制',sync:'同步校验',build:'本机建图'}[s.stage]
-    parts.push({running:stage || '录包建图',
+    const stage = s.mode==='survey'?'原厂点云建图':s.stage==='verify'?'校验同次录包':'生成导航栅格'
+    parts.push({running:stage,
       stopping:'结束建图中',ready:'地图待保存',error:'建图中断'}[s.phase])
   }
   if (s.recording) parts.push('电脑录制中')
@@ -65,8 +65,8 @@ useIntervalFn(refresh, 1800, {immediateCallback:true})
 
 <template>
   <RouterLink v-if="label" class="task-indicator" :class="{warning:status.error || status.dropped}"
-    :title="status.error || label" :to="prefix+'/' + (mapping ? '?replay=latest'+(bench?.env==='sim'&&status.mode==='offline'?'&env=sim':'')+'#map/'+status.mode : '')">
-    <span>{{ bench?.env==='sim'&&status.mode!=='offline'?'真机 · ':'' }}{{ label }}</span>
+    :title="status.error || label" :to="prefix+'/' + (mapping&&status.mode==='survey'&&status.parent ? '?replay=latest#map/'+status.parent : '')">
+    <span>{{ bench?.env==='sim'?'真机 · ':'' }}{{ label }}</span>
   </RouterLink>
   <button v-if="layout.tasks.length" class="ws-tool" :title="bench?.blocked||'后台任务'" aria-label="后台任务" :disabled="!!bench?.blocked"
     :class="{working:layout.tasks.some(pending)}" @click="layout.showTasks"><SvgIcon name="tasks"/></button>
