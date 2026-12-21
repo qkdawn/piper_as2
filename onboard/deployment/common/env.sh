@@ -24,14 +24,6 @@ if [[ "$1" == ssh || "$1" == ssh-check ]]; then
     fi
     exec python3 -Bu ssh_service.py
 fi
-if [[ "$1" == deploy || "$1" == deploy-check ]]; then
-    cd "$release"
-    if [[ "$1" == deploy-check ]]; then
-        python3 -B -c 'import deploy_service, rclpy, std_msgs.msg; deploy_service.wire.load_key(deploy_service.Path("../config/deploy.key"))'
-        exit 0
-    fi
-    exec python3 -Bu deploy_service.py
-fi
 if [[ "$1" == storage || "$1" == storage-check ]]; then
     export ROS_LOG_DIR=/tmp/as2-storage
     if [[ "$1" == storage-check ]]; then

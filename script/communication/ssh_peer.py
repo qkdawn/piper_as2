@@ -1,10 +1,14 @@
 """Own the local SDK connection shared by SSH, SCP and SFTP."""
 import asyncio
 from contextlib import asynccontextmanager
+import logging
+import os
 
 from communication.http.local_http import LocalServer
 from communication.webrtc.ssh_relay import PORT, Relay, route
-from script.deployment.wireless import local_connection
+from communication.webrtc.local_peer import connect_local
+from runtime.config.as2_config import local_device
+from unitree_webrtc_sdk import RobotConnection
 
 
 class PeerServer(LocalServer):
@@ -40,6 +44,14 @@ def serve():
         server = PeerServer(PORT, [route])
     except OSError:
         return
-    with server, local_connection() as conn:
-        server.conn = conn
+    with server:
+        ip, key = local_device()
+        if not ip or not key:
+            raise SystemExit("Configure UNITREE_ROBOT_IP and UNITREE_AES_KEY in .env")
+        logging.disable(logging.CRITICAL)
+        os.environ["NO_PROXY"] = "*"
+        method = "LocalAP" if ip == "192.168.12.1" else "LocalSTA"
+        server.conn = RobotConnection(ip=ip, method=method, robot="As2", aes_key=key)
+        server.cleanup.callback(server.conn.close)
+        connect_local(server.conn, ip)
         server.serve("AS2 SSH")

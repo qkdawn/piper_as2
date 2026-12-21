@@ -45,14 +45,18 @@
 
 ### 无线机载部署
 
-首次用网线直连已有 AS2 环境的 Orin。安装器沿用 SSH 主机密钥校验、Foxy 域 0 和 systemd 用户服务，机载 Python 需有 `cryptography`。部署密钥分别保存在电脑的 `~/.config/as2/deploy.key` 和 Orin 的 `~/as2_platform/config/deploy.key`。持有密钥能以机载用户身份部署可执行代码，不要共享或提交。存储密钥不能用于部署。
+有线和无线发布共用 OpenSSH、SCP 和[发布流程](../../script/deployment/releases.py)。无线方式通过独立的 SSH 隧道连接 Orin，不占用工作台的浏览器连接。核对项目 `.env` 的 `UNITREE_ROBOT_IP` 与 `UNITREE_AES_KEY`。首次使用时，通过已核验的有线 `as2-edu` 登录执行配对。
 
 ```powershell
 $py = ".\.venv-webrtc\Scripts\python.exe"
 & $py script/deployment/deploy-as2.py install-deployer
 ```
 
-拔线后核对项目 `.env` 的 `UNITREE_ROBOT_IP` 和 `UNITREE_AES_KEY`。脚本独立建立局域网 WebRTC 连接，地址为 `192.168.12.1` 时使用热点模式。先结束导航和采集，断开工作台连接，再按需运行以下命令。导航沿用原有输入或已校验的 `--release` 目录。
+该入口配对部署密钥、配置 SSH 隧道，并复用已运行的隧道服务。两端已经同时配对 SSH 和部署密钥的电脑无需重复安装。无线发布需要有效的 SSH 登录身份和隧道配对，并核对电脑 `~/.config/as2/deploy.key` 与 Orin `~/as2_platform/config/deploy.key`。只有旧部署密钥的电脑需要补齐 SSH 登录和隧道配对。系统级建图继续使用下节的独立 sudo 流程。
+
+升级前确认旧服务没有正在执行的任务。新命令不再通过 `as2-deploy.service` 发布，不会自动停止旧服务。迁移完成且不再有旧客户端时，可在 Orin 执行 `systemctl --user disable --now as2-deploy.service`。既有日志和版本目录仍保留。
+
+先结束受更新影响的任务，再按需执行。导航沿用现有输入或已校验的 `--release` 目录。
 
 ```powershell
 & $py script/deployment/deploy-as2.py status --wireless
@@ -61,9 +65,7 @@ $py = ".\.venv-webrtc\Scripts\python.exe"
 & $py script/deployment/deploy-as2.py install-cbf-preview --wireless
 ```
 
-[无线部署脚本](../../script/deployment/wireless.py) 通过 `as2deploy/` 与[部署服务](../../onboard/deployment/common/deploy_service.py) 通信。服务从当前版本复制摘要相同的文件，只上传缺少或变化的文件。上传中断后可重跑，未完成的分块不跨会话保留。提交后断线时安装仍可继续，先用 `status --wireless` 对照任务编号、当前链接和日志末尾。最近任务状态保留到服务重启，完整日志在机载 `~/as2_platform/logs/deploy-<任务编号>.log`。导航用 `deploy-navigation.py --rollback --wireless` 恢复上次快照，独立采集工具用 `deploy-as2.py rollback --wireless` 恢复上一版。
-
-`install` 更新独立采集工具。无线部署服务自身更新仍用有线 SSH。
+导航、独立采集和避障预览发布时，机载端从当前版本复制 SHA-256 一致的文件，SCP 只上传其余文件。切换前检查完整清单。上传阶段断线可重新执行。无线安装或回退交给机载用户级 systemd 临时服务，提交后断线仍可继续。重连先执行 `status --wireless` 核对最近的任务编号、退出码、当前链接和日志末尾。完整日志位于机载 `~/as2_platform/logs/deploy-<任务编号>.log`。导航用 `deploy-navigation.py --rollback --wireless` 恢复上次快照，独立采集工具用 `deploy-as2.py rollback --wireless` 恢复上一版。
 
 ### 无线 SSH 和系统级建图
 

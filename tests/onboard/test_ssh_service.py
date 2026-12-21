@@ -4,7 +4,7 @@ import socket
 import unittest
 from unittest.mock import patch
 
-from onboard.deployment.common.ssh_service import SSHService
+from onboard.deployment.common.ssh_service import SSHMultiplexer, SSHService
 
 
 class SSHStream(unittest.TestCase):
@@ -21,5 +21,8 @@ class SSHStream(unittest.TestCase):
             self.assertEqual(daemon.recv(32), b"abc")
             self.assertEqual(service.read(dict(request, turn=2, block="")), (5, b"\0next"))
             service.expires = 0
-            service.expire()
+            mux = SSHMultiplexer(Path("."), None)
+            mux.sessions["expired"] = service
+            mux.expire()
+            self.assertFalse(mux.sessions)
             self.assertEqual(daemon.recv(32), b"")

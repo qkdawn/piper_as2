@@ -146,18 +146,13 @@ def connection():
     return module
 
 
-def deploy(folder):
-    folder=verify(folder)
-    remote=connection()
-    name=folder.name
-    remote.remote('cd ~/as2_platform\nmkdir '+name)
-    checks=remote.upload(sorted(folder.iterdir()),name)
-    remote.remote('cd ~/as2_platform/'+name+'\n'+checks+'\n'+remote.actions.NAV)
+def deploy(folder, wireless=False):
+    folder = verify(folder)
+    connection().publish("nav", sorted(folder.iterdir()), wireless)
 
 
-def rollback():
-    remote = connection()
-    remote.remote(remote.actions.NAV_ROLLBACK)
+def rollback(wireless=False):
+    connection().publish("nav-rollback", wireless=wireless)
 
 
 def main():
@@ -166,7 +161,7 @@ def main():
     actions.add_argument('--prepare',action='store_true')
     actions.add_argument('--deploy',action='store_true')
     actions.add_argument('--rollback',action='store_true')
-    parser.add_argument('--wireless',action='store_true',help='Use paired local WebRTC instead of SSH')
+    parser.add_argument('--wireless',action='store_true',help='Use pinned SSH over the paired local WebRTC tunnel')
     parser.add_argument('--inputs',help='JSON object mapping artifact names to existing source paths')
     parser.add_argument('--output',type=Path,default=ROOT/'.cache/navigation-releases')
     parser.add_argument('--release',type=Path,help='Previously prepared immutable release')
@@ -178,13 +173,11 @@ def main():
     if args.prepare and args.wireless:
         parser.error('--wireless requires --deploy or --rollback')
     if args.rollback:
-        return connection().wireless_deploy("nav-rollback") if args.wireless else rollback()
+        return rollback(args.wireless)
     release=verify(args.release) if args.release else prepare(args.output,args.inputs,args.self_filter)
     print(release)
     if args.deploy:
-        if args.wireless:
-            return connection().wireless_deploy("nav", sorted(release.iterdir()))
-        deploy(release)
+        deploy(release, args.wireless)
 
 
 if __name__=='__main__':main()

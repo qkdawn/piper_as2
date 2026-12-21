@@ -1,4 +1,4 @@
-"""Authenticated storage and deployment messages over the shared AS2 uSLAM topics."""
+"""Authenticated storage and SSH messages over the shared AS2 uSLAM topics."""
 import base64
 import json
 import subprocess
@@ -11,8 +11,6 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 COMMAND = "as2storage/"
 REPLY = "AS2STORAGE "
-DEPLOY_COMMAND = "as2deploy/"
-DEPLOY_REPLY = "AS2DEPLOY "
 SSH_COMMAND = "as2ssh/"
 SSH_REPLY = "AS2SSH "
 BLOCK = 8192

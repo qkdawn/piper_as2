@@ -24,10 +24,6 @@ class SSHService(wire.Service):
         self.turn = 0
         self.cached = None
 
-    def expire(self):
-        if self.stream is not None and time.monotonic() > self.expires:
-            self.reset()
-
     def read(self, query):
         if query["op"] == "close":
             self.reset()

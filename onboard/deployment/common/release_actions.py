@@ -1,4 +1,4 @@
-"""Release steps shared by pinned SSH and the paired uSLAM installer."""
+"""Release steps shared by wired and wireless SSH."""
 
 CHECK_SCRIPTS = """sed -i 's/\\r$//' *.sh
 for f in *.sh; do bash -n "$f"; done
@@ -7,13 +7,12 @@ nice -n 10 c++ -std=c++17 -O2 -fPIC -shared -Wl,-z,defs preview.cpp -o libprevie
 python3 -B -c 'from preview import compress, np; assert compress(np.array([[.03,.03,.03]], dtype="<f4"), .06)'"""
 
 
-def install(release, checks):
+def install(release):
     return f"""
 cd ~/as2_platform
 exec 8>logs/acquire.lock
 flock -n 8
 cd {release}
-{checks}
 {CHECK_SCRIPTS}
 cd ../..
 test ! -e current || test -L current
