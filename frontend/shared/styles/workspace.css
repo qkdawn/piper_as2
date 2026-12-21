@@ -6,7 +6,7 @@
 .platform .rail nav{display:block;min-height:0;flex:1;overflow:auto;scrollbar-width:thin;padding:14px 0}
 .platform .rail nav span{display:block;font-size:12px;padding:20px 12px 6px}
 .platform .rail nav svg{display:block}
-.platform .rail nav a,.platform .rail .preferences{height:42px;padding:0 16px;gap:14px;margin:3px 0;font-size:15px;border-radius:8px;justify-content:flex-start}
+.platform .rail nav a,.platform .rail .preferences{height:44px;padding:0 16px;gap:14px;margin:3px 0;font-size:15px;border-radius:8px;justify-content:flex-start}
 .platform .rail .preferences{margin:12px 0;position:relative}
 .platform .rail .preferences:before{content:"";position:absolute;inset:-6px 6px auto;border-top:1px solid var(--edge)}
 body.platform.rail-folded{--rail:64px}
