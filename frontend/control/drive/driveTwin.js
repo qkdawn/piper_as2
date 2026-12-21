@@ -31,8 +31,8 @@ export async function init(signal, source, host){
     const low = data.lowstate
     const joints = data.connected && low?.fresh && !low.paused ? low.joints_rad : null
     const angles = data.connected && (data.state?.rpy_deg || (low?.fresh && !low.paused && low.rpy_deg))
-    const tag = !data.connected ? '预览' :
-      joints ? (angles ? '机身与关节' : '仅关节') : angles ? '机身姿态 · 关节示意' : '等待数据'
+    const tag = !data.connected ? '' :
+      joints ? (angles ? '' : '仅关节') : angles ? '机身姿态 · 关节示意' : '等待数据'
     const mark = JSON.stringify([tag,angles,joints])
     if (last === mark) return
     last = mark
