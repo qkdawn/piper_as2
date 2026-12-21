@@ -5,7 +5,7 @@ import {sensorRequest} from '../app/workspace'
 export const links = {wired:'有线 SSH', wireless:'无线 SSH'}
 export const date = value => value ? new Date(value).toLocaleString() : '未知'
 
-// Local to this tab. A page transition must neither refresh SSH nor lose a pending read.
+// Share pending reads across page transitions within this tab.
 export const useOrin = defineStore('orin', () => {
   const report = shallowRef(), error = ref(''), busy = ref(false)
   const history = shallowRef(), view = ref(''), selected = ref('')
@@ -17,7 +17,7 @@ export const useOrin = defineStore('orin', () => {
     error.value = ''
     if(mode==='status')report.value = null
     if(mode!=='task')history.value = null
-    const payload = {transport:report.value?.transport || 'auto',view:mode}
+    const payload = {transport:'wireless',view:mode}
     if(mode==='history')payload.offset = offset
     else if(mode==='task')payload.task = id
     else if(id)payload.module = id

@@ -1,5 +1,5 @@
 <script setup>
-import {computed} from 'vue'
+import {computed, onMounted} from 'vue'
 import {storeToRefs} from 'pinia'
 import OnboardInspection from '../navigation/mission/OnboardInspection.vue'
 import ReleaseRecord from './ReleaseRecord.vue'
@@ -10,6 +10,7 @@ const device = useDevice()
 const orin = useOrin()
 const {report,error,busy,history,view,selected} = storeToRefs(orin)
 const {query} = orin
+onMounted(() => query())
 const states = {active:'运行中',inactive:'未运行',failed:'失败',activating:'启动中',deactivating:'停止中',unknown:'未知'}
 const modules = computed(() => report.value?.modules || [])
 const labels = computed(() => Object.fromEntries(modules.value.map(m=>[m.id,m.label])))
@@ -26,8 +27,8 @@ const resources = computed(() => report.value?.resources)
     <section class="ws-card">
       <div class="row">
         <strong>Orin · {{busy?'查询中':report?.reachable?'SSH 可达':'未确认'}} {{report?.host}}</strong>
-        <button class="ws-action" :disabled="busy" @click="query()">{{report?'刷新':'查询状态'}}</button>
-        <span role="status">{{busy?'正在查询…':report?.at?links[report.transport]+' · '+date(report.at):error?'查询失败':''}}</span>
+        <button class="ws-action" :disabled="busy" @click="query()">刷新</button>
+        <span role="status">{{busy?'正在通过无线 SSH 查询…':report?.at?links[report.transport]+' · '+date(report.at):error?'查询失败':''}}</span>
       </div>
       <small>AS2 机身 · {{device.connected?'已连接 '+device.panel.identity:'未连接'}}</small>
       <p v-if="error||report?.error" role="alert">{{error||report.error}}</p>
