@@ -7,7 +7,7 @@ import {SvgIcon,paths} from '../../app/workspace.js'
 
 // AS2 registered previews and the final FAST-LIO PCD share camera_init.
 // The frame's cell size only determines whether to paint boxes or points.
-const props=defineProps({frame:Object,externalReset:Boolean,capture:Boolean,track:Array})
+const props=defineProps({frame:Object,externalReset:Boolean,capture:Boolean,status:String,track:Array})
 const host=useTemplateRef('host')
 const menu=useTemplateRef('menu')
 const view=shallowReactive({min:0,max:0,cut:null,roof:false,inside:false,blocked:false})
@@ -80,7 +80,7 @@ defineExpose({zoom:factor=>scene?.zoom(factor),reset:()=>changeView(false)})
   </g>
 </svg>
 <div class="cloudBar" :class="{captureBar:capture}">
-  <div v-if="capture" class="viewLabel">{{ tools.flat?'二维点云':'三维点云' }}<slot name="status"/></div>
+  <div v-if="capture" class="viewCaption" :title="status">{{ tools.flat?'二维点云':'三维点云' }}</div>
   <div v-if="capture" class="cloudTools viewTools" role="group" aria-label="点云视图">
     <button :aria-pressed="tools.flat" title="二维俯视" @click="dimension(true)">2D</button>
     <button :aria-pressed="!tools.flat" title="三维点云" @click="dimension(false)">3D</button>
@@ -117,7 +117,7 @@ defineExpose({zoom:factor=>scene?.zoom(factor),reset:()=>changeView(false)})
 <style scoped>
 .cloudTrace{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .captureBar{left:14px;gap:6px;align-items:flex-start;z-index:2}
-.captureBar .viewLabel{display:block;margin-right:auto}
+.captureBar .viewCaption{margin-right:auto;color:#f0f5fc;pointer-events:auto}
 .captureBar .cloudTools button{padding:0 6px;margin:0}
 .captureBar .cloudViews{gap:6px;margin-left:0}
 .cloudMenu{display:flex;gap:3px;border:1px solid #ffffff26;border-radius:9px;background:#171e28fa;box-shadow:0 4px 14px #05091255}

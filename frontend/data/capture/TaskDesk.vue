@@ -101,7 +101,7 @@ const cloudStatus=computed(()=>{
   if(synced.value)return resultMessage.value
   if(encoded)return stale.value?'点云预览不可用':'正在生成预览'
   if(phase==='recording')return '等待 Orin 回传首帧'
-  if(disconnected.value)return '请连接 AS2'
+  if(disconnected.value)return ''
   return active.value||phase==='failed'?phaseLabel.value:'等待采集'
 })
 const result=shallowRef(null),cloud=shallowRef(null)
@@ -237,9 +237,7 @@ watch(()=>ui.task.preview?(ui.task.job??''):null,(job,_,cleanup)=>{
 <template>
 <section v-if="real" id="taskDesk">
   <CaptureStage>
-    <CumulativeCloud :key="preview?'live':saved?task.id:task.job" capture :frame="display" :track="display?.track">
-      <template #status> · {{cloudStatus}}</template>
-    </CumulativeCloud>
+    <CumulativeCloud :key="preview?'live':saved?task.id:task.job" capture :frame="display" :track="display?.track" :status="cloudStatus"/>
     <div v-if="!preview&&!saved&&cellSize" class="cloudHeights">低处<i :style="{background:'linear-gradient(to right,'+voxelColors.join(',')+')'}"></i>高处</div>
     <div v-if="!display" class="cloudIdle" aria-hidden="true"><SvgIcon name="scan" :size="32"/></div>
   </CaptureStage>
