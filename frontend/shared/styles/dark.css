@@ -1,8 +1,8 @@
 
 body.platform.driving{background:#101216}
 body.platform .rail{background:#101318;border-right:1px solid #282d36;color:#a7b1c2}
-body.platform .rail nav a[aria-current]{background:#1d304e;color:#8abbff;box-shadow:inset 3px 0 #528fff}
 body.platform .rail :is(nav a,.preferences):hover{background:#212934;color:#ecf3ff}
+body.platform .rail nav a[aria-current]{background:#1d304e;color:#8abbff}
 #driver{
   --ink:#ebeff6;--muted:#a2afc2;--edge:#2a303a;--brand:#387bf0;
   --tint:#203454;--key:#242b36;--dim:#94a1b5;--accent:#8cbbff;
