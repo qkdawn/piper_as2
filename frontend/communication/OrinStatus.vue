@@ -48,13 +48,13 @@ function details(token){
 </script>
 
 <template>
-  <Teleport v-if="orin.localConnected" to="#pageActions" defer>
+  <Teleport v-if="device.connected" to="#pageActions" defer>
     <button class="orin-action" :disabled="unavailable" @click="showHistory()"><SvgIcon name="replay"/>部署历史</button>
     <button class="orin-action" :disabled="busy" @click="query()"><SvgIcon name="loop"/>刷新</button>
   </Teleport>
   <div class="orin-page">
-    <div v-if="!orin.localConnected" class="overview" role="status">
-      {{device.connected?'远程连接不支持机载管理，请通过局域网或设备热点连接 AS2。':'请先连接 AS2，连接后将自动查询 Orin 状态。'}}
+    <div v-if="!device.connected" class="overview" role="status">
+      请先连接 AS2，连接后将自动查询 Orin 状态。
     </div>
     <div v-else class="overview">
       <div class="connections">

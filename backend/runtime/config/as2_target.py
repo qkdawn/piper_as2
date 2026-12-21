@@ -1,4 +1,4 @@
-"""Select a paired local AS2 without sending its credentials to the browser."""
+"""Select a paired AS2 without sending its credentials to the browser."""
 from dataclasses import dataclass, field
 from hashlib import sha256
 from ipaddress import IPv4Address
@@ -26,6 +26,8 @@ class Target:
     name: str
     ip: str
     key: str = field(repr=False)
+    relay_port: int = 0
+    binding: str = ""
 
     @property
     def folder(self):
@@ -33,6 +35,8 @@ class Target:
 
     @property
     def identity(self):
+        if self.binding:
+            return self.binding
         return sha256(f"{self.name}/{self.ip}/{key_id(self.key)}".encode()).hexdigest()
 
     @property
@@ -55,15 +59,22 @@ def configured(name="default", ip=None):
     return Target(name, str(address), key)
 
 
+def profile_names():
+    yield "default"
+    for path in (directory("default")/"devices").glob("*"):
+        if path.is_dir() and re.fullmatch("[a-z0-9][a-z0-9_-]*", path.name) and path.name != "default":
+            yield path.name
+
+
 def current(peer):
-    if peer is None:
-        return configured()
-    if not peer.is_connected or peer.link_mode == "STA-T" or not getattr(peer, "ssh_key_id", ""):
-        raise ValueError("当前连接无法确认本地 SSH 目标")
-    profiles = directory("default")/"devices"
-    names = ["default"] + [p.name for p in profiles.glob("*") if p.is_dir() and p.name != "default"]
+    if peer is None or not peer.is_connected:
+        raise ValueError("请先连接 AS2")
+    if not peer.ip and getattr(peer, "ssh_target", None):
+        return peer.ssh_target
+    if not getattr(peer, "ssh_key_id", ""):
+        raise ValueError("当前连接无法确认 SSH 目标")
     matches = []
-    for name in names:
+    for name in profile_names():
         try:
             target = configured(name, peer.ip)
         except ValueError:

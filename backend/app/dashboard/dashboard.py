@@ -79,9 +79,16 @@ async def capture_cloud(ws: WebSocket):
     await cloud_stream(ws)
 
 
+@api.websocket("/api/ssh/stream")
+async def ssh_stream(ws: WebSocket):
+    from communication.webrtc.ssh_relay import handle
+    await handle(ws)
+
+
 @api.websocket("/api/orin")
 async def orin_stream(ws: WebSocket):
     from runtime.config.as2_target import current
+    from communication.webrtc.ssh_relay import resolve
     from script.deployment.orin import query
     from app.dashboard.orin_session import OrinSession
 
@@ -97,14 +104,15 @@ async def orin_stream(ws: WebSocket):
             try:
                 if session is None:
                     peer = owner.conn
-                    target = current(peer)
+                    target = await resolve(peer, ws.app.state.server.server_port)
+                    if owner.conn is not peer:
+                        raise ValueError("AS2 连接已切换，请重新查询")
                     reader = getattr(owner, "orin_reader", None)
-                    if peer is not None and reader and reader[0] is peer and reader[1].target == target:
+                    if reader and reader[0] is peer and reader[1].target == target:
                         session = reader[1]
                     else:
                         session = OrinSession(target)
-                        if peer is not None:
-                            owner.orin_reader = (peer, session)
+                        owner.orin_reader = (peer, session)
                     session.users += 1
                 elif owner.conn is not peer or current(peer) != session.target:
                     raise ValueError("AS2 连接已切换，请重新查询")
@@ -122,7 +130,7 @@ async def orin_stream(ws: WebSocket):
             if owner.conn is not peer or (peer and not peer.is_connected):
                 await ws.close(code=1000)
                 return
-            result["target"] = session.target.ip
+            result["target"] = session.target.ip or peer.serial_number
             result["profile"] = session.target.name
             await ws.send_json(result)
     except WebSocketDisconnect:

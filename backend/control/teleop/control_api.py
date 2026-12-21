@@ -263,8 +263,8 @@ def navigation_inspect(request: Request, page: int = 0, mapId: str = "", source:
     session = request.app.state.server.session
     with session.lock:
         conn = session.conn
-        if not conn or not conn.is_connected or getattr(conn, "link_mode", "") == "STA-T":
-            raise HTTPException(409, "请通过局域网连接 AS2")
+        if not conn or not conn.is_connected:
+            raise HTTPException(409, "请先连接 AS2")
         if not session.navigation:
             session.navigation = NavigationSession(conn)
         navigation = session.navigation

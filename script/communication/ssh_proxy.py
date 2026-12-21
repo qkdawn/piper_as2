@@ -91,11 +91,13 @@ def connect(port):
 
 @contextmanager
 def shared_peer(target):
-    port = target.port
+    port = target.relay_port or target.port
 
     try:
         peer = connect(port)
     except ConnectionRefusedError:
+        if target.relay_port:
+            raise ConnectionError("AS2 workbench session ended") from None
         process = subprocess.Popen([sys.executable, __file__, "--peer", *sys.argv[1:]], stdin=subprocess.DEVNULL,
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -140,13 +142,17 @@ def main(target):
 
 if __name__ == "__main__":
     sys.path[:0] = [str(ROOT), str(ROOT / "backend")]
-    from runtime.config.as2_target import configured
+    from runtime.config.as2_target import Target, configured
     args = sys.argv[1:]
     broker = args[:1] == ["--peer"]
     if broker:
         args = args[1:]
     if not args:
         target = configured()
+    elif not broker and len(args) == 4 and args[0] == "--session":
+        target = Target(args[1], "", "", int(args[2]), args[3])
+        if not 0 < target.relay_port < 65536 or not target.binding:
+            raise SystemExit("Invalid AS2 session")
     elif len(args) == 4 and args[0] == "--target":
         target = configured(args[1], args[2])
         if target.identity != args[3]:

@@ -1,5 +1,6 @@
 """Unitree business messages for a browser-validated DataChannel."""
 
+import asyncio
 import json
 from time import monotonic
 from types import SimpleNamespace
@@ -28,6 +29,8 @@ class BrowserConnection(RobotConnection):
         # must never open a second cloud session or retain account credentials.
         super().__init__(ip=ip, serial_number=serial, method="LocalAP" if mode == "AP" else "LocalSTA", robot="As2")
         self.link_mode = mode
+        self.ssh_lock = asyncio.Lock()
+        self.ssh_target = None
         from runtime.config.as2_config import manual_cbf_ip
         self.manual_cbf = mode == "STA-L" and bool(ip) and manual_cbf_ip() == ip
         self.source = self.remote = ""

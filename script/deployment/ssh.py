@@ -26,6 +26,8 @@ def tunnel_options(target=None):
     python = ROOT / ".venv-webrtc/Scripts/python.exe"
     proxy = ROOT / "script/communication/ssh_proxy.py"
     args = f" --target {target.name} {target.ip} {target.identity}" if target else ""
+    if target and target.relay_port:
+        args = f" --session {target.name} {target.relay_port} {target.identity}"
     alias = target.alias if target else "192.168.123.18"
     return ['-o', 'ConnectTimeout=40', '-o', f'ProxyCommand="{python}" "{proxy}"{args}',
             '-o', 'HostKeyAlias=' + alias]

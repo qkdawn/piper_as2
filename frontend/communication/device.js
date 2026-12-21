@@ -20,7 +20,8 @@ export const useDevice = defineStore('device', () => {
     ? new BroadcastChannel('as2.workbench') : null
   let active, detached=false
   function announce(){
-    if(rtc.connected && active?.group && active.link_mode!=='STA-T'){
+    // Auto-join matches a configured IP. Cloud sessions require their own account and device selection.
+    if(rtc.connected && active?.group && active.ip){
       const {group,ip,link_mode}=active
       tabs?.postMessage({group,ip,mode:link_mode})
     }

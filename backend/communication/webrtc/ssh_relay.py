@@ -1,5 +1,6 @@
-"""Loopback bridge for paired SSH frames on one local WebRTC connection."""
+"""Loopback bridge for authenticated SSH frames over WebRTC."""
 import asyncio
+import secrets
 from contextlib import suppress
 from pathlib import Path
 
@@ -11,6 +12,53 @@ from script.data import storage_wire as wire
 
 PATH = "/api/ssh/stream"
 PORT = 8771
+
+
+def paired_profile(conn):
+    """Match an IP-less peer by an authenticated, fresh tunnel reply, never by a default IP."""
+    from data.library.storage_link import Wireless
+    from runtime.config.as2_target import directory, profile_names
+
+    keys = {}
+    for name in profile_names():
+        path = directory(name)/"ssh.key"
+        if path.is_file():
+            keys.setdefault(path.read_bytes(), []).append(name)
+    if not keys:
+        raise ValueError("本机尚未配对 Orin SSH")
+    for key, names in keys.items():
+        try:
+            cipher = wire.AESGCM(key)
+        except ValueError:
+            continue
+        link = Wireless(conn, cipher, wire.SSH_COMMAND, wire.SSH_REPLY)
+        unsubscribe = conn.subscribe(USLAM_REPORT, link.receive)
+        try:
+            try:
+                link.open()
+            except TimeoutError:
+                continue
+            link.window("close")
+            if len(names) != 1:
+                raise ValueError("多个设备使用相同的 SSH 配对密钥，请检查配对")
+            return names[0]
+        finally:
+            unsubscribe()
+    raise ValueError("当前 AS2 未返回有效的 SSH 配对响应，请检查机载隧道服务和配对密钥")
+
+
+async def resolve(peer, port):
+    from runtime.config.as2_target import Target, current
+
+    if peer and peer.is_connected and not peer.ip and peer.serial_number:
+        async with peer.ssh_lock:
+            if peer.ssh_target is None:
+                try:
+                    name = await asyncio.to_thread(paired_profile, peer)
+                except OSError as exc:
+                    raise ValueError("无法完成 Orin SSH 配对验证，请检查连接") from exc
+                peer.ssh_target = Target(name, "", "", port, secrets.token_hex(32))
+    return current(peer)
 
 
 class Relay:
@@ -38,8 +86,11 @@ class Relay:
             future.set_result(text)
 
     async def ensure_connected(self):
-        # Losing the AS2 data channel does not close the Orin's SSH sockets.
-        # Reopen one SDK peer for all clients, retaining their session and turn.
+        # A browser-bound proxy may never reconnect to another device.
+        if self.target and self.target.relay_port:
+            if not self.conn.is_connected:
+                raise ConnectionError("AS2 disconnected")
+            return
         from communication.webrtc.local_peer import connect_local
 
         async with self.reconnect:
@@ -76,7 +127,15 @@ class Relay:
 
 
 async def handle(ws):
-    relay = ws.app.state.server.relay
+    server = ws.app.state.server
+    relay = getattr(server, "relay", None)
+    shared = relay is not None
+    if not shared:
+        peer = server.session.conn
+        target = getattr(peer, "ssh_target", None)
+        if not target or not peer.is_connected or target.relay_port != server.server_port:
+            return await ws.close(code=1008)
+        relay = Relay(peer, target)
     relay.users += 1
     try:
         await ws.accept()
@@ -85,6 +144,8 @@ async def handle(ws):
         pass
     finally:
         relay.users -= 1
+        if not shared:
+            relay.unsubscribe()
         with suppress(RuntimeError, OSError, WebSocketDisconnect):
             await ws.close()
 

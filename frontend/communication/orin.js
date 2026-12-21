@@ -1,5 +1,5 @@
 import {defineStore} from 'pinia'
-import {computed, ref, shallowRef} from 'vue'
+import {ref, shallowRef} from 'vue'
 import {useDevice} from './device'
 
 export const links = {wired:'有线 SSH', wireless:'无线 SSH'}
@@ -10,7 +10,6 @@ export const serviceState = m => m.unit ? states[m.state]||m.state||'未知' : '
 
 export const useOrin = defineStore('orin', () => {
   const device = useDevice()
-  const localConnected = computed(()=>device.connected && device.form.mode!=='STA-T')
   const report = shallowRef(null)
   const error = ref(''), busy = ref(false)
   const history = shallowRef(), view = ref(''), selected = ref('')
@@ -62,7 +61,7 @@ export const useOrin = defineStore('orin', () => {
   }
 
   function query(mode='status', id='', offset=0){
-    if(!localConnected.value || busy.value)return
+    if(!device.connected || busy.value)return
     busy.value = true
     selected.value = id
     view.value = mode
@@ -86,5 +85,5 @@ export const useOrin = defineStore('orin', () => {
     if(ws.readyState===WebSocket.OPEN)send()
     else ws.onopen = send
   }
-  return {localConnected,report,error,busy,history,view,selected,query,reset}
+  return {report,error,busy,history,view,selected,query,reset}
 })

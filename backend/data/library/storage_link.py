@@ -1,4 +1,4 @@
-"""One storage transaction on the current LAN or hotspot WebRTC connection."""
+"""One storage transaction on the current WebRTC connection."""
 from contextlib import contextmanager
 from functools import partial
 import json
@@ -103,17 +103,17 @@ def transport(request, preferred=None, *, identity=None):
     session = request.app.state.server.session
     with session.lock:
         conn = session.conn
-        local = conn and conn.is_connected and getattr(conn, "link_mode", "") != "STA-T"
+        connected = conn and conn.is_connected
     if preferred == "wireless":
         from runtime.config.as2_target import current
         from script.deployment import ssh
-        if not local or (target := current(conn)).identity != identity:
+        if not connected or (target := current(conn)).identity != identity:
             raise ConnectionError("AS2 target changed")
         command = [ssh.SSH[0], *ssh.tunnel_options(target), "-o", "UpdateHostKeys=no",
                    "-o", "ClearAllForwardings=yes", *ssh.SSH[1:], "nice -n 19 ionice -c3 python3 -B -"]
         yield partial(storage.remote, command=command), "wireless"
         return
-    if preferred != "ssh" and local and PAIRING.is_file():
+    if preferred != "ssh" and connected and PAIRING.is_file():
         if not access.acquire(blocking=False):
             raise StorageBusy("机载存储正在传输，请稍后刷新")
         try:
@@ -132,7 +132,7 @@ def transport(request, preferred=None, *, identity=None):
                 unsubscribe()
         finally:
             access.release()
-    if preferred == "rtc":
+    if preferred == "rtc" or (preferred is None and conn and not conn.ip):
         raise ConnectionError("Storage connection lost")
     storage.ssh.cache_clear()
     yield storage.remote, "ssh"

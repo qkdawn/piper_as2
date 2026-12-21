@@ -1,6 +1,7 @@
-"""Two proxies on one independent SDK channel. No robot or real SSH daemon."""
+"""Paired WebRTC tunnels. No robot or real SSH daemon."""
 import json
 import os
+import tempfile
 from pathlib import Path
 from queue import Queue
 from unittest.mock import patch
@@ -16,6 +17,67 @@ with webrtc_imports():
 
 
 class SharedSSH(LoopbackCase):
+    def test_remote_orin_reuses_paired_browser_and_rejects_stale_proxy(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from dataclasses import replace
+        from threading import Event
+        from communication.webrtc.browser_driver import BrowserConnection
+        from websockets.sync.client import connect as websocket
+        from app.dashboard.dashboard import make_server
+        from data.library.storage_link import Wireless
+        from script.communication.ssh_proxy import shared_peer
+        from script.deployment import ssh
+
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(Path, "home", return_value=home))
+        key = home/".config/as2/devices/second/ssh.key"
+        key.parent.mkdir(parents=True)
+        key.write_bytes(os.urandom(32))
+        cipher = wire.load_key(key)
+        service = SSHMultiplexer(home, cipher)
+        self.serve(make_server(0))
+        peer = BrowserConnection("", mode="STA-T", serial="AS200001")
+        self.app.session.conn = peer
+        stop = Event()
+
+        def simulate_robot():
+            incoming = []
+            while not stop.wait(.01):
+                outgoing = peer.exchange(incoming)
+                incoming = []
+                for frame in outgoing:
+                    if frame["type"] == "msg":
+                        self.assertEqual(frame["topic"], USLAM_COMMAND)
+                        incoming.extend(dict(type="msg", topic=USLAM_REPORT, data=reply)
+                                        for reply in service.respond(frame["data"]))
+
+        robot = self.enterContext(ThreadPoolExecutor(1)).submit(simulate_robot)
+        self.addCleanup(robot.result)
+        self.addCleanup(stop.set)
+
+        def query(*, session, **options):
+            target = session.target
+            self.assertIn("--session second", str(ssh.tunnel_options(target)))
+            with shared_peer(target) as proxy:
+                link = Wireless(proxy, cipher, wire.SSH_COMMAND, wire.SSH_REPLY)
+                proxy.receive = link.receive
+                link.open()
+                link.window("close")
+            return {"reachable": True}
+
+        with patch("script.deployment.orin.query", query), websocket(
+                self.origin.replace("http:", "ws:") + "/api/orin", origin=self.origin, proxy=None) as ws:
+            ws.send(json.dumps(dict(transport="wireless")))
+            self.assertEqual(json.loads(ws.recv(5)), dict(reachable=True, target=peer.serial_number, profile="second"))
+        self.assertFalse(service.sessions)
+        stale = replace(peer.ssh_target, binding="0"*64)
+        with self.assertRaises(SystemExit), shared_peer(stale):
+            self.fail("stale proxy attached to another session")
+        with patch("script.communication.ssh_proxy.connect", side_effect=ConnectionRefusedError), \
+                patch("subprocess.Popen") as launch, self.assertRaises(ConnectionError), shared_peer(stale):
+            self.fail("remote connection fell back to LAN")
+        launch.assert_not_called()
+
     def test_crossed_replies_and_independent_close(self):
         cipher = wire.AESGCM(os.urandom(32))
         self.enterContext(patch.object(wire, "load_key", return_value=cipher))

@@ -102,6 +102,16 @@ class StorageAPI(LoopbackCase):
                 channel="wireless", identity="b"*64, confirm="permanently-delete-onboard"), expected=409)
             self.assertTrue(self.original.exists())
 
+    def test_remote_inventory_uses_active_channel_without_wired_fallback(self):
+        peer, _ = self.wireless()
+        peer.link_mode, peer.ip = "STA-T", ""
+        with patch.object(api.storage, "remote") as wired:
+            listing = self.request("/api/storage/scan/orin", {})
+            self.assertEqual(listing["channel"], "rtc")
+            (self.base/"storage.key").unlink()
+            self.request("/api/storage/scan/orin", {}, expected=503)
+            wired.assert_not_called()
+
     def test_wifi_inventory_loss_and_verified_copy(self):
         peer, service = self.wireless()
         data = os.urandom(160000)
