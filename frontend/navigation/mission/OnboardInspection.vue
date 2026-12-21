@@ -63,7 +63,7 @@ async function query(readLog=false, index=page.value) {
 <style scoped>
 .inspection{margin-block:12px;min-width:0;overflow-wrap:anywhere;font-size:13px}
 summary{cursor:pointer;font-weight:600;margin-bottom:8px}
-.entry{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid #8996a633}
-small{opacity:.8}
+.entry{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--edge)}
+strong{font-size:inherit}
 pre{white-space:pre-wrap;max-height:220px;overflow:auto;background:#101925;color:#d9eee7;padding:10px;border-radius:6px}
 </style>

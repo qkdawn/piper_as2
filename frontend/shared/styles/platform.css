@@ -18,7 +18,7 @@ body.platform{
 .rail nav a[aria-current]{color:white;background:var(--brand);font-weight:600}
 .workspace{min-width:0;width:100%}
 .platform .main{display:block;width:100%;margin:0;padding:0}
-.platform :is(.control-card,section){border-radius:10px;border:1px solid var(--edge);background:white}
+.platform :is(.control-card,section){border-radius:10px;border:1px solid var(--edge);background:var(--panel,#fff)}
 #live-camera{display:grid;grid-template-columns:minmax(0,1fr);align-content:center}
 /* Size live video from the canvas itself. Only the empty preview needs a preset ratio. */
 #live-camera .camera-preview{aspect-ratio:auto;max-height:none;margin-top:10px;background:transparent}

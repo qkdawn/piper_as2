@@ -121,18 +121,21 @@ const summary=computed(()=>{
 </template>
 
 <style scoped>
-.diagnostics{border-top:1px solid var(--edge);padding-top:12px;font-size:12px;color:#56687e;font-variant-numeric:tabular-nums}
-header{display:flex;align-items:center;justify-content:space-between;font-size:14px;color:#1b3048}
-header button{font-size:12px!important;padding:4px 8px!important}
+.diagnostics{padding-top:12px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+header{background:transparent;border:0;padding:0;display:flex;align-items:center;justify-content:space-between;font-size:14px;color:var(--ink)}
+header strong{font-size:inherit}
+header button{font-size:12px;padding:4px 8px}
 p{margin:7px 0;line-height:1.5}
-.summary{color:#214973;background:#edf5ff;padding:6px 8px;border-radius:6px}
+.summary{color:var(--nav-accent);background:var(--tint);padding:6px 8px;border-radius:6px}
 table{width:100%;border-collapse:collapse;white-space:nowrap;letter-spacing:-.02em;font-size:11px}
 .counts{white-space:normal;max-width:55px}
-th,td{font-weight:400;text-align:right;padding:5px 0;border-bottom:1px solid var(--edge)}
+thead{position:static}
+table :is(th,td){font-weight:400;text-align:right;padding:5px 0;border:0;border-bottom:1px solid var(--edge);background:transparent}
+th{color:var(--muted)}
 th:first-child{text-align:left}
-td,b{color:#1b3048;font-weight:500}
-.muted{color:#866025}
+td,b{color:var(--ink);font-weight:500}
+.muted{color:var(--warning,#866025)}
 .signals{display:grid;grid-template-columns:auto 1fr;gap:6px;margin:10px 0}
 b{text-align:right}
-summary{color:var(--brand);cursor:pointer}
+summary{color:var(--nav-accent);cursor:pointer}
 </style>

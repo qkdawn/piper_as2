@@ -66,7 +66,7 @@ body.platform .rail nav a[aria-current]{background:#1d304e;color:#8abbff}
 /* Workspace chrome and shared controls */
 body.platform{
   color-scheme:dark;--ink:#ebeff6;--muted:#a2afc2;--edge:#303743;--surface:#101318;
-  --brand:#4383f5;--tint:#203454;--danger:#ff8989;--positive:#50d9b2;
+  --brand:#4383f5;--tint:#203454;--danger:#ff8989;--positive:#50d9b2;--warning:#ffc17b;
   --panel:#171b22;--field:#232a35;--accent:#91bdff;
   background:var(--surface);color:var(--ink);scrollbar-color:#414c5d transparent
 }
@@ -130,10 +130,11 @@ body.platform .picker .cards button{background:var(--panel);color:var(--ink);bor
 body.platform .picker .cards button:is(:focus-visible,:hover){background:#1c2532;border-color:var(--brand)}
 body.platform .picker .thumb{background:#101b2a}
 body.platform .live-navigation .map-bar :is(button,select):not(.viewTools *),
-body.platform .navigationPanel :is(.navField select,.navField input,.navField button,.navCommands button:not(.primary),.navCatalog,.navSummary,.patrolEditor input,#nameRoute,#patrolLoops){
+body.platform .navigationPanel :is(.navField select,.navField input,.navField button,.navCommands button:not(.primary),.patrolNaming button:not(.navPrimary),.patrolNaming select,#patrolName,.inspection button,.diagnostics button,.patrolEditor input,#nameRoute,#patrolLoops){
   background:var(--field);color:var(--ink);border-color:var(--edge)
 }
-body.platform .navigationPanel .navCommands button.primary{background:#2967d5;color:white}
+body.platform .navigationPanel :is(.diagnostics,.inspection,.patrolNaming) button:not(.navPrimary):enabled:hover{background:var(--edge);border-color:var(--muted)}
+body.platform .navigationPanel :is(.patrolNaming .navPrimary,.navCommands button.primary){background:#2967d5;color:white}
 body.platform .navigationPanel .navCommands button[data-pause=true]{background:#b64324}
 body.platform .navigationPanel .stopNumber{background:var(--tint);color:var(--accent)}
 body.platform .live-navigation :is([role=alert],.navError){color:var(--danger)}
