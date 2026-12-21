@@ -1,6 +1,7 @@
 <script setup>
 import {computed, ref, shallowRef, inject, onMounted, onBeforeUnmount, watchEffect} from 'vue'
 import {useDocumentVisibility} from '@vueuse/core'
+import {useLivePose} from '../communication/useLivePose.js'
 import {SvgIcon} from './workspace.js'
 import JointTable from '../shared/components/JointTable.vue'
 import TwinPanel from '../shared/components/TwinPanel.vue'
@@ -8,7 +9,7 @@ import {Euler, Quaternion} from 'three'
 
 const layout = inject('layout')
 const visible = useDocumentVisibility()
-const device = shallowRef()
+const {device, angles, joints} = useLivePose(() => visible.value === 'visible')
 const number=(n,suffix,places=0)=>Number.isFinite(n)?n.toFixed(places)+suffix:'—'
 const date=d=>new Date(d).toLocaleDateString('zh-CN',{timeZone:'Asia/Shanghai'})
 const time=d=>new Date(d).toLocaleTimeString('zh-CN',{hour12:false,timeZone:'Asia/Shanghai'})
@@ -20,14 +21,6 @@ const motionMode=computed(()=>{
   const mode=device.value?.connected?device.value.mode:null
   return mode==null?'—':modes[mode]||'FSM '+mode
 })
-function vector(field,size){
-  return computed(()=>{
-    const v=device.value?.[field]
-    return device.value?.connected&&v?.length===size&&v.every(Number.isFinite)&&(size===3||v.some(Boolean))?v:null
-  })
-}
-const angles=vector('rpy_deg',3), joints=vector('joints_rad',12)
-
 const mode = computed(() => angles.value || joints.value ? '实时数据' : '模型预览')
 const orientation = computed(() => ['横滚','俯仰','偏航'].map((k,i) => k+' '+number(angles.value?.[i],'°',2)).join('　　 '))
 const controller = new AbortController()
@@ -50,24 +43,6 @@ onBeforeUnmount(() => {
   controller.abort()
 })
 
-watchEffect(cleanup=>{
-  if(visible.value !== 'visible'){device.value=null;return}
-  const lifetime=new AbortController()
-  let timer
-  cleanup(()=>{clearTimeout(timer);lifetime.abort()})
-  async function poll(){
-    const signal=AbortSignal.any([lifetime.signal,AbortSignal.timeout(1800)])
-    let data=null
-    try{
-      const res=await fetch('/api/overview/live',{cache:'no-store',signal})
-      if(res.ok)data=await res.json()
-    }catch{}
-    if(lifetime.signal.aborted)return
-    device.value=data
-    timer=setTimeout(poll,data?.connected?500:2000)
-  }
-  poll()
-})
 async function recent(signal){
   const response=await fetch('/api/overview',{cache:'no-store',signal})
   if(!response.ok)throw Error()

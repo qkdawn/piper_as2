@@ -1,20 +1,21 @@
 <script setup>
 import {inject} from 'vue'
+import BodyPose from './BodyPose.vue'
 import MotionPad from '../input/MotionPad.vue'
 import ControlKey from '../input/ControlKey.vue'
+defineProps({body:Boolean})
 const {control, modeLocked, resetOnExit, changeMode, speedLocked, pickPose} = inject('controls')
 const {poses} = inject('config')
 </script>
 
 <template>
-<div class="drive-speed" id="drive-speed">
-  <div class="mode-picker" role="group" aria-label="WASD 控制模式">
+<div v-if="!body" class="drive-speed" id="drive-speed">
+  <div class="mode-picker" title="切换移动与姿态（V）" aria-keyshortcuts="V" role="group" aria-label="WASD 控制模式">
     <strong>WASD</strong>
     <div class="speed-options ws-switch">
       <button type="button" id="mode-walk" :disabled="modeLocked" :aria-pressed="!control.poseMode" @click="changeMode(false)">{{ resetOnExit ? '复位后切回移动' : '移动' }}</button>
       <button type="button" id="mode-pose" :disabled="modeLocked" :aria-pressed="control.poseMode" @click="changeMode(true)">姿态</button>
     </div>
-    <button type="button" id="mode-toggle" :disabled="modeLocked" @click="changeMode(!control.poseMode)" title="切换移动与姿态（V）" aria-keyshortcuts="V" aria-label="切换 WASD 模式"><kbd>V</kbd> 切换</button>
   </div>
   <div id="pose-picker" role="group" aria-label="姿态灵敏度" :hidden="!control.poseMode">
     <strong>灵敏度</strong>
@@ -31,27 +32,27 @@ const {poses} = inject('config')
   </div>
 </div>
 <div id="action-groups" data-layout="grouped">
-  <MotionPad/>
-  <div class="action-group stance-group" :hidden="!control.grouped" role="group" aria-labelledby="stance-title">
+  <MotionPad v-if="!body" docked/>
+  <div v-if="!body" class="action-group stance-group" :hidden="!control.grouped" role="group" aria-labelledby="stance-title">
     <h3 id="stance-title">快捷动作</h3>
     <div class="action-grid paired">
-      <ControlKey v-for="code in ('Digit1 Digit2 KeyN KeyM Digit3 Digit4').split(' ').filter(Boolean)" :key="code" :code="code"/>
+      <ControlKey v-for="code in ('Digit1 Digit2 KeyN KeyM Digit3 Digit4').split(' ').filter(Boolean)" :key="code" :code="code" stance/>
     </div>
   </div>
-  <details class="extra action-group" :hidden="!control.grouped">
-    <summary>机身调节与阻尼</summary>
+  <div v-if="body" class="action-group body-actions">
     <div class="action-grid paired">
-      <ControlKey v-for="code in ('KeyR Digit5').split(' ').filter(Boolean)" :key="code" :code="code"/>
+      <ControlKey v-for="code in ['KeyR','Digit5']" :key="code" :code="code" body-icon/>
     </div>
-    <div class="action-group body-group" role="group" aria-labelledby="body-title">
-      <h3 id="body-title">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h4m4 0h8M4 12h10m4 0h2M4 18h3m4 0h9"/><circle cx="10" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="9" cy="18" r="2"/></svg>
-        机身调节
-      </h3>
-      <div class="action-grid paired">
-      <ControlKey v-for="code in (control.poseMode ? '' : 'KeyZ KeyC KeyJ KeyL KeyU KeyO').split(' ').filter(Boolean)" :key="code" :code="code"/>
-    </div>
-    </div>
-  </details>
+    <template v-if="!control.poseMode">
+      <div v-for="[title,left,right] in [['机身高度','KeyZ','KeyC'],['俯仰','KeyJ','KeyL'],['左右摆动','KeyU','KeyO']]" :key="title" class="body-pair" role="group" :aria-label="title">
+        <h3>{{title}}</h3>
+        <div class="action-grid paired">
+          <ControlKey v-for="code in [left,right]" :key="code" :code="code">
+            <BodyPose :code="code"/>
+          </ControlKey>
+        </div>
+      </div>
+    </template>
+  </div>
 </div>
 </template>

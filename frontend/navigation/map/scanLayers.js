@@ -85,10 +85,11 @@ export function scanScene(scene){
     const mesh=new THREE.InstancedMesh(new THREE.BoxGeometry(.044,.044,.044),
      new THREE.MeshBasicMaterial({transparent:true,opacity:.5,depthWrite:false}),xyz.length/3)
     const m=new THREE.Matrix4(),color=new THREE.Color()
+    const low=new THREE.Color(0x9f4666),high=new THREE.Color(0xff7583)
     // SCAN also marks ground returns occupied. Height is a colour scale only.
     for(let i=0;i<xyz.length;i+=3){
      mesh.setMatrixAt(i/3,m.makeTranslation(xyz[i],xyz[i+1],xyz[i+2]))
-     color.setHSL(.66*(1-THREE.MathUtils.clamp(xyz[i+1]/.6,0,1)),.96,.53)
+     color.lerpColors(low,high,THREE.MathUtils.clamp(xyz[i+1]/.6,0,1))
      mesh.setColorAt(i/3,color)
     }
     group.add(mesh)

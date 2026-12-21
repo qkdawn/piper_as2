@@ -1,5 +1,5 @@
 <script setup>
-import {computed, inject, onBeforeUnmount, onMounted, ref, useTemplateRef, watch, watchEffect} from 'vue'
+import {computed, inject, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch, watchEffect} from 'vue'
 import {pageTitles, SvgIcon} from '../../app/workspace'
 import CameraPane from '../../shared/components/CameraPane.vue'
 import DeviceLink from '../../communication/DeviceLink.vue'
@@ -9,6 +9,8 @@ import TaskStatus from '../../data/capture/TaskStatus.vue'
 import ControlPanel from './ControlPanel.vue'
 import ControlTools from './ControlTools.vue'
 import ControlStatus from './ControlStatus.vue'
+import ControlKey from '../input/ControlKey.vue'
+import CommandSpeed from './CommandSpeed.vue'
 import Shortcuts from '../input/Shortcuts.vue'
 import Keyboard from '../input/Keyboard.vue'
 
@@ -24,14 +26,30 @@ const showModel = ref(true), hud = ref(true)
 const foldLabel = computed(() => layout.folded ? '展开导航' : '收起导航')
 const padLabel = computed(() => sticks.state.selected === null ? '启用手柄' : '停用手柄')
 const rigHost = useTemplateRef('rigHost')
-const instruments = useTemplateRef('instruments')
+const page=ref('')
+const pages={body:'机身调节与阻尼',shortcuts:'语音、灯光与组合键',speed:'高级设置',metrics:'姿态与通信'}
+const back=useTemplateRef('back')
+let homeScroll=0,trigger
+function openPage(id){
+  if(id&&!page.value){
+    homeScroll=side.value.scrollTop
+    trigger=document.activeElement
+  }
+  const keyboardFocus=document.activeElement?.matches(':focus-visible')
+  page.value=id
+  nextTick(()=>{
+    if(!side.value)return
+    side.value.scrollTop=id?0:homeScroll
+    const focus=id?back.value:trigger
+    if(focus?.isConnected&&(id!=='body'||keyboardFocus))focus.focus({preventScroll:true})
+  })
+}
+watch(()=>control.poseMode,pose=>{if(pose&&page.value==='speed')openPage('')})
+watch(connected,on=>{if(!on&&page.value==='metrics')openPage('')})
+watch(()=>control.grouped,grouped=>{if(!grouped&&page.value==='body')openPage('')})
 const side = useTemplateRef('side')
 const source = ref('')
 
-function metrics() {
-  instruments.value.open = true
-  instruments.value.scrollIntoView({block:'nearest'})
-}
 function angle(index) {
   const value = data.value.state?.rpy_deg?.[index]
   return Number.isFinite(value) ? value.toFixed(1) + '°' : '—'
@@ -50,7 +68,7 @@ async function resetView() {
 onMounted(() => {
   watchEffect(async cleanup => {
     const current = data.value
-    if (current.warning && !current.connected) side.value.scrollTop = 0
+    if (current.warning && !current.connected && !page.value) side.value.scrollTop = 0
     if (!showModel.value) return
     let stale = false
     cleanup(() => { stale = true })
@@ -79,9 +97,6 @@ onBeforeUnmount(() => lifetime.abort())
     <TaskStatus v-if="bench"/>
     <div id="drive-layout"></div>
     <DeviceLink :locked="!!(panel.lease || panel.pending || data.stop_pending)" @changed="live.poll"/>
-    <button id="immersive" class="ws-tool" type="button" :title="layout.immersive ? '退出沉浸模式' : '沉浸模式'" :aria-label="layout.immersive ? '退出沉浸模式' : '沉浸模式'" :aria-pressed="layout.immersive" @click="layout.immersive = !layout.immersive" >
-      <SvgIcon name="focus" :size="18"/>
-    </button>
   </div>
   <div class="drive-tools">
     <div id="drive-tools-slot"><ControlTools/></div>
@@ -121,7 +136,7 @@ onBeforeUnmount(() => lifetime.abort())
     </div>
     <div id="keyboard-tray"><Keyboard/></div>
   </div>
-  <div class="drive-side" ref="side">
+  <div class="drive-side">
     <section id="live" :hidden="!connected" aria-label="控制授权" :data-connected="connected" :data-armed="live.enabled"
       :data-paused="!!data.paused" :data-retrying="!!data.retrying">
       <div class="live-actions" id="access-controls" :hidden="!connected">
@@ -140,7 +155,12 @@ onBeforeUnmount(() => lifetime.abort())
         </div>
       </div>
     </section>
-    <div class="drive-pad-title">
+    <div v-if="page" class="drive-page-title" :data-page="page">
+      <button type="button" ref="back" aria-label="返回运动遥控" @click="openPage('')"><SvgIcon name="back" :size="18"/></button>
+      <h2>{{pages[page]}}</h2>
+    </div>
+    <div class="drive-scroll" ref="side">
+    <div v-show="!page" class="drive-pad-title">
       <h2>运动遥控</h2>
       <small v-if="data.manualCBF">手动 CBFKit · {{ data.manualCBF }} · 仅方向键</small>
       <button v-if="!data.manualCBF" id="stick-toggle" class="icon-btn" type="button" aria-label="虚拟摇杆" title="原生四轴摇杆，速度和模式由设备决定" :aria-pressed="sticks.state.visible" :disabled="sticks.state.blocked" @click="sticks.toggle">
@@ -150,9 +170,17 @@ onBeforeUnmount(() => lifetime.abort())
         <svg viewBox="0 0 24 24"><path d="M7 5h10q3 0 4 7l1 5q0 4-4 2l-3-3H9l-3 3q-4 2-4-2l1-5q1-7 4-7zM6 10.5h5M8.5 8v5M15 11h.1M18 9h.1"/></svg>
       </button>
     </div>
-    <ControlPanel/>
-    <Shortcuts/>
-    <details class="extra" id="instruments" ref="instruments" :hidden="!connected"><summary>姿态与通信</summary>
+    <ControlPanel :page="page"/>
+    <nav class="drive-pages" v-show="!page||page==='speed'" aria-label="遥控设置">
+      <button v-show="!page&&control.grouped" type="button" @click="openPage('body')"><SvgIcon name="dog" :size="18"/>{{pages.body}}</button>
+      <button v-show="!page" type="button" @click="openPage('shortcuts')"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4m4-8v12m5-15v18m5-15v12m4-8v4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>{{pages.shortcuts}}</button>
+      <div v-if="!control.poseMode" class="motionPad">
+        <CommandSpeed :panel="page==='speed'" @edit="openPage($event?'speed':'')"/>
+      </div>
+      <button v-show="!page&&connected" type="button" @click="openPage('metrics')"><SvgIcon name="pulse" :size="18"/>{{pages.metrics}}</button>
+    </nav>
+    <div v-show="page==='shortcuts'"><Shortcuts/></div>
+    <section class="extra" id="instruments" v-show="page==='metrics'&&connected" aria-label="姿态与通信">
       <div id="telemetry" :hidden="!connected">
     <table aria-label="运动状态与底层 IMU 姿态">
       <thead><tr>
@@ -173,11 +201,13 @@ onBeforeUnmount(() => lifetime.abort())
       <div><dt>近 60 秒中断</dt><dd id="sport-interruptions" v-text="interruptions"></dd></div>
     </dl>
   </div>
-    </details>
+    </section>
+    </div>
+    <div class="motionPad drive-stop"><ControlKey code="Space" id="brake"/></div>
   </div>
   <div class="drive-bottom">
     <div id="drive-state"><ControlStatus/></div><div class="fill"></div>
-    <button id="metrics" type="button" aria-controls="instruments" @click="metrics" :hidden="!connected">运动反馈 <span id="frame-age">{{ data.age_ms == null ? '—' : data.age_ms + ' ms' }}</span></button>
+    <button id="metrics" type="button" aria-controls="instruments" @click="openPage('metrics')" :hidden="!connected">运动反馈 <span id="frame-age">{{ data.age_ms == null ? '—' : data.age_ms + ' ms' }}</span></button>
   </div>
   <p id="live-warning" role="alert">{{ warning }}</p>
 </div>

@@ -5,10 +5,10 @@ export function useShortcuts({live, request, showNotice, postureNames, control, 
   const rtc = useRtc()
   const dialog = ref(null), file = ref(null), resultText = ref(''), errorText = ref(''), applying = ref(false)
   const groups = [
-    ['1234567890', '特殊步态、跳跃与控制设置'],
-    ['QWERTYUIO', '互动动作与状态'],
-    ['ASDFGHJKL', '音频、音量与头灯'],
-    ['ZXCVBN', '唤醒词与语音指令'],
+    ['1234567890', '步态', '特殊步态、跳跃与控制设置'],
+    ['QWERTYUIO', '互动', '互动动作与状态'],
+    ['ASDFGHJ', '音频灯光', '音频、音量与头灯'],
+    ['KLZXCVBN', '语音', '唤醒词与语音指令'],
   ]
   const modeNames = ['', '唤醒词', '按键说话', '关闭']
   const instructions = {
@@ -22,13 +22,13 @@ export function useShortcuts({live, request, showNotice, postureNames, control, 
   }
   const operation = shallowReactive({pending:'', draft:null})
   const byCode = new Map()
-  const rows = groups.map(([letters, title]) => {
+  const rows = groups.map(([letters, tab, title]) => {
     const methods = Object.keys(bindings).filter(method => letters.includes(bindings[method][0]))
     for (const method of methods) {
       const key = bindings[method][0]
       byCode.set((/\d/.test(key) ? 'Digit' : 'Key') + key, method)
     }
-    return {title, methods}
+    return {title, tab, methods}
   })
   const modeId = computed(() => control.result.state?.fsm_id)
   const blocked = computed(() => Boolean(control.input || control.busy || control.stopping || live.stopping || operation.pending))
@@ -41,7 +41,7 @@ export function useShortcuts({live, request, showNotice, postureNames, control, 
     const label = kind === 'stance' && modeId.value === mode ? '退出' + name : name
     return {method, key, kind, label, unsupported, busy, disabled}
   }
-  const choices = computed(() => rows.map(row => ({title:row.title, methods:row.methods.map(shortcut)})))
+  const choices = computed(() => rows.map(row => ({title:row.title, tab:row.tab, methods:row.methods.map(shortcut)})))
   watchSyncEffect(() => {
     const {draft} = operation
     if (draft && (shortcut(draft.method).disabled || draft.mode !== modeId.value)) cancel()

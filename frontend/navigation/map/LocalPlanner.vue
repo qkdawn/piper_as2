@@ -1,6 +1,9 @@
 <script setup>
 import {darkView,viewBackground} from '../../shared/renderers/viewTheme.js'
 import {computed,onMounted,onBeforeUnmount,ref,watch} from 'vue'
+import {useDocumentVisibility} from '@vueuse/core'
+import {useLivePose} from '../../communication/useLivePose.js'
+import {localRobot,localStage} from './localStage.js'
 import * as THREE from 'three'
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js'
 import {scanScene,scanXYZ} from './scanLayers.js'
@@ -9,7 +12,35 @@ const props=defineProps(['layers','pose','state','planner','path','visible'])
 const scan=computed(()=>props.planner==='SCAN')
 const canvas=ref(null),count=ref(0),samples=ref(0),error=ref('')
 let renderer,controls,resize,scene,camera,cloud,fan,best,obstacles,guide
-let debug
+let debug,robot
+const lifetime=new AbortController()
+const visibility=useDocumentVisibility()
+const showRobot=computed(()=>props.visible&&visibility.value==='visible')
+const modelReady=ref(false),modelFailed=ref(false)
+const {angles,joints}=useLivePose(()=>modelReady.value&&showRobot.value&&!!props.state?.connected)
+const modelStatus=computed(()=>{
+ if(modelFailed.value)return '模型不可用'
+ if(!modelReady.value)return ''
+ if(joints.value)return angles.value?'实测姿态':'实测关节 · 倾角示意'
+ return angles.value?'实测倾角 · 关节示意':'模型示意'
+})
+watch([modelReady,angles,joints],([ready,rpy,positions])=>{
+ if(!ready)return
+ robot(rpy,positions)
+ render()
+})
+let loading=false
+async function startRobot(){
+ if(!scene||loading||robot||!showRobot.value)return
+ loading=true
+ try{
+  robot=await localRobot(scene,lifetime.signal)
+  modelReady.value=!!robot
+  modelFailed.value=false
+ }catch{modelFailed.value=true}
+ finally{loading=false}
+}
+watch(showRobot,startRobot)
 const overlays=ref({occupied:true,inflated:false,search:true,trials:true,cylinders:true})
 const collisionLabel=hit=>hit===1?'命中':hit===0?'未命中':'越界'
 const totals=ref({occupied:0,inflated:0}),stats=ref({})
@@ -48,20 +79,21 @@ function render(){
    if(!w||!h)return
    renderer.setSize(w,h,false)
    camera.aspect=w/h
+   camera.zoom=Math.min(1,Math.max(.55,camera.aspect*1.55))
    camera.updateProjectionMatrix()
    sizeDirty=false
   }
   renderer.render(scene,camera)
  })
 }
-const cameraKey='as2.patrol.localCamera.v1'
+const cameraKey='as2.patrol.localCamera.v2'
 function rememberCamera(){
  try{sessionStorage.setItem(cameraKey,JSON.stringify(camera.position.toArray()))}catch{}
 }
 function setView(position){
  if(!controls)return
- controls.target.set(0,.13,-.88)
- camera.position.set(.16,1.36,1.55)
+ controls.target.set(0,.12,-.78)
+ camera.position.set(0,3.14,1.74)
  if(Array.isArray(position)&&position.length===3&&position.every(Number.isFinite)){
   const saved=new THREE.Vector3(...position)
   const distance=saved.distanceTo(controls.target)
@@ -107,11 +139,11 @@ function updateCloud(){
    }
   }
   const {position,color}=cloud.geometry.attributes
-  const shade=new THREE.Color()
+  const shade=new THREE.Color(),low=new THREE.Color(0x397bff),high=new THREE.Color(0x61f6e5)
   for(let i=0;i<packed.length;i+=3){
    const z=packed[i+1]
    position.setXYZ(i/3,packed[i],z,packed[i+2])
-   shade.setHSL(.66-.66*THREE.MathUtils.clamp(z/1.2,0,1),.98,.54)
+   shade.lerpColors(low,high,THREE.MathUtils.clamp(z/1.2,0,1))
    color.setXYZ(i/3,shade.r,shade.g,shade.b)
   }
   if(n)for(const attr of [position,color]){
@@ -166,9 +198,11 @@ function updateMap(){
    // Occupied cells are a 2D projection. Never infer vertical extent from them.
    for(let i=0;i<hits.length;i++)if(hits[i]===3){
     const u=i%w+.5,v=Math.floor(i/w)+.5
-    cells.push(left-sa*u-ca*v,.005,back-ca*u+sa*v)
+    const px=left-sa*u-ca*v,pz=back-ca*u+sa*v
+    const du=sa*.5,dv=ca*.5
+    cells.push(px+du+dv,.005,pz+dv-du,px-du+dv,.005,pz-dv-du,px-du-dv,.005,pz-dv+du,
+               px+du+dv,.005,pz+dv-du,px-du-dv,.005,pz-dv+du,px+du-dv,.005,pz+dv+du)
    }
-   obstacles.material.size=res*1.5
   }
   for(const [u,v] of props.path||[])line.push((u-x)*s-(v-y)*c,.025,-(u-x)*c-(v-y)*s)
  }
@@ -185,7 +219,7 @@ function updateBest(){
  const vertices=points.map(([u,v],i)=>new THREE.Vector3((u-x)*s-(v-y)*c,props.layers.heights?.[i]??.045,-(u-x)*c-(v-y)*s))
  best.geometry.dispose()
  best.visible=vertices.length>1&&Number.isFinite(a)
- best.geometry=best.visible?new THREE.TubeGeometry(new THREE.CatmullRomCurve3(vertices),vertices.length*2,.023,6,false):new THREE.BufferGeometry()
+ best.geometry=best.visible?new THREE.TubeGeometry(new THREE.CatmullRomCurve3(vertices),vertices.length*2,.032,8,false):new THREE.BufferGeometry()
  render()
 }
 watchVisible(()=>props.layers.cloud?.data,updateCloud)
@@ -201,7 +235,7 @@ onMounted(()=>{
  debug=scanScene(scene)
  if(props.visible)debug.cylinders(props.layers.cylinders)
  debug.toggle('inflated',false)
- camera=new THREE.PerspectiveCamera(56,1,.025,50)
+ camera=new THREE.PerspectiveCamera(48,1,.025,50)
  controls=new OrbitControls(camera,el)
  controls.enablePan=false
  controls.minDistance=.65
@@ -209,26 +243,19 @@ onMounted(()=>{
  controls.maxPolarAngle=Math.PI/2-.02
  controls.addEventListener('change',render)
  controls.addEventListener('end',rememberCamera)
- const grid=new THREE.GridHelper(6,12,0x39546f,0x22384e)
- grid.position.y=-.035
- scene.add(grid)
- cloud=new THREE.Points(new THREE.BufferGeometry(),new THREE.PointsMaterial({vertexColors:true,size:.072}))
+ localStage(scene)
+ startRobot()
+ cloud=new THREE.Points(new THREE.BufferGeometry(),new THREE.PointsMaterial({
+  vertexColors:true,size:.045,transparent:true,opacity:.87,depthWrite:false
+ }))
  cloud.frustumCulled=false // Local cloud changes bounds every frame.
- obstacles=new THREE.Points(new THREE.BufferGeometry(),new THREE.PointsMaterial({color:0xff3049,transparent:true,opacity:.78,depthWrite:false}))
+ obstacles=new THREE.Mesh(new THREE.BufferGeometry(),new THREE.MeshBasicMaterial({color:0xff4864,side:THREE.DoubleSide,transparent:true,opacity:.72,depthWrite:false}))
  guide=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineDashedMaterial({color:0x80b7ff,dashSize:.11,gapSize:.06}))
- fan=new THREE.LineSegments(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({vertexColors:true,depthTest:false,transparent:true,opacity:.92}))
+ fan=new THREE.LineSegments(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({vertexColors:true,transparent:true,opacity:.34,depthWrite:false}))
  fan.renderOrder=2
- best=new THREE.Mesh(new THREE.BufferGeometry(),new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,depthTest:false}))
+ best=new THREE.Mesh(new THREE.BufferGeometry(),new THREE.MeshBasicMaterial({color:0x40ffd1,transparent:true}))
  best.renderOrder=3
- const axes=new THREE.AxesHelper(.42)
- axes.setRotationFromMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(0,0,-1),new THREE.Vector3(-1,0,0),new THREE.Vector3(0,1,0)))
- scene.add(cloud,fan,best,guide,obstacles,axes)
- const outline=new THREE.LineLoop(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:0x9be7ff}))
- positions(outline,[-.306,0,-.485,.306,0,-.485,.306,0,.476,-.306,0,.476])
- const arrow=new THREE.Mesh(new THREE.ConeGeometry(.095,.29,3),new THREE.MeshBasicMaterial({color:0x92ecff}))
- arrow.rotation.x=-Math.PI/2
- arrow.position.y=.07
- scene.add(outline,arrow)
+ scene.add(cloud,fan,best,guide,obstacles)
  watch(darkView,dark=>{
   renderer.setClearColor(viewBackground.value)
   guide.material.color.setHex(dark?0x80b7ff:0x2264c9)
@@ -248,6 +275,7 @@ onMounted(()=>{
  for(const key of ['occupied','inflated','attempts'])updateOverlay(key,props.layers[key])
 })
 onBeforeUnmount(()=>{
+ lifetime.abort()
  if(drawFrame!==null)cancelAnimationFrame(drawFrame)
  resize?.disconnect()
  controls?.removeEventListener('end',rememberCamera)
@@ -262,7 +290,11 @@ onBeforeUnmount(()=>{
   <div class="plot">
    <canvas ref="canvas" :aria-label="scan?'三维点云与 SCAN 轨迹':planner==='MPPI'?'三维点云与 MPPI 候选轨迹':'三维点云与局部轨迹'" title="拖动旋转，滚轮缩放"/>
    <div v-if="error||(state?.connected&&!count&&!totals.occupied)" class="notice">{{error||(!pose?'等待定位':'等待三维点云')}}</div>
-   <div class="legend">低 <i/> 高 <span>■ 障碍投影</span></div>
+   <div v-if="count||layers.grid?.hits||totals.occupied" class="legend">
+    <template v-if="count">低 <i/> 高</template>
+    <span v-if="layers.grid?.hits||totals.occupied">■ {{totals.occupied?'三维占用':'障碍投影'}}</span>
+   </div>
+   <span v-if="modelStatus&&(!count||!angles||!joints)" class="source">{{modelStatus}}</span>
   </div>
   <footer v-if="count||totals.occupied||scan">
    <div v-if="scan" class="scan-switches">
@@ -274,9 +306,10 @@ onBeforeUnmount(()=>{
    </div>
    <div v-if="count">{{count.toLocaleString()}} 点<template v-if="scan&&layers.trajectory"> · B 样条</template><template v-else-if="samples"> · {{samples}} 条候选</template></div>
    <details><summary>图例</summary>
-   <div v-if="scan&&layers.attempts?.length" class="trace-key">紫点 搜索 · 青线 绕行 {{stats.branches}} · 黄线 初始 · 绿线 候选 · 粉线 优化失败 {{stats.rejected}} · 白线 最终</div>
-   <div v-else-if="samples"><em>低代价</em> → <strong>高代价</strong> · <b>碰撞</b> · 白线为最优轨迹</div>
-   <div v-else>蓝虚线 全局路径 · 白线 局部轨迹 · 网格 0.5 m</div>
+   <div>{{modelStatus}} · 网格 0.5 m</div>
+   <div v-if="scan&&layers.attempts?.length" class="trace-key">紫点 搜索 · 青线 绕行 {{stats.branches}} · 黄线 初始 · 绿线 候选 · 粉线 优化失败 {{stats.rejected}} · 青绿线 最终</div>
+   <div v-else-if="samples"><em>低代价</em> → <strong>高代价</strong> · <b>碰撞</b> · 青绿线为最优轨迹</div>
+   <div v-else>蓝虚线 全局路径 · 青绿线 局部轨迹</div>
    </details>
   </footer>
  </section>
@@ -301,7 +334,10 @@ footer b{color:#ff5ffb}strong{color:#ff7562}
 canvas{position:absolute;inset:0;width:100%;height:100%;cursor:grab}
 .notice,.legend{position:absolute;pointer-events:none;background:var(--view-tool);color:var(--view-ink);font-size:12px;padding:6px 10px;border-radius:6px}
 .notice{top:54px}
-.legend{left:14px;bottom:14px;white-space:nowrap}
-.legend span{margin-left:8px;color:#ff697b}
-.legend i{display:inline-block;width:72px;height:5px;vertical-align:middle;background:linear-gradient(90deg,#416fff,cyan,lime,yellow,#ff3624)}
+.legend,.source{position:absolute;left:14px;bottom:12px;pointer-events:none;font-size:11px}
+.source{color:var(--view-muted)}
+.legend+.source{bottom:44px}
+.legend{display:flex;gap:6px;align-items:center;flex-wrap:wrap;background:var(--view-tool)}
+.legend span{color:#ff788a}
+.legend i{display:inline-block;width:56px;height:4px;border-radius:3px;background:linear-gradient(90deg,#397bff,#61f6e5)}
 </style>

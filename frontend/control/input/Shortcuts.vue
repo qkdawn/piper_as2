@@ -1,21 +1,21 @@
 <script setup>
-import {computed, inject} from 'vue'
+import {computed, inject, ref} from 'vue'
 const live = inject('live')
 const {choices, dialog, file, resultText, errorText, applying, operation, cancel, choose, submit} = inject('controls').shortcuts
+const active=ref(0)
 const draft = computed(() => operation.draft)
 const colors = [['r', '红', 25], ['g', '绿', 118], ['b', '蓝', 255]]
 </script>
 
 <template>
-<details class="extra" id="more-settings"><summary>语音、灯光与组合键</summary>
-  <section class="control-card sdk-panel" id="sdk-panel" aria-labelledby="sdk-heading">
-    <div class="section-head">
-      <h2 id="sdk-heading">组合键</h2>
-      <a href="#control-heading">返回主键盘 ↑</a>
+<div class="extra" id="more-settings">
+  <section class="control-card sdk-panel" id="sdk-panel" aria-label="组合键">
+    <div class="ws-switch sdk-tabs" role="group" aria-label="组合键分类">
+      <button v-for="(row,i) in choices" :key="row.tab" type="button" :aria-pressed="active===i"
+              :title="row.title" @click="active=i">{{row.tab}}</button>
     </div>
     <div id="sdk-rows">
-      <div v-for="row in choices" :key="row.title" class="sdk-row">
-        <h3>{{ row.title }}</h3>
+      <div v-for="(row,i) in choices" :key="row.title" v-show="active===i" class="sdk-row" role="group" :aria-label="row.title">
         <div class="sdk-group">
           <button v-for="op in row.methods" :key="op.method" type="button" class="sdk-key" :disabled="op.disabled"
             :data-kind="op.kind" :data-sdk="op.method" :data-blocked="op.unsupported"
@@ -26,13 +26,13 @@ const colors = [['r', '红', 25], ['g', '绿', 118], ['b', '蓝', 255]]
         </div>
       </div>
     </div>
-    <div class="sdk-file">
+    <div class="sdk-file" v-show="choices[active].methods.some(op=>op.method==='PlayStream')">
       <label for="sdk-file">本机音频</label>
       <input type="file" id="sdk-file" ref="file" accept="audio/*">
     </div>
     <output id="sdk-result" role="status">{{ resultText }}</output>
   </section>
-</details>
+</div>
 <Teleport defer to="#driver">
   <dialog class="ws-modal" id="sdk-dialog" ref="dialog" :data-motion="draft?.moving" aria-labelledby="sdk-title" @cancel="cancel">
     <form v-if="draft" id="sdk-form" autocomplete="off" @submit.prevent="submit">
