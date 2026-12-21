@@ -241,7 +241,7 @@ onBeforeUnmount(()=>{
 <template>
  <section class="local-planner" aria-label="三维局部规划">
   <div class="viewHead">
-   <span class="viewLabel">局部规划{{planner?' · '+planner:''}}</span>
+   <span class="viewCaption">局部规划</span>
    <div class="viewTools">
     <button v-if="layers.cylinders" type="button" @click="sideView">侧视</button>
     <button type="button" title="视角复位" aria-label="视角复位" @click="reset"><SvgIcon name="reset"/></button>
@@ -250,7 +250,7 @@ onBeforeUnmount(()=>{
   </div>
   <div class="plot">
    <canvas ref="canvas" :aria-label="scan?'三维点云与 SCAN 轨迹':planner==='MPPI'?'三维点云与 MPPI 候选轨迹':'三维点云与局部轨迹'" title="拖动旋转，滚轮缩放"/>
-   <div v-if="error||(!count&&!totals.occupied)" class="notice">{{error||(!state?.connected?'等待机载连接':!pose?'等待定位':'等待三维点云')}}</div>
+   <div v-if="error||(state?.connected&&!count&&!totals.occupied)" class="notice">{{error||(!pose?'等待定位':'等待三维点云')}}</div>
    <div class="legend">低 <i/> 高 <span>■ 障碍投影</span></div>
   </div>
   <footer v-if="count||totals.occupied||scan">

@@ -63,7 +63,7 @@ onMounted(()=>{
       @select="emit('select',$event)" @edit="(i,patch)=>emit('edit',i,patch)" @remove="emit('remove',$event)"
       @swap="(from,to)=>emit('swap',from,to)"/>
     <div class="viewHead">
-     <span class="viewLabel">全局规划 · Smac{{planner?' + '+planner:''}}</span>
+     <span class="viewCaption">全局规划</span>
      <div class="viewTools">
       <MapTools v-model:tool="ui.tool" :manual="locked" @magnify="mapper.magnify($event)" @fit="mapper.fit()"/>
       <button v-if="split" type="button" :title="focus?'恢复布局':'放大全局规划'" @click="expand('global')">
@@ -94,7 +94,7 @@ onMounted(()=>{
 .live :deep(.patrol-camera){grid-column:1/-1;grid-row:2}
 .viewport .mapZoom{position:static;flex-direction:row;gap:6px;border:none;padding:0;background:none;box-shadow:none}
 .viewport :deep(.mapZoom button){padding:0;font-size:17px}
-.viewport .viewLabel{white-space:nowrap}
+.planner-views :deep(.viewCaption){white-space:nowrap;color:#f0f5fc;text-shadow:0 1px 4px #101d2f}
 @container (max-width:760px){
  .planner-views.dual:not(.live){grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(0,1fr)}
 }
