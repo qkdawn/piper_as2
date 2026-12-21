@@ -2,6 +2,7 @@
 import base64
 import os
 from contextlib import contextmanager, suppress
+import socket
 import subprocess
 import time
 from pathlib import Path
@@ -73,8 +74,19 @@ def connect(port):
     from communication.webrtc.ssh_relay import PATH
 
     host = f"127.0.0.1:{port}"
-    return open_socket(f"ws://{host}{PATH}", origin="http://" + host, proxy=None,
-                       compression=None, open_timeout=30, close_timeout=1)
+    # Windows retries a refused loopback SYN for seconds. Limit only the
+    # local readiness probe; WebRTC startup and the WS handshake can take longer.
+    try:
+        sock = socket.create_connection(("127.0.0.1", port), timeout=.1)
+    except TimeoutError as exc:
+        raise ConnectionRefusedError("Local SSH relay not listening yet") from exc
+    try:
+        sock.settimeout(None)
+        return open_socket(f"ws://{host}{PATH}", sock=sock, origin="http://" + host,
+                           proxy=None, compression=None, open_timeout=30, close_timeout=1)
+    except BaseException:
+        sock.close()
+        raise
 
 
 @contextmanager

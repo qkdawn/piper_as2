@@ -28,7 +28,7 @@ const resources = computed(() => report.value?.resources)
       <div class="row">
         <strong>Orin · {{busy?'查询中':report?.reachable?'SSH 可达':'未确认'}} {{report?.host}}</strong>
         <button class="ws-action" :disabled="busy" @click="query()">刷新</button>
-        <span role="status">{{busy?'正在通过无线 SSH 查询…':report?.at?links[report.transport]+' · '+date(report.at):error?'查询失败':''}}</span>
+        <span role="status">{{busy?(report?.at?'正在更新 · 上次快照 '+date(report.at):'正在连接无线 SSH…'):report?.at?links[report.transport]+' · '+date(report.at):error?'查询失败':''}}</span>
       </div>
       <small>AS2 机身 · {{device.connected?'已连接 '+device.panel.identity:'未连接'}}</small>
       <p v-if="error||report?.error" role="alert">{{error||report.error}}</p>
@@ -37,7 +37,7 @@ const resources = computed(() => report.value?.resources)
         1 分钟负载 {{resources.load||'未知'}} · 可用内存 {{resources.memory||'未知'}} · 磁盘剩余 {{resources.disk||'未知'}}
       </details>
     </section>
-    <section v-if="report" class="ws-card">
+    <section v-if="report&&(!busy||release)" class="ws-card">
       <div class="row">
         <h2>最近部署</h2>
         <button class="ws-action" :disabled="busy||!report.reachable" @click="query('history')">部署历史</button>
