@@ -8,7 +8,7 @@ import {glyph} from './library.js'
 import {channel,readTrace} from './archive.js'
 import RunChart from '../replay/RunChart.vue'
 
-const props=defineProps({item:Object,interactive:Boolean,dimension:Number,track:Boolean,measure:Boolean,base:String})
+const props=defineProps({item:Object,interactive:Boolean,dimension:Number,thumbnail:Boolean,track:Boolean,measure:Boolean,base:String})
 const emit=defineEmits(['grid','error'])
 const host=ref(),canvas=ref(),label=ref(''),failed=ref(false)
 const visible=useElementVisibility(host)
@@ -40,7 +40,7 @@ watch([visible,()=>props.dimension,attempts],async([active,dimension],_,cleanup)
       if(!signal.aborted)run.value=data
       return
     }
-    view??=surface(host.value,canvas.value,label,props.interactive)
+    view??=surface(host.value,canvas.value,label,props.interactive,props.thumbnail)
     // A switch to 3D can cancel the first 2D fetch before the grid (and
     // the measured track) arrives. The cloud remains usable without a grid.
     if(!grid&&row.type==='map'&&row.hasGrid!==false){

@@ -1,3 +1,5 @@
+import {knownArea} from '../../shared/renderers/mapView.js'
+
 // ROS map origin is the lower-left corner. Canvas Y increases downwards.
 export function gridTransform(grid,left=0,bottom=grid.height,scale=1/grid.resolution){
   const [x,y]=grid.origin, yaw=grid.yaw||0
@@ -60,7 +62,7 @@ export function gridTile({width,height,pixels},occupied,unknown,free=0xffffffff)
   return tile
 }
 
-export function surface(dom,canvas,label,interactive){
+export function surface(dom,canvas,label,interactive,thumbnail=false){
   const ctx=canvas.getContext('2d')
   let z=1,x=0,y=0,orbitView={azimuth:.49-Math.PI/2,elevation:.58},drag,grid,data,box,measuring=false,marks=[],track=true,dim=2,dead=false
   function draw(){
@@ -70,8 +72,10 @@ export function surface(dom,canvas,label,interactive){
     canvas.width=w*d;canvas.height=h*d;ctx.scale(d,d)
     const cx=w/2+x,cy=h/2+y
     if(dim===2&&grid){
-      const g=grid,s=Math.min((w-30)/g.width,(h-30)/g.height)*z
-      const l=cx-g.width*s/2,b=cy+g.height*s/2,k=s/g.resolution
+      const g=grid,frame=g.framePixels
+      const margin=thumbnail?16:30
+      const s=Math.min(Math.max(1,w-margin)/frame.width,Math.max(1,h-margin)/frame.height)*z
+      const l=cx-frame.cx*s,b=cy+frame.cy*s,k=s/g.resolution
       box=gridTransform(g,l,b,k)
       ctx.imageSmoothingEnabled=false
       ctx.drawImage(g.tile,l,b-g.height*s,g.width*s,g.height*s)
@@ -141,8 +145,12 @@ export function surface(dom,canvas,label,interactive){
   }
   return {
     grid(g){
-      const tile=gridTile(g,0xff614324,0xffdfd4ca)
-      grid={yaw:0,...g,tile};draw()
+      // Fit all known cells, including walls beyond the traversable floor, in the picker.
+      const tile=thumbnail?gridTile(g,0xff764121,0,0xfffff8ee):gridTile(g,0xff614324,0xffdfd4ca)
+      const {width,height}=g
+      const area=thumbnail&&knownArea(width,height,1,[0,0],0,i=>g.pixels[i]===254||g.pixels[i]===0)
+      const framePixels=area||{width,height,cx:width/2,cy:height/2}
+      grid={yaw:0,...g,tile,framePixels};draw()
     },
     cloud(points){
       data=sample(points);dim=3;reset()
