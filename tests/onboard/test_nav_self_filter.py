@@ -8,7 +8,7 @@ import unittest
 import numpy as np
 
 from onboard.perception.body.nav_self_filter import JointHistory, Model
-from onboard.perception.lidar.nav_clock import SensorClock
+from onboard.perception.lidar.nav_deskew import PoseSample, pose_time, scan_time
 
 ROOT = Path(__file__).resolve().parents[2]
 URDF = ROOT/'.cache/sensors/as2_model/as2.urdf'
@@ -57,17 +57,22 @@ class JointTests(unittest.TestCase):
             self.assertFalse(status['active'])
 
     def test_factory_cloud_and_joints_ignore_different_transport_delays(self):
-        clock = SensorClock()
         source = 1_797_756_468_400_000_000
         local = 1_759_139_711_111_000_000
-        first = clock.translate_ns(source, local)
-        # A delayed cloud arrives after a newer pose. Both stay in source order.
-        pose = clock.translate_ns(source + 40_000_000, local + 43_000_000)
-        cloud = clock.translate_ns(source + 20_000_000, local + 71_000_000)
-        self.assertEqual((cloud-first, pose-cloud), (20_000_000, 20_000_000))
+        poses = []
+        for t, arrival in [(0, 0), (40, 43)]:
+            ns = source + t*10**6
+            translated = pose_time(poses, ns, local + arrival*10**6)
+            poses.append(PoseSample(ns, np.zeros(3), 0., np.zeros(4), .3, translated))
+        # A delayed cloud is paired in source time even after further drift.
+        cloud_source = source + 20_000_000
+        self.assertEqual(scan_time(*poses, cloud_source), local + 20_000_000)
+        later = 20 * 3600 * 10**9
+        next_source = source + later + 2_700_000_000
+        self.assertEqual(pose_time(poses, next_source, local + later), local + later)
         for ms, angle in [(19, -.05), (21, .05), (70, 1.), (72, 1.)]:
             self.history.add(source + ms*10**6, np.full(12, angle))
-        result, status = self.history.filter(self.points, cloud - clock.offset)
+        result, status = self.history.filter(self.points, cloud_source)
         self.assertEqual(status, dict(active=True, removed=1, span_ms=2.))
         np.testing.assert_array_equal(result, self.points[1:])
 

@@ -113,7 +113,7 @@ def serve():
     from rclpy.qos import qos_profile_sensor_data
     from message_filters import Subscriber, TimeSynchronizer
     from nav_msgs.msg import Odometry
-    from sensor_msgs.msg import PointCloud2, LaserScan
+    from sensor_msgs.msg import PointCloud2, LaserScan, TimeReference
     from sensor_msgs_py.point_cloud2 import read_points_numpy, create_cloud_xyz32
     from std_msgs.msg import Header, String, UInt8MultiArray
     import struct
@@ -167,22 +167,14 @@ def serve():
     scans = deque(maxlen=scan_depth)
     error = ''
 
-    clock_offset = None if factory else 0
-    if factory:
-        from std_msgs.msg import Int64
-        from rclpy.qos import QoSProfile, DurabilityPolicy
-
-        def set_offset(msg):
-            nonlocal clock_offset
-            clock_offset = msg.data
-
-        node.create_subscription(Int64, '/as2_nav/factory_offset_ns', set_offset,
-                                 QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
     parent = 'lidar_odom' if factory else 'camera_init'
     odom_topic = '/as2_nav/deskew_pose' if factory else '/Odometry'
     cloud_topic = '/as2_nav/deskew_body' if factory else '/cloud_registered_body'
 
-    def pair(odom, cloud):
+    def nanoseconds(stamp):
+        return stamp.sec*10**9 + stamp.nanosec
+
+    def pair(odom, cloud, reference=None):
         nonlocal pending, error
         if pending is not None:
             return
@@ -203,12 +195,13 @@ def serve():
             error = 'Invalid measured deskewed cloud'
             return
         stamp = cloud.header.stamp
+        source_ns = nanoseconds(reference.time_ref if factory else stamp)
         if native:
-            scans.append((stamp, points))
+            scans.append((stamp, points, source_ns))
             return
 
         def compute():
-            return stamp, pose, points, terrain.compute(points, pose)
+            return stamp, pose, points, terrain.compute(points, pose), source_ns
 
         pending = pool.submit(compute)
 
@@ -223,19 +216,24 @@ def serve():
     elif source == 'fastlio' or factory:
         subscriptions = [Subscriber(node, Odometry, odom_topic, qos_profile=qos_profile_sensor_data),
                          Subscriber(node, PointCloud2, cloud_topic, qos_profile=qos_profile_sensor_data)]
+        if factory:
+            subscriptions.append(Subscriber(node, TimeReference, '/as2_nav/deskew_time',
+                                            qos_profile=qos_profile_sensor_data))
         synchronizer = TimeSynchronizer(subscriptions, 20)
         synchronizer.registerCallback(pair)
         if native:
-            def attitude(msg):
+            def attitude(msg, reference):
                 if (msg.header.frame_id, msg.child_frame_id) != ('lidar_odom', 'body'):
                     return
                 t = msg.header.stamp
                 p, q = msg.pose.pose.position, msg.pose.pose.orientation
                 raw = rigid([p.x, p.y, p.z, q.x, q.y, q.z, q.w])
                 raw[:3, :3] = raw[:3, :3] @ mount[:3, :3].T
-                attitudes.append((t.sec*10**9 + t.nanosec, raw))
+                attitudes.append((nanoseconds(reference.time_ref), nanoseconds(t), raw))
 
-            node.create_subscription(Odometry, odom_topic, attitude, qos_profile_sensor_data)
+            # Terrain does not depend on receiving the large PointCloud2 payload.
+            attitude_sync = TimeSynchronizer([subscriptions[0], subscriptions[2]], 20)
+            attitude_sync.registerCallback(attitude)
     else:
         raise ValueError('Unknown AS2_OBSTACLE_SOURCE')
 
@@ -278,8 +276,8 @@ def serve():
             return
         factory_stamp = factory
         stamp = when.to_msg()
-        scans.append((stamp, points))
-        pending = pool.submit(lambda: (stamp, pose, points, terrain.compute(points, pose)))
+        scans.append((stamp, points, received))
+        pending = pool.submit(lambda: (stamp, pose, points, terrain.compute(points, pose), received))
 
     map_work = None
 
@@ -288,13 +286,13 @@ def serve():
         if not terrain.thread.is_alive():
             raise RuntimeError('Unitree map reader exited')
         if map_work is not None:
-            future, ns, span, resolution = map_work
+            future, ns, span, resolution, local_ns = map_work
             if not future.done():
                 return
             grid, blockers, map_stats, volume = future.result()
             map_work = None
             msg = OccupancyGrid()
-            msg.header = Header(stamp=Time(nanoseconds=ns+clock_offset).to_msg(), frame_id='base_footprint')
+            msg.header = Header(stamp=Time(nanoseconds=local_ns).to_msg(), frame_id='base_footprint')
             msg.info.resolution = resolution
             msg.info.height = msg.info.width = 128
             msg.info.origin.position.x = msg.info.origin.position.y = -3.2  # Exact validated JT128 origin
@@ -302,7 +300,7 @@ def serve():
             msg.data = grid.ravel().tolist()
             grid_pub.publish(msg)
             scene = UInt8MultiArray()
-            scene.data = array('B', struct.pack('<4sq', b'AS31', ns+clock_offset) +
+            scene.data = array('B', struct.pack('<4sq', b'AS31', local_ns) +
                                grid.tobytes() + volume)
             scene_pub.publish(scene)
             msg.data = blockers.ravel().tolist()
@@ -312,12 +310,12 @@ def serve():
             map_error = ''
         # Under load, match the newest common source stamp. Never drain a
         # queue of old terrain into the controller as if it were current.
-        while terrain.latest and attitudes and clock_offset is not None:
-            while len(terrain.latest) > 1 and terrain.latest[1][0] + clock_offset <= attitudes[-1][0] + ROUNDING_NS:
+        while terrain.latest and attitudes:
+            while len(terrain.latest) > 1 and terrain.latest[1][0] <= attitudes[-1][0] + ROUNDING_NS:
                 terrain.latest.popleft()
             ns, surface, layers, resolution = terrain.latest[0]
-            stamp, raw = attitudes[0]
-            delta = ns + clock_offset - stamp
+            stamp, local_ns, raw = attitudes[0]
+            delta = ns - stamp
             if abs(delta) > ROUNDING_NS:
                 (terrain.latest if delta < 0 else attitudes).popleft()
                 map_error = 'Waiting for simultaneous Unitree maps and attitude'
@@ -336,7 +334,7 @@ def serve():
             current_mount[2, 3] += raw[2, 3]
             future = pool.submit(project, surface, layers, level_rotation(raw),
                                  current_mount, joint_filter.model, q, resolution=resolution, split_layers=True, with_volume=True)
-            map_work = future, ns, span, resolution
+            map_work = future, ns, span, resolution, local_ns
             return
 
     def update():
@@ -348,7 +346,7 @@ def serve():
         if pending is not None and pending.done():
             future, pending = pending, None
             try:
-                stamp, pose, points, pair = future.result()
+                stamp, pose, points, pair, source_ns = future.result()
                 t = TransformStamped()
                 t.header.stamp = stamp
                 t.header.frame_id, t.child_frame_id = 'lidar_odom', 'virtual_scan'
@@ -361,7 +359,7 @@ def serve():
                     xyz[:, :2] = xy
                     pub.publish(create_cloud_xyz32(Header(stamp=stamp, frame_id='virtual_scan'), xyz))
                 if reader is None:
-                    scans.append((stamp, points))
+                    scans.append((stamp, points, source_ns))
             except Exception as exc:
                 error = str(exc)
         if reader is not None:
@@ -369,10 +367,7 @@ def serve():
         # The EKF can publish TF after the corresponding cloud. Never project
         # using a different timestamp or block the executor that receives TF.
         while scans:
-            stamp, points = scans[0]
-            if clock_offset is None:
-                error = 'Waiting for factory clock offset'
-                break
+            stamp, points, source_ns = scans[0]
             if not buffer.can_transform('base_footprint', 'body', Time.from_msg(stamp)):
                 if not buffer.can_transform('base_footprint', 'body', Time.from_msg(scans[-1][0])):
                     if len(scans) == scans.maxlen:
@@ -386,9 +381,9 @@ def serve():
                 filtered = filter_echoes(points, echo_mask)
                 scan_ns = stamp.sec*10**9 + stamp.nanosec
                 if factory:
-                    factory_stamp = scan_ns - clock_offset
+                    factory_stamp = source_ns
                 if joint_filter is not None:
-                    filtered, joint_status = joint_filter.filter(filtered, scan_ns - clock_offset)
+                    filtered, joint_status = joint_filter.filter(filtered, source_ns)
                     joint_status['stamp'] = scan_ns
                 values = navigation_scan(filtered, calibrated)
                 msg = LaserScan()

@@ -6,7 +6,7 @@ FAST-LIO2 对照配置在 ~/as2_platform/config/navigation.env 使用 `AS2_NAV_S
 
 本机在 ~/as2_platform/config/navigation.env 显式设置 `AS2_NAV_ODOMETRY=robot_pose`，障碍物来源为 utlidar。此时导航不启动 UDP 解码、FAST-LIO2 和重力参考节点。普通建图不受该设置影响。删除这一行或设为 `fastlio` 后重启导航服务并重载地图，可恢复 FAST-LIO2 定位与原厂避障。两种里程计不会并行提供 TF。未配置的设备仍使用 FAST-LIO2。
 
-- Foxy 读取 /utlidar/robot_pose 与 /utlidar/cloud_deskewed。按原厂时间插值，导航域使用 Orin 收帧时间。nav_factory 将首次平面位姿设为局部原点，以首次高度为竖向基准，使用已有雷达安装参数。/as2_nav/factory_odom 仅向原有二维 EKF 输入位置与航向，PoseStamped 没有给出协方差和速度。/odom、速度和 odom 到 base_footprint 的 TF 由 EKF 发布。
+- Foxy 读取 /utlidar/robot_pose 与 /utlidar/cloud_deskewed。按原厂时间插值，导航域按[原厂位姿与 Orin 时钟的对应关系](self-filter.md#机载时间基准)插值点云时间。nav_factory 将首次平面位姿设为局部原点，以首次高度为竖向基准，使用已有雷达安装参数。/as2_nav/factory_odom 仅向原有二维 EKF 输入位置与航向，PoseStamped 没有给出协方差和速度。/odom、速度和 odom 到 base_footprint 的 TF 由 EKF 发布。
 - /as2_nav/deskew_pose 和 /as2_nav/deskew_body 供地图匹配与避障共用。全局定位沿用 Locator，独占 map 到 odom 的 TF。原厂里程计不提供办公室地图绝对坐标。未验证原厂坐标重置、搬动恢复、行走速度与漂移。
 - nav-4f2cab28dbfd70f3 沿用机载旧版进程启动器，单独适配了与仓库相同的里程计选项。办公室地图静态观测 15 秒，原厂位姿 772 条，/odom 301 条，/scan 151 条，扫描从机载收帧到发布的延迟中位约 83 ms。CBF 查询 141 次均有效，其中 137 个不同时间戳。不能据此推断动态避障性能。
 
@@ -36,7 +36,7 @@ FAST-LIO2 对照配置在 ~/as2_platform/config/navigation.env 使用 `AS2_NAV_S
 
 ## 原厂去畸变点云用于导航感知与手动避障
 
-当地图运行时，nav_perception 默认使用 AS2_OBSTACLE_SOURCE=utlidar。独立 Foxy 读端在域 0 配对 /utlidar/cloud_deskewed 与 /utlidar/robot_pose，在原厂时间轴插值位置与航向。调平后用进程私有管道交给 Lyrical。两套系统的时钟不同，导航 TF 和机身关节过滤按 Orin 收帧时间查询。基于本机静态观测，水平原点取 robot_pose，竖直参考取 pose.z 加上地面参考换算所需的安装高度。运动下的时差与姿态影响仍需验证。
+当地图运行时，nav_perception 默认使用 AS2_OBSTACLE_SOURCE=utlidar。独立 Foxy 读端在域 0 配对 /utlidar/cloud_deskewed 与 /utlidar/robot_pose，在原厂时间轴插值位置与航向。调平后用进程私有管道交给 Lyrical。两套系统的时钟不同，原厂里程计模式按插值后的 ROS 时间查询导航 TF，按原厂扫描时间匹配关节。基于本机静态观测，水平原点取 robot_pose，竖直参考取 pose.z 加上地面参考换算所需的安装高度。运动下的时差与姿态影响仍需验证。
 
 - CMU 产生 /measured_hits、/measured_ground，供 Nav2 全局和局部代价地图使用。机身过滤和扫描投影并行产生 /scan，供碰撞监控和手动 CBF 共用。手动查询返回的年龄包含从机载收帧到扫描发布的耗时。工作台仍按原 300 ms 新鲜度要求检查数据。
 - FAST-LIO2 继续提供定位与 TF。切换感知输入不会启动独立于地图的常驻扫描。检查 /as2_nav/perception 的 source、factoryStamp、frames 和 joints，以及扫描时间、驱动状态和地图定位。要复现旧感知，在 navigation.env 设置 AS2_OBSTACLE_SOURCE=fastlio，导航服务下次启动并加载地图后生效。不会自动切源。

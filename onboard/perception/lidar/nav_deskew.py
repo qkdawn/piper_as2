@@ -5,6 +5,7 @@ import os
 import struct
 import sys
 import time
+from typing import NamedTuple, Optional
 
 import numpy as np
 
@@ -20,6 +21,29 @@ def factory_mode():
     if source == 'robot_pose' and os.getenv('AS2_OBSTACLE_SOURCE', 'utlidar') != 'utlidar':
         raise ValueError('robot_pose requires utlidar obstacle input')
     return source == 'robot_pose'
+
+
+class PoseSample(NamedTuple):
+    source_ns: int
+    position: np.ndarray
+    yaw: float
+    orientation: np.ndarray
+    height: Optional[float]
+    local_ns: Optional[int]
+
+
+def pose_time(poses, source, received):
+    """Keep factory intervals unless they would put a pose after its own receipt."""
+    if not poses:
+        return received
+    previous = poses[-1]
+    return min(received, previous.local_ns + (source - previous.source_ns))
+
+
+def scan_time(left, right, ns):
+    """Map a delayed scan between the very same poses used for deskew."""
+    elapsed = ns - left.source_ns
+    return left.local_ns + elapsed * (right.local_ns - left.local_ns) // (right.source_ns - left.source_ns)
 
 
 def interpolate(left, right, ns):
@@ -104,15 +128,16 @@ def serve():
             points = leveled(xyz, p, yaw).astype('<f4', order='C', copy=False)
             if not len(points):
                 continue
-            output.write(HEADER.pack(received, ns, len(points)))
+            local_ns = scan_time(poses[0], poses[1], ns) if factory else received
+            output.write(HEADER.pack(local_ns, ns, len(points)))
             if factory:
                 left, right = poses[0], poses[1]
                 u = (ns-left[0])/(right[0]-left[0])
-                q0, q1 = left[3], right[3]
+                q0, q1 = left.orientation, right.orientation
                 if q0 @ q1 < 0:
                     q1 = -q1
                 q = (1-u)*q0 + u*q1
-                height = left[4] + u*(right[4]-left[4])
+                height = left.height + u*(right.height-left.height)
                 output.write(POSE.pack(*p, *(q / np.linalg.norm(q)), height))
             output.write(points)
             output.flush()
@@ -125,11 +150,12 @@ def serve():
         p, q = msg.pose.position, msg.pose.orientation
         yaw = math.atan2(2*(q.w*q.z + q.x*q.y), 1-2*(q.y*q.y + q.z*q.z))
         orientation = np.array([q.x, q.y, q.z, q.w])
+        local_ns = pose_time(poses, ns, time.time_ns()) if factory else None
         if factory:
-            output.write(HEADER.pack(time.time_ns(), ns, 0))
+            output.write(HEADER.pack(local_ns, ns, 0))
             output.write(POSE.pack(p.x, p.y, p.z, *orientation, height))
             output.flush()
-        poses.append((ns, np.array([p.x, p.y, p.z], dtype=np.float32), yaw, orientation, height))
+        poses.append(PoseSample(ns, np.array([p.x, p.y, p.z], dtype=np.float32), yaw, orientation, height, local_ns))
         pair()
 
     def cloud(msg):

@@ -48,11 +48,9 @@ def serve():
     from rclpy.time import Time
     from geometry_msgs.msg import TransformStamped
     from nav_msgs.msg import Odometry
-    from sensor_msgs.msg import PointCloud2
+    from sensor_msgs.msg import PointCloud2, TimeReference
     from sensor_msgs_py.point_cloud2 import create_cloud_xyz32
-    from std_msgs.msg import Header, Int64
-    from rclpy.qos import QoSProfile, DurabilityPolicy
-    from nav_clock import SensorClock
+    from std_msgs.msg import Header
     from tf2_ros import TransformBroadcaster, StaticTransformBroadcaster
     from nav_reference import quaternion
     from nav_deskew import HEADER, POSE, factory_mode
@@ -64,9 +62,7 @@ def serve():
     frames = FactoryFrames(mount, rigid(json.loads(extrinsic.read_bytes())))
     rclpy.init()
     node = rclpy.create_node('as2_factory_odom')
-    clock = SensorClock()
-    offset = node.create_publisher(Int64, '/as2_nav/factory_offset_ns',
-                                   QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+    references = node.create_publisher(TimeReference, '/as2_nav/deskew_time', 5)
     odom = node.create_publisher(Odometry, '/as2_nav/factory_odom', 10)
     raw_poses = node.create_publisher(Odometry, '/as2_nav/vendor_pose', 5)
     poses = node.create_publisher(Odometry, '/as2_nav/deskew_pose', 5)
@@ -95,18 +91,18 @@ def serve():
             packet = stream.read(HEADER.size)
             if not packet:
                 raise RuntimeError('Factory pose reader exited')
-            received, source_ns, count = HEADER.unpack(packet)
+            local_ns, source_ns, count = HEADER.unpack(packet)
             *values, body_height = POSE.unpack(stream.read(POSE.size))
             level = np.frombuffer(stream.read(count*12), '<f4').reshape(count, 3) if count else None
             base, sensor, points = frames.convert(values, body_height, level)
-            # The reader always sends poses before their interpolated cloud.
-            # Anchor once, preserving factory intervals despite deskew latency.
-            first = clock.offset is None
-            stamp = Time(nanoseconds=clock.translate_ns(source_ns, received)).to_msg()
-            if first:
-                offset.publish(Int64(data=clock.offset))
+            stamp = Time(nanoseconds=local_ns).to_msg()
             body = message(sensor, 'lidar_odom', 'body', stamp)
             if count:
+                # Keep source time per scan. A later clock correction must never
+                # change which joint samples or terrain belong to this frame.
+                references.publish(TimeReference(header=body.header,
+                                                 time_ref=Time(nanoseconds=source_ns).to_msg(),
+                                                 source='robot_pose'))
                 raw_poses.publish(message(rigid(values), 'utlidar_odom', 'utlidar_body', stamp))
                 poses.publish(body)
                 clouds.publish(create_cloud_xyz32(Header(frame_id='body', stamp=stamp), points))
