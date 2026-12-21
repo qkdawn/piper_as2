@@ -1,8 +1,9 @@
 """Opt-in AS2 front RTP camera recording and calibrated RTAB-Map observations."""
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from contextlib import contextmanager, closing
 import json
 from pathlib import Path
+from types import SimpleNamespace
 import sqlite3
 import struct
 import threading
@@ -16,12 +17,15 @@ CONFIG = Path("config/visual-survey.json")
 def calibration(doc):
     import cv2
     from nav_sensors import rigid
+    if doc.get("time_sync", "fixed") not in ("fixed", "openvins"):
+        raise ValueError("Unknown camera time_sync setting")
+    initial = doc.get("offset_ns", 0 if doc.get("time_sync") == "openvins" else None)
     w, h = doc["size"]
     fx, fy, cx, cy = doc["intrinsics"]
     d = np.asarray(doc["distortion"], dtype=float)
     if (type(w) is not int or type(h) is not int or (w, h) != (1280, 720) or not np.isfinite([fx, fy, cx, cy]).all()
             or min(fx, fy) <= 0 or not (0 <= cx < w and 0 <= cy < h)
-            or not np.isfinite(d).all() or type(doc["offset_ns"]) is not int
+            or not np.isfinite(d).all() or type(initial) is not int
             or type(doc["max_skew_ns"]) is not int or doc["max_skew_ns"] < 0):
         raise ValueError("Invalid AS2 video calibration or timestamp parameters")
     k = np.array([[fx, 0, cx], [0, fy, cy], [0, 0, 1.]], dtype=float)
@@ -34,7 +38,7 @@ def calibration(doc):
     return rigid(doc["body_from_optical"]), rectify(k, d, np.eye(3), k, (w,h), cv2.CV_32FC1)
 
 
-def capture(path, doc, stop):
+def capture(path, doc, stop, wake):
     import gi
     gi.require_version("Gst", "1.0")
     from gi.repository import Gst
@@ -71,6 +75,7 @@ def capture(path, doc, stop):
                 db.execute("INSERT INTO frames VALUES(?,?)",
                            (stamp, buf.extract_dup(0, buf.get_size())))
                 db.commit()
+                wake.set()
         finally:
             pipe.set_state(Gst.State.NULL)
         if not db.execute("SELECT 1 FROM frames LIMIT 1").fetchone():
@@ -84,16 +89,53 @@ def recording(folder):
         return
     from concurrent.futures import ThreadPoolExecutor
     doc = json.loads(CONFIG.read_bytes())
+    session = SimpleNamespace(clock=None, camera=None)
+    online = doc.get("time_sync") == "openvins" and not doc.get("capture_only")
     if doc.get("capture_only") is not True:
-        calibration(doc)
-    stop = threading.Event()
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        task = pool.submit(capture, folder.with_suffix(".camera.sqlite"), doc, stop)
+        mount, maps = calibration(doc)
+    stop, wake, done = threading.Event(), threading.Event(), threading.Event()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        clock = None
+        if online:
+            from camera_clock import estimate, WORKER
+            if not WORKER.is_file():
+                raise RuntimeError("Missing OpenVINS camera_clock worker")
+            session.clock = {"initialized": False}
+            clock = pool.submit(estimate, folder, doc, mount, maps, wake, done, session)
+        session.camera = pool.submit(capture, folder.with_suffix(".camera.sqlite"), doc, stop, wake)
         try:
-            yield task
+            yield session
         finally:
             stop.set()
-            task.result()
+            try:
+                session.camera.result()
+            finally:
+                done.set()
+                wake.set()
+            if clock:
+                clock.result()
+
+
+def compensated_mount(mount, poses, stamp, exposure):
+    """T_body(stamp)<-optical(exposure) from bracketing FAST-LIO body poses."""
+    from scipy.spatial.transform import Rotation, Slerp
+    times = [p[0] for p in poses]
+    if not times[0] <= exposure <= times[-1]:
+        raise ValueError("Camera exposure outside FAST-LIO trajectory")
+    if exposure == stamp:
+        return mount
+    # Subtract int64 nanoseconds before conversion to double.
+    dt = np.array([t-stamp for t in times], dtype=float)
+    rotations = Rotation.from_quat([p[4:] for p in poses])
+    index = times.index(stamp)
+    ref = rotations[index].as_matrix()
+    rot = Slerp(dt, rotations)(float(exposure-stamp)).as_matrix()
+    pos = np.asarray([p[1:4] for p in poses])
+    position = np.array([np.interp(exposure-stamp, dt, axis) for axis in pos.T])
+    relative = np.eye(4)
+    relative[:3,:3] = ref.T @ rot
+    relative[:3,3] = ref.T @ (position-pos[index])
+    return relative @ mount
 
 
 def project(scan, image, transform, intrinsics, field=None):
@@ -134,6 +176,10 @@ class Camera:
         if self.doc.get("capture_only") is True:
             raise ValueError("Calibration capture only, missing " + override.name)
         self.mount, self.maps = calibration(self.doc)
+        self.clock = None
+        if self.doc.get("time_sync") == "openvins":
+            from camera_clock import result
+            self.clock = result(path, self.doc)
         w, h = self.doc["size"]
         u, v = self.maps
         self.valid = (u >= 0) & (u <= w-1) & (v >= 0) & (v <= h-1)
@@ -141,10 +187,17 @@ class Camera:
         self.matches = []
         self.counts = []
 
-    def match(self, ns):
-        target = ns - self.doc["offset_ns"]
-        i = bisect_left(self.times, target)
-        pts = min(self.times[max(0,i-1):i+1], key=lambda t: abs(target-t))
+    def match(self, ns, poses=None):
+        offset = self.clock["offset_ns"] if self.clock else self.doc["offset_ns"]
+        target = ns - offset
+        lo, hi = 0, len(self.times)
+        if poses is not None:
+            lo = bisect_left(self.times, poses[0][0]-offset)
+            hi = bisect_right(self.times, poses[-1][0]-offset)
+            if lo >= hi:
+                raise ValueError(f"No camera frame bracketed by FAST-LIO at {ns}")
+        i = bisect_left(self.times, target, lo, hi)
+        pts = min(self.times[max(lo,i-1):min(hi,i+1)], key=lambda t: abs(target-t))
         skew = abs(pts-target)
         if skew > self.doc["max_skew_ns"]:
             raise ValueError(f"Camera skew {skew} ns at {ns} exceeds calibration")
@@ -152,7 +205,10 @@ class Camera:
 
     def write(self, stream, root, ns, scan, tilt):
         import cv2
-        pts, residual = self.match(ns)
+        poses = None
+        if self.clock:
+            tilt, poses = tilt
+        pts, residual = self.match(ns, poses)
         self.max_skew = max(self.max_skew, abs(residual))
         self.matches.append((ns, pts, residual))
         self.counts.append(len(scan))
@@ -162,7 +218,8 @@ class Camera:
         if image is None or list(image.shape[1::-1]) != self.doc["size"]:
             raise ValueError("Unexpected camera resolution")
         image = cv2.remap(image, *self.maps, cv2.INTER_LINEAR)
-        transform = tilt @ self.mount[:3]
+        mount = compensated_mount(self.mount, poses, ns, ns+residual) if poses else self.mount
+        transform = tilt @ mount[:3]
         intrinsics = self.doc["intrinsics"]
         depth, colors = project(scan, image, transform, intrinsics, self.valid)
         with (root/"colors.bin").open("ab") as f:

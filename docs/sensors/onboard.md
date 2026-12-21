@@ -107,8 +107,22 @@ python script/mapping/calibrate_front.py <列数> <行数> <录制文件.camera.
 | size | [1280,720] |
 | model、intrinsics、distortion | OpenCV fisheye 或 plumb_bob，依次为 [fx,fy,cx,cy]（像素）和相应模型的畸变系数 |
 | body_from_optical | 从光学系（右、下、前）到 FAST-LIO body 的 [x,y,z,qx,qy,qz,qw]，平移用米。需核对本机雷达轴向、安装和 FAST-LIO 外参 |
-| offset_ns | 雷达时间减去对应视频展示时间，单位 ns，包含两时钟差和链路延迟。展示时间由 GStreamer PTS 换算到 Orin 系统时钟，未直接测量曝光时刻 |
+| time_sync | `openvins` 启用在线时间标定和运动补偿。省略或设为 `fixed` 保留原有固定偏移配对 |
+| offset_ns | 雷达 IMU 时间减去视频展示时间，单位 ns。固定模式必填，OpenVINS 模式作为初值，省略时从零开始。展示时间由 GStreamer PTS 换算到 Orin 系统时钟，未直接测量曝光时刻 |
 | max_skew_ns | 本次同步标定允许的配对残差，单位 ns。最近帧超过该误差时任务报错并保留录包 |
+
+### OpenVINS 在线标定
+
+用 [OpenVINS 独立库](https://github.com/rpng/open_vins/tree/69488123ed9362dd44b6f28e7f4680abbff1442b) 的单目惯性估计器，只取相机到 IMU 的时间偏移。Orin 需 OpenCV 4、Eigen3、Boost 和 Ceres 开发包。将上述版本的源码放在 `~/as2_platform/open_vins`，在该目录构建库。安装器检测到库后随 `install-slam` 编译独立的 `camera_clock` 进程。
+
+~~~bash
+cmake -S ov_msckf -B ov_msckf/build -DENABLE_ROS=OFF -DENABLE_ARUCO_TAGS=OFF -DCMAKE_BUILD_TYPE=Release
+cmake --build ov_msckf/build --target ov_msckf_lib
+~~~
+
+在已有相机配置里加入 `"time_sync": "openvins"`。需校准的相机内外参和共享时钟的雷达、IMU，沿用 FAST-LIO 的雷达与 IMU 同轴同原点配置。采集时读取同一录包已写入的 IMU 和去畸变灰度帧，沿用 OpenVINS 初始化和噪声默认值。建议起步前保持静止，随后正常移动并转向。采集页显示初始化状态及当前估计。录包旁的 `record-<任务号>.clock.jsonl` 按帧记录估计及滤波标准差，末行保存最终值和配置。初始化成功不代表已收敛。静止、纹理不足或初值偏差过大都可能使估计无效。
+
+回放用同一任务的最终偏移校正整段视频时间，再在相邻 FAST-LIO 位姿之间插值平移和旋转（SLERP），将相机光心和朝向变换到扫描时刻。深度投影、上色和 RTAB-Map 相机模型共用此变换。只选位姿覆盖范围内的图像，不外推。该模型估计一次录制的共同偏移，无法分离每帧的网络抖动和滚动快门效应。配置与记录不符或未初始化时不能按在线模式出图，保留原始录包。可在单次任务的相机配置中显式选择固定偏移复算。
 
 ### 结果核对
 

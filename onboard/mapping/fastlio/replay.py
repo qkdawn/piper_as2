@@ -172,7 +172,7 @@ def replay(node, db, events, bag, survey=None, progress=None):
             result.update(algorithm=survey.graph.algorithm,cleanup=survey.graph.cleanup)
             if survey.graph.mem.camera:
                 result["visual"] = dict(calibration=survey.graph.mem.camera.doc,
-                                        stats=survey.graph.mem.stats)
+                                        stats=survey.graph.mem.stats, clock=survey.graph.mem.camera.clock)
         (output/'poses.json').write_text(json.dumps(dict(**result,job=bag,poses=poses)))
         print(json.dumps(result),flush=True)
         return result

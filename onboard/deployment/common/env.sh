@@ -49,6 +49,18 @@ if version("dufomap") != "1.1.1":
 dufomap(.05, .05, 1, num_threads=1)'
     env -u LD_LIBRARY_PATH "$AS2_RTAB_WORKER" </dev/null || test "$?" = 2
     (cd "$release" && python3 -B -c 'import registered_survey as r; r.mounting()')
+    if test -f config/visual-survey.json; then
+        sync_mode=$(python3 -c '
+import json
+with open("config/visual-survey.json") as f:
+    cfg = json.load(f)
+if not cfg.get("capture_only"):
+    print(cfg.get("time_sync", "fixed"))')
+        if [[ $sync_mode == openvins ]]; then
+            test -x "$release/camera_clock" || { echo "OpenVINS camera_clock missing"; exit 1; }
+            env -u LD_LIBRARY_PATH "$release/camera_clock" </dev/null || test "$?" = 2
+        fi
+    fi
     test -r "$release/sensors.yaml"
     ros2 bag record --help | grep -F -- '--qos-profile-overrides-path' >/dev/null
     test -r /opt/ros/foxy/lib/libsqlite3_storage_plugin.so || ros2 pkg prefix rosbag2_storage_default_plugins >/dev/null

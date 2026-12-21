@@ -248,6 +248,7 @@ mark install
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel 2
 cp build/worker ./worker
+if test -x build/camera_clock; then cp build/camera_clock ./camera_clock; fi
 bash env.sh slam-check
 sed -i 's/\\r$//' as2-onboard.service
 mark activate

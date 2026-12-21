@@ -41,6 +41,8 @@ class RegisteredSurvey:
         self.graph = RtabSurvey(float(mount[2,3]), camera=camera)
         self.pending = {}
         self.paired = []
+        self.compensate = camera is not None and camera.clock is not None
+        self.previous = self.buffered = None
 
     def collect(self, stamp, index, value):
         pair = self.pending.setdefault(stamp, [None, None])
@@ -53,17 +55,34 @@ class RegisteredSurvey:
         if self.paired and self.paired[-1]>=stamp:
             raise ValueError("Out-of-order FAST-LIO pair")
         self.paired.append(stamp)
+        if self.compensate:
+            # Keep one future pose for a frame exposed after the scan.
+            if self.buffered is not None:
+                self.add(*self.buffered, following=row)
+                self.previous = self.buffered[0]
+            self.buffered = row, points
+        else:
+            self.add(row, points)
+
+    def add(self, row, points, following=None):
+        stamp = row[0]
         x,y,_ = self.level @ row[1:4]
         body = self.level @ Rotation.from_quat(row[4:]).as_matrix()
         # Heading follows the calibrated base forward axis, even with a tilted IMU.
         base = body @ self.level.T
         yaw = math.atan2(base[1,0],base[0,0])
         tilt = Rotation.from_rotvec([0,0,-yaw]).as_matrix() @ body
-        self.graph.add(stamp,(x,y,yaw),points @ tilt.T, tilt)
+        view = tilt
+        if self.compensate:
+            view = (tilt, tuple(p for p in (self.previous, row, following) if p is not None))
+        self.graph.add(stamp,(x,y,yaw),points @ tilt.T, view)
 
     def finish(self, output, rows, progress):
         if self.pending or self.paired != [row[0] for row in rows] or len(rows)<3:
             raise ValueError("Incomplete FAST-LIO pairs")
+        if self.buffered is not None:
+            self.add(*self.buffered)
+            self.buffered = None
         points = self.graph.finish(output, progress)
         # Keep the original camera_init contract for the PCD and every trajectory stamp.
         # Interpolate the optimized planar correction between retained keyframes.

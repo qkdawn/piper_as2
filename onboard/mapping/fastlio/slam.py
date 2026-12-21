@@ -61,7 +61,7 @@ def point_map(result):
                 trajectory=trajectory)
 
 
-def record(folder, state, duration=0, build=True, camera=None):
+def record(folder, state, duration=0, build=True, session=None):
     counts = Counter()
     cursor = 0
     started = time.monotonic()
@@ -69,8 +69,8 @@ def record(folder, state, duration=0, build=True, camera=None):
     child = subprocess.Popen(profile_as2.record_command(folder), stdin=subprocess.DEVNULL)
     try:
         while True:
-            if camera and camera.done():
-                camera.result()
+            if session and session.camera.done():
+                session.camera.result()
             if child.poll() is not None:
                 raise RuntimeError(f'rosbag2 exited early ({child.returncode})')
             if shutil.disk_usage(folder.parent).free < 3 * 1024**3:
@@ -92,7 +92,11 @@ def record(folder, state, duration=0, build=True, camera=None):
                     if not any(reason in str(exc) for reason in ('locked', 'no such table', 'busy')):
                         raise
             cloud, imu = profile_as2.TOPICS
-            save(state, dict(phase='recording', duration=duration, build=build, seconds=seconds, frames=counts[cloud], imu=counts[imu]))
+            status = dict(phase='recording', duration=duration, build=build, seconds=seconds,
+                          frames=counts[cloud], imu=counts[imu])
+            if session and session.clock:
+                status["cameraClock"] = session.clock
+            save(state, status)
             time.sleep(1)
     finally:
         if child.poll() is None:
@@ -114,8 +118,10 @@ def worker(job, duration=0, build=True):
     try:
         with open('logs/acquire.lock', 'a') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            with profile_as2.preview_worker(folder), visual_survey.recording(folder) as camera:
-                elapsed = record(folder, state, duration, build, camera=camera)
+            with profile_as2.preview_worker(folder), visual_survey.recording(folder) as session:
+                elapsed = record(folder, state, duration, build, session=session)
+                if session and session.clock:
+                    save(state, dict(phase="processing", cameraClock=session.clock, seconds=elapsed))
             if not build:
                 _, counts = profile_as2.verify_bag(folder)
                 cloud, imu = profile_as2.TOPICS
@@ -139,17 +145,19 @@ def process(job):
         print(json.dumps(counts), flush=True)
         from registered_survey import RegisteredSurvey
         camera = Path('recordings') / (job + '.camera.sqlite')
-        survey = RegisteredSurvey(visual_survey.Camera(camera) if camera.exists() else None)
+        source = visual_survey.Camera(camera) if camera.exists() else None
+        survey = RegisteredSurvey(source)
+        timing = dict(cameraClock=source.clock) if source and source.clock else {}
         def progress(cleanup=None):
             save(Path('logs')/(job+'.json'), dict(phase='processing',
-                 algorithm=survey.graph.algorithm, cleanup=cleanup))
+                 algorithm=survey.graph.algorithm, cleanup=cleanup, **timing))
         try:
             progress()
             with closing(sqlite3.connect(file.resolve().as_uri()+'?mode=ro&immutable=1', uri=True)) as db:
                 result = replay.run(db, replay.check(db), job, survey=survey, progress=progress)
         finally:
             survey.graph.close()
-        meta = dict(point_map(result), job=job, algorithm=result['algorithm'], cleanup=result['cleanup'])
+        meta = dict(point_map(result), job=job, algorithm=result['algorithm'], cleanup=result['cleanup'], **timing)
         save(LATEST, meta)
         save(Path('logs') / (job + '.json'), dict(phase='ready', **meta))
     except Exception as e:
