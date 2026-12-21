@@ -1,4 +1,5 @@
 """Offline tests. No ssh or live ROS graph."""
+from contextlib import chdir
 import importlib.util
 import json
 import signal
@@ -24,11 +25,31 @@ def load(path):
 
 
 def load_slam():
-    with patch.dict(sys.modules, profile_as2=load('onboard/data/profile_as2.py'), fcntl=Mock()):
+    with patch.dict(sys.modules, profile_as2=load('onboard/data/profile_as2.py'), fcntl=Mock(LOCK_EX=2, LOCK_NB=4)):
         return load('onboard/mapping/fastlio/slam.py')
 
 
 class OnboardTests(unittest.TestCase):
+    def test_timed_capture_without_replay(self):
+        mod = load_slam()
+        with TemporaryDirectory() as tmp, chdir(tmp), patch.object(mod.subprocess, 'Popen') as launch:
+            Path('logs').mkdir()
+            Path('maps').mkdir()
+            launch.return_value.poll.return_value = None
+            adapter = mod.Adapter(Mock())
+            adapter.command('as2map/start/' + adapter.nonce + '/15/0')
+            self.assertEqual(launch.call_args.args[0][-2:], ['15', '0'])
+            counts = dict(zip(mod.profile_as2.TOPICS, (10, 20)))
+            with (patch.object(mod.profile_as2, 'preview_worker'),
+                  patch.object(mod, 'record', return_value=15) as record,
+                  patch.object(mod.profile_as2, 'verify_bag', return_value=(None, counts)),
+                  patch.object(mod.subprocess, 'run') as replay):
+                mod.worker(adapter.job, 15, False)
+                self.assertEqual(record.call_args.args[-2:], (15, False))
+                replay.assert_not_called()
+            state = mod.Adapter(Mock()).state()
+            self.assertEqual((state['phase'], state['job'], state['frames']), ('recorded', adapter.job, 10))
+
     def test_interrupted_job_is_not_restarted(self):
         mod = load_slam()
         with TemporaryDirectory() as tmp, patch.object(mod.subprocess, 'Popen') as launch:

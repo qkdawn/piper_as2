@@ -84,7 +84,7 @@ def verify(folder, hashes):
         agent.require(agent.digest(local_file(folder, name)) == expected, "副本校验失败 " + name)
 
 
-def backup(key, target, hashes, *, fetch=None):
+def backup(key, target, hashes, *, fetch=None, receipt=False):
     agent.require(not target.exists(), "已有同名目录，请用 verify 核对")
     target.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=target.parent) as tmp:
@@ -95,6 +95,9 @@ def backup(key, target, hashes, *, fetch=None):
             with local_file(stage, name).open("xb") as out:
                 (fetch or remote)("fetch", key, name=name, output=out)
         verify(stage, hashes)
+        if receipt:
+            with (stage / "transfer.json").open("x", encoding="utf8") as out:
+                json.dump(dict(remote=key, sha256=hashes), out)
         stage.rename(target)
 
 

@@ -3,8 +3,7 @@ export const pageTitles = {operate:'运动控制',collect:'采集建图',map:'�
 
 export function mapMode(hash) {
   const mode = hash.split('/')[1]
-  if (mode === 'live') return 'onboard' // Existing bookmarks
-  return ['offline','onboard'].includes(mode) ? mode : 'view'
+  return mode === 'offline' ? mode : 'view'
 }
 
 export const paths={

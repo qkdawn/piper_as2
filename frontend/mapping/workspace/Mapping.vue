@@ -3,13 +3,10 @@ import {patrolMap,patrolGrid} from '../../app/workspaceRoutes.js'
 import {computed,inject,shallowReactive,shallowRef,toRefs,onMounted,onBeforeUnmount,ref,watch,useTemplateRef} from 'vue'
 import {useRouter} from 'vue-router'
 import {SvgIcon,sensorRequest,mapMode} from '../../app/workspace.js'
-import {positions,previewFrame} from '../../perception/cloud/pcd.js'
+import {positions} from '../../perception/cloud/pcd.js'
 import {renderer} from '../../shared/renderers/mapRenderer.js'
 import {gridTrack,trackOccupancy} from '../viewer/surface.js'
 import MapSave from './MapSave.vue'
-import CaptureStage from '../../data/capture/CaptureStage.vue'
-import CaptureSource from '../../data/capture/CaptureSource.vue'
-import CaptureMotion from '../../data/capture/CaptureMotion.vue'
 import CumulativeCloud from '../../perception/cloud/CumulativeCloud.vue'
 
 const dialog=useTemplateRef('dropDialog')
@@ -23,9 +20,7 @@ const scale=useTemplateRef('mapScale')
 const router=useRouter()
 const bench=inject('bench')
 const props=defineProps({hash:String})
-const standalone=inject('config').entry==='sensors'
-const motionInUse=ref(false)
-const build=ref(true),cleanOffline=ref(true),showStatic=ref(true)
+const cleanOffline=ref(true),showStatic=ref(true)
 const resultId=ref('')
 const real=computed(()=>bench.env==='real')
 const track=ref(true),cut=ref(false),scaleLabel=ref(''),loading=ref(false)
@@ -40,21 +35,19 @@ const ui=shallowReactive({
   name:'',choice:'',bag:'',resolution:.05,pending:null,error:'',busy:''
 })
 let view,sequence=0,reading=false,activeKey='',loaded='',timer,visible=false
-const seconds=ref(30),parent=ref('')
+const parent=ref('')
 const startPose=ref('auto'),initialPose=ref(['','',''])
 const surveyKind=ref('extend'),surveySeconds=ref(10),radius=ref(3)
 const survey=computed(()=>ui.mode==='survey')
 const surveyTitle=kind=>kind==='patch'?'局部补扫':'继续建图'
-const titles={survey:'原厂点云建图',onboard:'采集设置',view:'地图信息',offline:'建图设置'}
+const titles={survey:'原厂点云建图',view:'地图信息',offline:'建图设置'}
 const labels={running:'建图中',stopping:'结束中',recorded:'录包已保存',error:'已中断'}
 const viewMode=computed(()=>ui.mode==='view')
-const wired=computed(()=>ui.mode==='onboard'&&real.value)
-const own=computed(()=>ui.mode===ui.job.mode&&(ui.mode!=='onboard'||wired.value)&&
+const own=computed(()=>ui.mode===ui.job.mode&&
   (!survey.value||ui.job.parent===ui.choice)&&
   (ui.mode!=='offline'||ui.job.phase!=='error'||!ui.job.source||ui.job.source===ui.bag)&&
   (!['saved','recorded'].includes(ui.job.phase)||ui.job.id===resultId.value))
 const completed=computed(()=>own.value&&ui.job.phase==='saved')
-const livePreview=computed(()=>wired.value&&(!own.value||!ui.job.frames))
 const showMap=computed(()=>viewMode.value||completed.value)
 const locked=computed(()=>['running','stopping','ready'].includes(ui.job.phase))
 const other=computed(()=>locked.value&&!own.value)
@@ -65,20 +58,8 @@ const dataset=computed(()=>ui.bags.find(b=>b.name===ui.bag))
 const algorithm=computed(()=>own.value&&ui.job.source===ui.bag&&(ui.job.params?.pipeline||ui.job.algorithm)||
   (dataset.value?.laser?'二维激光射线投票':'按录包与配套轨迹确定'))
 const versions=computed(()=>ui.catalog.filter(m=>m.id!=='walk'))
-const canStart=computed(()=>!ui.busy&&!locked.value&&(ui.mode==='onboard'?real.value:
-  ui.mode==='offline'&&!!dataset.value&&!dataset.value.mappingReason))
-const fixed=computed(()=>running.value&&ui.mode==='onboard'&&['capture','sync'].includes(ui.job.stage))
-const incoming=computed(()=>running.value&&!ui.job.frames&&ui.job.preview)
-const previewStats=ref(null)
-const retryable=computed(()=>own.value&&ui.job.phase==='error'&&ui.job.stage==='sync'&&ui.job.remote)
-const captureLabel=computed(()=>{
-  const j=ui.job
-  if(!own.value)return ''
-  if(j.phase==='error')return retryable.value?'可重试同步，无需重新录制。':''
-  if(j.stage==='capture')return j.parts?'已接收 '+j.parts+' 个分片 · '+(j.received/1048576).toFixed(1)+' MiB':'机载录制中，等待首个录包分片。'
-  if(j.stage==='sync')return j.part_count?'已校验 '+j.checked+' / '+j.part_count+' 个分片':'核对机载录包'
-  return '原包已校验并保存'
-})
+const canStart=computed(()=>!ui.busy&&!locked.value&&
+  ui.mode==='offline'&&!!dataset.value&&!dataset.value.mappingReason)
 const data=computed(()=>viewMode.value?saved.value:own.value?ui.job:null)
 const staticView=computed(()=>!!data.value?.staticPoints&&showStatic.value&&ui.dim===3)
 const jobProgress=computed(()=>ui.job.total?Math.min(1,(ui.job.frames||0)/ui.job.total):null)
@@ -92,12 +73,10 @@ const originalBag=computed(()=>data.value?.dataset||(data.value?.mode==='offline
 const message=computed(()=>{
   const d=data.value
   const gap=d?.total<d?.original?'雷达时间不连续，选用最长连续段 '+d.total+' 帧。':''
-  if(other.value&&!real.value&&ui.job.mode==='onboard'&&!viewMode.value)return '机载建图中，请稍后再试'
   return ui.error||d?.message||(viewMode.value?d?.planReason:ui.mode==='offline'&&!own.value?dataset.value?.mappingReason:'')||gap
 })
 const stats=computed(()=>{
   const d=data.value,{grid}=ui,rows=[]
-  if(incoming.value&&previewStats.value)rows.push(previewStats.value)
   if(d?.timing?.cloud&&d.timing.imu){
     rows.push(['clock','点云最大间隔',d.timing.cloud.max_ms+' ms'],['clock','IMU 最大间隔',d.timing.imu.max_ms+' ms'],
       ['pulse','点云新增滞后',d.timing.cloud.lag_ms+' ms'])
@@ -141,27 +120,6 @@ function dimension(dim){
 }
 async function preview(){
   if(!visible)return
-  if(incoming.value){
-    const key='preview/'+ui.job.id
-    if(activeKey!==key){
-      registered.value=null
-      activeKey=key;loaded='';ui.grid=null;ui.hasCloud=false;ui.pending=null;previewStats.value=null
-      view.setGrid(null)
-      ui.dim=3
-      view.dimension(3)
-    }
-    if(loaded!==incoming.value){
-      const frame=previewFrame(incoming.value)
-      if(frame){
-        const {xyz,step}=frame,count=fmt(xyz.length/3)
-        registered.value=frame
-        previewStats.value=step?['scan','预览体素',count+' 格 · '+Math.round(step*100)+' cm / 格']:['scan','预览点数',count]
-        loaded=incoming.value
-        ui.hasCloud=true
-      }else{registered.value=null;ui.hasCloud=false;loaded=''}
-    }
-    return
-  }
   const id=current()
   if(pcd.value&&ui.dim!==3)return dimension(3)
   if(viewMode.value&&saved.value?.hasCloud===false&&ui.dim!==2)return dimension(2)
@@ -218,8 +176,6 @@ async function tick(){
     if(own.value&&locked.value){
       ui.resolution=next.resolution
       if(ui.mode==='offline')ui.bag=next.source
-      if(next.seconds&&!survey.value)seconds.value=next.seconds
-      if(wired.value)build.value=!next.recordOnly
       if(next.name&&running.value)ui.name=next.name
     }
     if(completed.value&&next.name)ui.name=next.name
@@ -234,11 +190,11 @@ function openSurvey(job){
   view.dimension(2)
   side.value.scrollTop=0
 }
-async function action(op,retry=false){
+async function action(op){
   const startingSurvey=op==='survey'
   if(startingSurvey&&(!real.value||!viewMode.value||!saved.value?.surveyAvailable||locked.value))return
   if(ui.busy||(!startingSurvey&&(viewMode.value||op!=='start'&&!own.value)))return
-  if((ui.mode==='onboard'&&!real.value)||op==='start'&&!canStart.value)return
+  if(op==='start'&&!canStart.value)return
   ui.busy=op;ui.error=''
   const token=++sequence
   try{
@@ -247,8 +203,7 @@ async function action(op,retry=false){
       samePose:startPose.value==='last'||undefined,
       initialPose:startPose.value==='manual'?[initialPose.value[0],initialPose.value[1],initialPose.value[2]*Math.PI/180]:undefined,
       radius:surveyKind.value==='patch'?radius.value:undefined
-    }:{op,id:ui.job.id,mode:ui.mode,retry,seconds:seconds.value,
-      build:!wired.value||build.value,
+    }:{op,id:ui.job.id,mode:ui.mode,
       staticLayer:op==='start'&&ui.mode==='offline'&&!dataset.value?.laser&&cleanOffline.value||undefined,
       parent:op==='save'?(survey.value?ui.job.parent:parent.value):'',dataset:ui.bag,resolution:ui.resolution,name:ui.name.trim()})
     if(token!==sequence)return
@@ -289,9 +244,6 @@ function pause(){
 async function showPage(hash){
   const [,target,dataset]=hash.split('/')
   const token=++sequence
-  if(mapMode(hash)==='onboard'&&!real.value){
-    return router.replace({query:router.currentRoute.value.query,hash:'#map/offline'})
-  }
   parent.value=''
   startPose.value='auto'
   initialPose.value=['','','']
@@ -300,7 +252,7 @@ async function showPage(hash){
   visible=true;loaded='';activeKey='';registered.value=null;loading.value=true
   const previous=ui.mode
   Object.assign(ui,{error:'',pending:null,grid:null,hasCloud:false,mode:mapMode(hash)})
-  if(previous!==ui.mode)ui.resolution=ui.mode==='onboard'?0.1:0.05
+  if(previous!==ui.mode)ui.resolution=0.05
   if(previous!==ui.mode)ui.dim=2
   view.setGrid(null)
   view.dimension(ui.dim)
@@ -344,11 +296,10 @@ const {mode,dim,job,catalog,bags,grid,hasCloud,name,choice,bag,resolution,error,
 const ready=computed(()=>own.value&&ui.job.phase==='ready')
 const title=computed(()=>ready.value||completed.value?(ui.job.partial?'部分建图预览':'建图完成'):titles[ui.mode])
 const versionChoice=computed(()=>versions.value.length>0&&!completed.value&&
-  (wired.value?ready.value:ui.mode==='offline'&&!!dataset.value&&!dataset.value.mappingReason))
-const detailStats=computed(()=>stats.value.length&&(!wired.value||completed.value||ready.value))
+  ui.mode==='offline'&&!!dataset.value&&!dataset.value.mappingReason)
+const detailStats=computed(()=>stats.value.length)
 const requests={start:'正在提交',survey:'正在提交',stop:'正在请求停止',discard:'正在放弃预览'}
-const status=computed(()=>requests[ui.busy]|| (viewMode.value?other.value?'建图任务':'':!own.value?'':ui.job.stage==='static'&&running.value?'清理静态体素':ui.job.stage==='verify'&&running.value?'校验原包':fixed.value?
-  ui.job.stage==='capture'?(ui.job.parts?'录制与同步中':'机载录制中'):'校验同步中':labels[ui.job.phase]||''))
+const status=computed(()=>requests[ui.busy]|| (viewMode.value?other.value?'建图任务':'':!own.value?'':ui.job.stage==='static'&&running.value?'清理静态体素':ui.job.stage==='verify'&&running.value?'校验原包':labels[ui.job.phase]||''))
 const hasMap=computed(()=>!!ui.grid||ui.hasCloud)
 const empty=computed(()=>{
   if(hasMap.value)return ''
@@ -356,11 +307,9 @@ const empty=computed(()=>{
   if(ui.pending)return '正在加载地图…'
   if(viewMode.value)return ui.error?'无法读取地图':'暂无地图'
   if(other.value)return '另一项建图任务尚未结束'
-  if(own.value&&ui.job.phase==='error')return retryable.value?'同步暂停':'任务已中断'
-  if(fixed.value)return '等待机载点云…'
+  if(own.value&&ui.job.phase==='error')return '任务已中断'
   if(survey.value&&running.value&&!ui.job.frames)return '正在采集与配准原厂点云…'
   if(running.value)return '正在融合点云…'
-  if(wired.value)return ui.job.phase==='recorded'?'录包已保存':'等待录制'
   if(survey.value)return '等待原厂点云'
   if(!ui.bags.length)return ui.error?'录包不可用':'暂无本地录包'
   if(!dataset.value)return '请选择录包'
@@ -386,29 +335,25 @@ onBeforeUnmount(()=>{
 </script>
 
 <template>
-<div id="mapDesk" :class="{wired,three:dim===3,building:!viewMode}">
+<div id="mapDesk" :class="{three:dim===3,building:!viewMode}">
   <div ref="mapViewport" id="mapViewport">
-    <CaptureStage v-if="livePreview">
-      <CumulativeCloud capture :key="job.id" :frame="incoming?registered:null" :track="job.track"/>
-      <div v-if="!incoming||!registered" class="cloudIdle" role="status">{{ empty }}</div>
-    </CaptureStage>
     <canvas ref="mapGrid" id="mapGrid" :hidden="dim!==2" aria-label="二维栅格地图"></canvas>
     <div id="mapCloud" :hidden="dim!==3">
       <div ref="mapCloud" class="mapScene" :hidden="!!registered"></div>
-      <CumulativeCloud v-if="registered&&!livePreview" ref="registeredView" :frame="registered" :key="activeKey" external-reset/>
+      <CumulativeCloud v-if="registered" ref="registeredView" :frame="registered" :key="activeKey" external-reset/>
     </div>
     <div class="map-caption" v-if="viewMode&&hasMap"><b id="mapCaption" v-text="saved?.name"></b><span id="mapBadge" v-text="dim===2?'二维栅格':staticView?'静态体素':'三维点云'"></span></div>
-    <div id="mapEmpty" v-if="empty&&!livePreview" role="status">
+    <div id="mapEmpty" v-if="empty" role="status">
       <SvgIcon :name="error||(mode==='offline'&&dataset?.mappingReason)?'warning':'map'" :size="28"/>
       {{ empty }}
     </div>
     <div ref="mapScale" id="mapScale" v-text="scaleLabel"></div>
     <button id="mapCut" :hidden="!!registered||dim!==3||!(grid||hasCloud)" :aria-pressed="cut" @click="cut=!cut" title="隐藏 1.6 米以上的点云">隐藏顶面</button>
-    <div v-if="!livePreview&&hasMap" class="ws-switch" id="dimensions" role="group" aria-label="地图维度">
-      <button data-dim="2" :aria-pressed="dim===2" @click="dimension(2)" :disabled="pcd||!!incoming">2D</button>
+    <div v-if="hasMap" class="ws-switch" id="dimensions" role="group" aria-label="地图维度">
+      <button data-dim="2" :aria-pressed="dim===2" @click="dimension(2)" :disabled="pcd">2D</button>
       <button data-dim="3" :disabled="viewMode&&saved?.hasCloud===false" :aria-pressed="dim===3" @click="dimension(3)">3D</button>
     </div>
-    <div v-if="hasMap&&!livePreview" id="mapZoom" class="stage-zoom">
+    <div v-if="hasMap" id="mapZoom" class="stage-zoom">
       <button v-if="!staticView&&gridTrack(grid,dim).length" class="ws-tool" aria-label="雷达轨迹" title="雷达轨迹"
         :aria-pressed="track" @click="track=!track"><SvgIcon name="trail" :size="18"/></button>
       <button class="ws-tool" aria-label="放大地图" title="放大地图" @click="activeViewer().zoom(.8)"><SvgIcon name="plus" :size="18"/></button>
@@ -420,7 +365,6 @@ onBeforeUnmount(()=>{
     <div class="mapSettings">
       <div class="ws-heading"><h2 id="mapTitle" v-text="title"></h2><span id="taskState" role="status" :data-phase="own&&!busy?job.phase:null" v-text="status"></span></div>
       <MapSave v-if="ready||completed" v-model="name" :saved="completed" :busy="busy==='save'" @save="action('save')"/>
-      <CaptureSource v-if="wired&&!ready" wired :compact="completed" :locked="motionInUse||!!busy||locked" v-model:seconds="seconds" v-model:build="build"/>
       <div id="mapOffline" v-if="mode==='offline'">
         <label for="mapBag">原始录包</label>
         <select id="mapBag" v-model="bag" :title="dataset?.title||bag" :disabled="busy||locked||!bags.length" @change="changeSource">
@@ -488,7 +432,7 @@ onBeforeUnmount(()=>{
       </form>
       <p v-if="survey&&own">{{ surveyTitle(job.kind) }} · {{ saved?.name }} · 另存新版本</p>
       <p v-if="survey&&ready">保存前核对雷达和墙体对齐情况</p>
-      <div id="mapSetup" v-if="!survey&&!viewMode&&(!wired||build&&!ready)">
+      <div id="mapSetup" v-if="!survey&&!viewMode">
         <div class="map-field">
           <label for="mapResolution">栅格分辨率</label>
           <select id="mapResolution" v-model.number="resolution" :disabled="busy||locked"><option value="0.05">5 cm / 格</option><option value="0.1">10 cm / 格</option></select>
@@ -520,40 +464,26 @@ onBeforeUnmount(()=>{
       </component>
       <div id="mapMessage" v-text="message" role="status"></div>
     </div>
-    <div id="mapActions" v-if="!fixed">
-      <button v-if="real&&retryable" id="mapRetry" class="map-primary" :disabled="!canStart" @click="action('start',true)">重试同步</button>
-      <button v-if="!viewMode&&!survey&&!locked" id="mapStart" :disabled="!canStart" @click="action('start')" :class="{'map-primary':!retryable&&!completed}">{{ retryable?'重新采集':wired?'开始采集':completed?'重新建图':'开始建图' }}</button>
+    <div id="mapActions">
+      <button v-if="!viewMode&&!survey&&!locked" id="mapStart" :disabled="!canStart" @click="action('start')" :class="{'map-primary':!completed}">{{ completed?'重新建图':'开始建图' }}</button>
       <button v-if="running" id="mapEnd" :disabled="!!busy||job.phase==='stopping'" @click="action('stop')">{{ survey?'停止并放弃':'停止处理' }}</button>
       <button v-if="survey&&!locked" @click="showPage(props.hash)">返回底图</button>
       <button v-if="ready" id="mapDiscard" :disabled="!!busy" @click="discard">放弃预览</button>
       <button v-if="other&&(real||job.mode==='offline')" id="mapResume" @click="go('map/'+(job.mode==='survey'?job.parent:job.mode))">返回建图任务</button>
       <a v-if="viewMode&&grid&&real&&patrolGrid(data)"
          id="mapPatrol" :href="patrolMap(bench.links,data.id)" class="map-primary">在机载巡检中打开</a>
-      <a v-if="wired&&own&&job.dataset&&!locked" :href="bench.links.offline+'/'+job.dataset">{{ completed?'重新建图':'离线建图' }}</a>
       <a v-if="viewMode" :href="bench.links.replay">管理地图</a>
       <a v-if="pcd" :href="bench.links.offline">离线建图</a>
       <a id="mapExport" v-if="viewMode&&(grid||hasCloud)" :href="exportUrl" v-text="pcd?'下载 '+(saved?.format||'PCD'):'导出地图'" download></a>
     </div>
-    <CaptureMotion v-if="wired&&!standalone" v-model:in-use="motionInUse" :locked="!!busy||running"/>
   </aside>
   <div id="mapBottom">
     <div v-if="!viewMode" id="mapProgress" aria-label="建图进度">
-      <span v-if="wired||survey">时长 <b>{{ own?jobTime+' s':'—' }}</b></span>
-      <ol v-if="wired&&running" id="mapSteps" aria-label="录制进度">
-        <li v-for="(label,key) in {capture:'机载录制',sync:'同步校验',...(build?{build:'本机建图'}:{})}" :key="key"
-            :aria-current="job.stage===key?'step':null">{{ label }}</li>
-      </ol>
-      <template v-if="wired&&(!own||fixed||job.phase==='recorded'||retryable)">
-        <span v-if="!own">录制到时自动结束并同步</span>
-        <span id="onboardInfo" role="status">{{ captureLabel }}</span>
-        <span v-if="own&&job.timing?.cloud">点云最大间隔 <b>{{ job.timing.cloud.max_ms }} ms</b></span>
-      </template>
-      <template v-else>
+      <span v-if="survey">时长 <b>{{ own?jobTime+' s':'—' }}</b></span>
         <span v-if="own">已融合 <b>{{ fmt(job.frames||0) }} / {{ job.total?fmt(job.total):'—' }} 帧</b></span>
         <span v-else>建图进度</span>
         <progress aria-label="融合进度" max="1" :value="own?jobProgress??(running?undefined:0):0"></progress>
         <span v-if="own&&job.rmse!=null">配准误差 <b>{{ (job.rmse*100).toFixed(1) }} cm</b></span>
-      </template>
     </div>
     <div id="mapLegend" v-if="viewMode"><span>障碍物</span><span>空闲</span><span>未知</span><span id="trackKey" :hidden="!track||!gridTrack(grid,dim).length">雷达轨迹</span></div>
     <span id="mapSize" v-text="dimensions"></span>

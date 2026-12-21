@@ -12,6 +12,8 @@ import {collecting, useDevice} from '../../communication/device.js'
 
 const device=useDevice()
 const motionInUse=ref(false)
+const duration=ref(0),build=ref(true)
+const copying=ref(false),localBag=ref(''),copyError=ref('')
 const saving=ref(false),mapName=ref(''),named=ref(false),saveError=ref('')
 const pointCount=ref(0),cellSize=ref(0),stale=ref(false)
 const frame=shallowRef(null)
@@ -19,12 +21,12 @@ const standalone=inject('config').entry==='sensors'
 const bench=inject('bench',{env:'real'})
 const real=computed(()=>bench.env==='real')
 const labels={offline:'未连接',idle:'就绪',starting:'正在启动',recording:'采集中',closing:'正在封包',
-  processing:'机载建图中',ready:'等待同步',syncing:'同步中',retry:'同步暂停',synced:'已同步',failed:'采集异常'}
+  processing:'机载建图中',recorded:'录制完成',ready:'等待点云回传',syncing:'点云回传中',retry:'点云回传暂停',synced:'点云已回传',failed:'采集异常'}
 const ui=shallowReactive({pending:'', task:{}, error:''})
 const busy=computed(()=>!!ui.pending&&ui.pending!=='status')
 const active=computed(()=>collecting(ui.task.phase))
 const synced=computed(()=>ui.task.phase==='synced'&&!!ui.task.id)
-const canStart=computed(()=>(standalone||device.connected)&&['idle','synced','failed'].includes(ui.task.phase)&&!busy.value&&!saving.value)
+const canStart=computed(()=>(standalone||device.connected)&&['idle','recorded','synced','failed'].includes(ui.task.phase)&&!busy.value&&!saving.value&&!copying.value)
 const size=n=>n==null?'—':(n/1048576).toFixed(1)+' MiB'
 const waiting=computed(()=>ui.task.phase==='offline'&&ui.task.error?.includes('Orin'))
 const disconnected=computed(()=>!standalone&&!device.connected&&['idle','offline'].includes(ui.task.phase))
@@ -32,13 +34,12 @@ const requests={start:'正在请求采集',stop:'正在请求结束',sync:'正�
 const phaseLabel=computed(()=>busy.value?requests[ui.pending]:disconnected.value?'未连接':waiting.value?'Orin 未响应':
   device.connected&&ui.task.phase==='offline'?'采集不可用':labels[ui.task.phase]||'未连接')
 const note=computed(()=>{
-  const {phase,limit,error,warning}=ui.task
-  if(disconnected.value)return ui.error||error||warning||''
+  const {phase,error,warning}=ui.task
+  if(disconnected.value)return ''
   return ui.error||error||warning||({
-    idle:'最长 '+(limit||120)+' 秒',
     ready:'移动结束后同步点云',
     processing:ui.task.cleanup?'清理点云':'',
-    retry:'检查无线连接后重新同步',
+    retry:'检查连接后重试点云回传',
   }[phase]||'')
 })
 const rate=key=>{
@@ -55,17 +56,21 @@ async function send(action){
     device.panel.collecting=true
   }
   try{
-    const data=await sensorRequest('./slam',{action},5000)
+    const data=await sensorRequest('./slam',action==='start'?{action,duration:duration.value,build:build.value}:{action},5000)
     if(token!==revision)return
     if(ui.task.phase!==data.phase)ui.error=''
     device.panel.collecting=collecting(data.phase)
+    if(data.phase==='recording'){
+      duration.value=data.duration??0
+      build.value=data.build??true
+    }
     // Preserve the last snapshot and counters through the phase-only stop
     // acknowledgment and final sync. Never carry a snapshot into another job.
     const sameJob=ui.task.job&&ui.task.job===data.job
     if(action==='stop'&&data.phase==='closing')ui.task={...ui.task,...data}
-    else if(sameJob&&['closing','processing','ready','syncing','synced','retry'].includes(data.phase)){
-      const {preview,track,seconds,limit,frames,imu}=ui.task
-      ui.task={preview,track:data.preview?data.track:track,seconds,limit,frames,imu,...data}
+    else if(sameJob&&['closing','recorded','processing','ready','syncing','synced','retry'].includes(data.phase)){
+      const {preview,track,seconds,limit,duration,frames,imu}=ui.task
+      ui.task={preview,track:data.preview?data.track:track,seconds,limit,duration,frames,imu,...data}
     }else ui.task=data
   }catch(e){
     if(token!==revision)return
@@ -125,7 +130,35 @@ async function saveMap(name){
     if(target.value?.id===map.id)saveError.value=e.message
   }finally{saving.value=false}
 }
-const recording=computed(()=>result.value?.dataset||ui.task.grid?.dataset)
+const completedJob=computed(()=>{
+  const {phase,job,rawBytes}=ui.task
+  return job&&(['recorded','synced','retry'].includes(phase)||phase==='failed'&&rawBytes)?job:''
+})
+const recording=computed(()=>localBag.value||result.value?.dataset||ui.task.grid?.dataset)
+watch(completedJob,async job=>{
+  localBag.value=copyError.value=''
+  if(!job||standalone)return
+  try{
+    const data=await sensorRequest('/api/storage/recording/lookup',{key:job})
+    if(job===completedJob.value&&data.dataset)localBag.value=data.dataset
+  }catch{ /* A user-initiated sync also checks existing copies. */ }
+})
+async function syncRaw(){
+  const job=completedJob.value
+  if(!job||copying.value)return
+  copying.value=true
+  copyError.value=''
+  try{
+    const data=await sensorRequest('/api/storage/recording/sync',{key:job},3600000)
+    if(job===completedJob.value){
+      localBag.value=data.dataset
+      device.storage.result=null
+      await send('status')
+    }
+  }catch(e){
+    if(job===completedJob.value)copyError.value=e.message
+  }finally{copying.value=false}
+}
 const resultNote=computed(()=>{
   const map=result.value
   if(map?.message)return map.message
@@ -212,12 +245,22 @@ watch(()=>ui.task.preview?(ui.task.job??''):null,(job,_,cleanup)=>{
   </CaptureStage>
   <aside>
     <div class="captureTask" :data-phase="task.phase">
-      <div class="ws-heading"><h2>{{ synced?(target?'建图完成':'采集结果'):'采集设置' }}</h2><strong id="taskPhase" role="status" v-text="phaseLabel"></strong></div>
+      <div class="ws-heading"><h2>{{ completedJob?(target?'建图完成':'采集结果'):'采集设置' }}</h2><strong id="taskPhase" role="status" v-text="phaseLabel"></strong></div>
       <div v-if="synced&&available" class="ws-switch cloudMode" role="group" aria-label="点云来源">
         <button :aria-pressed="!wantsResult" @click="wantsResult=false">实时预览</button>
         <button :aria-pressed="wantsResult" @click="wantsResult=true">建图结果</button>
       </div>
-      <CaptureSource :algorithm="task.algorithm" :locked="motionInUse||active||busy||saving" :compact="!!synced"/>
+      <CaptureSource v-model:duration="duration" v-model:build="build" :limit="task.limit"
+        :locked="motionInUse||active||busy||saving||copying"/>
+      <div v-if="completedJob" class="rawResult">
+        <span>原始录包 · 机载保留{{ task.rawBytes?' · '+size(task.rawBytes):'' }}</span>
+        <a v-if="recording" :href="'./?replay=latest#view/'+recording">查看本机录包</a>
+        <a v-else-if="standalone" href="http://127.0.0.1:8765/sensors/">在工作台同步</a>
+        <button v-else class="ws-action" :disabled="copying||!device.connected" @click="syncRaw">
+          {{ copying?'正在同步并校验…':'同步到本机' }}
+        </button>
+      </div>
+      <p v-if="copyError" role="alert" class="saveError">{{ copyError }}</p>
       <p v-if="note" id="taskNote" :class="{warning:ui.error||task.error||task.warning}" role="status" v-text="note"></p>
       <p v-if="task.cleanup||synced&&task.algorithm" class="captureNote">{{[synced?task.algorithm:null,task.cleanup].filter(Boolean).join(' → ')}}</p>
       <progress id="taskProgress" aria-label="机载点云同步进度" :hidden="task.phase!=='syncing'" :value="task.size&&task.received?task.received/task.size:0" max="1"></progress>
@@ -227,8 +270,6 @@ watch(()=>ui.task.preview?(ui.task.job??''):null,(job,_,cleanup)=>{
         <p v-if="resultNote" class="captureNote" role="status">{{ resultNote }}</p>
         <details class="captureDetail"><summary>采集详情</summary>
           <dl class="captureResults">
-            <dt>原始录包</dt>
-            <dd><a v-if="recording" :href="'./?replay=latest#view/'+recording">查看本机录包</a><template v-else>{{ task.job?'机载保留':'未同步' }}</template></dd>
             <dt>三维点云</dt><dd><a id="taskMap" :href="'./?replay=latest#map/'+task.id">查看 PCD</a></dd>
             <dt>二维栅格</dt>
             <dd>
@@ -242,15 +283,15 @@ watch(()=>ui.task.preview?(ui.task.job??''):null,(job,_,cleanup)=>{
       <div class="taskActions">
         <button id="taskStart" :hidden="active||task.phase==='retry'||task.phase==='ready'" :disabled="!canStart" @click="send('start')">开始采集</button>
         <button id="taskStop" :hidden="task.phase!=='recording'" :disabled="busy" @click="send('stop')">结束采集</button>
-        <button id="taskSync" :hidden="task.phase!=='retry'" :disabled="busy" @click="send('sync')">重试同步</button>
-        <a v-if="synced&&recording" :href="bench.links.offline+'/'+recording">重新建图</a>
+        <button id="taskSync" :hidden="task.phase!=='retry'" :disabled="busy" @click="send('sync')">重试点云回传</button>
+        <a v-if="completedJob&&recording" :href="bench.links.offline+'/'+recording">离线建图</a>
         <a v-if="standalone&&task.phase==='offline'" href="http://127.0.0.1:8765/sensors/">打开工作台</a>
       </div>
     </div>
-    <CaptureMotion v-if="!standalone" v-model:in-use="motionInUse" :locked="active||busy||saving" @changed="send('status')"/>
+    <CaptureMotion v-if="!standalone" v-model:in-use="motionInUse" :locked="active||busy||saving||copying" @changed="send('status')"/>
   </aside>
   <div class="captureQuality" aria-label="采集时长与质量">
-    <span>时长 <b id="taskTime">{{ task.seconds==null?'—':Math.floor(task.seconds)+' / '+(task.limit||120)+' s' }}</b></span>
+    <span>时长 <b id="taskTime">{{ task.seconds==null?'—':Math.floor(task.seconds)+' / '+(task.duration||task.limit||120)+' s' }}</b></span>
     <span>点云帧数 <b id="taskFrames">{{ task.frames??'—' }}</b></span>
     <span>点云 <b>{{ rate('frames') }}</b></span>
     <span>IMU <b>{{ rate('imu') }}</b></span>
@@ -268,6 +309,8 @@ watch(()=>ui.task.preview?(ui.task.job??''):null,(job,_,cleanup)=>{
 .captureTask:is([data-phase=recording],[data-phase=synced]) #taskPhase{color:var(--positive)}
 #taskDesk .captureTask #taskNote.warning,.captureTask:is([data-phase=failed],[data-phase=retry]) #taskPhase{color:var(--warning,#a33f12)}
 #taskDesk #taskProgress{accent-color:var(--brand)}
+.rawResult{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;font-size:13px;margin:10px 0;color:var(--muted)}
+.rawResult a{color:var(--accent,var(--brand))}
 .taskActions{gap:8px 16px}
 .taskActions :is(#taskStart,#taskStop,#taskSync){min-height:36px}
 .captureQuality{font-size:13px}

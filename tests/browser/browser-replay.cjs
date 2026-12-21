@@ -15,6 +15,7 @@ offlineBrowser({
     json: {free: 500, total: 1000, rows: [], details: {}, groups: {}}
   }))
   let task={phase:'idle'}
+  await p.route('**/api/storage/recording/lookup',r=>r.fulfill({json:{dataset:null}}))
   await p.route('**/slam',route=>route.fulfill({json:task}))
   if(prefix)await testMappingChannel(p,base)
   await p.goto(base + '/')
@@ -61,7 +62,7 @@ offlineBrowser({
   await p.locator('#taskProgress').waitFor()
   assert.equal(await p.locator('.taskCloud').count(),0)
   assert.equal(await p.locator('#taskProgress').evaluate(node=>node.value),.5)
-  assert.ok(await p.isDisabled('#captureSource'))
+  assert.ok(await p.isDisabled('#captureDuration'))
   // Wireless sync can produce a verified point cloud without a local recording.
   const synced='pcd-'+'b'.repeat(64),requests=[]
   await p.route(base+'/maps/list',r=>r.fulfill({json:[{id:synced,mode:'pcd',name:'机载点云'}]}))
@@ -295,44 +296,13 @@ offlineBrowser({
   assert.equal(await p.locator('.motionPad,#captureSource,#device-link,#mapPlan,#mapName').count(),0)
   assert.equal(await p.innerText('#mapStart'),'开始建图')
   await p.click('[data-mode=collect]')
-  await p.selectOption('#captureSource','onboard')
-  await p.locator('#mapSeconds').waitFor()
-  await p.uncheck('#buildAfter')
-  assert.equal(await p.locator('#mapSetup,#mapAuto,#mapName').count(),0)
-  assert.equal(await p.innerText('#mapStart'),'开始采集')
-  const recorded={phase:'recorded',mode:'onboard',id:'only',dataset,recordOnly:true,stage:'done'}
-  let wired={phase:'idle'}
-  await p.route(base+'/maps/status',r=>r.fulfill({json:wired}))
-  await p.route(base+'/maps/action',r=>{
-    requests.push(r.request().postDataJSON())
-    wired=recorded
-    return r.fulfill({json:wired})
-  })
-  await p.click('#mapStart')
-  await p.locator('#taskState[data-phase=recorded]').waitFor()
-  assert.equal(requests.at(-1).mode,'onboard')
-  assert.equal(requests.at(-1).build,false)
-  assert.equal(await p.locator('#mapSave,#mapPlan,#mapSetup').count(),0)
-  await p.unroute(base+'/maps/action')
-  await p.unroute(base+'/maps/status')
-  await p.check('#buildAfter')
-  await p.locator('#mapResolution').waitFor()
-  if(prefix)await p.locator('#mapSide .motionPad').waitFor()
-  await p.locator('#mapStart:enabled').waitFor()
-  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
-  const taskState = {phase:'running',mode:'onboard',stage:'capture',id:'test',seconds:30,
-    received:33554432,parts:1,frames:0,resolution:.05}
-  await p.route(base+'/maps/status', r=>r.fulfill({json:taskState}))
-  await p.locator('#onboardInfo').filter({hasText:'32.0 MiB'}).waitFor()
-  assert.ok(await p.locator('#mapEnd').isHidden())
-  Object.assign(taskState,{stage:'sync',checked:1,part_count:2})
-  await p.locator('#onboardInfo').filter({hasText:'1 / 2'}).waitFor()
-  Object.assign(taskState,{phase:'error',remote:'record-123456789abc'})
-  await p.locator('#mapRetry').waitFor()
-  await p.unroute(base+'/maps/status')
+  await p.locator('#captureDuration').waitFor()
+  assert.equal(await p.locator('#captureSource').count(),0)
+  assert.equal(await p.inputValue('#captureDuration'),'0')
+  assert.ok(await p.isChecked('#buildAfter'))
   await p.goto(base+'/?replay=latest#map/live')
-  await p.locator('[data-mode=collect][aria-current=page]').waitFor()
-  assert.equal(await p.inputValue('#captureSource'),'onboard')
+  await p.locator('#taskStart').waitFor()
+  assert.equal(await p.locator('#mapStart').count(),0)
   // Exercise the PCD decoder and grid viewer even when no maps are installed.
   const onboardId='pcd-'+'a'.repeat(64)
   await p.route(base+'/maps/list',r=>r.fulfill({json:[

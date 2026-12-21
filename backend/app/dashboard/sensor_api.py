@@ -108,7 +108,7 @@ def slam(request: Request):
             if server.worker and not server.worker.running:
                 raise HTTPException(503, "采集服务不可用")
             network(server.sensor_port, check_idle=True)
-        return server.session.map_action(command.action)
+        return server.session.map_action(**command.model_dump())
     except (ValueError, RuntimeError) as exc:
         raise HTTPException(409, str(exc)[:120]) from None
     except (OSError, KeyError):

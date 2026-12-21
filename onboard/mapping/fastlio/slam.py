@@ -5,7 +5,7 @@ import hashlib
 import json
 import os
 from collections import Counter
-from contextlib import closing
+from contextlib import closing, suppress
 from pathlib import Path
 import re
 import secrets
@@ -60,7 +60,7 @@ def point_map(result):
                 trajectory=trajectory)
 
 
-def record(folder, state):
+def record(folder, state, duration=0, build=True):
     counts = Counter()
     cursor = 0
     started = time.monotonic()
@@ -73,7 +73,7 @@ def record(folder, state):
             if shutil.disk_usage(folder.parent).free < 3 * 1024**3:
                 raise RuntimeError('low disk space')
             seconds = int(time.monotonic() - started)
-            if seconds >= LIMIT or stop.exists():
+            if seconds >= (duration or LIMIT) or stop.exists():
                 break
             # Count only newly committed rows. Never subscribe to the sensors twice.
             file = next(folder.glob('*.db3'), None)
@@ -89,7 +89,7 @@ def record(folder, state):
                     if not any(reason in str(exc) for reason in ('locked', 'no such table', 'busy')):
                         raise
             cloud, imu = profile_as2.TOPICS
-            save(state, dict(phase='recording', seconds=seconds, frames=counts[cloud], imu=counts[imu]))
+            save(state, dict(phase='recording', duration=duration, build=build, seconds=seconds, frames=counts[cloud], imu=counts[imu]))
             time.sleep(1)
     finally:
         if child.poll() is None:
@@ -102,16 +102,23 @@ def record(folder, state):
                 raise RuntimeError('rosbag2 did not finish closing the bag')
     if child.returncode not in (0, 2, 130, -signal.SIGINT):
         raise RuntimeError(f'rosbag2 failed ({child.returncode})')
+    return seconds
 
 
-def worker(job):
+def worker(job, duration=0, build=True):
     folder = Path('recordings') / job
     state = Path('logs') / (job + '.json')
     try:
         with open('logs/acquire.lock', 'a') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             with profile_as2.preview_worker(folder):
-                record(folder, state)
+                elapsed = record(folder, state, duration, build)
+            if not build:
+                _, counts = profile_as2.verify_bag(folder)
+                cloud, imu = profile_as2.TOPICS
+                save(state, dict(phase='recorded', job=job, duration=duration, build=False, seconds=elapsed,
+                                 frames=counts[cloud], imu=counts[imu]))
+                return
             save(state, dict(phase='processing', algorithm='FAST-LIO2'))
             # Use a fresh process so the capture DDS participant cannot be reused.
             subprocess.run([sys.executable, '-Bu', __file__, 'replay', job], check=True)
@@ -170,6 +177,8 @@ class Adapter:
         status = json.loads(path.read_text()) if path.exists() else dict(phase='starting')
         if self.proc and self.proc.poll() is None:
             return dict(status, job=self.job)
+        if status['phase'] == 'recorded':
+            return status
         if status['phase'] == 'ready':
             self.latest = json.loads(LATEST.read_text())
             if self.latest.get('job') == self.job:
@@ -195,9 +204,14 @@ class Adapter:
         else:
             self.snapshots.clear()
             self.sending = None
+        if state.get('job') and state['phase'] in ('recorded', 'ready', 'failed'):
+            folder = Path('recordings') / state['job']
+            with suppress(OSError):
+                if (folder/'metadata.yaml').is_file():
+                    state['rawBytes'] = sum(p.stat().st_size for p in folder.iterdir() if p.is_file())
         if force or self.last != state:
             self.last = state
-            self.send('AS2MAP ' + json.dumps(dict(state, nonce=self.nonce, limit=LIMIT), separators=(',', ':')))
+            self.send('AS2MAP ' + json.dumps(dict(state, nonce=self.nonce, limit=LIMIT, captureOptions=True), separators=(',', ':')))
 
     def command(self, cmd):
         if len(cmd) > 150:
@@ -213,13 +227,17 @@ class Adapter:
         if cmd in ('mapping/get_status', 'as2map/status'):
             self.report(True)
             return
-        if cmd == 'as2map/start/' + self.nonce and (not self.proc or self.proc.poll() is not None):
+        start = re.fullmatch(r'as2map/start/' + self.nonce + r'(?:/([0-9]+)/([01]))?', cmd)
+        if start and (not self.proc or self.proc.poll() is not None):
+            duration = int(start[1] or 0)
+            if duration > LIMIT:
+                return
             self.nonce = secrets.token_hex(8)
             self.block = None
             self.job = 'record-' + secrets.token_hex(6)
             save(self.marker, dict(job=self.job))
             with open('logs/' + self.job + '.out', 'xb') as log:
-                self.proc = subprocess.Popen([sys.executable, '-Bu', __file__, 'capture', self.job],
+                self.proc = subprocess.Popen([sys.executable, '-Bu', __file__, 'capture', self.job, str(duration), start[2] or '1'],
                                              stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
             self.started = time.monotonic()
             self.report(True)
@@ -300,5 +318,8 @@ def serve():
 if __name__ == '__main__':
     if len(sys.argv) == 1:
         serve()
+    elif (len(sys.argv) == 5 and sys.argv[1] == 'capture' and re.fullmatch('record-[a-f0-9]{12}', sys.argv[2])
+          and sys.argv[3].isdigit() and int(sys.argv[3]) <= LIMIT and sys.argv[4] in ('0', '1')):
+        worker(sys.argv[2], int(sys.argv[3]), sys.argv[4] == '1')
     elif len(sys.argv) == 3 and re.fullmatch('record-[a-f0-9]{12}', sys.argv[2]):
         {'capture': worker, 'replay': process}[sys.argv[1]](sys.argv[2])

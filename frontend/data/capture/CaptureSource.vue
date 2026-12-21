@@ -1,46 +1,32 @@
 <script setup>
-import {inject} from 'vue'
-const bench=inject('bench')
-defineProps({algorithm:String,wired:Boolean,locked:Boolean,compact:Boolean})
+defineProps({locked:Boolean,limit:Number})
 const build=defineModel('build',{type:Boolean,default:true})
-const seconds=defineModel('seconds',{type:Number,default:30})
+const duration=defineModel('duration',{type:Number,default:0})
 </script>
 
 <template>
-  <div class="sourceField">
-    <label for="captureSource">采集方式</label>
-    <select id="captureSource" :value="wired?'onboard':'collect'" :disabled="locked"
-            @change="bench.open(bench.links[$event.target.value])">
-      <option value="collect">无线采集</option>
-      <option value="onboard">机载录制 · 有线同步</option>
+  <div class="captureOptions">
+    <label for="captureDuration">采集时长</label>
+    <select id="captureDuration" v-model.number="duration" :disabled="locked">
+      <option :value="0">手动结束{{ limit?'（最长 '+limit+' 秒）':'' }}</option>
+      <option v-for="n in [15,30,60,120].filter(n=>!limit||n<=limit)" :key="n" :value="n">
+        {{ n<60?n+' 秒':n/60+' 分钟' }}
+      </option>
     </select>
-    <template v-if="wired">
-      <label for="mapSeconds">录制时长</label>
-      <select id="mapSeconds" v-model.number="seconds" :disabled="locked" title="到时自动结束采集并同步">
-        <option value="15">15 秒</option><option value="30">30 秒</option><option value="60">1 分钟</option><option value="120">2 分钟</option>
-      </select>
-      <label for="buildAfter">同步后建图</label>
-      <label for="buildAfter" class="buildOption" title="关闭后只保留原始录包">
-        <input id="buildAfter" aria-label="同步后建图" v-model="build" :disabled="locked" type="checkbox">
-        {{ build?'PCL ICP · 栅格与点云':'仅录制' }}
-      </label>
-    </template>
-    <template v-else-if="!compact&&algorithm"><span>建图</span><b>{{algorithm}}</b></template>
-    <template v-if="!compact"><span>保存原始数据</span><b>{{ wired?'机载与本机':'机载保留' }}</b></template>
+    <label for="buildAfter">采集后建图</label>
+    <input id="buildAfter" v-model="build" type="checkbox" role="switch" :disabled="locked">
   </div>
 </template>
 
 <style scoped>
-.sourceField{
-  display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:8px 12px;
-  margin:10px 0 8px;font-size:13px;color:var(--muted);line-height:20px
-}
-.sourceField :is(label,span){margin:0;white-space:nowrap}
-.sourceField b,.sourceField .buildOption{font-weight:500;color:var(--ink)}
-.sourceField select{min-width:0;width:100%;font-size:13px;height:32px}
-.sourceField label.buildOption[for=buildAfter]{display:flex;align-items:center;gap:6px;color:var(--ink)}
-@media(max-height:815px){
-  .sourceField{gap:6px 10px;margin:8px 0}
-  .sourceField select{height:30px}
-}
+.captureOptions{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:12px;
+  margin:12px 0;font-size:13px;color:var(--muted)}
+.captureOptions label{margin:0;white-space:nowrap}
+.captureOptions select{min-width:0;width:100%;height:32px;font-size:13px}
+#buildAfter{justify-self:end;margin:0;appearance:none;width:34px;height:20px;border:0;border-radius:12px;
+  padding:3px;background:var(--muted);cursor:pointer}
+#buildAfter:checked{background:var(--brand)}
+#buildAfter::before{content:'';display:block;width:14px;height:14px;background:white;border-radius:50%}
+#buildAfter:checked::before{transform:translateX(14px)}
+#buildAfter:disabled{cursor:default;opacity:.6}
 </style>

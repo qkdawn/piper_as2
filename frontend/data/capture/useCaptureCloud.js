@@ -12,7 +12,7 @@ export function useCaptureCloud(device,task,enabled,starting){
   const resultId=computed(()=>task.value.phase==='synced'&&task.value.id||'')
   const available=computed(()=>enabled.value&&device.connected)
   const preview=computed(()=>available.value&&!starting.value&&
-    ['idle','failed','offline','synced'].includes(task.value.phase)&&!(resultId.value&&wantsResult.value))
+    ['idle','recorded','failed','offline','synced'].includes(task.value.phase)&&!(resultId.value&&wantsResult.value))
   watch(()=>task.value.phase,(phase,previous)=>{
     if(phase==='starting'||phase==='recording')wantsResult.value=false
     if(phase==='synced'&&['closing','processing','ready','syncing','retry','recording'].includes(previous))

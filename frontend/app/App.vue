@@ -72,7 +72,7 @@ const bench = reactive({
   },
   switchTo(env) {
     if (env===bench.env || bench.blocked) return
-    if (page.value==='replay' || (page.value==='map' && mapMode(route.hash)!=='onboard')) {
+    if (page.value==='replay' || page.value==='map') {
       // Preserve the open file, selected version, and the user's data filter.
       return router.push({query:{...route.query,env:env==='sim'?'sim':undefined},hash:route.hash})
     }

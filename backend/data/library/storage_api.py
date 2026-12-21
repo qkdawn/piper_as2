@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -14,6 +15,8 @@ from communication.http.local_http import json_body
 from pydantic import BaseModel, ConfigDict, Field
 from runtime.config.runtime_config import ROOT
 from data.library.resource_store import roots
+from data.library.bags import transfer_receipt
+from mapping.capture.as2_slam import RECORD
 
 if str(ROOT) not in sys.path:
     sys.path.append(str(ROOT))
@@ -172,7 +175,7 @@ class Recording(BaseModel):
 
 
 @router.post("/recording/{action}")
-def recording(action: Literal["verify", "backup"], request: Request):
+def recording(action: Literal["verify", "backup", "sync", "lookup"], request: Request):
     try:
         body = json_body(request, Recording)
     except ValueError:
@@ -182,24 +185,55 @@ def recording(action: Literal["verify", "backup"], request: Request):
     try:
         key = body.key
         target = replicas().get(key)
-        if action == "backup" and target:
+        if action in ("lookup", "sync"):
+            if not RECORD.fullmatch(key):
+                raise HTTPException(400, "无效采集任务")
+            dataset = target.name if target and transfer_receipt(target)[0] == key else None
+            if action == "lookup":
+                return dict(dataset=dataset)
+            owner = request.app.state.server.session
+            peer, slam = owner.conn, owner.slam
+            state = slam.action("status") if slam else {}
+            if (not peer or not peer.is_connected or not slam or slam.conn is not peer
+                    or state.get("job") != key or (state.get("phase") == "failed" and not state.get("rawBytes"))
+                    or state.get("phase") not in ("recorded", "synced", "retry", "failed")):
+                raise HTTPException(409, "采集任务已变化，请刷新后重试")
+            if dataset:
+                return dict(dataset=dataset)
+            reader = getattr(owner, "orin_reader", None)
+            if reader and reader[0] is peer:
+                body.channel, body.identity = "wireless", reader[1].target.identity
+            else:
+                body.channel, body.identity = None, None
+        if action in ("backup", "sync") and target:
             raise HTTPException(409, "发现已有副本，请刷新后校验")
         if action == "verify" and not target:
             raise HTTPException(409, "未找到本机副本，请刷新列表")
         with transport(request, body.channel, identity=body.identity) as (remote, _):
-            if action == "backup":
+            if action == "sync" and (owner.conn is not peer or not peer.is_connected):
+                raise HTTPException(409, "AS2 连接已变化，请重试")
+            if action in ("backup", "sync"):
                 base = roots()[0]
                 if remote("bytes", key) > shutil.disk_usage(base).free:
                     raise HTTPException(409, "本机资源盘空间不足，请更换存储目录")
             hashes = remote("manifest", key)
-            if action == "backup":
+            if action in ("backup", "sync"):
                 # Standard ROS bags enter the existing resource catalog. Other formats retain every original file.
                 bag = "metadata.yaml" in hashes and any(n.endswith(".db3") for n in hashes) and all(
                     n == "metadata.yaml" or n.endswith(".db3") for n in hashes)
                 target = base / "recordings" / ("rosbag2_as2_" + key) if bag else base / "orin-backups" / key
-                storage.backup(key, target, hashes, fetch=remote)
+                receipt = bool(bag and RECORD.fullmatch(key) and all(
+                    name == "metadata.yaml" or re.fullmatch(key + r"_[0-9]+\.db3", name) for name in hashes))
+                if action == "sync" and not receipt:
+                    raise HTTPException(409, "原始录包分片与采集任务不匹配")
+                storage.backup(key, target, hashes, fetch=remote, receipt=receipt)
             else:
                 storage.verify(target, hashes)
+        if action == "sync":
+            if transfer_receipt(target)[0] != key:
+                raise HTTPException(409, "录包已下载，请在数据管理中核对元数据")
+            slam.recording_synced(key)
+            return dict(dataset=target.name)
         return dict(copy=str(target), files=len(hashes))
     except (OSError, ValueError, subprocess.SubprocessError, SystemExit) as exc:
         raise HTTPException(409, "未能完成传输或校验，请检查连接、可用空间及录包状态") from exc

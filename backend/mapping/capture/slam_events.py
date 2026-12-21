@@ -5,7 +5,7 @@ from time import monotonic
 from typing import Literal
 
 from communication.http.local_http import json_body
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from starlette.responses import JSONResponse
 from starlette.websockets import WebSocketDisconnect
 from websockets.asyncio.client import connect
@@ -14,6 +14,8 @@ from websockets.exceptions import WebSocketException
 
 class SlamCommand(BaseModel):
     action: Literal["start", "stop", "sync", "status"]
+    duration: int = Field(default=0, ge=0)
+    build: bool = True
 
 
 class Event(SlamCommand):
@@ -55,7 +57,7 @@ class Standalone:
                 return JSONResponse({"error": "请先停止实时预览"}, 409)
         self.pending = asyncio.get_running_loop().create_future()
         try:
-            await ws.send_json(dict(action=command.action, deadline=monotonic() + 2))
+            await ws.send_json(dict(**command.model_dump(), deadline=monotonic() + 2))
             return await asyncio.wait_for(self.pending, 3)
         except (WebSocketDisconnect, OSError, asyncio.TimeoutError):
             return JSONResponse({"error": "控制连接已断开"}, 503)
@@ -88,6 +90,7 @@ async def receive_events(server):
                     event = Event.model_validate_json(raw, strict=True)
                     try:
                         data = await asyncio.to_thread(session.map_action, event.action,
+                                                       duration=event.duration, build=event.build,
                                                        owner=owner, deadline=event.deadline)
                         reply = dict(status=200, data=data)
                     except (RuntimeError, ValueError) as exc:

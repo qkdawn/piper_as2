@@ -27,7 +27,7 @@ body.platform.mapping .workspace>.main{padding:0;max-width:none}
 #mapSide .mapSettings{padding:16px var(--pad) 0}
 #mapSide .mapSettings>.ws-heading{margin-bottom:12px}
 #mapSide .map-field{display:flex;align-items:center;gap:10px;margin-top:12px}
-#mapSide .mapSettings .map-field label,#mapSide .mapSettings .sourceField label{margin:0;white-space:nowrap}
+#mapSide .mapSettings .map-field label{margin:0;white-space:nowrap}
 #mapSide .map-field label,#mapSide .map-field span:first-child{width:78px;flex:none;font-size:13px;color:var(--muted)}
 #mapAlgorithm{color:var(--ink);font-size:13px}
 #mapSide details.mapDetails{padding:10px 0 0;margin-top:12px;border-top:1px solid var(--edge);font-size:13px}
@@ -40,32 +40,16 @@ body.platform.mapping .workspace>.main{padding:0;max-width:none}
 #mapProgress{display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px}
 #mapProgress b{display:inline-block;min-width:5em;font-weight:550;color:var(--ink);margin-left:3px}
 #mapProgress progress{width:clamp(75px,11vw,200px);accent-color:var(--brand)}
-#mapViewport>#captureStage{position:absolute;inset:0;z-index:1}
-#mapViewport:has(>#captureStage)>:not(#captureStage){visibility:hidden}
 #mapDesk.building #mapActions{position:static;margin-top:0;border:0;padding-top:12px}
-#mapDesk.building #mapActions:has(#mapRetry,#mapStart+a){grid-template-columns:repeat(2,minmax(0,1fr))}
-#mapDesk.wired .mapSettings{padding-bottom:4px}
 #mapSide .mapSettings>p{font-size:12px}
-#mapDesk.wired .mapSettings>.ws-heading{margin-bottom:8px}
-#mapDesk.wired .map-field{margin-top:8px}
 @media(max-height:815px){
   #mapSide .mapSettings{padding-top:12px}
-  #mapDesk.wired #mapActions{padding-block:6px 10px}
-  #mapDesk.wired details.mapDetails{margin-top:6px;padding-top:4px;border:0}
-  #mapDesk.wired .map-field{margin-top:8px}
-  #mapDesk.wired .map-field :is(input,select){height:30px}
 }
 #mapSide .mapSettings label{display:block;color:var(--muted);font-size:13px;margin:12px 0 6px}
 #mapSide .mapSettings > div > select{display:block;width:100%;font-size:13px;min-width:0;height:32px;border-radius:7px;text-overflow:ellipsis}
 #mapDesk input:not([type=checkbox]){cursor:text}
 #mapSide input[type=checkbox]{width:15px;height:15px;accent-color:var(--brand);margin:0}
 #mapDesk button,#mapDesk input,#mapDesk select{font-family:inherit}
-#mapSteps{display:flex;align-items:center;list-style:none;margin:0;gap:4px;padding:0;font-size:12px;color:var(--muted)}
-#mapSteps li{display:flex;align-items:center;white-space:nowrap}
-#mapSteps li+li{flex:1}
-#mapSteps li+li:before{content:'';width:16px;height:1px;background:var(--edge);margin:0 7px}
-#mapSteps [aria-current]{color:var(--brand);font-weight:600}
-#onboardInfo{line-height:1.6}
 .map-pair{font-size:12px;color:var(--muted);margin:9px 0 0;flex-wrap:wrap}
 .map-pair a{color:var(--brand);white-space:nowrap}
 #taskState{font-size:13px;color:var(--muted);font-weight:500}

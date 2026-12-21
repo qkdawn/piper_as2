@@ -9,7 +9,7 @@ from pathlib import Path
 import os
 import sys
 import tempfile
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from tests.fixtures.as2_fixture import LoopbackCase, webrtc_imports
 
@@ -111,6 +111,26 @@ class StorageAPI(LoopbackCase):
             (self.base/"storage.key").unlink()
             self.request("/api/storage/scan/orin", {}, expected=503)
             wired.assert_not_called()
+
+    def test_sync_only_completed_recording_and_reuse_local_copy(self):
+        peer, _ = self.wireless()
+        slam = self.app.session.slam = Mock(conn=peer)
+        shard = self.original / (self.key + "_0.db3")
+        (self.original / "part.db3").rename(shard)
+        route = "/api/storage/recording/"
+        selection = dict(key=self.key)
+        self.assertIsNone(self.request(route+"lookup", selection)["dataset"])
+        slam.action.return_value = dict(phase="recording", job=self.key)
+        self.request(route+"sync", selection, expected=409)
+        self.assertFalse(peer.sent)
+        slam.action.return_value = dict(phase="recorded", job=self.key)
+        copied = self.request(route+"sync", selection)
+        self.assertEqual(api.transfer_receipt(self.archive / copied["dataset"])[0], self.key)
+        self.assertTrue(shard.is_file())
+        peer.sent.clear()
+        self.assertEqual(self.request(route+"lookup", selection), copied)
+        self.assertEqual(self.request(route+"sync", selection), copied)
+        self.assertFalse(peer.sent)
 
     def test_wifi_inventory_loss_and_verified_copy(self):
         peer, service = self.wireless()

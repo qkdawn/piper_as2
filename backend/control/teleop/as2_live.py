@@ -904,7 +904,7 @@ class LiveSession(Session):
             reply = self.navigation.action(command, follow=follow)
             return dict(reply, bodyVelocity=self.control.body_velocity())
 
-    def map_action(self, action, *, owner=None, deadline=None):
+    def map_action(self, action, *, duration=0, build=True, owner=None, deadline=None):
         from mapping.capture.as2_slam import SlamSession
         with self.lock:
             if owner is not None and (owner is not self.conn or monotonic() > deadline):
@@ -913,7 +913,7 @@ class LiveSession(Session):
                 return dict(phase="offline", error="请先在工作台顶部连接 AS2")
             if not self.slam:
                 self.slam = SlamSession(self.conn, self.control.motion_busy, capture_grid=self.capture_grid)
-            return self.slam.action(action)
+            return self.slam.action(action, duration=duration, build=build)
 
     def attach(self, conn):
         super().attach(conn)

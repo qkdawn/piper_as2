@@ -199,7 +199,7 @@ class SlamSession:
                 return
             if (isinstance(state, dict) and isinstance(state.get("nonce"), str)
                     and re.fullmatch("[0-9a-f]{16}", state["nonce"])
-                    and state.get("phase") in ("idle", "starting", "recording", "processing", "ready", "failed")):
+                    and state.get("phase") in ("idle", "starting", "recording", "processing", "recorded", "ready", "failed")):
                 previous = self.last[1]
                 if self.capture_grid:
                     self.capture_grid.observe(state)
@@ -322,7 +322,14 @@ class SlamSession:
                 self.issue = str(exc)[:120]
             self.wake.wait(max(0, next_status - monotonic()))
 
-    def action(self, action):
+    def recording_synced(self, job):
+        grid = self.capture_grid
+        if grid and grid.job == job and grid.result and not grid.result.get("id"):
+            grid.result = None
+            grid.retry_at = 0
+            self.wake.set()
+
+    def action(self, action, *, duration=0, build=True):
         now = monotonic()
         stamp, state = self.last
         phase = state.get("phase")
@@ -330,7 +337,7 @@ class SlamSession:
             expected, until = pending
             if phase != expected or now >= until:
                 self.pending = None
-        data = {k:state[k] for k in ("phase","job","limit","seconds","frames","imu","size","points","error","algorithm","cleanup") if k in state}
+        data = {k:state[k] for k in ("phase","job","limit","duration","build","rawBytes","captureOptions","seconds","frames","imu","size","points","error","algorithm","cleanup") if k in state}
         transfer = self.transfer
         if transfer:
             data.update(phase="syncing", received=transfer.received, size=transfer.size)
@@ -353,9 +360,16 @@ class SlamSession:
         if action == "sync" and data["phase"] == "retry":
             self.failure = None
             return dict(phase="ready")
-        if ((action == "start" and data["phase"] in ("idle","failed","synced"))
+        if ((action == "start" and data["phase"] in ("idle","failed","recorded","synced"))
                 or (action == "stop" and data["phase"] == "recording")):
-            self.send(action + "/" + state["nonce"])
+            command = action + "/" + state["nonce"]
+            if action == "start" and (duration or not build):
+                if not state.get("captureOptions"):
+                    raise ValueError("请先更新 Orin 采集服务以使用定时录制或仅录制")
+                if duration > state["limit"]:
+                    raise ValueError("采集时长超过机载服务上限")
+                command += f"/{duration}/{int(build)}"
+            self.send(command)
             self.pending = phase, now+6
             return dict(phase="starting" if action == "start" else "closing")
         raise ValueError("当前状态不允许此操作")

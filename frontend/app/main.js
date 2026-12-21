@@ -45,6 +45,9 @@ async function start() {
           ? {name:'data',query:{replay:'latest',env:'sim'},hash:'#map/offline',replace:true}
           : {name:'navigation',hash:'#capture',replace:true}
       }
+      if (to.name === 'data' && /^#map\/(live|onboard)(\/|$)/.test(to.hash)) {
+        return {path:to.path,replace:true}
+      }
       if (to.name === 'navigation' && to.hash === '#map') {
         return {name:'data', query:{replay:'latest',env:'sim'}, hash:'#map', replace:true}
       }
