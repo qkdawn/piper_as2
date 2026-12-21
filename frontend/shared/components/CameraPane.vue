@@ -3,7 +3,7 @@ import {computed} from 'vue'
 import {useVideo} from '../../communication/useVideo'
 
 const props=defineProps({connected:Boolean})
-const {visible,state,label,status,paused,toggle}=useVideo(computed(()=>props.connected))
+const {visible,state,status}=useVideo(computed(()=>props.connected))
 </script>
 
 <template>
@@ -16,9 +16,6 @@ const {visible,state,label,status,paused,toggle}=useVideo(computed(()=>props.con
     <div class="viewHead">
       <span id="camera-status" class="viewLabel" role="status" :data-state="state">前置相机 · {{ status }}</span>
       <div class="viewTools">
-        <button id="camera-toggle" type="button" :title="label" :aria-pressed="!paused" @click="toggle">
-          {{ connected?'视频预览':'自动预览' }}<i aria-hidden="true"/>
-        </button>
         <slot/>
       </div>
     </div>
@@ -32,14 +29,4 @@ video{position:absolute;width:100%;height:100%;object-fit:contain}
 .cameraPane:has([data-state=stale]){outline:2px solid #d59224;outline-offset:-2px}
 #camera-status[data-state=stale]{color:#ffd59b;background:#482e17}
 #camera-status[data-state=online]::before{background:#42d89e}
-#camera-toggle i{width:24px;height:14px;border-radius:8px;background:#525f70;padding:2px}
-#camera-toggle i::before{content:"";display:block;width:10px;height:10px;background:white;border-radius:50%}
-#camera-toggle[aria-pressed=true] i{background:#4383f5}
-#camera-toggle[aria-pressed=true] i::before{transform:translateX(10px)}
-@container (max-width:290px){
-  .viewHead{display:grid;grid-template-columns:1fr auto;justify-items:start}
-  .viewTools{display:contents}
-  .viewTools :slotted(button){grid-area:1/2}
-  #camera-toggle{grid-area:2/1}
-}
 </style>
