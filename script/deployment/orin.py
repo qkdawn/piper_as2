@@ -75,7 +75,10 @@ def read_remote(transport, items, log_id, task, offset):
     p = subprocess.run([ssh.SSH[0], *opts, *ssh.SSH[1:], "bash -se"],
                        input=script.encode(), capture_output=True, timeout=50)
     if p.returncode:
-        raise RuntimeError(clean(p.stderr.decode(errors="replace"))[-400:] or f"SSH exit {p.returncode}")
+        message = clean(p.stderr.decode(errors="replace"))[-400:] or f"SSH exit {p.returncode}"
+        if not wireless and re.search(r"(?im)^ssh: connect to host .+ port \d+: ", message):
+            raise ssh.WiredUnavailable(message)
+        raise RuntimeError(message)
     lines = p.stdout.decode().splitlines()
     if not lines:
         raise ValueError("SSH 未返回快照")
@@ -136,7 +139,7 @@ def compare(row, hashes, remote, detail):
 
 
 def query(transport, view="status", module=None, *, inputs=None, task=None, offset=0):
-    if transport not in ("wired", "wireless") or view not in ("status", "diff", "logs", "task", "history"):
+    if transport not in ("auto", "wired", "wireless") or view not in ("status", "diff", "logs", "task", "history"):
         raise ValueError("无效连接或查询")
     if type(offset) is not int or offset < 0 or (offset and view != "history"):
         raise ValueError("Invalid history offset")
@@ -159,9 +162,18 @@ def query(transport, view="status", module=None, *, inputs=None, task=None, offs
             except (OSError, ValueError, TypeError, RuntimeError) as exc:
                 row["issues"]["清单"] = str(exc)
         items.append(dict(id=key, link=link, entry=entry, unit=unit, names=names))
+    auto = transport == "auto"
+    if auto:
+        transport = "wired"
+    args = (items, module if view == "logs" else None, task, offset if view == "history" else None)
     try:
-        result = read_remote(transport, items, module if view == "logs" else None,
-                             task, offset if view == "history" else None)
+        try:
+            result = read_remote(transport, *args)
+        except ssh.WiredUnavailable:
+            if not auto:
+                raise
+            transport = "wireless"
+            result = read_remote(transport, *args)
         result["reachable"] = True
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         result = dict(reachable=False, error=str(exc), modules={})

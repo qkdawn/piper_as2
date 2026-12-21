@@ -8,7 +8,7 @@ import {date,links,useOrin} from './orin'
 
 const device = useDevice()
 const orin = useOrin()
-const {report,error,busy,transport,history,view,selected} = storeToRefs(orin)
+const {report,error,busy,history,view,selected} = storeToRefs(orin)
 const {query} = orin
 const states = {active:'运行中',inactive:'未运行',failed:'失败',activating:'启动中',deactivating:'停止中',unknown:'未知'}
 const modules = computed(() => report.value?.modules || [])
@@ -26,14 +26,10 @@ const resources = computed(() => report.value?.resources)
     <section class="ws-card">
       <div class="row">
         <strong>Orin · {{busy?'查询中':report?.reachable?'SSH 可达':'未确认'}} {{report?.host}}</strong>
-        <div class="ws-switch" role="group" aria-label="开发连接">
-          <button v-for="(name,key) in links" :key="key" :disabled="busy"
-            :aria-pressed="transport===key" @click="query(key)">{{name}}</button>
-        </div>
-        <button v-if="transport" class="ws-action" :disabled="busy" @click="query(transport)">刷新</button>
-        <span role="status">{{busy?'正在查询…':report?.at?'快照 · '+date(report.at):error?'查询失败':'请选择开发连接进行只读查询'}}</span>
+        <button class="ws-action" :disabled="busy" @click="query()">{{report?'刷新':'查询状态'}}</button>
+        <span role="status">{{busy?'正在查询…':report?.at?links[report.transport]+' · '+date(report.at):error?'查询失败':''}}</span>
       </div>
-      <small>AS2 机身 · {{device.connected?'已连接 '+device.panel.identity:'未连接'}}　无线 SSH 使用项目 .env 的目标，独立于浏览器所选设备。</small>
+      <small>AS2 机身 · {{device.connected?'已连接 '+device.panel.identity:'未连接'}}</small>
       <p v-if="error||report?.error" role="alert">{{error||report.error}}</p>
       <details v-if="resources">
         <summary>机载资源</summary>
@@ -43,10 +39,10 @@ const resources = computed(() => report.value?.resources)
     <section v-if="report" class="ws-card">
       <div class="row">
         <h2>最近部署</h2>
-        <button class="ws-action" :disabled="busy||!report.reachable" @click="query(transport,'history')">部署历史</button>
+        <button class="ws-action" :disabled="busy||!report.reachable" @click="query('history')">部署历史</button>
       </div>
       <ReleaseRecord v-if="release?.action" :record="latestDetails?task:release" :labels="labels" :detailed="latestDetails">
-        <button v-if="release.token" class="ws-action" :disabled="busy||!report.reachable" @click="query(transport,'task',release.token)">查看详情</button>
+        <button v-if="release.token" class="ws-action" :disabled="busy||!report.reachable" @click="query('task',release.token)">查看详情</button>
       </ReleaseRecord>
       <small v-else>未获取到发布记录</small>
       <ReleaseRecord v-if="task&&!latestDetails&&!historical" class="entry" :record="task" :labels="labels" detailed/>
@@ -55,12 +51,12 @@ const resources = computed(() => report.value?.resources)
         <small v-if="!history.items.length">未获取到历史记录</small>
         <ReleaseRecord v-for="item in history.items" :key="item.token" class="entry" :labels="labels"
           :record="historical&&task.token===item.token?task:item" :detailed="historical&&task.token===item.token">
-          <button v-if="item.token!==release?.token" class="ws-action" :disabled="busy||!report.reachable" @click="query(transport,'task',item.token)">查看详情</button>
+          <button v-if="item.token!==release?.token" class="ws-action" :disabled="busy||!report.reachable" @click="query('task',item.token)">查看详情</button>
           <small v-else>最近部署</small>
         </ReleaseRecord>
         <div v-if="history.offset||history.more" class="row">
-          <button class="ws-action" :disabled="busy||!history.offset" @click="query(transport,'history','',Math.max(0,history.offset-20))">上一页</button>
-          <button class="ws-action" :disabled="busy||!history.more" @click="query(transport,'history','',history.offset+history.items.length)">下一页</button>
+          <button class="ws-action" :disabled="busy||!history.offset" @click="query('history','',Math.max(0,history.offset-20))">上一页</button>
+          <button class="ws-action" :disabled="busy||!history.more" @click="query('history','',history.offset+history.items.length)">下一页</button>
         </div>
       </details>
     </section>
@@ -81,8 +77,8 @@ const resources = computed(() => report.value?.resources)
               </template>
               <td v-else colspan="4">仅服务状态与日志</td>
               <td><div class="actions" role="group" :aria-label="m.label">
-                <button v-if="m.versioned" class="ws-action" :disabled="busy||!report.reachable" @click="query(transport,'diff',m.id)">差异</button>
-                <button class="ws-action" :disabled="busy||!report.reachable" @click="query(transport,'logs',m.id)">日志</button>
+                <button v-if="m.versioned" class="ws-action" :disabled="busy||!report.reachable" @click="query('diff',m.id)">差异</button>
+                <button class="ws-action" :disabled="busy||!report.reachable" @click="query('logs',m.id)">日志</button>
               </div></td>
             </tr>
             <tr v-if="m.error||m.profile||m.evidence||selected===m.id"><td colspan="7" class="detail">

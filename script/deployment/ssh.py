@@ -9,12 +9,16 @@ SSH = ['ssh.exe','-T','-o','StrictHostKeyChecking=yes','-o','BatchMode=yes',
        '-o','ForwardAgent=no','-o','ConnectTimeout=6','as2-edu']
 
 
+class WiredUnavailable(RuntimeError):
+    """No direct Ethernet path to the configured Orin."""
+
+
 def wired_bind(check_output=subprocess.check_output):
     address = check_output([
         shutil.which('pwsh.exe') or 'powershell.exe', '-NoProfile', '-File', str(ROOT/'script/communication/as2-ssh.ps1'), '-ResolveOnly'
     ], text=True, timeout=15).strip()
     if not address:
-        raise RuntimeError('No AS2 Ethernet address. Check the cable and IPv4 settings.')
+        raise WiredUnavailable('No AS2 Ethernet address. Check the cable and IPv4 settings.')
     return ['-o', 'BindAddress=' + str(IPv4Address(address))]
 
 

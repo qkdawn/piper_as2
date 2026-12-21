@@ -38,6 +38,17 @@ class OrinTests(unittest.TestCase):
                 self.assertIsNone(row["active_match"])
                 self.assertIsNone(row["local"])
 
+    def test_auto_only_switches_for_missing_ethernet(self):
+        with patch.object(orin, "read_remote", side_effect=[
+            orin.ssh.WiredUnavailable("no cable"), {"modules": {}},
+            RuntimeError("Host key verification failed"), {"modules": {}},
+        ]) as read:
+            self.assertEqual(orin.query("auto")["transport"], "wireless")
+            self.assertFalse(orin.query("auto")["reachable"])
+            self.assertEqual(orin.query("auto")["transport"], "wired")
+            self.assertEqual([call.args[0] for call in read.call_args_list],
+                             ["wired", "wireless", "wired", "wired"])
+
     def test_dashboard_rejects_custom_command_and_returns_unknown_offline(self):
         with webrtc_imports():
             from app.dashboard.dashboard import orin_status
