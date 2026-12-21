@@ -136,7 +136,7 @@ watch(selected,i=>list.value?.children[i]?.scrollIntoView({block:'nearest'}),{fl
       </li>
     </ol>
     <div v-else class="patrolEmpty">{{single?'在地图上点选目标':'在地图上点选站点'}}</div>
-    <div ref="menu" popover="auto" class="stopMenu" @toggle="$event.newState==='closed'&&(editing=-1)">
+    <div ref="menu" popover="auto" class="stopMenu ws-menu" @toggle="$event.newState==='closed'&&(editing=-1)">
       <button v-if="canSave" type="button" @click="act('save')">存入点位库</button>
       <button type="button" @click="act('orient')">地图调整朝向</button>
       <button v-if="current&&current.yaw!=null" type="button" @click="act('free')">恢复自由朝向</button>
@@ -152,7 +152,7 @@ watch(selected,i=>list.value?.children[i]?.scrollIntoView({block:'nearest'}),{fl
   display:grid;align-content:start;grid-template-columns:minmax(0,1fr);gap:2px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin
 }
 #patrolList li{position:relative;display:flex;align-items:center;min-width:0;height:var(--row);border-radius:9px;padding:0 4px}
-#patrolList button,.stopMenu button{display:flex;align-items:center;margin:0;gap:9px;color:var(--ink);border:none;border-radius:7px;background:transparent;font:inherit;cursor:pointer;padding:0}
+#patrolList button{display:flex;align-items:center;margin:0;gap:9px;color:var(--ink);border:none;border-radius:7px;background:transparent;font:inherit;cursor:pointer;padding:0}
 #patrolList .station{flex:1;min-width:0;height:100%;padding-left:3px;justify-content:flex-start;user-select:none}
 #patrolList.draggable .station{cursor:grab;touch-action:none}
 #patrolList .station b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:550;font-size:14px}
@@ -170,9 +170,6 @@ watch(selected,i=>list.value?.children[i]?.scrollIntoView({block:'nearest'}),{fl
 #patrolList.sorting li:not(.lifted){transition:transform .14s ease}
 #patrolList li.lifted{z-index:1;background:var(--panel,#fff);box-shadow:inset 0 0 0 1px var(--brand),0 6px 18px #173a672b}
 #patrolList .lifted .station{cursor:grabbing}
-.stopMenu{position:fixed;inset:auto;margin:0;padding:5px;border:1px solid var(--edge);border-radius:10px;box-shadow:0 8px 24px #132d5729;background:var(--panel,#fff);min-width:152px}
-.stopMenu button{width:100%;padding:8px 12px;height:auto;font-size:13px;justify-content:start}
-.stopMenu button:hover{background:var(--tint);color:var(--brand)}
-.stopMenu .remove{color:var(--danger,#bb3645)}
+.stopMenu{position:fixed;inset:auto;margin:0;min-width:152px}
 .patrolEmpty{position:absolute;inset:0;display:grid;place-items:center;text-align:center;color:var(--muted);font-size:13px}
 </style>

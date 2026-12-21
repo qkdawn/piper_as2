@@ -2,14 +2,12 @@ body.platform.replay .workspace>.main{max-width:none;padding:0}
 .replay #recordingPanel>:not(#playback){display:none}
 #resourceHeader,#resourceTypes,.libraryTools,.librarySearch,#bulk,#detailActions,#libraryFoot,#playTools,#selectBag,#pointOptions,.reviewTools,.dcActions{display:flex;align-items:center;gap:10px;min-width:0}
 #resourceHeader{flex:none}
-#resourceHeader button,#detailActions button,.dcActions button,#bulk button,#libraryFoot button,.dcMenu button{display:inline-flex;align-items:center;gap:7px;font-size:13px;white-space:nowrap}
-.platform .dcPrimary{background:var(--brand);border-color:var(--brand);color:white;font-weight:550;border-radius:7px;padding:5px 14px;min-height:32px}
-.platform .dcPrimary:not(:disabled):hover{background:#184cbf;color:white}
+#resourceHeader button,#detailActions button,.dcActions button,#bulk button,#libraryFoot button{display:inline-flex;align-items:center;gap:7px;font-size:13px;white-space:nowrap}
 .platform .dcPrimary.destructive{background:#bb332b;border-color:#bb332b}
 .platform .dcPrimary.destructive:not(:disabled):hover{background:#99251e}
 #resourceImport,#resourceExport,.librarySearch,#bulk b{margin-right:0}
 #resourceImport,#resourceExport{margin-left:auto}
-#libraryFoot button,.dcMenu button{border:0;background:transparent;padding:4px;color:var(--muted)}
+#libraryFoot button{border:0;background:transparent;padding:4px;color:var(--muted)}
 #libraryPanel{height:calc(100dvh - var(--bench-top,58px));min-height:400px;background:white;display:flex;flex-direction:column;color:var(--ink)}
 .libraryTools,#bulk,#libraryFoot,.reviewTools,#playTools{padding:0 var(--pad);border-bottom:1px solid var(--edge);flex:none}
 #resourceOrigins{margin-block:5px}
@@ -110,9 +108,7 @@ body.platform.replay .workspace>.main{max-width:none;padding:0}
 #libraryFoot button{font-size:12px}
 #resourceCount{margin-right:auto;white-space:nowrap}
 #libraryFoot button:hover{color:var(--brand)}
-.dcMenu{position:fixed;z-index:90;display:grid;border:1px solid var(--edge);background:white;border-radius:9px;padding:5px;box-shadow:0 10px 34px #07193222}
-.dcMenu button{padding:8px 14px;min-width:150px;color:var(--ink);border-radius:5px}
-.dcMenu button:hover{background:#f0f5ff}
+.dcMenu{position:fixed;z-index:90;display:grid;min-width:160px}
 .platform button.warn{color:#bc3025}
 #dcToast{position:fixed;left:50%;top:66px;transform:translateX(-50%);padding:11px 18px;background:#162e4b;color:white;z-index:300;border-radius:8px;font-size:14px}
 .dcModal{width:min(500px,94vw);font-size:14px;overflow-wrap:anywhere}
@@ -121,9 +117,9 @@ body.platform.replay .workspace>.main{max-width:none;padding:0}
 .dcModal .dcDuplicate input{margin:0}
 .dcModal .historySource{margin-bottom:0}
 .dcModal .error:not(:empty){margin-top:12px}
-.dcModal .dcActions{position:sticky;bottom:-18px;padding-block:12px 18px;margin:8px 0 -18px;background:white}
+.dcModal .dcActions{position:sticky;bottom:-18px;padding-block:12px 18px;margin:8px 0 -18px;background:var(--panel)}
 .dcModal .dcActions button{min-width:72px;justify-content:center}
-.dcModal input:not([type=checkbox]),.dcModal select{width:100%;margin:8px 0}
+.dcModal .ws-field{margin:8px 0}
 .dcActions{margin-top:20px;justify-content:flex-end;flex-wrap:wrap}
 .dcDrop{border:1px dashed #9ab4de;background:#f4f8ff;border-radius:8px;padding:28px 8px;text-align:center}
 .dcDrop button{margin:10px 4px 0}

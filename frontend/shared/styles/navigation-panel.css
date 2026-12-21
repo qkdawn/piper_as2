@@ -115,9 +115,8 @@
 
 .navigationPanel .navMore{anchor-name:--task-menu;background:none;border:0;color:var(--nav-muted);padding:5px 7px;letter-spacing:2px}
 .navigationPanel .navMenu{position:fixed;position-anchor:--task-menu;inset:auto;top:anchor(bottom);right:anchor(right);
-  margin:4px 0 0;padding:5px;min-width:148px;border:1px solid var(--nav-line);border-radius:10px;background:var(--panel,#fff);box-shadow:0 8px 28px #10204221}
-.navigationPanel .navMenu button{display:block;width:100%;font:inherit;text-align:left;border:0;border-radius:6px;background:none;padding:8px 12px;color:var(--nav-ink)}
-.navigationPanel .navMenu button:hover,.navigationPanel .navMore:hover{background:var(--tint)}
+  margin:4px 0 0;min-width:148px}
+.navigationPanel .navMore:hover{background:var(--tint)}
 .navigationPanel #patrolClear{color:var(--danger,#bd3232)}
 .navigationPanel :is(.pointChooser,.taskModes) svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linejoin:round}
 .navigationPanel .routeTitle,.navigationPanel .pointChooser,.navigationPanel .navCycles,.navigationPanel .navCycles>div{display:flex;align-items:center;gap:8px}

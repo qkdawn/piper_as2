@@ -175,8 +175,8 @@ async function submit(operation){
       <div role="status">{{ progress||(groups.size?'已选择 '+groups.size+' 组资源':'拖入录包、地图、点云或仿真记录') }}</div>
       <input type="file" hidden multiple ref="files" @change="add(files.files);files.value=''">
       <input type="file" hidden multiple webkitdirectory ref="folders" @change="add(folders.files);folders.value=''">
-      <button :disabled="busy" @click="files.click()">选择文件</button>
-      <button :disabled="busy" @click="folders.click()">选择文件夹</button>
+      <button class="ws-action" :disabled="busy" @click="files.click()">选择文件</button>
+      <button class="ws-action" :disabled="busy" @click="folders.click()">选择文件夹</button>
     </div>
     <div v-for="[key,list] in groups" :key="key" class="dcLine">
       <span>{{ key }} · {{ list.length }} 个文件</span><small>{{ total(list) }}</small>
@@ -185,31 +185,31 @@ async function submit(operation){
     <label class="dcDuplicate"><input type="checkbox" v-model="keep" :disabled="busy"> 同名时保留两份</label>
   </template>
   <template v-else-if="op==='configure'">
-    <b>新资源存储目录</b><input ref="input" aria-label="存储目录" v-model="value">
+    <b>新资源存储目录</b><input class="ws-field" ref="input" aria-label="存储目录" v-model="value">
     <dl><dt>资源总量</dt><dd>{{ bytes(storage.used) }}</dd><dt>当前磁盘可用</dt><dd>{{ bytes(storage.free) }}</dd>
       <dt>索引缓存</dt><dd>{{ bytes(storage.cache) }}</dd></dl>
-    <button :disabled="busy" @click="submit('clear')">清理索引和导出缓存</button>
+    <button class="ws-action" :disabled="busy" @click="submit('clear')">清理索引和导出缓存</button>
   </template>
   <template v-else-if="op==='classify'">
     <p>{{ name }}</p>
     <label v-if="rows.some(r=>!r.sceneLocked)">归属场景
-      <select v-model="sceneId" aria-label="归属场景">
+      <select class="ws-field" v-model="sceneId" aria-label="归属场景">
         <option value="">保持原样</option>
         <option v-for="s in scenes" :value="s.id" :key="s.id">{{ s.name }}</option>
         <option value="@new">新建场地…</option><option value="@none">移除手动归属</option>
       </select>
     </label>
-    <input v-if="sceneId==='@new'" v-model="site" maxlength="80" placeholder="输入场地名称" aria-label="场地名称"/>
+    <input class="ws-field" v-if="sceneId==='@new'" v-model="site" maxlength="80" placeholder="输入场地名称" aria-label="场地名称"/>
     <label v-if="rows.some(r=>!r.originLocked)">数据来源
-      <select v-model="origin" aria-label="标明数据来源">
+      <select class="ws-field" v-model="origin" aria-label="标明数据来源">
         <option value="">保持原样</option><option value="real">真机</option><option value="sim">仿真</option><option value="unknown">移除手动标注</option>
       </select>
     </label>
     <p class="historySource">仅修改标注，原件和地图版本保持不变。</p>
   </template>
-  <input v-else-if="op==='rename'" ref="input" v-model="value" maxlength="100" aria-label="显示名称" @keydown.enter="!$event.isComposing&&submit(op)">
+  <input class="ws-field" v-else-if="op==='rename'" ref="input" v-model="value" maxlength="100" aria-label="显示名称" @keydown.enter="!$event.isComposing&&submit(op)">
   <template v-else-if="op==='export'">
-    <b>{{ name }}</b><select v-model="value" aria-label="导出格式"><option value="raw">{{ rows.every(r=>['activity','patrol'].includes(group(r)))?'记录与引用 · JSON':rows.some(r=>['activity','patrol'].includes(group(r)))?'原始文件与记录 · ZIP 和 JSON':'完整原始数据 · ZIP' }}</option>
+    <b>{{ name }}</b><select class="ws-field" v-model="value" aria-label="导出格式"><option value="raw">{{ rows.every(r=>['activity','patrol'].includes(group(r)))?'记录与引用 · JSON':rows.some(r=>['activity','patrol'].includes(group(r)))?'原始文件与记录 · ZIP 和 JSON':'完整原始数据 · ZIP' }}</option>
       <option v-for="(title,key) in formats" :value="key" :key="key">{{ title }}</option></select>
   </template>
   <template v-else>
@@ -221,7 +221,7 @@ async function submit(operation){
     </div>
   </template>
   <div class="error" role="alert">{{ error }}</div>
-  <div class="dcActions"><button :disabled="busy" @click="dialog.close()">取消</button>
+  <div class="dcActions"><button class="ws-action" :disabled="busy" @click="dialog.close()">取消</button>
     <button class="dcPrimary" :class="{destructive:op==='purge'}" :disabled="!canSubmit" @click="submit(op)">{{ busy?'处理中…':accept }}</button></div>
 </dialog>
 </template>

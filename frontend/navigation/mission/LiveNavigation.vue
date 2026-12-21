@@ -224,14 +224,9 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearTimeout(timer)})
  border:1px solid #d4deeb;border-radius:7px;padding:0 10px;height:32px;font:inherit;background:white;color:#243854;font-size:13px
 }
 .inspectDialog{padding:0;border:0;border-radius:12px;background:var(--panel,#fff);color:inherit;width:min(460px,90vw)}
-.inspectDialog::backdrop{background:#12264347}
 .inspectDialog>div{padding:22px}
 .closeInspection{float:right;border:0;background:none;font-size:18px;color:var(--muted)}
 .return{justify-content:space-between;cursor:pointer}
-.return input{appearance:none;margin:0;width:34px;height:20px;padding:3px;background:#c7d2e1;border:0;border-radius:12px;cursor:pointer}
-.return input:checked{background:var(--brand)}
-.return input:before{content:"";display:block;background:white;border-radius:50%;width:14px;height:14px;transition:transform .16s}
-.return input:checked:before{transform:translateX(14px)}
 #plannerLayout:empty{display:none}
 @container (max-width:500px){
  .map-bar{gap:6px;padding:8px}

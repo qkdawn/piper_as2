@@ -1,0 +1,122 @@
+:where(button,input,textarea,select,output,progress){
+  font-family:inherit;font-variant-numeric:inherit;accent-color:var(--brand);
+}
+:where(button,select,summary,input[type=checkbox],input[type=radio]):not(:disabled){cursor:pointer}
+:where(input,textarea)::placeholder{color:#64748b;opacity:1}
+:where(button,a,input,textarea,select,summary):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+:is(button,a):is(.ws-action,.dcPrimary){
+  display:inline-flex;justify-content:center;align-items:center;gap:6px;min-height:var(--control-height);
+  background:var(--panel);color:var(--ink);border:1px solid var(--control-edge);padding:5px 12px;
+  font:500 13px/1.4 var(--ui-font);border-radius:var(--control-radius);white-space:nowrap;
+}
+:is(button,a).ws-action:where(:not(.primary,.brake)):not(:disabled):hover{color:var(--ink);background:var(--control-hover);border-color:var(--muted)}
+:is(button,a):is(.ws-action.primary,.dcPrimary){background:var(--brand);color:white;border-color:transparent}
+:is(button,a):is(.ws-action.primary,.dcPrimary):where(:not(.destructive)):not(:disabled):hover{color:white;background:#194aa8;border-color:transparent}
+button:is(.ws-action,.dcPrimary):disabled{background:var(--surface);color:var(--muted);border-color:var(--edge);cursor:default;opacity:1}
+:is(input,select).ws-field{
+  min-width:0;width:100%;box-sizing:border-box;padding:6px 10px;font:14px/1.5 var(--ui-font);
+  border:1px solid var(--control-edge);background:var(--panel);color:var(--ink);border-radius:var(--control-radius);
+}
+.ws-field:not(:disabled):hover{border-color:var(--muted)}
+.ws-field:disabled{background:var(--surface);color:var(--muted);opacity:1}
+
+/* Keep icon buttons, segmented controls and specialized controls free to
+   override these defaults without specificity escalation. */
+:where(.platform button){
+  font:500 13px/1.4 var(--ui-font);background:var(--panel);color:var(--ink);
+  border:1px solid var(--control-edge);border-radius:var(--control-radius)
+}
+:where(.platform button:enabled:hover){background:var(--control-hover)}
+.platform :where(button,select,input,textarea):disabled{cursor:default}
+:where(.platform) :where(select,input:not([type]),input:is([type=text],[type=search],[type=number],[type=password]),textarea){
+  box-sizing:border-box;min-width:0;min-height:var(--control-height);padding:4px 9px;
+  font:13px/1.4 var(--ui-font);color:var(--ink);background:var(--panel);
+  border:1px solid var(--control-edge);border-radius:var(--control-radius)
+}
+.platform :where(input,textarea)::placeholder{color:var(--muted)}
+.platform :where(input[type=checkbox],input[type=radio],input[type=range],progress){accent-color:var(--brand)}
+.platform :where(input[type=checkbox],input[type=radio]){width:15px;height:15px;vertical-align:middle}
+.platform :where(input[type=checkbox],input[type=radio],input[type=range]):disabled{opacity:.55}
+.platform :is(select,input:not([type]),input:is([type=text],[type=number],[type=search],[type=password]),textarea):focus-visible{
+  outline:3px solid var(--control-focus);outline-offset:0;border-color:var(--accent)
+}
+.platform :where(dialog){
+  background:var(--panel);color:var(--ink);border:1px solid var(--edge);border-radius:14px;
+  box-shadow:0 20px 68px #10244030;overscroll-behavior:contain;max-width:94vw;max-height:88dvh
+}
+.platform dialog::backdrop{background:#101d324d;backdrop-filter:blur(4px)}
+
+/* Positioning belongs to the trigger. Menus and pickers share the surface
+   and option states even when a native popover enters the top layer. */
+.platform :is(.ws-menu,.dcMenu,.rateMenu){
+  box-sizing:border-box;padding:4px;border:1px solid var(--edge);border-radius:var(--menu-radius);
+  box-shadow:var(--popup-shadow);background:var(--panel);color:var(--ink);
+  font:400 13px/1.45 var(--ui-font);text-shadow:none;overflow:auto;overscroll-behavior:contain;
+  max-width:calc(100vw - 16px);max-height:calc(100dvh - 16px);scrollbar-width:thin
+}
+:where(.platform) :is(.ws-menu,.dcMenu) :is(button,label){
+  box-sizing:border-box;display:flex;align-items:center;gap:10px;width:100%;
+  min-height:var(--menu-row-height);padding:7px 10px;border:0;border-radius:7px;background:none;
+  text-align:start;font:inherit;color:inherit;cursor:pointer
+}
+.platform :is(.ws-menu,.dcMenu) :is(button:enabled,label:not(:has(:disabled))):hover{background:var(--control-hover)}
+.platform :is(.ws-menu,.dcMenu) button:focus-visible{outline-offset:-2px}
+.platform :is(.ws-menu,.dcMenu) button:disabled{cursor:default}
+.platform :is(.ws-menu,.dcMenu) button:is([aria-pressed=true],[aria-current=true]){background:var(--tint);color:var(--accent)}
+.platform :is(.ws-menu,.dcMenu) input[type=checkbox]{margin:0;flex:none}
+.platform :is(.ws-menu,.dcMenu) :is(.remove,.warn){color:var(--danger)}
+
+/* The native select keeps its form value, typeahead and keyboard navigation.
+   List boxes and browsers without customizable pickers retain native controls. */
+.platform select{text-overflow:ellipsis}
+@supports (appearance:base-select) and selector(select::picker(select)){
+  .platform select:not([multiple],[size]),
+  .platform select:not([multiple],[size])::picker(select){appearance:base-select}
+  .platform select:not([multiple],[size]){
+    align-items:center;gap:6px;white-space:nowrap;overflow:hidden
+  }
+  .platform select::picker-icon{
+    content:"";flex:none;width:12px;height:12px;background:currentColor;opacity:.78;
+    clip-path:polygon(8% 33%,18% 23%,50% 55%,82% 23%,92% 33%,50% 75%)
+  }
+  .platform select:open::picker-icon{transform:rotate(180deg)}
+  .platform select:enabled:open{border-color:var(--accent)}
+  .platform select::picker(select){
+    box-sizing:border-box;margin-block:5px;padding:4px;overflow:auto;
+    min-inline-size:min(94vw,max(anchor-size(width),var(--picker-min,148px)));
+    max-inline-size:min(94vw,max(anchor-size(width),420px));max-block-size:min(48dvh,360px);
+    border:1px solid var(--edge);border-radius:var(--menu-radius);box-shadow:var(--popup-shadow);
+    background:var(--panel);color:var(--ink);text-align:start;font:400 13px/1.45 var(--ui-font);
+    overscroll-behavior:contain;scrollbar-width:thin;scroll-padding:4px
+  }
+  .platform select:where(:not([multiple],[size])) option{
+    display:flex;align-items:center;gap:10px;min-height:var(--menu-row-height);padding:7px 10px;
+    border-radius:7px;white-space:normal;overflow-wrap:anywhere;cursor:pointer;
+    color:var(--ink);background:transparent;text-align:start;font:inherit
+  }
+  .platform select option::checkmark{order:1;margin-inline-start:auto;color:var(--accent);font-weight:650}
+  .platform select:where(:not([multiple],[size])) option:enabled:hover{background:var(--control-hover)}
+  .platform select:where(:not([multiple],[size])) option:enabled:checked{background:var(--tint);color:var(--accent);font-weight:600}
+  .platform select:where(:not([multiple],[size])) option:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+  .platform select:where(:not([multiple],[size])) option:disabled{color:var(--muted);opacity:.62;cursor:default}
+}
+
+/* Both forms expose role=switch. Buttons use a decorative track. */
+.platform :is(input[role=switch],button[role=switch]>i){
+  appearance:none;box-sizing:border-box;display:inline-block;vertical-align:middle;flex:none;
+  margin:0;width:34px;height:20px;min-height:0;padding:3px;border:none;border-radius:12px;background:#8192a8
+}
+.platform :is(input[role=switch],button[role=switch]>i)::before{
+  content:"";display:block;width:14px;height:14px;border-radius:50%;background:white
+}
+.platform :is(input[role=switch]:checked,button[role=switch][aria-checked=true]>i){background:var(--brand)}
+.platform :is(input[role=switch]:checked,button[role=switch][aria-checked=true]>i)::before{transform:translateX(14px)}
+@media(prefers-reduced-motion:no-preference){
+  .platform :is(input[role=switch],button[role=switch]>i)::before{transition:transform .15s}
+}
+@media(forced-colors:active){
+  .platform input[role=switch]{appearance:auto}
+  .platform input[role=switch]::before{display:none}
+  .platform button[role=switch]>i{outline:1px solid ButtonText}
+  .platform button[role=switch]>i::before{background:ButtonText}
+}

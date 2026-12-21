@@ -73,10 +73,6 @@ watch(()=>props.current,async id=>{
 button{padding:0;border:0;background:none;color:inherit;min-height:32px}
 button:hover:enabled{color:var(--link)}
 select{padding:4px 10px;max-width:140px}
-i{display:block;width:30px;height:17px;border-radius:10px;background:var(--muted);padding:2px}
-i::before{content:"";display:block;width:13px;height:13px;border-radius:50%;background:white}
-[aria-checked=true] i{background:var(--brand)}
-[aria-checked=true] i::before{transform:translateX(13px)}
 .versions{overflow:auto}
 table{border-collapse:collapse;width:100%;min-width:440px;text-align:left;table-layout:fixed;font-size:13px}
 th,td{background:none;border:0;border-bottom:1px solid var(--edge);padding:6px 8px;height:47px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;color:inherit}

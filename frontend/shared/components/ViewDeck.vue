@@ -168,7 +168,7 @@ function step(e,axis){
       @pointerdown="start($event,axis)" @pointermove="move" @pointerup="end" @pointercancel="end"
       @dblclick="resize(axis,state.layout==='main'&&axis==='x'?60:50)" @keydown="step($event,axis)"/>
     <Teleport to="body">
-      <div v-if="menu" ref="popup" class="deckPopup" role="group" :aria-label="menu==='layout'?'视图设置':'切换视图'">
+      <div v-if="menu" ref="popup" class="deckPopup ws-menu" role="group" :aria-label="menu==='layout'?'视图设置':'切换视图'">
         <template v-if="menu==='layout'">
           <strong>布局</strong>
           <div class="presets">
@@ -219,13 +219,9 @@ button[aria-expanded=true]>.chevron{transform:rotate(180deg);color:currentColor}
 .pipSize,.pipMove{position:absolute;z-index:4;touch-action:none}
 .pipSize{inset:0 auto auto 0;width:18px;height:18px;cursor:nwse-resize;background:linear-gradient(135deg,#a6cfff 45%,transparent 46%)}
 .pipMove{left:25%;bottom:0;width:50%;height:20px;display:grid;place-items:center;cursor:move}
-.deckPopup{position:fixed;z-index:11000;min-width:176px;max-width:calc(100vw - 16px);max-height:calc(100dvh - 16px);overflow:auto;box-sizing:border-box;padding:7px;border:1px solid var(--edge);border-radius:12px;background:var(--panel,#fff);box-shadow:0 10px 32px #0c264626;color:var(--ink);font:14px/1.4 var(--ui-font,sans-serif)}
+.deckPopup{position:fixed;z-index:11000;min-width:176px}
 .deckPopup strong{display:block;margin:6px 8px;color:var(--muted);font-size:12px}
-.deckPopup :is(button,label){box-sizing:border-box;display:flex;align-items:center;gap:10px;width:100%;cursor:pointer;padding:8px 10px;background:none;border:0;border-radius:7px;color:inherit;font:inherit;text-align:left}
-.deckPopup :is(button,label):hover{background:var(--surface)}
-.deckPopup button[aria-pressed=true]{color:var(--accent,var(--brand));background:var(--tint)}
 .deckPopup small{margin-left:auto;font-size:12px;color:var(--muted)}
-.deckPopup input{accent-color:#2166dd;width:15px;height:15px;margin:0}
 .presets{display:grid;grid-template-columns:repeat(3,74px);gap:4px;margin-bottom:12px}
 .presets:has(>button:nth-child(4):last-child){grid-template-columns:repeat(4,60px)}
 .presets button{flex-direction:column;font-size:12px;gap:3px;padding:6px;border:1px solid var(--edge)}

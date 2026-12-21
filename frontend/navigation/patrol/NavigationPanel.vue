@@ -210,7 +210,7 @@ const manage=()=>bench.open(bench.links.replay.replace('#library','#patrol/'+(pr
       <slot name="status"/>
       <template v-if="!executing&&!manual&&!review&&!unavailable">
         <button class="navMore" aria-label="更多任务操作" aria-haspopup="true" @click="more.togglePopover()">•••</button>
-        <div ref="more" popover="auto" class="navMenu" @click="more.hidePopover()">
+        <div ref="more" popover="auto" class="navMenu ws-menu" @click="more.hidePopover()">
           <button v-if="key" @click="manage">管理巡检</button>
           <button v-if="key&&patrol&&existing" :disabled="locked||!valid" @click="edit('route')">另存路线</button>
           <slot name="tools"/>
@@ -235,7 +235,7 @@ const manage=()=>bench.open(bench.links.replay.replace('#library','#patrol/'+(pr
           <span>{{props.points.length}} 站</span>
           <svg v-if="routes.length" viewBox="0 0 20 20"><path d="m5 8 5 5 5-5"/></svg>
         </button>
-        <div :id="routeMenuId" ref="routeMenu" class="navMenu routeMenu" popover="auto" role="group" aria-label="巡检路线"
+        <div :id="routeMenuId" ref="routeMenu" class="navMenu routeMenu ws-menu" popover="auto" role="group" aria-label="巡检路线"
              @toggle="$event.newState==='open'&&routeMenu.querySelector('[aria-current=true]')?.focus()"
              @keydown.down.prevent="focusRoute" @keydown.up.prevent="focusRoute"
              @keydown.home.prevent="focusRoute" @keydown.end.prevent="focusRoute">

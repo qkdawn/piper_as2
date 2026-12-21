@@ -50,10 +50,10 @@ async function storage(op) {
   <fieldset>
     <legend>工作区</legend>
     <label class="preference-row">默认折叠导航栏
-      <input type="checkbox" :checked="fold" @change="emit('save','fold',$event.target.checked)">
+      <input type="checkbox" role="switch" :checked="fold" @change="emit('save','fold',$event.target.checked)">
     </label>
     <label class="preference-row">隐藏最近工作
-      <input type="checkbox" :checked="layout.hideRecent" @change="emit('save','hideRecent',$event.target.checked)">
+      <input type="checkbox" role="switch" :checked="layout.hideRecent" @change="emit('save','hideRecent',$event.target.checked)">
     </label>
   </fieldset>
   <fieldset :disabled="!!pending">
@@ -95,10 +95,6 @@ legend{display:flex;align-items:center;gap:8px;float:left;width:100%;padding:0;m
 .dark i:first-child{background:#101720}
 .dark i:first-child:before{background:#1b3354}
 .dark i:nth-child(2){background:linear-gradient(#182333 48%,transparent 48% 53%,#28384d 53%)}
-.preference-row input{appearance:none;cursor:pointer;width:36px;height:21px;min-height:0;margin:0;padding:3px;border:none;border-radius:14px;background:#8290a4}
-.preference-row input:checked{background:#387bf0}
-.preference-row input:before{content:'';display:block;width:15px;height:15px;border-radius:50%;background:white}
-.preference-row input:checked:before{transform:translateX(15px)}
 .storage-setting{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:stretch;gap:6px 8px;clear:both;padding:8px 0;margin:0}
 .storage-setting label{grid-column:1/-1;font-size:13px;color:var(--muted);font-weight:500}
 .storage-setting input{cursor:text}
