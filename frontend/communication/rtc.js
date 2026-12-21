@@ -1,5 +1,6 @@
 import {computed, onScopeDispose, shallowRef, triggerRef} from 'vue'
 import {defineStore} from 'pinia'
+import {tabVideo} from './tabVideo'
 
 // ICE and the media tracks belong to the tab. The control lease belongs to Drive.
 export const useRtc = defineStore('rtc', () => session('/rtc'))
@@ -7,6 +8,7 @@ export const useDiagnosticRtc = defineStore('diagnosticRtc', () => session('/dia
 
 function session(endpoint) {
   const current = shallowRef(null)
+  const videoStream = shallowRef(null)
   function connect(options = {}, onDevices) {
     if (current.value) return Promise.reject(Error('请先断开当前连接'))
     return new Promise((resolve, reject) => {
@@ -55,7 +57,10 @@ function session(endpoint) {
       current.value = {close, play, stopAudio, stream, listeners, sdk, send, get ready() { return ready }}
       function close(reason) {
         if (current.value?.close !== close) return
+        const video = current.value.video
         current.value = null
+        video?.close()
+        videoStream.value = null
         clearTimeout(timer)
         clearInterval(heartbeat)
         stopAudio()
@@ -166,6 +171,9 @@ function session(endpoint) {
           if (m.connected) {
             if (ready) return
             current.value.tab = m.tab
+            current.value.video = tabVideo(m.group, stream, enabled => {
+              if (channel.readyState === 'open') send({type:'vid',topic:'',data:enabled?'on':'off'})
+            }, value => {videoStream.value = value})
             ready = true
             triggerRef(current)
             last = performance.now()
@@ -227,7 +235,8 @@ function session(endpoint) {
     stopAudio: () => current.value?.stopAudio(),
     connected: computed(() => Boolean(current.value?.ready)),
     stream: computed(() => current.value?.stream || null),
-    video: enabled => current.value?.send({type:'vid', topic:'', data:enabled ? 'on' : 'off'}),
+    videoStream,
+    video: enabled => current.value?.video?.watch(enabled),
     subscribe(topic, callback) {
       const {listeners, sdk, send} = current.value
       if (!listeners.has(topic)) {

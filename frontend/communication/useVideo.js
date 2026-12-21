@@ -13,18 +13,21 @@ export function useVideo(connected) {
     ({online:'实时', offline:'等待画面', stale:'画面停滞'})[state.value] || '连接中')
   useEventListener(window, 'pagehide', () => { leaving.value = true })
   useEventListener(window, 'pageshow', () => { leaving.value = false })
+  const active = computed(() => connected.value && rtc.connected && !leaving.value && visibility.value !== 'hidden')
+  watchEffect(cleanup => {
+    if (!active.value) return
+    rtc.video(true)
+    cleanup(() => rtc.video(false))
+  })
   watchEffect(cleanup => {
     const frame = video.value
     if (!frame) return
-    const active = connected.value && !leaving.value && visibility.value !== 'hidden'
-    if (!active || !rtc.stream) {
-      visible.value = false
-      state.value = ''
-      return
-    }
+    // A promoted tab switches streams without disconnecting from the robot.
+    visible.value = false
+    state.value = active.value ? 'offline' : ''
+    if (!active.value || !rtc.videoStream) return
     let timer, callback
-    const stream = frame.srcObject = rtc.stream
-    rtc.video(true)
+    const stream = frame.srcObject = rtc.videoStream
     function received() {
       if (frame.srcObject !== stream) return
       visible.value = true
@@ -44,7 +47,6 @@ export function useVideo(connected) {
       clearTimeout(timer)
       if (callback != null) frame.cancelVideoFrameCallback(callback)
       frame.onloadeddata = frame.ontimeupdate = frame.srcObject = null
-      if (rtc.stream === stream) rtc.video(false)
     })
   })
   return {visible, state, status}
