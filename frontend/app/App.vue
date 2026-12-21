@@ -14,18 +14,7 @@ import Preferences from '../shared/components/Preferences.vue'
 import DialogHeading from '../shared/components/DialogHeading.vue'
 import {mapMode, pageTitles, SvgIcon} from './workspace.js'
 import Rail from '../shared/components/Rail.vue'
-import base from '../shared/styles/sensors.css?url'
-import nav from '../shared/styles/navigation.css?url'
-import physics from '../shared/styles/physics.css?url'
-import dark from '../shared/styles/dark.css?url'
-import drive from '../shared/styles/drive.css?url'
-import platform from '../shared/styles/platform.css?url'
-import workspace from '../shared/styles/workspace.css?url'
-import mapping from '../shared/styles/mapping.css?url'
-import center from '../shared/styles/data-center.css?url'
-import diagnostics from '../shared/styles/webrtc.css?url'
-import sidebar from '../shared/styles/sidebar.css?url'
-import as2 from '../shared/styles/as2.css?url'
+import {applyStyles} from './workspaceStyles.js'
 
 const LiveNavigation = defineAsyncComponent(() => import('../navigation/mission/LiveNavigation.vue'))
 const Physics = defineAsyncComponent(() => import('../simulation/session/Physics.vue'))
@@ -86,12 +75,7 @@ provide('bench',bench)
 const modes = {collect:'实时采集',offline:'离线建图'}
 const mode = computed(()=>page.value==='map'&&mapMode(route.hash)==='offline'?'offline':'collect')
 const theme=useTheme()
-const styles = computed(() => [
-  ...({diagnostics:[sidebar,as2,diagnostics],navigation:[nav],physics:[base,physics],driving:[drive]}[surface.value]||[base]),
-  platform, workspace,
-  ...(route.name === 'data' ? [mapping, center] : []),
-  ...(theme.value==='dark' ? [dark] : []),
-])
+watchEffect(()=>applyStyles(route.name,page.value,theme.value))
 
 const compact = useMediaQuery('(max-width:820px)')
 const preference = key => document.cookie.split('; ').includes('as2_'+key+'=1')
@@ -184,9 +168,6 @@ useEventListener(document, 'click', event => {
 </script>
 
 <template>
-  <Teleport to="head">
-    <link v-for="url in styles" :key="url" rel="stylesheet" :href="url">
-  </Teleport>
   <Rail :active="active" :standalone="standalone"/>
   <div class="workspace" :data-env="bench.env" :style="{'--bench-top':(barHeight||58)+'px'}">
     <header v-if="page!=='driving'" ref="top" class="platform-head">

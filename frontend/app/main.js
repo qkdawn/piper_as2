@@ -1,5 +1,6 @@
 import '../shared/styles/foundation.css'
 import {createApp} from 'vue'
+import {workspaceRoute} from './workspaceRoutes.js'
 import {createPinia} from 'pinia'
 import {createRouter, createWebHistory} from 'vue-router'
 
@@ -52,11 +53,17 @@ async function start() {
         return {name:'data', query:{replay:'latest',env:'sim'}, hash:'#map', replace:true}
       }
     })
-    // Resolve the patrol view before replacing the previous workspace content.
+    const {prepareStyles}=await import('./workspaceStyles.js')
+    router.beforeEach(async to=>{ await prepareStyles(to.name,workspaceRoute(to).page) })
+    // Wait for the nested workspace before committing the new route and its header.
     router.beforeResolve(async to => {
-      if (to.name === 'driving' && to.hash === '#patrol') {
-        await import('../navigation/mission/LiveNavigation.vue')
-      }
+      const {page}=workspaceRoute(to)
+      if (page==='collect') await import('../data/capture/TaskDesk.vue')
+      else if (page==='patrol' && to.name==='driving') await import('../navigation/mission/LiveNavigation.vue')
+      else if (page==='physics') await import('../simulation/session/Physics.vue')
+      else if (page==='map') await import('../mapping/workspace/Mapping.vue')
+      else if (page==='replay' && ['#library','#onboard'].includes(to.hash) && config.entry!=='sensors')
+        await import('../data/library/Storage.vue')
     })
     app.use(router)
     await router.isReady()
