@@ -1,6 +1,6 @@
 /* Shared frame. Page-specific layout belongs to the mounted page. */
 body.platform{
-  --rail:184px;--rail-bg:#162e52;--rail-ink:#ccdaee;--rail-selected:#2463d6;
+  --rail:160px;--rail-bg:#162e52;--rail-ink:#ccdaee;--rail-selected:#2463d6;
   --control-radius:8px;--panel:#fff;--field:#f5f7fa;--accent:#205bc7;
   --edge:#dfe5ef;--surface:#f5f7fb;--ink:#18263b;--muted:#53657e;--brand:#205ed1;--tint:#eaf2ff;
   --pad:clamp(14px,1.55vw,24px);--side:clamp(285px,24vw,360px);
