@@ -25,7 +25,7 @@ const resultId=ref('')
 const real=computed(()=>bench.env==='real')
 const track=ref(true),cut=ref(false),scaleLabel=ref(''),loading=ref(false)
 const go=path=>router.push({query:router.currentRoute.value.query,hash:'#'+path})
-const request=(url,payload)=>sensorRequest(url,payload,15000,
+const request=(url,payload)=>sensorRequest(url,payload,payload?.op==='save'?120000:15000,
   url.startsWith('./maps/cloud?')||url.startsWith('./maps/static?')?positions:undefined)
 const fmt=n=>n.toLocaleString('zh-CN')
 const date=s=>new Date(s).toLocaleString('zh-CN',{hour12:false,timeZone:'Asia/Shanghai'})
@@ -190,7 +190,7 @@ function openSurvey(job){
   view.dimension(2)
   side.value.scrollTop=0
 }
-async function action(op){
+async function action(op,degrees){
   const startingSurvey=op==='survey'
   if(startingSurvey&&(!real.value||!viewMode.value||!saved.value?.surveyAvailable||locked.value))return
   if(ui.busy||(!startingSurvey&&(viewMode.value||op!=='start'&&!own.value)))return
@@ -203,7 +203,7 @@ async function action(op){
       samePose:startPose.value==='last'||undefined,
       initialPose:startPose.value==='manual'?[initialPose.value[0],initialPose.value[1],initialPose.value[2]*Math.PI/180]:undefined,
       radius:surveyKind.value==='patch'?radius.value:undefined
-    }:{op,id:ui.job.id,mode:ui.mode,
+    }:{op,id:ui.job.id,mode:ui.mode,degrees,
       staticLayer:op==='start'&&ui.mode==='offline'&&!dataset.value?.laser&&cleanOffline.value||undefined,
       parent:op==='save'?(survey.value?ui.job.parent:parent.value):'',dataset:ui.bag,resolution:ui.resolution,name:ui.name.trim()})
     if(token!==sequence)return
@@ -364,7 +364,8 @@ onBeforeUnmount(()=>{
   <aside ref="mapSide" id="mapSide">
     <div class="mapSettings">
       <div class="ws-heading"><h2 id="mapTitle" v-text="title"></h2><span id="taskState" role="status" :data-phase="own&&!busy?job.phase:null" v-text="status"></span></div>
-      <MapSave v-if="ready||completed" v-model="name" :saved="completed" :busy="busy==='save'" @save="action('save')"/>
+      <MapSave v-if="ready||completed" v-model="name" :saved="completed" :busy="busy==='save'"
+        :align-id="real&&!survey&&job.hasGrid!==false?job.id:undefined" @save="(_,degrees)=>action('save',degrees)"/>
       <div id="mapOffline" v-if="mode==='offline'">
         <label for="mapBag">原始录包</label>
         <select id="mapBag" v-model="bag" :title="dataset?.title||bag" :disabled="busy||locked||!bags.length" @change="changeSource">

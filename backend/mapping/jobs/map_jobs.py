@@ -5,6 +5,7 @@ import json
 import logging
 from pathlib import Path
 import re
+import shutil
 import tempfile
 import threading
 import time
@@ -14,6 +15,8 @@ from zipfile import ZipFile, ZIP_DEFLATED
 import numpy as np
 from mapping.jobs.static_layer import StaticLayer
 from mapping.grid.grid import save_grid
+from mapping.grid.direction import estimate_rotation, rotation_degrees
+from mapping.grid.alignment import rotate_map
 from mapping.grid import grid_io
 from runtime.config.runtime_config import ROOT, MAPS
 from mapping.capture.as2_slam import RECORD
@@ -35,6 +38,12 @@ def map_name(data):
     if not isinstance(name, str) or not 1 <= len(name.strip()) <= 50:
         raise ValueError("地图名称需要 1 至 50 个字符")
     return name.strip()
+
+
+def check_alignment_source(info):
+    if (info.get("mode") == "survey" or info.get("origin") == "sim"
+            or info.get("simulation") or str(info.get("source", "")).startswith("sim-")):
+        raise ValueError("续建和仿真地图需要保留原坐标系")
 
 
 def linked_recording(job):
@@ -270,12 +279,49 @@ class Maps:
                 self.state.update(name=name, named=True)
         return dict(id=key, name=name, named=True)
 
+    def align(self, data):
+        key = data.get("id")
+        preview = data["op"] == "alignment"
+        if preview and self.state.get("phase") == "ready" and key == self.state["id"]:
+            check_alignment_source(self.state)
+            return dict(degrees=estimate_rotation(self.preview))
+        if key == "walk":
+            raise ValueError("请选择已入库的导航地图")
+        source = self.directory(key)
+        info = json.loads((source/"info.json").read_bytes())
+        if info.get("id") != key:
+            raise ValueError("地图编号不匹配")
+        check_alignment_source(info)
+        grid = grid_io.read_map(source)
+        if preview:
+            return dict(degrees=estimate_rotation(grid))
+        degrees = rotation_degrees(data.get("degrees"), grid)
+        if not degrees:
+            raise ValueError("未确定旋转方向，请手动调整角度")
+        name = map_name(data)
+        folder = folders("maps")[0] if self.managed else self.folder
+        folder.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=folder) as tmp:
+            stage = Path(tmp)/"map"
+            stage.mkdir()
+            for filename in map_files(source):
+                shutil.copyfile(source/filename, stage/filename)
+            result = rotate_map(stage, degrees)
+            result.update(id=uuid4().hex, name=name, named=True, parent=key,
+                          scene=info.get("scene", key), revision=info.get("revision", 1)+1,
+                          created=datetime.now(timezone.utc).isoformat())
+            (stage/"info.json").write_text(json.dumps(result, ensure_ascii=False, allow_nan=False), encoding="utf8")
+            stage.rename(folder/result["id"])
+        return result
+
     def action(self, data):
         op = data.get("op")
         if op == "save_capture":
             return self.save_capture(data)
         with self.lock:
             state = self.state
+            if op in ("alignment", "align"):
+                return self.align(data)
             if op == "survey":
                 if state["phase"] in ("running", "stopping", "ready"):
                     raise ValueError("请先结束当前任务并保存或放弃预览")
@@ -341,6 +387,9 @@ class Maps:
                 self.builder = self.preview = self.cloud_preview = None
             elif op == "save" and state["phase"] == "ready":
                 name = map_name(data)
+                degrees = rotation_degrees(data.get("degrees", 0), self.preview)
+                if degrees:
+                    check_alignment_source(state)
                 parent = data.get("parent")
                 if state["mode"] == "survey":
                     if parent != state["parent"]:
@@ -376,6 +425,8 @@ class Maps:
                               getattr(self.builder, "registration", None))
                     if state["mode"] == "survey":
                         (stage/"memory.db").write_bytes(self.builder.memory)
+                    if degrees:
+                        info = rotate_map(stage, degrees)
                     stage.rename(folder/state["id"])
                 self.state = info
                 self._record("saved")
@@ -567,7 +618,7 @@ class Maps:
                 self.state.update(planIssue=reason, message=reason + "，未自动保存")
                 return
             try:
-                self.action(dict(op="save", id=self.state["id"], name=self.state["name"]))
+                self.action(dict(op="save", id=self.state["id"], name=self.state["name"], degrees="auto"))
             except Exception:
                 logging.exception("AS2 automatic map save")
                 self.state["message"] = "自动保存失败，已保留预览，请手动保存"

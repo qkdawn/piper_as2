@@ -2,6 +2,7 @@
 # Python 3.10. Keep the DDS runtime pinned to the version on this AS2.
 cyclonedds==0.10.2
 numpy==1.26.4
+opencv-python-headless==4.11.0.86
 scipy==1.13.1
 psutil==7.2.2
 rosbags==0.10.11

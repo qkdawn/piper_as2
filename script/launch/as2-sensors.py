@@ -255,7 +255,8 @@ class Record(TypedDict):
 
 
 class MapAction(TypedDict):
-    op: Literal["start", "stop", "save", "save_capture", "discard", "survey"]
+    op: Literal["start", "stop", "save", "save_capture", "discard", "survey", "alignment", "align"]
+    degrees: NotRequired[Literal["auto"] | float]
     kind: NotRequired[Literal["extend", "patch"]]
     radius: NotRequired[float]
     samePose: NotRequired[StrictBool]

@@ -152,7 +152,7 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearTimeout(timer)})
 <template>
  <section class="live-navigation navigationBoard" :class="{picking:choosing&&!state.connected}" aria-label="真机导航巡检">
   <NavigationMapPicker v-if="choosing" :maps="maps" :pending="listing" :error="error" :collect="bench.links.collect"
-    @select="mapId=$event" @retry="mapList"/>
+    @select="mapId=$event" @retry="mapList" @saved="maps=[$event,...maps];mapId=$event.id"/>
   <div v-else class="map-view">
    <div class="map-bar">
   <button v-if="mapId&&!locked" :disabled="busy||loading" @click="mapId=''">地图列表</button>

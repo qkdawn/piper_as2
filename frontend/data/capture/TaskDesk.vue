@@ -113,14 +113,14 @@ watch(()=>target.value?.id,()=>{
   mapName.value=target.value?.name||''
   named.value=!!target.value?.named
 })
-async function saveMap(name){
+async function saveMap(name,degrees){
   const map=target.value,source=ui.task.id
   if(!map||saving.value||named.value)return
   saving.value=true
   saveError.value=''
   try{
     const op=map.phase==='ready'?'save':'save_capture'
-    const saved=await sensorRequest('./maps/action',{op,id:map.id,source,name})
+    const saved=await sensorRequest('./maps/action',{op,id:map.id,source,name,degrees},120000)
     if(target.value?.id!==map.id||source!==ui.task.id)return
     if(op==='save')result.value=saved
     mapName.value=saved.name
@@ -265,7 +265,8 @@ watch(()=>ui.task.preview?(ui.task.job??''):null,(job,_,cleanup)=>{
         <p v-if="task.cleanup||synced&&task.algorithm" class="captureNote">{{[synced?task.algorithm:null,task.cleanup].filter(Boolean).join(' → ')}}</p>
       <progress id="taskProgress" aria-label="机载点云同步进度" :hidden="task.phase!=='syncing'" :value="task.size&&task.received?task.received/task.size:0" max="1"></progress>
       <template v-if="synced">
-        <MapSave v-if="target" v-model="mapName" :saved="named" :busy="saving" @save="saveMap"/>
+        <MapSave v-if="target" v-model="mapName" :saved="named" :busy="saving"
+          :align-id="real&&target.phase==='ready'&&target.hasGrid!==false?target.id:undefined" @save="saveMap"/>
         <p v-if="saveError" class="saveError" role="alert">{{ saveError }}</p>
         <p v-if="resultNote" class="captureNote" role="status">{{ resultNote }}</p>
         <details class="captureDetail"><summary>采集详情</summary>
