@@ -69,7 +69,11 @@ $py = ".\.venv-webrtc\Scripts\python.exe"
 
 首次通过有线 SSH 执行 `& $py script/deployment/deploy-as2.py install-ssh`，安装独立的 `as2-ssh.service`。传输配对密钥在电脑的 `~/.config/as2/ssh.key` 和 Orin 的 `~/as2_platform/config/ssh.key`，与 SSH 登录私钥分离。服务仅连接 Orin 的 `127.0.0.1:22`。OpenSSH 仍核对 `as2-edu` 的主机密钥，使用原有用户身份和 sudo 权限。
 
-沿用上面的局域网配置。先断开工作台连接，同一时间只开一个隧道，新的连接会替换旧连接。交互登录用 `.\script\communication\as2-ssh.ps1 -Wireless`，单条命令可追加 `-Command 'hostname'`。需要 SSH、SCP 或 SFTP 别名时，在本机 SSH 配置中为 `as2-wifi` 复用 `as2-edu` 的 HostName、User、IdentityFile 和 UserKnownHostsFile，去掉 BindAddress，保留严格主机校验，添加以下配置并按实际仓库路径调整。
+同时使用工作台和终端时，先在工作台通过局域网或热点连接 AS2，再开多个 `ssh as2-wifi`、`scp` 或 `sftp`。工作台后端用现有 WebRTC 会话转发已配对的 SSH 帧。每个终端独立登录，关闭其中一个不会断开其他终端。关闭或刷新持有连接的页面会断开这些会话。云端连接不提供 SSH。自定义工作台端口时，终端的 `AS2_DASHBOARD_PORT` 需与工作台一致。
+
+未连接工作台时，第一个终端会启动临时进程，后续终端通过本机回环端口 8771 共享同一条 WebRTC 连接，最后一个客户端退出后自动释放。已有会话不会自动迁移到浏览器。若从独立终端切换到工作台，先结束独立会话，再从工作台连接。更新旧版单连接服务时重新执行一次 `install-ssh` 并重启工作台后端。
+
+交互登录用 `.\script\communication\as2-ssh.ps1 -Wireless`，单条命令可追加 `-Command 'hostname'`。需要 SSH、SCP 或 SFTP 别名时，在本机 SSH 配置中为 `as2-wifi` 复用 `as2-edu` 的 HostName、User、IdentityFile 和 UserKnownHostsFile，去掉 BindAddress，保留严格主机校验，添加以下配置并按实际仓库路径调整。
 
 ```sshconfig
     HostKeyAlias 192.168.123.18

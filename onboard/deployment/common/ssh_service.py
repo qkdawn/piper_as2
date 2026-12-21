@@ -1,4 +1,4 @@
-"""Single paired uSLAM stream to the board's own OpenSSH daemon."""
+"""Independent paired uSLAM streams to the board's own OpenSSH daemon."""
 import base64
 from pathlib import Path
 import select
@@ -47,7 +47,7 @@ class SSHService(wire.Service):
                 self.stream = socket.create_connection(("127.0.0.1", 22), timeout=3)
             if data:
                 self.stream.sendall(data)
-            ready, _, _ = select.select([self.stream], [], [], 0 if data else .04)
+            ready, _, _ = select.select([self.stream], [], [], 0)
             packet = b"\0"
             if ready:
                 incoming = self.stream.recv(wire.BLOCK - 1)
@@ -61,7 +61,41 @@ class SSHService(wire.Service):
         return self.cached
 
 
+class SSHMultiplexer(wire.Service):
+    def __init__(self, root, cipher):
+        self.sessions = {}
+        super().__init__(root, cipher, wire.SSH_COMMAND, wire.SSH_REPLY)
+
+    def reset(self):
+        for stream in self.sessions.values():
+            stream.reset()
+        self.sessions.clear()
+
+    def expire(self):
+        now = time.monotonic()
+        for key, stream in list(self.sessions.items()):
+            if now > stream.expires:
+                self.sessions.pop(key).reset()
+
+    def answer(self, ticket, query):
+        if query.get("op") == "open":
+            stream = SSHService(self.root, self.cipher)
+            frames = list(stream.answer(ticket, query))
+            self.sessions[stream.session] = stream
+            yield from frames
+            return
+        key = query.get("session")
+        if not isinstance(key, str) or key not in self.sessions:
+            return
+        stream = self.sessions[key]
+        try:
+            yield from stream.answer(ticket, query)
+        finally:
+            if stream.session is None:
+                self.sessions.pop(key, None)
+
+
 if __name__ == "__main__":
     home = Path.home() / "as2_platform"
-    service = SSHService(home, wire.load_key(home / "config/ssh.key"))
+    service = SSHMultiplexer(home, wire.load_key(home / "config/ssh.key"))
     wire.spin(service, "as2_ssh", service.expire)

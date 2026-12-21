@@ -1,7 +1,9 @@
 """OpenSSH ProxyCommand for one paired AS2. stdout is SSH binary data only."""
 import base64
 import os
-from contextlib import suppress
+from contextlib import contextmanager, suppress
+import subprocess
+import time
 from pathlib import Path
 from queue import Empty, Queue
 import sys
@@ -25,9 +27,10 @@ def pump(link, output):
 
     Thread(target=reader, daemon=True).start()
     turn = 0
+    idle = False
     while True:
         try:
-            data = queue.get_nowait()
+            data = queue.get(timeout=.04 if idle else 0)
             if not data:
                 return
         except Empty:
@@ -38,9 +41,74 @@ def pump(link, output):
             return
         if not reply.startswith(b"\0"):
             raise ConnectionError("Invalid SSH response")
-        if len(reply) > 1:
+        idle = len(reply) == 1
+        if not idle:
             output.write(reply[1:])
             output.flush()
+
+
+class SocketPeer:
+    """Adapt the existing Wireless request/retry code to the local relay."""
+
+    def __init__(self, socket):
+        self.socket = socket
+        self.is_connected = True
+
+    def listen(self, receive):
+        try:
+            for message in self.socket:
+                receive({"data": message})
+        finally:
+            self.is_connected = False
+
+    def publish(self, topic, message):
+        self.socket.send(message)
+
+
+def connect(port):
+    from websockets.sync.client import connect as open_socket
+    from communication.webrtc.ssh_relay import PATH
+
+    host = f"127.0.0.1:{port}"
+    return open_socket(f"ws://{host}{PATH}", origin="http://" + host, proxy=None,
+                       compression=None, open_timeout=30, close_timeout=1)
+
+
+@contextmanager
+def shared_peer():
+    from runtime.config.runtime_config import DASHBOARD_PORT
+    from communication.webrtc.ssh_relay import PORT
+
+    try:
+        dashboard = connect(DASHBOARD_PORT)
+    except ConnectionRefusedError:
+        pass
+    else:
+        with dashboard:
+            state = dashboard.recv(timeout=5)
+            if state == "ready":
+                yield SocketPeer(dashboard)
+                return
+            if state != "offline":
+                raise SystemExit("Dashboard is busy or connected through the cloud")
+    try:
+        peer = connect(PORT)
+    except ConnectionRefusedError:
+        process = subprocess.Popen([sys.executable, __file__, "--peer"], stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        while True:
+            try:
+                peer = connect(PORT)
+                break
+            except ConnectionRefusedError:
+                if process.poll() is not None:
+                    raise SystemExit("Unable to start local AS2 SSH peer")
+                time.sleep(.05)
+    with peer:
+        if peer.recv(timeout=5) != "ready":
+            raise SystemExit("AS2 SSH peer unavailable")
+        yield SocketPeer(peer)
 
 
 def main():
@@ -52,27 +120,26 @@ def main():
     # Keep SDK console messages out of the SSH stream.
     with open(os.devnull, "wb") as sink:
         os.dup2(sink.fileno(), 1)
-    sys.path.insert(0, str(ROOT))
     from script.data import storage_wire as wire
-    from script.deployment.wireless import local_connection
+    from data.library.storage_link import Wireless
 
     cipher = wire.load_key(Path.home() / ".config/as2/ssh.key")
-    with output, local_connection() as conn:
-        from data.library.storage_link import Wireless, USLAM_REPORT
-
+    with output, shared_peer() as conn:
         link = Wireless(conn, cipher, wire.SSH_COMMAND, wire.SSH_REPLY)
-        unsubscribe = conn.subscribe(USLAM_REPORT, link.receive)
+        Thread(target=conn.listen, args=(link.receive,), daemon=True).start()
         try:
             link.open()
             pump(link, output)
         finally:
-            try:
-                if link.session and conn.is_connected:
-                    with suppress(ConnectionError, TimeoutError, ValueError):
-                        link.window("close")
-            finally:
-                unsubscribe()
+            if link.session and conn.is_connected:
+                with suppress(ConnectionError, TimeoutError, ValueError):
+                    link.window("close")
 
 
 if __name__ == "__main__":
-    main()
+    sys.path[:0] = [str(ROOT), str(ROOT / "backend")]
+    if sys.argv[1:] == ["--peer"]:
+        from script.communication.ssh_peer import serve
+        serve()
+    else:
+        main()

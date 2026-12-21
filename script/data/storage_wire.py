@@ -49,7 +49,7 @@ class Service:
         self.session = None
         self.reset()
 
-    def respond(self, text):
+    def decode(self, text):
         if text.startswith('"' + self.command):
             try:
                 text = json.loads(text)
@@ -58,9 +58,20 @@ class Service:
         raw = unseal(self.cipher, self.command, text)
         if not raw or len(raw) < 18:
             return
-        ticket = raw[:16]
         try:
             query = json.loads(raw[16:])
+        except ValueError:
+            return
+        if isinstance(query, dict):
+            return raw[:16], query
+
+    def respond(self, text):
+        request = self.decode(text)
+        if request:
+            yield from self.answer(*request)
+
+    def answer(self, ticket, query):
+        try:
             if query["op"] == "open":
                 self.session = os.urandom(16).hex()
                 self.sequence = 0
