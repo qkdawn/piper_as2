@@ -35,7 +35,7 @@ const padLabel = computed(() => sticks.state.selected === null ? '启用手柄' 
 const rigHost = useTemplateRef('rigHost')
 const instruments = useTemplateRef('instruments')
 const side = useTemplateRef('side')
-const source = ref('加载模型…')
+const source = ref('加载中…')
 
 function metrics() {
   instruments.value.open = true
@@ -68,7 +68,7 @@ onMounted(() => {
       rig?.setDark(layout.theme==='dark')
       return rig
     })
-      .catch(() => { source.value = '三维模型不可用' })
+      .catch(() => { source.value = '模型不可用' })
     const rig = await twin
     if (!stale) rig?.update(current)
   })
@@ -107,7 +107,7 @@ onBeforeUnmount(() => lifetime.abort())
       <div id="drive-model">
         <div ref="rigHost" id="rig-view"></div>
         <div class="viewHead">
-          <span class="viewLabel" id="rig-source" role="status">{{ source }}</span>
+          <span class="viewCaption" id="rig-source" role="status">三维姿态<span>{{ source }}</span></span>
           <div class="viewTools">
             <button type="button" id="hud-toggle" title="姿态读数" aria-label="姿态读数" :aria-pressed="hud" @click="hud = !hud">
               <svg viewBox="0 0 24 24"><path d="M2 12q10-16 20 0-10 16-20 0M9 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0"/></svg>

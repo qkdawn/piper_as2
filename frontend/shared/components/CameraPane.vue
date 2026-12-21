@@ -14,7 +14,7 @@ const {visible,state,status}=useVideo(computed(()=>props.connected))
       <rect x="2" y="5" width="14" height="14" rx="3"/><path d="m16 10 6-3v10l-6-3"/>
     </svg>
     <div class="viewHead">
-      <span id="camera-status" class="viewLabel" role="status" :data-state="state">前置相机 · {{ status }}</span>
+      <span id="camera-status" class="viewCaption" role="status" :data-state="state" :class="{overVideo:visible}">前置相机<span>{{ status }}</span></span>
       <div class="viewTools">
         <slot/>
       </div>
@@ -27,6 +27,8 @@ const {visible,state,status}=useVideo(computed(()=>props.connected))
 video{position:absolute;width:100%;height:100%;object-fit:contain}
 .cameraEmpty{color:#667a94;width:44px}
 .cameraPane:has([data-state=stale]){outline:2px solid #d59224;outline-offset:-2px}
-#camera-status[data-state=stale]{color:#ffd59b;background:#482e17}
+#camera-status{color:#f0f5fc;--caption-detail:#b4c4da}
+#camera-status.overVideo{background:#0b1526bd;backdrop-filter:blur(8px)}
+#camera-status[data-state=stale]{color:#fff1dd;--caption-detail:#ffd59b;background:#482e17}
 #camera-status[data-state=online]::before{background:#42d89e}
 </style>
