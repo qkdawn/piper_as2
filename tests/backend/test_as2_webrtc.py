@@ -65,7 +65,10 @@ class LocalConnectionTests(LoopbackCase):
                     self.assertEqual(answer["answer"]["sdp"], sdp)
                     self.assertEqual(json.loads(send.call_args.args[1])["turnserver"], turn)
                     ws.send('{"validated":true}')
-                    self.assertEqual(json.loads(ws.recv(2)), dict(connected=True, ip="", serial=serial, link_mode="STA-T"))
+                    connected = json.loads(ws.recv(2))
+                    self.assertTrue(connected.pop("tab"))
+                    self.assertTrue(connected.pop("group"))
+                    self.assertEqual(connected, dict(connected=True, ip="", serial=serial, link_mode="STA-T"))
             factory.assert_called_with(region="cn", device_type="As2")
 
     def test_control_ice_prefers_the_target_per_media_and_keeps_unmatched_candidates(self):

@@ -1,4 +1,4 @@
-"""One page-owned OpenSSH client, using the existing paired proxy."""
+"""One serialized OpenSSH client shared by tabs on the same paired AS2."""
 import subprocess
 from threading import Lock, Timer
 import uuid
@@ -9,6 +9,7 @@ from script.deployment import ssh
 
 class OrinSession:
     def __init__(self, target, *, command=None):
+        self.users = 0  # Updated only by the dashboard event loop.
         self.command = command
         self.lock = Lock()
         self.closed = False

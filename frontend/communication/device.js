@@ -1,4 +1,4 @@
-import {computed, inject, reactive, shallowReactive, shallowRef, watch} from 'vue'
+import {computed, inject, onScopeDispose, reactive, shallowReactive, shallowRef, watch} from 'vue'
 import {defineStore} from 'pinia'
 import {sensorRequest} from '../app/workspace'
 import {useRtc} from './rtc'
@@ -15,6 +15,27 @@ export const useDevice = defineStore('device', () => {
   const panel = shallowReactive({pending:'', feedback:'', devices:null, cloud:null, temporary:false, identity:'', collecting:false})
   const form = reactive({mode:'STA-L', target:config.ip || '', ap:'192.168.12.1', source:config.source || '',
     key:'', region:'cn', email:'', password:'', serial:''})
+  // Advertise only the validated session, never credentials or control leases.
+  const tabs = typeof BroadcastChannel==='function' && config.entry==='dashboard'
+    ? new BroadcastChannel('as2.workbench') : null
+  let active, detached=false
+  function announce(){
+    if(rtc.connected && active?.group && active.link_mode!=='STA-T'){
+      const {group,ip,link_mode}=active
+      tabs?.postMessage({group,ip,mode:link_mode})
+    }
+  }
+  if(tabs){
+    tabs.onmessage=({data})=>{
+      if(data==='discover')return announce()
+      if(detached || rtc.connected || panel.pending || !data?.group || data.mode!==form.mode)return
+      const target=form.mode==='AP'?form.ap:form.target
+      if(data.ip!==target.trim() || form.key)return
+      operate('connect',data.group)
+    }
+    tabs.postMessage('discover')
+    onScopeDispose(()=>tabs.close())
+  }
   async function readCloud(){
     panel.temporary=false
     panel.cloud=null
@@ -35,7 +56,7 @@ export const useDevice = defineStore('device', () => {
     if (panel.pending && form.mode === 'STA-T' && !rtc.connected) rtc.close()
   }
 
-  async function operate(action) {
+  async function operate(action, join) {
     if (panel.pending || (action === 'disconnect') !== rtc.connected) return
     panel.pending = action
     panel.feedback = ''
@@ -46,7 +67,7 @@ export const useDevice = defineStore('device', () => {
         if (panel.collecting) throw Error('机载任务仍在运行，请先在采集建图页结束任务。')
       }
       const target = (form.mode === 'AP' ? form.ap : form.target).trim()
-      const body = {target, source:form.source.trim()}
+      const body = {target, source:form.source.trim(), join}
       let data
       if (action === 'connect' && form.mode === 'STA-T') {
         panel.pending = 'login'
@@ -71,12 +92,20 @@ export const useDevice = defineStore('device', () => {
         if (form.mode === 'AP') body.mode = 'AP'
         form.key = ''
         data = await rtc.connect(body)
-      } else data = await sensorRequest('/' + action, action === 'disconnect' ? {} : body, 35000)
-      if (action === 'disconnect') rtc.close()
+      } else if(action==='disconnect'){
+        // Closing this socket releases only its tab. The last socket owns cleanup.
+        detached=true
+        active=null
+        rtc.close()
+        panel.identity=''
+        return true
+      } else data = await sensorRequest('/' + action, body, 35000)
       if (data.ip && form.mode === 'STA-L') form.target = data.ip
       if (action === 'check') panel.feedback = data.ip + ' 已响应'
-      else if (action === 'disconnect') panel.identity = ''
       else {
+        active=data
+        detached=false
+        if(!join)announce()
         if (data.link_mode) form.mode = data.link_mode
         panel.identity = data.serial || data.ip || (form.mode === 'STA-T' ? form.serial : target)
       }

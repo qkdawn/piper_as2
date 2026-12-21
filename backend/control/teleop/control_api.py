@@ -145,17 +145,27 @@ def fresh_control(request):
 
 @live.post("/enable")
 def enable(request: Request):
-    control = fresh_control(request)
     session = request.app.state.server.session
-    navigation = session.navigation
-    if navigation:
-        state = navigation.snapshot()
-        if state.get("phase") in ("running", "starting") or state.get("cancelling"):
-            session.navigation_action(dict(op="pause"))
-            raise HTTPException(409, "正在暂停巡检，待机载确认后可接管遥控")
+    tab = request.headers.get("X-AS2-Tab")
     with validation_error("无效控制选项"):
         options = Enable.model_validate_json(request.state.body or b"{}", strict=True)
-    return result(control.enable(seat_only=options.seat_only))
+    # Serialize enabling manual control with navigation starts and tab departure.
+    with session.lock:
+        control = fresh_control(request)
+        if session.tabs and tab not in session.tabs:
+            raise HTTPException(409, "请先在当前页面连接 AS2")
+        navigation = session.navigation
+        if navigation:
+            state = navigation.snapshot()
+            if state.get("phase") in ("running", "starting", "returning", "canceling") or state.get("cancelling"):
+                navigation.action(dict(op="pause"))
+                raise HTTPException(409, "正在暂停巡检，待机载确认后可接管遥控")
+            if state.get("pending"):
+                raise HTTPException(409, "请等待机载确认导航操作")
+        status, data = control.enable(seat_only=options.seat_only)
+        if status == 200 and tab in session.tabs:
+            session.tabs[tab] = data["lease"]
+        return result((status, data))
 
 
 @contextmanager
@@ -239,6 +249,7 @@ def live_jog(request: Request, action: str):
 
 class NavigationCommand(BaseModel, extra="forbid"):
     op: str
+    tab: str | None = None
     loops: int = Field(default=1, ge=1)
     mapId: str | None = None
     waypoints: list[tuple[FiniteFloat, FiniteFloat, FiniteFloat | None]] | None = None
@@ -283,7 +294,8 @@ def navigation_control(request: Request):
     if data.op == "start" and (not data.mapId or not data.waypoints):
         raise HTTPException(400, "请选择地图和巡检点")
     try:
-        return request.app.state.server.session.navigation_action(data.model_dump(exclude_none=True))
+        return request.app.state.server.session.navigation_action(
+            data.model_dump(exclude_none=True, exclude={"tab"}), tab=data.tab)
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from None
 

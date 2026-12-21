@@ -48,9 +48,11 @@ class Session:
     def __init__(self, lock=None):
         self.lock = lock or Lock()
         self.socket_owner = None
+        self.tabs = {}
         self.conn = self.sport = self.camera = None
 
     def close(self):
+        self.tabs.clear()
         self.socket_owner = None
         conn = self.conn
         self.conn = self.sport = self.camera = None
@@ -115,6 +117,8 @@ def check(session, data):
 
 @connection_operation
 def disconnect(session, data):
+    if len(session.tabs) > 1:
+        raise InputError("多个页面正在使用连接，请在当前页面退出")
     session.close()
     return JSONResponse(session.status())
 

@@ -1022,6 +1022,63 @@ class DashboardTest(LoopbackCase):
             self.assertAlmostEqual(self.conn.calls[0][1], MAX_AGE)
 
 
+    def test_same_device_tabs_keep_one_sdk_and_drop_only_departing_lease(self):
+        from websockets.sync.client import connect
+        session = self.app.session
+        session.close()
+        url = self.origin.replace("http:", "ws:") + "/rtc"
+        offer = dict(target="192.168.1.75", key="1"*32, sdp="v=0\\r\\nm=application 9")
+
+        def join(**options):
+            ws = self.enterContext(connect(url, origin=self.origin, proxy=None))
+            ws.send(json.dumps(offer | options))
+            reply = json.loads(ws.recv(2))
+            if "error" in reply:
+                return ws, reply
+            ws.send('{"validated":true}')
+            return ws, json.loads(ws.recv(2))
+
+        with patch("communication.webrtc.browser_rtc.send_sdp_to_local_peer",
+                   return_value=json.dumps({"sdp": offer["sdp"]})) as signal:
+            first, a = join()
+            control, conn = session.control, session.conn
+            second, b = join(join=a["group"])
+            self.assertEqual(a["group"], b["group"])
+            self.assertNotEqual(a["tab"], b["tab"])
+            self.assertIs(session.control, control)
+            self.assertIs(session.conn, conn)
+            self.assertIn("error", join(key="2"*32)[1])
+            self.assertIn("error", join(target="192.168.1.76")[1])
+            self.assertEqual(signal.call_count, 2)
+            self.request("/disconnect", {}, expected=400)
+            self.request("/live/enable", {}, expected=409)
+            topic = "rt/lf/sportmodestate"
+            self.assertIn(topic, conn.subscriptions)
+            with patch.object(control, "_fresh", return_value={"process_state": False}):
+                control.issue = ""
+                lease = self.request("/live/enable", {}, **{"X-AS2-Tab": a["tab"]})["lease"]
+                self.request("/live/enable", {}, expected=409, **{"X-AS2-Tab": b["tab"]})
+                self.assertEqual(control.owner, lease)
+                first.close()
+                for _ in range(100):
+                    if session.socket_owner == b["tab"]:
+                        break
+                    time.sleep(.01)
+                self.assertEqual(session.socket_owner, b["tab"])
+                restored = json.loads(second.recv(2))["frames"]
+                self.assertTrue(all(frame["type"] == "subscribe" for frame in restored))
+                self.assertIn(topic, {frame["topic"] for frame in restored})
+                self.assertIsNone(control.owner)
+                self.assertIs(session.conn, conn)
+                self.assertTrue(conn.is_connected)
+                self.assertTrue(self.request("/live/enable", {}, **{"X-AS2-Tab": b["tab"]})["lease"])
+            second.close()
+            for _ in range(100):
+                if session.conn is None:
+                    break
+                time.sleep(.01)
+            self.assertIsNone(session.conn)
+
     def test_browser_session_single_owner_and_cleanup(self):
         from websockets.exceptions import InvalidStatus
         from websockets.sync.client import connect

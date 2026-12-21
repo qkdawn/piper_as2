@@ -2,6 +2,7 @@
 import asyncio
 import json
 import re
+import secrets
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from time import monotonic, time
@@ -33,7 +34,7 @@ class Handshake(BaseModel, strict=True, extra="forbid"):
     challenge: str = Field(default="", min_length=1, max_length=512)
 
 
-def answer(data):
+def answer(data, shared=None):
     try:
         request = Offer.model_validate(data)
     except ValidationError:
@@ -46,6 +47,8 @@ def answer(data):
     key = request.key.strip() or key_for_ip(ip)
     if not re.fullmatch("[a-fA-F0-9]{32}", key):
         raise InputError("请输入 32 位十六进制密钥，或核对 .env 中的设备 IP 和密钥。")
+    if shared and (shared.ip != ip or shared.ssh_key_id != key_id(key)):
+        raise InputError("其他页面已连接另一台 AS2，请核对地址和密钥")
     offer = dict(id="abcd" if request.mode == "AP" else "STA_localNetwork", type="offer", token="",
                  sdp=prefer_address(sdp, local_address(ip, source)))
     try:
@@ -108,7 +111,8 @@ def packet_data(raw, channel):
 _routes = ThreadPoolExecutor(max_workers=1, thread_name_prefix="as2-route")
 
 
-async def relay(ws: WebSocket, conn, port):
+async def relay(ws: WebSocket, conn, port, session, owner):
+    primary = False
     binding = lookup = None
     last = monotonic()
     while conn.is_connected and monotonic() - last < 7:
@@ -128,6 +132,14 @@ async def relay(ws: WebSocket, conn, port):
             last = monotonic()
             if abs(time()*1000 - packet["time"]) > 200:
                 raise InputError("浏览器反馈已过期，请重新连接")
+        # Only one tab feeds the SDK and drains commands. On promotion restore
+        # subscriptions only, never replay a request or a motion command.
+        if session.socket_owner != owner:
+            continue
+        if not primary:
+            primary = True
+            if conn.subscriptions:
+                await ws.send_json(dict(frames=list(conn.subscriptions.values()), time=round(time()*1000)))
         if "source" in packet:
             source = packet["source"]
             conn.remote = packet.get("remote", "")
@@ -143,54 +155,90 @@ async def relay(ws: WebSocket, conn, port):
                 conn.source = lookup.result()
             lookup = None
         frames = await asyncio.to_thread(conn.exchange, packet.get("frames", []))
+        for frame in frames:
+            if frame["type"] == "subscribe":
+                conn.subscriptions[frame["topic"]] = frame
+            elif frame["type"] == "unsubscribe":
+                conn.subscriptions.pop(frame["topic"], None)
         if frames:
             await ws.send_json(dict(frames=frames, time=round(time()*1000)))
 
 
-def require_owner(session, owner):
-    if session.socket_owner is not owner:
-        raise InputError("连接已取消")
+def require_owner(session, owner, shared=None):
+    if shared is not None:
+        if session.conn is shared and shared.is_connected and session.tabs:
+            return
+    elif session.socket_owner == owner:
+        return
+    raise InputError("连接已取消")
 
 
-def attach(session, owner, offer, ssh_key_id=None):
+def attach(session, owner, offer, ssh_key_id=None, shared=None):
     with session.lock:
-        require_owner(session, owner)
-        conn = BrowserConnection(offer["ip"], offer.get("mode", "STA-L"), offer.get("serial"))
-        conn.ssh_key_id = ssh_key_id
-        session.attach(conn)
+        require_owner(session, owner, shared)
+        conn = shared
+        if conn is None:
+            conn = BrowserConnection(offer["ip"], offer.get("mode", "STA-L"), offer.get("serial"))
+            conn.ssh_key_id = ssh_key_id
+            conn.group = secrets.token_urlsafe()
+            session.attach(conn)
+        session.tabs[owner] = None
         return conn
 
 
 def release(session, owner):
-    # A disconnect may already have admitted a replacement while this socket drained.
     with session.lock:
-        if session.socket_owner is owner:
-            session.close()
+        lease = session.tabs.pop(owner, None)
+        if lease and getattr(session, "control", None):
+            session.control.disable(lease)
+        if session.socket_owner == owner:
+            if session.tabs:
+                session.socket_owner = next(iter(session.tabs))
+            else:
+                session.close()
 
 
 async def serve(ws: WebSocket, server, session):
-    owner = object()
-    # HTTP requests can hold this lock during a blocking SDK operation.
+    owner = secrets.token_urlsafe()
     if not session.lock.acquire(blocking=False):
         raise InputError("连接正在处理，请稍后重试。")
     try:
-        if any(s.socket_owner is not None or s.conn for s in (server.session, server.diagnostics)):
-            raise InputError("已有连接，请先断开")
-        session.socket_owner = owner
+        shared = session.conn
+        joinable = session is server.session and session.tabs and (shared.ssh_key_id or shared.serial_number)
+        if not joinable:
+            if any(s.socket_owner is not None or s.conn for s in (server.session, server.diagnostics)):
+                raise InputError("已有连接正在建立或诊断中，请稍后重试")
+            session.socket_owner = owner
     finally:
         session.lock.release()
+    def check():
+        require_owner(session, owner, shared)
+
     try:
         data = await asyncio.wait_for(ws.receive_json(), 10)
-        require_owner(session, owner)
-        if isinstance(data, dict) and data.get("mode") == "STA-T":
+        check()
+        if not isinstance(data, dict):
+            raise InputError("无效的 WebRTC 连接请求")
+        group = data.pop("join", None)
+        if group is not None and (shared is None or group != shared.group):
+            raise InputError("原页面连接已变化，请重新连接")
+        if shared and data.get("mode", "STA-L") != shared.link_mode:
+            raise InputError("请使用与已连接 AS2 相同的连接方式")
+        if data.get("mode") == "STA-T":
             if session is not server.session:
                 raise InputError("请在工作台顶部选择远程连接")
             from communication.webrtc.remote import negotiate
-            offer = await negotiate(ws, data, lambda: require_owner(session, owner))
+            offer = await negotiate(ws, data, check, expected_serial=shared.serial_number if shared else None)
         else:
-            offer = await asyncio.to_thread(answer, data)
+            if group and not data.get("key") and not key_for_ip(shared.ip):
+                from runtime.config.as2_target import current
+                try:
+                    data["key"] = current(shared).key
+                except ValueError:
+                    raise InputError("请填写已连接设备的 AES 密钥") from None
+            offer = await asyncio.to_thread(answer, data, shared)
         del data
-        require_owner(session, owner)
+        check()
         ssh_key_id = offer.pop("ssh_key_id", None)
         await ws.send_json(offer)
         for _ in range(3):
@@ -200,7 +248,7 @@ async def serve(ws: WebSocket, server, session):
                 raise InputError("WebRTC 数据通道验证超时，请检查中继和网络状态") from None
             except ValueError:
                 raise InputError("无效的设备握手") from None
-            require_owner(session, owner)
+            check()
             if message.validated == bool(message.challenge):
                 raise InputError("无效的设备握手")
             if message.validated:
@@ -208,9 +256,9 @@ async def serve(ws: WebSocket, server, session):
             await ws.send_json(dict(response=WebRTCDataChannelValidaton.encrypt_key(message.challenge)))
         else:
             raise InputError("设备验证失败")
-        conn = await asyncio.to_thread(attach, session, owner, offer, ssh_key_id)
-        await ws.send_json(dict(connected=True, ip=conn.ip, link_mode=conn.link_mode, serial=conn.serial_number))
-        await relay(ws, conn, getattr(server, "sensor_port", None))
+        conn = await asyncio.to_thread(attach, session, owner, offer, ssh_key_id, shared)
+        await ws.send_json(dict(connected=True, tab=owner, group=conn.group, ip=conn.ip, link_mode=conn.link_mode, serial=conn.serial_number))
+        await relay(ws, conn, getattr(server, "sensor_port", None), session, owner)
     finally:
         await asyncio.to_thread(release, session, owner)
 

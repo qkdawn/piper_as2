@@ -34,6 +34,7 @@ class BrowserConnection(RobotConnection):
         self._loop = runtime.background_loop()
         self._dc = BrowserChannel(self._send)
         self._outbox = []
+        self.subscriptions = {}
         self.wireless_frame = None
         self._move = None
 

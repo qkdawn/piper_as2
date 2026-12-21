@@ -51,7 +51,7 @@ def exchange(cloud, sn, key, turn, sdp):
     return dict(ip="", serial=sn, mode="STA-T", answer=dict(type="answer", sdp=reply))
 
 
-async def negotiate(ws, data, check_owner):
+async def negotiate(ws, data, check_owner, *, expected_serial=None):
     stage = "登录宇树账号"
     try:
         progress = data.pop("progress", False) is True
@@ -88,6 +88,8 @@ async def negotiate(ws, data, check_owner):
         sn = selection.get("serial") if isinstance(selection, dict) else None
         if not any(d["sn"] == sn for d in choices):
             raise InputError("请选择当前账号绑定的 AS2")
+        if expected_serial and sn != expected_serial:
+            raise InputError("其他页面已连接另一台 AS2，请选择同一设备")
         stage = "获取中继服务"
         key, turn = await asyncio.wait_for(asyncio.to_thread(prepare, cloud, sn), 25)
         check_owner()

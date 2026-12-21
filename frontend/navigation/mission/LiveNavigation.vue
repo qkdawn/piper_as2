@@ -1,5 +1,6 @@
 <script setup>
 import {computed,inject,ref,shallowRef,onMounted,onBeforeUnmount,watch} from 'vue'
+import {useRtc} from '../../communication/rtc'
 import {sensorRequest} from '../../app/workspace.js'
 import {patrolGrid} from '../../app/workspaceRoutes.js'
 import {startPatrol} from '../patrol/livePatrol.js'
@@ -12,6 +13,7 @@ import RobotLocalization from './RobotLocalization.js'
 import MotionDiagnostics from './MotionDiagnostics.vue'
 import NavigationMapPicker from '../map/NavigationMapPicker.vue'
 import PatrolMap from '../map/PatrolMap.vue'
+const rtc=useRtc()
 const selected=ref(-1)
 function editStation(index,patch){
  if(locked.value||busy.value||!targets.value[index])return
@@ -119,7 +121,7 @@ async function send(op){
   let body={op}
   if(op==='return'||op==='load_map'||op==='relocalize')body.mapId=mapId.value
   if(op==='start')body=startPatrol(mapId.value,waypoints.value,patrol.value?loops.value:1,{returnHome:returnHome.value,pose:pose.value})
-  const reply=await sensorRequest('/api/navigation/control',body)
+  const reply=await sensorRequest('/api/navigation/control',{...body,tab:rtc.tab})
   if(disposed)return
   if(op!=='load_map'&&reply.error)throw Error(reply.error)
   sequence++

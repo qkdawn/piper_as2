@@ -165,6 +165,7 @@ function session(endpoint) {
           }
           if (m.connected) {
             if (ready) return
+            current.value.tab = m.tab
             ready = true
             triggerRef(current)
             last = performance.now()
@@ -221,6 +222,7 @@ function session(endpoint) {
   })
   return {
     connect, close,
+    tab: computed(() => current.value?.tab),
     play: buffer => current.value.play(buffer),
     stopAudio: () => current.value?.stopAudio(),
     connected: computed(() => Boolean(current.value?.ready)),

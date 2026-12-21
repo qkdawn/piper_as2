@@ -12,7 +12,7 @@ export function useLive() {
   let inputEpoch = 0
   let background = false, resetInput = false
   let stopRevision = 0, stopTimer
-  const headers = () => ({'X-AS2-Lease': panel.lease, 'X-AS2-Time': String(Date.now()),
+  const headers = () => ({...(rtc.tab ? {'X-AS2-Tab':rtc.tab} : {}), 'X-AS2-Lease': panel.lease, 'X-AS2-Time': String(Date.now()),
     'X-AS2-Input-Epoch': String(inputEpoch)})
   const focused = () => !document.hidden && document.hasFocus()
 
