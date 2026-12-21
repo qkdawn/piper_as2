@@ -63,7 +63,21 @@ $py = ".\.venv-webrtc\Scripts\python.exe"
 
 [无线部署脚本](../../script/deployment/wireless.py) 通过 `as2deploy/` 与[部署服务](../../onboard/deployment/common/deploy_service.py) 通信。服务从当前版本复制摘要相同的文件，只上传缺少或变化的文件。上传中断后可重跑，未完成的分块不跨会话保留。提交后断线时安装仍可继续，先用 `status --wireless` 对照任务编号、当前链接和日志末尾。最近任务状态保留到服务重启，完整日志在机载 `~/as2_platform/logs/deploy-<任务编号>.log`。导航用 `deploy-navigation.py --rollback --wireless` 恢复上次快照，独立采集工具用 `deploy-as2.py rollback --wireless` 恢复上一版。
 
-`install` 更新独立采集工具。系统级建图服务 `install-slam`、网络配置和部署服务自身的更新仍走有线 SSH。无线命令不会自动切换到 SSH。
+`install` 更新独立采集工具。无线部署服务自身更新仍用有线 SSH。
+
+### 无线 SSH 和系统级建图
+
+首次通过有线 SSH 执行 `& $py script/deployment/deploy-as2.py install-ssh`，安装独立的 `as2-ssh.service`。传输配对密钥在电脑的 `~/.config/as2/ssh.key` 和 Orin 的 `~/as2_platform/config/ssh.key`，与 SSH 登录私钥分离。服务仅连接 Orin 的 `127.0.0.1:22`。OpenSSH 仍核对 `as2-edu` 的主机密钥，使用原有用户身份和 sudo 权限。
+
+沿用上面的局域网配置。先断开工作台连接，同一时间只开一个隧道，新的连接会替换旧连接。交互登录用 `.\script\communication\as2-ssh.ps1 -Wireless`，单条命令可追加 `-Command 'hostname'`。需要 SSH、SCP 或 SFTP 别名时，在本机 SSH 配置中为 `as2-wifi` 复用 `as2-edu` 的 HostName、User、IdentityFile 和 UserKnownHostsFile，去掉 BindAddress，保留严格主机校验，添加以下配置并按实际仓库路径调整。
+
+```sshconfig
+    HostKeyAlias 192.168.123.18
+    ConnectTimeout 40
+    ProxyCommand "D:/EmbodiedAI/piper_as2/.venv-webrtc/Scripts/python.exe" "D:/EmbodiedAI/piper_as2/script/communication/ssh_proxy.py"
+```
+
+系统级建图使用 `& $py script/deployment/deploy-as2.py verify-slam --wireless` 检查。更新用 `install-slam --wireless`，会编译并重启建图服务，先结束采集。两者直接指定 SSH 代理，无需额外别名。无线断开会中断 SSH，更新时若断线，重连后先核实当前版本和服务状态。
 
 ### 跨模块代码去哪改
 

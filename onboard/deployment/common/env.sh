@@ -16,6 +16,14 @@ ldd /opt/ros/foxy/lib/librmw_cyclonedds_cpp.so | grep -F "$HOME/cyclonedds_ws/in
 test "$(basename "$(readlink -f "$HOME/cyclonedds_ws/install/cyclonedds/lib/libddsc.so.0")")" = libddsc.so.0.10.2
 cd "$AS2_HOME"
 ulimit -c 0
+if [[ "$1" == ssh || "$1" == ssh-check ]]; then
+    cd "$release"
+    if [[ "$1" == ssh-check ]]; then
+        python3 -B -c 'import ssh_service, rclpy, std_msgs.msg; ssh_service.wire.load_key(ssh_service.Path("../config/ssh.key"))'
+        exit 0
+    fi
+    exec python3 -Bu ssh_service.py
+fi
 if [[ "$1" == deploy || "$1" == deploy-check ]]; then
     cd "$release"
     if [[ "$1" == deploy-check ]]; then

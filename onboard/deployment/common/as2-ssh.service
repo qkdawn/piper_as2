@@ -1,0 +1,14 @@
+[Unit]
+Description=AS2 paired local SSH transport
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/as2_platform
+ExecStart=/bin/bash ssh-current/env.sh ssh
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+UMask=0077
+
+[Install]
+WantedBy=default.target

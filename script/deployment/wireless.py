@@ -1,5 +1,6 @@
 """Deploy through the existing authenticated uSLAM request/reply transport."""
 import base64
+from contextlib import contextmanager
 import hashlib
 import json
 import logging
@@ -66,14 +67,12 @@ def deploy(conn, cipher, action, paths):
         unsubscribe()
 
 
-def run(action, paths):
+@contextmanager
+def local_connection():
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend"))
     from runtime.config.as2_config import local_device
     from unitree_webrtc_sdk import RobotConnection
 
-    if not PAIRING.is_file():
-        raise SystemExit("Pair this computer first: deploy-as2.py install-deployer (wired SSH)")
-    cipher = wire.load_key(PAIRING)
     ip, key = local_device()
     if not ip or not key:
         raise SystemExit("Configure UNITREE_ROBOT_IP and UNITREE_AES_KEY in .env")
@@ -90,10 +89,18 @@ def run(action, paths):
             conn.connect()
         else:
             connect_local(conn, ip)
+        yield conn
+    finally:
+        conn.close()
+
+
+def run(action, paths):
+    if not PAIRING.is_file():
+        raise SystemExit("Pair this computer first: deploy-as2.py install-deployer (wired SSH)")
+    cipher = wire.load_key(PAIRING)
+    with local_connection() as conn:
         try:
             result = deploy(conn, cipher, action, paths)
         except (ConnectionError, TimeoutError) as exc:
             raise SystemExit("Lost uSLAM reply. Check status --wireless before retrying.") from exc
         print(json.dumps(result, indent=2))
-    finally:
-        conn.close()

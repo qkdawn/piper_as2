@@ -13,6 +13,8 @@ COMMAND = "as2storage/"
 REPLY = "AS2STORAGE "
 DEPLOY_COMMAND = "as2deploy/"
 DEPLOY_REPLY = "AS2DEPLOY "
+SSH_COMMAND = "as2ssh/"
+SSH_REPLY = "AS2SSH "
 BLOCK = 8192
 WINDOW = 8
 HEADER = struct.Struct(">16sIBQ")  # request id, block in window, status, total bytes
@@ -80,13 +82,15 @@ class Service:
             yield seal(self.cipher, self.reply, header + data[pos:pos+BLOCK])
 
 
-def spin(service, name):
+def spin(service, name, maintenance=None):
     import rclpy
     from rclpy.qos import qos_profile_sensor_data
     from std_msgs.msg import String
 
     rclpy.init()
     node = rclpy.create_node(name)
+    if maintenance:
+        node.create_timer(1, maintenance)
     publisher = node.create_publisher(String, "/uslam/server_log", 16)
 
     def receive(msg):

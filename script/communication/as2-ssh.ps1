@@ -1,9 +1,23 @@
 # Windows direct cable to the AS2 EDU. No password or private key is stored here.
 [CmdletBinding()]
 param([int]$InterfaceIndex, [switch]$Check, [switch]$ConfigureOnly,
-      [switch]$ResolveOnly, [ipaddress]$Wired)
+      [switch]$ResolveOnly, [ipaddress]$Wired, [switch]$Wireless, [string]$Command)
 $ErrorActionPreference = 'Stop'
 $board = '192.168.123.18'
+if ($Wireless) {
+    if ($Check -or $ConfigureOnly -or $ResolveOnly -or $Wired -or $InterfaceIndex) {
+        throw 'Wired options cannot be combined with -Wireless.'
+    }
+    $python = (Resolve-Path "$PSScriptRoot/../../.venv-webrtc/Scripts/python.exe").Path
+    $proxy = Join-Path $PSScriptRoot 'ssh_proxy.py'
+    $options = @('-o', "ProxyCommand=`"$python`" `"$proxy`"", '-o', 'StrictHostKeyChecking=yes',
+                 '-o', "HostKeyAlias=$board", '-o', 'ForwardAgent=no', '-o', 'BatchMode=yes',
+                 '-o', 'ConnectTimeout=40', 'as2-edu')
+    if ($Command) { $options += $Command }
+    & "$env:SystemRoot/System32/OpenSSH/ssh.exe" @options
+    exit $LASTEXITCODE
+}
+if ($Command) { throw '-Command requires -Wireless' }
 $source = $null
 $adapters = @(Get-NetAdapter -Physical | Where-Object {
     $_.Status -eq 'Up' -and $_.InterfaceType -eq 6 -and
