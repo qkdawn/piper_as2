@@ -211,7 +211,7 @@ useEventListener(document, 'click', event => {
       <DeviceLink v-if="page==='overview'||liveNavigation"/>
       <div v-if="simulator" id="simActions"></div>
       <div v-if="page==='physics'" id="physicsActions"></div>
-      <div v-if="route.name==='data'" id="pageActions"></div>
+      <div v-if="route.name==='data'||page==='orin'" id="pageActions"></div>
       <LiveStop v-if="controlHeader" :live="controlHeader.live"/>
       <RouterLink v-if="page==='controls-page'" class="ws-action" to="/simulation"><SvgIcon name="back"/>返回仿真操作</RouterLink>
       <button v-if="page!=='driving'" id="ws-focus" class="ws-tool" :title="focusTitle" :aria-label="focusTitle"

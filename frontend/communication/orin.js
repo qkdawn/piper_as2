@@ -4,6 +4,8 @@ import {ref, shallowRef} from 'vue'
 
 export const links = {wired:'有线 SSH', wireless:'无线 SSH'}
 export const date = value => value ? new Date(value).toLocaleString() : '未知'
+const states = {active:'运行中',inactive:'未运行',failed:'失败',activating:'启动中',deactivating:'停止中',unknown:'未知'}
+export const serviceState = m => m.unit ? states[m.state]||m.state||'未知' : '按需执行'
 
 export const useOrin = defineStore('orin', () => {
   const snapshot = useSessionStorage('as2.orin.versions', {}, {shallow:true})

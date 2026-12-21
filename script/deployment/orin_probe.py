@@ -128,9 +128,39 @@ def recovery(root, key):
     return None, "无独立回退入口"
 
 
+def cpu_ticks():
+    try:
+        # Guest time is already included in user and nice.
+        ticks = [int(v) for v in Path("/proc/stat").read_text().splitlines()[0].split()[1:9]]
+        return sum(ticks), ticks[3] + ticks[4]
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def cpu_temperature():
+    for zone in Path("/sys/class/thermal").glob("thermal_zone*"):
+        try:
+            if zone.joinpath("type").read_text().strip().lower() not in ("cpu-thermal", "cpu_thermal"):
+                continue
+            current = int((zone/"temp").read_text()) / 1000
+        except (OSError, ValueError):
+            continue
+        readings = {"cpu_celsius": current}
+        for trip in zone.glob("trip_point_*_type"):
+            try:
+                if trip.read_text().strip() == "critical":
+                    readings["cpu_critical_celsius"] = int(trip.with_name(trip.name[:-4]+"temp").read_text()) / 1000
+                    break
+            except (OSError, ValueError):
+                continue
+        return readings
+    return {}
+
+
 def probe(items, log_id):
     root = Path.home()/"as2_platform"
     result = {"modules": {}, "host": os.uname().nodename}
+    start = cpu_ticks()
     for item in items:
         key = item["id"]
         row = result["modules"][key] = {"errors": []}
@@ -148,11 +178,21 @@ def probe(items, log_id):
                 installed(root, row, item)
             except (OSError, ValueError, RuntimeError) as exc:
                 row["errors"].append(str(exc))
+    end = cpu_ticks()
+    metrics = result["metrics"] = cpu_temperature()
+    if start and end and end[0] > start[0]:
+        idle, total = end[1] - start[1], end[0] - start[0]
+        if 0 <= idle <= total:
+            metrics["cpu_percent"] = round(100 * (total - idle) / total, 1)
     try:
         mem = dict(line.split(":", 1) for line in Path("/proc/meminfo").read_text().splitlines())
+        available = int(mem["MemAvailable"].split()[0]) * 1024
+        disk = shutil.disk_usage(root)
         result["resources"] = dict(load="%.2f" % os.getloadavg()[0],
-                                   memory="%.2f GiB" % (int(mem["MemAvailable"].split()[0])/2**20),
-                                   disk="%.2f GiB" % (shutil.disk_usage(root).free/2**30))
+                                   memory="%.2f GiB" % (available/2**30),
+                                   disk="%.2f GiB" % (disk.free/2**30))
+        metrics.update(memory_total=int(mem["MemTotal"].split()[0]) * 1024, memory_available=available,
+                       disk_total=disk.total, disk_used=disk.used)
     except (OSError, ValueError, KeyError) as exc:
         result["error"] = str(exc)
     print(json.dumps(result))
