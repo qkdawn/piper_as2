@@ -258,18 +258,20 @@ useEventListener(document,'keydown',e=>{
         <button class="ws-tool" title="重命名" aria-label="重命名" v-if="!trash&&!readonly" @click="action('rename')"><SvgIcon name="edit"/></button>
         <button class="ws-tool" title="收起资源详情" aria-label="收起资源详情" @click="collapsed=true"><SvgIcon name="close"/></button>
       </div>
+      <div class="detailBody">
       <ResourceCard id="quickView" :items="items" v-if="visible&&!trash" :item="single" interactive/>
-      <div id="detailActions">
-        <button class="dcPrimary" @click="open(single)">{{ trash?'恢复':openTitle(single) }}</button>
-        <button v-if="!trash" class="ws-tool" title="导出" aria-label="导出" @click="action('export')"><SvgIcon name="download"/></button>
-        <button class="ws-tool" title="更多操作" aria-label="更多操作" @click="context($event,single)"><SvgIcon name="more"/></button>
-      </div>
       <template v-if="!trash">
         <MapLink v-if="['bag','map'].includes(single.type)||rawSim(single)" :item="single" @show="$emit('show',$event)"/>
         <a v-else-if="href" class="mapLink" :href="href" @click="openPatrol"><SvgIcon name="trail"/>在导航中打开</a>
         <button v-if="eligible.length" class="assignResource" @click="action('classify')">归类场景与来源</button>
       </template>
       <ResourceFacts :item="single" :items="items" @select="$emit('show','#view/'+$event)"/>
+      </div>
+      <div id="detailActions">
+        <button class="dcPrimary" @click="open(single)">{{ trash?'恢复':openTitle(single) }}</button>
+        <button v-if="!trash" class="ws-tool" title="导出" aria-label="导出" @click="action('export')"><SvgIcon name="download"/></button>
+        <button class="ws-tool" title="更多操作" aria-label="更多操作" @click="context($event,single)"><SvgIcon name="more"/></button>
+      </div>
     </aside>
   </div>
   <div id="libraryFoot">

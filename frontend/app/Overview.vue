@@ -86,26 +86,28 @@ async function recent(signal){
       <TwinPanel ref="twin" :mode="mode" :angles="orientation"/>
     </section>
     <section class="device-card">
-      <div class="ws-heading">
-        <h2>设备状态</h2>
-        <span id="connection" role="status" :class="{online:device?.connected,unavailable:device===null}">{{ status }}</span>
-      </div>
-      <dl>
-        <div><dt>设备地址</dt><dd id="address">{{ device?.connected&&device.ip||'—' }}</dd></div>
-        <div><dt>运动状态</dt><dd id="motionMode">{{ motionMode }}</dd></div>
-        <div><dt>运动反馈</dt><dd id="feedback">{{ number(device?.connected?device.age_ms:null,' ms 前') }}</dd></div>
-      </dl>
-      <h2>机身姿态</h2>
-      <dl class="attitude">
-        <div v-for="(axis,i) in ['横滚','俯仰','偏航']" :key="axis">
-          <dt>{{ axis }}</dt><dd :id="['roll','pitch','yaw'][i]">{{ number(angles?.[i], '°', 2) }}</dd>
+      <div class="device-readings">
+        <div class="ws-heading">
+          <h2>设备状态</h2>
+          <span id="connection" role="status" :class="{online:device?.connected,unavailable:device===null}">{{ status }}</span>
         </div>
-      </dl>
-      <h2>关节反馈</h2>
-      <JointTable class="legs" :hidden="!joints" :angles="joints"/>
-      <p v-if="!joints" class="device-hint" role="status">
-        {{ device===null?'状态读取失败，重试中':device?.connected?'等待关节数据':'未连接设备' }}
-      </p>
+        <dl>
+          <div><dt>设备地址</dt><dd id="address">{{ device?.connected&&device.ip||'—' }}</dd></div>
+          <div><dt>运动状态</dt><dd id="motionMode">{{ motionMode }}</dd></div>
+          <div><dt>运动反馈</dt><dd id="feedback">{{ number(device?.connected?device.age_ms:null,' ms 前') }}</dd></div>
+        </dl>
+        <h2>机身姿态</h2>
+        <dl class="attitude">
+          <div v-for="(axis,i) in ['横滚','俯仰','偏航']" :key="axis">
+            <dt>{{ axis }}</dt><dd :id="['roll','pitch','yaw'][i]">{{ number(angles?.[i], '°', 2) }}</dd>
+          </div>
+        </dl>
+        <h2>关节反馈</h2>
+        <JointTable class="legs" :hidden="!joints" :angles="joints"/>
+        <p v-if="!joints" class="device-hint" role="status">
+          {{ device===null?'状态读取失败，重试中':device?.connected?'等待关节数据':'未连接设备' }}
+        </p>
+      </div>
       <RouterLink class="drive-link ws-action primary" to="/real">进入真机控制<SvgIcon name="next"/></RouterLink>
     </section>
     <section class="recent" :hidden="layout.hideRecent">
@@ -126,7 +128,7 @@ async function recent(signal){
 <style>
 .overview-grid{
   display:grid;grid-template-columns:minmax(0,1fr) var(--side);grid-template-rows:minmax(0,1fr) auto;
-  gap:16px;height:calc(100dvh - var(--bench-top,58px) - 2 * var(--pad));min-height:628px;
+  gap:16px;height:calc(100dvh - var(--bench-top,58px) - 2 * var(--pad));min-height:520px;
 }
 .overview-grid:has(.recent[hidden]){grid-template-rows:1fr}
 .overview .model-card{position:relative;min-height:0}
@@ -136,7 +138,10 @@ async function recent(signal){
 .overview #twin:not(.expanded) .bar{position:absolute;inset:0 0 auto;z-index:2;background:transparent;padding:14px 16px;pointer-events:none}
 .overview #twin:not(.expanded) .bar button{pointer-events:auto}
 .overview #twin:not(.expanded) .indicators{top:56px;left:16px}
-.overview .device-card{padding:20px;display:flex;flex-direction:column;overflow:auto;scrollbar-width:thin;gap:12px}
+.overview .device-card{min-height:0;padding:18px;display:flex;flex-direction:column;gap:16px}
+.overview .device-readings{display:grid;gap:12px;align-content:start;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.overview .device-card .drive-link{flex:none}
+.overview .device-card #connection{background:var(--surface);padding:3px 9px;border-radius:8px;font-size:12px}
 .overview .device-card h2{font-size:16px;font-weight:600}
 .overview :is(#connection,.device-hint,dt){font-size:13px;color:var(--muted)}
 .overview #connection::before{content:"";display:inline-block;vertical-align:2px;width:7px;height:7px;margin-right:6px;background:currentColor;border-radius:50%}
@@ -163,6 +168,7 @@ async function recent(signal){
 #recentList>span{grid-column:1/-1;color:var(--muted);font-size:13px}
 @media(max-height:830px){
   .overview .device-card{padding:16px;gap:9px}
+  .overview .device-readings{gap:9px}
   .overview .device-card dl{padding-bottom:10px}
   .overview .device-card dl:not(.attitude){gap:5px}
 }

@@ -128,9 +128,9 @@ async function save(value){
           <div class="surveyLine">
             <button v-if="mapping&&!manual&&!finishing" :disabled="blocked||finishing" @click="send('takeover')">手动接管</button>
             <button v-if="mapping&&!manual&&frame.surveyPaused" id="resumeSurvey" :disabled="blocked||finishing" @click="send('resume')">继续扫描</button>
-            <button id="capture" class="on" :disabled="mapping&&(finishing||!frame.map||manual&&!access.canSave.value||!manual&&blocked)" @click="end">
+            <Teleport defer to="#surveyFooter"><button id="capture" class="on" :disabled="mapping&&(finishing||!frame.map||manual&&!access.canSave.value||!manual&&blocked)" @click="end">
               {{finishing?'正在生成地图…':frame.teaching?'结束并保存':'结束采集'}}
-            </button>
+            </button></Teleport>
           </div>
         </template>
         <template v-else-if="result">
@@ -171,7 +171,7 @@ async function save(value){
           <small v-else-if="slam&&access.state.granted">请先停止并锁定控制</small>
           <small v-else-if="slam&&method==='explore'">Explore Lite</small>
           <small v-else-if="slam&&method==='rebuild'">将沿预设路线自动行走</small>
-          <button id="capture" class="primary" :disabled="!allowed" @click="start">{{starting?'正在启动…':slam&&method==='teach'?'开始示教':'开始采集'}}</button>
+          <Teleport defer to="#surveyFooter"><button id="capture" class="primary" :disabled="!allowed" @click="start">{{starting?'正在启动…':slam&&method==='teach'?'开始示教':'开始采集'}}</button></Teleport>
         </template>
         <a v-if="!recording&&archive?.saved&&archive.frames>=3" id="rebuildRecord" :href="records+'map/offline/'+archive.id" @click="emit('leave')">从记录建图</a>
       </template>

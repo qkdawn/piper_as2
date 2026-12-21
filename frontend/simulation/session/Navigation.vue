@@ -969,6 +969,7 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
             </Teleport>
           </div>
         </article>
+        <div id="surveyFooter" v-show="capture"></div>
       </aside>
       <ResizeGrip v-if="navigation"/>
       <NavigationPanel v-show="navigation" v-model:selected="selectedStation" :unavailable="!binding" :binding="binding" :points="places" :patrol="patrol"

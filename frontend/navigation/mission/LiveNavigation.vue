@@ -214,12 +214,12 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearTimeout(timer)})
 </template>
 <style scoped>
 .live-navigation{height:calc(100dvh - var(--bench-top));margin:calc(-1 * var(--pad));background:white;font-size:13px}
-.map-view{display:grid;min-height:0;min-width:0}
+.map-view{display:grid;min-height:0;min-width:0;container-type:inline-size}
 .map-view{grid-template-rows:auto minmax(0,1fr) auto}
 .map-bar,.map-bar label,.return,.telemetry{display:flex;align-items:center;gap:9px}
 .map-bar{padding:10px 14px;border-bottom:1px solid var(--edge);flex-wrap:wrap}
-.map-bar label{min-width:0;flex:1 1 160px;font-weight:600}
-.map-bar select{min-width:0;flex:1;max-width:360px;text-overflow:ellipsis}
+.map-bar label{min-width:0;flex:1 1 112px;font-weight:600}
+.map-bar select{width:0;min-width:0;flex:1;max-width:360px;text-overflow:ellipsis}
 .map-bar :is(button,select){
  border:1px solid #d4deeb;border-radius:7px;padding:0 10px;height:32px;font:inherit;background:white;color:#243854;font-size:13px
 }
@@ -233,6 +233,11 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearTimeout(timer)})
 .return input:before{content:"";display:block;background:white;border-radius:50%;width:14px;height:14px;transition:transform .16s}
 .return input:checked:before{transform:translateX(14px)}
 #plannerLayout:empty{display:none}
+@container (max-width:500px){
+ .map-bar{gap:6px;padding:8px}
+ .map-bar :is(button,select){padding-inline:7px}
+ .preview-tag{font-size:12px}
+}
 .map-bar button:enabled{color:var(--brand)}
 .live-navigation button:disabled{opacity:.55;cursor:default}
 .live-navigation button:enabled:hover{border-color:var(--brand);background:#edf4ff}

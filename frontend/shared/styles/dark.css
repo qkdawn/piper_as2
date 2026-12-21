@@ -1,9 +1,7 @@
 
 body.platform :is(.cameraPane,.reconstruction){background:radial-gradient(ellipse at center,#141c26,#090d13 85%)}
 body.platform.driving{background:#101216}
-body.platform .rail{background:#101318;border-right:1px solid #282d36;color:#a7b1c2}
-body.platform .rail :is(nav a,.preferences):hover{background:#212934;color:#ecf3ff}
-body.platform .rail nav a[aria-current]{background:#1d304e;color:#8abbff}
+body.platform{--rail-bg:#101720;--rail-ink:#adbed2;--rail-selected:#1b3354}
 #driver{
   --ink:#ebeff6;--muted:#a2afc2;--edge:#2a303a;--brand:#387bf0;
   --tint:#203454;--key:#242b36;--dim:#94a1b5;--accent:#8cbbff;
@@ -77,7 +75,13 @@ body.platform :is(.ws-modal,.ws-card,.overview-grid>section,.dcMenu,.dcModal,.dc
 }
 body.platform .ws-modal::backdrop{background:#050912a6;backdrop-filter:blur(5px)}
 body.platform .ws-heading :is(h1,h2,h3),body.platform .workspace :is(h1,h2,h3,h4){color:var(--ink)}
-body.platform .rail .preferences{border-top:1px solid var(--edge);border-radius:0;color:var(--muted);padding-top:5px}
+body.platform .platform-head :is(#ws-toggle,#rail-toggle)[aria-expanded=true]:not(:hover){background:transparent;color:var(--muted)}
+body.platform .simDesk :is(#layers,#showFeedback,#closeFeedback,#relocalize,#taskSession button,#operateSession button,.recordTools button:not(.on),.surveySettings button:not(.primary)){
+  background:var(--field);color:var(--ink);border-color:var(--edge)
+}
+body.platform .simDesk :is(#layers,#showFeedback)[aria-expanded=true]{background:var(--tint);color:var(--accent)}
+body.platform .simDesk :is(.feedback,.feedback>.bar){background:var(--panel);color:var(--ink);border-color:var(--edge)}
+body.platform .simDesk #surveyFooter #capture.on{color:#ffabb1;background:#44252e;border-color:#73333e}
 body.platform :is(.ws-switch,.simModes,.motionSegments,.taskModes){background:#0e1219;border-color:var(--edge)}
 body.platform :is(.ws-switch,.simModes,.motionSegments,.taskModes) button{background:transparent;color:var(--muted);border-color:transparent}
 body.platform :is(.ws-switch,.motionSegments,.taskModes) button[aria-pressed=true],

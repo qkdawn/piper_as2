@@ -242,6 +242,7 @@ watch(()=>ui.task.preview?(ui.task.job??''):null,(job,_,cleanup)=>{
     <div v-if="!display" class="cloudIdle" aria-hidden="true"><SvgIcon name="scan" :size="32"/></div>
   </CaptureStage>
   <aside>
+    <div class="captureBody">
     <div class="captureTask" :data-phase="task.phase">
       <div class="ws-heading"><h2>{{ completedJob?(target?'建图完成':'采集结果'):'采集设置' }}</h2><strong id="taskPhase" role="status" v-text="phaseLabel"></strong></div>
       <div v-if="synced&&available" class="ws-switch cloudMode" role="group" aria-label="点云来源">
@@ -282,15 +283,16 @@ watch(()=>ui.task.preview?(ui.task.job??''):null,(job,_,cleanup)=>{
           </dl>
         </details>
       </template>
-      <div class="taskActions">
+    </div>
+    <CaptureMotion v-if="!standalone" :locked="active||busy||saving||copying" @changed="send('status')"/>
+    </div>
+    <div class="taskActions" :data-phase="task.phase">
         <button id="taskStart" :hidden="active||task.phase==='retry'||task.phase==='ready'" :disabled="!canStart" @click="send('start')">开始采集</button>
         <button id="taskStop" :hidden="task.phase!=='recording'" :disabled="busy" @click="send('stop')">结束采集</button>
         <button id="taskSync" :hidden="task.phase!=='retry'" :disabled="busy" @click="send('sync')">重试点云回传</button>
         <a v-if="completedJob&&recording" :href="bench.links.offline+'/'+recording">离线建图</a>
         <a v-if="standalone&&task.phase==='offline'" href="http://127.0.0.1:8765/sensors/">打开工作台</a>
-      </div>
     </div>
-    <CaptureMotion v-if="!standalone" :locked="active||busy||saving||copying" @changed="send('status')"/>
   </aside>
   <div class="captureQuality" aria-label="采集时长与质量">
     <span>时长 <b id="taskTime">{{ task.seconds==null?'—':Math.floor(task.seconds)+' / '+(task.duration||task.limit||120)+' s' }}</b></span>
@@ -313,13 +315,17 @@ watch(()=>ui.task.preview?(ui.task.job??''):null,(job,_,cleanup)=>{
 #taskDesk #taskProgress{accent-color:var(--brand)}
 .rawResult{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;font-size:13px;margin:10px 0;color:var(--muted)}
 .rawResult a{color:var(--accent,var(--brand))}
-.taskActions{gap:8px 16px}
+#taskDesk>aside{display:flex;flex-direction:column;background:var(--panel,#fff)}
+.captureBody{min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;flex:1}
+.taskActions{margin:0 16px;padding:14px 0 16px;gap:8px 16px;flex:none;border-top:1px solid var(--edge)}
+.taskActions:not(:has(button:not([hidden]),a)){display:none}
+@media(max-width:700px){.captureBody{flex:auto}}
 .taskActions :is(#taskStart,#taskStop,#taskSync){min-height:36px}
 .captureQuality{font-size:13px}
 .captureDetail summary{color:var(--muted);cursor:pointer;line-height:22px}
-.captureTask[data-phase=synced] #taskStart{flex:1;color:var(--ink);background:var(--field,#fff);border:1px solid var(--edge)}
-.captureTask[data-phase=synced] #taskStart:enabled:hover{background:var(--tint);border-color:var(--brand)}
-.captureTask[data-phase=synced] #taskStart:disabled{color:var(--muted);opacity:1;cursor:default}
+.taskActions[data-phase=synced] #taskStart{flex:1;color:var(--ink);background:var(--field,#fff);border:1px solid var(--edge)}
+.taskActions[data-phase=synced] #taskStart:enabled:hover{background:var(--tint);border-color:var(--brand)}
+.taskActions[data-phase=synced] #taskStart:disabled{color:var(--muted);opacity:1;cursor:default}
 #taskDesk p.captureNote{font-size:12px}
 #taskDesk p.saveError{color:var(--warning,#a33f12)}
 .captureQuality span{white-space:nowrap}

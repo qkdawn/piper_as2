@@ -1,6 +1,9 @@
 /* Shared frame. Page-specific layout belongs to the mounted page. */
 body.platform{
-  --rail:184px;--pad:clamp(14px,1.55vw,24px);--side:clamp(285px,24vw,360px);
+  --rail:176px;--rail-bg:#f2f5fa;--rail-ink:#42536b;--rail-selected:#dfeaff;
+  --control-radius:8px;--panel:#fff;--field:#f5f7fa;--accent:#205bc7;
+  --edge:#dfe5ef;--surface:#f5f7fb;--ink:#18263b;--muted:#53657e;--brand:#205ed1;--tint:#eaf2ff;
+  --pad:clamp(14px,1.55vw,24px);--side:clamp(285px,24vw,360px);
   display:grid;grid-template-columns:var(--rail) minmax(0,1fr);align-items:start;margin:0;
   background:var(--surface);color:var(--ink);min-height:100vh;
   font:14px/1.5 var(--ui-font);font-variant-numeric:tabular-nums;
@@ -12,10 +15,18 @@ body.platform{
 .rail{overflow:auto}
 .rail a{color:inherit;display:flex;align-items:center;gap:12px;white-space:nowrap}
 .rail svg{height:19px;width:19px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round;flex:none}
-.rail .platform-logo{font-weight:650;letter-spacing:-.35px;color:white}
-.platform-logo svg{width:30px;height:30px;stroke-width:3;color:#7bb2ff}
-.rail nav a:hover{background:#192f4b;color:white}
-.rail nav a[aria-current]{color:white;background:var(--brand);font-weight:600}
+.rail .platform-logo{font-weight:650;letter-spacing:-.45px;color:var(--ink)}
+.platform-logo svg{width:28px;height:28px;stroke-width:3;color:var(--accent)}
+.rail :is(nav a,.preferences,.platform-logo):not([aria-current]):hover{color:var(--ink);background:color-mix(in srgb,var(--ink) 5%,transparent)}
+.rail nav a[aria-current]{color:var(--accent);background:var(--rail-selected);font-weight:600}
+.rail nav a[aria-current] svg{stroke-width:2}
+.rail .platform-logo[aria-current]{color:var(--accent)}
+.rail a[aria-disabled=true]{opacity:.55;cursor:default}
+@media(prefers-reduced-motion:no-preference){
+  .rail a,.platform :is(.ws-action,.ws-tool,.ws-switch button,.deckEntry button){
+    transition:background-color .14s,color .14s,border-color .14s
+  }
+}
 .workspace{min-width:0;width:100%}
 .platform .main{display:block;width:100%;margin:0;padding:0}
 .platform :is(.control-card,section){border-radius:10px;border:1px solid var(--edge);background:var(--panel,#fff)}

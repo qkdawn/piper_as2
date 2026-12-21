@@ -87,12 +87,13 @@ legend{display:flex;align-items:center;gap:8px;float:left;width:100%;padding:0;m
 .themes b{color:#518fff}
 .mini{display:grid;grid-template-columns:22% 1fr 28%;gap:4px;height:74px;padding:6px;border-radius:8px;background:#e7edf6}
 .mini i{background:#fff;border-radius:4px}
-.mini i:first-child{background:#132239}
-.mini i:first-child:before{content:'';display:block;height:8px;margin:14px 4px;background:#427df0;border-radius:2px}
+.mini i:first-child{background:#f2f5fa}
+.mini i:first-child:before{content:'';display:block;height:8px;margin:14px 4px;background:#dfeaff;border-radius:3px}
 .mini i:nth-child(2){background:linear-gradient(#14253a 48%,transparent 48% 53%,#c7d5e9 53%)}
 .dark .mini{background:#101318}
 .dark i{background:#242d3c}
-.dark i:first-child{background:#191f2a}
+.dark i:first-child{background:#101720}
+.dark i:first-child:before{background:#1b3354}
 .dark i:nth-child(2){background:linear-gradient(#182333 48%,transparent 48% 53%,#28384d 53%)}
 .preference-row input{appearance:none;cursor:pointer;width:36px;height:21px;min-height:0;margin:0;padding:3px;border:none;border-radius:14px;background:#8290a4}
 .preference-row input:checked{background:#387bf0}

@@ -202,6 +202,7 @@ function step(e,axis){
 .deckHead{position:absolute;top:12px;left:12px;right:12px;z-index:2;display:flex;flex-wrap:wrap;align-items:flex-start;gap:6px;pointer-events:none}
 .deckHead .deckTitle{color:#f4f8ff;background:#101d2fbf;border:1px solid transparent;padding:0 7px;font-weight:600;cursor:grab;touch-action:none;user-select:none}
 .chevron{display:block;flex:none;width:12px;height:12px;color:#b6c9e2;background:currentColor;clip-path:polygon(8% 33%,18% 23%,50% 55%,82% 23%,92% 33%,50% 75%)}
+.deckEntry:not(.floating) .chevron{color:currentColor}
 button[aria-expanded=true]>.chevron{transform:rotate(180deg);color:currentColor}
 .deckActions{display:flex;gap:5px;flex-wrap:wrap;margin-left:auto;justify-content:flex-end;align-items:center}
 .specificTools{display:contents}
@@ -218,17 +219,17 @@ button[aria-expanded=true]>.chevron{transform:rotate(180deg);color:currentColor}
 .pipSize,.pipMove{position:absolute;z-index:4;touch-action:none}
 .pipSize{inset:0 auto auto 0;width:18px;height:18px;cursor:nwse-resize;background:linear-gradient(135deg,#a6cfff 45%,transparent 46%)}
 .pipMove{left:25%;bottom:0;width:50%;height:20px;display:grid;place-items:center;cursor:move}
-.deckPopup{position:fixed;z-index:11000;min-width:176px;max-width:calc(100vw - 16px);max-height:calc(100dvh - 16px);overflow:auto;box-sizing:border-box;padding:7px;border:1px solid #d7e0ec;border-radius:12px;background:white;box-shadow:0 8px 30px #0c264633;color:#223954;font:14px/1.4 var(--ui-font,sans-serif)}
-.deckPopup strong{display:block;margin:6px 8px;color:#647890;font-size:12px}
+.deckPopup{position:fixed;z-index:11000;min-width:176px;max-width:calc(100vw - 16px);max-height:calc(100dvh - 16px);overflow:auto;box-sizing:border-box;padding:7px;border:1px solid var(--edge);border-radius:12px;background:var(--panel,#fff);box-shadow:0 10px 32px #0c264626;color:var(--ink);font:14px/1.4 var(--ui-font,sans-serif)}
+.deckPopup strong{display:block;margin:6px 8px;color:var(--muted);font-size:12px}
 .deckPopup :is(button,label){box-sizing:border-box;display:flex;align-items:center;gap:10px;width:100%;cursor:pointer;padding:8px 10px;background:none;border:0;border-radius:7px;color:inherit;font:inherit;text-align:left}
-.deckPopup :is(button,label):hover{background:#f1f5fa}
-.deckPopup button[aria-pressed=true]{color:#185bd4;background:#e9f1ff}
-.deckPopup small{margin-left:auto;font-size:12px;color:#657994}
+.deckPopup :is(button,label):hover{background:var(--surface)}
+.deckPopup button[aria-pressed=true]{color:var(--accent,var(--brand));background:var(--tint)}
+.deckPopup small{margin-left:auto;font-size:12px;color:var(--muted)}
 .deckPopup input{accent-color:#2166dd;width:15px;height:15px;margin:0}
 .presets{display:grid;grid-template-columns:repeat(3,74px);gap:4px;margin-bottom:12px}
 .presets:has(>button:nth-child(4):last-child){grid-template-columns:repeat(4,60px)}
-.presets button{flex-direction:column;font-size:12px;gap:3px;padding:6px;border:1px solid #e5ecf5}
-.deckPopup .resetDeck{color:#245bcc;border-top:1px solid #e7edf3;margin-top:5px;border-radius:0 0 6px 6px}
+.presets button{flex-direction:column;font-size:12px;gap:3px;padding:6px;border:1px solid var(--edge)}
+.deckPopup .resetDeck{color:var(--accent,var(--brand));border-top:1px solid var(--edge);margin-top:5px;border-radius:0 0 6px 6px}
 @container (max-width:480px){
  .deckHead{top:7px;left:7px;right:7px;gap:4px}
  .deckHead .deckActions{gap:3px}

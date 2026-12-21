@@ -45,6 +45,7 @@ function details(token){
   expanded.value=expanded.value===token&&task.value?.token===token?'':token
   if(expanded.value&&task.value?.token!==token)query('task',token)
 }
+function openConnection(){ document.getElementById('device-link')?.click() }
 </script>
 
 <template>
@@ -53,8 +54,10 @@ function details(token){
     <button class="orin-action" :disabled="busy" @click="query()"><SvgIcon name="loop"/>刷新</button>
   </Teleport>
   <div class="orin-page">
-    <div v-if="!device.connected" class="overview" role="status">
-      请先连接 AS2，连接后将自动查询 Orin 状态。
+    <div v-if="!device.connected" class="offline">
+      <SvgIcon name="chip" :size="40"/>
+      <h2 role="status">机载电脑未连接</h2>
+      <button class="ws-action primary" @click="openConnection">连接 AS2</button>
     </div>
     <div v-else class="overview">
       <div class="connections">
@@ -106,6 +109,9 @@ function details(token){
   margin:calc(-1 * var(--pad));height:calc(100dvh - var(--bench-top,58px));
   position:relative;container-type:inline-size;display:flex;min-width:0;overflow-wrap:anywhere;font-size:13px
 }
+.offline{margin:auto;display:grid;justify-items:center;gap:14px;color:var(--muted)}
+.offline h2{margin:0;font-size:17px;letter-spacing:-.2px;font-weight:600;color:var(--ink)}
+.offline .ws-action{margin-top:4px;min-width:132px;min-height:36px}
 .overview{container-type:inline-size;flex:1;min-width:0;overflow:auto;padding:var(--pad) clamp(18px,2vw,32px)}
 .orin-action,.more{display:inline-flex;align-items:center;gap:6px;background:none;border:none;padding:5px 7px;font-size:13px;white-space:nowrap}
 .orin-action:hover:enabled,.more:hover:enabled{background:var(--tint);color:var(--ink)}

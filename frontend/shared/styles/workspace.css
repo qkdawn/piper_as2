@@ -1,14 +1,14 @@
 /* Common shell for both local services. */
 .platform [hidden]{display:none!important}
-.platform .rail{background:#0c1e38;color:#c6d4e8;display:flex;flex-direction:column;align-items:stretch;gap:0;padding:0 10px;scrollbar-width:none;position:sticky;top:0;height:100dvh}
+.platform .rail{background:var(--rail-bg);color:var(--rail-ink);border-right:1px solid var(--edge);display:flex;flex-direction:column;align-items:stretch;gap:0;padding:0 10px;scrollbar-width:none;position:sticky;top:0;height:100dvh}
 .rail :is(a,nav){flex-shrink:0}
-.platform .rail .platform-logo{display:flex;height:58px;gap:8px;padding:0 6px;font-size:18px;border-bottom:1px solid #ffffff19}
-.platform .rail nav{display:block;padding:15px 0;overflow:visible}
+.platform .rail .platform-logo{display:flex;height:58px;gap:8px;padding:0 7px;font-size:17px;border-bottom:1px solid var(--edge)}
+.platform .rail nav{display:block;min-height:0;flex:1;overflow:auto;scrollbar-width:thin;padding:14px 0}
 .platform .rail nav span{display:block;font-size:12px;padding:20px 12px 6px}
 .platform .rail nav svg{display:block}
-.platform .rail nav a,.platform .rail .preferences{height:42px;padding:0 12px;margin:4px 0;font-size:14px;border-radius:7px;justify-content:flex-start}
-.platform .rail .preferences{margin:auto 0 12px}
-.rail .preferences:hover{background:#193454;color:white}
+.platform .rail nav a,.platform .rail .preferences{height:42px;padding:0 12px;margin:3px 0;font-size:14px;border-radius:10px;justify-content:flex-start}
+.platform .rail .preferences{margin:12px 0;position:relative}
+.platform .rail .preferences:before{content:"";position:absolute;inset:-6px 6px auto;border-top:1px solid var(--edge)}
 body.platform.rail-folded{--rail:60px}
 .platform.rail-folded .rail{padding:0 8px}
 .platform.rail-folded .rail :is(.platform-logo,nav a,.preferences){padding:0;font-size:0;gap:0;justify-content:center}
@@ -16,8 +16,8 @@ body.platform.rail-folded{--rail:60px}
 body.platform.immersive{--rail:0px}
 .platform.immersive .rail,.immersive #ws-toggle{display:none}
 .platform:not(.driving) .workspace{padding:0;max-width:none}
-.platform .platform-head{grid-column:1/-1;min-width:0;height:auto;min-height:58px;background:white;border-bottom:1px solid var(--edge);padding:6px var(--pad);display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-.platform .platform-head h1{font-size:20px;letter-spacing:-.2px;white-space:nowrap;margin:0;font-weight:650}
+.platform .platform-head{grid-column:1/-1;min-width:0;height:auto;min-height:58px;background:var(--panel);border-bottom:1px solid var(--edge);padding:6px var(--pad);display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.platform .platform-head h1{font-size:19px;letter-spacing:-.35px;white-space:nowrap;margin:0;font-weight:650}
 .headSpace{flex:1}
 .mapping #capture{display:inline-flex;align-items:center;gap:7px;border-radius:7px;padding:0 12px;min-height:34px;background:white;color:#39516a;border:1px solid var(--edge);font-size:13px}
 .mapping #capture::before{content:"";width:8px;height:8px;border-radius:50%;background:#df4047}
@@ -49,12 +49,20 @@ body.platform.immersive{--rail:0px}
 }
 .platform:not(.driving,.capture) .workspace>.main{padding:var(--pad);max-width:1800px;margin:auto}
 .platform button.ws-tool{display:inline-flex;align-items:center;justify-content:center;flex:none;padding:0;width:var(--control-height);height:var(--control-height);min-height:0;background:transparent;color:var(--muted);border:none;border-radius:6px;box-shadow:none}
-.platform button.ws-tool:enabled:is(:hover,[aria-pressed=true],[aria-expanded=true]){color:var(--brand);background:var(--tint)}
+.platform button.ws-tool:enabled:is(:hover,[aria-pressed=true],[aria-expanded=true]):not(#ws-toggle,#rail-toggle){color:var(--brand);background:var(--tint)}
 .platform-head>.ws-tool:first-child{margin-left:-7px}
+.platform .platform-head :is(#ws-toggle,#rail-toggle):hover{background:var(--tint);color:var(--accent)}
+.platform .platform-head .envSwitch{margin-left:3px}
+.platform .ws-switch,.navigationPanel .taskModes{border-radius:10px}
+.platform .ws-switch button,.navigationPanel .taskModes button{border-radius:7px}
+.platform .ws-modal::backdrop{backdrop-filter:blur(4px)}
+.platform :is(.drive-side,.navigationPanel,#taskDesk>aside,#resourceDetail,#libraryScroll){
+  overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--muted) 35%,transparent) transparent
+}
 .rail-folded .platform-head>.ws-tool:first-child svg{transform:scaleX(-1)}
 .platform .ws-heading{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .platform .ws-heading h2{font-size:16px;color:var(--ink);margin:0;font-weight:600}
-.ws-modal{border:1px solid var(--edge);max-width:94vw;max-height:88dvh;width:1040px;background:white;padding:0 20px 20px;border-radius:14px;color:var(--ink);font:14px/1.5 var(--ui-font);font-variant-numeric:tabular-nums;box-shadow:0 18px 60px #0e213948;overscroll-behavior:contain}
+.ws-modal{border:1px solid var(--edge);max-width:94vw;max-height:88dvh;width:1040px;background:white;padding:0 20px 20px;border-radius:14px;color:var(--ink);font:14px/1.5 var(--ui-font);font-variant-numeric:tabular-nums;box-shadow:0 20px 68px #10244030;overscroll-behavior:contain}
 .ws-modal::backdrop{background:#101d324d}
 .ws-modal>.ws-heading{position:sticky;top:0;background:white;z-index:3;border-bottom:1px solid var(--edge);padding:10px 0;margin-bottom:16px}
 .ws-switch{display:inline-flex;align-items:center;gap:2px;background:#edf0f5;border-radius:9px;padding:3px;max-width:100%}
@@ -73,6 +81,12 @@ body.platform.immersive{--rail:0px}
 .platform .viewTools button svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round}
 .platform .viewTools button:hover:enabled{background:#334155;color:white}
 .platform .viewTools button:is([aria-pressed=true],[aria-expanded=true]){background:#1d304e;border-color:#34537e;color:#91bdff}
+.platform .viewTools.deckEntry:not(.floating)>button{
+  background:var(--panel);color:var(--ink);border-color:var(--edge);border-radius:var(--control-radius)
+}
+.platform .viewTools.deckEntry:not(.floating)>button:is(:hover,[aria-expanded=true]){
+  color:var(--accent);background:var(--tint);border-color:color-mix(in srgb,var(--accent) 28%,transparent)
+}
 .platform .viewTools button:disabled{opacity:.52;cursor:default}
 .stage-zoom{position:absolute;bottom:18px;right:18px;display:grid;padding:3px;background:#ffffffef;border-radius:8px;box-shadow:0 3px 12px #0001}
 .stage-zoom #reset{border-top:1px solid var(--edge);border-radius:0 0 6px 6px}

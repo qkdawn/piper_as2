@@ -188,3 +188,16 @@ body.platform.driving{--side:clamp(326px,26vw,390px);height:100dvh;min-height:0;
 @media(min-width:821px) and (max-width:1050px){
   body.platform.driving:not(.rail-folded,.immersive){--side:304px}
 }
+
+@media(min-width:821px){
+  #driver .drive-side{padding:0 16px 12px;scroll-padding-top:56px}
+  #driver #live{position:sticky;z-index:4;top:0;padding:12px 0;background:var(--panel,#fff)}
+  #driver .drive-pad-title{margin-block:10px 8px}
+  #driver .drive-tools{background:var(--panel,#fff);padding-inline:12px}
+  #driver #drive-tools-slot{flex:1;justify-content:space-between}
+  #driver #emergency-stop{margin-left:auto}
+  #driver .drive-bottom{background:var(--panel,#fff)}
+  #driver .extra summary{list-style:none;display:flex;align-items:center;justify-content:space-between;gap:8px}
+  #driver .extra summary::after{content:"";width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin:0 6px 3px 0}
+  #driver .extra[open]>summary::after{transform:rotate(225deg);margin-bottom:-3px}
+}

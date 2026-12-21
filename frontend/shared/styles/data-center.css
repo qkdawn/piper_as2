@@ -43,7 +43,7 @@ body.platform.replay .workspace>.main{max-width:none;padding:0}
 #resourceLayout .ws-tool{height:28px;width:32px}
 #resourceLayout .ws-tool[aria-pressed=true]{background:white}
 #resourceDesk{display:flex;flex:1;min-height:0;position:relative}
-#libraryScroll{flex:1;min-width:0;overflow:auto;outline:0;scrollbar-width:thin;container-type:inline-size;scroll-padding-top:40px}
+#libraryScroll{scrollbar-gutter:stable;flex:1;min-width:0;overflow:auto;outline:0;scrollbar-width:thin;container-type:inline-size;scroll-padding-top:40px}
 .dataState{display:grid;place-content:center;justify-items:center;gap:12px;text-align:center;color:var(--muted);height:55dvh;padding:16px}
 .dataState b{font-size:16px;font-weight:600;color:var(--ink)}
 .dataState button{background:white;color:var(--brand);font-size:13px;padding:6px 14px}
@@ -51,11 +51,13 @@ body.platform.replay .workspace>.main{max-width:none;padding:0}
 .dataError span{min-width:0;overflow-wrap:anywhere;max-height:4.5em;overflow:auto}
 .dataError button{margin-left:auto;white-space:nowrap;color:var(--ink);font-size:13px}
 #columns,[data-layout=list] .resource{display:grid;grid-template-columns:var(--cols);align-items:center;gap:14px;padding:0 var(--pad);border-bottom:1px solid #ebf0f6;min-width:0}
-#columns{height:39px;background:#f6f8fc;position:sticky;top:0;color:var(--muted);font-size:13px;z-index:1}
+#columns{height:38px;background:var(--field,#f6f8fc);font-weight:500;position:sticky;top:0;color:var(--muted);font-size:13px;z-index:1}
 #libraryScroll input[type=checkbox]{margin:0;width:15px;height:15px;accent-color:var(--brand)}
 .resource{user-select:none;cursor:default}
 .resource:hover{background:#f6f9fd}
-.resource.chosen{background:#eaf2ff}
+.resource.chosen{background:var(--tint)}
+[data-layout=list] .resource.chosen{box-shadow:inset 3px 0 var(--accent,var(--brand))}
+#libraryPanel .resource .ws-tool:hover{color:var(--accent,var(--brand));background:var(--tint)}
 .resourceMain{display:flex;align-items:center;gap:10px;color:var(--ink);min-width:0}
 .resourceMain b,.dcCell{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .resourceMain b{font-weight:500}
@@ -92,18 +94,19 @@ body.platform.replay .workspace>.main{max-width:none;padding:0}
 .thumbnail.light,#quickView.light,.mapReview.light{background-color:#eaf0f7;background-image:linear-gradient(#5d7f9a16 1px,transparent 1px),linear-gradient(90deg,#5d7f9a16 1px,transparent 1px)}
 :is(.thumbnail,#quickView,.mapReview) canvas,#localReview #world canvas,#simMap{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
 :is(#quickView,.mapReview) output:not(:empty){position:absolute;bottom:9px;left:10px;color:white;background:#10233fd6;border-radius:5px;padding:3px 8px;font-size:12px;pointer-events:none}
-#resourceDetail{position:relative;padding:0 16px 20px;width:340px;max-width:55%;background:white;border-left:1px solid var(--edge);overflow:auto;scrollbar-width:thin;scroll-padding-top:56px;flex:none}
+#resourceDetail{position:relative;display:flex;flex-direction:column;width:340px;max-width:55%;background:var(--panel,#fff);border-left:1px solid var(--edge);overflow:hidden;flex:none}
 #divider{position:absolute;top:0;bottom:0;left:0;width:7px;cursor:ew-resize;touch-action:none}
-#resourceDetail .ws-heading{min-height:54px;gap:4px;position:sticky;top:0;background:white;z-index:1;padding-block:8px}
+#resourceDetail .ws-heading{min-height:54px;gap:4px;flex:none;background:var(--panel,#fff);padding:8px 16px}
 #resourceDetail .ws-heading small{font-size:12px;white-space:nowrap}
 #resourceDetail #detailName{flex:1;min-width:0;overflow-wrap:anywhere;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 #resourceDetail .ws-tool{width:30px;height:30px}
-#detailActions{gap:6px}
-#detailActions .dcPrimary{flex:1;justify-content:center}
+#resourceDetail .detailBody{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:0 16px 16px}
+#detailActions{margin:0 16px;padding:14px 0 16px;border-top:1px solid var(--edge);gap:6px;flex:none}
+#detailActions .dcPrimary{min-height:36px;flex:1;justify-content:center}
 .replay :is(#resourceDetail,#localReview,#patrolDesk,.dcModal) dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:9px 12px;font-size:13px;border-top:1px solid var(--edge);padding-top:14px;margin:14px 0 0}
 .replay dt{color:var(--muted)}
 .replay dd{text-align:right;margin:0;overflow-wrap:anywhere}
-#libraryFoot{height:32px;border-top:1px solid var(--edge);font-size:12px;color:var(--muted)}
+#libraryFoot{height:38px;border-top:1px solid var(--edge);font-size:12px;color:var(--muted)}
 #libraryFoot button{font-size:12px}
 #resourceCount{margin-right:auto;white-space:nowrap}
 #libraryFoot button:hover{color:var(--brand)}
@@ -356,12 +359,12 @@ body.platform.replay .workspace>.main{width:100%}
 #libraryScope,.sceneFilter,.libraryBar,.assignResource,.relatedResources button{display:flex;align-items:center}
 #libraryScope{gap:18px;min-width:0;margin-left:8px}
 .sceneFilter{gap:7px;color:#456488;min-width:0}
-.sceneFilter select{max-width:clamp(155px,18vw,270px);text-overflow:ellipsis;font-weight:500}
+.sceneFilter select{width:clamp(130px,14vw,210px);max-width:100%;text-overflow:ellipsis;font-weight:500}
 .libraryBar{min-height:54px;padding:0 var(--pad);gap:16px;flex-wrap:wrap;border-bottom:1px solid var(--edge);flex:none}
 .libraryBar #resourceTypes{gap:clamp(12px,1.15vw,22px);height:54px;flex:none}
 .libraryBar .libraryTools,.libraryBar #bulk{padding:0;border:0;flex:1;gap:7px;justify-content:flex-end}
-.libraryBar #bulk{background:none}
-.libraryBar .librarySearch{width:clamp(156px,16vw,284px);flex:1;min-width:134px;max-width:295px;margin:0}
+.libraryBar #bulk{background:none;min-height:54px}
+.libraryBar .librarySearch{width:clamp(156px,16vw,284px);flex:1;background:var(--field,#f5f7fa);border-radius:8px;min-width:134px;max-width:295px;margin:0}
 .libraryBar .compareRuns,.libraryBar select{padding-inline:8px;height:32px;flex:none}
 .libraryBar #resourceLayout{flex:none}
 .libraryBar :is(#resourceTime,#resourceSort){font-size:13px;color:#3b526f}

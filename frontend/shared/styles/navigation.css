@@ -76,7 +76,14 @@ canvas{display:block;width:100%;height:100%;touch-action:none;position:absolute;
 .scrub input{flex:1;min-width:50px;padding:0}
 .scrub :is(button,select){padding:5px 8px;font-size:12px}
 .scrub select{color:var(--brand)}
-.board>aside{overflow:auto;border-left:1px solid var(--edge);scrollbar-width:thin}
+.board>aside{overflow:auto;border-left:1px solid var(--edge);scrollbar-width:thin;overscroll-behavior:contain}
+@media(min-width:821px){
+  .simDesk .board>aside:not(.navigationPanel)>.task>.bar{
+    position:sticky;top:0;z-index:3;background:var(--panel,#fff);border-bottom:1px solid var(--edge)
+  }
+  .simDesk .task>.bar b{font-size:16px;font-weight:600}
+  .simDesk .board>aside:not(.navigationPanel)>.task{flex:1 0 auto;min-width:0}
+}
 .twin{flex:1 0 208px}
 #world{margin:0 16px;border-radius:8px}
 .bar,.caption,.meta,footer{justify-content:space-between}
@@ -160,6 +167,9 @@ button.primary:hover:enabled{color:white;background:#174aba}
 #surveyInset #swapView{background:transparent}
 #surveyInset #swapView:hover{background:#ffffff22;color:white}
 .surveySettings{padding-bottom:14px}
+.surveySettings .bar:has(button.primary){margin:12px 16px;padding:3px;gap:2px;border-radius:10px;background:var(--surface);min-height:0}
+.surveySettings .bar:has(button.primary) button{flex:1;border:0;color:var(--muted);background:transparent}
+.surveySettings .bar:has(button.primary) button.primary{background:var(--panel,#fff);color:var(--accent,var(--brand));font-weight:600;box-shadow:0 1px 4px #15335820}
 .surveySettings :is(a,#recent,.again){display:inline-flex;align-items:center;padding:2px 0;border:0;color:var(--brand);background:transparent;font-size:12px;text-decoration:none}
 .surveySettings :is(a:hover,button:enabled:hover){filter:brightness(.94)}
 .surveySettings :is(button,select){height:32px;font-size:13px;line-height:1.35;padding:5px 9px}
@@ -172,10 +182,11 @@ button.primary:hover:enabled{color:white;background:#174aba}
 .surveyLine.options{justify-content:start;gap:20px}
 .surveyLine label{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 .surveyLine input{margin:0;width:15px;height:15px}
-.surveySettings .form>#capture{margin-top:10px;width:100%}
-.surveySettings #capture{flex:1}
-.surveySettings #capture:not(.on)::before{display:none}
-.surveySettings #capture.primary{background:var(--brand);border-color:var(--brand);color:white}
+#surveyFooter{position:sticky;bottom:0;z-index:4;flex:none;margin-top:auto;padding:14px 16px 16px;background:var(--panel,#fff);border-top:1px solid var(--edge)}
+#surveyFooter:not(:has(button)){display:none}
+#surveyFooter #capture{width:100%;height:36px;font-size:13px;font-weight:600}
+#surveyFooter #capture:not(.on)::before{display:none}
+#surveyFooter #capture.primary{background:var(--brand);border-color:var(--brand);color:white}
 .surveySettings #recent{height:23px}
 .surveySettings #recent svg{width:14px;height:14px}
 #surveyAccess button{padding:5px 8px;font-size:12px}

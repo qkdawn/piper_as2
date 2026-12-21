@@ -118,7 +118,7 @@
 .navigationPanel .navMenu{position:fixed;position-anchor:--task-menu;inset:auto;top:anchor(bottom);right:anchor(right);
   margin:4px 0 0;padding:5px;min-width:148px;border:1px solid var(--nav-line);border-radius:10px;background:var(--panel,#fff);box-shadow:0 8px 28px #10204221}
 .navigationPanel .navMenu button{display:block;width:100%;font:inherit;text-align:left;border:0;border-radius:6px;background:none;padding:8px 12px;color:var(--nav-ink)}
-.navigationPanel .navMenu button:hover,.navigationPanel .navMore:hover{background:#f0f5fc}
+.navigationPanel .navMenu button:hover,.navigationPanel .navMore:hover{background:var(--tint)}
 .navigationPanel #patrolClear{color:var(--danger,#bd3232)}
 .navigationPanel :is(.pointChooser,.taskModes) svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linejoin:round}
 .navigationPanel .routeTitle,.navigationPanel .pointChooser,.navigationPanel .navCycles,.navigationPanel .navCycles>div{display:flex;align-items:center;gap:8px}
@@ -135,5 +135,5 @@
 .navigationPanel .navCycles>div{border:1px solid var(--nav-line);border-radius:8px;gap:0;overflow:hidden}
 .navigationPanel .navCycles button,.navigationPanel #patrolLoops{appearance:textfield;background:transparent;color:inherit;font:inherit;height:30px;padding:0;width:36px;text-align:center;border:0}
 .navigationPanel .navCycles button{font-size:18px;width:30px}
-.navigationPanel .navCycles button:enabled:hover{background:#eef4ff}
+.navigationPanel .navCycles button:enabled:hover{background:var(--tint)}
 .navigationPanel #patrolLoops::-webkit-inner-spin-button{appearance:none}
