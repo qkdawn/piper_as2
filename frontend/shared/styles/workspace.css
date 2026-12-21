@@ -7,6 +7,8 @@
 .platform .rail nav span{display:block;font-size:12px;padding:20px 12px 6px}
 .platform .rail nav svg{display:block}
 .platform .rail nav a,.platform .rail .preferences{height:42px;padding:0 12px;margin:3px 0;font-size:14px;border-radius:10px;justify-content:flex-start}
+.platform:not(.rail-folded) .rail nav a{height:clamp(42px,7dvh,50px);margin:0}
+.platform:not(.rail-folded) .rail nav a+a{margin-top:clamp(4px,1.3dvh,12px)}
 .platform .rail .preferences{margin:12px 0;position:relative}
 .platform .rail .preferences:before{content:"";position:absolute;inset:-6px 6px auto;border-top:1px solid var(--edge)}
 body.platform.rail-folded{--rail:60px}
