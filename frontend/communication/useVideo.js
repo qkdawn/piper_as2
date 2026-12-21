@@ -50,5 +50,5 @@ export function useVideo(connected) {
       if (rtc.stream === stream) rtc.video(false)
     })
   })
-  return {visible, state, label, status, toggle() { paused.value = Number(!paused.value) }}
+  return {visible, state, label, status, paused, toggle() { paused.value = Number(!paused.value) }}
 }

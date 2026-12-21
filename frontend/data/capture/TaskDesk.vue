@@ -187,15 +187,13 @@ watch(()=>ui.task.preview?(ui.task.job??''):null,(job,_,cleanup)=>{
 <section v-if="real" id="taskDesk">
   <CaptureStage>
     <CumulativeCloud :key="task.job" capture :frame="frame" :track="frame?.track">
-      <div class="cloudStatus">
-          <span v-if="pointCount">{{ task.phase!=='recording'?'最后一次预览':stale?'等待更新':'回传中' }} · {{ pointCount.toLocaleString() }} {{ cellSize?'格 · 边长 '+cellSize+' cm':'点' }}</span>
-      </div>
+      <template #status>
+        <span v-if="pointCount"> · {{ task.phase!=='recording'?'最后一次预览':stale?'等待更新':'回传中' }} · {{ pointCount.toLocaleString() }} {{ cellSize?'格 · 边长 '+cellSize+' cm':'点' }}</span>
+        <span v-else role="status"> · {{ task.preview?(stale?'点云预览不可用':'正在生成预览'):task.phase==='recording'?'等待 Orin 回传首帧':task.phase==='synced'?'机载点云已同步':active||task.phase==='failed'?phaseLabel:'等待采集' }}</span>
+      </template>
     </CumulativeCloud>
     <div v-if="cellSize" class="cloudHeights">低处<i :style="{background:'linear-gradient(to right,'+voxelColors.join(',')+')'}"></i>高处</div>
-    <div v-if="!pointCount" class="cloudIdle" role="status">
-      <SvgIcon name="scan" :size="28"/>
-      {{ task.preview?(stale?'点云预览不可用':'正在生成预览'):task.phase==='recording'?'等待 Orin 回传首帧':task.phase==='synced'?'机载点云已同步':active||task.phase==='failed'?phaseLabel:'等待采集' }}
-    </div>
+    <div v-if="!pointCount" class="cloudIdle" aria-hidden="true"><SvgIcon name="scan" :size="32"/></div>
   </CaptureStage>
   <aside>
     <div class="captureTask" :data-phase="task.phase">
@@ -245,8 +243,7 @@ watch(()=>ui.task.preview?(ui.task.job??''):null,(job,_,cleanup)=>{
 </template>
 
 <style scoped>
-.cloudIdle{align-content:center;gap:12px}
-.cloudIdle svg{justify-self:center}
+.cloudIdle{color:#667a94}
 .captureTask #taskPhase{font-size:13px;color:var(--muted)}
 .captureTask:is([data-phase=recording],[data-phase=synced]) #taskPhase{color:#087358}
 #taskDesk .captureTask #taskNote.warning,.captureTask:is([data-phase=failed],[data-phase=retry]) #taskPhase{color:#a33f12}
@@ -263,10 +260,8 @@ watch(()=>ui.task.preview?(ui.task.job??''):null,(job,_,cleanup)=>{
 .captureResults{display:grid;grid-template-columns:1fr auto;gap:6px;margin:12px 0 4px;padding-top:12px;border-top:1px solid var(--edge)}
 .captureResults dd{margin:0;text-align:right}
 .captureResults a{color:var(--brand)}
-.cloudStatus{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px}
-.cloudStatus:has(span){padding:7px 12px;background:#13253ceb;border-radius:10px}
 .cloudHeights{position:absolute;bottom:14px;display:flex;align-items:center;gap:10px;
-  padding:6px 12px;background:#13253ceb;border-radius:10px;font-size:13px;font-variant-numeric:tabular-nums}
+  padding:6px 12px;background:#0c111ad9;color:#c8d4e5;border-radius:7px;font-size:12px;font-variant-numeric:tabular-nums}
 .cloudHeights{left:16px;pointer-events:none}
 .cloudHeights i{width:clamp(60px,8vw,128px);height:6px;border-radius:3px}
 @media(max-width:980px){.cloudHeights{display:none}}

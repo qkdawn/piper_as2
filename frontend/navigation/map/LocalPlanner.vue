@@ -1,5 +1,6 @@
 <script setup>
 import {computed,onMounted,onBeforeUnmount,ref,watch} from 'vue'
+import {SvgIcon} from '../../app/workspace.js'
 import * as THREE from 'three'
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js'
 import {scanScene,scanXYZ} from './scanLayers.js'
@@ -160,7 +161,7 @@ onMounted(()=>{
  const el=canvas.value
  try{renderer=new THREE.WebGLRenderer({canvas:el,antialias:true})}
  catch{error.value='浏览器未启用 WebGL，二维图仍可使用';return}
- renderer.setClearColor(0x0a1727)
+ renderer.setClearColor(0x151e29)
  renderer.setPixelRatio(Math.min(2,devicePixelRatio))
  scene=new THREE.Scene()
  debug=scanScene(scene)
@@ -218,9 +219,13 @@ onBeforeUnmount(()=>{
 </script>
 <template>
  <section class="local-planner" aria-label="三维局部规划">
-  <div class="local-title"><b>局部规划</b><span v-if="planner">{{planner}}</span>
-   <button v-if="layers.cylinders" type="button" @click="sideView">侧视</button>
-   <button type="button" @click="reset">视角复位</button>
+  <div class="viewHead">
+   <span class="viewLabel">局部规划{{planner?' · '+planner:''}}</span>
+   <div class="viewTools">
+    <button v-if="layers.cylinders" type="button" @click="sideView">侧视</button>
+    <button type="button" title="视角复位" aria-label="视角复位" @click="reset"><SvgIcon name="reset"/></button>
+    <slot/>
+   </div>
   </div>
   <div class="plot">
    <canvas ref="canvas" :aria-label="scan?'三维点云与 SCAN 轨迹':planner==='MPPI'?'三维点云与 MPPI 候选轨迹':'三维点云与局部轨迹'" title="拖动旋转，滚轮缩放"/>
@@ -245,13 +250,9 @@ onBeforeUnmount(()=>{
  </section>
 </template>
 <style scoped>
-.local-planner{position:relative;display:grid;grid-template-rows:minmax(0,1fr) auto;min-height:0;min-width:0;background:#0e1f32;color:#edf6ff;overflow:hidden}
-.local-title,footer{background:#0e1f32;color:#edf6ff;padding:10px 13px;font-size:12px}
-.local-title{position:absolute;top:0;left:0;right:0;z-index:1;display:flex;align-items:center;gap:9px;background:linear-gradient(#091928,transparent);padding:6px 10px;pointer-events:none}
-.local-title b{font-size:13px}
-.local-title span,em{color:#66edb2;font-style:normal}
-.local-title button{pointer-events:auto;margin-left:auto;padding:4px 8px;border:1px solid #486078;border-radius:6px;color:#d5eaff;background:#152e48;cursor:pointer}
-.local-title button+button{margin-left:0}
+.platform .local-planner{border:none;border-radius:0;position:relative;display:grid;grid-template-rows:minmax(0,1fr) auto;min-height:0;min-width:0;background:#151e29;color:#edf6ff;overflow:hidden}
+footer{background:#151e29;font-size:12px}
+em{color:#66edb2;font-style:normal}
 footer details{margin-left:auto}
 footer summary{cursor:pointer}
 footer details[open],.scan-switches{flex-basis:100%}
@@ -266,9 +267,9 @@ footer{display:flex;align-items:center;flex-wrap:wrap;padding:5px 12px;color:#bd
 footer b{color:#ff5ffb}strong{color:#ff7562}
 .plot{position:relative;display:grid;place-items:center;min-height:0}
 canvas{position:absolute;inset:0;width:100%;height:100%;cursor:grab}
-.notice,.legend{position:absolute;pointer-events:none;background:#0c1d30df;color:#c2d8ed;font-size:12px;padding:6px 10px;border-radius:6px}
-.notice{top:40px}
-.legend{left:8px;bottom:8px;white-space:nowrap}
+.notice,.legend{position:absolute;pointer-events:none;background:#0c111ad9;color:#c2d8ed;font-size:12px;padding:6px 10px;border-radius:6px}
+.notice{top:54px}
+.legend{left:14px;bottom:14px;white-space:nowrap}
 .legend span{margin-left:8px;color:#ff697b}
 .legend i{display:inline-block;width:72px;height:5px;vertical-align:middle;background:linear-gradient(90deg,#416fff,cyan,lime,yellow,#ff3624)}
 </style>

@@ -71,6 +71,16 @@ body.platform.immersive{--rail:0px}
 .ws-switch button[aria-pressed=true]{color:var(--brand);background:white;font-weight:600;box-shadow:0 1px 4px #1b45751c}
 .ws-switch button:hover:enabled:not([aria-pressed=true]){color:var(--brand)}
 .capture :is(button,select,input){font-family:inherit;accent-color:var(--brand)}
+/* Viewport overlays stay dark over video, maps and 3D scenes in both themes. */
+.viewHead{position:absolute;z-index:2;inset:14px 14px auto;display:flex;align-items:flex-start;flex-wrap:wrap;gap:6px;pointer-events:none}
+.viewLabel{display:inline-flex;align-items:center;min-height:32px;max-width:100%;padding:5px 10px;border:1px solid #ffffff17;border-radius:7px;background:#0c111ad9;color:#c8d4e5;font:500 12px/1.5 var(--ui-font);overflow-wrap:anywhere;pointer-events:none}
+.viewTools{display:flex;align-items:center;gap:6px;margin-left:auto;pointer-events:auto}
+.platform .viewTools button{pointer-events:auto;display:inline-flex;align-items:center;justify-content:center;gap:7px;height:32px;min-width:32px;padding:0 9px;border:1px solid #394452;border-radius:7px;background:#222b37f5;color:#dbe5f2;font:500 13px/1 var(--ui-font);white-space:nowrap;cursor:pointer}
+.platform .viewTools button:has(>svg:only-child){padding:0}
+.platform .viewTools button svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round}
+.platform .viewTools button:hover:enabled{background:#334155;color:white}
+.platform .viewTools button:is([aria-pressed=true],[aria-expanded=true]){background:#1d304e;border-color:#34537e;color:#91bdff}
+.platform .viewTools button:disabled{opacity:.52;cursor:default}
 .stage-zoom{position:absolute;bottom:18px;right:18px;display:grid;padding:3px;background:#ffffffef;border-radius:8px;box-shadow:0 3px 12px #0001}
 .stage-zoom #reset{border-top:1px solid var(--edge);border-radius:0 0 6px 6px}
 

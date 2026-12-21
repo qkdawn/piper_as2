@@ -22,7 +22,7 @@ body.platform .rail nav a[aria-current]{background:#1d304e;color:#8abbff}
 #driver .motionReceipt:empty{display:none}
 #driver :is(.motionReceipt.failed,.failed){color:#ff9191}
 #driver .drive-side :is(.keyboard-key,.sdk-key),#driver #keyboard-tray .keyboard-key,
-#driver :is(#camera-toggle,#refresh,#mode-toggle,#stick-toggle,#rig-reset,#hud-toggle,.pane-actions button){
+#driver :is(#refresh,#mode-toggle,#stick-toggle){
   color:#dce6f5;background:var(--key);border:1px solid #323b49
 }
 #driver .action-group .keyboard-key kbd,#driver :is(.keyboard-key,.sdk-key) kbd{color:#a6b7cf;background:transparent}
@@ -32,7 +32,7 @@ body.platform .rail nav a[aria-current]{background:#1d304e;color:#8abbff}
   color:var(--dim);background:#202630;border-color:#29313c
 }
 #driver :is(.drive-side,#keyboard-tray) :is(.keyboard-key,.sdk-key):enabled:hover,
-#driver :is(.pane-actions,.drive-pad-title,#drive-top) button:enabled:not(#device-link,#lockMotion,.envSwitch *):hover{
+#driver :is(.drive-pad-title,#drive-top) button:enabled:not(#device-link,#lockMotion,.envSwitch *):hover{
   color:#edf5ff;background:#2b405d;border-color:#4f78ac
 }
 #driver :is(.drive-side,#keyboard-tray) .keyboard-key:is(.pressed,:enabled:active){background:var(--brand);color:white}
@@ -41,19 +41,10 @@ body.platform .rail nav a[aria-current]{background:#1d304e;color:#8abbff}
 #driver #brake kbd{border-color:currentColor}
 #driver :is(#keyboard-tray,#notice:not(:empty)){background:#191f28}
 #driver #connection[data-state=online]{color:#50d9b2}
-#driver #drive-stage #live-camera{background:radial-gradient(ellipse at center,#141c26,#090d13 85%)}
 #driver #drive-model{background:radial-gradient(ellipse at 50% 58%,#283749,#141c28 70%,#101720)}
-#driver .cameraSplit .divider{background:#222934}
-#driver .cameraSplit .divider::before{background:#667589}
-#driver .cameraSplit .divider:is(:hover,:focus-visible,:active)::before{background:var(--accent)}
-#driver #drive-stage :is(#camera-status,#rig-source),#driver #hud span{
+#driver #hud span{
   color:#c8d4e5;background:#0c111abe;border:1px solid #ffffff14;backdrop-filter:blur(10px);border-radius:7px
 }
-#driver #drive-stage #camera-status[data-state=stale]{color:#ffd59b;background:#482e17}
-#driver #drive-stage #camera-placeholder svg{color:#56657b;width:44px;height:44px}
-
-#driver .pane-actions button:not(:disabled){background:#101722ce;border:1px solid #ffffff18;color:#b6c5da;font-size:12px}
-#driver .pane-actions #hud-toggle[aria-pressed=true]{color:var(--accent)}
 #driver #hud b{color:#f3f7ff;font-family:Consolas,monospace}
 #driver #rail-toggle[aria-expanded=true]{background:transparent;color:var(--muted)}
 .driving #driver #drive-top #device-link.online{color:#66e1b8;background:#12332d;border-color:#235248}
@@ -110,7 +101,7 @@ body.platform :is(#taskDesk,#taskDesk>aside,#mapDesk,#mapActions,.simDesk,#trans
 body.platform:is(.navigation,.physics) .workspace>.main{background:var(--surface)}
 body.platform :is(#taskDesk,#mapDesk,.simDesk,.navigationPanel) :is(label,summary,.motionMode,.motionReceipt,.motionRates,#taskPhase){color:var(--muted)}
 body.platform :is(#taskDesk,#mapDesk,.simDesk,.navigationPanel) :is(select,input[type=number],input[type=text],.keyboard-key,.speedActions button,.ws-field),
-body.platform :is(#camera-toggle,#edit-speeds,#transportBar button,#mapActions button:not(.map-primary),.motionAccess button,.captureMotion button:not(.motionPad *),.simActions select,.simModes select){
+body.platform :is(#edit-speeds,#transportBar button,#mapActions button:not(.map-primary),.motionAccess button,.captureMotion button:not(.motionPad *),.simActions select,.simModes select){
   background-color:var(--field);color:var(--ink);border-color:#333d4c
 }
 body.platform .motionPad .keyboard-key:disabled,body.platform .motionPad .motionSegments button:disabled:not([aria-pressed=true]){color:#94a1b5}
@@ -118,9 +109,8 @@ body.platform .motionPad .keyboard-key:is(.pressed,:active:enabled){background:v
 body.platform :is(.motionPad .gripper:enabled,#simStop:enabled,#mapActions #mapEnd,#lockMotion:enabled){color:#ff9da1;background:#44252e;border-color:#73333e}
 body.platform :is(.motionPad .gripper:enabled,#simStop:enabled,#mapActions #mapEnd,#lockMotion:enabled):hover{background:#b42c37;color:white}
 body.platform :is(#taskNote.warning,.captureNote.warning,.sceneNotice,#mapMessage,.feedback){color:#ffc17b;background-color:#382c1e;border-color:#634928}
-body.platform :is(.captureCamera,#mapEmpty){background:#0d141e;color:var(--muted)}
+body.platform #mapEmpty{background:#0d141e;color:var(--muted)}
 body.platform :is(.map-caption,#mapScale,#phase,#terrainReadout,.stage-zoom){background:#182231ee;color:#dce6f5;border-color:var(--edge)}
-body.platform .cameraSplit .divider{background:#222934}
 
 /* Navigation */
 body.platform :is(.live-navigation,.navigationPanel,.navigationPanel .navExecutionControls,.map-bar,.telemetry,.navigationPanel .navExecution,.navigationPanel .taskResult){
@@ -132,7 +122,7 @@ body.platform .picker :is(a,small),body.platform .live-navigation .telemetry .ro
 body.platform .picker .cards button{background:var(--panel);color:var(--ink);border-color:var(--edge)}
 body.platform .picker .cards button:is(:focus-visible,:hover){background:#1c2532;border-color:var(--brand)}
 body.platform .picker .thumb{background:#101b2a}
-body.platform .live-navigation .map-bar :is(button,select),
+body.platform .live-navigation .map-bar :is(button,select):not(.viewTools *),
 body.platform .navigationPanel :is(.navField select,.navField input,.navField button,.navCommands button:not(.primary),.navCatalog,.navSummary,.patrolEditor input,#nameRoute,#patrolLoops){
   background:var(--field);color:var(--ink);border-color:var(--edge)
 }

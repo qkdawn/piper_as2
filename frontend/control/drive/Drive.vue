@@ -4,7 +4,7 @@ import {pageTitles, SvgIcon} from '../../app/workspace'
 import {onBeforeRouteLeave} from 'vue-router'
 import {useControls} from './useControls'
 import {useLive} from './useLive'
-import {useVideo} from '../../communication/useVideo'
+import CameraPane from '../../shared/components/CameraPane.vue'
 import DeviceLink from '../../communication/DeviceLink.vue'
 import CameraSplit from '../../shared/components/CameraSplit.vue'
 import Environment from '../../shared/components/Environment.vue'
@@ -29,7 +29,6 @@ provide('controls', controls)
 const {panel, data, low, valid, degrees, age, interruptions, ready, warning, toggleControl} = live
 const {control, sticks} = controls
 const connected = computed(() => live.connected)
-const {visible, state, label, status, toggle} = useVideo(connected)
 const view = ref('split'), hud = ref(true)
 const foldLabel = computed(() => layout.folded ? '展开导航' : '收起导航')
 const padLabel = computed(() => sticks.state.selected === null ? '启用手柄' : '停用手柄')
@@ -99,37 +98,27 @@ onBeforeUnmount(() => lifetime.abort())
   <div id="drive-stage" :data-view="view">
     <CameraSplit :split="view === 'split'">
       <template #camera>
-        <div id="live-camera" aria-label="前置相机">
-          <div class="camera-preview">
-            <video autoplay muted playsinline id="camera-frame" role="img" aria-label="机械狗前置相机画面" aria-describedby="camera-status" ref="video" :hidden="!visible"></video>
-            <span id="camera-placeholder" :hidden="visible" aria-hidden="true">
-              <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round">
-                <rect x="2" y="5" width="14" height="14" rx="3"/><path d="m16 10 6-3v10l-6-3"/>
-              </svg>
-            </span>
-          </div>
-          <span id="camera-status" role="status" :data-state="state">前置相机 · {{ status }}</span>
-          <div class="pane-actions">
-            <button id="camera-toggle" type="button" :title="connected ? label : '连接设备后自动预览前置相机'" @click="toggle">{{ label }}</button>
-            <button type="button" class="icon-btn" :title="view === 'video' ? '恢复上下布局' : '放大前置相机'" @click="view = view === 'video' ? 'split' : 'video'">
-              <SvgIcon :name="view === 'video' ? 'focus' : 'expand'"/>
-            </button>
-          </div>
-        </div>
+        <CameraPane :connected="connected">
+          <button type="button" :title="view === 'video' ? '恢复上下布局' : '放大前置相机'" @click="view = view === 'video' ? 'split' : 'video'">
+            <SvgIcon :name="view === 'video' ? 'focus' : 'expand'"/>
+          </button>
+        </CameraPane>
       </template>
       <div id="drive-model">
         <div ref="rigHost" id="rig-view"></div>
-        <span id="rig-source" role="status">{{ source }}</span>
-        <div class="pane-actions">
-          <button class="icon-btn" type="button" id="hud-toggle" title="姿态读数" aria-label="姿态读数" :aria-pressed="hud" @click="hud = !hud">
-            <svg viewBox="0 0 24 24"><path d="M2 12q10-16 20 0-10 16-20 0M9 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0"/></svg>
-          </button>
-          <button id="rig-reset" @click="resetView" type="button" class="icon-btn" title="重置视角" aria-label="重置视角">
-            <SvgIcon name="reset" :size="18"/>
-          </button>
-          <button type="button" class="icon-btn" :title="view === 'model' ? '恢复上下布局' : '放大三维姿态'" @click="view = view === 'model' ? 'split' : 'model'">
-            <SvgIcon :name="view === 'model' ? 'focus' : 'expand'"/>
-          </button>
+        <div class="viewHead">
+          <span class="viewLabel" id="rig-source" role="status">{{ source }}</span>
+          <div class="viewTools">
+            <button type="button" id="hud-toggle" title="姿态读数" aria-label="姿态读数" :aria-pressed="hud" @click="hud = !hud">
+              <svg viewBox="0 0 24 24"><path d="M2 12q10-16 20 0-10 16-20 0M9 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0"/></svg>
+            </button>
+            <button id="rig-reset" @click="resetView" type="button" title="重置视角" aria-label="重置视角">
+              <SvgIcon name="reset" :size="18"/>
+            </button>
+            <button type="button" :title="view === 'model' ? '恢复上下布局' : '放大三维姿态'" @click="view = view === 'model' ? 'split' : 'model'">
+              <SvgIcon :name="view === 'model' ? 'focus' : 'expand'"/>
+            </button>
+          </div>
         </div>
       </div>
     </CameraSplit>

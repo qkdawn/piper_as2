@@ -25,8 +25,6 @@ body.platform{
 #live-camera canvas{display:block;width:100%;height:auto}
 #camera-placeholder{display:grid;place-items:center;aspect-ratio:16/9;background:#172337;color:#71859f}
 #live-camera .pill{align-items:center;padding:4px 9px;font-weight:500;margin-left:auto}
-#camera-toggle{border:1px solid #d4deea;border-radius:7px;background:#fff;color:#385572;font-size:13px;min-height:30px;padding:4px 10px;cursor:pointer}
-#camera-toggle:hover{background:#f0f5ff;color:#194db4}
 #camera-status[data-state="stale"]{color:#92400e;background:#fff1d9}
 #live-camera:has(#camera-status[data-state="stale"]) .camera-preview{outline:2px solid #d59224;outline-offset:-2px}
 #camera-status[data-state="online"]::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;margin-right:6px}

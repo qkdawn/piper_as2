@@ -6,6 +6,7 @@ import RouteOverlay from './RouteOverlay.vue'
 import LocalPlanner from './LocalPlanner.vue'
 import PatrolCamera from './PatrolCamera.vue'
 import LocalLayers from './LocalLayers.vue'
+import {SvgIcon} from '../../app/workspace.js'
 import MapTools from './MapTools.vue'
 
 const props=defineProps(['grid','state','route','pose','path','locked','task','selected'])
@@ -13,7 +14,7 @@ const emit=defineEmits(['pick','select','edit','remove','swap'])
 const canvas=ref(null),markers=shallowRef([])
 const map=computed(()=>onboardGrid(props.grid))
 const ui=reactive({tool:'pick',cursor:''})
-const options=reactive({maxZoom:8,markers:points=>{markers.value=points}})
+const options=reactive({background:'#151e29',maxZoom:8,markers:points=>{markers.value=points}})
 const planner=computed(()=>{
  const view=props.state?.connected?props.state.localView:null
  return view?.planner || (view?.fan?'MPPI':'')
@@ -21,6 +22,10 @@ const planner=computed(()=>{
 const layers=shallowRef({plan:true})
 const split=ref(true)
 const camera=ref(true)
+const focus=ref('')
+function expand(pane){
+ focus.value=focus.value?'':pane
+}
 let mapper
 
 function pick([x,y,a]){
@@ -44,42 +49,52 @@ onMounted(()=>{
 </script>
 
 <template>
- <div class="planner">
-  <div class="planner-bar">
-   <LocalLayers :planner="planner" :state="state" @update="layers=$event"/>
-   <button type="button" class="split" :aria-pressed="split" @click="split=!split">双视图</button>
-   <button type="button" class="split" :aria-pressed="camera&&split" @click="camera=!split||!camera;split=true">实拍</button>
-  </div>
-  <div class="planner-views" :class="{dual:split,live:split&&camera}">
-   <div class="viewport">
-    <span v-if="split" class="global">全局规划 <b>Smac{{planner?' + '+planner:''}}</b></span>
+ <div class="planner" @keydown.esc="focus=''">
+  <Teleport to="#plannerLayout" defer>
+   <button type="button" :aria-pressed="split" @click="focus='';split=!split">双视图</button>
+   <button type="button" :aria-pressed="camera&&split" @click="focus='';camera=!split||!camera;split=true">实拍</button>
+  </Teleport>
+  <div class="planner-views" :class="{dual:split,live:split&&camera,focused:focus}">
+   <div class="viewport" :class="{expanded:focus==='global'}">
     <canvas ref="canvas" :data-tool="locked?'pan':ui.tool" :data-grid-width="grid.width" :data-grid-height="grid.height"
       :aria-label="locked?'巡检地图，拖动平移，滚轮缩放':'点击地图添加巡检点，拖动设置朝向，滚轮缩放'"/>
     <RouteOverlay v-if="!locked" :markers="markers" :route="route" :selected="selected"
       :editable="ui.tool==='pick'" :project-back="point=>mapper.meter(point)" :contains="map.contains"
       @select="emit('select',$event)" @edit="(i,patch)=>emit('edit',i,patch)" @remove="emit('remove',$event)"
       @swap="(from,to)=>emit('swap',from,to)"/>
-    <MapTools v-model:tool="ui.tool" :manual="locked" @magnify="mapper.magnify($event)" @fit="mapper.fit()"/>
+    <div class="viewHead">
+     <span class="viewLabel">全局规划 · Smac{{planner?' + '+planner:''}}</span>
+     <div class="viewTools">
+      <MapTools v-model:tool="ui.tool" :manual="locked" @magnify="mapper.magnify($event)" @fit="mapper.fit()"/>
+      <button v-if="split" type="button" :title="focus?'恢复布局':'放大全局规划'" @click="expand('global')">
+       <SvgIcon :name="focus?'focus':'expand'"/>
+      </button>
+     </div>
+    </div>
+    <LocalLayers :planner="planner" :state="state" @update="layers=$event"/>
     <span class="cursor">{{ui.cursor}}</span>
    </div>
-   <LocalPlanner :planner="planner" v-if="split" :state="state" :layers="layers" :pose="pose" :path="layers.plan?path:[]"/>
-   <PatrolCamera v-if="split&&camera"/>
+   <LocalPlanner v-if="split" :class="{expanded:focus==='local'}" :planner="planner" :state="state" :layers="layers" :pose="pose" :path="layers.plan?path:[]">
+    <button type="button" :title="focus?'恢复布局':'放大局部规划'" @click="expand('local')"><SvgIcon :name="focus?'focus':'expand'"/></button>
+   </LocalPlanner>
+   <PatrolCamera v-if="split&&camera" :class="{expanded:focus==='camera'}">
+    <button type="button" :title="focus?'恢复布局':'放大前置相机'" @click="expand('camera')"><SvgIcon :name="focus?'focus':'expand'"/></button>
+   </PatrolCamera>
   </div>
  </div>
 </template>
 
 <style scoped>
-.planner{container-type:inline-size;display:grid;grid-template-rows:auto minmax(0,1fr);min-height:0;min-width:0;background:#294158}
-.planner-bar{display:flex;align-items:center;gap:8px;background:#0b1d32;padding:5px 9px;border-bottom:1px solid #30465d}
-.split{margin-left:auto;border:1px solid #4e6883;border-radius:6px;background:transparent;color:#c3dcef;cursor:pointer;font-size:12px;padding:5px 9px;white-space:nowrap}
-.split[aria-pressed=true]{background:#19447d;color:#edf7ff;border-color:#447fc1}
-.split+.split{margin-left:0}
-.planner-views{display:grid;gap:1px;min-height:0;min-width:0;grid-template-rows:minmax(0,1fr)}
+.planner{container-type:inline-size;display:grid;min-height:0;min-width:0;background:#303a47}
+.planner-views.focused>:not(.expanded){visibility:hidden}
+.planner-views.focused>.expanded{position:absolute;inset:0;grid-area:auto;z-index:3}
+.planner-views{position:relative;display:grid;gap:1px;min-height:0;min-width:0;grid-template-rows:minmax(0,1fr)}
 .planner-views.dual{grid-template-columns:minmax(0,3fr) minmax(300px,2fr)}
 .planner-views.live{grid-template-columns:minmax(0,2fr) minmax(205px,1fr);grid-template-rows:minmax(0,42fr) minmax(0,58fr)}
 .live :deep(.patrol-camera){grid-column:2;grid-row:1/3}
-.global{position:absolute;z-index:1;pointer-events:none;top:9px;left:10px;padding:5px 9px;border-radius:6px;background:#0b1d32ed;color:#edf6ff;font-size:13px;font-weight:650}
-.global b{color:#87b6ff;margin-left:6px;font-size:12px}
+.viewport .mapZoom{position:static;flex-direction:row;gap:6px;border:none;padding:0;background:none;box-shadow:none}
+.viewport :deep(.mapZoom button){padding:0;font-size:17px}
+.viewport .viewLabel{white-space:nowrap}
 @container (max-width:760px){
  .planner-views.dual:not(.live){grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(0,1fr)}
 }
@@ -87,7 +102,7 @@ onMounted(()=>{
  .planner-views.live{grid-template-columns:minmax(0,1fr);grid-template-rows:32fr 41fr 27fr}
  .live :deep(.patrol-camera){grid-column:1;grid-row:3}
 }
-.viewport{position:relative;overflow:hidden;min-width:0;min-height:0;background:#101f34}
+.viewport{container-type:size;position:relative;overflow:hidden;min-width:0;min-height:0;background:#151e29}
 canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
 canvas[data-tool=pan]{cursor:grab}
 canvas[data-tool=pan]:active{cursor:grabbing}

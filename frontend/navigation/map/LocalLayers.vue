@@ -7,6 +7,7 @@ const layers=[
  ['plan','全局路径','#70a6ff'],['prediction','局部轨迹','#43ec9d'],
  ['hits','局部障碍','#ff4755'],['inflation','地形与膨胀区','#ffab43'],['unknown','未知','#a7a2cd']
 ]
+const open=ref(false)
 const show=reactive(Object.fromEntries(layers.map(([key])=>[key,true])))
 const raster=shallowRef(null),elapsed=ref(0)
 let received=performance.now()
@@ -103,9 +104,12 @@ const status=computed(()=>{
 </script>
 
 <template>
- <div class="layers" role="group" aria-label="导航图层">
+ <div class="layers" role="group" aria-label="导航图层" @keydown.esc.stop="open=false">
+  <button class="legend-toggle" type="button" :aria-expanded="open" @click="open=!open">图层 {{open?'▾':'▴'}}</button>
+  <div class="legend-items" :class="{open}">
   <button v-for="([key,label,color],i) in layers" :key="key" type="button" :aria-pressed="show[key]"
     @click="show[key]=!show[key]"><i :class="{line:i<2}" :style="{background:color}"/>{{key==='prediction'&&planner?planner+' 轨迹':label}}</button>
+  </div>
   <small v-if="state?.connected&&state.pose" :title="gridStats">
     {{status}}<template v-if="!prediction&&state.phase==='running'"> · 等待轨迹</template>
   </small>
@@ -113,7 +117,14 @@ const status=computed(()=>{
 </template>
 
 <style scoped>
-.layers{display:flex;gap:3px;align-items:center;flex-wrap:wrap;color:#edf5ff}
+.layers{position:absolute;bottom:34px;left:12px;max-width:calc(100% - 24px);max-height:calc(100% - 94px);overflow:auto;background:#0c111ad9;color:#c8d4e5;border:1px solid #ffffff17;border-radius:7px;padding:2px}
+.legend-items{display:flex;align-items:center;flex-wrap:wrap}
+.layers .legend-toggle{display:none}
+@container (max-width:490px) or (max-height:240px){
+ .layers .legend-toggle{display:inline-flex}
+ .legend-items:not(.open){display:none}
+ .legend-items.open{max-width:310px}
+}
 .layers button{display:inline-flex;align-items:center;gap:5px;background:transparent;color:inherit;
  font:500 12px system-ui;padding:5px 6px;border:0;border-radius:5px;cursor:pointer}
 .layers button:enabled:hover{background:#ffffff20;color:white}

@@ -79,16 +79,17 @@ defineExpose({zoom:factor=>scene?.zoom(factor),reset:()=>changeView(false)})
     <path :d="paths.dog" transform="translate(-12,-12)" fill="none" stroke="white" stroke-width="2" stroke-linejoin="round"/>
   </g>
 </svg>
-<div class="cloudBar">
-  <div v-if="capture" class="cloudTools" role="group" aria-label="点云视图">
+<div class="cloudBar" :class="{captureBar:capture}">
+  <div v-if="capture" class="viewLabel">{{ tools.flat?'二维点云':'三维点云' }}<slot name="status"/></div>
+  <div v-if="capture" class="cloudTools viewTools" role="group" aria-label="点云视图">
     <button :aria-pressed="tools.flat" title="二维俯视" @click="dimension(true)">2D</button>
     <button :aria-pressed="!tools.flat" title="三维点云" @click="dimension(false)">3D</button>
-    <button :aria-pressed="tools.follow" :disabled="!tools.track.length" @click="follow"
+    <button aria-label="跟随机器人" :aria-pressed="tools.follow" :disabled="!tools.track.length" @click="follow"
       :title="tools.track.length?'跟随机器人位置，平移取消跟随':'等待与点云同步的 FAST-LIO 位置'">
-      <SvgIcon name="scan"/>跟随
+      <SvgIcon name="scan"/>
     </button>
     <div ref="menu" class="cloudOptions" @keydown.esc.stop="tools.layers=false">
-      <button :aria-expanded="tools.layers" @click="tools.layers=!tools.layers"><SvgIcon name="layers"/>图层</button>
+      <button title="图层" aria-label="图层" :aria-expanded="tools.layers" @click="tools.layers=!tools.layers"><SvgIcon name="layers"/></button>
       <div v-if="tools.layers" class="cloudMenu">
         <label><input v-model="tools.cloud" type="checkbox" @change="scene?.refresh()">点云</label>
         <label><input v-model="tools.grid" type="checkbox" @change="scene?.refresh()">参考网格</label>
@@ -99,9 +100,9 @@ defineExpose({zoom:factor=>scene?.zoom(factor),reset:()=>changeView(false)})
     </div>
   </div>
   <slot/>
-  <div v-if="frame" class="cloudViews">
+  <div v-if="frame" class="cloudViews" :class="{viewTools:capture}">
     <button v-if="!tools.flat&&(frame.cameraInit||frame.step)" :title="view.inside?'返回地图全景':'从空旷处观察，拖动环视，滚轮缩放'" @click="changeView(!view.inside)">{{ view.inside?'外部视角':'内部视角' }}</button>
-    <button v-if="!externalReset" title="恢复默认取景和自动去顶" @click="changeView(false)">重置视角</button>
+    <button v-if="!externalReset" title="恢复默认取景和自动去顶" @click="changeView(false)" aria-label="重置视角"><SvgIcon v-if="capture" name="reset"/><template v-else>重置视角</template></button>
   </div>
   <span v-if="view.blocked" class="cloudNotice" role="status">暂未找到足够的内部空间，已保留当前视角</span>
 </div>
@@ -115,12 +116,11 @@ defineExpose({zoom:factor=>scene?.zoom(factor),reset:()=>changeView(false)})
 
 <style scoped>
 .cloudTrace{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-.cloudTools,.cloudMenu{display:flex;gap:3px;padding:4px;border:1px solid #ffffff30;border-radius:10px;pointer-events:auto;
-  background:#13253ceb;box-shadow:0 2px 6px #08162638}
-.cloudTools button{display:flex;align-items:center;gap:5px;background:transparent;border:0;min-height:30px;
-  padding:5px 10px;font-size:13px;line-height:1;color:white}
-.cloudTools button:hover:enabled,.cloudTools button[aria-expanded=true]{background:#ffffff22}
-.cloudTools button[aria-pressed=true]{background:#f5f9ff;color:#194caa;font-weight:600}
+.captureBar{left:14px;gap:6px;align-items:flex-start;z-index:2}
+.captureBar .viewLabel{display:block;margin-right:auto}
+.captureBar .cloudTools button{padding:0 6px;margin:0}
+.captureBar .cloudViews{gap:6px;margin-left:0}
+.cloudMenu{display:flex;gap:3px;border:1px solid #ffffff26;border-radius:9px;background:#171e28fa;box-shadow:0 4px 14px #05091255}
 .cloudOptions{position:relative}
 .cloudMenu{position:absolute;z-index:2;top:calc(100% + 10px);right:0;flex-direction:column;min-width:160px;
   padding:6px;color:white;max-height:calc(100cqh - 80px);overflow:auto}
@@ -133,7 +133,7 @@ defineExpose({zoom:factor=>scene?.zoom(factor),reset:()=>changeView(false)})
 .cloudViews{display:flex;margin-left:auto;gap:8px}
 .cloudNotice{width:100%;text-align:right}
 .cloudCut{position:absolute;bottom:14px;right:16px;display:flex;align-items:center;gap:10px;color:white;
-  padding:6px 12px;background:#13253ceb;border-radius:10px;font-size:13px;font-variant-numeric:tabular-nums}
+  padding:6px 12px;background:#0c111ad9;border-radius:7px;font-size:12px;font-variant-numeric:tabular-nums}
 .cloudCut button{background:transparent;border:0;color:#8de3ff;padding:2px 0;font-size:inherit}
 .cloudCut button:hover{text-decoration:underline}
 .cloudCut input{width:clamp(85px,10vw,185px);accent-color:#53cdef;cursor:pointer}

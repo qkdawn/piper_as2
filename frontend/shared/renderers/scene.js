@@ -161,7 +161,7 @@ export function mapLayer({scene,renderer},size,heightColor){
 }
 
 export function lidar(host,{cumulative=false,capture}={}){
-  const world=stage(host,{bg:0x101d2f})
+  const world=stage(host,{bg:capture?0x151e29:0x101d2f})
   const {dom,scene,camera,draw,onResize,dispose}=world
   const grid=groundGrid(scene,24,24,0x446281,0x233950,-.31)
   const axes=new T.AxesHelper(.45)

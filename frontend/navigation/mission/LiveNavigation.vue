@@ -143,6 +143,7 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearInterval(timer)})
   <button :disabled="busy||locked||loading||!grid||!mapId||mapId==='walk'||!state.connected" @click="send('load_map')">加载地图并定位</button>
   <button :disabled="busy||locked||loading||!current||!state.connected||state.cancelling"
     title="保留当前地图和里程计，重新搜索全图并清除旧返航点" @click="send('relocalize')">全局重定位</button>
+    <div id="plannerLayout" class="viewTools"></div>
    </div>
    <PatrolMap v-if="grid" :grid="grid" :state="current" :pose="pose" :path="path" :locked="locked||busy"
      :route="waypoints" :task="taskPresent?current:null" @pick="addPoint"  :selected="selected"
@@ -204,7 +205,7 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearInterval(timer)})
 .live-navigation :deep(#patrolLoops){width:0;min-width:58px;flex:1}
 .live-navigation :deep(#nameRoute){white-space:nowrap}
 .live-navigation :deep(.navExecutionControls){margin-top:auto}
-.live-navigation :deep(.mapZoom button){display:grid;place-items:center;padding:0}
+#plannerLayout:empty{display:none}
 .map-bar button:enabled{color:var(--brand)}
 .live-navigation button:disabled{opacity:.55;cursor:default}
 .live-navigation button:enabled:hover{border-color:var(--brand);background:#edf4ff}

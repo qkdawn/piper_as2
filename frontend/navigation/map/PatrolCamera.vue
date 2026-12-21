@@ -1,11 +1,10 @@
 <script setup>
-import {computed,onBeforeUnmount,ref,watch} from 'vue'
+import {onBeforeUnmount,ref,watch} from 'vue'
 import {useDevice} from '../../communication/device'
-import {useVideo} from '../../communication/useVideo'
+import CameraPane from '../../shared/components/CameraPane.vue'
 
 const device=useDevice()
 const external=ref(false),preview=ref(null),sources=ref([]),message=ref('')
-const {visible,status,label,toggle}=useVideo(computed(()=>!external.value&&device.connected))
 let generation=0
 function closeCamera(){
  generation++
@@ -37,24 +36,24 @@ onBeforeUnmount(closeCamera)
 </script>
 <template>
  <div class="patrol-camera">
-  <video ref="video" v-show="!external&&visible" autoplay muted playsinline aria-label="机载前置相机"></video>
+  <CameraPane v-if="!external" :connected="device.connected"><slot/></CameraPane>
   <video ref="preview" v-show="external&&!message" autoplay muted playsinline aria-label="外接相机实拍"></video>
-  <b>{{external?'第三人称实拍':'机载前视'}}</b>
-  <span v-if="external?message:!visible||status!=='实时'">{{external?message:status}}</span>
-  <div class="sources">
+  <div v-if="external" class="viewHead">
+   <span class="viewLabel">第三人称实拍</span>
+   <div class="viewTools"><slot/></div>
+  </div>
+  <span v-if="external&&message" class="viewLabel">{{message}}</span>
+  <div class="sources viewTools">
    <select v-if="external&&sources.length>1" aria-label="选择外接相机" :value="preview?.srcObject?.getVideoTracks()[0]?.getSettings().deviceId" @change="openCamera($event.target.value)">
     <option v-for="(source,i) in sources" :key="source.deviceId" :value="source.deviceId">{{source.label||'相机 '+(i+1)}}</option>
    </select>
-   <button v-if="!external&&device.connected" type="button" @click="toggle">{{label}}</button>
-   <button type="button" @click="external?external=false:openCamera()">{{external?'返回机载前视':'开启外接相机'}}</button>
+   <button type="button" @click="external?external=false:openCamera()">{{external?'返回前置相机':'开启外接相机'}}</button>
   </div>
  </div>
 </template>
 <style scoped>
-.patrol-camera{position:relative;min-width:0;min-height:0;background:#071220;display:grid;place-items:center;color:#bdd4ec;font-size:12px;overflow:hidden}
-video{position:absolute;width:100%;height:100%;object-fit:contain}
-b,.sources,span{position:absolute;padding:6px 9px;background:#0b1d32e6;border-radius:5px}
-b{left:9px;top:9px;color:#edf6ff;font-size:13px}
-.sources{bottom:6px;display:flex;flex-wrap:wrap;justify-content:center;gap:5px;max-width:100%}
-button,select{max-width:100%;background:#152e48;color:#d5eaff;border:1px solid #486078;padding:5px;border-radius:5px;cursor:pointer;font:inherit}
+.patrol-camera{position:relative;min-width:0;min-height:0;background:#0b1017;display:grid;place-items:center;color:#bdd4ec;font-size:12px;overflow:hidden}
+.cameraPane,video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+.sources{position:absolute;bottom:14px;display:flex;flex-wrap:wrap;justify-content:center;gap:5px;max-width:100%}
+select{max-width:100%;background:#152e48;color:#d5eaff;border:1px solid #486078;padding:5px;border-radius:5px;cursor:pointer;font:inherit}
 </style>

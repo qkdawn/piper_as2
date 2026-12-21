@@ -27,7 +27,7 @@ function drag(event){
 <style scoped>
 .cameraSplit{display:grid;grid-template:minmax(0,1fr) / minmax(0,1fr);min-height:0;min-width:0;overflow:hidden}
 .cameraSplit.split{grid-template-rows:minmax(0,var(--camera)) 10px minmax(0,var(--lower))}
-.divider{display:grid;place-items:center;background:#192d45;cursor:row-resize;touch-action:none;user-select:none}
-.divider::before{content:"";width:44px;height:4px;border-radius:4px;background:#8195ab}
+.divider{display:grid;place-items:center;background:#222934;cursor:row-resize;touch-action:none;user-select:none}
+.divider::before{content:"";width:44px;height:4px;border-radius:4px;background:#667589}
 .divider:is(:hover,:focus-visible,:active)::before{background:#78bcff}
 </style>

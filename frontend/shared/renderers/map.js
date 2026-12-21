@@ -103,7 +103,7 @@ export function chart(canvas,ui,options,select,obstacle){
       canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr)
     }
     ctx.setTransform(dpr,0,0,dpr,0,0)
-    ctx.fillStyle='#101f34';ctx.fillRect(0,0,w,h)
+    ctx.fillStyle=options.background||'#101f34';ctx.fillRect(0,0,w,h)
     const s=state,g=s?.map
     // Without a grid, draw only measured laser returns in the odometry frame.
     // No raster is synthesized, and target picking still requires a real map.
