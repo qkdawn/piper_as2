@@ -7,7 +7,7 @@ button{display:inline-flex;align-items:center;justify-content:center;gap:6px;whi
 button:hover:enabled{color:var(--brand);background:#edf4ff;border-color:#abc6fa}
 button:disabled{opacity:.52;cursor:default}
 :focus-visible{outline:2px solid #4386f5;outline-offset:2px}
-button svg{width:17px;height:17px;stroke:currentColor;fill:none;stroke-linejoin:round;stroke-linecap:round;stroke-width:1.7}
+button svg:where(:not([width])){width:17px;height:17px;stroke:currentColor;fill:none;stroke-linejoin:round;stroke-linecap:round;stroke-width:1.7}
 [hidden]{display:none!important}
 input[type=checkbox],input[type=range]{accent-color:var(--brand)}
 small,.meta,.caption,footer,.legend,.scrub{font-size:12px;color:var(--muted)}

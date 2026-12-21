@@ -60,6 +60,9 @@ body.platform.immersive{--rail:0px}
 .platform button.ws-tool{display:inline-flex;align-items:center;justify-content:center;flex:none;padding:0;width:var(--control-height);height:var(--control-height);min-height:0;background:transparent;color:var(--muted);border:none;border-radius:6px;box-shadow:none}
 .platform button.ws-tool:enabled:is(:hover,[aria-pressed=true],[aria-expanded=true]):not(#ws-toggle,#rail-toggle){color:var(--brand);background:var(--tint)}
 .platform-head>.ws-tool:first-child{margin-left:-7px}
+.platform .platform-head :is(#ws-toggle,#rail-toggle){
+  flex:none;width:32px;height:32px;align-self:flex-start;margin-top:6.5px
+}
 .platform .platform-head :is(#ws-toggle,#rail-toggle):hover{background:var(--tint);color:var(--accent)}
 .platform .platform-head .envSwitch{margin-left:3px}
 .platform .ws-switch,.navigationPanel .taskModes{border-radius:10px}
@@ -168,7 +171,6 @@ body.platform:is(.navigation,.physics) .workspace>.main{padding:0;max-width:none
   .platform.replay .replayViews{order:4;width:100%;margin:0}
   .replayViews button{flex:1}
   .ws-modal{padding:0 10px 10px}
-  .platform .platform-head>.ws-tool{width:29px}
 }
 
 .platform :is(#taskDesk,#mapDesk){--side:clamp(326px,26vw,390px)}
