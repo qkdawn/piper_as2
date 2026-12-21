@@ -787,7 +787,7 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
     <div class="simActions">
       <div id="operateSession"></div>
       <span id="simPermission" :hidden="(!live.active&&!session.failed&&!control.waiting&&!playback.replaying)||(navigation&&playback.replaying&&!standalone)" role="status" :data-granted="control.granted">{{permission}}</span>
-      <button v-if="!live.active&&!playback.replaying&&!session.restarting" :class="{primary:!capture}" id="launch"
+      <button v-if="!live.active&&!playback.replaying&&!session.restarting" class="primary" id="launch"
               :disabled="lock||ui.scene.missing||session.failed||!!session.pending" @click="act(()=>send('launch'))">启动仿真</button>
       <Teleport defer to="#surveyAccess" :disabled="!capture">
       <template v-if="live.active||playback.replaying||session.restarting">
@@ -841,7 +841,7 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
             <button id="layers" popovertarget="layerMenu">
               <svg viewBox="0 0 24 24"><path d="m3 7 9-4 9 4-9 4zM3 12l9 4 9-4M3 17l9 4 9-4"/></svg>图层
             </button>
-            <div id="simViewMenu"></div>
+            <div v-if="standalone" id="simViewMenu"></div>
             <button class="simMore" popovertarget="simUtilities" aria-label="仿真工具" title="仿真工具">
               <svg viewBox="0 0 24 24"><path stroke-width="3.5" d="M5 12h.01M12 12h.01M19 12h.01"/></svg><span>工具</span>
             </button>
@@ -867,7 +867,7 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
           </template>
         </div>
         <div class="sim-surfaces">
-          <ViewDeck ref="navDeck" :storage-key="'sim-'+ui.task" :views="simViews" :default-layout="capture?'vertical':navigation?'horizontal':'pip'" toolbar="#simViewMenu"
+          <ViewDeck ref="navDeck" :storage-key="'sim-'+ui.task" :views="simViews" :default-layout="capture?'vertical':navigation?'horizontal':'pip'" :toolbar="standalone?'#simViewMenu':'#plannerLayout'"
                     @visibility-change="visibleViews=$event">
             <template #map>
               <div class="sim-grid">

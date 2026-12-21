@@ -2,11 +2,11 @@
 .platform [hidden]{display:none!important}
 .platform .rail{background:var(--rail-bg);color:var(--rail-ink);border-right:1px solid var(--edge);display:flex;flex-direction:column;align-items:stretch;gap:0;padding:0 16px;scrollbar-width:none;position:sticky;top:0;height:100dvh}
 .rail :is(a,nav){flex-shrink:0}
-.platform .rail .platform-logo{display:flex;height:58px;gap:10px;padding-left:12px;font-size:17px;border-bottom:1px solid var(--edge)}
+.platform .rail .platform-logo{display:flex;height:58px;gap:10px;justify-content:center;font-size:17px;border-bottom:1px solid var(--edge)}
 .platform .rail nav{display:block;min-height:0;flex:1;overflow:auto;scrollbar-width:thin;padding:14px 0}
 .platform .rail nav span{display:block;font-size:12px;padding:20px 12px 6px}
 .platform .rail nav svg{display:block}
-.platform .rail nav a,.platform .rail .preferences{height:44px;padding:0 16px;gap:14px;margin:3px 0;font-size:15px;border-radius:8px;justify-content:flex-start}
+.platform .rail nav a,.platform .rail .preferences{height:44px;padding:0 16px;gap:14px;margin:3px 0;font-size:15px;border-radius:8px;justify-content:center}
 .platform .rail .preferences{margin:12px 0;position:relative}
 .platform .rail .preferences:before{content:"";position:absolute;inset:-6px 6px auto;border-top:1px solid var(--edge)}
 body.platform.rail-folded{--rail:64px}
@@ -23,9 +23,11 @@ body.platform.immersive{--rail:0px}
 .mapping #capture::before{content:"";width:8px;height:8px;border-radius:50%;background:#df4047}
 .mapping #capture.on{color:#b7252d;border-color:#ffcbcb;background:#fff5f5}
 .mapping #capture.on::before{border-radius:1px}
-.envSwitch{flex:none}
+.ws-switch.envSwitch{flex:none;display:grid;grid-template-columns:repeat(2,70px)}
+.platform .platform-head :is(#device-link,#launch),#driver #drive-top #device-link{min-width:104px;min-height:34px;justify-content:center}
+#plannerLayout{display:contents}
 .platform .envSwitch button,#driver #drive-top .envSwitch button{
-  display:inline-flex;align-items:center;gap:5px;min-height:0;padding:0 11px;height:28px;
+  display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:0;padding:0 11px;height:28px;
   font-size:13px;line-height:1.4
 }
 .platform .envSwitch button[data-env=real][aria-pressed=true],#driver #drive-top .envSwitch button[data-env=real][aria-pressed=true]{color:#96500b;background:#fff8e9}
@@ -42,6 +44,7 @@ body.platform.immersive{--rail:0px}
   .sceneLabel{display:none}
 }
 @media(max-width:1000px){
+  .ws-switch.envSwitch{grid-template-columns:repeat(2,44px)}
   .envSwitch svg{display:none}
   .platform .envSwitch button,#driver #drive-top .envSwitch button{padding:0 8px}
   .platform .captureTabs{gap:2px;padding-left:5px}

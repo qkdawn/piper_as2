@@ -162,7 +162,6 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearTimeout(timer)})
   <button v-if="state.connected&&current" :disabled="busy||locked||loading||!grid||!mapId||mapId==='walk'||!state.connected" @click="send('load_map')">加载地图并定位</button>
   <button v-if="state.connected" :disabled="busy||locked||loading||!current||!state.connected||state.cancelling"
     title="保留当前地图和里程计，重新搜索全图并清除旧返航点" @click="send('relocalize')">全局重定位</button>
-    <div id="plannerLayout" class="viewTools"></div>
    </div>
    <PatrolMap ref="patrolMap" v-if="grid" :grid="grid" :state="current" :pose="pose" :path="path" :locked="locked||busy"
      :route="waypoints" :task="taskPresent?current:null" @pick="addPoint"  :selected="selected"
@@ -237,7 +236,6 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearTimeout(timer)})
 .inspectDialog>div{padding:22px}
 .closeInspection{float:right;border:0;background:none;font-size:18px;color:var(--muted)}
 .return{justify-content:space-between;cursor:pointer}
-#plannerLayout:empty{display:none}
 @container (max-width:500px){
  .map-bar{gap:6px;padding:8px}
  .map-bar :is(button,select){padding-inline:7px}
