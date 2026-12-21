@@ -29,16 +29,16 @@ body.platform .rail nav a[aria-current]{background:#1d304e;color:#8abbff}
 #driver .action-group .keyboard-key kbd,#driver :is(.keyboard-key,.sdk-key) kbd{color:#a6b7cf;background:transparent}
 #driver :is(.keyboard-key,.sdk-key) small{color:inherit}
 #driver :is(.drive-side,#keyboard-tray) :is(.keyboard-key,.sdk-key):disabled,
-#driver :is(#mode-toggle,#stick-toggle,#edit-speeds,#emergency-stop,#enable):disabled,.driving #driver #drive-top #lockMotion:disabled{
+#driver :is(#mode-toggle,#stick-toggle,#edit-speeds,#emergency-stop,#enable):disabled{
   color:var(--dim);background:#202630;border-color:#29313c
 }
 #driver :is(.drive-side,#keyboard-tray) :is(.keyboard-key,.sdk-key):enabled:hover,
-#driver :is(.drive-pad-title,#drive-top) button:enabled:not(#device-link,#lockMotion,.envSwitch *):hover{
+#driver :is(.drive-pad-title,#drive-top) button:enabled:not(#device-link,.envSwitch *):hover{
   color:#edf5ff;background:#2b405d;border-color:#4f78ac
 }
 #driver :is(.drive-side,#keyboard-tray) .keyboard-key:is(.pressed,:enabled:active){background:var(--brand);color:white}
-#driver #brake:enabled,#driver #drive-top #lockMotion:enabled{background:#41232b;color:#ff9393;border-color:#70343f}
-#driver #brake:enabled:hover,#driver #drive-top #lockMotion:enabled:hover{background:#b72e3b;color:white}
+#driver #brake:enabled{background:#41232b;color:#ff9393;border-color:#70343f}
+#driver #brake:enabled:hover{background:#b72e3b;color:white}
 #driver #brake kbd{border-color:currentColor}
 #driver :is(#keyboard-tray,#notice:not(:empty)){background:#191f28}
 #driver #connection[data-state=online]{color:#50d9b2}
@@ -85,14 +85,14 @@ body.platform :is(.captureTabs,.simTabs) a:is([aria-current],:hover),body.platfo
   background:var(--tint);color:var(--accent);box-shadow:none
 }
 body.platform .envSwitch button[data-env=real][aria-pressed=true]{background:#3b3021;color:#ffc173}
-body.platform :is(.captureTabs a,.simTabs a,.sample-link,.ws-tool,.sceneLabel,.leaseLabel){color:var(--muted)}
+body.platform :is(.captureTabs a,.simTabs a,.sample-link,.ws-tool,.sceneLabel){color:var(--muted)}
 body.platform :is(.ws-field,.ws-action:not(.primary),select,input:not([type]),input:is([type=text],[type=number],[type=search]),textarea){
   color:var(--ink);border-color:var(--edge);background-color:var(--field)
 }
 body.platform :is(input,textarea)::placeholder{color:#96a4b8}
 body.platform option{background:var(--panel);color:var(--ink)}
 body.platform :is(.ws-action.primary,.dcPrimary:not(.destructive)){background:#2867d6;color:white;border-color:transparent}
-body.platform #lockMotion:disabled,body.platform #simStop:disabled{color:#94a1b5;background:var(--field);border-color:var(--edge)}
+body.platform #simStop:disabled{color:#94a1b5;background:var(--field);border-color:var(--edge)}
 body.platform #device-link.online{background:#12332d;border-color:#235248;color:#69debd}
 body.platform #device-link .link-detail{color:inherit}
 #device-dialog>.ws-heading{background:var(--panel)}
@@ -114,8 +114,8 @@ body.platform :is(#edit-speeds,#transportBar button,#mapActions button:not(.map-
 }
 body.platform .motionPad .keyboard-key:disabled,body.platform .motionPad .motionSegments button:disabled:not([aria-pressed=true]){color:#94a1b5}
 body.platform .motionPad .keyboard-key:is(.pressed,:active:enabled){background:var(--brand);color:white}
-body.platform :is(.motionPad .gripper:enabled,#simStop:enabled,#mapActions #mapEnd,#lockMotion:enabled){color:#ff9da1;background:#44252e;border-color:#73333e}
-body.platform :is(.motionPad .gripper:enabled,#simStop:enabled,#mapActions #mapEnd,#lockMotion:enabled):hover{background:#b42c37;color:white}
+body.platform :is(.motionPad .gripper:enabled,#simStop:enabled,#mapActions #mapEnd){color:#ff9da1;background:#44252e;border-color:#73333e}
+body.platform :is(.motionPad .gripper:enabled,#simStop:enabled,#mapActions #mapEnd):hover{background:#b42c37;color:white}
 body.platform :is(#taskNote.warning,.captureNote.warning,.sceneNotice,#mapMessage,.feedback){color:#ffc17b;background-color:#382c1e;border-color:#634928}
 body.platform #mapEmpty{background:#0d141e;color:var(--muted)}
 body.platform :is(.map-caption,#mapScale,#phase,#terrainReadout,.stage-zoom){background:#182231ee;color:#dce6f5;border-color:var(--edge)}

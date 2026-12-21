@@ -31,13 +31,8 @@ body.platform.immersive{--rail:0px}
 .platform .envSwitch button[data-env=real][aria-pressed=true],#driver #drive-top .envSwitch button[data-env=real][aria-pressed=true]{color:#96500b;background:#fff8e9}
 .envSwitch button:disabled{opacity:.55;cursor:not-allowed}
 
-.sceneChoice,.sceneLabel,.leaseLabel{display:inline-flex;align-items:center;gap:5px;color:#506884;font-size:13px;white-space:nowrap}
+.sceneChoice,.sceneLabel{display:inline-flex;align-items:center;gap:5px;color:#506884;font-size:13px;white-space:nowrap}
 .sceneChoice select{background:white;color:#334d6e;border:none;border-radius:5px;max-width:clamp(126px,16vw,260px);min-width:0;padding:4px 2px;font:inherit;text-overflow:ellipsis;cursor:pointer}
-.leaseLabel::before{content:"";width:6px;height:6px;background:#91a1b4;border-radius:50%}
-.leaseLabel.enabled::before{background:#108660}
-.platform #lockMotion,#driver #drive-top #lockMotion{white-space:nowrap;color:#b5262a;background:#fff0f0;border:1px solid #f4c8cc;min-height:32px;padding:0 10px;border-radius:7px;font-size:13px}
-.platform #lockMotion:disabled,#driver #drive-top #lockMotion:disabled{background:white;color:#8693a5;border-color:var(--edge)}
-.platform #lockMotion:enabled:hover,#driver #drive-top #lockMotion:enabled:hover{background:#c12529;color:white}
 .platform .captureTabs{display:inline-flex;align-items:center;gap:3px;padding-left:12px;border-left:1px solid var(--edge)}
 .platform .captureTabs a{display:inline-flex;align-items:center;justify-content:center;height:32px;white-space:nowrap;color:#47617f;font-size:13px;border-radius:7px;padding:0 11px;text-decoration:none}
 .platform .captureTabs a:hover{background:#f4f7fa}
@@ -51,10 +46,6 @@ body.platform.immersive{--rail:0px}
   .platform .envSwitch button,#driver #drive-top .envSwitch button{padding:0 8px}
   .platform .captureTabs{gap:2px;padding-left:5px}
   .platform .captureTabs a{padding:0 5px}
-}
-@media(min-width:821px) and (max-width:880px){
-  .platform:not(.rail-folded,.immersive) .platform-head:has(#lockMotion):has(.captureTabs){padding-top:12px}
-  .platform:not(.rail-folded,.immersive) .platform-head:has(#lockMotion) .captureTabs{order:1;flex-basis:100%;padding:0;border:0}
 }
 .platform:not(.driving,.capture) .workspace>.main{padding:var(--pad);max-width:1800px;margin:auto}
 .platform button.ws-tool{display:inline-flex;align-items:center;justify-content:center;flex:none;padding:0;width:var(--control-height);height:var(--control-height);min-height:0;background:transparent;color:var(--muted);border:none;border-radius:6px;box-shadow:none}

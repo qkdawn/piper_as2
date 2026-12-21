@@ -9,7 +9,6 @@ import DeviceLink from '../../communication/DeviceLink.vue'
 import CameraSplit from '../../shared/components/CameraSplit.vue'
 import Environment from '../../shared/components/Environment.vue'
 import TaskStatus from '../../data/capture/TaskStatus.vue'
-import LiveStop from './LiveStop.vue'
 import {useControlHeader} from './useControlHeader'
 import ControlPanel from './ControlPanel.vue'
 import ControlTools from './ControlTools.vue'
@@ -87,7 +86,6 @@ onBeforeUnmount(() => lifetime.abort())
     <div class="fill"></div>
     <TaskStatus v-if="bench"/>
     <DeviceLink :locked="!!(panel.lease || panel.pending || data.stop_pending)" @changed="live.poll"/>
-    <LiveStop :live="live"/>
     <button id="immersive" class="ws-tool" type="button" :title="layout.immersive ? '退出沉浸模式' : '沉浸模式'" :aria-label="layout.immersive ? '退出沉浸模式' : '沉浸模式'" :aria-pressed="layout.immersive" @click="layout.immersive = !layout.immersive" >
       <SvgIcon name="focus" :size="18"/>
     </button>
