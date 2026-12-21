@@ -18,7 +18,7 @@ export const modeCommands = new Map(deviceModes.flatMap(group=>group.options.map
   [option.command,{...option, field:group.field, sdk:group.sdk}]
 )))
 
-export function useDeviceModes(live, control, movementOnly) {
+export function useDeviceModes(live, control) {
   const receipt = shallowRef(null)
   const selected = computed(()=>{
     const state = live.connected && control.result.state
@@ -60,5 +60,5 @@ export function useDeviceModes(live, control, movementOnly) {
     if (status==='confirmed') return label+'已确认'
     return label+(option.field==='speed_level'?'指令已接受，档位未回读':'指令已接受，步态未确认')
   })
-  return {begin,selected,feedback,failed,movementOnly}
+  return {begin,selected,feedback,failed}
 }

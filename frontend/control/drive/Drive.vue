@@ -1,30 +1,21 @@
 <script setup>
-import {computed, inject, onBeforeUnmount, onMounted, provide, ref, useTemplateRef, watch, watchEffect} from 'vue'
+import {computed, inject, onBeforeUnmount, onMounted, ref, useTemplateRef, watch, watchEffect} from 'vue'
 import {pageTitles, SvgIcon} from '../../app/workspace'
-import {onBeforeRouteLeave} from 'vue-router'
-import {useControls} from './useControls'
-import {useLive} from './useLive'
 import CameraPane from '../../shared/components/CameraPane.vue'
 import DeviceLink from '../../communication/DeviceLink.vue'
 import CameraSplit from '../../shared/components/CameraSplit.vue'
 import Environment from '../../shared/components/Environment.vue'
 import TaskStatus from '../../data/capture/TaskStatus.vue'
-import {useControlHeader} from './useControlHeader'
 import ControlPanel from './ControlPanel.vue'
 import ControlTools from './ControlTools.vue'
 import ControlStatus from './ControlStatus.vue'
 import Shortcuts from '../input/Shortcuts.vue'
 import Keyboard from '../input/Keyboard.vue'
 
-const config = inject('config')
 const layout = inject('layout')
 const bench = inject('bench',null)
-const live = useLive()
-const controls = useControls(live, config)
-useControlHeader(live, controls)
-onBeforeRouteLeave(() => { live.lock() })
-provide('live', live)
-provide('controls', controls)
+const live = inject('live')
+const controls = inject('controls')
 const {panel, data, low, valid, degrees, age, interruptions, ready, warning, toggleControl} = live
 const {control, sticks} = controls
 const connected = computed(() => live.connected)
@@ -148,7 +139,7 @@ onBeforeUnmount(() => lifetime.abort())
                 : panel.current.seat_only ? '仅限退出坐姿' : '真机控制已启用' }}</span>
           </span>
           <button type="button" id="enable" @click="toggleControl()" :hidden="!connected" :disabled="!!panel.pending || (!panel.lease && (!ready || !panel.consent))">
-            {{ panel.pending ? '授权中…' : panel.lease ? '锁定控制' : panel.current.check_sit ? '授权退出坐姿' : '启用控制' }}
+            {{ panel.pending ? '授权中…' : panel.lease ? '结束控制' : panel.current.check_sit ? '授权退出坐姿' : '启用控制' }}
           </button>
         </div>
       </div>

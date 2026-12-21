@@ -108,7 +108,7 @@ export function useLive() {
     return Promise.resolve()
   }
 
-  function pause() {
+  function pause(interrupted = true) {
     if (panel.pending === 'enable') ++epoch
     if (!panel.lease || background) return
     ++epoch
@@ -119,7 +119,19 @@ export function useLive() {
     // browser suspended this request. Both target the same input epoch.
     resetInput = true
     post('/live/pause').catch(() => {})
-    activity.finish(true)
+    activity.finish(interrupted)
+  }
+
+  function handoff() {
+    // Invalidate outstanding polls and retire the old input epoch. A delayed
+    // pause cannot cancel new gestures because the server matches both IDs.
+    if (!panel.lease) {
+      lock()
+      ui.cancelInput()
+      return
+    }
+    pause(false)
+    resume()
   }
 
   function resume() {
@@ -205,7 +217,7 @@ export function useLive() {
   watch(() => rtc.connected, connected => {
     if (!connected) lock()
   }, {flush:'sync'})
-  useEventListener(window, 'blur', pause)
+  useEventListener(window, 'blur', () => pause())
   useEventListener(window, 'focus', resume)
   useEventListener(window, 'pagehide', lock)
   useEventListener(document, 'visibilitychange', () => document.hidden ? pause() : resume())
@@ -224,7 +236,7 @@ export function useLive() {
     ...telemetry(), ready, toggleControl, warning, connection,
     start(callbacks) { ui = callbacks },
     trackManual() { if (this.enabled) activity.accepted() },
-    headers, lock, poll, trackStop,
+    headers, lock, poll, trackStop, handoff,
     get escape() { return panel.current.escape },
     get seatOnly() { return Boolean(panel.current.seat_only) },
     get stopping() { return Boolean(panel.current.stop_pending) },

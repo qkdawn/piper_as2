@@ -209,13 +209,13 @@ test('Shift actions require confirmation, never jog, and cancel on stale input',
   assert.ok(calls.some(c => c.url === '/live/api/shortcut/GetVolume'))
 })
 
-test('control permission is page-local and independent of the shared device connection', async () => {
+test('control permission is session-local and independent of the shared device connection', async () => {
   const {el, calls, poll} = await setup({connected:false})
   assert.equal(el('access-controls').hidden,true)
   await poll({connected:true, state:{fsm_id:3, process_state:0, rpy_deg:[-0.78,0.14,-0.38]}})
   assert.equal(el('sport-roll').textContent, '-0.78°')
   await enableControl(el)
-  assert.equal(el('enable').textContent, '锁定控制')
+  assert.equal(el('enable').textContent, '结束控制')
   assert.equal(el('permission').textContent, '真机控制已启用')
   el('enable').click()
   await tick()
@@ -312,7 +312,7 @@ test('a hidden tab keeps settings and ignores a status reply that arrives after 
   await fire('visibilitychange')
   controls({forward: true})
   assert.equal((await shownSpeeds(el))[0], '0.30')
-  assert.equal(el('enable').textContent, '锁定控制')
+  assert.equal(el('enable').textContent, '结束控制')
   assert.ok(!calls.some(c => c.url === '/live/disable'))
   fire('blur')
   fire('pagehide')

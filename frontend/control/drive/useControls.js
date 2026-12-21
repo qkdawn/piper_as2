@@ -6,7 +6,7 @@ import {keyTarget, typing, useMotionInput} from '../input/useMotionInput.js'
 import {modeCommands, useDeviceModes} from './useDeviceModes.js'
 import {createMotionSettings, directions, keyCap, motionAxes, motionButtons} from '../input/motion.js'
 
-export function useControls(live, config, {movementOnly = false} = {}) {
+export function useControls(live, config, capture = ref(false)) {
   const keyRows = [
     ['Escape', ...'1234567890'.split('').map(key => `Digit${key}`), 'Minus', 'Equal', 'Backspace'],
     ['Tab', ...'QWERTYUIOP'.split('').map(key => `Key${key}`), 'BracketLeft', 'BracketRight', 'Backslash'],
@@ -67,7 +67,7 @@ export function useControls(live, config, {movementOnly = false} = {}) {
     live:Boolean(live), grouped:Boolean(live), pose:'normal', notice:'',
   })
   const settings = createMotionSettings(config)
-  const device = live && useDeviceModes(live, control, movementOnly)
+  const device = live && useDeviceModes(live, control)
   const area = ref(null)
   const focus = () => area.value?.focus({preventScroll:true})
   const keys = new Map(Object.entries(keyActions).map(([code, [command, name, group, sdk]]) => [code, {
@@ -142,7 +142,7 @@ export function useControls(live, config, {movementOnly = false} = {}) {
   const shortcuts = live && useShortcuts({live, request, showNotice, postureNames, control, bindings:config.bindings})
   const sticks = live && useSticks({
     set: setWirelessAxes,
-    ready: () => control.grouped && live.canDrive &&
+    ready: () => !capture.value && control.grouped && live.canDrive &&
       !control.busy && !control.stopping && !shortcuts.pending && !shortcuts.editing &&
       !pointers.size && (!control.input || control.input.stick),
   })
@@ -180,7 +180,7 @@ export function useControls(live, config, {movementOnly = false} = {}) {
     if (live) {
       if (command === 'emergency-stop') disabled = !live.connected || (escape.value.kind === 'lock' && !live.enabled)
       else if (command === 'stop') disabled = !live.connected
-      else if (modeCommands.has(command) && (movementOnly || !live.canDrive || pointers.size || live.runningKey)) disabled = true
+      else if (modeCommands.has(command) && (!live.canDrive || pointers.size || live.runningKey)) disabled = true
       else if (poseMode && jogCommands.has(command)) disabled = true
       else if (attitude && (attitude.reset || (!attitudeCommands.has(command) && command !== 'body-reset'))) disabled = true
       else if (command === 'exit-sit' && live.escape?.mode === 23 && (live.seatOnly || state?.process_state))
@@ -541,7 +541,7 @@ export function useControls(live, config, {movementOnly = false} = {}) {
   }
 
   useEventListener(window, 'keydown', event => {
-    if (!focused()) return
+    if (!focused() || (live && !area.value)) return
     const target = keyTarget(event)
     if (live && target.closest?.('#live') && event.code !== 'Escape') return
     if (event.code === 'Escape' || event.key === 'Escape') {
@@ -550,12 +550,14 @@ export function useControls(live, config, {movementOnly = false} = {}) {
       if (shortcuts?.editing) return shortcuts.cancel()
       if (live && escapeAction().kind === 'exit' && (event.isComposing || event.ctrlKey || event.altKey ||
         event.metaKey || event.shiftKey || target.closest?.('input,select,textarea,[contenteditable="true"]'))) return
-      if (movementOnly) stopWalking()
+      if (capture.value) stopWalking()
       else handleEscape()
       return
     }
-    if (movementOnly && event.code !== 'Space' &&
-        (event.shiftKey || !jogCommands.has(keyButton(event.code)?.command))) return
+    if (capture.value && event.code !== 'Space') {
+      const command = keyButton(event.code)?.command
+      if (event.shiftKey || !(jogCommands.has(command) || modeCommands.has(command))) return
+    }
     if (shortcuts?.editing) return
     if (typing(event)) return
     if (event.code === 'Space' && (live || control.input)) {

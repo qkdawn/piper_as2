@@ -5,6 +5,7 @@ import {useLocalStorage, useElementSize, useEventListener, useMediaQuery, useTit
 import {workspaceLinks, workspaceRoute} from './workspaceRoutes'
 import {useDevice} from '../communication/device'
 import {useOrin} from '../communication/orin'
+import ControlSession from '../control/drive/ControlSession.vue'
 import Environment from '../shared/components/Environment.vue'
 import DeviceLink from '../communication/DeviceLink.vue'
 import TaskStatus from '../data/capture/TaskStatus.vue'
@@ -51,14 +52,14 @@ watch([()=>device.connected, ()=>page.value==='orin'], ([connected, managing], [
 }, {immediate:true})
 const retryPage = ref('')
 watch(()=>route.fullPath,()=>{retryPage.value=''})
-const controlHeader = shallowRef(null)
-provide('controlHeader',controlHeader)
+const session = shallowRef(null)
+const manual = computed(() => !standalone && current.value.env==='real' && ['driving','collect'].includes(page.value))
 const top = ref()
 const {height:barHeight} = useElementSize(top,undefined,{box:'border-box'})
 const blocked = computed(() => {
-  const live = controlHeader.value?.live
+  const live = session.value?.live
   if (live?.panel.pending || device.panel.pending || live?.stopping) return '请等待设备响应'
-  if (live?.panel.lease) return '请先停止并锁定控制'
+  if (live?.panel.lease) return '请先结束真机控制'
   return ''
 })
 const bench = reactive({
@@ -214,7 +215,10 @@ useEventListener(document, 'click', event => {
     </header>
     <main class="main">
       <RouterView v-slot="{Component}">
-        <Physics v-if="page==='physics'"/>
+        <ControlSession v-if="manual" ref="session" :capture="page==='collect'">
+          <component :is="Component"/>
+        </ControlSession>
+        <Physics v-else-if="page==='physics'"/>
         <LiveNavigation v-else-if="liveNavigation" :key="route.fullPath"/>
         <component v-else :is="Component" :key="route.name==='data' ? String(route.query.replay) : route.name"/>
       </RouterView>

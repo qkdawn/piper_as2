@@ -25,14 +25,28 @@ run({port:process.argv[2], allow:method => method === 'GET'}, async (page, base)
       close() { trace.closed++ }
     }
     window.WebSocket = class {
-      constructor() { queueMicrotask(() => this.onopen()) }
+      static OPEN = 1
+      constructor(url) {
+        this.path = new URL(url).pathname
+        this.readyState = 0
+        queueMicrotask(() => {
+          if (this.readyState !== 0) return
+          this.readyState = 1
+          this.onopen?.()
+        })
+      }
       send(body) {
+        if (this.path === '/api/capture/cloud') {
+          if (body !== 'next') throw Error('Unexpected cloud request')
+          return
+        }
         if (JSON.parse(body).sdp !== 'offline') return
         trace.opened++
         this.onmessage({data:JSON.stringify({connected:true, ip:'192.0.2.1'})})
       }
-      close() {}
+      close() { this.readyState = 3 }
     }
+    trace.epoch = 0
     const get = window.fetch
     window.fetch = (url, options) => {
       if (['./state','./start','./stop','./rtc'].includes(url)) trace.previewRequested = true
@@ -57,11 +71,13 @@ run({port:process.argv[2], allow:method => method === 'GET'}, async (page, base)
         return Promise.resolve(reply)
       }
       if (payload.phase==='start'||payload.phase==='tap') trace.moves.push(payload.speeds)
-      if (url === '/live/enable') trace.armed = true
+      if (url === '/live/enable') {trace.armed = true; trace.epoch = 0}
+      if ((url === '/live/pause' || options.headers['X-AS2-Reset-Input']) &&
+          options.headers['X-AS2-Input-Epoch'] === String(trace.epoch)) trace.epoch++
       if (url === '/live/disable') trace.armed = false
       return Promise.resolve(Response.json({
         connected:trace.opened > trace.closed && url !== '/disconnect',
-        ip:'192.0.2.1', lease:'offline-lease', armed:trace.armed && lease === 'offline-lease',
+        ip:'192.0.2.1', input_epoch:trace.epoch, lease:'offline-lease', armed:trace.armed && lease === 'offline-lease',
         can_enable:true, allowed:['forward','gait-walk','gait-run','gait-climb','speed-low','speed-high'],
         state:{fsm_id:trace.fsm??3,process_state:0,speed_level:trace.speedLevel}, acknowledged:true,
       }))
@@ -101,7 +117,7 @@ run({port:process.argv[2], allow:method => method === 'GET'}, async (page, base)
     await page.waitForSelector('.overview-grid')
     await page.keyboard.up('w')
     await page.keyboard.press('w')
-    assert.deepEqual(await page.locator('.rail nav a').allTextContents(), ['操作','采集建图','自主导航','数据管理'])
+    assert.deepEqual(await page.locator('.rail nav a').allTextContents(), ['运动控制','采集建图','自主导航','数据管理','机载管理'])
     await page.click('.rail [href="/real"]')
     await page.waitForSelector('#consent:enabled')
     assert.equal(await page.isChecked('#consent'), false)
@@ -192,25 +208,41 @@ run({port:process.argv[2], allow:method => method === 'GET'}, async (page, base)
   assert.equal(await page.innerText('#edit-speeds'),'高级设置')
   assert.equal(await page.evaluate(()=>trace.actions.length),beforeEdit)
   assert.equal(await page.evaluate(()=>trace.moves.length),1)
-  await page.click('#enable')
-  await page.waitForFunction(()=>!trace.armed)
+  await page.click('#edit-speeds')
+  await page.fill('#set-vx','0.20')
+  await page.click('#apply-speeds')
+  const grants=await page.evaluate(()=>trace.actions.filter(([url])=>url==='/live/enable').length)
+  await page.keyboard.down('w')
+  await page.waitForFunction(()=>trace.moves.length===2)
   await page.click('.rail [data-page=collect]')
+  await page.waitForSelector('.motionAccess:enabled')
+  await page.keyboard.down('w') // autorepeat from the old surface
+  await page.keyboard.up('w')
+  assert.equal(await page.innerText('.motionAccess'),'结束控制')
+  assert.deepEqual(await page.evaluate(()=>[trace.armed,trace.epoch,trace.moves.length,
+    trace.actions.filter(([,phase])=>phase==='stop').length]),[true,1,2,2])
+  await page.click('.rail [href="/real"]')
+  await page.waitForSelector('#live[data-armed=true]')
+  await page.click('.rail [data-page=collect]')
+  await page.waitForSelector('.motionKeys [data-command=forward]:enabled')
+  assert.deepEqual(await page.evaluate(()=>[trace.epoch,trace.actions.filter(([url])=>url==='/live/enable').length]),[3,grants])
+  assert.ok(await page.isEnabled('#captureDuration'))
+  await page.click('#edit-speeds')
+  assert.equal(await page.inputValue('#set-vx'),'0.2')
+  await page.click('#edit-speeds')
   await page.waitForSelector('#taskDesk')
   assert.equal(await page.locator('#captureMode,#preview-toggle,#captureDesk').count(),0)
   assert.deepEqual(await page.evaluate(() => [trace.opened, trace.closed]), [2,1])
   assert.deepEqual(await pad(),commands)
   assert.deepEqual(await page.locator('.captureTabs a').allTextContents(),['实时采集','离线建图'])
   await page.click('#taskStart:enabled')
-  await page.waitForSelector('.taskCloud canvas')
-  await page.check('.captureMotion input:enabled')
-  await page.click('.motionAccess')
+  await page.waitForSelector('.reconstruction canvas')
   await page.waitForSelector('.motionKeys [data-command=forward]:enabled')
   assert.ok(await page.isEnabled('.motionAccess'))
   assert.ok(await page.isDisabled('.envSwitch [data-env=sim]'))
-  assert.equal(await page.locator('.motionSegments button:disabled').count(),5)
+  assert.equal(await page.locator('.motionSegments button:enabled').count(),5)
+  assert.equal(await setting('speed-high').getAttribute('aria-pressed'),'true')
   const requests=await page.evaluate(()=>trace.actions.length)
-  await page.keyboard.press('7')
-  await page.keyboard.press('0')
   await page.click('#edit-speeds')
   await page.fill('#set-vx','0.49')
   assert.ok(await page.isDisabled('#apply-speeds'))
@@ -227,7 +259,7 @@ run({port:process.argv[2], allow:method => method === 'GET'}, async (page, base)
   assert.ok(await page.locator('#brake').evaluate(e=>e.getBoundingClientRect().bottom<innerHeight))
   await page.keyboard.press('1')
   await page.keyboard.down('w')
-  await page.waitForFunction(() => trace.actions.filter(([,phase]) => phase === 'start').length === 2)
+  await page.waitForFunction(() => trace.actions.filter(([,phase]) => phase === 'start').length === 3)
   const [vx,vy,yaw]=await page.evaluate(()=>trace.moves.at(-1))
   assert.deepEqual([vx,vy],[.23,.11])
   assert.ok(Math.abs(yaw-25.5*Math.PI/180)<1e-12)
@@ -235,7 +267,7 @@ run({port:process.argv[2], allow:method => method === 'GET'}, async (page, base)
   await page.getByTitle('回传中 · 2 点').waitFor()
   assert.equal(await page.isDisabled('#device-link'), true)
   await page.keyboard.up('w')
-  await page.waitForFunction(() => trace.actions.filter(([,phase]) => phase === 'stop').length === 2)
+  await page.waitForFunction(() => trace.actions.filter(([,phase]) => phase === 'stop').length === 3)
   assert.ok(!await page.evaluate(() => trace.previewRequested))
   await page.click('#taskStop')
   await page.waitForSelector('#taskStart:enabled')
@@ -258,5 +290,5 @@ run({port:process.argv[2], allow:method => method === 'GET'}, async (page, base)
   await page.click('#disconnect')
   await page.waitForSelector('#device-link:not(.online):enabled')
   assert.equal(await page.evaluate(() => trace.closed), 2)
-  console.log('Drive: router lease release, single video subscription and offline reconnection passed')
+  console.log('Drive: shared manual control, router lease release, single video subscription and offline reconnection passed')
 })

@@ -11,7 +11,6 @@ import {voxelColors} from '../../shared/renderers/voxelLayer.js'
 import {collecting, useDevice} from '../../communication/device.js'
 
 const device=useDevice()
-const motionInUse=ref(false)
 const duration=ref(0),build=ref(true)
 const copying=ref(false),localBag=ref(''),copyError=ref('')
 const saving=ref(false),mapName=ref(''),named=ref(false),saveError=ref('')
@@ -249,7 +248,7 @@ watch(()=>ui.task.preview?(ui.task.job??''):null,(job,_,cleanup)=>{
         <button :aria-pressed="wantsResult" @click="wantsResult=true">建图结果</button>
       </div>
       <CaptureSource v-model:duration="duration" v-model:build="build" :limit="task.limit"
-        :locked="motionInUse||active||busy||saving||copying"/>
+        :locked="active||busy||saving||copying"/>
       <div v-if="completedJob" class="rawResult">
         <span>原始录包 · 机载保留{{ task.rawBytes?' · '+size(task.rawBytes):'' }}</span>
         <a v-if="recording" :href="'./?replay=latest#view/'+recording">查看本机录包</a>
@@ -286,7 +285,7 @@ watch(()=>ui.task.preview?(ui.task.job??''):null,(job,_,cleanup)=>{
         <a v-if="standalone&&task.phase==='offline'" href="http://127.0.0.1:8765/sensors/">打开工作台</a>
       </div>
     </div>
-    <CaptureMotion v-if="!standalone" v-model:in-use="motionInUse" :locked="active||busy||saving||copying" @changed="send('status')"/>
+    <CaptureMotion v-if="!standalone" :locked="active||busy||saving||copying" @changed="send('status')"/>
   </aside>
   <div class="captureQuality" aria-label="采集时长与质量">
     <span>时长 <b id="taskTime">{{ task.seconds==null?'—':Math.floor(task.seconds)+' / '+(task.duration||task.limit||120)+' s' }}</b></span>

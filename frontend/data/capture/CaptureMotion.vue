@@ -1,35 +1,16 @@
 <script setup>
-import {computed, inject, provide, watch} from 'vue'
-import {onBeforeRouteLeave, onBeforeRouteUpdate} from 'vue-router'
-import {useLive} from '../../control/drive/useLive'
-import {useControls} from '../../control/drive/useControls'
-import {useControlHeader} from '../../control/drive/useControlHeader.js'
+import {computed, inject} from 'vue'
 import DeviceLink from '../../communication/DeviceLink.vue'
 import MotionPad from '../../control/input/MotionPad.vue'
 
-const props=defineProps({locked:Boolean,takeover:Boolean})
+defineProps({locked:Boolean})
 defineEmits(['changed'])
-const config=inject('config')
-const live=useLive()
+const live=inject('live')
 const {panel,ready,warning,toggleControl}=live
-// The live protocol reports active actions and pending stops, not certified
-// base velocity. A takeover also requires a fresh visual confirmation.
-const eligible=computed(()=>ready.value&&!panel.current.check_sit&&
-  (!props.takeover||panel.current.state?.process_state===0))
-watch(eligible,ok=>{if(props.takeover&&!ok)panel.consent=false})
-const controls=useControls(live,config,{movementOnly:true})
-provide('controls',controls)
-useControlHeader(live,controls)
-// The lease belongs to this surface. Background capture survives route changes.
-// Vue Router treats a returned response object as a redirect.
-async function releaseControl() {
-  await live.lock()
-}
-onBeforeRouteLeave(releaseControl)
-onBeforeRouteUpdate(releaseControl)
+const eligible=computed(()=>ready.value&&!panel.current.check_sit)
+const controls=inject('controls')
 const {area,focusout,control}=controls
-const inUse=defineModel('inUse')
-watch(()=>!!panel.lease||!!panel.pending||!!panel.current.stop_pending,value=>inUse.value=value,{immediate:true})
+const inUse=computed(()=>!!panel.lease||!!panel.pending||!!panel.current.stop_pending)
 </script>
 
 <template>
@@ -40,11 +21,11 @@ watch(()=>!!panel.lease||!!panel.pending||!!panel.current.stop_pending,value=>in
   <div class="ws-heading">
     <h2>运动遥控</h2>
     <button class="motionAccess" :disabled="!!panel.pending||(!panel.lease&&(!eligible||!panel.consent))"
-      @click="toggleControl()">{{ panel.pending?'授权中…':panel.lease?'锁定控制':'启用控制' }}</button>
+      @click="toggleControl()">{{ panel.pending?'授权中…':panel.lease?'结束控制':'启用控制' }}</button>
   </div>
   <label v-if="!panel.lease">
     <input type="checkbox" v-model="panel.consent" :disabled="!eligible||!!panel.pending">
-    {{ takeover?'已确认设备静止、周围安全':'已确认周围安全' }}
+    已确认周围安全
   </label>
   <div ref="area" role="group" aria-label="遥控按键" tabindex="-1" @focusout="focusout">
     <MotionPad/>
