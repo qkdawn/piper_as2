@@ -73,6 +73,12 @@ def orin_status(request: Request):
         raise HTTPException(400, "Invalid Orin query") from None
 
 
+@api.websocket("/api/capture/cloud")
+async def capture_cloud(ws: WebSocket):
+    from mapping.capture.live_cloud import cloud_stream
+    await cloud_stream(ws)
+
+
 @api.websocket("/api/orin")
 async def orin_stream(ws: WebSocket):
     from runtime.config.as2_target import current

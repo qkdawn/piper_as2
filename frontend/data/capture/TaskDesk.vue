@@ -1,4 +1,5 @@
 <script setup>
+import {useCaptureCloud} from './useCaptureCloud'
 import CaptureStage from './CaptureStage.vue'
 import CaptureSource from './CaptureSource.vue'
 import CaptureMotion from './CaptureMotion.vue'
@@ -81,6 +82,23 @@ watch(()=>ui.task.phase==='recording',(recording,_,cleanup)=>{
 onBeforeUnmount(()=>{revision++})
 
 const {task}=toRefs(ui)
+const {available,preview,live,saved,message,resultMessage,wantsResult}=useCaptureCloud(
+  device,task,computed(()=>real.value&&!standalone),computed(()=>ui.pending==='start'))
+const display=computed(()=>preview.value?live.value:saved.value||frame.value)
+const cloudStatus=computed(()=>{
+  const {phase,preview:encoded}=task.value
+  if(preview.value)return live.value?message.value+' · '+(live.value.xyz.length/3).toLocaleString()+' 点':message.value
+  if(saved.value)return '建图结果 · '+(saved.value.xyz.length/3).toLocaleString()+' 点'
+  if(pointCount.value){
+    const label=phase!=='recording'?'最后一次预览':stale.value?'等待更新':'回传中'
+    return label+' · '+pointCount.value.toLocaleString()+(cellSize.value?' 格 · 边长 '+cellSize.value+' cm':' 点')
+  }
+  if(synced.value)return resultMessage.value
+  if(encoded)return stale.value?'点云预览不可用':'正在生成预览'
+  if(phase==='recording')return '等待 Orin 回传首帧'
+  if(disconnected.value)return '请连接 AS2'
+  return active.value||phase==='failed'?phaseLabel.value:'等待采集'
+})
 const result=shallowRef(null),cloud=shallowRef(null)
 const target=computed(()=>{
   if(!synced.value||ui.task.grid?.pending||['running','stopping'].includes(result.value?.phase))return
@@ -186,18 +204,19 @@ watch(()=>ui.task.preview?(ui.task.job??''):null,(job,_,cleanup)=>{
 <template>
 <section v-if="real" id="taskDesk">
   <CaptureStage>
-    <CumulativeCloud :key="task.job" capture :frame="frame" :track="frame?.track">
-      <template #status>
-        <span v-if="pointCount"> · {{ task.phase!=='recording'?'最后一次预览':stale?'等待更新':'回传中' }} · {{ pointCount.toLocaleString() }} {{ cellSize?'格 · 边长 '+cellSize+' cm':'点' }}</span>
-        <span v-else role="status"> · {{ task.preview?(stale?'点云预览不可用':'正在生成预览'):task.phase==='recording'?'等待 Orin 回传首帧':task.phase==='synced'?'机载点云已同步':active||task.phase==='failed'?phaseLabel:'等待采集' }}</span>
-      </template>
+    <CumulativeCloud :key="preview?'live':saved?task.id:task.job" capture :frame="display" :track="display?.track">
+      <template #status> · {{cloudStatus}}</template>
     </CumulativeCloud>
-    <div v-if="cellSize" class="cloudHeights">低处<i :style="{background:'linear-gradient(to right,'+voxelColors.join(',')+')'}"></i>高处</div>
-    <div v-if="!pointCount" class="cloudIdle" aria-hidden="true"><SvgIcon name="scan" :size="32"/></div>
+    <div v-if="!preview&&!saved&&cellSize" class="cloudHeights">低处<i :style="{background:'linear-gradient(to right,'+voxelColors.join(',')+')'}"></i>高处</div>
+    <div v-if="!display" class="cloudIdle" aria-hidden="true"><SvgIcon name="scan" :size="32"/></div>
   </CaptureStage>
   <aside>
     <div class="captureTask" :data-phase="task.phase">
       <div class="ws-heading"><h2>{{ synced?(target?'建图完成':'采集结果'):'采集设置' }}</h2><strong id="taskPhase" role="status" v-text="phaseLabel"></strong></div>
+      <div v-if="synced&&available" class="ws-switch cloudMode" role="group" aria-label="点云来源">
+        <button :aria-pressed="!wantsResult" @click="wantsResult=false">实时预览</button>
+        <button :aria-pressed="wantsResult" @click="wantsResult=true">建图结果</button>
+      </div>
       <CaptureSource :algorithm="task.algorithm" :locked="motionInUse||active||busy||saving" :compact="!!synced"/>
       <p v-if="note" id="taskNote" :class="{warning:ui.error||task.error||task.warning}" role="status" v-text="note"></p>
       <p v-if="task.cleanup||synced&&task.algorithm" class="captureNote">{{[synced?task.algorithm:null,task.cleanup].filter(Boolean).join(' → ')}}</p>
@@ -243,6 +262,7 @@ watch(()=>ui.task.preview?(ui.task.job??''):null,(job,_,cleanup)=>{
 </template>
 
 <style scoped>
+.cloudMode{margin-top:10px}
 .cloudIdle{color:#667a94}
 .captureTask #taskPhase{font-size:13px;color:var(--muted)}
 .captureTask:is([data-phase=recording],[data-phase=synced]) #taskPhase{color:var(--positive)}
