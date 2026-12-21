@@ -520,7 +520,8 @@ class DeploymentTests(unittest.TestCase):
             self.cli('install-slam')
         self.run_process.assert_called_once()
         self.assertIn('StrictHostKeyChecking=yes', self.run_process.call_args.args[0])
-        preflight, verify = [c.args[0] for c in remote.call_args_list]
+        preflight, verify, confirm = [c.args[0] for c in remote.call_args_list]
+        self.assertIn("mark finish 0", confirm)
         activate = terminal.call_args.args[0]
         self.assertTrue(terminal.call_args.kwargs['sudo'])
         self.assertIn('command -v systemctl', preflight)

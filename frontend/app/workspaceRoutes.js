@@ -3,6 +3,7 @@
 export function workspaceRoute({name, path, query, hash}) {
   const simulation = name==='navigation'
   const env = simulation || (name==='data' && query.env==='sim') ? 'sim' : 'real'
+  if (name==='orin') return {env,page:name,active:name}
   if (simulation && query.mode==='mujoco') return {env,page:'physics',active:'operate'}
   // Both historical URLs open one workspace. Only the path selects its executor.
   if ((name==='driving' && hash==='#patrol') ||
@@ -29,6 +30,7 @@ export function workspaceLinks(env, standalone) {
   const patrol = base+'/real'
   const lab = base+'/simulation'
   return {
+    orin:base+'/orin',
     operate:sim?lab:base+'/real',
     collect:sim?lab+'#capture':data,
     map:sim?lab+'#nav':patrol+'#patrol', patrol,

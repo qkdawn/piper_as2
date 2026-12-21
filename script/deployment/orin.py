@@ -16,18 +16,8 @@ if not __package__:
 from script.deployment import releases, ssh
 from script.deployment.artifacts import ROOT, package_files
 
-# Display name, systemd unit stem, release link, expected main program.
-MODULES = {
-    "nav": ("导航", "navigation", releases.LINKS["nav"], "navigation.py"),
-    "slam": ("建图", "onboard", "onboard-current", "slam.py"),
-    "cbf": ("CBF 预览", "cbf-preview", releases.LINKS["cbf"], "cbf_preview.py"),
-    "install": ("采集脚本", "", releases.LINKS["install"], ""),
-    "ssh": ("无线 SSH", "ssh", "ssh-current", "ssh_service.py"),
-    "storage": ("数据传输", "storage", "storage-current", "storage_service.py"),
-    "bridge": ("域桥", "domain-bridge", "", ""),
-    "inspect": ("机载诊断", "inspect", "", ""),
-    "rtab": ("RTAB 采集", "rtab-capture", "", ""),
-}
+from script.deployment.releases import MODULES
+
 PROFILE = ROOT/".cache/standing-profile/inputs.json"
 
 
@@ -66,7 +56,7 @@ def clean(text):
         r"(?i)password|token|secret|authorization|aes.key|private.key|deploy.key|ssh.key", line))
 
 
-def read_remote(transport, items, log_id):
+def read_remote(transport, items, log_id, task, offset):
     wireless = transport == "wireless"
     opts = ssh.tunnel_options() if wireless else ssh.wired_bind()
     source = Path(__file__).with_name("orin_probe.py").read_text(encoding="utf8")
@@ -75,7 +65,10 @@ def read_remote(transport, items, log_id):
     script = f"python3 -IB - <<'PY'\n{source}\nprobe({items!r}, {log_id!r})\nPY\n"
     try:
         auth = releases.credentials() if wireless else ""
-        script += f"(cd ~/as2_platform\n{auth}\n{releases.STATUS}\n) || true\n"
+        status = releases.status_script(offset=offset)
+        if task:
+            status += "\n" + releases.status_script(task)
+        script += f"(cd ~/as2_platform || exit 1\n{auth}\n{status}\n) || true\n"
         warning = "发布记录不可用或部署配对未通过"
     except SystemExit:
         warning = "未配对部署密钥，无法读取发布记录"
@@ -93,8 +86,21 @@ def read_remote(transport, items, log_id):
         except ValueError:
             result["error"] = warning
             return result
-        if "log" in result["release"]:
-            result["release"]["log"] = clean(result["release"]["log"])
+        latest = result["release"]
+        if offset is not None:
+            result["history"] = latest.pop("history", [])
+            result["more"] = latest.pop("more", False)
+        if task:
+            try:
+                result["task"] = json.loads(lines[2]) if len(lines) > 2 else {}
+            except ValueError:
+                result["task"] = {}
+            if not result["task"]:
+                result["error"] = "找不到该发布任务或记录不可读"
+        for job in [latest, result.get("task", {}), *result.get("history", [])]:
+            for name in ("log", "reason"):
+                if name in job:
+                    job[name] = clean(job[name])
     else:
         result["error"] = " · ".join(filter(None, [result.get("error"), warning]))
     return result
@@ -129,10 +135,14 @@ def compare(row, hashes, remote, detail):
         row["logs"] = clean(row["logs"])
 
 
-def query(transport, view="status", module=None, *, inputs=None):
-    if transport not in ("wired", "wireless") or view not in ("status", "diff", "logs"):
+def query(transport, view="status", module=None, *, inputs=None, task=None, offset=0):
+    if transport not in ("wired", "wireless") or view not in ("status", "diff", "logs", "task", "history"):
         raise ValueError("无效连接或查询")
-    if module not in MODULES and (module is not None or view != "status"):
+    if type(offset) is not int or offset < 0 or (offset and view != "history"):
+        raise ValueError("Invalid history offset")
+    if (view == "task" and not re.fullmatch("[a-f0-9]{32}", task or "")) or (view != "task" and task is not None):
+        raise ValueError("Invalid task id")
+    if module not in MODULES and (module is not None or view in ("diff", "logs")):
         raise ValueError("请选择有效模块")
     if view == "diff" and not MODULES[module][2]:
         raise ValueError("该模块没有独立发布清单")
@@ -150,7 +160,8 @@ def query(transport, view="status", module=None, *, inputs=None):
                 row["issues"]["清单"] = str(exc)
         items.append(dict(id=key, link=link, entry=entry, unit=unit, names=names))
     try:
-        result = read_remote(transport, items, module if view == "logs" else None)
+        result = read_remote(transport, items, module if view == "logs" else None,
+                             task, offset if view == "history" else None)
         result["reachable"] = True
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         result = dict(reachable=False, error=str(exc), modules={})
@@ -165,14 +176,19 @@ def query(transport, view="status", module=None, *, inputs=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("view", nargs="?", default="status", choices=["status", "diff", "logs"])
-    parser.add_argument("module", nargs="?", choices=MODULES)
+    parser.add_argument("view", nargs="?", default="status", choices=["status", "diff", "logs", "history", "task"])
+    parser.add_argument("module", nargs="?", help="Module (" + ", ".join(MODULES) + ") or task id")
+    parser.add_argument("--offset", type=int, default=0, help="History offset")
     parser.add_argument("--inputs", type=Path, help="Navigation release inputs.json")
     parser.add_argument("--wireless", action="store_true", help="Use paired SSH over local WebRTC")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
+    task = args.module if args.view == "task" else None
+    if task:
+        args.module = None
     try:
-        result = query("wireless" if args.wireless else "wired", args.view, args.module, inputs=args.inputs)
+        result = query("wireless" if args.wireless else "wired", args.view, args.module,
+                       inputs=args.inputs, task=task, offset=args.offset)
     except ValueError as exc:
         parser.error(str(exc))
     if args.module:
@@ -185,18 +201,25 @@ def main():
             print("负载 / 可用内存 / 剩余磁盘", *result["resources"].values())
         if result.get("release"):
             print("最近发布", json.dumps(result["release"], ensure_ascii=False))
+        if args.view == "history":
+            for job in result.get("history", []):
+                print(*(job.get(k, "-") for k in ("started", "token", "action", "phase", "result", "reason")))
+        if args.view == "task":
+            print(json.dumps(result.get("task"), ensure_ascii=False, indent=2))
         matches = {True: "一致", False: "不同", None: "未确认"}
         for m in result["modules"]:
             print(m["id"], m["label"], m["unit"], m["state"] if m["unit"] else "按需运行")
             if m["versioned"]:
                 print("  本地", m["local"] or "未知", matches[m["match"]], "安装", m["installed"] or "未知",
                       "运行", m["running"] or "未知", matches[m["active_match"]])
-            for name in ("profile", "evidence", "error", "logs"):
+            for name in ("profile", "evidence", "previous", "rollback", "error", "logs"):
                 if m.get(name):
                     print(" ", m[name])
             for change in m.get("changes", []):
                 print(" ", change["kind"], change["path"])
-    return 0 if result["reachable"] else 1
+    if not result["reachable"] or (task and not result.get("task")):
+        return 1
+    return int(args.view == "history" and "history" not in result)
 
 
 if __name__ == "__main__":

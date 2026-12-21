@@ -57,6 +57,8 @@ class OrinQuery(BaseModel):
     transport: str
     view: str = "status"
     module: str | None = None
+    task: str | None = None
+    offset: int = 0
 
 
 @api.post("/api/orin")
@@ -64,7 +66,7 @@ def orin_status(request: Request):
     from script.deployment.orin import query
     try:
         command = json_body(request, OrinQuery)
-        return query(command.transport, command.view, command.module)
+        return query(**command.model_dump())
     except ValueError:
         raise HTTPException(400, "Invalid Orin query") from None
 
@@ -165,7 +167,7 @@ class Dashboard(Console):
 def make_server(port, ip="", source="", *, sensor_port=SENSOR_PORT, sensor_args=None):
     from app.diagnostics.webrtc_server import connection_routes
 
-    pages = ("/", "/simulation", "/lab", PAGE, "/real", "/storage", "/diagnostics", POINTCLOUD_PAGE)
+    pages = ("/", "/orin", "/simulation", "/lab", PAGE, "/real", "/storage", "/diagnostics", POINTCLOUD_PAGE)
     routes = [
         *(Route(path, workspace) for path in pages),
         Route(SENSORS, lambda _: RedirectResponse(SENSORS + "/", 302)),

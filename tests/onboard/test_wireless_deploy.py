@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
-from script.deployment import releases
+from script.deployment import releases, release_history
 
 
 class ReleaseTransport(unittest.TestCase):
@@ -32,8 +32,36 @@ class ReleaseTransport(unittest.TestCase):
             remote = Mock(return_value="cbf.py\n")
             with self.assertRaises(ConnectionError):
                 releases.publish("cbf", [path], None, remote, Mock(side_effect=ConnectionError))
-            self.assertEqual(remote.call_count, 1)
-            self.assertTrue(remote.call_args.kwargs["capture"])
+            prepare, failed = remote.call_args_list
+            self.assertTrue(prepare.kwargs["capture"])
+            self.assertIn("mark finish 1", failed.args[0])
+            self.assertNotIn("systemd-run", failed.args[0])
+
+    def test_history_survives_overlapping_uploads_and_preserves_exit_evidence(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root/"logs").mkdir()
+            first, second = "1"*32, "2"*32
+            for token in (first, second):
+                job = dict(action="install", module="install", release="releases/"+token[:12],
+                           service=dict(link="current", unit=""), hashes={"source.py": "a"*64})
+                release_history.record(root, token, "upload", job)
+            release_history.record(root, first, "verify")
+            (root/"logs"/f"deploy-{first}.log").write_text("digest mismatch")
+            release_history.record(root, first, "finish", status=2)
+            latest = release_history.report(root, releases.LINKS, offset=0)
+            self.assertEqual(latest["token"], second)
+            self.assertEqual(latest["result"], "pending")
+            self.assertEqual({j["token"] for j in latest["history"]}, {first, second})
+            detail = release_history.report(root, releases.LINKS, first)
+            self.assertEqual((detail["phase"], detail["exit"], detail["reason"]), ("verify", 2, "digest mismatch"))
+            self.assertEqual(detail["changes"], ["source.py"])
+            release_history.record(root, second, "finish", status=0)
+            done = release_history.report(root, releases.LINKS, second)
+            self.assertFalse(done["installed_match"])
+            self.assertNotIn("active_match", done)
+            with self.assertRaises(ValueError):
+                releases.status_script("../other")
 
     def test_unpaired_wireless_rollback_does_not_contact_device(self):
         with TemporaryDirectory() as tmp, patch.object(Path, "home", return_value=Path(tmp)):

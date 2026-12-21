@@ -10,6 +10,7 @@ const items = [
   ['collect', '采集建图', paths.scan],
   ['map', '自主导航', 'M6 7a2.5 2.5 0 1 0 0-5 2.5 2.5 0 1 0 0 5Zm0 0v8a4 4 0 1 0 8 0v-5a3 3 0 0 1 6 0v7m-3-3 3 3 3-3'],
   ['replay', '数据管理', paths.data],
+  ['orin', '机载管理', paths.chip],
 ]
 </script>
 <template>
@@ -18,7 +19,9 @@ const items = [
       <svg viewBox="0 0 40 40"><path d="M5 27V12L20 3l15 9v16l-15 9-9-5V17l9-5 9 5v8l-9 5"/></svg>Unitree AS2
     </a>
     <nav aria-label="平台导航">
-      <a v-for="[key,title,icon] in items" :key="key" :href="bench.links[key]"
+      <a v-for="[key,title,icon] in items" :key="key" :href="key==='orin'&&bench.blocked?null:bench.links[key]"
+           :aria-disabled="key==='orin'&&!!bench.blocked||undefined"
+           :target="standalone&&key==='orin'?'_blank':undefined"
            :data-page="key" :title="title" :aria-label="title" :aria-current="active===key?'page':null">
           <svg aria-hidden="true" viewBox="0 0 24 24"><path :d="icon"/></svg>{{ title }}
         </a>

@@ -8,6 +8,19 @@ import uuid
 from onboard.deployment.common import release_actions as actions
 
 LINKS = {"nav": "navigation-current", "install": "current", "cbf": "cbf-preview-current"}
+# Display name, systemd unit stem, release link, expected main program.
+MODULES = {
+    "nav": ("导航", "navigation", LINKS["nav"], "navigation.py"),
+    "slam": ("建图", "onboard", "onboard-current", "slam.py"),
+    "cbf": ("CBF 预览", "cbf-preview", LINKS["cbf"], "cbf_preview.py"),
+    "install": ("采集脚本", "", LINKS["install"], ""),
+    "ssh": ("无线 SSH", "ssh", "ssh-current", "ssh_service.py"),
+    "storage": ("数据传输", "storage", "storage-current", "storage_service.py"),
+    "bridge": ("域桥", "domain-bridge", "", ""),
+    "inspect": ("机载诊断", "inspect", "", ""),
+    "rtab": ("RTAB 采集", "rtab-capture", "", ""),
+}
+
 ROLLBACK = {"nav-rollback": actions.NAV_ROLLBACK, "rollback": actions.ROLLBACK}
 
 
@@ -45,6 +58,7 @@ mkdir -p ros2_ws/src releases logs maps recordings config models"""
     missing = remote(f"""{bootstrap}
 cd ~/as2_platform
 {auth}
+{begin(action, release, token, checks, opts)}
 {setup}
 mkdir {stage}
 while read -r digest name; do
@@ -59,7 +73,11 @@ done <<'FILES'
     files = {p.name: p for p in paths}
     print(f"Uploading {len(missing)}/{len(files)} files", flush=True)
     if missing:
-        scp([files[name] for name in missing], stage, opts)
+        try:
+            scp([files[name] for name in missing], stage, opts)
+        except Exception:
+            transfer_failed(remote, opts, token, auth)
+            raise
     verify = f"""while read -r digest name; do
     test ! -L "$name"
     echo "$digest  $name" | sha256sum --quiet -c -
@@ -87,51 +105,103 @@ else
     {promote}
 fi"""
     steps = {"nav": actions.NAV, "install": actions.install(release), "cbf": actions.cbf(release)}
-    return promote + "\n" + steps[action] + f'\ntest "$HOME/as2_platform/{link}" -ef "$HOME/as2_platform/{release}"'
+    return promote + "\nmark install\n" + steps[action] + f'\ntest "$HOME/as2_platform/{link}" -ef "$HOME/as2_platform/{release}"'
 
 
-STATUS = """python3 - <<'PY'
-import json, os
-from pathlib import Path
-latest = Path("logs/.deploy-latest.json")
-result = json.loads(latest.read_bytes()) if latest.exists() else {}
-if result:
-    base = Path("logs/deploy-" + result["token"])
-    code = base.with_suffix(".exit")
-    result["exit"] = int(code.read_text()) if code.exists() else None
-    with base.with_suffix(".log").open("rb") as log:
-        log.seek(max(0, os.fstat(log.fileno()).st_size - 900))
-        result["log"] = log.read().decode(errors="replace")
-result["links"] = {k: os.readlink(v) for k,v in LINKS.items() if os.path.islink(v)}
-print(json.dumps(result))
-PY""".replace("LINKS", repr(LINKS))
+def source(name):
+    return Path(__file__).with_name(name + ".py").read_text(encoding="utf8")
 
 
-def detached(action, release, token, script):
-    job = dict(action=action, token=token)
-    if release:
-        job["release"] = release
-    # No --pipe: systemd owns the process and its file descriptors even if SSH
-    # disappears. A fixed transient unit serializes commits, including rollback.
+def status_script(token=None, offset=None):
+    if token is not None and not re.fullmatch("[a-f0-9]{32}", token):
+        raise ValueError("Invalid deployment task")
+    if offset is not None and (type(offset) is not int or offset < 0):
+        raise ValueError("Invalid history offset")
+    return f"""python3 -IB - <<'PY'
+{source("release_history")}
+print(json.dumps(report(Path.cwd(), {LINKS!r}, {token!r}, {offset!r})))
+PY"""
+
+
+STATUS = status_script()
+
+
+def tracking(token, job=None):
+    # The same recorder runs in foreground SSH scripts and in the detached unit.
+    # Only the transfer metadata is embedded. Never include SSH or sudo input.
+    return f"""base="$HOME/as2_platform/logs/deploy-{token}"
+mark() {{
+python3 -IB - "$@" <<'RECORDER'
+{source("orin_probe")}
+{source("release_history")}
+import sys
+phase, *args = sys.argv[1:]
+record(Path.home()/"as2_platform", "{token}", phase,
+       {job!r} if phase == "upload" else None, *args)
+RECORDER
+}}"""
+
+
+def begin(action, release, token, checks, opts):
+    from script.deployment.artifacts import package_files
+
+    module = {"rollback": "install", "nav-rollback": "nav"}.get(action, action)
+    _, stem, link, entry = MODULES[module]
+    hashes = {line[66:]: line[:64] for line in checks.splitlines()}
+    names = [p.name for p in package_files(module)] if action == "rollback" else []
+    item = dict(link=link, entry=entry, unit=f"as2-{stem}.service" if stem else "", names=names)
+    job = dict(action=action, module=module, release=release, service=item, hashes=hashes,
+               transport="wireless" if opts else "wired")
+    print(f"Task {token} ({action})", flush=True)
     return f"""mkdir -p logs
-base="$PWD/logs/deploy-{token}"
+{tracking(token, job)}
+mark upload
+trap 'rc=$?; if ((rc)); then mark finish "$rc"; fi' EXIT
+exec 2>>"$base.log" """
+
+
+def verify_step(token):
+    return f"""{tracking(token)}
+exec > >(tee -a "$base.log") 2>&1
+trap 'rc=$?; if ((rc)); then mark finish "$rc"; fi' EXIT
+mark verify"""
+
+
+def transfer_failed(remote, opts, token, auth="", reason="SCP upload failed"):
+    # Best effort before submission only. Never overwrite a submitted job if
+    # the client loses the connection while waiting for systemd.
+    from contextlib import suppress
+    with suppress(Exception):
+        remote(f"""cd ~/as2_platform
+{auth}
+{tracking(token)}
+mark finish 1 '{reason}'""", opts)
+
+
+def detached(token, script):
+    # No --pipe: systemd owns the job after SSH disconnects. The fixed unit
+    # serializes commits; concurrent uploads have independent task files.
+    return f"""base="$PWD/logs/deploy-{token}"
 set -C
 cat > "$base.sh" <<'JOB'
 set -e
 umask 077
 cd "$HOME/as2_platform"
-base="$PWD/logs/deploy-{token}"
-exec >"$base.log" 2>&1
+{tracking(token)}
+exec >>"$base.log" 2>&1
+trap 'rc=$?; mark finish "$rc"' EXIT
 rm -- "$base.sh"
-trap 'code=$?; echo "$code" >"$base.tmp"; mv -T "$base.tmp" "$base.exit"' EXIT
-echo '{json.dumps(job)}' >"$base.json"
-mv -Tf "$base.json" logs/.deploy-latest.json
+mark verify
 {script}
 JOB
 set +C
 rc=0
-systemd-run --user --quiet --wait --collect --unit=as2-release --property=NoNewPrivileges=yes /bin/bash "$base.sh" || rc=$?
-{STATUS}
+systemd-run --user --quiet --wait --collect --unit=as2-release --property=NoNewPrivileges=yes /bin/bash "$base.sh" 2>>"$base.log" || rc=$?
+if [[ -f "$base.sh" && $rc != 0 ]]; then
+    {tracking(token)}
+    mark finish "$rc"
+fi
+{status_script(token)}
 exit "$rc" """
 
 
@@ -141,9 +211,9 @@ def publish(action, paths, opts, remote, scp):
     if action == "status":
         return remote(prefix + STATUS, opts)
     token = uuid.uuid4().hex
-    release = None
     if action in ROLLBACK:
-        script = ROLLBACK[action]
+        prefix += begin(action, None, token, "", opts) + "\ntrap - EXIT\n"
+        script = "mark install\n" + ROLLBACK[action]
     else:
         if action == "nav":
             raw = (paths[0].parent / "SHA256SUMS").read_bytes()
@@ -153,7 +223,5 @@ def publish(action, paths, opts, remote, scp):
         else:
             release = {"install": "releases/", "cbf": "cbf-preview-"}[action] + token[:12]
         script = stage_files(remote, scp, opts, action, paths, release, token, auth)
-    if opts:
-        print(f"Installing {action} ({token}). If disconnected, check status --wireless.", flush=True)
-        script = detached(action, release, token, script)
-    remote(prefix + script, opts)
+    print(f"Submitting {action}. Check orin.py task {token}" + (" --wireless" if opts else ""), flush=True)
+    remote(prefix + detached(token, script), opts)

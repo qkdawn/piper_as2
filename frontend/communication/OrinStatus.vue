@@ -1,85 +1,91 @@
 <script setup>
-import {computed, ref} from 'vue'
-import {sensorRequest} from '../app/workspace'
-import DialogHeading from '../shared/components/DialogHeading.vue'
+import {computed} from 'vue'
+import {storeToRefs} from 'pinia'
 import OnboardInspection from '../navigation/mission/OnboardInspection.vue'
+import ReleaseRecord from './ReleaseRecord.vue'
 import {useDevice} from './device'
+import {date,links,useOrin} from './orin'
 
-defineProps({locked:Boolean})
 const device = useDevice()
-const dialog = ref(), open = ref(false), busy = ref(false)
-const report = ref(), error = ref(''), transport = ref(''), selected = ref(''), view = ref('')
-const links = {wired:'有线 SSH', wireless:'无线 SSH'}
+const orin = useOrin()
+const {report,error,busy,transport,history,view,selected} = storeToRefs(orin)
+const {query} = orin
 const states = {active:'运行中',inactive:'未运行',failed:'失败',activating:'启动中',deactivating:'停止中',unknown:'未知'}
 const modules = computed(() => report.value?.modules || [])
+const labels = computed(() => Object.fromEntries(modules.value.map(m=>[m.id,m.label])))
 const release = computed(() => report.value?.release)
+const task = computed(() => report.value?.task?.token ? report.value.task : null)
+const latestDetails = computed(() => !!task.value && task.value.token===release.value?.token)
+const historical = computed(() => !!task.value && !latestDetails.value &&
+  history.value?.items.some(item=>item.token===task.value.token))
 const resources = computed(() => report.value?.resources)
-function close(){
-  open.value = false
-  transport.value = error.value = selected.value = ''
-  report.value = null
-}
-async function query(link, mode='status', id=''){
-  if(busy.value)return
-  busy.value = true
-  transport.value = link
-  selected.value = id
-  view.value = mode
-  error.value = ''
-  if(mode==='status')report.value = null
-  try {
-    const data = await sensorRequest('/api/orin',{transport:link,view:mode,module:id||undefined},60000)
-    // A closed dialog discards even a successful reply from an earlier visit.
-    if(transport.value===link)report.value = data
-  } catch(e){
-    report.value = null
-    if(transport.value===link)error.value = e.name==='TimeoutError'?'查询超时，Orin 状态未确认':e.message
-  } finally {busy.value = false}
-}
 </script>
 
 <template>
-  <button class="ws-action" type="button" aria-haspopup="dialog" title="查看 Orin 机载状态"
-    :disabled="locked" @click="open=true;dialog.showModal()">Orin</button>
-  <Teleport to="body">
-    <dialog ref="dialog" class="ws-modal orin" aria-label="Orin 机载状态" @close="close" @keydown.stop>
-      <DialogHeading title="Orin 机载状态" @close="dialog.close()"/>
+  <div class="orin-page">
+    <section class="ws-card">
       <div class="row">
-        <span>AS2 机身 · {{device.connected?'已连接 '+device.panel.identity:'未连接'}}</span>
-        <span>Orin · {{busy?'查询中':report?.reachable?'SSH 可达':'未确认'}} {{report?.host}}</span>
-      </div>
-      <div class="row">
+        <strong>Orin · {{busy?'查询中':report?.reachable?'SSH 可达':'未确认'}} {{report?.host}}</strong>
         <div class="ws-switch" role="group" aria-label="开发连接">
-          <button v-for="(name,key) in links" :key="key" :disabled="busy||locked"
+          <button v-for="(name,key) in links" :key="key" :disabled="busy"
             :aria-pressed="transport===key" @click="query(key)">{{name}}</button>
         </div>
-        <button v-if="transport" class="ws-action" :disabled="busy||locked" @click="query(transport)">刷新</button>
-        <span role="status">{{busy?'正在查询…':report?.at?'查询快照 · '+new Date(report.at).toLocaleString():error?'查询失败':'请选择开发连接进行只读查询'}}</span>
+        <button v-if="transport" class="ws-action" :disabled="busy" @click="query(transport)">刷新</button>
+        <span role="status">{{busy?'正在查询…':report?.at?'快照 · '+date(report.at):error?'查询失败':'请选择开发连接进行只读查询'}}</span>
       </div>
-      <small v-if="transport==='wireless'">无线 SSH 使用项目 .env 的目标，独立于浏览器所选设备。</small>
+      <small>AS2 机身 · {{device.connected?'已连接 '+device.panel.identity:'未连接'}}　无线 SSH 使用项目 .env 的目标，独立于浏览器所选设备。</small>
       <p v-if="error||report?.error" role="alert">{{error||report.error}}</p>
-      <div v-if="resources" class="row">
-        <span>1 分钟负载 {{resources.load||'未知'}}</span><span>可用内存 {{resources.memory||'未知'}}</span><span>磁盘剩余 {{resources.disk||'未知'}}</span>
+      <details v-if="resources">
+        <summary>机载资源</summary>
+        1 分钟负载 {{resources.load||'未知'}} · 可用内存 {{resources.memory||'未知'}} · 磁盘剩余 {{resources.disk||'未知'}}
+      </details>
+    </section>
+    <section v-if="report" class="ws-card">
+      <div class="row">
+        <h2>最近部署</h2>
+        <button class="ws-action" :disabled="busy||!report.reachable" @click="query(transport,'history')">部署历史</button>
       </div>
-      <div v-if="modules.length" class="scroll" :aria-busy="busy">
+      <ReleaseRecord v-if="release?.action" :record="latestDetails?task:release" :labels="labels" :detailed="latestDetails">
+        <button v-if="release.token" class="ws-action" :disabled="busy||!report.reachable" @click="query(transport,'task',release.token)">查看详情</button>
+      </ReleaseRecord>
+      <small v-else>未获取到发布记录</small>
+      <ReleaseRecord v-if="task&&!latestDetails&&!historical" class="entry" :record="task" :labels="labels" detailed/>
+      <details v-if="history" open>
+        <summary>历史记录 · {{date(history.at)}}</summary>
+        <small v-if="!history.items.length">未获取到历史记录</small>
+        <ReleaseRecord v-for="item in history.items" :key="item.token" class="entry" :labels="labels"
+          :record="historical&&task.token===item.token?task:item" :detailed="historical&&task.token===item.token">
+          <button v-if="item.token!==release?.token" class="ws-action" :disabled="busy||!report.reachable" @click="query(transport,'task',item.token)">查看详情</button>
+          <small v-else>最近部署</small>
+        </ReleaseRecord>
+        <div v-if="history.offset||history.more" class="row">
+          <button class="ws-action" :disabled="busy||!history.offset" @click="query(transport,'history','',Math.max(0,history.offset-20))">上一页</button>
+          <button class="ws-action" :disabled="busy||!history.more" @click="query(transport,'history','',history.offset+history.items.length)">下一页</button>
+        </div>
+      </details>
+    </section>
+    <section v-if="modules.length" class="ws-card">
+      <h2>服务与版本</h2>
+      <div class="versions" :aria-busy="busy">
         <table>
-          <thead><tr><th>模块 / 服务</th><th>状态</th><th>本地待发布</th><th>机载已安装</th><th>进程版本</th><th>查询</th></tr></thead>
+          <thead><tr><th>模块 / 服务</th><th>状态</th><th>进程版本</th><th>机载已安装</th><th>本地待发布</th><th>上一版本</th><th>查询</th></tr></thead>
           <tbody v-for="m in modules" :key="m.id">
             <tr>
               <th scope="row">{{m.label}}<small>{{m.unit}}</small></th>
               <td :class="{warn:m.state==='failed'}">{{m.unit?(states[m.state]||m.state||'未知'):'按需执行'}}</td>
               <template v-if="m.versioned">
-                <td>{{m.local||'未知'}}<small :class="{warn:m.match===false}">{{m.match===true?'与安装一致':m.match===false?'与安装不同':'未确认'}}</small></td>
-                <td>{{m.installed||'未知'}}</td>
                 <td>{{m.running||'未知'}}<small :class="{warn:m.active_match===false}">{{m.active_match===true?'与安装一致':m.active_match===false?'与安装不同':'未确认'}}</small></td>
+                <td>{{m.installed||'未知'}}</td>
+                <td>{{m.local||'未知'}}<small :class="{warn:m.match===false}">{{m.match===true?'与安装一致':m.match===false?'与安装不同':'未确认'}}</small></td>
+                <td>{{m.previous||'未确认'}}<small>{{m.rollback}}</small></td>
               </template>
-              <td v-else colspan="3">仅服务状态与日志</td>
+              <td v-else colspan="4">仅服务状态与日志</td>
               <td><div class="actions" role="group" :aria-label="m.label">
-                <button v-if="m.versioned" class="ws-action" :disabled="busy||locked||!report.reachable" @click="query(transport,'diff',m.id)">差异</button>
-                <button class="ws-action" :disabled="busy||locked||!report.reachable" @click="query(transport,'logs',m.id)">日志</button>
+                <button v-if="m.versioned" class="ws-action" :disabled="busy||!report.reachable" @click="query(transport,'diff',m.id)">差异</button>
+                <button class="ws-action" :disabled="busy||!report.reachable" @click="query(transport,'logs',m.id)">日志</button>
               </div></td>
             </tr>
-            <tr v-if="m.error||m.profile||m.evidence||selected===m.id"><td colspan="6" class="detail">
+            <tr v-if="m.error||m.profile||m.evidence||selected===m.id"><td colspan="7" class="detail">
               <span v-if="m.error" class="warn">{{m.error}} </span>{{m.profile}} {{m.evidence}}
               <template v-if="selected===m.id&&!busy">
                 <pre v-if="view==='logs'">{{m.logs||'暂无可显示的日志'}}</pre>
@@ -92,28 +98,28 @@ async function query(link, mode='status', id=''){
           </tbody>
         </table>
       </div>
-      <details v-if="release?.action">
-        <summary>最近发布 · {{release.action}} · {{release.release}} · {{release.exit==null?'结果未确认':'退出码 '+release.exit}}</summary>
-        <pre>{{release.log||'暂无发布日志'}}</pre>
-      </details>
-      <OnboardInspection v-if="open&&device.connected&&device.form.mode!=='STA-T'&&!locked" :maps="[]" locked/>
-    </dialog>
-  </Teleport>
+    </section>
+    <OnboardInspection v-if="device.connected&&device.form.mode!=='STA-T'" :maps="[]" locked/>
+  </div>
 </template>
 
 <style scoped>
-.orin{width:960px;overflow-wrap:anywhere}
+.orin-page{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;overflow-wrap:anywhere}
+section{padding:16px 18px}
+h2{margin:0;font-size:16px}
 .row,.actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-.row{margin-bottom:14px}
+.row{margin-bottom:10px}
 .actions{gap:4px;flex-wrap:nowrap}
-.scroll{overflow:auto}
-table{border-collapse:collapse;width:100%;min-width:750px;text-align:left;font-size:13px}
+.versions{overflow:auto;margin-top:12px}
+table{border-collapse:collapse;width:100%;min-width:900px;text-align:left;font-size:13px;white-space:normal}
 th,td{vertical-align:top;padding:9px 6px;border-top:1px solid var(--edge);max-width:156px}
+th{background:none;color:inherit}
 thead,small,.detail,[role=status]{color:var(--muted)}
 small{display:block;font-weight:400;font-size:12px}
 .detail{border:0;padding-top:0;font-size:12px;max-width:none}
 .warn,[role=alert]{color:var(--danger)}
-details{margin-top:12px}
+details{margin-top:12px;padding:0}
 summary{cursor:pointer;font-weight:600}
+.entry{border-top:1px solid var(--edge);padding:10px 0}
 pre{white-space:pre-wrap;max-height:220px;overflow:auto;background:#101925;color:#d9eee7;padding:10px;border-radius:6px}
 </style>

@@ -45,7 +45,7 @@
 
 ### 只读检查 Orin
 
-工作台顶部点 **Orin**，选择有线或无线 SSH。面板只在请求时读取快照，显示采样时间和主机名。机身连接走浏览器 WebRTC，可独立展开原有的机载诊断、地图和日志。无线 SSH 目标取自项目 `.env`，不跟随浏览器所选设备。
+从工作台左侧 **机载管理**（`/orin`）进入，选择有线或无线 SSH。页面只在请求时读取快照，显示采样时间和主机名。机身连接走浏览器 WebRTC，可独立展开原有的机载诊断、地图和日志。无线 SSH 目标取自项目 `.env`，不跟随浏览器所选设备。
 
 Codex 在仓库根目录使用同一套查询。默认有线，`--wireless` 使用已配对的本地无线通道。无需切换已有终端或工作台连接。
 
@@ -59,11 +59,29 @@ $py = '.\.venv-webrtc\Scripts\python.exe'
 
 `status` 可追加模块名。支持差异的模块有 `nav`、`slam`、`cbf`、`ssh`、`storage` 和 `install`。采集脚本 `install` 按需运行，其日志入口显示所有模块最近一次发布记录。`bridge`、`inspect`、`rtab` 提供服务状态与日志。服务日志按当前用户权限读取最近 30 条，过滤敏感行并截断。SSH 查询未完成时命令退出码为 1，可继续查看本地结果。退出码 0 仅表示读到了 Orin 快照，仍需核对各模块的 `error`、`state` 和版本证据。
 
-判断改动是否生效时，先看 `diff` 中实际参与打包的文件。摘要包含磁盘上尚未提交的改动。导航优先使用 `.cache/standing-profile/inputs.json`，不存在时采用默认清单，命令行可用 `--inputs 路径` 指定本次发布的输入。清单可能固定使用历史文件，面板会标出与工作区默认源码不同的覆盖项。输入缺失时不推断本地版本。摘要不代表编译或运行验证。
+判断改动是否生效时，先看 `diff` 中实际参与打包的文件。摘要包含磁盘上尚未提交的改动。导航优先使用 `.cache/standing-profile/inputs.json`，不存在时采用默认清单，命令行可用 `--inputs 路径` 指定本次发布的输入。清单可能固定使用历史文件，页面会标出与工作区默认源码不同的覆盖项。输入缺失时不推断本地版本。摘要不代表编译或运行验证。
 
 `match` 比较本地发布输入和安装链接下的实际文件，导航额外核对 SHA256SUMS。其他包按发布文件清单比较，不包含编译产物和外部依赖。`active_match` 单独比较服务主进程的固定路径与安装目录。若进程参数只指向可变链接、权限不足或进程已退出，运行版本保持未知。路径证据不能证明内存中的每个模块都已重新加载。
 
 工作台通过本地同源 `POST /api/orin` 查询，例如 `{"transport":"wireless","view":"diff","module":"nav"}`。只允许预定义模块和查询，不接受命令或自定义文件路径。
+
+### 部署与回退记录
+
+在原有命令中发起发布和回退，工作台只读。任务在 Orin 的 `~/as2_platform/logs/deploy-任务号.json` 和同名 `.log` 中留存。进入上传或回退准备阶段后，命令行打印任务号。历史每页最多 20 条。旧版仅保留了最近一次任务及部分日志，缺失的历史不能还原。
+
+```powershell
+& $py script/deployment/orin.py history --wireless --json
+& $py script/deployment/orin.py history --offset 20 --wireless
+& $py script/deployment/orin.py task $token --wireless --json
+```
+
+`task` 接受命令行打印的 32 位任务号。关注 `task.events`、`task.reason` 和 `task.log_path`。阶段表示最后实际执行到的位置，`pending` 表示结果仍未确认。上传中断且 SSH 不通时，记录可能停在上传阶段。命令未连到机载或本地校验提前终止时不会产生机载记录。`code` 是文件清单的 SHA-256 标识，`hashes` 是输入文件摘要，`changes` 是与原安装目录有差异的文件名。脚本执行成功后仍需检查 `installed_match`、`state` 和 `active_match`。记录只反映当时的观测，当前进程看 `status`。
+
+- 导航用 `& $py script/deployment/deploy-navigation.py --rollback --wireless`。依赖原导航快照、原服务配置和旧文件，回退脚本会重新校验。恢复后服务可能按原状态保持停止。
+- 采集脚本用 `& $py script/deployment/deploy-as2.py rollback --wireless`。需要独立的 `previous` 目录和空闲采集锁，下一次执行才使用恢复的脚本。
+- CBF、SSH、存储没有独立回退命令。系统级 SLAM 保留原有 sudo 激活和失败恢复，终端失联时无法保证最终回执。重新查询状态后再作判断。
+
+省略 `--wireless` 走有线。导航、采集和 CBF 发布提交后由用户级 systemd 执行。SSH 和存储配对仍限定有线。不得用提交成功推断进程已经切换。
 
 ### 无线机载部署
 

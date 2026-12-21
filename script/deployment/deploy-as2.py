@@ -174,24 +174,41 @@ chmod 600 config/{service}.key""")
         Path(tmp.name).replace(target)
 
 
+def tracked_upload(files, release, token, opts=None, pair=None):
+    try:
+        if pair:
+            pair_key(pair)
+        return upload(files, release, opts)
+    except (Exception, SystemExit):
+        releases.transfer_failed(remote, opts, token, reason="Pairing or upload failed")
+        raise
+
+
 def install_paired(service, release, files):
+    token = uuid.uuid4().hex
     remote(f"""cd ~/as2_platform
 test -d recordings && test -d logs || exit 1
+{releases.begin(service, release, token, releases.manifest(files), None)}
 mkdir -p config
 mkdir {release}
 """)
-    pair_key(service)
-    checks = upload(files, release)
+    checks = tracked_upload(files, release, token, pair=service)
     remote(f"""cd ~/as2_platform/{release}
+{releases.verify_step(token)}
 {checks}
+mark install
 bash env.sh {service}-check
 systemctl --user show-environment >/dev/null""")
     remote(f"""cd ~/as2_platform
+{releases.tracking(token)}
+exec > >(tee -a "$base.log") 2>&1
+trap 'rc=$?; mark finish "$rc"' EXIT
 ln -s {release} {release}.next
 mv -Tf {release}.next {service}-current
 install -Dm644 {service}-current/as2-{service}.service "$HOME/.config/systemd/user/as2-{service}.service"
 systemctl --user daemon-reload
 systemctl --user enable as2-{service}.service
+mark activate
 systemctl --user restart as2-{service}.service
 sleep 3
 systemctl --user is-active as2-{service}.service""")
@@ -205,7 +222,9 @@ def install_cbf_preview(wireless=False):
 def install_slam(opts=None):
     release = 'slam-' + uuid.uuid4().hex[:12]
     files = package_files("slam")
+    token = uuid.uuid4().hex
     remote(f"""cd ~/as2_platform
+{releases.begin("slam", release, token, releases.manifest(files), opts)}
 test -x static-map/bin/python && test -r config/navigation-frames.json || exit 1
 command -v cmake >/dev/null
 test -x ros2_ws/install/fast_lio/lib/fast_lio/fastlio_mapping
@@ -213,22 +232,38 @@ test -d maps && test -d logs && test -d recordings
 systemctl --user show-environment >/dev/null
 command -v systemctl >/dev/null
 mkdir {release}""", opts)
-    checks = upload(files, release, opts)
+    checks = tracked_upload(files, release, token, opts)
     remote(f"""cd ~/as2_platform/{release}
+{releases.verify_step(token)}
 {checks}
+mark install
 {CHECK_SCRIPTS}
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel 2
 cp build/worker ./worker
 bash env.sh slam-check
 sed -i 's/\\r$//' as2-onboard.service
+mark activate
 """, opts)
     # Without a PTY, sudo's timestamp is tied to the invoking shell's PID.
     # Replace that shell in place and keep the logger in a separate process.
-    terminal(f"""set -eo pipefail
+    try:
+        terminal(f"""set -eo pipefail
 cd ~/as2_platform/{release}
 if [[ -t 0 ]]; then sudo -v; fi
-exec bash activate-slam.sh > >(tee ../logs/{release}.install) 2>&1""", opts, sudo=True)
+exec bash activate-slam.sh > >(tee -a ../logs/{release}.install ../logs/deploy-{token}.log) 2>&1""", opts, sudo=True)
+    except subprocess.CalledProcessError as exc:
+        if exc.returncode != 255:
+            finish_slam(token, opts, exc.returncode)
+        raise
+    finish_slam(token, opts, 0)
+
+
+def finish_slam(token, opts, code):
+    remote(f"""cd ~/as2_platform
+{releases.tracking(token)}
+mark finish {code}
+{releases.status_script(token)}""", opts)
 
 
 def publish(action, paths=(), wireless=False):
@@ -308,9 +343,10 @@ def main():
     elif a.action == 'status' and a.wireless:
         publish("status", wireless=True)
     elif a.action == 'status':
+        publish("status")
         remote(cd+'readlink current; free -m; df -h .; timedatectl show -p NTPSynchronized; du -sh recordings; ls -t logs/*.json | head')
     elif a.action == 'logs':
-        remote(cd+'ls -t logs/*.json | head -6 | xargs -r -n1 python3 -c \'import json,sys; print(json.load(open(sys.argv[1]))["report"])\'')
+        remote(cd+'ls -t logs/*.json | grep -v "^logs/deploy-" | head -6 | xargs -r -n1 python3 -c \'import json,sys; print(json.load(open(sys.argv[1]))["report"])\'')
     elif a.action == 'rollback':
         publish("rollback", wireless=a.wireless)
     elif a.action == 'stage-lio':

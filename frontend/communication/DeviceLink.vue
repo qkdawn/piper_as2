@@ -2,7 +2,6 @@
 import {computed, ref, onBeforeUnmount} from 'vue'
 import {useDevice} from './device'
 import DialogHeading from '../shared/components/DialogHeading.vue'
-import OrinStatus from './OrinStatus.vue'
 
 const props = defineProps({locked:Boolean})
 const emit = defineEmits(['changed'])
@@ -40,7 +39,6 @@ async function operate(action) {
     <span v-if="connected&&panel.identity" class="link-detail">{{ modes[form.mode] }} · {{ panel.identity }}</span>
     <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m4 6 4 4 4-4"/></svg>
   </button>
-  <OrinStatus :locked="locked||busy"/>
   <Teleport to="body">
     <dialog ref="modal" id="device-dialog" class="ws-modal" aria-label="设备连接" @close="clear" @keydown.stop
       @cancel="busy&&!remote&&$event.preventDefault()">

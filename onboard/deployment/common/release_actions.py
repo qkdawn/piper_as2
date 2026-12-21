@@ -35,6 +35,7 @@ mv -Tf .{release}-link cbf-preview-current
 install -m 644 {release}/as2-cbf-preview.service "$HOME/.config/systemd/user/as2-cbf-preview.service"
 systemctl --user daemon-reload
 systemctl --user enable as2-cbf-preview.service
+mark activate
 systemctl --user restart as2-cbf-preview.service
 systemctl --user is-active as2-cbf-preview.service"""
 
@@ -49,6 +50,7 @@ readlink current"""
 NAV = """chmod 755 cmu_live
 if test -f voxel_reader; then chmod 755 voxel_reader; fi
 bash verify-navigation.sh
+mark activate
 bash activate-navigation.sh"""
 
 NAV_ROLLBACK = """cd ~/as2_platform
@@ -56,4 +58,5 @@ current=$(readlink navigation-current)
 [[ $current =~ ^nav-[0-9a-f]{16}$ && -d $current ]]
 cd "$current"
 sha256sum -c SHA256SUMS
+mark activate
 bash activate-navigation.sh --rollback"""

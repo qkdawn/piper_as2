@@ -92,6 +92,36 @@ def installed(root, row, item):
     row["hashes"] = hashes
 
 
+def recovery(root, key):
+    if key == "install":
+        path = root/"previous"
+        value = os.readlink(path) if path.is_symlink() else ""
+        if re.fullmatch(r"releases/[A-Za-z0-9][A-Za-z0-9_.-]*", value) and path.is_dir() and path.resolve() == root/value:
+            if (root/"current").resolve() != path.resolve():
+                return value, "采集锁空闲时可恢复 previous，按需执行"
+        return None, "无独立的 previous 版本"
+    if key == "nav":
+        link = root/"logs/navigation-previous-snapshot"
+        snap = os.readlink(link) if link.is_symlink() else ""
+        if not re.fullmatch(r"navigation-snapshot-nav-[a-f0-9]{16}-[A-Za-z0-9]{8}", snap):
+            return None, "缺少有效导航快照"
+        folder = root/"logs"/snap
+        if folder.resolve() != folder or not (folder/"previous-link").is_file():
+            return None, "导航快照不可用"
+        value = (folder/"previous-link").read_text().strip()
+        if not re.fullmatch(r"nav-(?:[a-f0-9]{16}|web-[a-f0-9]{12})", value):
+            return None, "快照中没有上一版"
+        previous = root/value
+        if not previous.is_dir() or previous.resolve() != previous or (root/"navigation-current").resolve() == previous:
+            return None, "上一版不可用或已恢复"
+        if not all((folder/n).is_file() for n in ("SHA256SUMS", "release.SHA256SUMS", "active", "enabled")):
+            return None, "快照不完整"
+        return value, "回退时校验当前版本、快照和旧文件，恢复原服务状态"
+    if key == "slam":
+        return None, "仅激活失败时由原脚本恢复，无手动回退入口"
+    return None, "无独立回退入口"
+
+
 def probe(items, log_id):
     root = Path.home()/"as2_platform"
     result = {"modules": {}, "host": os.uname().nodename}
@@ -105,8 +135,12 @@ def probe(items, log_id):
                 row["errors"].append(str(exc))
         if item["link"]:
             try:
+                row["previous"], row["rollback"] = recovery(root, key)
+            except (OSError, ValueError, RuntimeError) as exc:
+                row["errors"].append(str(exc))
+            try:
                 installed(root, row, item)
-            except (OSError, ValueError) as exc:
+            except (OSError, ValueError, RuntimeError) as exc:
                 row["errors"].append(str(exc))
     try:
         mem = dict(line.split(":", 1) for line in Path("/proc/meminfo").read_text().splitlines())
