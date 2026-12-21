@@ -2,6 +2,7 @@
 // Only controller_server owns the Nav2 velocity output.
 #include <nav2_core/controller.hpp>
 #include <nav2_core/controller_exceptions.hpp>
+#include <nav2_ros_common/node_utils.hpp>
 #include <nav2_costmap_2d/costmap_2d_ros.hpp>
 #include <pluginlib/class_list_macros.hpp>
 #include <algorithm>
@@ -34,7 +35,8 @@ class ScanController final : public nav2_core::Controller {
   std::shared_ptr<Inbox> inbox_;
   Path guide_;
   std::string route_;
-  std::atomic<double> limit_{0.5};
+  double max_speed_{};
+  std::atomic<double> limit_{0.0};
   double tolerance_{};
   static void require(bool ok, const char *reason) {
     if (!ok)
@@ -42,12 +44,15 @@ class ScanController final : public nav2_core::Controller {
   }
 
 public:
-  void configure(const nav2::LifecycleNode::WeakPtr &parent, std::string,
+  void configure(const nav2::LifecycleNode::WeakPtr &parent, std::string name,
                  nav2::TransformBuffer::SharedPtr tf, std::shared_ptr<Map> map) override {
     auto node = parent.lock();
     map_ = map;
     tf_ = tf;
     clock_ = node->get_clock();
+    max_speed_ = nav2::declare_or_get_parameter<double>(node, name + ".max_speed");
+    require(std::isfinite(max_speed_) && max_speed_ > 0, "SCAN: invalid tracker speed");
+    limit_ = max_speed_;
     tolerance_ = map_->get_parameter("transform_tolerance").as_double();
     auto box = inbox_ = std::make_shared<Inbox>();
     path_ = node->create_publisher<Path>("/as2_scan/initial_path", rclcpp::QoS(1));
@@ -93,7 +98,8 @@ public:
     route_.clear();
   }
   void setSpeedLimit(const double &value, const bool &percentage) override {
-    limit_ = value == 0 ? .5 : std::clamp(percentage ? .005 * value : value, 0., .5);
+    limit_ = value == 0 ? max_speed_ :
+        std::clamp(percentage ? max_speed_ * value / 100. : value, 0., max_speed_);
   }
   Cmd computeVelocityCommands(const Pose &pose, const geometry_msgs::msg::Twist &,
                               nav2_core::GoalChecker *checker, const Path &local,

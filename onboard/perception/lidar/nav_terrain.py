@@ -348,7 +348,8 @@ def configure_layer(config):
         'trajectory_step': (controller['batch_size'] + 31)//32,
         'time_step': (controller['time_steps'] + 7)//8})
     if Path(__file__).with_name('libas2_scan.so').is_file():
-        config['controller_server']['ros__parameters']['FollowPath'] = {'plugin': 'as2::ScanController'}
+        from nav_scan import configure_nav2
+        configure_nav2(config, Path(__file__).parent)
     for name in ('local_costmap', 'global_costmap'):
         params = config[name][name]['ros__parameters']
         plugin = 'as2::BlockageLayer' if name == 'global_costmap' else 'as2::TerrainLayer'

@@ -16,10 +16,22 @@ def profile(root):
         params = yaml.safe_load((root / (filename+'.yaml')).read_bytes())[node]['ros__parameters']
         if filename == 'planner':
             params.update({'fsm.navi_mode': 3, 'grid_map.frame_id': 'odom'})
-        else:
-            params['finish_dist'] = .032
         result['/as2_scan/'+node] = {'ros__parameters': params}
     return result
+
+
+def configure_nav2(config, root):
+    """Keep FollowPath and its stop chain aligned with the SCAN tracker."""
+    tracker = profile(root)['/as2_scan/closed_loop_controller']['ros__parameters']
+    vx, vy = tracker['max_vx'], tracker['max_vy']
+    server = config['controller_server']['ros__parameters']
+    server['FollowPath'] = {'plugin': 'as2::ScanController', 'max_speed': max(vx, vy)}
+    # SCAN stops at finish_dist. A tighter checker would wait for a stopped robot.
+    for checker in server['goal_checker_plugins']:
+        server[checker]['xy_goal_tolerance'] = tracker['finish_dist']
+    smoother = config['velocity_smoother']['ros__parameters']
+    smoother['max_velocity'][:2] = [vx, vy]
+    smoother['min_velocity'][1] = -vy
 
 
 def environment():
