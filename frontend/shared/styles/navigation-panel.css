@@ -121,13 +121,32 @@
 .navigationPanel #patrolClear{color:var(--danger,#bd3232)}
 .navigationPanel :is(.pointChooser,.taskModes) svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linejoin:round}
 .navigationPanel .routeTitle,.navigationPanel .pointChooser,.navigationPanel .navCycles,.navigationPanel .navCycles>div{display:flex;align-items:center;gap:8px}
-.navigationPanel .routeTitle{min-height:28px}
-.navigationPanel .routeTitle span{color:var(--nav-muted);margin-right:auto;white-space:nowrap;font-size:12px}
-.navigationPanel .routeTitle label,.navigationPanel .pointChooser{position:relative;cursor:pointer;margin:0}
-.navigationPanel .routeTitle label{font-weight:600;font-size:14px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-right:18px}
-.navigationPanel .routeTitle label:after{content:'';position:absolute;right:4px;top:32%;width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);pointer-events:none}
-.navigationPanel :is(.routeTitle,.pointChooser) select{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
-.navigationPanel :is(.routeTitle label,.pointChooser):focus-within{outline:2px solid var(--nav-accent);outline-offset:2px}
+.navigationPanel #savedRoute,.navigationPanel .routeMenu button{
+  display:flex;align-items:center;gap:9px;min-height:36px;padding:7px 10px;font:inherit;color:var(--nav-ink);text-align:left
+}
+.navigationPanel #savedRoute{
+  flex:1;min-width:0;border:1px solid var(--nav-line);background:var(--panel);border-radius:8px
+}
+.navigationPanel #savedRoute:disabled{opacity:1;cursor:default}
+.navigationPanel #savedRoute:hover:enabled,.navigationPanel .routeTitle:has(:popover-open) #savedRoute{border-color:var(--nav-accent)}
+.navigationPanel .routeTitle svg{flex:none;width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.navigationPanel #savedRoute svg{color:var(--nav-muted)}
+.navigationPanel .routeTitle:has(:popover-open) #savedRoute svg{transform:rotate(180deg)}
+.navigationPanel .routeTitle b{font-weight:500;overflow-wrap:anywhere;min-width:0}
+.navigationPanel #savedRoute b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.navigationPanel .routeTitle span{color:var(--nav-muted);margin-left:auto;white-space:nowrap;font-size:12px;font-variant-numeric:tabular-nums}
+.navigationPanel .routeMenu{
+  position-anchor:auto;left:anchor(left);right:auto;width:anchor-size(width);box-sizing:border-box;
+  max-height:min(320px,45dvh);overflow:auto;overscroll-behavior:contain;position-try-fallbacks:flip-block
+}
+.navigationPanel .routeMenu .newRoute{color:var(--nav-accent);margin-bottom:5px}
+.navigationPanel .routeMenu .newRoute+button{position:relative}
+.navigationPanel .routeMenu .newRoute+button:before{content:'';position:absolute;inset:-3px 8px auto;height:1px;background:var(--nav-line)}
+.navigationPanel .routeMenu button[aria-current=true]:not(.newRoute){background:var(--tint);color:var(--nav-accent)}
+.navigationPanel .routeMenu button:focus-visible{outline:2px solid var(--nav-accent);outline-offset:-2px}
+.navigationPanel .pointChooser{position:relative;cursor:pointer;margin:0}
+.navigationPanel .pointChooser select{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
+.navigationPanel .pointChooser:focus-within{outline:2px solid var(--nav-accent);outline-offset:2px}
 .navigationPanel .pointChooser{justify-content:center;height:36px;border-radius:8px;background:var(--tint,#f3f7ff);color:var(--accent,var(--nav-accent));font-weight:500}
 .navigationPanel .pointChooser:has(:disabled){opacity:.56;cursor:default}
 .navigationPanel .navCycles{justify-content:space-between;border-top:1px solid var(--nav-line);padding-top:16px}

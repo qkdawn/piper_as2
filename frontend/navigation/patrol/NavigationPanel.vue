@@ -1,5 +1,5 @@
 <script setup>
-import {computed,inject,ref,shallowRef,watch} from 'vue'
+import {computed,inject,ref,shallowRef,useId,watch} from 'vue'
 import PatrolStops from './PatrolStops.vue'
 import {maxLoops} from './patrol.js'
 import {bindingKey, loadPatrols, savePatrol} from './patrolStore.js'
@@ -21,6 +21,22 @@ const matches=item=>key.value&&bindingKey(item.binding)===key.value
 const points=computed(()=>store.value?.points.filter(matches)||[])
 const byId=computed(()=>new Map(points.value.map(p=>[p.id,p])))
 const routes=computed(()=>store.value?.routes.filter(matches)||[])
+const routeMenuId=useId()
+const routeMenu=ref()
+function selectRoute(id){
+  routeMenu.value.hidePopover()
+  if(id===routeId.value)return
+  if(id)chooseRoute(id)
+  else clearRoute()
+}
+function focusRoute(event){
+  const buttons=[...routeMenu.value.querySelectorAll('button:enabled')]
+  if(!buttons.length)return
+  const i=buttons.indexOf(document.activeElement)
+  const next=event.key==='Home'?0:event.key==='End'?buttons.length-1:
+    (i+(event.key==='ArrowUp'?-1:1)+buttons.length)%buttons.length
+  buttons[next].focus()
+}
 const existing=computed(()=>routes.value.find(r=>r.id===routeId.value))
 const index=computed(()=>{
   const last=props.points.length-1
@@ -213,13 +229,24 @@ const manage=()=>bench.open(bench.links.replay.replace('#library','#patrol/'+(pr
         <button id="patrolMode" :disabled="locked" :aria-pressed="patrol" @click="emit('mode',true)"><svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M9 6h8a3 3 0 0 1 0 6H7a3 3 0 0 0 0 6h8"/></svg>多点巡检</button>
       </div>
       <div v-if="patrol" class="routeTitle">
-        <label>{{existing?.name||'新路线'}}
-          <select id="savedRoute" aria-label="巡检路线" :disabled="locked||!routes.length" :value="routeId" @change="$event.target.value?chooseRoute($event.target.value):clearRoute()">
-            <option value="">新路线</option>
-            <option v-for="r in routes" :key="r.id" :value="r.id">{{r.name}} · {{r.stops.length}} 站</option>
-          </select>
-        </label>
-        <span>{{props.points.length}} 站</span>
+        <button type="button" id="savedRoute" :popovertarget="routeMenuId" :disabled="locked||!routes.length"
+                :aria-label="'巡检路线，'+(existing?.name||'新路线')+'，'+props.points.length+' 站'">
+          <b :title="existing?.name">{{existing?.name||'新路线'}}</b>
+          <span>{{props.points.length}} 站</span>
+          <svg v-if="routes.length" viewBox="0 0 20 20"><path d="m5 8 5 5 5-5"/></svg>
+        </button>
+        <div :id="routeMenuId" ref="routeMenu" class="navMenu routeMenu" popover="auto" role="group" aria-label="巡检路线"
+             @toggle="$event.newState==='open'&&routeMenu.querySelector('[aria-current=true]')?.focus()"
+             @keydown.down.prevent="focusRoute" @keydown.up.prevent="focusRoute"
+             @keydown.home.prevent="focusRoute" @keydown.end.prevent="focusRoute">
+          <button type="button" class="newRoute" :disabled="locked" :aria-current="!existing" @click="selectRoute('')">
+            <svg viewBox="0 0 20 20"><path d="M4 10h12M10 4v12"/></svg>新路线
+          </button>
+          <button v-for="r in routes" :key="r.id" type="button" :disabled="locked" :aria-current="r.id===routeId" @click="selectRoute(r.id)">
+            <svg viewBox="0 0 20 20"><path v-if="r.id===routeId" d="m4 10 4 4 8-8"/></svg>
+            <b>{{r.name}}</b><span>{{r.stops.length}} 站</span>
+          </button>
+        </div>
         <button v-if="key&&valid&&!routeMatch" class="navText" id="nameRoute" :disabled="locked" @click="edit('route')">保存</button>
       </div>
       <slot name="editor"/>
