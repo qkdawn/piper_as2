@@ -180,7 +180,7 @@ onMounted(()=>{
  const el=canvas.value
  try{renderer=new THREE.WebGLRenderer({canvas:el,antialias:true})}
  catch{error.value='浏览器未启用 WebGL，二维图仍可使用';return}
- renderer.setClearColor(0x151e29)
+ renderer.setClearColor(0x101d2f)
  renderer.setPixelRatio(Math.min(2,devicePixelRatio))
  scene=new THREE.Scene()
  debug=scanScene(scene)
@@ -271,8 +271,8 @@ onBeforeUnmount(()=>{
  </section>
 </template>
 <style scoped>
-.platform .local-planner{border:none;border-radius:0;position:relative;display:grid;grid-template-rows:minmax(0,1fr) auto;min-height:0;min-width:0;background:#151e29;color:#edf6ff;overflow:hidden}
-footer{background:#151e29;font-size:12px}
+.platform .local-planner{border:none;border-radius:0;position:relative;display:grid;grid-template-rows:minmax(0,1fr) auto;min-height:0;min-width:0;background:#101d2f;color:#edf6ff;overflow:hidden}
+footer{background:#101d2f;font-size:12px}
 em{color:#66edb2;font-style:normal}
 footer details{margin-left:auto}
 footer summary{cursor:pointer}

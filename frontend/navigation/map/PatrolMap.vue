@@ -14,7 +14,7 @@ const emit=defineEmits(['pick','select','edit','remove','swap'])
 const canvas=ref(null),markers=shallowRef([])
 const map=computed(()=>onboardGrid(props.grid))
 const ui=reactive({tool:'pick',cursor:''})
-const options=reactive({background:'#151e29',maxZoom:8,markers:points=>{markers.value=points}})
+const options=reactive({background:'#101d2f',maxZoom:8,markers:points=>{markers.value=points}})
 const planner=computed(()=>{
  const view=props.state?.connected?props.state.localView:null
  return view?.planner || (view?.fan?'MPPI':'')
@@ -102,7 +102,7 @@ onMounted(()=>{
  .planner-views.live{grid-template-columns:minmax(0,1fr);grid-template-rows:repeat(3,minmax(0,1fr))}
  .live :deep(.patrol-camera){grid-row:3}
 }
-.viewport{container-type:size;position:relative;overflow:hidden;min-width:0;min-height:0;background:#151e29}
+.viewport{container-type:size;position:relative;overflow:hidden;min-width:0;min-height:0;background:#101d2f}
 canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
 canvas[data-tool=pan]{cursor:grab}
 canvas[data-tool=pan]:active{cursor:grabbing}
