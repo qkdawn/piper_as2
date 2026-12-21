@@ -883,7 +883,7 @@ class LiveControl(Control):
 class LiveSession(Session):
     control = slam = capture_grid = navigation = None
 
-    def navigation_action(self, command, *, tab=None):
+    def navigation_action(self, command, *, tab=None, follow=False):
         from navigation.mission.navigation_live import MOTION_COMMANDS, NavigationSession
         with self.lock:
             if not self.control or not self.conn or not self.conn.is_connected:
@@ -901,7 +901,7 @@ class LiveSession(Session):
                 if state.get("pending") or state.get("cancelling") or state.get("phase") in (
                         "running", "starting", "returning", "canceling"):
                     raise ValueError("已有导航任务或指令等待确认，请勿重复启动")
-            reply = self.navigation.action(command)
+            reply = self.navigation.action(command, follow=follow)
             return dict(reply, bodyVelocity=self.control.body_velocity())
 
     def map_action(self, action, *, owner=None, deadline=None):

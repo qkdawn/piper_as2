@@ -3,6 +3,7 @@ import base64
 import random
 import sys
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from types import SimpleNamespace as NS
 
@@ -36,3 +37,41 @@ class LayerTransportTests(unittest.TestCase):
         for part in sent[1:]:
             receive(part)
         self.assertEqual(receiver.snapshot()['localView'],{})
+
+    @patch("navigation.mission.navigation_live.monotonic")
+    def test_interleaved_views_keep_sample_age_and_never_renew_status(self, clock):
+        sent = []
+        client = NavigationSession(NS(is_connected=True, subscribe=lambda *args: None,
+                                      publish=lambda *args: sent.append(args)))
+
+        def begin(t, name, map_id="A"):
+            clock.return_value = t
+            packets = []
+            view = dict(cloud=dict(data=name, age=.1))
+            Patrol.report(NS(snapshot=lambda:dict(epoch="one", mapId=map_id, localView=view),
+                             send=packets.append))
+            client.receive(dict(data=packets[0]))
+            return dict(data=packets[1])
+
+        first = begin(1, "first")
+        second = begin(1.3, "second")
+        client.receive(first)
+        self.assertAlmostEqual(client.snapshot()["localView"]["cloud"]["age"], .4)
+        late = begin(1.5, "late")
+        client.receive(second)
+        latest = begin(1.6, "latest")
+        self.assertEqual(client.snapshot()["localView"]["cloud"]["data"], "second")
+        client.receive(latest)
+        clock.return_value = 1.8
+        client.receive(late)
+        self.assertEqual(client.snapshot()["localView"]["cloud"]["data"], "latest")
+        self.assertAlmostEqual(client.snapshot()["age"], .2)
+        client.action(dict(op="status"), follow=True)
+        client.action(dict(op="status"), follow=True)
+        self.assertEqual(len(sent), 1)
+        clock.return_value = 3.7
+        self.assertNotIn("cloud", client.snapshot()["localView"])
+        old = begin(4, "old")
+        begin(4.1, "new", "B")
+        client.receive(old)
+        self.assertNotIn("cloud", client.snapshot()["localView"])

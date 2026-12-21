@@ -278,8 +278,14 @@ def navigation_inspect(request: Request, page: int = 0, mapId: str = "", source:
 
 
 @router.get("/api/navigation/state")
-def navigation_state(request: Request):
-    return request.app.state.server.session.navigation_action(dict(op="status"))
+def navigation_state(request: Request, after: str | None = None):
+    session = request.app.state.server.session
+    if after is not None:
+        navigation = session.navigation
+        if navigation:
+            navigation.wait_view(after)
+        return session.navigation_action(dict(op="status"), follow=True)
+    return session.navigation_action(dict(op="status"))
 
 
 @router.post("/api/navigation/control")

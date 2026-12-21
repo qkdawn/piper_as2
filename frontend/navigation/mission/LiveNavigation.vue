@@ -74,12 +74,13 @@ const labels={uploading:'正在传输地图',loading:'正在加载地图',locali
 const path=computed(()=>current.value?.path||[])
 const pose=computed(()=>current.value?.pose)
 let timer,disposed=false,polling=false,sequence=0
-async function refresh(){
+async function refresh(follow=false){
  if(disposed||polling)return
  polling=true
  const ticket=sequence
  try{
-  const next=await sensorRequest('/api/navigation/state',undefined,5000)
+  const after=follow?'?after='+encodeURIComponent(state.value.completeViewId||''):''
+  const next=await sensorRequest('/api/navigation/state'+after,undefined,5000)
   if(ticket===sequence)state.value=next
  }catch(e){if(ticket===sequence)state.value={available:false,phase:'offline',note:e.message}}finally{polling=false}
 }
@@ -129,8 +130,14 @@ async function send(op){
   await refresh()
  }catch(e){error.value=e.message}finally{busy.value=false}
 }
-onMounted(async()=>{await refresh();if(!disposed)await mapList();if(!disposed)timer=setInterval(refresh,500)})
-onBeforeUnmount(()=>{disposed=true;sequence++;clearInterval(timer)})
+async function poll(){
+ if(disposed)return
+ const follow=state.value.connected&&typeof state.value.completeViewId==='string'&&!document.hidden
+ await refresh(follow)
+ if(!disposed)timer=setTimeout(poll,follow&&!polling&&!busy.value&&state.value.viewId?0:500)
+}
+onMounted(async()=>{await refresh();if(!disposed)await mapList();if(!disposed)timer=setTimeout(poll,500)})
+onBeforeUnmount(()=>{disposed=true;sequence++;clearTimeout(timer)})
 </script>
 
 <template>

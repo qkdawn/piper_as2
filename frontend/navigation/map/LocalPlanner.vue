@@ -31,7 +31,14 @@ function updateOverlay(key,data){
 }
 for(const key of ['occupied','inflated','attempts'])watch(()=>props.layers[key],data=>updateOverlay(key,data))
 watch(()=>props.layers.cylinders,data=>{debug?.cylinders(data);render()})
-function render(){renderer?.render(scene,camera)}
+let drawFrame=null
+function render(){
+ if(!renderer||drawFrame!==null)return
+ drawFrame=requestAnimationFrame(()=>{
+  drawFrame=null
+  renderer.render(scene,camera)
+ })
+}
 const cameraKey='as2.patrol.localCamera.v1'
 function rememberCamera(){
  try{sessionStorage.setItem(cameraKey,JSON.stringify(camera.position.toArray()))}catch{}
@@ -70,24 +77,39 @@ function positions(object,xyz,colors){
 const bytes=data=>Uint8Array.from(atob(data),c=>c.charCodeAt(0))
 function updateCloud(){
  if(!cloud)return
- const coords=[],colors=[]
+ const data=props.layers.cloud
  try{
-  const data=props.layers.cloud
   const modern=data?.format==='delta16cm'
   const packed=modern?scanXYZ(data.data):new Int8Array(bytes(data?.data||'').buffer)
   if(packed.length%3)throw Error()
-  const color=new THREE.Color()
+  const n=packed.length/3
+  if(n&&(!cloud.geometry.attributes.position||cloud.geometry.attributes.position.count<n)){
+   cloud.geometry.dispose()
+   cloud.geometry=new THREE.BufferGeometry()
+   const capacity=THREE.MathUtils.ceilPowerOfTwo(n)
+   for(const name of ['position','color']){
+    const buffer=new THREE.BufferAttribute(new Float32Array(3*capacity),3)
+    cloud.geometry.setAttribute(name,buffer.setUsage(THREE.DynamicDrawUsage))
+   }
+  }
+  const {position,color}=cloud.geometry.attributes
+  const shade=new THREE.Color()
   for(let i=0;i<packed.length;i+=3){
    const z=modern?packed[i+1]:(packed[i+2]+64)/50
-   // Robot X forward, Y left, Z up. Three.js looks along negative Z.
-   if(modern)coords.push(packed[i],z,packed[i+2])
-   else coords.push(-packed[i+1]/50,z,-packed[i]/50)
-   color.setHSL(.66-.66*THREE.MathUtils.clamp(z/1.2,0,1),.98,.54)
-   colors.push(color.r,color.g,color.b)
+   if(modern)position.setXYZ(i/3,packed[i],z,packed[i+2])
+   else position.setXYZ(i/3,-packed[i+1]/50,z,-packed[i]/50)
+   shade.setHSL(.66-.66*THREE.MathUtils.clamp(z/1.2,0,1),.98,.54)
+   color.setXYZ(i/3,shade.r,shade.g,shade.b)
   }
- }catch{coords.length=colors.length=0}
- count.value=coords.length/3
- positions(cloud,coords,colors)
+  if(n)for(const attr of [position,color]){
+   attr.clearUpdateRanges()
+   attr.addUpdateRange(0,packed.length)
+   attr.needsUpdate=true
+  }
+  count.value=n
+ }catch{count.value=0}
+ cloud.geometry.setDrawRange(0,count.value)
+ cloud.visible=count.value>0
  render()
 }
 function updateFan(){
@@ -153,7 +175,7 @@ function updateBest(){
  best.geometry=best.visible?new THREE.TubeGeometry(new THREE.CatmullRomCurve3(vertices),vertices.length*2,.023,6,false):new THREE.BufferGeometry()
  render()
 }
-watch(()=>props.layers.cloud,updateCloud)
+watch([()=>props.layers.cloud?.data,()=>props.layers.cloud?.format],updateCloud)
 watch(()=>props.layers.fan,updateFan)
 watch(()=>[props.layers.trajectory,props.pose],updateBest)
 watch(()=>[props.layers.grid,props.path,props.pose],updateMap)
@@ -179,6 +201,7 @@ onMounted(()=>{
  grid.position.y=-.035
  scene.add(grid)
  cloud=new THREE.Points(new THREE.BufferGeometry(),new THREE.PointsMaterial({vertexColors:true,size:.072}))
+ cloud.frustumCulled=false // Local cloud changes bounds every frame.
  obstacles=new THREE.Points(new THREE.BufferGeometry(),new THREE.PointsMaterial({color:0xff3049,transparent:true,opacity:.78,depthWrite:false}))
  guide=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineDashedMaterial({color:0x80b7ff,dashSize:.11,gapSize:.06}))
  fan=new THREE.LineSegments(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({vertexColors:true,depthTest:false,transparent:true,opacity:.92}))
@@ -209,6 +232,7 @@ onMounted(()=>{
  for(const key of ['occupied','inflated','attempts'])updateOverlay(key,props.layers[key])
 })
 onBeforeUnmount(()=>{
+ if(drawFrame!==null)cancelAnimationFrame(drawFrame)
  resize?.disconnect()
  controls?.removeEventListener('end',rememberCamera)
  controls?.dispose()

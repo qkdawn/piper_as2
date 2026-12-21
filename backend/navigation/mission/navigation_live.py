@@ -27,6 +27,8 @@ class NavigationSession:
         self.inspections = {}
         self.received = None
         self.view_parts = {}
+        self.complete_view = None
+        self.last_poll = None
         self.unsubscribe = conn.subscribe(USLAM_REPORT, self.receive)
 
     def inspect(self, query):
@@ -50,22 +52,33 @@ class NavigationSession:
             with self.changed:
                 self.inspections.pop(key, None)
 
+    def wait_view(self, after):
+        # Wait only in the HTTP worker, never under the live control lock.
+        with self.changed:
+            timeout = .5 if self.last_poll is None else max(0, .5-(monotonic()-self.last_poll))
+            self.changed.wait_for(lambda: self.closed.is_set() or
+                (self.complete_view and self.complete_view[0] != after), timeout=timeout)
+
     def receive_view(self, text):
-        # Only complete frames belonging to the latest status may become visible.
-        # Display traffic must never renew a command acknowledgement or its age.
         try:
             _, key, index, total, part = text.split(" ", 4)
             index, total = int(index), int(total)
             if not (0 <= index < total <= 1024 and 0 < len(part) <= 12000):
                 return
             with self.lock:
-                if self.state.get("viewId") != key or "localView" not in self.state:
+                frame = self.view_parts.get(key)
+                if not frame:
                     return
-                self.view_parts[index] = part
-                if len(self.view_parts) != total:
+                stamp, parts = frame
+                if not parts:
+                    parts.extend([None]*total)
+                if monotonic()-stamp >= 2 or len(parts) != total:
+                    del self.view_parts[key]
                     return
-                encoded = "".join(self.view_parts[i] for i in range(total))
-                self.view_parts.clear()
+                parts[index] = part
+                if None in parts:
+                    return
+                encoded = "".join(parts)
             decoder = zlib.decompressobj()
             raw = decoder.decompress(base64.b64decode(encoded, validate=True), 64*1024*1024)
             if not decoder.eof or decoder.unused_data:
@@ -73,9 +86,21 @@ class NavigationSession:
             layers = json.loads(raw)
             if not isinstance(layers, dict) or layers.keys() - {"cloud","occupied","inflated","attempts"}:
                 return
-            with self.lock:
-                if self.state.get("viewId") == key:
-                    self.state["localView"] = {**self.state["localView"], **layers}
+            for name, value in layers.items():
+                items = value if name == "attempts" else [value]
+                if not isinstance(items, list) or not all(isinstance(x, dict) and
+                        isinstance(x.get("age"), (float, int)) and 0 <= x["age"] <= 2 for x in items):
+                    return
+            with self.changed:
+                # A newer completed frame or a map/task change invalidates this one.
+                if self.view_parts.get(key) is not frame or monotonic()-stamp >= 2:
+                    return
+                for earlier in list(self.view_parts):
+                    del self.view_parts[earlier]
+                    if earlier == key:
+                        break
+                self.complete_view = key, stamp, layers
+                self.changed.notify_all()
         except (ValueError, TypeError, KeyError, zlib.error):
             return
 
@@ -107,14 +132,36 @@ class NavigationSession:
         with self.lock:
             if data["epoch"] != self.state.get("epoch") or data.get("ack") == self.pending:
                 self.pending = None
-            self.view_parts.clear()
+            now = monotonic()
+            scope = ("epoch", "mapId", "frame", "phase", "ack")
+            if (not isinstance(data.get("localView"), dict) or
+                    any(data.get(k) != self.state.get(k) for k in scope)):
+                self.view_parts.clear()
+                self.complete_view = None
+            self.view_parts = {k:v for k,v in self.view_parts.items() if now-v[0] < 2}
+            key = data.get("viewId")
+            if isinstance(key, str) and isinstance(data.get("localView"), dict):
+                self.view_parts[key] = now, []
             self.state = data
-            self.received = monotonic()
+            self.received = now
             self.changed.notify_all()
 
     def snapshot(self):
         with self.lock:
             data = dict(self.state)
+            if data.get("viewId"):
+                data["completeViewId"] = ""
+            if self.complete_view:
+                key, stamp, layers = self.complete_view
+                # The UI adds status age. Carry only the extra age of the older frame.
+                offset = self.received-stamp
+                def aged(item):
+                    if isinstance(item, list):
+                        return [aged(x) for x in item]
+                    return dict(item, age=item["age"]+offset)
+                if monotonic()-stamp < 2:
+                    data["localView"] = {**data["localView"], **{k:aged(v) for k,v in layers.items()}}
+                data["completeViewId"] = key
             if self.pending:
                 data["pending"] = self.pending
             age = None if self.received is None else monotonic()-self.received
@@ -137,7 +184,7 @@ class NavigationSession:
             data.update(path=[])
         return data
 
-    def action(self, command):
+    def action(self, command, *, follow=False):
         op = command["op"]
         if op not in ("status", "load_map"):
             key = self._publish(command)
@@ -146,7 +193,13 @@ class NavigationSession:
             raise ValueError("请先连接 AS2")
         if op == "load_map":
             return self.load_map(command.get("mapId"))
-        self.conn.publish(USLAM_COMMAND, "as2nav/"+json.dumps(command))
+        with self.lock:
+            now = monotonic()
+            publish = not follow or self.last_poll is None or now-self.last_poll >= .5
+            if publish:
+                self.last_poll = now
+        if publish:
+            self.conn.publish(USLAM_COMMAND, "as2nav/"+json.dumps(command))
         return self.snapshot()
 
     def _publish(self, command):
