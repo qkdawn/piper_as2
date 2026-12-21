@@ -7,6 +7,11 @@
 .platform .rail nav span{display:block;font-size:12px;padding:20px 12px 6px}
 .platform .rail nav svg{display:block}
 .platform .rail nav a,.platform .rail .preferences{height:44px;padding:0 16px;gap:14px;margin:3px 0;font-size:15px;border-radius:8px;justify-content:center}
+.platform:not(.rail-folded) .rail :is(.platform-logo,nav a,.preferences){
+  display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);padding-inline:0
+}
+.platform:not(.rail-folded) .rail :is(.platform-logo,nav a,.preferences) svg{justify-self:end}
+.platform:not(.rail-folded) .rail .platform-logo{gap:6px}
 .platform .rail .preferences{margin:12px 0;position:relative}
 .platform .rail .preferences:before{content:"";position:absolute;inset:-6px 6px auto;border-top:1px solid var(--edge)}
 body.platform.rail-folded{--rail:64px}
