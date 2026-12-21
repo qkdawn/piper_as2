@@ -92,6 +92,8 @@ async def orin_stream(ws: WebSocket):
                 if session is None:
                     peer = owner.conn
                     session = OrinSession(current(peer))
+                    if peer is not None:
+                        owner.orin_reader = (peer, session)
                 elif owner.conn is not peer or current(peer) != session.target:
                     raise ValueError("AS2 连接已切换，请重新查询")
             except ValueError as exc:
@@ -115,6 +117,8 @@ async def orin_stream(ws: WebSocket):
         pass
     finally:
         if session:
+            if getattr(owner, "orin_reader", None) == (peer, session):
+                owner.orin_reader = None
             with anyio.CancelScope(shield=True):
                 await anyio.to_thread.run_sync(session.close)
 

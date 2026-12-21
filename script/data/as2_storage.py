@@ -31,13 +31,13 @@ def ssh():
             "nice -n 19 ionice -c3 python3 -B -"]
 
 
-def remote(op, key="", output=None, **kwargs):
+def remote(op, key="", output=None, *, command=None, **kwargs):
     # Pass data as a literal, never as shell arguments.
     args = dict(op=op, key=key, **kwargs)
     source = Path(agent.__file__).read_text(encoding="utf-8")
     source += f'\nresult = worker(Path.home() / "as2_platform", **{args!r})\n'
     source += 'if result is not None: print(json.dumps(result))\n'
-    reply = subprocess.run(ssh(), input=source.encode(), check=True, timeout=30 if op == "overview" else None,
+    reply = subprocess.run(command or ssh(), input=source.encode(), check=True, timeout=30 if op == "overview" else None,
                            stdout=output if output is not None else subprocess.PIPE)
     if output is None:
         return json.loads(reply.stdout)

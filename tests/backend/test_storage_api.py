@@ -72,6 +72,36 @@ class StorageAPI(LoopbackCase):
         self.app.session.conn = peer
         return peer, service
 
+    def test_progress_uses_current_orin_session_and_rejects_changed_target(self):
+        from types import SimpleNamespace
+        from runtime.config import as2_target
+
+        peer, _ = self.wireless()
+        target = SimpleNamespace(identity="a"*64, name="paired")
+        calls = []
+
+        def read(script):
+            calls.append(script)
+            scope = {}
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                exec(script.split("\n", 1)[1].rsplit("\nPY", 1)[0], scope)
+            return out.getvalue().splitlines()
+
+        self.app.session.orin_reader = (peer, SimpleNamespace(target=target, run=read))
+        with patch.object(as2_target, "current", return_value=target):
+            raw = self.request("/api/storage/scan/orin", {"progress": True})
+            disk, listing = map(json.loads, raw.splitlines())
+            self.assertNotIn("rows", disk)
+            self.assertGreater(disk["total"], 0)
+            self.assertEqual(listing["channel"], "wireless")
+            self.assertEqual(listing["details"][self.key]["duration"], 3)
+            self.assertEqual(len(calls), 2)
+            self.assertFalse(peer.sent)
+            self.request("/api/storage/delete-selected", dict(
+                key=self.key, version=listing["details"][self.key]["version"],
+                channel="wireless", identity="b"*64, confirm="permanently-delete-onboard"), expected=409)
+            self.assertTrue(self.original.exists())
+
     def test_wifi_inventory_loss_and_verified_copy(self):
         peer, service = self.wireless()
         data = os.urandom(160000)

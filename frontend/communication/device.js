@@ -1,4 +1,4 @@
-import {computed, inject, reactive, shallowReactive} from 'vue'
+import {computed, inject, reactive, shallowReactive, shallowRef, watch} from 'vue'
 import {defineStore} from 'pinia'
 import {sensorRequest} from '../app/workspace'
 import {useRtc} from './rtc'
@@ -9,6 +9,9 @@ export const collecting = phase => ['starting','recording','closing','processing
 export const useDevice = defineStore('device', () => {
   const config = inject('config')
   const rtc = useRtc()
+  // Only retain storage snapshots within this connection, never across AS2 switches.
+  const storage = shallowRef(shallowReactive({}))
+  watch(()=>rtc.connected, ()=>{storage.value=shallowReactive({})}, {flush:'sync'})
   const panel = shallowReactive({pending:'', feedback:'', devices:null, cloud:null, temporary:false, identity:'', collecting:false})
   const form = reactive({mode:'STA-L', target:config.ip || '', ap:'192.168.12.1', source:config.source || '',
     key:'', region:'cn', email:'', password:'', serial:''})
@@ -87,5 +90,5 @@ export const useDevice = defineStore('device', () => {
       panel.pending = ''
     }
   }
-  return {form, panel, readCloud, operate, selectDevice, cancelRemote, connected:computed(() => rtc.connected)}
+  return {form, panel, storage, readCloud, operate, selectDevice, cancelRemote, connected:computed(() => rtc.connected)}
 })

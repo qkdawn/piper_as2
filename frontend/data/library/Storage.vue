@@ -90,15 +90,57 @@ const picked=computed(()=>actionable.value.filter(r=>selected.value.includes(r.k
 const newFiles=computed(()=>picked.value.filter(r=>!r.copy))
 const unchecked=computed(()=>picked.value.filter(r=>r.copy&&!r.verified))
 function reset(){ selected.value=[]; message.value='' }
+const stale=ref(false)
+const summary=computed(()=>data.value||device.storage.capacity)
+const channels={wireless:'无线 SSH',ssh:'有线 SSH',rtc:'WebRTC'}
+
+async function readInventory(response,cache){
+  if(!response.headers.get('content-type')?.includes('ndjson'))return response.json()
+  const reader=response.body.pipeThrough(new TextDecoderStream()).getReader()
+  let text=''
+  try{
+    while(true){
+      const chunk=await reader.read()
+      if(chunk.done)throw Error('机载存储查询中断')
+      text+=chunk.value
+      let end
+      while((end=text.indexOf('\n'))!==-1){
+        const item=JSON.parse(text.slice(0,end))
+        text=text.slice(end+1)
+        if(item.error)throw Error(item.error)
+        if(item.rows)return item
+        cache.capacity=item
+      }
+    }
+  }finally{await reader.cancel()}
+}
+
+function inventory(cache){
+  if(!cache.pending){
+    cache.pending=sensorRequest('/api/storage/scan/orin',{progress:true},60000,
+      response=>readInventory(response,cache)).then(reply=>{
+        cache.result={...reply,source:'orin'}
+        cache.updated=new Date().toLocaleTimeString('zh-CN',{hour12:false})
+        return cache.result
+      }).finally(()=>{cache.pending=null})
+  }
+  return cache.pending
+}
+
 let revision=0
 async function scan(){
   const next=source.value, current=++revision
-  if(data.value?.source!==next||next==='orin')data.value=null
+  const cache=device.storage
+  data.value=next==='orin'?cache.result||null:null
+  updated.value=next==='orin'?cache.updated||'':''
+  stale.value=!!data.value
+  if(next==='orin'&&!cache.pending)cache.capacity=null
   loading.value=true; error.value=''; reset()
   try{
-    const reply=await sensorRequest('/api/storage/scan/'+next,{},45000)
-    if(current!==revision)return
+    const reply=next==='orin'?await inventory(cache):await sensorRequest('/api/storage/scan/local',{},45000)
+    if(current!==revision||next==='orin'&&cache!==device.storage)return
     data.value={...reply,source:next}
+    stale.value=false
     updated.value=new Date().toLocaleTimeString('zh-CN',{hour12:false})
     filter.value='all';query.value=''
   }catch(e){if(current===revision)error.value=e.name==='TimeoutError'?'读取超时，请检查连接后刷新':e.message}
@@ -109,12 +151,13 @@ function show(id){
   list.value.scrollIntoView({behavior:'smooth',block:'start'})
 }
 function inspect(r,group=null){
+  if(stale.value)return
   message.value=''; detail.value=r;breakdown.value=group
   dialog.value.showModal()
 }
 async function transfer(batch){
-  if(busy.value)return
-  const dataset=data.value
+  if(busy.value||stale.value)return
+  const dataset=data.value, connection=device.storage
   let done=0
   message.value=''
   try{
@@ -128,29 +171,36 @@ async function transfer(batch){
       }
     }
     for(const r of batch){
+      if(device.storage!==connection)throw Error('设备连接已切换')
       const op=r.copy?'verify':'backup'
       working.value=(r.copy?'校验':'下载')+'中 · '+(done+1)+' / '+batch.length+' · '+r.key
-      const result=await sensorRequest('/api/storage/recording/'+op,{key:r.key,channel:dataset.channel},3600000)
+      const result=await sensorRequest('/api/storage/recording/'+op,{key:r.key,channel:dataset.channel,identity:dataset.identity},3600000)
       Object.assign(dataset.details[r.key],result,{verified:true})
       if(detail.value?.key===r.key)Object.assign(detail.value,result,{verified:true})
       done++
     }
     message.value=done+' 组录包已通过 SHA-256 校验，机载原件已保留'
   }catch(e){message.value='已完成 '+done+' 组。'+e.message}
-  finally{working.value='';if(done){selected.value=[];emit('refresh')}}
+  finally{
+    working.value=''
+    if(done){selected.value=[];emit('refresh')}
+    if(connection!==device.storage)scan()
+  }
 }
 function askDelete(batch){
   deleting.value=[...batch]
   confirmDialog.value.showModal()
 }
 async function removeSelected(){
-  if(busy.value||!deleting.value.length)return
+  if(busy.value||stale.value||!deleting.value.length)return
+  const connection=device.storage
   let count=0, failure=''
   try{
     for(const r of deleting.value){
+      if(device.storage!==connection)throw Error('设备连接已切换')
       working.value='正在删除机载录包 · '+r.key
       await sensorRequest('/api/storage/delete-selected',{
-        key:r.key,channel:data.value.channel,version:r.version,confirm:'permanently-delete-onboard'
+        key:r.key,channel:data.value.channel,identity:data.value.identity,version:r.version,confirm:'permanently-delete-onboard'
       },45000)
       count++
     }
@@ -158,14 +208,16 @@ async function removeSelected(){
   finally{
     confirmDialog.value.close()
     deleting.value=[];working.value=''
+    connection.result=connection.capacity=null
     await scan()
     message.value='已删除 '+count+' 组机载录包。'+failure
   }
 }
-watch(()=>device.connected,connected=>{
-  if(props.onboard&&!working.value&&(connected||data.value?.channel==='rtc')){
+watch(()=>device.storage,()=>{
+  if(props.onboard){
     dialog.value?.close()
     confirmDialog.value?.close()
+    if(working.value){stale.value=true;data.value=null;return}
     scan()
   }
 })
@@ -179,7 +231,7 @@ watch(source,()=>{dialog.value?.close();confirmDialog.value?.close();scan()},{im
   <div class="tools">
     <div class="switch" aria-label="存储位置">
       <button v-for="[id,name,icon] in [['orin','机载电脑','disk'],['local','本机存储','pc']]" :key="id"
-              :aria-pressed="source===id" :disabled="busy" @click="emit('show',id==='local'?'#library':'#onboard')"><Icon :name="icon"/>{{name}}</button>
+              :aria-pressed="source===id" :disabled="!!working" @click="emit('show',id==='local'?'#library':'#onboard')"><Icon :name="icon"/>{{name}}</button>
     </div>
     <template v-if="local&&data">
       <div class="localCapacity" :title="data.location">
@@ -188,15 +240,15 @@ watch(source,()=>{dialog.value?.close();confirmDialog.value?.close();scan()},{im
       </div>
       <button v-if="Object.keys(data.downloads||{}).length" class="outline" @click="downloads.showModal()">原始下载 · {{Object.keys(data.downloads).length}}</button>
     </template>
-    <span class="stamp" v-if="updated&&data">{{updated}} 更新</span>
+    <span class="stamp" v-if="updated&&data">{{stale?'上次读取':'更新于'}} {{updated}}</span>
     <button class="outline" :disabled="busy" @click="scan();if(local)emit('refresh')"><Icon name="refresh"/>{{loading?'读取中':'刷新'}}</button>
   </div>
-  <div v-if="error&&local" class="notice" role="alert">{{error}}</div>
-  <div v-if="!data&&!local" class="empty" role="status"><Icon :name="local?'pc':'disk'"/>
+  <div v-if="error&&(local||summary)" class="notice" role="alert">{{error}}</div>
+  <div v-if="!summary&&!local" class="empty" role="status"><Icon :name="local?'pc':'disk'"/>
     <span :role="error?'alert':null">{{loading?'读取中…':error||'存储暂不可用'}}</span>
     <button v-if="!loading" class="outline" @click="scan()">重试</button>
   </div>
-  <template v-if="data&&!local">
+  <template v-if="summary&&!local">
     <div class="block hero">
       <div class="identity">
         <svg width="64" height="56" viewBox="0 0 72 60" aria-hidden="true">
@@ -208,15 +260,18 @@ watch(source,()=>{dialog.value?.close();confirmDialog.value?.close();scan()},{im
           <circle cx="55" cy="44" r="2" fill="#62eed2"/>
           <path d="M15 44h20M24 14h24m-25 4h26m-27 4h28" stroke="#879cb9" stroke-width="2" stroke-linecap="round"/>
         </svg>
-        <div><h2>AS2 · Orin</h2><small>{{data.channel==='rtc'?'WebRTC':data.channel==='ssh'?'有线 SSH':'机载固态硬盘'}}</small></div>
-        <div class="capacity"><b>{{size(data.free)}}</b> 可用<small>总容量 {{size(data.total)}}</small></div>
+        <div><h2>AS2 · Orin</h2><small>{{channels[summary.channel]||'机载固态硬盘'}}</small></div>
+        <div class="capacity"><b>{{size(summary.free)}}</b> 可用<small>总容量 {{size(summary.total)}}</small></div>
       </div>
-      <div class="meter" :aria-label="'可用 '+size(data.free)">
+      <div v-if="data" class="meter" :aria-label="'可用 '+size(data.free)">
         <i v-for="g in groups" :key="g.id" :style="{width:g.bytes/data.total*100+'%',background:g.color}" :title="g.label+' '+size(g.bytes)"/>
       </div>
-      <div class="legend"><span v-for="g in groups" :key="g.id"><i :style="{background:g.color}"/>{{g.label}}</span>
+      <p v-else-if="loading" role="status">正在统计空间分布和录包…</p>
+      <div v-if="data" class="legend"><span v-for="g in groups" :key="g.id"><i :style="{background:g.color}"/>{{g.label}}</span>
         <span><i style="background:#e9eef5"/>可用空间</span></div>
     </div>
+  </template>
+  <template v-if="data&&!local">
     <div class="columns">
       <div class="block"><h3>空间分布</h3>
         <button class="line" v-for="g in groups" :key="g.id" @click="g.id==='recordings'?show('all'):inspect(null,g)">
@@ -250,11 +305,11 @@ watch(source,()=>{dialog.value?.close();confirmDialog.value?.close();scan()},{im
         </div>
       </div>
       <div class="tableWrap"><table><thead><tr>
-        <th v-if="!local"><input type="checkbox" aria-label="全选可处理录包" :disabled="busy||!actionable.length" :checked="!!picked.length&&picked.length===actionable.length" @change="reset();selected=$event.target.checked?actionable.map(r=>r.key):[]"></th>
+        <th v-if="!local"><input type="checkbox" aria-label="全选可处理录包" :disabled="busy||stale||!actionable.length" :checked="!!picked.length&&picked.length===actionable.length" @change="reset();selected=$event.target.checked?actionable.map(r=>r.key):[]"></th>
         <th>录包编号</th><th>状态</th><th>时长</th><th v-if="!local">电脑副本</th><th>大小</th><th></th>
       </tr></thead><tbody>
         <tr v-for="r in visible" :key="r.key" @click="inspect(r)">
-          <td @click.stop><input type="checkbox" v-model="selected" :value="r.key" :disabled="busy||r.skip||!r.version" :aria-label="'选择 '+r.key" @change="message=''"></td>
+          <td @click.stop><input type="checkbox" v-model="selected" :value="r.key" :disabled="busy||stale||r.skip||!r.version" :aria-label="'选择 '+r.key" @change="message=''"></td>
           <td><button>{{r.key}}</button></td>
           <td><span :class="r.state">{{labels[r.state]}}</span></td>
           <td>{{r.duration!=null?r.duration.toFixed(1)+' 秒':'—'}}</td>
@@ -299,7 +354,7 @@ watch(source,()=>{dialog.value?.close();confirmDialog.value?.close();scan()},{im
       <p v-if="detail.skip">录包结构未识别或存在 SQLite 临时文件，暂不处理。</p>
       <template v-else>
         <p v-if="!detail.copy">下载后自动校验。标准录包进入本机资源库，其他格式保留在原始下载中。</p>
-        <button class="primary" :disabled="busy||detail.verified" @click="transfer([detail])">{{detail.verified?'已校验':detail.copy?'校验本机副本':'下载到本机'}}</button>
+        <button class="primary" :disabled="busy||stale||detail.verified" @click="transfer([detail])">{{detail.verified?'已校验':detail.copy?'校验本机副本':'下载到本机'}}</button>
       </template>
       <p role="status" v-if="working||message">{{working||message}}</p>
     </template>

@@ -8,6 +8,7 @@ import sys
 from threading import Lock
 from typing import Literal
 
+from fastapi.responses import StreamingResponse
 from fastapi import APIRouter, HTTPException, Request
 from communication.http.local_http import json_body
 from pydantic import BaseModel, ConfigDict, Field
@@ -71,19 +72,91 @@ def computer():
                 groups=groups, details=details, location=str(base))
 
 
+def with_copies(data):
+    copies = replicas()
+    for _, key, _ in data["rows"]:
+        if key in copies:
+            data["details"][key]["copy"] = str(copies[key])
+    return data
+
+
+def progressive_scan(request):
+    """Publish disk usage before running du and inspecting recording metadata."""
+    from app.dashboard.orin_session import OrinSession
+    from runtime.config.as2_target import current
+
+    owner = request.app.state.server.session
+    peer = owner.conn
+    reader = getattr(owner, "orin_reader", None)
+    shared = reader[1] if peer is not None and reader and reader[0] is peer else None
+
+    def packet(data):
+        if owner.conn is not peer or (peer is not None and not peer.is_connected):
+            raise ConnectionError("AS2 changed")
+        return json.dumps(data) + "\n"
+
+    def inspect(session, channel):
+        def read(source):
+            # A failed inventory must not terminate the shared bash -e session.
+            lines = session.run("nice -n 19 ionice -c3 python3 -IB - <<'PY' || true\n" + source + "\nPY")
+            if len(lines) != 1:
+                raise ValueError("Invalid storage response")
+            return json.loads(lines[0])
+
+        root = "Path.home() / 'as2_platform'"
+        disk = read("import json, shutil\nfrom pathlib import Path\n"
+                    f"d = shutil.disk_usage({root})\nprint(json.dumps(dict(total=d.total, free=d.free)))")
+        yield packet(dict(**disk, channel=channel))
+        source = Path(storage.agent.__file__).read_text(encoding="utf8")
+        data = read(source + f"\nprint(json.dumps(worker({root}, 'overview')))")
+        if channel == "wireless":
+            data["identity"] = session.target.identity
+        yield packet(dict(with_copies(data), channel=channel))
+
+    try:
+        if shared is not None:
+            if current(peer) != shared.target:
+                raise ConnectionError("AS2 target changed")
+            stream = inspect(shared, "wireless")
+            try:
+                capacity = next(stream)
+            except ConnectionError:
+                if owner.conn is not peer or not peer.is_connected or shared.target.name != "default":
+                    raise
+            else:
+                yield capacity
+                yield from stream
+                return
+        with transport(request) as (remote, channel):
+            if channel == "rtc":
+                yield packet(dict(with_copies(remote("overview")), channel=channel))
+            else:
+                session = OrinSession(None, command=[*storage.ssh()[:-1], "bash -se"])
+                try:
+                    yield from inspect(session, "ssh")
+                finally:
+                    session.close()
+    except StorageBusy as exc:
+        yield json.dumps({"error": str(exc)}) + "\n"
+    except (OSError, ValueError, subprocess.SubprocessError, SystemExit):
+        yield json.dumps({"error": "机载存储读取失败，请检查 AS2 连接后刷新"}) + "\n"
+
+
+class ScanOptions(BaseModel):
+    progress: bool = False
+
+
 @router.post("/scan/{source}")
 def scan(source: Literal["local", "orin"], request: Request):
     try:
         if source == "local":
             return computer()
+        if request.state.body and json_body(request, ScanOptions).progress:
+            return StreamingResponse(progressive_scan(request), media_type="application/x-ndjson")
         with transport(request) as (remote, channel):
             data = remote("overview")
             data["channel"] = channel
-        copies = replicas()
-        for _, key, _ in data["rows"]:
-            if key in copies:
-                data["details"][key]["copy"] = str(copies[key])
-        return data
+        return with_copies(data)
     except StorageBusy as exc:
         raise HTTPException(409, str(exc)) from exc
     except (OSError, ValueError, subprocess.SubprocessError, SystemExit) as exc:
@@ -93,7 +166,8 @@ def scan(source: Literal["local", "orin"], request: Request):
 
 class Recording(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    channel: Literal["rtc", "ssh"] | None = None
+    channel: Literal["rtc", "ssh", "wireless"] | None = None
+    identity: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     key: str = Field(pattern=r"^(record|paced|capture|static)-[A-Za-z0-9_-]+$", max_length=128)
 
 
@@ -112,7 +186,7 @@ def recording(action: Literal["verify", "backup"], request: Request):
             raise HTTPException(409, "发现已有副本，请刷新后校验")
         if action == "verify" and not target:
             raise HTTPException(409, "未找到本机副本，请刷新列表")
-        with transport(request, body.channel) as (remote, _):
+        with transport(request, body.channel, identity=body.identity) as (remote, _):
             if action == "backup":
                 base = roots()[0]
                 if remote("bytes", key) > shutil.disk_usage(base).free:
@@ -147,7 +221,7 @@ def delete_selected(request: Request):
     if not transfer.acquire(blocking=False):
         raise HTTPException(409, "请等待当前操作完成")
     try:
-        with transport(request, item.channel) as (remote, _):
+        with transport(request, item.channel, identity=item.identity) as (remote, _):
             return remote("delete_selected", item.key, expected=item.version)
     except (OSError, ValueError, subprocess.SubprocessError, SystemExit) as exc:
         raise HTTPException(409, "无法确认删除结果，请刷新并检查录包是否在用或已变化") from exc

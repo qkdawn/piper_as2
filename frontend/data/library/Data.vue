@@ -48,7 +48,7 @@ function notify(message){
 let sequence=0
 async function refresh(){
   const token=++sequence
-  if(!requested.value||map.value){pending.value=false;return}
+  if(!requested.value||map.value||onboard.value){pending.value=false;return}
   pending.value=true
   const responses=await Promise.allSettled([sensorRequest('./resources',undefined,20000),loadPatrols(true),
     loadActivities(),sensorRequest('./scene-maps',undefined,15000)])
@@ -66,7 +66,7 @@ async function refresh(){
   scenes.value=[...directory.values()]
   pending.value=false
 }
-watch([requested,map,()=>layout.tasksVersion],refresh,{immediate:true})
+watch([requested,map,onboard,()=>layout.tasksVersion],refresh,{immediate:true})
 watch([item,trash],()=>{layout.detailTitle=trash.value?'回收站':item.value?.name||''},{immediate:true})
 watch([review,item,pending],()=>{
   if(review.value&&!pending.value&&!item.value&&!error.value){
