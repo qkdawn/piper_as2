@@ -12,6 +12,7 @@
 }
 .platform:not(.rail-folded) .rail :is(.platform-logo,nav a,.preferences) svg{justify-self:end}
 .platform:not(.rail-folded) .rail .platform-logo{gap:6px}
+.platform:not(.rail-folded) .rail :is(nav a,.preferences){letter-spacing:1px}
 .platform .rail .preferences{margin:12px 0;position:relative}
 .platform .rail .preferences:before{content:"";position:absolute;inset:-6px 6px auto;border-top:1px solid var(--edge)}
 body.platform.rail-folded{--rail:64px}
