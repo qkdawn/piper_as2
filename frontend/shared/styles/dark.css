@@ -4,7 +4,7 @@ body.platform{
   --view-edge:#39485a;--view-hover:#334155;--view-selected:#1d304e;--view-blue:#91bdff;
 }
 body.platform.driving{background:#101216}
-body.platform{--rail-bg:#101720;--rail-ink:#adbed2;--rail-selected:#1b3354}
+body.platform{--rail-bg:#0e1c31;--rail-ink:#bdcfe7;--rail-selected:#214f98}
 #driver{
   --ink:#ebeff6;--muted:#a2afc2;--edge:#2a303a;--brand:#387bf0;
   --tint:#203454;--key:#242b36;--dim:#94a1b5;--accent:#8cbbff;
