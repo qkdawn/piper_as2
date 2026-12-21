@@ -1,25 +1,199 @@
 # AS2 × PiPER 工作台
 
-在同一个网页中操作 AS2、采集点云、建图、规划巡检路线和管理数据。真机与仿真使用独立运行环境。[操作指南](docs/guides/workbench.md) · [工程手册](docs/development/AS2-development-handbook.md) · [开发索引](docs/development/development.md) · [术语表](docs/development/GLOSSARY.md)
+AS2 × PiPER 工作台面向 AS2 四足机器人的遥操作、环境感知、实时建图与自主巡检，支持真机操作、数据回放和仿真验证。
 
-## 按模块直接查看源码
+[Windows 安装](#windows-安装) · [工作台启动](#启动) · [机载部署](#机载部署) · [运行维护](#运行维护与故障排查) · [源码导航](#源码导航) · [操作指南](docs/guides/workbench.md) · [工程手册](docs/development/AS2-development-handbook.md)
 
-| 模块 | 前端 | 电脑端 | 机载端 |
+## 系统组成
+
+| 运行环境 | 主要职责 | 部署方式 |
+|---|---|---|
+| Windows 工作站 | 提供浏览器操作界面，管理设备连接、遥控指令、巡检路线和本地数据 | 通过[安装脚本](script/setup/setup_as2.py)配置主站、前端和 DDS 数据服务 |
+| 机载计算机（Jetson Orin） | 录制传感器数据，执行实时建图、定位、障碍物感知和巡检任务 | 按[机载服务](#机载服务与发布范围)分别部署和更新 |
+| 本地仿真环境 | 使用 MuJoCo 进行动力学仿真，使用 ROS 2 和 Nav2 验证导航功能 | 按需配置[仿真环境](#仿真与可选组件)，无需连接真机 |
+
+工作站与机载计算机独立部署。仅更新前端或工作站服务时，无需重新部署机载服务。涉及多端共享的算法或配置时，应根据各模块的发布清单确定更新范围。
+
+## Windows 安装
+
+安装前需准备 Git、Python、[uv](https://docs.astral.sh/uv/) 和 Node.js 24。首次安装需要联网。除非另有说明，本文命令均在 Windows 工作站的仓库根目录下使用 PowerShell 执行。
+
+```powershell
+python script/setup/setup_as2.py
+```
+
+默认安装 WebRTC 主站、Vue 前端和 DDS 数据服务。主站与 DDS 数据服务依赖不同版本的 Python 和 NumPy，安装脚本为二者分别配置虚拟环境。
+
+| 组件 | 独立安装或更新命令 | 运行环境 |
+|---|---|---|
+| 主站、WebRTC 与部署工具 | `python script/setup/setup_as2.py webrtc` | Python 3.12 · `.venv-webrtc` |
+| DDS 数据服务与录包回放 | `python script/setup/setup_as2.py dds` | Python 3.10 · `.venv-dds310` |
+| 前端与浏览器测试工具 | `python script/setup/setup_as2.py ui` | Node.js 24 · [依赖锁定文件](requirements/node/package-lock.json) |
+
+前端安装脚本在仓库根目录创建指向 `requirements/node/node_modules` 的目录链接。若根目录已存在独立的 `node_modules` 目录，安装前应将其移至仓库外备份。
+
+设备连接参数保存在仓库根目录的 `.env` 文件中，配置项见[环境变量模板](requirements/environment/.env.example)。请勿将设备密钥、密码或私钥提交至版本库。
+
+## 启动
+
+```powershell
+.\script\launch\start-as2.ps1
+```
+
+[启动脚本](script/launch/start-as2.ps1)依次构建前端、启动主站和 DDS 数据服务。服务启动后，访问[本地工作台](http://127.0.0.1:8765/)。在[服务状态](http://127.0.0.1:8765/health/services)中，`services.dds.available` 为 `true` 表示数据服务已就绪。
+
+启动工作台不会自动连接设备、采集数据或发送运动指令。未连接真机时，可使用本地数据管理、回放和仿真功能。
+
+### 真机操作流程
+
+1. **设备连接**　在工作台选择真机环境，点击「连接 AS2」，核对设备身份、任务状态和控制权。运动控制需单独授权。
+2. **数据采集与实时建图**　在[采集建图](http://127.0.0.1:8765/sensors/)页面启用「实时建图」。Orin 在保存原始录包的同时，通过 FAST-LIO2 完成点云配准。采集结束后，机载服务执行轨迹优化和点云清理，并将结果同步至工作站。若建图中断而录制仍在继续，可手动结束录制并同步原始录包。
+3. **地图核验**　工作站可直接查看和导出 PCD 点云。生成导航栅格还需具备同一任务的原始录包、对应轨迹及有效的配准信息，并通过完整性和时序校验。仅录制模式下保存的数据可在[数据管理](http://127.0.0.1:8765/sensors/?replay=latest#library)页面回放分析，不支持事后从录包新建地图。
+4. **定位与巡检**　在[自主导航](http://127.0.0.1:8765/real#patrol)页面选择地图，核对地图版本、定位结果和巡检站点朝向。加载路线后，需单独启动巡检任务。详见[巡检操作指南](docs/navigation/navigation-use.md)。
+
+**机载任务的停止与确认**　关闭网页、切换至仿真环境或按 Ctrl+C 停止工作站服务，均不会自动终止独立运行的机载任务。离场前应在对应页面停止任务，确认机载服务已返回停止状态，并结束运动控制。
+
+## 机载部署
+
+本节适用于配备 Jetson Orin 的 AS2 EDU。机载工作目录为 `unitree` 用户的 `~/as2_platform/`。安装、重启或回退服务前，应核对目标设备，确认设备空闲且相关任务已结束。
+
+### 服务状态与版本核对
+
+工作台的「机载管理」页面提供服务状态、版本差异和部署记录查询。以下命令提供相同的只读查询功能。后续部署示例使用本节定义的 PowerShell 变量。
+
+```powershell
+$py = '.\.venv-webrtc\Scripts\python.exe'
+$orin = 'script/deployment/orin.py'
+$as2 = 'script/deployment/deploy-as2.py'
+$nav = 'script/deployment/deploy-navigation.py'
+
+& $py $orin status
+& $py $orin diff slam
+& $py $orin diff nav
+```
+
+默认通过有线 SSH 连接。工作站需配置 `as2-edu` 别名并核验目标主机密钥。完成无线配对后，可在上述查询命令末尾添加 `--wireless`。新设备的网络与运行环境要求见[首次部署条件](#首次部署条件)。
+
+### 机载服务与发布范围
+
+| 模块 | systemd 服务 | 版本链接 | 发布命令 |
+|---|---|---|---|
+| 实时采集、预览与建图 | `as2-onboard.service`（系统级） | `onboard-current` | `& $py $as2 install-slam` |
+| 定位、障碍物感知与巡检 | `as2-navigation.service`（用户级） | `navigation-current` | `& $py $nav --deploy --release $release` |
+| 无线 SSH 隧道 | `as2-ssh.service`（用户级） | `ssh-current` | `& $py $as2 install-ssh` |
+| WebRTC 数据传输 | `as2-storage.service`（用户级） | `storage-current` | `& $py $as2 install-storage` |
+| 独立采样与诊断工具 | 按需运行，无常驻服务 | `current` | `& $py $as2 install` |
+
+[建图发布清单](script/deployment/artifacts.py)与[导航发布清单](script/deployment/deploy-navigation.py)均包含 `fastlio.yaml`。导航发布包还包含 `ros2_ws` 中的共享算法。导航发布目录 `$release` 由[导航服务更新](#导航服务更新)中的打包命令生成。
+
+版本比对以工作区实际文件为准，包含尚未提交的修改。`match` 表示本地发布文件与机载安装目录中的文件是否一致，`active_match` 表示服务主进程的路径是否与当前安装版本一致。若无法确认运行版本，应结合服务日志进一步核实。
+
+### 首次部署条件
+
+发布脚本依赖机载计算机上已有的运行环境。首次部署前，应按所需功能完成以下配置。
+
+- **网络与身份认证**　核对 SSH 登录身份、主机密钥和直连网卡。本项目的机内专网使用 Orin 的 `eth0` 接口，地址为 `192.168.123.18/24`。`prepare-slam` 会修改网络配置，可能导致 SSH 连接中断。执行前应确认网络拓扑与[配置说明](docs/guides/workbench.md#as2-机载建图)一致。
+- **采集与建图**　配置 JT128 雷达、ROS 2 Foxy、CycloneDDS、rosbag2 SQLite 插件、FAST-LIO、PCL、RTAB-Map 和独立的 DUFOMap 运行环境。将目标设备的标定参数保存至 `config/navigation-frames.json`。源码传输、编译和依赖安装见[机载采集与建图](docs/sensors/onboard.md#建图服务)和[建图环境配置](docs/guides/workbench.md#as2-机载建图)。
+- **定位与导航**　配置 ROS 2 Lyrical、Nav2、ARM64 版 small_gicp 和 `config/navigation.env`。传感器外参应以目标设备的实际标定结果为准。详见[导航运行环境](docs/navigation/navigation-use.md#当前部署)与 [ROS 域隔离](docs/deployment/lyrical-isolation.md)。
+- **无线管理（可选）**　首次配对需通过有线连接执行 `& $py $as2 install-deployer`。如需启用 WebRTC 数据传输服务，另行执行 `& $py $as2 install-storage`。详见[无线部署与配对](docs/development/development.md#无线机载部署)和[机载存储](docs/guides/workbench.md#机载存储)。
+
+### 实时建图服务更新
+
+```powershell
+& $py $as2 install-slam
+```
+
+安装脚本上传并校验发布文件，在新版本目录中编译工作进程，完成依赖与标定检查后切换系统服务。服务切换需要 `sudo` 权限。
+
+[激活脚本](onboard/deployment/mapping/activate-slam.sh)在切换后执行健康检查。若激活失败，脚本将尝试恢复原有服务。**`deploy-as2.py rollback` 仅用于回退独立采样与诊断工具，不适用于实时建图服务。**
+
+可通过以下命令复核服务状态并查看日志。
+
+```powershell
+& $py $as2 verify-slam
+& $py $orin logs slam
+```
+
+`verify-slam` 检查网络配置、开机自启状态和主进程，并在约 40 秒内持续核验看门狗心跳。返回 `Healthy` 表示上述检查通过。传感器输入、录包完整性和地图同步结果需另行验证。
+
+### 导航服务更新
+
+**准备发布包**　以下示例使用已有的设备输入清单。清单中的文件路径可覆盖仓库默认路径。使用默认输入时，省略 `--inputs` 及其路径。打包前需确认 `cmu_live` 等目标平台的编译产物已就绪。
+
+```powershell
+$release = & $py $nav --prepare --inputs .cache/standing-profile/inputs.json
+if ($LASTEXITCODE -ne 0) { throw '导航打包失败' }
+Get-Content (Join-Path $release 'SHA256SUMS')
+```
+
+**发布与核验**　核对 `SHA256SUMS` 后，使用 `--release` 指定已核验的发布目录。部署脚本在切换用户服务前[校验运行依赖与冻结参数](onboard/deployment/navigation/verify-navigation.sh)。部署过程不会下发巡检目标。
+
+```powershell
+& $py $nav --deploy --release $release
+& $py $orin status nav
+& $py $orin logs nav
+```
+
+**版本回退**　确认导航任务已结束后，执行 `& $py $nav --rollback` 恢复上一版本。回退后应再次核对服务状态与运行版本。使用 `& $py $orin history` 查看各模块的发布记录。按任务编号查询详情的方法见[部署与回退记录](docs/development/development.md#部署与回退记录)。
+
+## 运行维护与故障排查
+
+| 故障现象 | 排查方法 |
+|---|---|
+| 无法访问工作台 | 核对启动日志中的前端构建结果和监听端口，检查[主站运行状态](http://127.0.0.1:8765/health/live)与[就绪状态](http://127.0.0.1:8765/health/ready)。 |
+| 工作台可访问，数据服务不可用 | 检查[服务状态](http://127.0.0.1:8765/health/services)中的 `services.dds`。若主站托管的 DDS 进程异常退出，可从同源页面向 `POST /health/services/dds/start` 提交 `{}`，将服务恢复至空闲状态。 |
+| 设备已连接，页面未显示「实时建图」选项 | 核对机载建图服务版本和 `verify-slam` 检查结果。支持录制选项的旧版服务仅可录制原始数据，更早的版本需升级后方可采集。 |
+| 点云已同步，未生成导航栅格 | 核对同一任务的原始录包、文件校验结果、配准轨迹和时间戳连续性。详见[建图与导航规划](docs/guides/workbench.md#建图与导航规划)。 |
+| 导航服务运行正常，巡检任务无法启动 | 核对定位点云与栅格地图的坐标系、机载定位结果和 Nav2 就绪状态。详见[导航执行流程](docs/navigation/navigation-architecture.md)。 |
+
+### 数据存储与运行配置
+
+| 存储位置 | 用途 |
+|---|---|
+| 工作站 `as2-data/` | 默认资源目录。切换存储目录时，已有文件保留在原位置。 |
+| 工作站 `sensor-recordings/`、`sensor-maps/` | 分别存放录包与地图。资源库可继续读取这些目录中的已有数据。 |
+| Orin `~/as2_platform/recordings/`、`maps/`、`logs/` | 分别存放原始录包、地图和日志，独立于服务发布目录。 |
+
+主站与 DDS 数据服务的默认端口分别为 `8765` 和 `8780`。端口、WSL 发行版及地图路径见[运行配置](backend/runtime/config/runtime_config.py)。资源目录设置见[存储配置](backend/data/library/resource_store.py)，数据导入、同步与备份见[数据管理指南](docs/guides/data-center.md)。
+
+## 仿真与可选组件
+
+| 组件 | 安装与配置 |
+|---|---|
+| 工作站点云处理与地面估计 | 执行 `python script/setup/setup-pcl.py`。编译条件见[验证环境](docs/development/testing.md)。 |
+| MuJoCo 与 PiPER | 执行 `python script/setup/setup_as2.py sim` 安装依赖，再执行 `.\.venv-sim\Scripts\python.exe script/setup/setup-as2-sim.py --fetch` 获取模型。详见[全身仿真](docs/simulation/whole-body.md)。 |
+| 仿真导航与矿井场景 | 按 [ROS 2 环境配置](docs/simulation/ros2-offline.md)准备 WSL2。矿井场景导入还需执行 `python script/setup/setup_as2.py scenes`。详见[仿真导航](docs/simulation/simulation-navigation.md)。 |
+| macOS 独立点云工具 | 安装与使用方法见[独立工具指南](docs/guides/standalone-tools.md)。 |
+
+## 本地开发与验证
+
+| 开发任务 | 命令 | 说明 |
+|---|---|---|
+| 前端热更新 | `npm --prefix requirements/node run dev` | 启动工作台后执行，访问 [Vite 开发页面](http://127.0.0.1:5173/)。开发代理会转发控制请求，调试界面时应断开真机连接。 |
+| 前端构建 | `npm --prefix requirements/node run build` | 生成工作台静态资源和独立导出查看器。 |
+| 前端测试 | `npm --prefix requirements/node test` | 执行[前端测试用例](tests/frontend/)。 |
+| 离线回归 | `python script/verification/verify-offline.py` | 环境要求及 `--ros`、`--bags`、`--browser` 选项见[离线验证](docs/development/testing.md)。 |
+
+## 源码导航
+
+[开发索引](docs/development/development.md) · [术语表](docs/development/GLOSSARY.md) · [分布式遥操作](docs/architecture/0001-distributed-teleoperation.md) · [控制与地图](docs/architecture/0002-control-and-maps.md)
+
+| 模块 | 前端 | 工作站端 | 机载端 |
 |---|---|---|---|
 | 公共通信 | [frontend/communication](frontend/communication/) | [backend/communication](backend/communication/) | [onboard/communication](onboard/communication/) |
-| ①运动控制 | [frontend/control](frontend/control/) | [backend/control](backend/control/) | [onboard/control](onboard/control/) |
-| ②环境感知 | [frontend/perception](frontend/perception/) | [backend/perception](backend/perception/) | [onboard/perception](onboard/perception/) |
-| ③建图定位 | [frontend/mapping](frontend/mapping/) | [backend/mapping](backend/mapping/) | [onboard/mapping](onboard/mapping/) |
-| ④自主导航 | [frontend/navigation](frontend/navigation/) | [backend/navigation](backend/navigation/) | [onboard/navigation](onboard/navigation/) |
-| ⑤数据管理 | [frontend/data](frontend/data/) | [backend/data](backend/data/) | [onboard/data](onboard/data/) |
-| ⑥仿真系统 | [frontend/simulation](frontend/simulation/) | [backend/simulation](backend/simulation/) | — |
+| 运动控制 | [frontend/control](frontend/control/) | [backend/control](backend/control/) | [onboard/control](onboard/control/) |
+| 环境感知 | [frontend/perception](frontend/perception/) | [backend/perception](backend/perception/) | [onboard/perception](onboard/perception/) |
+| 建图定位 | [frontend/mapping](frontend/mapping/) | [backend/mapping](backend/mapping/) | [onboard/mapping](onboard/mapping/) |
+| 自主导航 | [frontend/navigation](frontend/navigation/) | [backend/navigation](backend/navigation/) | [onboard/navigation](onboard/navigation/) |
+| 数据管理 | [frontend/data](frontend/data/) | [backend/data](backend/data/) | [onboard/data](onboard/data/) |
+| 仿真系统 | [frontend/simulation](frontend/simulation/) | [backend/simulation](backend/simulation/) | — |
 
 自主导航共用地图、选点、巡检编辑和进度显示。真机与仿真分别管理授权和执行状态。跨端共用的[定位、感知与控制算法](ros2_ws/src/as2_localization/as2_localization/)由 ROS 工作区维护，调用关系见[开发索引](docs/development/development.md)。
 
 <details>
-<summary>展开查看各模块的二级目录</summary>
+<summary>模块目录与工程资源</summary>
 
-| 模块 | [前端](frontend/) | [电脑端](backend/) | [机载端](onboard/) |
+| 模块 | [前端](frontend/) | [工作站端](backend/) | [机载端](onboard/) |
 |---|---|---|---|
 | 公共通信 | [直接查看源码](frontend/communication/) | [audio](backend/communication/audio/) · [dds](backend/communication/dds/) · [http](backend/communication/http/) · [ros](backend/communication/ros/) · [webrtc](backend/communication/webrtc/) | [直接查看源码](onboard/communication/) |
 | 运动控制 | [drive](frontend/control/drive/) · [input](frontend/control/input/) | [safety](backend/control/safety/) · [sport](backend/control/sport/) · [teleop](backend/control/teleop/) | [直接查看源码](onboard/control/) |
@@ -29,12 +203,12 @@
 | 数据管理 | [capture](frontend/data/capture/) · [library](frontend/data/library/) · [replay](frontend/data/replay/) | [capture](backend/data/capture/) · [library](backend/data/library/) · [quality](backend/data/quality/) · [replay](backend/data/replay/) | [直接查看源码](onboard/data/) |
 | 仿真系统 | [evaluation](frontend/simulation/evaluation/) · [scenes](frontend/simulation/scenes/) · [session](frontend/simulation/session/) | [evaluation](backend/simulation/evaluation/) · [navigation](backend/simulation/navigation/) · [runtime](backend/simulation/runtime/) · [scenes](backend/simulation/scenes/) | — |
 
-电脑端源码已从 `web/` 迁至 [backend/](backend/)。WebRTC 信令与 SDK 在 [communication/webrtc](backend/communication/webrtc/)，运动指令在 [control/sport](backend/control/sport/)。
+WebRTC 信令与 SDK 在 [communication/webrtc](backend/communication/webrtc/)，运动指令在 [control/sport](backend/control/sport/)。
 
 | 其他目录 | 用途与入口 |
 |---|---|
 | 前端应用 | [应用入口](frontend/app/) · [页面](frontend/entries/) · [构建](frontend/build/) · [测试](tests/frontend/) · [共用组件、渲染与样式](frontend/shared/) |
-| 电脑端服务 | [服务入口](backend/app/) · [运行配置与子进程](backend/runtime/) · [静态资源](backend/assets/) |
+| 工作站端服务 | [服务入口](backend/app/) · [运行配置与子进程](backend/runtime/) · [静态资源](backend/assets/) |
 | 机载支持 | [部署](onboard/deployment/) · [实验](onboard/experiments/) |
 | [ros2_ws/](ros2_ws/) | [bench](ros2_ws/bench/) · [build](ros2_ws/build/) · [experiments](ros2_ws/experiments/) · [include](ros2_ws/include/) · [src](ros2_ws/src/) |
 | [script/](script/) | [communication](script/communication/) · [data](script/data/) · [deployment](script/deployment/) · [launch](script/launch/) · [mapping](script/mapping/) · [setup](script/setup/) · [simulation](script/simulation/) · [verification](script/verification/) |
@@ -43,74 +217,3 @@
 | [requirements/](requirements/) | [Python](requirements/python/) · [Node.js](requirements/node/) · [环境模板](requirements/environment/) |
 
 </details>
-
-## Windows 安装
-
-在仓库根目录打开 PowerShell，准备 Git、Python、uv 和 Node.js 24。首次安装需要联网。已有工作台可直接跳到[启动](#启动)。
-
-```powershell
-python script/setup/setup_as2.py
-```
-
-默认安装 WebRTC 主站、前端和 DDS 数据服务。安装脚本复用已有虚拟环境，缺少时才创建。更新 Python 包时可单独运行对应命令。前端使用 `npm --prefix requirements/node ci`，按锁文件安装依赖，并在仓库根目录创建指向 `requirements/node/node_modules` 的本地链接。若旧版根目录已有独立的 `node_modules`，请先将其移到仓库外备份。
-
-| 组件 | 安装命令 | 环境和依赖 |
-|---|---|---|
-| 主站与遥控 | `python script/setup/setup_as2.py webrtc` | Python 3.12 · `.venv-webrtc` · [webrtc.txt](requirements/python/webrtc.txt) |
-| 采集与回放 | `python script/setup/setup_as2.py dds` | Python 3.10 · `.venv-dds310` · [dds.txt](requirements/python/dds.txt) |
-| 前端与浏览器测试 | `python script/setup/setup_as2.py ui` | [npm 锁文件](requirements/node/package-lock.json) |
-| MuJoCo 仿真 | `python script/setup/setup_as2.py sim` | Python 3.12 · `.venv-sim` · [sim.txt](requirements/python/sim.txt) |
-| 矿井场景导入 | `python script/setup/setup_as2.py scenes` | 先安装仿真环境，导入依赖放在 `.cache/sim-scenes/packages` · [scenes.txt](requirements/python/scenes.txt) |
-
-主站与 DDS 共用 [HTTP 依赖](requirements/python/http.txt)。两者的 Python 和 NumPy 版本不同，请分别安装。macOS 独立点云工具由 [pyproject.toml](requirements/python/pyproject.toml) 和 [uv.lock](requirements/python/uv.lock) 管理，见[独立工具](docs/guides/standalone-tools.md)。
-
-## 启动
-
-```powershell
-.\script\launch\start-as2.ps1
-```
-
-打开[本地工作台](http://127.0.0.1:8765/)，按 Ctrl+C 停止服务。启动时不会连接设备或采集数据。可参照 [.env.example](requirements/environment/.env.example) 在仓库根目录的本地 `.env` 配置设备地址，不要提交凭据。关闭网页不会取消机载巡检。
-
-## 按需安装
-
-- 电脑端点云配准与完整回归需要 `python script/setup/setup-pcl.py`。编译条件及测试命令见[离线验证](docs/development/testing.md)。
-- [MuJoCo 与 PiPER](docs/simulation/whole-body.md) 还需准备模型。安装仿真依赖后运行 `.\.venv-sim\Scripts\python.exe script/setup/setup-as2-sim.py --fetch`。
-- [仿真导航与场景](docs/simulation/simulation-navigation.md) 使用独立的 WSL2 环境，安装步骤见 [ROS 2 离线复现](docs/simulation/ros2-offline.md)。
-- [机载建图](docs/sensors/onboard.md)与[机载导航](docs/navigation/navigation-use.md)单独部署。桌面安装脚本不会操作机器狗。
-
-## 运行与维护
-
-工作台在回环端口 8765 运行 FastAPI，独立工具使用 Starlette，各服务均由 Uvicorn 托管。浏览器持有 WebRTC 连接。工作台通过 HTTPX 向 Python 3.10 的 DDS 进程转发限定的数据请求，直接编排机载任务。MuJoCo 使用独立 Python 环境，ROS 2 和 Nav2 在 WSL 中运行。关闭主站会回收本次启动的本地进程，Orin 上独立执行的采集继续运行。
-
-### 服务状态与恢复
-
-- `GET /health/live` 检查主站响应，`GET /health/ready` 检查服务是否接受请求。未连接 AS2 时仍可使用离线功能。
-- `GET /health/services` 返回设备连接、服务降级、DDS 就绪探测、仿真和导航进程状态与错误。导航空闲时只检查 WSL 启动器，完整依赖由离线验收验证。
-- 主站托管的 DDS 异常退出后，可以从同源页面向 `POST /health/services/dds/start` 提交空对象。只恢复空闲服务，采集、连接和控制均需重新确认。独立启动的 DDS 仍由独立脚本管理。
-- 共享默认配置在 `backend/runtime/config/runtime_config.py`。可通过 `AS2_DASHBOARD_PORT`、`AS2_SENSOR_PORT`、`AS2_ROS_DISTRO`、`AS2_RECORDINGS`、`AS2_MAPS` 指定端口、发行版与数据目录。部署在不同环境的服务应使用相同数据目录。
-
-### 前端开发
-
-在仓库根目录运行 `npm --prefix requirements/node test`，执行 [前端测试](tests/frontend/)。[浏览器端到端测试](tests/browser/)使用独立的本地工作台。
-
-前端源码在 [frontend/](frontend/)。单独更新时运行 `python script/setup/setup_as2.py ui`。依赖由 npm 锁文件固定，包含浏览器测试使用的 Playwright Core。
-
-- `script/launch/start-as2.ps1` 先执行 `npm --prefix requirements/node run build`，随后由主站从 `frontend/dist` 提供入口和静态资源。安装依赖后，构建和运行无需访问 CDN 或 npm。替换构建产物后重启本机服务以刷新静态资源列表。
-- 热更新开发时先启动本地工作台，再运行 `npm --prefix requirements/node run dev`，打开 [Vite 开发入口](http://127.0.0.1:5173/)。开发代理转发到本机 8765，包括控制请求。调试时保持设备断开。
-- Vue Router 管理主工作台和旧书签。Pinia 的 `useRtc` 管理浏览器连接、媒体与订阅。控制租约仅属于驾驶页，切出即锁定，返回需要重新授权。设备观测通过只读接口刷新。页面的局部参数、采集状态和仿真反馈由对应组件管理。
-- 独立导航、路径规划和点云查看器与工作台共用渲染模块。导出工具使用 `dist/export` 中的自包含 HTML，插入数据后可在断网环境直接打开。
-
-## 离线验证
-
-```powershell
-python script/verification/verify-offline.py
-```
-
-添加 `--ros` 检查隔离 ROS 工作区、CDR 和导航，`--bags` 可指定录包目录。`--browser` 需要本机 Chrome 和回放样本。详见[验证环境与分组](docs/development/testing.md)。可用以下命令重新生成仿真演示，操作会更新本地仿真地图。
-
-```powershell
-wsl.exe -d AS2-ROS2 --exec bash ros2_ws/bench/run-offline.sh mission --demo --rebuild
-```
-
-录包、地图和缓存分别位于 `sensor-recordings/`、`sensor-maps/` 和 `.cache/`，不随仓库分发。机载采集与 FAST-LIO 使用独立的 `onboard/` 环境，部署选项见 `python script/deployment/deploy-as2.py --help`。本地仿真不需要 SSH 或机载部署。
