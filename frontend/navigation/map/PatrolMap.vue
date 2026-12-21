@@ -23,7 +23,7 @@ defineExpose({orient(){
   deck.value.reveal('global')
   nextTick(()=>overlay.value?.orient())
 }})
-const options=reactive({background:'#101d2f',maxZoom:8,markers:points=>{markers.value=points}})
+const options=reactive({maxZoom:8,markers:points=>{markers.value=points}})
 const planner=computed(()=>{
  const view=props.state?.connected?props.state.localView:null
  return view?.planner || (view?.fan?'MPPI':'')
@@ -96,9 +96,9 @@ onMounted(()=>{
 <style scoped>
 .mapZoom{position:static;flex-direction:row;gap:6px;border:none;padding:0;background:none;box-shadow:none}
 .mapZoom :deep(button){padding:0;font-size:17px}
-.viewport{container-type:size;position:relative;overflow:hidden;min-width:0;min-height:0;background:#101d2f}
+.viewport{container-type:size;position:relative;overflow:hidden;min-width:0;min-height:0;background:var(--view-bg)}
 canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
 canvas[data-tool=pan]{cursor:grab}
 canvas[data-tool=pan]:active{cursor:grabbing}
-.cursor{position:absolute;bottom:12px;left:12px;color:#c6d9eb;font:12px monospace;pointer-events:none}
+.cursor{position:absolute;bottom:12px;left:12px;color:var(--view-muted);font:12px monospace;pointer-events:none}
 </style>

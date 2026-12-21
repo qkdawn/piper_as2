@@ -1,3 +1,5 @@
+import {watch} from 'vue'
+import {viewBackground} from './viewTheme.js'
 import {sceneResources} from './resources.js'
 import * as T from 'three'
 import {voxelLayer} from './voxelLayer.js'
@@ -162,7 +164,7 @@ export function mapLayer({scene,renderer},size,heightColor){
 }
 
 export function lidar(host,{cumulative=false,capture}={}){
-  const world=stage(host,capture?{}:{bg:0x101d2f})
+  const world=stage(host,capture?{}:{bg:viewBackground.value})
   const {dom,scene,camera,draw,onResize,dispose}=world
   const grid=groundGrid(scene,24,24,0x446281,0x233950,-.31)
   const axes=new T.AxesHelper(.45)
@@ -268,7 +270,11 @@ export function lidar(host,{cumulative=false,capture}={}){
   onResize(frame)
   points?.(null)
   view()
-  const viewer={zoom(factor){autoFit=false;controls.zoom(factor)},reset,dispose}
+  const stopTheme=capture?null:watch(viewBackground,color=>{
+    world.renderer.setClearColor(color)
+    frame()
+  })
+  const viewer={zoom(factor){autoFit=false;controls.zoom(factor)},reset,dispose(){stopTheme?.();dispose()}}
   if(cumulative)return {
     ...viewer,bounds,inside:enter,refresh:frame,
     get interior(){return inside},

@@ -62,7 +62,12 @@ export function gridTile({width,height,pixels},occupied,unknown,free=0xffffffff)
   return tile
 }
 
-export function surface(dom,canvas,label,interactive,thumbnail=false){
+// Canvas ImageData packed as little-endian RGBA. Transparent margins for cards.
+export function mapTile(grid,dark,transparent=false){
+  return dark?gridTile(grid,0xffe5d0b9,transparent?0:0xff372313,0xff4f3921)
+    :gridTile(grid,0xff684326,transparent?0:0xffede6dd)
+}
+export function surface(dom,canvas,label,interactive,thumbnail=false,dark=false){
   const ctx=canvas.getContext('2d')
   let z=1,x=0,y=0,orbitView={azimuth:.49-Math.PI/2,elevation:.58},drag,grid,data,box,measuring=false,marks=[],track=true,dim=2,dead=false
   function draw(){
@@ -79,7 +84,7 @@ export function surface(dom,canvas,label,interactive,thumbnail=false){
       box=gridTransform(g,l,b,k)
       ctx.imageSmoothingEnabled=false
       ctx.drawImage(g.tile,l,b-g.height*s,g.width*s,g.height*s)
-      if(track)drawTrack(ctx,gridTrack(g,2),box.toCanvas,'#2063e1')
+      if(track)drawTrack(ctx,gridTrack(g,2),box.toCanvas,dark?'#79afff':'#2063e1')
       const ruler=marks.map(box.toCanvas)
       ctx.beginPath();ctx.strokeStyle=ctx.fillStyle='#e27512';ctx.lineWidth=2
       for(const [u,v] of ruler)ctx.lineTo(u,v)
@@ -113,7 +118,7 @@ export function surface(dom,canvas,label,interactive,thumbnail=false){
       ctx.fillStyle=palette[Math.min(63,Math.max(0,Math.floor(32+(t-c)/dz*63)))]
       ctx.fillRect(cx+(u-a)*k,cy+(v-b)*k,1.8,1.8)
     }
-    if(track)drawTrack(ctx,route,screen,'#57e4ff')
+    if(track)drawTrack(ctx,route,screen,dark?'#57e4ff':'#006e97')
   }
   function reset(){
     z=1;x=y=0;marks=[];label.value=''
@@ -144,9 +149,14 @@ export function surface(dom,canvas,label,interactive,thumbnail=false){
     canvas.ondblclick=reset
   }
   return {
+    theme(value){
+      dark=value
+      if(grid)grid.tile=mapTile(grid,dark,thumbnail)
+      draw()
+    },
     grid(g){
       // Fit all known cells, including walls beyond the traversable floor, in the picker.
-      const tile=thumbnail?gridTile(g,0xff764121,0,0xfffff8ee):gridTile(g,0xff614324,0xffdfd4ca)
+      const tile=mapTile(g,dark,thumbnail)
       const {width,height}=g
       const area=thumbnail&&knownArea(width,height,1,[0,0],0,i=>g.pixels[i]===254||g.pixels[i]===0)
       const framePixels=area||{width,height,cx:width/2,cy:height/2}

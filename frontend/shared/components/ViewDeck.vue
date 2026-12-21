@@ -195,13 +195,13 @@ function step(e,axis){
   </div>
 </template>
 <style scoped>
-.viewDeck{position:relative;isolation:isolate;min-width:0;min-height:0;overflow:hidden;background:#101d2f}
+.viewDeck{position:relative;isolation:isolate;min-width:0;min-height:0;overflow:hidden;background:var(--view-bg)}
 .deckPane,.deckBody{position:absolute;min-width:0;min-height:0;overflow:hidden}
-.deckPane{background:#101d2f;container-type:inline-size;isolation:isolate}
+.deckPane{background:var(--view-bg);container-type:inline-size;isolation:isolate}
 .deckBody{inset:0;display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr);z-index:0}
 .deckHead{position:absolute;top:12px;left:12px;right:12px;z-index:2;display:flex;flex-wrap:wrap;align-items:flex-start;gap:6px;pointer-events:none}
-.deckHead .deckTitle{color:#f4f8ff;background:#101d2fbf;border:1px solid transparent;padding:0 7px;font-weight:600;cursor:grab;touch-action:none;user-select:none}
-.chevron{display:block;flex:none;width:12px;height:12px;color:#b6c9e2;background:currentColor;clip-path:polygon(8% 33%,18% 23%,50% 55%,82% 23%,92% 33%,50% 75%)}
+.deckHead .deckTitle{color:var(--view-ink);background:var(--view-tool);border:1px solid transparent;padding:0 7px;font-weight:600;cursor:grab;touch-action:none;user-select:none}
+.chevron{display:block;flex:none;width:12px;height:12px;color:var(--view-muted);background:currentColor;clip-path:polygon(8% 33%,18% 23%,50% 55%,82% 23%,92% 33%,50% 75%)}
 .deckEntry:not(.floating) .chevron{color:currentColor}
 button[aria-expanded=true]>.chevron{transform:rotate(180deg);color:currentColor}
 .deckActions{display:flex;gap:5px;flex-wrap:wrap;margin-left:auto;justify-content:flex-end;align-items:center}
@@ -210,8 +210,8 @@ button[aria-expanded=true]>.chevron{transform:rotate(180deg);color:currentColor}
 .deckEntry.floating{position:absolute;bottom:12px;left:12px;z-index:5}
 .deckPane.dropHere:after{position:absolute;inset:0;content:'';background:#307ef22b;border:2px solid #7bb3ff;pointer-events:none;z-index:5}
 .deckBar{position:absolute;z-index:3;display:grid;place-items:center;touch-action:none;user-select:none}
-.deckBar.x{width:10px;transform:translateX(-50%);cursor:col-resize;background:linear-gradient(90deg,transparent 4px,#3a4b61 4px 6px,transparent 6px)}
-.deckBar.y{height:10px;transform:translateY(-50%);cursor:row-resize;background:linear-gradient(transparent 4px,#3a4b61 4px 6px,transparent 6px)}
+.deckBar.x{width:10px;transform:translateX(-50%);cursor:col-resize;background:linear-gradient(90deg,transparent 4px,var(--view-edge) 4px 6px,transparent 6px)}
+.deckBar.y{height:10px;transform:translateY(-50%);cursor:row-resize;background:linear-gradient(transparent 4px,var(--view-edge) 4px 6px,transparent 6px)}
 .deckBar:before,.pipMove:before{content:'';width:36px;height:4px;background:#697f99;border-radius:5px}
 .deckBar.x:before{width:4px;height:36px}
 .deckBar:is(:hover,:active,:focus-visible):before,.pipMove:hover:before{background:#82beff}

@@ -1,5 +1,7 @@
+import {watch} from 'vue'
+import {darkView,viewBackground} from './viewTheme.js'
 import * as T from 'three'
-import {gridTransform,gridTile,gridTrack,drawTrack} from '../../mapping/viewer/surface.js'
+import {gridTransform,mapTile,gridTrack,drawTrack} from '../../mapping/viewer/surface.js'
 import {stage,dragView,groundGrid,orbit,mapLayer,trajectory} from './scene.js'
 
 export function renderer(scaleLabel,cut,{canvas,cloud:container,viewport,scale:scaleBar}){
@@ -25,7 +27,7 @@ export function renderer(scaleLabel,cut,{canvas,cloud:container,viewport,scale:s
     const scale=(grid?Math.min((w-64)/grid.width,(h-90)/grid.height):24)/controls.radius
     const step=grid?scale/grid.resolution:48
     const unit=2**Math.floor(Math.log2(90/step)),spacing=unit*step
-    ctx.strokeStyle='#dae5f1';ctx.beginPath()
+    ctx.strokeStyle=darkView.value?'#26374a':'#dae5f1';ctx.beginPath()
     for(let x=cx%spacing;x<w;x+=spacing){ctx.moveTo(x,0);ctx.lineTo(x,h)}
     for(let y=cy%spacing;y<h;y+=spacing){ctx.moveTo(0,y);ctx.lineTo(w,y)}
     ctx.stroke()
@@ -35,7 +37,7 @@ export function renderer(scaleLabel,cut,{canvas,cloud:container,viewport,scale:s
     ctx.drawImage(tile,left,top,grid.width*scale,grid.height*scale)
     if(showTrack){
       const transform=gridTransform(grid,left,top+grid.height*scale,step)
-      drawTrack(ctx,gridTrack(grid,2),transform.toCanvas,'#2562d0')
+      drawTrack(ctx,gridTrack(grid,2),transform.toCanvas,darkView.value?'#79afff':'#2562d0')
     }
     const length=[.01,.02,.05,.1,.2,.5,1,2,5,10,20,50].filter(n=>n*step<=110).pop()||.01
     scaleBar.style.setProperty('--scale',length*step+'px')
@@ -52,7 +54,7 @@ export function renderer(scaleLabel,cut,{canvas,cloud:container,viewport,scale:s
   }
   function renderCloud(points,step=0){
     if(!scene3d){
-      scene3d=stage(container,{bg:0x101e32})
+      scene3d=stage(container,{bg:viewBackground.value})
       const {scene}=scene3d
       groundGrid(scene,60,60,0x42607e,0x243852,-.035)
       cloud=mapLayer(scene3d,2.25,(c,z)=>c.setHSL(.61-T.MathUtils.clamp(z/2.2,0,1)*.57,.9,.61))
@@ -74,10 +76,18 @@ export function renderer(scaleLabel,cut,{canvas,cloud:container,viewport,scale:s
     route?.()
     reference=null
   }
+  function paintTile(){
+    return mapTile(grid,darkView.value)
+  }
+  const stopTheme=watch(darkView,()=>{
+    if(grid)tile=paintTile()
+    scene3d?.renderer.setClearColor(viewBackground.value)
+    draw()
+  })
   function setGrid(data){
     grid=data
     if(!data){tile=null;release();reset();return}
-    tile=gridTile(grid,0xff6b4c31,0xffe6d9cd)
+    tile=paintTile()
     track(showTrack)
   }
   function track(on){
@@ -91,6 +101,7 @@ export function renderer(scaleLabel,cut,{canvas,cloud:container,viewport,scale:s
     reset()
   }
   function dispose(){
+    stopTheme()
     resize.disconnect()
     scene3d?.dispose()
   }

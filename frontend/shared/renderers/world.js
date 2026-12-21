@@ -1,3 +1,5 @@
+import {watch} from 'vue'
+import {darkView,viewBackground} from './viewTheme.js'
 import * as T from 'three'
 import {mixPose,posture} from './gait.js'
 import {stage,groundGrid,orbit,vertices} from './scene.js'
@@ -305,8 +307,15 @@ export async function world(signal,ui,host,viewport){
     frame(start)
   }
   canvas.ondblclick=()=>controls.reset(spec?.id===arena.id?home:mineHome)
+  const stopTheme=watch(darkView,dark=>{
+    scanBackground.set(viewBackground.value)
+    mineBackground.setHex(dark?0x263445:0xe1eaf4)
+    renderer.setClearColor(dark?0x18222e:0xdce7f2)
+    draw()
+  },{immediate:true})
   onResize(draw,viewport)
   function dispose(){
+    stopTheme()
     pending?.abort()
     terrain?.dispose()
     cancelAnimationFrame(animation)

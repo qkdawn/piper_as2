@@ -3,6 +3,7 @@ import {ref,shallowRef,watch,onBeforeUnmount} from 'vue'
 import {useElementVisibility} from '@vueuse/core'
 import {SvgIcon} from '../../app/workspace.js'
 import {positions} from '../../perception/cloud/pcd.js'
+import {darkView} from '../../shared/renderers/viewTheme.js'
 import {surface} from '../../mapping/viewer/surface.js'
 import {glyph} from './library.js'
 import {channel,readTrace} from './archive.js'
@@ -40,7 +41,7 @@ watch([visible,()=>props.dimension,attempts],async([active,dimension],_,cleanup)
       if(!signal.aborted)run.value=data
       return
     }
-    view??=surface(host.value,canvas.value,label,props.interactive,props.thumbnail)
+    view??=surface(host.value,canvas.value,label,props.interactive,props.thumbnail,darkView.value)
     // A switch to 3D can cancel the first 2D fetch before the grid (and
     // the measured track) arrives. The cloud remains usable without a grid.
     if(!grid&&row.type==='map'&&row.hasGrid!==false){
@@ -80,6 +81,7 @@ watch([visible,()=>props.dimension,attempts],async([active,dimension],_,cleanup)
     if(!signal.aborted)loading.value=false
   }
 })
+watch(darkView,dark=>view?.theme(dark))
 watch(()=>props.track,on=>view?.track(on))
 watch(()=>props.measure,on=>view?.measure(on))
 onBeforeUnmount(()=>view?.dispose())

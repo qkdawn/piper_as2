@@ -1,7 +1,8 @@
 <script setup>
 import {computed, defineAsyncComponent, inject, provide, reactive, ref, shallowRef, watch, watchEffect} from 'vue'
 import {useRouter, useRoute} from 'vue-router'
-import {useLocalStorage, useElementSize, useEventListener, useMediaQuery, useTitle} from '@vueuse/core'
+import {useTheme} from '../shared/renderers/viewTheme.js'
+import {useElementSize, useEventListener, useMediaQuery, useTitle} from '@vueuse/core'
 import {workspaceLinks, workspaceRoute} from './workspaceRoutes'
 import {useDevice} from '../communication/device'
 import {useOrin} from '../communication/orin'
@@ -84,7 +85,7 @@ const bench = reactive({
 provide('bench',bench)
 const modes = {collect:'实时采集',offline:'离线建图'}
 const mode = computed(()=>page.value==='map'&&mapMode(route.hash)==='offline'?'offline':'collect')
-const theme=useLocalStorage('as2_theme','dark')
+const theme=useTheme()
 const styles = computed(() => [
   ...({diagnostics:[sidebar,as2,diagnostics],navigation:[nav],physics:[base,physics],driving:[drive]}[surface.value]||[base]),
   platform, workspace,

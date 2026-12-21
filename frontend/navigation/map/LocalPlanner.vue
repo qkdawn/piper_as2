@@ -1,4 +1,5 @@
 <script setup>
+import {darkView,viewBackground} from '../../shared/renderers/viewTheme.js'
 import {computed,onMounted,onBeforeUnmount,ref,watch} from 'vue'
 import * as THREE from 'three'
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js'
@@ -185,7 +186,6 @@ onMounted(()=>{
  const el=canvas.value
  try{renderer=new THREE.WebGLRenderer({canvas:el,antialias:true})}
  catch{error.value='浏览器未启用 WebGL，二维图仍可使用';return}
- renderer.setClearColor(0x101d2f)
  renderer.setPixelRatio(Math.min(2,devicePixelRatio))
  scene=new THREE.Scene()
  debug=scanScene(scene)
@@ -219,6 +219,12 @@ onMounted(()=>{
  arrow.rotation.x=-Math.PI/2
  arrow.position.y=.07
  scene.add(outline,arrow)
+ watch(darkView,dark=>{
+  renderer.setClearColor(viewBackground.value)
+  guide.material.color.setHex(dark?0x80b7ff:0x2264c9)
+  best.material.color.setHex(dark?0x40ffd1:0x008870)
+  render()
+ },{immediate:true})
  resize=new ResizeObserver(()=>{
   const {clientWidth:w,clientHeight:h}=el
   if(!w||!h)return
@@ -270,13 +276,13 @@ onBeforeUnmount(()=>{
  </section>
 </template>
 <style scoped>
-.platform .local-planner{border:none;border-radius:0;position:relative;display:grid;grid-template-rows:minmax(0,1fr) auto;min-height:0;min-width:0;background:#101d2f;color:#edf6ff;overflow:hidden}
-footer{background:#101d2f;font-size:12px}
+.platform .local-planner{border:none;border-radius:0;position:relative;display:grid;grid-template-rows:minmax(0,1fr) auto;min-height:0;min-width:0;background:var(--view-bg);color:var(--view-ink);overflow:hidden}
+footer{background:var(--view-bg);font-size:12px}
 em{color:#66edb2;font-style:normal}
 footer details{margin-left:auto}
 footer summary{cursor:pointer}
 footer details[open],.scan-switches{flex-basis:100%}
-footer{display:flex;align-items:center;flex-wrap:wrap;padding:5px 12px;color:#bdd4ec;line-height:1.7;font-variant-numeric:tabular-nums}
+footer{display:flex;align-items:center;flex-wrap:wrap;padding:5px 12px;color:var(--view-muted);line-height:1.7;font-variant-numeric:tabular-nums}
 .scan-switches{display:flex;gap:5px;flex-wrap:wrap;margin-bottom:4px}
 .scan-switches button{color:#ff8096;border:1px solid currentColor;background:#112940;font:inherit;border-radius:5px;padding:1px 6px;cursor:pointer}
 .scan-switches button.inflated{color:#ffb464}
@@ -287,7 +293,7 @@ footer{display:flex;align-items:center;flex-wrap:wrap;padding:5px 12px;color:#bd
 footer b{color:#ff5ffb}strong{color:#ff7562}
 .plot{position:relative;display:grid;place-items:center;min-height:0}
 canvas{position:absolute;inset:0;width:100%;height:100%;cursor:grab}
-.notice,.legend{position:absolute;pointer-events:none;background:#0c111ad9;color:#c2d8ed;font-size:12px;padding:6px 10px;border-radius:6px}
+.notice,.legend{position:absolute;pointer-events:none;background:var(--view-tool);color:var(--view-ink);font-size:12px;padding:6px 10px;border-radius:6px}
 .notice{top:54px}
 .legend{left:14px;bottom:14px;white-space:nowrap}
 .legend span{margin-left:8px;color:#ff697b}

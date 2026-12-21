@@ -1159,8 +1159,8 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
 .sim-view-bar :is(small,#source){white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sim-view-bar #coords{margin-left:auto}
 .sim-surfaces{position:relative;display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr);min-height:0;min-width:0;flex:1}
-.sim-surfaces :is(.sim-grid,#view){position:absolute;inset:0;overflow:hidden;height:100%;background:#101d2f}
-.sim-surfaces #lens{background:#152b45;color:white;border:1px solid #526881;border-radius:6px;width:86px;height:32px}
+.sim-surfaces :is(.sim-grid,#view){position:absolute;inset:0;overflow:hidden;height:100%;background:var(--view-bg)}
+.sim-surfaces #lens{background:var(--view-tool);color:var(--view-ink);border:1px solid var(--view-edge);border-radius:6px;width:86px;height:32px}
 .sim-surfaces #followMap{width:auto;padding-inline:7px;font-size:13px}
 .sim-surfaces #resetView svg{stroke:currentColor;stroke-width:2;fill:none;width:16px;height:16px}
 .sim-surfaces #simSticks{z-index:6}

@@ -1,7 +1,8 @@
 <script setup>
 import {computed,onMounted,ref,shallowRef} from 'vue'
 import {sensorRequest} from '../../app/workspace.js'
-import {gridTile} from '../viewer/surface.js'
+import {darkView} from '../../shared/renderers/viewTheme.js'
+import {mapTile} from '../viewer/surface.js'
 
 const props=defineProps({id:String,copyName:String,initial:[String,Number]})
 const emit=defineEmits(['close','apply','saved'])
@@ -25,7 +26,7 @@ onMounted(async()=>{
       sensorRequest('/sensors/maps/action',{op:'alignment',id})
     ])
     if(!preview.value)return
-    const tile=gridTile(data,0xffe5d0b9,0x00000000,0xff4f3921)
+    const tile=mapTile(data,darkView.value,true)
     preview.value.width=data.width
     preview.value.height=data.height
     preview.value.getContext('2d').drawImage(tile,0,0)
@@ -78,17 +79,17 @@ async function apply(){
 </template>
 
 <style scoped>
-dialog{padding:18px;border:none;border-radius:14px;color:#193250;width:min(92vw,510px);max-height:95dvh;overflow:auto}
+dialog{padding:18px;border:none;border-radius:14px;background:var(--panel);color:var(--ink);width:min(92vw,510px);max-height:95dvh;overflow:auto}
 dialog::backdrop{background:#07172999}
 form{display:grid;gap:12px;font-size:14px}
 strong{font-size:17px}
-.preview{width:min(100%,50dvh);aspect-ratio:1;justify-self:center;display:flex;justify-content:center;align-items:center;background:#101d2f;position:relative;border-radius:8px;overflow:hidden;color:white}
+.preview{width:min(100%,50dvh);aspect-ratio:1;justify-self:center;display:flex;justify-content:center;align-items:center;background:var(--view-bg);position:relative;border-radius:8px;overflow:hidden;color:var(--view-ink)}
 .preview::after{content:'';position:absolute;inset:0;background:linear-gradient(#aecbf92b 1px,transparent 1px),linear-gradient(90deg,#aecbf92b 1px,transparent 1px);background-size:10% 10%}
 canvas{flex:none;max-width:none;max-height:none;image-rendering:pixelated}
 .row,.actions,label{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .actions{justify-content:flex-end}
 .row label{margin-left:auto}
-input,button{font:inherit;border:1px solid #c8d5e5;border-radius:7px;background:white;color:inherit;padding:7px}
+input,button{font:inherit;border:1px solid var(--edge);border-radius:7px;background:var(--panel);color:inherit;padding:7px}
 input[type=number]{width:88px}
 input[type=range]{width:100%;padding:0}
 input:not([type]){flex:1;min-width:0}

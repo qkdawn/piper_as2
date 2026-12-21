@@ -117,7 +117,7 @@ const status=computed(()=>{
 </template>
 
 <style scoped>
-.layers{position:absolute;bottom:34px;left:12px;max-width:calc(100% - 24px);max-height:calc(100% - 94px);overflow:auto;background:#0c111ad9;color:#c8d4e5;border:1px solid #ffffff17;border-radius:7px;padding:2px}
+.layers{position:absolute;bottom:34px;left:12px;max-width:calc(100% - 24px);max-height:calc(100% - 94px);overflow:auto;background:var(--view-tool);color:var(--view-ink);border:1px solid var(--view-edge);border-radius:7px;padding:2px}
 .legend-items{display:flex;align-items:center;flex-wrap:wrap}
 .layers .legend-toggle{display:none}
 @container (max-width:490px) or (max-height:240px){
@@ -127,9 +127,9 @@ const status=computed(()=>{
 }
 .layers button{display:inline-flex;align-items:center;gap:5px;background:transparent;color:inherit;
  font:500 12px system-ui;padding:5px 6px;border:0;border-radius:5px;cursor:pointer}
-.layers button:enabled:hover{background:#ffffff20;color:white}
+.layers button:enabled:hover{background:var(--view-hover);color:var(--view-ink)}
 button[aria-pressed=false]{opacity:.54;text-decoration:line-through}
 i{width:9px;height:9px;border-radius:2px}
 i.line{width:15px;height:3px}
-small{margin-left:auto;cursor:help;font-size:11px;color:#bfd0e6;padding:1px 6px;font-variant-numeric:tabular-nums}
+small{margin-left:auto;cursor:help;font-size:11px;color:var(--view-muted);padding:1px 6px;font-variant-numeric:tabular-nums}
 </style>

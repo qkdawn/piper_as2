@@ -61,21 +61,20 @@
 
 /* Simulation map controls. */
 .mapToolbar,.mapZoom,.mapLayerMenu{
-  position:absolute;z-index:1;top:14px;left:16px;color:white;background:#14253aea;
-  border:1px solid #ffffff30;box-shadow:0 2px 6px #0816262b;border-radius:9px;padding:4px
+  position:absolute;z-index:1;top:14px;left:16px;color:var(--view-ink);background:var(--view-tool);
+  border:1px solid var(--view-edge);box-shadow:0 2px 6px #0816262b;border-radius:9px;padding:4px
 }
 .mapToolbar,.mapZoom{display:flex;align-items:center;gap:3px}
 .mapZoom{left:auto;right:16px;top:62px;flex-direction:column}
 .mapToolbar :is(button,select),.mapZoom button{
   display:inline-flex;align-items:center;gap:6px;box-sizing:border-box;height:30px;padding:0 9px;border:0;
-  background:none;color:white;font-weight:500;font-family:inherit;font-size:13px;line-height:1.35;border-radius:6px
+  background:none;color:inherit;font-weight:500;font-family:inherit;font-size:13px;line-height:1.35;border-radius:6px
 }
-.mapToolbar :is(button,select):hover:enabled,.mapToolbar [aria-expanded=true],.mapZoom button:hover:enabled{background:#ffffff22;color:white}
+.mapToolbar :is(button,select):hover:enabled,.mapToolbar [aria-expanded=true],.mapZoom button:hover:enabled{background:var(--view-hover);color:var(--view-ink)}
 .mapZoom button{width:30px;padding:0;font-size:18px}
-.mapToolbar select{color-scheme:dark}
 .mapToolbar button[aria-pressed=true],.mapToolbar button[aria-pressed=true]:hover:enabled,
 .mapZoom button[aria-pressed=true],.mapZoom button[aria-pressed=true]:hover:enabled{
-  background:white;color:var(--brand,#225bc5);font-weight:600
+  background:var(--view-selected);color:var(--view-blue);font-weight:600
 }
 .mapToolbar svg,.mapZoom svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .mapLayerMenu{top:62px;z-index:2;display:grid;gap:4px;padding:8px 12px;min-width:144px}

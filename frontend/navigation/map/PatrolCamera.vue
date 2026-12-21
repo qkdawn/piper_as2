@@ -54,8 +54,8 @@ onBeforeUnmount(closeCamera)
  </div>
 </template>
 <style scoped>
-.patrol-camera{position:relative;min-width:0;min-height:0;background:#101d2f;display:grid;place-items:center;color:#bdd4ec;font-size:12px;overflow:hidden}
+.patrol-camera{position:relative;min-width:0;min-height:0;background:var(--view-bg);display:grid;place-items:center;color:var(--view-muted);font-size:12px;overflow:hidden}
 video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
 .sources{position:absolute;bottom:14px;display:flex;flex-wrap:wrap;justify-content:center;gap:5px;max-width:100%}
-select{max-width:100%;background:#152e48;color:#d5eaff;border:1px solid #486078;padding:5px;border-radius:5px;cursor:pointer;font:inherit}
+select{max-width:100%;background:var(--view-tool);color:var(--view-ink);border:1px solid var(--view-edge);padding:5px;border-radius:5px;cursor:pointer;font:inherit}
 </style>

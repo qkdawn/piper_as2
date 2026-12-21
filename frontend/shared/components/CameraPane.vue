@@ -30,8 +30,8 @@ video{position:absolute;width:100%;height:100%;object-fit:contain}
 .videoState{position:absolute;bottom:12px;left:12px;background:#0b1526bd;border-radius:6px;padding:4px 8px;font-size:12px;pointer-events:none}
 .videoState:not([data-state=stale]){width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%)}
 .cameraPane:has([data-state=stale]){outline:2px solid #d59224;outline-offset:-2px}
-#camera-status{color:#f0f5fc}
-#camera-status.overVideo{background:#0b1526bd;backdrop-filter:blur(8px)}
+#camera-status{color:var(--view-ink)}
+#camera-status.overVideo{color:#f0f5fc;background:#0b1526bd;backdrop-filter:blur(8px)}
 #camera-status[data-state=stale]{color:#fff1dd;--caption-detail:#ffd59b;background:#482e17}
 #camera-status[data-state=online]::before{background:#42d89e}
 </style>

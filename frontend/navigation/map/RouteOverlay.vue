@@ -100,7 +100,7 @@ function finish(e){
 .overlay .pin.invalid{background:#c94444}
 .overlay.turning{pointer-events:auto;cursor:crosshair;touch-action:none}
 .turning .pin{pointer-events:none}
-.overlay .orient{position:absolute;right:16px;bottom:46px;pointer-events:auto;background:#152337ed;color:white;
-  padding:7px 11px;border:1px solid #ffffff40;border-radius:8px;font-size:12px}
-.overlay .orient[aria-pressed=true]{background:#2267f2}
+.overlay .orient{position:absolute;right:16px;bottom:46px;pointer-events:auto;background:var(--view-tool);color:var(--view-ink);
+  padding:7px 11px;border:1px solid var(--view-edge);border-radius:8px;font-size:12px}
+.overlay .orient[aria-pressed=true]{background:#2267f2;color:white}
 </style>

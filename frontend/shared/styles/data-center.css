@@ -87,11 +87,11 @@ body.platform.replay .workspace>.main{max-width:none;padding:0}
 [data-layout=cards] .resource .ws-tool{grid-area:2/2}
 [data-layout=cards] .dcCell{font-size:12px;margin:0 10px;grid-column:1/-1;grid-row:3;justify-self:start;max-width:38%}
 [data-layout=cards] .dcCell+.dcCell{justify-self:end;max-width:61%}
-.thumbnail,#quickView,.mapReview{position:relative;overflow:hidden;background-color:#102339;background-image:linear-gradient(#9abce612 1px,transparent 1px),linear-gradient(90deg,#9abce612 1px,transparent 1px);background-size:24px 24px;display:grid;place-items:center;color:#a2bbd9}
+.thumbnail,#quickView,.mapReview{position:relative;overflow:hidden;background-color:var(--view-bg);background-image:linear-gradient(#9abce612 1px,transparent 1px),linear-gradient(90deg,#9abce612 1px,transparent 1px);background-size:24px 24px;display:grid;place-items:center;color:#a2bbd9}
 .thumbnail{grid-column:1/-1;aspect-ratio:2.12;width:100%;pointer-events:none}
 :is(.thumbnail,#quickView) .runChart{position:absolute;inset:0;width:100%;height:100%}
 #quickView{width:100%;aspect-ratio:1.8;max-height:25dvh;border-radius:7px;margin-bottom:12px}
-.thumbnail.light,#quickView.light,.mapReview.light{background-color:#eaf0f7;background-image:linear-gradient(#5d7f9a16 1px,transparent 1px),linear-gradient(90deg,#5d7f9a16 1px,transparent 1px)}
+.thumbnail.light,#quickView.light,.mapReview.light{background-color:var(--view-bg);background-image:linear-gradient(#5d7f9a16 1px,transparent 1px),linear-gradient(90deg,#5d7f9a16 1px,transparent 1px)}
 :is(.thumbnail,#quickView,.mapReview) canvas,#localReview #world canvas,#simMap{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
 :is(#quickView,.mapReview) output:not(:empty){position:absolute;bottom:9px;left:10px;color:white;background:#10233fd6;border-radius:5px;padding:3px 8px;font-size:12px;pointer-events:none}
 #resourceDetail{position:relative;display:flex;flex-direction:column;width:340px;max-width:55%;background:var(--panel,#fff);border-left:1px solid var(--edge);overflow:hidden;flex:none}
@@ -178,7 +178,7 @@ body.platform.replay .workspace>.main{max-width:none;padding:0}
 #playTools .historySource{white-space:nowrap}
 #pointOptions{margin-left:auto}
 #pointOptions .ws-tool{order:1}
-#playScene{position:relative;background:#101d2f;min-width:0;overflow:hidden}
+#playScene{position:relative;background:var(--view-bg);min-width:0;overflow:hidden}
 .traceScene{display:flex;flex-direction:column;align-items:flex-start;padding:var(--pad);background:#f6f9fd;min-width:0;min-height:0}
 .traceScene svg{flex:1;width:100%;min-height:0}
 .traceFields{display:grid;grid-template-columns:auto 1fr;gap:12px;font-size:13px}

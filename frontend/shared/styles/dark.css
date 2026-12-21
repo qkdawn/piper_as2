@@ -1,5 +1,8 @@
 
-body.platform :is(.cameraPane,.reconstruction){background:radial-gradient(ellipse at center,#141c26,#090d13 85%)}
+body.platform{
+  --view-bg:#101720;--view-tool:#1c2531f5;--view-ink:#e4eefb;--view-muted:#adc2da;
+  --view-edge:#39485a;--view-hover:#334155;--view-selected:#1d304e;--view-blue:#91bdff;
+}
 body.platform.driving{background:#101216}
 body.platform{--rail-bg:#101720;--rail-ink:#adbed2;--rail-selected:#1b3354}
 #driver{
