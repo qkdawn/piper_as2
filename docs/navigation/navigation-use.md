@@ -36,7 +36,7 @@ source ../../config/navigation.env
 
 `/as2_scan/attempts` 使用 PointCloud 的 stage 通道。0 是 A* 出队节点，1 是初始路径，2 是反弹优化通过的候选，3 是优化失败的候选，4 起分别标识成功的 A* 子路径。绿色候选仍可能无法通过后续优化。只将 `/as2_scan/spline` 作为最终轨迹。诊断最多每秒采样 10 轮，每轮保留前 512 个出队节点、前 8 条子路径，显示两秒内、当前路径之后最近 6 轮。计数包含重复扩展，不代表全部搜索规模。这些采样界限不限制规划器。
 
-离线构建带真机通信适配的版本时，设置 `AS2_SCAN_TRANSPORT=1` 和独立的 `AS2_SCAN_ROOT` 后运行 `bash ros2_ws/build/build-scan.sh`。在隔离域使用 `nav_scan.profile` 和 `/as2_scan` 命名空间，只启动规划节点，向 body_pose、sensor_pose、cloud 和 initial_path 输入同步离线数据。检查平地直行、矮墙绕行和封路重试三组输出。状态先走 AS2NAV，三维数据以 AS2VIEW 压缩分片跟随。机载桥、工作台后端和前端需配套更新，分片不刷新任务时效。
+离线构建带真机通信适配的版本时，设置 `AS2_SCAN_TRANSPORT=1` 和独立的 `AS2_SCAN_ROOT` 后运行 `bash ros2_ws/build/build-scan.sh`。在隔离域使用 `nav_scan.profile` 和 `/as2_scan` 命名空间，只启动规划节点，向 body_pose、sensor_pose、cloud 和 initial_path 输入同步离线数据。检查平地直行、矮墙绕行和封路重试三组输出。状态走 AS2NAV，SCAN 图层与点云各自通过 AS2VIEW 压缩分片传输。工作台按需拉取最新点云，各标签页共享在途请求。点云先以小端 uint16 记录采样年龄（毫秒），后接厘米级 XYZ 差分数据，整体压缩后再做 Base64 编码。机载桥、工作台后端和前端需配套更新，分片不刷新任务时效。
 
 带有 `libas2_scan.so` 的宇树原厂感知版本在运行时将 FollowPath 注册为 `as2::ScanController`，全局仍由 Smac 规划。用当前地图目录的 `nav2.yaml` 与 `controller_server.log` 核对加载结果。私有导航域的 `/as2_scan/fused` 为最近融合点云的时间戳，`/as2_scan/spline` 为原版 B 样条采样，`/as2_scan/tracking` 为带路线编号的跟踪反馈。只有 Nav2 控制器向后续速度链发布。空闲时 SCAN 等待目标。Foxy 和 Lyrical 的图发现信息存在兼容性警告，诊断时检查实际消息时效、路线编号和控制器日志。
 

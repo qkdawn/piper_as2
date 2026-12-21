@@ -8,6 +8,7 @@ import math
 import os
 import secrets
 from collections import deque
+from time import sleep
 
 
 def checked_waypoints(points, free_heading):
@@ -55,9 +56,93 @@ class Route:
                     loops=self.loops, returnHome=returning)
 
 
+def view_packets(key, payload):
+    import base64
+    import zlib
+    encoded = base64.b64encode(zlib.compress(payload, 1)).decode('ascii')
+    size = 12000
+    total = math.ceil(len(encoded)/size)
+    for i in range(total):
+        yield f"AS2VIEW {key} {i} {total} "+encoded[i*size:(i+1)*size]
+
+
+class DisplaySender:
+    """One pending overlay and one demand for the next sensor sample, never a FIFO."""
+    def __init__(self, node, send, encode_cloud):
+        from threading import Condition, Thread
+        self.node, self.send, self.encode_cloud = node, send, encode_cloud
+        self.changed = Condition()
+        self.closed = False
+        self.map_id = self.overlay = self.ticket = self.cloud = self.last = None
+        self.worker = Thread(target=self.run, name="navigation-display", daemon=True)
+        self.worker.start()
+
+    def bind(self, map_id):
+        with self.changed:
+            if map_id != self.map_id:
+                self.map_id = map_id
+                self.overlay = self.ticket = self.cloud = self.last = None
+
+    def observe(self, msg):
+        with self.changed:
+            self.cloud = msg
+            if self.ticket:
+                self.changed.notify()
+
+    def request(self, key, map_id):
+        if not isinstance(key, str) or len(key) != 32 or any(c not in '0123456789abcdef' for c in key):
+            return
+        with self.changed:
+            if map_id and map_id == self.map_id:
+                self.ticket = key
+                self.changed.notify()
+
+    def submit(self, key, layers):
+        with self.changed:
+            self.overlay = key, layers
+            self.changed.notify()
+
+    def close(self):
+        with self.changed:
+            self.closed = True
+            self.changed.notify()
+        self.worker.join()
+
+    def run(self):
+        while True:
+            with self.changed:
+                self.changed.wait_for(lambda: self.closed or self.overlay or
+                    (self.ticket and self.cloud is not None and self.cloud is not self.last))
+                if self.closed:
+                    return
+                scope = self.map_id
+                if self.overlay:
+                    key, layers = self.overlay
+                    self.overlay = None
+                else:
+                    key, layers, msg = self.ticket, None, self.cloud
+                    self.ticket, self.last = None, msg
+            try:
+                if layers is None:
+                    payload = self.encode_cloud(msg, self.node.get_clock().now().nanoseconds)
+                    if not payload:
+                        continue
+                else:
+                    payload = json.dumps(layers, allow_nan=False, separators=(',', ':')).encode()
+                for packet in view_packets(key, payload):
+                    if self.closed or scope != self.map_id:
+                        break
+                    self.send(packet)
+                    # Spread display bursts across DDS dispatches without sleeping the ROS executor.
+                    sleep(.002)
+            except Exception as exc:
+                self.node.get_logger().warning(f'Local display: {exc}', throttle_duration_sec=10.)
+
+
 class Patrol:
     """Sequential user stations using an injected native action transport."""
     def __init__(self, transport, send, map_id, drive=None):
+        self.display = None
         self.drive, self.drive_task = drive, None
         self.transport, self.send, self.map_id = transport, send, map_id
         self.epoch = secrets.token_hex(8)
@@ -104,19 +189,17 @@ class Patrol:
     def report(self):
         data = self.snapshot()
         view = data.get('localView', {})
-        layers = {k: view.pop(k) for k in ('cloud', 'occupied', 'inflated', 'attempts') if k in view}
-        if layers:
+        layers = {k: view.pop(k) for k in ('occupied', 'inflated', 'attempts') if k in view}
+        output = self.display
+        if output:
+            output.bind(data.get('mapId') if 'localView' in data else None)
+            if output.map_id:
+                data['cloudPull'] = 'delta16cm'
+        if layers or data.get('cloudPull'):
             data['viewId'] = secrets.token_hex(8)
         self.send('AS2NAV '+json.dumps(data, allow_nan=False, separators=(',', ':')))
         if layers:
-            import base64
-            import zlib
-            payload = json.dumps(layers, allow_nan=False, separators=(',', ':')).encode()
-            encoded = base64.b64encode(zlib.compress(payload, 1)).decode('ascii')
-            size = 12000
-            total = math.ceil(len(encoded)/size)
-            for i in range(total):
-                self.send(f"AS2VIEW {data['viewId']} {i} {total} "+encoded[i*size:(i+1)*size])
+            output.submit(data['viewId'], layers)
 
     def command(self, text):
         if text.startswith('"'):
@@ -129,6 +212,10 @@ class Patrol:
             data = json.loads(text[7:])
             if not isinstance(data, dict): raise ValueError('导航请求格式错误')
             if data.get('op') == 'status':
+                if 'cloudId' in data:
+                    if self.display and data.get('epoch') == self.epoch:
+                        self.display.request(data['cloudId'], data.get('mapId'))
+                    return
                 return self.report()
             key = data.get('id')
             if not isinstance(key, str) or not key: raise ValueError('缺少导航请求编号')
@@ -269,7 +356,7 @@ class Navigation(Patrol):
     """Attach to an existing spinning rclpy node and String bridge sender."""
     def __init__(self, node, send, map_id):
         from std_msgs.msg import String
-        from nav_diagnostics import MotionDiagnostics, LocalView
+        from nav_diagnostics import MotionDiagnostics, LocalView, cloud_layer
         output = node.create_publisher(String, '/as2_nav/task_control', 1)
         super().__init__(RosTransport(node), send, map_id,
                          lambda cmd: output.publish(String(data=json.dumps(cmd))))
@@ -278,7 +365,8 @@ class Navigation(Patrol):
         self.relocalizing = None
         self.diagnostics = MotionDiagnostics()
         self.diagnostics.attach(node)
-        self.local_view = LocalView(node, self.transport.buffer)
+        self.display = DisplaySender(node, send, cloud_layer)
+        self.local_view = LocalView(node, self.transport.buffer, self.display.observe)
         self.timer = node.create_timer(.5, self.report)
 
     def snapshot(self):
@@ -494,6 +582,7 @@ def serve():
     try:
         rclpy.spin(node)
     finally:
+        adapter.display.close()
         adapter.close()
         maps.close()
         adapter.diagnostics.close()

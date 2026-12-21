@@ -169,7 +169,7 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
         const cells=require('node:zlib').deflateSync(Buffer.from([3,2,1,4])).toString('base64')
         const grid={origin:[.4,.4],res:.25,w:2,h:2,yaw:0,cells,age:.1}
         const trajectory={age:.1,points:[[1,2],[3,2]]}
-        const cloud={age:.1,data:Buffer.from([0,0,192,10,10,200]).toString('base64')}
+        const cloud={ageAtRead:.1,format:'delta16cm',data:Buffer.from([0,0,0,0,0,0,20,0,20,0,16,0]).toString('base64')}
         const fan={age:.1,data:Buffer.from([0,255,0,2,0,0,0,0,100,0,30,0]).toString('base64')}
         state={...state,age:.1,localView:{grid,trajectory,cloud,fan}}
         await panel.getByTitle(/障碍 1 格 · 未知 25%/).waitFor()

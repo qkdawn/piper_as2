@@ -81,7 +81,16 @@ async function refresh(follow=false){
  try{
   const after=follow?'?after='+encodeURIComponent(state.value.completeViewId||''):''
   const next=await sensorRequest('/api/navigation/state'+after,undefined,5000)
-  if(ticket===sequence)state.value=next
+  if(ticket!==sequence)return
+  const prev=state.value
+  // A pulled cloud can arrive between two reports. Reuse the unchanged grid and pose.
+  if(next.cloudPull&&next.viewId&&next.viewId===prev.viewId&&next.epoch===prev.epoch&&
+     next.mapId===prev.mapId&&next.pose&&prev.pose&&next.localView&&prev.localView){
+   next.pose=prev.pose
+   next.path=prev.path
+   for(const name of ['grid','cylinders','trajectory'])next.localView[name]=prev.localView[name]
+  }
+  state.value=next
  }catch(e){if(ticket===sequence)state.value={available:false,phase:'offline',note:e.message}}finally{polling=false}
 }
 const listing=ref(true)

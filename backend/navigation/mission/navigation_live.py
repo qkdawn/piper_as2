@@ -28,6 +28,7 @@ class NavigationSession:
         self.received = None
         self.view_parts = {}
         self.complete_view = None
+        self.cloud_request = self.complete_cloud = None
         self.last_poll = None
         self.unsubscribe = conn.subscribe(USLAM_REPORT, self.receive)
 
@@ -52,12 +53,31 @@ class NavigationSession:
             with self.changed:
                 self.inspections.pop(key, None)
 
+    def view_cursor(self):
+        return ":".join(frame[0] for frame in (self.complete_view, self.complete_cloud) if frame)
+
     def wait_view(self, after):
+        # All tabs share a single credit. Leave the ROS status clock independent.
+        request = None
+        with self.lock:
+            now = monotonic()
+            if self.closed.is_set() or not self.conn.is_connected or self.view_cursor() != after:
+                return
+            if self.state.get("cloudPull") == "delta16cm" and now-self.received < 2:
+                if self.cloud_request is None or now-self.cloud_request[1] >= .5:
+                    key = uuid.uuid4().hex
+                    self.cloud_request = key, now, []
+                    request = dict(op="status", cloudId=key, epoch=self.state["epoch"],
+                                   mapId=self.state.get("mapId"))
+                timeout = max(0, .5-(now-self.cloud_request[1]))
+            else:
+                timeout = .5 if self.last_poll is None else max(0, .5-(now-self.last_poll))
+        if request:
+            self.conn.publish(USLAM_COMMAND, "as2nav/"+json.dumps(request))
         # Wait only in the HTTP worker, never under the live control lock.
         with self.changed:
-            timeout = .5 if self.last_poll is None else max(0, .5-(monotonic()-self.last_poll))
-            self.changed.wait_for(lambda: self.closed.is_set() or
-                (self.complete_view and self.complete_view[0] != after), timeout=timeout)
+            self.changed.wait_for(lambda: self.closed.is_set() or self.view_cursor() != after,
+                                  timeout=timeout)
 
     def receive_view(self, text):
         try:
@@ -66,14 +86,15 @@ class NavigationSession:
             if not (0 <= index < total <= 1024 and 0 < len(part) <= 12000):
                 return
             with self.lock:
-                frame = self.view_parts.get(key)
+                cloud = self.cloud_request and self.cloud_request[0] == key
+                frame = self.cloud_request if cloud else self.view_parts.get(key)
                 if not frame:
                     return
-                stamp, parts = frame
+                stamp, parts = frame[-2:]
                 if not parts:
                     parts.extend([None]*total)
                 if monotonic()-stamp >= 2 or len(parts) != total:
-                    del self.view_parts[key]
+                    self.view_parts.pop(key, None)
                     return
                 parts[index] = part
                 if None in parts:
@@ -83,8 +104,21 @@ class NavigationSession:
             raw = decoder.decompress(base64.b64decode(encoded, validate=True), 64*1024*1024)
             if not decoder.eof or decoder.unused_data:
                 return
+            if cloud:
+                if len(raw) < 8 or (len(raw)-2) % 6:
+                    return
+                age = int.from_bytes(raw[:2], "little")/1000
+                if age >= 2:
+                    return
+                layer = dict(age=age, format="delta16cm", data=base64.b64encode(raw[2:]).decode("ascii"))
+                with self.changed:
+                    if self.cloud_request is frame and monotonic()-stamp < 2:
+                        self.complete_cloud = key, stamp, layer
+                        self.cloud_request = None
+                        self.changed.notify_all()
+                return
             layers = json.loads(raw)
-            if not isinstance(layers, dict) or layers.keys() - {"cloud","occupied","inflated","attempts"}:
+            if not isinstance(layers, dict) or layers.keys() - {"occupied","inflated","attempts"}:
                 return
             for name, value in layers.items():
                 items = value if name == "attempts" else [value]
@@ -133,11 +167,11 @@ class NavigationSession:
             if data["epoch"] != self.state.get("epoch") or data.get("ack") == self.pending:
                 self.pending = None
             now = monotonic()
-            scope = ("epoch", "mapId", "frame", "phase", "ack")
+            scope = ("epoch", "mapId", "frame", "phase", "ack", "cloudPull")
             if (not isinstance(data.get("localView"), dict) or
                     any(data.get(k) != self.state.get(k) for k in scope)):
                 self.view_parts.clear()
-                self.complete_view = None
+                self.complete_view = self.cloud_request = self.complete_cloud = None
             self.view_parts = {k:v for k,v in self.view_parts.items() if now-v[0] < 2}
             key = data.get("viewId")
             if isinstance(key, str) and isinstance(data.get("localView"), dict):
@@ -150,7 +184,7 @@ class NavigationSession:
         with self.lock:
             data = dict(self.state)
             if data.get("viewId"):
-                data["completeViewId"] = ""
+                data["completeViewId"] = self.view_cursor()
             if self.complete_view:
                 key, stamp, layers = self.complete_view
                 # The UI adds status age. Carry only the extra age of the older frame.
@@ -161,7 +195,12 @@ class NavigationSession:
                     return dict(item, age=item["age"]+offset)
                 if monotonic()-stamp < 2:
                     data["localView"] = {**data["localView"], **{k:aged(v) for k,v in layers.items()}}
-                data["completeViewId"] = key
+            if self.complete_cloud:
+                _, stamp, layer = self.complete_cloud
+                # Charge the whole request round trip to the sample, conservatively.
+                sample_age = layer["age"] + (monotonic()-stamp)
+                if sample_age < 2 and monotonic()-self.received < 2:
+                    data["localView"] = dict(data["localView"], cloud=dict(layer, ageAtRead=sample_age))
             if self.pending:
                 data["pending"] = self.pending
             age = None if self.received is None else monotonic()-self.received
@@ -196,6 +235,10 @@ class NavigationSession:
         with self.lock:
             now = monotonic()
             publish = not follow or self.last_poll is None or now-self.last_poll >= .5
+            if self.state.get("cloudPull") == "delta16cm":
+                # The onboard timer already sends the full navigation report.
+                if follow and now-self.received < 2:
+                    publish = False
             if publish:
                 self.last_poll = now
         if publish:

@@ -30,7 +30,7 @@ class LayerTests(unittest.TestCase):
     def test_display_samples(self):
         import numpy as np
         points = np.array([[.2, -.1, .3], [4., 0., 0.], [0., np.nan, 1.]])
-        self.assertEqual(struct.unpack('<6h', base64.b64decode(display_cloud(points))),
+        self.assertEqual(struct.unpack('<6h', display_cloud(points)),
                          (20, -10, 30, 380, 10, -30))
         marker = NS(ns='Candidate Trajectories', type=4, action=0, header=True,
                     color=NS(r=1., g=0., b=1.), points=[NS(x=0, y=0), NS(x=1, y=0)])
@@ -43,7 +43,7 @@ class LayerTests(unittest.TestCase):
         x, y = np.mgrid[-40:40,-35:35]
         points = np.column_stack([x.ravel(), y.ravel(), np.zeros(x.size)])*.1
         packet = display_cloud(np.vstack([points, points]))
-        delta = np.frombuffer(base64.b64decode(packet), '<i2').reshape(-1, 3)
+        delta = np.frombuffer(packet, '<i2').reshape(-1, 3)
         np.testing.assert_array_equal(np.cumsum(delta, axis=0), np.rint(points*100))
 
     def test_attempts_respect_goal_and_grid_freshness(self):

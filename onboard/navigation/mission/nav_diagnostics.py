@@ -162,14 +162,13 @@ def project_xy(transform, x, y):
 
 def xyz_packet(points):
     """First XYZ and successive deltas, little-endian signed centimetres."""
-    import base64
     import numpy as np
     xyz = np.rint(points * 100)
     if not ((xyz >= -32768) & (xyz <= 32767)).all():
         raise ValueError("invalid display coordinates")
     xyz = xyz.astype('<i2')
     xyz[1:] -= xyz[:-1]
-    return base64.b64encode(xyz.tobytes()).decode('ascii')
+    return xyz.tobytes()
 
 
 def display_cloud(points):
@@ -186,6 +185,17 @@ def display_cloud(points):
     return xyz_packet(xyz[indices])
 
 
+def cloud_layer(msg, now):
+    from sensor_msgs_py.point_cloud2 import read_points_numpy
+    stamp = msg.header.stamp
+    age = (now - stamp.sec*10**9 - stamp.nanosec)/1e9
+    if msg.header.frame_id == 'base_footprint' and 0 <= age < 2:
+        packet = display_cloud(read_points_numpy(msg, field_names=['x', 'y', 'z']))
+        if packet:
+            # Little-endian uint16 age in ms, then signed XYZ deltas in cm.
+            return round(age*1000).to_bytes(2, 'little') + packet
+
+
 def scan_layers(view, grids, attempts, now, goal, transform, read_xyz, cylinders=None):
     """Project odom samples using the same current base_footprint for every stage."""
     import numpy as np
@@ -194,7 +204,8 @@ def scan_layers(view, grids, attempts, now, goal, transform, read_xyz, cylinders
     rotation = np.array([[c, s, 0], [-s, c, 0], [0, 0, 1]])
 
     def packet(points):
-        return xyz_packet(points @ rotation + [tx, ty, tz])
+        import base64
+        return base64.b64encode(xyz_packet(points @ rotation + [tx, ty, tz])).decode('ascii')
 
     def age(msg, start=None):
         stamp = msg.header.stamp
@@ -257,7 +268,7 @@ def display_fan(markers, transform):
 class LocalView:
     """Read-only display of the costmap and MPPI output in the current map frame."""
 
-    def __init__(self, node, buffer):
+    def __init__(self, node, buffer, on_cloud):
         from nav_msgs.msg import OccupancyGrid, Trajectory
         from rclpy.qos import qos_profile_sensor_data
         self.node, self.buffer = node, buffer
@@ -265,10 +276,10 @@ class LocalView:
         from pathlib import Path
         self.scan = Path(__file__).with_name('libas2_scan.so').is_file()
         from sensor_msgs.msg import PointCloud2
-        self.cloud = self.candidates = None
+        self.candidates = None
         self.grid = self.trajectory = None
         node.create_subscription(PointCloud2, '/as2_nav/display_cloud',
-                                 lambda m: setattr(self, 'cloud', m), qos_profile_sensor_data)
+                                 on_cloud, qos_profile_sensor_data)
         node.create_subscription(MarkerArray, '/controller_server/candidate_trajectories',
                                  lambda m: setattr(self, 'candidates', m), qos_profile_sensor_data)
         node.create_subscription(OccupancyGrid, '/local_costmap/costmap',
@@ -361,37 +372,21 @@ class LocalView:
             except Exception as exc:
                 # A missing TF or malformed display packet must never block task feedback.
                 self.node.get_logger().warning(f'Local display {name}: {exc}', throttle_duration_sec=10.)
-        cloud = getattr(self, 'cloud', None)
         fan = getattr(self, 'candidates', None)
-        for name, msg in [('cloud', cloud), ('fan', fan)]:
-            if msg is None:
-                continue
+        if goal and fan is not None and fan.markers:
             try:
-                if name == 'fan' and (not goal or not msg.markers):
-                    continue
-                header = msg.header if name == 'cloud' else msg.markers[0].header
+                from rclpy.time import Time
+                header = fan.markers[0].header
                 stamp = header.stamp
                 age = (now - stamp.sec*10**9 - stamp.nanosec)/1e9
-                if not 0 <= age < 2:
-                    continue
-                if name == 'cloud':
-                    from sensor_msgs_py.point_cloud2 import read_points_numpy
-                    if header.frame_id != 'base_footprint':
-                        continue
-                    packet = display_cloud(read_points_numpy(msg, field_names=['x', 'y', 'z']))
-                else:
-                    from rclpy.time import Time
-                    if (stamp.sec, stamp.nanosec) < goal:
-                        continue
+                if 0 <= age < 2 and (stamp.sec, stamp.nanosec) >= goal:
                     tf = self.buffer.lookup_transform('base_footprint', header.frame_id,
                                                       Time.from_msg(stamp)).transform
                     q = tf.rotation
                     yaw = math.atan2(2*(q.w*q.z+q.x*q.y), 1-2*(q.y*q.y+q.z*q.z))
-                    packet = display_fan(msg.markers, (tf.translation.x, tf.translation.y, yaw))
-                if packet:
-                    view[name] = dict(age=round(age, 3), data=packet)
-                    if name == 'cloud':
-                        view[name]['format'] = 'delta16cm'
+                    packet = display_fan(fan.markers, (tf.translation.x, tf.translation.y, yaw))
+                    if packet:
+                        view['fan'] = dict(age=round(age, 3), data=packet)
             except Exception as exc:
-                self.node.get_logger().warning(f'Local display {name}: {exc}', throttle_duration_sec=10.)
+                self.node.get_logger().warning(f'Local display fan: {exc}', throttle_duration_sec=10.)
         return view

@@ -15,7 +15,7 @@ const clock=setInterval(()=>{elapsed.value=(performance.now()-received)/1000},20
 onBeforeUnmount(()=>clearInterval(clock))
 watch(()=>props.state,()=>{received=performance.now();elapsed.value=0})
 const view=computed(()=>props.state?.connected&&props.state?.pose?props.state.localView:null)
-const age=item=>item?.age+props.state?.age+elapsed.value
+const age=item=>(item?.ageAtRead??(item?.age+props.state?.age))+elapsed.value
 const fresh=item=>item&&age(item)>=0&&age(item)<2
 const grid=computed(()=>fresh(view.value?.grid)?view.value.grid:null)
 const cloud=computed(()=>fresh(view.value?.cloud)?view.value.cloud:null)

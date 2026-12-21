@@ -79,9 +79,7 @@ function updateCloud(){
  if(!cloud)return
  const data=props.layers.cloud
  try{
-  const modern=data?.format==='delta16cm'
-  const packed=modern?scanXYZ(data.data):new Int8Array(bytes(data?.data||'').buffer)
-  if(packed.length%3)throw Error()
+  const packed=scanXYZ(data?.data)
   const n=packed.length/3
   if(n&&(!cloud.geometry.attributes.position||cloud.geometry.attributes.position.count<n)){
    cloud.geometry.dispose()
@@ -95,9 +93,8 @@ function updateCloud(){
   const {position,color}=cloud.geometry.attributes
   const shade=new THREE.Color()
   for(let i=0;i<packed.length;i+=3){
-   const z=modern?packed[i+1]:(packed[i+2]+64)/50
-   if(modern)position.setXYZ(i/3,packed[i],z,packed[i+2])
-   else position.setXYZ(i/3,-packed[i+1]/50,z,-packed[i]/50)
+   const z=packed[i+1]
+   position.setXYZ(i/3,packed[i],z,packed[i+2])
    shade.setHSL(.66-.66*THREE.MathUtils.clamp(z/1.2,0,1),.98,.54)
    color.setXYZ(i/3,shade.r,shade.g,shade.b)
   }
@@ -175,7 +172,7 @@ function updateBest(){
  best.geometry=best.visible?new THREE.TubeGeometry(new THREE.CatmullRomCurve3(vertices),vertices.length*2,.023,6,false):new THREE.BufferGeometry()
  render()
 }
-watch([()=>props.layers.cloud?.data,()=>props.layers.cloud?.format],updateCloud)
+watch(()=>props.layers.cloud?.data,updateCloud)
 watch(()=>props.layers.fan,updateFan)
 watch(()=>[props.layers.trajectory,props.pose],updateBest)
 watch(()=>[props.layers.grid,props.path,props.pose],updateMap)
