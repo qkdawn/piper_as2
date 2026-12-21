@@ -13,7 +13,7 @@ const views=[{id:'camera',label:'前置相机'},{id:'cloud',label:'建图点云'
   <div v-if="standalone" id="captureStage" class="reconstruction">
     <slot :visible="true"/>
   </div>
-  <ViewDeck v-else id="captureStage" storage-key="capture" hide-close-button :views="views" default-layout="vertical" toolbar="#pageActions">
+  <ViewDeck v-else id="captureStage" storage-key="capture" :views="views" default-layout="vertical" toolbar="#pageActions">
     <template #camera="{visible}">
       <CameraPane bare :connected="device.connected&&visible"/>
     </template>
