@@ -308,20 +308,21 @@ button.primary:hover:enabled{color:white;background:#174aba}
 .navigationPanel #taskSession button svg{width:13px}
 .navigationPanel #navNotice #message{margin:0;padding:8px 10px;border-radius:7px;background:#f3f6fa}
 .navigationPanel .action{margin-top:0}
-#operateRecord:not(:empty){margin-top:12px}
-:is(#taskArchive,#operateRecord) .recordTools{padding-top:10px;border-top:1px solid var(--edge);gap:6px;flex-wrap:nowrap}
-:is(#taskArchive,#operateRecord) :is(select,button){height:32px;padding:0 7px;font-size:13px}
-:is(#taskArchive,#operateRecord) select{flex:1;min-width:98px}
-:is(#taskArchive,#operateRecord) #capture{width:139px;font-variant-numeric:tabular-nums}
-:is(#taskArchive,#operateRecord) #recent{width:32px;flex:none}
-:is(#taskArchive,#operateRecord) #recent span{display:none}
-:is(#taskArchive,#operateRecord) #recent svg{flex:none}
+#operateRecord .recordTools{padding:0;gap:6px;flex-wrap:nowrap}
+#operateRecord :is(select,button){height:34px;padding:0 8px;font-size:13px}
+#operateRecord select{flex:1;min-width:88px}
+#operateRecord #capture{min-width:104px;font-variant-numeric:tabular-nums}
+#operateRecord #recent{width:34px;flex:none}
+#operateRecord #recent span{display:none}
+#operateRecord #recent svg{flex:none}
+#simUtilities .extras{display:grid;margin:0;gap:2px;padding:0;border:0}
+#simUtilities :is(.extras a,.extras button){display:flex;justify-content:flex-start;gap:8px;padding:0 10px;height:34px;font-size:13px;color:var(--ink);border-radius:7px}
+#simUtilities :is(.extras a:hover,.extras button:hover:enabled){background:var(--tint);color:var(--accent)}
+#operateRecord:has(.recordTools:not([hidden]))+#navExtras{margin-top:10px;border-top:1px solid var(--edge);padding-top:6px}
 .navReplay .meta{font-size:13px}
 .navReplay .meta span+span{color:var(--ink)}
 .navReplay #metrics{margin-top:14px;border-top:1px solid var(--edge)}
-#operateRecord:not(:empty)+.extras{border:0;padding-top:0}
 #navExtras:not(:has(a,button:not([hidden]))){display:none}
-.navigationPanel .extras{margin-top:0;padding-top:0;border:0}
 .navigationPanel :is(#navMetrics,#replayMetrics) #metrics{grid-template-columns:1fr 1fr;gap:8px}
 .navigationPanel :is(#navMetrics,#replayMetrics) #metrics div{border:none;justify-content:space-between}
 .navigationPanel :is(#navMetrics,#replayMetrics) #metrics strong{font-size:13px}
@@ -352,3 +353,32 @@ button.primary:hover:enabled{color:white;background:#174aba}
 #surveyInset #insetCamera{color:white;border:none;background:#ffffff17}
 #insetCamera[aria-pressed=true]{color:#1c4ca2;background:white}
 .simModes .viewOptions :is(#flat,#space)[aria-pressed=true]{color:var(--brand);background:#eef4fc}
+
+.simDesk .simSide{background:var(--panel);color:var(--ink)}
+.simSide .task>.bar{min-height:52px;gap:8px}
+.simSide .task>.form{padding-top:14px}
+.simSide .task .motionPad{gap:14px}
+.simSide.idle .motionReceipt:where(:not(.failed)){display:none}
+.simSide .motionPad .motionMode{font-size:13px;gap:12px}
+.simSide .motionPad .motionModes{gap:10px}
+.simSide .motionPad .motionSegments{border-radius:9px}
+.simSide .motionPad .motionSegments button{min-height:30px;font-size:13px}
+.simSide .poseActions{padding-top:14px;margin-top:14px;border-top:1px solid var(--edge)}
+.simSide .poseActions button{height:38px;border-color:var(--edge);border-radius:8px}
+.simDesk .simSide .stickTools button{height:30px;width:30px}
+.simDesk .simSide .stickTools button[aria-pressed=true]{color:var(--accent);background:var(--tint)}
+.simSide .surveySettings .surveyLine.options{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.simSide .surveyLine.options label{justify-content:space-between;flex-direction:row-reverse;gap:4px;padding:7px 9px;border-radius:8px;border:1px solid var(--edge)}
+.simSide .surveyLine.options label:has(:checked){color:var(--accent);background:var(--tint);border-color:color-mix(in srgb,var(--accent) 36%,var(--edge))}
+.simSide .surveyLine.options+.surveyLine{margin-top:12px}
+.simSide .surveySettings .form{padding-top:4px}
+.simSide .surveySettings .bar:has(button.primary){background:var(--field);border-radius:10px;margin-top:14px;margin-bottom:12px}
+.simSide .surveySettings .bar button.primary{background:var(--panel);color:var(--accent);border-radius:8px}
+.simSide .surveySettings .bar:has(button.primary) button{font-size:14px}
+.simSide .surveySettings .surveyLine select{height:34px}
+.simDesk .board>.stage{container-type:inline-size}
+@media(min-width:821px){
+  .simDesk[data-task=operate] .simSide .motionKeys{grid-template-rows:repeat(2,clamp(52px,8dvh,74px)) 40px}
+  .simDesk[data-task=operate] .simSide .motionKeys .translation small{display:block}
+  .simDesk[data-task=operate] .simSide .motionKeys .translation{flex-direction:column}
+}

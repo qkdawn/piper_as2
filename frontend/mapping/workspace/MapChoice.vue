@@ -1,7 +1,7 @@
 <script setup>
 import {SvgIcon} from '../../app/workspace.js'
 
-const props=defineProps({options:Array,value:String,title:String,summary:String,state:String,back:Boolean,error:String})
+const props=defineProps({inline:Boolean,options:Array,value:String,title:String,summary:String,state:String,back:Boolean,error:String})
 const emit=defineEmits(['choose','focus','back'])
 function choose(event){
   const select=event.target,id=select.value,name=select.selectedOptions[0]?.textContent
@@ -12,7 +12,7 @@ function choose(event){
 </script>
 
 <template>
-  <Teleport defer to="#navigationSource">
+  <Teleport defer to="#navigationSource" :disabled="inline">
     <div class="navMapSelect">
       <label for="planMapChoice">地图</label>
       <select id="planMapChoice" :value="value" :class="{sceneMaps:summary}" :title="title"

@@ -264,15 +264,17 @@ export async function world(signal,ui,host,viewport){
     }
     const indoor=item.id===arena.id
     // A mine's projected height is unknown until its terrain is ready.
-    const capture=ui.task==='capture'&&s.scan?.length&&(indoor||!!terrain)
-    const display=ui.task!=='operate'?s:{}
+    const cloudSetting=ui.task==='capture'?ui.options.captureCloud:ui.options.navCloud
+    const cloudView=ui.task!=='operate'&&cloudSetting!==false
+    const capture=cloudView&&ui.task==='capture'&&s.scan?.length&&(indoor||!!terrain)
+    const display=cloudView?s:{}
     const liveCloud=display.previewXYZ
     const batch=cloud(display,ui.options.showHistory)
     if(batch){
       voxels.paint(batch.xyz,cellSize,batch.offset)
       canvas.dataset.voxels=batch.xyz.length/3
     }
-    voxels.show(!!ui.options.showLaser)
+    voxels.show(cloudView&&(cloudSetting??!!ui.options.showLaser))
     const isolated=!!(capture||liveCloud||display.cloud)&&!ui.options.showModel
     scene.background=isolated?scanBackground:indoor?null:mineBackground
     room.visible=indoor&&!isolated

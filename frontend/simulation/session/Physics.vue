@@ -1,4 +1,5 @@
 <script setup>
+import ResizeGrip from '../../navigation/map/ResizeGrip.vue'
 import SimulationRecorder from '../evaluation/SimulationRecorder.vue'
 import SimulationTabs from './SimulationTabs.vue'
 import {computed, shallowRef, ref, watch, onMounted, onBeforeUnmount, useTemplateRef} from 'vue'
@@ -62,7 +63,7 @@ const snapshot=computed(()=>{
   return {...s,truth:[...s.position_m.slice(0,2),yaw],angles:motors.value.map(m=>m.q),phase:s.status}
 })
 const requests={start_piper:'正在加载联合模型',whole_body:'发送中',start:'正在加载',step:'单步执行中',reset:'正在重置',stop:'正在停止',resume:'正在启动',slow:'正在切换',pause:'正在暂停'}
-const phase=computed(()=>error.value?'状态待确认':requests[pending.value]||(!frame.value.status?'正在读取':
+const phase=computed(()=>error.value?'状态待确认':requests[pending.value]||(!frame.value.status?'':
   !active.value?'已停止':running.value?'运行中 · '+frame.value.speed+'×':'已暂停'))
 
 const disabled=op=>!!pending.value||(running.value?['step','resume','slow'].includes(op):op==='pause')
@@ -138,12 +139,14 @@ onBeforeUnmount(()=>{
       <TwinPanel :piper="frame.piper" home-label="视角复位" :title="frame.piper?'AS2 × PiPER · MuJoCo':'AS2 · MuJoCo'" @target="arm?.drag($event)" :mode="active?'动力学反馈':'模型预览'" ref="twin" physical
         :angles="active?orientation(frame.quaternion_wxyz):'横滚 —　俯仰 —　偏航 —'" />
       <div class="transport" id="transport">
-        <button v-if="!active" data-op="start_piper" :disabled="disabled('start_piper')" @click="exchange('start_piper')" class="ws-action primary">
-          <SvgIcon name="lab"/>全身协同
-        </button>
-        <button v-if="!active" data-op="start" :disabled="disabled('start')" @click="exchange('start')" class="ws-action primary">
-          <SvgIcon name="lab"/>{{ pending==='start'?'加载中…':'加载模型' }}
-        </button>
+        <template v-if="!active">
+          <button data-op="start" :disabled="disabled('start')" @click="exchange('start')" class="ws-action primary">
+            <SvgIcon name="lab"/>{{pending==='start'?'加载中…':'加载 AS2'}}
+          </button>
+          <button data-op="start_piper" :disabled="disabled('start_piper')" @click="exchange('start_piper')" class="ws-action">
+            {{pending==='start_piper'?'加载中…':'加载 AS2 + PiPER'}}
+          </button>
+        </template>
         <template v-else>
           <button data-op="resume" :disabled="disabled('resume')" @click="exchange('resume')" class="ws-action" :class="{primary:!running}">
             <SvgIcon name="play"/>运行
@@ -162,9 +165,13 @@ onBeforeUnmount(()=>{
         </template>
       </div>
     </section>
-    <section class="instrument">
-      <div class="bar"><h2>{{frame.piper?'移动操作':active?'无驱动落地':'物理实验'}}</h2><span id="phase" :data-state="error?'error':frame.status" role="status" v-text="phase"></span></div>
-      <div class="clockline"><div>仿真时间 <b id="simTime" v-text="active?frame.time.toFixed(3):'—'"></b> 秒</div><span id="simFrame" v-text="active?'第 '+frame.frame+' 帧':'—'"></span></div>
+    <ResizeGrip/>
+    <section class="instrument" data-resize-panel>
+      <div class="bar"><h2>{{frame.piper?'全身协同':active?'无驱动落地':'仿真状态'}}</h2><span v-if="phase" id="phase" :data-state="error?'error':frame.status" role="status" v-text="phase"></span></div>
+      <div class="clockline">
+        <div>仿真时间 <b id="simTime">{{active?frame.time.toFixed(3):'—'}}</b><span v-if="active"> 秒</span></div>
+        <span v-if="active" id="simFrame">第 {{frame.frame}} 帧</span>
+      </div>
       <PiperPanel v-if="frame.piper" ref="arm" :key="frame.instance" :state="frame.piper" v-model:layers="layers" @command="control"/>
       <dl v-show="!frame.piper" class="readings">
         <div><dt>机身高度</dt><dd id="height" v-text="active?frame.position_m[2].toFixed(3)+' m':'—'"></dd></div>
@@ -172,11 +179,11 @@ onBeforeUnmount(()=>{
         <div><dt>时间步长</dt><dd id="dt" v-text="active?(frame.step*1000).toFixed(1)+' ms':'—'"></dd></div>
         <div><dt>状态往返</dt><dd id="rtt" v-text="active?latency.toFixed(0)+' ms':'—'"></dd></div>
       </dl>
-      <div v-show="!frame.piper" class="trace">
+      <div v-show="active&&!frame.piper" class="trace">
         <div>高度变化 · m <span>最近 3 秒</span></div>
         <canvas ref="plot" id="trace" width="520" height="136" aria-label="近三秒机身高度变化"></canvas>
       </div>
-      <JointTable v-if="!frame.piper" physical :angles="active?snapshot.angles:undefined"/>
+      <JointTable v-if="active&&!frame.piper" physical :angles="active?snapshot.angles:undefined"/>
       <div class="run-id" id="runId" v-text="active?'实例  '+frame.instance.slice(0,12)+'   ·   Z 轴向上':'平地实验 · Z 轴向上'"></div>
     </section>
   </div>

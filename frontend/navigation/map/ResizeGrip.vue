@@ -4,7 +4,7 @@ let drag
 function begin(e){
   if(e.button!==0)return
   const handle=e.currentTarget,parent=handle.parentElement
-  const target=handle.classList.contains('corner')?parent:parent.querySelector('.navigationPanel')
+  const target=handle.classList.contains('corner')?parent:parent.querySelector('[data-resize-panel]')||parent.querySelector('.navigationPanel')
   handle.setPointerCapture(e.pointerId)
   drag={parent,x:e.clientX,y:e.clientY,w:target.offsetWidth,h:target.offsetHeight}
 }

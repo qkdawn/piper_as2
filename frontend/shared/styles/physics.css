@@ -5,19 +5,19 @@
 .physicsRecorder #capture::before{content:'';display:block;background:#c4393e;border-radius:50%;height:8px;width:8px}
 .physicsRecorder #capture.on{background:#fff1f1;color:var(--danger);border-color:#f2c0c3}
 .physicsRecorder #capture.on::before{border-radius:1px}
-.experiment{display:grid;grid-template-columns:minmax(0,1fr) var(--side);height:calc(100dvh - var(--bench-top,58px));min-height:490px}
+.experiment{position:relative;--panel-size:min(var(--task-width,clamp(320px,26vw,390px)),48%);display:grid;grid-template-columns:minmax(0,1fr) var(--panel-size);height:calc(100dvh - var(--bench-top,58px));min-height:490px}
 .platform.physics .experiment section{min-width:0;display:flex;flex-direction:column;border-radius:0;box-shadow:none;border:none;overflow:auto;scrollbar-width:thin}
 .platform.physics .experiment .instrument{border-left:1px solid var(--edge)}
 .experiment #twin{flex:1;min-height:0;position:relative}
 .experiment #twin.expanded{position:fixed;bottom:72px}
-.experiment:has(#twin.expanded) .transport{position:fixed;inset:auto 3% 10px;background:white;border:0;border-radius:10px;z-index:16}
+.experiment:has(#twin.expanded) .transport{position:fixed;inset:auto 3% 10px;background:var(--panel);border:0;border-radius:10px;z-index:16}
 .physics #twin:not(.expanded) #robot{height:auto;min-height:212px;flex:1}
 .platform.physics #twin:not(.expanded) .bar{position:absolute;inset:0 0 auto;z-index:2;padding:14px 16px;pointer-events:none}
 .physics #twin:not(.expanded) .indicators{top:56px;left:16px}
 .physics #twin:not(.expanded) .views{padding:8px var(--pad)}
 .experiment #angles{justify-content:center;color:var(--muted);font-size:12px;min-height:34px;display:flex;align-items:center}
 .experiment #mode{font-weight:600;color:#1853a6}
-.experiment .transport{display:flex;align-items:center;gap:7px;border-top:1px solid var(--edge);padding:12px var(--pad);flex-wrap:wrap}
+.experiment .transport{background:var(--panel);display:flex;align-items:center;gap:7px;border-top:1px solid var(--edge);padding:12px var(--pad);flex-wrap:wrap}
 .experiment .transport [data-op=stop]{margin-left:auto;color:var(--danger);background:#fff4f4;border-color:#edbdc0}
 .experiment .transport [data-op=stop]:enabled:hover{color:white;background:var(--danger)}
 .experiment .instrument{border-left:1px solid var(--edge)}
@@ -25,16 +25,16 @@
 .transport button[hidden]{display:none}
 .transport .go{border-color:#215bcc;background:#215bcc;color:white}
 .transport [data-op=stop]{margin-left:auto;color:#ac3535}
-.experiment .instrument{padding:0 17px 13px}
+.experiment .instrument{background:var(--panel);color:var(--ink);padding:0 17px 13px;font-variant-numeric:tabular-nums}
 .instrument .bar{min-height:58px;justify-content:space-between}
 #phase{border-radius:5px;font-size:12px;padding:3px 9px;background:#eff3f7;color:#425570}
 #phase[data-state=running]{background:#def5eb;color:#06654e}
 #phase[data-state=paused]{background:#eaf1ff;color:#184fba}
 #phase[data-state=error],#physicsNote.warn{color:var(--danger)}
 .clockline,.run-id,.trace,#physicsNote,.readings dt{font-size:13px;color:var(--muted)}
-.clockline{display:flex;align-items:baseline;justify-content:space-between;gap:8px;border-top:1px solid #e9edf4;padding:12px 0}
-.clockline b{font-size:24px;font-weight:620;color:var(--ink)}
-.readings{margin:0;display:grid;grid-template-columns:1fr 1fr;row-gap:14px;padding:14px 0;border-block:1px solid #e9edf4}
+.clockline{display:flex;align-items:baseline;justify-content:space-between;gap:8px;border-top:1px solid var(--edge);padding:12px 0}
+.clockline b{margin-left:8px;font-size:21px;font-weight:620;color:var(--ink)}
+.readings{margin:0;display:grid;grid-template-columns:1fr 1fr;row-gap:14px;padding:14px 0;border-block:1px solid var(--edge)}
 .readings dd{margin:3px 0 0;font-size:18px;font-weight:550}
 .trace{padding:14px 0 10px}
 .trace canvas{display:block;width:100%;height:72px}
@@ -43,7 +43,7 @@
 .instrument .run-id{font-size:12px;padding-top:12px;margin-top:auto}
 
 #physicsNote:empty{display:none}
-#physicsNote.warn{position:fixed;bottom:82px;left:50%;transform:translateX(-50%);z-index:3;background:white;border:1px solid #f3c6cb;box-shadow:0 3px 16px #32190a14;border-radius:7px;padding:10px 15px}
+#physicsNote.warn{position:fixed;bottom:82px;left:50%;transform:translateX(-50%);z-index:3;background:var(--panel);border:1px solid #f3c6cb;box-shadow:0 3px 16px #32190a14;border-radius:7px;padding:10px 15px}
 .instrument .bar{padding:0}
 .instrument h2{font-size:16px;margin:0}
 .instrument .trace,.instrument .readings,.instrument .clockline{flex-shrink:0}

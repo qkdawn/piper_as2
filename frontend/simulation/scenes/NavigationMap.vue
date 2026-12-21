@@ -72,7 +72,7 @@ function choose(id,name){
 </script>
 
 <template>
-  <MapChoice value="@scene" :options="options" :summary="summary" :state="initializing?null:state"
+  <MapChoice inline value="@scene" :options="options" :summary="summary" :state="initializing?null:state"
              :title="[title,current&&details(current)].filter(Boolean).join(' · ')" @focus="loadScene" @choose="choose">
     <span v-if="state==='已定位'&&registration" :title="matchDetails"> · {{registration.score==null?'匹配重试中':'匹配 '+points(registration.score)+' 分'}}</span>
   </MapChoice>

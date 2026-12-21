@@ -44,20 +44,21 @@ const routeTask=()=>route?.hash==='#capture'?'capture':
 const dashboard=standalone?'http://127.0.0.1:8765':''
 const records=dashboard+'/sensors/?replay=latest&env=sim#'
 const recorder=useTemplateRef('recorder')
+const utilities=ref()
+const layerMenu=ref()
 const fullRecording=ref(false)
 const mapCanvas=useTemplateRef('mapCanvas')
 const sceneHost=useTemplateRef('sceneHost')
 const feedbackButton=useTemplateRef('feedbackButton')
 const selectedStation=ref(-1),markers=ref([])
 const options=shallowReactive({laserHit,markers:points=>{markers.value=points},showLocations:false,showGlobal:false,showPlan:true,showPrediction:true,showCandidates:false,showStop:false,showLocal:false,showTrail:true,showLaser:true,showTerrain:false,
-  showModel:false,showHistory:true,showRobot:true,followMap:false})
+  showModel:false,navCloud:false,captureCloud:true,showHistory:true,showRobot:true,followMap:false})
 function panels(ui,signal){
   document.addEventListener('pointerdown',e=>{
     if(!e.target.closest('#feedback,#showFeedback'))ui.feedback=false
-    if(!e.target.closest('#layerMenu,#layers'))ui.layers=false
   },{signal})
   document.addEventListener('keydown',e=>{
-    if(e.key==='Escape')ui.feedback=ui.layers=false
+    if(e.key==='Escape')ui.feedback=false
   },{signal})
 }
 const phases={unmapped:'无图待命',manual:'遥操作',offline:'待启动',boot:'启动中',mapping:'建图中',localizing:'定位中',ready:'待命',planning:'规划中',
@@ -74,7 +75,7 @@ const {edit,targets:editTargets,total,places,reset:resetDraft,select,restoreTask
   useSimulationDraft(sceneTargets(arena),draft?.edit)
 const ui=shallowReactive({task:routeTask(),scene:arena,sceneNotice:'',sceneError:false,options,
   tool:'pick',cursor:'map · m',lens:draft?.lens??'follow',
-  space:true,world:null,modelHint:'',feedback:false,layers:false})
+  space:true,world:null,modelHint:'',feedback:false})
 const navigation=computed(()=>ui.task==='nav')
 const visibleViews=ref(['map','scene'])
 const simViews=computed(()=>{
@@ -84,6 +85,10 @@ const simViews=computed(()=>{
 const floating=computed(()=>ui.task!=='operate')
 const captureSection=ref('实时建图')
 const capture=computed(()=>ui.task==='capture')
+const cloudView=computed({
+  get:()=>capture.value?options.captureCloud:options.navCloud,
+  set:value=>{options[capture.value?'captureCloud':'navCloud']=value}
+})
 const xy=p=>'X '+n(p[0])+'　Y '+n(p[1])+' m'
 let lastMap=draft?.mapVersion
 let watchToken=null,polling=false,generation=0
@@ -222,9 +227,11 @@ function switchMode(task){
   if(ui.task===task)return
   if(surveyInFlight.value)pauseSurvey()
   else access.stop()
+  utilities.value?.hidePopover()
+  layerMenu.value?.hidePopover()
   ui.task=task
   ui.tool='pick'
-  ui.feedback=ui.layers=false
+  ui.feedback=false
   controls.resetSpeeds()
 }
 function stop(lock){
@@ -776,12 +783,10 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
 <template>
   <div class="simDesk" :data-task="ui.task" :data-scene="ui.scene.id">
     <SwitchPrompt ref="switchPrompt"/>
-    <NavigationMap v-if="navigation&&!standalone" :initializing="awaitingFrame" :scene="ui.scene" :version="binding?.version" :state="locationStatus" :registration="live.registration"
-                   :map-name="live.mapName" :resolution="live.map?.res" @pick="pickResource"/>
     <Teleport defer to="#simActions">
     <div class="simActions">
       <div id="operateSession"></div>
-      <span id="simPermission" :hidden="navigation&&playback.replaying&&!standalone" role="status" :data-granted="control.granted">{{permission}}</span>
+      <span id="simPermission" :hidden="(!live.active&&!session.failed&&!control.waiting&&!playback.replaying)||(navigation&&playback.replaying&&!standalone)" role="status" :data-granted="control.granted">{{permission}}</span>
       <button v-if="!live.active&&!playback.replaying&&!session.restarting" :class="{primary:!capture}" id="launch"
               :disabled="lock||ui.scene.missing||session.failed||!!session.pending" @click="act(()=>send('launch'))">启动仿真</button>
       <Teleport defer to="#surveyAccess" :disabled="!capture">
@@ -795,7 +800,7 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
       </template>
       </Teleport>
       <button v-if="!capture&&autoSurvey&&live.surveyPaused" id="resumeSurvey" :disabled="lock" @click="act(()=>send('resume'))">继续扫描</button>
-      <button id="simStop" :disabled="!!control.saving||!!live.surveyPaused||!online&&!session.pending&&!autoSurvey" @click="stop(false)"
+      <button id="simStop" :hidden="!online&&!session.pending&&!autoSurvey&&!live.active" :disabled="!!control.saving||!!live.surveyPaused||!online&&!session.pending&&!autoSurvey" @click="stop(false)"
               :title="autoSurvey?'暂停自动扫描，保留当前进度':'空格停止移动，Esc 停止并锁定控制'">
         <i></i>{{autoSurvey?'暂停扫描':'停止'}}
       </button>
@@ -806,7 +811,7 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
       <Teleport defer to="#simSceneChoice" :disabled="standalone">
         <SceneChoice :items="scenes.items" :active="ui.scene.id" @pick="pickScene"/>
       </Teleport>
-      <Teleport defer :to="navigation?'#taskArchive':'#operateRecord'" :disabled="standalone&&!floating">
+      <Teleport defer to="#operateRecord">
       <div class="recordTools" :hidden="capture">
         <SimulationRecorder ref="recorder" v-model:full="fullRecording" :mode="manual&&(live.phase!=='mapping'||surveying)?'manual':'auto'" :frame="live"
                           :capture="capture" :available="recordable" @sample="remember"/>
@@ -822,23 +827,37 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
       </div>
       </Teleport>
     </div>
-    <div class="board" :class="{navigationBoard:navigation}">
+    <div class="board navigationBoard">
       <article class="stage">
         <div class="sim-view-bar">
-          <div id="simViewMenu"></div>
-          <button id="layers" :aria-expanded="ui.layers" @click="ui.layers=!ui.layers">图层</button>
-          <span id="source" :data-live="!!live.active&&!session.failed&&!playback.replaying" v-text="overview?'地形预览':source"></span>
+          <NavigationMap v-if="navigation&&!standalone" :initializing="awaitingFrame" :scene="ui.scene" :version="binding?.version" :state="locationStatus" :registration="live.registration"
+                   :map-name="live.mapName" :resolution="live.map?.res" @pick="pickResource"/>
+          <span v-else id="source" :data-live="!!live.active&&!session.failed&&!playback.replaying"
+                v-text="overview?'地形预览':!live.active&&!playback.replaying&&!session.failed?'场景预览':source"></span>
           <small v-if="current.simBase&&!current.localization">{{current.simBase}}</small>
           <small v-if="current.localization" :title="current.simBase">{{current.localization}}</small>
-          <small id="coords" v-if="current.pose">{{xy(current.pose)}} · 航向 {{deg(current.pose[2])}}°</small>
+          <div class="sim-toolset">
+            <button v-if="recorder?.active&&!capture" class="stopRecord" @click="finishCapture">结束录制</button>
+            <button id="layers" popovertarget="layerMenu">
+              <svg viewBox="0 0 24 24"><path d="m3 7 9-4 9 4-9 4zM3 12l9 4 9-4M3 17l9 4 9-4"/></svg>图层
+            </button>
+            <div id="simViewMenu"></div>
+            <button class="simMore" popovertarget="simUtilities" aria-label="仿真工具" title="仿真工具">
+              <svg viewBox="0 0 24 24"><path stroke-width="3.5" d="M5 12h.01M12 12h.01M19 12h.01"/></svg><span>工具</span>
+            </button>
+          </div>
+          <div id="simUtilities" popover="auto" ref="utilities" aria-label="仿真工具">
+            <div id="operateRecord"></div>
+            <div id="navExtras"></div>
+          </div>
         </div>
-        <div id="layerMenu" class="mapLayerMenu" :hidden="!ui.layers">
+        <div id="layerMenu" ref="layerMenu" class="mapLayerMenu" popover="auto" aria-label="图层">
           <label v-if="mine&&current.map&&ui.heights&&!live.active&&!playback.replaying">
             <input type="checkbox" id="showTerrain" v-model="options.showTerrain">预览完整地形
           </label>
           <label><input type="checkbox" id="showLaser" v-model="options.showLaser">激光回波</label>
-          <label v-if="capture"><input type="checkbox" id="showHistory" v-model="options.showHistory" :disabled="!live.active&&!playback.replaying">累计激光回波</label>
-          <label v-if="capture&&(!mine||live.active||playback.replaying)"><input type="checkbox" id="showModel" v-model="options.showModel" :disabled="!current.scan?.length">叠加场景模型</label>
+          <label v-if="capture&&cloudView"><input type="checkbox" id="showHistory" v-model="options.showHistory" :disabled="!live.active&&!playback.replaying">累计激光回波</label>
+          <label v-if="floating&&cloudView&&(!mine||live.active||playback.replaying)"><input type="checkbox" id="showModel" v-model="options.showModel" :disabled="!current.scan?.length">叠加场景模型</label>
           <label v-if="navigation"><input type="checkbox" id="showPlan" v-model="options.showPlan">计划路径</label>
           <label><input type="checkbox" id="showTrail" v-model="options.showTrail">实际轨迹</label>
           <label v-if="floating"><input type="checkbox" id="showRobot" v-model="options.showRobot" :disabled="ui.lens==='first'">机器人位置</label>
@@ -848,7 +867,7 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
           </template>
         </div>
         <div class="sim-surfaces">
-          <ViewDeck ref="navDeck" :storage-key="'sim-'+ui.task" :views="simViews" default-layout="pip" toolbar="#simViewMenu"
+          <ViewDeck ref="navDeck" :storage-key="'sim-'+ui.task" :views="simViews" :default-layout="capture?'vertical':navigation?'horizontal':'pip'" toolbar="#simViewMenu"
                     @visibility-change="visibleViews=$event">
             <template #map>
               <div class="sim-grid">
@@ -869,6 +888,10 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
             </template>
             <template #scene>
               <div id="view" ref="sceneHost">
+                <div v-if="floating&&(current.cloud||current.previewXYZ||capture&&current.scan?.length)" class="sceneSwitch" role="group" aria-label="三维显示">
+                  <button :aria-pressed="!cloudView" @click="cloudView=false">场景</button>
+                  <button :aria-pressed="cloudView" @click="cloudView=true">点云</button>
+                </div>
                 <span id="modelHint" v-if="!ui.world&&ui.modelHint" role="alert">{{ui.modelHint}}</span>
                 <LoadingHint v-else-if="!ui.world"><span id="modelHint" role="status">加载 AS2 模型…</span></LoadingHint>
                 <span id="mapHint" v-else-if="!current.truth">{{session.failed?'仿真反馈不可用':live.active?'等待激光扫描…':'启动仿真后显示激光扫描'}}</span>
@@ -884,7 +907,7 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
                 <option value="top">俯视</option><option value="first">第一人称</option>
               </select>
               <button id="resetView" aria-label="重置视角" title="重置视角" :disabled="!ui.world" @click="ui.lens='follow';ui.world.reset()">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v6h6M3 10a9 9 0 1 1 2 8"/></svg>
               </button>
             </template>
           </ViewDeck>
@@ -919,7 +942,7 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
           </template>
         </div>
       </article>
-      <aside v-show="!navigation">
+      <aside v-show="!navigation" :data-resize-panel="!navigation?true:null" class="simSide" :class="{idle:!live.active&&!session.failed}">
         <SceneCapture v-model:section="captureSection" :visible="capture" :frame="live" :scene-name="ui.scene.name" :preset-survey="ui.scene.presetSurvey!==false" :records="records"
                       :review="playback.replaying" :recorder="recorder" :recordable="recordable" :archive="archive"
                       :blocked="!!(lock||session.failed||session.restarting||session.pending||ui.scene.missing)"
@@ -952,7 +975,7 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
               <MotionPad :sim="controls"/>
               <button v-if="!capture&&(surveying||control.saving)" class="returnCapture" @click="openCapture">返回采集建图</button>
               <div v-if="!capture&&!surveying&&!control.saving" class="action poseActions">
-                <button id="stand" @click="controls.posture(false)" :disabled="!movable||controls.active.value">站立</button>
+                <button id="stand" @click="controls.posture(false)" :disabled="!movable||controls.active.value">站起</button>
                 <button id="down" @click="controls.posture(true)" :disabled="!movable||controls.active.value">趴下</button>
               </div>
             </div>
@@ -961,9 +984,8 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
             <Teleport defer :to="navigation?'#navNotice':capture?'#surveyNotice':'#operateNotice'">
               <p id="message" :hidden="!phaseMessage" :data-error="!!session.notice||['error','blocked'].includes(live.phase)" v-text="phaseMessage" role="status"></p>
             </Teleport>
-            <div id="operateRecord"></div>
-            <Teleport defer to="#navExtras" :disabled="!navigation">
-            <div class="extras">
+            <Teleport defer to="#navExtras">
+            <div class="extras" @click="utilities?.hidePopover()">
               <SimulationTabs v-if="!capture&&(!executing||!navigation)" :dashboard="dashboard"/>
               <a v-if="!executing||!navigation" class="sample-link" title="点云示例" aria-label="点云示例" :href="dashboard+'/pointcloud'" @click="suspend">点云示例</a>
               <button id="replay" :hidden="live.active||playback.replaying" :disabled="lock||live.active||playback.replaying||!!playback.loading||!live.replay_available"
@@ -975,7 +997,7 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
         </article>
         <div id="surveyFooter" v-show="capture"></div>
       </aside>
-      <ResizeGrip v-if="navigation"/>
+      <ResizeGrip/>
       <NavigationPanel v-show="navigation" v-model:selected="selectedStation" :unavailable="!binding" :binding="binding" :points="places" :patrol="patrol"
                        :teaching="live.scanPlanner?.taught?taught?.name:null" :locked="!!goalLocked" :executing="executing" :manual="manual" :review="playback.replaying"
                        v-model:loops="edit.loops" :route="edit.route"
@@ -1113,8 +1135,7 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
               <a :href="records+'patrol/results/'+result.record.id">查看轨迹</a>
             </template>
           </div>
-          <div id="taskArchive"></div>
-          <div id="navExtras"></div>
+
         </template>
         <template #advanced>
           <div v-if="navigation" class="advancedLayers">
@@ -1131,6 +1152,7 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
     </div>
     <div class="simStrip">
     <div id="navLegend"></div>
+    <small id="coords" v-if="!capture&&current.pose">{{xy(current.pose)}} · 航向 {{deg(current.pose[2])}}°</small>
     <div v-if="capture" id="survey" aria-label="仿真感知预览">
       <span v-for="[label,value] in survey" :key="label">{{label}} <b>{{value}}</b></span>
     </div>
@@ -1159,17 +1181,53 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
 
 <style scoped>
 .simDesk[data-task="capture"] :deep(.motionModes){display:none}
-.sim-view-bar{display:flex;align-items:center;gap:8px;padding:6px 10px;min-width:0;border-bottom:1px solid var(--edge)}
+.sim-view-bar{display:flex;align-items:center;gap:10px;padding:8px 14px;min-width:0;border-bottom:1px solid var(--edge);background:var(--panel)}
+.sim-view-bar :deep(.navMapSelect){flex:0 1 auto;min-width:0;padding:0;border:none}
+.sim-view-bar :deep(.navMapSelect select){width:clamp(148px,20vw,290px);max-width:100%;font-weight:500}
+.sim-view-bar :deep(.navLocator){min-width:0;overflow:hidden}
+.sim-toolset{margin-left:auto;display:flex;align-items:center;gap:7px}
+.sim-toolset>button{height:32px;background:var(--panel);border-color:var(--edge);color:var(--ink)}
+.sim-toolset .stopRecord{color:var(--danger)}
+.sim-toolset .simMore{anchor-name:--sim-utilities}
+.sim-toolset #layers{anchor-name:--sim-layers}
+.sim-view-bar:has(+ #layerMenu:popover-open) #layers{background:var(--tint);color:var(--accent)}
+.sceneSwitch{position:absolute;bottom:12px;left:12px;z-index:1;display:flex;gap:2px;padding:3px;background:var(--view-tool);border:1px solid var(--view-edge);border-radius:9px}
+.sceneSwitch button{min-height:28px;padding:0 11px;border:0;background:none;color:var(--view-muted)}
+.sceneSwitch button[aria-pressed=true]{color:var(--view-blue);background:var(--view-selected);font-weight:600}
+@container (max-width:530px){.simMore span{display:none}.sim-toolset .simMore{width:32px;padding:0}}
+.sim-toolset button:hover:enabled,.sim-toolset:has(+ :popover-open) .simMore{color:var(--accent);background:var(--tint)}
+#simUtilities{
+  position:fixed;position-anchor:--sim-utilities;inset:auto;top:anchor(bottom);right:anchor(right);position-try-fallbacks:flip-block;
+  margin:6px 0 0;width:min(330px,94vw);padding:10px;background:var(--panel);color:var(--ink);
+  border:1px solid var(--edge);border-radius:12px;box-shadow:0 8px 28px #071b3626
+}
+.simStrip #coords{color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
+.simStrip:has(>#metrics:not([hidden])) #coords{display:none}
+@container lab (max-width:980px){
+  .sim-view-bar small,.simStrip #coords{display:none}
+  .sim-view-bar{padding:7px 9px;gap:6px;flex-wrap:wrap}
+}
+@container lab (max-width:810px){
+  .sim-view-bar :deep(.navMapSelect select){width:144px}
+  .simDesk[data-task=nav] .sim-toolset{gap:4px}
+}
 .sim-view-bar :is(small,#source){white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.sim-view-bar #coords{margin-left:auto}
 .sim-surfaces{position:relative;display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr);min-height:0;min-width:0;flex:1}
 .sim-surfaces :is(.sim-grid,#view){position:absolute;inset:0;overflow:hidden;height:100%;background:var(--view-bg)}
 .sim-surfaces #lens{background:var(--view-tool);color:var(--view-ink);border:1px solid var(--view-edge);border-radius:6px;width:86px;height:32px}
 .sim-surfaces #followMap{width:auto;padding-inline:7px;font-size:13px}
 .sim-surfaces #resetView svg{stroke:currentColor;stroke-width:2;fill:none;width:16px;height:16px}
 .sim-surfaces #simSticks{z-index:6}
-.sim-surfaces #terrainReadout{color:#cfdef3;background:#0f223bcc}
-.stage #layerMenu{top:48px;z-index:8;max-height:calc(100% - 52px);overflow:auto}
+.stage #layerMenu{
+  position:fixed;position-anchor:--sim-layers;inset:auto;top:anchor(bottom);right:anchor(right);
+  position-try-fallbacks:flip-inline,flip-block;margin:6px 0 0;max-height:60dvh;overflow:auto;
+  padding:8px;gap:2px;background:var(--panel);color:var(--ink);border:1px solid var(--edge);border-radius:10px;
+  box-shadow:0 8px 28px #071b3626
+}
+.stage #layerMenu:not(:popover-open){display:none}
+.stage #layerMenu label{padding:7px 10px;border-radius:6px}
+.stage #layerMenu label:hover{background:var(--tint)}
+.sim-surfaces #terrainReadout{color:var(--view-ink);background:var(--view-tool)}
 @media(max-width:700px){.sim-surfaces{flex:none;height:clamp(306px,55dvh,500px)}}
 </style>
 
