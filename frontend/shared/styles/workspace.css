@@ -1,16 +1,15 @@
 /* Common shell for both local services. */
 .platform [hidden]{display:none!important}
-.platform .rail{background:var(--rail-bg);color:var(--rail-ink);border-right:1px solid var(--edge);display:flex;flex-direction:column;align-items:stretch;gap:0;padding:0 10px;scrollbar-width:none;position:sticky;top:0;height:100dvh}
+.platform .rail{background:var(--rail-bg);color:var(--rail-ink);border-right:1px solid var(--edge);display:flex;flex-direction:column;align-items:stretch;gap:0;padding:0 16px;scrollbar-width:none;position:sticky;top:0;height:100dvh}
 .rail :is(a,nav){flex-shrink:0}
-.platform .rail .platform-logo{display:flex;height:58px;gap:9px;padding:0 0 0 9px;font-size:15px;border-bottom:1px solid var(--edge)}
+.platform .rail .platform-logo{display:flex;height:58px;gap:10px;padding-left:12px;font-size:17px;border-bottom:1px solid var(--edge)}
 .platform .rail nav{display:block;min-height:0;flex:1;overflow:auto;scrollbar-width:thin;padding:14px 0}
 .platform .rail nav span{display:block;font-size:12px;padding:20px 12px 6px}
-.platform .rail .platform-logo svg{width:25px;height:25px}
 .platform .rail nav svg{display:block}
-.platform .rail nav a,.platform .rail .preferences{height:42px;padding:0 12px;margin:3px 0;font-size:14px;border-radius:8px;justify-content:flex-start}
+.platform .rail nav a,.platform .rail .preferences{height:42px;padding:0 16px;gap:14px;margin:3px 0;font-size:15px;border-radius:8px;justify-content:flex-start}
 .platform .rail .preferences{margin:12px 0;position:relative}
 .platform .rail .preferences:before{content:"";position:absolute;inset:-6px 6px auto;border-top:1px solid var(--edge)}
-body.platform.rail-folded{--rail:60px}
+body.platform.rail-folded{--rail:64px}
 .platform.rail-folded .rail{padding:0 8px}
 .platform.rail-folded .rail :is(.platform-logo,nav a,.preferences){padding:0;font-size:0;gap:0;justify-content:center}
 .platform.rail-folded .rail nav span{font-size:0;margin:14px 7px;border-top:1px solid #ffffff20;padding:0}

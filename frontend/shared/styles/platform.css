@@ -1,6 +1,6 @@
 /* Shared frame. Page-specific layout belongs to the mounted page. */
 body.platform{
-  --rail:160px;--rail-bg:#162e52;--rail-ink:#ccdaee;--rail-selected:#2463d6;
+  --rail:clamp(192px,15vw,240px);--rail-bg:#162e52;--rail-ink:#ccdaee;--rail-selected:#2463d6;
   --control-radius:8px;--panel:#fff;--field:#f5f7fa;--accent:#205bc7;
   --edge:#dfe5ef;--surface:#f5f7fb;--ink:#18263b;--muted:#53657e;--brand:#205ed1;--tint:#eaf2ff;
   --pad:clamp(14px,1.55vw,24px);--side:clamp(285px,24vw,360px);
@@ -13,7 +13,7 @@ body.platform{
 .platform a{text-decoration:none}
 .rail{overflow:auto;--edge:#ffffff20;--ink:#fff;--accent:#94c5ff}
 .rail a{color:inherit;display:flex;align-items:center;gap:12px;white-space:nowrap}
-.rail svg{height:19px;width:19px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round;flex:none}
+.rail svg{height:20px;width:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round;flex:none}
 .rail .platform-logo{font-weight:650;letter-spacing:-.45px;color:var(--ink)}
 .platform-logo svg{width:28px;height:28px;stroke-width:3;color:var(--accent)}
 .rail :is(nav a,.preferences,.platform-logo):not([aria-current]):hover{color:var(--ink);background:color-mix(in srgb,var(--ink) 8%,transparent)}
