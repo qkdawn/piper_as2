@@ -29,10 +29,10 @@ def cloud_status():
     return dict(configured=True, region=account["region"], email=user[0]+"***@"+domain)
 
 
-def local_device():
+def local_device(path=None):
     # Re-read at connection time. Never populate browser fields with the key.
     try:
-        values = dotenv_values(ENV_FILE, encoding="utf-8-sig", interpolate=False)
+        values = dotenv_values(path or ENV_FILE, encoding="utf-8-sig", interpolate=False)
         ip = IPv4Address(values.get("UNITREE_ROBOT_IP") or "")
     except (OSError, ValueError):
         return "", ""

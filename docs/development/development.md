@@ -45,7 +45,18 @@
 
 ### 只读检查 Orin
 
-通过局域网或热点连接 AS2 后，若机身 IP 与项目 `.env` 的无线目标一致，工作台会在后台建立独立的无线 SSH 会话并读取一次状态。SSH 失败不影响机身连接。也可直接从左侧 **机载管理**（`/orin`）进入，页面自动读取状态，显示采样时间和主机名。机身连接和机载管理页复用该标签页的 SSH 会话，两者都退出时释放。点击「刷新」更新快照。历史、日志和差异也走无线 SSH，页面不轮询。机身连接走浏览器 WebRTC，可独立展开原有的机载诊断、地图和日志。无线 SSH 目标取自项目 `.env`，不跟随浏览器所选设备。
+通过局域网或热点连接 AS2 后，工作台按本次握手使用的设备密钥匹配唯一配对，使用本次连接的实际 IP 建立无线 SSH，并在后台读取状态。切到左侧 **机载管理**（`/orin`）时复用该会话，显示设备名、IP 和快照时间。切换或断开机身会清除本标签页的旧会话和快照，不影响独立终端。没有机身连接时单独打开机载管理，使用默认设备。点击「刷新」更新状态，无后台轮询。
+
+### 多台 AS2 的配对
+
+默认设备继续使用项目 `.env`、`~/.config/as2/` 和已有 SSH 主机校验。新增设备以 `lab2` 为例，每台只需单独配对一次。
+
+1. 在本机 `~/.config/as2/devices/lab2/device.env` 配置该设备的 `UNITREE_ROBOT_IP` 和 `UNITREE_AES_KEY`。文件仅限本人读取，不提交到 Git。
+2. 通过可信渠道核对该机载电脑的 SSH 主机公钥，并在 `as2-edu` 使用的 known_hosts 中将该公钥绑定到别名 `as2-lab2`。复用原 SSH 登录身份，保留默认设备的主机记录。
+3. 直连这台设备的网线后运行 `.\.venv-webrtc\Scripts\python.exe script/deployment/deploy-as2.py install-deployer --device lab2`。该设备的 `ssh.key` 和 `deploy.key` 单独保存在它的目录里。
+4. 在工作台输入这台 AS2 的地址及对应密钥。即使两台设备的热点地址相同，也会分别校验配对、SSH 主机身份和代理目标。无匹配、重复密钥或云端连接时不自动切到默认设备。
+
+### Codex 只读查询
 
 Codex 在仓库根目录使用同一套查询。默认有线，`--wireless` 使用已配对的本地无线通道。无需切换已有终端或工作台连接。
 
@@ -111,9 +122,9 @@ $py = ".\.venv-webrtc\Scripts\python.exe"
 
 首次通过有线 SSH 执行 `& $py script/deployment/deploy-as2.py install-ssh`，安装独立的 `as2-ssh.service`。传输配对密钥在电脑的 `~/.config/as2/ssh.key` 和 Orin 的 `~/as2_platform/config/ssh.key`，与 SSH 登录私钥分离。服务仅连接 Orin 的 `127.0.0.1:22`。OpenSSH 仍核对 `as2-edu` 的主机密钥，使用原有用户身份和 sudo 权限。
 
-工作台和无线 SSH 可以任意顺序连接。工作台使用浏览器原生 WebRTC。首个 `ssh as2-wifi`、`scp` 或 `sftp` 客户端启动独立的 SDK 连接，其他终端通过本机回环端口 8771 共享它。每个终端独立登录。最后一个终端退出后，临时进程自动释放 SDK 连接。刷新或关闭工作台不会关闭 SSH，退出 SSH 也不会关闭工作台。
+工作台和无线 SSH 可以任意顺序连接。工作台使用浏览器原生 WebRTC。首个 `ssh as2-wifi`、`scp` 或 `sftp` 客户端启动独立的 SDK 连接，同一设备的其他终端可共享它。默认设备使用回环端口 8771，其他目标按设备分开并核对身份。每个终端独立登录。最后一个终端退出后，临时进程自动释放 SDK 连接。刷新或关闭工作台不会关闭 SSH，退出 SSH 也不会关闭工作台。
 
-SSH 侧读取项目 `.env` 的 `UNITREE_ROBOT_IP` 和 `UNITREE_AES_KEY`，不跟随工作台的设备选择。操作前确认两端指向同一台机器人。多个 WebRTC 客户端不会自动协调指令，运动控制仍由工作台管理。
+独立命令行的默认 SSH 别名和发布脚本读取项目 `.env` 的 `UNITREE_ROBOT_IP` 和 `UNITREE_AES_KEY`，不跟随工作台的设备选择。操作前确认两端指向同一台机器人。多个 WebRTC 客户端不会自动协调指令，运动控制仍由工作台管理。
 
 交互登录用 `.\script\communication\as2-ssh.ps1 -Wireless`，单条命令可追加 `-Command 'hostname'`。需要 SSH、SCP 或 SFTP 别名时，在本机 SSH 配置中为 `as2-wifi` 复用 `as2-edu` 的 HostName、User、IdentityFile 和 UserKnownHostsFile，去掉 BindAddress，保留严格主机校验，添加以下配置并按实际仓库路径调整。
 

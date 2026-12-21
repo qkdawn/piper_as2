@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from time import monotonic, time
 
+from runtime.config.as2_target import key_id
 from runtime.config.as2_config import key_for_ip, local_device
 from communication.webrtc.lan import InputError, local_address, prefer_address, robot_address
 from communication.webrtc.browser_driver import BrowserConnection
@@ -58,7 +59,7 @@ def answer(data):
         raise InputError("已有其他客户端连接 AS2，请断开后重试") from None
     if not isinstance(reply, dict) or not str(reply.get("sdp")).startswith("v=0"):
         raise InputError("设备未接受 WebRTC 会话")
-    return dict(ip=ip, mode=request.mode, answer=dict(type="answer", sdp=prefer_address(reply["sdp"], ip)))
+    return dict(ip=ip, mode=request.mode, ssh_key_id=key_id(key), answer=dict(type="answer", sdp=prefer_address(reply["sdp"], ip)))
 
 
 class NetworkInfo(BaseModel):
@@ -151,10 +152,11 @@ def require_owner(session, owner):
         raise InputError("连接已取消")
 
 
-def attach(session, owner, offer):
+def attach(session, owner, offer, ssh_key_id=None):
     with session.lock:
         require_owner(session, owner)
         conn = BrowserConnection(offer["ip"], offer.get("mode", "STA-L"), offer.get("serial"))
+        conn.ssh_key_id = ssh_key_id
         session.attach(conn)
         return conn
 
@@ -189,6 +191,7 @@ async def serve(ws: WebSocket, server, session):
             offer = await asyncio.to_thread(answer, data)
         del data
         require_owner(session, owner)
+        ssh_key_id = offer.pop("ssh_key_id", None)
         await ws.send_json(offer)
         for _ in range(3):
             try:
@@ -205,7 +208,7 @@ async def serve(ws: WebSocket, server, session):
             await ws.send_json(dict(response=WebRTCDataChannelValidaton.encrypt_key(message.challenge)))
         else:
             raise InputError("设备验证失败")
-        conn = await asyncio.to_thread(attach, session, owner, offer)
+        conn = await asyncio.to_thread(attach, session, owner, offer, ssh_key_id)
         await ws.send_json(dict(connected=True, ip=conn.ip, link_mode=conn.link_mode, serial=conn.serial_number))
         await relay(ws, conn, getattr(server, "sensor_port", None))
     finally:

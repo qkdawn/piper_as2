@@ -14,9 +14,10 @@ PORT = 8771
 
 
 class Relay:
-    def __init__(self, conn):
+    def __init__(self, conn, target=None):
+        self.target = target
         self.conn = conn
-        self.cipher = wire.load_key(Path.home() / ".config/as2/ssh.key")
+        self.cipher = wire.load_key(target.folder/"ssh.key" if target else Path.home()/".config/as2/ssh.key")
         self.users = 0
         self.reconnect = asyncio.Lock()
         self.pending = {}
@@ -47,7 +48,7 @@ class Relay:
                 await asyncio.to_thread(connect_local, self.conn, self.conn.ip)
 
     async def stream(self, ws):
-        await ws.send_text("ready")
+        await ws.send_text("ready " + self.target.identity if self.target else "ready")
         while True:
             message = await ws.receive()
             text = message.get("text")

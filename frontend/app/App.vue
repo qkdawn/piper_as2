@@ -48,8 +48,10 @@ const orin = useOrin()
 // Either the paired device or the management view can own this tab's SSH session.
 watch([()=>device.connected, ()=>page.value==='orin'], ([connected, managing], [wasConnected])=>{
   if(standalone)return
+  if(connected!==wasConnected && wasConnected!==undefined)orin.reset()
   if(!connected && !managing)orin.close()
-  else if(managing || (connected && !wasConnected && device.form.mode!=='STA-T'))orin.query()
+  else if(managing && !connected && wasConnected)return
+  else if(managing || (!wasConnected && device.form.mode!=='STA-T'))orin.query()
 }, {immediate:true})
 const retryPage = ref('')
 watch(()=>route.fullPath,()=>{retryPage.value=''})

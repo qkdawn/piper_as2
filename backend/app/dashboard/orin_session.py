@@ -8,7 +8,8 @@ from script.deployment import ssh
 
 
 class OrinSession:
-    def __init__(self):
+    def __init__(self, target):
+        self.target = target
         self.process = None
 
     def close(self):
@@ -21,7 +22,7 @@ class OrinSession:
         if self.process is None or self.process.poll() is not None:
             self.close()
             self.process = launch(
-                [ssh.SSH[0], "-C", *ssh.tunnel_options(), *ssh.SSH[1:], "bash -se"],
+                [ssh.SSH[0], "-C", *ssh.tunnel_options(self.target), *ssh.SSH[1:], "bash -se"],
                 stderr=subprocess.STDOUT)
         p = self.process
         marker = uuid.uuid4().hex

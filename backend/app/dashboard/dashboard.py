@@ -75,21 +75,27 @@ def orin_status(request: Request):
 
 @api.websocket("/api/orin")
 async def orin_stream(ws: WebSocket):
-    from runtime.config.as2_config import local_device
+    from runtime.config.as2_target import current
     from script.deployment.orin import query
     from app.dashboard.orin_session import OrinSession
 
     await ws.accept()
-    session = OrinSession()
+    session = None
+    owner = ws.app.state.server.session
     try:
         while True:
             raw = await ws.receive_text()
             if len(raw) > 256:
                 await ws.close(code=1009)
                 return
-            peer = ws.app.state.server.session.conn
-            if peer and peer.is_connected and (peer.link_mode == "STA-T" or peer.ip != local_device()[0]):
-                await ws.send_json({"error": "当前 AS2 与无线 SSH 配置不匹配，未连接 Orin"})
+            try:
+                if session is None:
+                    peer = owner.conn
+                    session = OrinSession(current(peer))
+                elif owner.conn is not peer or current(peer) != session.target:
+                    raise ValueError("AS2 连接已切换，请重新查询")
+            except ValueError as exc:
+                await ws.send_json({"error": str(exc)})
                 await ws.close()
                 return
             try:
@@ -99,12 +105,18 @@ async def orin_stream(ws: WebSocket):
             except ValueError:
                 await ws.close(code=1008)
                 return
+            if owner.conn is not peer or (peer and not peer.is_connected):
+                await ws.close(code=1000)
+                return
+            result["target"] = session.target.ip
+            result["profile"] = session.target.name
             await ws.send_json(result)
     except WebSocketDisconnect:
         pass
     finally:
-        with anyio.CancelScope(shield=True):
-            await anyio.to_thread.run_sync(session.close)
+        if session:
+            with anyio.CancelScope(shield=True):
+                await anyio.to_thread.run_sync(session.close)
 
 
 @api.get("/health/live")

@@ -20,10 +20,16 @@ export const useOrin = defineStore('orin', () => {
     current?.close()
   }
 
-  function fail(message){
+  function reset(){
     close()
     snapshot.value = {}
     report.value = history.value = null
+    error.value = ''
+    selected.value = view.value = ''
+  }
+
+  function fail(message){
+    reset()
     error.value = message
   }
 
@@ -38,11 +44,11 @@ export const useOrin = defineStore('orin', () => {
     if(mode==='status'){
       report.value = data
       // Session storage never contains command output or logs.
-      snapshot.value = {host:data.host, at:data.at, transport:data.transport, modules:data.modules}
+      snapshot.value = {target:data.target, profile:data.profile,host:data.host, at:data.at, transport:data.transport, modules:data.modules}
       return
     }
     const previous = report.value
-    if(previous?.host!==data.host)return fail('机载主机发生变化，请刷新状态')
+    if(previous?.host!==data.host || previous.target!==data.target || previous.profile!==data.profile)return fail('机载主机发生变化，请刷新状态')
     // A detail read does not refresh the timestamp or versions of other rows.
     const modules = previous.modules.map(row=>{
       const detail = data.modules.find(item=>item.id===row.id)
@@ -79,5 +85,5 @@ export const useOrin = defineStore('orin', () => {
     if(ws.readyState===WebSocket.OPEN)send()
     else ws.onopen = send
   }
-  return {report,error,busy,history,view,selected,query,close}
+  return {report,error,busy,history,view,selected,query,close,reset}
 })

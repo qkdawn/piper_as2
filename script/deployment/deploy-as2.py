@@ -139,32 +139,38 @@ def install_storage():
     install_paired("storage", release, files)
 
 
-def install_ssh():
+def install_ssh(target=None):
     files = package_files("ssh")
-    install_paired("ssh", "ssh-" + uuid.uuid4().hex[:12], files)
+    install_paired("ssh", "ssh-" + uuid.uuid4().hex[:12], files, target)
 
 
-def install_deployer():
+def pairing_options(target):
+    return [*wired_bind(), "-o", "HostKeyAlias=" + target.alias] if target else None
+
+
+def install_deployer(target=None):
     # Provision only via the existing pinned wired SSH identity.
-    remote("cd ~/as2_platform && mkdir -p config logs && systemctl --user show-environment >/dev/null")
-    pair_key("deploy")
-    if remote("systemctl --user is-active as2-ssh.service || true", capture=True).strip() != "active":
-        install_ssh()
+    opts = pairing_options(target)
+    remote("cd ~/as2_platform && mkdir -p config logs && systemctl --user show-environment >/dev/null", opts)
+    pair_key("deploy", target)
+    if remote("systemctl --user is-active as2-ssh.service || true", opts, capture=True).strip() != "active":
+        install_ssh(target)
     else:
-        pair_key("ssh")
+        pair_key("ssh", target)
 
 
-def pair_key(service):
+def pair_key(service, device=None):
+    opts = pairing_options(device)
     remote(f"""cd ~/as2_platform
 if ! test -e config/{service}.key; then
     python3 -c 'import secrets; open("config/{service}.key","xb").write(secrets.token_bytes(32))'
 fi
-chmod 600 config/{service}.key""")
+chmod 600 config/{service}.key""", opts)
     # Use the pinned host only. Never print the pairing key or send it to the browser.
-    key = subprocess.check_output(SSH[:-1]+wired_bind()+[SSH[-1], f'cat ~/as2_platform/config/{service}.key'])
+    key = subprocess.check_output(SSH[:-1]+(opts or wired_bind())+[SSH[-1], f'cat ~/as2_platform/config/{service}.key'])
     if len(key) != 32:
         raise ValueError(f"Invalid {service} pairing key")
-    target = Path.home()/f".config/as2/{service}.key"
+    target = (device.folder if device else Path.home()/".config/as2") / f"{service}.key"
     target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     if target.exists() and target.read_bytes() != key:
         raise ValueError("This computer is already paired with another device")
@@ -174,31 +180,32 @@ chmod 600 config/{service}.key""")
         Path(tmp.name).replace(target)
 
 
-def tracked_upload(files, release, token, opts=None, pair=None):
+def tracked_upload(files, release, token, opts=None, pair=None, target=None):
     try:
         if pair:
-            pair_key(pair)
+            pair_key(pair, target)
         return upload(files, release, opts)
     except (Exception, SystemExit):
         releases.transfer_failed(remote, opts, token, reason="Pairing or upload failed")
         raise
 
 
-def install_paired(service, release, files):
+def install_paired(service, release, files, target=None):
+    opts = pairing_options(target)
     token = uuid.uuid4().hex
     remote(f"""cd ~/as2_platform
 test -d recordings && test -d logs || exit 1
 {releases.begin(service, release, token, releases.manifest(files), None)}
 mkdir -p config
 mkdir {release}
-""")
-    checks = tracked_upload(files, release, token, pair=service)
+""", opts)
+    checks = tracked_upload(files, release, token, opts, pair=service, target=target)
     remote(f"""cd ~/as2_platform/{release}
 {releases.verify_step(token)}
 {checks}
 mark install
 bash env.sh {service}-check
-systemctl --user show-environment >/dev/null""")
+systemctl --user show-environment >/dev/null""", opts)
     remote(f"""cd ~/as2_platform
 {releases.tracking(token)}
 exec > >(tee -a "$base.log") 2>&1
@@ -211,7 +218,7 @@ systemctl --user enable as2-{service}.service
 mark activate
 systemctl --user restart as2-{service}.service
 sleep 3
-systemctl --user is-active as2-{service}.service""")
+systemctl --user is-active as2-{service}.service""", opts)
 
 
 def install_cbf_preview(wireless=False):
@@ -309,6 +316,7 @@ def main():
     parser.add_argument('action',choices=['install-ssh','install-deployer','prepare-slam','install-storage','install-cbf-preview','install-slam','verify-slam','inspect-sensors','install','status','rollback','record','idle','arm','arm-body','arm-paced','arm-paced-body','paced','paced-body','body','pair','imu','cloud','lio-idle','stage-lio','build-lio','logs','replay'])
     parser.add_argument('--via-dhcp', action='store_true', help='Prepare via the previous Orin DHCP address')
     parser.add_argument('--wireless', action='store_true', help='Use pinned SSH over the paired local WebRTC tunnel')
+    parser.add_argument('--device', help='Named AS2 profile for wired SSH pairing')
     parser.add_argument('--bag')
     parser.add_argument('--seconds',type=int,default=30)
     a = parser.parse_args()
@@ -319,10 +327,17 @@ def main():
         parser.error('--via-dhcp only applies to prepare-slam')
     if a.wireless and a.action not in ('install-slam','verify-slam','install','install-cbf-preview','status','rollback'):
         parser.error('Wireless supports install-slam, verify-slam, install, install-cbf-preview, status and rollback')
+    target = None
+    if a.device is not None:
+        if a.action not in ('install-ssh', 'install-deployer') or a.device == "default":
+            parser.error('--device requires a named profile and install-ssh or install-deployer')
+        sys.path.insert(0, str(ROOT/"backend"))
+        from runtime.config.as2_target import configured
+        target = configured(a.device)
     if a.action == 'install-ssh':
-        install_ssh()
+        install_ssh(target)
     elif a.action == 'install-deployer':
-        install_deployer()
+        install_deployer(target)
     elif a.action == 'prepare-slam':
         prepare_slam(a.via_dhcp)
     elif a.action == 'install-storage':

@@ -26,6 +26,7 @@ const resources = computed(() => report.value?.resources)
     <section class="ws-card">
       <div class="row">
         <strong>Orin · {{busy?'查询中':report?.reachable?'SSH 可达':'未确认'}} {{report?.host}}</strong>
+        <span v-if="report?.target">{{report.profile==='default'?'默认设备':report.profile}} · {{report.target}}</span>
         <button class="ws-action" :disabled="busy" @click="query()">刷新</button>
         <span role="status">{{busy?(report?.at?'正在更新 · 上次快照 '+date(report.at):'正在连接无线 SSH…'):report?.at?links[report.transport]+' · '+date(report.at):error?'查询失败':''}}</span>
       </div>

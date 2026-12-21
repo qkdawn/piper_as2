@@ -5,9 +5,8 @@ import logging
 import os
 
 from communication.http.local_http import LocalServer
-from communication.webrtc.ssh_relay import PORT, Relay, route
+from communication.webrtc.ssh_relay import Relay, route
 from communication.webrtc.local_peer import connect_local
-from runtime.config.as2_config import local_device
 from unitree_webrtc_sdk import RobotConnection
 
 
@@ -15,7 +14,7 @@ class PeerServer(LocalServer):
     @asynccontextmanager
     async def lifespan(self, app):
         async with super().lifespan(app):
-            self.relay = Relay(self.conn)
+            self.relay = Relay(self.conn, getattr(self, "target", None))
             self.cleanup.callback(self.relay.unsubscribe)
             loop = asyncio.get_running_loop()
             idle = loop.time()
@@ -37,17 +36,16 @@ class PeerServer(LocalServer):
                 return
 
 
-def serve():
+def serve(target):
     # Bind before creating ICE. Concurrent first clients race only for this
     # loopback port; the winning process owns the peer until the last user exits.
     try:
-        server = PeerServer(PORT, [route])
+        server = PeerServer(target.port, [route])
     except OSError:
         return
     with server:
-        ip, key = local_device()
-        if not ip or not key:
-            raise SystemExit("Configure UNITREE_ROBOT_IP and UNITREE_AES_KEY in .env")
+        server.target = target
+        ip, key = target.ip, target.key
         logging.disable(logging.CRITICAL)
         os.environ["NO_PROXY"] = "*"
         method = "LocalAP" if ip == "192.168.12.1" else "LocalSTA"

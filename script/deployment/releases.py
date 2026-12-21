@@ -24,8 +24,8 @@ MODULES = {
 ROLLBACK = {"nav-rollback": actions.NAV_ROLLBACK, "rollback": actions.ROLLBACK}
 
 
-def credentials():
-    path = Path.home() / ".config/as2/deploy.key"
+def credentials(folder=None):
+    path = (folder or Path.home() / ".config/as2") / "deploy.key"
     if not path.is_file() or path.stat().st_size != 32:
         raise SystemExit("Pair this computer first: deploy-as2.py install-deployer (wired SSH)")
     # Sent only on pinned SSH stdin. The deployment key never goes in argv or logs.

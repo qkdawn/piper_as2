@@ -90,30 +90,30 @@ def connect(port):
 
 
 @contextmanager
-def shared_peer():
-    from communication.webrtc.ssh_relay import PORT
+def shared_peer(target):
+    port = target.port
 
     try:
-        peer = connect(PORT)
+        peer = connect(port)
     except ConnectionRefusedError:
-        process = subprocess.Popen([sys.executable, __file__, "--peer"], stdin=subprocess.DEVNULL,
+        process = subprocess.Popen([sys.executable, __file__, "--peer", *sys.argv[1:]], stdin=subprocess.DEVNULL,
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         while True:
             try:
-                peer = connect(PORT)
+                peer = connect(port)
                 break
             except ConnectionRefusedError:
                 if process.poll() is not None:
                     raise SystemExit("Unable to start local AS2 SSH peer")
                 time.sleep(.05)
     with peer:
-        if peer.recv(timeout=5) != "ready":
-            raise SystemExit("AS2 SSH peer unavailable")
+        if peer.recv(timeout=5) != "ready " + target.identity:
+            raise SystemExit("AS2 SSH peer is bound to a different target")
         yield SocketPeer(peer)
 
 
-def main():
+def main(target):
     if os.name == "nt":
         import msvcrt
         for fd in (0, 1):
@@ -125,8 +125,8 @@ def main():
     from script.data import storage_wire as wire
     from data.library.storage_link import Wireless
 
-    cipher = wire.load_key(Path.home() / ".config/as2/ssh.key")
-    with output, shared_peer() as conn:
+    cipher = wire.load_key(target.folder/"ssh.key")
+    with output, shared_peer(target) as conn:
         link = Wireless(conn, cipher, wire.SSH_COMMAND, wire.SSH_REPLY)
         conn.receive = link.receive
         try:
@@ -140,8 +140,21 @@ def main():
 
 if __name__ == "__main__":
     sys.path[:0] = [str(ROOT), str(ROOT / "backend")]
-    if sys.argv[1:] == ["--peer"]:
-        from script.communication.ssh_peer import serve
-        serve()
+    from runtime.config.as2_target import configured
+    args = sys.argv[1:]
+    broker = args[:1] == ["--peer"]
+    if broker:
+        args = args[1:]
+    if not args:
+        target = configured()
+    elif len(args) == 4 and args[0] == "--target":
+        target = configured(args[1], args[2])
+        if target.identity != args[3]:
+            raise SystemExit("AS2 configuration changed during connection")
     else:
-        main()
+        raise SystemExit("Invalid AS2 SSH target")
+    if broker:
+        from script.communication.ssh_peer import serve
+        serve(target)
+    else:
+        main(target)

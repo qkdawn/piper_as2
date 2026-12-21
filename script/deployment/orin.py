@@ -68,7 +68,7 @@ def read_remote(transport, items, log_id, task, offset, session=None):
     # unit names can be supplied by an HTTP client.
     script = f"python3 -IB - <<'PY'\n{source}\nprobe({items!r}, {log_id!r})\nPY\n"
     try:
-        auth = releases.credentials() if wireless else ""
+        auth = releases.credentials(session.target.folder if session else None) if wireless else ""
         status = releases.status_script(offset=offset)
         if task:
             status += "\n" + releases.status_script(task)

@@ -22,8 +22,10 @@ def wired_bind(check_output=subprocess.check_output):
     return ['-o', 'BindAddress=' + str(IPv4Address(address))]
 
 
-def tunnel_options():
+def tunnel_options(target=None):
     python = ROOT / ".venv-webrtc/Scripts/python.exe"
     proxy = ROOT / "script/communication/ssh_proxy.py"
-    return ['-o', 'ConnectTimeout=40', '-o', f'ProxyCommand="{python}" "{proxy}"',
-            '-o', 'HostKeyAlias=192.168.123.18']
+    args = f" --target {target.name} {target.ip} {target.identity}" if target else ""
+    alias = target.alias if target else "192.168.123.18"
+    return ['-o', 'ConnectTimeout=40', '-o', f'ProxyCommand="{python}" "{proxy}"{args}',
+            '-o', 'HostKeyAlias=' + alias]
