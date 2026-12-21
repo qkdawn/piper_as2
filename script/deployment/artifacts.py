@@ -32,6 +32,7 @@ def package_files(module):
         files.extend(shared/name for name in ('rtab_survey.py','memory.py','lio_map.py'))
         files.extend([ROOT/'onboard/mapping/fastlio/registered_survey.py',
                       ROOT/'onboard/mapping/fastlio/visual_survey.py',
+                      ROOT/'onboard/mapping/fastlio/as2-front-720p.json',
                       ROOT/'onboard/mapping/fastlio/camera_clock.py',
                       ROOT/'onboard/mapping/fastlio/camera_clock.cpp',
                       ROOT/'onboard/mapping/localization/nav_sensors.py',

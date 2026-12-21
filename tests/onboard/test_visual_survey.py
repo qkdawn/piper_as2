@@ -18,9 +18,10 @@ class VisualSurveyTest(unittest.TestCase):
         with TemporaryDirectory() as tmp, patch.object(sys, "path", [
                 str(root/"fastlio"), str(root/"localization"), *sys.path]):
             with patch("nav_calibration.load", return_value=([0,0,.4,0,0,0,1],"operator")):
-                seed = initial_camera(dict(time_sync="openvins", calibrate_camera=True,
-                    model="fisheye", size=[1280,720], distortion=[.2,0,0,0], max_skew_ns=50))
+                seed = initial_camera(dict(time_sync="openvins", calibrate_camera=True, max_skew_ns=50))
             self.assertEqual(seed["intrinsics"], [400,400,640,360])
+            self.assertEqual(seed["distortion"], [.2606,0,0,0])
+            self.assertEqual((seed["model"],seed["size"]), ("fisheye",[1280,720]))
             np.testing.assert_allclose(seed["body_from_optical"][:3], [-.015713281,.058425665,.004702987])
             path = Path(tmp)/"record-example.camera.sqlite"
             db = sqlite3.connect(path)

@@ -12,6 +12,7 @@ import time
 import numpy as np
 
 CONFIG = Path("config/visual-survey.json")
+FRONT_720P = Path(__file__).with_name("as2-front-720p.json")
 
 
 def initial_camera(doc):
@@ -19,10 +20,12 @@ def initial_camera(doc):
     if not doc.get("calibrate_camera") or doc.get("capture_only"):
         return doc
     doc = doc.copy()
-    if "intrinsics" not in doc:
-        # Candidate 2.5 um photosites, 1.5 mm lens, full-frame 1080p -> 720p.
-        f = 1.5 / .0025 * 720 / 1080
-        doc["intrinsics"] = [f, f, 640., 360.]
+    if "intrinsics" not in doc or "distortion" not in doc:
+        seed = json.loads(FRONT_720P.read_bytes())
+        if any(doc.get(key, seed[key]) != seed[key] for key in ("model", "size", "intrinsics")):
+            raise ValueError("Custom camera intrinsics need matching distortion")
+        # Older profiles supplied D explicitly with the same implicit 400 px K.
+        doc = {**seed, **doc}
     if "body_from_optical" not in doc:
         from scipy.spatial.transform import Rotation
         from nav_calibration import load

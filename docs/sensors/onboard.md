@@ -127,9 +127,10 @@ cmake --build ov_msckf/build --target ov_msckf_lib
 
 ### 鱼眼相机联合标定（实验）
 
-在上述在线模式下启用 `calibrate_camera` 后，OpenVINS 直接读取未去畸变的灰度帧，使用 CamEqui 模型。保留配置里的四项 `distortion` 初值。显式提供的 `intrinsics` 和 `body_from_optical` 优先，省略时仅在采集开始时推算。
+在机载 `config/visual-survey.json` 中设置 `"time_sync": "openvins"` 和 `"calibrate_camera": true`，保留本机的 `max_skew_ns`。同时省略 `intrinsics` 和 `distortion` 即使用随 `install-slam` 发布的 [AS2 720p 初值](../../onboard/mapping/fastlio/as2-front-720p.json)。安装器不改写设备配置。显式配置的内外参和畸变优先，旧录包按各自的快照回放。OpenVINS 使用 CamEqui 模型读取未去畸变的灰度帧。
 
 - 720p 内参初值为 [400, 400, 640, 360]。假设焦距 1.5 mm、像元 2.5 μm、1080p 全幅等比缩放且主点居中。像元尺寸来自候选芯片，未确认。
+- 配套的鱼眼畸变初值为 [0.2606, 0, 0, 0]，根据水平 135° 和垂直 89° 视场角估算。四项均参与优化。使用其他焦距时需同时提供对应的畸变系数。
 - 外参初值使用[宇树机身几何](https://doc-cdn.unitree.com/33/1393/zh/33_1393_zh)的相机和雷达标称位置、相机安装方向及 navigation-frames.json 中的 body 方向。假设机身与站立参考系轴向对齐、雷达和 IMU 原点重合，光学系右、下、前分别沿安装系 +Y、+X、−Z。若设备不满足这些假设，请提供实测变换。
 
 逐帧估计保存在 `.clock.jsonl`，回放用当次最终参数重建去畸变映射，供 RTAB-Map、深度投影和点云上色共用。`poses.json` 的 `visual.initial` 和 `visual.calibration` 分别保留初值和使用值，不回写设备配置。OpenVINS 默认先验约束较强，初始化偏差大或运动激励不足时，估计可能偏离真值。应使用独立观测复核投影误差。
