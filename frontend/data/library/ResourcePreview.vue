@@ -1,4 +1,5 @@
 <script setup>
+import LoadingHint from '../../shared/components/LoadingHint.vue'
 import {ref,shallowRef,watch,onBeforeUnmount} from 'vue'
 import {useElementVisibility} from '@vueuse/core'
 import {SvgIcon} from '../../app/workspace.js'
@@ -99,6 +100,6 @@ defineExpose({reset:()=>view?.reset(),retry})
   <output v-if="interactive&&!failed&&!loading">{{ label }}</output>
   <button v-if="failed&&interactive&&!dimension" class="retryPreview" @click="retry">重新预览</button>
   <SvgIcon v-else-if="failed" :name="glyph[item.type]" :size="44"/>
-  <span v-else-if="loading&&interactive" class="previewPending" role="status">正在加载…</span>
+  <LoadingHint v-else-if="loading&&interactive"><span class="previewPending" role="status">正在加载…</span></LoadingHint>
 </div>
 </template>

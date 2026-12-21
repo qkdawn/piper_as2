@@ -1,4 +1,5 @@
 <script setup>
+import LoadingHint from '../../shared/components/LoadingHint.vue'
 import NearbyStops from '../../navigation/patrol/NearbyStops.vue'
 import NavigationDiagnostics from '../evaluation/NavigationDiagnostics.vue'
 import NavigationMap from '../scenes/NavigationMap.vue'
@@ -73,7 +74,7 @@ const {edit,targets:editTargets,total,places,reset:resetDraft,select,restoreTask
   useSimulationDraft(sceneTargets(arena),draft?.edit)
 const ui=shallowReactive({task:routeTask(),scene:arena,sceneNotice:'',sceneError:false,options,
   tool:'pick',cursor:'map · m',lens:draft?.lens??'follow',
-  space:true,world:null,modelHint:'加载 AS2 模型…',feedback:false,layers:false})
+  space:true,world:null,modelHint:'',feedback:false,layers:false})
 const navigation=computed(()=>ui.task==='nav')
 const visibleViews=ref(['map','scene'])
 const simViews=computed(()=>{
@@ -92,6 +93,7 @@ panels(ui,signal)
 let mapper
 const inflight=computed(()=>['boot','mapping','localizing','planning','starting','braking','stopping'].includes(session.live.phase))
 const live=computed(()=>session.live)
+const awaitingFrame=computed(()=>!live.value.phase&&!session.failed)
 const experimental=computed(()=>live.value.navProfile==='experimental')
 const mine=computed(()=>ui.scene.id!==arena.id)
 const playback=useSimulationPlayback(session,{signal,capture,mine,onStart(){
@@ -754,6 +756,7 @@ onBeforeUnmount(()=>{
 })
 
 const permission=computed(()=>{
+  if(awaitingFrame.value)return ''
   if(session.failed)return '反馈中断'
   if(playback.replaying)return '只读回放'
   if(control.waiting)return '等待停止'
@@ -773,7 +776,7 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
 <template>
   <div class="simDesk" :data-task="ui.task" :data-scene="ui.scene.id">
     <SwitchPrompt ref="switchPrompt"/>
-    <NavigationMap v-if="navigation&&!standalone" :scene="ui.scene" :version="binding?.version" :state="locationStatus" :registration="live.registration"
+    <NavigationMap v-if="navigation&&!standalone" :initializing="awaitingFrame" :scene="ui.scene" :version="binding?.version" :state="locationStatus" :registration="live.registration"
                    :map-name="live.mapName" :resolution="live.map?.res" @pick="pickResource"/>
     <Teleport defer to="#simActions">
     <div class="simActions">
@@ -857,7 +860,7 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
                           :manual="manual" @magnify="mapper.magnify($event)" @fit="mapper.fit()">
                   <button id="box" :hidden="manual" :aria-pressed="ui.tool==='box'" @click="ui.tool='box'"  :disabled="boxLocked" title="放置临时障碍" aria-label="放置临时障碍"><svg viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10"/></svg></button>
                 </MapTools>
-                <div id="empty" :hidden="!!current.map||localScan||overview">{{session.failed?'仿真反馈不可用':live.phase==='mapping'?'等待栅格地图…':'尚无地图'}}</div>
+                <div id="empty" :hidden="awaitingFrame||!!current.map||localScan||overview">{{session.failed?'仿真反馈不可用':live.phase==='mapping'?'等待栅格地图…':'尚无地图'}}</div>
               </div>
             </template>
             <template #map-tools>
@@ -866,7 +869,8 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
             </template>
             <template #scene>
               <div id="view" ref="sceneHost">
-                <span id="modelHint" v-if="!ui.world">{{ui.modelHint}}</span>
+                <span id="modelHint" v-if="!ui.world&&ui.modelHint" role="alert">{{ui.modelHint}}</span>
+                <LoadingHint v-else-if="!ui.world"><span id="modelHint" role="status">加载 AS2 模型…</span></LoadingHint>
                 <span id="mapHint" v-else-if="!current.truth">{{session.failed?'仿真反馈不可用':live.active?'等待激光扫描…':'启动仿真后显示激光扫描'}}</span>
                 <span class="sceneNotice" role="status" v-if="ui.sceneNotice">
                   {{ui.sceneNotice}}
@@ -985,7 +989,7 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
           <div id="navNotice"></div>
         </template>
         <template #empty>
-          <template v-if="!inflight">
+          <template v-if="!inflight&&!awaitingFrame">
             <b>{{session.failed?'地图状态不可用':'尚未载入地图'}}</b>
             <span v-if="!standalone">从顶部选择已有地图，或前往采集建图。</span>
             <button class="primary" @click="openCapture">前往采集建图</button>

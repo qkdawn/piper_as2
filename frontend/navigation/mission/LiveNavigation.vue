@@ -1,4 +1,5 @@
 <script setup>
+import LoadingHint from '../../shared/components/LoadingHint.vue'
 import {computed,inject,ref,shallowRef,onMounted,onBeforeUnmount,watch} from 'vue'
 import {useRtc} from '../../communication/rtc'
 import {sensorRequest} from '../../app/workspace.js'
@@ -88,11 +89,12 @@ async function refresh(follow=false){
 }
 const listing=ref(true)
 const choosing=computed(()=>!mapId.value&&!locked.value&&!loading.value&&!busy.value)
-async function mapList(){
+async function mapList(initialState){
  listing.value=true
  error.value=''
  try{
-  const list=await sensorRequest('/sensors/maps/list')
+  const [list]=await Promise.all([sensorRequest('/sensors/maps/list'),initialState])
+  if(disposed)return
   maps.value=list.filter(patrolGrid)
   const id=requested.get('mapId')
   if(disposed||mapId.value)return
@@ -138,14 +140,20 @@ async function poll(){
  await refresh(follow)
  if(!disposed)timer=setTimeout(poll,follow&&!polling&&!busy.value&&state.value.viewId?0:500)
 }
-onMounted(async()=>{await refresh();if(!disposed)await mapList();if(!disposed)timer=setTimeout(poll,500)})
+onMounted(async()=>{
+ await mapList(refresh())
+ if(!disposed)timer=setTimeout(poll,500)
+})
 onBeforeUnmount(()=>{disposed=true;sequence++;clearTimeout(timer)})
 </script>
 
 <template>
  <section class="live-navigation navigationBoard" :class="{picking:choosing&&!state.connected}" aria-label="真机导航巡检">
-  <NavigationMapPicker v-if="choosing" :maps="maps" :pending="listing" :error="error" :collect="bench.links.collect"
-    @select="mapId=$event" @retry="mapList" @saved="maps=[$event,...maps];mapId=$event.id"/>
+  <LoadingHint v-if="listing&&choosing&&(requested.get('mapId')||rtc.connected)">
+   <span class="empty" role="status">正在加载地图…</span>
+  </LoadingHint>
+  <NavigationMapPicker v-else-if="choosing" :maps="maps" :pending="listing" :error="error" :collect="bench.links.collect"
+    @select="mapId=$event" @retry="mapList()" @saved="maps=[$event,...maps];mapId=$event.id"/>
   <div v-else class="map-view">
    <div class="map-bar">
   <button v-if="mapId&&!locked" :disabled="busy||loading" @click="mapId=''">地图列表</button>
@@ -160,8 +168,10 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearTimeout(timer)})
      :route="waypoints" :task="taskPresent?current:null" @pick="addPoint"  :selected="selected"
      @select="selected=$event" @edit="editStation"/>
    <div v-else class="empty">
-    <a v-if="!maps.length" :href="bench.links.collect">前往采集建图</a>
-    <span v-else>{{error|| (mapId?'正在加载地图…':'请选择巡检地图')}}</span>
+    <span v-if="error" role="alert">{{error}}</span>
+    <LoadingHint v-else-if="mapId||listing"><span role="status">正在加载地图…</span></LoadingHint>
+    <a v-else-if="!maps.length" :href="bench.links.collect">前往采集建图</a>
+    <span v-else>请选择巡检地图</span>
    </div>
   <div v-if="mapId" class="telemetry" aria-label="机载状态">
     <RobotLocalization :state="state" :map-id="mapId"/>

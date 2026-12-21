@@ -1,4 +1,5 @@
 <script setup>
+import LoadingHint from '../../shared/components/LoadingHint.vue'
 import {computed,ref} from 'vue'
 import {SvgIcon} from '../../app/workspace.js'
 import MapAlignment from '../../mapping/workspace/MapAlignment.vue'
@@ -28,14 +29,14 @@ function canAlign(m){
     <div class="heading">
       <h2>选择地图</h2>
       <span v-if="!pending" class="count">{{shown.length}}</span>
-      <label v-if="maps.length" class="search">
+      <label v-if="pending||maps.length" class="search">
         <SvgIcon name="find"/>
         <input type="search" aria-label="搜索地图" placeholder="搜索地图" v-model="query" @keydown.esc="query=''">
       </label>
       <a :href="collect" class="ws-action"><SvgIcon name="scan"/>采集建图</a>
     </div>
     <div class="catalog">
-      <p v-if="pending" role="status">正在读取地图…</p>
+      <LoadingHint v-if="pending"><p role="status">正在读取地图…</p></LoadingHint>
       <p v-else-if="error" role="alert">{{error}} <button v-if="!maps.length" class="ws-action" @click="$emit('retry')">重试</button></p>
       <p v-else-if="!maps.length">暂无导航地图</p>
       <p v-else-if="!shown.length" role="status">未找到地图 <button class="ws-action" @click="query=''">清除搜索</button></p>

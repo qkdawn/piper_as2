@@ -1,4 +1,5 @@
 <script setup>
+import LoadingHint from '../../shared/components/LoadingHint.vue'
 import {computed,defineAsyncComponent,inject,onBeforeUnmount,ref,shallowRef,watch} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
 import {useEventListener,useTimeoutFn} from '@vueuse/core'
@@ -112,7 +113,7 @@ useEventListener(document,'keydown',event=>{
     <SimReview v-else :item="item" :items="items" :positions="positions" @select="select"/>
   </div>
   <div v-else-if="review" class="dataState" role="status">
-    <template v-if="pending">正在读取资源…</template>
+    <LoadingHint v-if="pending">正在读取资源…</LoadingHint>
     <template v-else-if="error">
       <p>{{ error }}</p>
       <div><button @click="show('#library')">返回资源库</button> <button @click="refresh">重试</button></div>

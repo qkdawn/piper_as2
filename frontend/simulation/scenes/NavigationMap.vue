@@ -4,7 +4,7 @@ import {sensorRequest} from '../../app/workspace.js'
 
 import MapChoice from '../../mapping/workspace/MapChoice.vue'
 
-const props=defineProps({scene:Object,mapName:String,version:String,state:String,registration:Object,resolution:Number})
+const props=defineProps({initializing:Boolean,scene:Object,mapName:String,version:String,state:String,registration:Object,resolution:Number})
 const emit=defineEmits(['pick'])
 const versions=shallowRef([]),error=ref(''),loading=ref(false)
 const current=computed(()=>versions.value.find(m=>m.mapId===props.version))
@@ -56,13 +56,13 @@ watch(()=>[props.scene?.id,props.version,props.mapName],()=>{
   error.value=''
   loadScene()
 },{immediate:true})
-const summary=computed(()=>props.version?label(title.value,props.version):'未选择地图')
+const summary=computed(()=>props.initializing?'\u00a0':props.version?label(title.value,props.version):'未选择地图')
 const options=computed(()=>{
   const items=[{id:'@scene',label:summary.value,disabled:!props.version,detail:current.value&&details(current.value)}]
   for(const item of versions.value){
     if(item.mapId!==props.version)items.push({id:'@map/'+item.mapId,label:label(item.name,item.mapId),detail:details(item)})
   }
-  if(error.value||!props.version&&!versions.value.length)
+  if(!props.initializing&&(error.value||!props.version&&!versions.value.length))
     items.push({id:'',disabled:true,label:error.value||(loading.value?'正在读取…':'当前场景暂无兼容地图')})
   return items
 })
@@ -72,7 +72,7 @@ function choose(id,name){
 </script>
 
 <template>
-  <MapChoice value="@scene" :options="options" :summary="summary" :state="state"
+  <MapChoice value="@scene" :options="options" :summary="summary" :state="initializing?null:state"
              :title="[title,current&&details(current)].filter(Boolean).join(' · ')" @focus="loadScene" @choose="choose">
     <span v-if="state==='已定位'&&registration" :title="matchDetails"> · {{registration.score==null?'匹配重试中':'匹配 '+points(registration.score)+' 分'}}</span>
   </MapChoice>

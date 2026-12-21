@@ -9,10 +9,10 @@ const stop = keyButton('Space')
 </script>
 
 <template>
-<section class="control-card actions-panel" aria-labelledby="control-heading">
-  <div class="section-head">
-    <h2 id="control-heading">{{ control.live ? '动作控制' : 'Python 动作控制' }}</h2>
-    <ControlTools v-if="!control.live"/>
+<section class="control-card actions-panel" :aria-label="control.live?'动作控制':undefined" :aria-labelledby="control.live?undefined:'control-heading'">
+  <div v-if="!control.live" class="section-head">
+    <h2 id="control-heading">Python 动作控制</h2>
+    <ControlTools/>
   </div>
   <ControlStatus v-if="!control.live"/>
   <div class="device-controls" id="device-controls" ref="area" @focusout="focusout" :data-mode="control.poseMode ? 'pose' : 'walk'" tabindex="0" role="group" aria-label="AS2 键盘控制">

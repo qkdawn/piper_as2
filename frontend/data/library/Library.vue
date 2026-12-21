@@ -1,4 +1,5 @@
 <script setup>
+import LoadingHint from '../../shared/components/LoadingHint.vue'
 import {computed,defineAsyncComponent,inject,nextTick,ref,watch} from 'vue'
 import {useEventListener,onClickOutside} from '@vueuse/core'
 import {SvgIcon} from '../../app/workspace.js'
@@ -240,7 +241,7 @@ useEventListener(document,'keydown',e=>{
         </article>
       </div>
       <div v-if="!shown.length&&(pending||!error)" id="libraryStatus" class="dataState" role="status">
-        <template v-if="pending">正在读取资源…</template>
+        <LoadingHint v-if="pending">正在读取资源…</LoadingHint>
         <template v-else>
           <SvgIcon :name="filteredBy?'find':trash?'trash':'data'" :size="36"/>
           <b>{{ emptyTitle }}</b>
