@@ -142,7 +142,7 @@ body.platform:is(.navigation,.physics) .workspace>.main{padding:0;max-width:none
 #taskDesk{border:0;border-radius:0;display:grid;grid-template-columns:minmax(0,1fr) var(--side);grid-template-rows:minmax(0,1fr) auto;height:calc(100dvh - var(--bench-top,58px));min-height:440px;color:var(--ink);background:white}
 #taskDesk aside{min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
 .captureTask,.captureMotion{padding:16px var(--pad);font-size:13px}
-#taskDesk .captureMotion,#mapDesk .captureMotion{border:0;border-top:1px solid var(--edge);border-radius:0}
+#taskDesk .captureMotion,#mapDesk .captureMotion{background:transparent;border:0;border-top:1px solid var(--edge);border-radius:0}
 #taskDesk p,#mapDesk .motionNote{color:var(--muted);line-height:1.5;overflow-wrap:anywhere}
 #taskDesk p{margin:8px 0}
 #taskPhase,.captureMotion .ws-heading span{font-size:13px;color:var(--brand)}
