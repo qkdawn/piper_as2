@@ -140,14 +140,21 @@ export function chart(canvas,ui,options,select,obstacle){
       ctx.font='11px "Segoe UI","Microsoft YaHei",sans-serif'
       ctx.fillStyle=color;ctx.fillText(t,x,y)
     }
+    function bearing(x,y,a,color){
+      if(a==null)return
+      ctx.save();ctx.translate(x,y);ctx.rotate(-a)
+      ctx.beginPath();ctx.moveTo(8.8,-3.3);ctx.lineTo(10.65,-1.25)
+      ctx.quadraticCurveTo(11.85,0,10.65,1.25);ctx.lineTo(8.8,3.3)
+      ctx.lineCap='round';ctx.lineWidth=2;ctx.strokeStyle=color;ctx.stroke();ctx.restore()
+    }
     function station(point,i){
       if(!point)return
-      const [x,y]=pixel(point),r=mini?7:11,a=point[2]
+      const [x,y]=pixel(point),r=mini?7:14,a=point[2]
       const done=i<s.completed-((s.loop||1)-1)*stops.length,active=!done&&i===s.waypoint_index
       const color=done?'#54edc4':active?'#ffbe54':'#ffdf9e'
-      if(a!=null)line([[x,y],[x+(r+8)*Math.cos(a),y-(r+8)*Math.sin(a)]],color,3)
       if(active)dot([x,y],r+4,'#ffbe5433',color,1)
       dot([x,y],r,color,'#14293e',1.6)
+      if(!mini)bearing(x,y,a,'#14293e')
       ctx.save()
       ctx.fillStyle='#122a40';ctx.textAlign='center';ctx.textBaseline='middle'
       ctx.font=mini?'700 9px "Segoe UI"':'700 12px "Segoe UI"'
@@ -227,10 +234,8 @@ export function chart(canvas,ui,options,select,obstacle){
     const goal=drag?.start&&ui.tool==='pick'&&!drag.pan?drag.goal:stops.length?null:target
     if(goal){
       const [x,y]=pixel(goal)
-      dot([x,y],11,'#ffb24633','#ffc564',2);dot([x,y],4,'#ffd176')
-      const a=goal[2]
-      if(a!=null)line([[x,y],[x+22*Math.cos(a),y-22*Math.sin(a)]],'#ffce74',2.5)
-      if(w>500)text('目标',x+15,y-12,'#ffde9e')
+      dot([x,y],14,'#2267f2','#fff',2);dot([x,y],3,'#fff')
+      bearing(x,y,goal[2],'#fff')
     }
     if(s.trail?.length&&s.travel>.55){
       const [x,y]=pixel(s.trail[0]);dot([x,y],5,'#15294b','#71eaff',2)

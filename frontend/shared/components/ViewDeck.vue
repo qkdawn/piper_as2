@@ -40,6 +40,12 @@ function toggle(id){
   deck.ids=deck.ids.includes(id)?deck.ids.filter(i=>i!==id):[...deck.ids,id]
   changeLayout(deck,layoutFor(deck.ids.length,props.defaultLayout),ids.value)
 }
+function reveal(id){
+  if(visible.value.includes(id))return
+  focus.value=''
+  if(!state.value.ids.includes(id))toggle(id)
+}
+defineExpose({reveal})
 function zoom(id){
   menu.value=''
   if(state.value.ids.length>1)focus.value=focus.value?'':id

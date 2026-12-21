@@ -10,7 +10,7 @@ const props=defineProps({
   locked:Boolean, executing:Boolean, manual:Boolean, review:Boolean,
   route:Object
 })
-const emit=defineEmits(['mode','apply','route','edit','change'])
+const emit=defineEmits(['mode','apply','route','edit','change','orient'])
 const selectedStation=defineModel('selected',{default:-1})
 const loops=defineModel('loops',{default:1})
 const bench=inject('bench',null)
@@ -134,7 +134,7 @@ function edit(kind){
   choice.value=selectedStation.value>=0?selectedStation.value:index.value
   form.value=kind
   note('')
-  if(kind==='point'&&currentPoint.value)pointId.value=currentPoint.value.id
+  if(kind==='point')pointId.value=currentPoint.value?.id||''
   name.value=canUpdate.value?.name||''
 }
 function save(replace){
@@ -163,8 +163,26 @@ function save(replace){
       else choosePoint(next.saved.id)
     }
     form.value=''
-    note('已保存「'+next.saved.name+'」')
+    note('')
   })
+}
+const more=ref(null),dialog=ref(null)
+watch(form,kind=>{
+  if(kind)dialog.value.showModal()
+  else dialog.value.close()
+},{flush:'post'})
+watch(()=>props.executing||props.manual||props.review||props.unavailable,hidden=>{if(hidden)form.value=''})
+function clearRoute(){
+  if(locked.value)return
+  routeId.value=form.value=pointId.value=''
+  selectedStation.value=-1
+  emit('change',[])
+  note('')
+}
+function savePoint(i){
+  selectedStation.value=i
+  form.value=''
+  edit('point')
 }
 const manage=()=>bench.open(bench.links.replay.replace('#library','#patrol/'+(props.patrol?'routes':'points')))
 </script>
@@ -173,9 +191,17 @@ const manage=()=>bench.open(bench.links.replay.replace('#library','#patrol/'+(pr
   <aside class="navigationPanel" :class="{activeTask:manual||executing}" aria-label="导航任务">
     <div class="navPanelTitle">
       <strong>{{review?'回放详情':manual?'人工接管':executing?'任务执行':'任务设置'}}</strong>
-      <button v-if="key&&!executing&&!manual&&!review" class="navText" @click="manage"
-        :title="points.length+' 个巡检点 · '+routes.length+' 条路线'">管理巡检</button>
       <slot name="status"/>
+      <template v-if="!executing&&!manual&&!review&&!unavailable">
+        <button class="navMore" aria-label="更多任务操作" aria-haspopup="true" @click="more.togglePopover()">•••</button>
+        <div ref="more" popover="auto" class="navMenu" @click="more.hidePopover()">
+          <button v-if="key" @click="manage">管理巡检</button>
+          <button v-if="key&&patrol&&existing" :disabled="locked||!valid" @click="edit('route')">另存路线</button>
+          <slot name="tools"/>
+          <button v-if="patrol" id="patrolClear" :disabled="locked||!props.points.length" @click="clearRoute">清空站点</button>
+          <slot name="more"/>
+        </div>
+      </template>
     </div>
     <slot name="caption"/>
     <div v-if="$slots.manual" v-show="manual" class="navManual"><slot name="manual"/></div>
@@ -183,56 +209,56 @@ const manage=()=>bench.open(bench.links.replay.replace('#library','#patrol/'+(pr
     <div v-if="unavailable&&!manual&&!executing&&!review" class="navEmpty"><slot name="empty"/></div>
     <div v-show="!manual&&!executing&&!review&&!unavailable" class="navSetup">
       <div class="taskModes" role="group" aria-label="导航任务类型">
-        <button id="singleMode" :disabled="locked" :aria-pressed="!patrol" @click="emit('mode',false)">单点导航</button>
-        <button id="patrolMode" :disabled="locked" :aria-pressed="patrol" @click="emit('mode',true)">多点巡检</button>
+        <button id="singleMode" :disabled="locked" :aria-pressed="!patrol" @click="emit('mode',false)"><svg viewBox="0 0 24 24"><path d="M20 10q0 5-8 12Q4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.6"/></svg>单点导航</button>
+        <button id="patrolMode" :disabled="locked" :aria-pressed="patrol" @click="emit('mode',true)"><svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M9 6h8a3 3 0 0 1 0 6H7a3 3 0 0 0 0 6h8"/></svg>多点巡检</button>
       </div>
-      <div v-if="key" class="navSaved">
-        <div v-if="patrol" class="navField">
-          <label for="savedRoute">巡检路线</label>
-          <select id="savedRoute" :disabled="locked||!routes.length" :value="routeId" @change="chooseRoute($event.target.value)">
-            <option value="" disabled>{{routes.length?'选择已存路线':'新路线'}}</option>
+      <div v-if="patrol" class="routeTitle">
+        <label>{{existing?.name||'新路线'}}
+          <select id="savedRoute" aria-label="巡检路线" :disabled="locked||!routes.length" :value="routeId" @change="$event.target.value?chooseRoute($event.target.value):clearRoute()">
+            <option value="">新路线</option>
             <option v-for="r in routes" :key="r.id" :value="r.id">{{r.name}} · {{r.stops.length}} 站</option>
           </select>
-        </div>
-        <div class="navField">
-          <label for="savedPoint">巡检点</label>
-          <select id="savedPoint" :value="patrol?'':currentPoint?.id||''" :disabled="locked||!points.length"
-                  @change="choosePoint($event.target.value,patrol);if(patrol)$event.target.value=''">
-            <option value="" disabled>{{!points.length?'尚无已存点':patrol?'选择并添加到路线':'选择已存点'}}</option>
-            <option v-for="p in points" :key="p.id" :value="p.id">{{p.name}}</option>
-          </select>
-          <button class="navText" :disabled="locked||!complete(selected)" id="namePoint" :aria-expanded="form==='point'" @click="edit('point')">保存点</button>
-        </div>
+        </label>
+        <span>{{props.points.length}} 站</span>
+        <button v-if="key&&valid&&!routeMatch" class="navText" id="nameRoute" :disabled="locked" @click="edit('route')">保存</button>
       </div>
       <slot name="editor"/>
-      <PatrolStops v-model:selected="selectedStation" :points="props.points" :single="!patrol" :required-single="!onboard" :names="names" :locked="locked"
-                   @edit="(i,key,value)=>emit('edit',i,key,value)" @change="emit('change',$event)">
-        <template #tools><slot name="tools"/></template>
-      </PatrolStops>
-      <div v-if="patrol" class="navField navCycles">
-        <label for="patrolLoops">巡检圈数</label>
-        <input v-if="onboard" id="patrolLoops" type="number" min="1" step="1" :disabled="locked" v-model.number="loops">
-        <select v-else id="patrolLoops" :disabled="locked" v-model.number="loops">
-          <option v-for="n in maxLoops" :key="n" :value="n">{{n}} 圈</option>
+      <PatrolStops v-model:selected="selectedStation" :points="props.points" :single="!patrol" :required-single="!onboard"
+                   :names="names" :locked="locked" :can-save="!!key" @save="savePoint" @orient="emit('orient',$event)"
+                   @edit="(i,key,value)=>emit('edit',i,key,value)" @change="form='';emit('change',$event)"/>
+      <label v-if="key" class="pointChooser">
+        <svg viewBox="0 0 24 24"><path d="M20 10q0 5-8 12Q4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.6"/></svg>
+        从点位库选择
+        <select id="savedPoint" aria-label="从点位库选择" :disabled="locked||!points.length" value=""
+                @change="choosePoint($event.target.value,patrol);$event.target.value=''">
+          <option value="" disabled>从点位库选择</option>
+          <option v-for="p in points" :key="p.id" :value="p.id">{{p.name}}</option>
         </select>
-        <button v-if="key" id="nameRoute" :disabled="locked||!valid" :aria-expanded="form==='route'" @click="edit('route')">保存路线</button>
-      </div>
-      <form v-if="form&&key" class="patrolNaming" @submit.prevent="save(false)">
-        <label v-if="patrol&&form==='point'" class="navField">保存站点
-          <select :disabled="locked" :value="index" @change="choice=Number($event.target.value);pointId=currentPoint?.id||'';name=currentPoint?.name||''">
-            <option v-for="(place,i) in props.points" :key="i" :value="i" :disabled="!place">第 {{i+1}} 站</option>
-          </select>
-        </label>
-        <input id="patrolName" :aria-label="form==='point'?'巡检点名称':'路线名称'" v-model="name" maxlength="40"
-               :placeholder="form==='point'?'输入巡检点名称':'输入路线名称'" :disabled="locked" autocomplete="off">
-        <small v-if="canUpdate&&form==='point'">更新「{{canUpdate.name}}」会同步影响引用它的路线。</small>
+      </label>
+      <div v-if="patrol" class="navCycles">
+        <label for="patrolLoops">巡检圈数</label>
         <div>
-          <button type="submit" class="navPrimary" :disabled="locked||!name.trim()">{{canUpdate?'另存':'保存'}}</button>
-          <button type="button" v-if="canUpdate" :disabled="locked||!name.trim()" @click="save(true)">更新{{form==='point'?'点':'路线'}}</button>
-          <button type="button" @click="form=''">取消</button>
+          <button aria-label="减少圈数" :disabled="locked||loops<=1" @click="loops--">−</button>
+          <input v-if="onboard" id="patrolLoops" type="number" min="1" step="1" :disabled="locked" v-model.number="loops">
+          <input v-else id="patrolLoops" type="number" min="1" :max="maxLoops" :value="loops" readonly>
+          <button aria-label="增加圈数" :disabled="locked||!onboard&&loops>=maxLoops" @click="loops++">+</button>
         </div>
-      </form>
-      <div v-if="key&&notice" class="navCatalog">
+      </div>
+      <dialog ref="dialog" class="taskDialog" @cancel="form=''" @click.self="form=''">
+        <form v-if="form&&key" class="patrolNaming" @submit.prevent="save(false)">
+          <strong>{{form==='route'?'保存路线':'存入点位库'}}</strong>
+          <input autofocus id="patrolName" :aria-label="form==='point'?'巡检点名称':'路线名称'" v-model="name" maxlength="40"
+                 :placeholder="form==='point'?'输入巡检点名称':'输入路线名称'" :disabled="locked" autocomplete="off">
+          <small v-if="canUpdate&&form==='point'">更新「{{canUpdate.name}}」会同步影响引用它的路线。</small>
+          <span v-if="error&&notice" role="alert">{{notice}}</span>
+          <div>
+            <button type="submit" class="navPrimary" :disabled="locked||!name.trim()">{{canUpdate?'另存':'保存'}}</button>
+            <button type="button" v-if="canUpdate" :disabled="locked||!name.trim()" @click="save(true)">更新{{form==='point'?'点':'路线'}}</button>
+            <button type="button" @click="form=''">取消</button>
+          </div>
+        </form>
+      </dialog>
+      <div v-if="key&&notice&&error" class="navCatalog">
         <span role="status" :class="{navError:error}">{{notice}}</span>
         <button v-if="error" class="navText" @click="refresh">刷新</button>
       </div>
@@ -244,10 +270,10 @@ const manage=()=>bench.open(bench.links.replay.replace('#library','#patrol/'+(pr
       <slot name="execution" :names="names"/>
     </div>
     <slot name="details"/>
-    <div v-if="$slots.actions" v-show="!manual&&!review" class="navExecutionControls"><slot name="actions"/></div>
     <details v-if="$slots.advanced" v-show="!manual" class="navAdvanced">
       <summary>高级设置</summary><slot name="advanced"/>
     </details>
+    <div v-if="$slots.actions" v-show="!manual&&!review" class="navExecutionControls"><slot name="actions"/></div>
   </aside>
 </template>
 

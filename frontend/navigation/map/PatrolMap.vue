@@ -1,5 +1,5 @@
 <script setup>
-import {computed,onMounted,reactive,ref,shallowRef,watchEffect} from 'vue'
+import {computed,nextTick,onMounted,reactive,ref,shallowRef,watchEffect} from 'vue'
 import {chart,onboardGrid} from '../../shared/renderers/map.js'
 import {routeProgress,waypoint} from '../patrol/patrol.js'
 import RouteOverlay from './RouteOverlay.vue'
@@ -13,10 +13,16 @@ import ViewDeck from '../../shared/components/ViewDeck.vue'
 import MapTools from './MapTools.vue'
 
 const props=defineProps(['grid','state','route','pose','path','locked','task','selected'])
-const emit=defineEmits(['pick','select','edit','remove','swap'])
+const emit=defineEmits(['pick','select','edit'])
 const canvas=ref(null),markers=shallowRef([])
 const map=computed(()=>onboardGrid(props.grid))
 const ui=reactive({tool:'pick',cursor:''})
+const deck=ref(null),overlay=ref(null)
+defineExpose({orient(){
+  ui.tool='pick'
+  deck.value.reveal('global')
+  nextTick(()=>overlay.value?.orient())
+}})
 const options=reactive({background:'#101d2f',maxZoom:8,markers:points=>{markers.value=points}})
 const planner=computed(()=>{
  const view=props.state?.connected?props.state.localView:null
@@ -39,7 +45,6 @@ function pick([x,y,a]){
   emit('pick',+x.toFixed(3),+y.toFixed(3),a==null?null:Math.round(a*180/Math.PI))
 }
 function editorPoint([x,y,yaw]){
-  // Numeric fields can be empty while editing. Preserve subsequent station numbers.
   if(!Number.isFinite(x)||!Number.isFinite(y))return null
   return waypoint([x,y,Number.isFinite(yaw)?yaw:null])
 }
@@ -56,16 +61,15 @@ onMounted(()=>{
 </script>
 
 <template>
- <ViewDeck storage-key="patrol" :views="views" default-layout="main" toolbar="#plannerLayout"
+ <ViewDeck ref="deck" storage-key="patrol" :views="views" default-layout="main" toolbar="#plannerLayout"
    @visibility-change="globalVisible=$event.includes('global')">
   <template #global>
    <div class="viewport">
     <canvas ref="canvas" :data-tool="locked?'pan':ui.tool" :data-grid-width="grid.width" :data-grid-height="grid.height"
       :aria-label="locked?'巡检地图，拖动平移，滚轮缩放':'点击地图添加巡检点，拖动设置朝向，滚轮缩放'"/>
-    <RouteOverlay v-if="!locked" :markers="markers" :route="route" :selected="selected"
+    <RouteOverlay ref="overlay" v-if="!locked" :markers="markers" :route="route" :selected="selected"
       :editable="ui.tool==='pick'" :project-back="point=>mapper.meter(point)" :contains="map.contains"
-      @select="emit('select',$event)" @edit="(i,patch)=>emit('edit',i,patch)" @remove="emit('remove',$event)"
-      @swap="(from,to)=>emit('swap',from,to)"/>
+      @select="emit('select',$event)" @edit="(i,patch)=>emit('edit',i,patch)"/>
     <LocalLayers :planner="planner" :state="state" @update="layers=$event"/>
     <span class="cursor">{{ui.cursor}}</span>
    </div>

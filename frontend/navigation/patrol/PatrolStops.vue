@@ -1,89 +1,178 @@
 <script setup>
-import {ref,useTemplateRef,watch} from 'vue'
+import {computed,nextTick,onBeforeUnmount,ref,useTemplateRef,watch} from 'vue'
+import {useEventListener} from '@vueuse/core'
 
 const props=defineProps({
   points:{type:Array,required:true}, locked:Boolean, single:Boolean,
-  names:Array, requiredSingle:Boolean
+  names:Array, requiredSingle:Boolean, canSave:Boolean
 })
-const emit=defineEmits(['change','edit'])
+const emit=defineEmits(['change','edit','save','orient'])
 const selected=defineModel('selected',{default:-1})
-const precision=ref(false)
-function add(){
-  precision.value=true
-  selected.value=props.points.length
-  emit('change',[...props.points,{x:0,y:0,yaw:null}])
+const list=useTemplateRef('list'),menu=useTemplateRef('menu')
+const editing=ref(-1)
+const current=computed(()=>props.points[editing.value])
+const draggable=computed(()=>!props.single&&!props.locked&&props.points.length>1)
+const label=i=>props.names?.[i]||(props.single?'目标点':'站点 '+(i+1))
+
+function showMenu(e,i){
+  if(props.locked)return
+  selected.value=editing.value=i
+  const panel=menu.value
+  const anchor=e.currentTarget
+  nextTick(()=>{
+    if(!current.value||!anchor.isConnected)return
+    panel.showPopover()
+    const rect=anchor.getBoundingClientRect()
+    const top=rect.bottom+4+panel.offsetHeight<=innerHeight?rect.bottom+4:rect.top-panel.offsetHeight-4
+    panel.style.top=Math.max(4,top)+'px'
+    panel.style.left=Math.max(4,rect.right-panel.offsetWidth)+'px'
+    panel.querySelector('button')?.focus({preventScroll:true})
+  })
 }
-const fields=[['x','X'],['y','Y'],['yaw','朝向']]
-function update(index,key,input){
-  const value=input.value===''&&key==='yaw'?null:input.valueAsNumber
-  if(input.validity.badInput||value!==null&&!Number.isFinite(value)){
-    input.value=props.points[index][key]??''
-    return
+function closeMenu(){
+  menu.value?.hidePopover()
+  editing.value=-1
+}
+function act(action){
+  const i=editing.value
+  if(props.locked||!current.value)return
+  closeMenu()
+  if(action==='remove'){
+    selected.value=Math.min(i,props.points.length-2)
+    emit('change',props.points.filter((_,index)=>index!==i))
+  }else if(action==='free')emit('edit',i,'yaw',null)
+  else emit(action,i)
+}
+
+// Keep the original row under the pointer. Siblings move into the insertion gap.
+const moving=ref(-1),over=ref(-1),offset=ref(0)
+let drag,frame,suppressClick=false
+function start(e,i){
+  if(e.button!==0||!e.isPrimary)return
+  suppressClick=false
+  if(!draggable.value)return
+  const rows=list.value.children
+  drag={i,id:e.pointerId,start:e.clientY,y:e.clientY,scroll:list.value.scrollTop,
+        pitch:rows[1].offsetTop-rows[0].offsetTop}
+  e.currentTarget.setPointerCapture(e.pointerId)
+}
+function arrange(){
+  const {start,y,scroll,pitch,i}=drag
+  const delta=y-start+list.value.scrollTop-scroll
+  offset.value=Math.min((props.points.length-1-i)*pitch,Math.max(-i*pitch,delta))
+  over.value=i+Math.round(offset.value/pitch)
+}
+function autoScroll(){
+  const el=list.value,rect=el.getBoundingClientRect()
+  const previous=el.scrollTop
+  if(drag.y<rect.top+22)el.scrollTop-=6
+  else if(drag.y>rect.bottom-22)el.scrollTop+=6
+  if(el.scrollTop!==previous)arrange()
+  frame=requestAnimationFrame(autoScroll)
+}
+function slide(e){
+  if(!drag||e.pointerId!==drag.id)return
+  drag.y=e.clientY
+  if(moving.value===-1){
+    if(Math.abs(drag.y-drag.start)<4)return
+    moving.value=drag.i
+    suppressClick=true
+    frame=requestAnimationFrame(autoScroll)
   }
-  emit('edit',index,key,value)
+  arrange()
 }
-const list=useTemplateRef('list')
-
-watch(selected,index=>{
-  list.value?.children[index]?.scrollIntoView({block:'nearest'})
-},{flush:'post'})
-
-// Reorder the draft, never the executor's resolved coordinates or headings.
-function move(index,offset){
+function rowStyle(i){
+  if(!drag||moving.value<0)return
+  const from=moving.value,to=over.value
+  const shift=i>from&&i<=to?-1:i<from&&i>=to?1:0
+  return {transform:'translateY('+(i===from?offset.value:shift*drag.pitch)+'px)'}
+}
+function cancel(){
+  cancelAnimationFrame(frame)
+  drag=null
+  moving.value=over.value=-1
+}
+function drop(e){
+  if(!drag||drag.id!==e.pointerId)return
+  const from=moving.value,to=over.value
+  cancel()
+  if(from<0||!draggable.value)return
+  selected.value=to
+  if(from===to)return
   const next=props.points.slice()
-  const [point]=next.splice(index,1)
-  next.splice(index+offset,0,point)
-  selected.value=index+offset
+  next.splice(to,0,...next.splice(from,1))
   emit('change',next)
 }
-function remove(index){
-  selected.value=Math.min(index,props.points.length-2)
-  emit('change',props.points.filter((_,i)=>i!==index))
+function select(e,i){
+  if(!e.detail||!suppressClick)selected.value=i
 }
-watch(()=>props.points.length,(count,prev)=>{
-  if(list.value&&count>prev)list.value.scrollTop=list.value.scrollHeight
-},{flush:'post'})
+useEventListener(window,'blur',cancel)
+useEventListener(window,'keydown',e=>{if(e.key==='Escape')cancel()})
+onBeforeUnmount(cancel)
+watch([()=>props.points,()=>props.locked,()=>props.single],()=>{cancel();closeMenu()})
+watch(selected,i=>list.value?.children[i]?.scrollIntoView({block:'nearest'}),{flush:'post'})
 </script>
 
 <template>
   <div class="patrolEditor">
-    <div class="patrolTools">
-      <span aria-live="polite">站点 · {{points.length}}</span>
-      <slot name="tools"/>
-      <button v-if="points.length" :aria-pressed="precision" @click="precision=!precision">{{precision?'收起坐标':'精确坐标'}}</button>
-      <button v-if="!single" id="patrolClear" :disabled="locked||!points.length" @click="selected=-1;emit('change',[])">清空</button>
-    </div>
-    <div v-if="points.length&&precision" class="columns" :class="{single,requiredSingle}">
-      <span>X (m)</span><span>Y (m)</span><span>朝向 (°)</span>
-    </div>
-    <ol id="patrolList" ref="list" aria-label="巡检顺序，坐标单位米">
-      <li v-for="(point,i) in points" :key="i" :data-waypoint="i" :title="names?.[i]" :class="{chosen:selected===i}">
-        <span class="stopNumber">{{i+1}}</span>
-        <button v-if="!precision" class="station" :disabled="locked" :aria-pressed="selected===i" @click="selected=i">
-          <b>{{names?.[i]||(single?'目标点':i===0?'首站':i===points.length-1?'末站':'巡检点 '+(i+1))}}</b>
-          <span>{{point.yaw==null?'自由朝向':point.yaw+'°'}}</span>
+    <ol v-if="points.length" id="patrolList" ref="list" :aria-label="single?'导航目标':'巡检顺序'"
+        :class="{draggable,sorting:moving>=0}" :style="moving>=0?{'--gap-top':over*drag.pitch+'px'}:null">
+      <li v-for="(point,i) in points" :key="i" :data-waypoint="i" :style="rowStyle(i)"
+          :class="{chosen:selected===i||single,lifted:moving===i}">
+        <button type="button" class="station" :disabled="locked" :aria-pressed="selected===i||single"
+                @pointerdown="start($event,i)" @pointermove="slide" @pointerup="drop" @pointercancel="cancel"
+                @lostpointercapture="cancel" @click="select($event,i)">
+          <svg v-if="!single" class="grip" viewBox="0 0 16 20" aria-hidden="true">
+            <path d="M5 4h.1M11 4h.1M5 10h.1M11 10h.1M5 16h.1M11 16h.1"/>
+          </svg>
+          <span class="stopNumber">{{i+1}}</span>
+          <b>{{label(i)}}</b>
+          <span v-if="point.yaw!=null" class="heading">定向</span>
         </button>
-        <input v-show="precision" @focus="selected=i" v-for="[key,label] in fields" :key="key" type="number" :step="key==='yaw'?1:0.01"
-               :aria-label="'第'+(i+1)+'站'+(key==='yaw'?'':' ')+label" :placeholder="key==='yaw'?'自由':''"
-               :value="point[key]" :disabled="locked" @change="update(i,key,$event.target)">
-        <button v-if="!single" class="move-up" :disabled="locked||!i" title="上移" :aria-label="'上移第'+(i+1)+'站'" @click="move(i,-1)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></button>
-        <button v-if="!single" class="move-down" :disabled="locked||i===points.length-1" title="下移" :aria-label="'下移第'+(i+1)+'站'" @click="move(i,1)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
-        <button v-if="!single||!requiredSingle" class="remove-stop" :disabled="locked" title="删除" :aria-label="'删除第'+(i+1)+'站'" @click="remove(i)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+        <button type="button" class="more" :disabled="locked" :aria-label="'编辑第'+(i+1)+'站'"
+                :aria-expanded="editing===i" @click="showMenu($event,i)">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h.1M10 10h.1M16 10h.1"/></svg>
+        </button>
       </li>
     </ol>
-    <div v-if="!points.length" class="hint"><slot name="empty">点击加点，拖动定向</slot></div>
-    <button class="add" aria-label="添加巡检点" v-if="!single||!points.length" :disabled="locked"
-            @click="add">手动输入坐标</button>
+    <div v-else class="patrolEmpty">{{single?'在地图上点选目标':'在地图上点选站点'}}</div>
+    <div ref="menu" popover="auto" class="stopMenu" @toggle="$event.newState==='closed'&&(editing=-1)">
+      <button v-if="canSave" type="button" @click="act('save')">存入点位库</button>
+      <button type="button" @click="act('orient')">地图调整朝向</button>
+      <button v-if="current&&current.yaw!=null" type="button" @click="act('free')">恢复自由朝向</button>
+      <button v-if="!single||!requiredSingle" class="remove" type="button" @click="act('remove')">移除</button>
+    </div>
   </div>
 </template>
 
 <style scoped>
-#patrolList .station{display:flex;align-items:center;gap:6px;flex:1;min-width:0;justify-content:space-between;color:var(--ink);font:inherit}
-.station b{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-weight:500}
-.station span{white-space:nowrap;font-size:12px;color:var(--muted)}
-#patrolList li.chosen{background:var(--tint)}
-#patrolList li.chosen .stopNumber{background:var(--accent,var(--brand));color:var(--panel,#fff)}
-.patrolTools button[aria-pressed]{color:var(--accent,var(--brand))}
-.patrolTools button[aria-pressed]:hover,#patrolList :is(.move-up,.move-down):enabled:hover{background:var(--tint);color:var(--accent,var(--brand))}
-#patrolList .station:focus-visible{outline-offset:-2px}
+.patrolEditor{min-width:0}
+#patrolList{
+  --row:44px;position:absolute;inset:0;isolation:isolate;list-style:none;margin:0;padding:0;
+  display:grid;align-content:start;grid-template-columns:minmax(0,1fr);gap:2px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin
+}
+#patrolList li{position:relative;display:flex;align-items:center;min-width:0;height:var(--row);border-radius:9px;padding:0 4px}
+#patrolList button,.stopMenu button{display:flex;align-items:center;margin:0;gap:9px;color:var(--ink);border:none;border-radius:7px;background:transparent;font:inherit;cursor:pointer;padding:0}
+#patrolList .station{flex:1;min-width:0;height:100%;padding-left:3px;justify-content:flex-start;user-select:none}
+#patrolList.draggable .station{cursor:grab;touch-action:none}
+#patrolList .station b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:550;font-size:14px}
+#patrolList .heading{margin-left:auto;font-size:12px;color:var(--muted)}
+#patrolList svg{width:16px;height:18px;flex:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;fill:none}
+#patrolList .grip{color:#93a6bf;margin-right:-5px}
+#patrolList .more{height:32px;width:32px;justify-content:center;color:var(--muted)}
+#patrolList .more:hover,#patrolList li:hover{background:var(--surface,#f3f6fb)}
+#patrolList .stopNumber{display:grid;place-items:center;font:600 12px/1 system-ui;width:23px;height:23px;flex:none;border-radius:50%;background:var(--surface,#e9eff8);color:var(--muted)}
+#patrolList:not(.sorting) li:not(:last-child) .stopNumber:after{content:'';position:absolute;top:calc(50% + 11.5px);height:calc(var(--row) - 21px);width:1px;background:var(--edge)}
+#patrolList li.chosen{background:var(--tint,#ebf2ff)}
+#patrolList .chosen b,#patrolList .lifted b{color:var(--accent,var(--brand))}
+#patrolList :is(.chosen,.lifted) .stopNumber{color:white;background:var(--brand)}
+#patrolList.sorting:before{content:'';position:absolute;top:var(--gap-top);left:0;right:0;height:var(--row);box-sizing:border-box;border:1px dashed var(--brand);border-radius:9px;background:var(--tint)}
+#patrolList.sorting li:not(.lifted){transition:transform .14s ease}
+#patrolList li.lifted{z-index:1;background:var(--panel,#fff);box-shadow:inset 0 0 0 1px var(--brand),0 6px 18px #173a672b}
+#patrolList .lifted .station{cursor:grabbing}
+.stopMenu{position:fixed;inset:auto;margin:0;padding:5px;border:1px solid var(--edge);border-radius:10px;box-shadow:0 8px 24px #132d5729;background:var(--panel,#fff);min-width:152px}
+.stopMenu button{width:100%;padding:8px 12px;height:auto;font-size:13px;justify-content:start}
+.stopMenu button:hover{background:var(--tint);color:var(--brand)}
+.stopMenu .remove{color:var(--danger,#bb3645)}
+.patrolEmpty{position:absolute;inset:0;display:grid;place-items:center;text-align:center;color:var(--muted);font-size:13px}
 </style>

@@ -20,7 +20,7 @@ import SwitchPrompt from '../../shared/components/SwitchPrompt.vue'
 import {switchPlan,switchReady} from './simulationSwitch.js'
 import SceneChoice from '../scenes/SceneChoice.vue'
 import MotionPad from '../../control/input/MotionPad.vue'
-import {computed, inject, ref, shallowReactive, watch, onMounted, onBeforeUnmount, useTemplateRef} from 'vue'
+import {computed, inject, nextTick, ref, shallowReactive, watch, onMounted, onBeforeUnmount, useTemplateRef} from 'vue'
 import {useRoute} from 'vue-router'
 import {useNavigationTelemetry,formatReading as n} from '../evaluation/useNavigationTelemetry.js'
 import {deg,fromPlace,singleGoal,useSimulationDraft} from './useSimulationDraft.js'
@@ -198,6 +198,7 @@ function applyPlaces({patrol,points,loops}){
   if(patrol)editStops(targets)
   else {setPatrol(false);select(targets[0])}
   edit.loops=loops
+  selectedStation.value=targets.length-1
 }
 const surveyInFlight=computed(()=>autoSurvey.value||live.value.phase==='boot')
 function pauseSurvey(){
@@ -350,7 +351,7 @@ const goal=computed(()=>{
 })
 const overlay=computed(()=>navigation.value&&binding.value&&!goalLocked.value&&!executing.value&&!options.showTerrain)
 const editorRoute=computed(()=>places.value.map(p=>[p.x,p.y,p.yaw]))
-watch([()=>binding.value?.version,patrol],()=>{selectedStation.value=-1})
+watch([()=>binding.value?.version,patrol],()=>{selectedStation.value=editTargets.value.length-1})
 watch([current,goal,()=>ui.world,stops,patrol,goalLocked,options,capture,overlay,visibleViews],([s,target,scene],[prev,oldGoal,oldScene])=>{
   if(!s.phase)return
   const initial=scene!==oldScene||!prev?.phase
@@ -681,12 +682,12 @@ function reorder(points){
   const originals=new Map(places.value.map((p,i)=>[p,edit.stops[i]]))
   editStops(points.map(p=>originals.get(p)??fromPlace(p)))
 }
-function swapStations(from,to){
-  if(goalLocked.value||!edit.patrol||!edit.stops[from]||!edit.stops[to])return
-  const route=edit.stops.slice()
-  route.splice(to,0,...route.splice(from,1))
-  editStops(route)
-  selectedStation.value=to
+const navDeck=ref(null),routeOverlay=ref(null)
+function orientStation(){
+  options.showTerrain=false
+  ui.tool='pick'
+  navDeck.value.reveal('map')
+  nextTick(()=>routeOverlay.value?.orient())
 }
 function editStation(index,patch){
   if(goalLocked.value||!places.value[index])return
@@ -844,15 +845,14 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
           </template>
         </div>
         <div class="sim-surfaces">
-          <ViewDeck :storage-key="'sim-'+ui.task" :views="simViews" default-layout="pip" toolbar="#simViewMenu"
+          <ViewDeck ref="navDeck" :storage-key="'sim-'+ui.task" :views="simViews" default-layout="pip" toolbar="#simViewMenu"
                     @visibility-change="visibleViews=$event">
             <template #map>
               <div class="sim-grid">
                 <canvas id="map" ref="mapCanvas" :data-tool="ui.tool==='pick'&&(manual||goalLocked)?'pan':ui.tool" :aria-label="manual?'SLAM 占据栅格，拖动平移，滚轮缩放':'SLAM 占据栅格。点击选目标，拖动设置朝向，滚轮缩放'"></canvas>
-                <RouteOverlay v-if="overlay" :markers="markers" :route="editorRoute" :selected="selectedStation"
-                              :editable="ui.tool==='pick'" :project-back="p=>mapper.meter(p)" :contains="inMap" :removable="patrol"
-                              @select="selectedStation=$event" @edit="editStation" @swap="swapStations"
-                              @remove="i=>editStops(edit.stops.filter((_,j)=>i!==j))"/>
+                <RouteOverlay ref="routeOverlay" v-if="overlay" :markers="markers" :route="editorRoute" :selected="selectedStation"
+                              :editable="ui.tool==='pick'" :project-back="p=>mapper.meter(p)" :contains="inMap"
+                              @select="selectedStation=$event" @edit="editStation"/>
                 <MapTools id="mapTools" :hidden="!current.map||overview" v-model:tool="ui.tool"
                           :manual="manual" @magnify="mapper.magnify($event)" @fit="mapper.fit()">
                   <button id="box" :hidden="manual" :aria-pressed="ui.tool==='box'" @click="ui.tool='box'"  :disabled="boxLocked" title="放置临时障碍" aria-label="放置临时障碍"><svg viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10"/></svg></button>
@@ -974,7 +974,7 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
       <NavigationPanel v-show="navigation" v-model:selected="selectedStation" :unavailable="!binding" :binding="binding" :points="places" :patrol="patrol"
                        :teaching="live.scanPlanner?.taught?taught?.name:null" :locked="!!goalLocked" :executing="executing" :manual="manual" :review="playback.replaying"
                        v-model:loops="edit.loops" :route="edit.route"
-                       @route="edit.route=$event" @apply="applyPlaces" @edit="(i,key,value)=>editStation(i,{[key]:value})" @change="reorder" @mode="setPatrol">
+                       @route="edit.route=$event" @apply="applyPlaces" @edit="(i,key,value)=>editStation(i,{[key]:value})" @change="reorder" @orient="orientStation" @mode="setPatrol">
         <template #status><div id="navSticks"></div><span v-if="navigation" id="phase" :data-phase="current.phase">{{phaseLabel}}</span></template>
         <template #caption>
           <div id="taskSession">
@@ -998,7 +998,7 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
           </div>
         </template>
         <template #tools>
-          <button v-if="sceneTargetsNow.example.length" id="patrolExample" :disabled="goalLocked||ui.scene.missing"
+          <button v-if="patrol&&sceneTargetsNow.example.length" id="patrolExample" :disabled="goalLocked||ui.scene.missing"
                   @click="editStops(sceneTargetsNow.example)" title="用双站示例替换当前列表">双站示例</button>
         </template>
         <template #editor>
@@ -1048,11 +1048,7 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
               <option v-for="p in sceneTargetsNow.presets" :key="p.value" :value="p.value">{{p.label}}</option>
               <option value="custom">地图选点</option></select></label>
             </div>
-            <div class="meta">
-              <span v-if="!patrol" id="target">{{xy(playback.replaying&&goal?goal:edit.selected)}}</span>
-              <span v-else-if="stops.length===1">再添加至少 1 站</span>
-              <span v-else-if="current.phase!=='arrived'&&activeStop>=0">目标站 {{activeStop+1}}</span>
-              <span v-else-if="stops.length" title="坐标 X、Y，单位米">按顺序逐站导航</span>
+            <div v-if="patrol&&current.route_ids?.length||length&&current.phase!=='arrived'" class="meta">
               <span v-if="patrol && current.route_ids?.length" id="routeIds" :title="current.route_ids.join(' → ')">路网引导 · {{current.route_ids.length}} 节点</span>
               <span v-if="length&&current.phase!=='arrived'" id="distance">规划 {{n(length)}} m</span>
             </div>

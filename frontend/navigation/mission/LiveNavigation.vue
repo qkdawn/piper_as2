@@ -16,25 +16,15 @@ import PatrolMap from '../map/PatrolMap.vue'
 const rtc=useRtc()
 const selected=ref(-1)
 function editStation(index,patch){
- if(locked.value||busy.value||!targets.value[index])return
+ if(locked.value||busy.value||!points.value[index])return
  Object.assign(points.value[index],patch)
  selected.value=index
 }
-function swapStations(from,to){
- if(locked.value||busy.value||!targets.value[to]||!targets.value[from])return
- const route=points.value.slice()
- route.splice(to,0,...route.splice(from,1))
- points.value=route
- selected.value=to
-}
-function removeStation(index){
- if(locked.value||busy.value)return
- points.value.splice(index,1)
- selected.value=Math.min(index,targets.value.length-1)
-}
+const patrolMap=ref(null),inspection=ref(null)
+function connect(){document.getElementById('device-link')?.click()}
 const bench=inject('bench')
 const maps=shallowRef([]),mapId=ref(''),grid=shallowRef(null)
-const state=shallowRef({available:false,phase:'offline'}),error=ref(''),busy=ref(false),points=ref([]),returnHome=ref(true)
+const state=shallowRef({available:false,phase:'offline'}),error=ref(''),busy=ref(false),multi=ref([]),single=ref([]),returnHome=ref(true)
 const requested=new URLSearchParams(bench.navigationQuery)
 const loops=ref(1),patrol=ref(!requested.has('patrolPoint'))
 const binding=computed(()=>{
@@ -42,21 +32,24 @@ const binding=computed(()=>{
  if(!id||!g||(g.mapFrame??g.frame??'map')!=='map'||!/^[a-f0-9]{64}$/.test(g.version))return null
  return {kind:'grid',id,version:g.version,frame:'map',name:maps.value.find(m=>m.id===id)?.name||id}
 })
-const targets=computed(()=>patrol.value?points.value:points.value.slice(0,1))
-const places=computed(()=>targets.value.map(p=>({...p,yaw:p.yaw===''?null:p.yaw})))
+const points=computed({
+ get:()=>patrol.value?multi.value:single.value,
+ set:value=>{if(patrol.value)multi.value=value;else single.value=value}
+})
+const places=computed(()=>points.value.map(p=>({...p,yaw:p.yaw===''?null:p.yaw})))
 const waypoints=computed(()=>places.value.map(p=>[p.x,p.y,p.yaw]))
 function applyPlaces(selection){
  if(locked.value||busy.value)return
  patrol.value=selection.patrol
  points.value=selection.points.map(p=>({...p}))
- loops.value=selection.loops
+ if(selection.patrol)loops.value=selection.loops
  selected.value=points.value.length-1
 }
 function addPoint(x,y,yaw=null){
  if(locked.value||busy.value)return
  if(patrol.value)points.value.push({x,y,yaw})
  else points.value.splice(0,1,{x,y,yaw})
- selected.value=targets.value.length-1
+ selected.value=points.value.length-1
 }
 const active=computed(()=>['running','starting','canceling','returning'].includes(state.value.phase))
 const loading=computed(()=>['uploading','loading','localizing'].includes(state.value.phase))
@@ -113,7 +106,7 @@ async function mapList(){
 watch(mapId,async (id,_,onCleanup)=>{
  let stale=false
  onCleanup(()=>{stale=true})
- selected.value=-1;points.value=[];loops.value=1;grid.value=null;error.value=''
+ selected.value=-1;multi.value=[];single.value=[];loops.value=1;grid.value=null;error.value=''
  if(!id)return
  try{
   const item=await sensorRequest('/sensors/maps/grid?id='+encodeURIComponent(id))
@@ -158,14 +151,14 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearTimeout(timer)})
   <button v-if="mapId&&!locked" :disabled="busy||loading" @click="mapId=''">地图列表</button>
   <label><select v-model="mapId" :disabled="locked||busy" aria-label="巡检地图"><option disabled value="">选择地图</option><option v-for="m in maps" :key="m.id" :value="m.id">{{m.name||m.id}}</option></select></label>
   <span v-if="grid&&(!state.connected||!current)" class="preview-tag">本地预览</span>
-  <button :disabled="busy||locked||loading||!grid||!mapId||mapId==='walk'||!state.connected" @click="send('load_map')">加载地图并定位</button>
-  <button :disabled="busy||locked||loading||!current||!state.connected||state.cancelling"
+  <button v-if="state.connected&&current" :disabled="busy||locked||loading||!grid||!mapId||mapId==='walk'||!state.connected" @click="send('load_map')">加载地图并定位</button>
+  <button v-if="state.connected" :disabled="busy||locked||loading||!current||!state.connected||state.cancelling"
     title="保留当前地图和里程计，重新搜索全图并清除旧返航点" @click="send('relocalize')">全局重定位</button>
     <div id="plannerLayout" class="viewTools"></div>
    </div>
-   <PatrolMap v-if="grid" :grid="grid" :state="current" :pose="pose" :path="path" :locked="locked||busy"
+   <PatrolMap ref="patrolMap" v-if="grid" :grid="grid" :state="current" :pose="pose" :path="path" :locked="locked||busy"
      :route="waypoints" :task="taskPresent?current:null" @pick="addPoint"  :selected="selected"
-     @select="selected=$event" @edit="editStation" @remove="removeStation" @swap="swapStations"/>
+     @select="selected=$event" @edit="editStation"/>
    <div v-else class="empty">
     <a v-if="!maps.length" :href="bench.links.collect">前往采集建图</a>
     <span v-else>{{error|| (mapId?'正在加载地图…':'请选择巡检地图')}}</span>
@@ -180,26 +173,36 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearTimeout(timer)})
   <ResizeGrip/>
   <NavigationPanel onboard v-model:selected="selected" :unavailable="!mapId" :binding="binding" :points="places" :patrol="patrol"
                    v-model:loops="loops" :locked="busy||locked" :executing="locked"
-                   @mode="patrol=$event;selected=targets.length-1" @apply="applyPlaces" @change="points=$event"
+                   @orient="patrolMap?.orient()" @mode="patrol=$event;selected=points.length-1" @apply="applyPlaces" @change="points=$event"
                    @edit="(i,key,value)=>points[i][key]=value">
-   <template #status><span class="phase" :class="{connected:state.connected}">{{labels[state.phase]||state.phase}}</span></template>
+   <template #more><button @click="inspection.showModal()">机载诊断</button></template>
+   <template #status><span v-if="state.connected||locked" class="phase" :class="{connected:state.connected}">{{labels[state.phase]||state.phase}}</span></template>
    <template #empty>尚未选择地图</template>
    <template #editor>
     <p v-if="mapId==='walk'" class="note">请选择导航地图</p>
     <span v-if="places.some(p=>p.action&&p.action!=='arrive')" class="note" role="status">真机不执行停留和快照动作</span>
    </template>
    <template #details>
-    <label v-if="!locked&&mapId" class="return"><input v-model="returnHome" type="checkbox" :disabled="busy">完成后返回本次起点和朝向</label>
+    <label v-if="!locked&&mapId" class="return">结束后返回起点<input v-model="returnHome" type="checkbox" role="switch" :disabled="busy"></label>
     <NavigationExecution v-if="current" :state="current"/>
-    <MotionDiagnostics v-if="state.connected||state.motion||state.lastMotion" :state="state"/>
-    <OnboardInspection :active-id="state.mapId" :maps="maps" :locked="locked||busy||loading" @select="mapId=$event"/>
+    <MotionDiagnostics v-if="locked" :state="state"/>
+    <dialog ref="inspection" class="inspectDialog" @click.self="inspection.close()">
+      <div>
+        <button class="closeInspection" aria-label="关闭诊断" @click="inspection.close()">×</button>
+        <OnboardInspection :active-id="state.mapId" :maps="maps" :locked="locked||busy||loading" @select="mapId=$event;inspection.close()"/>
+        <MotionDiagnostics v-if="!locked&&(state.connected||state.motion||state.lastMotion)" :state="state"/>
+      </div>
+    </dialog>
    </template>
    <template #actions>
-    <p v-if="state.note" class="note" role="status">{{state.note}}</p>
+    <p v-if="state.note&&(state.connected||state.note!=='请先连接 AS2')" class="note" role="status">{{state.note}}</p>
   <p v-if="state.pending && state.pending!==state.ack" role="status" class="note">等待机载确认</p>
   <p v-if="error" role="alert">{{error}}</p>
-    <NavigationActions :label="active?'暂停':taskPresent?'继续':patrol?'开始巡检':'开始导航'" :pausing="active"
-      :disabled="active?busy:taskPresent?busy||state.cancelling||!state.available:!ready||!targets.length"
+    <NavigationActions v-if="!locked&&!state.connected" label="连接 AS2" :disabled="busy" @submit="connect"/>
+    <NavigationActions v-else-if="!locked&&!current" :label="loading?labels[state.phase]:'加载地图并定位'"
+      :disabled="busy||loading||!grid||!mapId||mapId==='walk'" stop-label="停止" :stop-disabled="busy" @submit="send('load_map')" @stop="send('stop')"/>
+    <NavigationActions v-else :label="active?'暂停':taskPresent?'继续':patrol?'开始巡检':'开始导航'" :pausing="active"
+      :disabled="active?busy:taskPresent?busy||state.cancelling||!state.available:!ready||!points.length"
       stop-label="停止" :stop-disabled="busy||!state.connected"
       @submit="send(active?'pause':taskPresent?'resume':'start')" @stop="send('stop')">
       <button :disabled="!ready||state.cancelling||state.home===null" @click="send('return')">返航</button>
@@ -217,12 +220,18 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearTimeout(timer)})
 .map-bar{padding:10px 14px;border-bottom:1px solid var(--edge);flex-wrap:wrap}
 .map-bar label{min-width:0;flex:1 1 160px;font-weight:600}
 .map-bar select{min-width:0;flex:1;max-width:360px;text-overflow:ellipsis}
-.map-bar :is(button,select),:deep(#patrolLoops){
+.map-bar :is(button,select){
  border:1px solid #d4deeb;border-radius:7px;padding:0 10px;height:32px;font:inherit;background:white;color:#243854;font-size:13px
 }
-.live-navigation :deep(#patrolLoops){width:0;min-width:58px;flex:1}
-.live-navigation :deep(#nameRoute){white-space:nowrap}
-.live-navigation :deep(.navExecutionControls){margin-top:auto}
+.inspectDialog{padding:0;border:0;border-radius:12px;background:var(--panel,#fff);color:inherit;width:min(460px,90vw)}
+.inspectDialog::backdrop{background:#12264347}
+.inspectDialog>div{padding:22px}
+.closeInspection{float:right;border:0;background:none;font-size:18px;color:var(--muted)}
+.return{justify-content:space-between;cursor:pointer}
+.return input{appearance:none;margin:0;width:34px;height:20px;padding:3px;background:#c7d2e1;border:0;border-radius:12px;cursor:pointer}
+.return input:checked{background:var(--brand)}
+.return input:before{content:"";display:block;background:white;border-radius:50%;width:14px;height:14px;transition:transform .16s}
+.return input:checked:before{transform:translateX(14px)}
 #plannerLayout:empty{display:none}
 .map-bar button:enabled{color:var(--brand)}
 .live-navigation button:disabled{opacity:.55;cursor:default}

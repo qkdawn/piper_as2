@@ -10,7 +10,7 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
   const requests=[],errors=[]
   const mapId=real?(await (await fetch(base+'/api/navigation/state')).json()).mapId:
     catalog?(await (await fetch(base+'/sensors/maps/list')).json()).find(map=>map.source==='offline-fixture').id:'a'.repeat(32)
-  const version='b'.repeat(64),binding={kind:'grid',id:mapId,version,frame:'map'}
+  const version=catalog?(await (await fetch(base+'/sensors/maps/grid?id='+mapId)).json()).version:'b'.repeat(64),binding={kind:'grid',id:mapId,version,frame:'map'}
   const points=[{id:'east',name:'东门',x:2,y:1,yaw:90,binding},{id:'west',name:'西门',x:1,y:3,yaw:null,binding}]
   const routeAsset={id:'loop',name:'巡检路线',binding,loops:3,stops:[{pointId:'east',action:'wait'},{pointId:'west',action:'snapshot'}]}
   const saved=[]
@@ -26,6 +26,11 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
       {load:1,free:1024,memory:1024,clock:1700000000,uptime:80,total:1,logs:['nav_localization'],
        maps:[{id:mapId,name:'sample map',bytes:42,missing:[]}]}})
     if(path==='/api/navigation/state')return real?route.continue():route.fulfill({json:state})
+    if(path==='/sensors/patrols'&&request.method()==='GET'){
+      const entry=(id,x,y,yaw)=>({id,name:id,x,y,yaw,binding})
+      const stops=real?[entry('A',0,.85,null),entry('B',0,1.65,90)]:[entry('A',1,0,null),entry('B',0,2,90)]
+      return route.fulfill({json:{revision:1,points:[...points,...stops],routes:[routeAsset]}})
+    }
     if(path==='/sensors/patrols'&&!catalog&&!real){
       const data={revision:1,points,routes:[routeAsset]}
       if(request.method()==='POST'){
@@ -61,11 +66,12 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
     await page.locator('.rail [data-page=map]').click()
     if(!catalog&&!real){
       await page.goto(base+'/real?mapId='+mapId+'&patrolPoint=east#patrol')
-      await page.waitForFunction(()=>document.querySelector('[aria-label="第1站 X"]')?.value==='2')
-      assert.equal(await page.getByLabel('第1站朝向').inputValue(),'90')
+      const marker=page.getByRole('button',{name:'地图第1站',exact:true})
+      const heading=()=>marker.locator('svg').evaluate(svg=>parseFloat(svg.style.transform.slice(7)))
+      await page.locator('#patrolList').getByText('东门').waitFor()
+      assert.equal(await heading(),-90)
       // The rotated grid spans [0,4]² in map coordinates. At x=2 the
       // existing station and the map centre share a screen column.
-      const marker=page.getByRole('button',{name:'编辑第1站',exact:true})
       await marker.click()
       await page.locator('.mapZoom #plus').click()
       const box=await page.locator('canvas[data-grid-width]').boundingBox()
@@ -81,11 +87,7 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
       await drag(x,y,40,20)
       await page.locator('.mapZoom #pick').click()
       await drag(x+40,y+20,0,40)
-      for(const axis of ['X','Y']){
-        const value=Number(await page.getByLabel('第1站 '+axis,{exact:true}).inputValue())
-        assert.ok(Math.abs(value-2)<.02,axis+' coordinate after panning: '+value)
-      }
-      assert.equal(await page.getByLabel('第1站朝向').inputValue(),'-90')
+      assert.equal(await heading(),90)
       // Editing a marker must preserve the route length and its heading.
       const center=async locator=>{
         const rect=await locator.boundingBox()
@@ -95,50 +97,52 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
       await drag(...before,44,-32)
       const after=await center(marker)
       assert.ok(Math.abs(after[0]-before[0]-44)<1&&Math.abs(after[1]-before[1]+32)<1)
-      assert.equal(await page.getByLabel('第1站朝向',{exact:true}).inputValue(),'-90')
-      const handle=page.getByRole('button',{name:'第1站的朝向手柄'})
-      const [hx,hy]=await center(handle)
-      await drag(hx,hy,after[0]+60-hx,after[1]-hy)
-      assert.ok(Math.abs(Number(await page.getByLabel('第1站朝向',{exact:true}).inputValue()))<=1)
-      await page.getByRole('button',{name:'自由朝向',exact:true}).click()
-      assert.equal(await page.getByLabel('第1站朝向',{exact:true}).inputValue(),'')
+      assert.equal(await heading(),90)
+      await page.getByRole('button',{name:'调整朝向',exact:true}).click()
+      await page.mouse.click(after[0]+60,after[1])
+      assert.ok(Math.abs(await heading())<=1)
+      await page.locator('#patrolList .more').click()
+      await page.getByRole('button',{name:'恢复自由朝向',exact:true}).click()
+      assert.equal(await marker.locator('svg').count(),0)
       assert.equal(await page.locator('[data-waypoint]').count(),1)
       assert.equal(requests.length,0)
       await page.locator('.mapZoom #fit').click()
       await page.goto(base+'/real?mapId='+mapId+'&patrolRoute=loop#patrol')
       await page.getByText(/真机不执行停留和快照动作/).waitFor()
       assert.equal(await page.getByLabel('巡检圈数',{exact:true}).inputValue(),'3')
-      await page.getByRole('button',{name:'编辑第2站',exact:true}).click()
-      await page.getByRole('button',{name:'提前访问'}).click()
-      assert.equal(await page.getByLabel('第1站 X',{exact:true}).inputValue(),'1')
-      await page.getByRole('button',{name:'延后访问'}).click()
-      await page.getByLabel('上移第2站').click()
+      const rows=page.locator('#patrolList .station')
+      await rows.last().dragTo(rows.first())
+      await rows.first().getByText('西门').waitFor()
       await page.locator('#nameRoute').click()
       await page.locator('#patrolName').fill('反向巡检')
       await page.locator('.patrolNaming button[type=submit]').click()
-      await page.getByText('已保存「反向巡检」').waitFor()
+      await page.locator('.routeTitle label').filter({hasText:'反向巡检'}).waitFor()
       assert.deepEqual(saved[0].stops,[...routeAsset.stops].reverse())
       assert.equal(saved[0].binding.version,version)
       assert.equal(requests.length,0)
       await page.goto(base+'/real#patrol')
     }
     let panel=page.getByRole('region',{name:'真机导航巡检',exact:true})
-    await panel.getByRole('button',{name:'添加巡检点',exact:true}).click()
+    await panel.getByRole('button',{name:'更多任务操作'}).click()
+    await panel.getByRole('button',{name:'机载诊断',exact:true}).click()
     await panel.locator('.inspection summary').click()
     await panel.getByText('sample map',{exact:false}).first().waitFor()
     await panel.getByRole('button',{name:'读取所选地图日志'}).click()
     await panel.getByText('sample log').waitFor({timeout:3000})
-    await panel.locator('.inspection summary').click()
+    await panel.getByRole('button',{name:'关闭诊断'}).click()
     assert.equal(requests.length,0)
     if(catalog){
       await panel.locator('canvas[data-grid-width="3"][data-grid-height="2"]').waitFor()
       assert.equal(await panel.getByLabel('巡检地图',{exact:true}).inputValue(),mapId)
     }
-    await panel.getByRole('button',{name:'添加巡检点',exact:true}).click()
-    await panel.getByLabel(real?'第1站 Y':'第1站 X',{exact:true}).fill(real?'0.85':'1')
-    await panel.getByLabel('第2站 Y',{exact:true}).fill(real?'1.65':'2')
-    await panel.getByLabel('第2站朝向',{exact:true}).fill('90')
-    await panel.getByRole('checkbox').uncheck()
+    async function addPair(){
+      const fixed=()=>panel.locator('#patrolMode,.pointChooser,.navCycles,.return,#go').evaluateAll(nodes=>nodes.map(el=>el.getBoundingClientRect().top))
+      const before=await fixed()
+      for(const value of ['A','B'])await panel.locator('#savedPoint').selectOption(value)
+      assert.deepEqual(await fixed(),before)
+    }
+    await addPair()
+    await panel.getByRole('switch').uncheck()
     await panel.getByRole('button',{name:'开始巡检',exact:true}).click()
     if(!real){
       if(!catalog){
@@ -276,9 +280,8 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
     await execution.getByText('执行端路线 · 已完成 2 / 2 站',{exact:true}).waitFor({timeout:60000})
     assert.equal(await execution.locator('[aria-current=step]').count(),0)
     if(!real){
-      await panel.getByRole('button',{name:'添加巡检点',exact:true}).click()
-      await panel.getByRole('button',{name:'添加巡检点',exact:true}).click()
-      await panel.getByRole('checkbox').uncheck()
+      await addPair()
+      await panel.getByRole('switch').uncheck()
       await panel.getByLabel('巡检圈数',{exact:true}).fill('1.5')
       await panel.getByRole('button',{name:'开始巡检',exact:true}).click()
       await panel.getByRole('alert').getByText('巡检圈数必须为正整数',{exact:true}).waitFor()
