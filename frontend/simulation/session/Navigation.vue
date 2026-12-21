@@ -867,7 +867,7 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
           </template>
         </div>
         <div class="sim-surfaces">
-          <ViewDeck ref="navDeck" :storage-key="'sim-'+ui.task" :views="simViews" :default-layout="capture?'vertical':navigation?'horizontal':'pip'" :toolbar="standalone?'#simViewMenu':'#plannerLayout'"
+          <ViewDeck ref="navDeck" :hide-close-button="capture" :storage-key="'sim-'+ui.task" :views="simViews" :default-layout="capture?'vertical':navigation?'horizontal':'pip'" :toolbar="standalone?'#simViewMenu':'#plannerLayout'"
                     @visibility-change="visibleViews=$event">
             <template #map>
               <div class="sim-grid">
