@@ -7,7 +7,7 @@ import {SvgIcon,paths} from '../../app/workspace.js'
 
 // AS2 registered previews and the final FAST-LIO PCD share camera_init.
 // The frame's cell size only determines whether to paint boxes or points.
-const props=defineProps({frame:Object,externalReset:Boolean,capture:Boolean,status:String,track:Array})
+const props=defineProps({frame:Object,externalReset:Boolean,capture:Boolean,status:String,track:Array,toolbar:String,paused:Boolean})
 const host=useTemplateRef('host')
 const menu=useTemplateRef('menu')
 const view=shallowReactive({min:0,max:0,cut:null,roof:false,inside:false,blocked:false})
@@ -51,11 +51,11 @@ function changeView(inside){
 watch([host,()=>props.capture],([element,capture],_,cleanup)=>{
   if(!element)return
   scene=lidar(element,{cumulative:true,capture:capture?tools:null})
-  const stop=watch([()=>props.frame,()=>props.track],([frame,track],previous)=>{
-    if(!frame)return
+  const stop=watch([()=>props.frame,()=>props.track,()=>props.paused],([frame,track,paused],previous)=>{
+    if(!frame||paused)return
     tools.track=capture?displayTrack(frame.track??track,frame):[]
     if(!tools.track.length)tools.follow=false
-    if(previous?.[0]===frame)scene.refresh()
+    if(!previous?.[2]&&previous?.[0]===frame)scene.refresh()
     else scene.paint(frame)
     syncView()
   },{immediate:true})
@@ -79,9 +79,10 @@ defineExpose({zoom:factor=>scene?.zoom(factor),reset:()=>changeView(false)})
     <path :d="paths.dog" transform="translate(-12,-12)" fill="none" stroke="white" stroke-width="2" stroke-linejoin="round"/>
   </g>
 </svg>
-<div class="cloudBar" :class="{captureBar:capture}">
-  <div v-if="capture" class="viewCaption" :title="status">{{ tools.flat?'二维点云':'三维点云' }}</div>
-  <div v-if="capture" class="cloudTools viewTools" role="group" aria-label="点云视图">
+<Teleport defer :to="toolbar||'body'" :disabled="!toolbar">
+<div class="cloudBar" :class="{captureBar:capture,embedded:toolbar}">
+  <div v-if="capture&&!toolbar" class="viewCaption" :title="status">{{ tools.flat?'二维点云':'三维点云' }}</div>
+  <div v-if="capture" class="cloudTools viewTools" role="group" aria-label="点云视图" :title="status">
     <button :aria-pressed="tools.flat" title="二维俯视" @click="dimension(true)">2D</button>
     <button :aria-pressed="!tools.flat" title="三维点云" @click="dimension(false)">3D</button>
     <button aria-label="跟随机器人" :aria-pressed="tools.follow" :disabled="!tools.track.length" @click="follow"
@@ -106,6 +107,7 @@ defineExpose({zoom:factor=>scene?.zoom(factor),reset:()=>changeView(false)})
   </div>
   <span v-if="view.blocked" class="cloudNotice" role="status">暂未找到足够的内部空间，已保留当前视角</span>
 </div>
+</Teleport>
 <div v-if="frame&&view.max-view.min>.2" class="cloudCut">
   <button v-if="view.roof" :title="view.cut===null?'根据地图高度隐藏顶层':'取消剖切，显示包括顶层在内的全部点云'" @click="cut(view.cut===null?'auto':null)">{{ view.cut===null?'自动去顶':'显示全部' }}</button>
   <span v-else>高度剖切</span>
@@ -130,6 +132,7 @@ defineExpose({zoom:factor=>scene?.zoom(factor),reset:()=>changeView(false)})
 .cloudMenu label:has(:disabled){opacity:.55;cursor:default}
 .cloudMenu span{font-size:12px;line-height:1.5;color:#bccee8;padding:6px 8px 3px;border-top:1px solid #ffffff26}
 .cloudBar{flex-wrap:wrap;color:white}
+.cloudBar.embedded{display:contents}
 .cloudViews{display:flex;margin-left:auto;gap:8px}
 .cloudNotice{width:100%;text-align:right}
 .cloudCut{position:absolute;bottom:14px;right:16px;display:flex;align-items:center;gap:10px;color:white;

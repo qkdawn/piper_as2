@@ -1,42 +1,30 @@
 <script setup>
-import {inject,ref} from 'vue'
-import CameraSplit from '../../shared/components/CameraSplit.vue'
+import {inject} from 'vue'
+import ViewDeck from '../../shared/components/ViewDeck.vue'
 import CameraPane from '../../shared/components/CameraPane.vue'
 import {useDevice} from '../../communication/device'
-import {SvgIcon} from '../../app/workspace'
 
 const device=useDevice()
 const standalone=inject('config').entry==='sensors'
-const focus=ref(standalone?'cloud':'split')
-function enlarge(pane){
-  focus.value=focus.value==='split'?pane:'split'
-}
+const views=[{id:'camera',label:'前置相机'},{id:'cloud',label:'建图点云'}]
 </script>
 
 <template>
-  <CameraSplit id="captureStage" :data-main="focus" :split="focus==='split'"
-       @keydown.esc="!standalone&&(focus='split')">
-    <template #camera>
-      <CameraPane v-if="!standalone" v-show="focus!=='cloud'" :connected="device.connected">
-        <button class="enlarge" :title="focus==='camera'?'恢复上下布局':'放大前置相机'" @click="enlarge('camera')">
-          <SvgIcon :name="focus==='camera'?'focus':'expand'"/>
-        </button>
-      </CameraPane>
+  <div v-if="standalone" id="captureStage" class="reconstruction">
+    <slot :visible="true"/>
+  </div>
+  <ViewDeck v-else id="captureStage" storage-key="capture" :views="views" default-layout="vertical" toolbar="#pageActions">
+    <template #camera="{visible}">
+      <CameraPane bare :connected="device.connected&&visible"/>
     </template>
-    <div v-show="focus!=='camera'" class="reconstruction">
-      <slot/>
-      <div v-if="!standalone" class="viewTools cloudExpand">
-        <button class="enlarge" :title="focus==='cloud'?'恢复上下布局':'放大建图'" @click="enlarge('cloud')">
-          <SvgIcon :name="focus==='cloud'?'focus':'expand'"/>
-        </button>
-      </div>
-    </div>
-  </CameraSplit>
+    <template #cloud-tools><div id="capture-cloud-tools"></div></template>
+    <template #cloud="{visible}">
+      <div class="reconstruction"><slot :visible="visible" toolbar="#capture-cloud-tools"/></div>
+    </template>
+  </ViewDeck>
 </template>
 
 <style scoped>
-#captureStage{position:relative}
-.reconstruction{position:relative;min-height:0;overflow:hidden;container-type:size}
-.cloudExpand{position:absolute;right:14px;top:14px}
-.reconstruction:has(.cloudExpand) :deep(.cloudBar){right:52px}
+.reconstruction{position:relative;width:100%;height:100%;min-height:0;overflow:hidden;container-type:size}
+#capture-cloud-tools{display:contents}
 </style>

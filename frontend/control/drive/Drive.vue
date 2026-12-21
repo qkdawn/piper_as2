@@ -3,7 +3,7 @@ import {computed, inject, onBeforeUnmount, onMounted, ref, useTemplateRef, watch
 import {pageTitles, SvgIcon} from '../../app/workspace'
 import CameraPane from '../../shared/components/CameraPane.vue'
 import DeviceLink from '../../communication/DeviceLink.vue'
-import CameraSplit from '../../shared/components/CameraSplit.vue'
+import ViewDeck from '../../shared/components/ViewDeck.vue'
 import Environment from '../../shared/components/Environment.vue'
 import TaskStatus from '../../data/capture/TaskStatus.vue'
 import ControlPanel from './ControlPanel.vue'
@@ -19,7 +19,8 @@ const controls = inject('controls')
 const {panel, data, low, valid, degrees, age, interruptions, ready, warning, toggleControl} = live
 const {control, sticks} = controls
 const connected = computed(() => live.connected)
-const view = ref('split'), hud = ref(true)
+const views = [{id:'camera',label:'前置相机'},{id:'model',label:'三维姿态'}]
+const showModel = ref(true), hud = ref(true)
 const foldLabel = computed(() => layout.folded ? '展开导航' : '收起导航')
 const padLabel = computed(() => sticks.state.selected === null ? '启用手柄' : '停用手柄')
 const rigHost = useTemplateRef('rigHost')
@@ -50,7 +51,7 @@ onMounted(() => {
   watchEffect(async cleanup => {
     const current = data.value
     if (current.warning && !current.connected) side.value.scrollTop = 0
-    if (view.value === 'video') return
+    if (!showModel.value) return
     let stale = false
     cleanup(() => { stale = true })
     twin ??= import('./driveTwin').then(async module => {
@@ -76,6 +77,7 @@ onBeforeUnmount(() => lifetime.abort())
     <Environment v-if="bench"/>
     <div class="fill"></div>
     <TaskStatus v-if="bench"/>
+    <div id="drive-layout"></div>
     <DeviceLink :locked="!!(panel.lease || panel.pending || data.stop_pending)" @changed="live.poll"/>
     <button id="immersive" class="ws-tool" type="button" :title="layout.immersive ? '退出沉浸模式' : '沉浸模式'" :aria-label="layout.immersive ? '退出沉浸模式' : '沉浸模式'" :aria-pressed="layout.immersive" @click="layout.immersive = !layout.immersive" >
       <SvgIcon name="focus" :size="18"/>
@@ -84,33 +86,27 @@ onBeforeUnmount(() => lifetime.abort())
   <div class="drive-tools">
     <div id="drive-tools-slot"><ControlTools/></div>
   </div>
-  <div id="drive-stage" :data-view="view">
-    <CameraSplit :split="view === 'split'">
-      <template #camera>
-        <CameraPane :connected="connected">
-          <button type="button" :title="view === 'video' ? '恢复上下布局' : '放大前置相机'" @click="view = view === 'video' ? 'split' : 'video'">
-            <SvgIcon :name="view === 'video' ? 'focus' : 'expand'"/>
-          </button>
-        </CameraPane>
+  <div id="drive-stage">
+    <ViewDeck class="drive-deck" storage-key="drive" :views="views" default-layout="vertical" toolbar="#drive-layout"
+              @visibility-change="showModel = $event.includes('model')">
+      <template #camera="{visible}">
+        <CameraPane bare :connected="connected && visible"/>
       </template>
-      <div id="drive-model">
-        <div ref="rigHost" id="rig-view"></div>
-        <div class="viewHead">
-          <span class="viewCaption" id="rig-source" role="status">三维姿态<span v-if="source">{{ source }}</span></span>
-          <div class="viewTools">
-            <button type="button" id="hud-toggle" title="姿态读数" aria-label="姿态读数" :aria-pressed="hud" @click="hud = !hud">
-              <svg viewBox="0 0 24 24"><path d="M2 12q10-16 20 0-10 16-20 0M9 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0"/></svg>
-            </button>
-            <button id="rig-reset" @click="resetView" type="button" title="重置视角" aria-label="重置视角">
-              <SvgIcon name="reset" :size="18"/>
-            </button>
-            <button type="button" :title="view === 'model' ? '恢复上下布局' : '放大三维姿态'" @click="view = view === 'model' ? 'split' : 'model'">
-              <SvgIcon :name="view === 'model' ? 'focus' : 'expand'"/>
-            </button>
-          </div>
+      <template #model>
+        <div id="drive-model">
+          <div ref="rigHost" id="rig-view"></div>
+          <span v-if="source" id="rig-source" class="viewLabel" role="status">{{ source }}</span>
         </div>
-      </div>
-    </CameraSplit>
+      </template>
+      <template #model-tools>
+        <button type="button" id="hud-toggle" title="姿态读数" aria-label="姿态读数" :aria-pressed="hud" @click="hud = !hud">
+          <svg viewBox="0 0 24 24"><path d="M2 12q10-16 20 0-10 16-20 0M9 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0"/></svg>
+        </button>
+        <button id="rig-reset" @click="resetView" type="button" title="重置视角" aria-label="重置视角">
+          <SvgIcon name="reset" :size="18"/>
+        </button>
+      </template>
+    </ViewDeck>
     <div id="hud" :hidden="!connected || !hud">
       <span>横滚 <b id="hud-roll">{{ angle(0) }}</b></span>
       <span>俯仰 <b id="hud-pitch">{{ angle(1) }}</b></span>

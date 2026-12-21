@@ -67,7 +67,7 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
       // existing station and the map centre share a screen column.
       const marker=page.getByRole('button',{name:'编辑第1站',exact:true})
       await marker.click()
-      await page.locator('.viewport #plus').click()
+      await page.locator('.mapZoom #plus').click()
       const box=await page.locator('canvas[data-grid-width]').boundingBox()
       const east=await marker.boundingBox()
       const x=east.x+east.width/2,y=box.y+box.height/2
@@ -77,9 +77,9 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
         await page.mouse.move(x+dx,y+dy)
         await page.mouse.up()
       }
-      await page.locator('.viewport #pan').click()
+      await page.locator('.mapZoom #pan').click()
       await drag(x,y,40,20)
-      await page.locator('.viewport #pick').click()
+      await page.locator('.mapZoom #pick').click()
       await drag(x+40,y+20,0,40)
       for(const axis of ['X','Y']){
         const value=Number(await page.getByLabel('第1站 '+axis,{exact:true}).inputValue())
@@ -104,7 +104,7 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
       assert.equal(await page.getByLabel('第1站朝向',{exact:true}).inputValue(),'')
       assert.equal(await page.locator('[data-waypoint]').count(),1)
       assert.equal(requests.length,0)
-      await page.locator('.viewport #fit').click()
+      await page.locator('.mapZoom #fit').click()
       await page.goto(base+'/real?mapId='+mapId+'&patrolRoute=loop#patrol')
       await page.getByText(/真机不执行停留和快照动作/).waitFor()
       assert.equal(await page.getByLabel('巡检圈数',{exact:true}).inputValue(),'3')
@@ -186,14 +186,23 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
           return seen
         })
         assert.deepEqual(await colors(),[true,true])
-        await panel.getByRole('button',{name:'双视图'}).click()
-        await local.waitFor({state:'detached'})
+        await panel.getByRole('button',{name:'视图',exact:true}).click()
+        await page.getByRole('checkbox',{name:'局部规划',exact:true}).uncheck()
+        await page.keyboard.press('Escape')
+        await local.waitFor({state:'hidden'})
+        assert.equal(await local.count(),1)
+        await panel.getByTitle('放大全局规划',{exact:true}).click()
         await panel.getByRole('button',{name:'局部障碍'}).click()
         assert.deepEqual(await colors(),[false,true])
         await panel.getByRole('button',{name:'局部障碍'}).click()
         state={...state,age:4}
         await panel.getByText(/局部图已过期/).waitFor()
         assert.deepEqual(await colors(),[false,false])
+        await panel.getByTitle('恢复布局',{exact:true}).click()
+        await panel.getByRole('button',{name:'视图',exact:true}).click()
+        await page.getByRole('checkbox',{name:'局部规划',exact:true}).check()
+        await page.keyboard.press('Escape')
+        await local.waitFor()
         state={...state,path:[],pose:null,localView:null,age:0}
         await panel.locator('.telemetry .position').waitFor({state:'detached'})
         assert.deepEqual(await pathPixels(),[false,false])

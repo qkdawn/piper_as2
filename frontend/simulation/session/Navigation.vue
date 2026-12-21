@@ -2,7 +2,7 @@
 import NearbyStops from '../../navigation/patrol/NearbyStops.vue'
 import NavigationDiagnostics from '../evaluation/NavigationDiagnostics.vue'
 import NavigationMap from '../scenes/NavigationMap.vue'
-import MapViewTools from '../../mapping/viewer/MapViewTools.vue'
+import ViewDeck from '../../shared/components/ViewDeck.vue'
 import ResizeGrip from '../../navigation/map/ResizeGrip.vue'
 import NavigationPanel from '../../navigation/patrol/NavigationPanel.vue'
 import NavigationActions from '../../navigation/mission/NavigationActions.vue'
@@ -45,8 +45,7 @@ const records=dashboard+'/sensors/?replay=latest&env=sim#'
 const recorder=useTemplateRef('recorder')
 const fullRecording=ref(false)
 const mapCanvas=useTemplateRef('mapCanvas')
-const stage=useTemplateRef('stage')
-const inset=useTemplateRef('inset')
+const sceneHost=useTemplateRef('sceneHost')
 const feedbackButton=useTemplateRef('feedbackButton')
 const selectedStation=ref(-1),markers=ref([])
 const options=shallowReactive({laserHit,markers:points=>{markers.value=points},showLocations:false,showGlobal:false,showPlan:true,showPrediction:true,showCandidates:false,showStop:false,showLocal:false,showTrail:true,showLaser:true,showTerrain:false,
@@ -68,19 +67,18 @@ const session=shallowReactive({
   live:{},shown:{},pending:null,request:null,failed:false,restarting:false,notice:'',
   get busy(){return !!this.request}
 })
-const views={operate:true,capture:true,nav:false,...draft?.views}
 const scenes=shallowReactive({items:[arena],target:null,stopping:false,error:''})
 const switching=computed(()=>scenes.stopping||!!scenes.target)
 const {edit,targets:editTargets,total,places,reset:resetDraft,select,restoreTask,matchesTask,planTarget}=
   useSimulationDraft(sceneTargets(arena),draft?.edit)
 const ui=shallowReactive({task:routeTask(),scene:arena,sceneNotice:'',sceneError:false,options,
   tool:'pick',cursor:'map · m',lens:draft?.lens??'follow',
-  space:views[routeTask()],world:null,modelHint:'加载 AS2 模型…',feedback:false,layers:false,inset:true})
+  space:true,world:null,modelHint:'加载 AS2 模型…',feedback:false,layers:false})
 const navigation=computed(()=>ui.task==='nav')
-const navInset=ref(false)
-const insetVisible=computed({
-  get:()=>navigation.value?navInset.value:ui.inset,
-  set:value=>{if(navigation.value)navInset.value=value;else ui.inset=value}
+const visibleViews=ref(['map','scene'])
+const simViews=computed(()=>{
+  const scene={id:'scene',label:'三维场景'},map={id:'map',label:'二维地图'}
+  return navigation.value?[map,scene]:[scene,map]
 })
 const floating=computed(()=>ui.task!=='operate')
 const captureSection=ref('实时建图')
@@ -221,9 +219,7 @@ function switchMode(task){
   if(ui.task===task)return
   if(surveyInFlight.value)pauseSurvey()
   else access.stop()
-  views[ui.task]=ui.space
   ui.task=task
-  ui.space=views[task]
   ui.tool='pick'
   ui.feedback=ui.layers=false
   controls.resetSpeeds()
@@ -300,7 +296,7 @@ const canReplayClip=computed(()=>!recorder.value?.active&&playback.canReplayClip
 const source=computed(()=>{
   if(session.failed)return '连接中断'
   if(playback.replaying)return (playback.isClip?'本次回放':'实录回放')+' · '+(playback.playing?'播放中':playback.ended?'已结束':'已暂停')
-  if(session.live.active)return session.live.phase==='mapping'?'实时建图':localScan.value&&!space.value?'激光预览 · 里程计':'实时仿真'
+  if(session.live.active)return session.live.phase==='mapping'?'实时建图':localScan.value?'激光预览 · 里程计':'实时仿真'
   return session.live.map?(session.live.mapSaved?'已保存的地图':'当前地图'):'场景预览'
 })
 const metricsVisible=computed(()=>playback.replaying||session.live.active&&session.live.phase!=='boot')
@@ -352,21 +348,15 @@ const goal=computed(()=>{
   if(patrol.value)return stops.value[Math.max(0,activeStop.value)]||null
   return playback.replaying?singleGoal(s)||(playback.isClip?null:sceneTargetsNow.value.selected):edit.selected
 })
-const overlay=computed(()=>navigation.value&&binding.value&&!ui.space&&!goalLocked.value&&!executing.value&&!options.showTerrain)
+const overlay=computed(()=>navigation.value&&binding.value&&!goalLocked.value&&!executing.value&&!options.showTerrain)
 const editorRoute=computed(()=>places.value.map(p=>[p.x,p.y,p.yaw]))
 watch([()=>binding.value?.version,patrol],()=>{selectedStation.value=-1})
-watch([current,goal,()=>ui.space,()=>ui.world,stops,patrol,goalLocked,options,capture,overlay],([s,target,space,scene],[prev,oldGoal,oldSpace,oldScene])=>{
+watch([current,goal,()=>ui.world,stops,patrol,goalLocked,options,capture,overlay,visibleViews],([s,target,scene],[prev,oldGoal,oldScene])=>{
   if(!s.phase)return
-  const swap=scene&&(scene!==oldScene||space!==oldSpace||!prev?.phase)
-  if(swap){
-    stage.value.prepend(space?scene.canvas:mapCanvas.value)
-    inset.value.prepend(space?mapCanvas.value:scene.canvas)
-    scene.toggle()
-    ui.layers=false
-  }
+  const initial=scene!==oldScene||!prev?.phase
   const route=overlay.value?editTargets.value:patrol.value&&target?stops.value:[]
-  mapper.update(s,target,route,!!overlay.value)
-  scene?.update(s,target,swap||target!==oldGoal&&!playback.replaying||playback.replaying&&!playback.playing)
+  if(visibleViews.value.includes('map'))mapper.update(s,target,route,!!overlay.value)
+  if(visibleViews.value.includes('scene'))scene?.update(s,target,initial||target!==oldGoal&&!playback.replaying||playback.replaying&&!playback.playing)
 },{flush:'post'})
 function fail(msg){session.notice=msg;session.pending=null}
 async function send(op,params={}){
@@ -583,7 +573,7 @@ function adoptScene(next,initial){
     session.notice=''
     playback.reset()
     resetDraft(sceneTargetsNow.value)
-    Object.assign(ui,{tool:'pick',cursor:'map · m',lens:'follow',space:!navigation.value})
+    Object.assign(ui,{tool:'pick',cursor:'map · m',lens:'follow'})
     mapper.fit()
   }
   return changed||!draft
@@ -715,7 +705,7 @@ async function loadWorld(){
   try{
     const {world}=await import('../../shared/renderers/world.js')
     if(signal.aborted)return
-    const renderer=await world(signal,ui,inset.value,stage.value)
+    const renderer=await world(signal,ui,sceneHost.value)
     if(signal.aborted)renderer.dispose()
     else ui.world=renderer
   }catch{if(!signal.aborted)ui.modelHint='三维模型不可用，二维地图仍可操作'}
@@ -755,15 +745,13 @@ function releasePage(event){
 }
 window.addEventListener('pagehide',releasePage,{signal})
 onBeforeUnmount(()=>{
-  views[ui.task]=ui.space
-  bench.simulationDraft={scene:ui.scene.id,version:ui.scene.version,views,
+  bench.simulationDraft={scene:ui.scene.id,version:ui.scene.version,
     mapVersion:live.value.mapId,edit:{...edit},lens:ui.lens,returnRun:control.returnRun}
   releasePage()
   lifetime.abort()
   ui.world?.dispose()
 })
 
-const space=computed(()=>ui.space&&!!ui.world)
 const permission=computed(()=>{
   if(session.failed)return '反馈中断'
   if(playback.replaying)return '只读回放'
@@ -814,25 +802,6 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
       <Teleport defer to="#simSceneChoice" :disabled="standalone">
         <SceneChoice :items="scenes.items" :active="ui.scene.id" @pick="pickScene"/>
       </Teleport>
-      <Teleport defer to="#surveyTools" :disabled="standalone&&!floating">
-      <MapViewTools class="viewOptions" :space="space" :wide="standalone&&!floating" :disable3d="!ui.world"
-                    :follow="options.followMap" :disable-follow="!current.map||!current.pose||!!overview"
-                    :layers="ui.layers" @update:space="ui.space=$event" @toggle-follow="options.followMap=!options.followMap"
-                    @toggle-layers="ui.layers=!ui.layers">
-        <template v-if="space||standalone&&!floating" #lens>
-          <select id="lens" v-model="ui.lens" :disabled="!ui.world" aria-label="三维视角">
-            <option value="follow">跟随</option><option value="free">自由</option>
-            <option value="top">俯视</option><option value="first">第一人称</option>
-          </select>
-        </template>
-        <button v-if="space&&(floating||!standalone)" id="resetView" aria-label="重置视角" title="重置视角" @click="ui.lens='follow';ui.world.reset()">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg>
-        </button>
-        <button v-if="floating" id="toggleInset" aria-label="副视图" title="副视图" :aria-pressed="insetVisible" @click="insetVisible=!insetVisible">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><rect x="12" y="11" width="7" height="6" rx="1"/></svg>
-        </button>
-      </MapViewTools>
-      </Teleport>
       <Teleport defer :to="navigation?'#taskArchive':'#operateRecord'" :disabled="standalone&&!floating">
       <div class="recordTools" :hidden="capture">
         <SimulationRecorder ref="recorder" v-model:full="fullRecording" :mode="manual&&(live.phase!=='mapping'||surveying)?'manual':'auto'" :frame="live"
@@ -851,38 +820,70 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
     </div>
     <div class="board" :class="{navigationBoard:navigation}">
       <article class="stage">
-        <div id="view" ref="stage">
-          <canvas id="map" ref="mapCanvas" :data-tool="ui.tool==='pick'&&(manual||goalLocked)?'pan':ui.tool" :aria-label="manual?'SLAM 占据栅格，拖动平移，滚轮缩放':'SLAM 占据栅格。点击选目标，拖动设置朝向，滚轮缩放'"></canvas>
-          <RouteOverlay v-if="overlay" :markers="markers" :route="editorRoute" :selected="selectedStation"
-                        :editable="ui.tool==='pick'" :project-back="p=>mapper.meter(p)" :contains="inMap" :removable="patrol"
-                        @select="selectedStation=$event" @edit="editStation" @swap="swapStations"
-                        @remove="i=>editStops(edit.stops.filter((_,j)=>i!==j))"/>
-          <div id="surveyInset"></div>
-          <div id="surveyTools" :hidden="standalone&&!floating"></div>
-          <div class="stageBadge" :hidden="!live.active&&!current.map&&!space&&!overview&&!playback.replaying"><span id="source" :data-live="!!live.active&&!session.failed&&!playback.replaying" v-text="overview&&!space?'地形预览':source"></span>
-            <small v-if="current.simBase&&!current.localization">{{current.simBase}}</small>
-            <small v-if="current.localization" :title="current.simBase">{{current.localization}}</small>
-          </div>
-          <div id="layerMenu" class="mapLayerMenu" :hidden="!ui.layers">
-            <label v-if="mine&&current.map&&ui.heights&&!live.active&&!playback.replaying">
-              <input type="checkbox" id="showTerrain" v-model="options.showTerrain">预览完整地形
-            </label>
-            <label><input type="checkbox" id="showLaser" v-model="options.showLaser">激光回波</label>
-            <label v-if="capture&&space"><input type="checkbox" id="showHistory" v-model="options.showHistory" :disabled="!live.active&&!playback.replaying">累计激光回波</label>
-            <label v-if="capture&&space&&(!mine||live.active||playback.replaying)"><input type="checkbox" id="showModel" v-model="options.showModel" :disabled="!current.scan?.length">叠加场景模型</label>
-            <label v-if="navigation"><input type="checkbox" id="showPlan" v-model="options.showPlan">计划路径</label>
-            <label><input type="checkbox" id="showTrail" v-model="options.showTrail">实际轨迹</label>
-            <label v-if="floating&&space"><input type="checkbox" id="showRobot" v-model="options.showRobot" :disabled="ui.lens==='first'">机器人位置</label>
-            <template v-if="!navigation&&(!capture||!space)">
-              <label><input type="checkbox" id="showGlobal" v-model="options.showGlobal">全局代价地图</label>
-              <label><input type="checkbox" id="showLocal" v-model="options.showLocal">局部代价地图</label>
+        <div class="sim-view-bar">
+          <div id="simViewMenu"></div>
+          <button id="layers" :aria-expanded="ui.layers" @click="ui.layers=!ui.layers">图层</button>
+          <span id="source" :data-live="!!live.active&&!session.failed&&!playback.replaying" v-text="overview?'地形预览':source"></span>
+          <small v-if="current.simBase&&!current.localization">{{current.simBase}}</small>
+          <small v-if="current.localization" :title="current.simBase">{{current.localization}}</small>
+          <small id="coords" v-if="current.pose">{{xy(current.pose)}} · 航向 {{deg(current.pose[2])}}°</small>
+        </div>
+        <div id="layerMenu" class="mapLayerMenu" :hidden="!ui.layers">
+          <label v-if="mine&&current.map&&ui.heights&&!live.active&&!playback.replaying">
+            <input type="checkbox" id="showTerrain" v-model="options.showTerrain">预览完整地形
+          </label>
+          <label><input type="checkbox" id="showLaser" v-model="options.showLaser">激光回波</label>
+          <label v-if="capture"><input type="checkbox" id="showHistory" v-model="options.showHistory" :disabled="!live.active&&!playback.replaying">累计激光回波</label>
+          <label v-if="capture&&(!mine||live.active||playback.replaying)"><input type="checkbox" id="showModel" v-model="options.showModel" :disabled="!current.scan?.length">叠加场景模型</label>
+          <label v-if="navigation"><input type="checkbox" id="showPlan" v-model="options.showPlan">计划路径</label>
+          <label><input type="checkbox" id="showTrail" v-model="options.showTrail">实际轨迹</label>
+          <label v-if="floating"><input type="checkbox" id="showRobot" v-model="options.showRobot" :disabled="ui.lens==='first'">机器人位置</label>
+          <template v-if="!navigation">
+            <label><input type="checkbox" id="showGlobal" v-model="options.showGlobal">全局代价地图</label>
+            <label><input type="checkbox" id="showLocal" v-model="options.showLocal">局部代价地图</label>
+          </template>
+        </div>
+        <div class="sim-surfaces">
+          <ViewDeck :storage-key="'sim-'+ui.task" :views="simViews" default-layout="pip" toolbar="#simViewMenu"
+                    @visibility-change="visibleViews=$event">
+            <template #map>
+              <div class="sim-grid">
+                <canvas id="map" ref="mapCanvas" :data-tool="ui.tool==='pick'&&(manual||goalLocked)?'pan':ui.tool" :aria-label="manual?'SLAM 占据栅格，拖动平移，滚轮缩放':'SLAM 占据栅格。点击选目标，拖动设置朝向，滚轮缩放'"></canvas>
+                <RouteOverlay v-if="overlay" :markers="markers" :route="editorRoute" :selected="selectedStation"
+                              :editable="ui.tool==='pick'" :project-back="p=>mapper.meter(p)" :contains="inMap" :removable="patrol"
+                              @select="selectedStation=$event" @edit="editStation" @swap="swapStations"
+                              @remove="i=>editStops(edit.stops.filter((_,j)=>i!==j))"/>
+                <MapTools id="mapTools" :hidden="!current.map||overview" v-model:tool="ui.tool"
+                          :manual="manual" @magnify="mapper.magnify($event)" @fit="mapper.fit()">
+                  <button id="box" :hidden="manual" :aria-pressed="ui.tool==='box'" @click="ui.tool='box'"  :disabled="boxLocked" title="放置临时障碍" aria-label="放置临时障碍"><svg viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10"/></svg></button>
+                </MapTools>
+                <div id="empty" :hidden="!!current.map||localScan||overview">{{session.failed?'仿真反馈不可用':live.phase==='mapping'?'等待栅格地图…':'尚无地图'}}</div>
+              </div>
             </template>
-          </div>
-          <MapTools id="mapTools" :hidden="space||!current.map||overview" v-model:tool="ui.tool"
-                    :manual="manual" @magnify="mapper.magnify($event)" @fit="mapper.fit()">
-            <button id="box" :hidden="manual" :aria-pressed="ui.tool==='box'" @click="ui.tool='box'"  :disabled="boxLocked" title="放置临时障碍" aria-label="放置临时障碍"><svg viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10"/></svg></button>
-          </MapTools>
-          <div id="empty" :hidden="space?!!current.truth:!!current.map||localScan||overview">{{session.failed?'仿真反馈不可用':space?live.active?'等待激光扫描…':'启动仿真后显示激光扫描':live.phase==='mapping'?'等待栅格地图…':'尚无地图'}}</div>
+            <template #map-tools>
+              <button id="followMap" :aria-pressed="options.followMap" :disabled="!current.map||!current.pose||!!overview"
+                      title="跟随机器人位置，平移取消跟随" @click="options.followMap=!options.followMap">跟随</button>
+            </template>
+            <template #scene>
+              <div id="view" ref="sceneHost">
+                <span id="modelHint" v-if="!ui.world">{{ui.modelHint}}</span>
+                <span id="mapHint" v-else-if="!current.truth">{{session.failed?'仿真反馈不可用':live.active?'等待激光扫描…':'启动仿真后显示激光扫描'}}</span>
+                <span class="sceneNotice" role="status" v-if="ui.sceneNotice">
+                  {{ui.sceneNotice}}
+                  <button v-if="ui.sceneError&&!ui.scene.missing" @click="ui.world.retry()">重试</button>
+                </span>
+              </div>
+            </template>
+            <template #scene-tools>
+              <select id="lens" v-model="ui.lens" :disabled="!ui.world" aria-label="三维视角">
+                <option value="follow">跟随</option><option value="free">自由</option>
+                <option value="top">俯视</option><option value="first">第一人称</option>
+              </select>
+              <button id="resetView" aria-label="重置视角" title="重置视角" :disabled="!ui.world" @click="ui.lens='follow';ui.world.reset()">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg>
+              </button>
+            </template>
+          </ViewDeck>
           <div v-if="mine&&Number.isFinite(current.ground)" id="terrainReadout">
             地面 {{n(current.ground)}} m · 坡度 {{n(Math.atan(Math.hypot(...(current.slope||[])))*180/Math.PI,1)}}°
           </div>
@@ -894,12 +895,12 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
           </div>
         </div>
         <Teleport defer to="#navLegend" :disabled="!navigation">
-          <div class="legend" :hidden="capture||!navigation&&space||!current.map&&!overview">
+          <div class="legend" :hidden="capture||!visibleViews.includes('map')||!current.map&&!overview">
             <span class="robot">机身</span><span v-if="options.showLaser" class="laser">激光</span>
             <span v-if="options.showPlan&&navigation" class="path">计划路径</span>
             <span v-if="navigation&&options.showPrediction" class="arc">局部轨迹</span>
             <span v-if="options.showTrail" class="trail">实际轨迹</span>
-            <small id="cursor" v-if="!space">{{ui.cursor}}</small>
+            <small id="cursor">{{ui.cursor}}</small>
           </div>
         </Teleport>
         <div class="scrub" id="scrub" :hidden="!playback.replaying">
@@ -919,28 +920,6 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
                       :review="playback.replaying" :recorder="recorder" :recordable="recordable" :archive="archive"
                       :blocked="!!(lock||session.failed||session.restarting||session.pending||ui.scene.missing)"
                       :access="access" :send="send" v-model:full="fullRecording" @leave="suspend"/>
-        <Teleport defer to="#surveyInset" :disabled="!floating">
-        <article class="twin" :hidden="floating&&(!insetVisible||sticks.state.visible)">
-          <ResizeGrip v-if="floating&&navigation" inset/>
-          <div class="bar"><b id="twinTitle" v-text="!space?'三维场景':overview?'地形预览':localScan?'激光预览':'二维地图'"></b>
-            <small id="twinMode" v-if="space" v-text="overview?'起点 · 0, 0':current.phase==='mapping'?'建图中':current.map?n(current.map.res*100,0)+' cm / 格':localScan?'里程计':'待建图'"></small>
-            <button v-if="!space" id="insetCamera" :aria-pressed="ui.lens==='first'"
-                    :title="ui.lens==='first'?'切回机器人视图':'查看模拟第一人称视角'"
-                    @click="ui.lens=ui.lens==='first'?'follow':'first'">{{ui.lens==='first'?'跟随':'第一人称'}}</button>
-            <button id="swapView" :disabled="!ui.world" @click="ui.space=!ui.space" aria-label="交换主副视图" title="交换主副视图"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16l-4-4m4 12H4l4 4"/></svg></button></div>
-          <div id="world" ref="inset" style="cursor:pointer" @pointerdown.capture.stop @click.stop="ui.space=!ui.space">
-            <span id="modelHint" :hidden="!!ui.world" v-text="ui.modelHint"></span>
-            <span v-if="space&&!current.map&&!localScan&&!overview" id="mapHint">{{current.phase==='mapping'?'等待首张地图':'尚无地图'}}</span>
-          </div>
-          <Teleport defer :to="space?'#view':'#world'">
-            <span class="sceneNotice" role="status" v-if="ui.sceneNotice">
-              {{ui.sceneNotice}}
-              <button v-if="ui.sceneError&&!ui.scene.missing" @click="ui.world.retry()">重试</button>
-            </span>
-          </Teleport>
-          <div class="caption"><span id="coords" v-text="current.pose?xy(current.pose):'—'"></span><span id="heading" v-text="current.pose?'航向 '+deg(current.pose[2])+'°':'—'"></span></div>
-        </article>
-        </Teleport>
         <article class="task" v-show="!capture||captureSection==='实时建图'||surveying||autoSurvey">
           <div class="bar">
             <b v-if="manual" id="taskTitle">{{!capture&&(surveying||control.saving)?'手动建图':'运动遥控'}}</b>
@@ -1179,6 +1158,18 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
 
 <style scoped>
 .simDesk[data-task="capture"] :deep(.motionModes){display:none}
+.sim-view-bar{display:flex;align-items:center;gap:8px;padding:6px 10px;min-width:0;border-bottom:1px solid var(--edge)}
+.sim-view-bar :is(small,#source){white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sim-view-bar #coords{margin-left:auto}
+.sim-surfaces{position:relative;display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr);min-height:0;min-width:0;flex:1}
+.sim-surfaces :is(.sim-grid,#view){position:absolute;inset:0;overflow:hidden;height:100%;background:#101d2f}
+.sim-surfaces #lens{background:#152b45;color:white;border:1px solid #526881;border-radius:6px;width:86px;height:32px}
+.sim-surfaces #followMap{width:auto;padding-inline:7px;font-size:13px}
+.sim-surfaces #resetView svg{stroke:currentColor;stroke-width:2;fill:none;width:16px;height:16px}
+.sim-surfaces #simSticks{z-index:6}
+.sim-surfaces #terrainReadout{color:#cfdef3;background:#0f223bcc}
+.stage #layerMenu{top:48px;z-index:8;max-height:calc(100% - 52px);overflow:auto}
+@media(max-width:700px){.sim-surfaces{flex:none;height:clamp(306px,55dvh,500px)}}
 </style>
 
 <style scoped>

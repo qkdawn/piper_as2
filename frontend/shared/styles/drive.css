@@ -31,9 +31,10 @@ body.platform.driving{--side:clamp(326px,26vw,390px);height:100dvh;min-height:0;
 #driver #emergency-stop kbd{font:12px var(--ui-font);padding:0 4px;border:1px solid currentColor;border-radius:4px}
 #driver #live[data-armed=true] #enable:enabled{background:#183957}
 #drive-stage{position:relative;display:flex;min-height:0;isolation:isolate;overflow:hidden}
-#drive-stage>.cameraSplit{flex:1}
-#drive-stage[data-view=video] #drive-model,#drive-stage[data-view=model] #live-camera{display:none}
-#drive-model{position:relative;min-width:0;min-height:0;overflow:hidden;background:#101f32;display:block}
+#drive-stage>.drive-deck{flex:1}
+#drive-layout{display:contents}
+#rig-source{position:absolute;right:14px;bottom:14px}
+#drive-model{position:relative;width:100%;height:100%;min-width:0;min-height:0;overflow:hidden;background:#101f32;display:block}
 #rig-view,#rig-view canvas{width:100%;height:100%;margin:0;padding:0;max-height:none;object-fit:contain;border-radius:0;aspect-ratio:auto}
 #drive-model{background:linear-gradient(155deg,#fff,#eaf2fc)}
 #rig-view canvas{display:block;cursor:grab;touch-action:none}

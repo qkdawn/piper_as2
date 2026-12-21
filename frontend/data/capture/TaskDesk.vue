@@ -235,8 +235,9 @@ watch(()=>ui.task.preview?(ui.task.job??''):null,(job,_,cleanup)=>{
 
 <template>
 <section v-if="real" id="taskDesk">
-  <CaptureStage>
-    <CumulativeCloud :key="preview?'live':saved?task.id:task.job" capture :frame="display" :track="display?.track" :status="cloudStatus"/>
+  <CaptureStage v-slot="{visible,toolbar}">
+    <CumulativeCloud :key="preview?'live':saved?task.id:task.job" capture :paused="!visible" :toolbar="toolbar"
+      :frame="display" :track="display?.track" :status="cloudStatus"/>
     <div v-if="!preview&&!saved&&cellSize" class="cloudHeights">低处<i :style="{background:'linear-gradient(to right,'+voxelColors.join(',')+')'}"></i>高处</div>
     <div v-if="!display" class="cloudIdle" aria-hidden="true"><SvgIcon name="scan" :size="32"/></div>
   </CaptureStage>

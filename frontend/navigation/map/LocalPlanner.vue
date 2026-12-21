@@ -1,11 +1,10 @@
 <script setup>
 import {computed,onMounted,onBeforeUnmount,ref,watch} from 'vue'
-import {SvgIcon} from '../../app/workspace.js'
 import * as THREE from 'three'
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js'
 import {scanScene,scanXYZ} from './scanLayers.js'
 
-const props=defineProps(['layers','pose','state','planner','path'])
+const props=defineProps(['layers','pose','state','planner','path','visible'])
 const scan=computed(()=>props.planner==='SCAN')
 const canvas=ref(null),count=ref(0),samples=ref(0),error=ref('')
 let renderer,controls,resize,scene,camera,cloud,fan,best,obstacles,guide
@@ -29,14 +28,19 @@ function updateOverlay(key,data){
  }
  render()
 }
-for(const key of ['occupied','inflated','attempts'])watch(()=>props.layers[key],data=>updateOverlay(key,data))
-watch(()=>props.layers.cylinders,data=>{debug?.cylinders(data);render()})
+// Stop tracking live payloads while hidden. Rebuild once from the latest frame on reveal.
+function watchVisible(source,update){
+ const paused=Symbol()
+ watch(()=>props.visible?source():paused,value=>{if(value!==paused)update(value)})
+}
+for(const key of ['occupied','inflated','attempts'])watchVisible(()=>props.layers[key],data=>updateOverlay(key,data))
+watchVisible(()=>props.layers.cylinders,data=>{debug?.cylinders(data);render()})
 let drawFrame=null
 function render(){
- if(!renderer||drawFrame!==null)return
+ if(!props.visible||!renderer||drawFrame!==null)return
  drawFrame=requestAnimationFrame(()=>{
   drawFrame=null
-  renderer.render(scene,camera)
+  if(props.visible)renderer.render(scene,camera)
  })
 }
 const cameraKey='as2.patrol.localCamera.v1'
@@ -66,6 +70,7 @@ function sideView(){
  controls.update()
  render()
 }
+defineExpose({reset,sideView})
 function positions(object,xyz,colors){
  const g=new THREE.BufferGeometry()
  g.setAttribute('position',new THREE.Float32BufferAttribute(xyz,3))
@@ -172,10 +177,10 @@ function updateBest(){
  best.geometry=best.visible?new THREE.TubeGeometry(new THREE.CatmullRomCurve3(vertices),vertices.length*2,.023,6,false):new THREE.BufferGeometry()
  render()
 }
-watch(()=>props.layers.cloud?.data,updateCloud)
-watch(()=>props.layers.fan,updateFan)
-watch(()=>[props.layers.trajectory,props.pose],updateBest)
-watch(()=>[props.layers.grid,props.path,props.pose],updateMap)
+watchVisible(()=>props.layers.cloud?.data,updateCloud)
+watchVisible(()=>props.layers.fan,updateFan)
+watchVisible(()=>[props.layers.trajectory,props.pose],updateBest)
+watchVisible(()=>[props.layers.grid,props.path,props.pose],updateMap)
 onMounted(()=>{
  const el=canvas.value
  try{renderer=new THREE.WebGLRenderer({canvas:el,antialias:true})}
@@ -184,7 +189,7 @@ onMounted(()=>{
  renderer.setPixelRatio(Math.min(2,devicePixelRatio))
  scene=new THREE.Scene()
  debug=scanScene(scene)
- debug.cylinders(props.layers.cylinders)
+ if(props.visible)debug.cylinders(props.layers.cylinders)
  debug.toggle('inflated',false)
  camera=new THREE.PerspectiveCamera(56,1,.025,50)
  controls=new OrbitControls(camera,el)
@@ -225,7 +230,9 @@ onMounted(()=>{
  resize.observe(el)
  let saved
  try{saved=JSON.parse(sessionStorage.getItem(cameraKey))}catch{}
- setView(saved);updateCloud();updateFan();updateMap();updateBest()
+ setView(saved)
+ if(!props.visible)return
+ updateCloud();updateFan();updateMap();updateBest()
  for(const key of ['occupied','inflated','attempts'])updateOverlay(key,props.layers[key])
 })
 onBeforeUnmount(()=>{
@@ -240,14 +247,6 @@ onBeforeUnmount(()=>{
 </script>
 <template>
  <section class="local-planner" aria-label="三维局部规划">
-  <div class="viewHead">
-   <span class="viewCaption">局部规划</span>
-   <div class="viewTools">
-    <button v-if="layers.cylinders" type="button" @click="sideView">侧视</button>
-    <button type="button" title="视角复位" aria-label="视角复位" @click="reset"><SvgIcon name="reset"/></button>
-    <slot/>
-   </div>
-  </div>
   <div class="plot">
    <canvas ref="canvas" :aria-label="scan?'三维点云与 SCAN 轨迹':planner==='MPPI'?'三维点云与 MPPI 候选轨迹':'三维点云与局部轨迹'" title="拖动旋转，滚轮缩放"/>
    <div v-if="error||(state?.connected&&!count&&!totals.occupied)" class="notice">{{error||(!pose?'等待定位':'等待三维点云')}}</div>
