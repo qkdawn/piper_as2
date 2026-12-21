@@ -90,17 +90,17 @@ onMounted(()=>{
 .planner-views.focused>.expanded{position:absolute;inset:0;grid-area:auto;z-index:3}
 .planner-views{position:relative;display:grid;gap:1px;min-height:0;min-width:0;grid-template-rows:minmax(0,1fr)}
 .planner-views.dual{grid-template-columns:minmax(0,3fr) minmax(300px,2fr)}
-.planner-views.live{grid-template-columns:minmax(0,2fr) minmax(205px,1fr);grid-template-rows:minmax(0,42fr) minmax(0,58fr)}
-.live :deep(.patrol-camera){grid-column:2;grid-row:1/3}
+.planner-views.live{grid-template-columns:minmax(0,11fr) minmax(0,9fr);grid-template-rows:minmax(0,54fr) minmax(0,46fr)}
+.live :deep(.patrol-camera){grid-column:1/-1;grid-row:2}
 .viewport .mapZoom{position:static;flex-direction:row;gap:6px;border:none;padding:0;background:none;box-shadow:none}
 .viewport :deep(.mapZoom button){padding:0;font-size:17px}
 .viewport .viewLabel{white-space:nowrap}
 @container (max-width:760px){
  .planner-views.dual:not(.live){grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(0,1fr)}
 }
-@container (max-width:580px){
- .planner-views.live{grid-template-columns:minmax(0,1fr);grid-template-rows:32fr 41fr 27fr}
- .live :deep(.patrol-camera){grid-column:1;grid-row:3}
+@container (max-width:680px){
+ .planner-views.live{grid-template-columns:minmax(0,1fr);grid-template-rows:repeat(3,minmax(0,1fr))}
+ .live :deep(.patrol-camera){grid-row:3}
 }
 .viewport{container-type:size;position:relative;overflow:hidden;min-width:0;min-height:0;background:#151e29}
 canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
