@@ -150,7 +150,7 @@ function step(e,axis){
           @click="open($event,id)" @dblclick="zoom(id)">{{title}}<span class="chevron" aria-hidden="true"></span></button>
         <div class="deckActions">
           <div class="specificTools"><slot :name="id+'-tools'" :visible="visible.includes(id)"/></div>
-          <button v-if="!hideCloseButton&&state.ids.length>1" type="button" :title="focus===id?'恢复布局':'放大'+title" @click="zoom(id)">
+          <button v-if="state.ids.length>1" type="button" :title="focus===id?'恢复布局':'放大'+title" @click="zoom(id)">
             <SvgIcon :name="focus?'focus':'expand'"/>
           </button>
           <button v-if="!hideCloseButton&&state.ids.length>1" type="button" :title="'隐藏'+title" @click="toggle(id)"><SvgIcon name="close"/></button>
