@@ -602,6 +602,7 @@ export function useControls(live, config, capture = ref(false)) {
     }
     cancelInput()
   }
+  useEventListener(window, 'workspace:settings-open', cancelInput)
   useEventListener(window, 'blur', cancelInput)
   useEventListener(window, 'pagehide', cancelInput)
   useEventListener(document, 'visibilitychange', () => {

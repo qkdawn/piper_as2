@@ -113,7 +113,6 @@ const sample = ref(false)
 const localSettings = ref(false)
 const saving = ref(false)
 const settings = computed(() => localSettings.value || route.name==='overview' && 'settings' in route.query)
-let settingsReturn=''
 watch([modal, settings], () => {
   if(settings.value)modal.value?.showModal()
   else modal.value?.close()
@@ -121,8 +120,7 @@ watch([modal, settings], () => {
 function close() {
   sample.value = saving.value = false
   if (localSettings.value) localSettings.value = false
-  else if (settings.value) router.replace(settingsReturn || '/?overview')
-  settingsReturn=''
+  else if (settings.value) router.replace('/?overview')
 }
 useEventListener(document, 'keydown', event => {
   if (event.key !== 'Escape' || page.value === 'driving' || document.querySelector('dialog[open],#twin.expanded')) return
@@ -132,8 +130,15 @@ useEventListener(document, 'keydown', event => {
 // Keep native downloads, modified clicks and links to independent tools intact.
 useEventListener(document, 'click', event => {
   const link = event.target.closest('a[href]')
-  if (!link || link.target || link.hasAttribute('download') || link.origin !== location.origin ||
+  if (!link || link.target || link.hasAttribute('download') ||
       event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+  if (link.classList.contains('preferences')) {
+    event.preventDefault()
+    window.dispatchEvent(new Event('workspace:settings-open'))
+    localSettings.value = true
+    return
+  }
+  if (link.origin !== location.origin) return
   if (compact.value && link.closest('.rail')) layout.folded = true
   if (link.classList.contains('sample-link')) {
     event.preventDefault()
@@ -141,14 +146,6 @@ useEventListener(document, 'click', event => {
     modal.value.showModal()
   } else if ((link.pathname !== '/real' || !link.hash || link.hash === '#patrol') && router.getRoutes().some(r => r.path === link.pathname)) {
     event.preventDefault()
-    if (link.classList.contains('preferences')) {
-      // Keep the read-only viewer mounted. Motion pages still release control on departure.
-      if (active.value==='replay'||page.value==='overview') {
-        localSettings.value=true
-        return
-      }
-      settingsReturn=route.fullPath
-    }
     const destination=link.href
     const source=route.fullPath
     retryPage.value=''
@@ -212,7 +209,7 @@ useEventListener(document, 'click', event => {
     <button type="button" @click="retryPage=''">关闭</button>
   </div>
   <dialog ref="modal" class="ws-modal" :class="settings?'preferences-modal':'sample-dialog'"
-          :aria-label="settings?'系统设置':'点云示例'" @cancel="saving&&$event.preventDefault()" @close="close">
+          :aria-label="settings?'系统设置':'点云示例'" @keydown.stop @keyup.stop @cancel="saving&&$event.preventDefault()" @close="close">
     <DialogHeading :title="settings?'系统设置':'点云示例'" :busy="saving"
                    :close-label="settings?'关闭':'关闭点云示例'" @close="modal.close()"/>
     <Preferences v-if="settings" :fold="defaultFold" @save="save" @busy="saving=$event"/>
@@ -222,6 +219,7 @@ useEventListener(document, 'click', event => {
 
 <style>
 #pageActions, #simActions, #navigationSource, #physicsActions { display:contents }
+html:has(.preferences-modal[open]) { overflow:hidden }
 .platform .preferences-modal { width:520px; padding:0 24px 20px; border-radius:18px }
 .route-retry { position:fixed;bottom:16px;left:50%;transform:translateX(-50%);z-index:1000;
   background:#10243e;color:white;padding:12px 16px;border-radius:8px;font-size:14px;width:max-content;max-width:90vw }

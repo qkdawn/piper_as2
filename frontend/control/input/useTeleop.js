@@ -128,6 +128,7 @@ export function useTeleop({ui,config,available,act,drive,stop,device,suspend=()=
     }
   },{signal,capture:true})
   window.addEventListener('keyup',input.keyUp,{signal})
+  window.addEventListener('workspace:settings-open',()=>{if(active.value||input.pointers.size||queued||down)blur()},{signal})
   window.addEventListener('blur',blur,{signal})
   document.addEventListener('visibilitychange',()=>{if(document.hidden)blur()},{signal})
   signal?.addEventListener('abort',clear,{once:true})
