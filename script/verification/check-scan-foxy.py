@@ -49,12 +49,7 @@ def run(root, scenario, as2, output):
             if as2:
                 cfg = settings['ros__parameters']
                 if file == 'planner':
-                    # AS2 forward speed and the circumscribed radii of
-                    # the two halves of the measured walking envelope.
-                    d = .485/2
-                    cfg.update({'optimization.max_vel': .5, 'manager.max_vel': .5,
-                                'grid_map.double_cylinder_offset': d,
-                                'grid_map.double_cylinder_radius': math.hypot(d, .306)})
+                    cfg.update({'optimization.max_vel': .5, 'manager.max_vel': .5})
                 else:
                     cfg.update(max_vx=.5, max_vy=.25, finish_dist=.032)
             profile = Path(params.name)/(name+'.yaml')

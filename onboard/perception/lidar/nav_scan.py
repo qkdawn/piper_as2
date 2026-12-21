@@ -1,5 +1,4 @@
 """ROS transport for SCAN on the private navigation domain. No drive publisher."""
-import math
 import os
 from pathlib import Path
 import signal
@@ -11,15 +10,13 @@ import yaml
 
 
 def profile(root):
-    # Same AS2 profile used in check-scan-foxy. Keep upstream vertical inflation.
+    # Keep SCAN's double-cylinder geometry and vertical inflation from planner.yaml.
     result = {}
     for node, filename in [('scan_planner_node', 'planner'), ('closed_loop_controller', 'controllers')]:
         params = yaml.safe_load((root / (filename+'.yaml')).read_bytes())[node]['ros__parameters']
         if filename == 'planner':
-            offset = .485/2
             params.update({'fsm.navi_mode': 3, 'manager.max_vel': .5, 'optimization.max_vel': .5,
-                           'grid_map.frame_id': 'odom', 'grid_map.double_cylinder_offset': offset,
-                           'grid_map.double_cylinder_radius': math.hypot(offset, .306)})
+                           'grid_map.frame_id': 'odom'})
         else:
             params.update(max_vx=.5, max_vy=.25, finish_dist=.032)
         result['/as2_scan/'+node] = {'ros__parameters': params}
