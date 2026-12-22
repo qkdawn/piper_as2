@@ -54,7 +54,7 @@ def attach(robot, parent, child, position, yaw=0):
     ET.SubElement(joint, "origin", xyz=xyz_m(*position), rpy=f"0 0 {yaw}")
 
 
-def assembly():
+def assembly(deck=None):
     robot = ET.Element("robot", name="as2_piper_layout")
     append_robot(robot, AS2, "as2.urdf", "", "world")
     append_robot(robot, PIPER, "piper_description.urdf", "piper_", "dummy_link")
@@ -75,14 +75,18 @@ def assembly():
         ET.SubElement(ET.SubElement(visual, "geometry"), "mesh",
                       filename=file, scale="0.001 0.001 0.001")
 
-    plate = ET.SubElement(robot, "link", name="bridge_placeholder")
-    attach(robot, "rail_mid", plate.get("name"), (HOLE_CENTER_X, 0, PLATE_MM[2]))
-    visual = ET.SubElement(plate, "visual")
-    ET.SubElement(visual, "origin", xyz=xyz_m(0, 0, -PLATE_MM[2] / 2))
-    ET.SubElement(ET.SubElement(visual, "geometry"), "box", size=xyz_m(*PLATE_MM))
+    if deck is None:
+        plate = ET.SubElement(robot, "link", name="bridge_placeholder")
+        attach(robot, "rail_mid", plate.get("name"), (HOLE_CENTER_X, 0, PLATE_MM[2]))
+        visual = ET.SubElement(plate, "visual")
+        ET.SubElement(visual, "origin", xyz=xyz_m(0, 0, -PLATE_MM[2] / 2))
+        ET.SubElement(ET.SubElement(visual, "geometry"), "box", size=xyz_m(*PLATE_MM))
+        mount = plate.get("name")
+    else:
+        mount = deck(robot)
     # The hole group is at (-5, 0) in PiPER base_link. Rotate its offset too.
     yaw = math.radians(YAW_DEG)
-    attach(robot, plate.get("name"), "piper_base_link",
+    attach(robot, mount, "piper_base_link",
            (5 * math.cos(yaw), 5 * math.sin(yaw), 0), yaw)
 
     for link in robot.findall("link"):
@@ -97,17 +101,19 @@ def assembly():
         for i, visual in enumerate(link.findall("visual")):
             visual.set("name", f"{name}_{i}")
             if (material := visual.find("material")) is not None:
+                if material.get("name"):
+                    continue
                 visual.remove(material)
             material = ET.SubElement(visual, "material", name=f"{name}_{i}_material")
             ET.SubElement(material, "color", rgba=color)
     return robot
 
 
-def main():
+def build(stem="as2_piper", deck=None):
     BUILD.mkdir(exist_ok=True)
-    robot = assembly()
+    robot = assembly(deck)
     ET.indent(robot)
-    path = BUILD / "as2_piper.urdf"
+    path = BUILD / f"{stem}.urdf"
     ET.ElementTree(robot).write(path, encoding="utf-8", xml_declaration=True)
     model = URDF.load(str(path))
     # Display posture only, in radians and metres. Never sent to hardware.
@@ -133,4 +139,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    build()

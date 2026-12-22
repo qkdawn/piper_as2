@@ -4,6 +4,8 @@
 
 ## 查看整机装配
 
+带机载 Orin、供电、通信及感知选件的[背负布局方案](docs/expansion.md)单独生成，执行 `uv run --locked python cad/expansion.py`，打开 `build/as2_piper_expansion.html`。下文保留低位空背对照。
+
 在 `hardware/` 下按下文建立环境后执行 `uv run --locked python cad/assembly.py`。生成结果位于 `build/`，不纳入版本管理。
 
 - 双击 `as2_piper.html` 离线旋转、平移和缩放。浅灰为 AS2，蓝色为标准版 PiPER，橙色为估算导轨和桥接板占位件。
