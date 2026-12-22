@@ -6,9 +6,19 @@
 
 臂座孔组中心后移至轨心后方 142 mm，安装面从轨上 92 mm 降到 16 mm。底座偏航 −32°，展示时一轴反转 148°，把肘部折向机头。收纳罩从上方取下，底部敞开。收纳静态网格检查未发现手臂与罩、箱体或计算单元相交。没有验证取罩、展开、行走及趴卧过程。轨道与机身网格仍有局部相交，原厂固定界面、座下走线和臂停放锁止待核。不能据此判定防水或运输安全。
 
-本方案移除高侧舱和后雷达。电源转换、通信及天线安装仍待选型，没有假定这些功能已集成在 Orin 中。[NVIDIA 区分开发套件与模组 STEP](https://forums.developer.nvidia.com/t/which-jetson-orin-nano-3d-module-should-be-reference/251343)，尚未获得 AS2 EDU 专用载板和外壳 CAD。薄型计算单元仅按 140 × 122 × 28 mm 预留，前向插头净空假设为 X 70～110、Y ±62、Z 7～45 mm。需要用实际外廓、接口高度及线缆弯曲半径复核。
+本方案移除高侧舱和后雷达。电源转换、通信及天线安装仍待选型，没有假定这些功能已集成在 Orin 中。
 
 箱体沿双轨外侧布置，承载路径经底部滑座、侧板和主梁进入导轨。每箱内部约 238 × 68 × 97 mm，扣除圆角后约 1.56 L。盖扣为外形示意，滑座防脱和紧固件尚未定型。重物优先左右均分、贴底固定。箱体及收纳罩均不可用作提手或吊点。
+
+### 无顶轨计算单元
+
+[独立模型](../cad/orin.py)以壳底外接矩形中心为原点，+X 指向前面板，+Z 向上。运行 `uv run --locked python cad/orin.py` 生成毫米制 STEP、米制 GLB 和离线 HTML。改动参数后另运行 `uv run --locked python cad/transport.py` 更新低位整机。高位对照仍使用原有占位体。
+
+实机无顶部导轨。壳体圆角、前沿双翼、内凹面板及接口顺序参考 [AS2 产品图](https://cdn.robotshop.com/media/u/unt/rb-unt-309/img/as2-edu-dock.webp) 和 [Go2 拓展坞图](https://r2.robosparex.com/products/unitree/unitree-go2-docking-station/unitree-go2-docking-station-100tops-perspective-view.webp)。用 [Inria 的 Go2 替换轨](https://github.com/inria-paris-robotics-lab/CAD-parts/blob/b9064db16b6048f335c21961352ad30bc7053ecc/3D-parts/unitree/Go2/go2_replacement_rail_velcro.FCStd)长 170 mm、孔距 131 mm 辅助判断图片比例。跨机型同壳尚未证实。[NVIDIA 模组与开发套件模型](https://forums.developer.nvidia.com/t/which-jetson-orin-nano-3d-module-should-be-reference/251343)不能确定宇树整盒外廓。
+
+外廓暂取 184 × 110 × 20 mm，中央面板内退 14 mm。接口仅表达外观，不代表针脚定义或精确开孔。模型没有内部空腔、安装孔和支架，不按实体体积计重。实测时优先核对长宽高、面板退距、插头外形和底面相对导轨的位置。
+
+低位方案中壳底中心暂放在 `rail_mid` 的 (23, 0, 10) mm。按展示姿态的网格检查，距机身最近约 2.3 mm，距后座板约 3 mm。将各接口外接矩形沿 +X 平移至首次接触机身，中央三处约 25～27 mm，两侧约 12 mm。40 mm 直出包络与机头相交，不能据此布局认定能插拔。生成脚本的前方空间检查只涵盖新增结构，未包含机身。接线定型前需复核真实插头及弯线空间。
 
 ### 静态重心估算
 

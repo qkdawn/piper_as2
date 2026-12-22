@@ -4,6 +4,8 @@
 
 ## 查看整机装配
 
+无顶轨 Orin 计算单元可单独生成。在 `hardware/` 执行 `uv run --locked python cad/orin.py`，打开 `build/orin.html` 旋转查看，或导入 `build/orin.step`、`build/orin.glb`。外形和前面板为[参考图估算](docs/expansion.md#无顶轨计算单元)，不含内部电路和固定件。
+
 低位收纳和左右工具箱见[运输布局与重心估算](docs/expansion.md#低位收纳与物资携带)。在 `hardware/` 执行 `uv run --locked python cad/transport.py`，打开 `build/as2_transport.html`，可分别隐藏收纳罩和工具箱。此方案没有高侧舱和后雷达。
 
 带机载 Orin、供电、通信及感知选件的[背负布局方案](docs/expansion.md)单独生成，执行 `uv run --locked python cad/expansion.py`，打开 `build/as2_piper_expansion.html`。下文保留低位空背对照。

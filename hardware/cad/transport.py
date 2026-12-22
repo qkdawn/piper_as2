@@ -5,6 +5,7 @@ import math
 import cadquery as cq
 from trimesh.viewer.notebook import scene_to_html
 
+import orin
 from assembly import build
 from expansion import box, expansion
 
@@ -12,7 +13,8 @@ MOUNT_X, MOUNT_Z = -142, 16
 YAW = math.radians(-32)
 CASE_X, CASE_Y = 38, 132
 RUNNER_Z = 8
-DOCK_HEIGHT = 28  # envelope assumption, not a Unitree measurement
+# Provisional placement in rail_mid, independent of the dock's own geometry.
+DOCK_ORIGIN = (23, 0, 10)
 GRAPHITE = (0.19, 0.23, 0.27)
 SLATE = (0.32, 0.39, 0.44)
 PEARL = (0.79, 0.83, 0.84)
@@ -42,8 +44,8 @@ def canopy():
 
 
 def equipment():
-    dock = box((140, 122, DOCK_HEIGHT), (0, 0, DOCK_HEIGHT / 2), 7)
-    yield "orin_envelope", dock.edges(">Z").fillet(3), SLATE
+    for name, part, color in orin.dock():
+        yield f"orin_{name}", part.translate(DOCK_ORIGIN), color
     # Open centre over the computer, with outboard load paths on both rails.
     seat = box((140, 182, 8), (MOUNT_X, 0, MOUNT_Z - 4), 9)
     yield "rear_seat", seat, GRAPHITE
@@ -80,7 +82,8 @@ def equipment():
 
 
 def transport(robot):
-    access = box((40, 124, 38), (90, 0, 26))
+    x, y, z = DOCK_ORIGIN
+    access = box((40, orin.WIDTH, orin.HEIGHT), (x + orin.FRONT + 20, y, z + orin.HEIGHT / 2))
     return expansion(robot, True, equipment=equipment(), stem="transport",
                      mount=(MOUNT_X, 0, MOUNT_Z), yaw=YAW, access=access)
 
