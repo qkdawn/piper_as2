@@ -2,7 +2,7 @@
 
 ## 低位收纳与物资携带
 
-在 hardware 下执行 `uv run --locked python cad/transport.py`。打开 `build/as2_transport.html`，取消勾选“防护与收纳系统”查看折臂，展开“物资携带附件”单独隐藏箱体或滑座。各系统的设计状态见[整机与子系统](../README.md#整机与子系统)。同名 GLB 保留展示姿态。URDF 保存关节树，折臂角度仅在[展示代码](../cad/transport.py)中。新增件见 `build/transport.step`，原点为双轨顶面中心。没有控制指令、自动开盖或收臂轨迹。
+在 hardware 下执行 `uv run --locked python cad/transport.py`。打开 `build/as2_transport.html`，取消勾选“防护与收纳系统”查看折臂，展开“物资携带附件”单独隐藏箱体或滑座。各系统的设计状态见[整机与子系统](../04-exploded/README.md)。同名 GLB 保留展示姿态。URDF 保存关节树，折臂角度仅在[展示代码](../../cad/transport.py)中。新增件见 `build/transport.step`，原点为双轨顶面中心。没有控制指令、自动开盖或收臂轨迹。
 
 臂座孔组中心后移至轨心后方 142 mm，安装面从轨上 92 mm 降到 16 mm。底座偏航 −32°，展示时一轴反转 148°，把肘部折向机头。收纳罩从上方取下，底部敞开。收纳静态网格检查未发现手臂与罩、箱体或计算单元相交。没有验证取罩、展开、行走及趴卧过程。轨道与机身网格仍有局部相交，原厂固定界面、座下走线和臂停放锁止待核。不能据此判定防水或运输安全。
 
@@ -12,7 +12,7 @@
 
 ### 无顶轨计算单元
 
-[独立模型](../cad/orin.py)以壳底外接矩形中心为原点，+X 指向前面板，+Z 向上。运行 `uv run --locked python cad/orin.py` 生成毫米制 STEP、米制 GLB 和离线 HTML。改动参数后另运行 `uv run --locked python cad/transport.py` 更新低位整机。高位对照仍使用原有占位体。
+[独立模型](../../cad/orin.py)以壳底外接矩形中心为原点，+X 指向前面板，+Z 向上。运行 `uv run --locked python cad/orin.py` 生成毫米制 STEP、米制 GLB 和离线 HTML。改动参数后另运行 `uv run --locked python cad/transport.py` 更新低位整机。高位对照仍使用原有占位体。
 
 实机无顶部导轨。壳体圆角、前沿双翼、内凹面板及接口顺序参考 [AS2 产品图](https://cdn.robotshop.com/media/u/unt/rb-unt-309/img/as2-edu-dock.webp) 和 [Go2 拓展坞图](https://r2.robosparex.com/products/unitree/unitree-go2-docking-station/unitree-go2-docking-station-100tops-perspective-view.webp)。用 [Inria 的 Go2 替换轨](https://github.com/inria-paris-robotics-lab/CAD-parts/blob/b9064db16b6048f335c21961352ad30bc7053ecc/3D-parts/unitree/Go2/go2_replacement_rail_velcro.FCStd)长 170 mm、孔距 131 mm 辅助判断图片比例。跨机型同壳尚未证实。[NVIDIA 模组与开发套件模型](https://forums.developer.nvidia.com/t/which-jetson-orin-nano-3d-module-should-be-reference/251343)不能确定宇树整盒外廓。
 
@@ -40,13 +40,13 @@
 
 执行 `uv run --locked python cad/expansion.py --head-stereo`，查看 `build/as2_piper_expansion_head.html` 和 `build/expansion_head.step`。这版移除背板前伸部分，保留相同的双目外形与基线。相机随 AS2 机身定位，导轨调整不改变其外参。STEP 仍以双轨中心为原点。
 
-[原厂部件图](../references/as2/manual-zh-v1.4.pdf#page=5)及[俯视图](../references/as2/manual-zh-v1.4.pdf#page=6)标明头部卡扣可装伴随模组。按俯视图和机头网格暂取 AS2 `base_link` 下 (230, 0, 133) mm 为转接座底面中心。座体为 44 × 48 × 8 mm 占位，未还原卡扣配合面。该处供电和通信能力未确认，暂按独立线束回接 Orin 规划。选型需核对锁止与承重、伴随模组共用空间、机头雷达扫描区、原机相机与照明视野，以及低头时的防撞和线束密封。
+[原厂部件图](../../references/as2/manual-zh-v1.4.pdf#page=5)及[俯视图](../../references/as2/manual-zh-v1.4.pdf#page=6)标明头部卡扣可装伴随模组。按俯视图和机头网格暂取 AS2 `base_link` 下 (230, 0, 133) mm 为转接座底面中心。座体为 44 × 48 × 8 mm 占位，未还原卡扣配合面。该处供电和通信能力未确认，暂按独立线束回接 Orin 规划。选型需核对锁止与承重、伴随模组共用空间、机头雷达扫描区、原机相机与照明视野，以及低头时的防撞和线束密封。
 
 ### 高位布局取舍
 
 保留原机计算机及朝前插头。旧方案的板底与轨顶齐平，会占用计算机空间。新方案让左右支架跨过计算机，PiPER 的载荷经上板和两侧支架传给双轨。优先让机械臂居中，避免为让开插头把整个臂移到悬臂端。代价是基座比旧版升高 84 mm，需复核重心和侧倾力矩。支架脚与原机拓展坞可能争用轨槽，原厂夹具和共用安装界面仍待确认。
 
-下表单位为 mm，+X 向前，+Y 向左。除原厂接口尺寸外均是[布局假设](../cad/expansion.py)。[本机记录](../../docs/sensors/onboard.md)为 Orin Nano 8 GB，不能用[选配 NX](https://support.unitree.com/home/zh/AS2_SDK_Development_Guide/about_as2_nx)的接口表替代。机身 BAT、SBUS、RJ45 在[手册第 9 页](../references/as2/manual-zh-v1.4.pdf#page=9)，与 Orin 前面板分开处理。
+下表单位为 mm，+X 向前，+Y 向左。除原厂接口尺寸外均是[布局假设](../../cad/expansion.py)。[本机记录](../../../docs/sensors/onboard.md)为 Orin Nano 8 GB，不能用[选配 NX](https://support.unitree.com/home/zh/AS2_SDK_Development_Guide/about_as2_nx)的接口表替代。机身 BAT、SBUS、RJ45 在[手册第 9 页](../../references/as2/manual-zh-v1.4.pdf#page=9)，与 Orin 前面板分开处理。
 
 | 区域 | 预留与维护 |
 | --- | --- |
@@ -57,15 +57,15 @@
 
 ## 供电决策
 
-[AS2 BAT](../references/as2/manual-zh-v1.4.pdf#page=9) 标注 36～50.4 V、5 A。[标准 PiPER](../references/piper/manual-zh.pdf#page=6) 要求 24～26 V，最大功耗 ≤120 W、综合 ≤40 W，CAN 2.0B。不能把 BAT 直接接到机械臂。
+[AS2 BAT](../../references/as2/manual-zh-v1.4.pdf#page=9) 标注 36～50.4 V、5 A。[标准 PiPER](../../references/piper/manual-zh.pdf#page=6) 要求 24～26 V，最大功耗 ≤120 W、综合 ≤40 W，CAN 2.0B。不能把 BAT 直接接到机械臂。
 
 以最低输入电压、变换效率暂按 90% 算，BAT 理论上限 180 W，120 W 臂负载在输入侧约占 133 W，余约 47 W。这个数未扣除同路已有负载、瞬态和热降额。先查 Orin 是否已占 BAT、是否允许分配以及夹爪是否计入臂功耗。只核算实际同路设备，不能把整机电池容量当作扩展口功率。
 
-候选共源路径为原厂允许的取电接口、支路保护和断电装置、稳压 DC/DC、臂底座。计算和通信分支独立于臂的断电回路。评估输入瞬态、回灌、浪涌、接地、欠压和密闭舱温升。核对带载起停时的端电压与峰值电流，以及[急停断电时臂的行为](../references/piper/manual-zh.pdf#page=31)。若共源条件不满足，改由独立受保护电源给臂供电，保留同一舱接口，不并接两路电源。电池尺寸、固定点和续航尚未确定，模型不包含副电池。
+候选共源路径为原厂允许的取电接口、支路保护和断电装置、稳压 DC/DC、臂底座。计算和通信分支独立于臂的断电回路。评估输入瞬态、回灌、浪涌、接地、欠压和密闭舱温升。核对带载起停时的端电压与峰值电流，以及[急停断电时臂的行为](../../references/piper/manual-zh.pdf#page=31)。若共源条件不满足，改由独立受保护电源给臂供电，保留同一舱接口，不并接两路电源。电池尺寸、固定点和续航尚未确定，模型不包含副电池。
 
 ## 防水、防尘、防腐蚀
 
-- **整机边界**　[AS2 EDU](../references/as2/manual-zh-v1.4.pdf#page=8) 标注 IP54，[标准 PiPER](../references/piper/manual-zh.pdf#page=7) 为 IP22，且手册列明台面安装。先向厂商确认移动安装和更高防护版本。标准臂的旋转关节、夹爪与线束未解决前，原型仅按干燥环境规划。不可用电控舱等级代替整机等级。
+- **整机边界**　[AS2 EDU](../../references/as2/manual-zh-v1.4.pdf#page=8) 标注 IP54，[标准 PiPER](../../references/piper/manual-zh.pdf#page=7) 为 IP22，且手册列明台面安装。先向厂商确认移动安装和更高防护版本。标准臂的旋转关节、夹爪与线束未解决前，原型仅按干燥环境规划。不可用电控舱等级代替整机等级。
 - **电控与线束**　建议新增两舱以 IP65 为设计目标。接缝用连续密封圈和压缩限位，外接件朝侧下方，配密封穿板件、盲帽、应力释放和滴水弯。Orin 前面板考虑可拆罩与密封转接，罩内留插拔空间。先确认原机风道，保留进排风，不能直接封堵。电源器件通过导热垫与金属外壳散热，评估凝露和防水透气件。罩、密封件和线束尚未建模。
 - **耐腐蚀**　铝件考虑封孔阳极氧化，异种金属连接处做绝缘隔离，另设受控接地点。避免积液缝，切边和螺纹处补防护。明确雨水、盐雾或化学介质后确定材料、连接器镀层和腐蚀验证条件。IP 等级不代表耐腐蚀。
 
