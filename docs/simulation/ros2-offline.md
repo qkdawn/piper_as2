@@ -96,7 +96,7 @@ wsl.exe -d AS2-ROS2 --exec bash ros2_ws/bench/run-offline.sh check-manipulation 
 `cdr` 执行两项原生消息测试，不创建 ROS 节点。附加已完成的单文件 SQLite 录包目录时，读取 PointCloud2 和 Imu，按设备时基计算覆盖并统计有限坐标。使用只读 SQLite 连接，仅读取静止文件，不支持正在写入的录包。下列命令仅在两份本地样本存在时使用。
 
 ```powershell
-wsl.exe -d AS2-ROS2 --exec bash ros2_ws/bench/run-offline.sh cdr sensor-recordings/as2-20261212T140115-180748Z sensor-recordings/as2-20261212T140421-856784Z
+wsl.exe -d AS2-ROS2 --exec bash ros2_ws/bench/run-offline.sh cdr as2-data/recordings/as2-20261212T140115-180748Z as2-data/recordings/as2-20261212T140421-856784Z
 ```
 
 [原生转换](../../ros2_ws/src/as2_localization/as2_localization/messages.py)接收 camera_init → body 里程计与同时间、已去畸变的传感器坐标点云。调用方必须提供 T_body_base、T_base_lidar、雷达坐标系名、投影参数与扫描周期。矩阵把子坐标映射到父坐标。时刻不匹配时拒绝转换，首帧或上一帧间隔超过 250 ms 时仅返回水平 TF 和扫描，速度未知时省略里程计。虚拟扫描与 base_footprint 重合。测试输入来自构造的 ROS 消息，不向历史录包填入模拟外参，也未估算硬件协方差。

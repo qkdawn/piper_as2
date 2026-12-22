@@ -86,11 +86,11 @@ Windows 上运行 `python script/deployment/orin_sudo.py` 可设置或更新 Ori
 
 每次任务保留原始 `fastlio-original.pcd`、原始轨迹、RTAB-Map 数据库和清理日志。工作台分块同步并校验清理后的二进制 XYZ 点云 `fastlio.pcd` 和校正后的 `poses.json`。清理失败时任务报错，不发布未清理的替代品。离线工具 `script/mapping/assemble.py` 使用完整的 `fastlio.pcd` 和 `poses.json` 导出 PLY 和轨迹，不再读取旧的分帧 NPY 或支持事后按时间截断地图。
 
-浏览器持有 WebRTC 会话，控制、相机和机载采集共享连接。本机服务负责信令、控制权管理和地图保存。关闭或刷新承载连接的页面会断开会话，Orin 可继续独立采集。电脑通过 uSLAM 话题同步最新 PCD 和同次建图轨迹。SHA-256 校验通过后存入 `sensor-maps`，可从[数据中心](http://127.0.0.1:8765/sensors/?replay=latest#library)查看和下载。断线后重新连接并打开机载采集页即可查询最新结果，未完成的文件从已保存的完整分块继续。只有 PCD 时可查看原始点云。电脑也有同次校验录包和匹配轨迹时，建图使用同一条 FAST-LIO 轨迹和同一个坐标变换生成三维地图与二维栅格。地图详情显示落在占据格的轨迹采样点数，供复核地面和障碍分类。
+浏览器持有 WebRTC 会话，控制、相机和机载采集共享连接。本机服务负责信令、控制权管理和地图保存。关闭或刷新承载连接的页面会断开会话，Orin 可继续独立采集。电脑通过 uSLAM 话题同步最新 PCD 和同次建图轨迹。SHA-256 校验通过后默认存入 `as2-data/pointclouds`（旧目录 `sensor-maps` 有点云或续传文件时继续使用该目录），可从[数据中心](http://127.0.0.1:8765/sensors/?replay=latest#library)查看和下载。断线后重新连接并打开机载采集页即可查询最新结果，未完成的文件从已保存的完整分块继续。只有 PCD 时可查看原始点云。电脑也有同次校验录包和匹配轨迹时，建图使用同一条 FAST-LIO 轨迹和同一个坐标变换生成三维地图与二维栅格。地图详情显示落在占据格的轨迹采样点数，供复核地面和障碍分类。
 
 本地回放可直接读取录制目录中的 as2-、record- 和 rosbag2_ 录包。保留 metadata.yaml 和清单列出的全部 SQLite 分片，分片无需改成与目录同名。
 
-- 电脑本地录包入库目录是 `sensor-recordings/`。启动工作台前可设置 `$env:AS2_RECORDINGS='D:\AS2\recordings'`，录制、同步和回放将读取同一目录。切换目录不会迁移旧文件。超过 64 MiB 的包按需读取点云，IMU 曲线使用抽样数据。
+- 电脑本地录包默认写入 `as2-data/recordings/`。启动工作台前可设置 `$env:AS2_RECORDINGS='D:\AS2\recordings'`，录制、同步和回放将读取同一目录。切换目录不会迁移旧文件。超过 64 MiB 的包按需读取点云，IMU 曲线使用抽样数据。
 
 ## 机载存储
 

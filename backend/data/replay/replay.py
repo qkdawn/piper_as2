@@ -10,7 +10,8 @@ from uuid import uuid4
 
 import numpy as np
 
-from data.library.resource_store import BASE, roots, find
+from runtime.config.runtime_config import DEFAULT_RECORDINGS
+from data.library.resource_store import roots, find
 from data.library.bags import DATA, open_recording, recording_paths, valid_dataset
 from data.capture.collector import preview
 from perception.lidar.cloud import cloud_values
@@ -26,7 +27,7 @@ _lock = Lock()
 def paths_for(name):
     if not valid_dataset(name):
         raise ValueError("无效的录包名称")
-    directory = find("recordings", name).parent if DATA == BASE / "sensor-recordings" else DATA
+    directory = find("recordings", name).parent if DATA == DEFAULT_RECORDINGS else DATA
     return recording_paths(name, directory)
 
 

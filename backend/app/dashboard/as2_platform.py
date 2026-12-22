@@ -5,8 +5,8 @@ from pathlib import Path
 from starlette.responses import RedirectResponse
 from runtime.config.runtime_config import DASHBOARD_PORT
 from app.dashboard.as2_page import workspace
-from data.library.bags import catalog, data_root
-from data.library.resource_store import roots, labels
+from data.library.bags import catalog
+from data.library.resource_store import folders, labels
 
 WEB = Path(__file__).resolve().parents[2]
 UI = WEB / "assets"
@@ -45,7 +45,7 @@ def sensor_index(request):
 def recent_recordings(limit=3):
     names = labels()
     recordings = {}
-    for folder in [*(base / "recordings" for base in roots()), data_root(WEB.parent)]:
+    for folder in folders("recordings"):
         for item in catalog(folder, None):
             key = item["name"]
             alias, deleted = names.get(key, (None, 0))

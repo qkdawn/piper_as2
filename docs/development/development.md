@@ -177,7 +177,7 @@ $py = ".\.venv-webrtc\Scripts\python.exe"
 | 录包回放、建图与归档 | [分片与完整性](../../backend/data/library/bags.py)供本地导入和机载回传复用。[回放](../../backend/data/replay/replay.py)读取原始数据。机载地图生成栅格时校验同次录包和配准轨迹。只选录包时跳过地图，全库才关联地图来源。[Library](../../backend/data/library/assets.py)管占用、取消和清理，[归档格式](../../backend/data/library/resource_archive.py)管暂存校验与导出。见 [往返测试](../../tests/backend/test_resource_library.py)。 |
 | 姿态显示 | [LowStateFeedback](../../backend/control/sport/as2_motion.py)在实时会话锁内更新，按连接和数据年龄生成快照。授权、看门狗和停止顺序仍由控制链负责。 |
 
-配置从 [runtime_config.py](../../backend/runtime/config/runtime_config.py) 查端口与路径默认值。[资源库](../../backend/data/library/resource_store.py)从 `AS2_RESOURCE_HOME` 读取目录数据库，优先使用已配置的活动目录，仍会枚举旧录包目录（可设 `AS2_RECORDINGS`）和 `sensor-maps`。建图入口另读 `AS2_MAPS`。离线测试用临时目录，注意旧数据仍可见。独立相机也安装 `requirements/python/http.txt`，向其中移动依赖前需核对机载环境。
+配置从 [runtime_config.py](../../backend/runtime/config/runtime_config.py) 查端口与路径默认值。[资源库](../../backend/data/library/resource_store.py)从 `AS2_RESOURCE_HOME` 读取目录数据库，优先使用已配置的活动目录，仍会枚举旧录包目录（可设 `AS2_RECORDINGS`）和 `sensor-maps`。机载点云与续传文件默认放在 `AS2_RESOURCE_HOME` 下的 `pointclouds/`，旧版 `sensor-maps/` 有 `pcd-*` 时仍在原处续传。可用 `AS2_MAPS` 显式指定路径。离线测试用临时目录，注意旧数据仍可见。独立相机也安装 `requirements/python/http.txt`，向其中移动依赖前需核对机载环境。
 
 ## 后续优先级
 

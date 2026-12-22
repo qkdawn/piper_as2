@@ -9,7 +9,8 @@ import time
 from rosbags.rosbag2 import Writer
 from ruamel.yaml import YAML
 
-from data.library.resource_store import folders, BASE, RESERVE
+from runtime.config.runtime_config import DEFAULT_RECORDINGS
+from data.library.resource_store import folders, RESERVE
 
 from communication.dds.schema import root, ROS, ROBOT, ros_name
 from data.capture.adapters import RECORDABLE
@@ -36,7 +37,7 @@ class Recorder:
         if self.worker and self.worker.is_alive():
             raise ValueError("请等上一段录制结束")
         self.directory = (
-            folders("recordings")[0] if DATA == BASE / "sensor-recordings" else DATA
+            folders("recordings")[0] if DATA == DEFAULT_RECORDINGS else DATA
         )
         self.directory.mkdir(exist_ok=True, parents=True)
         limit = capacity(shutil.disk_usage(self.directory).free)

@@ -8,7 +8,7 @@ import os
 import re
 import sqlite3
 
-from runtime.config.runtime_config import ROOT
+from runtime.config.runtime_config import DEFAULT_RECORDINGS
 
 BAG = r"(?:as2-\d{8}T\d{6}-\d{6}Z|record-[0-9a-f]{12}|rosbag2_[\w.-]+)"
 
@@ -71,12 +71,12 @@ def bag_info(folder, parsed=None):
         raise ValueError("录包缺少时间或消息统计") from exc
 
 
-def data_root(repo):
+def data_root(default):
     configured = os.environ.get("AS2_RECORDINGS")
-    return Path(configured).resolve() if configured else repo / "sensor-recordings"
+    return Path(configured).resolve() if configured else default
 
 
-DATA = data_root(ROOT)
+DATA = data_root(DEFAULT_RECORDINGS)
 
 
 def valid_dataset(name):

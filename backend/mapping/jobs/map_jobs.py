@@ -17,7 +17,7 @@ from mapping.grid.grid import save_grid
 from mapping.grid.direction import estimate_rotation, rotation_degrees
 from mapping.grid.alignment import rotate_map
 from mapping.grid import grid_io
-from runtime.config.runtime_config import ROOT, MAPS
+from runtime.config.runtime_config import DEFAULT_CLOUDS, MAPS
 from mapping.capture.as2_slam import RECORD
 from data.library.file_digest import sha256
 from data.library.resource_store import database, folders, find, labels, directories
@@ -106,7 +106,7 @@ class Maps:
 
     @property
     def managed(self):
-        return self.folder == ROOT/'sensor-maps'
+        return self.folder == DEFAULT_CLOUDS
 
     def directory(self, key, deleted=False):
         if key == "walk":

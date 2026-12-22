@@ -151,7 +151,8 @@ Get-Content (Join-Path $release 'SHA256SUMS')
 | 存储位置 | 用途 |
 |---|---|
 | 工作站 `as2-data/` | 默认资源目录。切换存储目录时，已有文件保留在原位置。 |
-| 工作站 `sensor-recordings/`、`sensor-maps/` | 分别存放录包与地图。资源库可继续读取这些目录中的已有数据。 |
+| 工作站 `as2-data/recordings/`、`as2-data/maps/` | 分别存放原始录包和建图成果。 |
+| 工作站 `as2-data/pointclouds/` | 机载同步的原始点云、配套轨迹和续传文件。 |
 | Orin `~/as2_platform/recordings/`、`maps/`、`logs/` | 分别存放原始录包、地图和日志，独立于服务发布目录。 |
 
 主站与 DDS 数据服务的默认端口分别为 `8765` 和 `8780`。端口、WSL 发行版及地图路径见[运行配置](backend/runtime/config/runtime_config.py)。资源目录设置见[存储配置](backend/data/library/resource_store.py)，数据导入、同步与备份见[数据管理指南](docs/guides/data-center.md)。
