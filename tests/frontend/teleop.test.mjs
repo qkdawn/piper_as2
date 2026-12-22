@@ -152,13 +152,13 @@ test('simulation rates respect per-axis limits without changing hardware default
   assert.deepEqual(simulationControlConfig().motion.defaults,[.36,.20,.65])
   const {controls,key,tasks,moves}=teleop(t,simulationControlConfig(config))
   assert.deepEqual(controls.speeds.value,[.3,.20,.5])
-  key('KeyQ')
+  key('KeyA')
   await tasks.shift()()
   assert.equal(moves[0].vy,.20)
   assert.deepEqual(config.motion.defaults,[.12,.08,.25])
 })
 
-test('W/S, Q/E and A/D use independent speed magnitudes, never Z/C or an unarmed command',async t=>{
+test('W/S, A/D and Q/E use independent speed magnitudes, never Z/C or an unarmed command',async t=>{
   const {controls,key,up,tasks,moves,allowed}=teleop(t)
   assert.equal(controls.setSpeeds([.27,.13,.48]),true)
   allowed.value=false
@@ -168,7 +168,7 @@ test('W/S, Q/E and A/D use independent speed magnitudes, never Z/C or an unarmed
   for(const code of ['KeyZ','KeyC'])key(code)
   key('KeyD',{repeat:true})
   assert.equal(tasks.length,0)
-  for(const code of ['W','S','Q','E','A','D']){
+  for(const code of ['W','S','A','D','Q','E']){
     key('Key'+code)
     await tasks.shift()()
     up('Key'+code)
