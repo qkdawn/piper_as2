@@ -25,3 +25,19 @@ class StaticCloud(unittest.TestCase):
             result = static_cloud(root)
         self.assertGreater(len(result), 2800)
         self.assertTrue(np.all(np.abs(result[:, 0]-4) <= .05))
+
+    def test_stream_reclassifies_a_previous_snapshot(self):
+        import numpy as np
+        from scripts.mapping.static_cloud import StreamingMap
+
+        y, z = np.mgrid[-2:2:.025, -1:1:.025]
+        wall = np.stack([np.full_like(y, 4), y, z], axis=-1).reshape(-1, 3).astype('<f4')
+        blocked = wall.copy()
+        blocked[abs(blocked[:, 1]) < .6] *= .5
+        model = StreamingMap()
+        model.add(blocked, [0, 0, 0])
+        self.assertTrue(np.any(model.snapshot()[:, 0] < 3))
+        model.add(wall, [0, 0, 0])
+        cleared = model.snapshot()
+        self.assertGreater(len(cleared), 2800)
+        self.assertTrue(np.all(np.abs(cleared[:, 0] - 4) <= .05))

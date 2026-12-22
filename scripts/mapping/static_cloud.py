@@ -75,6 +75,37 @@ def scans(source):
         yield xyz, [*origin, 1., 0., 0., 0.]
 
 
+def sor_mask(centers):
+    # SOR on equal-volume cells, excluding self.
+    distances = cKDTree(centers).query(centers, k=21)[0][:, 1:].mean(axis=1)
+    return distances <= distances.mean() + 2.5 * distances.std()
+
+
+class StreamingMap:
+    """Integrate each scan once. Reclassify historical cells at display time."""
+    def __init__(self):
+        self.model = dufomap(STEP, .05, 1, num_threads=1)
+        self.pending = []
+        self.centers = np.empty((0, 3), dtype="<f4")
+
+    def add(self, xyz, origin):
+        self.pose = [*origin, 1., 0., 0., 0.]
+        self.model.run(xyz, self.pose, cloud_transform=False)
+        self.pending.append(xyz)
+
+    def snapshot(self):
+        self.model.oncePropagateCluster(if_propagate=True, if_cluster=False)
+        points = np.vstack([self.centers, *self.pending])
+        self.pending.clear()
+        cells = np.floor(points.astype(np.float64) / STEP).astype("<i4")
+        cells = np.unique(cells.view("V12")).view("<i4").reshape(-1, 3)
+        # Keep candidates even when temporarily classified as dynamic or noise.
+        self.centers = ((cells + .5) * STEP).astype("<f4")
+        labels = self.model.segment(self.centers, self.pose, cloud_transform=False)
+        static = self.centers[labels.reshape(-1) != 1]
+        return static[sor_mask(static)] if len(static) > 20 else static
+
+
 def static_cloud(source):
     model = dufomap(STEP, .05, 1, num_threads=1)
     count = 0
@@ -110,9 +141,7 @@ def static_cloud(source):
         raise ValueError("Insufficient static cells for 20-neighbor SOR")
     ordered = sorted(cells)
     centers = ((np.asarray(ordered) + .5) * STEP).astype("<f4")
-    # Match the preview: SOR on equal-volume cells, excluding self.
-    distances = cKDTree(centers).query(centers, k=21)[0][:, 1:].mean(axis=1)
-    keep = distances <= distances.mean() + 2.5 * distances.std()
+    keep = sor_mask(centers)
     print(f"{count} frames, {dynamic} dynamic returns, {len(cells)} cells, {keep.sum()} retained")
     if colors is not None:
         # Unobserved parts of the laser field remain in the map, in neutral grey.

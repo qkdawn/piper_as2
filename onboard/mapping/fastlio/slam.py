@@ -88,7 +88,7 @@ def live_mapper(folder, state):
             proc.stdin.close()
         if proc.poll() is None:
             proc.wait()
-        for ext in ('.live-error', '.oct', '.oct.tmp', '.track', '.track.tmp'):
+        for ext in ('.live-error', '.preview-error', '.oct', '.oct.tmp', '.track', '.track.tmp'):
             with suppress(FileNotFoundError):
                 state.with_suffix(ext).unlink()
 
@@ -243,6 +243,9 @@ class Adapter:
         state = self.state()
         if state['phase'] == 'recording' and not state.get('error'):
             state['algorithm'] = 'FAST-LIO2 · 实时建图' if state.get('build') else '实时预览'
+            if state.get('build') and os.getenv('AS2_STREAM_CLEANUP') == '1':
+                failed = (Path('logs') / (self.job + '.preview-error')).exists()
+                state['cleanup'] = '流式清理异常，请检查机载日志' if failed else '流式 DUFOMap + SOR'
             item = profile_as2.snapshot(self.job)
             if item:
                 digest, data = item
