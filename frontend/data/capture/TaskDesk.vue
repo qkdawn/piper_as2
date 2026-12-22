@@ -11,7 +11,7 @@ import {voxelColors} from '../../shared/renderers/voxelLayer.js'
 import {collecting, useDevice} from '../../communication/device.js'
 
 const device=useDevice()
-const duration=ref(0),build=ref(true)
+const duration=ref(0),build=ref(true),cleanPreview=ref(true)
 const copying=ref(false),localBag=ref(''),copyError=ref('')
 const saving=ref(false),mapName=ref(''),named=ref(false),saveError=ref('')
 const pointCount=ref(0),cellSize=ref(0),stale=ref(false)
@@ -65,18 +65,28 @@ async function send(action){
     device.panel.collecting=true
   }
   try{
-    const data=await sensorRequest('./slam',action==='start'?{action,duration:duration.value,build:liveMapping.value}:{action},5000)
+    const command={action}
+    if(action==='start'){
+      command.duration=duration.value
+      command.build=liveMapping.value
+      if(command.build&&ui.task.cleanupOptions)command.cleanPreview=cleanPreview.value
+    }
+    const data=await sensorRequest('./slam',command,5000)
     if(token!==revision)return
     if(ui.task.phase!==data.phase)ui.error=''
     device.panel.collecting=collecting(data.phase)
     if(data.phase==='recording'){
       duration.value=data.duration??0
       build.value=data.build??true
+      if(data.build&&data.cleanupOptions)cleanPreview.value=data.cleanPreview??true
     }
     // Preserve the last snapshot and counters through the phase-only stop
     // acknowledgment and final sync. Never carry a snapshot into another job.
     const sameJob=ui.task.job&&ui.task.job===data.job
-    if(action==='stop'&&data.phase==='closing')ui.task={...ui.task,...data}
+    if(action==='start'&&data.phase==='starting'){
+      const {captureOptions,liveMapping,cleanupOptions,limit}=ui.task
+      ui.task={...data,captureOptions,liveMapping,cleanupOptions,limit}
+    }else if(action==='stop'&&data.phase==='closing')ui.task={...ui.task,...data}
     else if(sameJob&&['closing','recorded','processing','ready','syncing','synced','retry'].includes(data.phase)){
       const {preview,track,seconds,limit,duration,frames,imu}=ui.task
       ui.task={preview,track:data.preview?data.track:track,seconds,limit,duration,frames,imu,...data}
@@ -262,6 +272,7 @@ watch(()=>ui.task.preview?(ui.task.job??''):null,(job,_,cleanup)=>{
         <button :aria-pressed="wantsResult" @click="wantsResult=true">建图结果</button>
       </div>
       <CaptureSource v-model:duration="duration" v-model:build="build" :limit="task.limit" :live-mapping="task.liveMapping"
+        v-model:clean-preview="cleanPreview" :cleanup-options="task.cleanupOptions"
         :locked="active||busy||saving||copying||!task.captureOptions"/>
       <div v-if="completedJob" class="rawResult">
         <span>原始录包 · 机载保留{{ task.rawBytes?' · '+size(task.rawBytes):'' }}</span>

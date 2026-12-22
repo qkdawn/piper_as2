@@ -179,27 +179,29 @@ def stream_preview(path, fd, translation):
     os.nice(10)
     model = StreamingMap()
     snapshot = Snapshot(path)
-    # Once recording ends there is no consumer for queued preview frames.
-    pipe = select.poll()
-    pipe.register(sys.stdin, select.POLLHUP)
+    # Poll unbuffered pose lines so a final pending scan can be published
+    # on the timer even if the LiDAR pauses before the next pose arrives.
+    pipe = sys.stdin.buffer.raw
     with open('/proc/self/fd/' + str(fd), 'rb') as scans:
-        for line in sys.stdin.buffer:
-            if pipe.poll(0):
-                break
-            stamp, x, y, z, *quat = json.loads(line)
-            points = np.load(scans, allow_pickle=False)
-            rotation = Rotation.from_quat(quat)
-            origin = rotation.apply(translation) + [x, y, z]
-            xyz = (rotation.apply(points) + [x, y, z]).astype('<f4')
-            model.add(xyz, origin)
-            snapshot.poses.append((stamp, (x, y, z)))
-            now = time.monotonic()
-            if now >= snapshot.next:
-                static = model.snapshot()
-                if len(static):
-                    # Independent replacement, never union with the last transmission.
-                    snapshot.publish(stamp, snapshot.encode(static))
-                snapshot.next = now + 1.5
+        while True:
+            delay = max(0., snapshot.next - time.monotonic()) if model.pending else None
+            if delay is None or (delay and select.select([pipe], [], [], delay)[0]):
+                line = pipe.readline()
+                if not line:
+                    break
+                stamp, x, y, z, *quat = json.loads(line)
+                points = np.load(scans, allow_pickle=False)
+                rotation = Rotation.from_quat(quat)
+                origin = rotation.apply(translation) + [x, y, z]
+                xyz = (rotation.apply(points) + [x, y, z]).astype('<f4')
+                model.add(xyz, origin)
+                snapshot.poses.append((stamp, (x, y, z)))
+                continue
+            static = model.snapshot()
+            if len(static):
+                # Independent replacement, never union with the last transmission.
+                snapshot.publish(stamp, snapshot.encode(static))
+            snapshot.next = time.monotonic() + 1.5
 
 
 def run(folder):

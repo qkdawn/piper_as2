@@ -40,7 +40,7 @@ class OnboardTests(unittest.TestCase):
             launch.return_value.poll.return_value = None
             adapter = mod.Adapter(Mock())
             adapter.command('as2map/start/' + adapter.nonce + '/15/0')
-            self.assertEqual(launch.call_args.args[0][-2:], ['15', '0'])
+            self.assertEqual(launch.call_args.args[0][-3:], ['15', '0', '0'])
             counts = dict(zip(mod.profile_as2.TOPICS, (10, 20)))
             with (patch.object(mod.profile_as2, 'preview_worker'),
                   patch.object(mod, 'record', return_value=15) as record,
@@ -136,9 +136,10 @@ class OnboardTests(unittest.TestCase):
             proc = launch.return_value
             proc.wait.return_value = 0
             proc.poll.return_value = None
-            def recording(folder, state, duration, build, session, mapper):
+            def recording(folder, state, duration, build, clean, session, mapper):
+                self.assertTrue(clean)
                 self.assertIs(mapper, proc)
-                self.assertEqual(launch.call_args.args[0][-2:], ['live', folder.name])
+                self.assertEqual(launch.call_args.args[0][-3:], ['live', folder.name, '1'])
                 proc.stdin.write.assert_not_called()
                 return 15
             with patch.object(mod, 'record', recording), patch.object(mod.subprocess, 'run') as rerun:
@@ -415,6 +416,26 @@ class OnboardTests(unittest.TestCase):
             (Path(tmp)/(key+'.pcd')).write_bytes(raw[:-1])
             with self.assertRaisesRegex(ValueError, "校验失败"):
                 mod.open_map(Path(tmp), key)
+
+    def test_preview_choice_reaches_capture_without_disabling_mapping(self):
+        board = load_slam()
+        mod = load('workstation/mapping/capture/as2_slam.py')
+        with TemporaryDirectory() as tmp, chdir(tmp), patch.object(board, 'LATEST', Path('latest.json')):
+            Path('logs').mkdir()
+            for enabled in (True, False):
+                conn = Mock(is_connected=True, source='wifi')
+                with patch.object(mod, 'Thread'):
+                    session = mod.SlamSession(conn, lambda: False)
+                adapter = board.Adapter(lambda msg: session.receive({'data':msg}))
+                adapter.report(True)
+                self.assertTrue(session.action('status')['cleanupOptions'])
+                session.action('start', cleanPreview=enabled)
+                with patch.object(board.subprocess, 'Popen') as launch:
+                    launch.return_value.poll.return_value = None
+                    adapter.command(conn.publish.call_args.args[1])
+                    self.assertEqual(launch.call_args.args[0][-2:], ['1',str(int(enabled))])
+                adapter.marker.unlink()
+                session.close()
 
     def test_wireless_session_reuses_connection_and_requires_fresh_state(self):
         mod = load('workstation/mapping/capture/as2_slam.py')

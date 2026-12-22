@@ -16,6 +16,7 @@ class SlamCommand(BaseModel):
     action: Literal["start", "stop", "sync", "status"]
     duration: int = Field(default=0, ge=0)
     build: bool = True
+    cleanPreview: bool = True
 
 
 class Event(SlamCommand):
@@ -90,7 +91,7 @@ async def receive_events(server):
                     event = Event.model_validate_json(raw, strict=True)
                     try:
                         data = await asyncio.to_thread(session.map_action, event.action,
-                                                       duration=event.duration, build=event.build,
+                                                       duration=event.duration, build=event.build, cleanPreview=event.cleanPreview,
                                                        owner=owner, deadline=event.deadline)
                         reply = dict(status=200, data=data)
                     except (RuntimeError, ValueError) as exc:

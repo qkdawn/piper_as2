@@ -139,9 +139,9 @@ class StreamPreview:
 
 
 @contextmanager
-def preview_for(folder, scans):
+def preview_for(folder, scans, clean):
     path = Path('logs') / (folder.name + '.oct')
-    if os.getenv('AS2_STREAM_CLEANUP') != '1':
+    if not clean:
         yield Snapshot(path)
         return
     worker = StreamPreview(path, scans)
@@ -155,7 +155,7 @@ def preview_for(folder, scans):
         worker.close()
 
 
-def run(folder, scans):
+def run(folder, scans, clean=True):
     source = LiveInput(folder)
 
     def feed(pubs, proc):
@@ -188,7 +188,7 @@ def run(folder, scans):
             lio_session.rclpy.spin_once(node, timeout_sec=.05)
         return len(source.sent)
 
-    with profile_as2.ros_node('as2_live_mapping') as node, preview_for(folder, scans) as snapshot:
+    with profile_as2.ros_node('as2_live_mapping') as node, preview_for(folder, scans, clean) as snapshot:
         result = lio_session.run_lio(node, feed, folder.name, scans, snapshot)
     _, expected = profile_as2.verify_bag(folder)
     source.complete(expected)

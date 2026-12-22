@@ -329,7 +329,7 @@ class SlamSession:
             grid.retry_at = 0
             self.wake.set()
 
-    def action(self, action, *, duration=0, build=True):
+    def action(self, action, *, duration=0, build=True, cleanPreview=True):
         now = monotonic()
         stamp, state = self.last
         phase = state.get("phase")
@@ -337,7 +337,7 @@ class SlamSession:
             expected, until = pending
             if phase != expected or now >= until:
                 self.pending = None
-        data = {k:state[k] for k in ("phase","job","limit","duration","build","rawBytes","captureOptions","liveMapping","seconds","frames","imu","size","points","error","algorithm","cleanup","cameraClock") if k in state}
+        data = {k:state[k] for k in ("phase","job","limit","duration","build","rawBytes","captureOptions","liveMapping","cleanupOptions","cleanPreview","seconds","frames","imu","size","points","error","algorithm","cleanup","cameraClock") if k in state}
         transfer = self.transfer
         if transfer:
             data.update(phase="syncing", received=transfer.received, size=transfer.size)
@@ -365,12 +365,16 @@ class SlamSession:
             command = action + "/" + state["nonce"]
             if action == "start" and build and not state.get("liveMapping"):
                 raise ValueError("请先更新 Orin 采集服务以使用实时建图")
-            if action == "start" and (duration or not build):
+            if action == "start" and (duration or not build or not cleanPreview):
                 if not state.get("captureOptions"):
                     raise ValueError("请先更新 Orin 采集服务以使用定时录制或仅录制")
                 if duration > state["limit"]:
                     raise ValueError("采集时长超过机载服务上限")
                 command += f"/{duration}/{int(build)}"
+                if build and not cleanPreview:
+                    if not state.get("cleanupOptions"):
+                        raise ValueError("请先更新 Orin 采集服务以选择预览清理方式")
+                    command += "/0"
             self.send(command)
             self.pending = phase, now+6
             return dict(phase="starting" if action == "start" else "closing")
