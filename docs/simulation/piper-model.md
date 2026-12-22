@@ -4,10 +4,10 @@
 
 ```powershell
 $env:PYTHONPATH="web"
-.venv-sim/Scripts/python.exe script/setup/setup-as2-sim.py --fetch
-.venv-sim/Scripts/python.exe -m simulation.piper_model
-.venv-sim/Scripts/python.exe -m unittest discover -s tests/simulation -p test_whole_body.py -v
-.venv-sim/Scripts/python.exe -m unittest discover -s tests/simulation -p test_manipulation.py -v
+.venvs/sim/Scripts/python.exe script/setup/setup-as2-sim.py --fetch
+.venvs/sim/Scripts/python.exe -m simulation.piper_model
+.venvs/sim/Scripts/python.exe -m unittest discover -s tests/simulation -p test_whole_body.py -v
+.venvs/sim/Scripts/python.exe -m unittest discover -s tests/simulation -p test_manipulation.py -v
 ```
 
 ## 模型与坐标

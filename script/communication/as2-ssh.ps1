@@ -8,7 +8,7 @@ if ($Wireless) {
     if ($Check -or $ConfigureOnly -or $ResolveOnly -or $Wired -or $InterfaceIndex) {
         throw 'Wired options cannot be combined with -Wireless.'
     }
-    $python = (Resolve-Path "$PSScriptRoot/../../.venv-webrtc/Scripts/python.exe").Path
+    $python = (Resolve-Path "$PSScriptRoot/../../.venvs/webrtc/Scripts/python.exe").Path
     $proxy = Join-Path $PSScriptRoot 'ssh_proxy.py'
     $options = @('-o', "ProxyCommand=`"$python`" `"$proxy`"", '-o', 'StrictHostKeyChecking=yes',
                  '-o', "HostKeyAlias=$board", '-o', 'ForwardAgent=no', '-o', 'BatchMode=yes',

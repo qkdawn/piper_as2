@@ -15,10 +15,10 @@ param(
 )
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-$python=Join-Path $root '.venv-dds310\Scripts\python.exe'
+$python=Join-Path $root '.venvs\dds310\Scripts\python.exe'
 if (!$ArgumentsOnly -and !(Test-Path -LiteralPath $python)) { throw 'Run python script/setup/setup_as2.py dds first.' }
-if (!$PSBoundParameters.ContainsKey('Robot') -and (Test-Path "$root\.env") -and (Test-Path "$root\.venv-webrtc\Scripts\python.exe")) {
-    $configured = & "$root\.venv-webrtc\Scripts\python.exe" -B -c "import sys; sys.path.insert(0,sys.argv[1]); from runtime.config.as2_config import local_device; print(local_device()[0])" "$root\backend"
+if (!$PSBoundParameters.ContainsKey('Robot') -and (Test-Path "$root\.env") -and (Test-Path "$root\.venvs\webrtc\Scripts\python.exe")) {
+    $configured = & "$root\.venvs\webrtc\Scripts\python.exe" -B -c "import sys; sys.path.insert(0,sys.argv[1]); from runtime.config.as2_config import local_device; print(local_device()[0])" "$root\backend"
     if ($configured) { $Robot = [ipaddress]$configured }
 }
 $trace=Join-Path $root '.cache\sensors\jetson-current.txt'

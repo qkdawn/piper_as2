@@ -48,8 +48,8 @@ RTAB_ROOT="${RTAB_ROOT:?}" bash ros2_ws/build/build-memory.sh $(pkg-config --cfl
 
 ```powershell
 python script/setup/setup_as2.py scenes
-.\.venv-sim\Scripts\python.exe -X utf8 script/setup/setup-mines.py
-.\.venv-sim\Scripts\python.exe -X utf8 script/setup/setup-mines.py --offline niosh-ex
+.\.venvs\sim\Scripts\python.exe -X utf8 script/setup/setup-mines.py
+.\.venvs\sim\Scripts\python.exe -X utf8 script/setup/setup-mines.py --offline niosh-ex
 ```
 
 默认按下表顺序安装。可用数据集名或场景编号选择子集，`--fetch-only` 仅取原件，`--offline` 仅重建本地派生物。重新运行安装脚本可补下载缺失或损坏的文件。每个数据集在 `.cache/sim-scenes/raw/<数据集>/source.json` 记录固定版本、上游链接和摘要。模型与许可保留在同目录或原始压缩包中。大型资源、编译缓存和运行结果均由 Git 忽略。

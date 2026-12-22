@@ -23,7 +23,7 @@ def wired_bind(check_output=subprocess.check_output):
 
 
 def tunnel_options(target=None):
-    python = ROOT / ".venv-webrtc/Scripts/python.exe"
+    python = ROOT / ".venvs/webrtc/Scripts/python.exe"
     proxy = ROOT / "script/communication/ssh_proxy.py"
     args = f" --target {target.name} {target.ip} {target.identity}" if target else ""
     if target and target.relay_port:

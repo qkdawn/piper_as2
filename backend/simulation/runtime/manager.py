@@ -8,7 +8,7 @@ import threading
 from runtime.workers.worker_io import launch, read_lines, send_line, stop_worker, worker_health
 from simulation.scenes.assets import CACHE, ROOT
 
-PYTHON = ROOT / ".venv-sim" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+PYTHON = ROOT / ".venvs/sim" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 SETUP = "请运行 python script/setup/setup_as2.py sim 并按 docs/development/testing.md 准备模型资源"
 
 

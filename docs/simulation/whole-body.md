@@ -5,8 +5,8 @@
 ```powershell
 python script/setup/setup_as2.py sim
 $env:PYTHONPATH="web"
-.venv-sim/Scripts/python.exe script/setup/setup-as2-sim.py --fetch
-.venv-sim/Scripts/python.exe -m simulation.piper_model
+.venvs/sim/Scripts/python.exe script/setup/setup-as2-sim.py --fetch
+.venvs/sim/Scripts/python.exe -m simulation.piper_model
 Remove-Item Env:PYTHONPATH
 .\script\launch\start-as2.ps1
 ```
@@ -21,6 +21,6 @@ Remove-Item Env:PYTHONPATH
 
 ```powershell
 python script/verification/verify-offline.py
-.venv-sim/Scripts/python.exe -X utf8 -m unittest discover -s tests/simulation -p test_whole_body.py -v
-.venv-sim/Scripts/python.exe -X utf8 -m unittest discover -s tests/simulation -p test_manipulation.py -v
+.venvs/sim/Scripts/python.exe -X utf8 -m unittest discover -s tests/simulation -p test_whole_body.py -v
+.venvs/sim/Scripts/python.exe -X utf8 -m unittest discover -s tests/simulation -p test_manipulation.py -v
 ```

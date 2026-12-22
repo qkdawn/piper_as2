@@ -1,4 +1,4 @@
-"""Read-only scan comparison. Use .venv-dds310 for SQLite rosbag2 input."""
+"""Read-only scan comparison. Use .venvs/dds310 for SQLite rosbag2 input."""
 import argparse
 from collections import Counter
 import json

@@ -44,7 +44,7 @@ Set-Location D:\EmbodiedAI\piper_as2
 
 ```powershell
 $bag = Get-ChildItem as2-data/recordings -Directory | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-if ($bag) { .\.venv-dds310\Scripts\python.exe script/data/check-as2-bag.py $bag.FullName }
+if ($bag) { .\.venvs\dds310\Scripts\python.exe script/data/check-as2-bag.py $bag.FullName }
 ```
 
 ### 故障速查
@@ -58,7 +58,7 @@ if ($bag) { .\.venv-dds310\Scripts\python.exe script/data/check-as2-bag.py $bag.
 
 ### AS2 姿态数字孪生
 
-右侧三维视图使用 [Unitree 官方 AS2 描述文件](https://github.com/unitreerobotics/unitree_ros/tree/42af0795621533717003885bdcbe1c88266a1ce4/robots/as2_description)。项目内的 `backend/assets/as2/` 包含索引化网格、关节树和原始 BSD 3-Clause 许可证。原模型以米为单位，网页为区分连杆使用分色材质。可用 `.venv-dds310/Scripts/python.exe script/simulation/models/build-as2-twin.py` 重建。
+右侧三维视图使用 [Unitree 官方 AS2 描述文件](https://github.com/unitreerobotics/unitree_ros/tree/42af0795621533717003885bdcbe1c88266a1ce4/robots/as2_description)。项目内的 `backend/assets/as2/` 包含索引化网格、关节树和原始 BSD 3-Clause 许可证。原模型以米为单位，网页为区分连杆使用分色材质。可用 `.venvs/dds310/Scripts/python.exe script/simulation/models/build-as2-twin.py` 重建。
 
 模型按同版本 MJCF 的 jointpos 顺序将 LowState 前 12 路 motor_state.q 映射到右前、左前、右后、左后，每腿依次为髋、大腿、小腿。角度以弧度表示。优先用 LowState 自带的 wxyz 四元数，缺失时使用有效的 SportModeState 姿态。实时页面沿用约 350 ms 的查询周期。缺少完整有效角度时隐藏腿部，缺少有效姿态时提示朝向未知，两者都不可用时隐藏模型。显示用地面以最低足端估算，模型以机身为中心，不表示全局位置、实际地形或接触力。
 

@@ -17,7 +17,7 @@ def run(*args):
 
 
 def python(env, *args):
-    run(ROOT/f".venv-{env}/Scripts/python.exe", "-B", "-X", "utf8", *args)
+    run(ROOT/f".venvs/{env}/Scripts/python.exe", "-B", "-X", "utf8", *args)
 
 
 def browser_tests():

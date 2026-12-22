@@ -9,9 +9,9 @@ from pathlib import Path
 BASE = Path(__file__).resolve().parents[2]
 SDK = "814556d15970dd2ecf1c9984e845ca02ab07e206"
 ENVIRONMENTS = {
-    "webrtc": (".venv-webrtc", "3.12"),
-    "dds": (".venv-dds310", "3.10"),
-    "sim": (".venv-sim", "3.12"),
+    "webrtc": (".venvs/webrtc", "3.12"),
+    "dds": (".venvs/dds310", "3.10"),
+    "sim": (".venvs/sim", "3.12"),
 }
 INTERPRETER = "Scripts/python.exe" if os.name == "nt" else "bin/python"
 
@@ -37,7 +37,7 @@ def install(name):
     if not python.exists():
         if name == "scenes":
             raise SystemExit("Run python script/setup/setup_as2.py sim first")
-        run("uv", "venv", "--no-project", "--python", version, str(venv))
+        run("uv", "venv", "--no-project", "--relocatable", "--python", version, str(venv))
     target = ["--target", ".cache/sim-scenes/packages"] if name == "scenes" else []
     run("uv", "pip", "install", "--python", str(python), *target, "-r", f"requirements/python/{name}.txt")
     if name == "dds":

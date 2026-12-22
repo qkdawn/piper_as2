@@ -82,7 +82,7 @@ source ../../config/navigation.env
 在工作站使用主站环境中的 NumPy 和 PyYAML。为同一台 JT128 提供至少四个不同场景的独立原始点云片段，保存为一个 NPZ，每个键对应一个 N×3 米制 XYZ 数组。采样时需排除贴在设备上的外物。要求雷达至 FAST-LIO body 为单位变换。更换设备、安装方式或标定后应重新采集。
 
 ```powershell
-.venv-webrtc/Scripts/python.exe -B script/verification/standing-checkbase.py reference.npz .cache/standing-profile
+.venvs/webrtc/Scripts/python.exe -B script/verification/standing-checkbase.py reference.npz .cache/standing-profile
 python script/deployment/deploy-navigation.py --prepare --inputs .cache/standing-profile/inputs.json
 ```
 
@@ -90,7 +90,7 @@ python script/deployment/deploy-navigation.py --prepare --inputs .cache/standing
 
 ## 局域网手动 CBFKit
 
-工作台需 Python 3.12，使用 `uv pip install --python .venv-webrtc/Scripts/python.exe -r requirements/python/cbfkit.txt` 安装可选依赖。也可将独立环境的 site-packages 挂接到本地 `.cache/cbfkit-site`。用 `python script/deployment/deploy-as2.py install-cbf-preview` 安装只读扫描服务。该服务只订阅扫描和查询请求，只向 uSLAM 日志通道回传结果。它不发布运动指令。
+工作台需 Python 3.12，使用 `uv pip install --python .venvs/webrtc/Scripts/python.exe -r requirements/python/cbfkit.txt` 安装可选依赖。也可将独立环境的 site-packages 挂接到本地 `.cache/cbfkit-site`。用 `python script/deployment/deploy-as2.py install-cbf-preview` 安装只读扫描服务。该服务只订阅扫描和查询请求，只向 uSLAM 日志通道回传结果。它不发布运动指令。
 
 在本机私有 `.env` 设置 `AS2_MANUAL_CBF_IP` 为目标局域网地址。连接对应 IP 后，检查运动遥控区的 CBFKit 状态。导航地图加载后才有机载扫描。首次使用需等待求解器预热。工作台以 10 Hz 查询扫描，按机载接收后的时间加完整往返耗时判断新鲜度。超过 300 ms 不接受新的移动；求解超出一个 50 ms 发送周期或数据失效时撤销本次输入。扫描缺失或安装不完整时不会回退到未经处理的移动。四轴原生摇杆与游戏手柄直接传轴值，启用该配置后不提供这两个入口。
 

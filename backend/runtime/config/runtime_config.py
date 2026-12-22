@@ -14,7 +14,7 @@ DIAGNOSTIC_PORT = 8770
 NAVIGATION_PORT = CONTROL_PORT
 CLOUD_PORT = DASHBOARD_PORT
 ROS_DISTRO = os.getenv("AS2_ROS_DISTRO", "AS2-ROS2")
-DDS_PYTHON = ROOT / ".venv-dds310/Scripts/python.exe"
+DDS_PYTHON = ROOT / ".venvs/dds310/Scripts/python.exe"
 RESOURCE_HOME = Path(os.getenv("AS2_RESOURCE_HOME", ROOT / "as2-data")).resolve()
 DEFAULT_RECORDINGS = RESOURCE_HOME / "recordings"
 # Keep existing downloads and partial transfers together on unmigrated checkouts.

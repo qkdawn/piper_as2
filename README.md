@@ -26,8 +26,8 @@ python script/setup/setup_as2.py
 
 | 组件 | 独立安装或更新命令 | 运行环境 |
 |---|---|---|
-| 主站、WebRTC 与部署工具 | `python script/setup/setup_as2.py webrtc` | Python 3.12 · `.venv-webrtc` |
-| DDS 数据服务与录包回放 | `python script/setup/setup_as2.py dds` | Python 3.10 · `.venv-dds310` |
+| 主站、WebRTC 与部署工具 | `python script/setup/setup_as2.py webrtc` | Python 3.12 · `.venvs/webrtc` |
+| DDS 数据服务与录包回放 | `python script/setup/setup_as2.py dds` | Python 3.10 · `.venvs/dds310` |
 | 前端与浏览器测试工具 | `python script/setup/setup_as2.py ui` | Node.js 24 · [依赖锁定文件](requirements/node/package-lock.json) |
 
 前端安装脚本在仓库根目录创建指向 `requirements/node/node_modules` 的目录链接。若根目录已存在独立的 `node_modules` 目录，安装前应将其移至仓库外备份。
@@ -62,7 +62,7 @@ python script/setup/setup_as2.py
 工作台的「机载管理」页面提供服务状态、版本差异和部署记录查询。以下命令提供相同的只读查询功能。后续部署示例使用本节定义的 PowerShell 变量。
 
 ```powershell
-$py = '.\.venv-webrtc\Scripts\python.exe'
+$py = '.\.venvs\webrtc\Scripts\python.exe'
 $orin = 'script/deployment/orin.py'
 $as2 = 'script/deployment/deploy-as2.py'
 $nav = 'script/deployment/deploy-navigation.py'
@@ -162,7 +162,7 @@ Get-Content (Join-Path $release 'SHA256SUMS')
 | 组件 | 安装与配置 |
 |---|---|
 | 工作站点云处理与地面估计 | 执行 `python script/setup/setup-pcl.py`。编译条件见[验证环境](docs/development/testing.md)。 |
-| MuJoCo 与 PiPER | 执行 `python script/setup/setup_as2.py sim` 安装依赖，再执行 `.\.venv-sim\Scripts\python.exe script/setup/setup-as2-sim.py --fetch` 获取模型。详见[全身仿真](docs/simulation/whole-body.md)。 |
+| MuJoCo 与 PiPER | 执行 `python script/setup/setup_as2.py sim` 安装依赖，再执行 `.\.venvs\sim\Scripts\python.exe script/setup/setup-as2-sim.py --fetch` 获取模型。详见[全身仿真](docs/simulation/whole-body.md)。 |
 | 仿真导航与矿井场景 | 按 [ROS 2 环境配置](docs/simulation/ros2-offline.md)准备 WSL2。矿井场景导入还需执行 `python script/setup/setup_as2.py scenes`。详见[仿真导航](docs/simulation/simulation-navigation.md)。 |
 | macOS 独立点云工具 | 安装与使用方法见[独立工具指南](docs/guides/standalone-tools.md)。 |
 

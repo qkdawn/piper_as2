@@ -9,7 +9,7 @@ if (Test-Path -LiteralPath $record) {
     $processId = [int](Get-Content -LiteralPath $record -Raw)
     $owner = Get-CimInstance Win32_Process -Filter "ProcessId=$processId" |
         Where-Object { $_.CommandLine -like '*backend/app/dashboard/dashboard.py --port 8876*' -and
-                       $_.ExecutablePath -eq "$root\.venv-webrtc\Scripts\python.exe" }
+                       $_.ExecutablePath -eq "$root\.venvs\webrtc\Scripts\python.exe" }
 }
 if ($Stop) {
     if (!$owner) { return }
@@ -36,7 +36,7 @@ if (!$owner) {
         throw 'Port 8876 is already in use'
     }
     New-Item -Path $cache -ItemType Directory -Force | Out-Null
-    $server = Start-Process -FilePath "$root\.venv-webrtc\Scripts\python.exe" -ArgumentList '-B -u -X utf8 backend/app/dashboard/dashboard.py --port 8876' -WorkingDirectory $root -WindowStyle Hidden -PassThru -RedirectStandardOutput "$cache\scan-dashboard.log" -RedirectStandardError "$cache\scan-errors.log"
+    $server = Start-Process -FilePath "$root\.venvs\webrtc\Scripts\python.exe" -ArgumentList '-B -u -X utf8 backend/app/dashboard/dashboard.py --port 8876' -WorkingDirectory $root -WindowStyle Hidden -PassThru -RedirectStandardOutput "$cache\scan-dashboard.log" -RedirectStandardError "$cache\scan-errors.log"
     Set-Content -LiteralPath $record -Value $server.Id
 }
 for ($i=0; $i -lt 40; $i++) {

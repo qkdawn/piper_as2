@@ -9,7 +9,7 @@
 ```powershell
 python script/setup/setup-pcl.py
 python script/setup/setup_as2.py sim
-.\.venv-sim\Scripts\python.exe -B -X utf8 script/setup/setup-as2-sim.py --fetch
+.\.venvs\sim\Scripts\python.exe -B -X utf8 script/setup/setup-as2-sim.py --fetch
 ```
 
 - Windows 编译 PCL 扩展需要 MSVC C++17 工具链和支持 AVX 的处理器。脚本在项目缓存中准备 PCL 1.15.1。其他平台先安装 PCL 开发包和 pkg-config。
@@ -19,8 +19,8 @@ python script/setup/setup_as2.py sim
 以下命令执行离线自检与单元测试。
 
 ```powershell
-.\.venv-sim\Scripts\python.exe -B -X utf8 script/setup/setup-as2-sim.py
-.\.venv-sim\Scripts\python.exe -B -X utf8 -m unittest discover -s tests/simulation
+.\.venvs\sim\Scripts\python.exe -B -X utf8 script/setup/setup-as2-sim.py
+.\.venvs\sim\Scripts\python.exe -B -X utf8 -m unittest discover -s tests/simulation
 ```
 
 ## 运行回归
@@ -42,7 +42,7 @@ python script/setup/setup_as2.py sim
 | 存储与采集 | 原始字节、备份校验、越界清理、录制中断恢复 |
 | 仿真与地图 | 坐标变换、地面识别、足端轮廓、遮挡与未知区、机械臂停止 |
 
-Piper 搬运测试使用实际墙钟测量 [QP 求解周期](../../backend/simulation/runtime/whole_body.py)。出现“QP 控制周期超时”时保留首轮结果，停止并行负载后用 `.venv-sim/Scripts/python.exe -B -m unittest tests.simulation.test_whole_body` 同时复核搬运和超时保护，再跑整套。单次复测通过无法证明实时性稳定。
+Piper 搬运测试使用实际墙钟测量 [QP 求解周期](../../backend/simulation/runtime/whole_body.py)。出现“QP 控制周期超时”时保留首轮结果，停止并行负载后用 `.venvs/sim/Scripts/python.exe -B -m unittest tests.simulation.test_whole_body` 同时复核搬运和超时保护，再跑整套。单次复测通过无法证明实时性稳定。
 
 离线通过只覆盖相应的模拟或录制输入。设备部署、现场定位与实机运动需要分别验证。长测、专项性能对照与历史输入保存在独立研究资料中。
 

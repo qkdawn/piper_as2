@@ -17,7 +17,7 @@
 使用现有站姿配置的 inputs.json。外参文件为 7 个数字组成的 JSON 数组，顺序 x y z qx qy qz qw，平移单位为米。它把 JT128 点变换到 URDF 的 base_link。地面投影用的 base_footprint 变换不能代替刚性安装外参。当前假设 FAST-LIO 的雷达到 body 外参为单位变换。
 
 ```powershell
-$py = '.venv-dds310/Scripts/python.exe'
+$py = '.venvs/dds310/Scripts/python.exe'
 $release = & $py -B script/deployment/deploy-navigation.py --prepare --inputs .cache/standing-profile/inputs.json --self-filter $mountJson .cache/sensors/as2_model/as2.urdf
 & $py -B script/verification/replay-self-filter.py $bag $release --footprint @footprint
 ```

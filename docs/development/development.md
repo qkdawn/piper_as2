@@ -55,7 +55,7 @@
 
 1. 在本机 `~/.config/as2/devices/lab2/device.env` 配置该设备的 `UNITREE_ROBOT_IP` 和 `UNITREE_AES_KEY`。文件仅限本人读取，不提交到 Git。
 2. 通过可信渠道核对该机载电脑的 SSH 主机公钥，并在 `as2-edu` 使用的 known_hosts 中将该公钥绑定到别名 `as2-lab2`。复用原 SSH 登录身份，保留默认设备的主机记录。
-3. 直连这台设备的网线后运行 `.\.venv-webrtc\Scripts\python.exe script/deployment/deploy-as2.py install-deployer --device lab2`。该设备的 `ssh.key` 和 `deploy.key` 单独保存在它的目录里。
+3. 直连这台设备的网线后运行 `.\.venvs\webrtc\Scripts\python.exe script/deployment/deploy-as2.py install-deployer --device lab2`。该设备的 `ssh.key` 和 `deploy.key` 单独保存在它的目录里。
 4. 在工作台输入这台 AS2 的地址及对应密钥。即使两台设备的热点地址相同，也会分别校验配对、SSH 主机身份和代理目标。无匹配、重复密钥或云端连接时不自动切到默认设备。
 
 ### Codex 只读查询
@@ -63,7 +63,7 @@
 Codex 在仓库根目录使用同一套查询。默认有线，`--wireless` 使用已配对的本地无线通道。无需切换已有终端或工作台连接。
 
 ```powershell
-$py = '.\.venv-webrtc\Scripts\python.exe'
+$py = '.\.venvs\webrtc\Scripts\python.exe'
 & $py script/deployment/orin.py status
 & $py script/deployment/orin.py status --wireless --json
 & $py script/deployment/orin.py diff nav --wireless --json
@@ -101,7 +101,7 @@ $py = '.\.venv-webrtc\Scripts\python.exe'
 有线和无线发布共用 OpenSSH、SCP 和[发布流程](../../script/deployment/releases.py)。无线方式通过独立的 SSH 隧道连接 Orin，不占用工作台的浏览器连接。核对项目 `.env` 的 `UNITREE_ROBOT_IP` 与 `UNITREE_AES_KEY`。首次使用时，通过已核验的有线 `as2-edu` 登录执行配对。
 
 ```powershell
-$py = ".\.venv-webrtc\Scripts\python.exe"
+$py = ".\.venvs\webrtc\Scripts\python.exe"
 & $py script/deployment/deploy-as2.py install-deployer
 ```
 
@@ -133,7 +133,7 @@ $py = ".\.venv-webrtc\Scripts\python.exe"
 ```sshconfig
     HostKeyAlias 192.168.123.18
     ConnectTimeout 40
-    ProxyCommand "D:/EmbodiedAI/piper_as2/.venv-webrtc/Scripts/python.exe" "D:/EmbodiedAI/piper_as2/script/communication/ssh_proxy.py"
+    ProxyCommand "D:/EmbodiedAI/piper_as2/.venvs/webrtc/Scripts/python.exe" "D:/EmbodiedAI/piper_as2/script/communication/ssh_proxy.py"
 ```
 
 系统级建图使用 `& $py script/deployment/deploy-as2.py verify-slam --wireless` 检查。更新用 `install-slam --wireless`，会编译并重启建图服务，先结束采集。两者直接指定 SSH 代理，无需额外别名。无线断开会中断 SSH，更新时若断线，重连后先核实当前版本和服务状态。
@@ -216,7 +216,7 @@ $py = ".\.venv-webrtc\Scripts\python.exe"
 在仓库根目录运行以下离线测试，覆盖自体过滤、传感器、导航会话和 WebRTC 协议。浏览器模拟与 ROS 批量仿真另见[离线验证](testing.md)。
 
 ```powershell
-.venv-webrtc/Scripts/python.exe -B -X utf8 -m unittest tests.onboard.test_nav_self_filter tests.onboard.test_nav_sensors tests.backend.test_live_navigation tests.backend.test_as2_webrtc
+.venvs/webrtc/Scripts/python.exe -B -X utf8 -m unittest tests.onboard.test_nav_self_filter tests.onboard.test_nav_sensors tests.backend.test_live_navigation tests.backend.test_as2_webrtc
 ```
 
 每项开发只在这里保留入口、验证边界和下一步。独立提交后移除对应的待整理文件清单，把长期需要的结论放进专题文档，提交历史由 Git 保存。

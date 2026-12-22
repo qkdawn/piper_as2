@@ -1,7 +1,7 @@
 # One local console. Acquisition and device connections require explicit user actions.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-$python = Join-Path $root '.venv-webrtc\Scripts\python.exe'
+$python = Join-Path $root '.venvs\webrtc\Scripts\python.exe'
 if (!(Test-Path -LiteralPath $python)) { throw 'Run python script/setup/setup_as2.py first.' }
 & npm.cmd --prefix (Join-Path $root "requirements/node") run build
 if ($LASTEXITCODE) { throw 'Vue build failed. Run python script/setup/setup_as2.py ui first.' }

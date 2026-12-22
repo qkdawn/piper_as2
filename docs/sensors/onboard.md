@@ -7,7 +7,7 @@
 在 Windows 仓库根目录运行。机器已部署，日常不需要重新安装。
 
 ```powershell
-$python = '.\.venv-webrtc\Scripts\python.exe'
+$python = '.\.venvs\webrtc\Scripts\python.exe'
 $tool = 'script/deployment/deploy-as2.py'
 & $python $tool status
 & $python $tool pair --seconds 20
@@ -80,7 +80,7 @@ sysctl net.core.rmem_max net.core.rmem_default net.ipv4.ipfrag_high_thresh
 
 网页 DDS 和桥接录制可勾选已订阅且有样本的上述状态及对应高频话题，WebRTC 不生成原始 CDR。低层消息也带遥控器原始字段，录包留在本机。网页预览仍以雷达为主。新版服务需重新加载 Python 代码后生效。
 
-在 Windows 端使用 `.\.venv-dds310\Scripts\python.exe -B script/data/body_inventory.py <录包.db3>` 检查接收频率、缺流、异常四元数、tick 变化、零时间戳、足端力非零样本以及 TF 帧对。报告不会假定两个时钟已对齐。再用 script/verification/onboard_timing.py 对比双流基线。
+在 Windows 端使用 `.\.venvs\dds310\Scripts\python.exe -B script/data/body_inventory.py <录包.db3>` 检查接收频率、缺流、异常四元数、tick 变化、零时间戳、足端力非零样本以及 TF 帧对。报告不会假定两个时钟已对齐。再用 script/verification/onboard_timing.py 对比双流基线。
 
 ## 前置单目与激光联合建图（实验）
 

@@ -129,7 +129,7 @@ onUnmounted(()=>lifetime.abort())
       <summary>地址与密钥</summary>
       <p>在路由器的在线设备中查找 AS2 的 IPv4 地址，或输入机身序列号。检测地址无需密钥。连接时优先使用输入的密钥，留空时读取本机 .env 中与 IP 匹配的密钥。</p>
       <p>如需查询密钥，在项目目录的 PowerShell 中运行下方命令，替换邮箱和序列号。第三方 SDK 将登录宇树云并查询绑定设备。国际账号将 cn 改为 global。</p>
-    <code>.\.venv-webrtc\Scripts\unitree-fetch-aes-key.exe --device-type As2 --region cn --email "绑定邮箱" --sn "设备序列号" --quiet</code>
+    <code>.\.venvs\webrtc\Scripts\unitree-fetch-aes-key.exe --device-type As2 --region cn --email "绑定邮箱" --sn "设备序列号" --quiet</code>
     </details>
   </section>
   <section class="control-card" aria-labelledby="state-title">

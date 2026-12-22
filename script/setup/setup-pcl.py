@@ -9,7 +9,7 @@ base = Path(__file__).resolve().parents[2]
 os.chdir(base)
 cache = base / ".cache"
 windows = os.name == "nt"
-python = base / ".venv-dds310" / ("Scripts/python.exe" if windows else "bin/python")
+python = base / ".venvs/dds310" / ("Scripts/python.exe" if windows else "bin/python")
 if not python.exists():
     raise SystemExit("Run python script/setup/setup_as2.py dds first")
 if sys.argv[1:] != ["--build"]:
