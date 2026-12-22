@@ -347,25 +347,25 @@ test('drive speed changes no hardware until a new press, stays fixed while held 
   assert.equal((await shownSpeeds(el))[0],'0.12')
 })
 
-test('W + Z steers a single live hold and releasing either key preserves the other', async () => {
+test('W + Q steers a single live hold and releasing either key preserves the other', async () => {
   const {controls, calls, down, up, fire, poll, runTimers} = await enabledPanel()
   await down('KeyW')
   const token = calls.at(-1).body.token
   await poll({allowed:['stop']})
   controls({'turn-left': true, 'stand-down': false})
-  down('KeyA')
-  await fire('keydown','KeyA',{repeat:true})
+  down('KeyQ')
+  await fire('keydown','KeyQ',{repeat:true})
   assert.equal(calls.at(-1).url, '/live/steer')
   assert.deepEqual(calls.at(-1).body,{token,revision:1,direction:'forward+turn-left'})
   await runTimers(90)
   assert.equal(calls.at(-1).url, '/live/api/jog/forward+turn-left')
   assert.deepEqual(calls.at(-1).body,{token,phase:'renew'})
-  await up('KeyA')
+  await up('KeyQ')
   assert.deepEqual(calls.at(-1).body,{token,revision:2,direction:'forward'})
-  down('KeyA')
+  down('KeyQ')
   await up('KeyW')
   assert.deepEqual(calls.at(-1).body,{token,revision:4,direction:'turn-left'})
-  await up('KeyA')
+  await up('KeyQ')
   const movement = calls.filter(c=>c.url.includes('/jog/'))
   assert.deepEqual(movement.map(c=>c.url),['/live/api/jog/forward','/live/api/jog/forward+turn-left','/live/api/jog/turn-left'])
   assert.deepEqual(movement.at(-1).body,{phase:'stop',token})
@@ -374,8 +374,8 @@ test('W + Z steers a single live hold and releasing either key preserves the oth
 for (const release of [false, true]) {
   test(`a pending turn is ${release ? 'discarded on release' : 'coalesced behind start'}`, async () => {
     const {calls, down, up, fire} = await enabledPanel()
-    down('KeyW', 'KeyQ', 'KeyD')
-    if (release) up('KeyD', 'KeyQ', 'KeyW')
+    down('KeyW', 'KeyA', 'KeyE')
+    if (release) up('KeyE', 'KeyA', 'KeyW')
     await tick()
     const changes = calls.filter(c => c.url.endsWith('/steer')).map(c => c.body.direction)
     assert.deepEqual(changes, release ? [] : ['forward+left+turn-right'])
