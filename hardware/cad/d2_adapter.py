@@ -14,7 +14,7 @@ FLANGE_HOLES = [(FLANGE_X + x, y) for x in (-PITCH / 2, PITCH / 2)
                 for y in (-PITCH / 2, PITCH / 2)]
 
 
-def plate():
+def plate(holes=FLANGE_HOLES):
     # Mirror the visible edge and windows. Leave the occluded centre solid.
     edge = [(-38, 0), (-89, 85), (68, 85), (96, 48)]
     outline = edge + [(x, -y) for x, y in reversed(edge[1:])]
@@ -32,7 +32,7 @@ def plate():
         part = part.cut(tool).cut(tool.mirror("XZ"))
     return (part.faces(">Z").workplane().pushPoints(RAIL_HOLES)
             .cboreHole(5, 10, 1.2).faces(">Z").workplane()
-            .pushPoints(FLANGE_HOLES).hole(5))
+            .pushPoints(holes).hole(5))
 
 
 def flange():
