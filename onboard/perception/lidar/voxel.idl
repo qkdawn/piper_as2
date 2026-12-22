@@ -1,0 +1,4 @@
+module unitree_go { module msg { module dds_ {
+ @final struct VoxelMapCompressed_ {
+ double stamp; string frame_id; double resolution; double origin[3]; unsigned short width[3]; unsigned long long src_size; sequence<octet> data; };
+ };};};

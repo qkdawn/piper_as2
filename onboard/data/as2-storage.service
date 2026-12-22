@@ -1,0 +1,20 @@
+[Unit]
+Description=AS2 authenticated recording store
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/as2_platform
+ExecStart=/bin/bash storage-current/env.sh storage
+Restart=on-failure
+RestartSec=5
+Nice=10
+IOSchedulingClass=idle
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=%h/as2_platform/recordings
+Environment=ROS_LOG_DIR=/tmp/as2-storage
+UMask=0077
+
+[Install]
+WantedBy=default.target

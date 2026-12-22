@@ -1,0 +1,29 @@
+[Unit]
+Description=AS2 onboard mapping
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=180
+StartLimitBurst=4
+
+[Service]
+Type=notify
+User=unitree
+WorkingDirectory=/home/unitree/as2_platform
+ExecStartPre=/bin/bash onboard-current/env.sh slam-check
+ExecStart=/bin/bash onboard-current/env.sh slam
+TimeoutStartSec=90
+WatchdogSec=25
+Restart=on-failure
+RestartSec=5
+KillMode=control-group
+KillSignal=SIGINT
+TimeoutStopSec=30
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/home/unitree/as2_platform/logs /home/unitree/as2_platform/maps /home/unitree/as2_platform/recordings
+Environment=ROS_HOME=/tmp/ros
+
+[Install]
+WantedBy=multi-user.target

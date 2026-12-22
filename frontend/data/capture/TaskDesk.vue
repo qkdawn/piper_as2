@@ -1,0 +1,351 @@
+<script setup>
+import {useCaptureCloud} from './useCaptureCloud'
+import CaptureStage from './CaptureStage.vue'
+import CaptureSource from './CaptureSource.vue'
+import CaptureMotion from './CaptureMotion.vue'
+import MapSave from '../../mapping/workspace/MapSave.vue'
+import {ref,shallowRef,shallowReactive,computed,inject,watch,onMounted,onBeforeUnmount,toRefs} from 'vue'
+import {sensorRequest,SvgIcon} from '../../app/workspace.js'
+import CumulativeCloud from '../../perception/cloud/CumulativeCloud.vue'
+import {voxelColors} from '../../shared/renderers/voxelLayer.js'
+import {collecting, useDevice} from '../../communication/device.js'
+
+const device=useDevice()
+const duration=ref(0),build=ref(true)
+const copying=ref(false),localBag=ref(''),copyError=ref('')
+const saving=ref(false),mapName=ref(''),named=ref(false),saveError=ref('')
+const pointCount=ref(0),cellSize=ref(0),stale=ref(false)
+const frame=shallowRef(null)
+const standalone=inject('config').entry==='sensors'
+const bench=inject('bench',{env:'real'})
+const real=computed(()=>bench.env==='real')
+const labels={offline:'未连接',idle:'就绪',starting:'正在启动',recording:'采集中',closing:'正在封包',
+  processing:'机载建图中',recorded:'录制完成',ready:'等待点云回传',syncing:'点云回传中',retry:'点云回传暂停',synced:'点云已回传',failed:'采集异常'}
+const ui=shallowReactive({pending:'', task:{}, error:''})
+const busy=computed(()=>!!ui.pending&&ui.pending!=='status')
+const active=computed(()=>collecting(ui.task.phase))
+const synced=computed(()=>ui.task.phase==='synced'&&!!ui.task.id)
+const startPhase=computed(()=>['idle','recorded','synced','failed'].includes(ui.task.phase))
+const canStart=computed(()=>(standalone||device.connected)&&startPhase.value&&ui.task.captureOptions&&!busy.value&&!saving.value&&!copying.value)
+const size=n=>n==null?'—':(n/1048576).toFixed(1)+' MiB'
+const waiting=computed(()=>ui.task.phase==='offline'&&ui.task.error?.includes('Orin'))
+const disconnected=computed(()=>!standalone&&!device.connected&&['idle','offline'].includes(ui.task.phase))
+const requests={start:'正在请求采集',stop:'正在请求结束',sync:'正在请求同步'}
+const liveMapping=computed(()=>!!ui.task.liveMapping&&build.value)
+const mappingFailed=computed(()=>liveMapping.value&&ui.task.phase==='recording'&&!!ui.task.error)
+const phaseLabel=computed(()=>busy.value?requests[ui.pending]:disconnected.value?'未连接':waiting.value?'Orin 未响应':
+  mappingFailed.value?'建图中断，仍在录制':
+  liveMapping.value&&ui.task.phase==='recording'?'实时建图中':
+  liveMapping.value&&ui.task.phase==='processing'?'正在优化地图':
+  device.connected&&ui.task.phase==='offline'?'采集不可用':labels[ui.task.phase]||'未连接')
+const note=computed(()=>{
+  const {phase,error,warning}=ui.task
+  if(disconnected.value)return ''
+  const issue=ui.error||error||warning
+  if(issue)return issue
+  if(startPhase.value&&!ui.task.captureOptions)return '请升级 Orin 采集服务后再开始采集'
+  if(startPhase.value&&!ui.task.liveMapping)return '当前服务仅支持录制原始数据'
+  return ({
+    ready:'移动结束后同步点云',
+    processing:ui.task.cleanup?'清理点云':'',
+    retry:'检查连接后重试点云回传',
+  }[phase]||'')
+})
+const rate=key=>{
+  const n=ui.task[key],s=ui.task.seconds
+  return s>0&&n!=null?(n/s).toFixed(1)+' Hz':'—'
+}
+let revision=0
+async function send(action){
+  if(!real.value||busy.value||action==='status'&&ui.pending||action==='start'&&!canStart.value)return
+  const token=++revision
+  ui.pending=action
+  if(action!=='status'){
+    ui.error=''
+    device.panel.collecting=true
+  }
+  try{
+    const data=await sensorRequest('./slam',action==='start'?{action,duration:duration.value,build:liveMapping.value}:{action},5000)
+    if(token!==revision)return
+    if(ui.task.phase!==data.phase)ui.error=''
+    device.panel.collecting=collecting(data.phase)
+    if(data.phase==='recording'){
+      duration.value=data.duration??0
+      build.value=data.build??true
+    }
+    // Preserve the last snapshot and counters through the phase-only stop
+    // acknowledgment and final sync. Never carry a snapshot into another job.
+    const sameJob=ui.task.job&&ui.task.job===data.job
+    if(action==='stop'&&data.phase==='closing')ui.task={...ui.task,...data}
+    else if(sameJob&&['closing','recorded','processing','ready','syncing','synced','retry'].includes(data.phase)){
+      const {preview,track,seconds,limit,duration,frames,imu}=ui.task
+      ui.task={preview,track:data.preview?data.track:track,seconds,limit,duration,frames,imu,...data}
+    }else ui.task=data
+  }catch(e){
+    if(token!==revision)return
+    if(action==='status')ui.task={phase:'offline',error:e.message}
+    else ui.error=e.message
+  }finally{if(token===revision){ui.pending=''}}
+}
+onMounted(()=>send('status'))
+// Status reads the dashboard cache. Only capture needs a low-latency preview.
+watch(()=>ui.task.phase==='recording',(recording,_,cleanup)=>{
+  const timer=setInterval(()=>send('status'),recording?150:1200)
+  cleanup(()=>clearInterval(timer))
+},{immediate:true})
+onBeforeUnmount(()=>{revision++})
+
+const {task}=toRefs(ui)
+const {available,preview,live,saved,message,resultMessage,wantsResult}=useCaptureCloud(
+  device,task,computed(()=>real.value&&!standalone),computed(()=>ui.pending==='start'))
+const display=computed(()=>preview.value?live.value:saved.value||frame.value)
+const cloudStatus=computed(()=>{
+  const {phase,preview:encoded}=task.value
+  if(preview.value)return live.value?message.value+' · '+(live.value.xyz.length/3).toLocaleString()+' 点':message.value
+  if(saved.value)return '建图结果 · '+(saved.value.xyz.length/3).toLocaleString()+' 点'
+  if(pointCount.value){
+    const label=phase!=='recording'||mappingFailed.value?'最后一次预览':stale.value?'等待更新':liveMapping.value?'FAST-LIO2 实时地图':'回传中'
+    return label+' · '+pointCount.value.toLocaleString()+(cellSize.value?' 格 · 边长 '+cellSize.value+' cm':' 点')
+  }
+  if(synced.value)return resultMessage.value
+  if(mappingFailed.value)return phaseLabel.value
+  if(encoded)return stale.value?'点云预览不可用':'正在生成预览'
+  if(phase==='recording')return '等待 Orin 回传首帧'
+  if(disconnected.value)return ''
+  return active.value||phase==='failed'?phaseLabel.value:'等待采集'
+})
+const result=shallowRef(null),cloud=shallowRef(null)
+const target=computed(()=>{
+  if(!synced.value||ui.task.grid?.pending||['running','stopping'].includes(result.value?.phase))return
+  return ['saved','ready'].includes(result.value?.phase)?result.value:cloud.value
+})
+watch(()=>target.value?.id,()=>{
+  saveError.value=''
+  mapName.value=target.value?.name||''
+  named.value=!!target.value?.named
+})
+async function saveMap(name,degrees){
+  const map=target.value,source=ui.task.id
+  if(!map||saving.value||named.value)return
+  saving.value=true
+  saveError.value=''
+  try{
+    const op=map.phase==='ready'?'save':'save_capture'
+    const saved=await sensorRequest('./maps/action',{op,id:map.id,source,name,degrees},120000)
+    if(target.value?.id!==map.id||source!==ui.task.id)return
+    if(op==='save')result.value=saved
+    mapName.value=saved.name
+    named.value=true
+  }catch(e){
+    if(target.value?.id===map.id)saveError.value=e.message
+  }finally{saving.value=false}
+}
+const completedJob=computed(()=>{
+  const {phase,job,rawBytes}=ui.task
+  return job&&(['recorded','synced','retry'].includes(phase)||phase==='failed'&&rawBytes)?job:''
+})
+const recording=computed(()=>localBag.value||result.value?.dataset||ui.task.grid?.dataset)
+watch(completedJob,async job=>{
+  localBag.value=copyError.value=''
+  if(!job||standalone)return
+  try{
+    const data=await sensorRequest('/api/storage/recording/lookup',{key:job})
+    if(job===completedJob.value&&data.dataset)localBag.value=data.dataset
+  }catch{ /* A user-initiated sync also checks existing copies. */ }
+})
+async function syncRaw(){
+  const job=completedJob.value
+  if(!job||copying.value)return
+  copying.value=true
+  copyError.value=''
+  try{
+    const data=await sensorRequest('/api/storage/recording/sync',{key:job},3600000)
+    if(job===completedJob.value){
+      localBag.value=data.dataset
+      device.storage.result=null
+      await send('status')
+    }
+  }catch(e){
+    if(job===completedJob.value)copyError.value=e.message
+  }finally{copying.value=false}
+}
+const resultNote=computed(()=>{
+  const map=result.value
+  if(map?.message)return map.message
+  if(map?.phase==='saved')return map.planReason
+  if(map?.phase==='ready')return '栅格预览待保存'
+  if(map?.phase==='running'||map?.phase==='stopping')return map.stage==='verify'?'正在校验同次录包':'正在从同次录包生成导航栅格'
+  if(ui.task.grid?.pending)return '等待本机建图服务核对原包'
+  return ui.task.grid?.message||(cloud.value?'仅同步三维点云，生成栅格需同次原始录包':'正在读取采集结果…')
+})
+watch(()=>ui.task.phase==='synced'?[ui.task.id,ui.task.job,ui.task.grid?.id,ui.task.grid?.pending].join('/'):null,
+  (key,_,cleanup)=>{
+    result.value=cloud.value=null
+    if(!key||!ui.task.id||ui.task.grid?.pending)return
+    const {job,id,grid}=ui.task
+    let stopped=false,timer
+    cleanup(()=>{stopped=true;clearTimeout(timer)})
+    const matches=item=>item.remote===job&&item.pcd===id&&(!grid?.id||grid.id===item.id)
+    async function update(){
+      try{
+        const current=grid?.id?await sensorRequest('./maps/status'):null
+        if(stopped)return
+        if(current&&matches(current)&&['running','stopping','ready'].includes(current.phase)){
+          result.value=current
+          timer=setTimeout(update,1400)
+          return
+        }
+        const maps=await sensorRequest('./maps/list')
+        if(stopped)return
+        cloud.value=maps.find(m=>m.id===id)
+        result.value=maps.find(matches)||(current&&matches(current)?current:null)
+        if(!cloud.value&&!result.value)result.value={message:'本机没有这次采集的点云'}
+      }catch{
+        if(!stopped){
+          result.value={message:'暂时无法读取本机建图结果'}
+          timer=setTimeout(update,4500)
+        }
+      }
+    }
+    update()
+  })
+watch(()=>ui.task.preview?(ui.task.job??''):null,(job,_,cleanup)=>{
+  if(job===null)return
+  const worker=new Worker(new URL('../../perception/cloud/preview.worker.js',import.meta.url),{type:'module'})
+  stale.value=false
+  let staleTimer,pending=false,queued,track
+  // Snapshots are independent. Keep only the newest one waiting for the
+  // worker so a slow machine cannot fall further and further behind.
+  function submit(encoded){
+    if(!encoded)return
+    if(pending){queued=encoded;return}
+    track=ui.task.track
+    pending=true
+    worker.postMessage(encoded)
+  }
+  worker.onmessage=({data})=>{
+    const matchedTrack=track
+    pending=false
+    if(queued){submit(queued);queued=null}
+    if(!data){stale.value=true;return}
+    frame.value={...data,track:matchedTrack}
+    pointCount.value=data.xyz.length/3
+    cellSize.value=Math.round(data.step*100)
+    stale.value=false
+    clearTimeout(staleTimer)
+    staleTimer=setTimeout(()=>stale.value=true,6500)
+  }
+  worker.onerror=()=>{pending=false;queued=null;stale.value=true}
+  const stop=watch([()=>ui.task.preview,()=>JSON.stringify(ui.task.track)],([encoded])=>submit(encoded),{immediate:true})
+  cleanup(()=>{
+    stop();worker.terminate();clearTimeout(staleTimer)
+    frame.value=null;pointCount.value=0;cellSize.value=0
+  })
+},{immediate:true,flush:'post'})
+</script>
+
+<template>
+<section v-if="real" id="taskDesk">
+  <CaptureStage v-slot="{visible,toolbar}">
+    <CumulativeCloud :key="preview?'live':saved?task.id:task.job" capture :paused="!visible" :toolbar="toolbar"
+      :frame="display" :track="display?.track" :status="cloudStatus"/>
+    <div v-if="!preview&&!saved&&cellSize" class="cloudHeights">低处<i :style="{background:'linear-gradient(to right,'+voxelColors.join(',')+')'}"></i>高处</div>
+    <div v-if="!display" class="cloudIdle" aria-hidden="true"><SvgIcon name="scan" :size="32"/></div>
+  </CaptureStage>
+  <aside>
+    <div class="captureBody">
+    <div class="captureTask" :data-phase="task.phase">
+      <div class="ws-heading"><h2>{{ completedJob?(target?'建图完成':'采集结果'):'采集设置' }}</h2><strong id="taskPhase" role="status" v-text="phaseLabel"></strong></div>
+      <div v-if="synced&&available" class="ws-switch cloudMode" role="group" aria-label="点云来源">
+        <button :aria-pressed="!wantsResult" @click="wantsResult=false">实时预览</button>
+        <button :aria-pressed="wantsResult" @click="wantsResult=true">建图结果</button>
+      </div>
+      <CaptureSource v-model:duration="duration" v-model:build="build" :limit="task.limit" :live-mapping="task.liveMapping"
+        :locked="active||busy||saving||copying||!task.captureOptions"/>
+      <div v-if="completedJob" class="rawResult">
+        <span>原始录包 · 机载保留{{ task.rawBytes?' · '+size(task.rawBytes):'' }}</span>
+        <a v-if="recording" :href="'./?replay=latest#view/'+recording">查看本机录包</a>
+        <a v-else-if="standalone" href="http://127.0.0.1:8765/sensors/">在工作台同步</a>
+        <button v-else class="ws-action" :disabled="copying||!device.connected" @click="syncRaw">
+          {{ copying?'正在同步并校验…':'同步到本机' }}
+        </button>
+      </div>
+      <p v-if="copyError" role="alert" class="saveError">{{ copyError }}</p>
+      <p v-if="note" id="taskNote" :class="{warning:ui.error||task.error||task.warning}" role="status" v-text="note"></p>
+        <p v-if="task.cameraClock" class="captureNote" title="相机时间加上该偏移量，得到雷达 IMU 时间">
+          相机时间标定 · {{ task.cameraClock.initialized ? (task.cameraClock.offset_ns/1e6).toFixed(2)+' ms' : '等待运动初始化' }}
+        </p>
+        <p v-if="task.cleanup||synced&&task.algorithm" class="captureNote">{{[synced?task.algorithm:null,task.cleanup].filter(Boolean).join(' → ')}}</p>
+      <progress id="taskProgress" aria-label="机载点云同步进度" :hidden="task.phase!=='syncing'" :value="task.size&&task.received?task.received/task.size:0" max="1"></progress>
+      <template v-if="synced">
+        <MapSave v-if="target" v-model="mapName" :saved="named" :busy="saving"
+          :align-id="real&&target.phase==='ready'&&target.hasGrid!==false?target.id:undefined" @save="saveMap"/>
+        <p v-if="saveError" class="saveError" role="alert">{{ saveError }}</p>
+        <p v-if="resultNote" class="captureNote" role="status">{{ resultNote }}</p>
+        <details class="captureDetail"><summary>采集详情</summary>
+          <dl class="captureResults">
+            <dt>三维点云</dt><dd><a id="taskMap" :href="'./?replay=latest#map/'+task.id">查看 PCD</a></dd>
+            <dt>二维栅格</dt>
+            <dd>
+              <a v-if="result?.phase==='saved'" :href="'./?replay=latest#map/'+result.id">查看栅格</a>
+              <span v-else-if="result?.id">{{ result.message || '尚未保存' }}</span>
+              <template v-else>{{ task.grid?.pending?'待核对':'未生成' }}</template>
+            </dd>
+          </dl>
+        </details>
+      </template>
+    </div>
+    <CaptureMotion v-if="!standalone" :locked="active||busy||saving||copying" @changed="send('status')"/>
+    </div>
+    <div class="taskActions" :data-phase="task.phase">
+        <button id="taskStart" :hidden="active||task.phase==='retry'||task.phase==='ready'" :disabled="!canStart" @click="send('start')">{{ liveMapping?'开始建图':'开始采集' }}</button>
+        <button id="taskStop" :hidden="task.phase!=='recording'" :disabled="busy" @click="send('stop')">{{ liveMapping&&!mappingFailed?'结束建图':'结束采集' }}</button>
+        <button id="taskSync" :hidden="task.phase!=='retry'" :disabled="busy" @click="send('sync')">重试点云回传</button>
+        <a v-if="standalone&&task.phase==='offline'" href="http://127.0.0.1:8765/sensors/">打开工作台</a>
+    </div>
+  </aside>
+  <div class="captureQuality" aria-label="采集时长与质量">
+    <span>时长 <b id="taskTime">{{ task.seconds==null?'—':Math.floor(task.seconds)+' / '+(task.duration||task.limit||120)+' s' }}</b></span>
+    <span>点云帧数 <b id="taskFrames">{{ task.frames??'—' }}</b></span>
+    <span>点云 <b>{{ rate('frames') }}</b></span>
+    <span>IMU <b>{{ rate('imu') }}</b></span>
+    <span v-if="task.points">地图点数 <b id="taskFree">{{ task.points.toLocaleString() }}</b></span>
+    <span v-if="task.received!=null&&task.phase!=='synced'">已传输 <b>{{ size(task.received) }}</b></span>
+    <span>数据量 <b id="taskSize">{{ size(task.size) }}</b></span>
+  </div>
+</section>
+</template>
+
+<style scoped>
+.cloudMode{margin-top:10px}
+.cloudIdle{color:#667a94}
+.captureTask #taskPhase{font-size:13px;color:var(--muted)}
+.captureTask:is([data-phase=recording],[data-phase=synced]) #taskPhase{color:var(--positive)}
+#taskDesk .captureTask #taskNote.warning,.captureTask:is([data-phase=failed],[data-phase=retry]) #taskPhase{color:var(--warning,#a33f12)}
+#taskDesk #taskProgress{accent-color:var(--brand)}
+.rawResult{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;font-size:13px;margin:10px 0;color:var(--muted)}
+.rawResult a{color:var(--accent,var(--brand))}
+#taskDesk>aside{display:flex;flex-direction:column;background:var(--panel,#fff)}
+.captureBody{min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;flex:1}
+.taskActions{margin:0 16px;padding:14px 0 16px;gap:8px 16px;flex:none;border-top:1px solid var(--edge)}
+.taskActions:not(:has(button:not([hidden]),a)){display:none}
+@media(max-width:700px){.captureBody{flex:auto}}
+.taskActions :is(#taskStart,#taskStop,#taskSync){min-height:36px}
+.captureQuality{font-size:13px}
+.captureDetail summary{color:var(--muted);cursor:pointer;line-height:22px}
+.taskActions[data-phase=synced] #taskStart{flex:1;color:var(--ink);background:var(--field,#fff);border:1px solid var(--edge)}
+.taskActions[data-phase=synced] #taskStart:enabled:hover{background:var(--tint);border-color:var(--brand)}
+.taskActions[data-phase=synced] #taskStart:disabled{color:var(--muted);opacity:1;cursor:default}
+#taskDesk p.captureNote{font-size:12px}
+#taskDesk p.saveError{color:var(--warning,#a33f12)}
+.captureQuality span{white-space:nowrap}
+.captureQuality b{display:inline-block;min-width:4ch}
+.captureResults{display:grid;grid-template-columns:1fr auto;gap:6px;margin:12px 0 4px;padding-top:12px;border-top:1px solid var(--edge)}
+.captureResults dd{margin:0;text-align:right}
+.captureResults a,.taskActions a{color:var(--accent,var(--brand))}
+.cloudHeights{position:absolute;bottom:14px;display:flex;align-items:center;gap:10px;
+  padding:6px 12px;background:#0c111ad9;color:#c8d4e5;border-radius:7px;font-size:12px;font-variant-numeric:tabular-nums}
+.cloudHeights{left:16px;pointer-events:none}
+.cloudHeights i{width:clamp(60px,8vw,128px);height:6px;border-radius:3px}
+@media(max-width:980px){.cloudHeights{display:none}}
+</style>

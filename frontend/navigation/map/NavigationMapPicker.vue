@@ -1,0 +1,95 @@
+<script setup>
+import LoadingHint from '../../shared/components/LoadingHint.vue'
+import {computed,ref} from 'vue'
+import {SvgIcon} from '../../app/workspace.js'
+import MapAlignment from '../../mapping/workspace/MapAlignment.vue'
+import ResourcePreview from '../../data/library/ResourcePreview.vue'
+
+const props=defineProps({maps:Array,pending:Boolean,error:String,collect:String})
+defineEmits(['select','retry','saved'])
+const aligning=ref(null),query=ref('')
+const shown=computed(()=>{
+  const term=query.value.trim().toLowerCase()
+  return term?props.maps.filter(m=>[m.name,m.id,m.created?.slice(0,10)].some(v=>v?.toLowerCase().includes(term))):props.maps
+})
+const resolutions=ref({})
+function metadata(map){
+  const date=map.created?.slice(0,10)
+  const resolution=map.resolution??resolutions.value[map.id]
+  const scale=resolution&&Number((resolution*100).toFixed(2))+' cm/格'
+  return [date,scale].filter(Boolean).join(' · ')
+}
+function canAlign(m){
+  return m.mode!=='survey'&&m.hasGrid!==false&&/^[a-f0-9]{32}$/.test(m.id)
+}
+</script>
+
+<template>
+  <div class="picker">
+    <div class="heading">
+      <h2>选择地图</h2>
+      <span v-if="!pending" class="count">{{shown.length}}</span>
+      <label v-if="pending||maps.length" class="search">
+        <SvgIcon name="find"/>
+        <input type="search" aria-label="搜索地图" placeholder="搜索地图" v-model="query" @keydown.esc="query=''">
+      </label>
+      <a :href="collect" class="ws-action"><SvgIcon name="scan"/>采集建图</a>
+    </div>
+    <div class="catalog">
+      <LoadingHint v-if="pending"><p role="status">正在读取地图…</p></LoadingHint>
+      <p v-else-if="error" role="alert">{{error}} <button v-if="!maps.length" class="ws-action" @click="$emit('retry')">重试</button></p>
+      <p v-else-if="!maps.length">暂无导航地图</p>
+      <p v-else-if="!shown.length" role="status">未找到地图 <button class="ws-action" @click="query=''">清除搜索</button></p>
+      <div class="cards">
+        <div v-for="m in shown" :key="m.id" class="card">
+          <button type="button" class="openMap" :title="m.name||m.id" @click="$emit('select',m.id)">
+            <ResourcePreview aria-hidden="true" class="thumb" base="/sensors/" :dimension="2" thumbnail
+              :item="{...m,type:'map'}" @grid="resolutions[m.id]=$event.resolution"/>
+            <span class="name">{{m.name||m.id}}</span>
+            <small>{{metadata(m)}}</small>
+          </button>
+          <button v-if="canAlign(m)" type="button" class="align" title="地图转正"
+                  :aria-label="'转正 '+(m.name||m.id)" @click="aligning=m">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 10a8 8 0 0 1 15-3l1 2m0-5v5h-5M3 21h18"/>
+              <rect x="7" y="10" width="10" height="7" rx="1" transform="rotate(-14 12 13.5)"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </div>
+    <MapAlignment v-if="aligning" :id="aligning.id" :copy-name="aligning.name||aligning.id" @close="aligning=null" @saved="aligning=null;$emit('saved',$event)"/>
+  </div>
+</template>
+
+<style scoped>
+.picker{display:flex;flex-direction:column;min-width:0;min-height:0;container-type:inline-size;background:var(--surface);color:var(--ink);--inset:clamp(16px,2vw,32px)}
+.heading{display:flex;align-items:center;flex-wrap:wrap;gap:10px;flex:none;padding:14px var(--inset);background:var(--panel);border-bottom:1px solid var(--edge)}
+h2{font-size:16px;line-height:1.5;font-weight:650;margin:0}
+.count{color:var(--muted);font-size:13px}
+.search{display:flex;align-items:center;margin-left:auto;color:var(--muted);padding:0 10px;gap:7px;height:33px;width:clamp(150px,24cqw,280px);background:var(--field);border-radius:8px}
+.search:focus-within{outline:2px solid var(--accent)}
+.search input[type=search]{min-width:0;flex:1;border:0;background:transparent;font:inherit;font-size:13px;padding:0;outline:none;color:var(--ink)}
+.heading a{height:33px;color:var(--accent)}
+.heading:not(:has(.search)) a{margin-left:auto}
+.catalog{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:var(--inset)}
+p{display:flex;justify-content:center;align-items:center;gap:12px;margin:15vh 0;color:var(--muted)}
+.cards{display:grid;gap:clamp(12px,1.5cqw,22px);grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr))}
+.card{position:relative;min-width:0;border-radius:13px;background:var(--panel);border:1px solid var(--edge);overflow:hidden}
+.card:has(.openMap:is(:hover,:focus-visible)){border-color:var(--accent);box-shadow:0 3px 14px #16438712}
+.card button{border:0;margin:0;background:none;box-shadow:none;cursor:pointer;color:inherit;padding:0}
+.card .openMap{display:flex;align-items:stretch;flex-direction:column;gap:0;width:100%;height:100%;text-align:left;white-space:normal;outline-offset:-3px}
+.thumb{height:clamp(168px,24vh,216px);display:grid;place-items:center;min-height:0;grid-template:minmax(0,1fr)/minmax(0,1fr);overflow:hidden;pointer-events:none;
+  background-color:color-mix(in srgb,var(--surface) 76%,#90b4dc 24%);background-image:linear-gradient(#668bb213 1px,transparent 1px),linear-gradient(90deg,#668bb213 1px,transparent 1px);background-size:20px 20px;background-position:center}
+.thumb :deep(canvas){display:block;width:100%;height:100%}
+.thumb :deep(canvas[hidden]){display:none}
+.name{margin:13px 14px 5px;font:600 14px/1.45 var(--ui-font);overflow-wrap:anywhere}
+small{margin:auto 48px 13px 14px;font:400 12px/18px var(--ui-font);color:var(--muted)}
+.card .align{position:absolute;right:9px;bottom:7px;display:grid;place-items:center;width:30px;height:30px;border-radius:8px;color:var(--muted)}
+.card .align:hover,.card .align:focus-visible{background:var(--tint);color:var(--accent)}
+.align svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+@container (max-width:470px){
+  .search{order:3;width:100%}
+  .heading a{margin-left:auto}
+}
+</style>

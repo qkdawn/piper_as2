@@ -7,5 +7,4 @@ setup(
         ("share/as2_localization", ["package.xml"]),
     ],
     install_requires=["setuptools", "numpy"],
-    entry_points={"console_scripts": ["offline_experiment = as2_localization.experiment:main"]},
 )

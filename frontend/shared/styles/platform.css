@@ -1,0 +1,97 @@
+/* Shared frame. Page-specific layout belongs to the mounted page. */
+body.platform{
+  --rail:clamp(192px,18vw,256px);--rail-bg:#162e52;--rail-ink:#ccdaee;--rail-selected:#2463d6;
+  --control-radius:8px;--panel:#fff;--field:#f5f7fa;--accent:#205bc7;
+  --edge:#dfe5ef;--surface:#f5f7fb;--ink:#18263b;--muted:#53657e;--brand:#205ed1;--tint:#eaf2ff;
+  --pad:clamp(14px,1.55vw,24px);--side:clamp(285px,24vw,360px);
+  display:grid;grid-template-columns:var(--rail) minmax(0,1fr);align-items:start;margin:0;
+  background:var(--surface);color:var(--ink);min-height:100vh;
+  font:14px/1.5 var(--ui-font);font-variant-numeric:tabular-nums;
+}
+.platform *{box-sizing:border-box}
+.platform :is(a,button,input,select,summary,textarea):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.platform a{text-decoration:none}
+.rail{overflow:auto;--edge:#ffffff20;--ink:#fff;--accent:#94c5ff}
+.rail a{color:inherit;display:flex;align-items:center;gap:12px;white-space:nowrap}
+.rail svg{height:20px;width:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round;flex:none}
+.rail .platform-logo{font-weight:650;letter-spacing:-.45px;color:var(--ink)}
+.platform-logo svg{width:28px;height:28px;stroke-width:3;color:var(--accent)}
+.rail :is(nav a,.preferences,.platform-logo):not([aria-current]):hover{color:var(--ink);background:color-mix(in srgb,var(--ink) 8%,transparent)}
+.rail :is(nav a,.preferences)[aria-current]{color:#fff;background:var(--rail-selected);font-weight:600}
+.rail nav a[aria-current] svg{stroke-width:2}
+.rail .platform-logo[aria-current]{color:var(--accent)}
+.rail a[aria-disabled=true]{opacity:.55;cursor:default}
+@media(prefers-reduced-motion:no-preference){
+  .rail a,.platform :is(.ws-action,.ws-tool,.ws-switch button,.deckEntry button){
+    transition:background-color .14s,color .14s,border-color .14s
+  }
+}
+.workspace{min-width:0;width:100%}
+.platform .main{display:block;width:100%;margin:0;padding:0}
+.platform :is(.control-card,section){border-radius:10px;border:1px solid var(--edge);background:var(--panel,#fff)}
+#live-camera{display:grid;grid-template-columns:minmax(0,1fr);align-content:center}
+/* Size live video from the canvas itself. Only the empty preview needs a preset ratio. */
+#live-camera .camera-preview{aspect-ratio:auto;max-height:none;margin-top:10px;background:transparent}
+#live-camera canvas{display:block;width:100%;height:auto}
+#camera-placeholder{display:grid;place-items:center;aspect-ratio:16/9;background:#172337;color:#71859f}
+#live-camera .pill{align-items:center;padding:4px 9px;font-weight:500;margin-left:auto}
+#camera-status[data-state="stale"]{color:#92400e;background:#fff1d9}
+#live-camera:has(#camera-status[data-state="stale"]) .camera-preview{outline:2px solid #d59224;outline-offset:-2px}
+#camera-status[data-state="online"]::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;margin-right:6px}
+.platform .control-card .keyboard-key{font-family:inherit}
+.platform .rpy{font-size:13px;padding:11px 5px}
+.platform .views{justify-content:center}
+.platform #twin #poseTitle{font-size:16px}
+.platform #twin:not(.expanded) .bar{gap:5px;padding:11px 14px;min-height:54px}
+.platform .bar h2{font-weight:600}
+.sensors-page .platform-head .right{margin-left:auto}
+.sensors-page .sub:has(#origin:empty):has(#note:empty){display:none}
+.sensors-page #link:empty,.sensors-page.replay #link{display:none}
+.replayViews{display:flex;align-items:center;gap:3px;border-radius:10px;padding:3px;background:#e1e9f4;margin-left:10px}
+.replayViews button{display:flex;align-items:center;justify-content:center;gap:7px;background:transparent;border:0;color:var(--muted);font-size:13px;font-weight:600;padding:8px 14px;white-space:nowrap}
+.replayViews button:hover{color:var(--brand)}
+.replayViews button[aria-pressed=true]{background:white;color:var(--brand);box-shadow:0 1px 4px #1e487624}
+.replayViews svg{width:17px;height:17px;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round;fill:none}
+.sensors-page #recordingPanel[hidden]{display:none}
+@media(max-width:490px){
+  .replayViews{margin-left:auto}
+  .replayViews button{font-size:12px;padding:7px 9px;gap:5px}
+}
+.timing:not([hidden]){display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;border-top:1px solid #e2eaf3;margin-top:10px;padding-top:10px;font-size:13px}
+.timing select{max-width:100%;margin-left:auto;min-width:0}
+.timing small{width:100%}
+@media(max-width:800px){.timing select{margin-left:0;flex:1;min-width:185px}}
+.sensors-page .sub{min-height:0;padding:9px 2px 12px;color:var(--muted);font-size:12px}
+.sensors-page .kpis,.sensors-page .grid{gap:12px;margin-bottom:12px}
+.sensors-page .grid{grid-template-columns:minmax(0,1.48fr) minmax(325px,1fr)}
+.sensors-page .kpis section{padding:10px 13px}
+.sensors-page .kpis strong{font-size:22px}
+.sensors-page #cloud{min-height:305px}
+.sensors-page .bar{padding:11px 13px}
+.sensors-page .orientation{padding:8px 15px;color:var(--muted);font-size:12px}
+.sensors-page :is(#orientation,#device){font-size:12px}
+.sensors-page #orientation{padding:8px 0 0}
+.sensors-page #twin.expanded #robot{height:auto}
+.sensors-page .kpis section small{overflow-wrap:anywhere}
+@media(min-width:801px) and (max-width:1100px){
+ .sensors-page .grid{grid-template-columns:minmax(0,1fr) 328px}
+ .sensors-page .kpis section{padding:9px}
+ .sensors-page .kpis small{font-size:11px}
+ .sensors-page .bar .right{gap:5px}
+ .platform .keyboard{min-width:595px}
+}
+@media(max-width:900px){
+ .sensors-page .kpis section{padding:8px}
+}
+@media(max-width:735px){
+ .sensors-page .grid{grid-template-columns:1fr}
+ .sensors-page .kpis{gap:4px;grid-template-columns:repeat(5,minmax(0,1fr))}
+ .sensors-page .kpis section{padding:6px 2px;font-size:11px;border-radius:8px;text-align:center}
+ .sensors-page .kpis strong{font-size:clamp(13px,3.4vw,19px)}
+ .sensors-page .kpis small{font-size:10px;display:block;min-height:29px}
+}
+@media(max-width:490px){
+ .sensors-page .platform-head .right{margin-left:0;width:100%}
+ .sensors-page .rpy,.overview .rpy{font-size:11px}
+ .platform #twin:not(.expanded) .bar{padding:10px}
+}

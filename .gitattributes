@@ -1,0 +1,10 @@
+# Frozen navigation manifests hash the exact bytes deployed to Linux.
+onboard/**/*.sh text eol=lf
+onboard/**/*.xml text eol=lf
+onboard/**/*.json text eol=lf
+onboard/**/*.sha256 text eol=lf
+onboard/navigation/config/navigation.yaml text eol=lf
+onboard/mapping/fastlio/fastlio.yaml text eol=lf
+ros2_ws/src/as2_localization/as2_localization/scan_projection.py text eol=lf
+ros2_ws/bench/run-offline.sh text eol=lf
+ros2_ws/build/build-memory.sh text eol=lf

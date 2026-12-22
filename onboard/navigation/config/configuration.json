@@ -1,0 +1,32 @@
+{
+  "nav2_version": "1.5.2",
+  "source": "current validated project configuration generator",
+  "navigation_sha256": "d6f98c291bf0f7c8c81399c594383e868db6803a024fa40fdd8ebfeddb69dd1f",
+  "lattice_sha256": "ad16937f9c0bb5a472f748fcfcc7061f6d82ded2bcb768a489f4712316f8be61",
+  "sources": {
+    "tracking.py": "1d96e009b5be47eaf263c39cadd8e5bfaea21461ff3275ef2c58b865c3158e7b",
+    "runtime.py": "89b5a7466e13a7f88e80cd4e2c39d9a677f087422dcdafba7530c36740825417",
+    "lio_registration.py": "d84e76093837b98be8d5ba50675b2655f5b54490345bb6d0cfb7621f111fed59",
+    "recorded_obstacles.py": "175b50b64c9bd1d6de5f5405877939726b6af55cc4f025f7ed002ce609da30e2",
+    "sim_terrain.py": "d6aa05f92b9c0cc7ad1552a16ea936d605681cec163cd31ba7d7dd7ae07493f2",
+    "unitree_geometry.py": "5b14f741dd2c845d63b5c9ebb7acbd581b1a802234f3ed2f0cfe54597691783b",
+    "as2.py": "878a5bcc05a272f018aee4cf91e778ded451731bb4d7611f3d259fef50ec04c3"
+  },
+  "adapters": [
+    "sensor source topics",
+    "sensor header timebase",
+    "real measured frames",
+    "native deployment paths",
+    "use_sim_time false",
+    "map_server map path",
+    "MPPI footprint collision checks, velocity smoother publishes cmd_vel directly, manual CBF runs separately",
+    "AS2 measured walking footprint in base_footprint: front 485, rear 476, symmetric half-width 306 mm (capture-7cbe9jYH and capture-jE5pAnwa)",
+    "CMU hits and ground: explicit 2.0 m source ceiling in both costmap frames",
+    "Global and local inflation radius 0.60 m, measured AS2 footprint unchanged"
+  ],
+  "fastlio_sha256": "9756d1cfe85a1c2f2bb1b3d5b468fa2784d063414284411bd53c4d2e2aa7a060",
+  "fastlio_source_sha256": "8c6aa099194fefb722e5e98be0ef0f921fcc6f510f8aa48744a41decd7d9820e",
+  "scan_projection_sha256": "7a1ad109b2d61036b7f67d7001a46425b6ce431a1585286def7b65aaf1b937bb",
+  "frame_calibration": "AS2_NAV_BASE_FROM_BODY must contain actual mount calibration; no simulated fallback",
+  "baseline": "tracking.configure plus runtime.configure_navigation(network=None), Unitree CMU profile; FAST-LIO configure_lio parameter overrides"
+}

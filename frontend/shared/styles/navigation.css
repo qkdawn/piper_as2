@@ -1,0 +1,380 @@
+:root{--ink:#1d2939;--muted:#526276;--edge:#dce3ec;--brand:#225bc5;--pad:18px;--side:330px;font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;color:var(--ink);background:#fff;font-variant-numeric:tabular-nums}
+*{box-sizing:border-box}
+body,h1,p{margin:0}
+button,input,select{font:inherit;color:inherit;min-width:0;background:#fff;border-radius:7px;border:1px solid #d4dfec;padding:6px 10px}
+button,select{cursor:pointer}
+button{display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;font-size:13px;font-weight:500}
+button:hover:enabled{color:var(--brand);background:#edf4ff;border-color:#abc6fa}
+button:disabled{opacity:.52;cursor:default}
+:focus-visible{outline:2px solid #4386f5;outline-offset:2px}
+button svg:where(:not([width])){width:17px;height:17px;stroke:currentColor;fill:none;stroke-linejoin:round;stroke-linecap:round;stroke-width:1.7}
+[hidden]{display:none!important}
+input[type=checkbox],input[type=range]{accent-color:var(--brand)}
+small,.meta,.caption,footer,.legend,.scrub{font-size:12px;color:var(--muted)}
+.spacer{flex:1}
+.simActions,.viewOptions,.recordTools,.bar,.legend,.caption,.fields,.meta,.action,.extras,footer,.scrub,.simStrip,.takeoverTask{display:flex;align-items:center;gap:8px}
+.simActions{gap:8px}
+#operateSession:has(button:not([hidden])){padding-right:12px;border-right:1px solid var(--edge);margin-right:4px}
+#operateSession:not(:has(button:not([hidden]))){display:none}
+:is(#operateSession,#taskSession) #power{border-color:var(--edge);color:var(--ink);background:white}
+:is(#operateSession,#taskSession) #power:hover:enabled{color:var(--danger,#b32630);background:#fff4f2}
+.simActions button,.simModes :is(button,select){height:32px;font-size:13px}
+#simPermission{font-size:13px;color:var(--muted);white-space:nowrap;display:inline-flex;align-items:center;gap:6px;margin-right:4px}
+#simPermission:before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+#simPermission[data-granted=true]{color:#08715b}
+:is(.simActions,#surveyAccess) :is(#simEnable,#takeover):enabled{color:white;background:var(--brand);border-color:transparent}
+:is(.simActions,#surveyAccess) #simEnable[aria-pressed=true]{background:#183957}
+:is(.simActions,#surveyAccess) :is(#simEnable,#takeover):enabled:hover{filter:brightness(.95)}
+#simStop{color:#ae2f31;background:#fff5f5;border-color:#f5cece}
+#simStop:enabled:hover{background:#ffe7e7}
+#simStop i{width:8px;height:8px;background:currentColor;border-radius:2px}
+#power{color:#b23135;border-color:#efcdcf;background:#fffafa}
+#power:enabled:hover{background:#fee9ea}
+#capture:before{content:"";width:8px;height:8px;border-radius:50%;background:#df4047}
+#capture:disabled:before{background:currentColor}
+#capture.on{color:#b7252d;border-color:#ffcbcb;background:#fff5f5}
+#capture.on:before{border-radius:1px}
+.recordTools{margin-left:auto}
+.viewOptions:has(#power[hidden]){display:none}
+#lens{width:106px}
+.simDesk{--side:clamp(308px,24vw,366px);position:relative;display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:calc(100dvh - var(--bench-top,58px));min-height:560px;background:white;container:lab / inline-size}
+.board{grid-row:2}
+.board:not(.navigationBoard){display:grid;grid-template-columns:minmax(0,1fr) var(--side);min-height:0}
+.stage,.twin,.board>aside{min-width:0;display:flex;flex-direction:column}
+.stage{position:relative;overflow:hidden}
+#view,#world{position:relative;overflow:hidden;isolation:isolate;flex:1}
+#view,#world #map{background:#101f34}
+#world,#three{background:#dce7f2}
+canvas{display:block;width:100%;height:100%;touch-action:none;position:absolute;inset:0}
+#map{cursor:crosshair}
+#map[data-tool=pan],#three{cursor:grab}
+#three:active,#map[data-tool=pan]:active{cursor:grabbing}
+#modelHint,#empty,#mapHint{position:absolute;inset:42% 10% auto;text-align:center;pointer-events:none;color:#66809b}
+#empty,#mapHint{color:#ccdfed}
+#simSceneChoice{display:contents}
+.sceneNotice,#terrainReadout{position:absolute;z-index:1;font-size:12px;color:#334e6a;background:#fffffff0;padding:6px 10px;border-radius:7px;box-shadow:0 2px 7px #233c5814}
+.sceneNotice{left:50%;top:50%;transform:translate(-50%,-50%);width:max-content;max-width:90%}
+.sceneNotice button{margin-left:6px;padding:2px 7px;color:var(--brand)}
+#terrainReadout{left:16px;bottom:16px;pointer-events:none}
+#view:has(#map) #terrainReadout{color:#cfdef3;background:#0f223bcc}
+.stageBadge{position:absolute;right:16px;top:14px;display:flex;align-items:center;gap:10px;pointer-events:none;padding:6px 10px;border-radius:7px;}
+.stageBadge b{font-weight:600}
+.stageBadge small{padding-left:10px;border-left:1px solid #ffffff44;color:inherit}
+#source{font-size:12px;color:inherit}
+#source:before{content:"";display:inline-block;border-radius:50%;width:7px;height:7px;margin-right:6px;background:#8b9db4}
+#source[data-live=true]:before{background:#0caf84}
+.stage>.legend,.scrub{min-height:38px;padding:7px var(--pad);border-top:1px solid var(--edge);flex-wrap:wrap}
+.legend{gap:16px}
+#cursor{margin-left:auto;min-width:140px;text-align:right;white-space:nowrap}
+#navLegend{flex:1}
+#navLegend:empty{display:none}
+.legend span:not(.spacer){display:inline-flex;align-items:center;gap:6px}
+.legend span:not(.spacer):before{content:"";width:14px;height:3px;background:var(--key);border-radius:4px}
+.legend :is(.laser,.robot):before{width:8px!important;height:8px!important}
+.robot{--key:#347dff}.laser{--key:#10b19d}.path{--key:#528ff9}.arc{--key:#ef8c20}.trail{--key:#16adcd}
+.scrub{gap:9px;flex-wrap:nowrap}
+.scrub input{flex:1;min-width:50px;padding:0}
+.scrub :is(button,select){padding:5px 8px;font-size:12px}
+.scrub select{color:var(--brand)}
+.board>aside{overflow:auto;border-left:1px solid var(--edge);scrollbar-width:thin;overscroll-behavior:contain}
+@media(min-width:821px){
+  .simDesk .board>aside:not(.navigationPanel)>.task>.bar{
+    position:sticky;top:0;z-index:3;background:var(--panel,#fff);border-bottom:1px solid var(--edge)
+  }
+  .simDesk .task>.bar b{font-size:16px;font-weight:600}
+  .simDesk .board>aside:not(.navigationPanel)>.task{flex:1 0 auto;min-width:0}
+}
+.twin{flex:1 0 208px}
+#world{margin:0 16px;border-radius:8px}
+.bar,.caption,.meta,footer{justify-content:space-between}
+.bar{padding:0 16px;min-height:46px}
+.bar b{font-size:16px;font-weight:600}
+#twinMode{margin-left:auto}
+#swapView,#closeFeedback{padding:5px;border:0;color:var(--muted)}
+.caption{padding:9px 16px 12px}
+.task{border-top:1px solid var(--edge);padding-bottom:10px}
+#phase{padding:3px 9px;font-size:12px;font-weight:500;border-radius:5px;background:#eaf1ff;color:#185aca}
+#phase[data-phase=offline]{color:#657690;background:#eef3f8}
+#phase:is([data-phase=running],[data-phase=manual],[data-phase=arrived],[data-phase=ready]){background:#e2f7f0;color:#08715b}
+#phase:is([data-phase=blocked],[data-phase=error]){background:#fff0df;color:#aa450f}
+.form{padding:0 16px}
+.stickTools{display:flex;align-items:center;gap:4px;margin-right:auto}
+.stickTools button{padding:5px;border:0;color:var(--muted)}
+.stickTools button[aria-pressed=true]{background:#eaf1ff;color:var(--brand)}
+#simSticks{position:absolute;inset:auto 8% 56px;display:flex;justify-content:space-between;pointer-events:none}
+#simSticks [data-stick]{display:grid;place-items:center;position:relative;border:2px solid #ffffffab;background:#10254273;border-radius:50%;width:108px;height:108px;touch-action:none;pointer-events:auto;user-select:none}
+#simSticks span{display:block;width:44px;height:44px;background:#fffe;border-radius:50%;box-shadow:0 2px 8px #0c1e3866}
+#simSticks b{position:absolute;top:calc(100% + 5px);font-size:12px;color:white;background:#10254299;border-radius:5px;padding:2px 8px}
+.poseActions{margin-top:10px}
+.takeoverTask{font-size:12px;justify-content:space-between;margin-bottom:10px}
+.takeoverTask,.resumeTask{color:#74450d;background:#fff6e4;border-radius:6px;padding:8px 10px}
+.resumeTask p{font-size:13px;margin:0 0 10px}
+.takeoverTask button{color:var(--brand);border:0;background:transparent;padding:3px 0}
+#device-controls .action button{flex:1;padding:7px 6px}
+.taskModes button[aria-pressed=true]:disabled{opacity:1}
+#navForm:has(.patrolEditor) .meta{margin:4px 0 0}
+.patrolEditor:has(.patrolEmpty)+.meta{display:none}
+.fields label{font-size:13px;display:grid;gap:5px;color:var(--muted);width:78px}
+.fields label:first-child{flex:1}
+.fields :is(input,select){width:100%;font-size:13px;height:32px;color:var(--ink);padding:0 8px;min-width:0}
+.meta{margin:8px 0 0}
+.action button{padding:7px 10px}
+.navigationPanel .action button{flex:1;height:36px}
+.navigationPanel .action #cancel{flex:none}
+.primary{flex:1;background:var(--brand);border-color:var(--brand);color:#fff;font-weight:600}
+button.primary:hover:enabled{color:white;background:#174aba}
+.primary[data-pause=true]{background:#b55619;border-color:#b55619}
+#message{margin-top:9px;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+#message[data-error=true]{color:#ba4522}
+.extras{gap:4px;justify-content:space-between;margin-top:8px;padding-top:8px;border-top:1px solid var(--edge);flex-wrap:wrap}
+.extras :is(button,a){border:0;background:transparent;color:var(--muted);padding:4px 3px;font-size:12px;height:28px}
+.extras a{display:inline-flex;align-items:center;gap:4px}
+.extras a:hover{color:var(--brand)}
+#experiment svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.6}
+.extras #clear{color:#b04c13;flex-basis:100%}
+.simStrip{grid-row:3;padding:0 var(--pad);min-height:44px;border-top:1px solid var(--edge)}
+#showFeedback{margin-left:auto;border:none;padding:6px;color:var(--muted)}
+#metrics{border:0;flex:1;display:grid;grid-template-columns:repeat(6,1fr);padding:10px 0}
+#metrics div{display:flex;gap:8px;align-items:baseline;justify-content:center;white-space:nowrap}
+#metrics div+div{border-left:1px solid var(--edge)}
+#metrics strong{font-weight:600;font-size:15px}
+#metrics:not([hidden])+#resolution{display:none}
+.feedback{position:absolute;bottom:52px;right:var(--pad);z-index:4;max-height:55%;overflow:auto;width:min(460px,100% - var(--side) - 2 * var(--pad));border:1px solid var(--edge);border-radius:10px;background:white;padding:0 16px 14px;box-shadow:0 10px 35px #13284426}
+.feedback .bar{padding:0}
+#angles{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:13px 0;font-size:13px;border-top:1px solid var(--edge)}
+#angles span{color:var(--muted)}
+#angles strong{margin-right:10px;color:var(--ink)}
+#angles:empty:before{content:'暂无关节数据';color:var(--muted)}
+.feedback footer{margin-top:10px;padding-top:10px;border-top:1px solid var(--edge);flex-wrap:wrap}
+
+/* The capture inspector owns the right column. Both canvases stay mounted
+   when moving the secondary view in or out of the scene. */
+.simDesk[data-task=capture]{--side:clamp(326px,26vw,390px)}
+#surveyTools{display:contents}
+#surveyInset .twin{position:absolute;z-index:1}
+#surveyInset .twin,.stageBadge{
+  color:white;background:#13253ceb;border:1px solid #ffffff30;box-shadow:0 2px 6px #08162638;border-radius:10px
+}
+#surveyTools #lens{width:92px}
+#surveyTools:not([hidden])~#empty{background:#152b45c9;color:white;border-radius:8px;width:fit-content;margin:auto;padding:8px 12px}
+#surveyInset,#surveyAccess{display:contents}
+#surveyInset .twin{bottom:15px;right:16px;width:clamp(204px,24%,278px);height:clamp(160px,29%,232px);overflow:hidden}
+#surveyInset .bar{padding:0 7px 0 11px;min-height:32px}
+#surveyInset .bar b{font-size:12px}
+#surveyInset #world{margin:0 4px;border-radius:6px;background:#101f34}
+#surveyInset .caption{padding:5px 10px;font-size:12px}
+#surveyInset :is(#swapView,.caption,#twinMode){color:#cfdded}
+#surveyInset #swapView{background:transparent}
+#surveyInset #swapView:hover{background:#ffffff22;color:white}
+.surveySettings{padding-bottom:14px}
+.surveySettings .bar:has(button.primary){margin:12px 16px;padding:3px;gap:2px;border-radius:10px;background:var(--surface);min-height:0}
+.surveySettings .bar:has(button.primary) button{flex:1;border:0;color:var(--muted);background:transparent}
+.surveySettings .bar:has(button.primary) button.primary{background:var(--panel,#fff);color:var(--accent,var(--brand));font-weight:600;box-shadow:0 1px 4px #15335820}
+.surveySettings :is(a,#recent,.again){display:inline-flex;align-items:center;padding:2px 0;border:0;color:var(--brand);background:transparent;font-size:12px;text-decoration:none}
+.surveySettings :is(a:hover,button:enabled:hover){filter:brightness(.94)}
+.surveySettings :is(button,select){height:32px;font-size:13px;line-height:1.35;padding:5px 9px}
+.surveySettings select{flex:1}
+.surveySettings fieldset{border:0;padding:0;margin:0;min-width:0}
+.surveySettings .form>small{display:block;margin:6px 0 0}
+.surveyLine,.captureLinks{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px}
+.surveyLine{min-height:28px}
+.surveyLine+.surveyLine{margin-top:7px}
+.surveyLine.options{justify-content:start;gap:20px}
+.surveyLine label{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.surveyLine input{margin:0;width:15px;height:15px}
+#surveyFooter{position:sticky;bottom:0;z-index:4;flex:none;margin-top:auto;padding:14px 16px 16px;background:var(--panel,#fff);border-top:1px solid var(--edge)}
+#surveyFooter:not(:has(button)){display:none}
+#surveyFooter #capture{width:100%;height:36px;font-size:13px;font-weight:600}
+#surveyFooter #capture:not(.on)::before{display:none}
+#surveyFooter #capture.primary{background:var(--brand);border-color:var(--brand);color:white}
+.surveySettings #recent{height:23px}
+.surveySettings #recent svg{width:14px;height:14px}
+#surveyAccess button{padding:5px 8px;font-size:12px}
+.navEmpty{display:grid;gap:8px;font-size:13px;color:var(--muted)}
+.navEmpty b{font-size:15px;color:var(--ink)}
+.navEmpty .primary{margin-top:4px;justify-self:start}
+.navEmpty:empty{display:none}
+.returnCapture{width:100%;margin-top:10px}
+#survey{flex:1;display:grid;grid-template-columns:repeat(6,1fr);padding:12px 0;font-size:12px;color:var(--muted)}
+#survey span{display:flex;align-items:baseline;justify-content:center;gap:7px;white-space:nowrap}
+#survey span+span{border-left:1px solid var(--edge)}
+#survey b{color:var(--ink);font-size:14px;font-weight:600}
+#surveyMetrics #metrics{grid-template-columns:repeat(2,1fr);gap:7px}
+#surveyMetrics #metrics div{border:none;justify-content:start}
+@container lab (max-width:1050px){
+  #survey span{flex-direction:column;align-items:center;gap:1px}
+  #survey{padding:6px 0}
+  #surveyTools:not([hidden])~.stageBadge small{display:none}
+  #surveyInset .twin{width:180px;height:144px}
+  #surveyInset .caption{display:none}
+  #surveyInset #world{margin-bottom:4px}
+}
+@container lab (max-width:840px){
+  #surveyTools:not([hidden])~.stageBadge{top:auto;bottom:10px;left:9px;right:auto}
+  #surveyTools:not([hidden])~#terrainReadout{bottom:54px;left:9px}
+  #surveyTools #lens{width:80px}
+  #survey{grid-template-columns:repeat(3,1fr);row-gap:6px}
+  #survey span:nth-child(4){border:0}
+}
+@media(max-height:800px){
+  .surveySettings{padding-bottom:10px}
+  .surveySettings .bar{min-height:39px}
+}
+
+@container lab (max-width:1160px){
+  #metrics div{flex-direction:column;align-items:center;gap:1px}
+  .legend{gap:10px}
+  #cursor{display:none}
+}
+@container lab (max-width:810px){
+  .stageBadge small{display:none}
+  .simModes .simTabs :is(a,button){padding:0 9px}
+  .simModes .simTabs svg{display:none}
+  #angles{grid-template-columns:1fr}
+  .legend{gap:7px;font-size:11px}
+  .legend .spacer{display:none}
+  .scrub{gap:5px}
+  .scrub :is(button,select){padding:5px}
+  #position{font-size:11px}
+}
+@media(max-height:810px) and (min-width:701px){
+  .twin{flex-basis:174px}
+  .bar{min-height:39px}
+  .caption{padding-block:6px}
+  .poseActions{margin-top:7px}
+  .extras{margin-top:7px;padding-top:4px}
+  .task{padding-bottom:6px}
+}
+@media(max-width:930px){
+  .simActions button,#power{font-size:12px;padding:5px 8px}
+  .simActions svg{display:none}
+}
+@media(max-width:700px){
+  .simDesk{display:block;height:auto;min-height:0}
+  .simModes .simTabs{margin:auto}
+  .simModes :is(.viewOptions,.recordTools){justify-content:space-between;flex-wrap:wrap;gap:4px;margin:0;width:100%}
+  .simModes :is(.viewOptions,.recordTools) :is(button,select){font-size:12px;padding:4px 7px}
+  .simModes #lens{width:93px}
+  .simDesk .board{grid-template-columns:minmax(0,1fr)}
+  .board>aside{border:none;overflow:visible}
+  .task,.surveySettings{order:-1}
+  .twin{flex:auto;height:300px;border-top:1px solid var(--edge)}
+  #view{height:clamp(306px,45dvh,500px);flex:none}
+  .simStrip{flex-wrap:wrap;padding-block:5px}
+  #metrics{grid-template-columns:repeat(3,1fr);row-gap:10px;flex-basis:100%}
+  #metrics div:nth-child(4){border:none}
+  .scrub{flex-wrap:wrap}
+  .scrub #seek{order:5;flex-basis:100%}
+  #leave{margin-left:auto}
+  .legend{justify-content:space-between;gap:4px;padding:7px}
+  .legend span:not(.spacer){gap:3px}
+  .simActions{order:4;flex-basis:100%}
+  .simActions button{flex:1}
+  .recordTools svg{display:none}
+  .feedback{bottom:50px;top:auto;width:calc(100% - 2 * var(--pad))}
+}
+/* Standalone Nav2 console shares the experiment markup without the platform shell. */
+.standalone :is(header,.brand,.simModes,.ws-switch,.ws-switch a,.sample-link){display:flex;align-items:center;gap:8px}
+.standalone :is(header,.simModes){padding:9px var(--pad);border-bottom:1px solid var(--edge);flex-wrap:wrap}
+.standalone h1,.standalone .brand{font-size:18px;font-weight:600}
+.standalone .brand svg{width:28px;color:var(--brand)}
+.standalone a{text-decoration:none;color:var(--muted)}
+.standalone .ws-switch{padding:3px;background:#edf2f8;border-radius:8px;gap:2px}
+.standalone .ws-switch :is(a,button){background:transparent;border:0;padding:6px 10px;font-size:13px;color:var(--muted)}
+.standalone .ws-switch [aria-pressed=true]{background:white;color:var(--brand)}
+.standalone a svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.7}
+@media(max-width:540px){
+  .standalone{--pad:9px}
+  .standalone .mode,.standalone .ws-switch svg{display:none}
+  .standalone .ws-switch :is(a,button){font-size:12px;padding-inline:6px}
+}
+.standalone #simActions{display:contents}
+
+/* Match the capture canvas and the grid rehearsal panel. */
+.simDesk[data-task=nav]{--side:clamp(336px,26vw,390px)}
+.simDesk[data-task=nav] .simStrip{gap:20px;justify-content:space-between}
+.simDesk[data-task=nav] #mapTools{z-index:1}
+.navigationPanel.activeTask #taskSession{order:1;padding-top:10px;border-top:1px solid var(--edge)}
+.navigationPanel .navAdvanced{order:2}
+.executionStats{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:12px 0;border-top:1px solid var(--edge)}
+.executionStats strong{display:block;font-size:18px;font-weight:600}
+#navSticks:empty{display:none}
+.navigationPanel #taskSession,.recordTools,.advancedLayers,.taskResult{
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap
+}
+.navigationPanel #taskSession:not(:has(button:not([hidden]))),.navigationPanel #navNotice:not(:has(#message:not([hidden]))){display:none}
+.navigationPanel #taskSession .viewOptions{display:contents}
+.navigationPanel #taskSession button{flex:1;padding:5px 6px;font-size:13px;height:32px}
+.navigationPanel #taskSession button svg{width:13px}
+.navigationPanel #navNotice #message{margin:0;padding:8px 10px;border-radius:7px;background:#f3f6fa}
+.navigationPanel .action{margin-top:0}
+#operateRecord .recordTools{padding:0;gap:6px;flex-wrap:nowrap}
+#operateRecord :is(select,button){height:34px;padding:0 8px;font-size:13px}
+#operateRecord select{flex:1;min-width:88px}
+#operateRecord #capture{min-width:104px;font-variant-numeric:tabular-nums}
+#operateRecord #recent{width:34px;flex:none}
+#operateRecord #recent span{display:none}
+#operateRecord #recent svg{flex:none}
+#simUtilities .extras{display:grid;margin:0;gap:2px;padding:0;border:0}
+#simUtilities :is(.extras a,.extras button){display:flex;justify-content:flex-start;gap:8px;padding:0 10px;height:34px;font-size:13px;color:var(--ink);border-radius:7px}
+#simUtilities :is(.extras a:hover,.extras button:hover:enabled){background:var(--tint);color:var(--accent)}
+#operateRecord:has(.recordTools:not([hidden]))+#navExtras{margin-top:10px;border-top:1px solid var(--edge);padding-top:6px}
+.navReplay .meta{font-size:13px}
+.navReplay .meta span+span{color:var(--ink)}
+.navReplay #metrics{margin-top:14px;border-top:1px solid var(--edge)}
+#navExtras:not(:has(a,button:not([hidden]))){display:none}
+.navigationPanel :is(#navMetrics,#replayMetrics) #metrics{grid-template-columns:1fr 1fr;gap:8px}
+.navigationPanel :is(#navMetrics,#replayMetrics) #metrics div{border:none;justify-content:space-between}
+.navigationPanel :is(#navMetrics,#replayMetrics) #metrics strong{font-size:13px}
+.navigationPanel .advancedLayers label{display:flex;align-items:center;font-size:12px}
+.navigationPanel .taskResult{justify-content:space-between;background:#f0f6ff;border-radius:7px;padding:9px}
+.navigationPanel .taskResult a{color:var(--brand)}
+.navigationPanel #device-controls{margin:0}
+#resumeSurvey{color:#2259ca}
+@media(max-width:1450px){
+  .platform-head:has(.navMapSelect) .simActions{gap:6px}
+  .platform-head:has(.navMapSelect) .sceneChoice select{max-width:218px}
+}
+@media(max-width:1280px){
+  .platform-head:has(.navMapSelect) #simPermission:not([data-granted=true]){display:none}
+}
+@media(max-width:1220px){
+}
+@media(min-width:701px) and (max-width:1130px){
+  .platform-head:has(.sceneMaps) #simSceneChoice{display:flex;order:1;flex:1 0 calc(100% - 270px)}
+  .platform-head:has(.sceneMaps) #navigationSource{display:flex;align-items:center;gap:8px;order:2}
+  .platform-head:has(.sceneMaps) .simActions{margin-left:auto}
+}
+#insetCamera{padding:3px 6px;font-size:12px}
+#surveyInset #insetCamera{color:white;border:none;background:#ffffff17}
+#insetCamera[aria-pressed=true]{color:#1c4ca2;background:white}
+.simModes .viewOptions :is(#flat,#space)[aria-pressed=true]{color:var(--brand);background:#eef4fc}
+
+.simDesk .simSide{background:var(--panel);color:var(--ink)}
+.simSide .task>.bar{min-height:52px;gap:8px}
+.simSide .task>.form{padding-top:14px}
+.simSide .task .motionPad{gap:14px}
+.simSide.idle .motionReceipt:where(:not(.failed)){display:none}
+.simSide .motionPad .motionMode{font-size:13px;gap:12px}
+.simSide .motionPad .motionModes{gap:10px}
+.simSide .motionPad .motionSegments{border-radius:9px}
+.simSide .motionPad .motionSegments button{min-height:30px;font-size:13px}
+.simSide .poseActions{padding-top:14px;margin-top:14px;border-top:1px solid var(--edge)}
+.simSide .poseActions button{height:38px;border-color:var(--edge);border-radius:8px}
+.simDesk .simSide .stickTools button{height:30px;width:30px}
+.simDesk .simSide .stickTools button[aria-pressed=true]{color:var(--accent);background:var(--tint)}
+.simSide .surveySettings .surveyLine.options{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.simSide .surveyLine.options label{justify-content:space-between;flex-direction:row-reverse;gap:4px;padding:7px 9px;border-radius:8px;border:1px solid var(--edge)}
+.simSide .surveyLine.options label:has(:checked){color:var(--accent);background:var(--tint);border-color:color-mix(in srgb,var(--accent) 36%,var(--edge))}
+.simSide .surveyLine.options+.surveyLine{margin-top:12px}
+.simSide .surveySettings .form{padding-top:4px}
+.simSide .surveySettings .bar:has(button.primary){background:var(--field);border-radius:10px;margin-top:14px;margin-bottom:12px}
+.simSide .surveySettings .bar button.primary{background:var(--panel);color:var(--accent);border-radius:8px}
+.simSide .surveySettings .bar:has(button.primary) button{font-size:14px}
+.simSide .surveySettings .surveyLine select{height:34px}
+.simDesk .board>.stage{container-type:inline-size}
+@media(min-width:821px){
+  .simDesk[data-task=operate] .simSide .motionKeys{grid-template-rows:repeat(2,clamp(52px,8dvh,74px)) 40px}
+  .simDesk[data-task=operate] .simSide .motionKeys .translation small{display:block}
+  .simDesk[data-task=operate] .simSide .motionKeys .translation{flex-direction:column}
+}

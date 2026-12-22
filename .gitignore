@@ -22,3 +22,9 @@ credentials.json
 sensor-recordings/
 sensor-maps/
 .venv-sim/
+
+node_modules
+frontend/dist/
+
+as2-data/
+docs/AS2-development-handbook.html

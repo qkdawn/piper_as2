@@ -1,0 +1,11 @@
+{
+  "camera_name": "Unitree_AS2_Front",
+  "sensor_candidate": "SOI JX-F38P",
+  "calibration_status": "estimated",
+  "model": "fisheye",
+  "size": [1280, 720],
+  "intrinsics": [400.0, 400.0, 640.0, 360.0],
+  "distortion": [0.2606, 0.0, 0.0, 0.0],
+  "time_sync": "openvins",
+  "calibrate_camera": true
+}

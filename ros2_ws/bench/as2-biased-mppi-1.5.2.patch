@@ -1,0 +1,144 @@
+--- a/nav2_mppi_controller/include/nav2_mppi_controller/optimizer.hpp
++++ b/nav2_mppi_controller/include/nav2_mppi_controller/optimizer.hpp
+@@ -307,6 +307,7 @@
+   ParametersHandler * parameters_handler_;
+   CriticManager critic_manager_;
+   NoiseGenerator noise_generator_;
++  bool as2_biased_batch_{false};
+ 
+   std::unique_ptr<pluginlib::ClassLoader<MotionModel>> motion_model_loader_;
+   std::unique_ptr<pluginlib::ClassLoader<OptimalTrajectoryValidator>> validator_loader_;
+--- a/nav2_mppi_controller/src/optimizer.cpp
++++ b/nav2_mppi_controller/src/optimizer.cpp
+@@ -15,6 +15,7 @@
+ 
+ #include "nav2_mppi_controller/optimizer.hpp"
+ 
++#include <algorithm>
+ #include <limits>
+ #include <memory>
+ #include <stdexcept>
+@@ -31,6 +32,69 @@
+ namespace mppi
+ {
+ 
++// AS2 offline prototype for Nav2 1.5.2. Biased-MPPI, arXiv:2401.09241, Eq. 15.
++// Replace only the tail of an omni batch, before prediction and all critics.
++template<class State, class Settings>
++bool injectAs2Primitives(State & state, const Settings & s)
++{
++  constexpr int families = 7, variants = 100;
++  const int n = state.cvx.rows(), steps = state.cvx.cols();
++  if (n != 2000 || steps != 24 || std::abs(s.model_dt - 0.1f) > 1e-5f) {
++    return false;
++  }
++  const auto & c = s.constraints;
++  if (!(c.vx_min < 0 && c.vx_max > 0 && c.vy > 0 && c.wz > 0 &&
++    c.ax_min < 0 && c.ax_max > 0 && c.ay_min < 0 && c.ay_max > 0 && c.az_max > 0))
++  {
++    return false;
++  }
++  const float x0 = state.speed.linear.x, y0 = state.speed.linear.y;
++  const float w0 = state.speed.angular.z;
++  if (!(x0 >= c.vx_min && x0 <= c.vx_max && std::abs(y0) <= c.vy &&
++    std::abs(w0) <= c.wz))
++  {
++    return false;
++  }
++  // One absolute control sequence per speed/timing combination.
++  for (int k = 0; k < families * variants; ++k) {
++    const int row = n - families * variants + k;
++    const int family = k / variants, variant = k % variants;
++    const float side = family % 2 == 0 ? 1.0f : -1.0f;
++    const float lateral = side * c.vy * (0.64f + 0.04f * (variant % 10));
++    const float reverse = c.vx_min * (0.46f + 0.05f * (variant % 10));
++    const int phase = variant / 10;
++    float x = x0, y = y0, w = w0;
++    for (int t = 0; t < steps; ++t) {
++      float tx = 0, ty = 0;
++      switch (family) {
++        case 0: case 1:  // Sidestep, then advance with a short overlap.
++          ty = t < 11 + phase ? lateral : 0;
++          tx = t >= 9 + phase ? 0.65f * c.vx_max : 0;
++          break;
++        case 2: case 3:
++          ty = t < 15 + phase ? lateral : 0;
++          break;
++        case 4: case 5:
++          tx = t < 7 + phase ? reverse : 0;
++          ty = t >= 7 + phase ? lateral : 0;
++          break;
++        case 6:
++          tx = t < 14 + phase ? reverse : 0;
++          break;
++      }
++      const float dt = t == 0 ?
++        (s.shift_control_sequence ? 0.0f : s.controller_period) : s.model_dt;
++      x += std::clamp(tx - x, c.ax_min * dt, c.ax_max * dt);
++      y += std::clamp(ty - y, c.ay_min * dt, c.ay_max * dt);
++      w += std::clamp(-w, -c.az_max * dt, c.az_max * dt);
++      state.cvx(row, t) = x;
++      state.cvy(row, t) = y;
++      state.cwz(row, t) = w;
++    }
++  }
++  return true;
++}
++
+ void Optimizer::initialize(
+   nav2::LifecycleNode::WeakPtr parent, const std::string & name,
+   std::shared_ptr<nav2_costmap_2d::Costmap2DROS> costmap_ros,
+@@ -360,6 +424,7 @@
+ {
+   applyControlSequenceInterIterationConstraints();
+   noise_generator_.setNoisedControls(state_, control_sequence_);
++  as2_biased_batch_ = isHolonomic() && injectAs2Primitives(state_, settings_);
+   noise_generator_.generateNextNoises();
+   updateStateVelocities(state_);
+   integrateStateVelocities(generated_trajectories_, state_);
+@@ -607,24 +672,27 @@
+   const bool is_holo = isHolonomic();
+   auto & s = settings_;
+ 
+-  auto vx_T = control_sequence_.vx.transpose();
+-  auto bounded_noises_vx = state_.cvx.rowwise() - vx_T;
+-  const float gamma_vx = s.gamma / (s.sampling_std.vx * s.sampling_std.vx);
+-  costs_ += (gamma_vx * (bounded_noises_vx.rowwise() * vx_T).rowwise().sum()).eval();
+-
+-  if (s.sampling_std.wz > 0.0f) {
+-    auto wz_T = control_sequence_.wz.transpose();
+-    auto bounded_noises_wz = state_.cwz.rowwise() - wz_T;
+-    const float gamma_wz = s.gamma / (s.sampling_std.wz * s.sampling_std.wz);
+-    costs_ += (gamma_wz * (bounded_noises_wz.rowwise() * wz_T).rowwise().sum()).eval();
+-  }
+-
+-  if (is_holo) {
+-    auto vy_T = control_sequence_.vy.transpose();
+-    auto bounded_noises_vy = state_.cvy.rowwise() - vy_T;
+-    const float gamma_vy = s.gamma / (s.sampling_std.vy * s.sampling_std.vy);
+-    costs_ += (gamma_vy * (bounded_noises_vy.rowwise() * vy_T).rowwise().sum()).eval();
+-  }
++  // Eq. 13 uses only the trajectory cost for the biased sampling measure.
++  if (!as2_biased_batch_) {
++    auto vx_T = control_sequence_.vx.transpose();
++    auto bounded_noises_vx = state_.cvx.rowwise() - vx_T;
++    const float gamma_vx = s.gamma / (s.sampling_std.vx * s.sampling_std.vx);
++    costs_ += (gamma_vx * (bounded_noises_vx.rowwise() * vx_T).rowwise().sum()).eval();
++
++    if (s.sampling_std.wz > 0.0f) {
++      auto wz_T = control_sequence_.wz.transpose();
++      auto bounded_noises_wz = state_.cwz.rowwise() - wz_T;
++      const float gamma_wz = s.gamma / (s.sampling_std.wz * s.sampling_std.wz);
++      costs_ += (gamma_wz * (bounded_noises_wz.rowwise() * wz_T).rowwise().sum()).eval();
++    }
++
++    if (is_holo) {
++      auto vy_T = control_sequence_.vy.transpose();
++      auto bounded_noises_vy = state_.cvy.rowwise() - vy_T;
++      const float gamma_vy = s.gamma / (s.sampling_std.vy * s.sampling_std.vy);
++      costs_ += (gamma_vy * (bounded_noises_vy.rowwise() * vy_T).rowwise().sum()).eval();
++    }
++  }
+ 
+   auto costs_normalized = costs_ - costs_.minCoeff();
+   const float inv_temp = 1.0f / s.temperature;

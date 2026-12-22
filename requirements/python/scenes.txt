@@ -1,0 +1,8 @@
+# Import-time only. The MuJoCo/ROS 2 worker needs none of these extra packages.
+numpy==2.5.5
+numba==0.68.1
+scipy==1.18.1
+trimesh==5.2.5
+pycollada==0.9.3
+pillow==13.0.0
+lxml==6.2.1

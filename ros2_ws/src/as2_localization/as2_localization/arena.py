@@ -3,74 +3,60 @@ from math import atan2, cos, sin, pi, hypot
 import mujoco as mj
 import numpy as np
 
+from .arena_scene import STEP, WALLS as WALLS, boxes as boxes, scene
+from .as2 import CRUISE, TURN
 
-# Axis-aligned extents in metres. The mapper and planner receive none of these boxes.
-WALLS = [(-3.1, -3.2, 7.1, -3.), (-3.1, 3., 7.1, 3.2),
-         (-3.2, -3.2, -3., 3.2), (7., -3.2, 7.2, 3.2),
-         (1.68, -1.12, 2.95, .68), (3.56, .38, 4.23, 1.05),
-         (-2.4, 1.18, -1.04, 1.92), (-2.35, -2.42, -1.65, -1.08),
-         (5.85, 1.02, 7., 1.62), (5.93, -2.14, 7., -1.28)]
 SURVEY = [(0., -2.), (5., -2.), (5., 2.), (0., 2.), (0., 0.)]
-RADIUS = .49
 BINS = 180
-STEP = .005
 DT = .1
 
 
-def scene():
-    boxes = "".join(f'<geom type="box" pos="{(x+u)/2} {(y+v)/2} .55" '
-                    f'size="{(u-x)/2} {(v-y)/2} .55"/>' for x, y, u, v in WALLS)
-    return f"""<mujoco>
-      <option timestep="{STEP}" integrator="implicitfast"/>
-      <worldbody>
-        {boxes}
-        <body mocap="true" name="crate" pos="20 20 .5">
-          <geom type="box" size=".34 .34 .5"/>
-        </body>
-        <body name="base" pos="0 0 .36">
-          <joint name="x" type="slide" axis="1 0 0"/>
-          <joint name="y" type="slide" axis="0 1 0"/>
-          <joint name="yaw" type="hinge" axis="0 0 1"/>
-          <geom type="cylinder" size="{RADIUS} .21" mass="20"/>
-          <site name="imu" size=".01"/>
-        </body>
-      </worldbody>
-      <actuator>
-        <velocity joint="x" kv="260" forcerange="-60 60"/>
-        <velocity joint="y" kv="260" forcerange="-60 60"/>
-        <velocity joint="yaw" kv="35" forcerange="-14 14"/>
-      </actuator>
-      <sensor><velocimeter site="imu"/><gyro site="imu"/><accelerometer site="imu"/></sensor>
-    </mujoco>"""
+def beams(angles):
+    return np.column_stack((np.cos(angles), np.sin(angles), np.zeros_like(angles)))
+
+
+def ranges(model, data, origin, directions, exclude=-1):
+    n = len(directions)
+    distances = np.empty(n)
+    mj.mj_multiRay(model, data, origin, directions.ravel(), None, True, exclude,
+                   np.empty(n, np.int32), distances, None, n, 15.)
+    return distances
 
 
 class Arena:
-    def __init__(self):
-        self.model = mj.MjModel.from_xml_string(scene())
+    def __init__(self, terrain=None):
+        self.terrain = terrain
+        self.model = mj.MjModel.from_xml_string(scene(terrain))
         self.d = mj.MjData(self.model)
         self.base = self.model.body("base").id
         self.odom = np.zeros(3)
         self.travel = 0.
         self.contacts = 0
         self.crate = None
+        self.lidar3d = None
         self.angles = np.arange(BINS)*2*pi/BINS - pi
         mj.mj_forward(self.model, self.d)
 
+    def enable_lidar3d(self, columns=360, rings=128):
+        from .lidar3d import Lidar3D
+        walls = self.terrain.boxes if self.terrain is not None else None
+        self.lidar3d = Lidar3D(self.model, DT, columns, rings, walls=walls)
+        return self.lidar3d
+
     def obstacle(self, point):
-        if point is not None and (not (-2.6 < point[0] < 6.6 and -2.6 < point[1] < 2.6)
-                                  or hypot(*(point-self.d.qpos[:2])) < 1.1):
-            raise ValueError("obstacle too close or outside room")
+        if point is not None:
+            inside = (self.terrain.fits(point,.34) if self.terrain else
+                      -2.6 < point[0] < 6.6 and -2.6 < point[1] < 2.6)
+            if not inside or hypot(*(point-self.d.qpos[:2])) < 1.1:
+                raise ValueError("obstacle too close or outside room")
         self.crate = point
-        self.d.mocap_pos[0, :2] = point if point is not None else [20., 20.]
+        self.d.mocap_pos[0, :2] = point if point is not None else (4000. if self.terrain else 20.)
         mj.mj_forward(self.model, self.d)
 
     def scan(self):
-        a = self.angles+self.d.qpos[2]
-        vec = np.column_stack((np.cos(a), np.sin(a), np.zeros(BINS))).ravel()
-        distances = np.empty(BINS)
-        mj.mj_multiRay(self.model, self.d, self.d.xpos[self.base], vec, None, 1, self.base,
-                       np.empty(BINS, np.int32), distances, None, BINS, 15.)
-        distances[distances < .08] = 15.
+        directions = beams(self.angles + self.d.qpos[2])
+        distances = ranges(self.model, self.d, self.d.xpos[self.base], directions, self.base)
+        distances[(distances < .08) | (distances > 15.)] = 15.
         return distances
 
     def step(self, command):
@@ -78,39 +64,47 @@ class Arena:
         if not np.isfinite(command).all() or hypot(vx, vy)>1.2 or abs(omega)>2.5:
             raise ValueError("invalid simulated twist")
         d = self.d
-        for _ in range(round(DT/STEP)):
+        if self.terrain and (vx or vy):
+            _, (gx,gy) = self.terrain.surface(d.qpos[:2])
+            a = d.qpos[2]
+            dz = gx*(cos(a)*vx-sin(a)*vy) + gy*(sin(a)*vx+cos(a)*vy)
+            scale = hypot(vx,vy)/hypot(vx,vy,dz)
+            vx,vy = vx*scale,vy*scale
+        for i in range(round(DT/STEP)):
             a = d.qpos[2]
             d.ctrl[:] = [cos(a)*vx-sin(a)*vy, sin(a)*vx+cos(a)*vy, omega]
             mj.mj_step(self.model, d)
-            # Integrate body-frame sensor readings, independent from world qpos.
-            u, v, _, _, _, w = d.sensordata[:6]
-            h = self.odom[2]
-            self.odom += np.array([cos(h)*u-sin(h)*v, sin(h)*u+cos(h)*v, w])*STEP
-            self.travel += hypot(u, v)*STEP
+            if self.lidar3d is not None:
+                self.lidar3d.sample(self.model, d, i)
+            # mj_step leaves sensors at the start of the step. The first
+            # reading was consumed by the preceding tick's mj_forward.
+            if i:
+                self.integrate_sensors()
             self.contacts += int(d.ncon > 0)
         mj.mj_forward(self.model, d)
+        self.integrate_sensors()
+        if self.lidar3d is not None:
+            self.lidar3d.finish(self.model, d)
 
-    def manual_step(self, command):
-        """Roll back a colliding tick without losing the ROS clock or odometry."""
-        d = self.d
-        pos, odom, travel, contacts = d.qpos.copy(), self.odom.copy(), self.travel, self.contacts
-        self.step(command)
-        if self.contacts == contacts and not d.ncon:
-            return True
-        d.qpos[:] = pos
-        d.qvel[:] = d.ctrl[:] = d.qacc_warmstart[:] = 0.
-        self.odom[:], self.travel, self.contacts = odom, travel, contacts
-        mj.mj_forward(self.model, d)
-        return False
+    def integrate_sensors(self):
+        # implicitfast integrates position with end-of-step velocity. The
+        # velocimeter axes also correspond to the end-of-step heading.
+        u, v, _, _, _, w = self.d.sensordata[:6]
+        self.odom[2] += w*STEP
+        h = self.odom[2]
+        self.odom[0] += (cos(h)*u-sin(h)*v)*STEP
+        self.odom[1] += (sin(h)*u+cos(h)*v)*STEP
+        self.travel += hypot(u, v)*STEP
 
-    def survey(self, waypoints):
-        x, y, yaw = self.odom
+    def survey(self, waypoints, pose=None):
+        x, y, yaw = self.odom if pose is None else pose
         while waypoints:
             dx, dy = waypoints[0][0]-x, waypoints[0][1]-y
             distance = hypot(dx, dy)
             if distance > .065:
-                speed = min(1., distance*4.)
                 angle = atan2(dy, dx)-yaw
-                return speed*cos(angle), speed*sin(angle), 0.
+                error = atan2(sin(angle), cos(angle))
+                speed = min(CRUISE, distance*3.) if abs(error) < .35 else 0.
+                return speed, 0., max(-TURN, min(TURN, 3.*error))
             waypoints.pop(0)
         return 0., 0., 0.

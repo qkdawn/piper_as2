@@ -1,0 +1,27 @@
+--- a/plan_manage/src/scan_replan_fsm.cpp
++++ b/plan_manage/src/scan_replan_fsm.cpp
+@@ -745,2 +745,2 @@
+-    if (!planner_manager_->planGlobalTraj(
++    if (navi_mode_ != NAVI_MODE::REFERENCE_PATH && !planner_manager_->planGlobalTraj(
+             start_pt_,
+@@ -935,2 +935,3 @@
+     double target_t = planner_manager_->global_data_.global_duration_;
++    double lookahead = planning_horizon_;
+     for (t = planner_manager_->global_data_.last_progress_time_; t < planner_manager_->global_data_.global_duration_; t += t_step)
+@@ -954,4 +955,8 @@
+         dist_min_t = t;
++        lookahead = planning_horizon_;
+       }
+-      if (dist >= planning_horizon_)
++      if (navi_mode_ == NAVI_MODE::REFERENCE_PATH &&
++          planner_manager_->grid_map_->getInflateOccupancy(pos_t, estimateYawFromSegment(start_pt_, pos_t)) > 0)
++        lookahead = planning_horizon_ + 2 * self_double_cylinder_radius_;
++      if (dist >= lookahead)
+       {
+@@ -963,4 +968,5 @@
+     }
+-    if (t > planner_manager_->global_data_.global_duration_) // Last global point
++    if (t >= planner_manager_->global_data_.global_duration_) // Last global point
+     {
++      planner_manager_->global_data_.last_progress_time_ = std::max(planner_manager_->global_data_.last_progress_time_, dist_min_t);
+       local_target_pt_ = end_pt_;
