@@ -69,7 +69,7 @@ class Terrain:
 
 def navigation_scan(points, transform):
     if __package__:
-        from ros2_ws.src.as2_localization.as2_localization.scan_projection import project
+        from shared.scan_projection import project
     else:
         from scan_projection import project
     return project(points, transform, height=(.065, .62), distance=(.08, 15.),

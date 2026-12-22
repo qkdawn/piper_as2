@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[2]
 def load(path):
     spec = importlib.util.spec_from_file_location('local_test_module', ROOT/path)
     module = importlib.util.module_from_spec(spec)
-    with patch.object(sys, 'path', [str((ROOT / path).parent), str(ROOT / "backend"), *sys.path]):
+    with patch.object(sys, 'path', [str((ROOT / path).parent), str(ROOT / "workstation"), *sys.path]):
         spec.loader.exec_module(module)
     return module
 
@@ -263,7 +263,7 @@ class OnboardTests(unittest.TestCase):
 
     def test_preview_notification_wakes_reader_without_extra_status(self):
         from threading import Event, current_thread
-        mod = load('backend/mapping/capture/as2_slam.py')
+        mod = load('workstation/mapping/capture/as2_slam.py')
         conn = Mock(is_connected=True)
         heartbeat, received = Event(), Event()
         conn.publish.side_effect = lambda *_: heartbeat.set()
@@ -288,7 +288,7 @@ class OnboardTests(unittest.TestCase):
         import base64
         import hashlib
         board = load_slam()
-        mod = load('backend/mapping/capture/as2_slam.py')
+        mod = load('workstation/mapping/capture/as2_slam.py')
         conn = Mock(is_connected=True, source='wifi')
         with patch.object(mod, 'Thread'):
             session = mod.SlamSession(conn, lambda: True)
@@ -353,7 +353,7 @@ class OnboardTests(unittest.TestCase):
             for idx in (0,1):
                 server.command(json.dumps('as2map/read/'+meta['sha']+'/'+str(idx)))
                 server.tick()
-            MapTransfer = load('backend/mapping/capture/as2_slam.py').MapTransfer
+            MapTransfer = load('workstation/mapping/capture/as2_slam.py').MapTransfer
             transfer = MapTransfer(meta)
             transfer.receive(sent[1])
             def retry(cmd):
@@ -371,7 +371,7 @@ class OnboardTests(unittest.TestCase):
             self.assertEqual(transfer.received, meta['size'])
 
             # Exercise both directions of the chunk protocol without ROS or WebRTC.
-            client = load('backend/mapping/capture/as2_slam.py').SlamSession
+            client = load('workstation/mapping/capture/as2_slam.py').SlamSession
             session = client.__new__(client)
             session.folder = root/'local'
             def deliver(command):
@@ -400,7 +400,7 @@ class OnboardTests(unittest.TestCase):
         raw = (f'FIELDS x y z intensity\nSIZE 4 4 4 4\nTYPE F F F F\nCOUNT 1 1 1 1\n'
                f'WIDTH {points}\nHEIGHT 1\nPOINTS {points}\nDATA binary\n').encode()+bytes(points*16)
         sha = hashlib.sha256(raw).hexdigest()
-        mod = load('backend/mapping/capture/as2_slam.py')
+        mod = load('workstation/mapping/capture/as2_slam.py')
         transfer = mod.MapTransfer(dict(sha=sha, size=len(raw), points=points, block=6144))
         def send(command):
             first = int(command.split('/')[-1])
@@ -417,7 +417,7 @@ class OnboardTests(unittest.TestCase):
                 mod.open_map(Path(tmp), key)
 
     def test_wireless_session_reuses_connection_and_requires_fresh_state(self):
-        mod = load('backend/mapping/capture/as2_slam.py')
+        mod = load('workstation/mapping/capture/as2_slam.py')
         conn = Mock(is_connected=True, source='wifi')
         with patch.object(mod, "Thread"):
             session = mod.SlamSession(conn, lambda: False)
@@ -532,7 +532,7 @@ class OnboardTests(unittest.TestCase):
 
 class DeploymentTests(unittest.TestCase):
     def setUp(self):
-        self.deploy = load('script/deployment/deploy-as2.py')
+        self.deploy = load('scripts/deployment/deploy-as2.py')
         self.deploy.password_input = Mock(return_value=None)
         self.deploy.subprocess = Mock(spec=subprocess)
         self.run_process = self.deploy.subprocess.run
@@ -592,7 +592,7 @@ class DeploymentTests(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == 'win32', 'Windows DPAPI')
     def test_encrypted_sudo_setting_round_trip(self):
-        credentials = load('script/deployment/orin_sudo.py')
+        credentials = load('scripts/deployment/orin_sudo.py')
         with TemporaryDirectory() as tmp:
             env = Path(tmp) / '.env'
             env.write_text('UNITREE_AES_KEY=dummy\n', encoding='utf8')

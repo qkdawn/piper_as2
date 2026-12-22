@@ -20,7 +20,7 @@ source ../../config/navigation.env
 
 机载独立 user 服务为 as2-navigation.service，源码由 navigation-current 指向不可变发布目录。沿用已有固定 SSH 别名与有线源地址。发布前校验全部文件 SHA256、冻结导航参数及官方运动原语，激活时保存实际已安装 unit、旧链接和服务状态，失败自动恢复。原建图服务保持独立。
 
-部署入口为 script/deployment/deploy-navigation.py 的 --prepare、--deploy、--rollback。原始地图和发布目录不会被直接覆盖。现有 config/navigation.env 保留。AS2_NAV_PREFIX 使用既有 Lyrical 1.5.2 安装。AS2_NAV_PARAMETERS 默认取发布目录的 navigation.yaml，并校验 navigation.yaml.sha256。
+部署入口为 scripts/deployment/deploy-navigation.py 的 --prepare、--deploy、--rollback。原始地图和发布目录不会被直接覆盖。现有 config/navigation.env 保留。AS2_NAV_PREFIX 使用既有 Lyrical 1.5.2 安装。AS2_NAV_PARAMETERS 默认取发布目录的 navigation.yaml，并校验 navigation.yaml.sha256。
 
 ### AS2 原厂高度基准
 
@@ -40,11 +40,11 @@ source ../../config/navigation.env
 
 `/as2_scan/attempts` 使用 PointCloud 的 stage 通道。0 是 A* 出队节点，1 是初始路径，2 是反弹优化通过的候选，3 是优化失败的候选，4 起分别标识成功的 A* 子路径。绿色候选仍可能无法通过后续优化。只将 `/as2_scan/spline` 作为最终轨迹。诊断最多每秒采样 10 轮，每轮保留前 512 个出队节点、前 8 条子路径，显示两秒内、当前路径之后最近 6 轮。计数包含重复扩展，不代表全部搜索规模。这些采样界限不限制规划器。
 
-离线构建带真机通信适配的版本时，设置 `AS2_SCAN_TRANSPORT=1` 和独立的 `AS2_SCAN_ROOT` 后运行 `bash ros2_ws/build/build-scan.sh`。在隔离域使用 `nav_scan.profile` 和 `/as2_scan` 命名空间，只启动规划节点，向 body_pose、sensor_pose、cloud 和 initial_path 输入同步离线数据。检查平地直行、矮墙绕行和封路重试三组输出。状态走 AS2NAV，SCAN 图层与点云各自通过 AS2VIEW 压缩分片传输。工作台按需拉取最新点云，各标签页共享在途请求。点云先以小端 uint16 记录采样年龄（毫秒），后接厘米级 XYZ 差分数据，整体压缩后再做 Base64 编码。机载桥、工作台后端和前端需配套更新，分片不刷新任务时效。
+离线构建带真机通信适配的版本时，设置 `AS2_SCAN_TRANSPORT=1` 和独立的 `AS2_SCAN_ROOT` 后运行 `bash simulation/build/build-scan.sh`。在隔离域使用 `nav_scan.profile` 和 `/as2_scan` 命名空间，只启动规划节点，向 body_pose、sensor_pose、cloud 和 initial_path 输入同步离线数据。检查平地直行、矮墙绕行和封路重试三组输出。状态走 AS2NAV，SCAN 图层与点云各自通过 AS2VIEW 压缩分片传输。工作台按需拉取最新点云，各标签页共享在途请求。点云先以小端 uint16 记录采样年龄（毫秒），后接厘米级 XYZ 差分数据，整体压缩后再做 Base64 编码。机载桥、工作台后端和前端需配套更新，分片不刷新任务时效。
 
 带有 `libas2_scan.so` 的宇树原厂感知版本在运行时将 FollowPath 注册为 `as2::ScanController`，全局仍由 Smac 规划。用当前地图目录的 `nav2.yaml` 与 `controller_server.log` 核对加载结果。私有导航域的 `/as2_scan/fused` 为最近融合点云的时间戳，`/as2_scan/spline` 为原版 B 样条采样，`/as2_scan/tracking` 为带路线编号的跟踪反馈。只有 Nav2 控制器向后续速度链发布。空闲时 SCAN 等待目标。Foxy 和 Lyrical 的图发现信息存在兼容性警告，诊断时检查实际消息时效、路线编号和控制器日志。
 
-用 `bash ros2_ws/build/build-scan-foxy.sh <上游仓库> <新工作区> nav` 构建带通信适配的固定版本。发布清单需包含 scan_planner_node、closed_loop_controller、planner.yaml、controllers.yaml、scan_planner_msgs 的 C++ 与 introspection C++ 类型支持库，以及 nav_scan.py。在 Lyrical 环境中用 `build-scan-controller.sh` 指定输出目录构建独立的 libas2_scan.so。代价地图仍需单独打包 libas2_layer.so。SCAN 使用自身的双圆柱模型避障，跟踪输出只校验路线、数据时效、数值和速度限制，不再按 AS2 关节碰撞体逐腿否决速度。低矮物可能进入腿部扫掠范围。用无底盘桥的隔离域验证 FollowPath 换路、断流和取消。真机重启后核对定位再试走。
+用 `bash simulation/build/build-scan-foxy.sh <上游仓库> <新工作区> nav` 构建带通信适配的固定版本。发布清单需包含 scan_planner_node、closed_loop_controller、planner.yaml、controllers.yaml、scan_planner_msgs 的 C++ 与 introspection C++ 类型支持库，以及 nav_scan.py。在 Lyrical 环境中用 `build-scan-controller.sh` 指定输出目录构建独立的 libas2_scan.so。代价地图仍需单独打包 libas2_layer.so。SCAN 使用自身的双圆柱模型避障，跟踪输出只校验路线、数据时效、数值和速度限制，不再按 AS2 关节碰撞体逐腿否决速度。低矮物可能进入腿部扫掠范围。用无底盘桥的隔离域验证 FollowPath 换路、断流和取消。真机重启后核对定位再试走。
 
 仅在已确认静止且复用同一地图时，可向用户运行目录写入一次性 `<发布目录名>-<地图ID>.sensor-seed`，JSON 中 created 为机载单调时钟秒数，sensorPose 为地图坐标下的水平雷达位姿 [x, y, yaw]。启动读取后删除，60 秒内有效，仅供首次 GICP 求解使用。手动全局重定位会丢弃初值。
 
@@ -82,15 +82,15 @@ source ../../config/navigation.env
 在工作站使用主站环境中的 NumPy 和 PyYAML。为同一台 JT128 提供至少四个不同场景的独立原始点云片段，保存为一个 NPZ，每个键对应一个 N×3 米制 XYZ 数组。采样时需排除贴在设备上的外物。要求雷达至 FAST-LIO body 为单位变换。更换设备、安装方式或标定后应重新采集。
 
 ```powershell
-.venvs/webrtc/Scripts/python.exe -B script/verification/standing-checkbase.py reference.npz .cache/standing-profile
-python script/deployment/deploy-navigation.py --prepare --inputs .cache/standing-profile/inputs.json
+.venvs/webrtc/Scripts/python.exe -B scripts/verification/standing-checkbase.py reference.npz .cache/standing-profile
+python scripts/deployment/deploy-navigation.py --prepare --inputs .cache/standing-profile/inputs.json
 ```
 
 已有冻结输入时向第一条命令追加 `--inputs` 和原清单路径。核对生成版本的 SHA256SUMS 后，按导航版本流程部署或回退。仅此版本包含 `fixed_echoes.npz`。过滤器在二维投影前对距雷达 165 mm 内、在各片段均出现的体素做匹配，分辨率 2 mm，每段容差为 3 个体素半径。与固定回波重合的真实近障也可能被滤掉。所有订阅 `/scan` 的模块共用结果，包括手动 CBFKit。原始点云、FAST-LIO 和 CMU 地形处理保留原输入。未启用关节动态模型过滤。
 
 ## 局域网手动 CBFKit
 
-工作台需 Python 3.12，使用 `uv pip install --python .venvs/webrtc/Scripts/python.exe -r requirements/python/cbfkit.txt` 安装可选依赖。也可将独立环境的 site-packages 挂接到本地 `.cache/cbfkit-site`。用 `python script/deployment/deploy-as2.py install-cbf-preview` 安装只读扫描服务。该服务只订阅扫描和查询请求，只向 uSLAM 日志通道回传结果。它不发布运动指令。
+工作台需 Python 3.12，使用 `uv pip install --python .venvs/webrtc/Scripts/python.exe -r dependencies/python/cbfkit.txt` 安装可选依赖。也可将独立环境的 site-packages 挂接到本地 `.cache/cbfkit-site`。用 `python scripts/deployment/deploy-as2.py install-cbf-preview` 安装只读扫描服务。该服务只订阅扫描和查询请求，只向 uSLAM 日志通道回传结果。它不发布运动指令。
 
 在本机私有 `.env` 设置 `AS2_MANUAL_CBF_IP` 为目标局域网地址。连接对应 IP 后，检查运动遥控区的 CBFKit 状态。导航地图加载后才有机载扫描。首次使用需等待求解器预热。工作台以 10 Hz 查询扫描，按机载接收后的时间加完整往返耗时判断新鲜度。超过 300 ms 不接受新的移动；求解超出一个 50 ms 发送周期或数据失效时撤销本次输入。扫描缺失或安装不完整时不会回退到未经处理的移动。四轴原生摇杆与游戏手柄直接传轴值，启用该配置后不提供这两个入口。
 

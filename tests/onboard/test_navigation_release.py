@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-spec=importlib.util.spec_from_file_location('deployment_navigation',Path(__file__).parents[2]/'script/deployment/deploy-navigation.py')
+spec=importlib.util.spec_from_file_location('deployment_navigation',Path(__file__).parents[2]/'scripts/deployment/deploy-navigation.py')
 m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 
 
@@ -42,7 +42,7 @@ class ReleaseTests(unittest.TestCase):
                 if src != 'cmu_live':
                     self.assertEqual((package / Path(src).name).read_bytes(), (m.ONBOARD / src).read_bytes())
             for name in m.SHARED_FILES:
-                self.assertEqual((package / name).read_bytes(), (m.ROS_PACKAGE / name).read_bytes())
+                self.assertEqual((package / name).read_bytes(), (m.SHARED_DIR / name).read_bytes())
             self.assertEqual((package / 'cmu_live').read_bytes(), binary.read_bytes())
 
     def test_missing_inputs_fail_without_network(self):
@@ -109,7 +109,7 @@ class LaunchTests(unittest.TestCase):
         root=Path(nav_launch.__file__).parents[1]/'config'
         manifest=json.loads((root/'configuration.json').read_bytes())
         nav_launch.verified_parameters(root/'navigation.yaml')
-        for path in (root/'navigation.yaml', root.parents[1]/'mapping/fastlio/fastlio.yaml', m.ROS_PACKAGE/'scan_projection.py'):
+        for path in (root/'navigation.yaml', root.parents[1]/'mapping/fastlio/fastlio.yaml', m.SHARED_DIR/'scan_projection.py'):
             self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), manifest[path.stem+'_sha256'])
 
     def test_cmu_sources_accept_transformed_virtual_scan_height(self):

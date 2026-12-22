@@ -8,7 +8,7 @@
 
 ```powershell
 $python = '.\.venvs\webrtc\Scripts\python.exe'
-$tool = 'script/deployment/deploy-as2.py'
+$tool = 'scripts/deployment/deploy-as2.py'
 & $python $tool status
 & $python $tool pair --seconds 20
 & $python $tool record --seconds 30
@@ -65,7 +65,7 @@ sysctl net.core.rmem_max net.core.rmem_default net.ipv4.ipfrag_high_thresh
 
 ## 机体状态联合录制（本地开发版，尚未部署）
 
-先用 `script/deployment/deploy-as2.py inspect-sensors` 只读检查固定 SSH 别名对应的 Orin。只列出指定 ROS 工作空间和配置目录内的候选路径及消息接口，未找到不能排除其他位置。核对配置时要确认父子帧和变换方向，FAST-LIO 的雷达与 IMU 参数不能直接当作 base_link 安装外参。
+先用 `scripts/deployment/deploy-as2.py inspect-sensors` 只读检查固定 SSH 别名对应的 Orin。只列出指定 ROS 工作空间和配置目录内的候选路径及消息接口，未找到不能排除其他位置。核对配置时要确认父子帧和变换方向，FAST-LIO 的雷达与 IMU 参数不能直接当作 base_link 安装外参。
 
 在新版本部署后，`body --seconds 20` 用于静止试录，`arm-body` 沿用原有拔线触发逻辑，固定 120 秒，SSH 中断也可能触发。两者均不控制运动。原 paced 和 arm 继续只录双流。body 在域 0 订阅以下内容。
 
@@ -80,7 +80,7 @@ sysctl net.core.rmem_max net.core.rmem_default net.ipv4.ipfrag_high_thresh
 
 网页 DDS 和桥接录制可勾选已订阅且有样本的上述状态及对应高频话题，WebRTC 不生成原始 CDR。低层消息也带遥控器原始字段，录包留在本机。网页预览仍以雷达为主。新版服务需重新加载 Python 代码后生效。
 
-在 Windows 端使用 `.\.venvs\dds310\Scripts\python.exe -B script/data/body_inventory.py <录包.db3>` 检查接收频率、缺流、异常四元数、tick 变化、零时间戳、足端力非零样本以及 TF 帧对。报告不会假定两个时钟已对齐。再用 script/verification/onboard_timing.py 对比双流基线。
+在 Windows 端使用 `.\.venvs\dds310\Scripts\python.exe -B scripts/data/body_inventory.py <录包.db3>` 检查接收频率、缺流、异常四元数、tick 变化、零时间戳、足端力非零样本以及 TF 帧对。报告不会假定两个时钟已对齐。再用 scripts/verification/onboard_timing.py 对比双流基线。
 
 ## 前置单目与激光联合建图（实验）
 
@@ -93,7 +93,7 @@ Orin 系统 Python 需能导入 cv2、gi 和 Gst 1.0，GStreamer 需提供 udpsr
 将配置设为 {"capture_only":true} 并使用机载仅录制模式。让棋盘在画面中央、边缘和四角以不同倾角出现。录包旁的 recordings/record-<任务号>.camera.sqlite 保存解码后重新编码的 JPEG、展示时间及配置快照。视频库留在机载盘，地图同步不含原视频。用支持 findChessboardCornersSB 的 OpenCV 在电脑上运行以下命令，列数和行数均指内角点。
 
 ~~~text
-python script/mapping/calibrate_front.py <列数> <行数> <录制文件.camera.sqlite 或多张原始图片>
+python scripts/mapping/calibrate_front.py <列数> <行数> <录制文件.camera.sqlite 或多张原始图片>
 ~~~
 
 检查逐视角重投影误差，并用留出的图像核对边缘。只有内参的结果还缺少相机到雷达的刚体变换及时间标定。完整 JSON 使用以下字段，复算单次录包时可用同目录的 record-<任务号>.camera.json 覆盖快照。

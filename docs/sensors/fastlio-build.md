@@ -12,11 +12,11 @@ git -C .cache/fast-lio-as2 checkout --detach 2783882405484c0c852eaffc3b07b26d1ff
 git -C .cache/fast-lio-as2 submodule update --init include/ikd-Tree
 ```
 
-已有 GCC 13、binutils、PCL 1.14、Eigen、Boost 和 FLANN 开发包时运行 `bash ros2_ws/build/build-fastlio.sh`。仅有 binutils 的精简环境可在临时目录解包编译依赖。下面的命令需要访问 Ubuntu 软件源，不安装系统包。
+已有 GCC 13、binutils、PCL 1.14、Eigen、Boost 和 FLANN 开发包时运行 `bash simulation/build/build-fastlio.sh`。仅有 binutils 的精简环境可在临时目录解包编译依赖。下面的命令需要访问 Ubuntu 软件源，不安装系统包。
 
 ```bash
 set -e
-ws="$PWD/ros2_ws/build"
+ws="$PWD/simulation/build"
 cache="$(mktemp -d)"
 (
   cd "$cache"

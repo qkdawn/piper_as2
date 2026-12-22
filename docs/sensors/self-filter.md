@@ -10,7 +10,7 @@
 
 ## 离线准备
 
-原厂点云模式按 URDF 关节变换查询机身、四髋、四大腿、四小腿和四足的官方 STL 网格。运行 `python script/deployment/build-as2-mesh.py .cache/sensors/as2_model as2_mesh.npz` 生成 2 mm 体素模型，构建环境需要 NumPy、SciPy 和 trimesh。将 `as2_mesh.npz` 和[本机过滤外参](../../onboard/perception/body/geometry/as2-edu/base_link_from_factory_body.json)以原文件名一起列入发布输入，去掉旧的单脚补偿文件。腿部保留 10 mm 余量，躯干不扩张。邻近物体进入模型范围也可能被过滤。
+原厂点云模式按 URDF 关节变换查询机身、四髋、四大腿、四小腿和四足的官方 STL 网格。运行 `python scripts/deployment/build-as2-mesh.py .cache/sensors/as2_model as2_mesh.npz` 生成 2 mm 体素模型，构建环境需要 NumPy、SciPy 和 trimesh。将 `as2_mesh.npz` 和[本机过滤外参](../../onboard/perception/body/geometry/as2-edu/base_link_from_factory_body.json)以原文件名一起列入发布输入，去掉旧的单脚补偿文件。腿部保留 10 mm 余量，躯干不扩张。邻近物体进入模型范围也可能被过滤。
 
 本机过滤外参从两组静止 IMU 和关节姿态约束倾角，保留原安装航向基准，以站姿地面和足端高度约束垂向，在前腿 STL 表面拟合水平偏移，再用静止场景点云配准补偿原始雷达系与原厂去畸变输出的差异。该结果是原厂点云到机身的有效变换，只用于自身过滤。它不校准全局定位，也不替换 FAST-LIO 的原始安装外参。后腿缺少直接观测，行走效果未验证。
 
@@ -18,8 +18,8 @@
 
 ```powershell
 $py = '.venvs/dds310/Scripts/python.exe'
-$release = & $py -B script/deployment/deploy-navigation.py --prepare --inputs .cache/standing-profile/inputs.json --self-filter $mountJson .cache/sensors/as2_model/as2.urdf
-& $py -B script/verification/replay-self-filter.py $bag $release --footprint @footprint
+$release = & $py -B scripts/deployment/deploy-navigation.py --prepare --inputs .cache/standing-profile/inputs.json --self-filter $mountJson .cache/sensors/as2_model/as2.urdf
+& $py -B scripts/verification/replay-self-filter.py $bag $release --footprint @footprint
 ```
 
 准备时显式替换旧配置中固定的感知节点、启动脚本并加入两份关节模块、模型和外参，全部纳入发布摘要。未传 --self-filter 且原输入不含实验文件时保持原流程。恢复时使用原始站姿发布包。机载预检检查 Foxy 的 unitree_hg 消息支持和 Lyrical 环境中的模型加载。需要事先准备 ~/as2_platform/hg-668d1ec5/install。仅本地准备不会启动机器人。

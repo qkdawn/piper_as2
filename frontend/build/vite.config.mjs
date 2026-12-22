@@ -18,7 +18,7 @@ export default defineConfig(({mode}) => ({
   server: {
     host: '127.0.0.1',
     strictPort: true,
-    fs: {allow: [frontend, resolve(frontend, '../requirements/node/node_modules'), resolve(frontend, '../backend/control/teleop/motion.json')]},
+    fs: {allow: [frontend, resolve(frontend, '../dependencies/node/node_modules'), resolve(frontend, '../workstation/control/teleop/motion.json')]},
     proxy: {
       '^/(api/|diagnostics/|live/|rtc$|check$|disconnect$|snapshot$|status$|cloud$|pointcloud/viewer|as2/|sensors/[^?])': {
         target, changeOrigin: true, ws: true,
