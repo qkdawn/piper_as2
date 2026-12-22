@@ -18,6 +18,14 @@
 
 [装配源文件](cad/assembly.py) 中的 `RAIL_MID` 表示双轨顶面中心在 AS2 机身系中的位置，轴向与机身一致。初值 (−10, 0, 86) mm 由手册俯视图相对前后髋轴的位置和机背网格高度估算，待实测。导轨截面按手册简化。桥接板外包络暂取 110 × 172 × 8 mm，不含紧固结构。板顶面中心对准 PiPER 四孔中心，沿轨偏移由 `HOLE_CENTER_X` 控制，绕竖轴转角由 `YAW_DEG` 控制。零度时两机 +X 同向，PiPER 基座原点位于孔组中心前方 5 mm。
 
+## AS2 × D2 底座估模
+
+在 `hardware/` 执行 `uv run --locked python cad/d2_adapter.py`。打开 `build/as2_d2_estimate.html` 旋转查看，浅灰为底板，蓝灰为 D2 侧法兰参考体。同名 STEP 保留两个实体，`build/as2_d2_plate_estimate.step` 仅含底板。该模型独立于 PiPER 装配，仅供布局研究。
+
+依据 [Futurology 套件图](https://futurology.tech/cdn/shop/files/D2-plus-As2extensionpackage.jpg?v=1792163769) 和 [QUADRUPED 单臂小底板图](https://www.quadruped.de/media/image/product/2163/lg/unitree-adapter-base-kit.jpg)，两图视角相同。假设近侧三孔对应[导轨标注点](references/README.md)，按平行投影估算。在 1500 像素方图中，近侧孔心约为 (570,977)、(669,1040)、(768,1103)，对侧末孔约为 (996,929)。以像素向右、向下为正，沿轨 60 mm 对应 (99,63)，跨轨 152 mm 对应 (228,−174)。法兰相邻孔心差约 (148,94) 和 (132,−102)，折算约 90 × 90 mm。原点取双轨顶面中心，+X 朝图中夹爪，装车朝向未核实。
+
+背面按对称补形，遮挡区保留实心。法兰中心偏移、板厚、孔径、沉孔、圆角及层间结构均为估计。图中无法确认固定方式、Orin 净空和载荷，不能用作加工图或直接安装依据。
+
 ## 技术路线
 
 采用 **Python 3.12、CadQuery 2.8.0 和 uv**。自制零件和装配位置以 Python 源文件为准。使用 FreeCAD 审查 STEP 和制作工程图，使用现有 MuJoCo 环境检查运动干涉。详细比较见[工具选型与实测依据](docs/cad-selection.md)。
