@@ -2,7 +2,7 @@
 
 AS2 × PiPER 工作台面向 AS2 四足机器人的遥操作、环境感知、实时建图与自主巡检，支持真机操作、数据回放和仿真验证。
 
-[Windows 安装](#windows-安装) · [工作台启动](#启动) · [机载部署](#机载部署) · [运行维护](#运行维护与故障排查) · [源码导航](#源码导航) · [操作指南](docs/guides/workbench.md) · [工程手册](docs/development/AS2-development-handbook.md)
+[Windows 安装](#windows-安装) · [硬件设计与装配](hardware/README.md) · [工作台启动](#启动) · [机载部署](#机载部署) · [运行维护](#运行维护与故障排查) · [源码导航](#源码导航) · [操作指南](docs/guides/workbench.md) · [工程手册](docs/development/AS2-development-handbook.md)
 
 ## 系统组成
 
