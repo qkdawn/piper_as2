@@ -130,10 +130,10 @@ SYSTEMS = {
 }
 
 
-def assembly_tree(scene):
+def assembly_tree(scene, systems=SYSTEMS):
     tree = {}
     unassigned = set(scene.graph.nodes_geometry)
-    for system, parts in SYSTEMS.items():
+    for system, parts in systems.items():
         tree[system] = {}
         for label, pattern in parts.items():
             nodes = [] if pattern is None else sorted(
@@ -149,14 +149,14 @@ def assembly_tree(scene):
     return tree
 
 
-def preview(scene):
-    scene.set_camera(angles=(-0.23, 0.52, 0), distance=1.44, center=scene.centroid)
+def preview(scene, systems=SYSTEMS, angles=(-0.23, 0.52, 0)):
+    scene.set_camera(angles=angles, distance=1.44, center=scene.centroid)
     html = scene_to_html(scene)
     hook = "scene.add(gltf.scene);"
     if hook not in html:
         raise ValueError("Unexpected trimesh viewer template")
     script = Path(__file__).with_name("assembly_tree.js").read_text(encoding="utf-8")
-    return html.replace(hook, hook + script.replace("/*TREE*/{}", json.dumps(assembly_tree(scene))))
+    return html.replace(hook, hook + script.replace("/*TREE*/{}", json.dumps(assembly_tree(scene, systems))))
 
 
 if __name__ == "__main__":

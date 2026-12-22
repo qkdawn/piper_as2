@@ -18,6 +18,7 @@
 
 | 用途 | 脚本 | 离线预览 | STEP 范围 |
 | --- | --- | --- | --- |
+| [开放三舱](design/03-layout/README.md#开放三舱装配) | [cad/open_bay.py](cad/open_bay.py) | `as2_open_bay.html` | `open_bay.step`，新增结构及设备 |
 | 低位整机 | [cad/transport.py](cad/transport.py) | `as2_transport.html` | `transport.step`，新增件及计算单元，不含原厂整机网格 |
 | 无顶轨计算单元 | [cad/orin.py](cad/orin.py) | `orin.html` | `orin.step`，[外形与面板估模](design/03-layout/README.md#无顶轨计算单元) |
 | 空背桥接板对照 | [cad/assembly.py](cad/assembly.py) | `as2_piper.html` | 仅桥接板占位 |

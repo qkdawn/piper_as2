@@ -26,7 +26,7 @@ def body_mass(robot):
     return sum(masses), np.average(points, axis=0, weights=masses)
 
 
-def main():
+def study(fixed, positions, cargo_center):
     dog = URDF.load(str(AS2 / "urdf/as2.urdf"), load_meshes=False)
     arm = URDF.load(str(PIPER / "urdf/piper_description.urdf"),
                     filename_handler=lambda fname: str(PIPER.parent / fname.removeprefix("package://")))
@@ -54,7 +54,7 @@ def main():
             bounds = np.array([vertices.min(axis=0), vertices.max(axis=0)])
         mass, center = body_mass(arm)
         fingers = [arm.get_transform(f"link{i}", "base_link")[:3, 3] for i in (7, 8)]
-        for x in (120, 0):
+        for x in positions:
             # Axis of joint 1, not the mounting hole centre.
             base = np.array([x, 0, MOUNT_Z])
             tip = base + 1000 * (rot[:3, :3] @ np.mean(fingers, axis=0))
@@ -67,8 +67,8 @@ def main():
                     print("sampled arm Z over camera minus camera top", region[:, 2].min() - 173)
             for cargo in (0, 2):
                 for grip in ((0,) if folded else (0, 1)):
-                    parts = [dog_mass, (mass, base + rot[:3, :3] @ center), STRUCTURE, ELECTRONICS,
-                             (cargo, CARGO_CENTER), (grip, tip)]
+                    parts = [dog_mass, (mass, base + rot[:3, :3] @ center), *fixed,
+                             (cargo, cargo_center), (grip, tip)]
                     weights, points = zip(*parts)
                     com = np.average(points, axis=0, weights=weights)
                     gaps = ((com[:2] - feet) * normals).sum(axis=1)
@@ -77,4 +77,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    study([STRUCTURE, ELECTRONICS], (120, 0), CARGO_CENTER)
