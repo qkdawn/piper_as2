@@ -39,15 +39,12 @@ def layout(head_stereo):
     deck = box((144, 272, 8), (0, 0, TOP - 4), 10)
     if not head_stereo:
         deck = deck.union(box((36, 108, 8), (90, 0, TOP - 4)))
-    rear = box((108, 84, 8), (-126, 0, TOP - 4))
-    yield "deck", deck.union(rear), FRAME
+    yield "deck", deck, FRAME
     for sign, name, color in ((1, "power", POWER), (-1, "comms", RADIO)):
         y = sign * 110
         yield name, box((120, 48, 66), (0, y, UNDER - 33), 7), color
         yield name + "_cover", box((124, 52, 5), (0, y, UNDER - 2.5 - 66), 7), FRAME
 
-    yield "lidar_base", cq.Workplane(origin=(-138, 0, TOP)).circle(36).extrude(14), FRAME
-    yield "lidar", cq.Workplane(origin=(-138, 0, TOP + 14)).circle(35).extrude(48), OPTICS
     yield "antenna", box((58, 40, 28), (-36, -110, TOP + 14), 9), RADIO
 
 
@@ -60,11 +57,13 @@ def stereo(head_stereo):
         yield side + "_lens", lens, COMPUTE
 
 
-def expansion(robot, head_stereo=False):
-    stem = "expansion_head" if head_stereo else "expansion"
+def expansion(robot, head_stereo=False, *, equipment=None, stem=None,
+              mount=(HOLE_CENTER_X, 0, TOP), yaw=0, access=None):
+    stem = stem or ("expansion_head" if head_stereo else "expansion")
     parts = cq.Assembly(name="expansion_layout")
     # Front service envelope above the rising AS2 head, Z = 36..82.
-    access = box((82, 124, 46), (ORIN[0] / 2 + 41, 0, 59))
+    if access is None:
+        access = box((82, 124, 46), (ORIN[0] / 2 + 41, 0, 59))
     ET.SubElement(robot, "link", name="stereo_mount")
     if head_stereo:
         x, y, z = HEAD_SEAT
@@ -90,13 +89,13 @@ def expansion(robot, head_stereo=False):
                       filename=filename, scale="0.001 0.001 0.001")
         material = ET.SubElement(visual, "material", name=name + "_finish")
         ET.SubElement(material, "color", rgba=" ".join(map(str, (*color, 1))))
-    for item in layout(head_stereo):
+    for item in equipment if equipment is not None else layout(head_stereo):
         add("rail_mid", item, (0, 0, 0))
     for item in stereo(head_stereo):
         add("stereo_mount", item, offset)
     parts.export(str(BUILD / f"{stem}.step"))
     ET.SubElement(robot, "link", name="arm_mount")
-    attach(robot, "rail_mid", "arm_mount", (HOLE_CENTER_X, 0, TOP))
+    attach(robot, "rail_mid", "arm_mount", mount, yaw)
     return "arm_mount"
 
 

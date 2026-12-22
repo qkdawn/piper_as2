@@ -109,7 +109,7 @@ def assembly(deck=None):
     return robot
 
 
-def build(stem="as2_piper", deck=None):
+def build(stem="as2_piper", deck=None, *, arm_pose=None, viewer=scene_to_html):
     BUILD.mkdir(exist_ok=True)
     robot = assembly(deck)
     ET.indent(robot)
@@ -117,7 +117,7 @@ def build(stem="as2_piper", deck=None):
     ET.ElementTree(robot).write(path, encoding="utf-8", xml_declaration=True)
     model = URDF.load(str(path))
     # Display posture only, in radians and metres. Never sent to hardware.
-    pose = {"piper_joint2": 1.25, "piper_joint3": -0.95,
+    pose = arm_pose.copy() if arm_pose else {"piper_joint2": 1.25, "piper_joint3": -0.95,
             "piper_joint7": 0.018, "piper_joint8": -0.018}
     for leg in ("FL", "FR", "RL", "RR"):
         pose[f"{leg}_thigh_joint"] = 0.81
@@ -135,7 +135,7 @@ def build(stem="as2_piper", deck=None):
     scene.set_camera(angles=(math.radians(-15), math.radians(28), 0),
                      distance=1.55, center=scene.centroid)
     scene.export(path.with_suffix(".glb"))
-    path.with_suffix(".html").write_text(scene_to_html(scene), encoding="utf-8")
+    path.with_suffix(".html").write_text(viewer(scene), encoding="utf-8")
 
 
 if __name__ == "__main__":

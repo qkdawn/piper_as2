@@ -4,6 +4,8 @@
 
 ## 查看整机装配
 
+低位收纳和左右工具箱见[运输布局与重心估算](docs/expansion.md#低位收纳与物资携带)。在 `hardware/` 执行 `uv run --locked python cad/transport.py`，打开 `build/as2_transport.html`，可分别隐藏收纳罩和工具箱。此方案没有高侧舱和后雷达。
+
 带机载 Orin、供电、通信及感知选件的[背负布局方案](docs/expansion.md)单独生成，执行 `uv run --locked python cad/expansion.py`，打开 `build/as2_piper_expansion.html`。下文保留低位空背对照。
 
 在 `hardware/` 下按下文建立环境后执行 `uv run --locked python cad/assembly.py`。生成结果位于 `build/`，不纳入版本管理。
