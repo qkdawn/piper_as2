@@ -1,6 +1,9 @@
 """Stationary, unloaded gripper. No motion commands or load ratings."""
 
+import json
 import math
+import re
+from pathlib import Path
 
 import cadquery as cq
 from trimesh.viewer.notebook import scene_to_html
@@ -88,30 +91,72 @@ def transport(robot):
                      mount=(MOUNT_X, 0, MOUNT_Z), yaw=YAW, access=access)
 
 
+# Classify visual nodes only. Hiding a URDF parent would hide its attachments.
+SYSTEMS = {
+    "AS2 原厂本体": {
+        "机身与四足": r"base_link|[FR][LR]_(hip|thigh|calf|foot)",
+        "原厂传感器 · 未拆分": None,
+        "原厂电池 · 未拆分": None,
+        "现有计算平台 · Orin": r"orin_.+",
+    },
+    "背部承载系统": {
+        "原厂导轨 · 安装件待设计": "rail_mid",
+        "主承载框架": "(left|right)_deck",
+        "机械臂安装底座": "rear_seat",
+    },
+    "机械臂作业系统": {
+        "PiPER": "piper_(base_link|link[1-6])",
+        "末端夹爪": "piper_(gripper_base|link[78])",
+        "腕部相机及支架 · 待建模": None,
+    },
+    "前部感知系统": {
+        "前视双目相机": "stereo|(left|right)_lens",
+        "相机安装支架": "head_adapter",
+    },
+    "能源与通信系统": {
+        "电源转换及配电 · 待建模": None,
+        "通信设备及天线 · 待建模": None,
+        "线束与连接器 · 待建模": None,
+    },
+    "防护与收纳系统": {
+        "设备防护壳 · 待建模": None,
+        "机械臂收纳固定结构 · 待建模": None,
+        "可拆卸收纳罩": "hood|hood_skirt|(left|right)_(hood_trim|sill)",
+    },
+    "物资携带附件": {
+        "工具箱滑座": "(left|right)_runner",
+        "左右工具箱": "(left|right)_(case|rim|lid|latch[01]|tab[01])",
+    },
+}
+
+
+def assembly_tree(scene):
+    tree = {}
+    unassigned = set(scene.graph.nodes_geometry)
+    for system, parts in SYSTEMS.items():
+        tree[system] = {}
+        for label, pattern in parts.items():
+            nodes = [] if pattern is None else sorted(
+                name for name in scene.graph.nodes_geometry
+                if re.fullmatch(f"({pattern})_[0-9]+", name)
+            )
+            if pattern and (not nodes or not unassigned.issuperset(nodes)):
+                raise ValueError(f"Missing or duplicate visual in {label}")
+            unassigned.difference_update(nodes)
+            tree[system][label] = nodes
+    if unassigned:
+        raise ValueError(f"Unassigned visuals: {unassigned}")
+    return tree
+
+
 def preview(scene):
-    scene.set_camera(angles=(-0.23, 0.52, 0), distance=1.37, center=scene.centroid)
+    scene.set_camera(angles=(-0.23, 0.52, 0), distance=1.44, center=scene.centroid)
     html = scene_to_html(scene)
     hook = "scene.add(gltf.scene);"
     if hook not in html:
         raise ValueError("Unexpected trimesh viewer template")
-    return html.replace(hook, hook + """
-const bar = document.createElement("div");
-bar.style.cssText="position:fixed;left:18px;top:18px;display:flex;gap:8px";
-document.body.appendChild(bar);
-for(const [label,pattern] of [["收纳罩",/hood/],["工具箱",/_(case|lid|rim|latch|tab)/]]){
-  const button=document.createElement("button");
-  button.style.cssText="border:0;border-radius:9px;background:#26313b;color:white;padding:9px 14px;cursor:pointer";
-  let visible=true;
-  button.textContent="隐藏"+label;
-  button.onclick=()=>{
-    visible=!visible;
-    gltf.scene.traverse(n=>{if(pattern.test(n.name)) n.visible=visible});
-    button.textContent=(visible?"隐藏":"显示")+label;
-    render();
-  };
-  bar.appendChild(button);
-}
-""")
+    script = Path(__file__).with_name("assembly_tree.js").read_text(encoding="utf-8")
+    return html.replace(hook, hook + script.replace("/*TREE*/{}", json.dumps(assembly_tree(scene))))
 
 
 if __name__ == "__main__":

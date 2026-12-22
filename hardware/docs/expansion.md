@@ -2,7 +2,7 @@
 
 ## 低位收纳与物资携带
 
-在 hardware 下执行 `uv run --locked python cad/transport.py`。打开 `build/as2_transport.html` 查看罩内折臂和两侧箱体，也可导入同名 GLB。URDF 保存关节树，折臂角度仅在[展示代码](../cad/transport.py)中。新增件见 `build/transport.step`，原点为双轨顶面中心。没有控制指令、自动开盖或收臂轨迹。
+在 hardware 下执行 `uv run --locked python cad/transport.py`。打开 `build/as2_transport.html`，取消勾选“防护与收纳系统”查看折臂，展开“物资携带附件”单独隐藏箱体或滑座。各系统的设计状态见[整机与子系统](../README.md#整机与子系统)。同名 GLB 保留展示姿态。URDF 保存关节树，折臂角度仅在[展示代码](../cad/transport.py)中。新增件见 `build/transport.step`，原点为双轨顶面中心。没有控制指令、自动开盖或收臂轨迹。
 
 臂座孔组中心后移至轨心后方 142 mm，安装面从轨上 92 mm 降到 16 mm。底座偏航 −32°，展示时一轴反转 148°，把肘部折向机头。收纳罩从上方取下，底部敞开。收纳静态网格检查未发现手臂与罩、箱体或计算单元相交。没有验证取罩、展开、行走及趴卧过程。轨道与机身网格仍有局部相交，原厂固定界面、座下走线和臂停放锁止待核。不能据此判定防水或运输安全。
 
@@ -36,13 +36,13 @@
 
 在 hardware 下运行 `uv run --locked python cad/expansion.py`。整机见 `build/as2_piper_expansion.html`、同名 GLB 和 URDF。单独审查背负空间用 `build/expansion.step`，原点为双轨顶面中心。实体表示预留外形，不能按实心体积估重或直接加工。
 
-## 机头双目选件
+### 机头双目选件
 
 执行 `uv run --locked python cad/expansion.py --head-stereo`，查看 `build/as2_piper_expansion_head.html` 和 `build/expansion_head.step`。这版移除背板前伸部分，保留相同的双目外形与基线。相机随 AS2 机身定位，导轨调整不改变其外参。STEP 仍以双轨中心为原点。
 
 [原厂部件图](../references/as2/manual-zh-v1.4.pdf#page=5)及[俯视图](../references/as2/manual-zh-v1.4.pdf#page=6)标明头部卡扣可装伴随模组。按俯视图和机头网格暂取 AS2 `base_link` 下 (230, 0, 133) mm 为转接座底面中心。座体为 44 × 48 × 8 mm 占位，未还原卡扣配合面。该处供电和通信能力未确认，暂按独立线束回接 Orin 规划。选型需核对锁止与承重、伴随模组共用空间、机头雷达扫描区、原机相机与照明视野，以及低头时的防撞和线束密封。
 
-## 布局取舍
+### 高位布局取舍
 
 保留原机计算机及朝前插头。旧方案的板底与轨顶齐平，会占用计算机空间。新方案让左右支架跨过计算机，PiPER 的载荷经上板和两侧支架传给双轨。优先让机械臂居中，避免为让开插头把整个臂移到悬臂端。代价是基座比旧版升高 84 mm，需复核重心和侧倾力矩。支架脚与原机拓展坞可能争用轨槽，原厂夹具和共用安装界面仍待确认。
 

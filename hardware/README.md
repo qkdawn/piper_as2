@@ -1,20 +1,41 @@
-# AS2 与 PiPER 硬件集成
+# AS2 移动作业机器人
 
-本目录维护宇树 AS2 与松灵 PiPER 的机械接口、装配设计和加工资料。控制软件和运动仿真见[工作台主目录](../README.md)。当前已有整机布局模型，尚无可加工图纸。
+当前以 **AS2 EDU、无顶轨 Orin、标准版 PiPER 和机头双目** 的低位收纳方案为整理对象。它用于静态空间检查，尚无可加工图纸、额定载荷或整机防护验证。控制软件和运动仿真见[工作台主目录](../README.md)。
 
-## 查看整机装配
+## 整机与子系统
 
-无顶轨 Orin 计算单元可单独生成。在 `hardware/` 执行 `uv run --locked python cad/orin.py`，打开 `build/orin.html` 旋转查看，或导入 `build/orin.step`、`build/orin.glb`。外形和前面板为[参考图估算](docs/expansion.md#无顶轨计算单元)，不含内部电路和固定件。
+在 `hardware/` 下执行 `uv run --locked python cad/transport.py`，打开 `build/as2_transport.html`。左侧展开各系统，勾选框控制整组或单个部件。灰色项没有独立几何。隐藏本体后，安装在本体上的其他系统仍然可见。
 
-低位收纳和左右工具箱见[运输布局与重心估算](docs/expansion.md#低位收纳与物资携带)。在 `hardware/` 执行 `uv run --locked python cad/transport.py`，打开 `build/as2_transport.html`，可分别隐藏收纳罩和工具箱。此方案没有高侧舱和后雷达。
+| 系统 | 现有模型与依据 | 待完成 |
+| --- | --- | --- |
+| AS2 原厂本体 | [机身与四足、原厂传感器和电池资料](references/README.md) · [现有计算平台 Orin](cad/orin.py) | 传感器和电池未单独拆模。计算单元外形、安装位置与前向插头净空待实测。 |
+| 背部承载系统 | [导轨截面和安装基准](cad/assembly.py) · [主承载框架及机械臂安装底座](cad/transport.py) | 原厂导轨安装件、紧固方式和允许力矩待确认。导轨已有固定点不能直接当作外载安装孔。 |
+| 机械臂作业系统 | [PiPER 与末端夹爪](references/piper/src/piper_description/urdf/piper_description.urdf) · [折叠姿态](cad/transport.py) | 腕部相机及支架待选型建模，需复核末端负载、线束和折叠空间。 |
+| 前部感知系统 | [前视双目相机和机头支架](cad/expansion.py) | 当前为外形占位。卡扣、视野、标定和数据接口待核对。 |
+| 能源与通信系统 | [供电与通信接口研究](docs/expansion.md#供电决策) | 低位方案尚未布置电源转换及配电、通信设备及天线、线束与连接器。 |
+| 防护与收纳系统 | [可拆卸防护罩](cad/transport.py) · [防水、防尘和防腐蚀要求](docs/expansion.md#防水防尘防腐蚀) | 设备防护壳和机械臂收纳固定结构待设计。现有罩底部敞开，不承担密封或锁止功能。 |
 
-带机载 Orin、供电、通信及感知选件的[背负布局方案](docs/expansion.md)单独生成，执行 `uv run --locked python cad/expansion.py`，打开 `build/as2_piper_expansion.html`。下文保留低位空背对照。
+**可选物资携带附件** 包含左右工具箱和滑座，单独控制显示。箱体、滑座防脱和偏载分析见[低位收纳与物资携带](docs/expansion.md#低位收纳与物资携带)。装载示例不代表额定载荷。
 
-在 `hardware/` 下按下文建立环境后执行 `uv run --locked python cad/assembly.py`。生成结果位于 `build/`，不纳入版本管理。
+## 模型入口
 
-- 双击 `as2_piper.html` 离线旋转、平移和缩放。浅灰为 AS2，蓝色为标准版 PiPER，橙色为估算导轨和桥接板占位件。
-- `as2_piper.glb` 可独立导入三维软件，采用米制、Y 向上。它和 HTML 使用同一展示姿态。
-- `as2_piper.urdf` 保留原厂内部关节，以 AS2 的 `base_link` 为根，机械臂名称加 `piper_` 前缀。读取时保留同目录导轨 STL 和相邻的 `../references/`。URDF 不保存展示关节角。占位件只有显示几何，未定义惯量和碰撞体。
+在 `hardware/` 下使用 `uv run --locked python` 加表中的脚本和参数。生成文件位于 `build/`，不纳入版本管理。
+
+| 用途 | 脚本 | 离线预览 | STEP 范围 |
+| --- | --- | --- | --- |
+| 低位整机 | [cad/transport.py](cad/transport.py) | `as2_transport.html` | `transport.step`，新增件及计算单元，不含原厂整机网格 |
+| 无顶轨计算单元 | [cad/orin.py](cad/orin.py) | `orin.html` | `orin.step`，[外形与面板估模](docs/expansion.md#无顶轨计算单元) |
+| 空背桥接板对照 | [cad/assembly.py](cad/assembly.py) | `as2_piper.html` | 仅桥接板占位 |
+| 高位背架双目对照 | [cad/expansion.py](cad/expansion.py) | `as2_piper_expansion.html` | `expansion.step`，含高侧舱占位 |
+| 高位机头双目对照 | `cad/expansion.py --head-stereo` | `as2_piper_expansion_head.html` | `expansion_head.step`，含高侧舱占位 |
+
+整机同名 GLB 采用米制、Y 向上。URDF 保留原厂关节，以 AS2 的 `base_link` 为根，PiPER 名称加 `piper_` 前缀。读取时保留同目录 STL 和相邻的 `../references/`。URDF 不保存展示关节角。占位件只有显示几何，未定义惯量和碰撞体。
+
+## 装配基准与对照方案
+
+[原厂图纸和接口坐标](references/README.md)给出 AS2 双轨中心距 152 mm、PiPER 孔距 70 × 70 mm。[历史参数表](references/参数表/)保留三个版本。尺寸定型以原厂资料和实测为据。
+
+低位方案的独立安装位姿见[布局与静态重心估算](docs/expansion.md#低位收纳与物资携带)。以下尺寸用于空背桥接板对照。
 
 [装配源文件](cad/assembly.py) 中的 `RAIL_MID` 表示双轨顶面中心在 AS2 机身系中的位置，轴向与机身一致。初值 (−10, 0, 86) mm 由手册俯视图相对前后髋轴的位置和机背网格高度估算，待实测。导轨截面按手册简化。桥接板外包络暂取 110 × 172 × 8 mm，不含紧固结构。板顶面中心对准 PiPER 四孔中心，沿轨偏移由 `HOLE_CENTER_X` 控制，绕竖轴转角由 `YAW_DEG` 控制。零度时两机 +X 同向，PiPER 基座原点位于孔组中心前方 5 mm。
 
@@ -48,9 +69,3 @@ uv run --locked python -c "import cadquery as cq; print(cq.__version__, cq.Workp
 | `build/` | 存放可重建的 STEP、预览和仿真网格。正式加工交付使用同一修订版的 STEP、PDF 工程图与物料清单。 |
 
 目录随内容创建。向仿真传递位姿时写明父子坐标系、原点与轴向，按目标格式转换单位。仿真网格用于空间检查，安装孔和螺纹尺寸需追溯到设备图纸或实测记录。
-
-## 首件设计
-
-[AS2 EDU 硬件与传感器参数表](references/参数表/)保留了三个历史版本。设计尺寸请核对原厂资料和实测记录。
-
-参见[原厂图纸、三维模型与接口坐标](references/README.md)。AS2 双导轨中心距为 152 mm，标准版 PiPER 的安装孔距为 70 × 70 mm。先按桥接板布局，保留背部扩展口。固定方式、螺纹归属和承载条件需在加工前核实。
