@@ -42,6 +42,9 @@ body.platform{--rail-bg:#0e1c31;--rail-ink:#bdcfe7;--rail-selected:#214f98}
 #driver #brake:enabled:hover{background:#b72e3b;color:white}
 #driver #brake kbd{border-color:currentColor}
 #driver :is(#keyboard-tray,#notice:not(:empty)){background:#191f28}
+#driver #keyboard-tray .keyboard-key kbd{color:inherit}
+#driver #keyboard-tray span.keyboard-key{background:#1c222c;border-color:var(--edge);color:#758398}
+#driver #keyboard-tray button.keyboard-key:disabled{color:#b4c2d6;background:var(--key);border-color:#323b49}
 #driver #connection[data-state=online]{color:#50d9b2}
 #driver #drive-model{background:radial-gradient(ellipse at 50% 58%,#283749,#141c28 70%,#101720)}
 #driver #hud span{

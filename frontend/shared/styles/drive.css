@@ -87,12 +87,20 @@ body.platform.driving{--side:clamp(326px,26vw,390px);height:100dvh;min-height:0;
   #keyboard-tray:has(.keyboard-scroll:not([hidden])){position:static;grid-column:1/-1;min-width:0}
 }
 #keyboard-tray .keyboard-scroll{max-height:52vh;overflow:auto;padding:6px}
-#keyboard-tray .keyboard{min-width:785px}
+#keyboard-tray .keyboard{container-type:inline-size;min-width:0;padding:0;border:0;background:transparent}
+#keyboard-tray .keyboard-main{gap:5px}
+#keyboard-tray .keyboard-row{gap:4px}
 #keyboard-tray .keyboard-key{height:clamp(42px,5.5vh,52px);gap:3px}
 #keyboard-tray .keyboard-key kbd{font:600 14px/1.2 var(--ui-font)}
 #keyboard-tray .keyboard-key:disabled{opacity:1;color:#718095}
 #keyboard-tray .keyboard-key:not(button){background:transparent;border-color:transparent;color:#7b899c}
-#keyboard-tray .keyboard-key small{font-size:11px}
+#keyboard-tray .keyboard-key small{font-size:11px;line-height:1.15;text-wrap:balance}
+@container (width < 760px){
+  /* Keep the letter positions, omit unbound punctuation and trailing modifiers. */
+  #keyboard-tray .keyboard-slot:has(>span):not(:first-child,[data-code^="Key"]){display:none}
+  #keyboard-tray .keyboard-key{height:48px;padding:2px 0;gap:2px}
+  #keyboard-tray .keyboard-key small{font-size:clamp(10px,2cqi,11px)}
+}
 #keyboard-tray .keyboard-key svg{display:none}
 #drive-stage:has(.keyboard-scroll:not([hidden])) :is(#sticks,#hud){display:none}
 .drive-bottom{border-top:1px solid var(--edge);border-bottom:0;font-size:13px}
