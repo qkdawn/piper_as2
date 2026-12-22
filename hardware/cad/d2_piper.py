@@ -17,27 +17,6 @@ LIFT = DOCK_ORIGIN[2] + orin.HEIGHT + 5  # provisional gap above the dock
 HOLES = [(FLANGE_X + x, y) for x in (-35, 35) for y in (-35, 35)]
 
 
-def ethernet():
-    # Assumed short patch lead. The manual shows a PC, not this cable route.
-    x, y, z = DOCK_ORIGIN
-    x += orin.PANEL
-    y += orin.LAN_Y
-    z += orin.PANEL_Z
-    yield "lan_plug", orin.slot(x, y, z, 15, 14, 18, 1.5), (0.21, 0.26, 0.32)
-    yield "lan_boot", orin.slot(x + 18, y, z, 10, 10, 14, 3), (0.10, 0.48, 0.47)
-    yield "lan_body_plug", box((14, 15, 18), (SDK_X, RJ_Y, SDK_Z + 9), 1.5), orin.DARK
-    yield "lan_body_boot", box((10, 10, 14), (SDK_X, RJ_Y, SDK_Z + 25), 2), (0.10, 0.48, 0.47)
-    # Tangent at each boot follows its insertion axis.
-    start, end = x + 32, SDK_Z + 32
-    # Turn toward the right rail before crossing the BAT and SBUS station.
-    path = cq.Workplane().spline(
-        [(start, y, z), (89, -30, z + 2), (105, -46, 33),
-         (134, -39, 59), (134, -4, 85), (107, RJ_Y, 72), (SDK_X, RJ_Y, end)],
-        tangents=[(1, 0, 0), (0, 0, -1)])
-    cable = cq.Workplane("YZ", origin=(start, y, z)).circle(3).sweep(path)
-    yield "lan_cable", cable, (0.05, 0.68, 0.60)
-
-
 def equipment():
     yield "sdk_panel", box((22, 64, 1), (SDK_X, 0, SDK_Z - 1.5), 4), orin.BASE
     for name, y, width, color in [("bat", -18, 11, orin.GOLD),
@@ -62,7 +41,7 @@ def mount(robot):
     x, y, z = DOCK_ORIGIN
     access = box((40, orin.WIDTH, orin.HEIGHT), (x + orin.FRONT + 20, y, z + orin.HEIGHT / 2))
     return expansion(robot, True, equipment=equipment(), stem="d2_piper",
-                     mount=(-FLANGE_X, 0, LIFT + PLATE_T), access=access, wiring=ethernet())
+                     mount=(-FLANGE_X, 0, LIFT + PLATE_T), access=access)
 
 
 def preview(scene):
@@ -76,24 +55,21 @@ panel.style.cssText='position:fixed;top:16px;left:16px;background:#f5f7faee;bord
 panel.innerHTML=`<strong>AS2 × PiPER · 底座试装</strong><br>
   <label><input type="checkbox" checked> 保留 Orin 与 LIFT_MM mm 垫块</label><br>
   <label><input type="checkbox" checked> 显示机械臂</label><br>
-  <label><input type="checkbox" checked> Orin ↔ 机背短线示意</label><br>
   <button>整机</button> <button>安装面</button> <button>网口</button>`;
 document.body.append(panel);
-const [dock,arm,ethernet]=panel.querySelectorAll("input");
+const [dock,arm]=panel.querySelectorAll("input");
 const plate=gltf.scene.getObjectByName('adapter');
 const mount=gltf.scene.getObjectByName('arm_mount');
 const reference=[plate.position.z,mount.position.z];
 function updateFit(){
-  ethernet.disabled=!dock.checked;
   gltf.scene.traverse(n=>{
     if(/^(orin_|spacer_)/.test(n.name)) n.visible=dock.checked;
-    if(/^lan_/.test(n.name)) n.visible=dock.checked && ethernet.checked;
   });
   [plate,mount].forEach((n,i)=>n.position.z=reference[i]-(dock.checked?0:LIFT_MM/1000));
   mount.visible=arm.checked;
   render();
 }
-dock.onchange=arm.onchange=ethernet.onchange=updateFit;
+dock.onchange=arm.onchange=updateFit;
 requestAnimationFrame(()=>{
   const views=[[camera.position.toArray(),controls.target.toArray(),camera.up.toArray()],
                [[.24,.39,.34],[.01,.11,0],[0,1,0]],
