@@ -7,6 +7,35 @@ import unittest
 
 @unittest.skipUnless(importlib.util.find_spec("dufomap"), "Requires the static-map environment")
 class StaticCloud(unittest.TestCase):
+    def test_jt128_blind_zone_uses_each_origin_and_keeps_rgb_aligned(self):
+        import numpy as np
+        from scripts.mapping.static_cloud import StreamingMap, static_cloud
+
+        y, z = (np.mgrid[-12:12, -12:12] + .5) * .05
+        wall = np.column_stack((np.full(y.size, .025), y.ravel(), z.ravel()))
+        origin = np.array([-4., 0., 0.])
+        near = origin + (wall - origin) / 32
+        mixed = np.stack((near, wall), axis=1).reshape(-1, 3).astype('<f4')
+        model = StreamingMap()
+        model.add(near, origin)
+        self.assertFalse(model.pending)
+        model.add(mixed, origin)
+        preview = model.snapshot()
+        self.assertGreater(len(preview), 400)
+        self.assertTrue(np.all(preview[:, 0] > 0))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            np.vstack((near, mixed)).astype('<f4').tofile(root/'xyz.bin')
+            (root/'rays.txt').write_text(
+                f"1 {len(near)} -4 0 0 0\n2 {len(mixed)} -4 0 0 0\n")
+            colors = np.full(len(near)+len(mixed), 0xFF000001, '<u4')
+            colors[len(near)+1::2] = 0xFF000002
+            colors.tofile(root/'colors.bin')
+            result = static_cloud(root)
+            self.assertEqual(set(map(tuple, result)), set(map(tuple, preview)))
+            rgb = np.fromfile(root/'static.rgb', '<u4')
+            np.testing.assert_array_equal(rgb, np.full(len(result), 2))
+
     def test_moving_occluder_in_front_of_wall(self):
         import numpy as np
         from scripts.mapping.static_cloud import static_cloud

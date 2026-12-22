@@ -64,6 +64,8 @@
 
 标准新建地图由 FAST-LIO2 配准点云和 IMU，RTAB-Map 优化平面关键帧和轨迹。停止采集后，用优化后的各帧雷达原点做 DUFOMap 动态去除（5 cm，d_p=1），再对 5 cm 格心做 SOR（20 邻居，2.5 倍标准差）。实时预览使用 FAST-LIO2 位姿，最终结果以任务返回的算法和清理状态为准。
 
+实时清理和最终三维点云清理沿用禾赛 FAST-LIO 的 JT128 盲区配置。每帧按到当帧雷达原点的三维距离排除小于 0.5 m 的回波，避免近场回波遮挡 DUFOMap 的自由空间射线。仅在半米内观测到的细节可能缺失。该处理不改变原始录包、FAST-LIO2 里程计输入或 RTAB-Map 二维栅格。
+
 安装前在 Orin 准备 CMake、C++17、RTAB-Map 0.23 开发包、OpenCV、PCL、系统 Python 的 NumPy 和 SciPy，以及已标定的 `~/as2_platform/config/navigation-frames.json`。清理程序使用独立环境。以下命令中的 `DUFOMAP_WHEEL` 指向预先构建的 ARM64 Python 3.11 版 dufomap 1.1.1 wheel。不可复制仿真的 x86 包。
 
 ```bash

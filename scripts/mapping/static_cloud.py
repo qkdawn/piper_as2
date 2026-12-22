@@ -19,6 +19,14 @@ from dufomap import dufomap
 from scipy.spatial import cKDTree
 
 STEP = 0.05
+# Hesai FAST-LIO config/jt128.yaml preprocess.blind, in metres.
+# Close returns in the AS2 odometry stream block DUFOMap free-space rays.
+JT128_BLIND = 0.5
+
+
+def visible_returns(xyz, origin):
+    delta = xyz - np.asarray(origin, dtype=np.float64)
+    return np.einsum("ij,ij->i", delta, delta) >= JT128_BLIND**2
 
 
 def rtab_frames(source):
@@ -89,6 +97,9 @@ class StreamingMap:
         self.centers = np.empty((0, 3), dtype="<f4")
 
     def add(self, xyz, origin):
+        xyz = xyz[visible_returns(xyz, origin)]
+        if not len(xyz):
+            return
         self.pose = [*origin, 1., 0., 0., 0.]
         self.model.run(xyz, self.pose, cloud_transform=False)
         self.pending.append(xyz)
@@ -110,6 +121,9 @@ def static_cloud(source):
     model = dufomap(STEP, .05, 1, num_threads=1)
     count = 0
     for xyz, pose in scans(source):
+        xyz = xyz[visible_returns(xyz, pose[:3])]
+        if not len(xyz):
+            continue
         model.run(xyz, pose, cloud_transform=False)
         count += 1
     if not count:
@@ -128,13 +142,19 @@ def static_cloud(source):
     observed = {}
     dynamic = 0
     for xyz, pose in scans(source):
+        visible = visible_returns(xyz, pose[:3])
+        if colors is not None:
+            packed = colors[offset:offset+len(xyz)][visible]
+            offset += len(xyz)
+        xyz = xyz[visible]
+        if not len(xyz):
+            continue
         mask = model.segment(xyz, pose, cloud_transform=False).reshape(-1) == 1
         dynamic += int(mask.sum())
         indices = np.floor(xyz[~mask].astype(np.float64) / STEP).astype(np.int64)
         cells.update(map(tuple, indices))
         if colors is not None:
-            packed = colors[offset:offset+len(xyz)][~mask]
-            offset += len(xyz)
+            packed = packed[~mask]
             valid = packed >> 24 != 0
             observed.update(zip(map(tuple, indices[valid]), packed[valid] & 0xffffff))
     if len(cells) <= 20:
