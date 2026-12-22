@@ -2,7 +2,8 @@ import {watch} from 'vue'
 import {viewBackground} from './viewTheme.js'
 import {sceneResources} from './resources.js'
 import * as T from 'three'
-import {voxelLayer} from './voxelLayer.js'
+import {cloudPass,splatMaterial} from './potree.js'
+import {voxelLayer,voxelColors} from './voxelLayer.js'
 import {previewLayout,exteriorView,interiorView,eyeBlocked} from './previewView.js'
 
 export function dragView(surface, move, zoom, hover) {
@@ -38,7 +39,11 @@ export function stage(dom, {fov=48, near=.02, far=240, pixels=1.7, bg}){
     if(lens.isPerspectiveCamera)lens.aspect=w/h
     lens.updateProjectionMatrix()
     position?.()
-    renderer.render(scene,lens)
+    if(world.cloudPass&&lens.layers.isEnabled(0)){
+      world.cloudPass.draw(lens,world.enhanced)
+      renderer.autoClear=false
+      try{renderer.render(scene,lens)}finally{renderer.autoClear=true}
+    }else renderer.render(scene,lens)
   }
   let observer, frame
   function onResize(redraw, extra) {
@@ -53,11 +58,13 @@ export function stage(dom, {fov=48, near=.02, far=240, pixels=1.7, bg}){
     observer?.disconnect()
     cancelAnimationFrame(frame)
     for(const resource of sceneResources(scene))resource.dispose()
+    world.cloudPass?.dispose()
     renderer.dispose()
     renderer.forceContextLoss()
     canvas.remove()
   }
-  return {dom,canvas,scene,camera,renderer,draw,onResize,dispose}
+  const world={dom,canvas,scene,camera,renderer,draw,onResize,dispose,enhanced:true}
+  return world
 }
 
 export function groundGrid(scene,size,steps,major,minor,z=0){
@@ -149,26 +156,63 @@ export function pointLayer(scene,size,heightColor){
 
 // Only a PCL preview has a measured cell size. Keep legacy XYZ and saved
 // clouds as points, even when switching formats in an existing view.
-export function mapLayer({scene,renderer},size,heightColor){
-  const points=pointLayer(scene,size,heightColor),cells=voxelLayer(scene)
+export function mapLayer(world){
+  const {renderer}=world
+  const scene=new T.Scene()
+  const points=new T.Points(new T.BufferGeometry(),splatMaterial())
+  scene.add(points)
+  const cells=voxelLayer(scene)
+  const ramp=voxelColors.map(c=>new T.Color(c)),tint=new T.Color()
+  const u=points.material.uniforms
+  let pass
+  world.cloudPass={
+    draw(camera,enhanced){
+      pass??=cloudPass(renderer,scene,points)
+      pass.draw(camera,enhanced)
+    },
+    dispose(){
+      pass?.dispose()
+      for(const resource of sceneResources(scene))resource.dispose()
+    }
+  }
   return {
-    paint(xyz,step=0,rgb=xyz?.rgb){
+    scene,
+    paint(xyz,step=0,rgb=xyz?.rgb,layout){
       cells.paint(xyz,step)
-      points(step>0?null:xyz,3,false,rgb)
+      const n=step>0?0:(xyz?.length??0)/3
+      const {position,color}=vertices(points,n)
+      if(!n)return
+      const {lo,hi}=layout??previewLayout(xyz,0,false)
+      const [w,d,h]=hi.map((v,i)=>v-lo[i])
+      // A flat XYZ buffer carries no octree spacing. Estimate the projected
+      // footprint from the trimmed bounding surface, never change the samples.
+      u.spacing.value=2*Math.sqrt(2*(w*d+w*h+d*h)/n)
+      position.array.set(xyz)
+      if(rgb)color.array.set(rgb)
+      else for(let i=0;i<n;i++){
+        const t=7*T.MathUtils.clamp((xyz[3*i+2]-lo[2])/Math.max(.01,h),0,1)
+        const k=Math.min(6,Math.floor(t))
+        tint.lerpColors(ramp[k],ramp[k+1],t-k)
+        color.setXYZ(i,tint.r,tint.g,tint.b)
+      }
     },
     cut(z){
-      renderer.clippingPlanes=z==null?[]:[new T.Plane(new T.Vector3(0,0,-1),z)]
+      u.ceiling.value=z??Infinity
       cells.cut(z)
     }
   }
 }
 
-export function lidar(host,{cumulative=false,capture}={}){
+export function lidar(host,{cumulative=false,capture,project}={}){
   const world=stage(host,capture?{}:{bg:viewBackground.value})
   const {dom,scene,camera,draw,onResize,dispose}=world
   const grid=groundGrid(scene,24,24,0x446281,0x233950,-.31)
+  grid.material.transparent=true
+  grid.material.opacity=.38
+  grid.material.depthWrite=false
   const axes=new T.AxesHelper(.45)
   scene.add(axes)
+  const route=cumulative&&!capture?trajectory(scene,0x57e4ff):null
   const top=capture?new T.OrthographicCamera():null
   if(capture){
     // Layer zero contains the returns, regardless of the preview encoding.
@@ -176,15 +220,9 @@ export function lidar(host,{cumulative=false,capture}={}){
     axes.layers.set(1)
   }
   function tint(c,z){
-    if(layout?.cameraInit){
-      // Match the preview legend (orange below, violet above) across the
-      // room's height range, independent of the current display cut.
-      const h=(z-layout.lo[2])/Math.max(.01,layout.hi[2]-layout.lo[2])
-      return c.setHSL(.04+.73*T.MathUtils.clamp(h,0,1),.94,.55)
-    }
     return c.setHSL(.63-.6*T.MathUtils.clamp((z+.45)/2.1,0,1),.94,.55)
   }
-  const map=cumulative?mapLayer(world,1.7,tint):null
+  const map=cumulative?mapLayer(world):null
   const points=cumulative?null:pointLayer(scene,2.2,tint)
   const focus=new T.Vector3()
   const bounds=cumulative?new T.Box3():null
@@ -233,6 +271,7 @@ export function lidar(host,{cumulative=false,capture}={}){
       camera.lookAt(focus)
     }
     draw(null,lens)
+    project?.(lens,dom.clientWidth,dom.clientHeight)
     capture?.project(lens,dom.clientWidth,dom.clientHeight)
   }
   function cutZ(){return cutMode==='auto'?layout?.cut??null:cutMode}
@@ -276,6 +315,8 @@ export function lidar(host,{cumulative=false,capture}={}){
   })
   const viewer={zoom(factor){autoFit=false;controls.zoom(factor)},reset,dispose(){stopTheme?.();dispose()}}
   if(cumulative)return {
+    track(path){route?.(path)},
+    enhance(on){world.enhanced=on;view()},
     ...viewer,bounds,inside:enter,refresh:frame,
     get interior(){return inside},
     get cutZ(){return cutZ()},
@@ -283,7 +324,7 @@ export function lidar(host,{cumulative=false,capture}={}){
     cut(z){cutMode=z;map.cut(cutZ());frame()},
     paint({xyz,step=0,cameraInit}){
       layout=previewLayout(xyz,step,cameraInit)
-      map.paint(layout.xyz,step,xyz.rgb)
+      map.paint(layout.xyz,step,xyz.rgb,layout)
       bounds.setFromArray(layout.xyz).expandByScalar(step/2)
       grid.position.z=layout.lo[2]-.02
       if(typeof cutMode==='number'&&(cutMode<=bounds.min.z||cutMode>=bounds.max.z))cutMode='auto'

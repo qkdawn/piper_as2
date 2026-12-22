@@ -1,6 +1,6 @@
 import * as T from 'three'
 
-export const voxelColors=['#f65a18','#feca15','#a7f027','#0bee64','#10f1fa','#258ffb','#4944fc','#b548f4']
+export const voxelColors=['#437ab4','#50adcf','#52d4ca','#8ad8af','#c7df91','#f4da84','#f5af68','#eb7957']
 
 // Limit the influence of isolated returns on the height colours only. All
 // occupied cells, including the extremes, are still drawn at the wire resolution.

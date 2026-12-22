@@ -1,5 +1,5 @@
 <script setup>
-import {shallowReactive,shallowRef,useTemplateRef,watch} from 'vue'
+import {shallowReactive,shallowRef,useTemplateRef,useSlots,watch} from 'vue'
 import {onClickOutside} from '@vueuse/core'
 import {lidar} from '../../shared/renderers/scene.js'
 import {displayTrack,projectTrack} from './cloudTrack.js'
@@ -11,9 +11,13 @@ const props=defineProps({frame:Object,externalReset:Boolean,capture:Boolean,stat
 const host=useTemplateRef('host')
 const menu=useTemplateRef('menu')
 const view=shallowReactive({min:0,max:0,cut:null,roof:false,inside:false,blocked:false})
+const slots=useSlots(),projection=shallowRef(null)
+function project(camera,width,height){
+  if(slots.overlay)projection.value={camera,width,height}
+}
 const overlay=shallowRef({})
 const tools=shallowReactive({
-  flat:false,cloud:true,grid:true,follow:false,trail:true,robot:true,layers:false,track:[],
+  enhanced:true,flat:false,cloud:true,grid:true,follow:false,trail:true,robot:true,layers:false,track:[],
   project(camera,width,height){overlay.value=projectTrack(tools.track,camera,width,height)}
 })
 onClickOutside(menu,()=>tools.layers=false)
@@ -50,9 +54,11 @@ function changeView(inside){
 }
 watch([host,()=>props.capture],([element,capture],_,cleanup)=>{
   if(!element)return
-  scene=lidar(element,{cumulative:true,capture:capture?tools:null})
+  scene=lidar(element,{cumulative:true,project,capture:capture?tools:null})
+  if(!tools.enhanced)scene.enhance(false)
   const stop=watch([()=>props.frame,()=>props.track,()=>props.paused],([frame,track,paused],previous)=>{
     if(!frame||paused)return
+    if(!capture&&track!==previous?.[1])scene.track(track)
     tools.track=capture?displayTrack(frame.track??track,frame):[]
     if(!tools.track.length)tools.follow=false
     if(!previous?.[2]&&previous?.[0]===frame)scene.refresh()
@@ -60,7 +66,7 @@ watch([host,()=>props.capture],([element,capture],_,cleanup)=>{
     syncView()
   },{immediate:true})
   cleanup(()=>{
-    stop();scene.dispose();scene=null
+    stop();scene.dispose();scene=null;projection.value=null
     tools.track=[];tools.follow=false;view.blocked=false;view.inside=false
   })
 },{flush:'post'})
@@ -69,6 +75,7 @@ defineExpose({zoom:factor=>scene?.zoom(factor),reset:()=>changeView(false)})
 
 <template>
 <div v-if="frame" class="taskCloud" ref="host"></div>
+<slot v-if="frame&&projection" name="overlay" v-bind="projection"/>
 <svg v-if="capture&&frame&&tools.track.length" class="cloudTrace" role="img" aria-label="FAST-LIO 机器人位置与轨迹">
   <g v-if="tools.trail" fill="none" stroke-linecap="round" stroke-linejoin="round">
     <path :d="overlay.path" stroke="#0a253f" stroke-width="5"/>
@@ -102,6 +109,7 @@ defineExpose({zoom:factor=>scene?.zoom(factor),reset:()=>changeView(false)})
   </div>
   <slot/>
   <div v-if="frame" class="cloudViews" :class="{viewTools:capture}">
+    <button :aria-pressed="tools.enhanced" title="点云表面混合与 EDL 深度增强" @click="tools.enhanced=!tools.enhanced;scene.enhance(tools.enhanced)">增强</button>
     <button v-if="!tools.flat&&(frame.cameraInit||frame.step)" :title="view.inside?'返回地图全景':'从空旷处观察，拖动环视，滚轮缩放'" @click="changeView(!view.inside)">{{ view.inside?'外部视角':'内部视角' }}</button>
     <button v-if="!externalReset" title="恢复默认取景和自动去顶" @click="changeView(false)" aria-label="重置视角"><SvgIcon v-if="capture" name="reset"/><template v-else>重置视角</template></button>
   </div>

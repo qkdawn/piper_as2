@@ -164,6 +164,7 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearTimeout(timer)})
     title="保留当前地图和里程计，重新搜索全图并清除旧返航点" @click="send('relocalize')">全局重定位</button>
    </div>
    <PatrolMap ref="patrolMap" v-if="grid" :grid="grid" :state="current" :pose="pose" :path="path" :locked="locked||busy"
+     :cloud-map="maps.find(m=>m.id===mapId&&(m.hasCloud||m.staticPoints))"
      :route="waypoints" :task="taskPresent?current:null" @pick="addPoint"  :selected="selected"
      @select="selected=$event" @edit="editStation"/>
    <div v-else class="empty">

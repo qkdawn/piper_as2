@@ -135,6 +135,8 @@ async function preview(){
       ui.hasCloud=true
     }else if(xyz&&pcd.value&&saved.value.mode==='pcd'&&/^pcd-[0-9a-f]{64}$/.test(id)){
       registered.value={xyz,cameraInit:true}
+    }else if(xyz&&grid){
+      registered.value={xyz,cameraInit:false}
     }else if(xyz){registered.value=null;view.renderCloud(xyz)}
     if(pcd.value){saved.value.points=xyz.length/3;ui.hasCloud=true}
     loaded=key
@@ -293,7 +295,7 @@ onBeforeUnmount(()=>{
     <canvas ref="mapGrid" id="mapGrid" :hidden="dim!==2" aria-label="二维栅格地图"></canvas>
     <div id="mapCloud" :hidden="dim!==3">
       <div ref="mapCloud" class="mapScene" :hidden="!!registered"></div>
-      <CumulativeCloud v-if="registered" ref="registeredView" :frame="registered" :key="activeKey" external-reset/>
+      <CumulativeCloud v-if="registered" ref="registeredView" :frame="registered" :key="activeKey" :track="track&&!staticView?gridTrack(grid,3):undefined" external-reset/>
     </div>
     <div class="map-caption" v-if="viewMode&&hasMap"><b id="mapCaption" v-text="saved?.name"></b><span id="mapBadge" v-text="dim===2?'二维栅格':staticView?'静态体素':'三维点云'"></span></div>
     <div id="mapEmpty" v-if="empty" role="status">

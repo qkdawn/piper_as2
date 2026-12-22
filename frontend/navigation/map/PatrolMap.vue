@@ -11,14 +11,19 @@ import {useDevice} from '../../communication/device'
 import CameraPane from '../../shared/components/CameraPane.vue'
 import ViewDeck from '../../shared/components/ViewDeck.vue'
 import MapTools from './MapTools.vue'
+import PatrolCloud from './PatrolCloud.vue'
 
-const props=defineProps(['grid','state','route','pose','path','locked','task','selected'])
+const props=defineProps(['grid','state','route','pose','path','locked','task','selected','cloudMap'])
+const spatial=ref(false),opened=ref(false)
+const stops=computed(()=>props.task?.waypoints||props.route.map(editorPoint))
+const progress=computed(()=>routeProgress(props.task||{}))
 const emit=defineEmits(['pick','select','edit'])
 const canvas=ref(null),markers=shallowRef([])
 const map=computed(()=>onboardGrid(props.grid))
 const ui=reactive({tool:'pick',cursor:''})
 const deck=ref(null),overlay=ref(null)
 defineExpose({orient(){
+  spatial.value=false
   ui.tool='pick'
   deck.value.reveal('global')
   nextTick(()=>overlay.value?.orient())
@@ -52,10 +57,10 @@ onMounted(()=>{
   mapper=chart(canvas.value,ui,options,pick)
   watchEffect(()=>{
     if(!globalVisible.value)return
-    const {task,pose,path,route,locked}=props
-    const {visited,active}=routeProgress(task||{})
+    const {pose,path,locked}=props
+    const {visited,active}=progress.value
     mapper.update({map:map.value,pose,path:layers.value.plan?path:[],localView:layers.value,completed:visited,waypoint_index:active},
-      null,task?.waypoints||route.map(editorPoint),!locked)
+      null,stops.value,!locked)
   })
 })
 </script>
@@ -65,17 +70,25 @@ onMounted(()=>{
    @visibility-change="globalVisible=$event.includes('global')">
   <template #global>
    <div class="viewport">
-    <canvas ref="canvas" :data-tool="locked?'pan':ui.tool" :data-grid-width="grid.width" :data-grid-height="grid.height"
+    <canvas v-show="!spatial" ref="canvas" :data-tool="locked?'pan':ui.tool" :data-grid-width="grid.width" :data-grid-height="grid.height"
       :aria-label="locked?'巡检地图，拖动平移，滚轮缩放':'点击地图添加巡检点，拖动设置朝向，滚轮缩放'"/>
-    <RouteOverlay ref="overlay" v-if="!locked" :markers="markers" :route="route" :selected="selected"
+    <RouteOverlay ref="overlay" v-if="!locked&&!spatial" :markers="markers" :route="route" :selected="selected"
       :editable="ui.tool==='pick'" :project-back="point=>mapper.meter(point)" :contains="map.contains"
       @select="emit('select',$event)" @edit="(i,patch)=>emit('edit',i,patch)"/>
-    <LocalLayers :planner="planner" :state="state" @update="layers=$event"/>
-    <span class="cursor">{{ui.cursor}}</span>
+    <LocalLayers v-show="!spatial" :planner="planner" :state="state" @update="layers=$event"/>
+    <span v-show="!spatial" class="cursor">{{ui.cursor}}</span>
+    <PatrolCloud v-if="opened&&cloudMap" v-show="spatial" :key="cloudMap.id" :id="cloudMap.id" :static-points="cloudMap.staticPoints"
+      :visible="spatial&&globalVisible" :stops="stops" :progress="progress" :selected="selected"
+      :pose="pose" :path="layers.plan?path:[]" :locked="locked"
+      @select="emit('select',$event)" @pick="pick"/>
    </div>
   </template>
   <template #global-tools>
-   <MapTools v-model:tool="ui.tool" :manual="locked" @magnify="mapper.magnify($event)" @fit="mapper.fit()"/>
+   <template v-if="cloudMap">
+    <button :aria-pressed="!spatial" title="二维全局地图" @click="spatial=false">2D</button>
+    <button :aria-pressed="spatial" title="三维全局地图" @click="opened=true;spatial=true">3D</button>
+   </template>
+   <MapTools v-if="!spatial" v-model:tool="ui.tool" :manual="locked" @magnify="mapper.magnify($event)" @fit="mapper.fit()"/>
   </template>
   <template #local="{visible}">
    <LocalPlanner ref="local" :visible="visible" :planner="planner" :state="state" :layers="layers" :pose="pose" :path="layers.plan?path:[]"/>

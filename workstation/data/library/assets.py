@@ -119,6 +119,7 @@ def catalog(maps):
                 algorithm=m.get("algorithm"), params=m.get("params"),
                 pcd=m.get("pcd"), remote=m.get("remote"),
                 frames=m.get("frames"), points=m.get("points"), rmse=m.get("rmse"),
+                staticPoints=m.get("staticPoints"),
                 origin=origin, originNote=note, plannable=not reason, planReason=reason,
                 format=g["imageFormat"]+" / YAML" if grid else ext.upper(),
                 hasGrid=grid, cloudFormat=ext, hasCloud=bool(cloud),

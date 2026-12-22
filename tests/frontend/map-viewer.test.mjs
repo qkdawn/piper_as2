@@ -1,10 +1,22 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readLocalMap as read} from '../../frontend/mapping/viewer/localMap.js'
-import {previewFrame} from '../../frontend/perception/cloud/pcd.js'
+import {mapCloud,previewFrame} from '../../frontend/perception/cloud/pcd.js'
 import {gridTransform,gridTrack,drawTrack,trackOccupancy} from '../../frontend/mapping/viewer/surface.js'
 import {voxelLayer} from '../../frontend/shared/renderers/voxelLayer.js'
 import {mapLayer,trajectory} from '../../frontend/shared/renderers/scene.js'
+
+test('a published static map never silently switches to the unfiltered cloud',async t=>{
+  const calls=[]
+  t.mock.method(globalThis,'fetch',async url=>{
+    calls.push(url)
+    return new Response(new Float32Array([1,2,3]))
+  })
+  assert.deepEqual(await mapCloud('room',1),new Float32Array([1,2,3]))
+  await assert.rejects(mapCloud('room',2),/不完整/)
+  await mapCloud('final')
+  assert.deepEqual(calls,['./maps/static?id=room','./maps/static?id=room','./maps/cloud?id=final'])
+})
 
 test('Orin PCL 1.10 voxel I-frame decodes independently on both sides of the origin',()=>{
   // Three occupied voxels encoded on the AS2. Expand the cumulative frequency table.
@@ -35,8 +47,8 @@ test('Orin PCL 1.10 voxel I-frame decodes independently on both sides of the ori
 })
 
 test('occupied cells fill one box each at the current resolution, raw XYZ stays points',()=>{
-  const objects=[],scene={add:o=>objects.push(o)}
-  const layer=mapLayer({scene,renderer:{}},2,c=>c.set(0xffffff))
+  const layer=mapLayer({})
+  const objects=layer.scene.children
   const cells=objects.find(o=>o.isMesh),points=objects.find(o=>o.isPoints)
   const g=cells.geometry,u=cells.material.uniforms
   g.computeBoundingBox()

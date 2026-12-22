@@ -96,25 +96,26 @@ watch(()=>ui.task.phase==='recording',(recording,_,cleanup)=>{
 onBeforeUnmount(()=>{revision++})
 
 const {task}=toRefs(ui)
+const result=shallowRef(null),cloud=shallowRef(null)
+const staticMap=computed(()=>result.value?.staticPoints&&result.value.pcd===task.value.id?result.value:null)
 const {available,preview,live,saved,message,resultMessage,wantsResult}=useCaptureCloud(
-  device,task,computed(()=>real.value&&!standalone),computed(()=>ui.pending==='start'))
-const display=computed(()=>preview.value?live.value:saved.value||frame.value)
+  device,task,computed(()=>real.value&&!standalone),computed(()=>ui.pending==='start'),staticMap)
+const display=computed(()=>preview.value?live.value:synced.value?saved.value:frame.value)
 const cloudStatus=computed(()=>{
   const {phase,preview:encoded}=task.value
   if(preview.value)return live.value?message.value+' · '+(live.value.xyz.length/3).toLocaleString()+' 点':message.value
   if(saved.value)return '建图结果 · '+(saved.value.xyz.length/3).toLocaleString()+' 点'
+  if(synced.value)return resultMessage.value
   if(pointCount.value){
     const label=phase!=='recording'||mappingFailed.value?'最后一次预览':stale.value?'等待更新':liveMapping.value?'FAST-LIO2 实时地图':'回传中'
     return label+' · '+pointCount.value.toLocaleString()+(cellSize.value?' 格 · 边长 '+cellSize.value+' cm':' 点')
   }
-  if(synced.value)return resultMessage.value
   if(mappingFailed.value)return phaseLabel.value
   if(encoded)return stale.value?'点云预览不可用':'正在生成预览'
   if(phase==='recording')return '等待 Orin 回传首帧'
   if(disconnected.value)return ''
   return active.value||phase==='failed'?phaseLabel.value:'等待采集'
 })
-const result=shallowRef(null),cloud=shallowRef(null)
 const target=computed(()=>{
   if(!synced.value||ui.task.grid?.pending||['running','stopping'].includes(result.value?.phase))return
   return ['saved','ready'].includes(result.value?.phase)?result.value:cloud.value
@@ -280,11 +281,12 @@ watch(()=>ui.task.preview?(ui.task.job??''):null,(job,_,cleanup)=>{
       <template v-if="synced">
         <MapSave v-if="target" v-model="mapName" :saved="named" :busy="saving"
           :align-id="real&&target.phase==='ready'&&target.hasGrid!==false?target.id:undefined" @save="saveMap"/>
+        <p v-if="!preview&&!saved&&resultMessage" class="captureNote" role="status">{{resultMessage}}</p>
         <p v-if="saveError" class="saveError" role="alert">{{ saveError }}</p>
         <p v-if="resultNote" class="captureNote" role="status">{{ resultNote }}</p>
         <details class="captureDetail"><summary>采集详情</summary>
           <dl class="captureResults">
-            <dt>三维点云</dt><dd><a id="taskMap" :href="'./?replay=latest#map/'+task.id">查看 PCD</a></dd>
+            <dt>三维点云</dt><dd><a id="taskMap" :href="'./?replay=latest#map/'+(staticMap?.id||task.id)">查看点云</a></dd>
             <dt>二维栅格</dt>
             <dd>
               <a v-if="result?.phase==='saved'" :href="'./?replay=latest#map/'+result.id">查看栅格</a>

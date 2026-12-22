@@ -1,22 +1,21 @@
 import {computed,ref,shallowRef,watch} from 'vue'
 import {useDocumentVisibility} from '@vueuse/core'
-import {positions,previewFrame} from '../../perception/cloud/pcd'
+import {mapCloud,previewFrame} from '../../perception/cloud/pcd'
 
 // Live scans are in the factory odometry frame. Keep them separate from the registered
 // recording preview and the final PCD, even when reconnecting to the same job.
-export function useCaptureCloud(device,task,enabled,starting){
+export function useCaptureCloud(device,task,enabled,starting,staticMap){
   const visibility=useDocumentVisibility()
   const live=shallowRef(null),saved=shallowRef(null)
   const message=ref(''),resultMessage=ref(''),retry=ref(0)
-  const wantsResult=ref(false)
+  const wantsResult=ref(true)
   const resultId=computed(()=>task.value.phase==='synced'&&task.value.id||'')
   const available=computed(()=>enabled.value&&device.connected)
   const preview=computed(()=>available.value&&!starting.value&&
     ['idle','recorded','failed','offline','synced'].includes(task.value.phase)&&!(resultId.value&&wantsResult.value))
-  watch(()=>task.value.phase,(phase,previous)=>{
+  watch(()=>task.value.phase,phase=>{
     if(phase==='starting'||phase==='recording')wantsResult.value=false
-    if(phase==='synced'&&['closing','processing','ready','syncing','retry','recording'].includes(previous))
-      wantsResult.value=true
+    if(phase==='synced')wantsResult.value=true
   },{flush:'sync'})
 
   watch([preview,()=>device.panel.identity,visibility,retry],([on,,visible],_,cleanup)=>{
@@ -54,7 +53,7 @@ export function useCaptureCloud(device,task,enabled,starting){
     })
   },{immediate:true,flush:'sync'})
 
-  watch(()=>!preview.value&&!starting.value&&resultId.value,async(id,_,cleanup)=>{
+  watch([()=>!preview.value&&!starting.value&&resultId.value,staticMap],async([id,map],_,cleanup)=>{
     saved.value=null
     resultMessage.value=''
     if(!id)return
@@ -62,13 +61,10 @@ export function useCaptureCloud(device,task,enabled,starting){
     cleanup(()=>request.abort())
     resultMessage.value='读取建图结果…'
     try{
-      const res=await fetch('./maps/cloud?id='+encodeURIComponent(id),{signal:request.signal})
-      if(!res.ok)throw Error()
-      const xyz=await positions(res)
-      if(!xyz.length||xyz.length%3)throw Error()
-      if(!request.signal.aborted)saved.value={xyz,cameraInit:true}
-    }catch{
-      if(!request.signal.aborted)resultMessage.value='无法读取建图点云'
+      const xyz=await mapCloud(map?.id||id,map?.staticPoints,request.signal)
+      if(!request.signal.aborted)saved.value={xyz,cameraInit:!map}
+    }catch(e){
+      if(!request.signal.aborted)resultMessage.value=e.message
     }
   },{immediate:true})
   return {available,preview,live,saved,message,resultMessage,wantsResult}
