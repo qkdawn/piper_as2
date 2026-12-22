@@ -15,6 +15,8 @@ LENGTH, WIDTH, HEIGHT = 184, 110, 20
 RECESS, MOUTH = 14, 70
 FRONT = LENGTH / 2
 PANEL = FRONT - RECESS
+LAN_Y = -19
+PANEL_Z = (HEIGHT + 3.15) / 2
 ALLOY = (0.67, 0.72, 0.76)
 BASE = (0.39, 0.44, 0.49)
 METAL = (0.78, 0.81, 0.83)
@@ -47,8 +49,8 @@ def dock():
     shell = layer(3.15, HEIGHT - 3.15)
     # Only the long sides roll over into the lid. The front fascia stays flat.
     shell = shell.edges("|X and >Z").filter(lambda e: e.Length() > LENGTH / 2).fillet(5)
-    mid = (HEIGHT + 3.15) / 2
-    lan, power, aux = -19, 1, 21
+    mid = PANEL_Z
+    lan, power, aux = LAN_Y, 1, 21
     recesses = [
         slot(PANEL - 8, lan, mid, 16.6, 13.6, 9, 1),
         slot(PANEL - 8, power, mid, 13, 12.6, 9, 1.4),

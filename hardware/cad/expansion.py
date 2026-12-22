@@ -58,7 +58,7 @@ def stereo(head_stereo):
 
 
 def expansion(robot, head_stereo=False, *, equipment=None, stem=None,
-              mount=(HOLE_CENTER_X, 0, TOP), yaw=0, access=None):
+              mount=(HOLE_CENTER_X, 0, TOP), yaw=0, access=None, wiring=()):
     stem = stem or ("expansion_head" if head_stereo else "expansion")
     parts = cq.Assembly(name="expansion_layout")
     # Front service envelope above the rising AS2 head, Z = 36..82.
@@ -74,10 +74,10 @@ def expansion(robot, head_stereo=False, *, equipment=None, stem=None,
         offset = (90, 0, TOP)
         attach(robot, "rail_mid", "stereo_mount", offset)
 
-    def add(parent, item, shift):
+    def add(parent, item, shift, check_access=True):
         name, local, color = item
         solid = local.translate(shift)
-        if not solid.val().isValid() or solid.val().intersect(access.val()).Volume() > 1e-6:
+        if not solid.val().isValid() or (check_access and solid.val().intersect(access.val()).Volume() > 1e-6):
             raise ValueError(f"Invalid solid or obstruction in front of Orin: {name}")
         parts.add(solid, name=name, color=cq.Color(*color))
         filename = f"{stem}_{name}.stl"
@@ -93,6 +93,9 @@ def expansion(robot, head_stereo=False, *, equipment=None, stem=None,
         add("rail_mid", item, (0, 0, 0))
     for item in stereo(head_stereo):
         add("stereo_mount", item, offset)
+    # The wiring itself occupies the space reserved for plugs and cables.
+    for item in wiring:
+        add("rail_mid", item, (0, 0, 0), check_access=False)
     parts.export(str(BUILD / f"{stem}.step"))
     ET.SubElement(robot, "link", name="arm_mount")
     attach(robot, "rail_mid", "arm_mount", mount, yaw)
