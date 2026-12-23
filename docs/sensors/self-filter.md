@@ -6,6 +6,8 @@
 
 原厂里程计模式按原厂采样间隔推进位姿时间，若推算时间超前于 Orin 接收时间，则以接收时间为上限。点云用去畸变的同一对位姿插值出 ROS 时间，供定位和 TF 使用。每帧的原厂时间通过 `/as2_nav/deskew_time`（`sensor_msgs/TimeReference`）传给感知节点，用于关节和地形匹配。此修正针对原厂时钟走快，不校准系统时钟，也不把迟到数据重新标为当前时刻。时间桥和感知节点需一同更新。
 
+在 Orin 的独立构建目录放入 `onboard/perception/body/` 下的 `joint_reader.cpp` 和 `build-joint-reader.sh`，运行 `bash build-joint-reader.sh ./joint_reader`。将产物以 `joint_reader` 为键提供给导航发布清单。含该产物的原厂位姿版本通过 Foxy 的 C++ 订阅读取 `/lowstate`，以原有的 `<Q12f` 格式发送 DDS 时间戳和前 12 个电机的角度。未打包该产物的版本以及 FAST-LIO 使用 `nav_joints.py`。
+
 原厂模式按高频 `/lowstate` 的 DDS 发布时刻插值。该消息没有采样时间头，发布时刻仍含设备内部延迟。Foxy 默认执行器会丢弃消息元数据，因此关节读取器在取消息时保留 `source_timestamp`。升级 Foxy 或切换 DDS 实现后需复测此字段与原厂点云时间是否同源。FAST-LIO 模式仍用 `/lf/lowstate` 接收时刻。不要混用不同版本的时间桥、感知节点和关节读取器。
 
 ## 离线准备
