@@ -60,6 +60,7 @@ class ScanController final : public nav2_core::Controller {
   std::shared_ptr<Inbox> inbox_;
   Path guide_;
   std::string route_;
+  geometry_msgs::msg::Point sent_goal_;
   double max_speed_{};
   double offset_{};
   std::atomic<double> limit_{0.0};
@@ -194,24 +195,34 @@ public:
       require(fresh(rx) && fresh(rclcpp::Time(command.header.stamp).nanoseconds()),
               "SCAN: stale tracker or odometry");
     }
-    // Already at the station on a new goal: no nonzero spline is needed.
-    if (route_.empty() || finished) {
-      require(checker && goal.header.frame_id == pose.header.frame_id, "SCAN: invalid goal frame");
-      if (checker->isGoalXYReached(pose.pose, goal.pose, speed, local)) {
-        if (!checker->isGoalReached(pose.pose, goal.pose, speed, local)) {
-          require(turn && turn_->get_publisher_count() == 1 && turn->header.frame_id == "odom" &&
-                  fresh(rclcpp::Time(turn->header.stamp).nanoseconds()),
-                  "SCAN: missing, ambiguous or stale turn grid");
-          rotation_.rotate(pose, goal, speed, *turn, offset_, result);
-        }
-        return result;
+    require(checker && goal.header.frame_id == pose.header.frame_id, "SCAN: invalid goal frame");
+    // A tracker stop without a completion marker can be an emergency stop.
+    if (!route_.empty() && !finished && command.twist.linear.x == 0. &&
+        command.twist.linear.y == 0. && command.twist.angular.z == 0.)
+      return result;
+    if (checker->isGoalXYReached(pose.pose, goal.pose, speed, local)) {
+      if (!checker->isGoalReached(pose.pose, goal.pose, speed, local)) {
+        require(turn && turn_->get_publisher_count() == 1 && turn->header.frame_id == "odom" &&
+                fresh(rclcpp::Time(turn->header.stamp).nanoseconds()),
+                "SCAN: missing, ambiguous or stale turn grid");
+        rotation_.rotate(pose, goal, speed, *turn, offset_, result);
       }
+      return result;
     }
-    if (route_.empty()) {
+    auto distance = [](const auto &p, const auto &q) { return std::hypot(p.x-q.x, p.y-q.y); };
+    bool refresh = route_.empty() || finished;
+    if (!refresh) {
+      geometry_msgs::msg::Pose tolerance;
+      geometry_msgs::msg::Twist velocity;
+      double length;
+      require(checker->getTolerances(tolerance, velocity, length), "SCAN: missing goal tolerance");
+      refresh = distance(sent_goal_, goal.pose.position) > tolerance.position.x;
+    }
+    if (refresh) {
       Path ref;
       ref.header.frame_id = "odom";
       ref.header.stamp = now;
-      for (auto &v : guide_.poses) {
+      auto transform = [&](const Pose &v) {
         auto &p = v.pose.position;
         Pose q;
         q.header = ref.header;
@@ -220,18 +231,34 @@ public:
         const double yaw = a + angle(v.pose.orientation);
         q.pose.orientation.z = std::sin(yaw / 2);
         q.pose.orientation.w = std::cos(yaw / 2);
-        auto &last = ref.poses.empty() ? pose.pose.position : ref.poses.back().pose.position;
-        if (std::hypot(q.pose.position.x - last.x, q.pose.position.y - last.y) > 1e-6)
+        return q;
+      };
+      auto first = guide_.poses.begin();
+      if (!route_.empty()) {
+        // Nav2 prunes the start of the route and clips its far end to the local map.
+        // Match its first point but keep the entire untravelled suffix.
+        require(!local.poses.empty() && local.header.frame_id == "odom", "SCAN: missing remaining path");
+        const auto &anchor = local.poses.front().pose.position;
+        first = std::min_element(first, guide_.poses.end(), [&](const Pose &u, const Pose &v) {
+          return distance(transform(u).pose.position, anchor) < distance(transform(v).pose.position, anchor);
+        });
+      }
+      for (auto it = first; it != guide_.poses.end(); ++it) {
+        auto q = transform(*it);
+        if (it + 1 == guide_.poses.end()) {
+          q.pose = goal.pose;
+          q.pose.position.z = 0.;
+        }
+        const auto &last = ref.poses.empty() ? pose.pose.position : ref.poses.back().pose.position;
+        if (distance(q.pose.position, last) > 1e-6)
           ref.poses.push_back(q);
       }
       require(!ref.poses.empty(), "SCAN: no segment");
-      ref.poses.back().pose.orientation = goal.pose.orientation;
+      sent_goal_ = goal.pose.position;
       route_ = "scan_route_" + std::to_string(now.nanoseconds());
       path_->publish(ref);
       return result;
     }
-    if (finished)
-      return result;
     auto &v = command.twist;
     require(std::isfinite(v.linear.x) && std::isfinite(v.linear.y) && std::isfinite(v.angular.z),
             "SCAN: invalid command");

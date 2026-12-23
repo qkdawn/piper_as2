@@ -67,6 +67,7 @@ edit('plan_manage/include/plan_manage/scan_replan_fsm.h',
     rclcpp::Publisher<nav_msgs::msg::OccupancyGrid>::SharedPtr turn_pub_;
     int64_t blocked_cloud_{-1};
     bool shortened_{false};
+    Eigen::Vector3d reference_goal_;
     rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr trace_pub_;
     rclcpp::Publisher<sensor_msgs::msg::PointCloud>::SharedPtr cylinders_pub_;
     builtin_interfaces::msg::Time body_stamp_;
@@ -81,6 +82,7 @@ edit('plan_manage/src/scan_replan_fsm.cpp',
      ('    bool success = planGlobalTrajByWaypoints(waypoints);',
       '''    blocked_cloud_ = -1;
     shortened_ = false;
+    reference_goal_ = waypoints.back();
     bool success = planGlobalTrajByWaypoints(waypoints);
     route_id_ = success ? rclcpp::Time(msg->header.stamp).nanoseconds() : 0;''', 1),
      ('      visualization_->displayOptimalTraj(info->position_traj_, 0);', '''
@@ -205,7 +207,8 @@ edit('plan_manage/src/scan_replan_fsm.cpp',
 edit('plan_manage/src/scan_replan_fsm.cpp',
      ('    const double duration = global_data.global_duration_;', '''    if (navi_mode_ == NAVI_MODE::REFERENCE_PATH) {
       global_data.global_duration_ = global_data.global_traj_.getTimeSum();
-      end_pt_ = global_data.global_traj_.evaluate(global_data.global_duration_);
+      // Preserve the exact endpoint at the Nav2 tolerance boundary.
+      end_pt_ = reference_goal_;
       shortened_ = false;
     }
     const double duration = global_data.global_duration_;''', 1),
@@ -229,7 +232,7 @@ edit('plan_manage/src/scan_replan_fsm.cpp',
     if (navi_mode_ == NAVI_MODE::REFERENCE_PATH &&
         planner_manager_->reference_end_ < planner_manager_->global_data_.global_duration_)
       shortened_ = true;
-    if (shortened_ && planner_manager_->tooClose(start_pt_, local_target_pt_)) {
+    if (navi_mode_ == NAVI_MODE::REFERENCE_PATH && planner_manager_->tooClose(start_pt_, local_target_pt_)) {
       blocked_cloud_ = rclcpp::Time(planner_manager_->grid_map_->fused_cloud_).nanoseconds();
       return false;
     }''', 1),
@@ -241,11 +244,13 @@ edit('plan_manage/src/scan_replan_fsm.cpp',
         }''', 1))
 
 edit('plan_manage/include/plan_manage/planner_manager.h',
-     ('    bool reboundReplan(', '''    static bool tooClose(const Eigen::Vector3d &start, const Eigen::Vector3d &target) {
-      return (start - target).norm() < 0.2;
+     ('    bool reboundReplan(', '''    bool tooClose(const Eigen::Vector3d &start, const Eigen::Vector3d &target) const {
+      return (start - target).head<2>().norm() < finish_dist_;
     }
     bool reboundReplan(''', 1))
 edit('plan_manage/src/planner_manager.cpp',
+     ('    pp_.max_vel_ = get_double', '''    finish_dist_ = get_double("manager.finish_dist", 0.15);
+    pp_.max_vel_ = get_double''', 1),
      ('if ((start_pt - local_target_pt).norm() < 0.2)', 'if (tooClose(start_pt, local_target_pt))', 1))
 
 # Even a route shorter than the horizon must seed the spline with its bends.
@@ -253,7 +258,8 @@ edit('plan_manage/src/planner_manager.cpp',
 # The randomized retry keeps its original displacement about this same guide.
 edit('plan_manage/include/plan_manage/planner_manager.h',
      ('    GlobalTrajData global_data_;', '''    GlobalTrajData global_data_;
-    double reference_end_ = -1.;''', 1))
+    double reference_end_ = -1.;
+    double finish_dist_;''', 1))
 edit('plan_manage/src/planner_manager.cpp',
      ('        if (!flag_randomPolyTraj)', '''        const double begin = reference_end_ < 0 ? 0 : global_data_.last_progress_time_;
         const bool guided = reference_end_ > begin;

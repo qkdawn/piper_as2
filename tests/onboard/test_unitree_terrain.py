@@ -1,16 +1,37 @@
 """Sensor-only regression cases. No ROS or motion required."""
 from collections import deque
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 
 import numpy as np
+import yaml
 
 from onboard.perception.lidar.nav_map_stream import join
-from onboard.perception.lidar.nav_scan import double_cylinder_footprint
+from onboard.perception.lidar.nav_scan import configure_nav2, double_cylinder_footprint, profile
 from onboard.perception.lidar.nav_terrain import fuse, level_rotation, project, self_voxels, verify_volume
 
 
-class ScanFootprintTests(unittest.TestCase):
+class ScanProfileTests(unittest.TestCase):
+    def test_planner_tracker_and_both_goal_checkers_share_distance(self):
+        config = Path(__file__).parents[2] / 'onboard/navigation/config/navigation.yaml'
+        params = yaml.safe_load(config.read_bytes())
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            planner = {'grid_map.double_cylinder_offset': .18, 'grid_map.double_cylinder_radius': .25}
+            tracker = dict(max_vx=.75, max_vy=.35, max_vyaw=1., finish_dist=.15)
+            for file, node, values in [('planner', 'scan_planner_node', planner),
+                                       ('controllers', 'closed_loop_controller', tracker)]:
+                (root / (file + '.yaml')).write_text(yaml.safe_dump({node: {'ros__parameters': values}}))
+            scan = profile(root)
+            configure_nav2(params, root)
+        distance = scan['/as2_scan/closed_loop_controller']['ros__parameters']['finish_dist']
+        self.assertEqual(scan['/as2_scan/scan_planner_node']['ros__parameters']['manager.finish_dist'], distance)
+        server = params['controller_server']['ros__parameters']
+        for checker in ('goal_checker', 'position_checker'):
+            self.assertEqual(server[checker]['xy_goal_tolerance'], distance)
+
     def test_nav2_edges_enclose_both_discs_and_keep_the_waist(self):
         radius, offset, cell = .25, .18, .02
         points = np.array(double_cylinder_footprint(radius, offset, cell))

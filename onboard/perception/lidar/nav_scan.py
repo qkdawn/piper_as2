@@ -19,6 +19,10 @@ def profile(root):
         if filename == 'planner':
             params.update({'fsm.navi_mode': 3, 'grid_map.frame_id': 'odom'})
         result['/as2_scan/'+node] = {'ros__parameters': params}
+    finish = result['/as2_scan/closed_loop_controller']['ros__parameters']['finish_dist']
+    if not math.isfinite(finish) or finish <= 0:
+        raise ValueError('SCAN finish_dist must be a positive distance in metres')
+    result['/as2_scan/scan_planner_node']['ros__parameters']['manager.finish_dist'] = finish
     return result
 
 
