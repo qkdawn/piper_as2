@@ -141,19 +141,33 @@ edit('bspline_opt/src/bspline_optimizer.cpp',
 
 # Keep occupancy visualization on the input clock. Upstream uses wall time
 # even when visCallback is republishing the same frozen map.
+# Both display layers traverse the entire rolling grid on the fusion thread.
+# Wrap the row once, then walk contiguous z addresses in the original order.
 edit('plan_env/src/grid_map.cpp',
+     *[(f'''      for (int z = min_cut(2); z <= max_cut(2); ++z)
+      {{
+        if ({buffer}[toAddress(x, y, z)]''',
+        f'''      for (int z = min_cut(2), row = toAddressLocal(getLocalIndex(x, 0), getLocalIndex(y, 1), 0),
+               offset = getLocalIndex(z, 2); z <= max_cut(2); ++z)
+      {{
+        const int address = row + offset;
+        if (++offset == mp_.map_voxel_num_(2)) offset = 0;
+        if ({buffer}[address]''', 1)
+       for buffer in ('md_.occupancy_buffer_', 'inflate_buffer')],
      *[(f'cloud_msg.header.stamp = node_->now();\n  {pub}->publish(cloud_msg);',
         f'cloud_msg.header.stamp = fused_cloud_;\n  {pub}->publish(cloud_msg);', 1)
        for pub in ('map_pub_', 'map_inf_pub_')],
      ('  publishMap();\n  publishMapInflate(true);', '''  const auto tick = std::chrono::steady_clock::now();
-  if (tick >= next_display_) {
+  if (tick >= next_display_ && fused_cloud_ != displayed_cloud_) {
+    displayed_cloud_ = fused_cloud_;
     next_display_ = tick + std::chrono::milliseconds(250);
     publishMap();
     publishMapInflate(true);
   }''', 1))
 edit('plan_env/include/plan_env/grid_map.h',
      ('  inline double getResolution();', '''  inline double getResolution();
-  std::chrono::steady_clock::time_point next_display_{};''', 1))
+  std::chrono::steady_clock::time_point next_display_{};
+  builtin_interfaces::msg::Time displayed_cloud_{};''', 1))
 
 # Sample actual OPEN pops in order and successful subpaths, including searches
 # triggered inside L-BFGS. Bound observer work without pruning planner nodes.

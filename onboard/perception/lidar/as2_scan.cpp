@@ -9,6 +9,7 @@
 #include <atomic>
 #include <cmath>
 #include <mutex>
+#include <string>
 
 namespace as2 {
 using Map = nav2_costmap_2d::Costmap2DROS;
@@ -122,7 +123,14 @@ public:
       auto dt = (now.nanoseconds() - ns) * 1e-9;
       return ns > 0 && dt >= 0 && dt <= tolerance_;
     };
-    require(fresh(rclcpp::Time(cloud.stamp).nanoseconds()), "SCAN: missing current fused lidar");
+    const auto fused_ns = rclcpp::Time(cloud.stamp).nanoseconds();
+    if (!fresh(fused_ns)) {
+      require(fused_ns > 0, "SCAN: waiting for first fused lidar stamp");
+      const double age = (now.nanoseconds() - fused_ns) * 1e-9;
+      throw nav2_core::NoValidControl(
+          std::string(age < 0 ? "SCAN: future fused lidar" : "SCAN: stale fused lidar") +
+          " age=" + std::to_string(age) + "s tolerance=" + std::to_string(tolerance_) + "s");
+    }
     require(path_->get_subscription_count() > 0 && output_->get_publisher_count() == 1 &&
                 fused_->get_publisher_count() == 1,
             "SCAN: missing or ambiguous endpoint");

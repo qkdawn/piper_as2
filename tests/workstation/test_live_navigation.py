@@ -43,6 +43,17 @@ class Connection:
 
 
 class Roundtrip(unittest.TestCase):
+    def test_controller_timeout_is_distinct_from_map_and_pose_readiness(self):
+        client = NavigationSession(Connection())
+        client.state = dict(epoch="session", available=False)
+        self.assertIn("加载地图", client.snapshot()["note"])
+        client.state.update(mapId="office")
+        self.assertIn("位姿", client.snapshot()["note"])
+        client.state.update(available=True, phase="failed", error="Controller patience exceeded")
+        report = client.snapshot()
+        self.assertIn("controller_server", report["note"])
+        self.assertEqual(report["error"], "Controller patience exceeded")
+
     def test_inspect_isolated_from_navigation(self):
         conn = Connection()
         client = NavigationSession(conn)

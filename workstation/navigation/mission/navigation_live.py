@@ -13,6 +13,30 @@ USER_COMMANDS = (*MOTION_COMMANDS, "pause", "stop", "configure_frames", "relocal
 MAP_CHUNK_BYTES = 8192
 
 
+def navigation_note(data):
+    runtime = data.get("runtime") or {}
+    error = data.get("error") or data.get("frameCalibrationError") or runtime.get("message")
+    if error == "Controller patience exceeded":
+        return "局部控制器持续无法生成有效速度，任务已中止。请在「机载诊断、地图与日志」查看 controller_server 日志。"
+    if error or data.get("available"):
+        return error or ""
+    phase = data.get("phase")
+    if phase == "uploading":
+        return "正在向机载电脑传输地图"
+    if phase == "loading":
+        return "机载导航正在加载地图"
+    if not data.get("mapId"):
+        return "机载导航尚未加载地图"
+    loc = runtime.get("localization") or {}
+    if loc.get("error"):
+        return loc["error"]
+    if loc.get("localized") is False:
+        return "正在确定机器人在当前地图中的位置"
+    if not data.get("pose"):
+        return "等待当前地图中的机器人位姿"
+    return "等待机载导航任务服务就绪"
+
+
 class NavigationSession:
     def __init__(self, conn):
         self.conn = conn
@@ -209,8 +233,7 @@ class NavigationSession:
         if self.upload_error:
             data.update(available=False, phase="error", error=self.upload_error)
         data.update(connected=bool(self.conn.is_connected), age=age)
-        data["note"] = data.get("error") or data.get("frameCalibrationError") or (data.get("runtime") or {}).get("message") or (
-            "机载导航尚未就绪，请检查导航服务、定位和当前地图" if not data.get("available") else "")
+        data["note"] = navigation_note(data)
         if not self.conn.is_connected:
             data.update(available=False, phase="offline", note="请先连接 AS2")
         elif not data.get("epoch"):
