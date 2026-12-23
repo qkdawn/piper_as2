@@ -66,7 +66,7 @@ body.platform{--rail-bg:#0e1c31;--rail-ink:#bdcfe7;--rail-selected:#214f98}
 #driver #sdk-error{color:var(--danger)}
 #driver #sdk-dialog #sdk-lock{background:#392328;border-color:#713940;color:var(--danger)}
 #driver #sdk-dialog #sdk-lock:hover{background:#502b30}
-#driver #telemetry :is(th,td,dt,dd){color:var(--ink);background:#171b22;border-color:var(--edge)}
+#driver #telemetry :is(th,td){color:var(--ink);background:#171b22;border-color:var(--edge)}
 
 /* Workspace chrome and shared controls */
 body.platform{
