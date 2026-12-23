@@ -1,4 +1,4 @@
-"""Bind SCAN's ROS 2 inputs and outputs to a specific Nav2 route, without changing tracking."""
+"""Adapt SCAN's ROS 2 I/O, reference tracking and emergency stops for Nav2."""
 from pathlib import Path
 
 
@@ -143,6 +143,102 @@ edit('plan_manage/src/closed_loop_controller.cpp',
   }
   builtin_interfaces::msg::Time source_stamp_;
   rclcpp::Publisher<geometry_msgs::msg::TwistStamped>::SharedPtr cmd_vel_pub_;''', 1))
+
+# A Nav2 reference is a path, not a replacement goal. Keep SCAN's own
+# target selection, including its occupancy adjustment and progress cursor.
+edit('plan_manage/src/scan_replan_fsm.cpp',
+     ('    if (!planner_manager_->planGlobalTraj(\n            start_pt_,',
+      '''    if (navi_mode_ != NAVI_MODE::REFERENCE_PATH && !planner_manager_->planGlobalTraj(
+            start_pt_,''', 1),
+     ('    if (t > planner_manager_->global_data_.global_duration_) // Last global point\n    {',
+      '''    if (t >= planner_manager_->global_data_.global_duration_) // Last global point
+    {
+      if (navi_mode_ == NAVI_MODE::REFERENCE_PATH)
+        planner_manager_->global_data_.last_progress_time_ =
+            std::max(planner_manager_->global_data_.last_progress_time_, dist_min_t);''', 1),
+     ('    if ((end_pt_ - local_target_pt_).norm() <',
+      '''    if (navi_mode_ == NAVI_MODE::REFERENCE_PATH)
+      planner_manager_->reference_end_ = target_t;
+    if ((end_pt_ - local_target_pt_).norm() <''', 1))
+
+# Even a route shorter than the horizon must seed the spline with its bends.
+# Fit the existing polynomial to the boundary *errors* against the guide.
+# The randomized retry keeps its original displacement about this same guide.
+edit('plan_manage/include/plan_manage/planner_manager.h',
+     ('    GlobalTrajData global_data_;', '''    GlobalTrajData global_data_;
+    double reference_end_ = -1.;''', 1))
+edit('plan_manage/src/planner_manager.cpp',
+     ('        if (!flag_randomPolyTraj)', '''        const double begin = reference_end_ < 0 ? 0 : global_data_.last_progress_time_;
+        const bool guided = reference_end_ > begin;
+        Eigen::Vector3d p0 = start_pt, v0 = start_vel, a0 = start_acc;
+        Eigen::Vector3d p1 = local_target_pt, v1 = local_target_vel, a1 = Eigen::Vector3d::Zero();
+        if (guided)
+        {
+          time = reference_end_ - begin;
+          p0 -= global_data_.getPosition(begin);
+          v0 -= global_data_.getVelocity(begin);
+          a0 -= global_data_.getAcceleration(begin);
+          p1 -= global_data_.getPosition(reference_end_);
+          v1 -= global_data_.getVelocity(reference_end_);
+          a1 -= global_data_.getAcceleration(reference_end_);
+        }
+
+        if (!flag_randomPolyTraj)''', 1),
+     ('one_segment_traj_gen(start_pt, start_vel, start_acc, local_target_pt, local_target_vel, Eigen::Vector3d::Zero(), time)',
+      'one_segment_traj_gen(p0, v0, a0, p1, v1, a1, time)', 1),
+     ('random_inserted_pt = (start_pt + local_target_pt) / 2', 'random_inserted_pt = (p0 + p1) / 2', 1),
+     ('pos.col(0) = start_pt;', 'pos.col(0) = p0;', 1),
+     ('pos.col(2) = local_target_pt;', 'pos.col(2) = p1;', 1),
+     ('minSnapTraj(pos, start_vel, local_target_vel, start_acc, Eigen::Vector3d::Zero(), t)',
+      'minSnapTraj(pos, v0, v1, a0, a1, t)', 1),
+     ('Eigen::Vector3d last_pt = gl_traj.evaluate(0);', 'Eigen::Vector3d last_pt = start_pt;', 1),
+     ('            Eigen::Vector3d pt = gl_traj.evaluate(t);', '''            Eigen::Vector3d pt = gl_traj.evaluate(t);
+            if (guided) pt += global_data_.getPosition(begin + t);''', 1),
+     ('start_end_derivatives.push_back(gl_traj.evaluateVel(0));', 'start_end_derivatives.push_back(start_vel);', 1),
+     ('start_end_derivatives.push_back(gl_traj.evaluateAcc(0));', 'start_end_derivatives.push_back(start_acc);', 1),
+     ('start_end_derivatives.push_back(gl_traj.evaluateAcc(t));', '''start_end_derivatives.push_back(gl_traj.evaluateAcc(t));
+        if (guided) start_end_derivatives.back() += global_data_.getAcceleration(begin + t);''', 1))
+
+# Dispatch the native stop spline on entry, including entry from a replan.
+# Neither a stale one-shot flag nor the next timer callback owns delivery.
+edit('plan_manage/include/plan_manage/scan_replan_fsm.h',
+     ('    bool flag_escape_emergency_;', '', 1))
+edit('plan_manage/src/scan_replan_fsm.cpp',
+     ('flag_escape_emergency_ = true;', '', 3),
+     ('      flag_escape_emergency_ = false;', '', 1),
+     ('    exec_state_ = new_state;', '''    if (new_state == EMERGENCY_STOP && exec_state_ != EMERGENCY_STOP)
+    {
+      callEmergencyStop(odom_pos_);
+      nav_msgs::msg::Path stopped;
+      stopped.header.frame_id = "odom";
+      stopped.header.stamp = node_->now();
+      trace_pub_->publish(stopped);
+    }
+    exec_state_ = new_state;''', 1),
+     ('        if (planFromCurrentTraj()) // Make a chance',
+      '''        // A collision on the stationary stop spline must not bypass
+        // the FSM's own standstill and fail-safe recovery conditions.
+        if (exec_state_ == EMERGENCY_STOP) return;
+        if (planFromCurrentTraj()) // Make a chance''', 1),
+     ('''      if (flag_escape_emergency_) // Avoiding repeated calls
+      {
+        callEmergencyStop(odom_pos_);
+      }
+      else
+''', '', 1))
+
+# EmergencyStop emits a constant spline. Holding a stale position in the
+# position servo would command motion again as the body coasts past it.
+edit('plan_manage/src/closed_loop_controller.cpp',
+     ('    UniformBspline position(points, msg->order, 0.1);', '''    if ((points.colwise() - points.col(0)).isZero(0.0))
+    {
+      traj_id_ = msg->traj_id;
+      receive_traj_ = false;
+      publishExecutionFrozen(false);
+      publishStop();
+      return;
+    }
+    UniformBspline position(points, msg->order, 0.1);''', 1))
 
 # Foxy uses a single executor for perception, trajectory checks and planning.
 # An overrun must leave a turn for queued sensor subscriptions before retry.
