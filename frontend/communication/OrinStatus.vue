@@ -6,6 +6,7 @@ import {SvgIcon} from '../app/workspace'
 import OnboardInspection from '../navigation/mission/OnboardInspection.vue'
 import ReleaseRecord from './ReleaseRecord.vue'
 import OrinOffline from './OrinOffline.vue'
+import SshSetup from './SshSetup.vue'
 import OrinResources from './OrinResources.vue'
 import OrinServices from './OrinServices.vue'
 import OrinDetail from './OrinDetail.vue'
@@ -49,9 +50,12 @@ function details(token){
 </script>
 
 <template>
-  <Teleport v-if="device.connected" to="#pageActions" defer>
+  <Teleport to="#pageActions" defer>
+    <SshSetup class="orin-action"/>
+    <template v-if="device.connected">
     <button class="orin-action" :disabled="unavailable" @click="showHistory()"><SvgIcon name="replay"/>部署历史</button>
     <button class="orin-action" :disabled="busy" @click="query()"><SvgIcon name="loop"/>刷新</button>
+    </template>
   </Teleport>
   <div class="orin-page">
     <OrinOffline v-if="!device.connected"/>

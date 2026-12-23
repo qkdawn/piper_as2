@@ -6,6 +6,7 @@ if not __package__:
     from pathlib import Path
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import argparse
+from typing import Literal
 import anyio
 from pydantic import BaseModel, ConfigDict
 from mapping.capture.slam_events import receive_events
@@ -52,6 +53,30 @@ def live_observation(control):
 
 
 api = APIRouter()
+
+
+class SshSetup(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    action: Literal["status", "create", "change", "test"]
+    identity: str = ""
+    previous: str = ""
+    public: str = ""
+
+
+@api.post("/api/orin/ssh")
+def orin_ssh(request: Request):
+    from runtime.config.orin_ssh import setup
+    from subprocess import SubprocessError
+    try:
+        data = json_body(request, SshSetup)
+    except ValueError:
+        raise HTTPException(400, "SSH 设置参数无效") from None
+    try:
+        return setup(**data.model_dump())
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    except (OSError, SubprocessError, RuntimeError):
+        raise HTTPException(400, "请检查 Windows OpenSSH、文件权限和连接状态") from None
 
 
 class OrinQuery(BaseModel):

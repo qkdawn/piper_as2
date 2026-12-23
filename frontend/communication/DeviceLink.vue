@@ -2,6 +2,7 @@
 import {computed, ref, onBeforeUnmount} from 'vue'
 import {useDevice} from './device'
 import DialogHeading from '../shared/components/DialogHeading.vue'
+import SshSetup from './SshSetup.vue'
 
 const props = defineProps({locked:Boolean})
 const emit = defineEmits(['changed'])
@@ -99,6 +100,7 @@ async function operate(action) {
         <button class="ws-action" id="disconnect" :disabled="locked||busy" @click="operate('disconnect')">{{ busy?'断开中…':'断开连接' }}</button>
       </div>
       <p v-if="panel.feedback" role="status">{{ panel.feedback }}</p>
+      <SshSetup v-if="!busy" class="ssh-link"/>
     </dialog>
   </Teleport>
 </template>
@@ -118,6 +120,7 @@ async function operate(action) {
 #device-link .link-detail{color:#43675f;max-width:230px;overflow:hidden;text-overflow:ellipsis}
 @media(max-width:1250px){#device-link .link-detail{display:none}}
 #device-dialog{width:410px;box-sizing:border-box;font-size:14px}
+#device-dialog .ssh-link{margin-top:16px;border-top:1px solid var(--edge);width:100%;padding:14px 0 0;text-align:left;background:none;color:var(--brand);font:inherit}
 #device-dialog #live-form:not([hidden]),#device-dialog .connected-device{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;margin:0;padding:0;border:0}
 #device-dialog #live-form[hidden]{display:none}
 #device-dialog #live-form>*{grid-column:1;grid-row:auto;min-width:0;justify-self:stretch}

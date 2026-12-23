@@ -59,6 +59,8 @@ def json_body(request, model):
 
 
 def body_limit(path):
+    if path == "/api/orin/ssh":
+        return 2048
     if path == "/api/archive":
         return 8 * 1024**2
     if path in ("/resources", "/sensors/resources", "/patrols", "/sensors/patrols", "/activities", "/sensors/activities"):
