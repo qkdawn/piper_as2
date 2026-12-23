@@ -312,13 +312,13 @@ def serve():
             msg.info.height = msg.info.width = 128
             msg.info.origin.position.x = msg.info.origin.position.y = -3.2  # Exact validated JT128 origin
             msg.info.origin.orientation.w = 1.
-            msg.data = grid.ravel().tolist()
+            msg.data = array('b', grid.tobytes())
             grid_pub.publish(msg)
             scene = UInt8MultiArray()
             scene.data = array('B', struct.pack('<4sq', b'AS31', local_ns) +
                                grid.tobytes() + volume)
             scene_pub.publish(scene)
-            msg.data = blockers.ravel().tolist()
+            msg.data = array('b', blockers.tobytes())
             blockers_pub.publish(msg)
             terrain.frames += 1
             map_stats.update(sourceStamp=ns, jointSpanMs=span)

@@ -6,7 +6,7 @@ import unittest
 import numpy as np
 
 from onboard.perception.lidar.nav_map_stream import join
-from onboard.perception.lidar.nav_terrain import fuse, level_rotation, project, verify_volume
+from onboard.perception.lidar.nav_terrain import fuse, level_rotation, project, self_voxels, verify_volume
 
 
 class TerrainTests(unittest.TestCase):
@@ -24,6 +24,17 @@ class TerrainTests(unittest.TestCase):
 
     def terrain(self, q=None):
         return project(self.h, self.g, np.eye(3), self.mount, self.model, q)[0]
+
+    def test_body_cull_preserves_voxel_indices_at_both_feet(self):
+        grid = np.ones((1, 1, 1), bool)
+        self.model.grids = {k: (grid, np.zeros(3)) for k in ('left', 'right')}
+        frames = {k: np.eye(4) for k in self.model.grids}
+        frames['left'][1, 3], frames['right'][1, 3] = -.4, .4
+        # Distant points are interleaved with hits on opposite voxel faces.
+        local = np.array([[2., 0., 0.], [0., .424, 0.], [0., 0., 0.],
+                          [0., -.424, 0.], [-2., 0., 0.]])
+        mask = self_voxels(local, np.eye(3), self.model, frames, .025)
+        np.testing.assert_array_equal(mask, [False, True, False, True, False])
 
     def test_source_stamp_join_never_reuses_a_map(self):
         heights = deque([(10, 'old'), (100000, 'new')])
