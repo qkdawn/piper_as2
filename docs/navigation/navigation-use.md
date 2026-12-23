@@ -85,7 +85,11 @@ unshare -Urn bash -ec 'ip link set lo up; bash simulation/experiments/scan/run-r
 
 启用 SCAN 时，Nav2 全局和局部代价地图共用前后双圆柱的水平投影。启动时从 `planner.yaml` 读取 `grid_map.double_cylinder_radius` 和 `grid_map.double_cylinder_offset`，沿两圆并集的外边界生成外切多边形，保留两圆相交处的收窄部分。核对运行目录 `nav2.yaml` 中两份 `footprint`。未启用 SCAN 时沿用原有轮廓。Nav2 仍使用自身的障碍层和碰撞检查，双圆柱未覆盖原矩形四角，转向时需留意腿部扫掠范围。
 
-指定朝向的站点使用 Nav2 转到 odom 的终点姿态。SCAN 在轨迹执行完且位置进入停车范围后，将跟踪消息的路线标识标为 `scan_route_<编号>/finished`。普通零速和急停不带该标记。当前到站判定器确认位置达标、朝向未达标时，适配器复用 Nav2 的原地转向和足迹碰撞检查，角速度及角加速度分别取自 SCAN 和速度平滑器。起点已在站内时可直接转向。自由朝向站点只检查位置。巡检仍等待 Nav2 成功回执后再发下一站。
+指定朝向的站点使用 Nav2 转到 odom 的终点姿态。SCAN 在轨迹执行完且位置进入停车范围后，将跟踪消息的路线标识标为 `scan_route_<编号>/finished`。普通零速和急停不带该标记。当前到站判定器确认位置达标、朝向未达标时，适配器复用 Nav2 的原地转向速度计算，角速度及角加速度分别取自 SCAN 和速度平滑器。起点已在站内时可直接转向。自由朝向站点只检查位置。巡检仍等待 Nav2 成功回执后再发下一站。
+
+到站转向使用 `/as2_scan/turn_grid`。SCAN 从三维膨胀缓存按机身中心高度取出局部切片，时间戳取融合点云与机身位姿中较早者。控制器逐格检查前后圆柱中心到目标朝向的两条圆弧，不重复膨胀。切片过期、越界或命中占用时不输出转向指令。Nav2 的全局规划和独立恢复动作仍使用各自的代价地图。发布时需同步更新 `scan_planner_node`、`nav_scan.py` 和 `libas2_scan.so`。
+
+参考路径模式保留完整的全局多项式。临时目标过近时，等待新融合帧再重新检查原始终点。执行完临时轨迹后继续规划。占用必须由观测清除，Nav2 的进展检查、任务取消和全局规划失败逻辑仍然有效。
 
 用 `bash simulation/build/build-scan-foxy.sh <上游仓库> <新工作区> nav` 构建带通信适配的固定版本。发布清单需包含 scan_planner_node、closed_loop_controller、planner.yaml、controllers.yaml、scan_planner_msgs 的 C++ 与 introspection C++ 类型支持库，以及 nav_scan.py。在 Lyrical 环境中安装与 Nav2 同版本的 `nav2_regulated_pure_pursuit_controller`，用 `build-scan-controller.sh` 指定输出目录构建 libas2_scan.so。如果机载前缀中没有该库，可将同版本同架构的 RPP 包解压目录作为构建脚本第二个参数，并将输出的 `libnav2_regulated_pure_pursuit_controller.so` 一起加入发布清单。插件从同目录加载依赖，发布时校验加载结果。将 `closed_loop_controller`、`libas2_scan.so` 和 `nav_scan.py` 配套更新。代价地图仍需单独打包 libas2_layer.so。SCAN 使用自身的双圆柱模型避障，跟踪输出只校验路线、数据时效、数值和速度限制，不再按 AS2 关节碰撞体逐腿否决速度。低矮物可能进入腿部扫掠范围。用无底盘桥的隔离域验证 FollowPath 换路、断流和取消。真机重启后核对定位再试走。
 

@@ -62,19 +62,26 @@ edit('plan_env/src/grid_map.cpp',
       '''  if (mp_.sensor_type_ != "lidar")
     occ_timer_ = node_->create_wall_timer(''', 1))
 edit('plan_manage/include/plan_manage/scan_replan_fsm.h',
+     ('#include <nav_msgs/msg/odometry.hpp>', '#include <nav_msgs/msg/odometry.hpp>\n#include <nav_msgs/msg/occupancy_grid.hpp>', 1),
      ('  private:', '''  private:
+    rclcpp::Publisher<nav_msgs::msg::OccupancyGrid>::SharedPtr turn_pub_;
+    int64_t blocked_cloud_{-1};
+    bool shortened_{false};
     rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr trace_pub_;
     rclcpp::Publisher<sensor_msgs::msg::PointCloud>::SharedPtr cylinders_pub_;
     builtin_interfaces::msg::Time body_stamp_;
     int64_t route_id_{0};''', 1))
 edit('plan_manage/src/scan_replan_fsm.cpp',
-     ('    bspline_pub_ =', '''    trace_pub_ = node_->create_publisher<nav_msgs::msg::Path>("spline", 1);
+     ('    bspline_pub_ =', '''    turn_pub_ = node_->create_publisher<nav_msgs::msg::OccupancyGrid>("turn_grid", 1);
+    trace_pub_ = node_->create_publisher<nav_msgs::msg::Path>("spline", 1);
     cylinders_pub_ = node_->create_publisher<sensor_msgs::msg::PointCloud>("cylinders", rclcpp::SensorDataQoS());
     bspline_pub_ =''', 1),
      ('    odom_pos_(0) = msg->pose.pose.position.x;', '''    body_stamp_ = msg->header.stamp;
     odom_pos_(0) = msg->pose.pose.position.x;''', 1),
      ('    bool success = planGlobalTrajByWaypoints(waypoints);',
-      '''    bool success = planGlobalTrajByWaypoints(waypoints);
+      '''    blocked_cloud_ = -1;
+    shortened_ = false;
+    bool success = planGlobalTrajByWaypoints(waypoints);
     route_id_ = success ? rclcpp::Time(msg->header.stamp).nanoseconds() : 0;''', 1),
      ('      visualization_->displayOptimalTraj(info->position_traj_, 0);', '''
       // Marker fields differ between Foxy and Lyrical. Use the same samples in a Path.
@@ -98,6 +105,31 @@ edit('plan_manage/src/scan_replan_fsm.cpp',
      ('bspline.traj_id = info->traj_id_;', 'bspline.traj_id = route_id_;', 2),
      ('    auto map = planner_manager_->grid_map_;\n\n    if (exec_state_ == WAIT_TARGET',
       '''    auto map = planner_manager_->grid_map_;
+    // Native 3-D inflation already accounts for the cylinder radius and Z span.
+    // Export only the plane traversed by the two centers during an in-place turn.
+    if (have_odom_ && turn_pub_->get_subscription_count() && rclcpp::Time(map->fused_cloud_).nanoseconds() > 0) {
+      nav_msgs::msg::OccupancyGrid grid;
+      grid.header.frame_id = "odom";
+      grid.header.stamp = std::min(rclcpp::Time(map->fused_cloud_), rclcpp::Time(body_stamp_));
+      const double r = map->getResolution();
+      const int extent = std::ceil((self_double_cylinder_radius_ + self_double_cylinder_offset_) / r);
+      const int side = 2 * extent + 1;
+      auto &origin = grid.info.origin;
+      origin.orientation.w = 1.;
+      origin.position.x = (std::floor(odom_pos_.x()/r) - extent) * r;
+      origin.position.y = (std::floor(odom_pos_.y()/r) - extent) * r;
+      origin.position.z = odom_pos_.z();
+      grid.info.width = grid.info.height = side;
+      grid.info.resolution = r;
+      grid.data.reserve(side * side);
+      for (int j = 0; j < side; ++j)
+        for (int i = 0; i < side; ++i) {
+          Eigen::Vector3d p(origin.position.x + (i+.5)*r, origin.position.y + (j+.5)*r, odom_pos_.z());
+          const int hit = map->displayProbe(p);
+          grid.data.push_back(hit < 0 ? -1 : hit ? 100 : 0);
+        }
+      turn_pub_->publish(grid);
+    }
     if (have_odom_ && cylinders_pub_->get_subscription_count() && rclcpp::Time(map->fused_cloud_).nanoseconds() > 0) {
       // Match the upstream self_inflation marker, but query the native buffer
       // at odom Z. Testing the whole marker against inflated voxels doubles inflation.
@@ -167,6 +199,54 @@ edit('plan_manage/src/scan_replan_fsm.cpp',
       '''    if (navi_mode_ == NAVI_MODE::REFERENCE_PATH)
       planner_manager_->reference_end_ = target_t;
     if ((end_pt_ - local_target_pt_).norm() <''', 1))
+
+# Keep the original polynomial intact. A shortened endpoint belongs only to
+# the current observation, including retries and the end of a temporary spline.
+edit('plan_manage/src/scan_replan_fsm.cpp',
+     ('    const double duration = global_data.global_duration_;', '''    if (navi_mode_ == NAVI_MODE::REFERENCE_PATH) {
+      global_data.global_duration_ = global_data.global_traj_.getTimeSum();
+      end_pt_ = global_data.global_traj_.evaluate(global_data.global_duration_);
+      shortened_ = false;
+    }
+    const double duration = global_data.global_duration_;''', 1),
+     ('        global_data.global_duration_ = t;', '''        global_data.global_duration_ = t;
+        shortened_ = navi_mode_ == NAVI_MODE::REFERENCE_PATH;''', 1),
+     ('    if (!adjustGlobalTargetIfOccupied())',
+      '    if (navi_mode_ != NAVI_MODE::REFERENCE_PATH && !adjustGlobalTargetIfOccupied())', 3),
+     ('    switch (exec_state_)', '''    if ((exec_state_ == GEN_NEW_TRAJ || exec_state_ == REPLAN_TRAJ) &&
+        blocked_cloud_ == rclcpp::Time(planner_manager_->grid_map_->fused_cloud_).nanoseconds())
+      return;
+    switch (exec_state_)''', 1),
+     ('    getLocalTarget();', '''    if (navi_mode_ == NAVI_MODE::REFERENCE_PATH) {
+      const auto stamp = rclcpp::Time(planner_manager_->grid_map_->fused_cloud_).nanoseconds();
+      if (stamp == blocked_cloud_) return false;
+      if (!adjustGlobalTargetIfOccupied()) {
+        blocked_cloud_ = stamp;
+        return false;
+      }
+    }
+    getLocalTarget();
+    if (navi_mode_ == NAVI_MODE::REFERENCE_PATH &&
+        planner_manager_->reference_end_ < planner_manager_->global_data_.global_duration_)
+      shortened_ = true;
+    if (shortened_ && planner_manager_->tooClose(start_pt_, local_target_pt_)) {
+      blocked_cloud_ = rclcpp::Time(planner_manager_->grid_map_->fused_cloud_).nanoseconds();
+      return false;
+    }''', 1),
+     ('      if (t_cur > info->duration_ - 1e-2)\n      {', '''      if (t_cur > info->duration_ - 1e-2)
+      {
+        if (shortened_) {
+          changeFSMExecState(GEN_NEW_TRAJ, "FSM");
+          return;
+        }''', 1))
+
+edit('plan_manage/include/plan_manage/planner_manager.h',
+     ('    bool reboundReplan(', '''    static bool tooClose(const Eigen::Vector3d &start, const Eigen::Vector3d &target) {
+      return (start - target).norm() < 0.2;
+    }
+    bool reboundReplan(''', 1))
+edit('plan_manage/src/planner_manager.cpp',
+     ('if ((start_pt - local_target_pt).norm() < 0.2)', 'if (tooClose(start_pt, local_target_pt))', 1))
 
 # Even a route shorter than the horizon must seed the spline with its bends.
 # Fit the existing polynomial to the boundary *errors* against the guide.
