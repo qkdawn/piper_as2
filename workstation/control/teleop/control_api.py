@@ -144,14 +144,10 @@ def fresh_control(request):
 
 
 ENROLLMENT_PROMPTS = {
-    "test": "你好，这是人脸录入语音测试。",
-    "start": "请正对镜头，自然转动头部。",
-    "verify": "请换个角度，看向镜头进行验证。",
-    "saved": "人脸已保存。",
-    "retry": "请重新录入，正对镜头。",
-    "alone": "请单独面对镜头。",
-    "missing": "没有检测到人脸，请看向镜头。",
-    "cancel": "已取消录入。",
+    "test": "语音测试。",
+    "start": "看镜头。",
+    "verify": "换个角度。",
+    "saved": "已保存。",
 }
 
 

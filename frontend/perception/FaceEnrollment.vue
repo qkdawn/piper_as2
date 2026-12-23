@@ -24,8 +24,8 @@ const status = computed(() => {
   if (!frame.value) return error.value ? '视频已连接' : '正在分析画面…'
   if (!count.value) return '没有检测到人脸，请看向镜头'
   if (count.value > 1) return '请单独面对镜头'
-  if (phase.value === 'capture') return '请正对镜头，自然转动头部'
-  if (phase.value === 'verify') return '请换个角度，看向镜头进行验证'
+  if (phase.value === 'capture') return '看镜头，保持自然'
+  if (phase.value === 'verify') return '换个角度，观察相似度'
   return '请确认框中是录入本人'
 })
 const score = n => Number.isFinite(n) ? n.toFixed(3) : '—'
@@ -43,19 +43,10 @@ async function speak(message) {
   catch (err) { voiceError.value = err.message }
 }
 
-// Announce once per interruption type per phase, even when detection flickers.
-const spoken = new Set()
-watch([phase, count], ([stage, n], [last]) => {
-  if (stage !== last) {
-    spoken.clear()
-    if (stage !== 'preview') speak(stage === 'capture' ? 'start' : 'verify')
-    return
-  }
-  if (stage === 'preview' || n === 1) return
-  const key = n ? 'alone' : 'missing'
-  if (spoken.has(key)) return
-  spoken.add(key)
-  speak(key)
+// A transient detection change must not queue speech behind the next instruction.
+watch(phase, stage => {
+  if (stage === 'capture') speak('start')
+  if (stage === 'verify') speak('verify')
 })
 
 function stop() {
@@ -64,11 +55,6 @@ function stop() {
   opened.value = false
   canvas.width = 0
   pending.value = ''
-}
-
-function cancel() {
-  if (phase.value !== 'preview') speak('cancel')
-  stop()
 }
 
 // Keep playback independent of inference. Only one JPEG may be in flight.
@@ -137,10 +123,7 @@ function open() {
       if (data.width) ws.inflight = false
       frame.value = data.width ? data : {...frame.value, ...data, faces:frame.value.faces}
       const expected = pending.value === 'reset' ? 'preview' : pending.value
-      if (data.phase === expected) {
-        if (pending.value === 'reset') speak('retry')
-        pending.value = ''
-      }
+      if (data.phase === expected) pending.value = ''
     }
   }
 }
@@ -196,7 +179,7 @@ useEventListener(window, 'pagehide', stop)
       </div>
       <div class="row caption">
         <span role="status">{{ status }}</span>
-        <button v-if="opened" class="ws-action" :disabled="pending==='save'" @click="cancel">
+        <button v-if="opened" class="ws-action" :disabled="pending==='save'" @click="stop">
           {{ phase==='preview'?'关闭相机':'取消并关闭' }}
         </button>
       </div>

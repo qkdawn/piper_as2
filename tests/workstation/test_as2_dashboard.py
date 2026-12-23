@@ -106,7 +106,7 @@ class DashboardTest(LoopbackCase):
         self.request(path + "arbitrary", {}, expected=400, **headers)
         self.control.audio.TtsMaker.assert_not_called()
         self.assertTrue(self.request(path + "start", {}, **headers)["queued"])
-        self.control.audio.TtsMaker.assert_called_once_with("请正对镜头，自然转动头部。", 0)
+        self.control.audio.TtsMaker.assert_called_once_with("看镜头。", 0)
         self.assertIsNone(self.control.owner)
         self.control.audio.TtsMaker.return_value = 3203
         self.request(path + "verify", {}, expected=502, **headers)
