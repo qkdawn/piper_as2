@@ -35,10 +35,10 @@ const title = computed(() => ['diagnostics','overview','physics','controls-page'
 useTitle(computed(() => title.value+' · Unitree AS2'))
 const device = useDevice()
 const orin = useOrin()
-watch([()=>device.connected, ()=>page.value==='orin'], ([connected, managing], [wasConnected])=>{
+watch([()=>device.connected, ()=>page.value==='orin'], ([connected, managing])=>{
   if(standalone)return
   if(!connected)orin.reset()
-  else if(managing || !wasConnected)orin.query()
+  else if(managing)orin.query()
 }, {immediate:true})
 const retryPage = ref('')
 watch(()=>route.fullPath,()=>{retryPage.value=''})

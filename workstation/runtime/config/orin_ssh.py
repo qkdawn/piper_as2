@@ -6,7 +6,7 @@ import subprocess
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from threading import Lock
 
-from scripts.deployment.ssh import SSH, wired_bind, WiredUnavailable
+from scripts.deployment.ssh import SSH, tunnel_options, wired_bind, WiredUnavailable
 from runtime.config.as2_config import local_device
 from runtime.config.as2_target import directory
 
@@ -120,7 +120,7 @@ def save_pairing(path, key):
                 raise ValueError("本机已有不同的配对记录，已保留原文件。请核对默认设备") from None
 
 
-def setup(action, identity="", public="", previous=""):
+def setup(action, identity="", public="", previous="", *, target=None):
     folder = Path.home()/".ssh"
     with LOCK:
         cfg = settings()
@@ -144,28 +144,36 @@ def setup(action, identity="", public="", previous=""):
                   identity=key.name if configured else "", present=key.is_file(),
                   paired=pairing.is_file() and pairing.stat().st_size == 32,
                   deviceConfigured=bool(local_device()[1]))
-    if action in ("test", "pair"):
+    if action in ("test", "pair", "wireless"):
         if not valid:
             raise ValueError("请先核对 as2-edu 的登录地址、账号和端口")
-        try:
-            bind = wired_bind()
-        except (WiredUnavailable, subprocess.CalledProcessError):
-            raise ValueError("找不到直连网卡，请检查网线和本机 192.168.123.x/24 地址") from None
+        if action == "wireless":
+            if target is None:
+                raise ValueError("请先连接 AS2")
+            options = [*tunnel_options(target), "-S", "none"]
+        else:
+            try:
+                options = wired_bind()
+            except (WiredUnavailable, subprocess.CalledProcessError):
+                raise ValueError("找不到直连网卡，请检查网线和本机 192.168.123.x/24 地址") from None
         command = "id -un"
         if action == "pair":
             command = ('test "$(id -un)" = unitree || exit 41; '
                        'systemctl --user is-active --quiet as2-ssh.service || exit 42; '
                        'cat ~/as2_platform/config/ssh.key || exit 43')
-        login = subprocess.run([*SSH[:-1], *bind, "-o", "ClearAllForwardings=yes",
-                                SSH[-1], command], capture_output=True, timeout=15)
+        try:
+            login = subprocess.run([SSH[0], *options, *SSH[1:-1], "-o", "ClearAllForwardings=yes",
+                                    SSH[-1], command], capture_output=True, timeout=50 if action == "wireless" else 15)
+        except subprocess.TimeoutExpired:
+            raise ValueError("SSH 登录超时，请检查连接后重试") from None
         if action == "pair" and login.returncode in (42, 43):
             raise ValueError("机载无线 SSH 服务未就绪，请管理员检查服务和配对文件")
-        if login.returncode or (action == "test" and login.stdout.splitlines()[-1:] != [b"unitree"]):
+        if login.returncode or (action != "pair" and login.stdout.splitlines()[-1:] != [b"unitree"]):
             if b"Permission denied" in login.stderr:
                 raise ValueError("登录被拒绝，请检查公钥授权及本机 SSH 代理")
             if b"host key" in login.stderr.lower():
                 raise ValueError("主机身份校验失败，请联系管理员核对机载主机公钥")
-            raise ValueError("未确认 SSH 登录，请检查直连网络和 Orin 的 SSH 服务")
+            raise ValueError("未确认 SSH 登录，请检查网络和 Orin 的 SSH 服务")
         if action == "pair":
             save_pairing(pairing, login.stdout)
             result["paired"] = True

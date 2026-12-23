@@ -58,14 +58,14 @@ api = APIRouter()
 
 class SshSetup(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    action: Literal["status", "create", "change", "test", "pair"]
+    action: Literal["status", "create", "change", "test", "pair", "wireless"]
     identity: str = ""
     previous: str = ""
     public: str = ""
 
 
 @api.post("/api/orin/ssh")
-def orin_ssh(request: Request):
+async def orin_ssh(request: Request):
     from runtime.config.orin_ssh import setup
     from subprocess import SubprocessError
     try:
@@ -73,7 +73,20 @@ def orin_ssh(request: Request):
     except ValueError:
         raise HTTPException(400, "SSH 设置参数无效") from None
     try:
-        return setup(**data.model_dump())
+        if data.action != "wireless":
+            return await anyio.to_thread.run_sync(partial(setup, **data.model_dump()))
+
+        from communication.webrtc.ssh_relay import resolve
+        from runtime.config.as2_target import current
+        server = request.app.state.server
+        peer = server.session.conn
+        target = await resolve(peer, server.server_port)
+        if server.session.conn is not peer:
+            raise ValueError("AS2 连接已切换，请重新检查")
+        result = await anyio.to_thread.run_sync(partial(setup, "wireless", target=target))
+        if server.session.conn is not peer or current(peer) != target:
+            raise ValueError("AS2 连接已切换，请重新检查")
+        return dict(result, target=target.ip or peer.serial_number)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from None
     except (OSError, SubprocessError, RuntimeError):

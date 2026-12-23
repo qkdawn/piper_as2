@@ -11,6 +11,37 @@ from tests.fixtures.as2_fixture import webrtc_imports
 
 
 class OrinTests(unittest.TestCase):
+    def test_wireless_login_checks_only_account_on_paired_target(self):
+        import asyncio
+        from types import SimpleNamespace
+        with webrtc_imports():
+            from app.dashboard.dashboard import orin_ssh
+            from fastapi import HTTPException
+            from runtime.config import as2_target, orin_ssh as config
+            from starlette.requests import Request
+
+        target = as2_target.Target("second", "", "", 1234, "binding")
+        peer = SimpleNamespace(serial_number="AS2", is_connected=True, ip="", ssh_target=target,
+                               ssh_lock=asyncio.Lock())
+        server = SimpleNamespace(session=SimpleNamespace(conn=peer), server_port=1234)
+        request = Request({"type": "http", "app": SimpleNamespace(state=SimpleNamespace(server=server)),
+                           "headers": [(b"content-type", b"application/json")]})
+        request.state.body = b'{"action":"wireless"}'
+        cfg = dict(hostname=config.BOARD, user="unitree", port="22")
+        with TemporaryDirectory() as tmp, patch.object(Path, "home", return_value=Path(tmp)), \
+                patch.object(config, "settings", return_value=cfg), patch.object(config, "local_device"), \
+                patch.object(config.subprocess, "run") as run, patch.object(orin, "query") as query:
+            run.return_value = SimpleNamespace(returncode=0, stdout=b"unitree\n", stderr=b"")
+            self.assertEqual(asyncio.run(orin_ssh(request))["target"], "AS2")
+            run.assert_called_once()
+            args = run.call_args.args[0]
+            self.assertIn("--session second 1234 binding", " ".join(args))
+            self.assertEqual(args[-2:], ["as2-edu", "id -un"])
+            query.assert_not_called()
+            run.return_value.stdout = b"other\n"
+            with self.assertRaises(HTTPException):
+                asyncio.run(orin_ssh(request))
+
     def test_shared_hotspot_address_requires_distinct_paired_targets(self):
         from types import SimpleNamespace
         with webrtc_imports():

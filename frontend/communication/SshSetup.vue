@@ -1,13 +1,42 @@
 <script setup>
-import {computed, ref} from 'vue'
+import {computed, ref, watch} from 'vue'
 import DialogHeading from '../shared/components/DialogHeading.vue'
 import {useDevice} from './device'
-import {useOrin} from './orin'
 
 defineOptions({inheritAttrs:false})
 const dialog = ref(), config = ref(), identity = ref(''), publicKey = ref('')
 const busy = ref(''), error = ref(''), message = ref('')
-const device = useDevice(), orin = useOrin()
+const device = useDevice()
+const login = ref({})
+const checking = ref(false)
+let pending
+function clearLogin(){
+  pending?.abort()
+  pending = null
+  checking.value = false
+  login.value = {}
+}
+watch(()=>device.connected, clearLogin)
+function postSetup(payload,signal){
+  return fetch('/api/orin/ssh',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify(payload),signal})
+}
+async function checkLogin(){
+  clearLogin()
+  const controller = pending = new AbortController()
+  checking.value = true
+  try {
+    const response = await postSetup({action:'wireless'},controller.signal)
+    const data = await response.json()
+    if(pending!==controller)return
+    login.value = response.ok ? {target:data.target,at:new Date().toLocaleTimeString()}
+      : {error:data.detail || '无线 SSH 登录失败'}
+  } catch {
+    if(pending===controller)login.value = {error:'无法访问本机工作台，请检查服务后重试'}
+  } finally {
+    if(pending===controller)checking.value = false
+  }
+}
 const wireless = ref(true)
 const changed = computed(()=>config.value?.editable && identity.value!==config.value.identity)
 function selectMode(value){
@@ -22,13 +51,14 @@ const status = computed(() => {
   return data.valid && data.present ? '已配置' : '待核对'
 })
 async function request(action){
+  clearLogin()
   busy.value = action
   error.value = message.value = ''
   try {
     const payload = {action}
     if(action==='create')Object.assign(payload,{identity:identity.value,public:publicKey.value.trim().split(/\s+/).slice(0,2).join(' ')})
     if(action==='change')Object.assign(payload,{identity:identity.value,previous:config.value.identity})
-    const response = await fetch('/api/orin/ssh',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})
+    const response = await postSetup(payload)
     const data = await response.json()
     if(!response.ok){
       error.value = response.status===404 ? '当前工作台缺少 SSH 设置接口，请重启本机工作台' : data.detail || data.error || '无法读取 SSH 设置'
@@ -75,14 +105,14 @@ function open(){
           <template v-if="wireless">
             <div class="line">默认设备配对<span>{{config.paired?'已有配对文件':'未配对'}}</span></div>
             <div class="line">登录密钥<button type="button" class="key" :disabled="!!busy" @click="selectMode(false)">{{config.valid && !changed ? config.identity || '查看配置' : '去配置密钥'}} ›</button></div>
-            <div class="line">无线连接<span>{{!device.connected?'未连接 AS2':orin.busy?'检查中…':orin.error?'检查失败':orin.report?.reachable?'上次连接成功':'尚未检查'}}</span></div>
+            <div class="line">无线连接<span>{{!device.connected?'未连接 AS2':checking?'检查中…':login.error?'检查失败':login.target?'登录成功':'尚未检查'}}</span></div>
             <p v-if="!config.valid || changed">请先在有线 SSH 中保存个人登录密钥。</p>
             <p v-else-if="!config.paired">首次配对需要用网线直连默认设备。配对后可拔掉网线，通过 AS2 无线访问机载电脑。</p>
             <template v-else>
               <p v-if="!device.connected">连接 AS2 后，可检查当前设备的无线 SSH 通道。</p>
-              <p v-else-if="orin.error" class="warn">{{orin.error}}</p>
-              <p v-else-if="orin.report?.reachable">最近检查 · {{orin.report.target}} · {{new Date(orin.report.at).toLocaleTimeString()}}</p>
-              <p v-else>通过当前 AS2 连接读取机载电脑状态。</p>
+              <p v-else-if="login.error" class="warn">{{login.error}}</p>
+              <p v-else-if="login.target">unitree · {{login.target}} · {{login.at}}</p>
+              <p v-else>通过当前 AS2 连接验证 SSH 登录。</p>
             </template>
             <p v-if="!config.deviceConfigured">局域网或热点连接需在本机 .env 配置设备地址和 AES 密钥。</p>
           </template>
@@ -127,7 +157,7 @@ function open(){
           <template v-if="wireless && config">
             <button v-if="!config.valid || changed" type="button" class="ws-action primary" :disabled="!!busy" @click="selectMode(false)">配置登录密钥</button>
             <button v-else-if="!config.paired" type="button" class="ws-action primary" :disabled="!!busy" @click="request('pair')">{{busy==='pair'?'配对中…':'通过网线配对'}}</button>
-            <button v-else type="button" class="ws-action primary" :disabled="!!busy || !device.connected || orin.busy" @click="orin.query()">{{orin.busy?'检查中…':'检查无线连接'}}</button>
+            <button v-else type="button" class="ws-action primary" :disabled="!!busy || !device.connected || checking" @click="checkLogin">{{checking?'检查中…':'检查无线连接'}}</button>
           </template>
           <button v-else-if="changed" class="ws-action primary" :disabled="!!busy">保存登录密钥</button>
           <button v-else-if="config?.configured" type="button" class="ws-action primary" :disabled="!!busy || !config.valid" @click="request('test')">{{busy==='test'?'检查中…':'检查有线连接'}}</button>
