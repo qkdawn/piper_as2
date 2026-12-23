@@ -8,7 +8,7 @@ const props = defineProps({locked:Boolean})
 const emit = defineEmits(['changed'])
 const device = useDevice()
 const {form, panel} = device
-const modal = ref()
+const modal = ref(), sshSetup = ref()
 const connected = computed(() => device.connected)
 const busy = computed(() => !!panel.pending)
 const modes = {'STA-L':'局域网', WIRED:'有线连接', AP:'设备热点', 'STA-T':'远程连接'}
@@ -22,6 +22,7 @@ function switchLink(mode) {
 
 function open() {
   modal.value.showModal()
+  sshSetup.value.refresh()
   if(remote.value)device.readCloud()
 }
 function clear() {
@@ -100,7 +101,16 @@ async function operate(action) {
         <button class="ws-action" id="disconnect" :disabled="locked||busy" @click="operate('disconnect')">{{ busy?'断开中…':'断开连接' }}</button>
       </div>
       <p v-if="panel.feedback" role="status">{{ panel.feedback }}</p>
-      <SshSetup v-if="!busy" class="ssh-link"/>
+      <div v-show="!busy" class="ssh-section">
+        <SshSetup ref="sshSetup" class="ssh-link" v-slot="{status}">
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+            <path d="M10 13a6 6 0 1 1 2 2l-3 3H6v3H3v-4z"/><circle cx="17" cy="7" r="1" fill="currentColor" stroke="none"/>
+          </svg>
+          机载 SSH 设置
+          <span>{{status}}</span>
+          <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m6 4 4 4-4 4"/></svg>
+        </SshSetup>
+      </div>
     </dialog>
   </Teleport>
 </template>
@@ -120,7 +130,12 @@ async function operate(action) {
 #device-link .link-detail{color:#43675f;max-width:230px;overflow:hidden;text-overflow:ellipsis}
 @media(max-width:1250px){#device-link .link-detail{display:none}}
 #device-dialog{width:410px;box-sizing:border-box;font-size:14px}
-#device-dialog .ssh-link{margin-top:16px;border-top:1px solid var(--edge);width:100%;padding:14px 0 0;text-align:left;background:none;color:var(--brand);font:inherit}
+#device-dialog .ssh-section{margin:16px 0 -8px;border-top:1px solid var(--edge);padding-top:8px}
+#device-dialog .ssh-link{display:flex;align-items:center;gap:8px;width:100%;min-height:36px;padding:0 6px;border:0;border-radius:7px;background:transparent;color:var(--ink);font:inherit;font-size:13px;cursor:pointer}
+#device-dialog .ssh-link span{margin-left:auto}
+#device-dialog .ssh-link :is(span,svg){color:var(--muted)}
+#device-dialog .ssh-link:hover{background:var(--tint)}
+#device-dialog .ssh-link:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 #device-dialog #live-form:not([hidden]),#device-dialog .connected-device{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;margin:0;padding:0;border:0}
 #device-dialog #live-form[hidden]{display:none}
 #device-dialog #live-form>*{grid-column:1;grid-row:auto;min-width:0;justify-self:stretch}

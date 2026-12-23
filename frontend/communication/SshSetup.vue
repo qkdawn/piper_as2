@@ -1,10 +1,16 @@
 <script setup>
-import {ref} from 'vue'
+import {computed, ref} from 'vue'
 import DialogHeading from '../shared/components/DialogHeading.vue'
 
 defineOptions({inheritAttrs:false})
 const dialog = ref(), config = ref(), identity = ref(''), publicKey = ref('')
 const busy = ref(''), error = ref(''), message = ref('')
+const status = computed(() => {
+  const data = config.value
+  if(!data)return busy.value ? '读取中…' : '状态未知'
+  if(!data.configured)return '未配置'
+  return data.valid && data.present ? '已配置' : '待核对'
+})
 async function request(action){
   busy.value = action
   error.value = message.value = ''
@@ -28,16 +34,21 @@ async function request(action){
     busy.value = ''
   }
 }
-function open(){
+function refresh(){
+  if(busy.value)return
   config.value = null
+  request('status')
+}
+defineExpose({refresh})
+function open(){
   publicKey.value = ''
   dialog.value.showModal()
-  request('status')
+  refresh()
 }
 </script>
 
 <template>
-  <button v-bind="$attrs" type="button" aria-haspopup="dialog" @click="open">机载 SSH 设置</button>
+  <button v-bind="$attrs" type="button" aria-haspopup="dialog" @click="open"><slot :status="status">机载 SSH 设置</slot></button>
   <Teleport to="body">
     <dialog class="ws-modal ssh-setup" ref="dialog" aria-label="机载 SSH 设置" @keydown.stop
       @cancel="busy && $event.preventDefault()">
