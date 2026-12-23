@@ -5,7 +5,7 @@ import CumulativeCloud from '../../perception/cloud/CumulativeCloud.vue'
 import {projectTrack} from '../../perception/cloud/cloudTrack.js'
 import {mapCloud} from '../../perception/cloud/pcd.js'
 
-const props=defineProps(['id','staticPoints','visible','stops','progress','selected','pose','path','locked'])
+const props=defineProps(['id','staticPoints','staticStep','stacked','visible','stops','progress','selected','pose','path','locked'])
 const emit=defineEmits(['select','pick'])
 const frame=shallowRef(null),error=ref(''),retry=ref(0),picking=ref(false)
 watch([()=>props.visible,()=>props.locked],()=>{picking.value=false})
@@ -16,7 +16,7 @@ watch([()=>props.id,()=>props.staticPoints,retry],async([id,count],_,cleanup)=>{
  frame.value=null
  try{
   const xyz=await mapCloud(id,count,request.signal,'/sensors/maps/')
-  if(!request.signal.aborted)frame.value={xyz,step:0,cameraInit:false}
+  if(!request.signal.aborted)frame.value={xyz,step:count?props.staticStep||0:0,cameraInit:false}
  }catch(e){if(!request.signal.aborted)error.value=e.message}
 },{immediate:true})
 
@@ -44,7 +44,7 @@ function marker([x,y,yaw],camera,width,height){
 </script>
 
 <template>
- <div class="globalCloud" @keydown.esc="picking=false">
+ <div class="globalCloud" :class="{stacked}" @keydown.esc="picking=false">
   <div v-if="!frame" class="empty" role="status">
    {{error||'正在读取三维地图…'}} <button v-if="error" @click="retry++">重试</button>
   </div>
@@ -84,5 +84,6 @@ function marker([x,y,yaw],camera,width,height){
 .projection.picking{pointer-events:auto;cursor:crosshair}
 .editable{pointer-events:auto;cursor:pointer}
 .globalCloud :deep(.cloudBar){top:56px;left:12px;right:12px;gap:6px}
+.globalCloud.stacked :deep(.cloudBar){top:12px}
 .globalCloud :deep(.cloudBar button:first-child){margin-left:0}
 </style>

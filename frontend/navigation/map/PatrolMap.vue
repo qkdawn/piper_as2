@@ -14,7 +14,9 @@ import MapTools from './MapTools.vue'
 import PatrolCloud from './PatrolCloud.vue'
 
 const props=defineProps(['grid','state','route','pose','path','locked','task','selected','cloudMap'])
-const spatial=ref(false),opened=ref(false)
+const layout=ref('both')
+const show2D=computed(()=>!props.cloudMap||layout.value!=='3d')
+const show3D=computed(()=>!!props.cloudMap&&layout.value!=='2d')
 const stops=computed(()=>props.task?.waypoints||props.route.map(editorPoint))
 const progress=computed(()=>routeProgress(props.task||{}))
 const emit=defineEmits(['pick','select','edit'])
@@ -23,7 +25,7 @@ const map=computed(()=>onboardGrid(props.grid))
 const ui=reactive({tool:'pick',cursor:''})
 const deck=ref(null),overlay=ref(null)
 defineExpose({orient(){
-  spatial.value=false
+  if(!show2D.value)layout.value='2d'
   ui.tool='pick'
   deck.value.reveal('global')
   nextTick(()=>overlay.value?.orient())
@@ -69,26 +71,31 @@ onMounted(()=>{
  <ViewDeck ref="deck" storage-key="patrol" :views="views" default-layout="main" toolbar="#plannerLayout"
    @visibility-change="globalVisible=$event.includes('global')">
   <template #global>
-   <div class="viewport">
-    <canvas v-show="!spatial" ref="canvas" :data-tool="locked?'pan':ui.tool" :data-grid-width="grid.width" :data-grid-height="grid.height"
-      :aria-label="locked?'巡检地图，拖动平移，滚轮缩放':'点击地图添加巡检点，拖动设置朝向，滚轮缩放'"/>
-    <RouteOverlay ref="overlay" v-if="!locked&&!spatial" :markers="markers" :route="route" :selected="selected"
-      :editable="ui.tool==='pick'" :project-back="point=>mapper.meter(point)" :contains="map.contains"
-      @select="emit('select',$event)" @edit="(i,patch)=>emit('edit',i,patch)"/>
-    <LocalLayers v-show="!spatial" :planner="planner" :state="state" @update="layers=$event"/>
-    <span v-show="!spatial" class="cursor">{{ui.cursor}}</span>
-    <PatrolCloud v-if="opened&&cloudMap" v-show="spatial" :key="cloudMap.id" :id="cloudMap.id" :static-points="cloudMap.staticPoints"
-      :visible="spatial&&globalVisible" :stops="stops" :progress="progress" :selected="selected"
-      :pose="pose" :path="layers.plan?path:[]" :locked="locked"
-      @select="emit('select',$event)" @pick="pick"/>
+   <div class="globalMaps" :class="{stacked:show2D&&show3D}">
+    <div v-show="show2D" class="viewport">
+     <canvas ref="canvas" :data-tool="locked?'pan':ui.tool" :data-grid-width="grid.width" :data-grid-height="grid.height"
+       :aria-label="locked?'巡检地图，拖动平移，滚轮缩放':'点击地图添加巡检点，拖动设置朝向，滚轮缩放'"/>
+     <RouteOverlay ref="overlay" v-if="!locked" :markers="markers" :route="route" :selected="selected"
+       :editable="ui.tool==='pick'" :project-back="point=>mapper.meter(point)" :contains="map.contains"
+       @select="emit('select',$event)" @edit="(i,patch)=>emit('edit',i,patch)"/>
+     <LocalLayers :planner="planner" :state="state" @update="layers=$event"/>
+     <span class="cursor">{{ui.cursor}}</span>
+    </div>
+    <div v-if="cloudMap" v-show="show3D" class="viewport">
+     <PatrolCloud :key="cloudMap.id" :id="cloudMap.id" :static-points="cloudMap.staticPoints"
+       :static-step="cloudMap.staticStep" :visible="show3D&&globalVisible" :stacked="show2D" :stops="stops" :progress="progress" :selected="selected"
+       :pose="pose" :path="layers.plan?path:[]" :locked="locked"
+       @select="emit('select',$event)" @pick="pick"/>
+    </div>
    </div>
   </template>
   <template #global-tools>
    <template v-if="cloudMap">
-    <button :aria-pressed="!spatial" title="二维全局地图" @click="spatial=false">2D</button>
-    <button :aria-pressed="spatial" title="三维全局地图" @click="opened=true;spatial=true">3D</button>
+    <button :aria-pressed="layout==='both'" title="上下显示二维和三维全局地图" @click="layout='both'">上下</button>
+    <button :aria-pressed="layout==='2d'" title="二维全局地图" @click="layout='2d'">2D</button>
+    <button :aria-pressed="layout==='3d'" title="三维全局地图" @click="layout='3d'">3D</button>
    </template>
-   <MapTools v-if="!spatial" v-model:tool="ui.tool" :manual="locked" @magnify="mapper.magnify($event)" @fit="mapper.fit()"/>
+   <MapTools v-if="show2D" v-model:tool="ui.tool" :manual="locked" @magnify="mapper.magnify($event)" @fit="mapper.fit()"/>
   </template>
   <template #local="{visible}">
    <LocalPlanner ref="local" :visible="visible" :planner="planner" :state="state" :layers="layers" :pose="pose" :path="layers.plan?path:[]"/>
@@ -109,6 +116,8 @@ onMounted(()=>{
 <style scoped>
 .mapZoom{position:static;flex-direction:row;gap:6px;border:none;padding:0;background:none;box-shadow:none}
 .mapZoom :deep(button){padding:0;font-size:17px}
+.globalMaps{display:grid;grid-template-rows:minmax(0,1fr);min-height:0;min-width:0}
+.globalMaps.stacked{grid-template-rows:repeat(2,minmax(0,1fr));gap:1px;background:var(--view-edge)}
 .viewport{container-type:size;position:relative;overflow:hidden;min-width:0;min-height:0;background:var(--view-bg)}
 canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
 canvas[data-tool=pan]{cursor:grab}
