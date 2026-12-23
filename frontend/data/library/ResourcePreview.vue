@@ -1,4 +1,5 @@
 <script setup>
+import Button from '../../shared/ui/Button.vue'
 import LoadingHint from '../../shared/components/LoadingHint.vue'
 import {ref,shallowRef,watch,onBeforeUnmount} from 'vue'
 import {useElementVisibility} from '@vueuse/core'
@@ -105,7 +106,7 @@ defineExpose({reset:()=>viewer.value?viewer.value.reset():view?.reset(),retry})
     :track="track?gridTrack(grid,3):undefined" external-reset/>
   <RunChart v-if="run" :channels="[channel(run,'pose','#2260ce')]" :ms="run.duration" :duration="run.duration"/>
   <output v-if="interactive&&!failed&&!loading">{{ label }}</output>
-  <button v-if="failed&&interactive&&!dimension" class="retryPreview" @click="retry">重新预览</button>
+  <Button variant="outline" size="sm" v-if="failed&&interactive&&!dimension" class="retryPreview" @click="retry">重新预览</Button>
   <SvgIcon v-else-if="failed" :name="glyph[item.type]" :size="44"/>
   <LoadingHint v-else-if="loading&&interactive"><span class="previewPending" role="status">正在加载…</span></LoadingHint>
 </div>

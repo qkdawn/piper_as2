@@ -1,4 +1,5 @@
 <script setup>
+import Button from '../../shared/ui/Button.vue'
 import LiveScan from './LiveScan.vue'
 import {SvgIcon} from '../../app/workspace.js'
 import {inject,ref} from 'vue'
@@ -23,7 +24,7 @@ const views=[{id:'camera',label:'前置相机'},{id:'live',label:'实时点云'}
       <CameraPane bare :connected="device.connected&&visible"/>
     </template>
     <template #live-tools>
-      <button type="button" title="恢复跟随视角" aria-label="恢复跟随视角" @click="scan?.reset()"><SvgIcon name="reset"/></button>
+      <Button variant="ghost" size="icon-sm" type="button" title="恢复跟随视角" aria-label="恢复跟随视角" @click="scan?.reset()"><SvgIcon name="reset"/></Button>
     </template>
     <template #live="{visible}">
       <LiveScan ref="scan" :visible="visible" :connected="device.connected" :frame="live" :message="message"/>

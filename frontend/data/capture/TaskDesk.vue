@@ -1,4 +1,6 @@
 <script setup>
+import {ScanLine, Square, RefreshCw, Download} from '@lucide/vue'
+import Button from '../../shared/ui/Button.vue'
 import {useCaptureCloud} from './useCaptureCloud'
 import CaptureStage from './CaptureStage.vue'
 import CaptureSource from './CaptureSource.vue'
@@ -311,9 +313,9 @@ watch(()=>ui.task.preview?(ui.task.job??''):null,(job,_,cleanup)=>{
         <div>原始录包<small>{{ recording?'机载与本机':'机载保留' }}{{ task.rawBytes?' · '+bagSize:'' }}</small></div>
         <a v-if="recording" :href="'./?replay=latest#view/'+recording">查看本机录包</a>
         <a v-else-if="standalone" href="http://127.0.0.1:8765/sensors/">在工作台同步</a>
-        <button v-else class="ws-action" :disabled="copying||!device.connected" @click="syncRaw">
+        <Button variant="outline" size="sm" v-else class="ws-action" :disabled="copying||!device.connected" @click="syncRaw"><Download/>
           {{ copying?'正在同步并校验…':'同步到本机' }}
-        </button>
+        </Button>
       </div>
       <p v-if="copyError" role="alert" class="saveError">{{ copyError }}</p>
       <template v-if="synced">
@@ -340,9 +342,9 @@ watch(()=>ui.task.preview?(ui.task.job??''):null,(job,_,cleanup)=>{
     <CaptureMotion v-if="!standalone" :locked="active||busy||saving||copying" @changed="send('status')"/>
     </div>
     <div class="taskActions" :data-phase="task.phase">
-        <button id="taskStart" :hidden="active||task.phase==='retry'||task.phase==='ready'" :disabled="!canStart" @click="send('start')">{{ liveMapping?'开始建图':'开始采集' }}</button>
-        <button id="taskStop" :hidden="task.phase!=='recording'" :disabled="busy" @click="send('stop')">{{ liveMapping&&!mappingFailed?'结束建图':'结束采集' }}</button>
-        <button id="taskSync" :hidden="task.phase!=='retry'" :disabled="busy" @click="send('sync')">重试点云回传</button>
+        <Button id="taskStart" :hidden="active||task.phase==='retry'||task.phase==='ready'" :disabled="!canStart" @click="send('start')"><ScanLine/>{{ liveMapping?'开始建图':'开始采集' }}</Button>
+        <Button id="taskStop" :hidden="task.phase!=='recording'" :disabled="busy" @click="send('stop')"><Square/>{{ liveMapping&&!mappingFailed?'结束建图':'结束采集' }}</Button>
+        <Button id="taskSync" :hidden="task.phase!=='retry'" :disabled="busy" @click="send('sync')"><RefreshCw/>重试点云回传</Button>
         <a v-if="standalone&&task.phase==='offline'" href="http://127.0.0.1:8765/sensors/">打开工作台</a>
     </div>
   </aside>
@@ -359,7 +361,9 @@ watch(()=>ui.task.preview?(ui.task.job??''):null,(job,_,cleanup)=>{
 </template>
 
 <style scoped>
-.captureTask .ws-heading{gap:10px;align-items:baseline}
+.captureTask .ws-heading{gap:10px;align-items:center;border-bottom:1px solid var(--edge);padding-bottom:12px}
+.captureTask .ws-heading #taskPhase{border-radius:7px;background:var(--field);padding:3px 8px;font-size:12px}
+.captureTask .ws-heading #taskPhase::before{content:"";display:inline-block;width:6px;height:6px;margin-right:6px;vertical-align:2px;border-radius:50%;background:currentColor}
 .captureTask .ws-heading h2{flex:none}
 .captureTask #taskPhase{text-align:right;overflow-wrap:anywhere;font-variant-numeric:tabular-nums;font-size:13px;color:var(--muted)}
 .captureTask[data-phase=synced] #taskPhase.waiting{color:var(--muted)}
@@ -383,7 +387,7 @@ watch(()=>ui.task.preview?(ui.task.job??''):null,(job,_,cleanup)=>{
 .taskActions{margin:0 16px;padding:14px 0 16px;gap:8px 16px;flex:none;border-top:1px solid var(--edge)}
 .taskActions:not(:has(button:not([hidden]),a)){display:none}
 @media(max-width:700px){.captureBody{flex:auto}}
-.taskActions :is(#taskStart,#taskStop,#taskSync){min-height:36px}
+.taskActions :is(#taskStart,#taskStop,#taskSync){min-height:40px;border-radius:9px}
 .captureQuality{font-size:13px}
 .captureDetail{padding:0;border-top:1px solid var(--edge)}
 .captureDetail summary{color:var(--ink);cursor:pointer;line-height:34px;list-style:none;display:flex;align-items:center;justify-content:space-between}

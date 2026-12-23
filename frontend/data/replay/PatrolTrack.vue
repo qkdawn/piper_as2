@@ -1,4 +1,5 @@
 <script setup>
+import Button from '../../shared/ui/Button.vue'
 import {computed,ref,watch,watchEffect} from 'vue'
 import {useElementSize} from '@vueuse/core'
 import {SvgIcon} from '../../app/workspace.js'
@@ -100,9 +101,9 @@ watchEffect(()=>{
       </div>
       <div v-if="frame&&!compact" class="scaleBar"><i :style="{width:frame.bar+'px'}"></i>{{frame.distance}} m</div>
       <div v-if="frame&&!compact" class="tools">
-        <button aria-label="放大" @click="magnify(1.4)"><SvgIcon name="plus"/></button>
-        <button aria-label="缩小" @click="magnify(1/1.4)"><SvgIcon name="minus"/></button>
-        <button aria-label="恢复视野" @click="fit"><SvgIcon name="reset"/></button>
+        <Button variant="ghost" size="icon-sm" aria-label="放大" @click="magnify(1.4)"><SvgIcon name="plus"/></Button>
+        <Button variant="ghost" size="icon-sm" aria-label="缩小" @click="magnify(1/1.4)"><SvgIcon name="minus"/></Button>
+        <Button variant="ghost" size="icon-sm" aria-label="恢复视野" @click="fit"><SvgIcon name="reset"/></Button>
       </div>
     </div>
     <div class="timeline" v-if="!compact&&trace&&selected">

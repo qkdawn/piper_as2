@@ -1,4 +1,5 @@
 <script setup>
+import Button from '../../shared/ui/Button.vue'
 import NearbyStops from '../../navigation/patrol/NearbyStops.vue'
 import NavigationDiagnostics from '../../simulation/evaluation/NavigationDiagnostics.vue'
 import {computed,inject,ref,shallowRef,watch} from 'vue'
@@ -79,9 +80,9 @@ watch([()=>item.id,()=>map.value?.id],async ([,id],_,onCleanup)=>{
     <aside>
       <div class="ws-heading">
         <h2>{{ kind(item) }}</h2>
-        <button class="ws-tool" aria-label="重命名" @click="emit('action','rename',[item])"><SvgIcon name="edit"/></button>
-        <button class="ws-tool warn" aria-label="移入回收站" :disabled="used" :title="used?'请先从路线移除此点':'移入回收站'"
-                @click="emit('action','trash',[item])"><SvgIcon name="trash"/></button>
+        <Button variant="ghost" size="icon-sm" class="ws-tool" aria-label="重命名" @click="emit('action','rename',[item])"><SvgIcon name="edit"/></Button>
+        <Button variant="ghost" size="icon-sm" class="ws-tool warn" aria-label="移入回收站" :disabled="used" :title="used?'请先从路线移除此点':'移入回收站'"
+                @click="emit('action','trash',[item])"><SvgIcon name="trash"/></Button>
       </div>
       <template v-if="trace">
         <div class="outcome">
