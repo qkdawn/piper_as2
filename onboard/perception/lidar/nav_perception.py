@@ -68,12 +68,16 @@ class Terrain:
 
 
 def navigation_scan(points, transform):
+    return scan_and_cloud(points, transform)[0]
+
+
+def scan_and_cloud(points, transform):
     if __package__:
-        from shared.scan_projection import project
+        from shared.scan_projection import project_with_cloud
     else:
-        from scan_projection import project
-    return project(points, transform, height=(.065, .62), distance=(.08, 15.),
-                   self_box=(-.04, -.04, .04, .04), bins=180)
+        from scan_projection import project_with_cloud
+    return project_with_cloud(points, transform, height=(.065, .62), distance=(.08, 15.),
+                              self_box=(-.04, -.04, .04, .04), bins=180)
 
 
 class FactoryReader:
@@ -395,7 +399,7 @@ def serve():
                 if joint_filter is not None:
                     filtered, joint_status = joint_filter.filter(filtered, source_ns)
                     joint_status['stamp'] = scan_ns
-                values = navigation_scan(filtered, calibrated)
+                values, xyz = scan_and_cloud(filtered, calibrated)
                 msg = LaserScan()
                 msg.header = Header(stamp=stamp, frame_id='base_footprint')
                 for name, value in values.items():
@@ -404,7 +408,6 @@ def serve():
                 error = ''
                 if native and joint_status.get('active') and (planner or display_pub.get_subscription_count()):
                     try:
-                        xyz = filtered @ calibrated[:3, :3].T + calibrated[:3, 3]
                         if planner:
                             planner.latest = stamp, xyz
                             submitted = True

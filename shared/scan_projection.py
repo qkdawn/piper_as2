@@ -22,6 +22,12 @@ def rigid(m):
 
 def project(xyz, footprint_lidar, *, height, distance, self_box, bins=720):
     """Nearest obstacle per angular bin after tilt and translation compensation."""
+    return project_with_cloud(xyz, footprint_lidar, height=height, distance=distance,
+                              self_box=self_box, bins=bins)[0]
+
+
+def project_with_cloud(xyz, footprint_lidar, *, height, distance, self_box, bins=720):
+    """Return the scan and the full finite footprint cloud before scan clipping."""
     low, high = vector(height, 2)
     near, far = vector(distance, 2)
     xmin, ymin, xmax, ymax = vector(self_box, 4)
@@ -32,17 +38,22 @@ def project(xyz, footprint_lidar, *, height, distance, self_box, bins=720):
     xyz = np.asarray(xyz, dtype=float)
     if xyz.ndim != 2 or xyz.shape[1] != 3:
         raise ValueError("expected Nx3 cloud")
-    xyz = xyz[np.isfinite(xyz).all(axis=1)]
-    x, y, z = (xyz @ m[:3, :3].T + m[:3, 3]).T
-    r = np.hypot(x, y)
+    finite = np.isfinite(xyz)
+    if not finite.all():
+        xyz = xyz[finite.all(axis=1)]
+    cloud = xyz @ m[:3, :3].T + m[:3, 3]
+    x, y, z = cloud.T
     own = (x >= xmin) & (x <= xmax) & (y >= ymin) & (y <= ymax)
-    valid = ~own & (z >= low) & (z <= high) & (r >= near) & (r <= far)
+    selected = ~own & (z >= low) & (z <= high)
+    x, y = x[selected], y[selected]
+    r = np.hypot(x, y)
+    valid = (r >= near) & (r <= far)
     inc = 2*pi / bins
     indices = np.rint((np.arctan2(y[valid], x[valid]) + pi)/inc).astype(int) % bins
     ranges = np.full(bins, np.inf, dtype=np.float32)
     np.minimum.at(ranges, indices, r[valid])
     return dict(angle_min=-pi, angle_max=pi-inc, angle_increment=inc,
-                range_min=near, range_max=far, ranges=ranges)
+                range_min=near, range_max=far, ranges=ranges), cloud
 
 
 def gravity_frame(acceleration):
