@@ -160,7 +160,7 @@ useEventListener(window, 'pagehide', stop)
 <template>
   <div class="enrollment">
     <section class="monitor" aria-label="前置相机">
-      <div class="screen">
+      <div class="screen" :class="{live:opened}">
         <video ref="video" v-show="visible" autoplay muted playsinline aria-label="AS2 前置相机实时画面"/>
         <template v-if="visible && frame?.width && videoState==='online'">
           <svg :viewBox="`0 0 ${frame.width} ${frame.height}`" aria-hidden="true">
@@ -177,13 +177,13 @@ useEventListener(window, 'pagehide', stop)
           </template>
         </div>
       </div>
-      <div class="row caption">
+      <div v-if="opened" class="row caption">
         <span role="status">{{ status }}</span>
-        <button v-if="opened" class="ws-action" :disabled="pending==='save'" @click="stop">
+        <button class="ws-action" :disabled="pending==='save'" @click="stop">
           {{ phase==='preview'?'关闭相机':'取消并关闭' }}
         </button>
       </div>
-      <div class="metrics">
+      <div v-if="opened" class="metrics">
         <div>画面尺寸<b>{{ frame ? frame.width+' × '+frame.height : '—' }}</b></div>
         <div>检测人数<b>{{ count ?? '—' }}</b></div>
         <div>人脸尺寸<b>{{ box ? Math.round(box[2])+' × '+Math.round(box[3])+' px' : '—' }}</b></div>
@@ -206,7 +206,7 @@ useEventListener(window, 'pagehide', stop)
       <label class="field">姓名
         <input class="ws-field" v-model="name" maxlength="64" autocomplete="off" placeholder="输入录入人姓名" :disabled="pending==='save'">
       </label>
-      <dl>
+      <dl v-if="phase!=='preview'">
         <div><dt>已采集</dt><dd>{{ frame?.samples ?? 0 }} 帧</dd></div>
         <template v-if="phase==='verify'">
           <div><dt>独立验证</dt><dd>{{ frame.checks }} 帧</dd></div>
@@ -253,19 +253,21 @@ useEventListener(window, 'pagehide', stop)
 </template>
 
 <style scoped>
-.enrollment{display:grid;grid-template-columns:minmax(0,1fr) minmax(306px,26%);gap:var(--pad);align-items:start}
-.monitor .screen{position:relative;aspect-ratio:16/9;background:#101c30;color:#b5c6df}
+.enrollment{display:grid;grid-template-columns:minmax(0,1fr) clamp(330px,29%,400px);gap:16px}
+.monitor{display:flex;flex-direction:column}
+.monitor .screen{position:relative;flex:1;min-height:220px;background:var(--surface);color:var(--muted)}
+.monitor .screen.live{flex:auto;height:clamp(260px,45vh,560px);background:#101c30;color:#b5c6df}
 .screen video{object-fit:contain}
 .screen video,.screen>svg,.placeholder{position:absolute;inset:0;width:100%;height:100%}
 .placeholder{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;font-size:13px}
 .row,dl div,.actions{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.caption{min-height:62px;padding:10px 18px;border-bottom:1px solid var(--edge);font-size:15px;font-weight:550}
+.caption{min-height:48px;padding:8px 16px;border-bottom:1px solid var(--edge);font-size:15px;font-weight:550}
 .metrics,.steps{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;text-align:center}
-.metrics{padding:18px 0;color:var(--muted);font-size:13px}
+.metrics{padding:10px 0;color:var(--muted);font-size:13px}
 .metrics div+div{border-left:1px solid var(--edge)}
 .metrics b{display:block;color:var(--ink);margin-top:4px;font-weight:600;font-size:clamp(13px,1.1vw,17px)}
 .panel,.library{padding:18px}
-.panel{display:grid;gap:16px}
+.panel{display:grid;align-content:start;gap:12px}
 .panel label{display:flex;align-items:center;gap:6px;font-size:13px}
 .panel input[type=checkbox]{margin:0}
 .panel label.field{flex-direction:column;align-items:stretch}
@@ -277,13 +279,16 @@ dl{display:grid;gap:7px}
 dt,p{font-size:13px;color:var(--muted)}
 dd{font-weight:600}
 p{line-height:1.65;overflow-wrap:anywhere}
+.actions .primary:disabled{opacity:.5}
 .actions .primary{flex:1;min-height:36px}
 .enrollment .problem{color:var(--danger)}
 .success{color:var(--positive)}
 .library{grid-column:1/-1;overflow:auto}
 .library p,.library table{margin-top:12px}
+.library th{background:var(--surface);color:var(--muted)}
+.library th,.library td{border-color:var(--edge);padding:7px 12px}
 .library td:first-child{max-width:230px;white-space:normal;overflow-wrap:anywhere}
 .library td:last-child{width:170px}
 .library td button+button{margin-left:6px}
-@media(max-width:1000px){.enrollment{grid-template-columns:1fr}}
+@media(max-width:900px){.enrollment{grid-template-columns:minmax(0,1fr)}}
 </style>
