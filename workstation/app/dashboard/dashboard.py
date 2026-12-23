@@ -58,7 +58,7 @@ api = APIRouter()
 
 class SshSetup(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    action: Literal["status", "create", "change", "test"]
+    action: Literal["status", "create", "change", "test", "pair"]
     identity: str = ""
     previous: str = ""
     public: str = ""

@@ -3,10 +3,12 @@ from base64 import b64decode
 from pathlib import Path
 import re
 import subprocess
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 from threading import Lock
 
 from scripts.deployment.ssh import SSH, wired_bind, WiredUnavailable
+from runtime.config.as2_config import local_device
+from runtime.config.as2_target import directory
 
 BOARD = "192.168.123.18"
 LOCK = Lock()
@@ -101,6 +103,23 @@ def change(folder, match, identity, previous):
         temp.unlink(missing_ok=True)
 
 
+def save_pairing(path, key):
+    # Only an authorized wired login can read the existing tunnel secret.
+    # Publish a complete file without replacing another device's pairing.
+    if len(key) != 32:
+        raise ValueError("机载配对文件格式异常，请管理员核对无线 SSH 服务")
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=path.parent) as folder:
+        temp = Path(folder) / "ssh.key"
+        temp.touch(mode=0o600, exist_ok=False)
+        temp.write_bytes(key)
+        try:
+            path.hardlink_to(temp)
+        except FileExistsError:
+            if path.is_symlink() or path.read_bytes() != key:
+                raise ValueError("本机已有不同的配对记录，已保留原文件。请核对默认设备") from None
+
+
 def setup(action, identity="", public="", previous=""):
     folder = Path.home()/".ssh"
     with LOCK:
@@ -116,26 +135,38 @@ def setup(action, identity="", public="", previous=""):
     configured = cfg["hostname"] != "as2-edu"
     valid = (cfg["hostname"], cfg["user"], cfg["port"]) == (BOARD, "unitree", "22")
     key = Path(cfg.get("identityfile", "")).expanduser()
+    pairing = directory("default") / "ssh.key"
     result = dict(configured=configured, valid=valid, keys=identities(folder),
                   editable=editable_key(folder, cfg) is not None,
                   host=cfg["hostname"] if configured else BOARD,
                   user=cfg["user"] if configured else "unitree",
                   port=cfg["port"] if configured else "22",
                   identity=key.name if configured else "", present=key.is_file(),
-                  paired=(Path.home()/".config/as2/ssh.key").is_file())
-    if action == "test":
+                  paired=pairing.is_file() and pairing.stat().st_size == 32,
+                  deviceConfigured=bool(local_device()[1]))
+    if action in ("test", "pair"):
         if not valid:
             raise ValueError("请先核对 as2-edu 的登录地址、账号和端口")
         try:
             bind = wired_bind()
         except (WiredUnavailable, subprocess.CalledProcessError):
             raise ValueError("找不到直连网卡，请检查网线和本机 192.168.123.x/24 地址") from None
+        command = "id -un"
+        if action == "pair":
+            command = ('test "$(id -un)" = unitree || exit 41; '
+                       'systemctl --user is-active --quiet as2-ssh.service || exit 42; '
+                       'cat ~/as2_platform/config/ssh.key || exit 43')
         login = subprocess.run([*SSH[:-1], *bind, "-o", "ClearAllForwardings=yes",
-                                SSH[-1], "id -un"], capture_output=True, timeout=15)
-        if login.returncode or login.stdout.splitlines()[-1:] != [b"unitree"]:
+                                SSH[-1], command], capture_output=True, timeout=15)
+        if action == "pair" and login.returncode in (42, 43):
+            raise ValueError("机载无线 SSH 服务未就绪，请管理员检查服务和配对文件")
+        if login.returncode or (action == "test" and login.stdout.splitlines()[-1:] != [b"unitree"]):
             if b"Permission denied" in login.stderr:
                 raise ValueError("登录被拒绝，请检查公钥授权及本机 SSH 代理")
             if b"host key" in login.stderr.lower():
                 raise ValueError("主机身份校验失败，请联系管理员核对机载主机公钥")
             raise ValueError("未确认 SSH 登录，请检查直连网络和 Orin 的 SSH 服务")
+        if action == "pair":
+            save_pairing(pairing, login.stdout)
+            result["paired"] = True
     return result

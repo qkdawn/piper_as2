@@ -21,12 +21,13 @@ async function request(action){
     const response = await fetch('/api/orin/ssh',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})
     const data = await response.json()
     if(!response.ok){
-      error.value = data.detail || data.error || '无法读取 SSH 设置'
+      error.value = response.status===404 ? '当前工作台缺少 SSH 设置接口，请重启本机工作台' : data.detail || data.error || '无法读取 SSH 设置'
       return
     }
     config.value = data
     identity.value = data.configured ? data.identity : data.keys.includes('id_ed25519_as2_edu')?'id_ed25519_as2_edu':''
     if(action==='test') message.value = '有线 SSH 登录成功 · unitree'
+    if(action==='pair') message.value = '有线登录和配对已确认。连接 AS2 后可在机载管理查看无线连接状态。'
     if(['change','create'].includes(action) && data.valid)message.value = '已保存到本机，尚未验证登录'
   } catch {
     error.value = '无法访问本机工作台，请检查服务后重试'
@@ -84,8 +85,17 @@ function open(){
             </label>
             <p>向管理员索取已核验的 Orin 主机公钥（ssh_host_ed25519_key.pub）。保存将向本机 ~/.ssh/config 添加别名并记录主机身份。</p>
           </template>
-          <div class="line pairing">无线 SSH <span>{{config.paired?'本机已有配对文件':'本机缺少配对文件'}}</span></div>
-          <p v-if="!config.paired">请管理员通过有线连接完成无线配对。配对后连接 AS2，在机载管理中查看无线状态。</p>
+        <div class="line pairing">
+          <div>无线 SSH <span>{{config.paired?'本机已有配对文件':'本机未配对'}}</span></div>
+          <button v-if="config.valid" type="button" class="ws-action"
+            :disabled="!!busy || (config.editable && identity!==config.identity)" @click="request('pair')">
+            {{busy==='pair'?'核对中…':config.paired?'通过网线核对':'通过网线配对'}}
+          </button>
+        </div>
+        <p v-if="!config.valid">先配置个人登录密钥，再通过网线配对默认设备。</p>
+        <p v-else-if="config.editable && identity!==config.identity">请先保存登录密钥。</p>
+        <p v-else-if="!config.paired">用网线直连默认设备，使用已授权的个人密钥登录一次。配对后可通过 AS2 无线连接访问机载电脑。</p>
+        <p v-if="!config.deviceConfigured">使用局域网或热点访问前，请在本机 .env 配置默认设备地址和 AES 密钥。</p>
         </template>
         <div role="status" :class="{warn:error}">{{error || message || (busy==='status'?'读取本机配置…':'')}}</div>
         <footer>

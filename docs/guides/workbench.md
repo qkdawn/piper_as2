@@ -108,7 +108,8 @@ Windows 工作台打开「机载管理 → 机载 SSH 设置」，断开设备�
 
 1. 从 `~/.ssh` 选择个人登录密钥。列表显示有同名 `.pub` 的密钥对。没有时展开「如何准备登录密钥？」按提示创建并刷新。请管理员将个人公钥授权给机载 `unitree` 账号。私钥保留在本机。
 2. 初次配置时，另向管理员取得核验过的 Orin 主机公钥（`/etc/ssh/ssh_host_ed25519_key.pub`），粘贴完整公钥并保存。已有单独的 `Host as2-edu` 配置且能定位其 `IdentityFile ~/.ssh/文件名` 时可直接切换登录密钥。复杂配置请在 OpenSSH 文件内维护。
-3. 网线直连后点「测试有线登录」。该项通过 SSH 读取远端用户名，不部署服务。无线配对文件单独显示，实际可达性在连接 AS2 后查看「机载管理」。缺少无线配对时由设备管理员在部署窗口核对目标后使用 `scripts/deployment/deploy-as2.py install-ssh`，多设备参见[配对说明](../development/development.md#多台-as2-的配对)。
+3. 每位同事在自己的电脑上用网线直连默认设备，点「通过网线配对」。工作台用已授权的个人密钥登录，检查机载无线 SSH 服务，将现有配对文件保存到当前用户的 `~/.config/as2/ssh.key`。已有记录可点「通过网线核对」，不同记录不会被覆盖。仅检查账号可点「测试有线登录」。
+4. 局域网或热点连接需在本机 `.env` 配置默认设备的 `UNITREE_ROBOT_IP` 和 `UNITREE_AES_KEY`。连接 AS2 后在「机载管理」确认无线通道。若机载服务尚未安装，由管理员核对设备后运行 `scripts/deployment/deploy-as2.py install-ssh`。多设备参见[配对说明](../development/development.md#多台-as2-的配对)。
 
 ## 机载存储
 
