@@ -61,6 +61,20 @@ async def resolve(peer, port):
     return current(peer)
 
 
+async def preview_target(peer, port):
+    """Keep live lidar traffic on the browser's existing robot connection."""
+    from runtime.config.as2_target import Target
+
+    target = await resolve(peer, port)
+    if target.relay_port:
+        return target
+    # Recheck local pairing on each open. Invalidate proxies from older sessions.
+    bound = peer.ssh_target
+    if not bound or bound.name != target.name or bound.relay_port != port:
+        peer.ssh_target = Target(target.name, "", "", port, secrets.token_hex(32))
+    return peer.ssh_target
+
+
 class Relay:
     def __init__(self, conn, target=None):
         self.target = target

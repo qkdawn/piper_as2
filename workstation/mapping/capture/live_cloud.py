@@ -5,7 +5,7 @@ from queue import Empty
 import anyio
 from starlette.websockets import WebSocketDisconnect
 
-from communication.webrtc.ssh_relay import resolve
+from communication.webrtc.ssh_relay import preview_target
 from runtime.workers.worker_io import launch, read_lines, send_line, stop_worker
 from scripts.deployment import ssh
 
@@ -74,7 +74,7 @@ async def cloud_stream(ws):
     if peer is None or not peer.is_connected:
         return await ws.close(code=1008, reason='请先连接 AS2')
     try:
-        target = await resolve(peer, ws.app.state.server.server_port)
+        target = await preview_target(peer, ws.app.state.server.server_port)
     except ValueError as exc:
         return await ws.close(code=1008, reason=str(exc))
     process = None

@@ -17,6 +17,34 @@ with webrtc_imports():
 
 
 class SharedSSH(LoopbackCase):
+    def test_lidar_preview_uses_the_paired_browser_session_on_lan_and_wire(self):
+        import asyncio
+        from communication.webrtc.browser_driver import BrowserConnection
+        from communication.webrtc.ssh_relay import preview_target
+        from runtime.config.as2_target import key_id
+        from scripts.communication.ssh_proxy import shared_peer
+        from app.dashboard.dashboard import make_server
+
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(Path, "home", return_value=home))
+        key = home/".config/as2/ssh.key"
+        key.parent.mkdir(parents=True)
+        key.write_bytes(os.urandom(32))
+        self.enterContext(patch("runtime.config.as2_target.local_device", return_value=("192.168.1.5", "ab"*16)))
+        self.serve(make_server(0))
+        targets = []
+        for mode, ip in (("STA-L", "192.168.1.5"), ("WIRED", "192.168.123.161")):
+            peer = BrowserConnection(ip, mode=mode)
+            peer.ssh_key_id = key_id("ab"*16)
+            self.app.session.conn = peer
+            target = asyncio.run(preview_target(peer, self.app.server_port))
+            self.assertEqual(target.relay_port, self.app.server_port)
+            with shared_peer(target):
+                pass
+            targets.append(target)
+        with self.assertRaises(SystemExit), shared_peer(targets[0]):
+            self.fail("previous preview attached to a new browser connection")
+
     def test_remote_orin_reuses_paired_browser_and_rejects_stale_proxy(self):
         from concurrent.futures import ThreadPoolExecutor
         from dataclasses import replace
