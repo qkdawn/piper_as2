@@ -6,12 +6,13 @@ import json
 import os
 from pathlib import Path
 import subprocess
-import secrets
 import tempfile
-import time
-from concurrent.futures import ThreadPoolExecutor
 
-from nav_launch import NavLauncher, Processes, NODES, executable, verified_parameters
+from lifecycle_process import Processes
+from lifecycle_supervisor import Supervisor
+from lifecycle_dependency import NavigationDependencies
+from lifecycle_health import NavigationHealth
+from nav_launch import NavLauncher, NODES, executable, verified_parameters
 
 
 RELEASE = Path(__file__).resolve().parent
@@ -122,34 +123,37 @@ class StackLauncher:
         return Stack(self.nav, directory, map_id)
 
 
-class Stack:
+class Stack(NavigationHealth, Supervisor):
+    dependencies = NavigationDependencies()
+
+    def frame_available(self):
+        return frame_available(self.nav)
+
+    def _invalidate(self, name, result):
+        if self.dependencies.invalidates_pose(name):
+            result['localization'] = {}
+        if self.replacing:
+            self.previous_scan = self.nav.perception.get('scanStamp')
+            result.pop('driverPid', None)
+            self.idle_driver = None
+
     def __init__(self, nav, directory, map_id):
         from nav_calibration import load
 
         self.nav = nav
-        self.directory, self.map_id = Path(directory), map_id
-        self.recovery = os.environ.get('AS2_NAV_RECOVERY') == '1'
+        self.directory = Path(directory)
+        super().__init__(directory, map_id, os.environ.get('AS2_NAV_RECOVERY') == '1')
         if self.recovery:
             self.nav.buffer.clear()
         self.nav.localization = {}
-        if self.recovery:
-            self.nav.buffer.clear()
         self.nav.driver = self.nav.perception = {}
         self.nav.fused_ns = None
-        self.worker = ThreadPoolExecutor(1, thread_name_prefix='nav-components')
-        self.job = self.fault = self.last_fault = None
         self.scan_config = self.history_args = None
         self.history_job = self.history_error = None
-        self.commands = {}
         self.idle_driver = None
-        self.replacing = set()
-        self.cleanup_error = None
         self.previous_scan = None
         self.odometry_filter = None
         self.native = None
-        self.failure = ''
-        self.closed = False
-        self.processes = Processes(directory, groups=True)
         self.accumulation = None
         calibration, _ = load()
         self.missing = requirements(calibration)
@@ -178,10 +182,7 @@ class Stack:
         gomp = RELEASE.parent / 'packages/small-gicp-1.0.1/lib/small_gicp.libs'
         preload = os.pathsep.join(map(str, [lib, *gomp.glob('libgomp*.so*')]))
 
-        def start(name, args, environment, **kwargs):
-            self.commands[name] = (args, environment, kwargs)
-            self.processes.start(name, args, environment, **kwargs)
-
+        start = self.start
         from nav_deskew import factory_mode
         factory = factory_mode()
         if not factory:
@@ -221,21 +222,6 @@ class Stack:
         else:
             self.missing.append('Actual robot velocity adapter is not installed: ' + driver)
 
-    def _base(self):
-        result = dict(phase='localizing', error='', requirements=self.missing, components={})
-        if self.odometry_filter:
-            result['odometryFilter'] = self.odometry_filter
-        if self.missing:
-            result['message'] = '；'.join(self.missing)
-        if self.last_fault:
-            result['lastFault'] = self.last_fault
-        if self.fault:
-            result.update(phase='recovering', firstFault=self.fault, faultId=self.fault['id'], error=self.fault['error'])
-        return result
-
-    def snapshot(self):
-        return self.status
-
     def _rebuild(self, names):
         # Revoke the old velocity path before waiting for Nav2. No new publisher is created
         # until the old action server, controller and velocity paths are gone.
@@ -258,11 +244,7 @@ class Stack:
         except Exception as exc:
             self.cleanup_error = exc
             raise
-        for name, (args, env, options) in self.commands.items():
-            if self.closed:
-                return
-            if name in names:
-                self.processes.start(name, args, env, **options)
+        self.restart(names)
         if 'as2_ekf' in names and self.history_args and not self.closed:
             self.history_error = self.history_job = None
             self._start_history()
@@ -297,149 +279,9 @@ class Stack:
             self.history_error = None
         return dict(phase='running')
 
-    def _exited(self, event, result):
-        event.update(id=secrets.token_hex(8), at=time.monotonic(), mapId=self.map_id)
-        self.last_fault = result['lastFault'] = event
-        name = event['name']
-        result['components'][name] = dict(event, phase='error')
-        # Don't recursively restart a replacement that failed to become ready.
-        if self.fault or not self.recovery:
-            self.failure = event['error']
-            if name in {'sensor_clock', 'fastlio_mapping', 'nav_reference', 'as2_ekf',
-                        'nav_factory', 'nav_sensors', 'nav_localization'}:
-                result['localization'] = {}
-        else:
-            self.replacing = {'scan_planner_node', 'closed_loop_controller', 'nav_driver', name}
-            if name in {'sensor_clock', 'fastlio_mapping', 'nav_reference', 'as2_ekf', 'nav_factory', 'nav_sensors'}:
-                self.replacing.update(self.commands)
-            if 'nav_localization' in self.replacing:
-                result['localization'] = {}
-            self.previous_scan = self.nav.perception.get('scanStamp')
-            result.pop('driverPid', None)
-            self.idle_driver = None
-        self.fault = self.fault or event
-        result['firstFault'] = self.fault
-        result.update(phase='error' if self.failure else 'recovering', error=event['error'], faultId=self.fault['id'])
-        return result
-
-    def tick(self):
-        """Run from the bridge timer. Observers read only the committed snapshot."""
-        try:
-            self.status = self._advance()
-        except Exception as exc:
-            self.failure = str(exc)
-            self.status = dict(self._base(), phase='error', error=self.failure)
-        return self.status
-
-    def _advance(self):
-        result = self._base()
-        if self.closed or self.failure:
-            status = dict(self.status, phase='error', localization={}, error=self.failure or 'Navigation stack closed')
-            if not self.closed and self.status.get('localization'):
-                locator = dict(self.processes.children).get('nav_localization')
-                if locator and locator.poll() is None:
-                    status['localization'] = self._localization(locator.pid)
-            return status
-        if self.job:
-            if not self.job.done():
-                return self._waiting(result)
-            job, self.job = self.job, None
-            job.result()
-            self.replacing.clear()
-        if self.replacing:
-            # Report the fault for a full bridge cycle before stopping anything.
-            self.job = self.worker.submit(self._rebuild, self.replacing.copy())
-            return self._waiting(result)
-
-        components = result['components']
-        pids = {name: child.pid for name, child in self.processes.children}
-        for name, pid in pids.items():
-            components[name] = dict(pid=pid, phase='running')
-        result['driverPid'] = pids.get('nav_driver')
-        result['localization'] = self._localization(pids.get('nav_localization'))
-        localized = result['localization'].get('localized')
-        if 'nav_localization' in components:
-            components['nav_localization']['phase'] = 'ready' if localized else 'waiting'
-        exited = self.processes.exited()
-        if exited:
-            return self._exited(exited, result)
-        if self.history_args:
-            components['history'] = self._history()
-
-        if localized and self.native is None:
-            self.job = self.worker.submit(self._launch_native)
-        elif self.native is not None:
-            state = self.native.snapshot()
-            if state.get('exited'):
-                return self._exited(state['exited'], result)
-            result.update(state)
-        components['nav2'] = dict(phase='ready' if result['phase'] == 'ready' else 'waiting')
-        ready = localized and not self.missing
-        if self.recovery:
-            driver = self.nav.driver
-            if driver.get('processId') == pids.get('nav_driver') and driver.get('enabled') is False:
-                self.idle_driver = driver['processId']
-            drive_ready = self.idle_driver is not None and self.idle_driver == pids.get('nav_driver')
-            if 'nav_driver' in components:
-                components['nav_driver']['phase'] = 'ready' if drive_ready else 'waiting'
-            perception = self.nav.perception
-            sensing = (perception.get('processId') == pids.get('nav_perception')
-                       and perception.get('frames', 0) > 0)
-            if self.scan_config:
-                stamp = perception.get('scanStamp')
-                sensing = sensing and stamp is not None and stamp != self.previous_scan
-            components['nav_perception']['phase'] = 'ready' if sensing else 'waiting'
-            if not sensing and perception.get('error'):
-                components['nav_perception']['error'] = perception['error']
-            ready = ready and drive_ready and sensing
-            if self.scan_config:
-                # Check the same data endpoints that ScanController consumes.
-                for name, topic in [('scan_planner_node', 'fused'), ('closed_loop_controller', 'tracking')]:
-                    found = self.nav.node.count_publishers('/as2_scan/' + topic) == 1
-                    if name == 'scan_planner_node':
-                        # As in ScanController, observe the consumer's fused lidar stamp,
-                        # not just DDS discovery or the upstream cloud publication.
-                        found = found and self.nav.fused_ns is not None
-                        if found and self.native and self.native.transform_tolerance is not None:
-                            age = (self.nav.node.get_clock().now().nanoseconds - self.nav.fused_ns) * 1e-9
-                            found = 0 <= age <= self.native.transform_tolerance
-                    components[name]['phase'] = 'ready' if found else 'waiting'
-                    if name == 'scan_planner_node' and not found:
-                        components[name]['error'] = '等待 SCAN 融合当前雷达数据'
-                    ready = ready and found
-        if result['phase'] == 'ready' and not ready:
-            result['phase'] = 'localizing'
-        if self.fault:
-            if result['phase'] == 'ready':
-                self.fault = None
-                result.pop('faultId')
-                result.pop('firstFault')
-            else:
-                result.update(phase='recovering', error=self.fault['error'])
-        return result
-
     def _launch_native(self):
         if not self.closed:
             self.native = self.nav(self.directory)
-
-    def _localization(self, pid):
-        current = self.nav.localization
-        if self.recovery and current.get('processId') != pid:
-            return {}
-        localized = (current.get('mapId') == self.map_id and current.get('localized') is True
-                     and frame_available(self.nav))
-        return dict(current, localized=localized)
-
-    def _waiting(self, result):
-        result['components'] = {k: dict(v) for k, v in self.status['components'].items()}
-        for name in self.replacing | {'nav2'}:
-            if name in result['components']:
-                result['components'][name] = dict(phase='recovering' if self.fault else 'waiting')
-        if 'nav_localization' not in self.replacing:
-            child = dict(self.processes.children).get('nav_localization')
-            if child and child.poll() is None:
-                result['localization'] = self._localization(child.pid)
-        return result
 
     def close(self):
         if self.closed:

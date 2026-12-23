@@ -1,7 +1,7 @@
 [Unit]
 Description=AS2 web Nav2 task bridge
-After=network-online.target
-Wants=network-online.target
+After=network-online.target as2-lifecycle.service
+Wants=network-online.target as2-lifecycle.service
 
 [Service]
 Type=simple

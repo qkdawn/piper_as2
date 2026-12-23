@@ -11,32 +11,24 @@ import time
 HEADER = struct.Struct('<q3dI')
 
 
-class Accumulation:
-    """One disposable history per odometry process, outside navigation health checks."""
+class HistoryReader:
+    """The bridge reads disposable history snapshots without owning the writer."""
 
-    def __init__(self, directory, release, python, env):
-        from nav_launch import Processes
-        self.processes = Processes(directory, groups=True)
-        self.folder = tempfile.TemporaryDirectory(prefix='as2-history-')
-        self.path = Path(self.folder.name)/'snapshot'
-        self.session = self.path.parent.name
+    def __init__(self, path):
+        self.path = path
+        self.session = path.parent.name
         self.sender = None
         self.closed = False
-        self.error = ''
-        try:
-            self.processes.start('nav_accumulated', python+[str(release/'nav_accumulated.py'), str(self.path)], env)
-        except OSError as exc:
-            self.error = str(exc)
+
+    def close(self):
+        self.closed = True
 
     def describe(self, view):
         view['odomSession'] = self.session
-        if self.error or self.processes.failure():
-            view['accumulationError'] = '累计点云不可用，请检查 nav_accumulated.log'
-        else:
-            try:
-                view['accumulation'] = f'{self.session}:{self.path.stat().st_mtime_ns}'
-            except FileNotFoundError:
-                pass
+        try:
+            view['accumulation'] = f'{self.session}:{self.path.stat().st_mtime_ns}'
+        except FileNotFoundError:
+            pass
 
     def request(self, key, session, send, view_packets):
         if (session != self.session or not isinstance(key, str) or len(key) != 32
@@ -62,8 +54,22 @@ class Accumulation:
         self.sender = threading.Thread(target=transmit, daemon=True)
         self.sender.start()
 
+
+class Accumulation:
+    """One disposable history per odometry process, outside navigation health checks."""
+
+    def __init__(self, directory, release, python, env):
+        from lifecycle_process import Processes
+        self.processes = Processes(directory, groups=True)
+        self.folder = tempfile.TemporaryDirectory(prefix='as2-history-')
+        self.path = Path(self.folder.name)/'snapshot'
+        self.error = ''
+        try:
+            self.processes.start('nav_accumulated', python+[str(release/'nav_accumulated.py'), str(self.path)], env)
+        except OSError as exc:
+            self.error = str(exc)
+
     def close(self):
-        self.closed = True
         self.processes.close()
         self.folder.cleanup()
 

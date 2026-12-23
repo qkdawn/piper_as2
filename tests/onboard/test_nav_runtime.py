@@ -9,10 +9,11 @@ from tempfile import TemporaryDirectory
 import unittest
 
 board = Path(__file__).resolve().parents[2] / 'onboard'
-sys.path.extend([str(board / 'navigation/stack'), str(board / 'mapping/localization'), str(board / 'perception/lidar')])
+sys.path.extend([str(board / "lifecycle"), str(board / 'navigation/stack'), str(board / 'mapping/localization'), str(board / 'perception/lidar')])
 import nav_stack as stack_module
 
 import nav_launch
+import signal
 import nav_runtime as m
 
 
@@ -316,7 +317,7 @@ class StackTests(unittest.TestCase):
                 self.assertEqual(stack.tick()['phase'],'error')
                 self.assertIn('sensor_clock',stack.tick()['error'])
                 stack.close();stack.close()
-                self.assertEqual([call.args[0] for call in kill.call_args_list if call.args[1] == nav_launch.signal.SIGINT],
+                self.assertEqual([call.args[0] for call in kill.call_args_list if call.args[1] == signal.SIGINT],
                                  [row[2].pid for row in reversed(calls)])
                 native.close.assert_not_called()
                 nav.assert_not_called()
@@ -357,7 +358,7 @@ class StackTests(unittest.TestCase):
                     self.assertEqual(stack.tick()['phase'],'error')
                 nav.assert_called_once()
                 stack.close()
-                self.assertEqual(sum(c.args[1] == nav_launch.signal.SIGINT for c in kill.call_args_list),len(children))
+                self.assertEqual(sum(c.args[1] == signal.SIGINT for c in kill.call_args_list),len(children))
                 for child in children:child.wait.assert_called_once()
 
     def test_scan_fault_replaces_control_path_without_losing_position_or_replaying_goals(self):

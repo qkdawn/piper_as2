@@ -11,7 +11,14 @@ import sys
 ROOT=Path(__file__).resolve().parents[2]
 # Repository paths are grouped by responsibility. The installed release stays flat.
 ONBOARD = ROOT / 'onboard'
-DEFAULT_SOURCES = (
+LIFECYCLE_SOURCES = (
+    'lifecycle/lifecycle_component.py', 'lifecycle/lifecycle_recovery.py',
+    'lifecycle/lifecycle_client.py', 'lifecycle/lifecycle_service.py',
+    'lifecycle/lifecycle_dependency.py', 'lifecycle/lifecycle_health.py',
+    'lifecycle/lifecycle_process.py', 'lifecycle/lifecycle_supervisor.py',
+    'deployment/navigation/as2-lifecycle.service',
+)
+DEFAULT_SOURCES = LIFECYCLE_SOURCES + (
     'communication/nav_boundary.py', 'communication/as2-domain-bridge.service',
     'control/nav_drive.py',
     'perception/lidar/nav_clock.py', 'perception/lidar/nav_deskew.py',
@@ -96,6 +103,8 @@ def sources(inputs=None, self_filter=None, lifecycle=False):
         coupled = {'navigation.py', 'nav_runtime.py', 'nav_stack.py', 'nav_launch.py',
                    'nav_localization.py', 'nav_perception.py', 'nav_drive.py',
                    'nav_boundary.py', 'nav_diagnostics.py', 'as2-navigation.service', 'verify-navigation.sh'}
+        coupled.update(Path(source).name for source in LIFECYCLE_SOURCES)
+        coupled.update({'navigation.sh', 'activate-navigation.sh', 'nav_accumulated.py'})
         for source in DEFAULT_SOURCES:
             if Path(source).name in coupled:
                 files[Path(source).name] = ONBOARD/source

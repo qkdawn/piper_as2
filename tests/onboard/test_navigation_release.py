@@ -96,6 +96,7 @@ class ReleaseTests(unittest.TestCase):
                 (release/'activate-navigation.sh').write_bytes(source.read_bytes())
                 (release/'verify-navigation.sh').write_text('exit 0\n')
                 (release/'as2-navigation.service').write_text('new unit')
+                (release/'as2-lifecycle.service').write_text('supervisor')
                 (platform/'navigation-current').symlink_to(previous.name)
                 units=root/'.config/systemd/user';units.mkdir(parents=True)
                 unit=units/'as2-navigation.service';unit.write_text('actual edited installed unit')
@@ -114,6 +115,7 @@ class ReleaseTests(unittest.TestCase):
                 self.assertEqual(os.readlink(platform/'navigation-current'),previous.name)
                 self.assertEqual(unit.read_text(),'actual edited installed unit')
                 self.assertFalse(unit.is_symlink())
+                self.assertFalse(os.path.lexists(units/'as2-lifecycle.service'))
 
 
 class LaunchTests(unittest.TestCase):

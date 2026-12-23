@@ -23,6 +23,10 @@ import ast,os,sys,subprocess
 from pathlib import Path
 release=Path(sys.argv[1]);sys.path.insert(0,str(release))
 for file in release.glob('*.py'):ast.parse(file.read_text(encoding='utf-8-sig'))
+from lifecycle_service import Service
+from lifecycle_client import RemoteLauncher
+if not (release/'as2-lifecycle.service').is_file():
+    raise RuntimeError('Missing lifecycle service')
 from nav_stack import check_ekf
 check_ekf()
 from nav_gicp import load_gicp

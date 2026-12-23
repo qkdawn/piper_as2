@@ -20,15 +20,24 @@ source ../../config/navigation.env
 "$AS2_NAV_PREFIX/bin/python" -m pip install --no-index --no-deps --target ./lib small_gicp-1.0.1-cp314-cp314-*aarch64.whl
 ```
 
-机载独立 user 服务为 as2-navigation.service，源码由 navigation-current 指向不可变发布目录。沿用已有固定 SSH 别名与有线源地址。发布前校验全部文件 SHA256、冻结导航参数及官方运动原语，激活时保存实际已安装 unit、旧链接和服务状态，失败自动恢复。原建图服务保持独立。
+机载用户服务为 as2-lifecycle.service（监督器）和 as2-navigation.service（任务桥），源码由 navigation-current 指向不可变发布目录。沿用已有固定 SSH 别名与有线源地址。发布前校验全部文件 SHA256、冻结导航参数及官方运动原语，激活时保存实际已安装 unit、旧链接和服务状态，失败自动恢复。原建图服务保持独立。
 
 部署入口为 scripts/deployment/deploy-navigation.py 的 --prepare、--deploy、--rollback。原始地图和发布目录不会被直接覆盖。现有 config/navigation.env 保留。AS2_NAV_PREFIX 使用既有 Lyrical 1.5.2 安装。AS2_NAV_PARAMETERS 默认取发布目录的 navigation.yaml，并校验 navigation.yaml.sha256。
 
 ### 导航故障恢复（实验）
 
+监督器独立运行。任务桥停止时释放所属地图实例，监督器仍可查询。建图由原系统服务托管。机载同一用户可用以下只读命令查询监督器、任务桥、建图、地图组件和最近故障，查询不会加载地图或触发重建。
+
+```bash
+systemctl --user status as2-lifecycle.service as2-navigation.service
+python3 ~/as2_platform/navigation-current/lifecycle_client.py
+journalctl --user -u as2-lifecycle.service -u as2-navigation.service -b
+```
+
+
 用现有设备对应的完整发布清单准备版本。在原有 `--prepare --inputs` 命令中加入 `--lifecycle`，以工作区的任务桥、运行栈、驱动、定位、感知和服务单元替换清单中的旧副本。SCAN 版本更新 nav_scan_transport.py，保留清单中与二进制配套的 nav_scan.py 和原厂参数。Nav2 和两个 SCAN 节点共用私有域的 Lyrical 环境，按实际融合数据、fused 与 tracking 发布端判断就绪。原厂设备接口保留在 Foxy。该选项只控制打包。机载只读日志清单属于独立的 as2-inspect 服务，也需按原发布流程更新，才能在网页查看两个 SCAN 进程的独立日志。
 
-经真机部署授权后，在机载 config/navigation.env 中设置 `AS2_NAV_RECOVERY=1` 并让新版 as2-navigation 用户服务重新启动。未设置或设为 0 时不启用自动重建和跨进程进度恢复。回退时先停止任务，移除该变量并按原流程恢复上一发布。切换版本或主动停止服务会结束本次运行，重新加载地图后才能使用。
+经真机部署授权后，在机载 config/navigation.env 中设置 `AS2_NAV_RECOVERY=1` 并通过发布流程一起更新监督器和任务桥。未设置或设为 0 时不启用自动重建和跨进程进度恢复。回退时先停止任务，移除该变量并按原流程恢复上一发布。切换版本或主动停止服务会结束本次运行，重新加载地图后才能使用。
 
 「机载诊断」显示运行实例、组件、初始故障和最近退出原因。服务等待雷达输入时检查数据源。重建期间再次退出会显示「重试恢复」，核查原因后可用已提交地图重建。重试不会自动出发。进度待核对时，先确认当前位置与当前站点，点「继续」会重试未确认的站点。「停止」结束任务并保留地图，「卸载机载地图」释放运行实例，不删除地图文件。
 

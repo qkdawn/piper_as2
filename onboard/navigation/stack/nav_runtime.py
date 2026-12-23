@@ -306,6 +306,11 @@ class MapRuntime:
                 self.error = status.get('error', '')
             except Exception as exc:
                 self._failed(exc)
+        # The connection owns the native processes. After transport loss only
+        # a fresh bridge generation can restore the persisted map intent.
+        lost = getattr(self.launcher, 'lost', None)
+        if isinstance(lost, Exception):
+            raise ConnectionError('机载生命周期服务已断开') from lost
         return self.snapshot()
 
     def snapshot(self):

@@ -98,6 +98,7 @@ cd {release}"""
     cd {release}
     if [[ . -ef ../navigation-current ]]; then
         bash verify-navigation.sh
+        if [[ -f as2-lifecycle.service ]]; then systemctl --user is-active as2-lifecycle.service; fi
         systemctl --user is-active as2-navigation.service
         exit 0
     fi

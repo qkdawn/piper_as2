@@ -1,7 +1,7 @@
 """Nav2 action adapter over the existing AS2 uSLAM string channel.
 
 Patrol owns the task and drive authorization. RosTransport owns Nav2 messages;
-MapRuntime owns the active map and navigation stack.
+MapRuntime owns the map intent and an exclusive connection to the supervisor.
 """
 import json
 import math
@@ -592,6 +592,8 @@ class Navigation(Patrol):
             history = getattr(self.maps.runtime, 'accumulation', None) if self.maps else None
             if history:
                 history.describe(data['localView'])
+            elif (data.get('runtime') or {}).get('components', {}).get('history', {}).get('error'):
+                data['localView']['accumulationError'] = '累计点云不可用，请检查 nav_accumulated.log'
         return data
 
     def request_relocalization(self, data):
@@ -789,7 +791,7 @@ def serve():
     node = rclpy.create_node('as2_navigation_bridge')
     sender = node.create_publisher(String, '/uslam/server_log', 10)
     from nav_runtime import MapRuntime
-    from nav_stack import StackLauncher
+    from lifecycle_client import RemoteLauncher, endpoint
     from rclpy.executors import ExternalShutdownException
     state_dir = None
     if os.environ.get('AS2_NAV_RECOVERY') == '1':
@@ -797,7 +799,7 @@ def serve():
         state_dir = Path(base) if base else Path(os.environ['XDG_RUNTIME_DIR']) / 'as2-navigation'
         state_dir.mkdir(mode=0o700, exist_ok=True)
     maps = MapRuntime(Path(os.environ.get('AS2_HOME', str(Path.home()/'as2_platform')))/'maps/nav',
-                      StackLauncher(node), state_dir=state_dir)
+                      RemoteLauncher(endpoint()), state_dir=state_dir)
     adapter = Navigation(node, lambda text: sender.publish(String(data=text)),
                          lambda: maps.active_map_id)
     adapter.maps = maps
