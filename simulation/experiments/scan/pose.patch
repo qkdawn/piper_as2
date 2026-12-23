@@ -1,0 +1,225 @@
+diff --git a/bspline_opt/src/bspline_optimizer.cpp b/bspline_opt/src/bspline_optimizer.cpp
+index 80f9d55..c1787f9 100644
+--- a/bspline_opt/src/bspline_optimizer.cpp
++++ b/bspline_opt/src/bspline_optimizer.cpp
+@@ -85,3 +85,3 @@ namespace scan_planner
+         double sample_yaw = estimateSegmentYaw(init_points.col(i - 1), init_points.col(i));
+-        occ = grid_map_->getInflateOccupancy(sample_pt, sample_yaw);
++        occ = grid_map_->plannedOccupancy(sample_pt, sample_yaw);
+         // cout << setprecision(5);
+@@ -283,3 +283,3 @@ namespace scan_planner
+               double sample_yaw = estimateControlPointYaw(cps_.points, j);
+-              occ = grid_map_->getInflateOccupancy(sample_pt, sample_yaw);
++              occ = grid_map_->plannedOccupancy(sample_pt, sample_yaw);
+
+@@ -730,3 +730,3 @@ namespace scan_planner
+
+-      bool occ = grid_map_->getInflateOccupancy(cps_.points.col(i), estimateControlPointYaw(cps_.points, i));
++      bool occ = grid_map_->plannedOccupancy(cps_.points.col(i), estimateControlPointYaw(cps_.points, i));
+
+@@ -753,3 +753,3 @@ namespace scan_planner
+         {
+-          occ = grid_map_->getInflateOccupancy(cps_.points.col(j), estimateControlPointYaw(cps_.points, j));
++          occ = grid_map_->plannedOccupancy(cps_.points.col(j), estimateControlPointYaw(cps_.points, j));
+           if (!occ)
+@@ -768,3 +768,3 @@ namespace scan_planner
+         {
+-          occ = grid_map_->getInflateOccupancy(cps_.points.col(j), estimateControlPointYaw(cps_.points, j));
++          occ = grid_map_->plannedOccupancy(cps_.points.col(j), estimateControlPointYaw(cps_.points, j));
+
+@@ -893,3 +893,3 @@ namespace scan_planner
+                 double sample_yaw = estimateControlPointYaw(cps_.points, j);
+-                bool occ = grid_map_->getInflateOccupancy(sample_pt, sample_yaw);
++                bool occ = grid_map_->plannedOccupancy(sample_pt, sample_yaw);
+
+@@ -1027,3 +1027,3 @@ namespace scan_planner
+           Eigen::Vector3d pos_next = traj.evaluateDeBoorT(std::min(t + t_step, tmp));
+-          flag_occ = grid_map_->getInflateOccupancy(pos, estimateSegmentYaw(pos, pos_next));
++          flag_occ = grid_map_->plannedOccupancy(pos, estimateSegmentYaw(pos, pos_next));
+           if (flag_occ)
+@@ -1125,3 +1125,3 @@ namespace scan_planner
+         Eigen::Vector3d pos_next = traj.evaluateDeBoorT(std::min(t + t_step, tmp));
+-        if (grid_map_->getInflateOccupancy(pos, estimateSegmentYaw(pos, pos_next)))
++        if (grid_map_->plannedOccupancy(pos, estimateSegmentYaw(pos, pos_next)))
+         {
+diff --git a/path_searching/include/path_searching/dyn_a_star.h b/path_searching/include/path_searching/dyn_a_star.h
+index fed2fc0..46650ec 100644
+--- a/path_searching/include/path_searching/dyn_a_star.h
++++ b/path_searching/include/path_searching/dyn_a_star.h
+@@ -68,3 +68,3 @@ private:
+
+-	inline int checkOccupancy(const Eigen::Vector3d &pos, const double yaw) { return grid_map_->getInflateOccupancy(pos, yaw); }
++	inline int checkOccupancy(const Eigen::Vector3d &pos, const double yaw) { return grid_map_->plannedOccupancy(pos, yaw); }
+
+diff --git a/plan_env/include/plan_env/grid_map.h b/plan_env/include/plan_env/grid_map.h
+index a847b45..d0fb3c0 100644
+--- a/plan_env/include/plan_env/grid_map.h
++++ b/plan_env/include/plan_env/grid_map.h
+@@ -151,4 +151,11 @@ struct MappingData {
+
++#include <plan_env/reference_yaw.hpp>
++
+ class GridMap {
+ public:
++  scan_pose::Guide guide;
++  int plannedOccupancy(const Eigen::Vector3d &pos, double tangent) {
++    return getInflateOccupancy(pos, guide.at(pos, tangent));
++  }
++
+   GridMap() {}
+diff --git a/plan_manage/include/plan_manage/scan_replan_fsm.h b/plan_manage/include/plan_manage/scan_replan_fsm.h
+index 8cf04c1..a44cd88 100644
+--- a/plan_manage/include/plan_manage/scan_replan_fsm.h
++++ b/plan_manage/include/plan_manage/scan_replan_fsm.h
+@@ -37,2 +37,3 @@ namespace scan_planner
+     builtin_interfaces::msg::Time body_stamp_;
++    scan_pose::Schedule active_yaw_;
+     int64_t route_id_{0};
+diff --git a/plan_manage/src/closed_loop_controller.cpp b/plan_manage/src/closed_loop_controller.cpp
+index 611aaf1..44420b0 100644
+--- a/plan_manage/src/closed_loop_controller.cpp
++++ b/plan_manage/src/closed_loop_controller.cpp
+@@ -1 +1,2 @@
++#include <plan_env/reference_yaw.hpp>
+ #include <algorithm>
+@@ -49,2 +50,3 @@ public:
+ private:
++  scan_pose::Schedule heading_;
+   static constexpr double kMaxVYawLimit = 1.0;
+@@ -66,2 +68,3 @@ private:
+   {
++    if (!heading_.samples.empty()) return heading_.at(t_cur, odom_yaw_);
+     const double t_look = std::min(traj_duration_, t_cur + time_forward_);
+@@ -108,2 +111,3 @@ private:
+     }
++    heading_ = {msg->yaw_pts, msg->yaw_dt};
+     UniformBspline position(points, msg->order, 0.1);
+@@ -143,3 +147,3 @@ private:
+     const double yaw_error = normalizeAngle(estimateDesiredYaw(t_eval, pos_des) - odom_yaw_);
+-    const double yaw_command = std::clamp(kp_yaw_ * yaw_error, -max_vyaw_, max_vyaw_);
++    const double correction = kp_yaw_ * yaw_error;
+     if (std::abs(yaw_error) > heading_error_threshold_)
+@@ -147,3 +151,3 @@ private:
+       publishExecutionFrozen(true);
+-      publishStop(yaw_command);
++      publishStop(correction);
+       last_update_time_ = current_time;
+@@ -166,3 +170,4 @@ private:
+     command.linear.y = std::clamp(-s * vel_world.x() + c * vel_world.y(), -max_vy_, max_vy_);
+-    command.angular.z = yaw_command;
++    // Feed forward the guide rate just as we do for translation.
++    command.angular.z = std::clamp(heading_.rate(t_eval) + correction, -max_vyaw_, max_vyaw_);
+     const bool finished = exec_time_ >= traj_duration_ && pos_error.norm() < finish_dist_;
+diff --git a/plan_manage/src/planner_manager.cpp b/plan_manage/src/planner_manager.cpp
+index 3a7fda8..db825e2 100644
+--- a/plan_manage/src/planner_manager.cpp
++++ b/plan_manage/src/planner_manager.cpp
+@@ -57,2 +57,4 @@ namespace scan_planner
+     pp_.max_acc_ = get_double("manager.max_acc", -1.0);
++    for (const char *key : {"tracker.max_vx", "tracker.max_vy", "tracker.max_vyaw"})
++      if (!(get_double(key, 0.) > 0.)) throw std::invalid_argument(key);
+     pp_.max_jerk_ = get_double("manager.max_jerk", -1.0);
+@@ -367,2 +369,25 @@ namespace scan_planner
+
++    // Preserve the optimized curve. Its timing assumed the same speed in
++    // every direction, but lateral and forward tracker limits differ.
++    if (!grid_map_->guide.poses.empty()) {
++      const double vx = node_->get_parameter("tracker.max_vx").as_double();
++      const double vy = node_->get_parameter("tracker.max_vy").as_double();
++      const double omega = node_->get_parameter("tracker.max_vyaw").as_double();
++      const double duration = pos.getTimeSum();
++      const int n = std::max(1, int(std::ceil(duration / scan_pose::sample_period)));
++      const double dt = duration / n;
++      auto vel = pos.getDerivative();
++      double scale = 1., last_yaw = 0.;
++      for (int i = 0; i <= n; ++i) {
++        const double yaw = grid_map_->guide.at(pos.evaluateDeBoorT(i * dt), 0.);
++        const Eigen::Vector3d v = vel.evaluateDeBoorT(i * dt);
++        const double c = std::cos(yaw), s = std::sin(yaw);
++        scale = std::max({scale, std::abs(c*v.x()+s*v.y()) / vx,
++                         std::abs(-s*v.x()+c*v.y()) / vy});
++        if (i) scale = std::max(scale, std::abs(yaw - last_yaw) / (omega * dt));
++        last_yaw = yaw;
++      }
++      pos.setKnot(pos.getKnot() * scale);
++    }
++
+     // save planned results
+diff --git a/plan_manage/src/scan_replan_fsm.cpp b/plan_manage/src/scan_replan_fsm.cpp
+index 8d07985..2ee92e1 100644
+--- a/plan_manage/src/scan_replan_fsm.cpp
++++ b/plan_manage/src/scan_replan_fsm.cpp
+@@ -323,3 +323,3 @@ namespace scan_planner
+     const Eigen::Vector3d final_prev = global_data.global_traj_.evaluate(duration * (sample_num - 1) / sample_num);
+-    const int final_occ = map->getInflateOccupancy(final_pt, estimateYawFromSegment(final_prev, final_pt));
++    const int final_occ = map->plannedOccupancy(final_pt, estimateYawFromSegment(final_prev, final_pt));
+     if (final_occ <= 0)
+@@ -334,3 +334,3 @@ namespace scan_planner
+
+-      if (map->getInflateOccupancy(pt, estimateYawFromSegment(prev_pt, pt)) == 0)
++      if (map->plannedOccupancy(pt, estimateYawFromSegment(prev_pt, pt)) == 0)
+       {
+@@ -366,2 +366,4 @@ namespace scan_planner
+     waypoints.reserve(msg->poses.size());
++    scan_pose::Guide guide;
++    guide.append(odom_pos_, getOdomYaw());
+
+@@ -373,4 +375,14 @@ namespace scan_planner
+       wp(2) = pose_stamped.pose.position.z + body_height_; // Adjust for body height
++      const auto &q = pose_stamped.pose.orientation;
++      Eigen::Quaterniond rotation(q.w, q.x, q.y, q.z);
++      if (!wp.allFinite() || !rotation.coeffs().allFinite() || rotation.squaredNorm() == 0) {
++        RCLCPP_ERROR(node_->get_logger(), "Invalid reference pose");
++        return;
++      }
++      const Eigen::Vector3d axis = rotation.normalized() * Eigen::Vector3d::UnitX();
++      guide.append(wp, std::atan2(axis.y(), axis.x()));
+       waypoints.push_back(wp);
+     }
++    auto &current = planner_manager_->grid_map_->guide;
++    std::swap(current, guide);
+     blocked_cloud_ = -1;
+@@ -380,2 +392,3 @@ namespace scan_planner
+
++    if (!success) std::swap(current, guide);
+     if (success)
+@@ -887,3 +900,3 @@ namespace scan_planner
+     /* ---------- check trajectory ---------- */
+-    constexpr double time_step = 0.01;
++    constexpr double time_step = scan_pose::sample_period;
+     double t_cur = (node_->now() - info->start_time_).seconds();
+@@ -897,3 +910,3 @@ namespace scan_planner
+       Eigen::Vector3d pos_next = info->position_traj_.evaluateDeBoorT(std::min(t + time_step, info->duration_));
+-      if (map->getInflateOccupancy(pos, estimateYawFromSegment(pos, pos_next)))
++      if (map->getInflateOccupancy(pos, active_yaw_.at(t, estimateYawFromSegment(pos, pos_next))))
+       {
+@@ -981,2 +994,13 @@ namespace scan_planner
+
++      const auto &guide = planner_manager_->grid_map_->guide;
++      active_yaw_ = {};
++      if (!guide.poses.empty()) {
++        const int n = std::max(1, int(std::ceil(info->duration_ / scan_pose::sample_period)));
++        bspline.yaw_dt = info->duration_ / n;
++        for (int i = 0; i <= n; ++i) {
++          const auto pos = info->position_traj_.evaluateDeBoorT(i * bspline.yaw_dt);
++          bspline.yaw_pts.push_back(guide.at(pos, getOdomYaw()));
++        }
++        active_yaw_ = {bspline.yaw_pts, bspline.yaw_dt};
++      }
+       bspline_pub_->publish(bspline);
+@@ -997,3 +1021,5 @@ namespace scan_planner
+         p.pose.position.z = pt(2);
+-        p.pose.orientation.w = 1.;
++        const double yaw = active_yaw_.at(duration * i / count, 0.);
++        p.pose.orientation.z = std::sin(yaw / 2);
++        p.pose.orientation.w = std::cos(yaw / 2);
+         trace.poses.push_back(p);
+@@ -1010,2 +1036,3 @@ namespace scan_planner
+
++    active_yaw_ = {};
+     planner_manager_->EmergencyStop(stop_pos);
+@@ -1088,3 +1115,3 @@ namespace scan_planner
+     auto targetOccupancy = [&](const Eigen::Vector3d &pt) {
+-      return planner_manager_->grid_map_->getInflateOccupancy(pt, estimateYawFromSegment(odom_pos_, pt));
++      return planner_manager_->grid_map_->plannedOccupancy(pt, estimateYawFromSegment(odom_pos_, pt));
+     };
