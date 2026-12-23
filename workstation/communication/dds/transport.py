@@ -86,7 +86,7 @@ class DDS:
     def __init__(self, address, mode, peers, allowed_ips, domain=0):
         self.address = address
         self.interface = interface_for(address)
-        self.allowed = set(allowed_ips)
+        self.allowed = allowed_ips if isinstance(allowed_ips, ipaddress.IPv4Network) else set(allowed_ips)
         self.prefer_reliable = True
         self.domain = Domain(domain, config(address, mode, peers, domain))
         self.node = DomainParticipant(domain)
@@ -108,7 +108,7 @@ class DDS:
                 self.processes.pop(key, None)
                 continue
             item = participant(s)
-            loc = [e for e in item["locators"] if e.split(":")[0] in self.allowed]
+            loc = [e for e in item["locators"] if self.accepts(e.split(":")[0])]
             if loc:
                 self.processes[key] = dict(item, locators=loc)
         for s in self.publications.take(512):
@@ -125,6 +125,11 @@ class DDS:
             active.setdefault(topic, []).append(item)
         self.active = active
         return active
+
+    def accepts(self, address):
+        if isinstance(self.allowed, ipaddress.IPv4Network):
+            return address != self.address and ipaddress.IPv4Address(address) in self.allowed
+        return address in self.allowed
 
     def select(self, selected):
         wanted = set(selected).intersection(ROBOT)

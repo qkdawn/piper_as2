@@ -12,13 +12,47 @@ const {form, panel} = device
 const modal = ref(), sshSetup = ref()
 const connected = computed(() => device.connected)
 const busy = computed(() => !!panel.pending)
-const modes = {'STA-L':'局域网', WIRED:'有线连接', AP:'设备热点', 'STA-T':'远程连接'}
+const wirelessModes = {'STA-L':'局域网', AP:'设备热点', 'STA-T':'远程连接'}
+const modes = {...wirelessModes, WIRED:'有线连接'}
+const lastWireless = ref('STA-L')
 const wired = computed(() => form.mode === 'WIRED')
 const useWiredKey = computed(() => wired.value && wiredIp && device.target === wiredIp)
 const remote = computed(() => form.mode === 'STA-T')
+const results = ref([]), finding = ref(false), discoveryMessage = ref('')
+let discovery
+function stopDiscovery(){
+  discovery?.abort()
+  discovery = null
+  finding.value = false
+  results.value = []
+  form.wired = ''
+}
+async function findWired(){
+  stopDiscovery()
+  form.key = panel.feedback = discoveryMessage.value = ''
+  discovery = new AbortController()
+  const {signal} = discovery
+  finding.value = true
+  try {
+    const response = await fetch('/api/wired-discovery', {method:'POST', signal})
+    if(response.status === 404)throw Error('请重启工作台服务以启用有线发现')
+    const data = await response.json()
+    if(signal.aborted)return
+    if(!response.ok)throw Error(data.detail || data.error || '无法发现有线设备')
+    results.value = data.devices
+    discoveryMessage.value = data.message || (data.devices.length ? '' : '未发现宇树机器狗，请检查网线和网卡地址')
+  } catch(error){
+    if(!signal.aborted)discoveryMessage.value = error instanceof TypeError ? '无法访问本机工作台' : error.message
+  } finally {
+    if(!signal.aborted)finding.value = false
+  }
+}
 function switchLink(mode) {
   if (busy.value || mode === form.mode) return
+  if(wired.value)stopDiscovery()
+  else lastWireless.value = form.mode
   form.mode = mode
+  if(wired.value)findWired()
   if(remote.value)device.readCloud()
   form.key = form.password = panel.feedback = ''
 }
@@ -26,9 +60,11 @@ function switchLink(mode) {
 function open() {
   modal.value.showModal()
   sshSetup.value.refresh()
+  if(wired.value && !connected.value)findWired()
   if(remote.value)device.readCloud()
 }
 function clear() {
+  if(discovery)stopDiscovery()
   form.key = form.password = panel.feedback = ''
   device.cancelRemote()
 }
@@ -55,11 +91,19 @@ async function operate(action) {
       @cancel="busy&&!remote&&$event.preventDefault()">
       <DialogHeading title="设备连接" close-label="关闭设备连接窗口" :busy="busy&&!remote" @close="modal.close()"/>
       <form id="live-form" @submit.prevent="panel.devices ? device.selectDevice() : !connected && operate('connect')" autocomplete="off" :hidden="connected">
-        <div class="ws-switch" role="group" id="link-modes" aria-label="连接方式">
-          <button v-for="(name, mode) in modes" :key="mode" type="button" :title="mode" :disabled="busy"
+        <div class="ws-switch link-kind" role="group" aria-label="连接类型">
+          <button type="button" :disabled="busy" :aria-pressed="!wired" @click="wired && switchLink(lastWireless)">无线连接</button>
+          <button type="button" title="WIRED" :disabled="busy" :aria-pressed="wired" @click="switchLink('WIRED')">有线连接</button>
+        </div>
+        <div v-if="wired" class="wired-heading">
+          <strong>有线设备{{ results.length ? ' · '+results.length : '' }}</strong>
+          <button type="button" class="ws-action" :disabled="busy || finding" @click="findWired">重新发现</button>
+        </div>
+        <div v-else class="ws-switch" role="group" id="link-modes" aria-label="无线连接方式">
+          <button v-for="(name, mode) in wirelessModes" :key="mode" type="button" :title="mode" :disabled="busy"
             :aria-pressed="form.mode === mode" @click="switchLink(mode)">{{ name }}</button>
         </div>
-        <div class="link-fields">
+        <div class="link-fields" :class="{wired}">
           <template v-if="remote">
             <label v-if="panel.devices">已绑定的 AS2
               <select v-model="form.serial" required id="cloud-device">
@@ -87,18 +131,24 @@ async function operate(action) {
             </template>
           </template>
           <template v-else>
-            <label v-if="wired">AS2 有线 IP<input id="wired-target" v-model="form.wired" @input="panel.feedback=''" :disabled="busy" required maxlength="15" spellcheck="false" placeholder="机身有线 IPv4 地址"></label>
+            <div v-if="wired" class="wired-results" role="group" aria-label="发现的有线设备" :aria-busy="finding">
+              <p v-if="finding || discoveryMessage" role="status">{{ finding ? '正在通过有线网卡发现机器狗…' : discoveryMessage }}</p>
+              <label v-for="item in results" :key="item.ip" class="wired-device" :class="{selected:form.wired===item.ip}">
+                <input v-model="form.wired" type="radio" name="wired" :value="item.ip" :disabled="busy" @change="form.key=panel.feedback=''">
+                <span>宇树机器狗</span><span>{{item.ip}}</span>
+              </label>
+            </div>
             <label v-else-if="form.mode === 'AP'">热点 IP<input id="ap-target" v-model="form.ap" :disabled="busy" required maxlength="15"></label>
             <label v-else>IP / 序列号<input id="target" v-model="form.target" @input="panel.feedback = ''" :disabled="busy" maxlength="64" spellcheck="false" placeholder="留空使用本机配置"></label>
-            <label :key="form.mode">AES 密钥<input id="key" v-model="form.key" @input="$event.target.setCustomValidity('')" @invalid="$event.target.setCustomValidity('请输入 32 位十六进制密钥')" type="password" pattern="[a-fA-F0-9]{32}" autocomplete="off" :disabled="busy" :placeholder="form.mode === 'AP' ? '请先连接 AS2 热点' : wired ? (useWiredKey ? '留空使用本机配置的密钥' : '填写该设备的 AES 密钥') : ''"></label>
+            <label :key="form.mode">AES 密钥<input id="key" v-model="form.key" @input="$event.target.setCustomValidity('')" @invalid="$event.target.setCustomValidity('请输入 32 位十六进制密钥')" type="password" pattern="[a-fA-F0-9]{32}" autocomplete="off" :disabled="busy || (wired && !form.wired)" :placeholder="form.mode === 'AP' ? '请先连接 AS2 热点' : wired ? (useWiredKey ? '留空使用本机配置的密钥' : '填写该设备的 AES 密钥') : ''"></label>
             <details v-if="!wired" id="device-network" :hidden="connected"><summary>网卡设置</summary>
               <label>本机 IPv4<input id="device-source" v-model="form.source" :disabled="busy"></label>
             </details>
           </template>
         </div>
         <div class="device-actions">
-          <button class="ws-action" v-if="!remote" id="check" @click="operate('check')" type="button" :hidden="connected" :disabled="busy||!device.target">{{ panel.pending === 'check' ? '检测中…' : '检测地址' }}</button>
-          <button class="ws-action" v-else-if="panel.pending" type="button" @click="device.cancelRemote">取消</button>
+          <button class="ws-action" v-if="!remote && !wired" id="check" @click="operate('check')" type="button" :hidden="connected" :disabled="busy||!device.target">{{ panel.pending === 'check' ? '检测中…' : '检测地址' }}</button>
+          <button class="ws-action" v-else-if="remote && panel.pending" type="button" @click="device.cancelRemote">取消</button>
           <button class="ws-action primary" id="connect" :hidden="connected" :disabled="panel.devices ? !form.serial : busy || (remote && panel.cloud===null) || (wired && !device.target)">
             {{ panel.pending === 'connect' ? '连接中…' : panel.pending === 'login' ? '登录中…' : remote && !panel.devices ? (panel.cloud?.configured&&!panel.temporary?'连接设备':'登录并获取设备') : '连接 AS2' }}
           </button>
@@ -162,7 +212,16 @@ async function operate(action) {
 #device-dialog details label{margin-top:8px}
 #device-dialog .device-actions{display:flex;gap:8px}
 #device-dialog :is(.connected-device,.device-actions) button{flex:1;padding:0 8px;min-height:36px;font:inherit}
-#device-dialog #link-modes button{flex:1;min-width:0;padding:0 4px;line-height:1.4}
+#device-dialog .ws-switch button{flex:1;min-width:0;padding:0 4px;line-height:1.4}
+#device-dialog .wired-heading{height:34px;display:flex;align-items:center;justify-content:space-between}
+#device-dialog .wired-heading strong{font:500 14px var(--ui-font)}
+#device-dialog .link-fields.wired{grid-template-rows:minmax(0,1fr) auto;gap:12px}
+#device-dialog .wired-results{overflow:auto}
+#device-dialog .wired-results p{font-size:13px;color:var(--muted);padding:12px 0}
+#device-dialog #live-form .wired-results .wired-device{grid-template-columns:16px 1fr auto;gap:10px;padding:10px;border-radius:7px;cursor:pointer}
+#device-dialog .wired-device:hover,#device-dialog .wired-device.selected{background:var(--tint)}
+#device-dialog .wired-device span:last-child{color:var(--muted)}
+#device-dialog .wired-device input{width:16px;height:16px;padding:0;margin:0;accent-color:var(--brand)}
 #device-dialog button#disconnect{color:var(--danger)}
 #device-dialog .ws-action[hidden]{display:none}
 #device-dialog button:disabled{opacity:.55;cursor:default}

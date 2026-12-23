@@ -3,6 +3,7 @@
 import json
 import re
 import socket
+import subprocess
 from ipaddress import IPv4Address, IPv4Interface
 from time import monotonic
 
@@ -93,7 +94,23 @@ def discover_on_interface(sn, source):
     return None
 
 
-def wired_source(target):
+def wired_interfaces():
+    """Use Windows hardware adapter metadata, never an alias or an IP prefix guess."""
+    command = ("Get-NetAdapter -Physical -ErrorAction Stop | "
+               "Where-Object { $_.InterfaceType -eq 6 -and $_.Status -eq 'Up' } | "
+               "Select-Object -ExpandProperty ifIndex")
+    try:
+        result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
+                                capture_output=True, check=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        indexes = {int(line) for line in result.stdout.split()}
+        return [IPv4Interface((addr.ip, addr.network_prefix))
+                for adapter in ifaddr.get_adapters() if adapter.index in indexes
+                for addr in adapter.ips if addr.is_IPv4 and any(IPv4Address(addr.ip) in net for net in LAN)]
+    except (OSError, subprocess.CalledProcessError, ValueError):
+        raise InputError("无法读取本机有线网卡") from None
+
+
+def wired_source(target, interfaces=None):
     try:
         ip = IPv4Address(target)
     except ValueError:
@@ -101,11 +118,12 @@ def wired_source(target):
     if not any(ip in network for network in LAN):
         raise InputError("请填写 AS2 机身的局域网 IPv4 地址")
     try:
+        if interfaces is None:
+            interfaces = wired_interfaces()
         source = local_address(target, "")
-        for adapter in ifaddr.get_adapters():
-            for addr in adapter.ips:
-                if addr.ip == source and ip in IPv4Interface((source, addr.network_prefix)).network:
-                    return source
+        for interface in interfaces:
+            if source == str(interface.ip) and ip != interface.ip and ip in interface.network:
+                return source
     except OSError:
         pass
     raise InputError("请检查网线和路由，确保电脑有线网卡与 AS2 在同一网段")

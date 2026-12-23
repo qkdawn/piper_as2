@@ -10,6 +10,8 @@ import argparse
 import base64
 import json
 import os
+import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from functools import partial, wraps
 from ipaddress import IPv4Address
 from threading import Lock
@@ -19,11 +21,11 @@ from perception.camera.as2_camera import Camera, CameraUnavailable
 from control.sport.as2_motion import service_summary
 from app.dashboard.as2_page import PAGE_HEADERS, workspace
 from unitree_webrtc_sdk.as2.sport.sport_client import SportClient
-from communication.webrtc.lan import SERIAL, InputError, robot_address, wired_source
+from communication.webrtc.lan import SERIAL, InputError, robot_address, wired_interfaces, wired_source
 from communication.webrtc.browser_rtc import handle
 from communication.http.local_http import CONNECTION_HEADERS, LocalServer, json_body
 from pydantic import TypeAdapter
-from runtime.config.runtime_config import DIAGNOSTIC_PORT
+from runtime.config.runtime_config import DDS_PYTHON, DIAGNOSTIC_PORT, ROOT
 from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route, WebSocketRoute
@@ -42,6 +44,41 @@ def check_signaling(ip):
                 raise ValueError
     except (httpx.HTTPError, ValueError):
         raise InputError("未收到宇树 WebRTC 握手响应。请核对设备 IP、网段和网络隔离设置。") from None
+
+
+def wired_candidates(interface):
+    # CycloneDDS uses a separate Python runtime and one domain per process.
+    result = subprocess.run([DDS_PYTHON, "-B", "-X", "utf8", "-m",
+                             "communication.dds.wired_discovery", str(interface)],
+                            cwd=ROOT / "workstation", capture_output=True, check=True,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    devices = []
+    for ip in json.loads(result.stdout):
+        try:
+            wired_source(ip, [interface])
+            check_signaling(ip)
+        except InputError:
+            continue
+        devices.append(dict(ip=ip, source=str(interface.ip)))
+    return devices
+
+
+def discover_wired(request):
+    try:
+        interfaces = wired_interfaces()
+    except InputError as exc:
+        raise HTTPException(503, str(exc)) from None
+    if not interfaces:
+        return JSONResponse(dict(devices=[], message="未找到可用的有线网卡，请检查网线和 IPv4 设置"))
+    devices, failures = [], []
+    with ThreadPoolExecutor() as pool:
+        for interface, job in [(nic, pool.submit(wired_candidates, nic)) for nic in interfaces]:
+            try:
+                devices.extend(job.result())
+            except (OSError, subprocess.CalledProcessError, ValueError):
+                failures.append(str(interface.ip))
+    message = "DDS 发现失败 · " + "、".join(failures) if failures else ""
+    return JSONResponse(dict(devices=devices, message=message))
 
 
 class Session:
@@ -146,6 +183,7 @@ def cloud_status(request):
 
 def connection_routes():
     routes = [
+        Route("/api/wired-discovery", discover_wired, methods=["POST"]),
         Route("/api/cloud-status", cloud_status),
         Route("/rtc", lambda _: Response(status_code=403)),
         Route("/check", check, methods=["POST"]),
