@@ -29,3 +29,13 @@ ExecStart=/bin/bash /home/unitree/as2_platform/lyrical-rtab/run.sh
 验证时检查两项服务的 READY 和看门狗，分别查询 `as2map/status` 和 `as2rtab/status`，验证预览、采集、回放、PCD 与栅格的读取。静止测试只能验证单节点建图，闭环和补采融合需独立验证。
 
 回退时先结束建图，备份当前地图指针与新增版本，仅撤销本次覆盖，分别重新加载 systemd 系统和用户配置，恢复原先启用和运行状态。旧服务仍按原路径枚举版本，新增版本需另行迁入才能用于旧服务补采。
+
+## Lyrical 雷达建图的 DUFOMap 版本
+
+只更新系统服务 `as2-onboard.service` 的 AS2MAP 入口。保留用户服务 `as2-rtab-capture.service`、原目录和 90-as2-lyrical.conf。新目录与原目录同级，使用已有的 94、193 和 195 域，继续共享采集锁。不要在启用了 visual-survey.json 的设备上安装此雷达专用包。
+
+在仓库根目录执行 `python onboard/experiments/lyrical_rtab/prepare_dufo.py <新目录>` 生成服务文件。在 Linux 上用 GCC 13、ARM64 静态运行库及 liblzf、LZ4 头文件运行 `bash onboard/experiments/lyrical_rtab/build-dufo.sh <DUFOMap源码目录> <新目录>`。脚本核对 [DUFOMap 源码版本](https://github.com/Kin-Zhang/dufomap/tree/11325364c886e68d5e63de5c6ebfe40eec26e74d)，发布时保留上游许可证。使用 shared/memory_worker.cpp 针对设备已有的 RTAB-Map 0.23.14 构建 worker，沿用同机的 libpreview.so。独立 C++ 进程只接收已配准 XYZ 和射线原点。Ubuntu 20.04 系统 Python 负责 SciPy、栅格及地图导出，Lyrical Python 负责 ROS。OpenCV 缺失 LSD 时保留栅格原方向。
+
+在新目录执行 `bash run-dufo.sh --check` 并核对文件摘要。在确认无采集、补采或导航任务后，持有 logs/acquire.lock，按上节覆盖格式将系统服务的 ExecStartPre 和 ExecStart 指向新目录的 run-dufo.sh，写入单独的 95-as2-dufo.conf。重新加载 systemd 并重启该服务。核对 MainPID 命令行、看门狗心跳以及 as2map/status 的 liveMapping 和 cleanupOptions。该覆盖独立于 onboard-current，机载管理页可能仍显示原发布包版本。
+
+回退时同样先确认空闲并持有采集锁。只撤销本次添加的 /etc/systemd/system/as2-onboard.service.d/95-as2-dufo.conf，执行 `sudo systemctl daemon-reload` 和 `sudo systemctl restart as2-onboard.service`，核对进程恢复到原 lyrical-rtab 目录。已有地图、录包和补采服务保持原位。
