@@ -30,11 +30,10 @@ struct RayReplay {
       modifier.resize(count);
       if (!std::cin.read(reinterpret_cast<char *>(cloud->data.data()), count * 12))
         throw std::runtime_error("Incomplete frame");
-      grid.pairLidar(cloud, pose);
       // Both runs start from exactly the same stock occupancy and inflation.
       continue_ray = ++frame > 12 && std::getenv("SCAN_REPLAY_FULL") != nullptr;
       const auto start = Clock::now();
-      grid.updateOccupancyCallback();
+      grid.pairLidar(cloud, pose);
       const auto ms = std::chrono::duration<double, std::milli>(Clock::now()-start).count();
       if (grid.fused_cloud_ != cloud->header.stamp)
         throw std::runtime_error("Frame was not fused");

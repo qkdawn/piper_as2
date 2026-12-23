@@ -171,6 +171,101 @@ edit('bspline_opt/src/bspline_optimizer.cpp',
       }
       force_stop_type_ = STOP_FOR_REBOUND;''', 1))
 
+# RayCaster already emits integer voxel coordinates. Avoid converting each
+# traversed cell to a metric center and back. Precompute each axis's wrapped
+# offset once per map window. Keep the upstream vote before the early break.
+edit('plan_env/include/plan_env/grid_map.h',
+     ('  void applyOccupancyUpdate(const Eigen::Vector3i& id, double new_log_odds);',
+      '''  void applyOccupancyUpdate(const Eigen::Vector3i& id, double new_log_odds);
+  void applyCachedUpdate(const Eigen::Vector3i& id, int addr, double new_log_odds);''', 1))
+edit('plan_env/src/grid_map.cpp',
+     ('''  const int addr = toAddress(id);
+  const bool was_occ''',
+      '''  applyCachedUpdate(id, toAddress(id), new_log_odds);
+}
+
+void GridMap::applyCachedUpdate(const Eigen::Vector3i& id, int addr, double new_log_odds)
+{
+  const bool was_occ''', 1),
+     ('  Eigen::Vector3d half = Eigen::Vector3d(0.5, 0.5, 0.5);',
+      '''  const auto &lo = mp_.map_bound_min_idx_;
+  const auto &dims = mp_.map_voxel_num_;
+  std::vector<int> offsets(dims.sum());
+  int *xs = offsets.data(), *ys = xs + dims.x(), *zs = ys + dims.y();
+  for (int i = 0; i < dims.x(); ++i)
+    xs[i] = getLocalIndex(lo.x() + i, 0) * dims.y() * dims.z();
+  for (int i = 0; i < dims.y(); ++i)
+    ys[i] = getLocalIndex(lo.y() + i, 1) * dims.z();
+  for (int i = 0; i < dims.z(); ++i)
+    zs[i] = getLocalIndex(lo.z() + i, 2);
+  const auto address = [&](const Eigen::Vector3i &id) {
+    return xs[id.x()-lo.x()] + ys[id.y()-lo.y()] + zs[id.z()-lo.z()];
+  };''', 1),
+     ('''      Eigen::Vector3d tmp = (ray_pt + half) * mp_.resolution_;
+      length = (tmp - md_.ray_pos_).norm();
+
+      vox_idx = setCacheOccupancy(tmp, 0);''',
+      '''      const Eigen::Vector3i id = ray_pt.cast<int>();
+      if (!isInMap(id)) continue;
+      vox_idx = address(id);
+      if (++md_.count_hit_and_miss_[vox_idx] == 1)
+        md_.cache_voxel_.push(id);''', 1),
+     ('    int idx_ctns = toAddress(idx);', '    int idx_ctns = address(idx);', 1),
+     ('applyOccupancyUpdate(idx, ', 'applyCachedUpdate(idx, idx_ctns, ', 3),
+     ('''      applyCachedUpdate(idx, idx_ctns, mp_.clamp_min_log_);
+      continue;''', '''      if (md_.occupancy_buffer_[idx_ctns] != mp_.clamp_min_log_)
+        applyCachedUpdate(idx, idx_ctns, mp_.clamp_min_log_);
+      continue;''', 1))
+
+# rebuildInflationOffsets emits the same contiguous Z range for every
+# accepted XY column. Clip each column once and walk through ring wrap.
+edit('plan_env/src/grid_map.cpp',
+     ('''  for (const auto& offset : offsets)
+  {
+    const Eigen::Vector3i inf_id = id + offset;
+    if (!isInMap(inf_id))
+      continue;
+
+    const int addr = toAddress(inf_id);
+    if (ignore_mask && (*ignore_mask)[addr])
+      continue;
+
+    cnt_buffer[addr] += delta;
+    if (cnt_buffer[addr] < 0)
+      cnt_buffer[addr] = 0;
+    flag_buffer[addr] = cnt_buffer[addr] > 0 ? 1 : 0;
+  }''',
+      '''  if (offsets.empty()) return;
+  const auto &lo = mp_.map_bound_min_idx_;
+  const auto &hi = mp_.map_bound_max_idx_;
+  const int first = offsets.front().z(), last = offsets.back().z();
+  const int bottom = std::max(lo.z(), id.z() + first);
+  const int top = std::min(hi.z(), id.z() + last);
+  if (top < bottom) return;
+  const int start = getLocalIndex(bottom, 2);
+  const int depth = mp_.map_voxel_num_.z();
+  for (size_t k = 0; k < offsets.size(); k += last - first + 1)
+  {
+    const int x = id.x() + offsets[k].x(), y = id.y() + offsets[k].y();
+    if (x < lo.x() || x > hi.x() || y < lo.y() || y > hi.y()) continue;
+    const int row = toAddressLocal(getLocalIndex(x, 0), getLocalIndex(y, 1), 0);
+    int offset = start;
+    for (int z = bottom; z <= top; ++z)
+    {
+      const int addr = row + offset;
+      if (++offset == depth) offset = 0;
+      if (ignore_mask && (*ignore_mask)[addr]) continue;
+      int &count = cnt_buffer[addr];
+      count = std::max(0, count + delta);
+      flag_buffer[addr] = count > 0;
+    }
+  }''', 1))
+
+# Optimize the grid translation unit without fast-math or planner-wide flags.
+edit('plan_env/CMakeLists.txt',
+     ('add_library(plan_env src/grid_map.cpp src/raycast.cpp)',
+      '''add_library(plan_env src/grid_map.cpp src/raycast.cpp)
+set_source_files_properties(src/grid_map.cpp PROPERTIES COMPILE_OPTIONS "-O3")''', 1))
 # Keep occupancy visualization on the input clock. Upstream uses wall time
 # even when visCallback is republishing the same frozen map.
 # Render a private snapshot off the planning executor. Reuse its two buffers
