@@ -1,10 +1,30 @@
 <script setup>
 import {computed, onBeforeUnmount, onMounted, ref, shallowRef, watch} from 'vue'
 import {useEventListener} from '@vueuse/core'
-import {SvgIcon, sensorRequest} from '../app/workspace'
+import {sensorRequest} from '../app/workspace'
 import {useVideo} from '../communication/useVideo'
 import {useRtc} from '../communication/rtc'
 import {speakEnrollment} from '../communication/enrollmentVoice'
+
+import {DialogRoot, DialogPortal, DialogOverlay, DialogContent, DialogTitle, DialogDescription, DialogTrigger, DialogClose} from 'reka-ui'
+import {Plus, Search, RefreshCw, Trash2, ScanFace, Webcam, Video, X, LockKeyhole, Users, Volume2, Check} from '@lucide/vue'
+import Button from '../shared/ui/Button.vue'
+import Input from '../shared/ui/Input.vue'
+import Switch from '../shared/ui/Switch.vue'
+import '../shared/ui/ui.css'
+
+const editing = ref(false)
+const query = ref('')
+const results = computed(() => people.value.filter(person =>
+  person.name.toLowerCase().includes(query.value.trim().toLowerCase())))
+
+function toggleEditor(show) {
+  if (pending.value === 'save') return
+  if (!show) stop()
+  editing.value = show
+  removing.value = null
+  name.value = error.value = voiceError.value = audition.value = saved.value = ''
+}
 
 const rtc = useRtc()
 const frame = shallowRef(null), socket = shallowRef(null)
@@ -168,6 +188,8 @@ function open() {
       error.value = data.error
       pending.value = ''
     } else if (data.saved) {
+      editing.value = false
+      query.value = ''
       saved.value = name.value.trim()
       name.value = ''
       const local = !!localStream.value
@@ -215,149 +237,180 @@ useEventListener(window, 'pagehide', stop)
 </script>
 
 <template>
-  <div class="enrollment">
-    <section class="monitor" aria-label="前置相机">
-      <div class="screen" :class="{live:opened}">
-        <video ref="video" v-show="visible" autoplay muted playsinline aria-label="人脸录入实时画面"/>
-        <template v-if="visible && frame?.width && videoState==='online'">
-          <svg :viewBox="`0 0 ${frame.width} ${frame.height}`" aria-hidden="true">
-            <rect v-for="({box}, i) in frame.faces" :key="i" :x="box[0]" :y="box[1]" :width="box[2]" :height="box[3]"
-                  fill="none" :stroke="count===1?'#55ffcb':'#ffc661'" stroke-width="2" vector-effect="non-scaling-stroke" />
-          </svg>
-        </template>
-        <div v-if="!visible" class="placeholder">
-          <SvgIcon name="cam" :size="38"/>
-          <span v-if="opened">{{ videoStatus }}</span>
-          <template v-else>
-            <button v-if="rtc.connected" class="ws-action primary" :disabled="requesting" @click="open">打开 AS2 前置相机</button>
-            <button class="ws-action" :class="{primary:!rtc.connected}" :disabled="requesting" @click="openLocal">
-              {{ requesting ? '等待摄像头授权…' : '使用电脑摄像头' }}
-            </button>
-            <span>{{ rtc.connected ? '视频仅在本机分析' : '无需机器狗 · 视频仅在本机分析' }}</span>
-          </template>
-        </div>
+  <DialogRoot :open="editing" @update:open="toggleEditor">
+    <div class="face-ui library">
+      <div class="line heading">
+        <h2>人员库 <small>{{ people.length }}</small></h2>
+        <DialogTrigger as-child><Button><Plus/>新增人员</Button></DialogTrigger>
       </div>
-      <div v-if="opened" class="row caption">
-        <span role="status">{{ status }}</span>
-        <button class="ws-action" :disabled="pending==='save'" @click="stop">
-          {{ phase==='preview'?'关闭相机':'取消并关闭' }}
-        </button>
-      </div>
-      <div v-if="opened" class="metrics">
-        <div>画面尺寸<b>{{ frame ? frame.width+' × '+frame.height : '—' }}</b></div>
-        <div>检测人数<b>{{ count ?? '—' }}</b></div>
-        <div>人脸尺寸<b>{{ box ? Math.round(box[2])+' × '+Math.round(box[3])+' px' : '—' }}</b></div>
-        <div>检测分数<b>{{ score(box && frame.faces[0].score) }}</b></div>
-      </div>
-    </section>
-
-    <section class="panel">
-      <div class="row">
-        <h2>{{ localStream ? '电脑录入' : '现场录入' }}</h2>
-        <label><input type="checkbox" v-model="voice">语音提示</label>
-        <button class="ws-action" :disabled="(!rtc.connected && !localStream) || !voice" @click="speak('test')">试听</button>
-      </div>
-      <p v-if="voice && !localStream && !rtc.connected">电脑录入使用本机语音，连接 AS2 后可选择机身相机和扬声器。</p>
-      <p v-else-if="voice && voiceError" class="problem" role="alert">{{ voiceError }}</p>
-      <p v-else-if="voice && audition" role="status">{{ audition }}</p>
-      <div class="steps">
-        <span v-for="(label, key, i) in steps" :key="key" :aria-current="key===phase?'step':undefined">{{ i+1 }} · {{ label }}</span>
-      </div>
-      <label class="field">姓名
-        <input class="ws-field" v-model="name" maxlength="64" autocomplete="off" placeholder="输入录入人姓名" :disabled="pending==='save'">
-      </label>
-      <div v-if="guide" class="poses">
-        <span v-for="(label, key, i) in poses" :key="key" :aria-current="guide===key?'step':undefined">
-          {{ i < Object.keys(poses).indexOf(guide) ? '✓ ' : '' }}{{ label }}
-        </span>
-      </div>
-      <dl v-if="phase!=='preview'">
-        <div><dt>已采集</dt><dd>{{ frame?.samples ?? 0 }} 帧</dd></div>
-        <template v-if="phase==='verify'">
-          <div><dt>独立验证</dt><dd>{{ frame.checks }} 帧</dd></div>
-          <div><dt>当前相似度</dt><dd>{{ score(frame.similarity) }}</dd></div>
-          <div><dt>平均相似度</dt><dd>{{ score(frame.mean) }}</dd></div>
-          <div><dt>最低 / 最高</dt><dd>{{ score(frame.min) }} / {{ score(frame.max) }}</dd></div>
-        </template>
-      </dl>
-      <p v-if="phase==='verify'">比较新画面与已采集的模板。相似度越高越接近，不能视为识别准确率。</p>
-      <p v-else-if="guide">按自己的左右方向轻转头，采齐后自动验证。请勿中途换人。</p>
-      <p v-else-if="phase==='capture'">采集期间请勿换人。</p>
-      <p v-else>经本人同意后开始。正对镜头，按提示向左、向右转头。确认后由本机 Windows 账户加密保存。</p>
-      <p v-if="error" class="problem" role="alert">{{ error }}</p>
-      <p v-if="saved" class="success" role="status">{{ saved }} 的人脸模板已保存</p>
-      <div class="actions">
-        <button v-if="phase!=='preview'" class="ws-action" :disabled="!!pending" @click="send('reset')">清空重录</button>
-        <button v-if="phase==='preview'" class="ws-action primary" :disabled="!!pending || !name.trim() || !box || videoState!=='online'" @click="send('capture')">开始采集</button>
-        <button v-else-if="phase==='capture'" class="ws-action primary" :disabled="!!pending || !frame.samples" @click="send('verify')">{{ guide ? '手动结束采集' : '结束采集并验证' }}</button>
-        <button v-else class="ws-action primary" :disabled="!!pending || !name.trim() || !frame.checks" @click="send('save')">
-          {{ pending==='save'?'正在保存…':'确认保存' }}
-        </button>
-      </div>
-    </section>
-
-    <section class="library">
-      <div class="row"><h2>已录入人员 · {{ people.length }}</h2>
-        <button class="ws-tool" aria-label="刷新人员列表" @click="refresh"><SvgIcon name="reset"/></button>
+      <div class="line toolbar">
+        <label class="search"><Search :size="16"/><Input v-model="query" type="search" aria-label="搜索姓名" placeholder="搜索姓名"/></label>
+        <span v-if="saved" class="success" role="status"><Check :size="16"/>{{ saved }} 已保存</span>
+        <Button variant="outline" size="icon" aria-label="刷新人员列表" title="刷新人员列表" @click="refresh"><RefreshCw/></Button>
       </div>
       <p v-if="listError" class="problem" role="alert">{{ listError }}</p>
-      <p v-else-if="!people.length">本机暂无已保存的人脸模板</p>
-      <table v-if="people.length">
-        <thead><tr><th>姓名</th><th>录入时间</th><th>采集帧</th><th>验证帧</th><th>平均相似度</th><th>操作</th></tr></thead>
-        <tbody><tr v-for="person in people" :key="person.id">
-          <td>{{ person.name }}</td><td>{{ date.format(new Date(person.created)) }}</td><td>{{ person.samples }}</td>
-          <td>{{ person.checks }}</td><td>{{ score(person.mean) }}</td>
-          <td v-if="removing===person.id">
-            <button class="ws-action" :disabled="deleting" @click="removing=null">取消</button>
-            <button class="ws-action problem" :disabled="deleting" @click="remove(person)">确认删除</button>
-          </td>
-          <td v-else><button class="ws-tool" :aria-label="'删除 '+person.name" :disabled="deleting" @click="removing=person.id"><SvgIcon name="trash"/></button></td>
-        </tr></tbody>
-      </table>
-    </section>
-  </div>
+      <div class="roster">
+        <table v-if="results.length">
+          <thead><tr><th>姓名</th><th>录入时间</th><th>采集帧</th><th>验证帧</th><th>平均相似度</th><th>操作</th></tr></thead>
+          <tbody><tr v-for="person in results" :key="person.id">
+            <td><div class="person"><b>{{ Array.from(person.name)[0] }}</b>{{ person.name }}</div></td>
+            <td>{{ date.format(new Date(person.created)) }}</td><td>{{ person.samples }}</td>
+            <td>{{ person.checks }}</td><td>{{ score(person.mean) }}</td>
+            <td v-if="removing===person.id">
+              <Button size="sm" variant="ghost" :disabled="deleting" @click="removing=null">取消</Button>
+              <Button size="sm" variant="ghost" class="problem" :disabled="deleting" @click="remove(person)">确认删除</Button>
+            </td>
+            <td v-else><Button variant="ghost" size="icon-sm" :aria-label="'删除 '+person.name" :disabled="deleting" @click="removing=person.id"><Trash2/></Button></td>
+          </tr></tbody>
+        </table>
+        <div v-else class="empty"><Users :size="30"/>{{ people.length ? '没有匹配的人员' : '暂无已录入人员' }}</div>
+      </div>
+      <p class="privacy"><LockKeyhole :size="14"/>人脸模板由当前 Windows 账户加密保存在本机</p>
+    </div>
+    <DialogPortal>
+      <DialogOverlay class="shade"/>
+      <DialogContent class="face-ui editor" @pointer-down-outside.prevent
+                     @escape-key-down="pending==='save' && $event.preventDefault()">
+        <div class="line">
+          <DialogTitle class="title">新增人员</DialogTitle>
+          <DialogClose as-child><Button variant="ghost" size="icon-sm" aria-label="关闭录入" :disabled="pending==='save'"><X/></Button></DialogClose>
+        </div>
+        <div class="columns">
+          <div class="monitor">
+            <div class="screen">
+              <video ref="video" v-show="visible" autoplay muted playsinline aria-label="人脸录入实时画面"/>
+              <template v-if="visible && frame?.width && videoState==='online'">
+                <svg :viewBox="`0 0 ${frame.width} ${frame.height}`" aria-hidden="true">
+                  <rect v-for="({box}, i) in frame.faces" :key="i" :x="box[0]" :y="box[1]" :width="box[2]" :height="box[3]"
+                        fill="none" :stroke="count===1?'#55ffcb':'#ffc661'" stroke-width="2" vector-effect="non-scaling-stroke" />
+                </svg>
+              </template>
+              <div v-if="!visible" class="placeholder">
+                <ScanFace :size="54" :stroke-width="1.35"/>
+                <template v-if="!opened">
+                  <strong>选择摄像头</strong>
+                  <Button v-if="rtc.connected" :disabled="requesting" @click="open"><Video/>AS2 前置相机</Button>
+                  <Button :variant="rtc.connected?'outline':'default'" :disabled="requesting" @click="openLocal">
+                    <Webcam/>{{ requesting ? '等待摄像头授权…' : '使用电脑摄像头' }}
+                  </Button>
+                  <span v-if="!rtc.connected">连接 AS2 后也可使用前置相机</span>
+                </template>
+                <span v-else>{{ videoStatus }}</span>
+              </div>
+            </div>
+            <div v-if="opened" class="line caption">
+              <strong role="status">{{ status }}</strong>
+              <Button variant="outline" size="sm" :disabled="pending==='save'" @click="stop">{{ phase==='preview'?'关闭相机':'取消并关闭' }}</Button>
+            </div>
+            <details v-if="opened"><summary>检测详情</summary>
+              <div class="metrics">
+                <div>画面尺寸<b>{{ frame ? frame.width+' × '+frame.height : '—' }}</b></div>
+                <div>检测人数<b>{{ count ?? '—' }}</b></div>
+                <div>人脸尺寸<b>{{ box ? Math.round(box[2])+' × '+Math.round(box[3])+' px' : '—' }}</b></div>
+                <div>检测分数<b>{{ score(box && frame.faces[0].score) }}</b></div>
+              </div>
+            </details>
+          </div>
+          <div class="panel">
+            <div class="steps">
+              <span v-for="(label, key, i) in steps" :key="key" :aria-current="key===phase?'step':undefined"><b>{{ i+1 }}</b>{{ label }}</span>
+            </div>
+            <label class="field">姓名<Input v-model="name" maxlength="64" autocomplete="off" placeholder="输入姓名" :disabled="pending==='save'"/></label>
+            <div class="line voice">
+              <label><Switch v-model="voice"/>语音提示</label>
+              <Button size="sm" variant="ghost" :disabled="(!rtc.connected && !localStream) || !voice" @click="speak('test')"><Volume2/>试听</Button>
+            </div>
+            <p v-if="voice && voiceError" class="problem" role="alert">{{ voiceError }}</p>
+            <p v-else-if="voice && audition" role="status">{{ audition }}</p>
+            <div v-if="guide" class="poses">
+              <span v-for="(label, key, i) in poses" :key="key" :aria-current="guide===key?'step':undefined">
+                {{ i < Object.keys(poses).indexOf(guide) ? '✓ ' : '' }}{{ label }}
+              </span>
+            </div>
+            <dl v-if="phase!=='preview'">
+              <div><dt>已采集</dt><dd>{{ frame?.samples ?? 0 }} 帧</dd></div>
+              <template v-if="phase==='verify'">
+                <div><dt>独立验证</dt><dd>{{ frame.checks }} 帧</dd></div>
+                <div><dt>当前相似度</dt><dd>{{ score(frame.similarity) }}</dd></div>
+                <div><dt>平均相似度</dt><dd>{{ score(frame.mean) }}</dd></div>
+                <div><dt>最低 / 最高</dt><dd>{{ score(frame.min) }} / {{ score(frame.max) }}</dd></div>
+              </template>
+            </dl>
+            <p v-if="phase==='verify'">比较新画面与已采集的模板。相似度越高越接近，不能视为识别准确率。</p>
+            <p v-else-if="guide">按自己的左右方向轻转头，采齐后自动验证。请勿中途换人。</p>
+            <p v-else-if="phase==='capture'">采集期间请勿换人。</p>
+            <p v-else>经本人同意后开始。正对镜头，按提示向左、向右转头。确认后由本机 Windows 账户加密保存。</p>
+            <p v-if="error" class="problem" role="alert">{{ error }}</p>
+            <DialogDescription class="privacy"><LockKeyhole :size="14"/>视频仅在本机分析，不保存画面</DialogDescription>
+            <div class="actions">
+              <Button v-if="phase!=='preview'" variant="outline" :disabled="!!pending" @click="send('reset')">清空重录</Button>
+              <Button v-if="phase==='preview'" class="primary" :disabled="!!pending || !name.trim() || !box || videoState!=='online'" @click="send('capture')">开始采集</Button>
+              <Button v-else-if="phase==='capture'" class="primary" :disabled="!!pending || !frame.samples" @click="send('verify')">{{ guide ? '手动结束采集' : '结束采集并验证' }}</Button>
+              <Button v-else class="primary" :disabled="!!pending || !name.trim() || !frame.checks" @click="send('save')">
+                {{ pending==='save'?'正在保存…':'确认保存' }}
+              </Button>
+            </div>
+          </div>
+        </div>
+      </DialogContent>
+    </DialogPortal>
+  </DialogRoot>
 </template>
 
 <style scoped>
-.enrollment{display:grid;grid-template-columns:minmax(0,1fr) clamp(330px,29%,400px);gap:16px}
-.monitor{display:flex;flex-direction:column}
-.monitor .screen{position:relative;flex:1;min-height:220px;background:var(--surface);color:var(--muted)}
-.monitor .screen.live{flex:auto;height:clamp(260px,45vh,560px);background:#101c30;color:#b5c6df}
-.screen video{object-fit:contain}
-.screen video,.screen>svg,.placeholder{position:absolute;inset:0;width:100%;height:100%}
-.placeholder{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;font-size:13px}
-.row,dl div,.actions{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.caption{min-height:48px;padding:8px 16px;border-bottom:1px solid var(--edge);font-size:15px;font-weight:550}
-.metrics,.steps{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;text-align:center}
-.metrics{padding:10px 0;color:var(--muted);font-size:13px}
-.metrics div+div{border-left:1px solid var(--edge)}
-.metrics b{display:block;color:var(--ink);margin-top:4px;font-weight:600;font-size:clamp(13px,1.1vw,17px)}
-.panel,.library{padding:18px}
-.panel{display:grid;align-content:start;gap:12px}
-.panel label{display:flex;align-items:center;gap:6px;font-size:13px}
-.panel input[type=checkbox]{margin:0}
-.panel label.field{flex-direction:column;align-items:stretch}
 .poses{display:flex;gap:4px;padding:4px;border-radius:10px;background:var(--surface)}
 .poses span{flex:1;text-align:center;padding:6px 0;color:var(--muted);border-radius:7px}
 .poses [aria-current]{background:var(--brand);color:white;font-weight:600}
-.steps{font-size:13px;color:var(--muted)}
-.steps span{padding:8px;border-bottom:2px solid var(--edge)}
-.steps [aria-current]{border-color:var(--accent);color:var(--accent);font-weight:600}
 dl,dd,p{margin:0}
 dl{display:grid;gap:7px}
 dt,p{font-size:13px;color:var(--muted)}
 dd{font-weight:600}
 p{line-height:1.65;overflow-wrap:anywhere}
-.actions .primary:disabled{opacity:.5}
-.actions .primary{flex:1;min-height:36px}
-.enrollment .problem{color:var(--danger)}
-.success{color:var(--positive)}
-.library{grid-column:1/-1;overflow:auto}
-.library p,.library table{margin-top:12px}
-.library th{background:var(--surface);color:var(--muted)}
-.library th,.library td{border-color:var(--edge);padding:7px 12px}
-.library td:first-child{max-width:230px;white-space:normal;overflow-wrap:anywhere}
-.library td:last-child{width:170px}
-.library td button+button{margin-left:6px}
-@media(max-width:900px){.enrollment{grid-template-columns:minmax(0,1fr)}}
+.library{max-width:1200px;margin:0 auto;padding:10px 4px}
+.line,.person,.steps,.steps span,.privacy,.voice label,.success,.actions,dl div{display:flex;align-items:center;gap:9px}
+.line,dl div,.steps{justify-content:space-between}
+.heading h2,.title{display:flex;align-items:center;gap:10px;margin:0;font-size:20px;font-weight:600}
+.heading small{background:var(--field);color:var(--muted);font:500 13px/23px var(--ui-font);border-radius:7px;padding:0 8px}
+.toolbar{margin:24px 0 14px}
+.search{position:relative;width:260px;margin-right:auto}
+.search svg{position:absolute;left:12px;top:10px;color:var(--muted)}
+.search :deep(input){padding-left:36px;background:var(--panel)}
+.roster{overflow:auto;border:1px solid var(--edge);border-radius:12px;background:var(--panel)}
+.roster :is(td,th){padding:0 18px;height:60px;border:0;white-space:nowrap}
+.roster th{height:42px;background:var(--field);color:var(--muted);font-size:12px}
+.roster td{border-top:1px solid var(--edge)}
+.roster tbody tr:hover{background:var(--surface)}
+.roster td:last-child{width:155px;color:var(--muted)}
+.person{font-weight:550;max-width:260px;white-space:normal;overflow-wrap:anywhere;gap:12px}
+.person b,.steps b{display:grid;place-items:center;border-radius:50%;background:var(--tint);color:var(--accent);width:32px;height:32px;flex:none}
+.empty,.placeholder{display:flex;flex-direction:column;justify-content:center;align-items:center;gap:14px;color:var(--muted);min-height:230px}
+.privacy{font-size:12px;color:var(--muted)}
+.library .privacy{margin-top:16px}
+.face-ui .problem{color:var(--danger)}
+.success{color:var(--positive);overflow-wrap:anywhere}
+.shade,.editor{position:fixed;z-index:1000}
+.shade{inset:0;background:#03071299;backdrop-filter:blur(4px)}
+.editor{left:50%;top:50%;transform:translate(-50%,-50%);width:min(980px,95vw);max-height:94vh;overflow:auto;padding:22px 26px 26px;background:var(--panel);color:var(--ink);border:1px solid var(--edge);border-radius:18px;box-shadow:0 24px 90px #0004}
+.columns{display:grid;grid-template-columns:minmax(0,1fr) 304px;gap:26px;margin-top:20px}
+.screen{position:relative;min-height:320px;aspect-ratio:16/10;border-radius:12px;overflow:hidden;background:#0c121d}
+.screen video{object-fit:contain}
+.screen video,.screen>svg,.placeholder{position:absolute;inset:0;width:100%;height:100%}
+.placeholder{background:radial-gradient(ellipse at top,#233453,#101928 80%);color:#adc1e2;font-size:13px}
+.placeholder strong{font-size:17px;color:white;margin-bottom:6px}
+.placeholder :deep(button){width:190px}
+.placeholder :deep([data-variant=outline]){color:var(--ink)}
+.caption{margin:12px 0}
+summary{cursor:pointer;color:var(--muted);font-size:13px}
+.metrics{display:grid;grid-template-columns:repeat(4,1fr);text-align:center;font-size:12px;color:var(--muted);margin-top:12px}
+.metrics b{display:block;color:var(--ink)}
+.panel,.field{display:flex;flex-direction:column;gap:16px}
+.field{gap:7px;font-weight:500}
+.steps{font-size:13px;color:var(--muted);padding-bottom:17px;border-bottom:1px solid var(--edge)}
+.steps b{width:22px;height:22px;background:var(--field);color:inherit}
+.steps [aria-current]{color:var(--accent);font-weight:600}
+.steps [aria-current] b{color:white;background:#2563da}
+.voice label{cursor:pointer}
+.actions{margin-top:auto}
+.actions .primary{flex:1}
+@media(max-width:800px){.columns{grid-template-columns:1fr}}
 </style>

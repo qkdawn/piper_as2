@@ -19,11 +19,11 @@
 
 ## 人脸录入
 
-在[人脸录入](http://127.0.0.1:8765/faces)页先连接 AS2，再打开前置相机。视频和机身扬声器共用当前标签的 WebRTC 连接，无需机载 SSH 或运动控制权。点击「试听」检查语音，入队回执仅表示设备已接收。切换设备后需重新打开相机。
+在[人脸录入](http://127.0.0.1:8765/faces)页点击「新增人员」，可直接使用电脑摄像头和本机语音。要使用 AS2，请先连接设备，再在弹窗内选择「AS2 前置相机」。此时视频和机身扬声器共用当前标签的 WebRTC 连接，无需机载 SSH 或运动控制权。点击「试听」检查语音，入队回执仅表示设备已接收。切换设备后需重新打开相机。
 
 征得本人同意后输入姓名，确认只有本人入镜再开始采集。正对镜头，按本人方向向左、再向右轻转头。系统根据鼻尖相对眼睛和嘴角的位置估计方向，从正脸开始累计单人样本，完成后自动进入验证。无人或多人入镜时暂停采样，途中换人请清空重录。侧转难以检出时可手动结束采集。结束采集后模板冻结，可换角度、退回自然站姿，观察后续画面与模板的余弦相似度及波动。该结果不能衡量对其他人的误认率。确认保存后，当前 Windows 用户的 DPAPI 加密记录写入 `~/.config/as2/faces/`，包含姓名、模板、模型名和验证摘要，可在人员列表删除。预览视频不落盘，未确认的模板随会话释放。该页面不启动后台身份识别。
 
-工作台电脑使用 ONNX Runtime 在本机分析 WebRTC 视频帧。安装 `dependencies/python/webrtc.txt`，将可信的 buffalo_l 模型 `det_10g.onnx`、`w600k_r50.onnx` 放在 `~/.insightface/models/buffalo_l/`。模型不随仓库分发，使用前核对 [InsightFace 预训练模型授权](https://github.com/deepinsight/insightface#license)。
+工作台电脑使用 ONNX Runtime 在本机分析摄像头视频帧。安装 `dependencies/python/webrtc.txt`，将可信的 buffalo_l 模型 `det_10g.onnx`、`w600k_r50.onnx` 放在 `~/.insightface/models/buffalo_l/`。模型不随仓库分发，使用前核对 [InsightFace 预训练模型授权](https://github.com/deepinsight/insightface#license)。
 
 ## 采集建图与数据
 
