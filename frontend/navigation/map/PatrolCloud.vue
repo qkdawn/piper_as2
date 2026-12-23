@@ -29,7 +29,7 @@ watch([()=>props.id,()=>props.staticPoints,retry],async([id,count],_,cleanup)=>{
  frame.value=null
  try{
   const xyz=await mapCloud(id,count,request.signal,'/sensors/maps/')
-  if(!request.signal.aborted)frame.value={xyz,step:count?props.staticStep||0:0,cameraInit:false}
+  if(!request.signal.aborted)frame.value={xyz,step:count?props.staticStep||0:0,cameraInit:false,mapFrame:true}
  }catch(e){if(!request.signal.aborted)error.value=e.message}
 },{immediate:true})
 
@@ -78,7 +78,7 @@ function marker([x,y,yaw],camera,width,height,z=0){
   <div v-if="!frame" class="empty" role="status">
    {{error||'正在读取三维地图…'}} <button v-if="error" @click="retry++">重试</button>
   </div>
-  <CumulativeCloud v-else ref="cloud" toolbar="#patrolCloudTools" :frame="frame" :paused="!visible" :decoration="pins.group">
+  <CumulativeCloud v-else ref="cloud" toolbar="#patrolCloudTools" :frame="frame" :map-pose="pose" :paused="!visible" :decoration="pins.group">
    <template #overlay="{camera,width,height}">
     <svg v-if="camera" class="projection" aria-label="全局路径、巡检点与机载定位">
      <path v-if="!locked&&route.length>1" :d="projectTrack(route,camera,width,height).path"

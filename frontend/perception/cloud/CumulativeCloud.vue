@@ -7,7 +7,7 @@ import {SvgIcon,paths} from '../../app/workspace.js'
 
 // AS2 registered previews and the final FAST-LIO PCD share camera_init.
 // The frame's cell size only determines whether to paint boxes or points.
-const props=defineProps({frame:Object,externalReset:Boolean,capture:Boolean,status:String,track:Array,toolbar:String,paused:Boolean,decoration:Object})
+const props=defineProps({frame:Object,mapPose:Array,externalReset:Boolean,capture:Boolean,status:String,track:Array,toolbar:String,paused:Boolean,decoration:Object})
 const host=useTemplateRef('host')
 const menu=useTemplateRef('menu')
 const view=shallowReactive({min:0,max:0,cut:null,roof:false,inside:false,blocked:false})
@@ -48,7 +48,7 @@ function changeView(inside){
   if(!scene)return
   tools.follow=false
   view.blocked=false
-  if(inside)view.blocked=!scene.inside()
+  if(inside)view.blocked=!scene.inside(props.mapPose)
   else scene.reset()
   syncView()
 }
@@ -111,7 +111,7 @@ defineExpose({projection,zoom:factor=>scene?.zoom(factor),reset:()=>changeView(f
   <slot/>
   <div v-if="frame" class="cloudViews" :class="{viewTools:capture}">
     <button :aria-pressed="tools.enhanced" title="点云表面混合与 EDL 深度增强" @click="tools.enhanced=!tools.enhanced;scene.enhance(tools.enhanced)">增强</button>
-    <button v-if="!tools.flat&&(frame.cameraInit||frame.step)" :title="view.inside?'返回地图全景':'从空旷处观察，拖动环视，滚轮缩放'" @click="changeView(!view.inside)">{{ view.inside?'外部视角':'内部视角' }}</button>
+    <button v-if="!tools.flat&&(frame.mapFrame||frame.cameraInit||frame.step)" :title="view.inside?'返回地图全景':mapPose?'从机器狗位置观察，拖动环视，滚轮缩放':'从空旷处观察，拖动环视，滚轮缩放'" @click="changeView(!view.inside)">{{ view.inside?'外部视角':'内部视角' }}</button>
     <button v-if="!externalReset" title="恢复默认取景和自动去顶" @click="changeView(false)" aria-label="重置视角"><SvgIcon v-if="capture" name="reset"/><template v-else>重置视角</template></button>
   </div>
   <span v-if="view.blocked" class="cloudNotice" role="status">暂未找到足够的内部空间，已保留当前视角</span>

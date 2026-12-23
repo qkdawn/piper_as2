@@ -62,11 +62,18 @@ export function eyeBlocked({xyz,step},[x,y,z]){
 
 // Pick a viewpoint on a supported patch of floor. Project a band around eye
 // level into a bounded occupancy grid, then compare fans of unobstructed rays.
-// This is a viewing position, never a robot pose or a navigation target.
-export function interiorView({xyz,step,cameraInit,lo,hi,floor}){
+export function interiorView(layout,mapPose){
+  const {xyz,step,lo,hi,floor}=layout
   const width=hi[0]-lo[0],depth=hi[1]-lo[1],height=hi[2]-floor
-  if(!cameraInit||xyz.length/3<128||height<1||Math.min(width,depth)<1)return null
   const eye=floor+Math.min(1.5,height*.53)
+  // Map poses are planar [x, y, yaw]. Sample once on entry so dragging stays independent.
+  if(mapPose){
+    const [x,y,heading]=mapPose
+    const position=[x,y,eye]
+    if(position.every(Number.isFinite)&&Number.isFinite(heading)&&x>=lo[0]&&x<=hi[0]&&y>=lo[1]&&y<=hi[1]&&
+       !eyeBlocked(layout,position))return {position,heading}
+  }
+  if(xyz.length/3<128||height<1||Math.min(width,depth)<1)return null
   const pitch=Math.max(.12,step,Math.max(width,depth)/128)
   const w=Math.ceil(width/pitch),h=Math.ceil(depth/pitch)
   const grid=new Uint8Array(w*h)

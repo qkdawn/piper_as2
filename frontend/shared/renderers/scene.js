@@ -280,8 +280,8 @@ export function lidar(host,{cumulative=false,capture,project}={}){
     map.cut(cutZ())
     frame()
   }
-  function enter(){
-    const pose=layout&&interiorView(layout)
+  function enter(mapPose){
+    const pose=layout&&interiorView(layout,mapPose)
     if(!pose)return false
     inside=true
     autoFit=false
@@ -320,7 +320,7 @@ export function lidar(host,{cumulative=false,capture,project}={}){
       grid.position.z=layout.lo[2]-.02
       if(typeof cutMode==='number'&&(cutMode<=bounds.min.z||cutMode>=bounds.max.z))cutMode='auto'
       map.cut(cutZ())
-      if(inside&&(!layout.cameraInit||eyeBlocked(layout,focus.toArray()))){
+      if(inside&&eyeBlocked(layout,focus.toArray())){
         if(!enter())reset()
         return
       }
