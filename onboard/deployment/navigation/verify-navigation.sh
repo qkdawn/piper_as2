@@ -34,6 +34,14 @@ normalize(config,release,os.environ['AS2_NAV_PARAMETERS'],prefixes)
 if (release/'libas2_scan.so').is_file():
     import ctypes
     ctypes.CDLL(str(release/'libas2_scan.so'))
+    env = dict(os.environ, LD_LIBRARY_PATH=f"{release}:{os.environ['AS2_NAV_PREFIX']}/lib", LC_ALL='C')
+    for name in ('scan_planner_node', 'closed_loop_controller',
+                 'libscan_planner_msgs__rosidl_typesupport_cpp.so',
+                 'libscan_planner_msgs__rosidl_typesupport_introspection_cpp.so'):
+        result = subprocess.run(['ldd', '-r', str(release/name)], env=env, text=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        if result.returncode or any(m in result.stdout for m in ('not found', 'undefined symbol', '/opt/ros/foxy/')):
+            raise RuntimeError(f'Incompatible Lyrical SCAN artifact {name}\n{result.stdout}')
 for package,name in NODES:
     binary=executable(package,name,prefixes)
     check=subprocess.run(['ldd',str(binary)],capture_output=True,text=True)

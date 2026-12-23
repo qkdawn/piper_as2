@@ -393,8 +393,7 @@ class Stack:
                 components['nav_perception']['error'] = perception['error']
             ready = ready and drive_ready and sensing
             if self.scan_config:
-                # Foxy and Lyrical exchange DDS data even when node names
-                # are missing from the peer graph. Mirror ScanController's endpoints.
+                # Check the same data endpoints that ScanController consumes.
                 for name, topic in [('scan_planner_node', 'fused'), ('closed_loop_controller', 'tracking')]:
                     found = self.nav.node.count_publishers('/as2_scan/' + topic) == 1
                     if name == 'scan_planner_node':

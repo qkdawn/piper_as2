@@ -24,9 +24,16 @@ class ReleaseTests(unittest.TestCase):
             inputs = root/'inputs.json'
             pinned = ['cmu_live', 'libas2_scan.so', 'scan_planner_node', 'closed_loop_controller',
                       'planner.yaml', 'controllers.yaml', 'nav_scan.py', 'nav_drive.py',
-                      'nav_boundary.py', 'navigation.py', 'nav_stack.py']
+                      'nav_boundary.py', 'navigation.py', 'nav_stack.py', 'verify-navigation.sh',
+                      'libscan_planner_msgs__rosidl_typesupport_cpp.so',
+                      'libscan_planner_msgs__rosidl_typesupport_introspection_cpp.so']
+            inputs.write_text(json.dumps({name:str(old) for name in pinned}))
+            with self.assertRaisesRegex(ValueError, 'rosidl_generator_c'):
+                m.prepare(root, inputs, lifecycle=True)
+            pinned.append('libscan_planner_msgs__rosidl_generator_c.so')
             inputs.write_text(json.dumps({name:str(old) for name in pinned}))
             release = m.prepare(root, inputs, lifecycle=True)
+            self.assertNotEqual((release/'verify-navigation.sh').read_bytes(), b'old')
             for name in pinned:
                 if name.endswith('.py') and name != 'nav_scan.py':
                     self.assertNotEqual((release/name).read_bytes(), b'old')

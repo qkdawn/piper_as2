@@ -26,7 +26,7 @@ source ../../config/navigation.env
 
 ### 导航故障恢复（实验）
 
-用现有设备对应的完整发布清单准备版本。在原有 `--prepare --inputs` 命令中加入 `--lifecycle`，以工作区的任务桥、运行栈、驱动、定位、感知和服务单元替换清单中的旧副本。SCAN 版本更新 nav_scan_transport.py，保留清单中与二进制配套的 nav_scan.py 和原厂参数。跨 Foxy 与 Lyrical 时按实际融合数据、fused 与 tracking 发布端判断就绪。该选项只控制打包。机载只读日志清单属于独立的 as2-inspect 服务，也需按原发布流程更新，才能在网页查看两个 SCAN 进程的独立日志。
+用现有设备对应的完整发布清单准备版本。在原有 `--prepare --inputs` 命令中加入 `--lifecycle`，以工作区的任务桥、运行栈、驱动、定位、感知和服务单元替换清单中的旧副本。SCAN 版本更新 nav_scan_transport.py，保留清单中与二进制配套的 nav_scan.py 和原厂参数。Nav2 和两个 SCAN 节点共用私有域的 Lyrical 环境，按实际融合数据、fused 与 tracking 发布端判断就绪。原厂设备接口保留在 Foxy。该选项只控制打包。机载只读日志清单属于独立的 as2-inspect 服务，也需按原发布流程更新，才能在网页查看两个 SCAN 进程的独立日志。
 
 经真机部署授权后，在机载 config/navigation.env 中设置 `AS2_NAV_RECOVERY=1` 并让新版 as2-navigation 用户服务重新启动。未设置或设为 0 时不启用自动重建和跨进程进度恢复。回退时先停止任务，移除该变量并按原流程恢复上一发布。切换版本或主动停止服务会结束本次运行，重新加载地图后才能使用。
 
@@ -54,7 +54,7 @@ source ../../config/navigation.env
 
 累计进程 `nav_accumulated.py` 依赖机载 `mapping/current` 的建图运行时和 `static_cloud.py`。机载独立积累，工作台按需拉取快照。不可用时检查地图运行目录的 `nav_accumulated.log`。发布时同步更新导航栈、机载通信、工作台与前端，冻结输入清单也需包含新文件。
 
-AS2 将点云和射线原点都换算到 `odom`，保持 `cloud_is_world=true` 和 `need_extrinsic=false`。构建机载规划器时使用 `build-scan-foxy.sh` 的 `nav` 模式，重新打包 `scan_planner_node`。适配器按采样时间戳精确配对 `/as2_scan/cloud` 与 `/as2_scan/sensor_pose`，配齐后在同一回调中立即更新占用地图。射线更新完成后才发布一次 `/as2_scan/fused`，保留采样时间。占用和膨胀显示从同一份快照异步生成。排查时对照输入与融合时间戳、`controller_server.log` 和运行目录的 `nav2.yaml`，不要用界面刷新率推断融合频率。
+AS2 将点云和射线原点都换算到 `odom`，保持 `cloud_is_world=true` 和 `need_extrinsic=false`。机载规划器和闭环控制器使用同一套 Lyrical 消息库，随导航版本一起打包。适配器按采样时间戳精确配对 `/as2_scan/cloud` 与 `/as2_scan/sensor_pose`，配齐后在同一回调中立即更新占用地图。射线更新完成后才发布一次 `/as2_scan/fused`，保留采样时间。占用和膨胀显示从同一份快照异步生成。排查时对照输入与融合时间戳、`controller_server.log` 和运行目录的 `nav2.yaml`，不要用界面刷新率推断融合频率。
 
 #### SCAN 输入延迟
 
@@ -93,7 +93,7 @@ unshare -Urn bash -ec 'ip link set lo up; bash simulation/experiments/scan/run-r
 
 离线构建带真机通信适配的版本时，设置 `AS2_SCAN_TRANSPORT=1` 和独立的 `AS2_SCAN_ROOT` 后运行 `bash simulation/build/build-scan.sh`。在隔离域使用 `nav_scan.profile` 和 `/as2_scan` 命名空间，只启动规划节点，向 body_pose、sensor_pose、cloud 和 initial_path 输入同步离线数据。检查平地直行、矮墙绕行和封路重试三组输出。状态走 AS2NAV，SCAN 图层与点云各自通过 AS2VIEW 压缩分片传输。工作台按需拉取最新点云，各标签页共享在途请求。点云先以小端 uint16 记录采样年龄（毫秒），后接厘米级 XYZ 差分数据，整体压缩后再做 Base64 编码。机载桥、工作台后端和前端需配套更新，分片不刷新任务时效。
 
-带有 `libas2_scan.so` 的宇树原厂感知版本在运行时将 FollowPath 注册为 `as2::ScanController`，全局仍由 Smac 规划。用当前地图目录的 `nav2.yaml` 与 `controller_server.log` 核对加载结果。私有导航域的 `/as2_scan/fused` 为最近融合点云的时间戳，`/as2_scan/spline` 为原版 B 样条采样，`/as2_scan/tracking` 为带路线编号的跟踪反馈。只有 Nav2 控制器向后续速度链发布。空闲时 SCAN 等待目标。Foxy 和 Lyrical 的图发现信息存在兼容性警告，诊断时检查实际消息时效、路线编号和控制器日志。
+带有 `libas2_scan.so` 的宇树原厂感知版本在运行时将 FollowPath 注册为 `as2::ScanController`，全局仍由 Smac 规划。用当前地图目录的 `nav2.yaml` 与 `controller_server.log` 核对加载结果。私有导航域的 `/as2_scan/fused` 为最近融合点云的时间戳，`/as2_scan/spline` 为原版 B 样条采样，`/as2_scan/tracking` 为带路线编号的跟踪反馈。只有 Nav2 控制器向后续速度链发布。空闲时 SCAN 等待目标。诊断时检查实际消息时效、路线编号和控制器日志。
 
 启用 SCAN 时，Nav2 全局和局部代价地图共用前后双圆柱的水平投影。启动时从 `planner.yaml` 读取 `grid_map.double_cylinder_radius` 和 `grid_map.double_cylinder_offset`，沿两圆并集的外边界生成外切多边形，保留两圆相交处的收窄部分。核对运行目录 `nav2.yaml` 中两份 `footprint`。未启用 SCAN 时沿用原有轮廓。Nav2 仍使用自身的障碍层和碰撞检查，双圆柱未覆盖原矩形四角，转向时需留意腿部扫掠范围。
 
@@ -103,7 +103,11 @@ unshare -Urn bash -ec 'ip link set lo up; bash simulation/experiments/scan/run-r
 
 参考路径模式保留完整的全局多项式。临时目标过近时，等待新融合帧再重新检查原始终点。执行完临时轨迹后继续规划。占用必须由观测清除，Nav2 的进展检查、任务取消和全局规划失败逻辑仍然有效。
 
-用 `bash simulation/build/build-scan-foxy.sh <上游仓库> <新工作区> nav` 构建带通信适配的固定版本。发布清单需包含 scan_planner_node、closed_loop_controller、planner.yaml、controllers.yaml、scan_planner_msgs 的 C++ 与 introspection C++ 类型支持库，以及 nav_scan.py。在 Lyrical 环境中安装与 Nav2 同版本的 `nav2_regulated_pure_pursuit_controller`，用 `build-scan-controller.sh` 指定输出目录构建 libas2_scan.so。如果机载前缀中没有该库，可将同版本同架构的 RPP 包解压目录作为构建脚本第二个参数，并将输出的 `libnav2_regulated_pure_pursuit_controller.so` 一起加入发布清单。插件从同目录加载依赖，发布时校验加载结果。将 `closed_loop_controller`、`libas2_scan.so` 和 `nav_scan.py` 配套更新。代价地图仍需单独打包 libas2_layer.so。SCAN 使用自身的双圆柱模型避障，适配器校验路线、数据时效和数值，执行速度限制及原地转向碰撞预测，不再按 AS2 关节碰撞体逐腿否决速度。低矮物可能进入腿部扫掠范围。用无底盘桥的隔离域验证 FollowPath 换路、断流和取消。真机重启后核对定位再试走。
+机载构建使用 SCAN 上游归档和与插件配套的通信适配脚本。复现从 `nav-56260ca1381a6fe2` 迁移的算法时，从本仓库用 `git show dae26cf:simulation/build/scan_transport.py` 提取适配脚本，保留该版插件、nav_scan.py、planner.yaml 和 controllers.yaml。上游源码用 `git -C <SCAN仓库> archive -o scan.tar d0b921c9b05a6d291d144d60882b2e0e88d2c0e0 src/planner LICENSE NOTICE` 导出。
+
+在 Orin 上加载 `source ~/as2_platform/navigation-current/lyrical-env.sh`，执行 `nice -n 15 bash simulation/build/build-scan-lyrical.sh <scan.tar> <配套的scan_transport.py> <新工作区>`。此构建只支持雷达，依赖系统 PCL 1.10 和机载 Lyrical 前缀。把 `artifacts/` 下两个节点与三份消息库全部加入发布清单，用 `--lifecycle` 更新启动和检查脚本。切换版本前自动检查动态库和未解析符号。
+
+在 Lyrical 环境中安装与 Nav2 同版本的 `nav2_regulated_pure_pursuit_controller`，用 `build-scan-controller.sh` 指定输出目录构建 libas2_scan.so。如果机载前缀中没有该库，可将同版本同架构的 RPP 包解压目录作为构建脚本第二个参数，并将输出的 `libnav2_regulated_pure_pursuit_controller.so` 一起加入发布清单。插件从同目录加载依赖，发布时校验加载结果。将 `closed_loop_controller`、`libas2_scan.so` 和 `nav_scan.py` 配套更新。代价地图仍需单独打包 libas2_layer.so。SCAN 使用自身的双圆柱模型避障，适配器校验路线、数据时效和数值，执行速度限制及原地转向碰撞预测，不再按 AS2 关节碰撞体逐腿否决速度。低矮物可能进入腿部扫掠范围。用无底盘桥的隔离域验证 FollowPath 换路、断流和取消。真机重启后核对定位再试走。
 
 仅在已确认静止且复用同一地图时，可向用户运行目录写入一次性 `<发布目录名>-<地图ID>.sensor-seed`，JSON 中 created 为机载单调时钟秒数，sensorPose 为地图坐标下的水平雷达位姿 [x, y, yaw]。启动读取后删除，60 秒内有效，仅供首次 GICP 求解使用。手动全局重定位会丢弃初值。
 

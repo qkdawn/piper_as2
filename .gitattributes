@@ -9,3 +9,4 @@ onboard/mapping/fastlio/fastlio.yaml text eol=lf
 shared/scan_projection.py text eol=lf
 simulation/bench/run-offline.sh text eol=lf
 simulation/build/build-memory.sh text eol=lf
+simulation/build/build-scan-lyrical.sh text eol=lf

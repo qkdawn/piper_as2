@@ -11,31 +11,28 @@ import yaml
 from nav_scan import profile
 
 
-def environment():
-    # Never inherit the Lyrical ABI or the public robot DDS domain.
+def environment(root):
+    # Use the bridge's private Lyrical domain without inheriting preload hooks.
     domain = int(os.environ['ROS_DOMAIN_ID'])
     if domain <= 0:
         raise ValueError('Private ROS domain required')
-    return dict(PATH='/usr/bin:/bin', HOME=os.environ['HOME'], ROS_DOMAIN_ID=str(domain),
+    prefix = Path(os.environ['AS2_NAV_PREFIX'])
+    return dict(PATH=f'{prefix}/bin:/usr/bin:/bin', HOME=os.environ['HOME'], ROS_DOMAIN_ID=str(domain),
+                AMENT_PREFIX_PATH=str(prefix), LD_LIBRARY_PATH=f'{root}:{prefix}/lib',
                 RMW_IMPLEMENTATION='rmw_cyclonedds_cpp', OPENBLAS_NUM_THREADS='1',
-                CYCLONEDDS_URI='<CycloneDDS><Domain><General><NetworkInterfaceAddress>lo</NetworkInterfaceAddress>'
-                '<AllowMulticast>false</AllowMulticast></General><Discovery><ParticipantIndex>auto</ParticipantIndex>'
-                '<MaxAutoParticipantIndex>64</MaxAutoParticipantIndex><Peers><Peer Address="127.0.0.1"/>'
-                '</Peers></Discovery></Domain></CycloneDDS>')
+                CYCLONEDDS_URI=os.environ['CYCLONEDDS_URI'])
 
 
 def commands(root, config):
-    """Generate identical Foxy invocations for standalone or supervised SCAN."""
+    """Use the same Lyrical binaries for standalone and supervised SCAN."""
     cfg = profile(root)
     yaml.safe_dump(cfg, config)
     config.flush()
     for topic in cfg:
         name = topic.split('/')[-1]
-        args = ['/bin/bash', '-ec', 'source /opt/ros/foxy/setup.bash; '
-                'export LD_LIBRARY_PATH="$PWD:$LD_LIBRARY_PATH"; exec "$@"', 'scan',
-                str(root/name), '--ros-args', '--params-file', config.name,
+        args = [str(root/name), '--ros-args', '--params-file', config.name,
                 '-r', '__ns:=/as2_scan']
-        yield name, args, environment()
+        yield name, args, environment(root)
 
 
 class Scan:

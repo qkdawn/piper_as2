@@ -95,14 +95,17 @@ def sources(inputs=None, self_filter=None, lifecycle=False):
         # Frozen manifests must not replace only one side of a protocol.
         coupled = {'navigation.py', 'nav_runtime.py', 'nav_stack.py', 'nav_launch.py',
                    'nav_localization.py', 'nav_perception.py', 'nav_drive.py',
-                   'nav_boundary.py', 'nav_diagnostics.py', 'as2-navigation.service'}
+                   'nav_boundary.py', 'nav_diagnostics.py', 'as2-navigation.service', 'verify-navigation.sh'}
         for source in DEFAULT_SOURCES:
             if Path(source).name in coupled:
                 files[Path(source).name] = ONBOARD/source
         if 'libas2_scan.so' in files:
             # Keep the binary's matching parameter adapter from the supplied manifest.
             files['nav_scan_transport.py'] = ONBOARD/'perception/lidar/nav_scan_transport.py'
-            required = {'scan_planner_node', 'closed_loop_controller', 'planner.yaml', 'controllers.yaml'}
+            required = {'scan_planner_node', 'closed_loop_controller', 'planner.yaml', 'controllers.yaml',
+                        'nav_scan.py', 'libscan_planner_msgs__rosidl_generator_c.so',
+                        'libscan_planner_msgs__rosidl_typesupport_cpp.so',
+                        'libscan_planner_msgs__rosidl_typesupport_introspection_cpp.so'}
             if not required.issubset(files):
                 raise ValueError('Missing SCAN artifacts: '+str(sorted(required-files.keys())))
     missing=[str(path) for path in files.values() if not path.is_file()]

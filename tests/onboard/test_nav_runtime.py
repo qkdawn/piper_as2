@@ -371,6 +371,7 @@ class StackTests(unittest.TestCase):
             (root/'planner.yaml').write_text('scan_planner_node: {ros__parameters: {}}')
             (root/'controllers.yaml').write_text('closed_loop_controller: {ros__parameters: {finish_dist: 0.15}}')
             env = dict(AS2_HOME=folder, HOME=folder, ROS_DOMAIN_ID='7', AS2_NAV_PREFIX=folder, AS2_NAV_ODOMETRY='robot_pose',
+                       CYCLONEDDS_URI='private-loopback', LD_PRELOAD='unrelated.so',
                        AS2_NAV_RECOVERY='1', AS2_NAV_BASE_FROM_BODY='[0,0,0,0,0,0,1]')
             children = []
             def spawn(*args, **kwargs):
@@ -398,6 +399,9 @@ class StackTests(unittest.TestCase):
                         args, environment, options = stack.commands[name]
                         self.assertEqual(options['cwd'], root)
                         self.assertEqual(environment['ROS_DOMAIN_ID'], '7')
+                        self.assertEqual(args[0], str(root/name))
+                        self.assertEqual(environment['LD_LIBRARY_PATH'], f'{root}:{root}/lib')
+                        self.assertEqual(environment['CYCLONEDDS_URI'], 'private-loopback')
                         self.assertNotIn('LD_PRELOAD', environment)
                         self.assertEqual(args[-1], '__ns:=/as2_scan')
                     self.assertEqual(stack.commands['nav_perception'][1]['AS2_SCAN_SUPERVISED'], '1')
