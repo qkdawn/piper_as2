@@ -85,7 +85,7 @@ unshare -Urn bash -ec 'ip link set lo up; bash simulation/experiments/scan/run-r
 
 指定朝向的站点使用 Nav2 转到 odom 的终点姿态。SCAN 在轨迹执行完且位置进入停车范围后，将跟踪消息的路线标识标为 `scan_route_<编号>/finished`。普通零速和急停不带该标记。当前到站判定器确认位置达标、朝向未达标时，适配器复用 Nav2 的原地转向和足迹碰撞检查，角速度及角加速度分别取自 SCAN 和速度平滑器。起点已在站内时可直接转向。自由朝向站点只检查位置。巡检仍等待 Nav2 成功回执后再发下一站。
 
-用 `bash simulation/build/build-scan-foxy.sh <上游仓库> <新工作区> nav` 构建带通信适配的固定版本。发布清单需包含 scan_planner_node、closed_loop_controller、planner.yaml、controllers.yaml、scan_planner_msgs 的 C++ 与 introspection C++ 类型支持库，以及 nav_scan.py。在 Lyrical 环境中安装与 Nav2 同版本的 `nav2_regulated_pure_pursuit_controller`，用 `build-scan-controller.sh` 指定输出目录构建 libas2_scan.so。机载运行环境也需要该库，发布校验会加载插件。将 `closed_loop_controller`、`libas2_scan.so` 和 `nav_scan.py` 配套更新。代价地图仍需单独打包 libas2_layer.so。SCAN 使用自身的双圆柱模型避障，跟踪输出只校验路线、数据时效、数值和速度限制，不再按 AS2 关节碰撞体逐腿否决速度。低矮物可能进入腿部扫掠范围。用无底盘桥的隔离域验证 FollowPath 换路、断流和取消。真机重启后核对定位再试走。
+用 `bash simulation/build/build-scan-foxy.sh <上游仓库> <新工作区> nav` 构建带通信适配的固定版本。发布清单需包含 scan_planner_node、closed_loop_controller、planner.yaml、controllers.yaml、scan_planner_msgs 的 C++ 与 introspection C++ 类型支持库，以及 nav_scan.py。在 Lyrical 环境中安装与 Nav2 同版本的 `nav2_regulated_pure_pursuit_controller`，用 `build-scan-controller.sh` 指定输出目录构建 libas2_scan.so。如果机载前缀中没有该库，可将同版本同架构的 RPP 包解压目录作为构建脚本第二个参数，并将输出的 `libnav2_regulated_pure_pursuit_controller.so` 一起加入发布清单。插件从同目录加载依赖，发布时校验加载结果。将 `closed_loop_controller`、`libas2_scan.so` 和 `nav_scan.py` 配套更新。代价地图仍需单独打包 libas2_layer.so。SCAN 使用自身的双圆柱模型避障，跟踪输出只校验路线、数据时效、数值和速度限制，不再按 AS2 关节碰撞体逐腿否决速度。低矮物可能进入腿部扫掠范围。用无底盘桥的隔离域验证 FollowPath 换路、断流和取消。真机重启后核对定位再试走。
 
 仅在已确认静止且复用同一地图时，可向用户运行目录写入一次性 `<发布目录名>-<地图ID>.sensor-seed`，JSON 中 created 为机载单调时钟秒数，sensorPose 为地图坐标下的水平雷达位姿 [x, y, yaw]。启动读取后删除，60 秒内有效，仅供首次 GICP 求解使用。手动全局重定位会丢弃初值。
 

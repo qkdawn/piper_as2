@@ -359,6 +359,9 @@ def configure_layer(config):
             folder.mkdir()
             (folder/'as2_terrain').write_text('scan.xml')
             (root/'lib'/scan.name).symlink_to(scan.resolve())
+            rotation = scan.with_name('libnav2_regulated_pure_pursuit_controller.so')
+            if rotation.is_file():
+                (root/'lib'/rotation.name).symlink_to(rotation.resolve())
             (root/'scan.xml').write_text('<library path="as2_scan"><class type="as2::ScanController" '
                                          'base_class_type="nav2_core::Controller"/></library>')
         os.environ['AMENT_PREFIX_PATH'] = tmp.name + os.pathsep + os.environ['AMENT_PREFIX_PATH']
