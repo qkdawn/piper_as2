@@ -38,6 +38,20 @@ source ../../config/navigation.env
 
 AS2 将点云和射线原点都换算到 `odom`，保持 `cloud_is_world=true` 和 `need_extrinsic=false`。构建机载规划器时使用 `build-scan-foxy.sh` 的 `nav` 模式，重新打包 `scan_planner_node`。适配器按采样时间戳精确配对 `/as2_scan/cloud` 与 `/as2_scan/sensor_pose`，每个占用更新周期处理最新完整配对。射线更新完成后才发布一次 `/as2_scan/fused`，保留采样时间。占用和膨胀显示从同一份快照异步生成。排查时对照输入与融合时间戳、`controller_server.log` 和运行目录的 `nav2.yaml`，不要用界面刷新率推断融合频率。
 
+#### SCAN 射线清除隔离实验
+
+在 AS2-ROS2 的 Lyrical 环境用独立的 `AS2_SCAN_TRANSPORT=1` 构建目录。将 `AS2_SCAN_ROOT` 指向该目录，`NAV_RELEASE` 指向含真机参数的本地发布目录，PCL 装在非系统目录时指定 `PCL_ROOT`。从仓库根目录执行：
+
+```bash
+params=$(mktemp)
+PYTHONPATH=onboard/perception/lidar "$HOME/.local/share/as2-ros/lyrical/current/ros/bin/python" -B -c \
+  'from pathlib import Path; import sys,yaml,nav_scan; print(yaml.safe_dump(nav_scan.profile(Path(sys.argv[1]))))' \
+  "$NAV_RELEASE" > "$params"
+unshare -Urn bash -ec 'ip link set lo up; bash simulation/experiments/scan/run-rays.sh "$@"' rays "$AS2_SCAN_ROOT" "$params"
+```
+
+脚本只在临时目录编译独立的 GridMap 回放程序，不生成导航插件。两组用原版融合相同的 12 帧，再输入 20 帧。对照组在射线遇到本帧已遍历的体素时结束，实验组继续至原点，保留上游逐射线计票。读取障碍中央 8×10 个体素及固定机身位姿的双圆柱碰撞结果。计时只含一次占用更新，不含 DDS 等待、显示或控制。用遮挡修正后的墙面及稀疏细柱检验误清，不能只看移走障碍后的清空速度。实验未接入默认构建。
+
 加载地图时，`nav_scan.configure_nav2` 读取发布包的 `controllers.yaml`，将跟踪器速度同步到 FollowPath 和速度平滑器，并将两个目标检查器的平面容差同步到 `finish_dist`。当前上游值为前进 0.75 m/s、横移 0.35 m/s、到达距离 0.15 m。检查运行目录生成的 `nav2.yaml`，冻结的通用配置仍保留非 SCAN 控制器的默认值。显式任务限速、倒车上限、加减速约束、断流和取消停车仍有效。
 
 「双圆柱」显示当前里程计姿态下的原版 self_inflation 轮廓。选择「侧视」和「膨胀」可以对照高度。球心标出前后实际查询位置，绿色未命中，红色命中，橙色越界。结果由 `/as2_scan/cylinders` 在机载内部膨胀缓存中分别查询，保留地图和位姿两个时间戳中较早的一个。膨胀已包含圆柱半径，不能再把外壳与膨胀层的交叠算作碰撞。姿态查询只说明当前位置，轨迹采样还会按路径切向重新检查。模型不表示逐腿接触。
