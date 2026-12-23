@@ -4,19 +4,13 @@ import {mapCloud,previewFrame} from '../../perception/cloud/pcd'
 
 // Live scans are in the factory odometry frame. Keep them separate from the registered
 // recording preview and the final PCD, even when reconnecting to the same job.
-export function useCaptureCloud(device,task,enabled,starting,staticMap){
+export function useCaptureCloud(device,task,enabled,staticMap){
   const visibility=useDocumentVisibility()
   const live=shallowRef(null),saved=shallowRef(null)
   const message=ref(''),resultMessage=ref(''),retry=ref(0)
-  const wantsResult=ref(true)
   const resultId=computed(()=>task.value.phase==='synced'&&task.value.id||'')
-  const available=computed(()=>enabled.value&&device.connected)
-  const preview=computed(()=>available.value&&!starting.value&&
-    ['idle','recorded','failed','offline','synced'].includes(task.value.phase)&&!(resultId.value&&wantsResult.value))
-  watch(()=>task.value.phase,phase=>{
-    if(phase==='starting'||phase==='recording')wantsResult.value=false
-    if(phase==='synced')wantsResult.value=true
-  },{flush:'sync'})
+  const preview=computed(()=>enabled.value&&device.connected&&
+    ['idle','recorded','failed','offline'].includes(task.value.phase))
 
   watch([preview,()=>device.panel.identity,visibility,retry],([on,,visible],_,cleanup)=>{
     live.value=null
@@ -53,19 +47,19 @@ export function useCaptureCloud(device,task,enabled,starting,staticMap){
     })
   },{immediate:true,flush:'sync'})
 
-  watch([()=>!preview.value&&!starting.value&&resultId.value,staticMap],async([id,map],_,cleanup)=>{
-    saved.value=null
+  watch([resultId,()=>staticMap.value?.id],async([id,mapId],[previousId],cleanup)=>{
+    if(id!==previousId)saved.value=null
     resultMessage.value=''
     if(!id)return
     const request=new AbortController()
     cleanup(()=>request.abort())
     resultMessage.value='读取建图结果…'
     try{
-      const xyz=await mapCloud(map?.id||id,map?.staticPoints,request.signal)
-      if(!request.signal.aborted)saved.value={xyz,cameraInit:!map}
+      const xyz=await mapCloud(mapId||id,staticMap.value?.staticPoints,request.signal)
+      if(!request.signal.aborted)saved.value={xyz,cameraInit:!mapId}
     }catch(e){
       if(!request.signal.aborted)resultMessage.value=e.message
     }
   },{immediate:true})
-  return {available,preview,live,saved,message,resultMessage,wantsResult}
+  return {preview,live,saved,message,resultMessage}
 }

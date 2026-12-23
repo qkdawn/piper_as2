@@ -104,7 +104,7 @@ async function send(action){
     if(action==='start'&&data.phase==='starting'){
       const {captureOptions,liveMapping,cleanupOptions,limit}=ui.task
       ui.task={...data,captureOptions,liveMapping,cleanupOptions,limit}
-    }else if(action==='stop'&&data.phase==='closing')ui.task={...ui.task,...data}
+    }else if((action==='stop'&&data.phase==='closing')||(action==='sync'&&data.phase==='ready'))ui.task={...ui.task,...data}
     else if(sameJob&&['closing','recorded','processing','ready','syncing','synced','retry'].includes(data.phase)){
       const {preview,track,seconds,limit,duration,frames,imu}=ui.task
       ui.task={preview,track:data.preview?data.track:track,seconds,limit,duration,frames,imu,...data}
@@ -126,9 +126,9 @@ onBeforeUnmount(()=>{revision++})
 const {task}=toRefs(ui)
 const result=shallowRef(null),cloud=shallowRef(null)
 const staticMap=computed(()=>result.value?.staticPoints&&result.value.pcd===task.value.id?result.value:null)
-const {available,preview,live,saved,message,resultMessage,wantsResult}=useCaptureCloud(
-  device,task,computed(()=>real.value&&!standalone),computed(()=>ui.pending==='start'),staticMap)
-const display=computed(()=>preview.value?live.value:synced.value?saved.value:frame.value)
+const {preview,live,saved,message,resultMessage}=useCaptureCloud(
+  device,task,computed(()=>real.value&&!standalone),staticMap)
+const display=computed(()=>preview.value?live.value:saved.value??frame.value)
 const cloudStatus=computed(()=>{
   const {phase,preview:encoded}=task.value
   if(preview.value)return live.value?message.value+' · '+(live.value.xyz.length/3).toLocaleString()+' 点':message.value
@@ -276,7 +276,7 @@ watch(()=>ui.task.preview?(ui.task.job??''):null,(job,_,cleanup)=>{
 <template>
 <section v-if="real" id="taskDesk">
   <CaptureStage v-slot="{visible,toolbar}">
-    <CumulativeCloud :key="preview?'live':saved?task.id:task.job" capture :paused="!visible" :toolbar="toolbar"
+    <CumulativeCloud :key="preview?'live':saved?.cameraInit===false?task.id:task.job" capture :paused="!visible" :toolbar="toolbar"
       :frame="display" :track="display?.track" :status="cloudStatus"/>
     <div v-if="!preview&&!saved&&cellSize" class="cloudHeights">低处<i :style="{background:'linear-gradient(to right,'+voxelColors.join(',')+')'}"></i>高处</div>
     <div v-if="!display" class="cloudIdle" aria-hidden="true"><SvgIcon name="scan" :size="32"/></div>
@@ -289,10 +289,6 @@ watch(()=>ui.task.preview?(ui.task.job??''):null,(job,_,cleanup)=>{
         <strong id="taskPhase" role="status" :class="{waiting:synced&&!display}">
           {{ synced?cloudStatus:phaseLabel }}
         </strong>
-      </div>
-      <div v-if="synced&&available" class="ws-switch cloudMode" role="group" aria-label="点云来源">
-        <button :aria-pressed="!wantsResult" @click="wantsResult=false">实时预览</button>
-        <button :aria-pressed="wantsResult" @click="wantsResult=true">建图结果</button>
       </div>
       <p v-if="note" id="taskNote" :class="{warning:ui.error||task.error||task.warning}" role="status" v-text="note"></p>
         <p v-if="task.cameraClock" class="captureNote" title="相机时间加上该偏移量，得到雷达 IMU 时间">
@@ -361,8 +357,6 @@ watch(()=>ui.task.preview?(ui.task.job??''):null,(job,_,cleanup)=>{
 </template>
 
 <style scoped>
-.cloudMode{display:flex;width:100%;margin:12px 0 0}
-.cloudMode button{flex:1}
 .captureTask .ws-heading{gap:10px;align-items:baseline}
 .captureTask .ws-heading h2{flex:none}
 .captureTask #taskPhase{text-align:right;overflow-wrap:anywhere;font-variant-numeric:tabular-nums;font-size:13px;color:var(--muted)}
