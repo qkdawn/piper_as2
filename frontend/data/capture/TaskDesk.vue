@@ -60,6 +60,18 @@ const rate=key=>{
   return s>0&&n!=null?(n/s).toFixed(1)+' Hz':'—'
 }
 let revision=0
+// Orin keeps reporting the last completed job. Only show results for jobs
+// observed in progress here. A start acknowledgement can still carry the old job.
+let currentJob
+function captureStatus(data){
+  const {phase,job,captureOptions,liveMapping,cleanupOptions,limit}=data
+  if(phase==='starting'||phase==='idle')currentJob=undefined
+  if(job&&['recording','closing','processing','ready','syncing','retry'].includes(phase))currentJob=job
+  if(phase==='synced'&&(!job||job!==currentJob)){
+    return {phase:'idle',captureOptions,liveMapping,cleanupOptions,limit}
+  }
+  return data
+}
 async function send(action){
   if(!real.value||busy.value||action==='status'&&ui.pending||action==='start'&&!canStart.value)return
   const token=++revision
@@ -75,8 +87,9 @@ async function send(action){
       command.build=liveMapping.value
       if(command.build&&ui.task.cleanupOptions)command.cleanPreview=cleanPreview.value
     }
-    const data=await sensorRequest('./slam',command,5000)
+    const response=await sensorRequest('./slam',command,5000)
     if(token!==revision)return
+    const data=captureStatus(response)
     if(ui.task.phase!==data.phase)ui.error=''
     device.panel.collecting=collecting(data.phase)
     if(data.phase==='recording'){
