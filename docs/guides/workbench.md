@@ -112,6 +112,8 @@ Windows 上运行 `python scripts/deployment/orin_sudo.py` 可设置或更新 Or
 
 ## 有线连接与地图查看
 
+在「设备连接 → 有线连接」中，点击「检测地址」可检查 AS2 的 WebRTC 服务（`192.168.123.161:9991`）。电脑到该地址的路由应使用有线网卡的 `192.168.123.x/24` 地址。点击「连接 AS2」时，密钥留空会使用本机已配置的设备密钥。连接其他机器时请填写对应的 AES 密钥。机载电脑的 SSH 地址 `192.168.123.18` 不用于 WebRTC。
+
 - 有线连接会复用以太网上已有的 `192.168.123.0/24` 地址。运行 `.\scripts\communication\as2-ssh.ps1 -ResolveOnly` 可查看识别结果，默认不改网卡。仅在确认网线直连且需要临时配置时，使用 `.\scripts\communication\as2-ssh.ps1 -ConfigureOnly` 添加 `192.168.123.99/24`。
 - [地图查看](http://127.0.0.1:8765/sensors/?replay=latest#map)支持二维栅格和三维点云。保存后可在[数据中心](http://127.0.0.1:8765/sensors/?replay=latest#library)按分类筛选、搜索、排序和切换缩略图或列表。回放支持逐帧检查和异常定位。
 - [独立物理实验](http://127.0.0.1:8765/simulation?mode=mujoco)支持单步、暂停和重置。模型来源为 [Unitree ROS](https://github.com/unitreerobotics/unitree_ros/tree/42af0795621533717003885bdcbe1c88266a1ce4/robots/as2_description)，保留[模型许可证](../../workstation/assets/as2/LICENSE)。

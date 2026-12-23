@@ -10,7 +10,7 @@ const {form, panel} = device
 const modal = ref()
 const connected = computed(() => device.connected)
 const busy = computed(() => !!panel.pending)
-const modes = {'STA-L':'局域网', AP:'设备热点', 'STA-T':'远程连接'}
+const modes = {'STA-L':'局域网', WIRED:'有线连接', AP:'设备热点', 'STA-T':'远程连接'}
 const remote = computed(() => form.mode === 'STA-T')
 function switchLink(mode) {
   if (busy.value || mode === form.mode) return
@@ -77,15 +77,16 @@ async function operate(action) {
           </template>
         </template>
         <template v-else>
-          <label v-if="form.mode === 'AP'">热点 IP<input id="ap-target" v-model="form.ap" :disabled="busy" required maxlength="15"></label>
+          <label v-if="form.mode === 'WIRED'">AS2 有线 IP<input readonly :value="device.target"></label>
+          <label v-else-if="form.mode === 'AP'">热点 IP<input id="ap-target" v-model="form.ap" :disabled="busy" required maxlength="15"></label>
           <label v-else>IP / 序列号<input id="target" v-model="form.target" @input="panel.feedback = ''" :disabled="busy" maxlength="64" spellcheck="false" placeholder="留空使用本机配置"></label>
-          <label :key="form.mode">AES 密钥<input id="key" v-model="form.key" @input="$event.target.setCustomValidity('')" @invalid="$event.target.setCustomValidity('请输入 32 位十六进制密钥')" type="password" pattern="[a-fA-F0-9]{32}" autocomplete="off" :disabled="busy" :placeholder="form.mode === 'AP' ? '请先连接 AS2 热点' : ''"></label>
-          <details id="device-network" :hidden="connected"><summary>网卡设置</summary>
+          <label :key="form.mode">AES 密钥<input id="key" v-model="form.key" @input="$event.target.setCustomValidity('')" @invalid="$event.target.setCustomValidity('请输入 32 位十六进制密钥')" type="password" pattern="[a-fA-F0-9]{32}" autocomplete="off" :disabled="busy" :placeholder="form.mode === 'AP' ? '请先连接 AS2 热点' : form.mode === 'WIRED' ? '留空使用本机配置的密钥' : ''"></label>
+          <details v-if="form.mode !== 'WIRED'" id="device-network" :hidden="connected"><summary>网卡设置</summary>
             <label>本机 IPv4<input id="device-source" v-model="form.source" :disabled="busy"></label>
           </details>
         </template>
         <div class="device-actions">
-          <button class="ws-action" v-if="!remote" id="check" @click="operate('check')" type="button" :hidden="connected" :disabled="busy||!(form.mode==='AP'?form.ap:form.target).trim()">{{ panel.pending === 'check' ? '检测中…' : '检测地址' }}</button>
+          <button class="ws-action" v-if="!remote" id="check" @click="operate('check')" type="button" :hidden="connected" :disabled="busy||!device.target">{{ panel.pending === 'check' ? '检测中…' : '检测地址' }}</button>
           <button class="ws-action" v-else-if="panel.pending" type="button" @click="device.cancelRemote">取消</button>
           <button class="ws-action primary" id="connect" :hidden="connected" :disabled="panel.devices ? !form.serial : busy">
             {{ panel.pending === 'connect' ? '连接中…' : panel.pending === 'login' ? '登录中…' : remote && !panel.devices ? (panel.cloud?.configured&&!panel.temporary?'连接设备':'登录并获取设备') : '连接 AS2' }}
@@ -127,7 +128,7 @@ async function operate(action) {
 #device-dialog details label{margin-top:8px}
 #device-dialog .device-actions{display:flex;gap:8px}
 #device-dialog :is(.connected-device,.device-actions) button{flex:1;padding:0 8px;min-height:36px;font:inherit}
-#device-dialog #link-modes button{flex:1;min-width:0;line-height:1.4}
+#device-dialog #link-modes button{flex:1;min-width:0;padding:0 4px;line-height:1.4}
 #device-dialog button#disconnect{color:var(--danger)}
 #device-dialog .ws-action[hidden]{display:none}
 #device-dialog button:disabled{opacity:.55;cursor:default}

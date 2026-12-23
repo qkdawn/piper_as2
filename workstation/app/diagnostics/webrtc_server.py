@@ -19,7 +19,7 @@ from perception.camera.as2_camera import Camera, CameraUnavailable
 from control.sport.as2_motion import service_summary
 from app.dashboard.as2_page import PAGE_HEADERS, workspace
 from unitree_webrtc_sdk.as2.sport.sport_client import SportClient
-from communication.webrtc.lan import SERIAL, InputError, robot_address
+from communication.webrtc.lan import SERIAL, InputError, robot_address, wired_source
 from communication.webrtc.browser_rtc import handle
 from communication.http.local_http import CONNECTION_HEADERS, LocalServer, json_body
 from pydantic import TypeAdapter
@@ -41,7 +41,7 @@ def check_signaling(ip):
             if response.status_code != 200 or not isinstance(data, dict) or not data.get("data1"):
                 raise ValueError
     except (httpx.HTTPError, ValueError):
-        raise InputError("未收到宇树 WebRTC 握手响应。请核对路由器中的设备 IP、网段和网络隔离设置。") from None
+        raise InputError("未收到宇树 WebRTC 握手响应。请核对设备 IP、网段和网络隔离设置。") from None
 
 
 class Session:
@@ -110,7 +110,11 @@ def connection_operation(operation):
 
 @connection_operation
 def check(session, data):
-    ip = robot_address(data.get("target", "").strip(), data.get("source", "").strip())
+    ip = data.get("target", "").strip()
+    if data.get("mode") == "WIRED":
+        wired_source(ip)
+    else:
+        ip = robot_address(ip, data.get("source", "").strip())
     check_signaling(ip)
     return JSONResponse({"ip": ip})
 

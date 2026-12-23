@@ -14,6 +14,19 @@ with webrtc_imports():
 
 
 class LocalConnectionTests(LoopbackCase):
+    def test_wired_uses_local_signaling_and_limits_configured_key_to_wired_target(self):
+        sdp = "v=0\r\nm=application 9"
+        request = dict(mode="WIRED", target="192.168.123.161", sdp=sdp)
+        with (patch.object(lan, "local_address", return_value="192.168.123.99"),
+              patch.object(browser_rtc, "local_device", return_value=("192.168.1.50", "a"*32)),
+              patch.object(browser_rtc, "send_sdp_to_local_peer", return_value=json.dumps({"sdp": sdp})) as send):
+            self.assertEqual(browser_rtc.answer(request)["mode"], "WIRED")
+            self.assertEqual(json.loads(send.call_args.args[1])["id"], "STA_localNetwork")
+            self.assertEqual(send.call_args.kwargs["aes_128_key"], "a"*32)
+            with self.assertRaises(lan.InputError):
+                browser_rtc.answer(dict(request, target="192.168.123.18"))
+            send.assert_called_once()
+
     @patch.object(browser_rtc, "send_sdp_to_local_peer")
     def test_ap_handshake_selects_direct_offer(self, send):
         sdp = "v=0\r\nm=application 9"

@@ -15,6 +15,10 @@ export const useDevice = defineStore('device', () => {
   const panel = shallowReactive({pending:'', feedback:'', devices:null, cloud:null, temporary:false, identity:'', collecting:false})
   const form = reactive({mode:'STA-L', target:config.ip || '', ap:'192.168.12.1', source:config.source || '',
     key:'', region:'cn', email:'', password:'', serial:''})
+  const target = computed(() => {
+    if (form.mode === 'WIRED') return '192.168.123.161'
+    return (form.mode === 'AP' ? form.ap : form.target).trim()
+  })
   // Advertise only the validated session, never credentials or control leases.
   const tabs = typeof BroadcastChannel==='function' && config.entry==='dashboard'
     ? new BroadcastChannel('as2.workbench') : null
@@ -30,8 +34,7 @@ export const useDevice = defineStore('device', () => {
     tabs.onmessage=({data})=>{
       if(data==='discover')return announce()
       if(detached || rtc.connected || panel.pending || !data?.group || data.mode!==form.mode)return
-      const target=form.mode==='AP'?form.ap:form.target
-      if(data.ip!==target.trim() || form.key)return
+      if(data.ip!==target.value || form.key)return
       operate('connect',data.group)
     }
     tabs.postMessage('discover')
@@ -67,8 +70,11 @@ export const useDevice = defineStore('device', () => {
         panel.collecting = collecting(phase)
         if (panel.collecting) throw Error('机载任务仍在运行，请先在采集建图页结束任务。')
       }
-      const target = (form.mode === 'AP' ? form.ap : form.target).trim()
-      const body = {target, source:form.source.trim(), join}
+      const body = {target:target.value, source:form.source.trim(), join}
+      if (form.mode === 'WIRED') {
+        body.mode = form.mode
+        body.source = ''
+      }
       let data
       if (action === 'connect' && form.mode === 'STA-T') {
         panel.pending = 'login'
@@ -88,7 +94,7 @@ export const useDevice = defineStore('device', () => {
           chooseDevice = select
         })
       } else if (action === 'connect') {
-        if (!target && form.mode === 'STA-L') delete body.target
+        if (!body.target && form.mode === 'STA-L') delete body.target
         body.key = form.key
         if (form.mode === 'AP') body.mode = 'AP'
         form.key = ''
@@ -108,7 +114,7 @@ export const useDevice = defineStore('device', () => {
         detached=false
         if(!join)announce()
         if (data.link_mode) form.mode = data.link_mode
-        panel.identity = data.serial || data.ip || (form.mode === 'STA-T' ? form.serial : target)
+        panel.identity = data.serial || data.ip || (form.mode === 'STA-T' ? form.serial : target.value)
       }
       return true
     } catch (error) {
@@ -120,5 +126,5 @@ export const useDevice = defineStore('device', () => {
       panel.pending = ''
     }
   }
-  return {form, panel, storage, readCloud, operate, selectDevice, cancelRemote, connected:computed(() => rtc.connected)}
+  return {form, target, panel, storage, readCloud, operate, selectDevice, cancelRemote, connected:computed(() => rtc.connected)}
 })

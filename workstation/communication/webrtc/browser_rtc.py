@@ -9,7 +9,7 @@ from time import monotonic, time
 
 from runtime.config.as2_target import key_id
 from runtime.config.as2_config import key_for_ip, local_device
-from communication.webrtc.lan import InputError, local_address, prefer_address, robot_address
+from communication.webrtc.lan import InputError, local_address, prefer_address, robot_address, wired_source
 from communication.webrtc.browser_driver import BrowserConnection
 from communication.http.local_http import loopback
 from pydantic import BaseModel, Field, FiniteFloat, TypeAdapter, ValidationError
@@ -22,7 +22,7 @@ from unitree_webrtc_connect.unitree_auth import (
 
 
 class Offer(BaseModel, strict=True, extra="forbid"):
-    mode: Literal["STA-L", "AP"] = "STA-L"
+    mode: Literal["STA-L", "AP", "WIRED"] = "STA-L"
     sdp: str
     target: str = Field(default_factory=lambda: local_device()[0])
     source: str = ""
@@ -43,8 +43,13 @@ def answer(data, shared=None):
     if not sdp.startswith("v=0") or "m=application " not in sdp:
         raise InputError("缺少 WebRTC 数据通道")
     source = request.source.strip()
-    ip = robot_address(request.target.strip(), source)
-    key = request.key.strip() or key_for_ip(ip)
+    ip = request.target.strip()
+    if request.mode == "WIRED":
+        source = wired_source(ip)
+        key = request.key.strip() or local_device()[1]
+    else:
+        ip = robot_address(ip, source)
+        key = request.key.strip() or key_for_ip(ip)
     if not re.fullmatch("[a-fA-F0-9]{32}", key):
         raise InputError("请输入 32 位十六进制密钥，或核对 .env 中的设备 IP 和密钥。")
     if shared and (shared.ip != ip or shared.ssh_key_id != key_id(key)):
@@ -54,6 +59,8 @@ def answer(data, shared=None):
     try:
         reply = json.loads(send_sdp_to_local_peer(ip, json.dumps(offer), aes_128_key=key))
     except LocalSignalingPortError:
+        if request.mode == "WIRED":
+            raise InputError(f"无法访问 {ip}，请检查网线和有线网卡地址") from None
         hint = "请先连接 AS2 热点，并核对热点 IP" if request.mode == "AP" else "请检查局域网和设备地址"
         raise InputError(f"无法访问 {ip}，{hint}") from None
     except AesKeyRejectedError:
@@ -230,7 +237,7 @@ async def serve(ws: WebSocket, server, session):
             from communication.webrtc.remote import negotiate
             offer = await negotiate(ws, data, check, expected_serial=shared.serial_number if shared else None)
         else:
-            if group and not data.get("key") and not key_for_ip(shared.ip):
+            if group and shared.link_mode != "WIRED" and not data.get("key") and not key_for_ip(shared.ip):
                 from runtime.config.as2_target import current
                 try:
                     data["key"] = current(shared).key

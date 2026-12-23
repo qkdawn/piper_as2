@@ -32,7 +32,7 @@ class BrowserConnection(RobotConnection):
         self.ssh_lock = asyncio.Lock()
         self.ssh_target = None
         from runtime.config.as2_config import manual_cbf_ip
-        self.manual_cbf = mode == "STA-L" and bool(ip) and manual_cbf_ip() == ip
+        self.manual_cbf = mode in ("STA-L", "WIRED") and bool(ip) and manual_cbf_ip() == ip
         self.source = self.remote = ""
         self._loop = runtime.background_loop()
         self._dc = BrowserChannel(self._send)
