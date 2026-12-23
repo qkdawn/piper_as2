@@ -2,12 +2,16 @@
 import {computed, onBeforeUnmount, onMounted, ref, shallowRef, watch} from 'vue'
 import {useEventListener} from '@vueuse/core'
 import {SvgIcon, sensorRequest} from '../app/workspace'
+import {useVideo} from '../communication/useVideo'
 import {useRtc} from '../communication/rtc'
 import {speakEnrollment} from '../communication/enrollmentVoice'
 
 const rtc = useRtc()
 const frame = shallowRef(null), socket = shallowRef(null)
-const preview = ref('')
+const opened = ref(false)
+const {video:camera, visible, state:videoState, status:videoStatus} = useVideo(opened)
+const canvas = document.createElement('canvas')
+const context = canvas.getContext('2d')
 const name = ref(''), pending = ref(''), error = ref(''), saved = ref('')
 const voice = ref(true), voiceError = ref('')
 const people = ref([]), listError = ref(''), removing = ref(null), deleting = ref(false)
@@ -15,7 +19,9 @@ const phase = computed(() => frame.value?.phase || 'preview')
 const count = computed(() => frame.value?.faces.length)
 const box = computed(() => count.value === 1 ? frame.value.faces[0].box : null)
 const status = computed(() => {
-  if (!frame.value) return socket.value ? '正在连接机载相机…' : '相机已关闭'
+  if (!opened.value) return '相机已关闭'
+  if (videoState.value !== 'online') return videoStatus.value
+  if (!frame.value) return error.value ? '视频已连接' : '正在分析画面…'
   if (!count.value) return '没有检测到人脸，请看向镜头'
   if (count.value > 1) return '请单独面对镜头'
   if (phase.value === 'capture') return '请正对镜头，自然转动头部'
@@ -25,10 +31,15 @@ const status = computed(() => {
 const score = n => Number.isFinite(n) ? n.toFixed(3) : '—'
 const date = new Intl.DateTimeFormat('zh-CN', {dateStyle:'medium', timeStyle:'short'})
 const steps = {preview:'准备', capture:'采集', verify:'验证'}
+const audition = ref('')
 async function speak(message) {
   if (!voice.value || !rtc.connected) return
   voiceError.value = ''
-  try { await speakEnrollment(message) }
+  audition.value = ''
+  try {
+    await speakEnrollment(message)
+    if (message === 'test') audition.value = '机身已确认语音入队'
+  }
   catch (err) { voiceError.value = err.message }
 }
 
@@ -50,8 +61,8 @@ watch([phase, count], ([stage, n], [last]) => {
 function stop() {
   socket.value?.close()
   socket.value = frame.value = null
-  if (preview.value) URL.revokeObjectURL(preview.value)
-  preview.value = ''
+  opened.value = false
+  canvas.width = 0
   pending.value = ''
 }
 
@@ -60,19 +71,60 @@ function cancel() {
   stop()
 }
 
+// Keep playback independent of inference. Only one JPEG may be in flight.
+watch([videoState, socket], ([state, ws], _, cleanup) => {
+  if (state !== 'online' || !ws) return
+  const video = camera.value
+  let callback, active = true
+  function next() {
+    if (active) callback = video.requestVideoFrameCallback(sample)
+  }
+  function sample() {
+    if (!active) return
+    if (ws.readyState !== WebSocket.OPEN || pending.value || ws.inflight) return next()
+    if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
+      canvas.width = video.videoWidth
+      canvas.height = video.videoHeight
+    }
+    context.drawImage(video, 0, 0)
+    canvas.toBlob(blob => {
+      if (active && blob && !pending.value && ws.readyState === WebSocket.OPEN) {
+        ws.inflight = true
+        ws.send(blob)
+      }
+      next()
+    }, 'image/jpeg', .93)
+  }
+  next()
+  cleanup(() => {
+    active = false
+    video.cancelVideoFrameCallback(callback)
+  })
+}, {flush:'post'})
+watch(() => rtc.tab, () => {
+  if (!opened.value) return
+  stop()
+  error.value = '设备连接已变化，本次未保存的样本已清空，请重新连接并打开相机。'
+})
+
 function open() {
+  opened.value = true
   error.value = saved.value = voiceError.value = ''
   const ws = new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}/api/faces/enroll`)
   socket.value = ws
+  ws.onopen = () => { if (socket.value === ws) ws.send(rtc.tab) }
   ws.onclose = () => {
     if (socket.value !== ws) return
-    error.value ||= '相机连接已断开，请检查机载 SSH 连接后重新打开。'
-    stop()
+    error.value ||= '本机分析连接已断开，请关闭相机后重新打开。'
+    socket.value = frame.value = null
+    pending.value = ''
   }
   ws.onmessage = event => {
     if (socket.value !== ws) return
     const data = JSON.parse(event.data)
-    if (data.error) {
+    if (data.fatal) {
+      error.value = data.fatal
+    } else if (data.error) {
       error.value = data.error
       pending.value = ''
     } else if (data.saved) {
@@ -81,11 +133,9 @@ function open() {
       stop()
       speak('saved')
       refresh()
-    } else if (data.image) {
-      const bytes = Uint8Array.from(atob(data.image), c => c.charCodeAt(0))
-      if (preview.value) URL.revokeObjectURL(preview.value)
-      preview.value = URL.createObjectURL(new Blob([bytes], {type:'image/jpeg'}))
-      frame.value = data
+    } else {
+      if (data.width) ws.inflight = false
+      frame.value = data.width ? data : {...frame.value, ...data, faces:frame.value.faces}
       const expected = pending.value === 'reset' ? 'preview' : pending.value
       if (data.phase === expected) {
         if (pending.value === 'reset') speak('retry')
@@ -128,25 +178,25 @@ useEventListener(window, 'pagehide', stop)
   <div class="enrollment">
     <section class="monitor" aria-label="前置相机">
       <div class="screen">
-        <template v-if="frame">
-          <img :src="preview" alt="AS2 前置相机实时画面">
+        <video ref="video" v-show="visible" autoplay muted playsinline aria-label="AS2 前置相机实时画面"/>
+        <template v-if="visible && frame?.width && videoState==='online'">
           <svg :viewBox="`0 0 ${frame.width} ${frame.height}`" aria-hidden="true">
             <rect v-for="({box}, i) in frame.faces" :key="i" :x="box[0]" :y="box[1]" :width="box[2]" :height="box[3]"
                   fill="none" :stroke="count===1?'#55ffcb':'#ffc661'" stroke-width="2" vector-effect="non-scaling-stroke" />
           </svg>
         </template>
-        <div v-else class="placeholder">
+        <div v-if="!visible" class="placeholder">
           <SvgIcon name="cam" :size="38"/>
-          <span v-if="socket">正在启动机载人脸检测…</span>
+          <span v-if="opened">{{ videoStatus }}</span>
           <template v-else>
-            <button class="ws-action primary" @click="open">打开前置相机</button>
-            <span>通过机载 SSH 连接，不保存视频</span>
+            <button class="ws-action primary" :disabled="!rtc.connected" @click="open">打开前置相机</button>
+            <span>{{ rtc.connected ? '使用当前 WebRTC 视频，不保存画面' : '请先在右上角连接 AS2' }}</span>
           </template>
         </div>
       </div>
       <div class="row caption">
         <span role="status">{{ status }}</span>
-        <button v-if="socket" class="ws-action" :disabled="pending==='save'" @click="cancel">
+        <button v-if="opened" class="ws-action" :disabled="pending==='save'" @click="cancel">
           {{ phase==='preview'?'关闭相机':'取消并关闭' }}
         </button>
       </div>
@@ -162,9 +212,11 @@ useEventListener(window, 'pagehide', stop)
       <div class="row">
         <h2>现场录入</h2>
         <label><input type="checkbox" v-model="voice">机器狗语音提示</label>
+        <button class="ws-action" :disabled="!rtc.connected || !voice" @click="speak('test')">试听</button>
       </div>
       <p v-if="voice && !rtc.connected">连接 AS2 后可通过机身扬声器提示。</p>
       <p v-else-if="voice && voiceError" class="problem" role="alert">{{ voiceError }}</p>
+      <p v-else-if="voice && audition" role="status">{{ audition }}</p>
       <div class="steps">
         <span v-for="(label, key, i) in steps" :key="key" :aria-current="key===phase?'step':undefined">{{ i+1 }} · {{ label }}</span>
       </div>
@@ -187,7 +239,7 @@ useEventListener(window, 'pagehide', stop)
       <p v-if="saved" class="success" role="status">{{ saved }} 的人脸模板已保存</p>
       <div class="actions">
         <button v-if="phase!=='preview'" class="ws-action" :disabled="!!pending" @click="send('reset')">清空重录</button>
-        <button v-if="phase==='preview'" class="ws-action primary" :disabled="!!pending || !name.trim() || !box" @click="send('capture')">开始采集</button>
+        <button v-if="phase==='preview'" class="ws-action primary" :disabled="!!pending || !name.trim() || !box || videoState!=='online'" @click="send('capture')">开始采集</button>
         <button v-else-if="phase==='capture'" class="ws-action primary" :disabled="!!pending || !frame.samples" @click="send('verify')">结束采集并验证</button>
         <button v-else class="ws-action primary" :disabled="!!pending || !name.trim() || !frame.checks" @click="send('save')">
           {{ pending==='save'?'正在保存…':'确认保存' }}
@@ -220,7 +272,8 @@ useEventListener(window, 'pagehide', stop)
 <style scoped>
 .enrollment{display:grid;grid-template-columns:minmax(0,1fr) minmax(306px,26%);gap:var(--pad);align-items:start}
 .monitor .screen{position:relative;aspect-ratio:16/9;background:#101c30;color:#b5c6df}
-.screen img,.screen>svg,.placeholder{position:absolute;inset:0;width:100%;height:100%}
+.screen video{object-fit:contain}
+.screen video,.screen>svg,.placeholder{position:absolute;inset:0;width:100%;height:100%}
 .placeholder{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;font-size:13px}
 .row,dl div,.actions{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .caption{min-height:62px;padding:10px 18px;border-bottom:1px solid var(--edge);font-size:15px;font-weight:550}

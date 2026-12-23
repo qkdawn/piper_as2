@@ -11,3 +11,5 @@ fastapi==0.168.1
 pillow>=12.3,<14
 # Validate the same frozen Nav2 profile as the onboard launcher.
 PyYAML==6.0.3
+onnxruntime==1.32.0
+opencv-python==5.1.0.95

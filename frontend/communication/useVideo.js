@@ -49,5 +49,5 @@ export function useVideo(connected) {
       frame.onloadeddata = frame.ontimeupdate = frame.srcObject = null
     })
   })
-  return {visible, state, status}
+  return {video, visible, state, status}
 }

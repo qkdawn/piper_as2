@@ -1,27 +1,19 @@
 """Short-lived AS2 camera session and current-user face templates."""
 import asyncio
-from base64 import b64encode
 from contextlib import suppress
 from datetime import datetime, timezone
 import json
 from pathlib import Path
-import subprocess
 from uuid import UUID, uuid4
-import zlib
 
 import numpy as np
 from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
 from starlette.websockets import WebSocketState
 
-from communication.webrtc.ssh_relay import resolve
-from runtime.config.runtime_config import ROOT
-from runtime.workers.worker_io import launch, stop_worker
-from scripts.deployment import ssh
 from scripts.deployment.orin_sudo import _dpapi
 
 router = APIRouter(prefix="/api/faces")
 LIBRARY = Path.home() / ".config/as2/faces"
-WORKER = ROOT / "onboard/perception/face_enroll.py"
 
 
 @router.get("")
@@ -111,72 +103,57 @@ class Enrollment:
             raise ValueError("请检查当前录入阶段和有效帧数")
 
 
-def start_worker(target):
-    options = ssh.tunnel_options(target) if target else ssh.wired_bind()
-    source = b64encode(zlib.compress(WORKER.read_bytes())).decode()
-    # Send trusted worker code only. No client strings enter the remote command.
-    command = ("ulimit -c 0; cd ~/as2_platform/models/buffalo_l && "
-               "exec env OPENBLAS_NUM_THREADS=1 nice -n 10 python3 -u -c "
-               f"\"import base64,zlib;exec(zlib.decompress(base64.b64decode('{source}')))\"")
-    return launch([ssh.SSH[0], *options, *ssh.SSH[1:], command], stderr=subprocess.DEVNULL)
+def analyze(jpeg, extract):
+    try:
+        from perception.camera.face_inference import observe
+        return observe(jpeg, extract)
+    except ValueError:
+        raise
+    except ImportError as exc:
+        raise ValueError("请安装工作台 WebRTC 环境的人脸推理依赖") from exc
+    except Exception as exc:
+        raise ValueError("本机人脸分析失败，请检查 buffalo_l 模型及运行环境") from exc
 
 
 @router.websocket("/enroll")
 async def enroll(ws: WebSocket):
     await ws.accept()
-    server = ws.app.state.server
-    owner = server.session
+    owner = ws.app.state.server.session
     peer = owner.conn
     state = Enrollment()
-    worker = None
-    frame = control = None
     try:
-        target = await resolve(peer, server.server_port) if peer is not None else None
-        worker = await asyncio.to_thread(start_worker, target)
-        frame = asyncio.create_task(asyncio.to_thread(worker.stdout.readline))
-        control = asyncio.create_task(ws.receive_json())
+        tab = await ws.receive_text()
         while True:
-            ready, _ = await asyncio.wait({frame, control}, return_when=asyncio.FIRST_COMPLETED)
-            if owner.conn is not peer or (peer is not None and not peer.is_connected):
-                raise ValueError("AS2 连接已变化，请重新打开相机")
-            if frame in ready:
-                line = frame.result()
-                if not line:
-                    raise ValueError("无法获取机载画面，请检查 SSH 和机载 buffalo_l 模型")
-                data = json.loads(line)
-                if "error" in data:
-                    raise ValueError(data["error"])
+            if not peer or owner.conn is not peer or not peer.is_connected or tab not in owner.tabs:
+                raise ValueError("请在当前标签页连接 AS2 后重新打开相机")
+            packet = await ws.receive()
+            if packet["type"] == "websocket.disconnect":
+                return
+            if packet.get("bytes") is not None:
+                data = await asyncio.to_thread(analyze, packet["bytes"], state.phase != "preview")
                 await ws.send_json(state.observe(data))
-                frame = asyncio.create_task(asyncio.to_thread(worker.stdout.readline))
-            if control in ready:
-                msg = control.result()
-                if not isinstance(msg, dict):
-                    raise ValueError("无效录入请求")
-                try:
-                    record = state.command(msg)
-                    if record:
-                        await asyncio.to_thread(store, record)
-                        await ws.send_json({"saved": True})
-                        return
-                except ValueError as exc:
-                    await ws.send_json({"error": str(exc)})
-                except OSError:
-                    await ws.send_json({"error": "无法加密保存，请检查 Windows 账户与目录权限"})
-                control = asyncio.create_task(ws.receive_json())
+                continue
+            msg = json.loads(packet["text"])
+            if not isinstance(msg, dict):
+                raise ValueError("无效录入请求")
+            if owner.conn is not peer or not peer.is_connected or tab not in owner.tabs:
+                raise ValueError("AS2 连接已变化，请重新打开相机")
+            try:
+                record = state.command(msg)
+                if record:
+                    await asyncio.to_thread(store, record)
+                    await ws.send_json({"saved": True})
+                    return
+                await ws.send_json(state.observe({"faces": []}))
+            except ValueError as exc:
+                await ws.send_json({"error": str(exc)})
+            except OSError:
+                await ws.send_json({"error": "无法加密保存，请检查 Windows 账户与目录权限"})
     except WebSocketDisconnect:
         pass
     except ValueError as exc:
-        await ws.send_json({"error": str(exc)})
-    except (OSError, subprocess.SubprocessError, ssh.WiredUnavailable):
-        await ws.send_json({"error": "请连接已配对的 AS2 或检查机载直连网线与 SSH 配置"})
+        await ws.send_json({"fatal": str(exc)})
     finally:
-        pending = [task for task in (frame, control) if task is not None]
-        for task in pending:
-            task.cancel()
-        await asyncio.gather(*pending, return_exceptions=True)
-        if worker:
-            await asyncio.to_thread(stop_worker, worker)
-        # The browser closes its end immediately on save or cancellation.
         if ws.application_state == WebSocketState.CONNECTED:
             with suppress(WebSocketDisconnect):
                 await ws.close()
