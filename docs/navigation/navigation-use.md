@@ -38,6 +38,19 @@ source ../../config/navigation.env
 
 AS2 将点云和射线原点都换算到 `odom`，保持 `cloud_is_world=true` 和 `need_extrinsic=false`。构建机载规划器时使用 `build-scan-foxy.sh` 的 `nav` 模式，重新打包 `scan_planner_node`。适配器按采样时间戳精确配对 `/as2_scan/cloud` 与 `/as2_scan/sensor_pose`，每个占用更新周期处理最新完整配对。射线更新完成后才发布一次 `/as2_scan/fused`，保留采样时间。占用和膨胀显示从同一份快照异步生成。排查时对照输入与融合时间戳、`controller_server.log` 和运行目录的 `nav2.yaml`，不要用界面刷新率推断融合频率。
 
+#### SCAN 输入延迟
+
+在已加载地图、使用原厂位姿及 SCAN 的 Orin 上，从未加载 ROS 环境的终端运行 [scan_latency.py](../../scripts/verification/scan_latency.py)。脚本只订阅消息，采样不需要启动巡检。采样期间避免调整系统时钟。
+
+```bash
+python3 scan_latency.py ~/scan-trace --seconds 15
+python3 scan_latency.py ~/scan-trace
+```
+
+首条命令新建目录，保存两个 ROS 域的时间戳，第二条命令可在装有 NumPy 的电脑上重算。按 `deskew_time` 关联原厂与 Orin 时钟，`source_to_cloud` 是映射采样时间到 SCAN 输入的帧龄。逐帧分解为原厂点云到达前、等待位姿与机身高度、跨域桥接、感知处理和转发，对应 `source_to_vendor`、`pose_wait`、`bridge`、`perception`、`scan_to_cloud`。其中 `tf_wait` 和 `after_tf` 细分感知阶段，`scan_to_sensor` 和 `sensor_to_cloud` 细分转发阶段。
+
+统计基于旁路订阅回调到达时间，包含调度与传输，跨话题乱序可能出现负差值。各段分位数不可直接相加。融合统计只计收到同帧回报的样本，需同时核对各段帧数。
+
 #### SCAN 射线清除隔离实验
 
 在 AS2-ROS2 的 Lyrical 环境用独立的 `AS2_SCAN_TRANSPORT=1` 构建目录。将 `AS2_SCAN_ROOT` 指向该目录，`NAV_RELEASE` 指向含真机参数的本地发布目录，PCL 装在非系统目录时指定 `PCL_ROOT`。从仓库根目录执行：
