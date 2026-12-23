@@ -24,15 +24,21 @@ def run(root, scene):
     if {name for _, name in socket.if_nameindex()} != {"lo"}:
         raise RuntimeError("Run with run-pose.sh inside an isolated network namespace")
     goal = dict(forward=(1., 0.), lateral=(0., 1.), reverse=(-1., 0.), corridor=(-1., 0.),
-                yaw=(1., 0.), gate=(0., 1.), aligned=(0., 1.))[scene]
+                yaw=(1., 0.), gate=(0., 1.), aligned=(0., 1.),
+                offset=(.30, 1.25), passage=(0., 1.75), blocked=(0., 1.))[scene]
     initial_yaw = math.pi/2 if scene == "aligned" else 0.
     goal_yaw = math.radians(30) if scene == "yaw" else initial_yaw
     # Two parallel walls in odom. Height samples straddle both collision probes.
-    gate = scene in ("gate", "aligned")
+    gate = scene in ("gate", "aligned", "offset", "passage", "blocked")
+    center = .30 if scene in ("offset", "passage") else 0.
     half_width = .36 if gate or scene == "corridor" else 3.
+    if scene == "blocked":
+        half_width = .20
     begin = .6 if gate else -2.
-    along, across, z = np.mgrid[begin:2.01:.025, -1.:1.:2j, .1:.81:.05]
-    wall = across*half_width
+    # Both passage endpoints fit, but the straight reference crosses a wall.
+    end = 1.10 if scene == "passage" else 2.
+    along, across, z = np.mgrid[begin:end+.01:.025, -1.:1.:2j, .1:.81:.05]
+    wall = center + across*half_width
     axes = (wall, along) if gate else (along, wall)
     xyz = np.column_stack([a.ravel() for a in (*axes,z)]).astype('f')
     log = Path(os.environ["ROS_HOME"])
@@ -45,9 +51,11 @@ def run(root, scene):
     radius = params["grid_map.double_cylinder_radius"]
     offset = params["grid_map.double_cylinder_offset"]
     def gap(x, y, yaw):
+        # Distance to the closest finite wall segment, including its end caps.
+        # Score the two circles in world space independently of SCAN's voxels.
         def distance(x, y):
             a, b = (y,x) if gate else (x,y)
-            return math.hypot(max(begin-a, 0., a-2.), abs(b)-half_width)
+            return math.hypot(max(begin-a, 0., a-end), abs(b-center)-half_width)
         dx, dy = offset*math.cos(yaw), offset*math.sin(yaw)
         return min(distance(x+dx,y+dy), distance(x-dx,y-dy))-radius
     (log/"params.yaml").write_text(yaml.safe_dump(nodes))
@@ -58,16 +66,20 @@ def run(root, scene):
     cloud = node.create_publisher(PointCloud2, "cloud", 1)
     route = node.create_publisher(Route, "initial_path", 1)
     cmd = TwistStamped()
+    first_motion = None
     def track(msg):
-        nonlocal cmd
+        nonlocal cmd, first_motion
         cmd = msg
+        v = msg.twist
+        if sent and first_motion is None and any((v.linear.x, v.linear.y, v.angular.z)):
+            first_motion = round((monotonic()-sent)*1000, 2)
     node.create_subscription(TwistStamped, "tracking", track, qos_profile_sensor_data)
     seen = set()
     def occupancy(msg):
         if len(seen) == 2 or not msg.width:
             return
         points = read_points_numpy(msg, field_names=['x','y','z'])
-        across = points[:,0 if gate else 1]
+        across = points[:,0 if gate else 1] - center
         for side in (-1,1):
             if np.any(np.abs(across - side*half_width) <= params["grid_map.resolution"]):
                 seen.add(side)
@@ -96,6 +108,7 @@ def run(root, scene):
         start = previous = monotonic()
         sent = last_pose = last_cloud = 0.
         first_finish = None
+        crossing_x = None
         while True:
             rclpy.spin_once(node, timeout_sec=.005)
             now = monotonic()
@@ -106,6 +119,8 @@ def run(root, scene):
             c, s = math.cos(yaw), math.sin(yaw)
             vx, vy = c*v.x - s*v.y, s*v.x + c*v.y
             x, y, yaw = x+dt*vx, y+dt*vy, yaw+dt*w
+            if scene == "passage" and crossing_x is None and y >= (begin+end)/2:
+                crossing_x = round(x, 4)
             peak = max(peak, abs(yaw-initial_yaw))
             clearance = min(clearance, gap(x,y,yaw))
             if now-last_pose >= .01:
@@ -126,8 +141,9 @@ def run(root, scene):
                 if len(seen) < 2:
                     raise RuntimeError(f"Missing walls {seen}, logs in {log}")
                 path.header = odom.header
+                sent = monotonic()
                 route.publish(path)
-                sent = now
+                continue
             if sent:
                 # /finished denotes the current spline, which can have a substituted goal.
                 error = math.dist((x, y), goal)
@@ -136,8 +152,9 @@ def run(root, scene):
                     first_finish = round(now-sent, 3)
                 if (finished and error <= tolerance) or now-sent > 12.:
                     break
-        print(json.dumps(dict(build=root.name, scene=scene, spline_finish_s=first_finish,
+        print(json.dumps(dict(build=root.name, scene=scene, first_motion_ms=first_motion, spline_finish_s=first_finish,
                               xy_reached=finished and error <= tolerance,
+                              x_m=round(x, 4), y_m=round(y, 4), crossing_x_m=crossing_x,
                               seconds=round(now-sent, 3), error_m=round(error, 4),
                               yaw_deg=round(math.degrees(yaw), 2), peak_turn_deg=round(math.degrees(peak), 2),
                               clearance_m=round(clearance, 4), collision=clearance <= 0, log=str(log))))

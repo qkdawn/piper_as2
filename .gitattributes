@@ -12,3 +12,4 @@ simulation/build/build-memory.sh text eol=lf
 simulation/build/build-scan.sh text eol=lf
 simulation/experiments/scan/run-pose.sh text eol=lf
 simulation/experiments/scan/pose.patch text eol=lf
+simulation/experiments/scan/se2.patch text eol=lf

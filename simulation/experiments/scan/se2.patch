@@ -1,0 +1,136 @@
+diff --git a/plan_manage/include/plan_manage/planner_manager.h b/plan_manage/include/plan_manage/planner_manager.h
+index 9b86541..5622cda 100644
+--- a/plan_manage/include/plan_manage/planner_manager.h
++++ b/plan_manage/include/plan_manage/planner_manager.h
+@@ -3,4 +3,5 @@
+
+ #include <stdlib.h>
++#include <functional>
+ #include <sensor_msgs/msg/point_cloud.hpp>
+
+@@ -32,5 +33,6 @@ namespace scan_planner
+     }
+     bool reboundReplan(Eigen::Vector3d start_pt, Eigen::Vector3d start_vel, Eigen::Vector3d start_acc,
+-                       Eigen::Vector3d end_pt, Eigen::Vector3d end_vel, bool flag_polyInit, bool flag_randomPolyTraj);
++                       Eigen::Vector3d end_pt, Eigen::Vector3d end_vel, bool flag_polyInit, bool flag_randomPolyTraj,
++                       const std::function<bool(UniformBspline &)> &validate = {});
+     bool EmergencyStop(Eigen::Vector3d stop_pos);
+     bool planGlobalTraj(const Eigen::Vector3d &start_pos, const Eigen::Vector3d &start_vel, const Eigen::Vector3d &start_acc,
+@@ -39,4 +41,9 @@ namespace scan_planner
+                                  const std::vector<Eigen::Vector3d> &waypoints, const Eigen::Vector3d &end_vel, const Eigen::Vector3d &end_acc);
+
++    bool acceptLattice(UniformBspline &position) {
++      if (!checkDynamicFeasibility(position)) return false;
++      updateTrajInfo(position, node_->now());
++      return true;
++    }
+     void initPlanModules(rclcpp::Node *node, PlanningVisualization::Ptr vis = nullptr);
+
+diff --git a/plan_manage/src/planner_manager.cpp b/plan_manage/src/planner_manager.cpp
+index b3a10ed..26a2022 100644
+--- a/plan_manage/src/planner_manager.cpp
++++ b/plan_manage/src/planner_manager.cpp
+@@ -86,5 +86,6 @@ namespace scan_planner
+   bool SCANPlannerManager::reboundReplan(Eigen::Vector3d start_pt, Eigen::Vector3d start_vel,
+                                         Eigen::Vector3d start_acc, Eigen::Vector3d local_target_pt,
+-                                        Eigen::Vector3d local_target_vel, bool flag_polyInit, bool flag_randomPolyTraj)
++                                        Eigen::Vector3d local_target_vel, bool flag_polyInit, bool flag_randomPolyTraj,
++                                        const std::function<bool(UniformBspline &)> &validate)
+   {
+
+@@ -392,4 +393,5 @@ namespace scan_planner
+     }
+
++    if (validate && !validate(pos)) return false;
+     // save planned results
+     updateTrajInfo(pos, node_->now());
+diff --git a/plan_manage/src/scan_replan_fsm.cpp b/plan_manage/src/scan_replan_fsm.cpp
+index 4101d4e..03e608a 100644
+--- a/plan_manage/src/scan_replan_fsm.cpp
++++ b/plan_manage/src/scan_replan_fsm.cpp
+@@ -2,4 +2,5 @@
+ #include <plan_manage/scan_replan_fsm.h>
+ #include <cmath>
++#include <plan_manage/se2_lattice.hpp>
+ #include <stdexcept>
+
+@@ -946,8 +947,6 @@ namespace scan_planner
+       const auto stamp = rclcpp::Time(planner_manager_->grid_map_->fused_cloud_).nanoseconds();
+       if (stamp == blocked_cloud_) return false;
+-      if (!adjustGlobalTargetIfOccupied()) {
+-        blocked_cloud_ = stamp;
+-        return false;
+-      }
++      // Resolve a blocked reference pose in SE(2) before changing goal XY.
++      shortened_ = false;
+     }
+     getLocalTarget();
+@@ -960,6 +959,48 @@ namespace scan_planner
+     }
+
+-    bool plan_success =
+-        planner_manager_->reboundReplan(start_pt_, start_vel_, start_acc_, local_target_pt_, local_target_vel_, (have_new_target_ || flag_use_poly_init), flag_randomPolyTraj);
++    scan_pose::Schedule lattice_yaw;
++    const auto native = [&](const std::function<bool(UniformBspline &)> &validate = {}) {
++      return planner_manager_->reboundReplan(start_pt_, start_vel_, start_acc_, local_target_pt_,
++          local_target_vel_, have_new_target_ || flag_use_poly_init, flag_randomPolyTraj, validate);
++    };
++    bool plan_success = false;
++    if (navi_mode_ != NAVI_MODE::REFERENCE_PATH) {
++      plan_success = native();
++    } else {
++      using namespace scan_pose;
++      auto &map = *planner_manager_->grid_map_;
++      const double z = start_pt_.z();
++      const Slice slice(map,z,self_double_cylinder_radius_,self_double_cylinder_offset_,
++                        self_inflation_z_up_,self_inflation_z_down_);
++      const Pose start{start_pt_.head<2>(),getOdomYaw()};
++      const Pose goal{local_target_pt_.head<2>(),map.guide.at(local_target_pt_,start.yaw)};
++      // Keep SCAN's normal optimizer when its complete timed pose path fits.
++      if (slice.clear(start) && slice.clear(goal)) {
++        plan_success = native([&](UniformBspline &trajectory) {
++          Pose last = start;
++          const double duration = trajectory.getTimeSum();
++          const int n = std::max(1,int(std::ceil(duration/sample_period)));
++          for (int i=0; i<=n; ++i) {
++            const Eigen::Vector3d p = trajectory.evaluateDeBoorT(duration*i/n);
++            const Pose next{p.head<2>(),map.guide.at(p,start.yaw)};
++            if (!slice.swept(last,next)) return false;
++            last = next;
++          }
++          return slice.swept(last,goal);
++        });
++      }
++      if (!plan_success) {
++        const Limits limits{node_->get_parameter("tracker.max_vx").as_double(),
++                            node_->get_parameter("tracker.max_vy").as_double(),
++                            node_->get_parameter("tracker.max_vyaw").as_double(),
++                            planner_manager_->pp_.max_acc_};
++        int expanded = 0;
++        auto path = search(slice,start,goal,limits,self_double_cylinder_offset_,expanded);
++        UniformBspline candidate;
++        plan_success = spline(path,z,limits,candidate,lattice_yaw) && planner_manager_->acceptLattice(candidate);
++        RCLCPP_INFO(node_->get_logger(),"SE2 expanded=%d poses=%zu accepted=%d",expanded,path.size(),int(plan_success));
++        if (!plan_success) blocked_cloud_ = rclcpp::Time(map.fused_cloud_).nanoseconds();
++      }
++    }
+     have_new_target_ = false;
+
+@@ -997,5 +1038,9 @@ namespace scan_planner
+       const auto &guide = planner_manager_->grid_map_->guide;
+       active_yaw_ = {};
+-      if (!guide.poses.empty()) {
++      if (!lattice_yaw.samples.empty()) {
++        active_yaw_ = std::move(lattice_yaw);
++        bspline.yaw_pts = active_yaw_.samples;
++        bspline.yaw_dt = active_yaw_.dt;
++      } else if (!guide.poses.empty()) {
+         const int n = std::max(1, int(std::ceil(info->duration_ / scan_pose::sample_period)));
+         bspline.yaw_dt = info->duration_ / n;
+@@ -1119,5 +1164,5 @@ namespace scan_planner
+     };
+
+-    if (targetOccupancy(local_target_pt_) != 0)
++    if (navi_mode_ != NAVI_MODE::REFERENCE_PATH && targetOccupancy(local_target_pt_) != 0)
+     {
+       bool found_free_target = false;

@@ -9,7 +9,7 @@ export LD_LIBRARY_PATH="$root/install/lib:$p/lib" AMENT_PREFIX_PATH="$root/insta
 export PYTHONPATH="$here/../../../onboard/perception/lidar:$root/install/lib/python3.14/site-packages:$p/lib/python3.14/site-packages"
 export ROS_DOMAIN_ID=71 ROS_AUTOMATIC_DISCOVERY_RANGE=SYSTEM_DEFAULT RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
 export CYCLONEDDS_URI=$(python3 "$here/../../src/as2_localization/as2_localization/loopback.py" rays)
-if (($# == 0)); then set -- forward lateral reverse corridor yaw gate aligned; fi
+if (($# == 0)); then set -- forward lateral reverse corridor yaw gate aligned offset passage blocked; fi
 for scene in "$@"; do
     export ROS_HOME=$(mktemp -d)
     unshare -Urn bash -ec 'ip link set lo up; exec "$@"' _ "$p/bin/python" "$here/pose-bench.py" "$root" "$scene"
