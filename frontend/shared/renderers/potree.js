@@ -45,12 +45,11 @@ export function splatMaterial(){
       varying vec3 tint;
       varying float depth;
       void main(){
-        float r=2.*length(gl_PointCoord-.5);
-        if(r>1.)discard;
         float weight=1.;
         if(weighted){
           if(depth>distanceAt(gl_FragCoord.xy/resolution)+spacing*.5)discard;
-          weight=pow(max(0.,1.-r),1.5);
+          vec2 offset=abs(2.*gl_PointCoord-1.);
+          weight=pow(max(0.,1.-max(offset.x,offset.y)),1.5);
         }
         gl_FragColor=vec4(tint*weight,weight);
         #include <colorspace_fragment>
