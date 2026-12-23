@@ -63,6 +63,11 @@ function open() {
   if(wired.value && !connected.value)findWired()
   if(remote.value)device.readCloud()
 }
+function openWireless(){
+  if(wired.value)switchLink(lastWireless.value)
+  if(!modal.value.open)open()
+}
+defineExpose({openWireless})
 function clear() {
   if(discovery)stopDiscovery()
   form.key = form.password = panel.feedback = ''
@@ -161,7 +166,7 @@ async function operate(action) {
       </div>
       <p v-if="!connected || panel.feedback" class="link-feedback" role="status">{{ panel.feedback }}</p>
       <div class="ssh-section">
-        <SshSetup ref="sshSetup" class="ssh-link" :disabled="busy" v-slot="{status}">
+        <SshSetup ref="sshSetup" @connect="openWireless" class="ssh-link" :disabled="busy" v-slot="{status}">
           <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
             <path d="M10 13a6 6 0 1 1 2 2l-3 3H6v3H3v-4z"/><circle cx="17" cy="7" r="1" fill="currentColor" stroke="none"/>
           </svg>

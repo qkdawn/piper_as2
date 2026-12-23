@@ -1,13 +1,16 @@
 <script setup>
+import {ref} from 'vue'
 import {SvgIcon} from '../app/workspace'
 import DeviceLink from './DeviceLink.vue'
+const link=ref()
+defineExpose({openWireless:()=>link.value.openWireless()})
 </script>
 
 <template>
   <div class="offline">
     <SvgIcon name="chip" :size="40"/>
     <h2 role="status">机载电脑未连接</h2>
-    <DeviceLink v-slot="{open,busy}">
+    <DeviceLink ref="link" v-slot="{open,busy}">
       <button type="button" class="ws-action primary" aria-haspopup="dialog" :disabled="busy" @click="open">连接 AS2</button>
     </DeviceLink>
   </div>

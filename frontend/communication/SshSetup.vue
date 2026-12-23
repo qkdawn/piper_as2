@@ -5,6 +5,11 @@ import DialogHeading from '../shared/components/DialogHeading.vue'
 import {useDevice} from './device'
 
 defineOptions({inheritAttrs:false})
+const emit = defineEmits(['connect'])
+function connect(){
+  dialog.value.close()
+  emit('connect')
+}
 const dialog = ref(), config = ref(), identity = ref(''), publicKey = ref('')
 const busy = ref(''), error = ref(''), message = ref('')
 const device = useDevice()
@@ -46,7 +51,8 @@ function selectMode(value){
   error.value=message.value=''
 }
 const loginState = computed(()=>{
-  if(!config.value?.valid || changed.value)return '待配置登录密钥'
+  if(changed.value)return '密钥未保存'
+  if(!config.value?.valid)return '待配置登录密钥'
   if(!config.value.paired)return '待配对'
   if(!device.connected)return '未连接 AS2'
   if(checking.value)return '正在登录…'
@@ -111,24 +117,23 @@ function open(){
         <button type="button" :aria-pressed="wireless" :disabled="!!busy" @click="selectMode(true)">无线</button>
         <button type="button" :aria-pressed="!wireless" :disabled="!!busy" @click="selectMode(false)">有线</button>
       </div>
-      <form @submit.prevent="!busy && !wireless && (!config?.configured || changed) && request(changed?'change':'create')">
+      <form @submit.prevent="!busy && (changed || (!wireless && !config?.configured)) && request(changed?'change':'create')">
         <div class="fields">
         <template v-if="config">
           <template v-if="wireless">
-            <div class="line">
+            <p v-if="config.valid && config.paired && !changed && !device.connected">连接 AS2 后，即可通过无线 SSH 登录机载电脑。</p>
+            <div v-else class="line">
               <code v-if="login.target">unitree@{{login.target}}</code>
               <strong v-else>SSH 登录</strong>
               <span class="state" role="status" :class="{checking,success:login.target, warn:login.error}">{{loginState}} {{login.at}}</span>
             </div>
-            <p v-if="!config.valid || changed">请在「有线」中保存登录密钥。</p>
+            <p v-if="!config.valid">请在「有线」中保存登录密钥。</p>
             <p v-else-if="!config.paired">首次配对请用网线直连默认设备，完成后即可拔线。</p>
             <p v-else-if="login.error" class="warn">{{login.error}}</p>
             <p v-if="!config.deviceConfigured && !device.connected">局域网或热点连接需在本机 .env 配置设备地址和 AES 密钥。</p>
-            <details class="local">
-              <summary>配对与密钥</summary>
-              <div class="line">默认设备<span>{{config.paired?'已有配对文件':'未配对'}}</span></div>
-              <div class="line">登录密钥<button type="button" class="key" :disabled="!!busy" @click="selectMode(false)">{{config.valid && !changed ? config.identity || '查看配置' : '去配置密钥'}} ›</button></div>
-            </details>
+            <div v-if="config.valid && !config.editable" class="line">登录密钥
+              <button type="button" class="key" @click="selectMode(false)">查看自定义配置 ›</button>
+            </div>
           </template>
           <template v-else>
           <div class="line"><strong>as2-edu</strong><code>{{config.user}}@{{config.host}}:{{config.port}}</code></div>
@@ -138,21 +143,23 @@ function open(){
             <p v-else-if="!config.present" class="warn">未找到首选密钥文件，请检查 SSH 代理或本机密钥路径。</p>
             <p v-if="!config.editable">自定义 OpenSSH 配置，请编辑 <code>~/.ssh/config</code> 后刷新。</p>
           </template>
-          <template v-if="!config.configured || config.editable">
-            <label>本机登录密钥
-              <select v-model="identity" required :disabled="!!busy" @change="message=error=''">
+          </template>
+          <template v-if="wireless ? config.valid && config.editable : !config.configured || config.editable">
+            <label>SSH 登录密钥
+              <select v-model="identity" required :disabled="!!busy || checking" @change="clearLogin();message=error=''">
                 <option value="" disabled>选择 ~/.ssh 下的密钥对</option>
                 <option v-if="config.identity && !config.keys.includes(config.identity)" disabled :value="config.identity">{{config.identity}}</option>
                 <option v-for="name in config.keys" :key="name">{{name}}</option>
               </select>
             </label>
-            <details :open="!config.keys.length">
+            <details v-if="!wireless || !config.keys.length" :open="!config.keys.length">
               <summary>如何准备登录密钥？</summary>
               <p>在 PowerShell 生成个人密钥，已有密钥可跳过。请勿覆盖原文件。生成后刷新列表。</p>
               <code>New-Item -ItemType Directory -Force "$HOME/.ssh"<br>ssh-keygen -t ed25519 -f "$HOME/.ssh/id_ed25519_as2_edu"</code>
               <p>请管理员将你的 .pub 公钥加入 Orin 的 unitree 账号。带口令的密钥需先在本机 SSH 代理中解锁。</p>
             </details>
           </template>
+          <template v-if="!wireless">
           <template v-if="!config.configured">
             <label>机载主机公钥
               <input v-model="publicKey" required pattern="ssh-ed25519\s+.*" placeholder="ssh-ed25519 AAAA…" autocomplete="off" spellcheck="false" :disabled="!!busy">
@@ -165,12 +172,13 @@ function open(){
         </div>
         <div role="status" :class="{warn:error}">{{error || message || (busy==='status'?'读取本机配置…':'')}}</div>
         <footer>
-          <template v-if="wireless && config">
-            <button v-if="!config.valid || changed" type="button" class="ws-action primary" :disabled="!!busy" @click="selectMode(false)">配置登录密钥</button>
+          <button v-if="changed" class="ws-action primary" :disabled="!!busy">保存登录密钥</button>
+          <template v-else-if="wireless && config">
+            <button v-if="!config.valid" type="button" class="ws-action primary" :disabled="!!busy" @click="selectMode(false)">配置登录密钥</button>
             <button v-else-if="!config.paired" type="button" class="ws-action primary" :disabled="!!busy" @click="request('pair')">{{busy==='pair'?'配对中…':'通过网线配对'}}</button>
-            <button v-else type="button" class="ws-action primary" :disabled="!!busy || !device.connected || checking" @click="checkLogin">检查无线连接</button>
+            <button v-else-if="!device.connected" type="button" class="ws-action primary" :disabled="!!busy" @click="connect">连接 AS2</button>
+            <button v-else type="button" class="ws-action primary" :disabled="!!busy || checking" @click="checkLogin">检查无线连接</button>
           </template>
-          <button v-else-if="changed" class="ws-action primary" :disabled="!!busy">保存登录密钥</button>
           <button v-else-if="config?.configured" type="button" class="ws-action primary" :disabled="!!busy || !config.valid" @click="request('test')">{{busy==='test'?'检查中…':'检查有线连接'}}</button>
           <button v-else-if="config" class="ws-action primary" :disabled="!!busy || !identity || !publicKey.trim()">{{busy==='create'?'保存中…':'保存到本机'}}</button>
         </footer>
@@ -195,12 +203,6 @@ strong{font-weight:500}
 .state::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
 .state.success{color:var(--positive)}
 .state.checking{color:var(--brand)}
-.local{border-top:1px solid var(--edge);padding-top:10px}
-.local summary{list-style:none;color:var(--muted);display:flex;align-items:center;justify-content:space-between}
-.local summary:hover{color:var(--ink)}
-.local summary::after{content:"";width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin:0 3px 3px 0}
-.local[open] summary::after{transform:rotate(225deg);margin-top:5px}
-.local .line{margin-top:10px;font-size:13px}
 .line code,.line .key{min-width:0}
 .line .key{text-align:right}
 footer button{width:100%}

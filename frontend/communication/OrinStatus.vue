@@ -14,6 +14,7 @@ import {useDevice} from './device'
 import {date,links,useOrin} from './orin'
 
 const device=useDevice()
+const offline=ref()
 const orin=useOrin()
 const {report,error,busy,history,view,selected}=storeToRefs(orin)
 const {query}=orin
@@ -51,14 +52,14 @@ function details(token){
 
 <template>
   <Teleport to="#pageActions" defer>
-    <SshSetup class="orin-action"/>
+    <SshSetup class="orin-action" @connect="offline?.openWireless()"/>
     <template v-if="device.connected">
     <button class="orin-action" :disabled="unavailable" @click="showHistory()"><SvgIcon name="replay"/>部署历史</button>
     <button class="orin-action" :disabled="busy" @click="query()"><SvgIcon name="loop"/>刷新</button>
     </template>
   </Teleport>
   <div class="orin-page">
-    <OrinOffline v-if="!device.connected"/>
+    <OrinOffline ref="offline" v-if="!device.connected"/>
     <div v-else class="overview">
       <div class="connections">
         <div class="endpoint">
