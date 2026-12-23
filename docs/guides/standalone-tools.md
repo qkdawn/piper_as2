@@ -1,8 +1,21 @@
 # AS2 独立工具
 
+## Orin 开机校时
+
+这台 Orin 的 Tegra 时钟断电后从零计时，电源管理芯片的 `nvvrs-pseq-rtc` 保留 UTC 时间。先在 Orin 上用 `cat /sys/class/rtc/rtc*/name` 核对驱动，对相应设备执行 `date -u -d "@$(cat /sys/class/rtc/rtc0/since_epoch)"` 核对日期。设备编号可能不同。
+
+将 [as2-rtc.service](../../onboard/deployment/common/as2-rtc.service) 复制到 Orin，执行以下命令。下次开机在系统初始化完成前按驱动名读取硬件时间，仅向前校时，保留 NTP。不要在导航、录包或建图期间手动启动该服务。
+
+```bash
+sudo install -m 0644 as2-rtc.service /etc/systemd/system/
+sudo systemctl enable as2-rtc.service
+```
+
+重启后用 `journalctl -b -u as2-rtc.service` 和 `date -Is` 核对。用 `sudo systemctl disable as2-rtc.service` 取消后续开机校时。若断电后电源管理时钟也丢失日期，需要检查 RTC 供电或接入可用的网络时间源。
+
 ## 机载诊断、地图与日志
 
-在 Orin 上安装导航和域桥后，把 `onboard/` 下的 `inspect_nav.py`、`as2-inspect.service`、`install-inspect.sh` 放在同一目录，以运行导航的用户执行 `bash install-inspect.sh`。安装器只重启查询服务。可用 `systemctl --user disable --now as2-inspect` 停用。
+在 Orin 上安装导航和域桥后，把 `onboard/navigation/mission/` 下的 `inspect_nav.py`、`as2-inspect.service`、`install-inspect.sh` 放在同一目录，以运行导航的用户执行 `bash install-inspect.sh`。安装器只重启查询服务。可用 `systemctl --user disable --now as2-inspect` 停用。日志来源按所选地图目录中的实际文件列出。
 
 工作台通过局域网连接 AS2，在「真机巡检」中展开「机载诊断、地图与日志」。刷新可查看机载时间、负载、内存、磁盘和地图文件清单。选中同 ID 的本地地图会清空未提交的巡检点，实际加载仍需单独操作。日志按地图和模块读取，最多显示最近 12 行、1200 字符，可能包含上次运行的记录。
 
