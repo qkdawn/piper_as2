@@ -9,7 +9,10 @@ import {speakEnrollment} from '../communication/enrollmentVoice'
 const rtc = useRtc()
 const frame = shallowRef(null), socket = shallowRef(null)
 const opened = ref(false)
-const {video:camera, visible, state:videoState, status:videoStatus} = useVideo(opened)
+const localStream = shallowRef(null)
+const requesting = ref(false)
+let requestId = 0
+const {video:camera, visible, state:videoState, status:videoStatus} = useVideo(opened, localStream)
 const canvas = document.createElement('canvas')
 const context = canvas.getContext('2d')
 const name = ref(''), pending = ref(''), error = ref(''), saved = ref('')
@@ -36,7 +39,18 @@ const date = new Intl.DateTimeFormat('zh-CN', {dateStyle:'medium', timeStyle:'sh
 const steps = {preview:'准备', capture:'采集', verify:'验证'}
 const audition = ref('')
 async function speak(message) {
-  if (!voice.value || !rtc.connected) return
+  if (!voice.value) return
+  if (localStream.value) {
+    const text = {start:'看镜头', left:'向左转', right:'向右转', verify:'采集完成', saved:'已保存', test:'语音测试'}
+    if (window.speechSynthesis && text[message]) {
+      const speech = new SpeechSynthesisUtterance(text[message])
+      speech.lang = 'zh-CN'
+      window.speechSynthesis.cancel()
+      window.speechSynthesis.speak(speech)
+    }
+    return
+  }
+  if (!rtc.connected) return
   voiceError.value = ''
   audition.value = ''
   try {
@@ -58,6 +72,13 @@ const cue = computed(() => {
 watch(cue, message => { if (message) speak(message) })
 
 function stop() {
+  requestId++
+  requesting.value = false
+  if (localStream.value) {
+    localStream.value.getTracks().forEach(track => track.stop())
+    localStream.value = null
+    window.speechSynthesis?.cancel()
+  }
   socket.value?.close()
   socket.value = frame.value = null
   opened.value = false
@@ -96,17 +117,42 @@ watch([videoState, socket], ([state, ws], _, cleanup) => {
   })
 }, {flush:'post'})
 watch(() => rtc.tab, () => {
-  if (!opened.value) return
+  if (!opened.value || localStream.value) return
   stop()
   error.value = '设备连接已变化，本次未保存的样本已清空，请重新连接并打开相机。'
 })
+
+async function openLocal() {
+  const id = ++requestId
+  requesting.value = true
+  error.value = ''
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({video:true, audio:false})
+    if (id !== requestId) {
+      stream.getTracks().forEach(track => track.stop())
+      return
+    }
+    localStream.value = stream
+    stream.getVideoTracks()[0].onended = () => {
+      if (localStream.value !== stream) return
+      stop()
+      error.value = '电脑摄像头已断开'
+    }
+    open()
+  } catch (err) {
+    if (id === requestId) error.value = err.name === 'NotAllowedError'
+      ? '请在浏览器的网站权限中允许使用摄像头。' : '无法使用电脑摄像头，请检查设备是否被占用。'
+  } finally {
+    if (id === requestId) requesting.value = false
+  }
+}
 
 function open() {
   opened.value = true
   error.value = saved.value = voiceError.value = ''
   const ws = new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}/api/faces/enroll`)
   socket.value = ws
-  ws.onopen = () => { if (socket.value === ws) ws.send(rtc.tab) }
+  ws.onopen = () => { if (socket.value === ws) ws.send(localStream.value ? 'local-camera' : rtc.tab) }
   ws.onclose = () => {
     if (socket.value !== ws) return
     error.value ||= '本机分析连接已断开，请关闭相机后重新打开。'
@@ -124,8 +170,9 @@ function open() {
     } else if (data.saved) {
       saved.value = name.value.trim()
       name.value = ''
+      const local = !!localStream.value
       stop()
-      speak('saved')
+      if (!local) speak('saved')
       refresh()
     } else {
       if (data.width) ws.inflight = false
@@ -171,7 +218,7 @@ useEventListener(window, 'pagehide', stop)
   <div class="enrollment">
     <section class="monitor" aria-label="前置相机">
       <div class="screen" :class="{live:opened}">
-        <video ref="video" v-show="visible" autoplay muted playsinline aria-label="AS2 前置相机实时画面"/>
+        <video ref="video" v-show="visible" autoplay muted playsinline aria-label="人脸录入实时画面"/>
         <template v-if="visible && frame?.width && videoState==='online'">
           <svg :viewBox="`0 0 ${frame.width} ${frame.height}`" aria-hidden="true">
             <rect v-for="({box}, i) in frame.faces" :key="i" :x="box[0]" :y="box[1]" :width="box[2]" :height="box[3]"
@@ -182,8 +229,11 @@ useEventListener(window, 'pagehide', stop)
           <SvgIcon name="cam" :size="38"/>
           <span v-if="opened">{{ videoStatus }}</span>
           <template v-else>
-            <button class="ws-action primary" :disabled="!rtc.connected" @click="open">打开前置相机</button>
-            <span>{{ rtc.connected ? '使用当前 WebRTC 视频，不保存画面' : '请先在右上角连接 AS2' }}</span>
+            <button v-if="rtc.connected" class="ws-action primary" :disabled="requesting" @click="open">打开 AS2 前置相机</button>
+            <button class="ws-action" :class="{primary:!rtc.connected}" :disabled="requesting" @click="openLocal">
+              {{ requesting ? '等待摄像头授权…' : '使用电脑摄像头' }}
+            </button>
+            <span>{{ rtc.connected ? '视频仅在本机分析' : '无需机器狗 · 视频仅在本机分析' }}</span>
           </template>
         </div>
       </div>
@@ -203,11 +253,11 @@ useEventListener(window, 'pagehide', stop)
 
     <section class="panel">
       <div class="row">
-        <h2>现场录入</h2>
-        <label><input type="checkbox" v-model="voice">机器狗语音提示</label>
-        <button class="ws-action" :disabled="!rtc.connected || !voice" @click="speak('test')">试听</button>
+        <h2>{{ localStream ? '电脑录入' : '现场录入' }}</h2>
+        <label><input type="checkbox" v-model="voice">语音提示</label>
+        <button class="ws-action" :disabled="(!rtc.connected && !localStream) || !voice" @click="speak('test')">试听</button>
       </div>
-      <p v-if="voice && !rtc.connected">连接 AS2 后可通过机身扬声器提示。</p>
+      <p v-if="voice && !localStream && !rtc.connected">电脑录入使用本机语音，连接 AS2 后可选择机身相机和扬声器。</p>
       <p v-else-if="voice && voiceError" class="problem" role="alert">{{ voiceError }}</p>
       <p v-else-if="voice && audition" role="status">{{ audition }}</p>
       <div class="steps">

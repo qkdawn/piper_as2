@@ -136,12 +136,13 @@ async def enroll(ws: WebSocket):
     state = Enrollment()
     try:
         tab = await ws.receive_text()
+        local = tab == "local-camera"
         while True:
-            if not peer or owner.conn is not peer or not peer.is_connected or tab not in owner.tabs:
-                raise ValueError("请在当前标签页连接 AS2 后重新打开相机")
             packet = await ws.receive()
             if packet["type"] == "websocket.disconnect":
                 return
+            if not local and (not peer or owner.conn is not peer or not peer.is_connected or tab not in owner.tabs):
+                raise ValueError("请在当前标签页连接 AS2 后重新打开相机")
             if packet.get("bytes") is not None:
                 data = await asyncio.to_thread(analyze, packet["bytes"], state.phase != "preview")
                 await ws.send_json(state.observe(data))
@@ -149,8 +150,6 @@ async def enroll(ws: WebSocket):
             msg = json.loads(packet["text"])
             if not isinstance(msg, dict):
                 raise ValueError("无效录入请求")
-            if owner.conn is not peer or not peer.is_connected or tab not in owner.tabs:
-                raise ValueError("AS2 连接已变化，请重新打开相机")
             try:
                 record = state.command(msg)
                 if record:
