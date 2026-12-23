@@ -1,10 +1,20 @@
 <script setup>
 import {computed, ref} from 'vue'
 import DialogHeading from '../shared/components/DialogHeading.vue'
+import {useDevice} from './device'
+import {useOrin} from './orin'
 
 defineOptions({inheritAttrs:false})
 const dialog = ref(), config = ref(), identity = ref(''), publicKey = ref('')
 const busy = ref(''), error = ref(''), message = ref('')
+const device = useDevice(), orin = useOrin()
+const wireless = ref(true)
+const changed = computed(()=>config.value?.editable && identity.value!==config.value.identity)
+function selectMode(value){
+  if(wireless.value===value)return
+  wireless.value=value
+  error.value=message.value=''
+}
 const status = computed(() => {
   const data = config.value
   if(!data)return busy.value ? '读取中…' : '状态未知'
@@ -42,6 +52,7 @@ function refresh(){
 }
 defineExpose({refresh})
 function open(){
+  wireless.value = device.form.mode !== 'WIRED'
   publicKey.value = ''
   dialog.value.showModal()
   refresh()
@@ -54,9 +65,29 @@ function open(){
     <dialog class="ws-modal ssh-setup" ref="dialog" aria-label="机载 SSH 设置" @keydown.stop
       @cancel="busy && $event.preventDefault()">
       <DialogHeading title="机载 SSH 设置" :busy="!!busy" @close="dialog.close()"/>
-      <form @submit.prevent="request(config?.configured?'change':'create')">
+      <div class="ws-switch" role="group" aria-label="SSH 连接方式">
+        <button type="button" :aria-pressed="wireless" :disabled="!!busy" @click="selectMode(true)">无线 SSH</button>
+        <button type="button" :aria-pressed="!wireless" :disabled="!!busy" @click="selectMode(false)">有线 SSH</button>
+      </div>
+      <form @submit.prevent="!busy && !wireless && (!config?.configured || changed) && request(changed?'change':'create')">
+        <div class="fields">
         <template v-if="config">
-          <div class="line"><strong>默认设备 · Orin</strong><span>本机别名 as2-edu</span></div>
+          <template v-if="wireless">
+            <div class="line">默认设备配对<span>{{config.paired?'已有配对文件':'未配对'}}</span></div>
+            <div class="line">登录密钥<button type="button" class="key" :disabled="!!busy" @click="selectMode(false)">{{config.valid && !changed ? config.identity || '查看配置' : '去配置密钥'}} ›</button></div>
+            <div class="line">无线连接<span>{{!device.connected?'未连接 AS2':orin.busy?'检查中…':orin.error?'检查失败':orin.report?.reachable?'上次连接成功':'尚未检查'}}</span></div>
+            <p v-if="!config.valid || changed">请先在有线 SSH 中保存个人登录密钥。</p>
+            <p v-else-if="!config.paired">首次配对需要用网线直连默认设备。配对后可拔掉网线，通过 AS2 无线访问机载电脑。</p>
+            <template v-else>
+              <p v-if="!device.connected">连接 AS2 后，可检查当前设备的无线 SSH 通道。</p>
+              <p v-else-if="orin.error" class="warn">{{orin.error}}</p>
+              <p v-else-if="orin.report?.reachable">最近检查 · {{orin.report.target}} · {{new Date(orin.report.at).toLocaleTimeString()}}</p>
+              <p v-else>通过当前 AS2 连接读取机载电脑状态。</p>
+            </template>
+            <p v-if="!config.deviceConfigured">局域网或热点连接需在本机 .env 配置设备地址和 AES 密钥。</p>
+          </template>
+          <template v-else>
+          <div class="line">机载电脑 · Orin<span>别名 as2-edu</span></div>
           <div class="address"><code>{{config.user}}@{{config.host}}:{{config.port}}</code></div>
           <template v-if="config.configured">
             <div v-if="!config.editable" class="line">登录密钥 <code>{{config.identity || '未指定'}}</code></div>
@@ -85,23 +116,21 @@ function open(){
             </label>
             <p>向管理员索取已核验的 Orin 主机公钥（ssh_host_ed25519_key.pub）。保存将向本机 ~/.ssh/config 添加别名并记录主机身份。</p>
           </template>
-        <div class="line pairing">
-          <div>无线 SSH <span>{{config.paired?'本机已有配对文件':'本机未配对'}}</span></div>
-          <button v-if="config.valid" type="button" class="ws-action"
-            :disabled="!!busy || (config.editable && identity!==config.identity)" @click="request('pair')">
-            {{busy==='pair'?'核对中…':config.paired?'通过网线核对':'通过网线配对'}}
-          </button>
-        </div>
-        <p v-if="!config.valid">先配置个人登录密钥，再通过网线配对默认设备。</p>
-        <p v-else-if="config.editable && identity!==config.identity">请先保存登录密钥。</p>
-        <p v-else-if="!config.paired">用网线直连默认设备，使用已授权的个人密钥登录一次。配对后可通过 AS2 无线连接访问机载电脑。</p>
-        <p v-if="!config.deviceConfigured">使用局域网或热点访问前，请在本机 .env 配置默认设备地址和 AES 密钥。</p>
+          <p v-if="config.valid && !changed">用网线直连后，检查当前密钥能否登录机载电脑。</p>
+          <button v-if="config.valid && config.paired && !changed" type="button" class="key" :disabled="!!busy" @click="request('pair')">{{busy==='pair'?'正在核对…':'核对本机配对文件'}}</button>
+          </template>
         </template>
+        </div>
         <div role="status" :class="{warn:error}">{{error || message || (busy==='status'?'读取本机配置…':'')}}</div>
         <footer>
           <button type="button" class="ws-action" :disabled="!!busy" @click="request('status')">刷新配置</button>
-          <button v-if="config?.configured && identity!==config.identity" class="ws-action primary" :disabled="!!busy">保存登录密钥</button>
-          <button v-else-if="config?.configured" type="button" class="ws-action primary" :disabled="!!busy || !config.valid" @click="request('test')">{{busy==='test'?'登录中…':'测试有线登录'}}</button>
+          <template v-if="wireless && config">
+            <button v-if="!config.valid || changed" type="button" class="ws-action primary" :disabled="!!busy" @click="selectMode(false)">配置登录密钥</button>
+            <button v-else-if="!config.paired" type="button" class="ws-action primary" :disabled="!!busy" @click="request('pair')">{{busy==='pair'?'配对中…':'通过网线配对'}}</button>
+            <button v-else type="button" class="ws-action primary" :disabled="!!busy || !device.connected || orin.busy" @click="orin.query()">{{orin.busy?'检查中…':'检查无线连接'}}</button>
+          </template>
+          <button v-else-if="changed" class="ws-action primary" :disabled="!!busy">保存登录密钥</button>
+          <button v-else-if="config?.configured" type="button" class="ws-action primary" :disabled="!!busy || !config.valid" @click="request('test')">{{busy==='test'?'检查中…':'检查有线连接'}}</button>
           <button v-else-if="config" class="ws-action primary" :disabled="!!busy || !identity || !publicKey.trim()">{{busy==='create'?'保存中…':'保存到本机'}}</button>
         </footer>
       </form>
@@ -110,18 +139,25 @@ function open(){
 </template>
 
 <style scoped>
-.ssh-setup{width:454px;box-sizing:border-box}
-form,label{display:grid;gap:12px}
+.ssh-setup{width:454px;box-sizing:border-box;height:min(456px,88dvh)}
+.ssh-setup[open]{display:grid;grid-template-rows:auto auto minmax(0,1fr)}
+.ws-switch button{flex:1;cursor:pointer}
+form,label,.fields{display:grid;gap:12px}
+form{grid-template-rows:minmax(0,1fr) auto auto;min-height:0;margin-top:16px}
+.fields{align-content:start;overflow:auto;min-width:0;padding:3px;gap:10px}
 label{gap:6px}
 .line,footer{display:flex;align-items:center;justify-content:space-between;gap:10px}
-.address{background:var(--tint);border-radius:8px;padding:12px}
+.address{background:var(--tint);border-radius:8px;padding:8px 12px}
 code{font-size:13px;overflow-wrap:anywhere;user-select:text}
 p,span,summary,[role=status]{margin:0;color:var(--muted);font-size:13px}
 summary{cursor:pointer;color:var(--brand)}
 details p{margin:6px 0}
 select,input{box-sizing:border-box;width:100%;height:36px;padding:0 9px;background:var(--field);color:inherit;border:1px solid var(--edge);border-radius:7px;font:inherit}
-.pairing{padding-top:14px;border-top:1px solid var(--edge)}
+.key{font:inherit;font-size:13px;color:var(--brand);padding:0;border:0;background:none;cursor:pointer;justify-self:start;overflow-wrap:anywhere;text-align:left}
+.key:hover{text-decoration:underline}
 .warn{color:var(--danger)}
 [role=status]:empty{display:none}
-footer{justify-content:flex-end;margin-top:6px}
+form:has([role=status]:empty){grid-template-rows:minmax(0,1fr) auto}
+form:has([role=status]:empty) footer{grid-row:2}
+footer{grid-row:3;justify-content:flex-end;padding-top:14px;border-top:1px solid var(--edge)}
 </style>
