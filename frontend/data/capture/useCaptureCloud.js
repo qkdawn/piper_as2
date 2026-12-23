@@ -1,16 +1,28 @@
 import {computed,ref,shallowRef,watch} from 'vue'
 import {useDocumentVisibility} from '@vueuse/core'
+import {voxelGrid,cellSize} from '../../shared/renderers/sceneVoxels.js'
 import {mapCloud,previewFrame} from '../../perception/cloud/pcd'
 
-// Live scans are in the factory odometry frame. Keep them separate from the registered
-// recording preview and the final PCD, even when reconnecting to the same job.
-export function useCaptureCloud(device,task,enabled,staticMap){
+export function useCaptureCloud(device,task,panes,staticMap){
   const visibility=useDocumentVisibility()
   const live=shallowRef(null),saved=shallowRef(null)
   const message=ref(''),resultMessage=ref(''),retry=ref(0)
   const resultId=computed(()=>task.value.phase==='synced'&&task.value.id||'')
-  const preview=computed(()=>enabled.value&&device.connected&&
-    ['idle','recorded','failed','offline'].includes(task.value.phase))
+  const history=shallowRef(null)
+  const grid=voxelGrid()
+  let stamp
+  function reset(){
+    grid.clear()
+    history.value=null
+    stamp=null
+  }
+  const accumulate=computed(()=>!task.value.preview&&!resultId.value&&
+    ['idle','offline','starting','recording'].includes(task.value.phase))
+  // Keep the last accumulation through stop, clear it across jobs or odom sessions.
+  watch([()=>device.panel.identity,()=>device.connected,()=>task.value.job,
+    ()=>task.value.phase==='starting',()=>!!task.value.preview||!!resultId.value],reset,{flush:'sync'})
+  const preview=computed(()=>device.connected&&
+    (panes.value.includes('live')||accumulate.value&&panes.value.includes('cloud')))
 
   watch([preview,()=>device.panel.identity,visibility,retry],([on,,visible],_,cleanup)=>{
     live.value=null
@@ -30,8 +42,24 @@ export function useCaptureCloud(device,task,enabled,staticMap){
     ws.onopen=next
     ws.onmessage=event=>{
       clearTimeout(timer)
-      live.value=previewFrame(event.data)
-      message.value=live.value?'实时预览':'等待雷达点云'
+      let packet
+      try{packet=JSON.parse(event.data)}
+      catch{
+        live.value=null
+        message.value='雷达预览格式不匹配，请重启工作台服务'
+        return
+      }
+      const scan=previewFrame(packet.data)
+      live.value=scan&&packet.pose?{xyz:scan.xyz,pose:packet.pose}:null
+      message.value=!scan?'等待雷达点云':!packet.calibrated?'缺少雷达安装高度标定':!packet.pose?'等待同步位姿':''
+      if(scan&&accumulate.value){
+        const time=BigInt(packet.stamp)
+        if(stamp!=null&&time<stamp)reset()
+        stamp=time
+        const before=grid.length
+        grid.accumulate(scan.xyz)
+        if(grid.length!==before)history.value={xyz:grid.xyz,step:cellSize,cameraInit:false}
+      }
       next()
     }
     ws.onclose=event=>{
@@ -61,5 +89,5 @@ export function useCaptureCloud(device,task,enabled,staticMap){
       if(!request.signal.aborted)resultMessage.value=e.message
     }
   },{immediate:true})
-  return {preview,live,saved,message,resultMessage}
+  return {history,live,saved,message,resultMessage}
 }

@@ -126,12 +126,13 @@ onBeforeUnmount(()=>{revision++})
 const {task}=toRefs(ui)
 const result=shallowRef(null),cloud=shallowRef(null)
 const staticMap=computed(()=>result.value?.staticPoints&&result.value.pcd===task.value.id?result.value:null)
-const {preview,live,saved,message,resultMessage}=useCaptureCloud(
-  device,task,computed(()=>real.value&&!standalone),staticMap)
-const display=computed(()=>preview.value?live.value:saved.value??frame.value)
+const panes=ref([])
+const {history,live,saved,message,resultMessage}=useCaptureCloud(
+  device,task,computed(()=>real.value?panes.value:[]),staticMap)
+const display=computed(()=>saved.value??frame.value??history.value)
 const cloudStatus=computed(()=>{
   const {phase,preview:encoded}=task.value
-  if(preview.value)return live.value?message.value+' · '+(live.value.xyz.length/3).toLocaleString()+' 点':message.value
+  if(history.value)return '里程计累计 · '+(history.value.xyz.length/3).toLocaleString()+' 格'
   if(saved.value)return '建图结果 · '+(saved.value.xyz.length/3).toLocaleString()+' 点'
   if(synced.value)return resultMessage.value
   if(pointCount.value){
@@ -275,10 +276,11 @@ watch(()=>ui.task.preview?(ui.task.job??''):null,(job,_,cleanup)=>{
 
 <template>
 <section v-if="real" id="taskDesk">
-  <CaptureStage v-slot="{visible,toolbar}">
-    <CumulativeCloud :key="preview?'live':saved?.cameraInit===false?task.id:task.job" capture :paused="!visible" :toolbar="toolbar"
+  <CaptureStage :live="live" :message="message" @visibility-change="panes=$event" v-slot="{visible,toolbar}">
+    <CumulativeCloud :key="history?'odom':saved?.cameraInit===false?task.id:task.job" capture :paused="!visible" :toolbar="toolbar"
       :frame="display" :track="display?.track" :status="cloudStatus"/>
-    <div v-if="!preview&&!saved&&cellSize" class="cloudHeights">低处<i :style="{background:'linear-gradient(to right,'+voxelColors.join(',')+')'}"></i>高处</div>
+    <div v-if="!history&&!saved&&cellSize" class="cloudHeights">低处<i :style="{background:'linear-gradient(to right,'+voxelColors.join(',')+')'}"></i>高处</div>
+    <span v-if="history" class="odomLabel" :title="cloudStatus">里程计累计</span>
     <div v-if="!display" class="cloudIdle" aria-hidden="true"><SvgIcon name="scan" :size="32"/></div>
   </CaptureStage>
   <aside>
@@ -366,6 +368,8 @@ watch(()=>ui.task.preview?(ui.task.job??''):null,(job,_,cleanup)=>{
 .resultTitle a{color:var(--brand)}
 .captureTask :deep(.mapSaveRow){grid-template-columns:minmax(0,1fr) auto;gap:6px 8px;margin:10px 0 14px}
 .captureTask :deep(.mapSaveRow label){grid-column:1/-1}
+.odomLabel{position:absolute;top:54px;left:14px;color:var(--view-ink);background:var(--view-tool);border-radius:6px;padding:5px 8px;font-size:12px;pointer-events:none}
+@container (max-width:480px){.odomLabel{top:76px;left:8px}}
 .cloudIdle{color:#667a94}
 .captureTask:is([data-phase=recording],[data-phase=synced]) #taskPhase{color:var(--positive)}
 #taskDesk .captureTask #taskNote.warning,.captureTask:is([data-phase=failed],[data-phase=retry]) #taskPhase{color:var(--warning,#a33f12)}
