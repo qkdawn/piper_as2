@@ -198,6 +198,7 @@ def serve():
         source_ns = nanoseconds(reference.time_ref if factory else stamp)
         if native:
             scans.append((stamp, points, source_ns))
+            scan_ready.trigger()
             return
 
         def compute():
@@ -338,7 +339,7 @@ def serve():
             return
 
     def update():
-        nonlocal pending, error, joint_status, factory_stamp
+        nonlocal pending, error
         if joint_filter is not None:
             joint_filter.drain()
         if native:
@@ -364,6 +365,15 @@ def serve():
                 error = str(exc)
         if reader is not None:
             receive_factory()
+        process_scans()
+        status.publish(String(data=json.dumps(dict(frames=terrain.frames, error=map_error or error, joints=joint_status,
+                                                  terrain=map_stats,
+                                                  source=source, odometry='robot_pose' if factory else 'fastlio',
+                                                  factoryStamp=factory_stamp))))
+
+    def process_scans():
+        nonlocal error, joint_status, factory_stamp
+        submitted = False
         # The EKF can publish TF after the corresponding cloud. Never project
         # using a different timestamp or block the executor that receives TF.
         while scans:
@@ -397,18 +407,27 @@ def serve():
                         xyz = filtered @ calibrated[:3, :3].T + calibrated[:3, 3]
                         if planner:
                             planner.latest = stamp, xyz
+                            submitted = True
                         if display_pub.get_subscription_count():
                             display_pub.publish(create_cloud_xyz32(msg.header, xyz.astype(np.float32)))
                     except Exception as exc:
                         node.get_logger().warning(f'Display cloud: {exc}', throttle_duration_sec=10.)
             except Exception as exc:
                 error = str(exc)
-        status.publish(String(data=json.dumps(dict(frames=terrain.frames, error=map_error or error, joints=joint_status,
-                                                  terrain=map_stats,
-                                                  source=source, odometry='robot_pose' if factory else 'fastlio',
-                                                  factoryStamp=factory_stamp))))
+        if submitted:
+            planner.pump()
+
+    def on_scan_ready():
+        # Run outside the synchronizer lock. If joints are still arriving,
+        # leave this batch for the regular update instead of filtering early.
+        if scans:
+            joint_filter.drain()
+            if joint_filter.samples and joint_filter.samples[-1][0] >= scans[-1][2]:
+                process_scans()
 
     planner = None
+    if native:
+        scan_ready = node.create_guard_condition(on_scan_ready)
     if native and (directory/'libas2_scan.so').is_file():
         from nav_scan import Scan
         planner = Scan(node, buffer)
