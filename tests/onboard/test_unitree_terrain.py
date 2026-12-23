@@ -6,7 +6,24 @@ import unittest
 import numpy as np
 
 from onboard.perception.lidar.nav_map_stream import join
+from onboard.perception.lidar.nav_scan import double_cylinder_footprint
 from onboard.perception.lidar.nav_terrain import fuse, level_rotation, project, self_voxels, verify_volume
+
+
+class ScanFootprintTests(unittest.TestCase):
+    def test_nav2_edges_enclose_both_discs_and_keep_the_waist(self):
+        radius, offset, cell = .25, .18, .02
+        points = np.array(double_cylinder_footprint(radius, offset, cell))
+        edges = np.roll(points, -1, axis=0) - points
+        lengths = np.linalg.norm(edges, axis=1)
+        self.assertTrue(np.all((lengths > 0) & (lengths <= cell)))
+        for x in (-offset, offset):
+            delta = points - [x, 0]
+            t = np.clip(-(delta * edges).sum(axis=1) / lengths**2, 0, 1)
+            distances = np.linalg.norm(delta + t[:, None] * edges, axis=1)
+            self.assertGreaterEqual(distances.min(), radius - 1e-12)
+        waist = points[points[:, 0] == 0, 1]
+        np.testing.assert_allclose(np.sort(waist), np.sqrt(radius**2 - offset**2) * np.array([-1, 1]))
 
 
 class TerrainTests(unittest.TestCase):

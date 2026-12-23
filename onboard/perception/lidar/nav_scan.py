@@ -1,4 +1,6 @@
 """ROS transport for SCAN on the private navigation domain. No drive publisher."""
+import json
+import math
 import os
 from pathlib import Path
 import signal
@@ -20,9 +22,35 @@ def profile(root):
     return result
 
 
+def double_cylinder_footprint(radius, offset, resolution):
+    """Circumscribe the union of SCAN's overlapping discs in base_footprint."""
+    if not (math.isfinite(radius) and 0 <= offset < radius and
+            math.isfinite(resolution) and resolution > 0):
+        raise ValueError('SCAN requires overlapping cylinders and positive costmap resolution')
+    # Follow the exposed front arc between the two circle intersections.
+    # Adjacent tangents meet outside the disc, with edges at most one cell long.
+    angle = math.acos(-offset / radius)
+    count = math.ceil(angle / (2 * math.atan(resolution / (2 * radius))))
+    step = angle / count
+    distance = radius / math.cos(step / 2)
+    front = [[0., -math.sqrt(radius**2 - offset**2)]]
+    for i in range(-count, count):
+        theta = (i + .5) * step
+        front.append([offset + distance * math.cos(theta), distance * math.sin(theta)])
+    return front + [[-x, -y] for x, y in front]
+
+
 def configure_nav2(config, root):
     """Keep FollowPath and its stop chain aligned with the SCAN tracker."""
-    tracker = profile(root)['/as2_scan/closed_loop_controller']['ros__parameters']
+    nodes = profile(root)
+    planner = nodes['/as2_scan/scan_planner_node']['ros__parameters']
+    maps = [config[name][name]['ros__parameters'] for name in ('global_costmap', 'local_costmap')]
+    footprint = json.dumps(double_cylinder_footprint(
+        planner['grid_map.double_cylinder_radius'], planner['grid_map.double_cylinder_offset'],
+        min(layer['resolution'] for layer in maps)))
+    for layer in maps:
+        layer.update(footprint=footprint, footprint_padding=0.)
+    tracker = nodes['/as2_scan/closed_loop_controller']['ros__parameters']
     vx, vy = tracker['max_vx'], tracker['max_vy']
     server = config['controller_server']['ros__parameters']
     smoother = config['velocity_smoother']['ros__parameters']
