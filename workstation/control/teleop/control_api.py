@@ -146,7 +146,9 @@ def fresh_control(request):
 ENROLLMENT_PROMPTS = {
     "test": "语音测试。",
     "start": "看镜头。",
-    "verify": "换个角度。",
+    "left": "向左转。",
+    "right": "向右转。",
+    "verify": "采集完成。",
     "saved": "已保存。",
 }
 

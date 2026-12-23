@@ -56,6 +56,7 @@ def store(record):
 class Enrollment:
     def __init__(self):
         self.phase = "preview"
+        self.guide = None
         self.total = np.zeros(512)
         self.samples = self.checks = 0
         self.mean = self.low = self.high = None
@@ -67,10 +68,17 @@ class Enrollment:
         if len(vectors) == 1 and vectors[0] is not None:
             v = np.asarray(vectors[0])
             if v.shape != (512,) or not np.isfinite(v).all():
-                raise ValueError("机载特征格式异常")
+                raise ValueError("人脸特征格式异常")
             if self.phase == "capture":
-                self.total += v
-                self.samples += 1
+                pose = faces[0].get("direction")
+                if self.guide != "front" or pose == "front":
+                    self.total += v
+                    self.samples += 1
+                if pose == self.guide:
+                    if pose == "right":
+                        self.freeze()
+                    else:
+                        self.guide = "left" if pose == "front" else "right"
             elif self.phase == "verify":
                 similarity = float(np.clip(self.total @ v, -1, 1))
                 self.checks += 1
@@ -80,8 +88,13 @@ class Enrollment:
                     self.low = min(self.low, similarity)
                     self.high = max(self.high, similarity)
                     self.mean += (similarity - self.mean) / self.checks
-        return dict(**frame, phase=self.phase, samples=self.samples, checks=self.checks,
+        return dict(**frame, phase=self.phase, guide=self.guide, samples=self.samples, checks=self.checks,
                     similarity=similarity, mean=self.mean, min=self.low, max=self.high)
+
+    def freeze(self):
+        self.total /= np.linalg.norm(self.total)
+        self.phase = "verify"
+        self.guide = None
 
     def command(self, msg):
         action = msg.get("action")
@@ -89,9 +102,9 @@ class Enrollment:
             self.__init__()
         elif action == "capture" and self.phase == "preview":
             self.phase = "capture"
+            self.guide = "front"
         elif action == "verify" and self.phase == "capture" and np.linalg.norm(self.total):
-            self.total /= np.linalg.norm(self.total)
-            self.phase = "verify"
+            self.freeze()
         elif action == "save" and self.phase == "verify" and self.checks:
             name = msg.get("name")
             if not isinstance(name, str) or not 1 <= len(name.strip()) <= 64:

@@ -115,23 +115,27 @@ class DashboardTest(LoopbackCase):
         from perception.camera.face_api import Enrollment
         session = Enrollment()
 
-        def frame(*axes):
-            faces = [{"embedding": [int(i == axis) for i in range(512)]} for axis in axes]
+        def frame(*axes, direction="front"):
+            faces = [{"direction": direction, "embedding": [int(i == axis) for i in range(512)]} for axis in axes]
             packet = session.observe({"faces": faces})
             self.assertTrue(all("embedding" not in face for face in packet["faces"]))
             return packet
 
         session.command({"action": "capture"})
         self.assertEqual(frame(0, 1)["samples"], 0)
-        frame(0)
-        frame(1)
-        session.command({"action": "verify"})
+        self.assertEqual(frame(1, direction="left")["samples"], 0)
+        self.assertEqual(frame(0)["guide"], "left")
+        self.assertEqual(frame(1, direction="right")["guide"], "left")
+        self.assertEqual(frame(0, direction="left")["guide"], "right")
+        self.assertEqual(frame()["guide"], "right")
+        completed = frame(1, direction="right")
+        self.assertEqual((completed["phase"], completed["checks"]), ("verify", 0))
         with self.assertRaises(ValueError):
             session.command({"action": "save", "name": "Test"})
         self.assertEqual(frame(2)["similarity"], 0)
         self.assertAlmostEqual(frame(0)["similarity"], 2 ** -.5)
         record = session.command({"action": "save", "name": "Test"})
-        self.assertEqual((record["samples"], record["checks"]), (2, 2))
+        self.assertEqual((record["samples"], record["checks"]), (4, 2))
         self.assertEqual(record["embedding"][2], 0)
         session.command({"action": "reset"})
         self.assertEqual(frame(0)["samples"], 0)

@@ -58,6 +58,18 @@ def detect(image, detector):
             for i in np.asarray(indices).reshape(-1)]
 
 
+def direction(points):
+    """Approximate turn from the nose relative to both sides of the face."""
+    # Project onto the eye line to remove roll. On unmirrored AS2 video,
+    # the person's left is image right. Use the closest facial reference.
+    eye_axis = points[1] - points[0]
+    side_a, side_b = (points[:2] + points[3:]) / 2
+    if (side_b - side_a) @ eye_axis <= 0:
+        return None
+    anchors = [(side_a + side_b) / 2, side_b, side_a]
+    return ("front", "left", "right")[np.argmin(np.abs((anchors - points[2]) @ eye_axis))]
+
+
 def observe(jpeg, extract):
     image = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
     if image is None:
@@ -66,6 +78,7 @@ def observe(jpeg, extract):
     found = detect(image, detector)
     if extract and len(found) == 1:
         face, points = found[0]
+        face["direction"] = direction(points)
         target = np.float32([[38.2946, 51.6963], [73.5318, 51.5014], [56.0252, 71.7366],
                              [41.5493, 92.3655], [70.7299, 92.2041]])
         matrix, _ = cv2.estimateAffinePartial2D(points, target, method=cv2.LMEDS)

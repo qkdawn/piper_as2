@@ -16,6 +16,8 @@ const name = ref(''), pending = ref(''), error = ref(''), saved = ref('')
 const voice = ref(true), voiceError = ref('')
 const people = ref([]), listError = ref(''), removing = ref(null), deleting = ref(false)
 const phase = computed(() => frame.value?.phase || 'preview')
+const poses = {front:'看镜头', left:'向左转', right:'向右转'}
+const guide = computed(() => frame.value?.guide)
 const count = computed(() => frame.value?.faces.length)
 const box = computed(() => count.value === 1 ? frame.value.faces[0].box : null)
 const status = computed(() => {
@@ -24,8 +26,9 @@ const status = computed(() => {
   if (!frame.value) return error.value ? '视频已连接' : '正在分析画面…'
   if (!count.value) return '没有检测到人脸，请看向镜头'
   if (count.value > 1) return '请单独面对镜头'
+  if (guide.value) return poses[guide.value]
   if (phase.value === 'capture') return '看镜头，保持自然'
-  if (phase.value === 'verify') return '换个角度，观察相似度'
+  if (phase.value === 'verify') return '采集完成，换个角度验证'
   return '请确认框中是录入本人'
 })
 const score = n => Number.isFinite(n) ? n.toFixed(3) : '—'
@@ -44,10 +47,15 @@ async function speak(message) {
 }
 
 // A transient detection change must not queue speech behind the next instruction.
-watch(phase, stage => {
-  if (stage === 'capture') speak('start')
-  if (stage === 'verify') speak('verify')
+// Wait for the first analyzed frame so an already frontal face can skip
+// the spoken front cue without queuing two commands back to back.
+const awaitingPose = ref(false)
+const cue = computed(() => {
+  if (phase.value === 'verify') return 'verify'
+  if (phase.value !== 'capture' || awaitingPose.value) return null
+  return guide.value === 'front' || !guide.value ? 'start' : guide.value
 })
+watch(cue, message => { if (message) speak(message) })
 
 function stop() {
   socket.value?.close()
@@ -124,6 +132,7 @@ function open() {
       frame.value = data.width ? data : {...frame.value, ...data, faces:frame.value.faces}
       const expected = pending.value === 'reset' ? 'preview' : pending.value
       if (data.phase === expected) pending.value = ''
+      if (data.phase === 'capture' && data.width) awaitingPose.value = false
     }
   }
 }
@@ -131,6 +140,7 @@ function open() {
 function send(action) {
   if (pending.value || socket.value?.readyState !== WebSocket.OPEN) return
   error.value = ''
+  awaitingPose.value = action === 'capture'
   pending.value = action
   socket.value.send(JSON.stringify(action === 'save' ? {action, name:name.value.trim()} : {action}))
 }
@@ -206,6 +216,11 @@ useEventListener(window, 'pagehide', stop)
       <label class="field">姓名
         <input class="ws-field" v-model="name" maxlength="64" autocomplete="off" placeholder="输入录入人姓名" :disabled="pending==='save'">
       </label>
+      <div v-if="guide" class="poses">
+        <span v-for="(label, key, i) in poses" :key="key" :aria-current="guide===key?'step':undefined">
+          {{ i < Object.keys(poses).indexOf(guide) ? '✓ ' : '' }}{{ label }}
+        </span>
+      </div>
       <dl v-if="phase!=='preview'">
         <div><dt>已采集</dt><dd>{{ frame?.samples ?? 0 }} 帧</dd></div>
         <template v-if="phase==='verify'">
@@ -216,14 +231,15 @@ useEventListener(window, 'pagehide', stop)
         </template>
       </dl>
       <p v-if="phase==='verify'">比较新画面与已采集的模板。相似度越高越接近，不能视为识别准确率。</p>
-      <p v-else-if="phase==='capture'">仅采集单人画面。采集期间请勿换人，进入验证后停止添加样本。</p>
-      <p v-else>请征得本人同意。确认保存后，姓名与人脸模板将由本机当前 Windows 用户加密保存。</p>
+      <p v-else-if="guide">按自己的左右方向轻转头，采齐后自动验证。请勿中途换人。</p>
+      <p v-else-if="phase==='capture'">采集期间请勿换人。</p>
+      <p v-else>经本人同意后开始。正对镜头，按提示向左、向右转头。确认后由本机 Windows 账户加密保存。</p>
       <p v-if="error" class="problem" role="alert">{{ error }}</p>
       <p v-if="saved" class="success" role="status">{{ saved }} 的人脸模板已保存</p>
       <div class="actions">
         <button v-if="phase!=='preview'" class="ws-action" :disabled="!!pending" @click="send('reset')">清空重录</button>
         <button v-if="phase==='preview'" class="ws-action primary" :disabled="!!pending || !name.trim() || !box || videoState!=='online'" @click="send('capture')">开始采集</button>
-        <button v-else-if="phase==='capture'" class="ws-action primary" :disabled="!!pending || !frame.samples" @click="send('verify')">结束采集并验证</button>
+        <button v-else-if="phase==='capture'" class="ws-action primary" :disabled="!!pending || !frame.samples" @click="send('verify')">{{ guide ? '手动结束采集' : '结束采集并验证' }}</button>
         <button v-else class="ws-action primary" :disabled="!!pending || !name.trim() || !frame.checks" @click="send('save')">
           {{ pending==='save'?'正在保存…':'确认保存' }}
         </button>
@@ -271,6 +287,9 @@ useEventListener(window, 'pagehide', stop)
 .panel label{display:flex;align-items:center;gap:6px;font-size:13px}
 .panel input[type=checkbox]{margin:0}
 .panel label.field{flex-direction:column;align-items:stretch}
+.poses{display:flex;gap:4px;padding:4px;border-radius:10px;background:var(--surface)}
+.poses span{flex:1;text-align:center;padding:6px 0;color:var(--muted);border-radius:7px}
+.poses [aria-current]{background:var(--brand);color:white;font-weight:600}
 .steps{font-size:13px;color:var(--muted)}
 .steps span{padding:8px;border-bottom:2px solid var(--edge)}
 .steps [aria-current]{border-color:var(--accent);color:var(--accent);font-weight:600}
