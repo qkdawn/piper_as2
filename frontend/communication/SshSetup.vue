@@ -44,6 +44,29 @@ async function checkLogin(){
   }
 }
 const wireless = ref(true)
+const visible = ref(false)
+const ethernet = ref({})
+const networkStates = {
+  checking:'检测中…', ready:'网卡就绪', disconnected:'未连接网线',
+  address:'缺少 192.168.123.x/24 地址', ambiguous:'多个直连地址', failed:'检测失败'
+}
+let probe
+async function inspectEthernet(){
+  probe?.abort()
+  if(!visible.value || wireless.value)return
+  probe = new AbortController()
+  const {signal} = probe
+  ethernet.value = {state:'checking'}
+  try {
+    const response = await postSetup({action:'wired'},signal)
+    const data = await response.json()
+    if(!signal.aborted)ethernet.value = response.ok ? data : {state:'failed'}
+  } catch {
+    if(!signal.aborted)ethernet.value = {state:'failed'}
+  }
+}
+
+watch([visible,wireless],inspectEthernet)
 const changed = computed(()=>config.value?.editable && identity.value!==config.value.identity)
 function selectMode(value){
   if(wireless.value===value)return
@@ -76,6 +99,7 @@ async function request(action){
     const response = await postSetup(payload)
     const data = await response.json()
     if(!response.ok){
+      if(action==='test' || action==='pair')inspectEthernet()
       error.value = response.status===404 ? '当前工作台缺少 SSH 设置接口，请重启本机工作台' : data.detail || data.error || '无法读取 SSH 设置'
       return
     }
@@ -100,6 +124,7 @@ function open(){
   wireless.value = device.form.mode !== 'WIRED'
   publicKey.value = ''
   dialog.value.showModal()
+  visible.value = true
   refresh()
 }
 </script>
@@ -107,11 +132,11 @@ function open(){
 <template>
   <button v-bind="$attrs" type="button" aria-haspopup="dialog" @click="open"><slot :status="status">机载 SSH 设置</slot></button>
   <Teleport to="body">
-    <dialog class="ws-modal ssh-setup" ref="dialog" aria-label="机载 SSH 设置" @keydown.stop
+    <dialog class="ws-modal ssh-setup" ref="dialog" aria-label="机载 SSH 设置" @keydown.stop @close="visible=false"
       @cancel="busy && $event.preventDefault()">
       <DialogHeading title="机载 SSH 设置" :busy="!!busy" @close="dialog.close()">
         <button type="button" class="ws-tool refresh" aria-label="刷新配置" title="刷新配置"
-                :disabled="!!busy || checking" @click="request('status')"><SvgIcon name="loop" :size="16"/></button>
+                :disabled="!!busy || checking" @click="inspectEthernet();request('status')"><SvgIcon name="loop" :size="16"/></button>
       </DialogHeading>
       <div class="ws-switch" role="group" aria-label="SSH 连接方式">
         <button type="button" :aria-pressed="wireless" :disabled="!!busy" @click="selectMode(true)">无线</button>
@@ -135,7 +160,12 @@ function open(){
             </div>
           </template>
           <template v-else>
-          <div class="line"><strong>as2-edu</strong><code>{{config.user}}@{{config.host}}:{{config.port}}</code></div>
+            <div class="line">
+              <strong>以太网</strong>
+              <span class="state" role="status" :class="{success:ethernet.state==='ready', checking:ethernet.state==='checking'}">
+                {{networkStates[ethernet.state] || '状态未知'}}
+              </span>
+            </div>
           <template v-if="config.configured">
             <div v-if="!config.editable" class="line">登录密钥 <code>{{config.identity || '未指定'}}</code></div>
             <p v-if="!config.valid" class="warn">目标与项目默认的 unitree@192.168.123.18:22 不符，请核对本机配置。</p>
@@ -151,7 +181,7 @@ function open(){
                 <option v-for="name in config.keys" :key="name">{{name}}</option>
               </select>
             </label>
-            <details v-if="!wireless || !config.keys.length" :open="!config.keys.length">
+            <details v-if="!config.keys.length || (!wireless && !config.configured)" :open="!config.keys.length">
               <summary>如何准备登录密钥？</summary>
               <p>在 PowerShell 生成个人密钥，已有密钥可跳过。请勿覆盖原文件。生成后刷新列表。</p>
               <code>New-Item -ItemType Directory -Force "$HOME/.ssh"<br>ssh-keygen -t ed25519 -f "$HOME/.ssh/id_ed25519_as2_edu"</code>
@@ -165,7 +195,14 @@ function open(){
             </label>
             <p>向管理员索取已核验的 Orin 主机公钥（ssh_host_ed25519_key.pub）。保存将向本机 ~/.ssh/config 添加别名并记录主机身份。</p>
           </template>
-          <button v-if="config.valid && config.paired && !changed" type="button" class="key" :disabled="!!busy" @click="request('pair')">{{busy==='pair'?'正在核对…':'核对本机配对文件'}}</button>
+          <details class="connection">
+            <summary>连接详情</summary>
+            <div v-if="ethernet.address" class="line">本机地址<code>{{ethernet.address}}</code></div>
+            <div class="line">as2-edu<code>{{config.user}}@{{config.host}}:{{config.port}}</code></div>
+            <button v-if="config.valid && !changed" type="button" class="key" :disabled="!!busy" @click="request('pair')">
+              {{busy==='pair'?'处理中…':config.paired?'核对无线配对':'通过网线配对'}}
+            </button>
+          </details>
           </template>
         </template>
         </div>
@@ -178,6 +215,10 @@ function open(){
             <button v-else-if="!device.connected" type="button" class="ws-action primary" :disabled="!!busy" @click="connect">连接 AS2</button>
             <button v-else type="button" class="ws-action primary" :disabled="!!busy || checking" @click="checkLogin">检查无线连接</button>
           </template>
+          <button v-else-if="config?.valid && ethernet.state && !['ready','failed'].includes(ethernet.state)" type="button"
+                  class="ws-action primary" :disabled="!!busy || ethernet.state==='checking'" @click="inspectEthernet">
+            {{ethernet.state==='checking'?'检测中…':'重新检测网卡'}}
+          </button>
           <button v-else-if="config?.configured" type="button" class="ws-action primary" :disabled="!!busy || !config.valid" @click="request('test')">{{busy==='test'?'检查中…':'检查有线连接'}}</button>
           <button v-else-if="config" class="ws-action primary" :disabled="!!busy || !identity || !publicKey.trim()">{{busy==='create'?'保存中…':'保存到本机'}}</button>
         </footer>
@@ -209,6 +250,10 @@ code{font-size:13px;overflow-wrap:anywhere;user-select:text}
 p,span,summary,[role=status]{margin:0;color:var(--muted);font-size:13px}
 summary{cursor:pointer;color:var(--brand)}
 details p{margin:6px 0}
+.connection{font-size:13px}
+.connection summary{color:var(--muted)}
+.connection summary:hover{color:var(--ink)}
+.connection .line,.connection button{margin-top:8px}
 select,input{box-sizing:border-box;width:100%;height:36px;padding:0 9px;background:var(--field);color:inherit;border:1px solid var(--edge);border-radius:7px;font:inherit}
 .key{font:inherit;font-size:13px;color:var(--brand);padding:0;border:0;background:none;cursor:pointer;justify-self:start;overflow-wrap:anywhere;text-align:left}
 .key:hover{text-decoration:underline}

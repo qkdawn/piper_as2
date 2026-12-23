@@ -1,7 +1,7 @@
 # Windows direct cable to the AS2 EDU. No password or private key is stored here.
 [CmdletBinding()]
 param([int]$InterfaceIndex, [switch]$Check, [switch]$ConfigureOnly,
-      [switch]$ResolveOnly, [ipaddress]$Wired, [switch]$Wireless, [string]$Command)
+      [switch]$ResolveOnly, [switch]$Inspect, [ipaddress]$Wired, [switch]$Wireless, [string]$Command)
 $ErrorActionPreference = 'Stop'
 $board = '192.168.123.18'
 if ($Wireless) {
@@ -30,6 +30,12 @@ $addresses = @(foreach ($adapter in $adapters) {
             $_.IPAddress -notin @($board, '192.168.123.161', '192.168.123.0', '192.168.123.255') -and
             (!$Wired -or $_.IPAddress -eq $Wired.IPAddressToString) }
 })
+if ($Inspect) {
+    if (!$adapters.Count) { return 'disconnected' }
+    if (!$addresses.Count) { return 'address' }
+    if ($addresses.Count -gt 1) { return 'ambiguous' }
+    return $addresses[0].IPAddress
+}
 if ($addresses.Count -gt 1) {
     if ($ResolveOnly) { return }
     throw 'Ambiguous AS2 link. Specify -InterfaceIndex or -Wired.'

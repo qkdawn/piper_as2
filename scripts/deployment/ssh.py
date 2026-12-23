@@ -13,10 +13,14 @@ class WiredUnavailable(RuntimeError):
     """No direct Ethernet path to the configured Orin."""
 
 
-def wired_bind(check_output=subprocess.check_output):
-    address = check_output([
+def wired_address(check_output=subprocess.check_output, *, inspect=False):
+    return check_output([
         shutil.which('pwsh.exe') or 'powershell.exe', '-NoProfile', '-File', str(ROOT/'scripts/communication/as2-ssh.ps1'), '-ResolveOnly'
-    ], text=True, timeout=15).strip()
+    ] + (['-Inspect'] if inspect else []), text=True, timeout=15).strip()
+
+
+def wired_bind(check_output=subprocess.check_output):
+    address = wired_address(check_output)
     if not address:
         raise WiredUnavailable('No AS2 Ethernet address. Check the cable and IPv4 settings.')
     return ['-o', 'BindAddress=' + str(IPv4Address(address))]

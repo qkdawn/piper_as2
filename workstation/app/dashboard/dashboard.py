@@ -58,7 +58,7 @@ api = APIRouter()
 
 class SshSetup(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    action: Literal["status", "create", "change", "test", "pair", "wireless"]
+    action: Literal["status", "create", "change", "test", "pair", "wireless", "wired"]
     identity: str = ""
     previous: str = ""
     public: str = ""
@@ -73,6 +73,12 @@ async def orin_ssh(request: Request):
     except ValueError:
         raise HTTPException(400, "SSH 设置参数无效") from None
     try:
+        if data.action == "wired":
+            from scripts.deployment.ssh import wired_address
+            address = await anyio.to_thread.run_sync(partial(wired_address, inspect=True))
+            if address in ("disconnected", "address", "ambiguous"):
+                return {"state": address}
+            return {"state": "ready", "address": str(IPv4Address(address))}
         if data.action != "wireless":
             return await anyio.to_thread.run_sync(partial(setup, **data.model_dump()))
 
