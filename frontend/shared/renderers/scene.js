@@ -2,8 +2,8 @@ import {watch} from 'vue'
 import {viewBackground} from './viewTheme.js'
 import {sceneResources} from './resources.js'
 import * as T from 'three'
-import {cloudPass,splatMaterial} from './potree.js'
-import {voxelLayer,voxelColors} from './voxelLayer.js'
+import {cloudPass} from './potree.js'
+import {voxelLayer} from './voxelLayer.js'
 import {previewLayout,exteriorView,interiorView,eyeBlocked} from './previewView.js'
 
 export function dragView(surface, move, zoom, hover) {
@@ -154,20 +154,14 @@ export function pointLayer(scene,size,heightColor){
   }
 }
 
-// Only a PCL preview has a measured cell size. Keep legacy XYZ and saved
-// clouds as points, even when switching formats in an existing view.
 export function mapLayer(world){
   const {renderer}=world
   const scene=new T.Scene()
-  const points=new T.Points(new T.BufferGeometry(),splatMaterial())
-  scene.add(points)
   const cells=voxelLayer(scene)
-  const ramp=voxelColors.map(c=>new T.Color(c)),tint=new T.Color()
-  const u=points.material.uniforms
   let pass
   world.cloudPass={
     draw(camera,enhanced){
-      pass??=cloudPass(renderer,scene,points)
+      pass??=cloudPass(renderer,scene)
       pass.draw(camera,enhanced)
     },
     dispose(){
@@ -178,28 +172,16 @@ export function mapLayer(world){
   return {
     scene,
     paint(xyz,step=0,rgb=xyz?.rgb,layout){
-      cells.paint(xyz,step)
-      const n=step>0?0:(xyz?.length??0)/3
-      const {position,color}=vertices(points,n)
-      if(!n)return
+      if(step>0 || !xyz?.length)return cells.paint(xyz,step)
+      // Raw samples have no measured cell size. Estimate a display edge from
+      // the trimmed surface area, without snapping or merging the samples.
       const {lo,hi}=layout??previewLayout(xyz,0,false)
       const [w,d,h]=hi.map((v,i)=>v-lo[i])
-      // A flat XYZ buffer carries no octree spacing. Estimate the projected
-      // footprint from the trimmed bounding surface, never change the samples.
-      u.spacing.value=2*Math.sqrt(2*(w*d+w*h+d*h)/n)
-      position.array.set(xyz)
-      if(rgb)color.array.set(rgb)
-      else for(let i=0;i<n;i++){
-        const t=7*T.MathUtils.clamp((xyz[3*i+2]-lo[2])/Math.max(.01,h),0,1)
-        const k=Math.min(6,Math.floor(t))
-        tint.lerpColors(ramp[k],ramp[k+1],t-k)
-        color.setXYZ(i,tint.r,tint.g,tint.b)
-      }
+      const n=xyz.length/3
+      const edge=Math.sqrt(2*(w*d+w*h+d*h)/n)||Math.max(w,d,h)/n||.01
+      cells.paint(xyz,edge,0,rgb,[lo[2],lo[2]+Math.max(.01,h)])
     },
-    cut(z){
-      u.ceiling.value=z??Infinity
-      cells.cut(z)
-    }
+    cut:cells.cut
   }
 }
 

@@ -46,10 +46,10 @@ test('Orin PCL 1.10 voxel I-frame decodes independently on both sides of the ori
   assert.equal(previewFrame('A'.repeat(16)).step,0)
 })
 
-test('occupied cells fill one box each at the current resolution, raw XYZ stays points',()=>{
+test('measured cells retain resolution and raw XYZ uses display cubes',()=>{
   const layer=mapLayer({})
   const objects=layer.scene.children
-  const cells=objects.find(o=>o.isMesh),points=objects.find(o=>o.isPoints)
+  const cells=objects.find(o=>o.isMesh)
   const g=cells.geometry,u=cells.material.uniforms
   g.computeBoundingBox()
   assert.deepEqual(g.boundingBox.min.toArray(),[-.5,-.5,-.5])
@@ -59,7 +59,7 @@ test('occupied cells fill one box each at the current resolution, raw XYZ stays 
   for(const [step,x] of [[.06,[-1,0,4]],[.48,[0]],[.12,[-3,-1,0,1]]]){
     const xyz=Float32Array.from(x.flatMap(i=>[i+.5,.5,.5]),v=>v*step)
     layer.paint(xyz,step)
-    assert.ok(cells.visible&&!points.visible)
+    assert.ok(cells.visible)
     assert.equal(g.instanceCount,x.length)
     buffer ??= g.attributes.cellCenter.array
     assert.equal(g.attributes.cellCenter.array,buffer)
@@ -70,12 +70,17 @@ test('occupied cells fill one box each at the current resolution, raw XYZ stays 
   }
   layer.cut(null)
   assert.equal(u.ceiling.value,Infinity)
-  layer.paint(new Float32Array(6))
-  assert.ok(!cells.visible&&points.visible)
-  assert.equal(g.instanceCount,0)
-  assert.equal(points.geometry.drawRange.count,2)
+  const xyz=new Float32Array([0,0,0,.1,.2,.3])
+  const rgb=new Float32Array([1,0,0,0,1,0])
+  layer.paint(xyz,0,rgb)
+  assert.ok(cells.visible&&u.cellSize.value>0&&u.useRGB.value)
+  assert.equal(g.instanceCount,2)
+  assert.deepEqual(g.attributes.cellCenter.array.subarray(0,6),xyz)
+  assert.deepEqual(g.attributes.cellRGB.array.subarray(0,6),rgb)
+  layer.paint(xyz,.06)
+  assert.equal(u.useRGB.value,false)
   layer.paint()
-  assert.ok(!points.visible&&!cells.visible)
+  assert.ok(!cells.visible)
 })
 
 test('voxel uploads include pending scans and rebuild after growth or reset',()=>{
