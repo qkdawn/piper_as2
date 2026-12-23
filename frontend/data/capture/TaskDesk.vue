@@ -66,7 +66,8 @@ let currentJob
 function captureStatus(data){
   const {phase,job,captureOptions,liveMapping,cleanupOptions,limit}=data
   if(phase==='starting'||phase==='idle')currentJob=undefined
-  if(job&&['recording','closing','processing','ready','syncing','retry'].includes(phase))currentJob=job
+  // Transfer alone can be an automatic re-sync of a historical map.
+  if(job&&['recording','closing','processing'].includes(phase))currentJob=job
   if(phase==='synced'&&(!job||job!==currentJob)){
     return {phase:'idle',captureOptions,liveMapping,cleanupOptions,limit}
   }
