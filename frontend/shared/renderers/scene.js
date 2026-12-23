@@ -4,6 +4,7 @@ import {sceneResources} from './resources.js'
 import * as T from 'three'
 import {cloudPass} from './potree.js'
 import {voxelLayer} from './voxelLayer.js'
+import {cellSize,voxelGrid} from './sceneVoxels.js'
 import {previewLayout,exteriorView,interiorView,eyeBlocked} from './previewView.js'
 
 export function dragView(surface, move, zoom, hover) {
@@ -173,13 +174,16 @@ export function mapLayer(world){
     scene,
     paint(xyz,step=0,rgb=xyz?.rgb,layout){
       if(step>0 || !xyz?.length)return cells.paint(xyz,step)
-      // Raw samples have no measured cell size. Estimate a display edge from
-      // the trimmed surface area, without snapping or merging the samples.
+      const grid=voxelGrid()
+      const colors=rgb&&new Float32Array(rgb.length)
+      // Keep the first sample's color for each occupied cell.
+      grid.accumulate(xyz,0,colors && ((offset,i)=>{
+        colors[offset]=rgb[i]
+        colors[offset+1]=rgb[i+1]
+        colors[offset+2]=rgb[i+2]
+      }))
       const {lo,hi}=layout??previewLayout(xyz,0,false)
-      const [w,d,h]=hi.map((v,i)=>v-lo[i])
-      const n=xyz.length/3
-      const edge=Math.sqrt(2*(w*d+w*h+d*h)/n)||Math.max(w,d,h)/n||.01
-      cells.paint(xyz,edge,0,rgb,[lo[2],lo[2]+Math.max(.01,h)])
+      cells.paint(grid.xyz,cellSize,0,colors?.subarray(0,grid.length),[lo[2],Math.max(lo[2]+.01,hi[2])])
     },
     cut:cells.cut
   }

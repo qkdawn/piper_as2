@@ -46,7 +46,7 @@ test('Orin PCL 1.10 voxel I-frame decodes independently on both sides of the ori
   assert.equal(previewFrame('A'.repeat(16)).step,0)
 })
 
-test('measured cells retain resolution and raw XYZ uses display cubes',()=>{
+test('measured cells retain resolution and raw XYZ shares the simulation grid',()=>{
   const layer=mapLayer({})
   const objects=layer.scene.children
   const cells=objects.find(o=>o.isMesh)
@@ -70,13 +70,15 @@ test('measured cells retain resolution and raw XYZ uses display cubes',()=>{
   }
   layer.cut(null)
   assert.equal(u.ceiling.value,Infinity)
-  const xyz=new Float32Array([0,0,0,.1,.2,.3])
-  const rgb=new Float32Array([1,0,0,0,1,0])
+  const xyz=new Float32Array([0,0,0,.01,.02,.03,-.01,0,0])
+  const rgb=new Float32Array([1,0,0,0,0,1,0,1,0])
   layer.paint(xyz,0,rgb)
-  assert.ok(cells.visible&&u.cellSize.value>0&&u.useRGB.value)
+  assert.ok(cells.visible&&u.useRGB.value)
+  assert.equal(u.cellSize.value,.065)
   assert.equal(g.instanceCount,2)
-  assert.deepEqual(g.attributes.cellCenter.array.subarray(0,6),xyz)
-  assert.deepEqual(g.attributes.cellRGB.array.subarray(0,6),rgb)
+  assert.deepEqual(g.attributes.cellCenter.array.subarray(0,6),
+    new Float32Array([.0325,.0325,.0325,-.0325,.0325,.0325]))
+  assert.deepEqual(g.attributes.cellRGB.array.subarray(0,6),new Float32Array([1,0,0,0,1,0]))
   layer.paint(xyz,.06)
   assert.equal(u.useRGB.value,false)
   layer.paint()
