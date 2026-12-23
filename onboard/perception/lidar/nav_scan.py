@@ -60,7 +60,6 @@ def configure_nav2(config, root):
     smoother = config['velocity_smoother']['ros__parameters']
     server['FollowPath'] = {
         'plugin': 'as2::ScanController', 'max_speed': max(vx, vy),
-        'cylinder_offset': planner['grid_map.double_cylinder_offset'],
         'goal_rotation': {'rotate_to_heading_angular_vel': tracker['max_vyaw'],
                           'max_angular_accel': smoother['max_accel'][2]},
     }

@@ -1,8 +1,6 @@
 // ROS 2 Lyrical FollowPath adapter for the upstream Foxy SCAN pair.
 // Only controller_server owns the Nav2 velocity output.
 #include <nav2_core/controller.hpp>
-#include <nav_msgs/msg/occupancy_grid.hpp>
-#include "scan_turn.hpp"
 #include <nav2_core/controller_exceptions.hpp>
 #include <nav2_ros_common/node_utils.hpp>
 #include <nav2_costmap_2d/costmap_2d_ros.hpp>
@@ -20,24 +18,25 @@ using Path = nav_msgs::msg::Path;
 using Pose = geometry_msgs::msg::PoseStamped;
 using Cmd = geometry_msgs::msg::TwistStamped;
 using Header = std_msgs::msg::Header;
-using TurnGrid = nav_msgs::msg::OccupancyGrid;
 static double angle(const geometry_msgs::msg::Quaternion &q) {
   return std::atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z));
 }
-// Reuse Nav2's angular speed profile. SCAN owns collision geometry.
+// Reuse Nav2's in-place rotation and footprint projection without invoking
+// its path follower. Only SCAN may command translation.
 class GoalRotation final
     : public nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController {
 public:
   void rotate(const Pose &pose, const Pose &goal, const geometry_msgs::msg::Twist &speed,
-              const TurnGrid &grid, double offset, Cmd &result) {
+              Cmd &result) {
     std::lock_guard<std::mutex> params_lock(param_handler_->getMutex());
-    const double yaw = angle(pose.pose.orientation);
-    const double diff = angle(goal.pose.orientation) - yaw;
-    const double delta = std::atan2(std::sin(diff), std::cos(diff));
-    if (!turnClear(grid, pose.pose.position.x, pose.pose.position.y, yaw, delta, offset))
-      throw nav2_core::NoValidControl("SCAN: collision or missing coverage during goal rotation");
+    std::unique_lock<nav2_costmap_2d::Costmap2D::mutex_t> map_lock(*costmap_->getMutex());
+    const double delta = angle(goal.pose.orientation) - angle(pose.pose.orientation);
+    if (!std::isfinite(delta))
+      throw nav2_core::NoValidControl("SCAN: invalid goal heading");
     auto &v = result.twist;
-    rotateToHeading(v.linear.x, v.angular.z, delta, speed);
+    rotateToHeading(v.linear.x, v.angular.z, std::atan2(std::sin(delta), std::cos(delta)), speed);
+    if (collision_checker_->isCollisionImminent(pose, v.linear.x, v.angular.z, 0., 0.))
+      throw nav2_core::NoValidControl("SCAN: collision during goal rotation");
   }
 };
 
@@ -49,11 +48,9 @@ class ScanController final : public nav2_core::Controller {
   nav2::Publisher<Path>::SharedPtr path_;
   nav2::Subscription<Cmd>::SharedPtr output_;
   nav2::Subscription<Header>::SharedPtr fused_;
-  nav2::Subscription<TurnGrid>::SharedPtr turn_;
   struct Inbox {
     std::mutex mutex;
     Header cloud;
-    TurnGrid::ConstSharedPtr turn;
     Cmd cmd;
     int64_t received = 0;
   };
@@ -62,7 +59,6 @@ class ScanController final : public nav2_core::Controller {
   std::string route_;
   geometry_msgs::msg::Point sent_goal_;
   double max_speed_{};
-  double offset_{};
   std::atomic<double> limit_{0.0};
   double tolerance_{};
   static void require(bool ok, const char *reason) {
@@ -80,16 +76,10 @@ public:
     max_speed_ = nav2::declare_or_get_parameter<double>(node, name + ".max_speed");
     require(std::isfinite(max_speed_) && max_speed_ > 0, "SCAN: invalid tracker speed");
     limit_ = max_speed_;
-    offset_ = nav2::declare_or_get_parameter<double>(node, name + ".cylinder_offset");
     tolerance_ = map_->get_parameter("transform_tolerance").as_double();
     rotation_.configure(parent, name + ".goal_rotation", tf, map);
     auto box = inbox_ = std::make_shared<Inbox>();
     path_ = node->create_publisher<Path>("/as2_scan/initial_path", rclcpp::QoS(1));
-    turn_ = node->create_subscription<TurnGrid>(
-        "/as2_scan/turn_grid", [box](TurnGrid::ConstSharedPtr msg) {
-          std::lock_guard<std::mutex> lock(box->mutex);
-          box->turn = msg;
-        }, rclcpp::QoS(1));
     output_ = node->create_subscription<Cmd>(
         "/as2_scan/tracking",
         [box, clock = clock_](Cmd::ConstSharedPtr msg) {
@@ -111,7 +101,6 @@ public:
     rotation_.cleanup();
     output_.reset();
     fused_.reset();
-    turn_.reset();
     path_.reset();
     inbox_.reset();
     map_.reset();
@@ -150,13 +139,11 @@ public:
     require(!guide_.poses.empty() && pose.header.frame_id == "odom", "SCAN: missing route or odom");
     Cmd command;
     Header cloud;
-    TurnGrid::ConstSharedPtr turn;
     int64_t rx;
     {
       std::lock_guard<std::mutex> lock(inbox_->mutex);
       command = inbox_->cmd;
       cloud = inbox_->cloud;
-      turn = inbox_->turn;
       rx = inbox_->received;
     }
     auto fresh = [&](int64_t ns) {
@@ -201,12 +188,8 @@ public:
         command.twist.linear.y == 0. && command.twist.angular.z == 0.)
       return result;
     if (checker->isGoalXYReached(pose.pose, goal.pose, speed, local)) {
-      if (!checker->isGoalReached(pose.pose, goal.pose, speed, local)) {
-        require(turn && turn_->get_publisher_count() == 1 && turn->header.frame_id == "odom" &&
-                fresh(rclcpp::Time(turn->header.stamp).nanoseconds()),
-                "SCAN: missing, ambiguous or stale turn grid");
-        rotation_.rotate(pose, goal, speed, *turn, offset_, result);
-      }
+      if (!checker->isGoalReached(pose.pose, goal.pose, speed, local))
+        rotation_.rotate(pose, goal, speed, result);
       return result;
     }
     auto distance = [](const auto &p, const auto &q) { return std::hypot(p.x-q.x, p.y-q.y); };

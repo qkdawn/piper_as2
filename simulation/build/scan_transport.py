@@ -62,9 +62,7 @@ edit('plan_env/src/grid_map.cpp',
       '''  if (mp_.sensor_type_ != "lidar")
     occ_timer_ = node_->create_wall_timer(''', 1))
 edit('plan_manage/include/plan_manage/scan_replan_fsm.h',
-     ('#include <nav_msgs/msg/odometry.hpp>', '#include <nav_msgs/msg/odometry.hpp>\n#include <nav_msgs/msg/occupancy_grid.hpp>', 1),
      ('  private:', '''  private:
-    rclcpp::Publisher<nav_msgs::msg::OccupancyGrid>::SharedPtr turn_pub_;
     int64_t blocked_cloud_{-1};
     bool shortened_{false};
     Eigen::Vector3d reference_goal_;
@@ -73,8 +71,7 @@ edit('plan_manage/include/plan_manage/scan_replan_fsm.h',
     builtin_interfaces::msg::Time body_stamp_;
     int64_t route_id_{0};''', 1))
 edit('plan_manage/src/scan_replan_fsm.cpp',
-     ('    bspline_pub_ =', '''    turn_pub_ = node_->create_publisher<nav_msgs::msg::OccupancyGrid>("turn_grid", 1);
-    trace_pub_ = node_->create_publisher<nav_msgs::msg::Path>("spline", 1);
+     ('    bspline_pub_ =', '''    trace_pub_ = node_->create_publisher<nav_msgs::msg::Path>("spline", 1);
     cylinders_pub_ = node_->create_publisher<sensor_msgs::msg::PointCloud>("cylinders", rclcpp::SensorDataQoS());
     bspline_pub_ =''', 1),
      ('    odom_pos_(0) = msg->pose.pose.position.x;', '''    body_stamp_ = msg->header.stamp;
@@ -107,31 +104,6 @@ edit('plan_manage/src/scan_replan_fsm.cpp',
      ('bspline.traj_id = info->traj_id_;', 'bspline.traj_id = route_id_;', 2),
      ('    auto map = planner_manager_->grid_map_;\n\n    if (exec_state_ == WAIT_TARGET',
       '''    auto map = planner_manager_->grid_map_;
-    // Native 3-D inflation already accounts for the cylinder radius and Z span.
-    // Export only the plane traversed by the two centers during an in-place turn.
-    if (have_odom_ && turn_pub_->get_subscription_count() && rclcpp::Time(map->fused_cloud_).nanoseconds() > 0) {
-      nav_msgs::msg::OccupancyGrid grid;
-      grid.header.frame_id = "odom";
-      grid.header.stamp = std::min(rclcpp::Time(map->fused_cloud_), rclcpp::Time(body_stamp_));
-      const double r = map->getResolution();
-      const int extent = std::ceil((self_double_cylinder_radius_ + self_double_cylinder_offset_) / r);
-      const int side = 2 * extent + 1;
-      auto &origin = grid.info.origin;
-      origin.orientation.w = 1.;
-      origin.position.x = (std::floor(odom_pos_.x()/r) - extent) * r;
-      origin.position.y = (std::floor(odom_pos_.y()/r) - extent) * r;
-      origin.position.z = odom_pos_.z();
-      grid.info.width = grid.info.height = side;
-      grid.info.resolution = r;
-      grid.data.reserve(side * side);
-      for (int j = 0; j < side; ++j)
-        for (int i = 0; i < side; ++i) {
-          Eigen::Vector3d p(origin.position.x + (i+.5)*r, origin.position.y + (j+.5)*r, odom_pos_.z());
-          const int hit = map->displayProbe(p);
-          grid.data.push_back(hit < 0 ? -1 : hit ? 100 : 0);
-        }
-      turn_pub_->publish(grid);
-    }
     if (have_odom_ && cylinders_pub_->get_subscription_count() && rclcpp::Time(map->fused_cloud_).nanoseconds() > 0) {
       // Match the upstream self_inflation marker, but query the native buffer
       // at odom Z. Testing the whole marker against inflated voxels doubles inflation.
