@@ -24,7 +24,7 @@ DEFAULT_SOURCES = (
     'navigation/mission/navigation.py', 'navigation/stack/nav_runtime.py', 'navigation/stack/nav_stack.py',
     'navigation/stack/nav_launch.py', 'navigation/config/navigation.yaml', 'navigation/config/navigation.yaml.sha256',
     'navigation/config/configuration.json', 'navigation/config/navigate.xml', 'navigation/config/navigate-free.xml',
-    'navigation/mission/nav_diagnostics.py',
+    'navigation/mission/nav_diagnostics.py', 'navigation/mission/nav_accumulated.py',
     'deployment/common/lyrical-env.sh', 'deployment/navigation/navigation.sh', 'deployment/navigation/navigation_frontend.sh',
     'deployment/navigation/as2-navigation.service', 'deployment/navigation/activate-navigation.sh',
     'deployment/navigation/verify-navigation.sh',

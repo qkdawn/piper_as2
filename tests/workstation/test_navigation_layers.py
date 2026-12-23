@@ -20,6 +20,31 @@ def output(sent):
 
 
 class LayerTransportTests(unittest.TestCase):
+    def test_static_history_is_pulled_once_per_snapshot_and_scoped_to_odom(self):
+        import struct
+        requests = []
+        xyz = random.Random(123).randbytes(24000)
+        def publish(topic, text):
+            request = json.loads(text[7:])
+            requests.append(request)
+            raw = struct.pack('<4d', 3., 400., -1., .025)+xyz
+            for part in reversed(list(view_packets(request['historyId'], raw))):
+                client.receive(dict(data=part))
+
+        client = NavigationSession(NS(is_connected=True, subscribe=lambda *args: None, publish=publish))
+        def status(session):
+            view = dict(odomSession=session, accumulation=session+':1000')
+            client.receive(dict(data='AS2NAV '+json.dumps(dict(epoch='same', mapId='A', localView=view))))
+        status('first')
+        layer = client.accumulated('first:1000')
+        self.assertEqual(base64.b64decode(layer['data']), xyz)
+        self.assertEqual(layer['origin'], [400., -1., .025])
+        self.assertGreaterEqual(client.accumulated('first:1000')['age'], 3.)
+        self.assertEqual(len(requests), 1)
+        self.assertNotIn('data', client.snapshot()['localView'])
+        status('second')
+        self.assertEqual(client.accumulated('first:1000'), {})
+
     def test_pulled_cloud_is_independent_of_status_and_overlay(self):
         requests = []
         def publish(topic, text):

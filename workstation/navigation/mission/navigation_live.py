@@ -3,6 +3,8 @@ from communication.webrtc.topics import USLAM_COMMAND, USLAM_REPORT
 import base64
 import hashlib
 import json
+import math
+import struct
 import uuid
 import zlib
 from threading import RLock, Condition, Event, Thread
@@ -11,6 +13,8 @@ from time import monotonic
 MOTION_COMMANDS = ("start", "resume", "return")
 USER_COMMANDS = (*MOTION_COMMANDS, "pause", "stop", "configure_frames", "relocalize")
 MAP_CHUNK_BYTES = 8192
+# One history pull can span multiple reports. Expiry only releases the browser request.
+HISTORY_TRANSFER_SECONDS = 10
 
 
 def navigation_note(data):
@@ -53,6 +57,7 @@ class NavigationSession:
         self.view_parts = {}
         self.complete_view = None
         self.cloud_request = self.complete_cloud = None
+        self.history_request = self.complete_history = None
         self.last_poll = None
         self.unsubscribe = conn.subscribe(USLAM_REPORT, self.receive)
 
@@ -103,6 +108,33 @@ class NavigationSession:
             self.changed.wait_for(lambda: self.closed.is_set() or self.view_cursor() != after,
                                   timeout=timeout)
 
+    def accumulated(self, snapshot_id):
+        """Pull on demand, sharing a single history transfer across browser tabs."""
+        request = None
+        with self.changed:
+            view = self.state.get('localView') or {}
+            session = view.get('odomSession')
+            if not session or not snapshot_id.startswith(session+':') or not view.get('accumulation'):
+                return {}
+            if self.complete_history and self.complete_history[0] == snapshot_id:
+                _, received, frame = self.complete_history
+                return dict(frame, age=frame['age']+monotonic()-received)
+            now = monotonic()
+            if self.history_request is None or now-self.history_request[-2] >= HISTORY_TRANSFER_SECONDS:
+                key = uuid.uuid4().hex
+                self.history_request = key, view['accumulation'], session, now, []
+                request = dict(op='status', historyId=key, odomSession=session, epoch=self.state['epoch'])
+            ticket = self.history_request
+        if request:
+            self.conn.publish(USLAM_COMMAND, 'as2nav/'+json.dumps(request))
+        with self.changed:
+            if not self.changed.wait_for(lambda: self.closed.is_set() or self.history_request is not ticket,
+                                         timeout=max(0, ticket[-2]+HISTORY_TRANSFER_SECONDS-monotonic())):
+                raise TimeoutError('累计点云传输超时')
+            if self.complete_history and self.complete_history[0] == ticket[1]:
+                return self.complete_history[2]
+            return {}
+
     def receive_view(self, text):
         try:
             _, key, index, total, part = text.split(" ", 4)
@@ -111,13 +143,14 @@ class NavigationSession:
                 return
             with self.lock:
                 cloud = self.cloud_request and self.cloud_request[0] == key
-                frame = self.cloud_request if cloud else self.view_parts.get(key)
+                history = self.history_request and self.history_request[0] == key
+                frame = self.history_request if history else self.cloud_request if cloud else self.view_parts.get(key)
                 if not frame:
                     return
                 stamp, parts = frame[-2:]
                 if not parts:
                     parts.extend([None]*total)
-                if monotonic()-stamp >= 2 or len(parts) != total:
+                if monotonic()-stamp >= (HISTORY_TRANSFER_SECONDS if history else 2) or len(parts) != total:
                     self.view_parts.pop(key, None)
                     return
                 parts[index] = part
@@ -127,6 +160,20 @@ class NavigationSession:
             decoder = zlib.decompressobj()
             raw = decoder.decompress(base64.b64decode(encoded, validate=True), 64*1024*1024)
             if not decoder.eof or decoder.unused_data:
+                return
+            if history:
+                if len(raw) < 38 or (len(raw)-32) % 6:
+                    return
+                age, *origin = struct.unpack_from('<4d', raw)
+                if not all(map(math.isfinite, [age, *origin])) or age < 0:
+                    return
+                result = dict(age=age, origin=origin, session=frame[2],
+                              data=base64.b64encode(raw[32:]).decode('ascii'))
+                with self.changed:
+                    if self.history_request is frame:
+                        self.complete_history = frame[1], stamp, result
+                        self.history_request = None
+                        self.changed.notify_all()
                 return
             if cloud:
                 if len(raw) < 8 or (len(raw)-2) % 6:
@@ -192,6 +239,10 @@ class NavigationSession:
                 self.pending = None
             now = monotonic()
             scope = ("epoch", "mapId", "frame", "phase", "ack", "cloudPull")
+            view = data.get('localView')
+            if (not isinstance(view, dict) or not view.get('accumulation') or
+                    view.get('odomSession') != (self.state.get('localView') or {}).get('odomSession')):
+                self.history_request = self.complete_history = None
             if (not isinstance(data.get("localView"), dict) or
                     any(data.get(k) != self.state.get(k) for k in scope)):
                 self.view_parts.clear()

@@ -288,6 +288,15 @@ def navigation_state(request: Request, after: str | None = None):
     return session.navigation_action(dict(op="status"))
 
 
+@router.get("/api/navigation/accumulated")
+def navigation_accumulated(request: Request, id: str):
+    navigation = request.app.state.server.session.navigation
+    try:
+        return navigation.accumulated(id) if navigation else {}
+    except TimeoutError as exc:
+        raise HTTPException(504, str(exc)) from exc
+
+
 @router.post("/api/navigation/control")
 def navigation_control(request: Request):
     from navigation.mission.navigation_live import USER_COMMANDS

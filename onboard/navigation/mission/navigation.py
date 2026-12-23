@@ -142,7 +142,7 @@ class DisplaySender:
 class Patrol:
     """Sequential user stations using an injected native action transport."""
     def __init__(self, transport, send, map_id, drive=None):
-        self.display = None
+        self.display = self.maps = None
         self.drive, self.drive_task = drive, None
         self.transport, self.send, self.map_id = transport, send, map_id
         self.epoch = secrets.token_hex(8)
@@ -212,6 +212,11 @@ class Patrol:
             data = json.loads(text[7:])
             if not isinstance(data, dict): raise ValueError('导航请求格式错误')
             if data.get('op') == 'status':
+                if 'historyId' in data:
+                    history = getattr(self.maps.runtime, 'accumulation', None) if self.maps else None
+                    if history and data.get('epoch') == self.epoch:
+                        history.request(data['historyId'], data.get('odomSession'), self.send, view_packets)
+                    return
                 if 'cloudId' in data:
                     if self.display and data.get('epoch') == self.epoch:
                         self.display.request(data['cloudId'], data.get('mapId'))
@@ -360,7 +365,6 @@ class Navigation(Patrol):
         output = node.create_publisher(String, '/as2_nav/task_control', 1)
         super().__init__(RosTransport(node), send, map_id,
                          lambda cmd: output.publish(String(data=json.dumps(cmd))))
-        self.maps = None
         self.relocalize_pub = node.create_publisher(String, '/as2_nav/relocalize', 1)
         self.relocalizing = None
         self.diagnostics = MotionDiagnostics()
@@ -399,6 +403,9 @@ class Navigation(Patrol):
         if data.get('mapId') and data.get('pose') and data.get('available'):
             goal = self.transport.goal_stamp if data['phase'] == 'running' else None
             data['localView'] = self.local_view.snapshot(goal)
+            history = getattr(self.maps.runtime, 'accumulation', None) if self.maps else None
+            if history:
+                history.describe(data['localView'])
         return data
 
     def request_relocalization(self, data):

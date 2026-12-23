@@ -130,6 +130,7 @@ class Stack:
         self.failure = ''
         self.closed = False
         self.processes = Processes(directory, groups=True)
+        self.accumulation = None
         calibration, _ = load()
         self.missing = requirements(calibration)
         try:
@@ -178,6 +179,12 @@ class Stack:
             dict(env, LD_PRELOAD=preload),
         )
         start('nav_perception', python + [str(RELEASE / 'nav_perception.py')], env)
+        if factory and (RELEASE/'libas2_scan.so').is_file():
+            from nav_accumulated import Accumulation
+            try:
+                self.accumulation = Accumulation(self.directory, RELEASE, python, env)
+            except OSError as exc:
+                self.nav.node.get_logger().warning(f'Patrol history unavailable: {exc}')
         if Path(driver).is_file():
             start('nav_driver', frontend + ['drive'], env)
         else:
@@ -223,6 +230,8 @@ class Stack:
                 self.native.close()
         finally:
             self.processes.close()
+            if self.accumulation:
+                self.accumulation.close()
 
 
 if __name__ == '__main__':

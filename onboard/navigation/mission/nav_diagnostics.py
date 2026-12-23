@@ -321,7 +321,7 @@ class LocalView:
         view = {"planner": "SCAN"} if scan else {}
         now = self.node.get_clock().now().nanoseconds
         odom_z = None
-        if scan and hasattr(self, 'voxels') and (self.voxels or self.attempts or self.cylinders is not None):
+        if scan and hasattr(self, 'voxels'):
             try:
                 from rclpy.time import Time
                 from sensor_msgs_py.point_cloud2 import read_points_numpy
@@ -329,6 +329,7 @@ class LocalView:
                 t, q = tf.translation, tf.rotation
                 odom_z = t.z
                 yaw = math.atan2(2*(q.w*q.z+q.x*q.y), 1-2*(q.y*q.y+q.z*q.z))
+                view['odomToBase'] = [t.x, t.y, t.z, yaw]
                 scan_layers(view, self.voxels, self.attempts, now, goal, (t.x, t.y, t.z, yaw),
                             lambda msg: read_points_numpy(msg, field_names=['x','y','z']), self.cylinders)
             except Exception as exc:

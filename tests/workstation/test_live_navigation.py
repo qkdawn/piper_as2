@@ -150,13 +150,18 @@ from tests.fixtures.as2_fixture import LoopbackCase, isolated_dashboard
 
 
 class HttpNavigation(LoopbackCase):
-    def test_long_route_reaches_executor_over_http(self):
+    def attach_navigation(self):
         app = self.serve(isolated_dashboard())
         conn = Connection()
         client = NavigationSession(conn)
         transport = Transport()
         conn.adapter = nav.Patrol(transport, lambda text:conn.callback({'data':text}), lambda:'map-one')
-        app.session.navigation_action = client.action
+        app.session.navigation = client
+        app.session.navigation_action = lambda command, *, tab=None, follow=False: client.action(command, follow=follow)
+        return client, transport
+
+    def test_long_route_reaches_executor_over_http(self):
+        _, transport = self.attach_navigation()
         self.request('/api/navigation/state')
         route = [[i / 10, 2., None] for i in range(32)]
         reply = self.request('/api/navigation/control', dict(op='start', mapId='map-one', waypoints=route))
@@ -166,12 +171,7 @@ class HttpNavigation(LoopbackCase):
         self.assertEqual(transport.goals, route)
 
     def test_http_loop_count_reaches_executor(self):
-        app = self.serve(isolated_dashboard())
-        conn = Connection()
-        client = NavigationSession(conn)
-        transport = Transport()
-        conn.adapter = nav.Patrol(transport,lambda text:conn.callback({'data':text}),lambda:'map-one')
-        app.session.navigation_action = client.action
+        client, transport = self.attach_navigation()
         self.request('/api/navigation/state')
         reply = self.request('/api/navigation/control',dict(op='start',mapId='map-one',
             waypoints=[[1.,2.,None],[3.,4.,0.]],loops=2))
@@ -185,13 +185,8 @@ class HttpNavigation(LoopbackCase):
                 waypoints=[[1.,2.,0.]],loops=count),expected=400)
 
     def test_browser_payload_reaches_native_station_transport(self):
-        app = self.serve(isolated_dashboard())
-        conn = Connection()
-        client = NavigationSession(conn)
-        transport = Transport()
-        conn.adapter = nav.Patrol(transport,
-            lambda text: conn.callback({"data":text}), lambda: "map-one")
-        app.session.navigation_action = client.action
+        client, transport = self.attach_navigation()
+        self.assertEqual(self.request("/api/navigation/accumulated?id=previous"), {})
         self.assertTrue(self.request("/api/navigation/state")["available"])
         reply = self.request("/api/navigation/control", {
             "op":"start", "mapId":"map-one", "waypoints":[[1.,2.,None]]})
