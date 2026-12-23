@@ -24,7 +24,7 @@ from unitree_webrtc_connect.unitree_auth import (
 class Offer(BaseModel, strict=True, extra="forbid"):
     mode: Literal["STA-L", "AP", "WIRED"] = "STA-L"
     sdp: str
-    target: str = Field(default_factory=lambda: local_device()[0])
+    target: str = Field(default_factory=lambda data: local_device(wired=data.get("mode") == "WIRED")[0])
     source: str = ""
     key: str = Field(default="", repr=False)
 
@@ -46,7 +46,7 @@ def answer(data, shared=None):
     ip = request.target.strip()
     if request.mode == "WIRED":
         source = wired_source(ip)
-        key = request.key.strip() or local_device()[1]
+        key = request.key.strip() or key_for_ip(ip, wired=True)
     else:
         ip = robot_address(ip, source)
         key = request.key.strip() or key_for_ip(ip)

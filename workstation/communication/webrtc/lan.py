@@ -6,6 +6,7 @@ import socket
 from ipaddress import IPv4Address, IPv4Interface
 from time import monotonic
 
+import ifaddr
 from aiortc.sdp import candidate_from_sdp
 from runtime.config.as2_config import LAN
 from unitree_webrtc_connect import discover_ip_sn
@@ -92,19 +93,22 @@ def discover_on_interface(sn, source):
     return None
 
 
-WIRED = IPv4Interface("192.168.123.161/24")
-
-
 def wired_source(target):
-    if target != str(WIRED.ip):
-        raise InputError("请核对 AS2 有线地址")
+    try:
+        ip = IPv4Address(target)
+    except ValueError:
+        raise InputError("请填写 AS2 机身的有线 IPv4 地址") from None
+    if not any(ip in network for network in LAN):
+        raise InputError("请填写 AS2 机身的局域网 IPv4 地址")
     try:
         source = local_address(target, "")
-        if IPv4Address(source) in WIRED.network:
-            return source
+        for adapter in ifaddr.get_adapters():
+            for addr in adapter.ips:
+                if addr.ip == source and ip in IPv4Interface((source, addr.network_prefix)).network:
+                    return source
     except OSError:
         pass
-    raise InputError("请检查网线和路由，确保有线网卡使用 192.168.123.x/24 地址")
+    raise InputError("请检查网线和路由，确保电脑有线网卡与 AS2 在同一网段")
 
 
 def robot_address(target, source=""):

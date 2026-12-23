@@ -16,16 +16,26 @@ with webrtc_imports():
 class LocalConnectionTests(LoopbackCase):
     def test_wired_uses_local_signaling_and_limits_configured_key_to_wired_target(self):
         sdp = "v=0\r\nm=application 9"
-        request = dict(mode="WIRED", target="192.168.123.161", sdp=sdp)
-        with (patch.object(lan, "local_address", return_value="192.168.123.99"),
-              patch.object(browser_rtc, "local_device", return_value=("192.168.1.50", "a"*32)),
+        request = dict(mode="WIRED", sdp=sdp)
+        adapter = Mock(ips=[Mock(ip="10.2.0.9", network_prefix=24)])
+        with (tempfile.TemporaryDirectory() as tmp,
+              patch.object(as2_config, "ENV_FILE", Path(tmp) / ".env"),
+              patch.object(lan, "local_address", return_value="10.2.0.9"),
+              patch.object(lan.ifaddr, "get_adapters", return_value=[adapter]),
               patch.object(browser_rtc, "send_sdp_to_local_peer", return_value=json.dumps({"sdp": sdp})) as send):
+            as2_config.ENV_FILE.write_text("UNITREE_ROBOT_IP=192.168.1.50\nUNITREE_WIRED_IP=10.2.0.20\nUNITREE_AES_KEY="+"a"*32)
             self.assertEqual(browser_rtc.answer(request)["mode"], "WIRED")
+            self.assertEqual(send.call_args.args[0], "10.2.0.20")
             self.assertEqual(json.loads(send.call_args.args[1])["id"], "STA_localNetwork")
             self.assertEqual(send.call_args.kwargs["aes_128_key"], "a"*32)
             with self.assertRaises(lan.InputError):
-                browser_rtc.answer(dict(request, target="192.168.123.18"))
+                browser_rtc.answer(dict(request, target="10.2.0.21"))
+            with self.assertRaises(lan.InputError):
+                browser_rtc.answer(dict(request, target="10.2.1.21", key="b"*32))
             send.assert_called_once()
+            browser_rtc.answer(dict(request, target="10.2.0.21", key="b"*32))
+            self.assertEqual(send.call_args.args[0], "10.2.0.21")
+            self.assertEqual(send.call_args.kwargs["aes_128_key"], "b"*32)
 
     @patch.object(browser_rtc, "send_sdp_to_local_peer")
     def test_ap_handshake_selects_direct_offer(self, send):

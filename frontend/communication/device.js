@@ -13,10 +13,10 @@ export const useDevice = defineStore('device', () => {
   const storage = shallowRef(shallowReactive({}))
   watch(()=>rtc.connected, ()=>{storage.value=shallowReactive({})}, {flush:'sync'})
   const panel = shallowReactive({pending:'', feedback:'', devices:null, cloud:null, temporary:false, identity:'', collecting:false})
-  const form = reactive({mode:'STA-L', target:config.ip || '', ap:'192.168.12.1', source:config.source || '',
+  const form = reactive({mode:'STA-L', target:config.ip || '', wired:config.wiredIp || '', ap:'192.168.12.1', source:config.source || '',
     key:'', region:'cn', email:'', password:'', serial:''})
   const target = computed(() => {
-    if (form.mode === 'WIRED') return '192.168.123.161'
+    if (form.mode === 'WIRED') return form.wired.trim()
     return (form.mode === 'AP' ? form.ap : form.target).trim()
   })
   // Advertise only the validated session, never credentials or control leases.
@@ -108,6 +108,7 @@ export const useDevice = defineStore('device', () => {
         return true
       } else data = await sensorRequest('/' + action, body, 35000)
       if (data.ip && form.mode === 'STA-L') form.target = data.ip
+      if (data.ip && form.mode === 'WIRED') form.wired = data.ip
       if (action === 'check') panel.feedback = data.ip + ' 已响应'
       else {
         active=data

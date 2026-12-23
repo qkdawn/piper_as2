@@ -43,6 +43,7 @@ def ui_config(request):
     from app.diagnostics.webrtc_server import SERIAL
     sn = os.getenv("UNITREE_SERIAL_NUMBER", "")
     return JSONResponse(dict(entry="dashboard", sn=sn if SERIAL.fullmatch(sn) else "",
+                             wiredIp=local_device(wired=True)[0],
                              discoveryIp=os.getenv("UNITREE_DISCOVERY_IP", server.source), ip=server.default_ip or local_device()[0], source=server.source,
                              motion=dict(defaults=MOVE_DEFAULTS, limits=MOVE_LIMITS),
                              poses=POSE_PROFILES, bindings=KEYS))

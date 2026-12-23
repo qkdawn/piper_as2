@@ -29,11 +29,12 @@ def cloud_status():
     return dict(configured=True, region=account["region"], email=user[0]+"***@"+domain)
 
 
-def local_device(path=None):
+def local_device(path=None, *, wired=False):
     # Re-read at connection time. Never populate browser fields with the key.
     try:
         values = dotenv_values(path or ENV_FILE, encoding="utf-8-sig", interpolate=False)
-        ip = IPv4Address(values.get("UNITREE_ROBOT_IP") or "")
+        field = "UNITREE_WIRED_IP" if wired else "UNITREE_ROBOT_IP"
+        ip = IPv4Address(values.get(field) or "")
     except (OSError, ValueError):
         return "", ""
     if not any(ip in network for network in LAN):
@@ -42,8 +43,8 @@ def local_device(path=None):
     return str(ip), key if re.fullmatch(r"[a-fA-F0-9]{32}", key) else ""
 
 
-def key_for_ip(ip):
-    configured, key = local_device()
+def key_for_ip(ip, *, wired=False):
+    configured, key = local_device(wired=wired)
     return key if configured == ip else ""
 
 
