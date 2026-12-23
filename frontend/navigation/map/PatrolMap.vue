@@ -1,5 +1,6 @@
 <script setup>
 import {computed,nextTick,onMounted,reactive,ref,shallowRef,watchEffect} from 'vue'
+import {useEventListener} from '@vueuse/core'
 import {chart,onboardGrid} from '../../shared/renderers/map.js'
 import {routeProgress,waypoint} from '../patrol/patrol.js'
 import RouteOverlay from './RouteOverlay.vue'
@@ -23,6 +24,10 @@ const emit=defineEmits(['pick','select','edit'])
 const canvas=ref(null),markers=shallowRef([])
 const map=computed(()=>onboardGrid(props.grid))
 const ui=reactive({tool:'pick',cursor:''})
+const adding=computed(()=>!props.locked&&ui.tool==='pick')
+useEventListener(window,'keydown',event=>{
+  if(event.key==='Escape'&&globalVisible.value&&!document.querySelector('dialog[open]'))ui.tool='pan'
+})
 const deck=ref(null),overlay=ref(null)
 defineExpose({orient(){
   if(!show2D.value)layout.value='2d'
@@ -48,7 +53,7 @@ const views=[
 let mapper
 
 function pick([x,y,a]){
-  if(props.locked||!map.value.contains([x,y]))return
+  if(!adding.value||!map.value.contains([x,y]))return
   emit('pick',+x.toFixed(3),+y.toFixed(3),a==null?null:Math.round(a*180/Math.PI))
 }
 function editorPoint([x,y,yaw]){
@@ -74,7 +79,7 @@ onMounted(()=>{
    <div class="globalMaps" :class="{stacked:show2D&&show3D}">
     <div v-show="show2D" class="viewport">
      <canvas ref="canvas" :data-tool="locked?'pan':ui.tool" :data-grid-width="grid.width" :data-grid-height="grid.height"
-       :aria-label="locked?'巡检地图，拖动平移，滚轮缩放':'点击地图添加巡检点，拖动设置朝向，滚轮缩放'"/>
+       :aria-label="adding?'点击地图添加巡检点，拖动设置朝向，滚轮缩放':'巡检地图，拖动平移，滚轮缩放'"/>
      <RouteOverlay ref="overlay" v-if="!locked" :markers="markers" :route="route" :selected="selected"
        :editable="ui.tool==='pick'" :project-back="point=>mapper.meter(point)" :contains="map.contains"
        @select="emit('select',$event)" @edit="(i,patch)=>emit('edit',i,patch)"/>
@@ -84,7 +89,7 @@ onMounted(()=>{
     <div v-if="cloudMap" v-show="show3D" class="viewport">
      <PatrolCloud :key="cloudMap.id" :id="cloudMap.id" :static-points="cloudMap.staticPoints"
        :static-step="cloudMap.staticStep" :visible="show3D&&globalVisible" :stacked="show2D" :stops="stops" :progress="progress" :selected="selected"
-       :pose="pose" :path="layers.plan?path:[]" :locked="locked"
+       :pose="pose" :path="layers.plan?path:[]" :locked="locked" :adding="adding"
        @select="emit('select',$event)" @pick="pick"/>
     </div>
    </div>
@@ -95,7 +100,11 @@ onMounted(()=>{
     <button :aria-pressed="layout==='2d'" title="二维全局地图" @click="layout='2d'">2D</button>
     <button :aria-pressed="layout==='3d'" title="三维全局地图" @click="layout='3d'">3D</button>
    </template>
-   <MapTools v-if="show2D" v-model:tool="ui.tool" :manual="locked" @magnify="mapper.magnify($event)" @fit="mapper.fit()"/>
+   <MapTools v-if="show2D" :class="{compact:cloudMap}" zoom-only @magnify="mapper.magnify($event)" @fit="mapper.fit()"/>
+   <button v-if="!locked" class="addStops" type="button" role="switch" :aria-checked="adding"
+     :title="adding?'点击连续添加，拖动指定朝向，按 Esc 退出':'在地图上点击添加点位'" @click="ui.tool=adding?'pan':'pick'">
+    添加点位<span aria-hidden="true"></span>
+   </button>
   </template>
   <template #local="{visible}">
    <LocalPlanner ref="local" :visible="visible" :planner="planner" :state="state" :layers="layers" :pose="pose" :path="layers.plan?path:[]"/>
@@ -114,8 +123,15 @@ onMounted(()=>{
 </template>
 
 <style scoped>
+.addStops span{display:flex;align-items:center;width:28px;height:17px;border-radius:10px;background:#8995a6;transition:background .15s}
+.addStops span::before{content:'';width:13px;height:13px;margin-left:2px;border-radius:50%;background:white;box-shadow:0 1px 3px #0003;transition:transform .15s}
+.addStops[aria-checked=true] span{background:#2877f6}
+.addStops[aria-checked=true] span::before{transform:translateX(11px)}
 .mapZoom{position:static;flex-direction:row;gap:6px;border:none;padding:0;background:none;box-shadow:none}
 .mapZoom :deep(button){padding:0;font-size:17px}
+@container (max-width:540px){
+  .mapZoom.compact :deep(button:not(#fit)){display:none}
+}
 .globalMaps{display:grid;grid-template-rows:minmax(0,1fr);min-height:0;min-width:0}
 .globalMaps.stacked{grid-template-rows:repeat(2,minmax(0,1fr));gap:1px;background:var(--view-edge)}
 .viewport{container-type:size;position:relative;overflow:hidden;min-width:0;min-height:0;background:var(--view-bg)}

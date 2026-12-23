@@ -301,6 +301,11 @@ export function lidar(host,{cumulative=false,capture,project}={}){
   })
   const viewer={zoom(factor){autoFit=false;controls.zoom(factor)},reset,dispose(){stopTheme?.();dispose()}}
   if(cumulative)return {
+    attach(object){
+      scene.add(object)
+      view()
+      return ()=>scene.remove(object)
+    },
     track(path){route?.(path)},
     enhance(on){world.enhanced=on;view()},
     ...viewer,bounds,inside:enter,refresh:frame,

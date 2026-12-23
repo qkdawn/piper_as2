@@ -7,7 +7,7 @@ import {SvgIcon,paths} from '../../app/workspace.js'
 
 // AS2 registered previews and the final FAST-LIO PCD share camera_init.
 // The frame's cell size only determines whether to paint boxes or points.
-const props=defineProps({frame:Object,externalReset:Boolean,capture:Boolean,status:String,track:Array,toolbar:String,paused:Boolean})
+const props=defineProps({frame:Object,externalReset:Boolean,capture:Boolean,status:String,track:Array,toolbar:String,paused:Boolean,decoration:Object})
 const host=useTemplateRef('host')
 const menu=useTemplateRef('menu')
 const view=shallowReactive({min:0,max:0,cut:null,roof:false,inside:false,blocked:false})
@@ -55,6 +55,7 @@ function changeView(inside){
 watch([host,()=>props.capture],([element,capture],_,cleanup)=>{
   if(!element)return
   scene=lidar(element,{cumulative:true,project,capture:capture?tools:null})
+  const detach=props.decoration&&scene.attach(props.decoration)
   if(!tools.enhanced)scene.enhance(false)
   const stop=watch([()=>props.frame,()=>props.track,()=>props.paused],([frame,track,paused],previous)=>{
     if(!frame||paused)return
@@ -66,11 +67,11 @@ watch([host,()=>props.capture],([element,capture],_,cleanup)=>{
     syncView()
   },{immediate:true})
   cleanup(()=>{
-    stop();scene.dispose();scene=null;projection.value=null
+    stop();detach?.();scene.dispose();scene=null;projection.value=null
     tools.track=[];tools.follow=false;view.blocked=false;view.inside=false
   })
 },{flush:'post'})
-defineExpose({zoom:factor=>scene?.zoom(factor),reset:()=>changeView(false)})
+defineExpose({projection,zoom:factor=>scene?.zoom(factor),reset:()=>changeView(false),refresh:()=>scene?.refresh()})
 </script>
 
 <template>

@@ -83,9 +83,10 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
         await page.mouse.move(x+dx,y+dy)
         await page.mouse.up()
       }
-      await page.locator('.mapZoom #pan').click()
+      const adding=page.getByRole('switch',{name:'添加点位'})
+      await adding.click()
       await drag(x,y,40,20)
-      await page.locator('.mapZoom #pick').click()
+      await adding.click()
       await drag(x+40,y+20,0,40)
       assert.equal(await heading(),90)
       // Editing a marker must preserve the route length and its heading.
