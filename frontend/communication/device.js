@@ -45,8 +45,8 @@ export const useDevice = defineStore('device', () => {
     panel.cloud=null
     try{
       const response=await fetch('/api/cloud-status',{cache:'no-store'})
-      if(response.ok)panel.cloud=await response.json()
-    }catch{ /* The manual form remains available offline. */ }
+      panel.cloud=response.ok ? await response.json() : {}
+    }catch{ panel.cloud={} } // The manual form remains available offline.
   }
   let chooseDevice
   function selectDevice() {

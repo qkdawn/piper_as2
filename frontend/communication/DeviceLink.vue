@@ -56,41 +56,47 @@ async function operate(action) {
           <button v-for="(name, mode) in modes" :key="mode" type="button" :title="mode" :disabled="busy"
             :aria-pressed="form.mode === mode" @click="switchLink(mode)">{{ name }}</button>
         </div>
-        <template v-if="remote">
-          <label v-if="panel.devices">已绑定的 AS2
-            <select v-model="form.serial" required id="cloud-device">
-              <option value="" disabled>选择设备</option>
-              <option v-for="device in panel.devices" :key="device.sn" :value="device.sn">
-                {{ device.name }} · {{ device.sn }}{{ device.online == null ? '' : device.online ? ' · 在线' : ' · 离线' }}
-              </option>
-            </select>
-          </label>
-          <template v-else-if="panel.cloud?.configured&&!panel.temporary">
-            <p>已配置 · {{panel.cloud.region==='cn'?'中国大陆':'国际'}} · {{panel.cloud.email}}</p>
-            <button class="ws-action" type="button" :disabled="busy" @click="panel.temporary=true">临时使用其他账号</button>
+        <div class="link-fields">
+          <template v-if="remote">
+            <label v-if="panel.devices">已绑定的 AS2
+              <select v-model="form.serial" required id="cloud-device">
+                <option value="" disabled>选择设备</option>
+                <option v-for="device in panel.devices" :key="device.sn" :value="device.sn">
+                  {{ device.name }} · {{ device.sn }}{{ device.online == null ? '' : device.online ? ' · 在线' : ' · 离线' }}
+                </option>
+              </select>
+            </label>
+            <p v-else-if="panel.cloud===null">正在读取本机账号…</p>
+            <template v-else-if="panel.cloud.configured&&!panel.temporary">
+              <div class="account-info">
+                <span>账号区域</span><strong>{{panel.cloud.region==='cn'?'中国大陆':'国际'}}</strong>
+                <span>本机账号</span><strong>{{panel.cloud.email}}</strong>
+              </div>
+              <button class="ws-action" type="button" :disabled="busy" @click="panel.temporary=true">临时使用其他账号</button>
+            </template>
+            <template v-else>
+              <button class="ws-action" v-if="panel.cloud?.configured" type="button" :disabled="busy" @click="form.password='';panel.temporary=false">使用本机配置</button>
+              <label>宇树账号区域<select v-model="form.region" :disabled="busy" id="cloud-region">
+                <option value="cn">中国大陆</option><option value="global">国际</option>
+              </select></label>
+              <label>账号邮箱<input id="cloud-email" type="email" v-model="form.email" :disabled="busy" required maxlength="254"></label>
+              <label>密码<input id="cloud-password" v-model="form.password" type="password" :disabled="busy" required maxlength="512"></label>
+            </template>
           </template>
-          <template v-else-if="panel.pending !== 'connect'">
-            <button class="ws-action" v-if="panel.cloud?.configured" type="button" :disabled="busy" @click="form.password='';panel.temporary=false">使用本机配置</button>
-            <label>宇树账号区域<select v-model="form.region" :disabled="busy" id="cloud-region">
-              <option value="cn">中国大陆</option><option value="global">国际</option>
-            </select></label>
-            <label>账号邮箱<input id="cloud-email" type="email" v-model="form.email" :disabled="busy" required maxlength="254"></label>
-            <label>密码<input id="cloud-password" v-model="form.password" type="password" :disabled="busy" required maxlength="512"></label>
+          <template v-else>
+            <label v-if="form.mode === 'WIRED'">AS2 有线 IP<input readonly :value="device.target"></label>
+            <label v-else-if="form.mode === 'AP'">热点 IP<input id="ap-target" v-model="form.ap" :disabled="busy" required maxlength="15"></label>
+            <label v-else>IP / 序列号<input id="target" v-model="form.target" @input="panel.feedback = ''" :disabled="busy" maxlength="64" spellcheck="false" placeholder="留空使用本机配置"></label>
+            <label :key="form.mode">AES 密钥<input id="key" v-model="form.key" @input="$event.target.setCustomValidity('')" @invalid="$event.target.setCustomValidity('请输入 32 位十六进制密钥')" type="password" pattern="[a-fA-F0-9]{32}" autocomplete="off" :disabled="busy" :placeholder="form.mode === 'AP' ? '请先连接 AS2 热点' : form.mode === 'WIRED' ? '留空使用本机配置的密钥' : ''"></label>
+            <details v-if="form.mode !== 'WIRED'" id="device-network" :hidden="connected"><summary>网卡设置</summary>
+              <label>本机 IPv4<input id="device-source" v-model="form.source" :disabled="busy"></label>
+            </details>
           </template>
-        </template>
-        <template v-else>
-          <label v-if="form.mode === 'WIRED'">AS2 有线 IP<input readonly :value="device.target"></label>
-          <label v-else-if="form.mode === 'AP'">热点 IP<input id="ap-target" v-model="form.ap" :disabled="busy" required maxlength="15"></label>
-          <label v-else>IP / 序列号<input id="target" v-model="form.target" @input="panel.feedback = ''" :disabled="busy" maxlength="64" spellcheck="false" placeholder="留空使用本机配置"></label>
-          <label :key="form.mode">AES 密钥<input id="key" v-model="form.key" @input="$event.target.setCustomValidity('')" @invalid="$event.target.setCustomValidity('请输入 32 位十六进制密钥')" type="password" pattern="[a-fA-F0-9]{32}" autocomplete="off" :disabled="busy" :placeholder="form.mode === 'AP' ? '请先连接 AS2 热点' : form.mode === 'WIRED' ? '留空使用本机配置的密钥' : ''"></label>
-          <details v-if="form.mode !== 'WIRED'" id="device-network" :hidden="connected"><summary>网卡设置</summary>
-            <label>本机 IPv4<input id="device-source" v-model="form.source" :disabled="busy"></label>
-          </details>
-        </template>
+        </div>
         <div class="device-actions">
           <button class="ws-action" v-if="!remote" id="check" @click="operate('check')" type="button" :hidden="connected" :disabled="busy||!device.target">{{ panel.pending === 'check' ? '检测中…' : '检测地址' }}</button>
           <button class="ws-action" v-else-if="panel.pending" type="button" @click="device.cancelRemote">取消</button>
-          <button class="ws-action primary" id="connect" :hidden="connected" :disabled="panel.devices ? !form.serial : busy">
+          <button class="ws-action primary" id="connect" :hidden="connected" :disabled="panel.devices ? !form.serial : busy || (remote && panel.cloud===null)">
             {{ panel.pending === 'connect' ? '连接中…' : panel.pending === 'login' ? '登录中…' : remote && !panel.devices ? (panel.cloud?.configured&&!panel.temporary?'连接设备':'登录并获取设备') : '连接 AS2' }}
           </button>
         </div>
@@ -100,9 +106,9 @@ async function operate(action) {
         <span id="robot-address">{{ panel.identity }}</span>
         <button class="ws-action" id="disconnect" :disabled="locked||busy" @click="operate('disconnect')">{{ busy?'断开中…':'断开连接' }}</button>
       </div>
-      <p v-if="panel.feedback" role="status">{{ panel.feedback }}</p>
-      <div v-show="!busy" class="ssh-section">
-        <SshSetup ref="sshSetup" class="ssh-link" v-slot="{status}">
+      <p v-if="!connected || panel.feedback" class="link-feedback" role="status">{{ panel.feedback }}</p>
+      <div class="ssh-section">
+        <SshSetup ref="sshSetup" class="ssh-link" :disabled="busy" v-slot="{status}">
           <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
             <path d="M10 13a6 6 0 1 1 2 2l-3 3H6v3H3v-4z"/><circle cx="17" cy="7" r="1" fill="currentColor" stroke="none"/>
           </svg>
@@ -134,11 +140,18 @@ async function operate(action) {
 #device-dialog .ssh-link{display:flex;align-items:center;gap:8px;width:100%;min-height:36px;padding:0 6px;border:0;border-radius:7px;background:transparent;color:var(--ink);font:inherit;font-size:13px;cursor:pointer}
 #device-dialog .ssh-link span{margin-left:auto}
 #device-dialog .ssh-link :is(span,svg){color:var(--muted)}
-#device-dialog .ssh-link:hover{background:var(--tint)}
+#device-dialog .ssh-link:enabled:hover{background:var(--tint)}
 #device-dialog .ssh-link:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 #device-dialog #live-form:not([hidden]),#device-dialog .connected-device{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;margin:0;padding:0;border:0}
 #device-dialog #live-form[hidden]{display:none}
 #device-dialog #live-form>*{grid-column:1;grid-row:auto;min-width:0;justify-self:stretch}
+#device-dialog .link-fields{display:grid;grid-template-columns:minmax(0,1fr);align-content:safe center;gap:8px;height:168px;overflow:auto}
+#device-dialog #live-form .link-fields label,#device-dialog .account-info{grid-template-columns:7em minmax(0,1fr);align-items:center}
+#device-dialog .account-info{display:grid;gap:12px 6px;font-size:13px;color:var(--muted);margin-bottom:10px}
+#device-dialog .account-info strong{color:var(--ink);font:inherit;font-weight:500;overflow-wrap:anywhere}
+#device-dialog .link-fields p{margin:0;overflow-wrap:anywhere}
+#device-dialog .link-feedback{margin:8px 0 0;min-height:1.5em;line-height:1.5;overflow-wrap:anywhere}
+#device-dialog .link-feedback+.ssh-section{margin-top:8px}
 #device-dialog #live-form label{display:grid;gap:6px;font-size:13px;color:var(--ink)}
 #device-dialog :is(input,select){width:100%;height:36px;box-sizing:border-box;border:1px solid var(--edge);border-radius:7px;background:var(--field,#fff);color:var(--ink);font:inherit;padding:0 10px}
 #device-dialog details{padding:0;margin:0}
@@ -150,5 +163,4 @@ async function operate(action) {
 #device-dialog button#disconnect{color:var(--danger)}
 #device-dialog .ws-action[hidden]{display:none}
 #device-dialog button:disabled{opacity:.55;cursor:default}
-#device-dialog p{margin:12px 0 0;line-height:1.5;overflow-wrap:anywhere}
 </style>
