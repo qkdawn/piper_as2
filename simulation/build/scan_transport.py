@@ -12,28 +12,69 @@ def edit(name, *changes):
     p.write_text(text)
 
 
+# AS2 publishes the two halves with the same acquisition stamp. Keep the
+# newest complete pair until SCAN's occupancy timer, including on DDS loss.
+grid = Path('src/planner/plan_env/src/grid_map.cpp').read_text()
+# Foxy message_filters accepts rmw_qos_profile_t. Lyrical accepts rclcpp::QoS.
+sensor_qos = 'qos.get_rmw_qos_profile()' if 'rmw_qos_profile_sensor_data' in grid else 'qos'
 edit('plan_env/include/plan_env/grid_map.h',
+     ('#include <cmath>', '#include <cmath>\n#include <future>\n#include <std_msgs/msg/header.hpp>', 1),
+     ('  rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr lidar_pose_sub_;\n', '', 1),
+     ('  rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr cloud_sub_;',
+      '''  using Lidar = sensor_msgs::msg::PointCloud2;
+  using Pose = nav_msgs::msg::Odometry;
+  message_filters::Subscriber<Lidar> cloud_sub_;
+  message_filters::Subscriber<Pose> lidar_pose_sub_;
+  using ExactLidar = message_filters::sync_policies::ExactTime<Lidar, Pose>;
+  using LidarSync = message_filters::Synchronizer<ExactLidar>;
+  std::shared_ptr<LidarSync> lidar_sync_;
+  Lidar::ConstSharedPtr pending_points_;
+  Pose::ConstSharedPtr pending_pose_;
+  void pairLidar(Lidar::ConstSharedPtr points, Pose::ConstSharedPtr pose) {
+    pending_points_ = points;
+    pending_pose_ = pose;
+  }
+  rclcpp::Publisher<std_msgs::msg::Header>::SharedPtr fused_pub_;''', 1),
      ('  inline double getResolution();', '''  inline double getResolution();
   int displayProbe(const Eigen::Vector3d &p) {
     return getInflateOccupancyFromBuffer(p, md_.occupancy_buffer_inflate_);
   }
-  builtin_interfaces::msg::Time pending_cloud_, fused_cloud_;''', 1))
+  builtin_interfaces::msg::Time fused_cloud_;''', 1))
 edit('plan_env/src/grid_map.cpp',
-     ('  md_.use_cloud_update_ = true;', '''  pending_cloud_ = img->header.stamp;
-  md_.use_cloud_update_ = true;''', 1),
+     ('''    lidar_pose_sub_ = node_->create_subscription<nav_msgs::msg::Odometry>(
+        "sensor_pose", rclcpp::SensorDataQoS(),
+        std::bind(&GridMap::sensorPoseCallback, this, std::placeholders::_1));
+    cloud_sub_ = node_->create_subscription<sensor_msgs::msg::PointCloud2>(
+        "cloud", rclcpp::SensorDataQoS(),
+        std::bind(&GridMap::cloudCallback, this, std::placeholders::_1));''',
+      f'''    auto qos = rclcpp::SensorDataQoS().keep_last(1);
+    lidar_pose_sub_.subscribe(node_, "sensor_pose", {sensor_qos});
+    cloud_sub_.subscribe(node_, "cloud", {sensor_qos});
+    lidar_sync_ = std::make_shared<LidarSync>(
+        ExactLidar(rmw_qos_profile_sensor_data.depth), cloud_sub_, lidar_pose_sub_);
+    lidar_sync_->registerCallback(std::bind(&GridMap::pairLidar, this, std::placeholders::_1, std::placeholders::_2));
+    fused_pub_ = node_->create_publisher<std_msgs::msg::Header>("fused", 1);''', 1),
+     ('  if (!md_.occ_need_update_)', '''  auto points = std::move(pending_points_);
+  if (points) {
+    md_.has_ray_pose_ = false;
+    sensorPoseCallback(pending_pose_);
+    if (md_.has_ray_pose_) cloudCallback(points);
+  }
+  if (!md_.occ_need_update_)''', 1),
      ('  raycastProcess();', '''  raycastProcess();
-  if (md_.use_cloud_update_) fused_cloud_ = pending_cloud_;''', 1))
+  if (md_.use_cloud_update_) {
+    fused_cloud_ = points->header.stamp;
+    fused_pub_->publish(points->header);
+  }''', 1))
 edit('plan_manage/include/plan_manage/scan_replan_fsm.h',
      ('  private:', '''  private:
     rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr trace_pub_;
     rclcpp::Publisher<sensor_msgs::msg::PointCloud>::SharedPtr cylinders_pub_;
     builtin_interfaces::msg::Time body_stamp_;
-    int64_t route_id_{0};
-    rclcpp::Publisher<std_msgs::msg::Header>::SharedPtr fused_pub_;''', 1))
+    int64_t route_id_{0};''', 1))
 edit('plan_manage/src/scan_replan_fsm.cpp',
      ('    bspline_pub_ =', '''    trace_pub_ = node_->create_publisher<nav_msgs::msg::Path>("spline", 1);
     cylinders_pub_ = node_->create_publisher<sensor_msgs::msg::PointCloud>("cylinders", rclcpp::SensorDataQoS());
-    fused_pub_ = node_->create_publisher<std_msgs::msg::Header>("fused", 1);
     bspline_pub_ =''', 1),
      ('    odom_pos_(0) = msg->pose.pose.position.x;', '''    body_stamp_ = msg->header.stamp;
     odom_pos_(0) = msg->pose.pose.position.x;''', 1),
@@ -62,16 +103,12 @@ edit('plan_manage/src/scan_replan_fsm.cpp',
      ('bspline.traj_id = info->traj_id_;', 'bspline.traj_id = route_id_;', 2),
      ('    auto map = planner_manager_->grid_map_;\n\n    if (exec_state_ == WAIT_TARGET',
       '''    auto map = planner_manager_->grid_map_;
-    std_msgs::msg::Header ack;
-    ack.frame_id = "odom";
-    ack.stamp = map->fused_cloud_;
-    fused_pub_->publish(ack);
-    if (have_odom_ && cylinders_pub_->get_subscription_count() && rclcpp::Time(ack.stamp).nanoseconds() > 0) {
+    if (have_odom_ && cylinders_pub_->get_subscription_count() && rclcpp::Time(map->fused_cloud_).nanoseconds() > 0) {
       // Match the upstream self_inflation marker, but query the native buffer
       // at odom Z. Testing the whole marker against inflated voxels doubles inflation.
       sensor_msgs::msg::PointCloud model;
       model.header.frame_id = "odom";
-      model.header.stamp = std::min(rclcpp::Time(ack.stamp), rclcpp::Time(body_stamp_));
+      model.header.stamp = std::min(rclcpp::Time(map->fused_cloud_), rclcpp::Time(body_stamp_));
       const auto yaw = getOdomYaw();
       Eigen::Vector3d heading(std::cos(yaw), std::sin(yaw), 0.);
       model.channels.resize(4);
@@ -141,7 +178,8 @@ edit('bspline_opt/src/bspline_optimizer.cpp',
 
 # Keep occupancy visualization on the input clock. Upstream uses wall time
 # even when visCallback is republishing the same frozen map.
-# Both display layers traverse the entire rolling grid on the fusion thread.
+# Render a private snapshot off the planning executor. Reuse its two buffers
+# only when the previous publication has finished. Never queue stale views.
 # Wrap the row once, then walk contiguous z addresses in the original order.
 edit('plan_env/src/grid_map.cpp',
      *[(f'''      for (int z = min_cut(2); z <= max_cut(2); ++z)
@@ -158,15 +196,38 @@ edit('plan_env/src/grid_map.cpp',
         f'cloud_msg.header.stamp = fused_cloud_;\n  {pub}->publish(cloud_msg);', 1)
        for pub in ('map_pub_', 'map_inf_pub_')],
      ('  publishMap();\n  publishMapInflate(true);', '''  const auto tick = std::chrono::steady_clock::now();
-  if (tick >= next_display_ && fused_cloud_ != displayed_cloud_) {
+  if (tick >= next_display_ && fused_cloud_ != displayed_cloud_ &&
+      (map_pub_->get_subscription_count() || map_inf_pub_->get_subscription_count()) &&
+      (!display_job_.valid() || display_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready)) {
+    if (display_job_.valid()) display_job_.get();
+    if (!display_) display_ = std::make_shared<GridMap>();
+    auto view = display_;
+    view->mp_.map_voxel_num_ = mp_.map_voxel_num_;
+    view->mp_.map_bound_min_idx_ = mp_.map_bound_min_idx_;
+    view->mp_.map_bound_max_idx_ = mp_.map_bound_max_idx_;
+    view->mp_.min_occupancy_log_ = mp_.min_occupancy_log_;
+    view->mp_.resolution_ = mp_.resolution_;
+    view->mp_.vis_height_ = mp_.vis_height_;
+    view->mp_.frame_id_ = mp_.frame_id_;
+    view->md_.has_ray_pose_ = md_.has_ray_pose_;
+    view->md_.ray_pos_ = md_.ray_pos_;
+    view->md_.occupancy_buffer_ = md_.occupancy_buffer_;
+    view->md_.occupancy_buffer_inflate_ = md_.occupancy_buffer_inflate_;
+    view->map_pub_ = map_pub_;
+    view->map_inf_pub_ = map_inf_pub_;
+    view->fused_cloud_ = fused_cloud_;
     displayed_cloud_ = fused_cloud_;
     next_display_ = tick + std::chrono::milliseconds(250);
-    publishMap();
-    publishMapInflate(true);
+    display_job_ = std::async(std::launch::async, [view]() {
+      view->publishMap();
+      view->publishMapInflate(true);
+    });
   }''', 1))
 edit('plan_env/include/plan_env/grid_map.h',
      ('  inline double getResolution();', '''  inline double getResolution();
   std::chrono::steady_clock::time_point next_display_{};
+  std::shared_ptr<GridMap> display_;
+  std::future<void> display_job_;
   builtin_interfaces::msg::Time displayed_cloud_{};''', 1))
 
 # Sample actual OPEN pops in order and successful subpaths, including searches
