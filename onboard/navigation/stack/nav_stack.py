@@ -168,7 +168,9 @@ class Stack:
             ekf_env = env.copy()
             command = ekf_command(ekf_env)
             if factory:
-                command += ['-r', '/as2_nav/lio_odom:=/as2_nav/factory_odom']
+                # Match the factory pose cadence without changing FAST-LIO.
+                command += ['-r', '/as2_nav/lio_odom:=/as2_nav/factory_odom',
+                            '-p', 'frequency:=50.0']
             start('as2_ekf', command, ekf_env)
             self.odometry_filter = 'EKF'
             adapter = 'nav_factory' if factory else 'nav_sensors'

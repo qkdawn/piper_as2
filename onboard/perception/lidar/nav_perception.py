@@ -153,7 +153,14 @@ def serve():
     rclpy.init()
     node = rclpy.create_node('as2_nav_terrain' if native else 'as2_nav_cmu')
     buffer = Buffer()
-    _listener = TransformListener(buffer, node)
+    class ScanListener(TransformListener):
+        def callback(self, data):
+            super().callback(data)
+            # Retry in the executor, outside TF ingestion. The existing
+            # exact-time and joint checks still decide when a scan is ready.
+            if scans and any(t.child_frame_id in ('base_footprint', 'body') for t in data.transforms):
+                scan_ready.trigger()
+
     tf = TransformBroadcaster(node)
     if native:
         display_pub = node.create_publisher(PointCloud2, '/as2_nav/display_cloud', qos_profile_sensor_data)
@@ -187,13 +194,6 @@ def serve():
             return
         p, q = odom.pose.pose.position, odom.pose.pose.orientation
         pose = rigid([p.x, p.y, p.z, q.x, q.y, q.z, q.w])
-        try:
-            level = buffer.lookup_transform('lidar_odom', parent, Time()).transform
-            t, r = level.translation, level.rotation
-            pose = rigid([t.x, t.y, t.z, r.x, r.y, r.z, r.w]) @ pose
-        except Exception as exc:
-            error = 'Waiting for measured gravity reference: ' + str(exc)
-            return
         points = read_points_numpy(cloud, field_names=('x', 'y', 'z'), skip_nans=False)
         if not len(points) or not np.isfinite(points).all():
             error = 'Invalid measured deskewed cloud'
@@ -203,6 +203,16 @@ def serve():
         if native:
             scans.append((stamp, points, source_ns))
             scan_ready.trigger()
+            return
+
+        # Only the legacy terrain worker needs this pose. Native scans
+        # use the timestamped body transform in process_scans.
+        try:
+            level = buffer.lookup_transform('lidar_odom', parent, Time()).transform
+            t, r = level.translation, level.rotation
+            pose = rigid([t.x, t.y, t.z, r.x, r.y, r.z, r.w]) @ pose
+        except Exception as exc:
+            error = 'Waiting for measured gravity reference: ' + str(exc)
             return
 
         def compute():
@@ -431,6 +441,7 @@ def serve():
     planner = None
     if native:
         scan_ready = node.create_guard_condition(on_scan_ready)
+    _listener = (ScanListener if native else TransformListener)(buffer, node)
     if native and (directory/'libas2_scan.so').is_file():
         from nav_scan import Scan
         planner = Scan(node, buffer)

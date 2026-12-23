@@ -108,7 +108,8 @@ class Scan:
         p = msg.pose.pose.position
         p.x, p.y, p.z = sensor.translation.x, sensor.translation.y, sensor.translation.z
         msg.pose.pose.orientation = sensor.rotation
-        points = (xyz @ m[:3,:3].T + m[:3,3]).astype(np.float32)
+        points = np.empty(xyz.shape, dtype=np.float32)
+        np.add(xyz @ m[:3,:3].T, m[:3,3], out=points)
         self.sensor.publish(msg)
         self.cloud.publish(create_cloud_xyz32(msg.header, points))
         self.latest = None

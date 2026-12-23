@@ -252,6 +252,7 @@ class StackTests(unittest.TestCase):
                 self.assertEqual(set(commands), {'as2_ekf', 'nav_factory', 'nav_localization', 'nav_perception'})
                 self.assertEqual(stack.snapshot()['odometryFilter'], 'EKF')
                 self.assertIn('/as2_nav/lio_odom:=/as2_nav/factory_odom', commands['as2_ekf'])
+                self.assertIn('frequency:=50.0', commands['as2_ekf'])
                 stack.close()
 
     def test_child_exit_is_error_and_native_creation_failure_reaps(self):
@@ -288,6 +289,7 @@ class StackTests(unittest.TestCase):
                 self.assertEqual(len(filters),1)
                 self.assertIn('odometry/filtered:=/odom',filters[0].args[0])
                 self.assertIn(str(root/'ekf.yaml'),filters[0].args[0])
+                self.assertNotIn('frequency:=50.0',filters[0].args[0])
                 self.assertIn('nav-ekf-',filters[0].kwargs['env']['LD_LIBRARY_PATH'])
                 for call in stack_module.subprocess.Popen.call_args_list:
                     if call is not filters[0]:

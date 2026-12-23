@@ -24,6 +24,8 @@ source ../../config/navigation.env
 
 ### AS2 原厂高度基准
 
+原厂位姿模式下，机载启动器将 EKF 目标频率设为 50 Hz，FAST-LIO 仍使用 `ekf.yaml` 的 20 Hz。实际发布频率受输入时序和调度影响。原厂地形感知收到 `body` 或 `base_footprint` 的动态变换后会唤醒待处理点云，仍按采样时间检查 TF 和关节数据。
+
 在 robot_pose 模式下，`/utlidar/robot_pose` 的 Z 用于把同一 odom 坐标系的去畸变点云还原到雷达相对高度。机身离地高度取 `/odommodestate.body_height`（米），按原厂时间戳与位姿精确配对，再插值到点云时刻。缺失、非正或非有限的高度不作为位姿样本。不要用 `/sportmodestate.body_height` 替代，本机该字段实测为零。
 
 雷达离地高度等于机身高度加上 `base_link_from_factory_body.json` 的安装平移经实时姿态旋转后的垂直分量。固定的 odom 到 lidar_odom 变换只提供参考高度，动态 TF 抵消这项参考值。地形图和 SCAN 点云共享同一个雷达高度。此变换保留单帧内的地形起伏，不能据此推断跨楼层绝对高程。发布时同步打包 nav_deskew.py、nav_factory.py、nav_perception.py 和标定文件，原厂位姿管道现含八个双精度值。
