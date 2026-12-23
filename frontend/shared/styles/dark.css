@@ -162,7 +162,7 @@ body.platform #taskDesk .motionPad .keyboard-key:disabled{color:#97a6bb}
 body.platform #taskDesk .motionPad .keyboard-key:is(.pressed,:active:enabled){color:white;background:#387bf0}
 body.platform #taskDesk .motionPad .gripper:enabled{background:#42232b;color:#ff9da1;border-color:#73333e}
 body.platform .navigationPanel .patrolEditor :is(.hint,.add,.columns){background:var(--field);color:var(--muted);border-color:var(--edge)}
-body.platform .workspace .storage.compact,body.platform .storage :is(.block,.empty,.notice,.hero,dialog){
+body.platform .workspace .storage>.tools,body.platform .storage :is(.block,.empty,.notice,.hero,dialog){
   background:var(--panel);border-color:var(--edge);color:var(--ink)
 }
 body.platform .storage :is(.tools,.localCapacity,.stamp,.switch button,small,p,td,th,.capacity,.legend,.line){color:var(--muted);border-color:var(--edge)}

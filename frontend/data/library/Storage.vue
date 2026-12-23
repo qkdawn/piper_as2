@@ -232,12 +232,8 @@ watch(()=>device.storage,()=>{
 watch(source,()=>{dialog.value?.close();confirmDialog.value?.close();scan()},{immediate:true})
 </script>
 <template>
-<div class="storage" :class="{compact:local,disconnected:offline}">
+<div class="storage" :class="{disconnected:offline}">
   <div class="tools">
-    <div class="switch" aria-label="存储位置">
-      <button v-for="[id,name,icon] in [['orin','机载电脑','disk'],['local','本机存储','pc']]" :key="id"
-              :aria-pressed="source===id" :disabled="!!working" @click="emit('show',id==='local'?'#library':'#onboard')"><Icon :name="icon"/>{{name}}</button>
-    </div>
     <template v-if="local&&data">
       <div class="localCapacity" :title="data.location">
         <span>本机可用 {{size(data.free)}} / {{size(data.total)}}</span>
@@ -247,14 +243,19 @@ watch(source,()=>{dialog.value?.close();confirmDialog.value?.close();scan()},{im
     </template>
     <span class="stamp" v-if="updated&&data">{{stale?'上次读取':'更新于'}} {{updated}}</span>
     <button v-if="!offline" class="outline" :disabled="busy" @click="scan();if(local)emit('refresh')"><Icon name="refresh"/>{{loading?'读取中':'刷新'}}</button>
+    <div class="switch" aria-label="存储位置">
+      <button v-for="[id,name,icon] in [['orin','机载电脑','disk'],['local','本机存储','pc']]" :key="id"
+              :aria-pressed="source===id" :disabled="!!working" @click="emit('show',id==='local'?'#library':'#onboard')"><Icon :name="icon"/>{{name}}</button>
+    </div>
   </div>
   <div v-if="error&&(local||summary)" class="notice" role="alert">{{error}}</div>
   <OrinOffline v-if="offline"/>
-  <div v-else-if="!summary&&!local" class="empty" role="status"><Icon :name="local?'pc':'disk'"/>
+  <div v-else-if="!local" class="inventory">
+  <div v-if="!summary" class="empty" role="status"><Icon name="disk"/>
     <span :role="error?'alert':null">{{loading?'读取中…':error||'存储暂不可用'}}</span>
     <button v-if="!loading" class="outline" @click="scan()">重试</button>
   </div>
-  <template v-if="summary&&!local">
+  <template v-else>
     <div class="block hero">
       <div class="identity">
         <svg width="64" height="56" viewBox="0 0 72 60" aria-hidden="true">
@@ -277,7 +278,7 @@ watch(source,()=>{dialog.value?.close();confirmDialog.value?.close();scan()},{im
         <span><i style="background:#e9eef5"/>可用空间</span></div>
     </div>
   </template>
-  <template v-if="data&&!local">
+  <template v-if="data">
     <div class="columns">
       <div class="block"><h3>空间分布</h3>
         <button class="line" v-for="g in groups" :key="g.id" @click="g.id==='recordings'?show('all'):inspect(null,g)">
@@ -326,6 +327,7 @@ watch(source,()=>{dialog.value?.close();confirmDialog.value?.close();scan()},{im
       <p v-if="!visible.length">没有符合条件的录包</p>
     </div>
   </template>
+  </div>
   <dialog ref="downloads" aria-label="原始下载">
     <div class="tools"><h3>原始下载</h3><button @click="downloads.close()" aria-label="关闭下载列表"><Icon name="close"/></button></div>
     <p>{{data?.location}}/orin-backups</p>
@@ -374,10 +376,8 @@ watch(source,()=>{dialog.value?.close();confirmDialog.value?.close();scan()},{im
 </template>
 <style scoped>
 .storage.disconnected{display:flex;flex-direction:column;box-sizing:border-box;min-height:calc(100dvh - var(--bench-top,58px));padding-bottom:80px}
-.storage.compact{max-width:none;margin:0;padding:12px var(--pad);background:white;border-bottom:1px solid var(--edge)}
-.compact .tools{margin:0}
-.compact .notice{margin:8px 0 0;padding:6px}
-.compact .switch{margin-right:12px}
+.storage>.tools{margin:0;padding:12px var(--pad);background:white;border-bottom:1px solid var(--edge);justify-content:flex-end}
+.storage>.notice{margin:8px var(--pad) 0;padding:6px}
 .localCapacity{min-width:210px;color:#475f7e;font-size:12px;margin-right:auto}
 .localCapacity .meter{height:6px;margin:5px 0 0}
 .storage .actions{display:flex;gap:12px;align-items:center;justify-content:flex-end;flex-wrap:wrap}
@@ -387,7 +387,8 @@ watch(source,()=>{dialog.value?.close();confirmDialog.value?.close();scan()},{im
 .removeList{max-height:36vh;overflow:auto;margin:12px 0 22px}
 .storage .batch{flex-wrap:wrap}
 
-.storage{max-width:1180px;margin:auto;padding:22px clamp(16px,3vw,44px) 48px;color:#1b2e48;font:14px/1.5 var(--ui-font);font-variant-numeric:tabular-nums}
+.inventory{max-width:1180px;margin:auto;padding:22px clamp(16px,3vw,44px) 48px}
+.storage{color:#1b2e48;font:14px/1.5 var(--ui-font);font-variant-numeric:tabular-nums}
 .storage :is(button,input,select){margin:0;color:inherit;font:inherit;background:none;border:0;border-radius:0;padding:0;box-shadow:none;min-height:0}
 .storage button,.tools,.switch,.identity,.line,.legend,.legend span,.search,.batch{display:flex;align-items:center;gap:8px}
 .storage button:disabled{cursor:default;opacity:.6}
@@ -397,7 +398,7 @@ watch(source,()=>{dialog.value?.close();confirmDialog.value?.close();scan()},{im
 .storage small,.stamp,.storage p{display:block;font-size:12px;color:#66778d;line-height:1.6;margin-top:3px;font-weight:400}
 .storage p{font-size:14px;margin:14px 0}
 .tools{margin-bottom:16px;flex-wrap:wrap}
-.switch{border-radius:10px;background:#e4eaf2;padding:3px;gap:0;margin-right:auto}
+.switch{border-radius:10px;background:#e4eaf2;padding:3px;gap:0;flex:none}
 .switch button{padding:7px 16px;font-weight:500;color:#516078;border-radius:8px}
 .switch button[aria-pressed=true]{background:white;box-shadow:0 1px 4px #1f3d6224;color:#175cc7}
 .stamp{margin:0 8px}
