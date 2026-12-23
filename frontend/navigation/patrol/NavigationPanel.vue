@@ -1,4 +1,7 @@
 <script setup>
+import Button from '../../shared/ui/Button.vue'
+import Input from '../../shared/ui/Input.vue'
+import {MapPin,Route,Ellipsis} from '@lucide/vue'
 import {computed,inject,ref,shallowRef,useId,watch} from 'vue'
 import PatrolStops from './PatrolStops.vue'
 import {maxLoops} from './patrol.js'
@@ -209,7 +212,7 @@ const manage=()=>bench.open(bench.links.replay.replace('#library','#patrol/'+(pr
       <strong>{{review?'回放详情':manual?'人工接管':executing?'任务执行':'任务设置'}}</strong>
       <slot name="status"/>
       <template v-if="!executing&&!manual&&!review&&!unavailable">
-        <button class="navMore" aria-label="更多任务操作" aria-haspopup="true" @click="more.togglePopover()">•••</button>
+        <Button size="icon-sm" variant="ghost" class="navMore" aria-label="更多任务操作" aria-haspopup="true" @click="more.togglePopover()"><Ellipsis/></Button>
         <div ref="more" popover="auto" class="navMenu ws-menu" @click="more.hidePopover()">
           <button v-if="key" @click="manage">管理巡检</button>
           <button v-if="key&&patrol&&existing" :disabled="locked||!valid" @click="edit('route')">另存路线</button>
@@ -225,8 +228,8 @@ const manage=()=>bench.open(bench.links.replay.replace('#library','#patrol/'+(pr
     <div v-if="unavailable&&!manual&&!executing&&!review" class="navEmpty"><slot name="empty"/></div>
     <div v-show="!manual&&!executing&&!review&&!unavailable" class="navSetup">
       <div class="taskModes" role="group" aria-label="导航任务类型">
-        <button id="singleMode" :disabled="locked" :aria-pressed="!patrol" @click="emit('mode',false)"><svg viewBox="0 0 24 24"><path d="M20 10q0 5-8 12Q4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.6"/></svg>单点导航</button>
-        <button id="patrolMode" :disabled="locked" :aria-pressed="patrol" @click="emit('mode',true)"><svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M9 6h8a3 3 0 0 1 0 6H7a3 3 0 0 0 0 6h8"/></svg>多点巡检</button>
+        <Button size="sm" variant="ghost" id="singleMode" :disabled="locked" :aria-pressed="!patrol" @click="emit('mode',false)"><MapPin/>单点导航</Button>
+        <Button size="sm" variant="ghost" id="patrolMode" :disabled="locked" :aria-pressed="patrol" @click="emit('mode',true)"><Route/>多点巡检</Button>
       </div>
       <div v-if="patrol" class="routeTitle">
         <button type="button" id="savedRoute" :popovertarget="routeMenuId" :disabled="locked||!routes.length"
@@ -247,7 +250,7 @@ const manage=()=>bench.open(bench.links.replay.replace('#library','#patrol/'+(pr
             <b>{{r.name}}</b><span>{{r.stops.length}} 站</span>
           </button>
         </div>
-        <button v-if="key&&valid&&!routeMatch" class="navText" id="nameRoute" :disabled="locked" @click="edit('route')">保存</button>
+        <Button size="sm" variant="ghost" v-if="key&&valid&&!routeMatch" class="navText" id="nameRoute" :disabled="locked" @click="edit('route')">保存</Button>
       </div>
       <slot name="editor"/>
       <PatrolStops v-model:selected="selectedStation" :points="props.points" :single="!patrol" :required-single="!onboard"
@@ -265,29 +268,29 @@ const manage=()=>bench.open(bench.links.replay.replace('#library','#patrol/'+(pr
       <div v-if="patrol" class="navCycles">
         <label for="patrolLoops">巡检圈数</label>
         <div>
-          <button aria-label="减少圈数" :disabled="locked||loops<=1" @click="loops--">−</button>
+          <Button size="icon-sm" variant="ghost" aria-label="减少圈数" :disabled="locked||loops<=1" @click="loops--">−</Button>
           <input v-if="onboard" id="patrolLoops" type="number" min="1" step="1" :disabled="locked" v-model.number="loops">
           <input v-else id="patrolLoops" type="number" min="1" :max="maxLoops" :value="loops" readonly>
-          <button aria-label="增加圈数" :disabled="locked||!onboard&&loops>=maxLoops" @click="loops++">+</button>
+          <Button size="icon-sm" variant="ghost" aria-label="增加圈数" :disabled="locked||!onboard&&loops>=maxLoops" @click="loops++">+</Button>
         </div>
       </div>
       <dialog ref="dialog" class="taskDialog" @cancel="form=''" @click.self="form=''">
         <form v-if="form&&key" class="patrolNaming" @submit.prevent="save(false)">
           <strong>{{form==='route'?'保存路线':'存入点位库'}}</strong>
-          <input autofocus id="patrolName" :aria-label="form==='point'?'巡检点名称':'路线名称'" v-model="name" maxlength="40"
-                 :placeholder="form==='point'?'输入巡检点名称':'输入路线名称'" :disabled="locked" autocomplete="off">
+          <Input autofocus id="patrolName" :aria-label="form==='point'?'巡检点名称':'路线名称'" v-model="name" maxlength="40"
+                 :placeholder="form==='point'?'输入巡检点名称':'输入路线名称'" :disabled="locked" autocomplete="off"/>
           <small v-if="canUpdate&&form==='point'">更新「{{canUpdate.name}}」会同步影响引用它的路线。</small>
           <span v-if="error&&notice" role="alert">{{notice}}</span>
           <div>
-            <button type="submit" class="navPrimary" :disabled="locked||!name.trim()">{{canUpdate?'另存':'保存'}}</button>
-            <button type="button" v-if="canUpdate" :disabled="locked||!name.trim()" @click="save(true)">更新{{form==='point'?'点':'路线'}}</button>
-            <button type="button" @click="form=''">取消</button>
+            <Button size="sm" type="submit" class="navPrimary" :disabled="locked||!name.trim()">{{canUpdate?'另存':'保存'}}</Button>
+            <Button size="sm" variant="outline" type="button" v-if="canUpdate" :disabled="locked||!name.trim()" @click="save(true)">更新{{form==='point'?'点':'路线'}}</Button>
+            <Button size="sm" variant="ghost" type="button" @click="form=''">取消</Button>
           </div>
         </form>
       </dialog>
       <div v-if="key&&notice&&error" class="navCatalog">
         <span role="status" :class="{navError:error}">{{notice}}</span>
-        <button v-if="error" class="navText" @click="refresh">刷新</button>
+        <Button size="sm" variant="ghost" v-if="error" class="navText" @click="refresh">刷新</Button>
       </div>
     </div>
     <div v-if="executing&&!manual" class="navExecution">
@@ -305,3 +308,9 @@ const manage=()=>bench.open(bench.links.replay.replace('#library','#patrol/'+(pr
 </template>
 
 <style src="../../shared/styles/navigation-panel.css"></style>
+
+<style scoped>
+.navigationPanel .taskModes{background:var(--field);border:1px solid var(--edge);gap:3px}
+.navigationPanel .taskModes button[aria-pressed=true]{color:var(--accent);background:var(--panel)}
+.navigationPanel .navCycles>div{background:var(--field);border-radius:9px}
+</style>

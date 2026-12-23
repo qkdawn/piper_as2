@@ -1,4 +1,7 @@
 <script setup>
+import Button from '../../shared/ui/Button.vue'
+import Input from '../../shared/ui/Input.vue'
+import {Map as MapIcon,MapPlus} from '@lucide/vue'
 import LoadingHint from '../../shared/components/LoadingHint.vue'
 import {computed,ref} from 'vue'
 import {SvgIcon} from '../../app/workspace.js'
@@ -31,15 +34,15 @@ function canAlign(m){
       <span v-if="!pending" class="count">{{shown.length}}</span>
       <label v-if="pending||maps.length" class="search">
         <SvgIcon name="find"/>
-        <input type="search" aria-label="搜索地图" placeholder="搜索地图" v-model="query" @keydown.esc="query=''">
+        <Input type="search" aria-label="搜索地图" placeholder="搜索地图" v-model="query" @keydown.esc="query=''"/>
       </label>
-      <a :href="collect" class="ws-action"><SvgIcon name="scan"/>采集建图</a>
+      <Button as="a" :href="collect"><MapPlus/>采集建图</Button>
     </div>
     <div class="catalog">
       <LoadingHint v-if="pending"><p role="status">正在读取地图…</p></LoadingHint>
-      <p v-else-if="error" role="alert">{{error}} <button v-if="!maps.length" class="ws-action" @click="$emit('retry')">重试</button></p>
-      <p v-else-if="!maps.length">暂无导航地图</p>
-      <p v-else-if="!shown.length" role="status">未找到地图 <button class="ws-action" @click="query=''">清除搜索</button></p>
+      <p v-else-if="error" role="alert">{{error}} <Button size="sm" variant="outline" v-if="!maps.length" @click="$emit('retry')">重试</Button></p>
+      <p v-else-if="!maps.length" class="empty"><MapIcon :size="36" :stroke-width="1.4"/>暂无导航地图</p>
+      <p v-else-if="!shown.length" role="status">未找到地图 <Button size="sm" variant="outline" @click="query=''">清除搜索</Button></p>
       <div class="cards">
         <div v-for="m in shown" :key="m.id" class="card">
           <button type="button" class="openMap" :title="m.name||m.id" @click="$emit('select',m.id)">
@@ -64,13 +67,14 @@ function canAlign(m){
 
 <style scoped>
 .picker{display:flex;flex-direction:column;min-width:0;min-height:0;container-type:inline-size;background:var(--surface);color:var(--ink);--inset:clamp(16px,2vw,32px)}
-.heading{display:flex;align-items:center;flex-wrap:wrap;gap:10px;flex:none;padding:14px var(--inset);background:var(--panel);border-bottom:1px solid var(--edge)}
-h2{font-size:16px;line-height:1.5;font-weight:650;margin:0}
-.count{color:var(--muted);font-size:13px}
-.search{display:flex;align-items:center;margin-left:auto;color:var(--muted);padding:0 10px;gap:7px;height:33px;width:clamp(150px,24cqw,280px);background:var(--field);border-radius:8px}
+.heading{display:flex;align-items:center;flex-wrap:wrap;gap:10px;flex:none;padding:var(--inset) var(--inset) 0}
+h2{font-size:20px;line-height:1.5;font-weight:650;margin:0}
+.count{color:var(--muted);font-size:13px;background:var(--field);padding:2px 8px;border-radius:7px}
+.empty{flex-direction:column;min-height:220px;border:1px dashed var(--edge);background:var(--panel);margin:0;border-radius:12px}
+.search{display:flex;align-items:center;margin-left:auto;color:var(--muted);padding:0 10px;gap:7px;height:36px;border:1px solid var(--edge);width:clamp(150px,24cqw,280px);background:var(--field);border-radius:8px}
 .search:focus-within{outline:2px solid var(--accent)}
-.search input[type=search]{min-width:0;flex:1;border:0;background:transparent;font:inherit;font-size:13px;padding:0;outline:none;color:var(--ink)}
-.heading a{height:33px;color:var(--accent)}
+.search input[type=search]{min-width:0;flex:1;border:0;box-shadow:none;background:transparent;font:inherit;font-size:13px;padding:0;outline:none;color:var(--ink)}
+.heading a{text-decoration:none}
 .heading:not(:has(.search)) a{margin-left:auto}
 .catalog{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:var(--inset)}
 p{display:flex;justify-content:center;align-items:center;gap:12px;margin:15vh 0;color:var(--muted)}

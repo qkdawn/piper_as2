@@ -1,4 +1,5 @@
 <script setup>
+import Button from '../../shared/ui/Button.vue'
 import {computed, ref, watch} from 'vue'
 import {sensorRequest} from '../../app/workspace.js'
 const props = defineProps({activeId:String, maps:Array, locked:Boolean})
@@ -33,7 +34,7 @@ async function query(readLog=false, index=page.value) {
 <template>
  <details class="inspection" @toggle="e=>e.target.open&&query(false,0)">
   <summary>机载诊断、地图与日志</summary>
-  <button type="button" :disabled="busy" @click="query(false,0)">刷新机载信息</button>
+  <Button size="sm" variant="outline" type="button" :disabled="busy" @click="query(false,0)">刷新机载信息</Button>
   <span v-if="busy" role="status"> 正在读取…</span>
   <p v-if="error" role="alert">{{error}}</p>
   <template v-if="report">
@@ -44,16 +45,16 @@ async function query(readLog=false, index=page.value) {
     <label><input v-model="selected" type="radio" :disabled="busy" :value="item.id">
      {{item.name||item.id}} {{item.id===activeId?'（当前）':''}}</label>
     <small>{{item.id.slice(0,8)}} · {{mib(item.bytes)}} · {{item.missing.length?'缺少 '+item.missing.join('、'):'栅格、点云及元数据齐备'}}</small>
-    <button v-if="maps.some(m=>m.id===item.id)" type="button" :disabled="locked||busy" @click="$emit('select',item.id)">选为巡检地图（清空未提交点）</button>
+    <Button size="sm" variant="outline" v-if="maps.some(m=>m.id===item.id)" type="button" :disabled="locked||busy" @click="$emit('select',item.id)">选为巡检地图（清空未提交点）</Button>
     <small v-else>本地无同 ID 地图</small>
    </div>
    <template v-if="report.total>8">
-    <button type="button" :disabled="busy||!page" @click="query(false,page-1)">上一页</button>
-    <button type="button" :disabled="busy||(page+1)*8>=report.total" @click="query(false,page+1)">下一页</button>
+    <Button size="sm" variant="outline" type="button" :disabled="busy||!page" @click="query(false,page-1)">上一页</Button>
+    <Button size="sm" variant="outline" type="button" :disabled="busy||(page+1)*8>=report.total" @click="query(false,page+1)">下一页</Button>
    </template>
    <div v-if="selected&&sources.length">
     <label>日志来源 <select v-model="source" :disabled="busy"><option v-for="name in sources" :key="name">{{name}}</option></select></label>
-    <button type="button" :disabled="busy" @click="query(true)">读取所选地图日志</button>
+    <Button size="sm" variant="outline" type="button" :disabled="busy" @click="query(true)">读取所选地图日志</Button>
    </div>
    <small v-else-if="selected">此地图暂无机载日志</small>
    <template v-if="log">

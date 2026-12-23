@@ -1,4 +1,7 @@
 <script setup>
+import Button from '../../shared/ui/Button.vue'
+import Switch from '../../shared/ui/Switch.vue'
+import {Layers,Ellipsis,Play} from '@lucide/vue'
 import LoadingHint from '../../shared/components/LoadingHint.vue'
 import NearbyStops from '../../navigation/patrol/NearbyStops.vue'
 import NavigationDiagnostics from '../evaluation/NavigationDiagnostics.vue'
@@ -787,19 +790,19 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
     <div class="simActions">
       <div id="operateSession"></div>
       <span id="simPermission" :hidden="(!live.active&&!session.failed&&!control.waiting&&!playback.replaying)||(navigation&&playback.replaying&&!standalone)" role="status" :data-granted="control.granted">{{permission}}</span>
-      <button v-if="!live.active&&!playback.replaying&&!session.restarting" class="primary" id="launch"
-              :disabled="lock||ui.scene.missing||session.failed||!!session.pending" @click="act(()=>send('launch'))">启动仿真</button>
+      <Button size="sm" v-if="!live.active&&!playback.replaying&&!session.restarting" class="primary" id="launch"
+              :disabled="lock||ui.scene.missing||session.failed||!!session.pending" @click="act(()=>send('launch'))"><Play/>启动仿真</Button>
       <Teleport defer to="#surveyAccess" :disabled="!capture">
       <template v-if="live.active||playback.replaying||session.restarting">
-      <button v-if="manual" id="simEnable" :disabled="!control.granted&&(!canEnable||lock)"
+      <Button size="sm" variant="outline" v-if="manual" id="simEnable" :disabled="!control.granted&&(!canEnable||lock)"
               :aria-pressed="control.granted" @click="control.granted?access.stop():access.enable()">
         {{control.granted?'锁定控制':running?'暂停并接管':'启用仿真控制'}}
-      </button>
-      <button v-else-if="!playback.replaying" id="takeover" :disabled="!canEnable||lock||live.goal&&!matchesTask(live)"
-              @click="access.enable" title="先暂停，确认停止后在本页接管">{{live.goal?'人工接管':'启用仿真控制'}}</button>
+      </Button>
+      <Button size="sm" variant="outline" v-else-if="!playback.replaying" id="takeover" :disabled="!canEnable||lock||live.goal&&!matchesTask(live)"
+              @click="access.enable" title="先暂停，确认停止后在本页接管">{{live.goal?'人工接管':'启用仿真控制'}}</Button>
       </template>
       </Teleport>
-      <button v-if="!capture&&autoSurvey&&live.surveyPaused" id="resumeSurvey" :disabled="lock" @click="act(()=>send('resume'))">继续扫描</button>
+      <Button size="sm" variant="outline" v-if="!capture&&autoSurvey&&live.surveyPaused" id="resumeSurvey" :disabled="lock" @click="act(()=>send('resume'))">继续扫描</Button>
       <button id="simStop" :hidden="!online&&!session.pending&&!autoSurvey&&!live.active" :disabled="!!control.saving||!!live.surveyPaused||!online&&!session.pending&&!autoSurvey" @click="stop(false)"
               :title="autoSurvey?'暂停自动扫描，保留当前进度':'空格停止移动，Esc 停止并锁定控制'">
         <i></i>{{autoSurvey?'暂停扫描':'停止'}}
@@ -822,8 +825,8 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
       </Teleport>
       <Teleport defer :to="navigation?'#taskSession':'#operateSession'" :disabled="standalone&&!floating">
       <div class="viewOptions">
-        <button id="restart" :hidden="!live.active||playback.replaying||capture&&inflight" :disabled="lock||session.restarting||inflight||running||!!control.granted" @click="restart()"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 2 8"/></svg>重置场景</button>
-        <button id="power" class="subtle" :hidden="!live.active" :disabled="lock||live.phase==='stopping'||!!control.saving" @click="shutdown">{{live.phase==='mapping'?'放弃并结束仿真':'结束仿真'}}</button>
+        <Button size="sm" variant="outline" id="restart" :hidden="!live.active||playback.replaying||capture&&inflight" :disabled="lock||session.restarting||inflight||running||!!control.granted" @click="restart()"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 2 8"/></svg>重置场景</Button>
+        <Button size="sm" variant="ghost" id="power" class="subtle" :hidden="!live.active" :disabled="lock||live.phase==='stopping'||!!control.saving" @click="shutdown">{{live.phase==='mapping'?'放弃并结束仿真':'结束仿真'}}</Button>
       </div>
       </Teleport>
     </div>
@@ -837,14 +840,14 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
           <small v-if="current.simBase&&!current.localization">{{current.simBase}}</small>
           <small v-if="current.localization" :title="current.simBase">{{current.localization}}</small>
           <div class="sim-toolset">
-            <button v-if="recorder?.active&&!capture" class="stopRecord" @click="finishCapture">结束录制</button>
-            <button id="layers" popovertarget="layerMenu">
-              <svg viewBox="0 0 24 24"><path d="m3 7 9-4 9 4-9 4zM3 12l9 4 9-4M3 17l9 4 9-4"/></svg>图层
-            </button>
+            <Button size="sm" variant="outline" v-if="recorder?.active&&!capture" class="stopRecord" @click="finishCapture">结束录制</Button>
+            <Button size="sm" variant="outline" id="layers" popovertarget="layerMenu">
+              <Layers/>图层
+            </Button>
             <div v-if="standalone" id="simViewMenu"></div>
-            <button class="simMore" popovertarget="simUtilities" aria-label="仿真工具" title="仿真工具">
-              <svg viewBox="0 0 24 24"><path stroke-width="3.5" d="M5 12h.01M12 12h.01M19 12h.01"/></svg><span>工具</span>
-            </button>
+            <Button size="sm" variant="ghost" class="simMore" popovertarget="simUtilities" aria-label="仿真工具" title="仿真工具">
+              <Ellipsis/><span>工具</span>
+            </Button>
           </div>
           <div id="simUtilities" popover="auto" ref="utilities" aria-label="仿真工具">
             <div id="operateRecord"></div>
@@ -853,17 +856,17 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
         </div>
         <div id="layerMenu" ref="layerMenu" class="mapLayerMenu" popover="auto" aria-label="图层">
           <label v-if="mine&&current.map&&ui.heights&&!live.active&&!playback.replaying">
-            <input type="checkbox" id="showTerrain" v-model="options.showTerrain">预览完整地形
+            <Switch id="showTerrain" v-model="options.showTerrain"/>预览完整地形
           </label>
-          <label><input type="checkbox" id="showLaser" v-model="options.showLaser">激光回波</label>
-          <label v-if="capture&&cloudView"><input type="checkbox" id="showHistory" v-model="options.showHistory" :disabled="!live.active&&!playback.replaying">累计激光回波</label>
-          <label v-if="floating&&cloudView&&(!mine||live.active||playback.replaying)"><input type="checkbox" id="showModel" v-model="options.showModel" :disabled="!current.scan?.length">叠加场景模型</label>
-          <label v-if="navigation"><input type="checkbox" id="showPlan" v-model="options.showPlan">计划路径</label>
-          <label><input type="checkbox" id="showTrail" v-model="options.showTrail">实际轨迹</label>
-          <label v-if="floating"><input type="checkbox" id="showRobot" v-model="options.showRobot" :disabled="ui.lens==='first'">机器人位置</label>
+          <label><Switch id="showLaser" v-model="options.showLaser"/>激光回波</label>
+          <label v-if="capture&&cloudView"><Switch id="showHistory" v-model="options.showHistory" :disabled="!live.active&&!playback.replaying"/>累计激光回波</label>
+          <label v-if="floating&&cloudView&&(!mine||live.active||playback.replaying)"><Switch id="showModel" v-model="options.showModel" :disabled="!current.scan?.length"/>叠加场景模型</label>
+          <label v-if="navigation"><Switch id="showPlan" v-model="options.showPlan"/>计划路径</label>
+          <label><Switch id="showTrail" v-model="options.showTrail"/>实际轨迹</label>
+          <label v-if="floating"><Switch id="showRobot" v-model="options.showRobot" :disabled="ui.lens==='first'"/>机器人位置</label>
           <template v-if="!navigation">
-            <label><input type="checkbox" id="showGlobal" v-model="options.showGlobal">全局代价地图</label>
-            <label><input type="checkbox" id="showLocal" v-model="options.showLocal">局部代价地图</label>
+            <label><Switch id="showGlobal" v-model="options.showGlobal"/>全局代价地图</label>
+            <label><Switch id="showLocal" v-model="options.showLocal"/>局部代价地图</label>
           </template>
         </div>
         <div class="sim-surfaces">
@@ -1104,8 +1107,8 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
             <div v-if="control.confirmation" class="resumeTask" role="group" aria-label="确认返回任务">
               <p>从当前位置重新规划并继续{{patrol?'巡检':'导航'}}。{{remaining}}</p>
               <div class="action">
-                <button id="confirmResume" :disabled="lock" @click="access.confirm" class="primary">确认并继续</button>
-                <button id="stayPaused" @click="control.confirmation=null">保持暂停</button>
+                <Button size="sm" id="confirmResume" :disabled="lock" @click="access.confirm" class="primary">确认并继续</Button>
+                <Button size="sm" variant="outline" id="stayPaused" @click="control.confirmation=null">保持暂停</Button>
               </div>
             </div>
             <NavigationActions v-else v-show="!!binding" :label="goLabel" :pausing="running" :disabled="goLocked"
@@ -1139,11 +1142,11 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
         </template>
         <template #advanced>
           <div v-if="navigation" class="advancedLayers">
-            <label><input type="checkbox" id="showPrediction" v-model="options.showPrediction">局部预测轨迹</label>
-            <label><input type="checkbox" id="showCandidates" v-model="options.showCandidates">候选轨迹（下次预览生效）</label>
-            <label><input type="checkbox" id="showStop" :disabled="!current.stopZone" v-model="options.showStop">碰撞停止区</label>
-            <label><input type="checkbox" id="showGlobal" v-model="options.showGlobal">全局代价地图</label>
-            <label><input type="checkbox" id="showLocal" v-model="options.showLocal">局部代价地图</label>
+            <label><Switch id="showPrediction" v-model="options.showPrediction"/>局部预测轨迹</label>
+            <label><Switch id="showCandidates" v-model="options.showCandidates"/>候选轨迹（下次预览生效）</label>
+            <label><Switch id="showStop" :disabled="!current.stopZone" v-model="options.showStop"/>碰撞停止区</label>
+            <label><Switch id="showGlobal" v-model="options.showGlobal"/>全局代价地图</label>
+            <label><Switch id="showLocal" v-model="options.showLocal"/>局部代价地图</label>
           </div>
           <div id="navMetrics"></div>
           <NavigationDiagnostics v-if="navigation" :frame="current"/>
@@ -1225,7 +1228,14 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
   box-shadow:0 8px 28px #071b3626
 }
 .stage #layerMenu:not(:popover-open){display:none}
-.stage #layerMenu label{padding:7px 10px;border-radius:6px}
+.stage #layerMenu label{display:flex;align-items:center;justify-content:space-between;flex-direction:row-reverse;gap:24px;padding:8px 10px;border-radius:6px;cursor:pointer}
+.stage #layerMenu{min-width:210px}
+.simDesk .advancedLayers label{display:flex;align-items:center;flex-direction:row-reverse;justify-content:space-between;gap:8px;padding:5px 0;cursor:pointer}
+.simDesk :deep(button[data-slot=switch][aria-checked]){padding:0;min-height:0;width:32px;height:18px;border-radius:99px;justify-content:flex-start;background:var(--edge);border:1px solid transparent}
+.simDesk :deep(button[data-slot=switch][aria-checked=true]){background:#2563da}
+.sim-toolset{gap:2px;padding:2px;border-radius:9px;background:var(--field)}
+.sim-toolset>button[data-slot]{height:29px;border:0;box-shadow:none;background:none;color:var(--muted);padding:0 9px}
+.sim-toolset>button.stopRecord{color:var(--danger)}
 .stage #layerMenu label:hover{background:var(--tint)}
 .sim-surfaces #terrainReadout{color:var(--view-ink);background:var(--view-tool)}
 @media(max-width:700px){.sim-surfaces{flex:none;height:clamp(306px,55dvh,500px)}}

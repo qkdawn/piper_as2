@@ -1,4 +1,5 @@
 <script setup>
+import Button from '../../shared/ui/Button.vue'
 import {computed,reactive,shallowRef,watch,onBeforeUnmount,ref} from 'vue'
 
 const props=defineProps(['state','planner'])
@@ -105,10 +106,10 @@ const status=computed(()=>{
 
 <template>
  <div class="layers" role="group" aria-label="导航图层" @keydown.esc.stop="open=false">
-  <button class="legend-toggle" type="button" :aria-expanded="open" @click="open=!open">图层 {{open?'▾':'▴'}}</button>
+  <Button variant="ghost" size="xs" class="legend-toggle" type="button" :aria-expanded="open" @click="open=!open">图层 {{open?'▾':'▴'}}</Button>
   <div class="legend-items" :class="{open}">
-  <button v-for="([key,label,color],i) in layers" :key="key" type="button" :aria-pressed="show[key]"
-    @click="show[key]=!show[key]"><i :class="{line:i<2}" :style="{background:color}"/>{{key==='prediction'&&planner?planner+' 轨迹':label}}</button>
+  <Button variant="ghost" size="xs" v-for="([key,label,color],i) in layers" :key="key" type="button" :aria-pressed="show[key]"
+    @click="show[key]=!show[key]"><i :class="{line:i<2}" :style="{background:color}"/>{{key==='prediction'&&planner?planner+' 轨迹':label}}</Button>
   </div>
   <small v-if="state?.connected&&state.pose" :title="gridStats">
     {{status}}<template v-if="!prediction&&state.phase==='running'"> · 等待轨迹</template>

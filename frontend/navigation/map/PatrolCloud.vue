@@ -1,4 +1,5 @@
 <script setup>
+import Button from '../../shared/ui/Button.vue'
 import {patrolPins,pinHeight} from './patrolPins.js'
 import {computed,onBeforeUnmount,ref,shallowRef,watch} from 'vue'
 import {Plane,Raycaster,Vector3} from 'three'
@@ -85,7 +86,7 @@ function marker([x,y,yaw],camera,width,height,z=0){
 <template>
  <div class="globalCloud" :class="{adding:editing}" @pointerdown.capture="begin" @pointerup="finish" @pointercancel="start=null" @lostpointercapture="start=null">
   <div v-if="!frame" class="empty" role="status">
-   {{error||'正在读取三维地图…'}} <button v-if="error" @click="retry++">重试</button>
+   {{error||'正在读取三维地图…'}} <Button variant="outline" size="sm" v-if="error" @click="retry++">重试</Button>
   </div>
   <CumulativeCloud v-else ref="cloud" toolbar="#patrolCloudTools" :frame="frame" :robot-view="robotView" :paused="!visible" :decoration="pins.group">
    <template #overlay="{camera,width,height}">

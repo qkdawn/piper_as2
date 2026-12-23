@@ -1,4 +1,6 @@
 <script setup>
+import Button from '../../shared/ui/Button.vue'
+import {ArrowLeft,LocateFixed} from '@lucide/vue'
 import LoadingHint from '../../shared/components/LoadingHint.vue'
 import {computed,inject,ref,shallowRef,onMounted,onBeforeUnmount,watch} from 'vue'
 import {useRtc} from '../../communication/rtc'
@@ -182,12 +184,12 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearTimeout(timer)})
     @select="mapId=$event" @retry="mapList()" @saved="maps=[$event,...maps];mapId=$event.id"/>
   <div v-else class="map-view">
    <div class="map-bar">
-  <button v-if="mapId&&!locked" :disabled="busy||loading" @click="mapId=''">地图列表</button>
+  <Button size="sm" variant="outline" v-if="mapId&&!locked" :disabled="busy||loading" @click="mapId=''"><ArrowLeft/>地图列表</Button>
   <label><select v-model="mapId" :disabled="locked||busy" aria-label="巡检地图"><option disabled value="">选择地图</option><option v-for="m in maps" :key="m.id" :value="m.id">{{m.name||m.id}}</option></select></label>
   <span v-if="grid&&(!state.connected||!current)" class="preview-tag">本地预览</span>
-  <button v-if="state.connected&&current&&!retry" :disabled="busy||locked||loading||!grid||!mapId||mapId==='walk'" @click="send('load_map')">加载地图并定位</button>
-  <button v-if="state.connected" :disabled="busy||locked||loading||!current||!fresh||!state.mapId||state.cancelling"
-    title="保留当前地图和里程计，重新搜索全图并清除旧返航点" @click="send('relocalize')">全局重定位</button>
+  <Button size="sm" v-if="state.connected&&current&&!retry" :disabled="busy||locked||loading||!grid||!mapId||mapId==='walk'" @click="send('load_map')">加载地图并定位</Button>
+  <Button size="sm" variant="outline" v-if="state.connected" :disabled="busy||locked||loading||!current||!fresh||!state.mapId||state.cancelling"
+    title="保留当前地图和里程计，重新搜索全图并清除旧返航点" @click="send('relocalize')"><LocateFixed/>全局重定位</Button>
    </div>
    <PatrolMap ref="patrolMap" v-if="grid" :grid="grid" :state="current" :pose="pose" :path="path" :locked="locked||busy"
      :cloud-map="maps.find(m=>m.id===mapId&&(m.hasCloud||m.staticPoints))"
@@ -215,12 +217,12 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearTimeout(timer)})
                    @orient="patrolMap?.orient()" @mode="patrol=$event;selected=points.length-1" @apply="applyPlaces" @change="points=$event"
                    @edit="(i,key,value)=>points[i][key]=value">
    <template #more>
-    <button @click="inspection.showModal()">机载诊断</button>
-    <button v-if="fresh&&state.desiredMap?.id===mapId" :disabled="busy||pending||state.cancelling||state.phase==='uploading'" @click="send('unload_map')">卸载机载地图</button>
+    <Button variant="ghost" size="sm" @click="inspection.showModal()">机载诊断</Button>
+    <Button variant="ghost" size="sm" v-if="fresh&&state.desiredMap?.id===mapId" :disabled="busy||pending||state.cancelling||state.phase==='uploading'" @click="send('unload_map')">卸载机载地图</Button>
    </template>
    <template #status>
     <span v-if="state.connected||locked" class="phase" :class="{connected:fresh,problem:fresh&&['error','recovering'].includes(state.runtime?.phase)}">{{phaseLabel}}</span>
-    <button v-if="locked||!mapId" @click="inspection.showModal()">机载诊断</button>
+    <Button variant="ghost" size="sm" v-if="locked||!mapId" @click="inspection.showModal()">机载诊断</Button>
    </template>
    <template #empty>尚未选择地图</template>
    <template #editor>
@@ -233,7 +235,7 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearTimeout(timer)})
     <MotionDiagnostics v-if="locked" :state="state"/>
     <dialog ref="inspection" class="inspectDialog" @click.self="inspection.close()">
       <div>
-        <button class="closeInspection" aria-label="关闭诊断" @click="inspection.close()">×</button>
+        <Button variant="ghost" size="icon-sm" class="closeInspection" aria-label="关闭诊断" @click="inspection.close()">×</Button>
         <section v-if="fresh&&state.runtime?.components" aria-label="导航组件" class="components">
          <strong>{{serviceLabels[state.runtime.phase]||state.runtime.phase}}</strong>
          <p v-if="state.recoveryEnabled===false">未启用自动恢复</p>
@@ -269,7 +271,7 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearTimeout(timer)})
       :disabled="active?busy:taskPresent?!ready||state.cancelling:!ready||!points.length"
       stop-label="停止"
       @submit="send(active?'pause':taskPresent?'resume':'start')" @stop="send('stop')">
-      <button :disabled="!ready||state.cancelling||state.home===null" @click="send('return')">返航</button>
+      <Button size="sm" variant="outline" :disabled="!ready||state.cancelling||state.home===null" @click="send('return')">返航</Button>
     </NavigationActions>
    </template>
   </NavigationPanel>
@@ -285,7 +287,7 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearTimeout(timer)})
 .map-bar label{min-width:0;flex:1 1 112px;font-weight:600}
 .map-bar select{width:0;min-width:0;flex:1;max-width:360px;text-overflow:ellipsis}
 .map-bar :is(button,select){
- border:1px solid #d4deeb;border-radius:7px;padding:0 10px;height:32px;font:inherit;background:white;color:#243854;font-size:13px
+ border:1px solid var(--edge);border-radius:8px;padding:0 10px;height:32px;font:inherit;background:var(--panel);color:var(--ink);font-size:13px
 }
 .inspectDialog{padding:0;border:0;border-radius:12px;background:var(--panel,#fff);color:inherit;width:min(460px,90vw)}
 .inspectDialog>div{padding:22px}
@@ -300,17 +302,18 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearTimeout(timer)})
  .map-bar :is(button,select){padding-inline:7px}
  .preview-tag{font-size:12px}
 }
-.map-bar button:enabled{color:var(--brand)}
+.map-bar button:enabled:not([data-variant]){color:white;background:#2563da;border-color:transparent}
+.map-bar .preview-tag{padding:3px 8px;border-radius:6px;background:var(--field)}
 .live-navigation button:disabled{opacity:.55;cursor:default}
 .live-navigation button:enabled:hover{border-color:var(--brand);background:#edf4ff}
 .empty{display:grid;place-items:center;background:#f1f5fa}
 .telemetry :deep(.robotLocation){min-width:0;overflow-wrap:anywhere}
-.telemetry :deep(summary){cursor:pointer;color:#53657c}
+.telemetry :deep(summary){cursor:pointer;color:var(--muted)}
 .telemetry :deep(details[open] div){display:flex;gap:4px 14px;flex-wrap:wrap;padding-top:5px}
 .telemetry :deep(.robotLocation b){color:#183755}
 .telemetry :deep(.robotLocation .tracking){color:#087956}
 .telemetry :deep(.robotLocation em){font-style:normal;overflow-wrap:anywhere}
-.telemetry{gap:6px 18px;padding:9px 14px;color:#53657c;font-size:12px;flex-wrap:wrap;border-top:1px solid var(--edge)}
+.telemetry{gap:6px 18px;padding:9px 14px;color:var(--muted);font-size:12px;flex-wrap:wrap;border-top:1px solid var(--edge)}
 .phase:before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:#96a5b8;margin-right:6px}
 .path{color:#2869b9}
 .phase.connected:before{background:#15956d}
@@ -321,5 +324,5 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearTimeout(timer)})
 .note,[role=alert]{font-size:12px;color:#607087;margin:4px 0}
 [role=alert]{color:#ae2831}
 .live-navigation.picking{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr);height:calc(100dvh - var(--bench-top))}
-.preview-tag{font-size:12px;color:#53657c}
+.preview-tag{font-size:12px;color:var(--muted)}
 </style>
