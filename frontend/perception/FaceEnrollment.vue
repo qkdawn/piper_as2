@@ -1,0 +1,253 @@
+<script setup>
+import {computed, onBeforeUnmount, onMounted, ref, shallowRef, watch} from 'vue'
+import {useEventListener} from '@vueuse/core'
+import {SvgIcon, sensorRequest} from '../app/workspace'
+import {useRtc} from '../communication/rtc'
+import {speakEnrollment} from '../communication/enrollmentVoice'
+
+const rtc = useRtc()
+const frame = shallowRef(null), socket = shallowRef(null)
+const preview = ref('')
+const name = ref(''), pending = ref(''), error = ref(''), saved = ref('')
+const voice = ref(true), voiceError = ref('')
+const people = ref([]), listError = ref(''), removing = ref(null), deleting = ref(false)
+const phase = computed(() => frame.value?.phase || 'preview')
+const count = computed(() => frame.value?.faces.length)
+const box = computed(() => count.value === 1 ? frame.value.faces[0].box : null)
+const status = computed(() => {
+  if (!frame.value) return socket.value ? '正在连接机载相机…' : '相机已关闭'
+  if (!count.value) return '没有检测到人脸，请看向镜头'
+  if (count.value > 1) return '请单独面对镜头'
+  if (phase.value === 'capture') return '请正对镜头，自然转动头部'
+  if (phase.value === 'verify') return '请换个角度，看向镜头进行验证'
+  return '请确认框中是录入本人'
+})
+const score = n => Number.isFinite(n) ? n.toFixed(3) : '—'
+const date = new Intl.DateTimeFormat('zh-CN', {dateStyle:'medium', timeStyle:'short'})
+const steps = {preview:'准备', capture:'采集', verify:'验证'}
+async function speak(message) {
+  if (!voice.value || !rtc.connected) return
+  voiceError.value = ''
+  try { await speakEnrollment(message) }
+  catch (err) { voiceError.value = err.message }
+}
+
+// Announce once per interruption type per phase, even when detection flickers.
+const spoken = new Set()
+watch([phase, count], ([stage, n], [last]) => {
+  if (stage !== last) {
+    spoken.clear()
+    if (stage !== 'preview') speak(stage === 'capture' ? 'start' : 'verify')
+    return
+  }
+  if (stage === 'preview' || n === 1) return
+  const key = n ? 'alone' : 'missing'
+  if (spoken.has(key)) return
+  spoken.add(key)
+  speak(key)
+})
+
+function stop() {
+  socket.value?.close()
+  socket.value = frame.value = null
+  if (preview.value) URL.revokeObjectURL(preview.value)
+  preview.value = ''
+  pending.value = ''
+}
+
+function cancel() {
+  if (phase.value !== 'preview') speak('cancel')
+  stop()
+}
+
+function open() {
+  error.value = saved.value = voiceError.value = ''
+  const ws = new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}/api/faces/enroll`)
+  socket.value = ws
+  ws.onclose = () => {
+    if (socket.value !== ws) return
+    error.value ||= '相机连接已断开，请检查机载 SSH 连接后重新打开。'
+    stop()
+  }
+  ws.onmessage = event => {
+    if (socket.value !== ws) return
+    const data = JSON.parse(event.data)
+    if (data.error) {
+      error.value = data.error
+      pending.value = ''
+    } else if (data.saved) {
+      saved.value = name.value.trim()
+      name.value = ''
+      stop()
+      speak('saved')
+      refresh()
+    } else if (data.image) {
+      const bytes = Uint8Array.from(atob(data.image), c => c.charCodeAt(0))
+      if (preview.value) URL.revokeObjectURL(preview.value)
+      preview.value = URL.createObjectURL(new Blob([bytes], {type:'image/jpeg'}))
+      frame.value = data
+      const expected = pending.value === 'reset' ? 'preview' : pending.value
+      if (data.phase === expected) {
+        if (pending.value === 'reset') speak('retry')
+        pending.value = ''
+      }
+    }
+  }
+}
+
+function send(action) {
+  if (pending.value || socket.value?.readyState !== WebSocket.OPEN) return
+  error.value = ''
+  pending.value = action
+  socket.value.send(JSON.stringify(action === 'save' ? {action, name:name.value.trim()} : {action}))
+}
+
+async function refresh() {
+  listError.value = ''
+  try { people.value = await sensorRequest('/api/faces') }
+  catch (err) { listError.value = err.message }
+}
+async function remove(person) {
+  deleting.value = true
+  listError.value = ''
+  try {
+    const result = await fetch('/api/faces/' + encodeURIComponent(person.id), {method:'DELETE'})
+    if (!result.ok) throw Error((await result.json()).error || '删除失败')
+    removing.value = null
+    saved.value = ''
+    await refresh()
+  } catch (err) { listError.value = err.message }
+  finally { deleting.value = false }
+}
+onMounted(refresh)
+onBeforeUnmount(stop)
+useEventListener(window, 'pagehide', stop)
+</script>
+
+<template>
+  <div class="enrollment">
+    <section class="monitor" aria-label="前置相机">
+      <div class="screen">
+        <template v-if="frame">
+          <img :src="preview" alt="AS2 前置相机实时画面">
+          <svg :viewBox="`0 0 ${frame.width} ${frame.height}`" aria-hidden="true">
+            <rect v-for="({box}, i) in frame.faces" :key="i" :x="box[0]" :y="box[1]" :width="box[2]" :height="box[3]"
+                  fill="none" :stroke="count===1?'#55ffcb':'#ffc661'" stroke-width="2" vector-effect="non-scaling-stroke" />
+          </svg>
+        </template>
+        <div v-else class="placeholder">
+          <SvgIcon name="cam" :size="38"/>
+          <span v-if="socket">正在启动机载人脸检测…</span>
+          <template v-else>
+            <button class="ws-action primary" @click="open">打开前置相机</button>
+            <span>通过机载 SSH 连接，不保存视频</span>
+          </template>
+        </div>
+      </div>
+      <div class="row caption">
+        <span role="status">{{ status }}</span>
+        <button v-if="socket" class="ws-action" :disabled="pending==='save'" @click="cancel">
+          {{ phase==='preview'?'关闭相机':'取消并关闭' }}
+        </button>
+      </div>
+      <div class="metrics">
+        <div>画面尺寸<b>{{ frame ? frame.width+' × '+frame.height : '—' }}</b></div>
+        <div>检测人数<b>{{ count ?? '—' }}</b></div>
+        <div>人脸尺寸<b>{{ box ? Math.round(box[2])+' × '+Math.round(box[3])+' px' : '—' }}</b></div>
+        <div>检测分数<b>{{ score(box && frame.faces[0].score) }}</b></div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="row">
+        <h2>现场录入</h2>
+        <label><input type="checkbox" v-model="voice">机器狗语音提示</label>
+      </div>
+      <p v-if="voice && !rtc.connected">连接 AS2 后可通过机身扬声器提示。</p>
+      <p v-else-if="voice && voiceError" class="problem" role="alert">{{ voiceError }}</p>
+      <div class="steps">
+        <span v-for="(label, key, i) in steps" :key="key" :aria-current="key===phase?'step':undefined">{{ i+1 }} · {{ label }}</span>
+      </div>
+      <label class="field">姓名
+        <input class="ws-field" v-model="name" maxlength="64" autocomplete="off" placeholder="输入录入人姓名" :disabled="pending==='save'">
+      </label>
+      <dl>
+        <div><dt>已采集</dt><dd>{{ frame?.samples ?? 0 }} 帧</dd></div>
+        <template v-if="phase==='verify'">
+          <div><dt>独立验证</dt><dd>{{ frame.checks }} 帧</dd></div>
+          <div><dt>当前相似度</dt><dd>{{ score(frame.similarity) }}</dd></div>
+          <div><dt>平均相似度</dt><dd>{{ score(frame.mean) }}</dd></div>
+          <div><dt>最低 / 最高</dt><dd>{{ score(frame.min) }} / {{ score(frame.max) }}</dd></div>
+        </template>
+      </dl>
+      <p v-if="phase==='verify'">比较新画面与已采集的模板。相似度越高越接近，不能视为识别准确率。</p>
+      <p v-else-if="phase==='capture'">仅采集单人画面。采集期间请勿换人，进入验证后停止添加样本。</p>
+      <p v-else>请征得本人同意。确认保存后，姓名与人脸模板将由本机当前 Windows 用户加密保存。</p>
+      <p v-if="error" class="problem" role="alert">{{ error }}</p>
+      <p v-if="saved" class="success" role="status">{{ saved }} 的人脸模板已保存</p>
+      <div class="actions">
+        <button v-if="phase!=='preview'" class="ws-action" :disabled="!!pending" @click="send('reset')">清空重录</button>
+        <button v-if="phase==='preview'" class="ws-action primary" :disabled="!!pending || !name.trim() || !box" @click="send('capture')">开始采集</button>
+        <button v-else-if="phase==='capture'" class="ws-action primary" :disabled="!!pending || !frame.samples" @click="send('verify')">结束采集并验证</button>
+        <button v-else class="ws-action primary" :disabled="!!pending || !name.trim() || !frame.checks" @click="send('save')">
+          {{ pending==='save'?'正在保存…':'确认保存' }}
+        </button>
+      </div>
+    </section>
+
+    <section class="library">
+      <div class="row"><h2>已录入人员 · {{ people.length }}</h2>
+        <button class="ws-tool" aria-label="刷新人员列表" @click="refresh"><SvgIcon name="reset"/></button>
+      </div>
+      <p v-if="listError" class="problem" role="alert">{{ listError }}</p>
+      <p v-else-if="!people.length">本机暂无已保存的人脸模板</p>
+      <table v-if="people.length">
+        <thead><tr><th>姓名</th><th>录入时间</th><th>采集帧</th><th>验证帧</th><th>平均相似度</th><th>操作</th></tr></thead>
+        <tbody><tr v-for="person in people" :key="person.id">
+          <td>{{ person.name }}</td><td>{{ date.format(new Date(person.created)) }}</td><td>{{ person.samples }}</td>
+          <td>{{ person.checks }}</td><td>{{ score(person.mean) }}</td>
+          <td v-if="removing===person.id">
+            <button class="ws-action" :disabled="deleting" @click="removing=null">取消</button>
+            <button class="ws-action problem" :disabled="deleting" @click="remove(person)">确认删除</button>
+          </td>
+          <td v-else><button class="ws-tool" :aria-label="'删除 '+person.name" :disabled="deleting" @click="removing=person.id"><SvgIcon name="trash"/></button></td>
+        </tr></tbody>
+      </table>
+    </section>
+  </div>
+</template>
+
+<style scoped>
+.enrollment{display:grid;grid-template-columns:minmax(0,1fr) minmax(306px,26%);gap:var(--pad);align-items:start}
+.monitor .screen{position:relative;aspect-ratio:16/9;background:#101c30;color:#b5c6df}
+.screen img,.screen>svg,.placeholder{position:absolute;inset:0;width:100%;height:100%}
+.placeholder{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;font-size:13px}
+.row,dl div,.actions{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.caption{min-height:62px;padding:10px 18px;border-bottom:1px solid var(--edge);font-size:15px;font-weight:550}
+.metrics,.steps{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;text-align:center}
+.metrics{padding:18px 0;color:var(--muted);font-size:13px}
+.metrics div+div{border-left:1px solid var(--edge)}
+.metrics b{display:block;color:var(--ink);margin-top:4px;font-weight:600;font-size:clamp(13px,1.1vw,17px)}
+.panel,.library{padding:18px}
+.panel{display:grid;gap:16px}
+.panel label{display:flex;align-items:center;gap:6px;font-size:13px}
+.panel input[type=checkbox]{margin:0}
+.panel label.field{flex-direction:column;align-items:stretch}
+.steps{font-size:13px;color:var(--muted)}
+.steps span{padding:8px;border-bottom:2px solid var(--edge)}
+.steps [aria-current]{border-color:var(--accent);color:var(--accent);font-weight:600}
+dl,dd,p{margin:0}
+dl{display:grid;gap:7px}
+dt,p{font-size:13px;color:var(--muted)}
+dd{font-weight:600}
+p{line-height:1.65;overflow-wrap:anywhere}
+.actions .primary{flex:1;min-height:36px}
+.enrollment .problem{color:var(--danger)}
+.success{color:var(--positive)}
+.library{grid-column:1/-1;overflow:auto}
+.library p,.library table{margin-top:12px}
+.library td:first-child{max-width:230px;white-space:normal;overflow-wrap:anywhere}
+.library td:last-child{width:170px}
+.library td button+button{margin-left:6px}
+@media(max-width:1000px){.enrollment{grid-template-columns:1fr}}
+</style>

@@ -143,6 +143,37 @@ def fresh_control(request):
     return control
 
 
+ENROLLMENT_PROMPTS = {
+    "start": "请正对镜头，自然转动头部。",
+    "verify": "请换个角度，看向镜头进行验证。",
+    "saved": "人脸已保存。",
+    "retry": "请重新录入，正对镜头。",
+    "alone": "请单独面对镜头。",
+    "missing": "没有检测到人脸，请看向镜头。",
+    "cancel": "已取消录入。",
+}
+
+
+@live.post("/enrollment-voice/{stage}")
+def enrollment_voice(request: Request, stage: str):
+    # The connected tab may queue fixed prompts only. Free-form TTS remains
+    # behind the normal shortcut lease, and this never acquires motion control.
+    if stage not in ENROLLMENT_PROMPTS:
+        raise HTTPException(400, "未知录入提示")
+    session = request.app.state.server.session
+    with session.lock:
+        control = fresh_control(request)
+        if request.headers.get("X-AS2-Tab") not in session.tabs or not control.conn.is_connected:
+            raise HTTPException(409, "请先在当前页面连接 AS2")
+    try:
+        code = control.audio.TtsMaker(ENROLLMENT_PROMPTS[stage], 0)
+    except Exception as exc:
+        raise HTTPException(502, "未收到机器狗语音回执") from exc
+    if code != 0:
+        raise HTTPException(502, f"语音提示未确认，设备返回 {code}")
+    return {"queued": True}
+
+
 @live.post("/enable")
 def enable(request: Request):
     session = request.app.state.server.session

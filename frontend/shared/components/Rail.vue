@@ -13,6 +13,7 @@ const items = [
   ['collect', paths.scan],
   ['map', 'M6 7a2.5 2.5 0 1 0 0-5 2.5 2.5 0 1 0 0 5Zm0 0v8a4 4 0 1 0 8 0v-5a3 3 0 0 1 6 0v7m-3-3 3 3 3-3'],
   ['replay', paths.data],
+  ['faces', 'M3 8V5a2 2 0 0 1 2-2h3m8 0h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m8 0h3a2 2 0 0 0 2-2v-3M9 9v2m6-2v2m-6 4q3 3 6 0'],
   ['orin', paths.chip],
 ]
 </script>
@@ -22,9 +23,9 @@ const items = [
       <svg viewBox="0 0 40 40"><path d="M5 27V12L20 3l15 9v16l-15 9-9-5V17l9-5 9 5v8l-9 5"/></svg>Unitree AS2
     </a>
     <nav aria-label="平台导航">
-      <a v-for="[key,icon] in items" :key="key" :href="key==='orin'&&bench.blocked?null:bench.links[key]"
-           :aria-disabled="key==='orin'&&!!bench.blocked||undefined"
-           :target="standalone&&key==='orin'?'_blank':undefined"
+      <a v-for="[key,icon] in items" :key="key" :href="['orin','faces'].includes(key)&&bench.blocked?null:bench.links[key]"
+           :aria-disabled="['orin','faces'].includes(key)&&!!bench.blocked||undefined"
+           :target="standalone&&['orin','faces'].includes(key)?'_blank':undefined"
            :data-page="key" :title="pageTitles[key]" :aria-label="pageTitles[key]" :aria-current="!overview&&active===key?'page':null">
           <svg aria-hidden="true" viewBox="0 0 24 24"><path :d="icon"/></svg>{{ pageTitles[key] }}
         </a>

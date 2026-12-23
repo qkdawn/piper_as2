@@ -97,6 +97,45 @@ class DashboardTest(LoopbackCase):
         self.frame()
         self.lease = self.request("/live/enable", {})["lease"]
 
+    def test_enrollment_voice_only_queues_fixed_prompts_from_connected_tab(self):
+        self.app.session.tabs["paired"] = None
+        self.control.audio = Mock(**{"TtsMaker.return_value": 0})
+        path = "/live/enrollment-voice/"
+        headers = {"X-AS2-Tab": "paired"}
+        self.request(path + "start", {}, expected=409)
+        self.request(path + "arbitrary", {}, expected=400, **headers)
+        self.control.audio.TtsMaker.assert_not_called()
+        self.assertTrue(self.request(path + "start", {}, **headers)["queued"])
+        self.control.audio.TtsMaker.assert_called_once_with("请正对镜头，自然转动头部。", 0)
+        self.assertIsNone(self.control.owner)
+        self.control.audio.TtsMaker.return_value = 3203
+        self.request(path + "verify", {}, expected=502, **headers)
+
+    def test_face_template_is_frozen_and_private_during_verification(self):
+        from perception.camera.face_api import Enrollment
+        session = Enrollment()
+
+        def frame(*axes):
+            faces = [{"embedding": [int(i == axis) for i in range(512)]} for axis in axes]
+            packet = session.observe({"faces": faces})
+            self.assertTrue(all("embedding" not in face for face in packet["faces"]))
+            return packet
+
+        session.command({"action": "capture"})
+        self.assertEqual(frame(0, 1)["samples"], 0)
+        frame(0)
+        frame(1)
+        session.command({"action": "verify"})
+        with self.assertRaises(ValueError):
+            session.command({"action": "save", "name": "Test"})
+        self.assertEqual(frame(2)["similarity"], 0)
+        self.assertAlmostEqual(frame(0)["similarity"], 2 ** -.5)
+        record = session.command({"action": "save", "name": "Test"})
+        self.assertEqual((record["samples"], record["checks"]), (2, 2))
+        self.assertEqual(record["embedding"][2], 0)
+        session.command({"action": "reset"})
+        self.assertEqual(frame(0)["samples"], 0)
+
     def test_linear_velocity_ramp_and_reversal(self):
         control = self.control
         jog = Mock(speeds=(.12, .08, .25), direction="forward", renewable=True)

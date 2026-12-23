@@ -168,12 +168,12 @@ useEventListener(document, 'click', event => {
         <h1 :title="layout.detailTitle">{{ layout.detailTitle }}</h1>
       </div>
       <h1 v-else>{{ title }}</h1>
-      <Environment v-if="active!=='replay'&&!['orin','diagnostics','physics','controls-page'].includes(page)"/>
+      <Environment v-if="active!=='replay'&&!['faces','orin','diagnostics','physics','controls-page'].includes(page)"/>
       <div id="navigationSource"></div>
       <div class="headSpace"></div>
       <TaskStatus/>
       <div v-if="liveNavigation||simulator" id="plannerLayout"></div>
-      <DeviceLink v-if="page==='overview'||liveNavigation"/>
+      <DeviceLink v-if="page==='overview'||page==='faces'||liveNavigation"/>
       <div v-if="simulator" id="simActions"></div>
       <div v-if="page==='physics'" id="physicsActions"></div>
       <div v-if="route.name==='data'||page==='orin'" id="pageActions"></div>

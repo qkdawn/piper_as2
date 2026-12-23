@@ -233,12 +233,14 @@ class Dashboard(Console):
         from control.teleop.control_api import router
         from app.dashboard.sensor_api import router as sensor_router
         from data.library.storage_api import router as storage_router
+        from perception.camera.face_api import router as face_router
 
         app = FastAPI(**options, docs_url=None, redoc_url=None, openapi_url=None)
         app.add_exception_handler(RequestValidationError, invalid_request)
         app.add_exception_handler(HTTPException, http_error)
         app.include_router(sensor_router)
         app.include_router(storage_router)
+        app.include_router(face_router)
         app.include_router(api)
         app.include_router(router)
         return app
@@ -286,7 +288,7 @@ class Dashboard(Console):
 def make_server(port, ip="", source="", *, sensor_port=SENSOR_PORT, sensor_args=None):
     from app.diagnostics.webrtc_server import connection_routes
 
-    pages = ("/", "/orin", "/simulation", "/lab", PAGE, "/real", "/storage", "/diagnostics", POINTCLOUD_PAGE)
+    pages = ("/", "/orin", "/faces", "/simulation", "/lab", PAGE, "/real", "/storage", "/diagnostics", POINTCLOUD_PAGE)
     routes = [
         *(Route(path, workspace) for path in pages),
         Route(SENSORS, lambda _: RedirectResponse(SENSORS + "/", 302)),
