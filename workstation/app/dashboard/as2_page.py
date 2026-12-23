@@ -19,7 +19,7 @@ mimetypes.add_type("text/javascript", ".js")
 class Bundles(StaticFiles):
     def lookup_path(self, path):
         # Keep Vite source maps, dotfiles, nested paths and NTFS streams private.
-        if not re.fullmatch(r"[\w-][\w.-]*\.(?:css|js)", path):
+        if not re.fullmatch(r"[\w-][\w.-]*\.(?:css|js)|as2-[\w-]+\.svg", path):
             return "", None
         return super().lookup_path(path)
 

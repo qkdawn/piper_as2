@@ -32,7 +32,7 @@ const titles = {diagnostics:'WebRTC 只读诊断',overview:'设备概览',physic
   ...pageTitles}
 const title = computed(() => ['diagnostics','overview','physics','controls-page'].includes(page.value)
   ? titles[page.value] : titles[active.value])
-useTitle(computed(() => title.value+' · Unitree AS2'))
+useTitle(computed(() => title.value+' · AS2'))
 const device = useDevice()
 const orin = useOrin()
 watch([()=>device.connected, ()=>page.value==='orin'], ([connected, managing])=>{

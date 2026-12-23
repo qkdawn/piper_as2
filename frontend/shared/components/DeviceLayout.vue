@@ -3,7 +3,7 @@ import {useTitle} from '@vueuse/core'
 
 const {diagnostic, dashboard} = defineProps({diagnostic:Boolean, dashboard:Boolean})
 const title = diagnostic ? 'WebRTC 只读诊断' : '设备测试'
-useTitle(title + ' · Unitree AS2')
+useTitle(title + ' · AS2')
 const home = diagnostic || dashboard ? '/' : '/before/arm-test/python'
 const path = location.pathname === '/' ? home : location.pathname
 const tabs = [[home, diagnostic ? '局域网连接' : '动作控制']]
