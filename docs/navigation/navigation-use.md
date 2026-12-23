@@ -36,7 +36,7 @@ source ../../config/navigation.env
 
 累计进程 `nav_accumulated.py` 依赖机载 `mapping/current` 的建图运行时和 `static_cloud.py`。机载独立积累，工作台按需拉取快照。不可用时检查地图运行目录的 `nav_accumulated.log`。发布时同步更新导航栈、机载通信、工作台与前端，冻结输入清单也需包含新文件。
 
-AS2 将点云和射线原点都换算到 `odom`，保持 `cloud_is_world=true` 和 `need_extrinsic=false`。构建机载规划器时使用 `build-scan-foxy.sh` 的 `nav` 模式，重新打包 `scan_planner_node`。适配器按采样时间戳精确配对 `/as2_scan/cloud` 与 `/as2_scan/sensor_pose`，每个占用更新周期处理最新完整配对。射线更新完成后才发布一次 `/as2_scan/fused`，保留采样时间。占用和膨胀显示从同一份快照异步生成。排查时对照输入与融合时间戳、`controller_server.log` 和运行目录的 `nav2.yaml`，不要用界面刷新率推断融合频率。
+AS2 将点云和射线原点都换算到 `odom`，保持 `cloud_is_world=true` 和 `need_extrinsic=false`。构建机载规划器时使用 `build-scan-foxy.sh` 的 `nav` 模式，重新打包 `scan_planner_node`。适配器按采样时间戳精确配对 `/as2_scan/cloud` 与 `/as2_scan/sensor_pose`，配齐后在同一回调中立即更新占用地图。射线更新完成后才发布一次 `/as2_scan/fused`，保留采样时间。占用和膨胀显示从同一份快照异步生成。排查时对照输入与融合时间戳、`controller_server.log` 和运行目录的 `nav2.yaml`，不要用界面刷新率推断融合频率。
 
 #### SCAN 输入延迟
 
@@ -49,7 +49,7 @@ python3 scan_latency.py ~/scan-trace
 
 首条命令新建目录，保存两个 ROS 域的时间戳，第二条命令可在装有 NumPy 的电脑上重算。按 `deskew_time` 关联原厂与 Orin 时钟，`source_to_cloud` 是映射采样时间到 SCAN 输入的帧龄。逐帧分解为原厂点云到达前、等待位姿与机身高度、跨域桥接、感知处理和转发，对应 `source_to_vendor`、`pose_wait`、`bridge`、`perception`、`scan_to_cloud`。其中 `tf_wait` 和 `after_tf` 细分感知阶段，`scan_to_sensor` 和 `sensor_to_cloud` 细分转发阶段。
 
-统计基于旁路订阅回调到达时间，包含调度与传输，跨话题乱序可能出现负差值。各段分位数不可直接相加。融合统计只计收到同帧回报的样本，需同时核对各段帧数。
+统计基于旁路订阅回调到达时间，包含调度与传输，跨话题乱序可能出现负差值。各段分位数不可直接相加。用 `cloud_to_fused` 检查点云到融合回报的耗时，用 `source_to_fused` 检查融合时的总帧龄。融合统计只计收到同帧回报的样本，需同时核对各段帧数。
 
 #### SCAN 射线清除隔离实验
 

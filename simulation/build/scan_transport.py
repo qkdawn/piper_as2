@@ -12,8 +12,8 @@ def edit(name, *changes):
     p.write_text(text)
 
 
-# AS2 publishes the two halves with the same acquisition stamp. Keep the
-# newest complete pair until SCAN's occupancy timer, including on DDS loss.
+# Fuse a complete acquisition in the same executor callback. Depth images
+# still use SCAN's periodic update. Never acknowledge a rejected cloud.
 grid = Path('src/planner/plan_env/src/grid_map.cpp').read_text()
 # Foxy message_filters accepts rmw_qos_profile_t. Lyrical accepts rclcpp::QoS.
 sensor_qos = 'qos.get_rmw_qos_profile()' if 'rmw_qos_profile_sensor_data' in grid else 'qos'
@@ -28,11 +28,15 @@ edit('plan_env/include/plan_env/grid_map.h',
   using ExactLidar = message_filters::sync_policies::ExactTime<Lidar, Pose>;
   using LidarSync = message_filters::Synchronizer<ExactLidar>;
   std::shared_ptr<LidarSync> lidar_sync_;
-  Lidar::ConstSharedPtr pending_points_;
-  Pose::ConstSharedPtr pending_pose_;
   void pairLidar(Lidar::ConstSharedPtr points, Pose::ConstSharedPtr pose) {
-    pending_points_ = points;
-    pending_pose_ = pose;
+    md_.has_ray_pose_ = false;
+    sensorPoseCallback(pose);
+    if (!md_.has_ray_pose_) return;
+    cloudCallback(points);
+    if (!md_.occ_need_update_ || !md_.use_cloud_update_) return;
+    updateOccupancyCallback();
+    fused_cloud_ = points->header.stamp;
+    fused_pub_->publish(points->header);
   }
   rclcpp::Publisher<std_msgs::msg::Header>::SharedPtr fused_pub_;''', 1),
      ('  inline double getResolution();', '''  inline double getResolution();
@@ -54,18 +58,9 @@ edit('plan_env/src/grid_map.cpp',
         ExactLidar(rmw_qos_profile_sensor_data.depth), cloud_sub_, lidar_pose_sub_);
     lidar_sync_->registerCallback(std::bind(&GridMap::pairLidar, this, std::placeholders::_1, std::placeholders::_2));
     fused_pub_ = node_->create_publisher<std_msgs::msg::Header>("fused", 1);''', 1),
-     ('  if (!md_.occ_need_update_)', '''  auto points = std::move(pending_points_);
-  if (points) {
-    md_.has_ray_pose_ = false;
-    sensorPoseCallback(pending_pose_);
-    if (md_.has_ray_pose_) cloudCallback(points);
-  }
-  if (!md_.occ_need_update_)''', 1),
-     ('  raycastProcess();', '''  raycastProcess();
-  if (md_.use_cloud_update_) {
-    fused_cloud_ = points->header.stamp;
-    fused_pub_->publish(points->header);
-  }''', 1))
+     ('  occ_timer_ = node_->create_wall_timer(',
+      '''  if (mp_.sensor_type_ != "lidar")
+    occ_timer_ = node_->create_wall_timer(''', 1))
 edit('plan_manage/include/plan_manage/scan_replan_fsm.h',
      ('  private:', '''  private:
     rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr trace_pub_;
