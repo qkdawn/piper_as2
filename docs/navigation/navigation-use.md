@@ -47,7 +47,7 @@ python3 scan_latency.py ~/scan-trace --seconds 15
 python3 scan_latency.py ~/scan-trace
 ```
 
-首条命令新建目录，保存两个 ROS 域的时间戳，第二条命令可在装有 NumPy 的电脑上重算。按 `deskew_time` 关联原厂与 Orin 时钟，`source_to_cloud` 是映射采样时间到 SCAN 输入的帧龄。逐帧分解为原厂点云到达前、等待位姿与机身高度、跨域桥接、感知处理和转发，对应 `source_to_vendor`、`pose_wait`、`bridge`、`perception`、`scan_to_cloud`。其中 `tf_wait` 和 `after_tf` 细分感知阶段，`scan_to_sensor` 和 `sensor_to_cloud` 细分转发阶段。
+首条命令新建目录，保存两个 ROS 域的时间戳，第二条命令只用 Python 标准库重算。在 Orin 上同时运行其他 NumPy 分析时，用 `OPENBLAS_NUM_THREADS=1` 启动分析进程，避免初始化线程池时挤占感知进程的 CPU。按 `deskew_time` 关联原厂与 Orin 时钟，`source_to_cloud` 是映射采样时间到 SCAN 输入的帧龄。逐帧分解为原厂点云到达前、等待位姿与机身高度、跨域桥接、感知处理和转发，对应 `source_to_vendor`、`pose_wait`、`bridge`、`perception`、`scan_to_cloud`。其中 `tf_wait` 和 `after_tf` 细分感知阶段，`scan_to_sensor` 和 `sensor_to_cloud` 细分转发阶段。
 
 统计基于旁路订阅回调到达时间，包含调度与传输，跨话题乱序可能出现负差值。各段分位数不可直接相加。用 `cloud_to_fused` 检查点云到融合回报的耗时，用 `source_to_fused` 检查融合时的总帧龄。融合统计只计收到同帧回报的样本，需同时核对各段帧数。
 

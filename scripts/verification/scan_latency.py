@@ -105,7 +105,9 @@ def stages(rows):
 
 
 def summarize(folder):
-    import numpy as np
+    # Importing NumPy can start a BLAS thread pool on the Orin and stall
+    # concurrent navigation even when the probe only computes percentiles.
+    from statistics import median, quantiles
     rows = {k: v for name in ('v', 'n') for k, v in json.loads((folder/name).read_text()).items()}
     print('Observed:', {k: len(v) for k, v in rows.items()})
     missing = {'pose', 'height', 'vendor', 'ref', 'deskew_pose', 'body_cloud', 'scan', 'cloud'} - rows.keys()
@@ -116,9 +118,9 @@ def summarize(folder):
         raise SystemExit('No matching factory and SCAN frames')
     print('Milliseconds             count     mean      p50      p95')
     for key in dict.fromkeys(k for sample in samples for k in sample):
-        x = np.array([s[key] for s in samples if key in s]) / 1e6
-        median, p95 = np.percentile(x, [50, 95])
-        print(f'{key:24} {len(x):5} {x.mean():8.2f} {median:8.2f} {p95:8.2f}')
+        x = [s[key]/1e6 for s in samples if key in s]
+        p95 = quantiles(x, n=20, method='inclusive')[-1] if len(x) > 1 else x[0]
+        print(f'{key:24} {len(x):5} {sum(x)/len(x):8.2f} {median(x):8.2f} {p95:8.2f}')
 
 
 if __name__ == '__main__':
