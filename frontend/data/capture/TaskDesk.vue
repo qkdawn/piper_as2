@@ -51,6 +51,10 @@ const note=computed(()=>{
     retry:'检查连接后重试点云回传',
   }[phase]||'')
 })
+const bagSize=computed(()=>{
+  const bytes=ui.task.rawBytes
+  return bytes>=2**30?(bytes/2**30).toFixed(2)+' GiB':size(bytes)
+})
 const rate=key=>{
   const n=ui.task[key],s=ui.task.seconds
   return s>0&&n!=null?(n/s).toFixed(1)+' Hz':'—'
@@ -187,7 +191,7 @@ const resultNote=computed(()=>{
   if(map?.phase==='ready')return '栅格预览待保存'
   if(map?.phase==='running'||map?.phase==='stopping')return map.stage==='verify'?'正在校验同次录包':'正在从同次录包生成导航栅格'
   if(ui.task.grid?.pending)return '等待本机建图服务核对原包'
-  return ui.task.grid?.message||(cloud.value?'仅同步三维点云，生成栅格需同次原始录包':'正在读取采集结果…')
+  return ui.task.grid?.message||(cloud.value?'生成二维栅格需要同次采集的原始录包':'正在读取采集结果…')
 })
 watch(()=>ui.task.phase==='synced'?[ui.task.id,ui.task.job,ui.task.grid?.id,ui.task.grid?.pending].join('/'):null,
   (key,_,cleanup)=>{
@@ -266,23 +270,16 @@ watch(()=>ui.task.preview?(ui.task.job??''):null,(job,_,cleanup)=>{
   <aside>
     <div class="captureBody">
     <div class="captureTask" :data-phase="task.phase">
-      <div class="ws-heading"><h2>{{ completedJob?(target?'建图完成':'采集结果'):'采集设置' }}</h2><strong id="taskPhase" role="status" v-text="phaseLabel"></strong></div>
+      <div class="ws-heading">
+        <h2>{{ synced?'点云视图':completedJob?'采集结果':'采集设置' }}</h2>
+        <strong id="taskPhase" role="status" :class="{waiting:synced&&!display}">
+          {{ synced?cloudStatus:phaseLabel }}
+        </strong>
+      </div>
       <div v-if="synced&&available" class="ws-switch cloudMode" role="group" aria-label="点云来源">
         <button :aria-pressed="!wantsResult" @click="wantsResult=false">实时预览</button>
         <button :aria-pressed="wantsResult" @click="wantsResult=true">建图结果</button>
       </div>
-      <CaptureSource v-model:duration="duration" v-model:build="build" :limit="task.limit" :live-mapping="task.liveMapping"
-        v-model:clean-preview="cleanPreview" :cleanup-options="task.cleanupOptions"
-        :locked="active||busy||saving||copying||!task.captureOptions"/>
-      <div v-if="completedJob" class="rawResult">
-        <span>原始录包 · 机载保留{{ task.rawBytes?' · '+size(task.rawBytes):'' }}</span>
-        <a v-if="recording" :href="'./?replay=latest#view/'+recording">查看本机录包</a>
-        <a v-else-if="standalone" href="http://127.0.0.1:8765/sensors/">在工作台同步</a>
-        <button v-else class="ws-action" :disabled="copying||!device.connected" @click="syncRaw">
-          {{ copying?'正在同步并校验…':'同步到本机' }}
-        </button>
-      </div>
-      <p v-if="copyError" role="alert" class="saveError">{{ copyError }}</p>
       <p v-if="note" id="taskNote" :class="{warning:ui.error||task.error||task.warning}" role="status" v-text="note"></p>
         <p v-if="task.cameraClock" class="captureNote" title="相机时间加上该偏移量，得到雷达 IMU 时间">
           相机时间标定 · {{ task.cameraClock.initialized ? (task.cameraClock.offset_ns/1e6).toFixed(2)+' ms' : '等待运动初始化' }}
@@ -290,14 +287,28 @@ watch(()=>ui.task.preview?(ui.task.job??''):null,(job,_,cleanup)=>{
         <p v-if="task.cleanup||synced&&task.algorithm" class="captureNote">{{[synced?task.algorithm:null,task.cleanup].filter(Boolean).join(' → ')}}</p>
       <progress id="taskProgress" aria-label="机载点云同步进度" :hidden="task.phase!=='syncing'" :value="task.size&&task.received?task.received/task.size:0" max="1"></progress>
       <template v-if="synced">
+        <div class="resultTitle">
+          <h3>本次建图</h3>
+          <a id="taskMap" :href="'./?replay=latest#map/'+(staticMap?.id||task.id)">查看点云</a>
+        </div>
         <MapSave v-if="target" v-model="mapName" :saved="named" :busy="saving"
           :align-id="real&&target.phase==='ready'&&target.hasGrid!==false?target.id:undefined" @save="saveMap"/>
-        <p v-if="!preview&&!saved&&resultMessage" class="captureNote" role="status">{{resultMessage}}</p>
         <p v-if="saveError" class="saveError" role="alert">{{ saveError }}</p>
+      </template>
+      <div v-if="completedJob" class="rawResult">
+        <div>原始录包<small>{{ recording?'机载与本机':'机载保留' }}{{ task.rawBytes?' · '+bagSize:'' }}</small></div>
+        <a v-if="recording" :href="'./?replay=latest#view/'+recording">查看本机录包</a>
+        <a v-else-if="standalone" href="http://127.0.0.1:8765/sensors/">在工作台同步</a>
+        <button v-else class="ws-action" :disabled="copying||!device.connected" @click="syncRaw">
+          {{ copying?'正在同步并校验…':'同步到本机' }}
+        </button>
+      </div>
+      <p v-if="copyError" role="alert" class="saveError">{{ copyError }}</p>
+      <template v-if="synced">
         <p v-if="resultNote" class="captureNote" role="status">{{ resultNote }}</p>
         <details class="captureDetail"><summary>采集详情</summary>
           <dl class="captureResults">
-            <dt>三维点云</dt><dd><a id="taskMap" :href="'./?replay=latest#map/'+(staticMap?.id||task.id)">查看点云</a></dd>
+            <dt>三维点云</dt><dd>已回传{{ task.points?' · '+task.points.toLocaleString()+' 点':'' }}</dd>
             <dt>二维栅格</dt>
             <dd>
               <a v-if="result?.phase==='saved'" :href="'./?replay=latest#map/'+result.id">查看栅格</a>
@@ -307,6 +318,12 @@ watch(()=>ui.task.preview?(ui.task.job??''):null,(job,_,cleanup)=>{
           </dl>
         </details>
       </template>
+      <component :is="completedJob?'details':'div'" :class="{captureDetail:completedJob}">
+        <summary v-if="completedJob">下次采集设置</summary>
+        <CaptureSource v-model:duration="duration" v-model:build="build" :limit="task.limit" :live-mapping="task.liveMapping"
+          v-model:clean-preview="cleanPreview" :cleanup-options="task.cleanupOptions"
+          :locked="active||busy||saving||copying||!task.captureOptions"/>
+      </component>
     </div>
     <CaptureMotion v-if="!standalone" :locked="active||busy||saving||copying" @changed="send('status')"/>
     </div>
@@ -330,13 +347,24 @@ watch(()=>ui.task.preview?(ui.task.job??''):null,(job,_,cleanup)=>{
 </template>
 
 <style scoped>
-.cloudMode{margin-top:10px}
+.cloudMode{display:flex;width:100%;margin:12px 0 0}
+.cloudMode button{flex:1}
+.captureTask .ws-heading{gap:10px;align-items:baseline}
+.captureTask .ws-heading h2{flex:none}
+.captureTask #taskPhase{text-align:right;overflow-wrap:anywhere;font-variant-numeric:tabular-nums;font-size:13px;color:var(--muted)}
+.captureTask[data-phase=synced] #taskPhase.waiting{color:var(--muted)}
+.resultTitle{display:flex;align-items:center;justify-content:space-between;border-top:1px solid var(--edge);margin-top:14px;padding-top:14px}
+.resultTitle h3{font-size:14px;font-weight:600;margin:0}
+.resultTitle a{color:var(--brand)}
+.captureTask :deep(.mapSaveRow){grid-template-columns:minmax(0,1fr) auto;gap:6px 8px;margin:10px 0 14px}
+.captureTask :deep(.mapSaveRow label){grid-column:1/-1}
 .cloudIdle{color:#667a94}
-.captureTask #taskPhase{font-size:13px;color:var(--muted)}
 .captureTask:is([data-phase=recording],[data-phase=synced]) #taskPhase{color:var(--positive)}
 #taskDesk .captureTask #taskNote.warning,.captureTask:is([data-phase=failed],[data-phase=retry]) #taskPhase{color:var(--warning,#a33f12)}
 #taskDesk #taskProgress{accent-color:var(--brand)}
-.rawResult{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;font-size:13px;margin:10px 0;color:var(--muted)}
+.rawResult{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;font-size:13px;margin:12px 0 6px}
+.rawResult small{display:block;color:var(--muted);font-size:12px;margin-top:3px;font-variant-numeric:tabular-nums}
+.rawResult .ws-action{height:32px;font-size:13px}
 .rawResult a{color:var(--accent,var(--brand))}
 #taskDesk>aside{display:flex;flex-direction:column;background:var(--panel,#fff)}
 .captureBody{min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;flex:1}
@@ -345,7 +373,11 @@ watch(()=>ui.task.preview?(ui.task.job??''):null,(job,_,cleanup)=>{
 @media(max-width:700px){.captureBody{flex:auto}}
 .taskActions :is(#taskStart,#taskStop,#taskSync){min-height:36px}
 .captureQuality{font-size:13px}
-.captureDetail summary{color:var(--muted);cursor:pointer;line-height:22px}
+.captureDetail{padding:0;border-top:1px solid var(--edge)}
+.captureDetail summary{color:var(--ink);cursor:pointer;line-height:34px;list-style:none;display:flex;align-items:center;justify-content:space-between}
+.captureDetail summary::after{content:"";width:6px;height:6px;border:solid var(--muted);border-width:0 1.5px 1.5px 0;transform:rotate(-45deg);margin-right:4px}
+.captureDetail[open] summary::after{transform:rotate(45deg)}
+.captureDetail summary:hover{color:var(--brand)}
 .taskActions[data-phase=synced] #taskStart{flex:1;color:var(--ink);background:var(--field,#fff);border:1px solid var(--edge)}
 .taskActions[data-phase=synced] #taskStart:enabled:hover{background:var(--tint);border-color:var(--brand)}
 .taskActions[data-phase=synced] #taskStart:disabled{color:var(--muted);opacity:1;cursor:default}
@@ -353,7 +385,7 @@ watch(()=>ui.task.preview?(ui.task.job??''):null,(job,_,cleanup)=>{
 #taskDesk p.saveError{color:var(--warning,#a33f12)}
 .captureQuality span{white-space:nowrap}
 .captureQuality b{display:inline-block;min-width:4ch}
-.captureResults{display:grid;grid-template-columns:1fr auto;gap:6px;margin:12px 0 4px;padding-top:12px;border-top:1px solid var(--edge)}
+.captureResults{display:grid;grid-template-columns:1fr auto;gap:6px;margin:0 0 12px;color:var(--muted)}
 .captureResults dd{margin:0;text-align:right}
 .captureResults a,.taskActions a{color:var(--accent,var(--brand))}
 .cloudHeights{position:absolute;bottom:14px;display:flex;align-items:center;gap:10px;
