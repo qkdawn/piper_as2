@@ -9,6 +9,6 @@ for d in "$p"/include/*/; do
 done
 nice -n 15 g++ -std=c++2a -O1 -fPIC -shared -I"$p/include" -I"$p/include/eigen3" \
     "${inc[@]}" "$(dirname "$0")/as2_scan.cpp" -o "$out/libas2_scan.so" \
-    -L"$p/lib" -lnav2_costmap_2d_core \
+    -L"$p/lib" -lnav2_costmap_2d_core -lnav2_regulated_pure_pursuit_controller \
     -lrclcpp -lnav_msgs__rosidl_typesupport_cpp -lstd_msgs__rosidl_typesupport_cpp \
     -lgeometry_msgs__rosidl_typesupport_cpp -lclass_loader -ltf2 -ltf2_ros

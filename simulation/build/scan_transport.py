@@ -132,12 +132,19 @@ edit('plan_manage/src/closed_loop_controller.cpp',
       'create_publisher<geometry_msgs::msg::TwistStamped>("tracking", 1)', 1),
      ('    odom_yaw_ =', '    source_stamp_ = msg->header.stamp;\n    odom_yaw_ =', 1),
      ('cmd_vel_pub_->publish(cmd);', 'output(cmd);', 1),
-     ('cmd_vel_pub_->publish(command);', 'output(command);', 1),
+     ('''    if (exec_time_ >= traj_duration_ && pos_error.norm() < finish_dist_)
+      command = geometry_msgs::msg::Twist();
+    cmd_vel_pub_->publish(command);''',
+      '''    const bool finished = exec_time_ >= traj_duration_ && pos_error.norm() < finish_dist_;
+    if (finished)
+      command = geometry_msgs::msg::Twist();
+    output(command, finished);''', 1),
      ('rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr cmd_vel_pub_;',
-      '''void output(const geometry_msgs::msg::Twist &cmd) {
+      '''void output(const geometry_msgs::msg::Twist &cmd, bool finished = false) {
     geometry_msgs::msg::TwistStamped reply;
     reply.header.stamp = source_stamp_;
     reply.header.frame_id = "scan_route_" + std::to_string(traj_id_);
+    if (finished) reply.header.frame_id += "/finished";
     reply.twist = cmd;
     cmd_vel_pub_->publish(reply);
   }

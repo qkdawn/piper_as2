@@ -4,6 +4,7 @@
 #include <nav2_core/controller_exceptions.hpp>
 #include <nav2_ros_common/node_utils.hpp>
 #include <nav2_costmap_2d/costmap_2d_ros.hpp>
+#include <nav2_regulated_pure_pursuit_controller/regulated_pure_pursuit_controller.hpp>
 #include <pluginlib/class_list_macros.hpp>
 #include <algorithm>
 #include <atomic>
@@ -20,7 +21,27 @@ using Header = std_msgs::msg::Header;
 static double angle(const geometry_msgs::msg::Quaternion &q) {
   return std::atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z));
 }
+// Reuse Nav2's in-place rotation and footprint projection without invoking
+// its path follower. Only SCAN may command translation.
+class GoalRotation final
+    : public nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController {
+public:
+  void rotate(const Pose &pose, const Pose &goal, const geometry_msgs::msg::Twist &speed,
+              Cmd &result) {
+    std::lock_guard<std::mutex> params_lock(param_handler_->getMutex());
+    std::unique_lock<nav2_costmap_2d::Costmap2D::mutex_t> map_lock(*costmap_->getMutex());
+    const double delta = angle(goal.pose.orientation) - angle(pose.pose.orientation);
+    if (!std::isfinite(delta))
+      throw nav2_core::NoValidControl("SCAN: invalid goal heading");
+    auto &v = result.twist;
+    rotateToHeading(v.linear.x, v.angular.z, std::atan2(std::sin(delta), std::cos(delta)), speed);
+    if (collision_checker_->isCollisionImminent(pose, v.linear.x, v.angular.z, 0., 0.))
+      throw nav2_core::NoValidControl("SCAN: collision during goal rotation");
+  }
+};
+
 class ScanController final : public nav2_core::Controller {
+  GoalRotation rotation_;
   std::shared_ptr<Map> map_;
   nav2::TransformBuffer::SharedPtr tf_;
   rclcpp::Clock::SharedPtr clock_;
@@ -55,6 +76,7 @@ public:
     require(std::isfinite(max_speed_) && max_speed_ > 0, "SCAN: invalid tracker speed");
     limit_ = max_speed_;
     tolerance_ = map_->get_parameter("transform_tolerance").as_double();
+    rotation_.configure(parent, name + ".goal_rotation", tf, map);
     auto box = inbox_ = std::make_shared<Inbox>();
     path_ = node->create_publisher<Path>("/as2_scan/initial_path", rclcpp::QoS(1));
     output_ = node->create_subscription<Cmd>(
@@ -75,6 +97,7 @@ public:
   }
   void cleanup() override {
     reset();
+    rotation_.cleanup();
     output_.reset();
     fused_.reset();
     path_.reset();
@@ -84,13 +107,16 @@ public:
   }
   void activate() override {
     reset();
+    rotation_.activate();
     path_->on_activate();
   }
   void deactivate() override {
+    rotation_.deactivate();
     path_->on_deactivate();
     reset();
   }
   void reset() override {
+    rotation_.reset();
     guide_ = Path{};
     route_.clear();
   }
@@ -102,7 +128,7 @@ public:
     limit_ = value == 0 ? max_speed_ :
         std::clamp(percentage ? max_speed_ * value / 100. : value, 0., max_speed_);
   }
-  Cmd computeVelocityCommands(const Pose &pose, const geometry_msgs::msg::Twist &,
+  Cmd computeVelocityCommands(const Pose &pose, const geometry_msgs::msg::Twist &speed,
                               nav2_core::GoalChecker *checker, const Path &local,
                               const Pose &goal) override {
     Cmd result;
@@ -146,6 +172,24 @@ public:
         throw nav2_core::ControllerTFError("SCAN map to odom unavailable");
       }
     }
+    // controller_server supplies the full goal in the local costmap frame.
+    // A zero twist alone can also mean an emergency stop or missing spline.
+    const bool finished = !route_.empty() && command.header.frame_id == route_ + "/finished";
+    if (!route_.empty()) {
+      if (!finished && command.header.frame_id != route_)
+        return result;
+      require(fresh(rx) && fresh(rclcpp::Time(command.header.stamp).nanoseconds()),
+              "SCAN: stale tracker or odometry");
+    }
+    // Already at the station on a new goal: no nonzero spline is needed.
+    if (route_.empty() || finished) {
+      require(checker && goal.header.frame_id == pose.header.frame_id, "SCAN: invalid goal frame");
+      if (checker->isGoalXYReached(pose.pose, goal.pose, speed, local)) {
+        if (!checker->isGoalReached(pose.pose, goal.pose, speed, local))
+          rotation_.rotate(pose, goal, speed, result);
+        return result;
+      }
+    }
     if (route_.empty()) {
       Path ref;
       ref.header.frame_id = "odom";
@@ -156,20 +200,21 @@ public:
         q.header = ref.header;
         q.pose.position.x = x + cos(a) * p.x - sin(a) * p.y;
         q.pose.position.y = y + sin(a) * p.x + cos(a) * p.y;
-        q.pose.orientation.w = 1;
+        const double yaw = a + angle(v.pose.orientation);
+        q.pose.orientation.z = std::sin(yaw / 2);
+        q.pose.orientation.w = std::cos(yaw / 2);
         auto &last = ref.poses.empty() ? pose.pose.position : ref.poses.back().pose.position;
         if (std::hypot(q.pose.position.x - last.x, q.pose.position.y - last.y) > 1e-6)
           ref.poses.push_back(q);
       }
       require(!ref.poses.empty(), "SCAN: no segment");
+      ref.poses.back().pose.orientation = goal.pose.orientation;
       route_ = "scan_route_" + std::to_string(now.nanoseconds());
       path_->publish(ref);
       return result;
     }
-    if (command.header.frame_id != route_)
+    if (finished)
       return result;
-    require(fresh(rx) && fresh(rclcpp::Time(command.header.stamp).nanoseconds()),
-            "SCAN: stale tracker or odometry");
     auto &v = command.twist;
     require(std::isfinite(v.linear.x) && std::isfinite(v.linear.y) && std::isfinite(v.angular.z),
             "SCAN: invalid command");

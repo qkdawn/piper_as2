@@ -25,11 +25,15 @@ def configure_nav2(config, root):
     tracker = profile(root)['/as2_scan/closed_loop_controller']['ros__parameters']
     vx, vy = tracker['max_vx'], tracker['max_vy']
     server = config['controller_server']['ros__parameters']
-    server['FollowPath'] = {'plugin': 'as2::ScanController', 'max_speed': max(vx, vy)}
+    smoother = config['velocity_smoother']['ros__parameters']
+    server['FollowPath'] = {
+        'plugin': 'as2::ScanController', 'max_speed': max(vx, vy),
+        'goal_rotation': {'rotate_to_heading_angular_vel': tracker['max_vyaw'],
+                          'max_angular_accel': smoother['max_accel'][2]},
+    }
     # SCAN stops at finish_dist. A tighter checker would wait for a stopped robot.
     for checker in server['goal_checker_plugins']:
         server[checker]['xy_goal_tolerance'] = tracker['finish_dist']
-    smoother = config['velocity_smoother']['ros__parameters']
     smoother['max_velocity'][:2] = [vx, vy]
     smoother['min_velocity'][1] = -vy
 

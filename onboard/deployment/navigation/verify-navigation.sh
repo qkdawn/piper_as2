@@ -31,6 +31,9 @@ from nav_launch import NODES,executable,verified_parameters,normalize
 config=verified_parameters(os.environ['AS2_NAV_PARAMETERS'],os.environ.get('AS2_NAV_PARAMETERS_MANIFEST'))
 prefixes=os.environ['AMENT_PREFIX_PATH'].split(os.pathsep)
 normalize(config,release,os.environ['AS2_NAV_PARAMETERS'],prefixes)
+if (release/'libas2_scan.so').is_file():
+    import ctypes
+    ctypes.CDLL(str(release/'libas2_scan.so'))
 for package,name in NODES:
     binary=executable(package,name,prefixes)
     check=subprocess.run(['ldd',str(binary)],capture_output=True,text=True)
