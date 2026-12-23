@@ -43,6 +43,22 @@ class Connection:
 
 
 class Roundtrip(unittest.TestCase):
+    def test_stale_report_preserves_stop_context_until_fresh_report(self):
+        conn = Connection()
+        client = NavigationSession(conn)
+        report = dict(epoch='session', phase='running', available=True, mapId='office',
+                      frame='map', pose=[1,2,0], path=[[2,3]], waypoints=[[2,3,0]])
+        with patch('navigation.mission.navigation_live.monotonic', return_value=1):
+            conn.callback({'data':'AS2NAV '+json.dumps(report)})
+        with patch('navigation.mission.navigation_live.monotonic', return_value=31):
+            stale = client.snapshot()
+            self.assertFalse(stale['available'])
+            self.assertIsNone(stale['pose'])
+            self.assertEqual(stale['path'], [])
+            self.assertEqual((stale['phase'], stale['waypoints']), ('running', report['waypoints']))
+            conn.callback({'data':'AS2NAV '+json.dumps(report)})
+            self.assertTrue(client.snapshot()['available'])
+
     def test_controller_timeout_is_distinct_from_map_and_pose_readiness(self):
         client = NavigationSession(Connection())
         client.state = dict(epoch="session", available=False)

@@ -14,7 +14,7 @@ export default function RobotLocalization({state,mapId}) {
     ]:label)
   }
   if(!state.connected||state.phase==='offline')return row('未连接')
-  if(state.age>2)return row('机载快照过期')
+  if(state.stale||state.age>=2)return row('机载快照过期')
   if(['loading','uploading'].includes(state.phase))return row('正在加载地图')
   if(!loc?.mapId)return row('等待定位')
   if(loc.mapId!==mapId||state.mapId&&state.mapId!==mapId)return row('机载地图不一致')

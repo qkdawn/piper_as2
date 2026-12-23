@@ -186,7 +186,7 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearTimeout(timer)})
                    @orient="patrolMap?.orient()" @mode="patrol=$event;selected=points.length-1" @apply="applyPlaces" @change="points=$event"
                    @edit="(i,key,value)=>points[i][key]=value">
    <template #more><button @click="inspection.showModal()">机载诊断</button></template>
-   <template #status><span v-if="state.connected||locked" class="phase" :class="{connected:state.connected}">{{labels[state.phase]||state.phase}}</span></template>
+   <template #status><span v-if="state.connected||locked" class="phase" :class="{connected:state.connected&&!state.stale}">{{state.stale?'状态过期':labels[state.phase]||state.phase}}</span></template>
    <template #empty>尚未选择地图</template>
    <template #editor>
     <p v-if="mapId==='walk'" class="note">请选择导航地图</p>

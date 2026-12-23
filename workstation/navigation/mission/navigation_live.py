@@ -289,6 +289,12 @@ class NavigationSession:
             data.update(available=False, phase="offline", note="请先连接 AS2")
         elif not data.get("epoch"):
             data.update(available=False, phase="offline", note="等待机载导航服务响应")
+        elif age is not None and age >= 2:
+            # The live layers and pose share the same report clock. Keep the
+            # last task identity and phase so pause and stop stay accessible.
+            data.update(available=False, stale=True, pose=None, path=[],
+                        note=f"已 {age:.0f} 秒未收到机载导航状态，等待更新")
+            data.pop("localView", None)
         # Keep old map geometry out of offline, loading and unlocalized views.
         if (not data.get("mapId") or data.get("frame") != "map" or
                 data.get("phase") in ("offline", "uploading", "loading", "localizing", "error")):

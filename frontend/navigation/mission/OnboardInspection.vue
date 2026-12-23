@@ -1,10 +1,12 @@
 <script setup>
-import {ref, watch} from 'vue'
+import {computed, ref, watch} from 'vue'
 import {sensorRequest} from '../../app/workspace.js'
 const props = defineProps({activeId:String, maps:Array, locked:Boolean})
 defineEmits(['select'])
 const report=ref(null), log=ref(null), error=ref(''), busy=ref(false)
 const selected=ref(''), source=ref('nav_localization'), page=ref(0)
+const sources=computed(()=>report.value?.maps.find(m=>m.id===selected.value)?.logs??report.value?.logs??[])
+watch(sources,logs=>{if(!logs.includes(source.value))source.value=logs[0]||''})
 const mib = n => (n/1048576).toFixed(1)+' MiB'
 const clockSkew=ref(false)
 const date = n => new Date(n*1000).toLocaleString()
@@ -49,10 +51,11 @@ async function query(readLog=false, index=page.value) {
     <button type="button" :disabled="busy||!page" @click="query(false,page-1)">上一页</button>
     <button type="button" :disabled="busy||(page+1)*8>=report.total" @click="query(false,page+1)">下一页</button>
    </template>
-   <div v-if="selected">
-    <label>日志来源 <select v-model="source" :disabled="busy"><option v-for="name in report.logs" :key="name">{{name}}</option></select></label>
+   <div v-if="selected&&sources.length">
+    <label>日志来源 <select v-model="source" :disabled="busy"><option v-for="name in sources" :key="name">{{name}}</option></select></label>
     <button type="button" :disabled="busy" @click="query(true)">读取所选地图日志</button>
    </div>
+   <small v-else-if="selected">此地图暂无机载日志</small>
    <template v-if="log">
     <small>最后写入 {{date(log.modified)}} · 最近最多 12 行</small>
     <pre>{{log.text||'暂无可显示的记录'}}</pre>
