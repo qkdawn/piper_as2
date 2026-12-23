@@ -6,10 +6,19 @@ import CumulativeCloud from '../../perception/cloud/CumulativeCloud.vue'
 import {projectTrack} from '../../perception/cloud/cloudTrack.js'
 import {mapCloud} from '../../perception/cloud/pcd.js'
 
-const props=defineProps(['id','staticPoints','staticStep','visible','stops','progress','selected','pose','path','locked','adding'])
+const props=defineProps(['id','staticPoints','staticStep','visible','stops','progress','selected','localization','pose','path','locked','adding'])
 const emit=defineEmits(['select','pick'])
 const frame=shallowRef(null),error=ref(''),retry=ref(0)
 const cloud=ref(null),pins=patrolPins()
+const robotView=computed(()=>{
+ const loc=props.localization
+ const position=loc?.sensorXYZ,heading=props.pose?.[2]
+ if(!loc?.localized||loc.mapId!==props.id||!Array.isArray(position)||position.length!==3||
+    !position.every(Number.isFinite)||!Number.isFinite(heading))return null
+ return {position,heading}
+})
+const inside=computed(()=>cloud.value?.inside)
+const editing=computed(()=>props.adding&&!inside.value)
 const route=computed(()=>props.stops.every(Boolean)?props.stops.map(([x,y])=>[x,y,0]):[])
 const stations=computed(()=>props.stops.map((point,i)=>{
  if(!point)return null
@@ -44,9 +53,9 @@ function ground(event){
  return ray.ray.intersectPlane(plane,new Vector3())
 }
 let start
-watch([()=>props.adding,()=>props.visible],()=>{start=null})
+watch([editing,()=>props.visible],()=>{start=null})
 function begin(e){
- if(!props.adding||!cloud.value?.projection||e.button!==0||e.shiftKey||!e.target.closest('.taskCloud'))return
+ if(!editing.value||!cloud.value?.projection||e.button!==0||e.shiftKey||!e.target.closest('.taskCloud'))return
  const point=ground(e)
  if(!point)return
  e.stopPropagation()
@@ -74,11 +83,11 @@ function marker([x,y,yaw],camera,width,height,z=0){
 </script>
 
 <template>
- <div class="globalCloud" :class="{adding}" @pointerdown.capture="begin" @pointerup="finish" @pointercancel="start=null" @lostpointercapture="start=null">
+ <div class="globalCloud" :class="{adding:editing}" @pointerdown.capture="begin" @pointerup="finish" @pointercancel="start=null" @lostpointercapture="start=null">
   <div v-if="!frame" class="empty" role="status">
    {{error||'正在读取三维地图…'}} <button v-if="error" @click="retry++">重试</button>
   </div>
-  <CumulativeCloud v-else ref="cloud" toolbar="#patrolCloudTools" :frame="frame" :map-pose="pose" :paused="!visible" :decoration="pins.group">
+  <CumulativeCloud v-else ref="cloud" toolbar="#patrolCloudTools" :frame="frame" :robot-view="robotView" :paused="!visible" :decoration="pins.group">
    <template #overlay="{camera,width,height}">
     <svg v-if="camera" class="projection" aria-label="全局路径、巡检点与机载定位">
      <path v-if="!locked&&route.length>1" :d="projectTrack(route,camera,width,height).path"
@@ -87,7 +96,7 @@ function marker([x,y,yaw],camera,width,height,z=0){
        stroke="#70a6ff" stroke-width="4" fill="none"/>
      <template v-for="(stop,i) in stations" :key="i">
       <g v-for="m in stop?marker(stop.point,camera,width,height,pinHeight):[]" :key="i" :transform="m.transform"
-         :class="{editable:adding}" @click.stop="adding&&emit('select',i)">
+         :class="{editable:editing}" @click.stop="editing&&emit('select',i)">
        <title>巡检点 {{i+1}}</title>
        <circle v-if="stop.chosen" cy="-21" r="19" :fill="stop.color" fill-opacity=".35"/>
        <path d="M-6 -9a14 14 0 1 1 12 0L0 0Z" stroke-linejoin="round" stroke-width="2"
@@ -95,7 +104,7 @@ function marker([x,y,yaw],camera,width,height,z=0){
        <text text-anchor="middle" y="-17" :fill="locked?'#14293e':stop.chosen?'white':'#144aa2'" font-weight="600" font-size="12">{{i+1}}</text>
       </g>
      </template>
-     <g v-for="m in pose?marker(pose,camera,width,height):[]" key="pose" :transform="m.transform">
+     <g v-for="m in !inside&&pose?marker(pose,camera,width,height):[]" key="pose" :transform="m.transform">
       <title>AS2 机载定位</title>
       <circle r="10" fill="#166aff" stroke="white" stroke-width="2"/>
       <path v-if="m.angle!==null" :transform="'rotate('+m.angle+')'" d="M18 0L-5 -6L-2 0L-5 6Z" fill="white" stroke="#166aff"/>

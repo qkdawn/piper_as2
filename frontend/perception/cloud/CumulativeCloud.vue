@@ -7,7 +7,7 @@ import {SvgIcon,paths} from '../../app/workspace.js'
 
 // AS2 registered previews and the final FAST-LIO PCD share camera_init.
 // The frame's cell size only determines whether to paint boxes or points.
-const props=defineProps({frame:Object,mapPose:Array,externalReset:Boolean,capture:Boolean,status:String,track:Array,toolbar:String,paused:Boolean,decoration:Object})
+const props=defineProps({frame:Object,robotView:Object,externalReset:Boolean,capture:Boolean,status:String,track:Array,toolbar:String,paused:Boolean,decoration:Object})
 const host=useTemplateRef('host')
 const menu=useTemplateRef('menu')
 const view=shallowReactive({min:0,max:0,cut:null,roof:false,inside:false,blocked:false})
@@ -48,10 +48,18 @@ function changeView(inside){
   if(!scene)return
   tools.follow=false
   view.blocked=false
-  if(inside)view.blocked=!scene.inside(props.mapPose)
+  if(inside)view.blocked=props.frame.mapFrame&&!props.robotView||!scene.inside(props.robotView)
   else scene.reset()
   syncView()
 }
+function reset(){
+  changeView(view.inside&&props.frame.mapFrame)
+}
+watch([()=>props.robotView,()=>props.paused],([robot,paused])=>{
+  if(!robot||paused)return
+  view.blocked=false
+  if(view.inside)scene.followRobot(robot)
+})
 watch([host,()=>props.capture],([element,capture],_,cleanup)=>{
   if(!element)return
   scene=lidar(element,{cumulative:true,project,capture:capture?tools:null})
@@ -71,7 +79,7 @@ watch([host,()=>props.capture],([element,capture],_,cleanup)=>{
     tools.track=[];tools.follow=false;view.blocked=false;view.inside=false
   })
 },{flush:'post'})
-defineExpose({projection,zoom:factor=>scene?.zoom(factor),reset:()=>changeView(false),refresh:()=>scene?.refresh()})
+defineExpose({projection,zoom:factor=>scene?.zoom(factor),reset,get inside(){return view.inside},refresh:()=>scene?.refresh()})
 </script>
 
 <template>
@@ -111,10 +119,11 @@ defineExpose({projection,zoom:factor=>scene?.zoom(factor),reset:()=>changeView(f
   <slot/>
   <div v-if="frame" class="cloudViews" :class="{viewTools:capture}">
     <button :aria-pressed="tools.enhanced" title="点云表面混合与 EDL 深度增强" @click="tools.enhanced=!tools.enhanced;scene.enhance(tools.enhanced)">增强</button>
-    <button v-if="!tools.flat&&(frame.mapFrame||frame.cameraInit||frame.step)" :title="view.inside?'返回地图全景':mapPose?'从机器狗位置观察，拖动环视，滚轮缩放':'从空旷处观察，拖动环视，滚轮缩放'" @click="changeView(!view.inside)">{{ view.inside?'外部视角':'内部视角' }}</button>
-    <button v-if="!externalReset" title="恢复默认取景和自动去顶" @click="changeView(false)" aria-label="重置视角"><SvgIcon v-if="capture" name="reset"/><template v-else>重置视角</template></button>
+    <button v-if="!tools.flat&&(frame.mapFrame||frame.cameraInit||frame.step)" :title="view.inside?'返回地图全景':frame.mapFrame?'跟随机器狗，拖动环视，滚轮缩放':'从空旷处观察，拖动环视，滚轮缩放'" @click="changeView(!view.inside)">{{ view.inside?'外部视角':'内部视角' }}</button>
+    <button v-if="!externalReset" :title="view.inside&&frame.mapFrame?'恢复机器狗正前方视角':'恢复默认取景和自动去顶'" @click="reset" aria-label="重置视角"><SvgIcon v-if="capture" name="reset"/><template v-else>重置视角</template></button>
   </div>
-  <span v-if="view.blocked" class="cloudNotice" role="status">暂未找到足够的内部空间，已保留当前视角</span>
+  <span v-if="frame?.mapFrame&&!robotView&&(view.inside||view.blocked)" class="cloudNotice" role="status">{{view.inside?'定位中断，视角停留在上次位置':'等待机器狗定位和雷达位置'}}</span>
+  <span v-else-if="view.blocked" class="cloudNotice" role="status">暂未找到足够的内部空间，已保留当前视角</span>
 </div>
 </Teleport>
 <div v-if="frame&&view.max-view.min>.2" class="cloudCut">

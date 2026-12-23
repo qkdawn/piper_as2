@@ -88,7 +88,7 @@ onMounted(()=>{
     <div class="viewport">
      <PatrolCloud :key="cloudMap.id" :id="cloudMap.id" :static-points="cloudMap.staticPoints"
        :static-step="cloudMap.staticStep" :visible="shown" :stops="stops" :progress="progress" :selected="selected"
-       :pose="pose" :path="layers.plan?path:[]" :locked="locked" :adding="adding"
+       :pose="pose" :localization="state?.runtime?.localization" :path="layers.plan?path:[]" :locked="locked" :adding="adding"
        @select="emit('select',$event)" @pick="pick"/>
     </div>
   </template>

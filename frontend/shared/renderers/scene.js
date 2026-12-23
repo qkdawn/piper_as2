@@ -212,6 +212,7 @@ export function lidar(host,{cumulative=false,capture,project}={}){
   const points=cumulative?null:pointLayer(scene,2.2,tint)
   const focus=new T.Vector3()
   const bounds=cumulative?new T.Box3():null
+  let robotHeading=null
   let autoFit=cumulative,inside=false,layout,cutMode='auto'
   if(cumulative){
     const manual=()=>{autoFit=false}
@@ -249,7 +250,7 @@ export function lidar(host,{cumulative=false,capture,project}={}){
       controls.radius=T.MathUtils.clamp(controls.radius,1,7.2)
       camera.fov=T.MathUtils.radToDeg(2*Math.atan(controls.radius/5.5))
       camera.position.copy(focus)
-      camera.lookAt(controls.offset(1).add(focus))
+      camera.lookAt(controls.offset(1,robotHeading??0).add(focus))
     }else{
       camera.near=.02
       camera.fov=48
@@ -275,20 +276,28 @@ export function lidar(host,{cumulative=false,capture,project}={}){
   function reset(){
     if(!cumulative){focus.set(0,0,0);controls.reset();return}
     inside=false
+    robotHeading=null
     autoFit=true
     cutMode='auto'
     map.cut(cutZ())
     frame()
   }
-  function enter(mapPose){
-    const pose=layout&&interiorView(layout,mapPose)
+  function followRobot({position,heading}){
+    focus.fromArray(position)
+    robotHeading=heading
+    view()
+  }
+  function enter(robot){
+    const pose=layout&&(robot??interiorView(layout))
     if(!pose)return false
     inside=true
     autoFit=false
     cutMode=null
     map.cut(null)
     focus.fromArray(pose.position)
-    controls.reset([pose.heading,-.18,4.8])
+    robotHeading=robot?.heading??null
+    // Orbit angles are relative to the live heading. Start level at 55° vertical FOV.
+    controls.reset(robot?[0,0,5.5*Math.tan(T.MathUtils.degToRad(55/2))]:[pose.heading,-.18,4.8])
     return true
   }
   dom.oncontextmenu=e=>e.preventDefault()
@@ -308,7 +317,7 @@ export function lidar(host,{cumulative=false,capture,project}={}){
     },
     track(path){route?.(path)},
     enhance(on){world.enhanced=on;view()},
-    ...viewer,bounds,inside:enter,refresh:frame,
+    ...viewer,bounds,inside:enter,followRobot,refresh:frame,
     get interior(){return inside},
     get cutZ(){return cutZ()},
     get autoCut(){return layout?.cut??null},
@@ -320,7 +329,7 @@ export function lidar(host,{cumulative=false,capture,project}={}){
       grid.position.z=layout.lo[2]-.02
       if(typeof cutMode==='number'&&(cutMode<=bounds.min.z||cutMode>=bounds.max.z))cutMode='auto'
       map.cut(cutZ())
-      if(inside&&eyeBlocked(layout,focus.toArray())){
+      if(inside&&robotHeading===null&&eyeBlocked(layout,focus.toArray())){
         if(!enter())reset()
         return
       }
