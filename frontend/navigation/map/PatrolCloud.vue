@@ -6,7 +6,7 @@ import CumulativeCloud from '../../perception/cloud/CumulativeCloud.vue'
 import {projectTrack} from '../../perception/cloud/cloudTrack.js'
 import {mapCloud} from '../../perception/cloud/pcd.js'
 
-const props=defineProps(['id','staticPoints','staticStep','stacked','visible','stops','progress','selected','pose','path','locked','adding'])
+const props=defineProps(['id','staticPoints','staticStep','visible','stops','progress','selected','pose','path','locked','adding'])
 const emit=defineEmits(['select','pick'])
 const frame=shallowRef(null),error=ref(''),retry=ref(0)
 const cloud=ref(null),pins=patrolPins()
@@ -74,11 +74,11 @@ function marker([x,y,yaw],camera,width,height,z=0){
 </script>
 
 <template>
- <div class="globalCloud" :class="{stacked,adding}" @pointerdown.capture="begin" @pointerup="finish" @pointercancel="start=null" @lostpointercapture="start=null">
+ <div class="globalCloud" :class="{adding}" @pointerdown.capture="begin" @pointerup="finish" @pointercancel="start=null" @lostpointercapture="start=null">
   <div v-if="!frame" class="empty" role="status">
    {{error||'正在读取三维地图…'}} <button v-if="error" @click="retry++">重试</button>
   </div>
-  <CumulativeCloud v-else ref="cloud" :frame="frame" :paused="!visible" :decoration="pins.group">
+  <CumulativeCloud v-else ref="cloud" toolbar="#patrolCloudTools" :frame="frame" :paused="!visible" :decoration="pins.group">
    <template #overlay="{camera,width,height}">
     <svg v-if="camera" class="projection" aria-label="全局路径、巡检点与机载定位">
      <path v-if="!locked&&route.length>1" :d="projectTrack(route,camera,width,height).path"
@@ -111,7 +111,4 @@ function marker([x,y,yaw],camera,width,height,z=0){
 .projection{pointer-events:none;filter:drop-shadow(0 1px 2px #00162b88)}
 .adding :deep(.taskCloud){cursor:crosshair;touch-action:none}
 .editable{pointer-events:auto;cursor:pointer}
-.globalCloud :deep(.cloudBar){top:56px;left:12px;right:12px;gap:6px}
-.globalCloud.stacked :deep(.cloudBar){top:12px}
-.globalCloud :deep(.cloudBar button:first-child){margin-left:0}
 </style>

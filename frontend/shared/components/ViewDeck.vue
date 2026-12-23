@@ -9,6 +9,8 @@ const props=defineProps({views:{type:Array,required:true},storageKey:{type:Strin
 const emit=defineEmits(['visibility-change'])
 const root=ref(),popup=ref(),anchor=ref(),menu=ref(''),focus=ref(''),state=ref()
 const ids=computed(()=>props.views.map(v=>v.id))
+const capacity=Math.max(...layouts.map(([, ,count])=>count))
+const full=computed(()=>state.value.ids.length>=capacity)
 const key=computed(()=>'as2.views.'+props.storageKey)
 const {width}=useElementSize(root)
 const visible=computed(()=>focus.value?[focus.value]:state.value.ids)
@@ -43,7 +45,10 @@ function toggle(id){
 function reveal(id){
   if(visible.value.includes(id))return
   focus.value=''
-  if(!state.value.ids.includes(id))toggle(id)
+  if(!state.value.ids.includes(id)){
+    if(full.value)replaceView(state.value,state.value.ids.at(-1),id)
+    else toggle(id)
+  }
 }
 defineExpose({reveal})
 function zoom(id){
@@ -179,8 +184,8 @@ function step(e,axis){
             </template>
           </div>
           <strong>显示视图</strong>
-          <label v-for="v in views" :key="v.id">
-            <input type="checkbox" :checked="state.ids.includes(v.id)" :disabled="state.ids.length===1&&state.ids[0]===v.id" @change="toggle(v.id)">{{v.label}}
+          <label v-for="v in views" :key="v.id" :title="full&&!state.ids.includes(v.id)?'请先取消一个视图，或点击窗格标题切换':''">
+            <input type="checkbox" :checked="state.ids.includes(v.id)" :disabled="state.ids.includes(v.id)?state.ids.length===1:full" @change="toggle(v.id)">{{v.label}}
           </label>
           <button type="button" class="resetDeck" @click="reset()"><SvgIcon name="reset"/>恢复默认布局</button>
         </template>

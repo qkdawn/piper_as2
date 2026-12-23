@@ -15,9 +15,8 @@ import MapTools from './MapTools.vue'
 import PatrolCloud from './PatrolCloud.vue'
 
 const props=defineProps(['grid','state','route','pose','path','locked','task','selected','cloudMap'])
-const layout=ref('both')
-const show2D=computed(()=>!props.cloudMap||layout.value!=='3d')
-const show3D=computed(()=>!!props.cloudMap&&layout.value!=='2d')
+const visible=ref([])
+const mapVisible=computed(()=>visible.value.includes('global')||visible.value.includes('cloud'))
 const stops=computed(()=>props.task?.waypoints||props.route.map(editorPoint))
 const progress=computed(()=>routeProgress(props.task||{}))
 const emit=defineEmits(['pick','select','edit'])
@@ -26,11 +25,10 @@ const map=computed(()=>onboardGrid(props.grid))
 const ui=reactive({tool:'pick',cursor:''})
 const adding=computed(()=>!props.locked&&ui.tool==='pick')
 useEventListener(window,'keydown',event=>{
-  if(event.key==='Escape'&&globalVisible.value&&!document.querySelector('dialog[open]'))ui.tool='pan'
+  if(event.key==='Escape'&&mapVisible.value&&!document.querySelector('dialog[open]'))ui.tool='pan'
 })
 const deck=ref(null),overlay=ref(null)
 defineExpose({orient(){
-  if(!show2D.value)layout.value='2d'
   ui.tool='pick'
   deck.value.reveal('global')
   nextTick(()=>overlay.value?.orient())
@@ -43,13 +41,13 @@ const planner=computed(()=>{
 const layers=shallowRef({plan:true})
 const device=useDevice()
 const local=ref(null)
-const globalVisible=ref(true)
-const views=[
+const views=computed(()=>[
  {id:'global',label:'全局规划'},
  {id:'local',label:'局部规划'},
+ ...(props.cloudMap?[{id:'cloud',label:'全局点云'}]:[]),
  {id:'camera',label:'前置相机'},
  {id:'external',label:'外接相机',hidden:true}
-]
+])
 let mapper
 
 function pick([x,y,a]){
@@ -63,7 +61,7 @@ function editorPoint([x,y,yaw]){
 onMounted(()=>{
   mapper=chart(canvas.value,ui,options,pick)
   watchEffect(()=>{
-    if(!globalVisible.value)return
+    if(!visible.value.includes('global'))return
     const {pose,path,locked}=props
     const {visited,active}=progress.value
     mapper.update({map:map.value,pose,path:layers.value.plan?path:[],localView:layers.value,completed:visited,waypoint_index:active},
@@ -74,10 +72,9 @@ onMounted(()=>{
 
 <template>
  <ViewDeck ref="deck" storage-key="patrol" :views="views" default-layout="main" toolbar="#plannerLayout"
-   @visibility-change="globalVisible=$event.includes('global')">
+   @visibility-change="visible=$event">
   <template #global>
-   <div class="globalMaps" :class="{stacked:show2D&&show3D}">
-    <div v-show="show2D" class="viewport">
+    <div class="viewport">
      <canvas ref="canvas" :data-tool="locked?'pan':ui.tool" :data-grid-width="grid.width" :data-grid-height="grid.height"
        :aria-label="adding?'点击地图添加巡检点，拖动设置朝向，滚轮缩放':'巡检地图，拖动平移，滚轮缩放'"/>
      <RouteOverlay ref="overlay" v-if="!locked" :markers="markers" :route="route" :selected="selected"
@@ -86,25 +83,18 @@ onMounted(()=>{
      <LocalLayers :planner="planner" :state="state" @update="layers=$event"/>
      <span class="cursor">{{ui.cursor}}</span>
     </div>
-    <div v-if="cloudMap" v-show="show3D" class="viewport">
+  </template>
+  <template #cloud="{visible:shown}">
+    <div class="viewport">
      <PatrolCloud :key="cloudMap.id" :id="cloudMap.id" :static-points="cloudMap.staticPoints"
-       :static-step="cloudMap.staticStep" :visible="show3D&&globalVisible" :stacked="show2D" :stops="stops" :progress="progress" :selected="selected"
+       :static-step="cloudMap.staticStep" :visible="shown" :stops="stops" :progress="progress" :selected="selected"
        :pose="pose" :path="layers.plan?path:[]" :locked="locked" :adding="adding"
        @select="emit('select',$event)" @pick="pick"/>
     </div>
-   </div>
   </template>
+  <template #cloud-tools><div id="patrolCloudTools"></div></template>
   <template #global-tools>
-   <template v-if="cloudMap">
-    <button :aria-pressed="layout==='both'" title="上下显示二维和三维全局地图" @click="layout='both'">上下</button>
-    <button :aria-pressed="layout==='2d'" title="二维全局地图" @click="layout='2d'">2D</button>
-    <button :aria-pressed="layout==='3d'" title="三维全局地图" @click="layout='3d'">3D</button>
-   </template>
-   <MapTools v-if="show2D" :class="{compact:cloudMap}" zoom-only @magnify="mapper.magnify($event)" @fit="mapper.fit()"/>
-   <button v-if="!locked" class="addStops" type="button" role="switch" :aria-checked="adding"
-     :title="adding?'点击连续添加，拖动指定朝向，按 Esc 退出':'在地图上点击添加点位'" @click="ui.tool=adding?'pan':'pick'">
-    添加点位<span aria-hidden="true"></span>
-   </button>
+   <MapTools zoom-only @magnify="mapper.magnify($event)" @fit="mapper.fit()"/>
   </template>
   <template #local="{visible}">
    <LocalPlanner ref="local" :visible="visible" :planner="planner" :state="state" :layers="layers" :pose="pose" :path="layers.plan?path:[]"/>
@@ -120,6 +110,14 @@ onMounted(()=>{
    <PatrolCamera :visible="visible"/>
   </template>
  </ViewDeck>
+ <Teleport defer to="#plannerLayout">
+  <span v-if="mapVisible&&!locked" class="viewTools">
+   <button class="addStops" type="button" role="switch" :aria-checked="adding"
+     :title="adding?'点击连续添加，拖动指定朝向，按 Esc 退出':'在地图上点击添加点位'" @click="ui.tool=adding?'pan':'pick'">
+    添加点位<span aria-hidden="true"></span>
+   </button>
+  </span>
+ </Teleport>
 </template>
 
 <style scoped>
@@ -129,11 +127,7 @@ onMounted(()=>{
 .addStops[aria-checked=true] span::before{transform:translateX(11px)}
 .mapZoom{position:static;flex-direction:row;gap:6px;border:none;padding:0;background:none;box-shadow:none}
 .mapZoom :deep(button){padding:0;font-size:17px}
-@container (max-width:540px){
-  .mapZoom.compact :deep(button:not(#fit)){display:none}
-}
-.globalMaps{display:grid;grid-template-rows:minmax(0,1fr);min-height:0;min-width:0}
-.globalMaps.stacked{grid-template-rows:repeat(2,minmax(0,1fr));gap:1px;background:var(--view-edge)}
+#patrolCloudTools,#patrolCloudTools :deep(.cloudViews){display:contents}
 .viewport{container-type:size;position:relative;overflow:hidden;min-width:0;min-height:0;background:var(--view-bg)}
 canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
 canvas[data-tool=pan]{cursor:grab}
