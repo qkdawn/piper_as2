@@ -1,4 +1,6 @@
 <script setup>
+import Button from '../shared/ui/Button.vue'
+import Input from '../shared/ui/Input.vue'
 import {computed, ref, watch} from 'vue'
 import {SvgIcon} from '../app/workspace.js'
 import DialogHeading from '../shared/components/DialogHeading.vue'
@@ -130,17 +132,17 @@ function open(){
 </script>
 
 <template>
-  <button v-bind="$attrs" type="button" aria-haspopup="dialog" @click="open"><slot :status="status">机载 SSH 设置</slot></button>
+  <Button variant="ghost" size="sm" v-bind="$attrs" type="button" aria-haspopup="dialog" @click="open"><slot :status="status">机载 SSH 设置</slot></Button>
   <Teleport to="body">
     <dialog class="ws-modal ssh-setup" ref="dialog" aria-label="机载 SSH 设置" @keydown.stop @close="visible=false"
       @cancel="busy && $event.preventDefault()">
       <DialogHeading title="机载 SSH 设置" :busy="!!busy" @close="dialog.close()">
-        <button type="button" class="ws-tool refresh" aria-label="刷新配置" title="刷新配置"
-                :disabled="!!busy || checking" @click="inspectEthernet();request('status')"><SvgIcon name="loop" :size="16"/></button>
+        <Button variant="ghost" size="icon-sm" type="button" class="refresh" aria-label="刷新配置" title="刷新配置"
+                :disabled="!!busy || checking" @click="inspectEthernet();request('status')"><SvgIcon name="loop" :size="16"/></Button>
       </DialogHeading>
       <div class="ws-switch" role="group" aria-label="SSH 连接方式">
-        <button type="button" :aria-pressed="wireless" :disabled="!!busy" @click="selectMode(true)">无线</button>
-        <button type="button" :aria-pressed="!wireless" :disabled="!!busy" @click="selectMode(false)">有线</button>
+        <Button variant="ghost" size="sm" type="button" :aria-pressed="wireless" :disabled="!!busy" @click="selectMode(true)">无线</Button>
+        <Button variant="ghost" size="sm" type="button" :aria-pressed="!wireless" :disabled="!!busy" @click="selectMode(false)">有线</Button>
       </div>
       <form @submit.prevent="!busy && (changed || (!wireless && !config?.configured)) && request(changed?'change':'create')">
         <div class="fields">
@@ -156,7 +158,7 @@ function open(){
             <p v-else-if="login.error" class="warn">{{login.error}}</p>
             <p v-if="!config.deviceConfigured && !device.connected">局域网或热点连接需在本机 .env 配置设备地址和 AES 密钥。</p>
             <div v-if="config.valid && !config.editable" class="line">登录密钥
-              <button type="button" class="key" @click="selectMode(false)">查看自定义配置 ›</button>
+              <Button variant="ghost" size="sm" type="button" class="key" @click="selectMode(false)">查看自定义配置 ›</Button>
             </div>
           </template>
           <template v-else>
@@ -191,7 +193,7 @@ function open(){
           <template v-if="!wireless">
           <template v-if="!config.configured">
             <label>机载主机公钥
-              <input v-model="publicKey" required pattern="ssh-ed25519\s+.*" placeholder="ssh-ed25519 AAAA…" autocomplete="off" spellcheck="false" :disabled="!!busy">
+              <Input v-model="publicKey" required pattern="ssh-ed25519\s+.*" placeholder="ssh-ed25519 AAAA…" autocomplete="off" spellcheck="false" :disabled="!!busy"/>
             </label>
             <p>向管理员索取已核验的 Orin 主机公钥（ssh_host_ed25519_key.pub）。保存将向本机 ~/.ssh/config 添加别名并记录主机身份。</p>
           </template>
@@ -199,28 +201,28 @@ function open(){
             <summary>连接详情</summary>
             <div v-if="ethernet.address" class="line">本机地址<code>{{ethernet.address}}</code></div>
             <div class="line">as2-edu<code>{{config.user}}@{{config.host}}:{{config.port}}</code></div>
-            <button v-if="config.valid && !changed" type="button" class="key" :disabled="!!busy" @click="request('pair')">
+            <Button variant="ghost" size="sm" v-if="config.valid && !changed" type="button" class="key" :disabled="!!busy" @click="request('pair')">
               {{busy==='pair'?'处理中…':config.paired?'核对无线配对':'通过网线配对'}}
-            </button>
+            </Button>
           </details>
           </template>
         </template>
         </div>
         <div role="status" :class="{warn:error}">{{error || message || (busy==='status'?'读取本机配置…':'')}}</div>
         <footer>
-          <button v-if="changed" class="ws-action primary" :disabled="!!busy">保存登录密钥</button>
+          <Button type="submit" v-if="changed" :disabled="!!busy">保存登录密钥</Button>
           <template v-else-if="wireless && config">
-            <button v-if="!config.valid" type="button" class="ws-action primary" :disabled="!!busy" @click="selectMode(false)">配置登录密钥</button>
-            <button v-else-if="!config.paired" type="button" class="ws-action primary" :disabled="!!busy" @click="request('pair')">{{busy==='pair'?'配对中…':'通过网线配对'}}</button>
-            <button v-else-if="!device.connected" type="button" class="ws-action primary" :disabled="!!busy" @click="connect">连接 AS2</button>
-            <button v-else type="button" class="ws-action primary" :disabled="!!busy || checking" @click="checkLogin">检查无线连接</button>
+            <Button v-if="!config.valid" type="button" :disabled="!!busy" @click="selectMode(false)">配置登录密钥</Button>
+            <Button v-else-if="!config.paired" type="button" :disabled="!!busy" @click="request('pair')">{{busy==='pair'?'配对中…':'通过网线配对'}}</Button>
+            <Button v-else-if="!device.connected" type="button" :disabled="!!busy" @click="connect">连接 AS2</Button>
+            <Button v-else type="button" :disabled="!!busy || checking" @click="checkLogin">检查无线连接</Button>
           </template>
-          <button v-else-if="config?.valid && ethernet.state && !['ready','failed'].includes(ethernet.state)" type="button"
-                  class="ws-action primary" :disabled="!!busy || ethernet.state==='checking'" @click="inspectEthernet">
+          <Button v-else-if="config?.valid && ethernet.state && !['ready','failed'].includes(ethernet.state)" type="button"
+                  :disabled="!!busy || ethernet.state==='checking'" @click="inspectEthernet">
             {{ethernet.state==='checking'?'检测中…':'重新检测网卡'}}
-          </button>
-          <button v-else-if="config?.configured" type="button" class="ws-action primary" :disabled="!!busy || !config.valid" @click="request('test')">{{busy==='test'?'检查中…':'检查有线连接'}}</button>
-          <button v-else-if="config" class="ws-action primary" :disabled="!!busy || !identity || !publicKey.trim()">{{busy==='create'?'保存中…':'保存到本机'}}</button>
+          </Button>
+          <Button v-else-if="config?.configured" type="button" :disabled="!!busy || !config.valid" @click="request('test')">{{busy==='test'?'检查中…':'检查有线连接'}}</Button>
+          <Button type="submit" v-else-if="config" :disabled="!!busy || !identity || !publicKey.trim()">{{busy==='create'?'保存中…':'保存到本机'}}</Button>
         </footer>
       </form>
     </dialog>
@@ -228,29 +230,31 @@ function open(){
 </template>
 
 <style scoped>
-.ssh-setup{width:384px;box-sizing:border-box}
+.ssh-setup{width:420px;box-sizing:border-box}
 .ssh-setup[open],form{display:flex;flex-direction:column;min-height:0}
 .ssh-setup>.ws-heading{margin-bottom:4px;border:0;gap:4px}
 .refresh{margin-left:auto}
-.ws-switch button{flex:1;cursor:pointer}
+.ws-switch button{flex:1;cursor:pointer;height:32px}
 form{margin-top:16px;gap:14px}
 label,.fields{display:grid;gap:10px;min-width:0}
 .fields{overflow:auto;padding:2px;grid-template-columns:minmax(0,1fr)}
-label{gap:6px}
+label{gap:6px;font-size:13px}
 .line{min-height:21px;display:flex;align-items:center;justify-content:space-between;gap:10px}
-strong{font-weight:500}
+.line strong{font-size:14px;font-weight:550}
 .state{flex:none;display:flex;align-items:center;gap:7px}
 .state::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
 .state.success{color:var(--positive)}
 .state.checking{color:var(--brand)}
 .line code,.line .key{min-width:0}
 .line .key{text-align:right}
+footer{padding:0}
 footer button{width:100%}
 code{font-size:13px;overflow-wrap:anywhere;user-select:text}
 p,span,summary,[role=status]{margin:0;color:var(--muted);font-size:13px}
 summary{cursor:pointer;color:var(--brand)}
+details{padding:0}
 details p{margin:6px 0}
-.connection{font-size:13px}
+.connection{font-size:13px;padding:12px;border-radius:9px;background:var(--surface)}
 .connection summary{color:var(--muted)}
 .connection summary:hover{color:var(--ink)}
 .connection .line,.connection button{margin-top:8px}

@@ -1,4 +1,5 @@
 <script setup>
+import Button from '../shared/ui/Button.vue'
 import {computed,ref,watch} from 'vue'
 import {storeToRefs} from 'pinia'
 import {onKeyStroke} from '@vueuse/core'
@@ -54,8 +55,8 @@ function details(token){
   <Teleport to="#pageActions" defer>
     <SshSetup class="orin-action" @connect="offline?.openWireless()"/>
     <template v-if="device.connected">
-    <button class="orin-action" :disabled="unavailable" @click="showHistory()"><SvgIcon name="replay"/>部署历史</button>
-    <button class="orin-action" :disabled="busy" @click="query()"><SvgIcon name="loop"/>刷新</button>
+    <Button variant="ghost" size="sm" class="orin-action" :disabled="unavailable" @click="showHistory()"><SvgIcon name="replay"/>部署历史</Button>
+    <Button variant="ghost" size="sm" class="orin-action" :disabled="busy" @click="query()"><SvgIcon name="loop"/>刷新</Button>
     </template>
   </Teleport>
   <div class="orin-page">
@@ -87,13 +88,13 @@ function details(token){
         <small v-if="!history.items.length">未获取到历史记录</small>
         <ReleaseRecord v-for="item in history.items" :key="item.token" class="entry" :labels="labels" historical
           :record="isExpanded(item)?task:item" :detailed="isExpanded(item)">
-          <button v-if="item.token" class="more" :disabled="unavailable" @click="details(item.token)">
+          <Button variant="ghost" size="sm" v-if="item.token" class="more" :disabled="unavailable" @click="details(item.token)">
             {{isExpanded(item)?'收起详情':'查看详情'}}<SvgIcon name="next" :size="14"/>
-          </button>
+          </Button>
         </ReleaseRecord>
         <div v-if="history.offset||history.more" class="pages">
-          <button class="ws-action" :disabled="busy||!history.offset" @click="query('history','',Math.max(0,history.offset-20))">上一页</button>
-          <button class="ws-action" :disabled="busy||!history.more" @click="query('history','',history.offset+history.items.length)">下一页</button>
+          <Button variant="outline" :disabled="busy||!history.offset" @click="query('history','',Math.max(0,history.offset-20))">上一页</Button>
+          <Button variant="outline" :disabled="busy||!history.more" @click="query('history','',history.offset+history.items.length)">下一页</Button>
         </div>
       </details>
       <OrinServices :modules="modules" :current="currentId" :busy="busy" :unavailable="unavailable" @select="showService"/>
@@ -114,7 +115,7 @@ function details(token){
 .orin-action,.more{display:inline-flex;align-items:center;gap:6px;background:none;border:none;padding:5px 7px;font-size:13px;white-space:nowrap}
 .orin-action:hover:enabled,.more:hover:enabled{background:var(--tint);color:var(--ink)}
 .connections,.endpoint,.pages{display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px}
-.connections{color:var(--muted)}
+.connections{color:var(--muted);padding-bottom:14px;border-bottom:1px solid var(--edge)}
 .endpoint b{font-size:16px;color:var(--ink)}
 .endpoint:first-child b{font-size:21px;letter-spacing:-.4px}
 .endpoint+.endpoint{padding-left:18px;border-left:1px solid var(--edge)}
@@ -127,7 +128,7 @@ function details(token){
 [role=status],.target,small{color:var(--muted);font-size:12px}
 [role=status],.more{margin-left:auto}
 .more{color:var(--link)}
-.target{margin-top:3px}
+.target{margin-top:10px}
 .orin-page :deep(h2){font-size:17px;font-weight:600}
 details{margin-top:12px;padding:0}
 summary{font-weight:600;cursor:pointer}
