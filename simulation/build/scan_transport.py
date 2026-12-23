@@ -192,12 +192,24 @@ edit('plan_manage/src/planner_manager.cpp',
      ('minSnapTraj(pos, start_vel, local_target_vel, start_acc, Eigen::Vector3d::Zero(), t)',
       'minSnapTraj(pos, v0, v1, a0, a1, t)', 1),
      ('Eigen::Vector3d last_pt = gl_traj.evaluate(0);', 'Eigen::Vector3d last_pt = start_pt;', 1),
-     ('            Eigen::Vector3d pt = gl_traj.evaluate(t);', '''            Eigen::Vector3d pt = gl_traj.evaluate(t);
-            if (guided) pt += global_data_.getPosition(begin + t);''', 1),
+     # Fit whole uniform intervals to the guide. The final position, velocity
+     # and acceleration must describe the same boundary, even on dense paths.
+     ('          for (t = 0; t < time; t += ts)', '''          const int intervals = guided ? static_cast<int>(std::ceil(time / ts)) : 0;
+          if (guided) ts = time / intervals;
+          t = 0;
+          for (int i = 0; guided ? i <= intervals : t < time; ++i, t += ts)''', 1),
+     ('            Eigen::Vector3d pt = gl_traj.evaluate(t);', '''            Eigen::Vector3d pt;
+            if (guided && i == intervals)
+              pt = local_target_pt;
+            else
+            {
+              pt = gl_traj.evaluate(t);
+              if (guided) pt += global_data_.getPosition(begin + t);
+            }''', 1),
      ('start_end_derivatives.push_back(gl_traj.evaluateVel(0));', 'start_end_derivatives.push_back(start_vel);', 1),
      ('start_end_derivatives.push_back(gl_traj.evaluateAcc(0));', 'start_end_derivatives.push_back(start_acc);', 1),
-     ('start_end_derivatives.push_back(gl_traj.evaluateAcc(t));', '''start_end_derivatives.push_back(gl_traj.evaluateAcc(t));
-        if (guided) start_end_derivatives.back() += global_data_.getAcceleration(begin + t);''', 1))
+     ('start_end_derivatives.push_back(gl_traj.evaluateAcc(t));',
+      'start_end_derivatives.push_back(guided ? Eigen::Vector3d::Zero().eval() : gl_traj.evaluateAcc(t));', 1))
 
 # Dispatch the native stop spline on entry, including entry from a replan.
 # Neither a stale one-shot flag nor the next timer callback owns delivery.
