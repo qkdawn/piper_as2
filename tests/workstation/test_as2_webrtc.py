@@ -46,12 +46,12 @@ class LocalConnectionTests(LoopbackCase):
             cloud = factory.return_value
             cloud.region = "cn"
             cloud.access_token = "private-token"
-            cloud.list_devices.return_value = [Mock(series="A2", sn="AS200001", alias="Test", online=True),
+            cloud.list_devices.return_value = [Mock(series="A2", sn="AS200001", alias="Test", online=False),
                                                Mock(series="G1", sn="G1000001")]
             for serial in ("G1000001", "AS200001"):
                 with connect(url, origin=self.origin, proxy=None) as ws:
                     ws.send(login)
-                    self.assertEqual(json.loads(ws.recv(2)), {"devices":[dict(sn="AS200001", name="Test", online=True)]})
+                    self.assertEqual(json.loads(ws.recv(2)), {"devices":[dict(sn="AS200001", name="Test", online=False)]})
                     ws.send(json.dumps({"serial":serial}))
                     result = json.loads(ws.recv(2))
                     if serial == "G1000001":

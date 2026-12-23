@@ -78,9 +78,6 @@ async def negotiate(ws, data, check_owner, *, expected_serial=None):
         check_owner()
         if not choices:
             raise InputError("该账号没有绑定 AS2，请检查服务区域和设备绑定")
-        choices = [d for d in choices if d["online"] is not False]
-        if not choices:
-            raise InputError("绑定的 AS2 均离线，请检查设备网络")
         await ws.send_json({"devices": choices})
         stage = "选择设备"
         selection = await asyncio.wait_for(ws.receive_json(), 120)
