@@ -210,7 +210,7 @@ class Stack:
               dict(env, AS2_SCAN_SUPERVISED='1' if supervised else '0'))
         if factory and (RELEASE/'libas2_scan.so').is_file():
             if supervised:
-                from nav_scan import commands
+                from nav_scan_transport import commands
                 self.scan_config = tempfile.NamedTemporaryFile(mode='w', suffix='.yaml')
                 for name, args, environment in commands(RELEASE, self.scan_config):
                     start(name, args, environment, cwd=RELEASE)
@@ -393,9 +393,10 @@ class Stack:
                 components['nav_perception']['error'] = perception['error']
             ready = ready and drive_ready and sensing
             if self.scan_config:
-                nodes = set(self.nav.node.get_node_names_and_namespaces())
-                for name in ('scan_planner_node', 'closed_loop_controller'):
-                    found = (name, '/as2_scan') in nodes
+                # Foxy and Lyrical exchange DDS data even when node names
+                # are missing from the peer graph. Mirror ScanController's endpoints.
+                for name, topic in [('scan_planner_node', 'fused'), ('closed_loop_controller', 'tracking')]:
+                    found = self.nav.node.count_publishers('/as2_scan/' + topic) == 1
                     if name == 'scan_planner_node':
                         # As in ScanController, observe the consumer's fused lidar stamp,
                         # not just DDS discovery or the upstream cloud publication.

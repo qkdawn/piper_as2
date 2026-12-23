@@ -443,7 +443,7 @@ def serve():
         scan_ready = node.create_guard_condition(on_scan_ready)
     _listener = (ScanListener if native else TransformListener)(buffer, node)
     if native and (directory/'libas2_scan.so').is_file():
-        from nav_scan import Scan
+        from nav_scan_transport import Scan
         planner = Scan(node, buffer)
         node.create_timer(.02, planner.pump)
     _timer = node.create_timer(.02, update)

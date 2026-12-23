@@ -380,7 +380,7 @@ class StackTests(unittest.TestCase):
                 return child
             nav = Mock()
             nodes = ('scan_planner_node', 'closed_loop_controller')
-            nav.node.get_node_names_and_namespaces.return_value = [(name, '/as2_scan') for name in nodes]
+            nav.node.count_publishers.return_value = 1
             nav.return_value.transform_tolerance = .55
             nav.node.get_clock.return_value.now.return_value.nanoseconds = 10**9
             nav.return_value.snapshot.return_value = dict(phase='ready', error='')

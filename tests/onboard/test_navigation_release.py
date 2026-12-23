@@ -28,8 +28,10 @@ class ReleaseTests(unittest.TestCase):
             inputs.write_text(json.dumps({name:str(old) for name in pinned}))
             release = m.prepare(root, inputs, lifecycle=True)
             for name in pinned:
-                if name.endswith('.py'):
+                if name.endswith('.py') and name != 'nav_scan.py':
                     self.assertNotEqual((release/name).read_bytes(), b'old')
+            self.assertEqual((release/'nav_scan.py').read_bytes(), b'old')
+            self.assertTrue((release/'nav_scan_transport.py').is_file())
             self.assertEqual((release/'planner.yaml').read_bytes(), b'old')
 
     def test_prepare_is_reproducible_detects_tamper_and_keeps_source_exact(self):

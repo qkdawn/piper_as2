@@ -82,6 +82,9 @@ def source_paths(inputs=None, self_filter=None):
     if 'libas2_layer.so' in files:
         for name in TERRAIN:
             files.setdefault(name, ONBOARD/'perception/lidar'/name)
+    if 'libas2_scan.so' in files:
+        files.setdefault('nav_scan.py', ONBOARD/'perception/lidar/nav_scan.py')
+        files.setdefault('nav_scan_transport.py', ONBOARD/'perception/lidar/nav_scan_transport.py')
     check_filter(files)
     return files
 
@@ -97,7 +100,8 @@ def sources(inputs=None, self_filter=None, lifecycle=False):
             if Path(source).name in coupled:
                 files[Path(source).name] = ONBOARD/source
         if 'libas2_scan.so' in files:
-            files['nav_scan.py'] = ONBOARD/'perception/lidar/nav_scan.py'
+            # Keep the binary's matching parameter adapter from the supplied manifest.
+            files['nav_scan_transport.py'] = ONBOARD/'perception/lidar/nav_scan_transport.py'
             required = {'scan_planner_node', 'closed_loop_controller', 'planner.yaml', 'controllers.yaml'}
             if not required.issubset(files):
                 raise ValueError('Missing SCAN artifacts: '+str(sorted(required-files.keys())))
