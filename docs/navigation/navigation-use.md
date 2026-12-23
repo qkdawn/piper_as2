@@ -87,11 +87,11 @@ unshare -Urn bash -ec 'ip link set lo up; bash simulation/experiments/scan/run-r
 
 到站由 Nav2 判定。控制器使用 Nav2 每周期转换到 odom 的最新终点。定位修正使已发终点偏移超过当前平面容差，或 SCAN 报告 `scan_route_<编号>/finished` 但位置仍未达标时，适配器根据 Nav2 的路径进度重新发送剩余路线。普通零速和急停不带完成标记。位置达标、朝向未达标时，适配器复用 Nav2 的原地转向速度计算，角速度及角加速度分别取自 SCAN 和速度平滑器。起点已在站内时可直接转向。自由朝向站点只检查位置。巡检仍等待 Nav2 成功回执后再发下一站。
 
-到站转向由 Nav2 Regulated Pure Pursuit 使用局部代价地图和机身轮廓，按当前角速度预测碰撞。预测范围受 Nav2 时间窗口限制。途中由 SCAN 跟踪器发起的转身不经过这个到站检查。
+途中原地转向和到站转向共用 Nav2 Regulated Pure Pursuit 的碰撞预测。它按指令角速度在局部代价地图上投影机身轮廓，范围受 Nav2 时间窗口限制。预测到碰撞时，FollowPath 适配器向 Nav2 报告 `NoValidControl`。SCAN 仍按自身地图和轨迹检查触发重规划，无法直接获知这次转向被拒的原因。边走边转仍由 SCAN 检查。
 
 参考路径模式保留完整的全局多项式。临时目标过近时，等待新融合帧再重新检查原始终点。执行完临时轨迹后继续规划。占用必须由观测清除，Nav2 的进展检查、任务取消和全局规划失败逻辑仍然有效。
 
-用 `bash simulation/build/build-scan-foxy.sh <上游仓库> <新工作区> nav` 构建带通信适配的固定版本。发布清单需包含 scan_planner_node、closed_loop_controller、planner.yaml、controllers.yaml、scan_planner_msgs 的 C++ 与 introspection C++ 类型支持库，以及 nav_scan.py。在 Lyrical 环境中安装与 Nav2 同版本的 `nav2_regulated_pure_pursuit_controller`，用 `build-scan-controller.sh` 指定输出目录构建 libas2_scan.so。如果机载前缀中没有该库，可将同版本同架构的 RPP 包解压目录作为构建脚本第二个参数，并将输出的 `libnav2_regulated_pure_pursuit_controller.so` 一起加入发布清单。插件从同目录加载依赖，发布时校验加载结果。将 `closed_loop_controller`、`libas2_scan.so` 和 `nav_scan.py` 配套更新。代价地图仍需单独打包 libas2_layer.so。SCAN 使用自身的双圆柱模型避障，跟踪输出只校验路线、数据时效、数值和速度限制，不再按 AS2 关节碰撞体逐腿否决速度。低矮物可能进入腿部扫掠范围。用无底盘桥的隔离域验证 FollowPath 换路、断流和取消。真机重启后核对定位再试走。
+用 `bash simulation/build/build-scan-foxy.sh <上游仓库> <新工作区> nav` 构建带通信适配的固定版本。发布清单需包含 scan_planner_node、closed_loop_controller、planner.yaml、controllers.yaml、scan_planner_msgs 的 C++ 与 introspection C++ 类型支持库，以及 nav_scan.py。在 Lyrical 环境中安装与 Nav2 同版本的 `nav2_regulated_pure_pursuit_controller`，用 `build-scan-controller.sh` 指定输出目录构建 libas2_scan.so。如果机载前缀中没有该库，可将同版本同架构的 RPP 包解压目录作为构建脚本第二个参数，并将输出的 `libnav2_regulated_pure_pursuit_controller.so` 一起加入发布清单。插件从同目录加载依赖，发布时校验加载结果。将 `closed_loop_controller`、`libas2_scan.so` 和 `nav_scan.py` 配套更新。代价地图仍需单独打包 libas2_layer.so。SCAN 使用自身的双圆柱模型避障，适配器校验路线、数据时效和数值，执行速度限制及原地转向碰撞预测，不再按 AS2 关节碰撞体逐腿否决速度。低矮物可能进入腿部扫掠范围。用无底盘桥的隔离域验证 FollowPath 换路、断流和取消。真机重启后核对定位再试走。
 
 仅在已确认静止且复用同一地图时，可向用户运行目录写入一次性 `<发布目录名>-<地图ID>.sensor-seed`，JSON 中 created 为机载单调时钟秒数，sensorPose 为地图坐标下的水平雷达位姿 [x, y, yaw]。启动读取后删除，60 秒内有效，仅供首次 GICP 求解使用。手动全局重定位会丢弃初值。
 

@@ -23,25 +23,38 @@ static double angle(const geometry_msgs::msg::Quaternion &q) {
 }
 // Reuse Nav2's in-place rotation and footprint projection without invoking
 // its path follower. Only SCAN may command translation.
-class GoalRotation final
+class ScanRotation final
     : public nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController {
+  // Caller holds the RPP parameter lock. Pure rotation has no carrot distance.
+  void checkRotation(const Pose &pose, double yaw_rate) {
+    std::unique_lock<nav2_costmap_2d::Costmap2D::mutex_t> map_lock(*costmap_->getMutex());
+    if (collision_checker_->isCollisionImminent(pose, 0., yaw_rate, 0., 0.))
+      throw nav2_core::NoValidControl("SCAN: predicted collision during in-place rotation");
+  }
+
 public:
+  void checkTracking(const Pose &pose, const geometry_msgs::msg::Twist &v) {
+    // RPP cannot project lateral motion. Leave all translation to SCAN.
+    if (v.linear.x != 0. || v.linear.y != 0. || v.angular.z == 0.)
+      return;
+    std::lock_guard<std::mutex> params_lock(param_handler_->getMutex());
+    checkRotation(pose, v.angular.z);
+  }
+
   void rotate(const Pose &pose, const Pose &goal, const geometry_msgs::msg::Twist &speed,
               Cmd &result) {
     std::lock_guard<std::mutex> params_lock(param_handler_->getMutex());
-    std::unique_lock<nav2_costmap_2d::Costmap2D::mutex_t> map_lock(*costmap_->getMutex());
     const double delta = angle(goal.pose.orientation) - angle(pose.pose.orientation);
     if (!std::isfinite(delta))
       throw nav2_core::NoValidControl("SCAN: invalid goal heading");
     auto &v = result.twist;
     rotateToHeading(v.linear.x, v.angular.z, std::atan2(std::sin(delta), std::cos(delta)), speed);
-    if (collision_checker_->isCollisionImminent(pose, v.linear.x, v.angular.z, 0., 0.))
-      throw nav2_core::NoValidControl("SCAN: collision during goal rotation");
+    checkRotation(pose, v.angular.z);
   }
 };
 
 class ScanController final : public nav2_core::Controller {
-  GoalRotation rotation_;
+  ScanRotation rotation_;
   std::shared_ptr<Map> map_;
   nav2::TransformBuffer::SharedPtr tf_;
   rclcpp::Clock::SharedPtr clock_;
@@ -248,6 +261,7 @@ public:
     double scale = std::min(1., limit_.load() / std::max(1e-9, std::hypot(v.linear.x, v.linear.y)));
     v.linear.x *= scale;
     v.linear.y *= scale;
+    rotation_.checkTracking(pose, v);
     result.twist = v;
     return result;
   }
