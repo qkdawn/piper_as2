@@ -621,6 +621,24 @@ class DashboardTest(LoopbackCase):
         self.jog_forward("start", "blocked-cbf", expected=409)
         self.assertEqual(self.control.wireless(None, "blocked-stick", 0, (1, 0, 0, 0))[0], 409)
 
+    def test_scan_expiry_reason_survives_next_sport_frame_and_renewal(self):
+        from concurrent.futures import Future
+        self.enable()
+        loop = self.control._move_loop = Mock()
+        gate = self.control.manual_cbf = Mock()
+        gate.solver.exception.return_value = None
+        future = gate.executor.submit.return_value = Future()
+        self.jog_forward("start", "scan-expired")
+        loop.call_soon_threadsafe.call_args.args[0]()
+        gate.points.return_value = None
+        future.set_result((.01, 0., 0.))
+        fn, solved = loop.call_soon_threadsafe.call_args.args
+        fn(solved)
+        self.frame()
+        result = self.jog_forward("renew", "scan-expired", expected=409)
+        self.assertIn("扫描已失效", result["error"])
+        self.sport.Move.assert_not_called()
+
     def test_delayed_move_loop_only_dispatches_latest_direction_and_drops_released_input(self):
         self.enable()
         loop = self.control._move_loop = Mock()

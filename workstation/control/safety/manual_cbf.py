@@ -3,7 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import secrets
 from threading import Event, Thread
-from time import monotonic
+from time import perf_counter as monotonic
 
 import numpy as np
 
@@ -22,23 +22,32 @@ class ManualCBF:
         self.last_stamp = -1
         self.limited = False
         self.closed = Event()
+        self.next_scan = Event()
         self.unsubscribe = conn.subscribe(USLAM_REPORT, self.receive)
         self.worker = Thread(target=self.poll, daemon=True)
         self.worker.start()
 
     def poll(self):
-        while not self.closed.wait(.1):
+        follow = False
+        while not self.closed.is_set():
+            self.next_scan.clear()
             if not self.conn.is_connected:
                 self.sample = None
+                self.closed.wait(.1)
                 continue
             key = secrets.token_hex(16)
-            self.pending[key] = monotonic()
+            sent = self.pending[key] = monotonic()
             if len(self.pending) > 5:
                 self.pending.pop(next(iter(self.pending.copy()), None), None)
             try:
-                self.conn.publish(USLAM_COMMAND, "as2cbf/scan/" + key)
+                mode = "next" if follow else "scan"
+                self.conn.publish(USLAM_COMMAND, f"as2cbf/{mode}/{key}")
             except Exception:
                 self.sample = None
+            # A new frame wakes the next request. Retry at the original poll
+            # cadence on loss, respecting the service's 40 ms query interval.
+            follow = self.next_scan.wait(.1) or follow
+            self.closed.wait(max(0., sent+.04-monotonic()))
 
     def receive(self, msg):
         text = msg.get("data")
@@ -58,13 +67,19 @@ class ManualCBF:
             if type(stamp) is not int or stamp <= self.last_stamp:
                 return
             age = float(data["age"])
+            waited = float(data.get("waited", 0.))
+            if not 0 <= waited <= monotonic()-sent:
+                raise ValueError
+            if "waited" in data:
+                self.next_scan.set()
             xy = np.asarray(data["xy"], dtype=float) * .0001
             if (not 0 <= age <= 1 or xy.ndim != 2 or xy.shape[1] != 2 or not 0 < len(xy) <= 180
                     or not np.isfinite(xy).all()):
                 raise ValueError
             self.last_stamp = stamp
-            # Charge the entire round trip without assuming synchronized clocks.
-            self.sample = sent-age, xy
+            # Only subtract time spent waiting for the scan on Orin. Charge
+            # both network legs and processing without synchronizing clocks.
+            self.sample = sent+waited-age, xy
         except (ValueError, KeyError, TypeError, OverflowError):
             self.sample = None
 
@@ -92,11 +107,15 @@ class ManualCBF:
             return "CBFKit 正在预热"
         if self.solver.exception():
             return "CBFKit 初始化失败，手动移动已锁定"
-        if self.points() is None:
+        sample = self.sample
+        if sample is None or self.closed.is_set():
             return "扫描不可用，手动移动已锁定"
+        if monotonic()-sample[0] > .3:
+            return "扫描已过期，手动移动已锁定"
         return "正在限制速度" if self.limited else "扫描已连接"
 
     def close(self):
         self.closed.set()
+        self.next_scan.set()
         self.executor.shutdown(wait=False, cancel_futures=True)
         self.unsubscribe()

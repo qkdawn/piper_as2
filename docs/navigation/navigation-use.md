@@ -131,6 +131,6 @@ python scripts/deployment/deploy-navigation.py --prepare --inputs .cache/standin
 
 工作台需 Python 3.12，使用 `uv pip install --python .venvs/webrtc/Scripts/python.exe -r dependencies/python/cbfkit.txt` 安装可选依赖。也可将独立环境的 site-packages 挂接到本地 `.cache/cbfkit-site`。用 `python scripts/deployment/deploy-as2.py install-cbf-preview` 安装只读扫描服务。该服务只订阅扫描和查询请求，只向 uSLAM 日志通道回传结果。它不发布运动指令。
 
-在本机私有 `.env` 设置 `AS2_MANUAL_CBF_IP` 为目标局域网地址。连接对应 IP 后，检查运动遥控区的 CBFKit 状态。导航地图加载后才有机载扫描。首次使用需等待求解器预热。工作台以 10 Hz 查询扫描，按机载接收后的时间加完整往返耗时判断新鲜度。超过 300 ms 不接受新的移动；求解超出一个 50 ms 发送周期或数据失效时撤销本次输入。扫描缺失或安装不完整时不会回退到未经处理的移动。四轴原生摇杆与游戏手柄直接传轴值，启用该配置后不提供这两个入口。
+在本机私有 `.env` 设置 `AS2_MANUAL_CBF_IP` 为目标局域网地址。连接对应 IP 后，检查运动遥控区的 CBFKit 状态。导航地图加载后才有机载扫描。首次使用需等待求解器预热。工作台首次查询缓存，机载服务支持时改为请求下一帧，扫描一到就回传。计算扫描年龄时只扣除机载等待下一帧的时间，保留双向传输和处理耗时。旧服务仍按 10 Hz 查询缓存。超过 300 ms 不接受新的移动；求解超出一个 50 ms 发送周期或数据失效时撤销本次输入。扫描缺失或安装不完整时不会回退到未经处理的移动。四轴原生摇杆与游戏手柄直接传轴值，启用该配置后不提供这两个入口。
 
 只在指定局域网 IP 的工作台方向键速度上生效。热点、云端连接、原厂遥控器和姿态或特技指令不受此过滤器保护。扫描无回波不代表方向安全。尤其要核对后方盲区、机体反射、传感器外参和真实制动距离。

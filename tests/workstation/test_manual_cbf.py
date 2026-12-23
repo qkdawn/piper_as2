@@ -3,7 +3,8 @@ import json
 import sys
 from pathlib import Path
 from threading import Event
-from time import monotonic
+from time import perf_counter as monotonic
+from unittest.mock import patch
 import unittest
 
 root = Path(__file__).resolve().parents[2]
@@ -12,6 +13,23 @@ from control.safety.manual_cbf import ManualCBF, KitSolver, filter_velocity
 
 
 class ManualFilterTests(unittest.TestCase):
+    @patch("control.safety.manual_cbf.monotonic")
+    def test_next_scan_charges_both_network_legs_but_not_wait_for_frame(self, clock):
+        gate = ManualCBF.__new__(ManualCBF)
+        gate.closed, gate.next_scan = Event(), Event()
+        gate.sample, gate.last_stamp = None, -1
+        gate.pending = {"ok": 1., "bad": 1.2}
+        clock.return_value = 1.2
+        def receive(key, stamp, waited):
+            data = dict(id=key, stamp=stamp, age=.12, waited=waited, xy=[[2000, 0]])
+            gate.receive({"data": "AS2CBF " + json.dumps(data)})
+        receive("ok", 1, .1)
+        self.assertIsNotNone(gate.points())
+        clock.return_value = 1.29
+        self.assertIsNone(gate.points())
+        receive("bad", 2, .2)
+        self.assertIsNone(gate.sample)
+
     def test_only_fresh_correlated_measurements(self):
         gate = ManualCBF.__new__(ManualCBF)
         gate.closed = Event()

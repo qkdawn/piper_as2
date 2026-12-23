@@ -80,6 +80,7 @@ class LiveControl(Control):
         self._next_wireless = 0.
         self._move_loop = conn.loop if isinstance(conn.loop, asyncio.AbstractEventLoop) else None
         self.manual_cbf = None
+        self._cbf_failure = None
         self._pending_move = None
         self._last_move = None
         self._velocity = (0., 0., 0.)
@@ -447,6 +448,10 @@ class LiveControl(Control):
 
     def jog(self, direction, phase, token, profile="fine", *, speeds=None):
         # A token-specific stop must still work while feedback is paused.
+        if phase == "renew":
+            with self._motion:
+                if self._cbf_failure and self._cbf_failure[0] == token:
+                    return 409, {"error": self._cbf_failure[1]}
         if phase in ("start", "tap") and self.manual_cbf is not None:
             if (not self.manual_cbf.solver.done() or self.manual_cbf.solver.exception()
                     or self.manual_cbf.points() is None):
@@ -627,10 +632,17 @@ class LiveControl(Control):
                 else:
                     # Recheck ownership, expiry and revision after solving. A stop
                     # retires this jog even when the solver is still running.
-                    if (now - queued > self.move_interval or future.cancelled()
-                            or future.exception() or self.manual_cbf.points() is None):
+                    reason = None
+                    if self.manual_cbf.points() is None:
+                        reason = "CBFKit 扫描已失效"
+                    elif future.cancelled() or future.exception():
+                        reason = "CBFKit 求解未完成"
+                    elif now - queued > self.move_interval:
+                        reason = "CBFKit 求解或调度超时"
+                    if reason:
                         self._retire_current_locked(now)
-                        self.issue = "CBFKit 扫描或求解不可用，已取消本次按键"
+                        self.issue = f"{reason}，已取消本次按键"
+                        self._cbf_failure = jog.token, self.issue
                         return
                     args = future.result()
                 try:
