@@ -49,9 +49,10 @@ function raster(g,style){
   for(let i=0;i<data.length;i++){
     const v=data.charCodeAt(i)
     let color
-    if(style==='map'&&!dark)color=v===255?[221,230,237,255]:v>50?[38,67,104,255]:[255,255,255,255]
-    else if(style==='map')color=v===255?[19,35,55,255]:v>50?[185,208,229,255]:[33,57,79,255]
-    else if(v>0&&v<255)color=style==='local'?[226,121,212,30+v*1.35]:v===100?[190,211,231,220]:
+    if(v===255)continue
+    if(style==='map'&&!dark)color=v>50?[38,67,104,255]:[255,255,255,255]
+    else if(style==='map')color=v>50?[185,208,229,255]:[33,57,79,255]
+    else if(v>0)color=style==='local'?[226,121,212,30+v*1.35]:v===100?[190,211,231,220]:
       v>97?[244,124,86,84]:[255,183,99,v*.95]
     if(color)pixels.data.set(color,4*i)
   }
@@ -68,7 +69,7 @@ export function onboardGrid(grid){
   const [cx,cy]=toMap(width/2,height/2)
   const c=Math.abs(Math.cos(yaw)),s=Math.abs(Math.sin(yaw))
   const w=width*c+height*s,h=height*c+width*s
-  const tile=mapTile(grid,darkView.value)
+  const tile=mapTile(grid,darkView.value,true)
   const area=knownArea(width,height,res,origin,yaw,i=>grid.pixels[i]===254)
   return {source:grid,area,w,h,res,x:cx-w*res/2,y:cy-h*res/2,origin,yaw,tile,
     contains(point){
