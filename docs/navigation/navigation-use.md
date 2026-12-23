@@ -105,7 +105,7 @@ unshare -Urn bash -ec 'ip link set lo up; bash simulation/experiments/scan/run-r
 
 机载构建使用 SCAN 上游归档和与插件配套的通信适配脚本。复现从 `nav-56260ca1381a6fe2` 迁移的算法时，从本仓库用 `git show dae26cf:simulation/build/scan_transport.py` 提取适配脚本，保留该版插件、nav_scan.py、planner.yaml 和 controllers.yaml。上游源码用 `git -C <SCAN仓库> archive -o scan.tar d0b921c9b05a6d291d144d60882b2e0e88d2c0e0 src/planner LICENSE NOTICE` 导出。
 
-在 Orin 上加载 `source ~/as2_platform/navigation-current/lyrical-env.sh`，执行 `nice -n 15 bash simulation/build/build-scan-lyrical.sh <scan.tar> <配套的scan_transport.py> <新工作区>`。此构建只支持雷达，依赖系统 PCL 1.10 和机载 Lyrical 前缀。把 `artifacts/` 下两个节点与三份消息库全部加入发布清单，用 `--lifecycle` 更新启动和检查脚本。切换版本前自动检查动态库和未解析符号。
+在 Orin 上加载 `source ~/as2_platform/navigation-current/lyrical-env.sh`，执行 `nice -n 15 bash simulation/build/build-scan-lyrical.sh <scan.tar> <配套的scan_transport.py> <新工作区> <cv_bridge.conda>`。使用 [RoboStack Lyrical ARM64 的 cv_bridge 4.1.0](https://conda.anaconda.org/robostack-lyrical/linux-aarch64/ros2-cv-bridge-4.1.0-np2py314h11489a0_30.conda)。脚本校验包摘要，提取 C++ 头文件和动态库，依赖系统 PCL 1.10 和机载 Lyrical 前缀。保留 SCAN 深度图分支，实机配置继续使用雷达。把 `artifacts/` 下两个节点、三份消息库和 `libcv_bridge.so` 全部加入发布清单，用 `--lifecycle` 更新启动和检查脚本。切换版本前自动检查动态库和未解析符号。
 
 在 Lyrical 环境中安装与 Nav2 同版本的 `nav2_regulated_pure_pursuit_controller`，用 `build-scan-controller.sh` 指定输出目录构建 libas2_scan.so。如果机载前缀中没有该库，可将同版本同架构的 RPP 包解压目录作为构建脚本第二个参数，并将输出的 `libnav2_regulated_pure_pursuit_controller.so` 一起加入发布清单。插件从同目录加载依赖，发布时校验加载结果。将 `closed_loop_controller`、`libas2_scan.so` 和 `nav_scan.py` 配套更新。代价地图仍需单独打包 libas2_layer.so。SCAN 使用自身的双圆柱模型避障，适配器校验路线、数据时效和数值，执行速度限制及原地转向碰撞预测，不再按 AS2 关节碰撞体逐腿否决速度。低矮物可能进入腿部扫掠范围。用无底盘桥的隔离域验证 FollowPath 换路、断流和取消。真机重启后核对定位再试走。
 
