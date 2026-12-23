@@ -11,7 +11,6 @@ import {Plus, Search, RefreshCw, Trash2, ScanFace, Webcam, Video, X, LockKeyhole
 import Button from '../shared/ui/Button.vue'
 import Input from '../shared/ui/Input.vue'
 import Switch from '../shared/ui/Switch.vue'
-import '../shared/ui/ui.css'
 
 const editing = ref(false)
 const query = ref('')

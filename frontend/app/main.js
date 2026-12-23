@@ -1,3 +1,4 @@
+import '../shared/ui/ui.css'
 import '../shared/styles/foundation.css'
 import {createApp} from 'vue'
 import {workspaceRoute} from './workspaceRoutes.js'

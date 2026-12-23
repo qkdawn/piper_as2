@@ -12,7 +12,9 @@ import DeviceLink from '../communication/DeviceLink.vue'
 import TaskStatus from '../data/capture/TaskStatus.vue'
 import Preferences from '../shared/components/Preferences.vue'
 import DialogHeading from '../shared/components/DialogHeading.vue'
-import {pageTitles, SvgIcon} from './workspace.js'
+import Button from '../shared/ui/Button.vue'
+import {PanelLeft, ArrowLeft} from '@lucide/vue'
+import {pageTitles} from './workspace.js'
 import Rail from '../shared/components/Rail.vue'
 import {applyStyles} from './workspaceStyles.js'
 
@@ -160,10 +162,10 @@ useEventListener(document, 'click', event => {
   <Rail :active="active" :standalone="standalone"/>
   <div class="workspace" :data-env="bench.env" :style="{'--bench-top':(barHeight||58)+'px'}">
     <header v-if="page!=='driving'" ref="top" class="platform-head">
-      <button v-if="page!=='driving'" id="ws-toggle" class="ws-tool" :title="foldTitle" :aria-label="foldTitle"
-              :aria-expanded="!layout.folded" @click="layout.folded=!layout.folded"><SvgIcon name="fold" :size="18"/></button>
+      <Button variant="ghost" size="icon-sm" id="ws-toggle" class="ws-tool" :title="foldTitle" :aria-label="foldTitle"
+              :aria-expanded="!layout.folded" @click="layout.folded=!layout.folded"><PanelLeft/></Button>
       <div v-if="layout.detailTitle" class="ws-trail">
-        <button id="showLibrary" class="ws-tool" aria-label="返回数据管理" @click="router.push({query:route.query,hash:'#library'})"><SvgIcon name="back"/></button>
+        <Button variant="ghost" size="icon-sm" id="showLibrary" class="ws-tool" aria-label="返回数据管理" @click="router.push({query:route.query,hash:'#library'})"><ArrowLeft/></Button>
         <span class="ws-parent">{{ title }}</span><span class="ws-slash">/</span>
         <h1 :title="layout.detailTitle">{{ layout.detailTitle }}</h1>
       </div>
@@ -177,7 +179,7 @@ useEventListener(document, 'click', event => {
       <div v-if="simulator" id="simActions"></div>
       <div v-if="page==='physics'" id="physicsActions"></div>
       <div v-if="route.name==='data'||page==='orin'" id="pageActions"></div>
-      <RouterLink v-if="page==='controls-page'" class="ws-action" to="/simulation"><SvgIcon name="back"/>返回仿真操作</RouterLink>
+      <Button v-if="page==='controls-page'" as-child variant="outline" size="sm"><RouterLink to="/simulation"><ArrowLeft/>返回仿真操作</RouterLink></Button>
     </header>
     <main class="main">
       <RouterView v-slot="{Component}">
@@ -193,7 +195,7 @@ useEventListener(document, 'click', event => {
   <div v-if="retryPage" role="alert" class="route-retry">
     页面资源加载失败，请先保存编辑内容。重新加载会断开当前连接。
     <a :href="retryPage" @click.stop>重新加载目标页</a>
-    <button type="button" @click="retryPage=''">关闭</button>
+    <Button variant="ghost" size="sm" type="button" @click="retryPage=''">关闭</Button>
   </div>
   <dialog ref="modal" class="ws-modal" :class="settings?'preferences-modal':'sample-dialog'"
           :aria-label="settings?'系统设置':'点云示例'" @keydown.stop @keyup.stop @cancel="saving&&$event.preventDefault()" @close="close">
@@ -207,7 +209,7 @@ useEventListener(document, 'click', event => {
 <style>
 #pageActions, #simActions, #navigationSource, #physicsActions { display:contents }
 html:has(.preferences-modal[open]) { overflow:hidden }
-.platform .preferences-modal { width:520px; padding:0 24px 20px; border-radius:18px }
+.platform .preferences-modal { width:540px; padding:0 24px 22px; border-radius:18px }
 .route-retry { position:fixed;bottom:16px;left:50%;transform:translateX(-50%);z-index:1000;
   background:#10243e;color:white;padding:12px 16px;border-radius:8px;font-size:14px;width:max-content;max-width:90vw }
 .route-retry a { color:#92d8ff;margin:0 12px }
