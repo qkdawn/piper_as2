@@ -43,6 +43,24 @@ class Connection:
 
 
 class Roundtrip(unittest.TestCase):
+    def test_recovery_commands_and_retired_bridge_reports(self):
+        conn = Connection()
+        client = NavigationSession(conn)
+        sent = []
+        conn.publish = lambda topic, text: sent.append(json.loads(text.removeprefix('as2nav/')))
+        def report(epoch):
+            conn.callback({'data':'AS2NAV '+json.dumps(dict(epoch=epoch,phase='interrupted',
+                desiredMap={'id':'a'},runtime=dict(phase='recovering',error='SCAN exited')))})
+        report('old')
+        self.assertIn('SCAN', client.snapshot()['note'])
+        client.action(dict(op='retry_navigation', mapId='a'))
+        report('new')
+        client.action(dict(op='unload_map', mapId='a'))
+        report('old')
+        self.assertEqual(client.snapshot()['epoch'],'new')
+        self.assertEqual(client.snapshot()['pending'],sent[-1]['id'])
+        self.assertEqual([c['op'] for c in sent],['retry_navigation','unload_map'])
+
     def test_stale_report_preserves_stop_context_until_fresh_report(self):
         conn = Connection()
         client = NavigationSession(conn)
@@ -270,6 +288,24 @@ class Peer:
         self.receive({'data':'AS2NAV '+json.dumps(state)})
 
 class MapUpload(unittest.TestCase):
+    def test_new_epoch_cancels_old_transfer_even_when_ack_matches(self):
+        class Restart(Peer):
+            def publish(self, topic, data):
+                command=json.loads(data.removeprefix('as2nav/'))
+                self.commands.append(command)
+                self.receive({'data':'AS2NAV '+json.dumps(dict(epoch='new',ack=command['id']))})
+        peer=Restart()
+        client=NavigationSession(peer)
+        peer.receive({'data':'AS2NAV '+json.dumps(dict(epoch=peer.epoch))})
+        with patch('navigation.mission.navigation_live.map_bundle',return_value=b'map'):
+            client.load_map('b'*32)
+            client.transfer.join(2)
+        self.assertFalse(client.transfer.is_alive())
+        self.assertEqual([c['op'] for c in peer.commands],['map_begin'])
+        self.assertEqual(client.snapshot()['epoch'],'new')
+        self.assertFalse(client.upload_error)
+        client.close()
+
     def test_chunk_bytes_ack_and_no_motion(self):
         peer=Peer();nav=NavigationSession(peer)
         peer.receive({'data':'AS2NAV '+json.dumps(dict(epoch=peer.epoch))})

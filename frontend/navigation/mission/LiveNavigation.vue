@@ -10,7 +10,7 @@ import NavigationPanel from '../patrol/NavigationPanel.vue'
 import NavigationActions from './NavigationActions.vue'
 import NavigationExecution from './NavigationExecution.js'
 import OnboardInspection from './OnboardInspection.vue'
-import RobotLocalization from './RobotLocalization.js'
+import RobotLocalization,{mapObservation} from './RobotLocalization.js'
 import MotionDiagnostics from './MotionDiagnostics.vue'
 import NavigationMapPicker from '../map/NavigationMapPicker.vue'
 import PatrolMap from '../map/PatrolMap.vue'
@@ -52,22 +52,44 @@ function addPoint(x,y,yaw=null){
  else points.value.splice(0,1,{x,y,yaw})
  selected.value=points.value.length-1
 }
-const active=computed(()=>['running','starting','canceling','returning'].includes(state.value.phase))
-const loading=computed(()=>['uploading','loading','localizing'].includes(state.value.phase))
-const resumable=computed(()=>['paused','failed'].includes(state.value.phase))
-const taskPresent=computed(()=>(active.value||resumable.value)&&Array.isArray(state.value.waypoints)&&state.value.waypoints.length>0)
-const locked=computed(()=>active.value||taskPresent.value)
-const current=computed(()=>{
+const task=computed(()=>{
  const s=state.value
- if(s.mapId!==mapId.value||(s.mapFrame??s.frame??'map')!=='map')return null
- if(s.mapVersion&&s.mapVersion!==binding.value?.version)return null
- return s
+ return s.task?{...s,...s.task,waypoints:s.task.waypoints??s.waypoints}:s
 })
-const ready=computed(()=>!busy.value&&!active.value&&!loading.value&&current.value?.available)
+const active=computed(()=>['running','starting','canceling','returning'].includes(task.value.phase))
+const loading=computed(()=>['uploading','loading','localizing','recovering'].includes(state.value.phase))
+const taskPresent=computed(()=>(active.value||['paused','failed','interrupted'].includes(task.value.phase))&&task.value.waypoints?.length>0)
+const locked=computed(()=>active.value||taskPresent.value)
+const current=computed(()=>mapObservation(state.value,mapId.value,binding.value?.version))
+const onboardMap=computed(()=>state.value.desiredMap?.id||state.value.mapId)
+const fresh=computed(()=>state.value.connected&&!state.value.stale&&!(state.value.age>=2)&&state.value.phase!=='offline')
+const drive=computed(()=>{
+ const {drive,age}=state.value
+ return fresh.value&&drive&&drive.age+(age??0)<=2?drive:null
+})
+const retry=computed(()=>fresh.value&&state.value.desiredMap?.id&&
+  state.value.runtime?.phase==='error'&&mapId.value===onboardMap.value&&!active.value)
+const pending=computed(()=>state.value.pending&&state.value.pending!==state.value.ack)
+const ready=computed(()=>!busy.value&&!pending.value&&!active.value&&!loading.value&&current.value?.available)
+const serviceLabels={ready:'导航可用',recovering:'正在恢复导航',localizing:'导航准备中',error:'导航异常',loading:'正在加载',stopping:'正在卸载',idle:'导航未启用'}
+const componentLabels={ready:'就绪',running:'运行中',waiting:'等待依赖',error:'异常',recovering:'恢复中',stopping:'停止中',starting:'启动中'}
 const labels={uploading:'正在传输地图',loading:'正在加载地图',localizing:'正在自动定位',idle:'待巡检',failed:'未完成',stopped:'已停止',offline:'机载导航未连接',ready:'待命',running:'巡检中',starting:'正在启动',paused:'已暂停',arrived:'已完成',blocked:'未完成',error:'运行异常',canceled:'已停止',returning:'返航中',canceling:'正在停车'}
 const path=computed(()=>current.value?.path||[])
 const pose=computed(()=>current.value?.pose)
-let timer,disposed=false,polling=false,sequence=0
+const phaseLabel=computed(()=>{
+ if(!fresh.value)return state.value.connected?'等待机载状态':'未连接'
+ const phase=locked.value?task.value.phase:state.value.phase
+ return phase==='interrupted'?'任务中断':labels[phase]||serviceLabels[phase]||phase
+})
+function update(next){
+ // Preserve only read-only progress when the bridge is unreachable.
+ if((!next.connected||next.phase==='offline')&&locked.value){
+  const {phase,mapId,waypoints,completed,total,loops,returnHome,auto_yaw}=task.value
+  next.task={phase,mapId,waypoints,completed,total,loops,returnHome,auto_yaw}
+ }
+ state.value=next
+}
+let timer,disposed=false,polling=false,sequence=0,command=0
 async function refresh(follow=false){
  if(disposed||polling)return
  polling=true
@@ -79,13 +101,13 @@ async function refresh(follow=false){
   const prev=state.value
   // A pulled cloud can arrive between two reports. Reuse the unchanged grid and pose.
   if(next.cloudPull&&next.viewId&&next.viewId===prev.viewId&&next.epoch===prev.epoch&&
-     next.mapId===prev.mapId&&next.pose&&prev.pose&&next.localView&&prev.localView){
+     next.runtimeId===prev.runtimeId&&next.mapId===prev.mapId&&next.pose&&prev.pose&&next.localView&&prev.localView){
    next.pose=prev.pose
    next.path=prev.path
    for(const name of ['grid','cylinders','trajectory'])next.localView[name]=prev.localView[name]
   }
-  state.value=next
- }catch(e){if(ticket===sequence)state.value={available:false,phase:'offline',note:e.message}}finally{polling=false}
+  update(next)
+ }catch(e){if(ticket===sequence)update({available:false,phase:'offline',note:e.message})}finally{polling=false}
 }
 const listing=ref(true)
 const choosing=computed(()=>!mapId.value&&!locked.value&&!loading.value&&!busy.value)
@@ -102,7 +124,7 @@ async function mapList(initialState){
    error.value='所选地图不可用，请重新选择。'
    return
   }
-  mapId.value=id||(state.value.connected&&maps.value.find(m=>m.id===state.value.mapId)?.id)||''
+  mapId.value=id||(state.value.connected&&maps.value.find(m=>m.id===onboardMap.value)?.id)||''
  }catch(e){error.value=e.message}finally{listing.value=false}
 }
 watch(mapId,async (id,_,onCleanup)=>{
@@ -116,23 +138,27 @@ watch(mapId,async (id,_,onCleanup)=>{
   grid.value=item
  }catch(e){if(!stale)error.value=e.message}
 })
-watch(()=>[state.value.epoch,state.value.mapId,taskPresent.value],()=>{if(taskPresent.value&&state.value.mapId)mapId.value=state.value.mapId})
+watch([()=>state.value.epoch,onboardMap,()=>task.value.mapId,taskPresent],()=>{
+ if(taskPresent.value&&task.value.mapId)mapId.value=task.value.mapId
+ else if(!mapId.value&&onboardMap.value&&maps.value.some(m=>m.id===onboardMap.value))mapId.value=onboardMap.value
+})
 
 async function send(op){
- if(disposed||busy.value)return
+ if(disposed||busy.value&&op!=='stop')return
  if(op==='load_map'&&(locked.value||!mapId.value||mapId.value==='walk'))return
+ const ticket=++command
  busy.value=true;error.value=''
  try{
   let body={op}
-  if(op==='return'||op==='load_map'||op==='relocalize')body.mapId=mapId.value
+  if(['return','load_map','relocalize','retry_navigation','unload_map'].includes(op))body.mapId=mapId.value
   if(op==='start')body=startPatrol(mapId.value,waypoints.value,patrol.value?loops.value:1,{returnHome:returnHome.value,pose:pose.value})
   const reply=await sensorRequest('/api/navigation/control',{...body,tab:rtc.tab})
-  if(disposed)return
-  if(op!=='load_map'&&reply.error)throw Error(reply.error)
+  if(disposed||ticket!==command)return
+  if(op!=='load_map'&&reply.error&&(!reply.pending||reply.pending===reply.ack))throw Error(reply.error)
   sequence++
-  state.value=reply
+  update(reply)
   await refresh()
- }catch(e){error.value=e.message}finally{busy.value=false}
+ }catch(e){if(ticket===command)error.value=e.message}finally{if(ticket===command)busy.value=false}
 }
 async function poll(){
  if(disposed)return
@@ -159,13 +185,13 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearTimeout(timer)})
   <button v-if="mapId&&!locked" :disabled="busy||loading" @click="mapId=''">地图列表</button>
   <label><select v-model="mapId" :disabled="locked||busy" aria-label="巡检地图"><option disabled value="">选择地图</option><option v-for="m in maps" :key="m.id" :value="m.id">{{m.name||m.id}}</option></select></label>
   <span v-if="grid&&(!state.connected||!current)" class="preview-tag">本地预览</span>
-  <button v-if="state.connected&&current" :disabled="busy||locked||loading||!grid||!mapId||mapId==='walk'||!state.connected" @click="send('load_map')">加载地图并定位</button>
-  <button v-if="state.connected" :disabled="busy||locked||loading||!current||!state.connected||state.cancelling"
+  <button v-if="state.connected&&current&&!retry" :disabled="busy||locked||loading||!grid||!mapId||mapId==='walk'" @click="send('load_map')">加载地图并定位</button>
+  <button v-if="state.connected" :disabled="busy||locked||loading||!current||!fresh||!state.mapId||state.cancelling"
     title="保留当前地图和里程计，重新搜索全图并清除旧返航点" @click="send('relocalize')">全局重定位</button>
    </div>
    <PatrolMap ref="patrolMap" v-if="grid" :grid="grid" :state="current" :pose="pose" :path="path" :locked="locked||busy"
      :cloud-map="maps.find(m=>m.id===mapId&&(m.hasCloud||m.staticPoints))"
-     :route="waypoints" :task="taskPresent?current:null" @pick="addPoint"  :selected="selected"
+     :route="waypoints" :task="taskPresent&&task.mapId===mapId?task:null" @pick="addPoint"  :selected="selected"
      @select="selected=$event" @edit="editStation"/>
    <div v-else class="empty">
     <span v-if="error" role="alert">{{error}}</span>
@@ -175,6 +201,9 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearTimeout(timer)})
    </div>
   <div v-if="mapId" class="telemetry" aria-label="机载状态">
     <RobotLocalization :state="state" :map-id="mapId"/>
+    <span v-if="fresh&&mapId===onboardMap&&state.runtime">{{serviceLabels[state.runtime.phase]||state.runtime.phase}}</span>
+    <span v-if="state.task||state.drive">{{!drive?'导航授权未知':!drive.enabled?'导航未授权':drive.matched?'导航已授权':'导航授权不匹配'}}</span>
+    <span v-if="drive?.stopResponse!=null">{{drive.stopResponse===0?'设备已接受停止请求':'停止请求返回 '+drive.stopResponse}}</span>
     <span v-if="pose" class="position">{{pose.slice(0,2).map(x=>x.toFixed(2)).join(', ')+' m · '+Math.round(pose[2]*180/Math.PI)+'°'}}</span>
     <span v-if="path.length" class="path">路径 {{path.length}} 点</span>
   </div>
@@ -185,8 +214,14 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearTimeout(timer)})
                    v-model:loops="loops" :locked="busy||locked" :executing="locked"
                    @orient="patrolMap?.orient()" @mode="patrol=$event;selected=points.length-1" @apply="applyPlaces" @change="points=$event"
                    @edit="(i,key,value)=>points[i][key]=value">
-   <template #more><button @click="inspection.showModal()">机载诊断</button></template>
-   <template #status><span v-if="state.connected||locked" class="phase" :class="{connected:state.connected&&!state.stale}">{{state.stale?'状态过期':labels[state.phase]||state.phase}}</span></template>
+   <template #more>
+    <button @click="inspection.showModal()">机载诊断</button>
+    <button v-if="fresh&&state.desiredMap?.id===mapId" :disabled="busy||pending||state.cancelling||state.phase==='uploading'" @click="send('unload_map')">卸载机载地图</button>
+   </template>
+   <template #status>
+    <span v-if="state.connected||locked" class="phase" :class="{connected:fresh,problem:fresh&&['error','recovering'].includes(state.runtime?.phase)}">{{phaseLabel}}</span>
+    <button v-if="locked||!mapId" @click="inspection.showModal()">机载诊断</button>
+   </template>
    <template #empty>尚未选择地图</template>
    <template #editor>
     <p v-if="mapId==='walk'" class="note">请选择导航地图</p>
@@ -194,26 +229,45 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearTimeout(timer)})
    </template>
    <template #details>
     <label v-if="!locked&&mapId" class="return">结束后返回起点<input v-model="returnHome" type="checkbox" role="switch" :disabled="busy"></label>
-    <NavigationExecution v-if="current" :state="current"/>
+    <NavigationExecution v-if="taskPresent||current" :state="task"/>
     <MotionDiagnostics v-if="locked" :state="state"/>
     <dialog ref="inspection" class="inspectDialog" @click.self="inspection.close()">
       <div>
         <button class="closeInspection" aria-label="关闭诊断" @click="inspection.close()">×</button>
-        <OnboardInspection :active-id="state.mapId" :maps="maps" :locked="locked||busy||loading" @select="mapId=$event;inspection.close()"/>
+        <section v-if="fresh&&state.runtime?.components" aria-label="导航组件" class="components">
+         <strong>{{serviceLabels[state.runtime.phase]||state.runtime.phase}}</strong>
+         <p v-if="state.recoveryEnabled===false">未启用自动恢复</p>
+         <p v-if="state.runtime.firstFault&&state.runtime.firstFault.id!==state.runtime.lastFault?.id">初始故障 · {{state.runtime.firstFault.error}}</p>
+         <p v-if="state.runtime.lastFault">最近故障 · {{state.runtime.lastFault.error}} {{state.runtime.lastFault.signal}}</p>
+         <small v-if="state.runtimeId">运行实例 {{state.runtimeId.slice(0,8)}}</small>
+         <dl v-for="(item,name) in state.runtime.components" :key="name">
+          <dt>{{name}}</dt><dd>{{componentLabels[item.phase]||item.phase}}</dd>
+          <dd v-if="item.error">{{item.error}}</dd>
+         </dl>
+        </section>
+        <OnboardInspection :active-id="onboardMap" :maps="maps" :locked="locked||busy||loading" @select="mapId=$event;inspection.close()"/>
         <MotionDiagnostics v-if="!locked&&(state.connected||state.motion||state.lastMotion)" :state="state"/>
       </div>
     </dialog>
    </template>
    <template #actions>
     <p v-if="state.note&&(state.connected||state.note!=='请先连接 AS2')" class="note" role="status">{{state.note}}</p>
-  <p v-if="state.pending && state.pending!==state.ack" role="status" class="note">等待机载确认</p>
+  <p v-if="pending" role="status" class="note">等待机载确认</p>
+  <p v-if="state.checkpointError" role="alert">进度保存失败 · {{state.checkpointError}}</p>
+  <p v-if="state.uploadError" role="alert">地图传输失败 · {{state.uploadError}}</p>
+  <p v-if="task.cancelResult==='rejected'" role="alert">Nav2 未确认取消原目标</p>
+  <p v-if="task.review&&taskPresent" class="note">请核对当前站点是否已到达，继续将重新执行该站。</p>
+  <p v-if="task.phase==='interrupted'&&ready" class="note">导航已恢复，等待手动继续。</p>
+  <p v-else-if="taskPresent&&task.error&&task.error!==state.note" class="note">{{task.error}}</p>
+  <p v-if="drive?.error" role="alert">{{drive.error}}</p>
   <p v-if="error" role="alert">{{error}}</p>
-    <NavigationActions v-if="!locked&&!state.connected" label="连接 AS2" :disabled="busy" @submit="connect"/>
-    <NavigationActions v-else-if="!locked&&!current" :label="loading?labels[state.phase]:'加载地图并定位'"
-      :disabled="busy||loading||!grid||!mapId||mapId==='walk'" stop-label="停止" :stop-disabled="busy" @submit="send('load_map')" @stop="send('stop')"/>
+    <NavigationActions v-if="!state.connected" label="连接 AS2" :disabled="busy" @submit="connect"/>
+    <NavigationActions v-else-if="retry" label="重试恢复" :disabled="busy||pending" stop-label="停止" @submit="send('retry_navigation')" @stop="send('stop')"/>
+    <NavigationActions v-else-if="!locked&&!current" :label="loading?phaseLabel:'加载地图并定位'"
+      :disabled="busy||loading||!grid||!mapId||mapId==='walk'" stop-label="停止" @submit="send('load_map')" @stop="send('stop')"/>
     <NavigationActions v-else :label="active?'暂停':taskPresent?'继续':patrol?'开始巡检':'开始导航'" :pausing="active"
-      :disabled="active?busy:taskPresent?busy||state.cancelling||!state.available:!ready||!points.length"
-      stop-label="停止" :stop-disabled="busy||!state.connected"
+      :disabled="active?busy:taskPresent?!ready||state.cancelling:!ready||!points.length"
+      stop-label="停止"
       @submit="send(active?'pause':taskPresent?'resume':'start')" @stop="send('stop')">
       <button :disabled="!ready||state.cancelling||state.home===null" @click="send('return')">返航</button>
     </NavigationActions>
@@ -235,6 +289,10 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearTimeout(timer)})
 }
 .inspectDialog{padding:0;border:0;border-radius:12px;background:var(--panel,#fff);color:inherit;width:min(460px,90vw)}
 .inspectDialog>div{padding:22px}
+.components{clear:both;font-size:13px;overflow-wrap:anywhere}
+.components dl{display:grid;grid-template-columns:1fr auto;margin:0;padding:5px 0;border-bottom:1px solid var(--edge)}
+.components dd{margin:0;color:var(--muted)}
+.components dd+dd{grid-column:1/-1;color:var(--danger)}
 .closeInspection{float:right;border:0;background:none;font-size:18px;color:var(--muted)}
 .return{justify-content:space-between;cursor:pointer}
 @container (max-width:500px){
@@ -256,6 +314,7 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearTimeout(timer)})
 .phase:before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:#96a5b8;margin-right:6px}
 .path{color:#2869b9}
 .phase.connected:before{background:#15956d}
+.phase.problem:before{background:#dc8526}
 @media(max-width:820px){
  .live-navigation{height:auto;grid-template-rows:55dvh auto}
 }

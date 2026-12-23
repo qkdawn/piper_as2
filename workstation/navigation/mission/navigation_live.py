@@ -11,7 +11,8 @@ from threading import RLock, Condition, Event, Thread
 from time import monotonic
 
 MOTION_COMMANDS = ("start", "resume", "return")
-USER_COMMANDS = (*MOTION_COMMANDS, "pause", "stop", "configure_frames", "relocalize")
+USER_COMMANDS = (*MOTION_COMMANDS, "pause", "stop", "configure_frames", "relocalize",
+                 "retry_navigation", "unload_map")
 MAP_CHUNK_BYTES = 8192
 # One history pull can span multiple reports. Expiry only releases the browser request.
 HISTORY_TRANSFER_SECONDS = 10
@@ -29,7 +30,11 @@ def navigation_note(data):
         return "正在向机载电脑传输地图"
     if phase == "loading":
         return "机载导航正在加载地图"
-    if not data.get("mapId"):
+    if runtime.get("phase") == "recovering":
+        return runtime.get("error") or "正在恢复机载导航服务"
+    if runtime.get("phase") == "error" and runtime.get("error"):
+        return runtime["error"]
+    if not (data.get("mapId") or data.get("desiredMap")):
         return "机载导航尚未加载地图"
     loc = runtime.get("localization") or {}
     if loc.get("error"):
@@ -51,6 +56,7 @@ class NavigationSession:
         self.uploading = None
         self.upload_error = ""
         self.state = {}
+        self.retired_epochs = set()
         self.pending = None
         self.inspections = {}
         self.received = None
@@ -235,12 +241,19 @@ class NavigationSession:
         if not isinstance(data, dict) or not isinstance(data.get("epoch"), str):
             return
         with self.lock:
-            if data["epoch"] != self.state.get("epoch") or data.get("ack") == self.pending:
+            if data["epoch"] in self.retired_epochs:
+                return
+            changed = data["epoch"] != self.state.get("epoch")
+            if changed and self.state.get("epoch"):
+                self.retired_epochs.add(self.state["epoch"])
+                self.upload_error = ""
+            if changed or data.get("ack") == self.pending:
                 self.pending = None
             now = monotonic()
-            scope = ("epoch", "mapId", "frame", "phase", "ack", "cloudPull")
+            scope = ("epoch", "runtimeId", "mapId", "frame", "phase", "ack", "cloudPull")
             view = data.get('localView')
-            if (not isinstance(view, dict) or not view.get('accumulation') or
+            if (changed or data.get("runtimeId") != self.state.get("runtimeId") or
+                    not isinstance(view, dict) or not view.get('accumulation') or
                     view.get('odomSession') != (self.state.get('localView') or {}).get('odomSession')):
                 self.history_request = self.complete_history = None
             if (not isinstance(data.get("localView"), dict) or
@@ -281,10 +294,12 @@ class NavigationSession:
             age = None if self.received is None else monotonic()-self.received
         if self.uploading:
             data.update(available=False, phase="uploading", candidateMapId=self.uploading)
-        if self.upload_error:
+        if self.upload_error and not data.get("desiredMap"):
             data.update(available=False, phase="error", error=self.upload_error)
         data.update(connected=bool(self.conn.is_connected), age=age)
         data["note"] = navigation_note(data)
+        if self.upload_error and data.get("desiredMap"):
+            data["uploadError"] = self.upload_error
         if not self.conn.is_connected:
             data.update(available=False, phase="offline", note="请先连接 AS2")
         elif not data.get("epoch"):
@@ -294,7 +309,11 @@ class NavigationSession:
             # last task identity and phase so pause and stop stay accessible.
             data.update(available=False, stale=True, pose=None, path=[],
                         note=f"已 {age:.0f} 秒未收到机载导航状态，等待更新")
+        if data.get("stale") or data.get("phase") == "offline":
             data.pop("localView", None)
+            data.pop("drive", None)
+            if data.get("runtime"):
+                data["runtime"] = dict(data["runtime"], localization=None)
         # Keep old map geometry out of offline, loading and unlocalized views.
         if (not data.get("mapId") or data.get("frame") != "map" or
                 data.get("phase") in ("offline", "uploading", "loading", "localizing", "error")):
@@ -325,21 +344,23 @@ class NavigationSession:
             self.conn.publish(USLAM_COMMAND, "as2nav/"+json.dumps(command))
         return self.snapshot()
 
-    def _publish(self, command):
+    def _publish(self, command, expected_epoch=None):
         """Return the request ID even when the peer acknowledges synchronously."""
         if not self.conn.is_connected:
             raise ValueError("请先连接 AS2")
-        if command["op"] in MOTION_COMMANDS and (self.uploading or self.upload_error):
-            raise ValueError(self.upload_error or "地图仍在传输，请等待定位完成")
         with self.lock:
             epoch = self.state.get("epoch")
-        if not epoch:
-            raise ValueError("机载导航服务尚未响应")
-        key = uuid.uuid4().hex
-        payload = "as2nav/"+json.dumps(dict(command, epoch=epoch, id=key), allow_nan=False)
-        # Track the last user command across page reloads. Map chunks use exchange().
-        if command["op"] in USER_COMMANDS:
-            with self.lock:
+            if expected_epoch is not None and epoch != expected_epoch:
+                raise ValueError("机载导航服务已重启，地图传输已取消")
+            if command["op"] in MOTION_COMMANDS and (
+                    self.uploading or (self.upload_error and not self.state.get("desiredMap"))):
+                raise ValueError(self.upload_error or "地图仍在传输，请等待定位完成")
+            if not epoch:
+                raise ValueError("机载导航服务尚未响应")
+            key = uuid.uuid4().hex
+            payload = "as2nav/"+json.dumps(dict(command, epoch=epoch, id=key), allow_nan=False)
+            # Capture the bridge epoch and pending request as one operation.
+            if command["op"] in USER_COMMANDS:
                 self.pending = key
         try:
             self.conn.publish(USLAM_COMMAND, payload)
@@ -358,15 +379,17 @@ class NavigationSession:
             if self.transfer and self.transfer.is_alive():
                 raise ValueError("正在传输地图，请等待完成")
             self.uploading, self.upload_error = key, ""
-            self.transfer = Thread(target=self.upload, args=(key, bundle), daemon=True)
+            self.transfer = Thread(target=self.upload, args=(key, bundle, self.state["epoch"]), daemon=True)
             self.transfer.start()
         return self.snapshot()
 
-    def exchange(self, command):
-        key = self._publish(command)
+    def exchange(self, command, epoch):
+        key = self._publish(command, epoch)
         deadline = monotonic()+15
         with self.changed:
             while not self.closed.is_set():
+                if self.state.get("epoch") != epoch:
+                    raise ValueError("机载导航服务已重启，地图传输已取消")
                 if self.state.get("ack") == key:
                     if self.state.get("error"):
                         raise ValueError(self.state["error"])
@@ -379,10 +402,10 @@ class NavigationSession:
                 self.changed.wait(remaining)
             raise ValueError("地图传输已关闭")
 
-    def upload(self, key, bundle):
+    def upload(self, key, bundle, epoch):
         try:
             digest = hashlib.sha256(bundle).hexdigest()
-            reply = self.exchange(dict(op="map_begin", mapId=key, size=len(bundle), sha=digest, reuse=True))
+            reply = self.exchange(dict(op="map_begin", mapId=key, size=len(bundle), sha=digest, reuse=True), epoch)
             upload = reply.get("upload") or {}
             start = upload.get("nextOffset", 0)
             if start and (upload.get("mapId") != key or upload.get("sha") != digest or
@@ -391,12 +414,14 @@ class NavigationSession:
             for offset in range(start, len(bundle), MAP_CHUNK_BYTES):
                 chunk = bundle[offset:offset+MAP_CHUNK_BYTES]
                 reply = self.exchange(dict(op="map_chunk", mapId=key, offset=offset,
-                    data=base64.b64encode(chunk).decode()))
+                    data=base64.b64encode(chunk).decode()), epoch)
                 if reply.get("upload", {}).get("nextOffset") != offset + len(chunk):
                     raise ValueError("机载地图接收偏移不一致")
-            self.exchange(dict(op="map_commit", mapId=key))
+            self.exchange(dict(op="map_commit", mapId=key), epoch)
         except (ValueError, OSError, TypeError, KeyError) as exc:
-            self.upload_error = str(exc)
+            with self.lock:
+                if self.state.get("epoch") == epoch:
+                    self.upload_error = str(exc)
         finally:
             self.uploading = None
 

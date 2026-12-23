@@ -22,7 +22,7 @@ export function routeProgress(state){
   let active=-1
   if(state.phase!=='arrived'&&completed<total){
     if('waypoint_index' in state)active=state.waypoint_index??-1
-    else if(['starting','running','paused','failed'].includes(state.phase))active=visited
+    else if(['starting','running','paused','failed','interrupted'].includes(state.phase))active=visited
   }
   return {completed,total,loop,loops,visited,active}
 }
