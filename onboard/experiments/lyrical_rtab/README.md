@@ -30,30 +30,20 @@ ExecStart=/bin/bash /home/unitree/as2_platform/lyrical-rtab/run.sh
 
 回退时先结束建图，备份当前地图指针与新增版本，仅撤销本次覆盖，分别重新加载 systemd 系统和用户配置，恢复原先启用和运行状态。旧服务仍按原路径枚举版本，新增版本需另行迁入才能用于旧服务补采。
 
-## Lyrical 雷达建图的 DUFOMap 版本
+## 统一的 AS2MAP 建图发布
 
-只更新系统服务 `as2-onboard.service` 的 AS2MAP 入口。保留用户服务 `as2-rtab-capture.service`、原目录和 90-as2-lyrical.conf。新目录与原目录同级，使用已有的 94、193 和 195 域，继续共享采集锁。不要在启用了 visual-survey.json 的设备上安装此雷达专用包。
+本节用于部署带 DUFOMap 的雷达建图服务，替代上文系统服务的启动覆盖。AS2SUR 补采仍使用原有的用户服务。ROS 和 FAST-LIO 使用机载 Lyrical 环境。动态点清理、栅格处理、墙线检测和地图导出共用同一套 Python 3.8 环境。墙线不足时保持原方向。RTAB-Map 与 DUFOMap 仍通过原生工作进程运行。
 
-在仓库根目录执行 `python onboard/experiments/lyrical_rtab/prepare_dufo.py <新目录>` 生成服务文件。在 Linux 上用 GCC 13、ARM64 静态运行库及 liblzf、LZ4 头文件运行 `bash onboard/experiments/lyrical_rtab/build-dufo.sh <DUFOMap源码目录> <新目录>`。脚本核对 [DUFOMap 源码版本](https://github.com/Kin-Zhang/dufomap/tree/11325364c886e68d5e63de5c6ebfe40eec26e74d)，发布时保留上游许可证。使用 shared/memory_worker.cpp 针对设备已有的 RTAB-Map 0.23.14 构建 worker，沿用同机的 libpreview.so。独立 C++ 进程只接收已配准 XYZ 和射线原点。Ubuntu 20.04 系统 Python 负责 SciPy、栅格及地图导出，Lyrical Python 负责 ROS。OpenCV 缺失 LSD 时保留栅格原方向。
+`~/as2_platform/mapping/` 下的 `current` 指向生效的 `releases/<版本>`，`previous` 指向上一版。每个发布目录同时包含入口、代码、原生程序和 runtime。wheels 是各版本共享的离线安装缓存。地图和录包仍保存在原来的 maps 和 recordings 中。
 
-在新目录执行 `bash run-dufo.sh --check` 并核对文件摘要。在确认无采集、补采或导航任务后，持有 logs/acquire.lock，按上节覆盖格式将系统服务的 ExecStartPre 和 ExecStart 指向新目录的 run-dufo.sh，写入单独的 95-as2-dufo.conf。重新加载 systemd 并重启该服务。核对 MainPID 命令行、看门狗心跳以及 as2map/status 的 liveMapping 和 cleanupOptions。该覆盖独立于 onboard-current，机载管理页可能仍显示原发布包版本。
+### 准备版本
 
-回退时同样先确认空闲并持有采集锁。只撤销本次添加的 /etc/systemd/system/as2-onboard.service.d/95-as2-dufo.conf，执行 `sudo systemctl daemon-reload` 和 `sudo systemctl restart as2-onboard.service`，核对进程恢复到原 lyrical-rtab 目录。已有地图、录包和补采服务保持原位。
+在仓库根目录执行 `python onboard/experiments/lyrical_rtab/prepare_dufo.py <新目录>`。在 Linux 上用 GCC 13、ARM64 静态运行库及 liblzf、LZ4 头文件运行 `bash onboard/experiments/lyrical_rtab/build-dufo.sh <DUFOMap源码目录> <新目录>`。脚本核对 [DUFOMap 源码版本](https://github.com/Kin-Zhang/dufomap/tree/11325364c886e68d5e63de5c6ebfe40eec26e74d)。保留上游许可证。用 shared/memory_worker.cpp 针对设备已有的 RTAB-Map 0.23.14 构建 worker，沿用同机的 libpreview.so。
 
-### 独立地图对齐环境
+生成并核对包含脚本、依赖清单和原生程序的 SHA256SUMS。将新目录上传至 releases 下，按 requirements-arm64.txt 将对应的 aarch64 wheel 放入 wheels。以 unitree 身份执行 `bash releases/<版本>/install-runtime.sh`。安装器离线核验依赖摘要，创建该版本专属的 runtime 并运行启动检查。不要在 current 中就地安装或修改系统 Python。
 
-Jetson Ubuntu 20.04 的系统 Python 为 3.8。可使用 `prepare_dufo.py <新目录> --isolated-alignment` 生成带独立墙线检测进程的版本。在机载 `~/as2_platform` 下为对齐进程准备独立环境。以下命令在新目录执行，预先放入核验过的 Linux aarch64 安装包。
+### 切换与回退
 
-```bash
-cd ~/as2_platform/packages/as2-align-4.10.0.84
-/usr/bin/python3 -I -m venv --without-pip env
-/usr/bin/python3 -B -m pip --isolated install --no-index --no-deps --no-compile \
-  --target "$PWD/env/lib/python3.8/site-packages" \
-  numpy-1.24.4-cp38-cp38-manylinux_2_17_aarch64.manylinux2014_aarch64.whl \
-  opencv_python_headless-4.10.0.84-cp37-abi3-manylinux_2_17_aarch64.manylinux2014_aarch64.whl
-env/bin/python -I -B -c 'import cv2, numpy; cv2.createLineSegmentDetector(cv2.LSD_REFINE_ADV); print(cv2.__version__, numpy.__version__)'
-```
+首次迁移时在采集空闲并持有 logs/acquire.lock 的条件下，备份旧的启动覆盖到生效目录之外或子目录中。将 current 指向已核验的新发布，previous 指向原发布。系统服务只保留一份 mapping.conf，安装为 /etc/systemd/system/as2-onboard.service.d/90-mapping.conf。重新加载 systemd 并重启 as2-onboard.service。旧版依赖保留到不再需要回退为止。
 
-仅在导出新地图时通过标准输入传递栅格。独立进程沿用 direction.py 的角度估计，不向 ROS、RTAB-Map 或系统 Python 注入库路径。墙线证据不足或检测进程失败时保持原方向。既有地图不重新写入。
-
-如需从已部署的 95-as2-dufo.conf 切换，在采集空闲时按相同方式添加 96-as2-alignment.conf 指向新目录，保留 95 文件。回退对齐功能时只撤销 96 文件，重新加载 systemd 后重启 as2-onboard.service。
+后续在 mapping 目录下运行本目录的 switch-mapping.sh。确认没有采集、补采或巡检任务后执行 `bash switch-mapping.sh <版本>`，需要恢复上一版时执行 `bash switch-mapping.sh --rollback`。脚本检查采集锁、文件摘要和运行环境，原子切换 current，核对进程路径与看门狗心跳。启动失败时恢复原入口。切换后通过 as2map/status 核对 liveMapping 和 cleanupOptions。机载管理页若只读取 onboard-current，可能显示旧版本号，应以 mapping/current 和实际进程为准。

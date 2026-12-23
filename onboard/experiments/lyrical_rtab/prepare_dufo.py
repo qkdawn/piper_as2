@@ -32,7 +32,7 @@ def record_command(bag):
             fd = stream.fileno()
             env = {k:v for k,v in os.environ.items() if k not in
                    ('LD_LIBRARY_PATH','PYTHONPATH','CONDA_PREFIX','LD_PRELOAD')}
-            subprocess.run(['/usr/bin/python3','-B',Path(__file__).with_name('finalize.py'),str(fd)],
+            subprocess.run([os.environ['AS2_STATIC_PYTHON'],'-B',Path(__file__).with_name('finalize.py'),str(fd)],
                            input=json.dumps([job,str(output),poses,count]).encode(),
                            env=env, pass_fds=(fd,), check=True)''')
     s['slam.py'] = replace_once(slam, '    import lio_session', '    import finish_lio as lio_session')
@@ -49,15 +49,6 @@ with os.fdopen(int(sys.argv[1]), 'rb') as stream:
 """
     live = s['live_mapping.py']
     s['body_scans.py'] = 'import numpy as np\n' + live[anchor(live,'class BodyScans:'):anchor(live,'class LiveInput:')]
-    # Ubuntu 20.04's OpenCV may expose the detector but throw StsNotImplemented.
-    # Keep the native grid orientation in that case, as with no wall consensus.
-    s['direction.py'] = replace_once(s['direction.py'],
-        '    lines = cv2.createLineSegmentDetector(cv2.LSD_REFINE_ADV).detect(edges)[0]', '''    try:
-        lines = cv2.createLineSegmentDetector(cv2.LSD_REFINE_ADV).detect(edges)[0]
-    except cv2.error as error:
-        if error.code != cv2.Error.StsNotImplemented:
-            raise
-        return None''')
     lio = s['lio_session.py']
     split = anchor(lio, 'def finish(')
     s['finish_lio.py'] = 'import json\n' + lio[split:]
@@ -72,7 +63,6 @@ with os.fdopen(int(sys.argv[1]), 'rb') as stream:
     s['lio_session.py'] = replace_once(lio, "from registered_survey import xyz", "from body_xyz import xyz")
     survey = s['registered_survey.py']
     s['body_xyz.py'] = 'import numpy as np\n' + survey[anchor(survey,'def xyz('):anchor(survey,'class RegisteredSurvey')]
-    s['registered_survey.py'] = survey.replace('.as_matrix()', '.as_dcm()').replace('.from_matrix(', '.from_dcm(')
     s['static_cloud.py'] = replace_once(s['static_cloud.py'], 'from dufomap import dufomap',
                                         'from native_dufo import NativeMap as dufomap')
 
@@ -80,20 +70,13 @@ with os.fdopen(int(sys.argv[1]), 'rb') as stream:
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
-    parser.add_argument('--isolated-alignment', action='store_true')
     args = parser.parse_args()
     out = args.output
     out.mkdir(exist_ok=True)
     files = {p.name:p.read_text(encoding='utf8') for p in package_files('slam') if p.suffix=='.py'}
-    for name in ('native_dufo.py','record.py','run-dufo.sh'):
+    for name in ('native_dufo.py','record.py','run-dufo.sh','requirements-arm64.txt','install-runtime.sh'):
         files[name] = (HERE/name).read_text(encoding='utf8')
-    direction = files['direction.py']
     adapt(files)
-    if args.isolated_alignment:
-        files['direction.py'] = direction
-        files['alignment.py'] = (HERE/'alignment.py').read_text(encoding='utf8')
-        files['registered_survey.py'] = replace_once(files['registered_survey.py'],
-            'from direction import estimate_rotation', 'from alignment import estimate_rotation')
     for name, text in files.items():
         if name.endswith('.py'):
             compile(text, name, 'exec')
