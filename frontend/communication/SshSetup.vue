@@ -121,8 +121,7 @@ function open(){
         <div class="fields">
         <template v-if="config">
           <template v-if="wireless">
-            <p v-if="config.valid && config.paired && !changed && !device.connected">连接 AS2 后，即可通过无线 SSH 登录机载电脑。</p>
-            <div v-else class="line">
+            <div v-if="device.connected || changed || !config.valid || !config.paired" class="line">
               <code v-if="login.target">unitree@{{login.target}}</code>
               <strong v-else>SSH 登录</strong>
               <span class="state" role="status" :class="{checking,success:login.target, warn:login.error}">{{loginState}} {{login.at}}</span>
