@@ -39,3 +39,21 @@ ExecStart=/bin/bash /home/unitree/as2_platform/lyrical-rtab/run.sh
 在新目录执行 `bash run-dufo.sh --check` 并核对文件摘要。在确认无采集、补采或导航任务后，持有 logs/acquire.lock，按上节覆盖格式将系统服务的 ExecStartPre 和 ExecStart 指向新目录的 run-dufo.sh，写入单独的 95-as2-dufo.conf。重新加载 systemd 并重启该服务。核对 MainPID 命令行、看门狗心跳以及 as2map/status 的 liveMapping 和 cleanupOptions。该覆盖独立于 onboard-current，机载管理页可能仍显示原发布包版本。
 
 回退时同样先确认空闲并持有采集锁。只撤销本次添加的 /etc/systemd/system/as2-onboard.service.d/95-as2-dufo.conf，执行 `sudo systemctl daemon-reload` 和 `sudo systemctl restart as2-onboard.service`，核对进程恢复到原 lyrical-rtab 目录。已有地图、录包和补采服务保持原位。
+
+### 独立地图对齐环境
+
+Jetson Ubuntu 20.04 的系统 Python 为 3.8。可使用 `prepare_dufo.py <新目录> --isolated-alignment` 生成带独立墙线检测进程的版本。在机载 `~/as2_platform` 下为对齐进程准备独立环境。以下命令在新目录执行，预先放入核验过的 Linux aarch64 安装包。
+
+```bash
+cd ~/as2_platform/packages/as2-align-4.10.0.84
+/usr/bin/python3 -I -m venv --without-pip env
+/usr/bin/python3 -B -m pip --isolated install --no-index --no-deps --no-compile \
+  --target "$PWD/env/lib/python3.8/site-packages" \
+  numpy-1.24.4-cp38-cp38-manylinux_2_17_aarch64.manylinux2014_aarch64.whl \
+  opencv_python_headless-4.10.0.84-cp37-abi3-manylinux_2_17_aarch64.manylinux2014_aarch64.whl
+env/bin/python -I -B -c 'import cv2, numpy; cv2.createLineSegmentDetector(cv2.LSD_REFINE_ADV); print(cv2.__version__, numpy.__version__)'
+```
+
+仅在导出新地图时通过标准输入传递栅格。独立进程沿用 direction.py 的角度估计，不向 ROS、RTAB-Map 或系统 Python 注入库路径。墙线证据不足或检测进程失败时保持原方向。既有地图不重新写入。
+
+如需从已部署的 95-as2-dufo.conf 切换，在采集空闲时按相同方式添加 96-as2-alignment.conf 指向新目录，保留 95 文件。回退对齐功能时只撤销 96 文件，重新加载 systemd 后重启 as2-onboard.service。

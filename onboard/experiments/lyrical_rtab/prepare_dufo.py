@@ -1,4 +1,5 @@
 """Stage the LiDAR-only AS2MAP adapter. Keep the AS2SUR service independent."""
+import argparse
 from pathlib import Path
 import sys
 from prepare import replace_once, anchor
@@ -77,12 +78,22 @@ with os.fdopen(int(sys.argv[1]), 'rb') as stream:
 
 
 if __name__ == '__main__':
-    out = Path(sys.argv[1])
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('output', type=Path)
+    parser.add_argument('--isolated-alignment', action='store_true')
+    args = parser.parse_args()
+    out = args.output
     out.mkdir(exist_ok=True)
     files = {p.name:p.read_text(encoding='utf8') for p in package_files('slam') if p.suffix=='.py'}
     for name in ('native_dufo.py','record.py','run-dufo.sh'):
         files[name] = (HERE/name).read_text(encoding='utf8')
+    direction = files['direction.py']
     adapt(files)
+    if args.isolated_alignment:
+        files['direction.py'] = direction
+        files['alignment.py'] = (HERE/'alignment.py').read_text(encoding='utf8')
+        files['registered_survey.py'] = replace_once(files['registered_survey.py'],
+            'from direction import estimate_rotation', 'from alignment import estimate_rotation')
     for name, text in files.items():
         if name.endswith('.py'):
             compile(text, name, 'exec')
