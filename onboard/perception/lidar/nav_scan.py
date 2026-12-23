@@ -83,31 +83,42 @@ def environment():
                 '</Peers></Discovery></Domain></CycloneDDS>')
 
 
+def commands(root, config):
+    """Generate identical Foxy invocations for standalone or supervised SCAN."""
+    cfg = profile(root)
+    yaml.safe_dump(cfg, config)
+    config.flush()
+    for topic in cfg:
+        name = topic.split('/')[-1]
+        args = ['/bin/bash', '-ec', 'source /opt/ros/foxy/setup.bash; '
+                'export LD_LIBRARY_PATH="$PWD:$LD_LIBRARY_PATH"; exec "$@"', 'scan',
+                str(root/name), '--ros-args', '--params-file', config.name,
+                '-r', '__ns:=/as2_scan']
+        yield name, args, environment()
+
+
 class Scan:
     def __init__(self, node, buffer):
         from rclpy.qos import qos_profile_sensor_data
         from nav_msgs.msg import Odometry
         from sensor_msgs.msg import PointCloud2
         self.buffer = buffer
-        self.latest = None
+        self.latest = self.published_stamp = None
         self.body = node.create_publisher(Odometry, '/as2_scan/body_pose', 1)
         self.sensor = node.create_publisher(Odometry, '/as2_scan/sensor_pose', 1)
         self.cloud = node.create_publisher(PointCloud2, '/as2_scan/cloud', 1)
         node.create_subscription(Odometry, '/odom', self.odom, qos_profile_sensor_data)
-        self.children = []
+        self.children = {}
+        self.config = None
+        # With supervision the bridge owns the binaries. Keep the ROS adapter
+        # subscribed across restarts; it never publishes a goal or velocity.
+        if os.environ.get('AS2_SCAN_SUPERVISED') == '1':
+            return
         root = Path(__file__).resolve().parent
         self.config = tempfile.NamedTemporaryFile(mode='w', suffix='.yaml')
-        cfg = profile(root)
-        yaml.safe_dump(cfg, self.config)
-        self.config.flush()
         try:
-            for topic in cfg:
-                binary = root / topic.split('/')[-1]
-                args = ['/bin/bash', '-ec', 'source /opt/ros/foxy/setup.bash; '
-                        'export LD_LIBRARY_PATH="$PWD:$LD_LIBRARY_PATH"; exec "$@"', 'scan',
-                        str(binary), '--ros-args', '--params-file', self.config.name,
-                        '-r', '__ns:=/as2_scan']
-                self.children.append(subprocess.Popen(args, env=environment(), cwd=root))
+            for name, args, env in commands(root, self.config):
+                self.children[name] = subprocess.Popen(args, env=env, cwd=root)
         except Exception:
             self.close()
             raise
@@ -127,8 +138,10 @@ class Scan:
         from rclpy.time import Time
         from sensor_msgs_py.point_cloud2 import create_cloud_xyz32
         from nav_sensors import rigid
-        if any(p.poll() is not None for p in self.children):
-            raise RuntimeError('SCAN child exited')
+        for name, child in self.children.items():
+            code = child.poll()
+            if code is not None:
+                raise RuntimeError(f'{name} pid={child.pid} exited ({code})')
         if self.latest is None:
             return
         stamp, xyz = self.latest
@@ -148,16 +161,18 @@ class Scan:
         np.add(xyz @ m[:3,:3].T, m[:3,3], out=points)
         self.sensor.publish(msg)
         self.cloud.publish(create_cloud_xyz32(msg.header, points))
+        self.published_stamp = stamp.sec*10**9 + stamp.nanosec
         self.latest = None
 
     def close(self):
-        for p in self.children:
+        for p in self.children.values():
             if p.poll() is None:
                 p.send_signal(signal.SIGINT)
-        for p in self.children:
+        for p in self.children.values():
             try:
                 p.wait(timeout=3)
             except subprocess.TimeoutExpired:
                 p.kill()
                 p.wait()
-        self.config.close()
+        if self.config:
+            self.config.close()

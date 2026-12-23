@@ -97,6 +97,7 @@ class MotionDiagnostics:
             return
         if isinstance(body, dict) and isinstance(body.get('enabled'), bool):
             self.drive = dict(stamp=time.monotonic(), enabled=body['enabled'],
+                              processId=body.get('processId'), stopResponse=body.get('stopResponse'),
                               owner=body.get('taskid'), error=str(body.get('error') or '')[:160])
 
     def snapshot(self, phase, task, map_id):
@@ -304,6 +305,13 @@ class LocalView:
         else:
             node.create_subscription(Trajectory, '/controller_server/optimal_trajectory',
                                      lambda m: setattr(self, 'trajectory', m), qos_profile_sensor_data)
+
+    def reset(self):
+        self.grid = self.trajectory = self.candidates = None
+        if self.scan:
+            self.cylinders = None
+            self.voxels.clear()
+            self.attempts.clear()
 
     def project(self, frame):
         from rclpy.time import Time

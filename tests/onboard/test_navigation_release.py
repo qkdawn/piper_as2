@@ -16,6 +16,22 @@ m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_lifecycle_release_refreshes_both_ends_of_private_protocols(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            old = root/'old'
+            old.write_bytes(b'old')
+            inputs = root/'inputs.json'
+            pinned = ['cmu_live', 'libas2_scan.so', 'scan_planner_node', 'closed_loop_controller',
+                      'planner.yaml', 'controllers.yaml', 'nav_scan.py', 'nav_drive.py',
+                      'nav_boundary.py', 'navigation.py', 'nav_stack.py']
+            inputs.write_text(json.dumps({name:str(old) for name in pinned}))
+            release = m.prepare(root, inputs, lifecycle=True)
+            for name in pinned:
+                if name.endswith('.py'):
+                    self.assertNotEqual((release/name).read_bytes(), b'old')
+            self.assertEqual((release/'planner.yaml').read_bytes(), b'old')
+
     def test_prepare_is_reproducible_detects_tamper_and_keeps_source_exact(self):
         with TemporaryDirectory() as folder:
             root=Path(folder);source=root/'baseline.py';source.write_bytes(b'# exact\r\n')

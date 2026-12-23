@@ -86,8 +86,21 @@ def source_paths(inputs=None, self_filter=None):
     return files
 
 
-def sources(inputs=None, self_filter=None):
+def sources(inputs=None, self_filter=None, lifecycle=False):
     files = source_paths(inputs, self_filter)
+    if lifecycle:
+        # Frozen manifests must not replace only one side of a protocol.
+        coupled = {'navigation.py', 'nav_runtime.py', 'nav_stack.py', 'nav_launch.py',
+                   'nav_localization.py', 'nav_perception.py', 'nav_drive.py',
+                   'nav_boundary.py', 'nav_diagnostics.py', 'as2-navigation.service'}
+        for source in DEFAULT_SOURCES:
+            if Path(source).name in coupled:
+                files[Path(source).name] = ONBOARD/source
+        if 'libas2_scan.so' in files:
+            files['nav_scan.py'] = ONBOARD/'perception/lidar/nav_scan.py'
+            required = {'scan_planner_node', 'closed_loop_controller', 'planner.yaml', 'controllers.yaml'}
+            if not required.issubset(files):
+                raise ValueError('Missing SCAN artifacts: '+str(sorted(required-files.keys())))
     missing=[str(path) for path in files.values() if not path.is_file()]
     if missing:raise ValueError('Missing release artifacts:\n'+'\n'.join(missing))
     if FILTER_FILES.issubset(files):
@@ -105,8 +118,8 @@ def sources(inputs=None, self_filter=None):
     return files
 
 
-def prepare(output,inputs=None,self_filter=None):
-    files=sources(inputs,self_filter)
+def prepare(output,inputs=None,self_filter=None,lifecycle=False):
+    files=sources(inputs,self_filter,lifecycle)
     checks=''.join(hashlib.sha256(path.read_bytes()).hexdigest()+'  '+name+'\n' for name,path in sorted(files.items()))
     name='nav-'+hashlib.sha256(checks.encode()).hexdigest()[:16]
     destination=Path(output)/name
@@ -170,16 +183,20 @@ def main():
     parser.add_argument('--inputs',help='JSON object mapping artifact names to existing source paths')
     parser.add_argument('--output',type=Path,default=ROOT/'.cache/navigation-releases')
     parser.add_argument('--release',type=Path,help='Previously prepared immutable release')
+    parser.add_argument('--lifecycle',action='store_true',
+                        help='Use current lifecycle sources together, overriding pinned copies in --inputs')
     parser.add_argument('--self-filter', nargs=2, metavar=('MOUNT_JSON','AS2_URDF'),
                         help='Include experimental joint filtering with base_link from JT128 (requires NumPy)')
     args=parser.parse_args()
+    if args.lifecycle and (args.release or args.rollback):
+        parser.error('--lifecycle requires preparing a new release')
     if args.self_filter and (args.release or args.rollback):
         parser.error('--self-filter requires preparing a new release')
     if args.prepare and args.wireless:
         parser.error('--wireless requires --deploy or --rollback')
     if args.rollback:
         return rollback(args.wireless)
-    release=verify(args.release) if args.release else prepare(args.output,args.inputs,args.self_filter)
+    release=verify(args.release) if args.release else prepare(args.output,args.inputs,args.self_filter,args.lifecycle)
     print(release)
     if args.deploy:
         deploy(release, args.wireless)

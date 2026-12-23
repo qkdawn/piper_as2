@@ -113,12 +113,23 @@ class NavLauncher:
         self.buffer = Buffer()
         self.listener = TransformListener(self.buffer,node)
         self.localization = {}
+        self.perception = self.driver = {}
+        self.fused_ns = None
+        if os.environ.get('AS2_NAV_RECOVERY') == '1':
+            from std_msgs.msg import Header
+            node.create_subscription(Header, '/as2_scan/fused', self.fused, 1)
+        for topic, field in [('perception', 'perception'), ('drive_state', 'driver')]:
+            node.create_subscription(String, '/as2_nav/'+topic,
+                                     lambda msg, key=field: self.receive(msg, key), 10)
         node.create_subscription(String,'/as2_nav/localization',self.receive,10)
 
-    def receive(self,msg):
+    def fused(self, msg):
+        self.fused_ns = msg.stamp.sec * 10**9 + msg.stamp.nanosec
+
+    def receive(self,msg,field="localization"):
         try: value = json.loads(msg.data)
         except (ValueError,TypeError):return
-        if isinstance(value,dict):self.localization = value
+        if isinstance(value,dict):setattr(self,field,value)
 
     def __call__(self, directory):
         if not Path(directory, 'map.yaml').is_file():
@@ -138,19 +149,29 @@ class Processes:
         self.groups = groups
         self.children = []
 
-    def start(self, name, args, env=None):
+    def start(self, name, args, env=None, *, cwd=None):
         with (self.directory / (name + '.log')).open('ab') as log:
             child = subprocess.Popen(
-                args, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=self.groups
+                args, env=env, cwd=cwd, stdout=log, stderr=subprocess.STDOUT, start_new_session=self.groups
             )
         self.children.append((name, child))
 
-    def failure(self):
+    def take(self, names):
+        """Transfer ownership before a background reaper touches any process."""
+        detached = Processes(self.directory, groups=self.groups)
+        detached.children = [pair for pair in self.children if pair[0] in names]
+        self.children = [pair for pair in self.children if pair[0] not in names]
+        return detached
+
+    def exited(self):
         for name, child in self.children:
             code = child.poll()
             if code is not None:
-                return f'{name} exited ({code})'
-        return ''
+                return dict(name=name, pid=child.pid, code=code, error=f'{name} exited ({code})',
+                            signal=signal.strsignal(-code) if code < 0 else None)
+
+    def failure(self):
+        return (self.exited() or {}).get('error', '')
 
     def close(self):
         for _, child in reversed(self.children):
@@ -173,6 +194,13 @@ class Processes:
                 else:
                     child.kill()
                 child.wait()
+            if self.groups and os.name == 'posix':
+                # The supervisor may have already died, leaving the vendor DDS
+                # endpoint alive in its session. Reap the whole owned group.
+                try:
+                    os.killpg(child.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
         self.children.clear()
 
 
@@ -182,6 +210,8 @@ class NativeRuntime:
         from lifecycle_msgs.srv import GetState
 
         self.launcher = launcher
+        local = config.get('local_costmap', {}).get('local_costmap', {}).get('ros__parameters', {})
+        self.transform_tolerance = local.get('transform_tolerance')
         self.processes = Processes(directory)
         self.clients, self.pending, self.states = {}, {}, {}
         self.closed = False
@@ -204,12 +234,14 @@ class NativeRuntime:
 
         if self.closed:
             return dict(phase='error', error='导航运行已关闭')
-        failure = self.processes.failure()
+        failure = self.processes.exited()
         if failure:
-            return dict(phase='error', error=failure)
+            return dict(phase='error', error=failure['error'], exited=failure)
         for name, client in self.clients.items():
             if not client.service_is_ready():
                 self.states[name] = None
+                if name in self.pending:
+                    self.pending.pop(name).cancel()
                 continue
             future = self.pending.get(name)
             if future is not None and future.done():

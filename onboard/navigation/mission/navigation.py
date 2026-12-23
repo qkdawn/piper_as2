@@ -8,6 +8,7 @@ import math
 import os
 import secrets
 from collections import deque
+from pathlib import Path
 from time import sleep
 
 
@@ -144,6 +145,16 @@ class Patrol:
     def __init__(self, transport, send, map_id, drive=None):
         self.display = self.maps = None
         self.drive, self.drive_task = drive, None
+        self.driver_pid = None
+        self.task_id = self.task_version = None
+        self.task_kind = None
+        self.review = False
+        self.checkpoint = None
+        self.checkpoint_error = ''
+        self._saved = None
+        self.frame_calibration = None
+        self.map_request = None
+        self.cancel_result = None
         self.transport, self.send, self.map_id = transport, send, map_id
         self.epoch = secrets.token_hex(8)
         self.phase, self.error = 'idle', ''
@@ -157,10 +168,93 @@ class Patrol:
     def clear_route(self):
         self.route = Route()
         self.feedback = {}
+        self.review = False
+
+    def forget_task(self):
+        self.clear_route()
+        self.task_id = self.task_version = self.task_kind = None
+        self.drive_task = self.task_map = self.home = None
+        self.cancel_result = None
+        self.phase, self.error = 'idle', ''
+        self.save_progress()
+
+    def save_progress(self):
+        """Only write on transitions, to a per-boot runtime directory. Never save authority."""
+        if not self.checkpoint:
+            return
+        record = None
+        if self.task_map and self.task_version:
+            record = dict(schema=1, mapId=self.task_map, version=self.task_version,
+                          calibration=self.frame_calibration, id=self.task_id, kind=self.task_kind,
+                          home=self.home, phase=self.phase, review=self.review, **self.route.snapshot())
+        if self._saved == record and record is not None and not self.checkpoint_error:
+            return
+        try:
+            if record is None:
+                self.checkpoint.unlink(missing_ok=True)
+            else:
+                temp = self.checkpoint.with_suffix('.tmp')
+                temp.write_text(json.dumps(record, allow_nan=False), encoding='utf8')
+                temp.replace(self.checkpoint)
+            self._saved = record
+            self.checkpoint_error = ''
+        except (ValueError, OSError) as exc:
+            self.checkpoint_error = '无法保存巡检进度：' + str(exc)
+
+    def restore_progress(self, checkpoint, desired):
+        self.checkpoint = checkpoint
+        if not checkpoint.exists():
+            return
+        try:
+            item = json.loads(checkpoint.read_bytes())
+            if (not desired or item['schema'] != 1 or item['mapId'] != desired['id']
+                    or item['version'] != desired['version'] or item['calibration'] != self.frame_calibration):
+                checkpoint.unlink()
+                return
+            phase, loops, count = item['phase'], item['loops'], item['completed']
+            home = checked_waypoints([item['home']], False)[0] if item['home'] is not None else None
+            points = checked_waypoints(item['waypoints'], self.transport.free_heading) if item['waypoints'] else []
+            if type(loops) is not int or loops < 1 or type(count) is not int:
+                raise ValueError('圈数或站点进度无效')
+            return_to = points.pop() if item['returnHome'] and points else None
+            route = Route(points, loops, return_to)
+            if (phase not in ('starting', 'running', 'paused', 'interrupted', 'failed', 'arrived', 'stopped')
+                    or not 0 <= count <= route.total or route.total != item['total']):
+                raise ValueError('任务阶段或站点进度无效')
+            route.completed = count
+            self.task_id, self.task_kind = item['id'], item['kind']
+            self.task_map, self.task_version = desired['id'], desired['version']
+            self.route, self.home = route, home
+            self.review = phase in ('starting', 'running') or item.get('review', False)
+            self.phase = 'interrupted' if self.review else phase
+            if self.review:
+                self.error = '机载服务已重启，请核对当前站点，继续将重试该站'
+            self.save_progress()
+        except (KeyError, ValueError, TypeError, OSError) as exc:
+            self.checkpoint_error = '无法读取巡检进度：' + str(exc)
 
     def gate(self, op):
         if self.drive and self.drive_task:
-            self.drive(dict(op=op, taskid=self.drive_task))
+            command = dict(op=op, taskid=self.drive_task)
+            if self.driver_pid is not None:
+                command['processId'] = self.driver_pid
+            self.drive(command)
+
+    def interrupt(self, reason):
+        """A retiring Action server cannot guarantee a final callback."""
+        handle = self.handle
+        self.goal_token = self.handle = None
+        if self.active:
+            self.phase, self.error = 'interrupted', reason
+            self.gate('stop')
+            self.save_progress()
+        self.drive_task = None
+        self.feedback = {}
+        if handle is not None:
+            self.cancel_result = 'requested'
+            def record(accepted):
+                self.cancel_result = 'accepted' if accepted else 'rejected'
+            self.transport.cancel(handle, self.for_goal(record))
 
     @property
     def active(self):
@@ -228,11 +322,14 @@ class Patrol:
             if key in self.seen:
                 self.ack = key
                 return self.report()
+            if self.map_request and self.map_request[0]['id'] == key:
+                return
             self.error = ''
-            self.dispatch(data)
+            if self.dispatch(data) is False:
+                return  # map worker will acknowledge on the ROS executor
             self.seen.append(key)
             self.ack = key
-        except (ValueError, TypeError, KeyError) as exc:
+        except (ValueError, TypeError, KeyError, OSError) as exc:
             self.ack = data.get('id') if isinstance(data, dict) else None
             self.error = str(exc)
         self.report()
@@ -248,14 +345,17 @@ class Patrol:
             self.phase = 'paused' if op == 'pause' else 'stopped'
             if op == 'stop':
                 self.clear_route()
+            self.save_progress()
             if cancel:
                 self.cancel_goal()
             return
         if self.pending or self.phase == 'starting':
             raise ValueError('正在处理导航请求，请等待确认')
         if op == 'resume':
-            if self.phase not in ('paused', 'failed') or self.route.target is None:
+            if self.phase not in ('paused', 'failed', 'interrupted') or self.route.target is None:
                 raise ValueError('没有可继续的任务')
+            if self.drive_task is None:
+                self.drive_task = secrets.token_hex(16)
         elif op in ('start', 'return'):
             self.replace_route(data)
         else:
@@ -282,6 +382,9 @@ class Patrol:
             raise ValueError('等待机载 Nav2 和地图定位就绪')
 
         self.drive_task = secrets.token_hex(16)
+        self.task_id, self.task_kind = secrets.token_hex(16), op
+        desired = getattr(self.maps, 'desired_map', None)
+        self.task_version = desired['version'] if desired else None
         self.task_map = current
         if op == 'start':
             self.home = list(pose)
@@ -296,6 +399,9 @@ class Patrol:
         def receive(*args):
             if self.goal_token is token:
                 callback(*args)
+            elif callback == self.accepted and args[0] is not None:
+                # A late acceptance after server replacement cannot grant drive authority.
+                self.transport.cancel(args[0], lambda _: None)
         return receive
 
     def issue(self):
@@ -305,6 +411,9 @@ class Patrol:
             self.end_route('机载定位或导航服务不可用')
             return
         self.phase = 'starting'
+        self.review = False
+        self.cancel_result = None
+        self.save_progress()
         self.goal_token = object()
         self.transport.start(self.route.target, self.for_goal(self.accepted),
                              self.for_goal(self.finished), self.for_goal(self.update_feedback))
@@ -322,12 +431,15 @@ class Patrol:
         else:
             self.phase = 'running'
             self.gate('enable')
+            self.save_progress()
         self.report()
 
     def cancel_goal(self):
+        self.cancel_result = 'requested'
         self.transport.cancel(self.handle, self.for_goal(self.cancelled))
 
     def cancelled(self, accepted):
+        self.cancel_result = 'accepted' if accepted else 'rejected'
         if not accepted:
             self.phase, self.error = 'failed', 'Nav2 未确认取消，请检查机载状态'
         self.report()
@@ -337,6 +449,7 @@ class Patrol:
             self.gate('stop')
         self.phase = 'failed' if error else 'arrived'
         self.error = error
+        self.save_progress()
 
     def finished(self, error):
         self.goal_token = self.handle = None
@@ -371,32 +484,105 @@ class Navigation(Patrol):
         self.diagnostics.attach(node)
         self.display = DisplaySender(node, send, cloud_layer)
         self.local_view = LocalView(node, self.transport.buffer, self.display.observe)
-        self.timer = node.create_timer(.5, self.report)
+        self.map_done = node.create_guard_condition(self.finish_map)
+        self.timer = node.create_timer(.5, self.tick)
+        self.fault_id = self.instance = None
+        self.recovery_enabled = os.environ.get('AS2_NAV_RECOVERY') == '1'
+        self.load_calibration()
+
+    def load_calibration(self):
+        from nav_calibration import load
+        try:
+            self.frame_calibration, self.frame_source = load()
+            self.frame_error = ''
+        except (ValueError, KeyError, OSError) as exc:
+            self.frame_calibration = self.frame_source = None
+            self.frame_error = str(exc)
+
+    def reset_view(self):
+        self.transport.path = []
+        self.transport.goal_stamp = None
+        self.local_view.reset()
+        self.display.bind(None)
+
+    def tick(self):
+        state = self.maps.tick()
+        runtime = state['runtime']
+        if self.instance != state['runtimeId']:
+            self.instance = state['runtimeId']
+            self.reset_view()
+            self.transport.buffer.clear()
+            self.diagnostics.reset()
+            self.driver_pid = None
+        fault = runtime.get('faultId')
+        if runtime.get('phase') == 'error' and not fault:
+            fault = state['runtimeId']
+        if fault and fault != self.fault_id:
+            self.interrupt(runtime.get('error') or '机载导航中断')
+            self.reset_view()
+            self.diagnostics.drive = None
+        self.fault_id = fault
+        self.driver_pid = runtime.get('driverPid')
+        if self.relocalizing:
+            stack, key = self.relocalizing
+            loc = runtime.get('localization') or {}
+            if (stack is not self.maps.runtime or fault or
+                    (loc.get('relocalizationId') == key and loc.get('localized'))):
+                self.relocalizing = None
+        self.report()
+
+    def finish_map(self):
+        if not self.map_request:
+            return
+        data, future = self.map_request
+        if not future.done():
+            return
+        self.map_request = None
+        self.ack = data['id']
+        try:
+            self.maps.finish(future)
+            if data['op'] == 'map_commit':
+                self.committed(data)
+            self.seen.append(self.ack)
+            self.error = ''
+        except (ValueError, OSError) as exc:
+            self.error = str(exc)
+        self.report()
+
+    def committed(self, data):
+        self.diagnostics.reset()
+        target = getattr(self.maps, 'desired_map', None)
+        if data['mapId'] != self.task_map or (target and target['version'] != self.task_version):
+            self.forget_task()
 
     def snapshot(self):
         runtime = self.maps.snapshot() if self.maps else None
         data = super().snapshot()
         data.update(self.diagnostics.snapshot(self.phase, self.drive_task, self.task_map))
-        from nav_calibration import load
-        try:
-            values, source = load()
-            data.update(frameCalibration=values, frameCalibrationSource=source)
-        except (ValueError, KeyError, OSError) as exc:
-            data.update(frameCalibration=None, frameCalibrationError=str(exc), available=False)
+        drive = data['motion']['drive']
+        if drive and drive.get('processId') != self.driver_pid:
+            drive = data['motion']['drive'] = None
+        data.update(frameCalibration=self.frame_calibration, frameCalibrationSource=self.frame_source,
+                    recoveryEnabled=self.recovery_enabled, drive=drive, checkpointError=self.checkpoint_error)
+        if self.frame_error:
+            data.update(frameCalibrationError=self.frame_error, available=False)
+        if self.task_id:
+            task = dict(id=self.task_id, kind=self.task_kind, mapId=self.task_map, version=self.task_version,
+                        phase=self.phase, review=self.review, error=self.error, cancelResult=self.cancel_result)
+            if self.task_map != data.get('mapId'):
+                task.update(self.route.snapshot())
+            data['task'] = task
         if runtime:
             data.update(candidateMapId=runtime.get('candidateMapId'), upload=runtime.get('upload'),
-                        runtime=runtime.get('runtime'))
+                        runtime=runtime.get('runtime'), desiredMap=runtime.get('desiredMap'),
+                        runtimeId=runtime.get('runtimeId'))
             if self.phase in ('idle', 'stopped', 'arrived') and runtime['phase'] != 'ready':
                 data.update(phase=runtime['phase'], available=False)
-            if runtime.get('error'):
+            if runtime.get('error') and not runtime.get('upload') and not self.error:
                 data.update(error=runtime['error'], available=False)
             if self.relocalizing:
-                stack, request_id = self.relocalizing
                 loc = (runtime.get('runtime') or {}).get('localization') or {}
-                if stack is not self.maps.runtime or (
-                        loc.get('relocalizationId') == request_id and loc.get('localized')):
-                    self.relocalizing = None
-                elif runtime['phase'] != 'error':
+                if runtime['phase'] not in ('error', 'recovering'):
                     data.update(phase='localizing', pose=None, available=False, path=[])
                     if loc.get('error'):
                         data['error'] = loc['error']
@@ -412,13 +598,18 @@ class Navigation(Patrol):
         from std_msgs.msg import String
         if self.phase in ('running', 'starting') or self.pending:
             raise ValueError('请先停止导航，再全局重定位')
-        if not self.maps or self.maps.upload or not self.maps.runtime or (
+        if not self.maps or self.map_request or not self.maps.runtime or (
                 not data.get('mapId') or data['mapId'] != self.maps.runtime_map_id):
             raise ValueError('请先加载所选地图')
         if not self.relocalize_pub.get_subscription_count():
             raise ValueError('机载定位服务尚未连接')
         self.relocalizing = (self.maps.runtime, data['id'])
         self.home = None
+        self.route.return_to = None
+        if self.task_kind == 'return':
+            self.clear_route()
+            self.phase = 'stopped'
+        self.save_progress()
         self.relocalize_pub.publish(String(data=data['mapId'] + '/' + data['id']))
 
     def dispatch(self, data):
@@ -427,18 +618,42 @@ class Navigation(Patrol):
         if self.relocalizing and data['op'] in ('start', 'return', 'resume'):
             raise ValueError('正在全局重定位')
         op = data['op']
+        if op in ('retry_navigation', 'unload_map'):
+            if self.active or self.pending:
+                raise ValueError('请先停止导航')
+            if not self.maps.runtime_map_id or data.get('mapId') != self.maps.runtime_map_id:
+                raise ValueError('机载地图已变化，请刷新状态')
+            if op == 'retry_navigation':
+                if self.map_request:
+                    raise ValueError('正在处理地图传输请求')
+                if self.maps.upload:
+                    self.maps.cancel_upload()
+                self.maps.retry()
+            else:
+                self.maps.unload()
+                self.map_request = None
+                self.forget_task()
+            self.relocalizing = None
+            return
+        if op in ('start', 'resume', 'return'):
+            if self.map_request:
+                raise ValueError('正在提交地图，请等待确认')
+            if self.maps.upload:
+                self.maps.cancel_upload()
         if op not in ('configure_frames', 'map_begin', 'map_chunk', 'map_commit'):
             return super().dispatch(data)
         if self.active or self.pending:
             change = '修改安装参数' if op == 'configure_frames' else '切换地图'
             raise ValueError('请先暂停巡检，再' + change)
         if op == 'configure_frames':
-            if self.maps and self.maps.upload:
+            if self.maps and self.maps.transferring:
                 raise ValueError('请等待地图传输完成')
             from nav_calibration import save
             try:
                 save(data['transform'])
+                self.load_calibration()
                 if self.maps:
+                    self.forget_task()
                     self.maps.reload()
             except OSError as exc:
                 raise ValueError('安装参数保存或重新加载失败：' + str(exc)) from exc
@@ -446,13 +661,10 @@ class Navigation(Patrol):
 
         if not self.maps:
             raise ValueError('机载地图启动服务未配置')
-        self.maps.command(data)
-        if op == 'map_commit':
-            self.diagnostics.reset()
-            if data['mapId'] != self.task_map:
-                self.home, self.task_map = None, None
-                self.clear_route()
-                self.phase = 'idle'
+        future = self.maps.prepare(data)
+        self.map_request = data, future
+        future.add_done_callback(lambda _: self.map_done.trigger())
+        return False
 
 
 class RosTransport:
@@ -576,25 +788,48 @@ def serve():
     rclpy.init()
     node = rclpy.create_node('as2_navigation_bridge')
     sender = node.create_publisher(String, '/uslam/server_log', 10)
-    from pathlib import Path
     from nav_runtime import MapRuntime
     from nav_stack import StackLauncher
+    from rclpy.executors import ExternalShutdownException
+    state_dir = None
+    if os.environ.get('AS2_NAV_RECOVERY') == '1':
+        base = os.environ.get('RUNTIME_DIRECTORY')
+        state_dir = Path(base) if base else Path(os.environ['XDG_RUNTIME_DIR']) / 'as2-navigation'
+        state_dir.mkdir(mode=0o700, exist_ok=True)
     maps = MapRuntime(Path(os.environ.get('AS2_HOME', str(Path.home()/'as2_platform')))/'maps/nav',
-                      StackLauncher(node))
+                      StackLauncher(node), state_dir=state_dir)
     adapter = Navigation(node, lambda text: sender.publish(String(data=text)),
                          lambda: maps.active_map_id)
     adapter.maps = maps
+    if state_dir:
+        maps.restore()
+        adapter.restore_progress(state_dir / 'patrol.json', maps.desired_map)
     node.create_subscription(String, '/uslam/client_command',
                              lambda msg: adapter.command(msg.data), qos_profile_sensor_data)
+    crashed = False
     try:
         rclpy.spin(node)
+    except (KeyboardInterrupt, ExternalShutdownException):
+        pass
+    except BaseException:
+        crashed = True
+        raise
     finally:
-        adapter.display.close()
-        adapter.close()
-        maps.close()
-        adapter.diagnostics.close()
-        node.destroy_node()
-        rclpy.shutdown()
+        try:
+            if rclpy.ok():
+                if crashed:
+                    adapter.gate('stop')
+                else:
+                    adapter.close()
+        finally:
+            adapter.display.close()
+            maps.close(preserve=crashed)
+            if not crashed and state_dir:
+                adapter.checkpoint.unlink(missing_ok=True)
+            adapter.diagnostics.close()
+            node.destroy_node()
+            if rclpy.ok():
+                rclpy.shutdown()
 
 
 if __name__ == '__main__':

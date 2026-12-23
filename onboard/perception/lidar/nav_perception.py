@@ -380,8 +380,8 @@ def serve():
         if reader is not None:
             receive_factory()
         process_scans()
-        status.publish(String(data=json.dumps(dict(frames=terrain.frames, error=map_error or error, joints=joint_status,
-                                                  terrain=map_stats,
+        status.publish(String(data=json.dumps(dict(processId=os.getpid(), frames=terrain.frames, error=map_error or error, joints=joint_status,
+                                                  terrain=map_stats, scanStamp=planner.published_stamp if planner else None,
                                                   source=source, odometry='robot_pose' if factory else 'fastlio',
                                                   factoryStamp=factory_stamp))))
 

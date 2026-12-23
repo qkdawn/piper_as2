@@ -10,7 +10,8 @@ import time
 ROOT = Path.home() / 'as2_platform/maps/nav'
 LOGS = ('nav_localization', 'nav_driver', 'controller_server', 'planner_server',
         'collision_monitor', 'velocity_smoother', 'bt_navigator', 'nav_sensors',
-        'nav_factory', 'nav_perception', 'nav_accumulated', 'as2_ekf', 'sensor_clock',
+        'nav_factory', 'nav_perception', 'scan_planner_node', 'closed_loop_controller',
+        'nav_accumulated', 'as2_ekf', 'sensor_clock',
         'fastlio_mapping', 'nav_reference', 'map_server', 'behavior_server', 'lifecycle_manager')
 KEY = re.compile('[0-9a-f]{32}')
 
