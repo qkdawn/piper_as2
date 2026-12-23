@@ -20,22 +20,6 @@
 - 定位沿用已有点云定位和水平 map 校正。首次位姿关联、完整跨层重定位与楼梯步态能力需要分别验证。上游控制器在水平面发送全向速度和转向指令，不直接控制足端。记录高度不等于能上楼。
 
 
-## 参考朝向 A/B 仿真
-
-在 AS2-ROS2 中从仓库根目录运行。构建依赖同上，PCL 不在系统目录时设置 `PCL_ROOT`。每组使用新目录，均基于机载通信适配和上游规划参数，默认模拟器与真机部署不变。
-
-```bash
-out=$(mktemp -d)
-for variant in A B; do
-  AS2_SCAN_POSE_AB=$variant AS2_SCAN_ROOT="$out/$variant" bash simulation/build/build-scan.sh || break
-  bash simulation/experiments/scan/run-pose.sh "$out/$variant" >"$out/$variant.jsonl" || break
-done
-```
-
-A 为项目现有 SCAN 跟踪器。B 通过最近参考线段插值航向，在规划碰撞查询中使用该姿态，按跟踪器已有速度上限统一拉伸样条时间，并通过 `yaw_pts` 和 `yaw_dt` 传递等时航向采样，供跟踪器与在线检查使用。只适用于位置可唯一确定朝向的参考线，未处理自交、原地转身或主动选择其他朝向。实验参数由脚本从同一份控制器配置读取。
-
-脚本在独立网络命名空间中运行 SCAN 规划器和闭环控制器，注入已知墙面点云、参考路径和理想平面速度积分里程计。可在构建目录后指定场景名，如 `corridor gate aligned`。走廊倒退、侧向入门和预先对正入门使用 72 cm 净宽。按独立几何模型计算双圆柱到墙的最小净空，非正计碰撞，不中断仿真。`spline_finish_s` 是首条轨迹完成时间，`xy_reached` 另查原目标位置误差是否满足控制器的 `finish_dist`。12 秒仅是观测窗口。分开看原目标到达、朝向和碰撞，不能用局部轨迹完成推断任务成功。未运行 Nav2 全局规划、底盘动力学或足端接触。
-
 ## 地图显示
 
 网页在 map 坐标系按 0.065 m 分格，将地图点加回雷达高度后，与收到的实时三维预览点一起计算每格的 XYZ 算术平均值。体素按 [PCL VoxelGrid 的质心法](https://pointclouds.org/documentation/tutorials/voxel_grid.html)摆放，每个点权重相同，未观测区域不插值。显示转换保留原始 PCD、定位和规划数据。

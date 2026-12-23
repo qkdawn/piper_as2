@@ -5,14 +5,6 @@ ws="$(cd "$(dirname "$0")" && pwd)"
 repo="$ws/../../.cache/scan-planner"
 rev=d0b921c9b05a6d291d144d60882b2e0e88d2c0e0
 s=${AS2_SCAN_ROOT:-$HOME/.local/share/as2-scan}
-case ${AS2_SCAN_POSE_AB:-} in
-  A|B|C2)
-    # Keep experimental binaries and upstream YAML out of the active simulator.
-    [[ ${AS2_SCAN_ROOT:-} == /* && ! -e "$s" ]] || { echo "Set AS2_SCAN_ROOT to a new absolute path" >&2; exit 1; }
-    AS2_SCAN_TRANSPORT=1 ;;
-  '') ;;
-  *) echo "Expected AS2_SCAN_POSE_AB=A, B or C2" >&2; exit 1 ;;
-esac
 p=$(readlink -e "$HOME/.local/share/as2-ros/lyrical/current/ros")
 pcl=${PCL_ROOT:-/usr}
 export ROS_DISTRO=lyrical PATH=$p/bin:$PATH AMENT_PREFIX_PATH=$p CMAKE_PREFIX_PATH=$p
@@ -23,13 +15,11 @@ cp plan_manage/config/{controllers,planner}.yaml "$s"
 # At 0.5 m/s, renew the local spline after 1 s of travel with a 3 s
 # lookahead. The optimizer declines segments shorter than 0.2 m. Let
 # the existing controller finish them without spawning failed replans.
-if [[ -z ${AS2_SCAN_POSE_AB:-} ]]; then
 sed -i '
   s/planning_horizon: 7\.5/planning_horizon: 1.5/
   s/fsm\.thresh_replan: 1\.0/fsm.thresh_replan: 0.5/
   s/fsm\.thresh_no_replan: 0\.1/fsm.thresh_no_replan: 0.2/
 ' "$s/planner.yaml"
-fi
 cmake -G Ninja -S scan_planner_msgs -B "$s/messages" -DCMAKE_INSTALL_PREFIX="$s/install" -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON -DBUILD_TESTING=OFF -DPython3_EXECUTABLE="$p/bin/python" "$@"
 cmake --build "$s/messages" --target install -j2
 sed -Ei 's@(<(cv_bridge|message_filters|tf2_ros)/[^>]+)\.h>@\1.hpp>@g' plan_env/include/plan_env/grid_map.h
@@ -42,14 +32,6 @@ sed -i 's/rmw_qos_profile_sensor_data/rclcpp::SensorDataQoS()/g' plan_env/src/gr
 if [[ ${AS2_SCAN_TRANSPORT:-0} == 1 ]]; then
     # Exercise the on-board adapter in an isolated Lyrical build.
     (cd "$s" && python3 "$ws/scan_transport.py")
-    if [[ ${AS2_SCAN_POSE_AB:-} == B || ${AS2_SCAN_POSE_AB:-} == C2 ]]; then
-        cp "$ws/../experiments/scan/reference_yaw.hpp" plan_env/include/plan_env/
-        patch -p1 --batch --fuzz=0 < "$ws/../experiments/scan/pose.patch"
-    fi
-    if [[ ${AS2_SCAN_POSE_AB:-} == C2 ]]; then
-        cp "$ws/../experiments/scan/se2_lattice.hpp" plan_manage/include/plan_manage/
-        patch -p1 --batch --fuzz=0 < "$ws/../experiments/scan/se2.patch"
-    fi
 else
     sed -i 's/\r$//' plan_manage/src/scan_replan_fsm.cpp
     patch -p1 --batch --fuzz=0 < "$ws/../experiments/scan/scan-reference.patch"
