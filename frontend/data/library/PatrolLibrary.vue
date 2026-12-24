@@ -26,6 +26,7 @@ const used=computed(()=>item.type==='point'&&related.value.some(r=>r.type==='rou
 const stations=computed(()=>{
   if(item.type==='point')return [item]
   return (item.stops||[]).map(s=>{
+    if(s.temporary)return {...s.temporary,name:'临时站点',action:s.action}
     const p=byId.value.get(s.pointId)
     return p?.type==='point'&&sameBinding(item.binding,p.binding)?{...p,action:s.action}:null
   })
@@ -123,9 +124,9 @@ watch([()=>item.id,()=>map.value?.id],async ([,id],_,onCleanup)=>{
       <a v-if="link&&!invalid" :href="link" class="dcPrimary" id="openPatrol" title="核对地图版本后加载，需手动启动任务" @click="scene&&Object.assign(bench,{requestedScene:item.binding.id,requestedMapId:item.binding.version})">在{{scene?'仿真导航':'机载巡检'}}中打开</a>
       <template v-if="item.type==='route'&&!invalid">
         <h3>巡检顺序</h3>
-        <button v-for="(stop,i) in stations" :key="i" class="reference" @click="emit('select',stop.id)">
-          <span :title="stop.name">{{i+1}}　{{stop.name}}</span><small>{{stationActions[stop.action]}}</small><SvgIcon name="next" :size="13"/>
-        </button>
+        <component v-for="(stop,i) in stations" :key="i" :is="stop.id?'button':'div'" class="reference" @click="stop.id&&emit('select',stop.id)">
+          <span :title="stop.id?stop.name:xy(stop)">{{i+1}}　{{stop.name}}</span><small>{{stationActions[stop.action]}}</small><SvgIcon v-if="stop.id" name="next" :size="13"/>
+        </component>
       </template>
       <template v-if="others.length">
         <h3>关联资源</h3>
@@ -151,6 +152,7 @@ p{margin:10px 0;overflow-wrap:anywhere}
 .outcome{display:flex;align-items:center;justify-content:space-between;margin-top:12px;font-size:13px}
 #openPatrol{display:block;padding:7px;text-align:center;margin-top:16px;font-size:13px}
 .reference{display:flex;align-items:center;gap:8px;padding:9px 0;background:white;border:0;border-radius:0;border-bottom:1px solid #edf1f6;color:var(--brand);width:100%}
-.reference:hover{background:#f5f8fc}
+button.reference:hover{background:#f5f8fc}
+div.reference{color:var(--ink);background:transparent}
 .reference span{flex:1;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 </style>

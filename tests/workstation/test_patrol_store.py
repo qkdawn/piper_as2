@@ -45,6 +45,37 @@ class PatrolStoreTests(unittest.TestCase):
                 apply(op="route", revision=revision, item=dict(self.route, binding=binding))
             self.assertEqual(store.read(), before)
 
+    def test_temporary_stops_keep_pose_and_only_explicit_references_link_points(self):
+        temporary = dict(temporary=dict(x=1., y=2., yaw=None), action="arrive")
+        stops = [temporary, dict(pointId=self.key, action="arrive")]
+        result = apply(op="route", revision=1, item=dict(self.route, stops=stops))
+        route = dict(type="route", id=result["saved"]["id"])
+        self.assertEqual(len(result["points"]), 1)
+        updated = dict(self.point, id=self.key, x=4, yaw=-90)
+        result = apply(op="points", revision=2, binding=grid, points=[updated])
+        self.assertEqual(len(result["points"]), 1)
+        exported = apply(op="export", revision=3, rows=[route])
+        self.assertEqual(exported["routes"][0]["stops"], stops)
+        self.assertEqual(exported["points"][0]["x"], 4)
+        self.assertEqual(exported["points"][0]["yaw"], -90)
+        point = dict(type="point", id=self.key)
+        with self.assertRaises(ValueError):
+            apply(op="trash", revision=3, rows=[point])
+        apply(op="trash", revision=3, rows=[route, point])
+        apply(op="restore", revision=4, rows=[route, point])
+        self.assertEqual(store.read()["routes"][0]["stops"], stops)
+
+    def test_reject_mixed_stop_sources_and_invalid_batch_updates(self):
+        before = store.read()
+        invalid = dict(temporary=dict(x=1, y=2), action="arrive", pointId=self.key)
+        with self.assertRaises(ValueError):
+            apply(op="route", revision=1, item=dict(self.route, stops=[self.route["stops"][0], invalid]))
+        update = dict(self.point, id=self.key, x=42)
+        for binding, points in [(dict(grid, version="f"*64), [update]), (grid, [update, update])]:
+            with self.assertRaises(ValueError):
+                apply(op="points", revision=1, binding=binding, points=points)
+        self.assertEqual(store.read(), before)
+
     def test_route_and_referenced_points_change_together(self):
         plan = apply(op="route", revision=1, item=self.route)
         self.assertEqual([p["name"] for p in plan["points"]], ["Dock", "Dock (2)"])

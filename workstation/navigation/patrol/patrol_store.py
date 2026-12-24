@@ -34,21 +34,28 @@ class Binding(Model):
     name: Name
 
 
-class Position(Model):
-    name: Name
+class Pose(Model):
     x: Coord
     y: Coord
     yaw: float | None = Field(default=None, ge=-180, le=180)
 
 
-class Point(Position):
+class Position(Pose):
+    name: Name
+
+
+class PointEdit(Position):
     id: Key | None = None
+
+
+class Point(PointEdit):
     binding: Binding
 
 
 class Stop(Model):
     pointId: Key | None = None
     point: Position | None = None
+    temporary: Pose | None = None
     action: Literal["arrive", "wait", "snapshot", "dwell"]
 
 
@@ -109,7 +116,7 @@ class SavePoint(Change):
 class SavePoints(Change):
     op: Literal["points"]
     binding: Binding
-    points: list[Position] = Field(min_length=1)
+    points: list[PointEdit] = Field(min_length=1)
 
 
 class SaveRoute(Change):
@@ -197,6 +204,11 @@ def map_key(binding):
     return binding["kind"], binding["id"], binding["version"], binding["frame"]
 
 
+def validate_pose(binding, pose):
+    if binding["kind"] == "scene" and max(abs(pose["x"]), abs(pose["y"])) > 3000:
+        raise ValueError("巡检点超出仿真坐标范围")
+
+
 def save(items, kind, data, *, inline=False):
     records = items[kind]
     key = data.get("id") or uuid4().hex
@@ -215,15 +227,19 @@ def save(items, kind, data, *, inline=False):
             suffix += 1
         data["name"] = f"{base} ({suffix})"
     if kind == "point":
-        if binding["kind"] == "scene" and max(abs(data["x"]), abs(data["y"])) > 3000:
-            raise ValueError("巡检点超出仿真坐标范围")
+        validate_pose(binding, data)
     else:
         for stop in data["stops"]:
-            if bool(stop.get("pointId")) == bool(stop.get("point")):
-                raise ValueError("每站需选择一个巡检点或新建一点")
+            if sum(stop.get(field) is not None for field in ("pointId", "point", "temporary")) != 1:
+                raise ValueError("每站需指定且仅指定一个已有点位、新建点位或临时站点")
             if (binding["kind"] == "scene") != (stop["action"] == "dwell"):
                 raise ValueError("所选地图不支持此到站动作")
             new = stop.pop("point", None)
+            if stop["temporary"] is not None:
+                validate_pose(binding, stop["temporary"])
+                del stop["pointId"]
+                continue
+            del stop["temporary"]
             if new:
                 # Inline points are committed with their route, never left behind on failure.
                 stop["pointId"] = save(items, "point", dict(new, binding=binding), inline=True)["id"]
@@ -247,6 +263,8 @@ def validate_plan(items):
                 names.add(label)
     for route in items["route"].values():
         for stop in route["stops"]:
+            if "temporary" in stop:
+                continue
             point = items["point"].get(stop["pointId"])
             if not point:
                 raise ValueError(f"路线「{route['name']}」仍在引用此点，请先移除关联")
@@ -291,6 +309,8 @@ def batch(db, items, change):
     if op == "export":
         for route in selected["route"].values():
             for stop in route["stops"]:
+                if "temporary" in stop:
+                    continue
                 key = stop["pointId"]
                 selected["point"][key] = items["point"][key]
         return {"format": "as2-patrol-v1", **{k+"s": list(v.values()) for k, v in selected.items()}}
@@ -343,6 +363,9 @@ def apply(change):
                 return exported
         elif isinstance(change, SavePoints):
             binding = change.binding.model_dump()
+            keys = [p.id for p in change.points if p.id]
+            if len(set(keys)) != len(keys):
+                raise ValueError("不能重复更新同一巡检点")
             saved = [save(items, "point", dict(point.model_dump(), binding=binding))
                      for point in change.points]
         else:

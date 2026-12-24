@@ -10,7 +10,8 @@ const {points,trace,plan,telemetry,stations,grid,scene,compact}=defineProps({
 const emit=defineEmits(['select'])
 const plot=ref(),surface=ref(),cursor=ref(0),zoom=ref(1),pan=ref([0,0]),showPlan=ref(true)
 const {width,height}=useElementSize(plot)
-const selectable=computed(()=>!compact&&stations?.length>1)
+const routeView=computed(()=>!compact&&stations?.length>1)
+const selectable=i=>routeView.value&&!!stations[i]?.id
 const fit=()=>{pan.value=[0,0];zoom.value=1}
 watch(()=>points,()=>{cursor.value=Math.max(0,points.length-1);fit()},{immediate:true})
 const frame=computed(()=>{
@@ -78,8 +79,8 @@ watchEffect(()=>{
         <template v-if="!trace">
           <polyline :points="frame.line.join(' ')" fill="none" stroke="#91bfff" stroke-dasharray="6 6" stroke-width="2.5"/>
           <g v-for="([x,y],i) in frame.line" :key="i" :transform="'translate('+x+' '+y+')'"
-             :role="selectable?'button':null" :aria-label="stations?.[i]?.name" :tabindex="selectable?0:null"
-             @click="selectable&&emit('select',stations[i].id)" @keydown.enter="selectable&&emit('select',stations[i].id)">
+             :role="selectable(i)?'button':null" :aria-label="stations?.[i]?.name" :tabindex="selectable(i)?0:null"
+             @click="selectable(i)&&emit('select',stations[i].id)" @keydown.enter="selectable(i)&&emit('select',stations[i].id)">
             <title>{{stations?.[i]?.name}}</title>
             <path v-if="!compact&&stations?.[i]?.yaw!=null" d="M15 -6 L27 0 L15 6Z" fill="#ffca6e" :transform="`rotate(${-stations[i].yaw})`"/>
             <circle :r="compact?10:14" fill="#205dce" stroke="white" stroke-width="2"/>
@@ -97,7 +98,7 @@ watchEffect(()=>{
           <span v-if="points.length" class="actual">{{scene?'定位轨迹':telemetry?'预演轨迹':'运动轨迹'}}</span>
           <label v-if="plan?.length"><input type="checkbox" v-model="showPlan">初始计划</label>
         </template>
-        <span v-else-if="selectable">站序示意</span>
+        <span v-else-if="routeView">站序示意</span>
       </div>
       <div v-if="frame&&!compact" class="scaleBar"><i :style="{width:frame.bar+'px'}"></i>{{frame.distance}} m</div>
       <div v-if="frame&&!compact" class="tools">

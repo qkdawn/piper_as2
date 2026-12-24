@@ -126,7 +126,7 @@ export function catalogRows(files,patrol,activities,sceneMaps){
       }
     }
     if(row.type==='result')connect(row,byId.get(row.routeId))
-    if(row.type==='route')for(const stop of row.stops)connect(row,byId.get(stop.pointId))
+    if(row.type==='route')for(const stop of row.stops)if(stop.pointId)connect(row,byId.get(stop.pointId))
   }
   return rows
 }
