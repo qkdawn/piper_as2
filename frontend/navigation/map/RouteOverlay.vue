@@ -2,13 +2,13 @@
 import {computed,ref,watch} from 'vue'
 import {useEventListener} from '@vueuse/core'
 
-const props=defineProps(['placement','catalog','hideLinks','markers','route','selected','editable','projectBack','contains'])
+const props=defineProps(['batch','placement','catalog','hideLinks','markers','route','selected','editable','projectBack','contains'])
 const emit=defineEmits(['select','edit'])
 const layer=ref(null),gesture=ref(null)
 const points=computed(()=>props.markers.map((xy,i)=>{
   if(!xy||!props.route[i])return null
   const preview=gesture.value?.index===i?gesture.value:null
-  const [x,y]=preview?.position||xy
+  const [x,y]=gesture.value?.positions?.get(i)||preview?.position||xy
   return {x,y,yaw:preview?.angle??props.route[i][2]}
 }))
 const current=computed(()=>props.placement??points.value[props.selected])
@@ -53,7 +53,45 @@ function orient(){
   collapsed.value=false
   turning.value=true
 }
-defineExpose({orient,dismiss})
+const rect=computed(()=>{
+  const g=gesture.value
+  if(!g?.box)return null
+  return {left:Math.min(g.x,g.toX),top:Math.min(g.y,g.toY),width:Math.abs(g.x-g.toX),height:Math.abs(g.y-g.toY)}
+})
+const highlighted=computed(()=>{
+  const r=rect.value
+  if(!r)return props.batch?.ids
+  const ids=new Set(gesture.value.base)
+  points.value.forEach((p,i)=>{
+    if(p&&p.x>=r.left&&p.x<=r.left+r.width&&p.y>=r.top&&p.y<=r.top+r.height)ids.add(i)
+  })
+  return ids
+})
+function beginBox(e){
+  const b=props.batch
+  if(!b||!props.editable||gesture.value||e.button!==0||(!e.shiftKey&&!b.ids))return
+  e.stopPropagation()
+  const bounds=layer.value.getBoundingClientRect()
+  const x=e.clientX-bounds.left,y=e.clientY-bounds.top
+  layer.value.setPointerCapture(e.pointerId)
+  gesture.value={box:true,id:e.pointerId,x,y,toX:x,toY:y,startX:e.clientX,startY:e.clientY,
+    base:e.shiftKey?b.ids:null}
+}
+function moveBatch(g,dx,dy){
+  if(g.box){g.toX=g.x+dx;g.toY=g.y+dy;return}
+  if(!g.group||(!g.positions&&Math.hypot(dx,dy)<3))return
+  g.positions=new Map()
+  g.changes=new Map()
+  g.invalid=false
+  for(const [i,[x,y]] of g.group){
+    const pos=[x+dx,y+dy]
+    const [mx,my]=props.projectBack(pos).map(v=>+v.toFixed(3))
+    if(!props.contains([mx,my]))g.invalid=true
+    g.positions.set(i,pos)
+    g.changes.set(i,{x:mx,y:my})
+  }
+}
+defineExpose({orient,dismiss,beginBox})
 function cancel(){
   gesture.value=null
   turning.value=false
@@ -61,7 +99,16 @@ function cancel(){
 useEventListener(window,'keydown',e=>{if(e.key==='Escape')dismiss()})
 watch([()=>props.editable,()=>props.route.length],()=>{cancel();collapsed.value=false})
 watch(()=>props.selected,i=>{collapsed.value=false;if(gesture.value?.index!==i)cancel()})
+watch(()=>props.batch?.ids,()=>{if(gesture.value?.batch||gesture.value?.box)cancel()})
 function pressPin(e,index){
+  if(props.batch&&(props.batch.ids||e.shiftKey)){
+    if(e.button!==0||gesture.value)return
+    e.currentTarget.setPointerCapture(e.pointerId)
+    const ids=props.batch.ids
+    gesture.value={batch:true,index,id:e.pointerId,startX:e.clientX,startY:e.clientY,
+      group:ids?.has(index)&&!e.shiftKey?new Map([...ids].map(i=>[i,props.markers[i]])):null}
+    return
+  }
   const rect=e.currentTarget.getBoundingClientRect()
   const distance=Math.hypot(e.clientX-rect.left-rect.width/2,e.clientY-rect.top-rect.height/2)
   const rim=index===props.selected&&points.value[index].yaw==null&&distance>=pinRadius-5
@@ -80,6 +127,7 @@ function move(e){
   const g=gesture.value
   if(!g||g.id!==e.pointerId)return
   const dx=e.clientX-g.startX,dy=e.clientY-g.startY
+  if(g.box||g.batch)return moveBatch(g,dx,dy)
   if((!g.turn||g.handle)&&!g.position&&g.angle==null&&Math.hypot(dx,dy)<3)return
   if(g.turn){
     const rect=layer.value.getBoundingClientRect()
@@ -96,7 +144,18 @@ function finish(e){
   const g=gesture.value
   if(!g||g.id!==e.pointerId)return
   move(e)
+  const ids=highlighted.value
   gesture.value=null
+  if(g.box){
+    if(ids.size)props.batch?.select(ids)
+    else props.batch?.exit()
+    return
+  }
+  if(g.batch){
+    if(!g.positions)props.batch?.toggle(g.index)
+    else if(!g.invalid)props.batch?.move(g.changes)
+    return
+  }
   if(!props.editable||g.invalid)return
   if(g.turn)turning.value=false
   if(g.retract||g.angle!=null)emit('edit',g.index,{yaw:g.retract?null:g.angle})
@@ -110,21 +169,22 @@ function finish(e){
 <template>
   <div ref="layer" class="overlay" :class="{turning:turning&&current}" @pointermove="move" @pointerup="finish"
        @pointercancel="cancel" @lostpointercapture="gesture=null" @pointerdown.self="begin($event,selected,true)">
+    <div v-if="rect" class="selectionBox" :style="{left:rect.left+'px',top:rect.top+'px',width:rect.width+'px',height:rect.height+'px'}"/>
     <svg v-if="!hideLinks" class="links" aria-hidden="true">
       <line v-for="({a,b},i) in segments" :key="i" :x1="a.x" :y1="a.y" :x2="b.x" :y2="b.y"/>
     </svg>
     <template v-for="(p,i) in points" :key="i">
-      <button v-if="p" class="pin" :class="{chosen:i===selected,directed:i===selected&&editable&&!collapsed,free:p.yaw==null,retract:i===selected&&gesture?.retract,invalid:gesture?.index===i&&gesture.invalid}"
+      <button v-if="p" class="pin" :class="{chosen:highlighted?highlighted.has(i):i===selected,directed:i===selected&&editable&&!collapsed,free:p.yaw==null,retract:i===selected&&gesture?.retract,invalid:gesture?.invalid&&(gesture.index===i||gesture.positions?.has(i))}"
               :style="{left:p.x+'px',top:p.y+'px'}" :disabled="!editable" :aria-label="'地图第'+(i+1)+'站'"
-              :aria-pressed="i===selected" :title="i===selected&&p.yaw==null&&!gesture?'拖动边缘设置朝向，拖动中心移动点位':undefined"
-              @pointerdown="pressPin($event,i)" @click="emit('select',i)">
+              :aria-pressed="highlighted?highlighted.has(i):i===selected" :title="i===selected&&p.yaw==null&&!gesture?'拖动边缘设置朝向，拖动中心移动点位':undefined"
+              @pointerdown="pressPin($event,i)" @click="(catalog||!$event.detail)&&(batch?.ids?batch.toggle(i):emit('select',i))">
         <span>{{i+1}}</span>
         <svg v-if="p.yaw!=null" viewBox="-14 -14 28 28" :style="{transform:'rotate('+(-p.yaw)+'deg)'}" aria-hidden="true">
           <circle cx="14" cy="0" r="3"/>
         </svg>
       </button>
     </template>
-    <div v-if="editable&&current&&(placement||!collapsed)" class="heading-ring" :class="{expanded}"
+    <div v-if="!highlighted&&editable&&current&&(placement||!collapsed)" class="heading-ring" :class="{expanded}"
          :style="{left:current.x+'px',top:current.y+'px','--yaw':-(current.yaw??45)+'deg'}">
       <svg viewBox="0 0 80 80" aria-hidden="true">
         <circle v-for="(dot,i) in dots" :key="i" class="tick" r="1.8"
@@ -142,6 +202,7 @@ function finish(e){
 
 <style scoped>
 .overlay,.links{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.selectionBox{position:absolute;background:#448aff30;border:1px solid #76b5ff;border-radius:4px;box-sizing:border-box}
 .links line{stroke:#79b4ff;stroke-width:2;stroke-dasharray:6 6;stroke-linecap:round}
 .overlay .pin{position:absolute;transform:translate(-50%,-50%);width:32px;height:32px;min-height:0;box-sizing:border-box;
   display:grid;place-items:center;padding:0;border:1.5px solid #b9d6ff;border-radius:50%;background:#192e49;

@@ -16,7 +16,7 @@ import ViewDeck from '../../shared/components/ViewDeck.vue'
 import MapTools from './MapTools.vue'
 import PatrolCloud from './PatrolCloud.vue'
 
-const props=defineProps(['routePreview','picking','library','grid','state','route','pose','path','locked','task','selected','cloudMap'])
+const props=defineProps(['batch','routePreview','picking','library','grid','state','route','pose','path','locked','task','selected','cloudMap'])
 const visible=ref([])
 const mapVisible=computed(()=>visible.value.includes('global')||visible.value.includes('cloud'))
 const stops=computed(()=>props.routePreview?.markers.map(editorPoint)??(props.task?.waypoints||props.route.map(editorPoint)))
@@ -80,11 +80,11 @@ onMounted(()=>{
  <ViewDeck ref="deck" storage-key="patrol" :views="views" default-layout="main" toolbar="#plannerLayout"
    @visibility-change="visible=$event">
   <template #global>
-    <div class="viewport">
+    <div class="viewport" :class="{selecting:batch?.ids}" @pointerdown.capture="$event.target===canvas&&overlay?.beginBox($event)">
      <canvas ref="canvas" @pointerdown="!adding&&overlay?.dismiss()" :data-tool="locked?'pan':ui.tool" :data-grid-width="grid.width" :data-grid-height="grid.height"
        :aria-label="adding?'点击地图添加巡检点，拖动设置朝向，滚轮缩放':'巡检地图，拖动平移，滚轮缩放'"/>
      <RouteOverlay v-if="routePreview" :markers="markers" :route="routePreview.markers" :selected="routePreview.selected"/>
-     <RouteOverlay :catalog="library&&selected<0" :hide-links="true" ref="overlay" :placement="placement" v-else-if="!locked" :markers="markers" :route="route" :selected="selected"
+     <RouteOverlay :batch="batch" :catalog="library&&selected<0" :hide-links="true" ref="overlay" :placement="placement" v-else-if="!locked" :markers="markers" :route="route" :selected="selected"
        :editable="!locked" :project-back="point=>mapper.meter(point)" :contains="map.contains"
        @select="emit('select',$event)" @edit="(i,patch)=>emit('edit',i,patch)"/>
      <LocalLayers :planner="planner" :state="state" @update="layers=$event"/>
@@ -131,6 +131,7 @@ onMounted(()=>{
 .mapZoom{position:static;flex-direction:row;gap:6px;border:none;padding:0;background:none;box-shadow:none}
 .mapZoom :deep(button){padding:0;font-size:17px}
 #patrolCloudTools,#patrolCloudTools :deep(.cloudViews){display:contents}
+.selecting canvas{cursor:crosshair!important}
 .viewport{container-type:size;position:relative;overflow:hidden;min-width:0;min-height:0;background:var(--view-bg)}
 canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
 canvas[data-tool=pan]{cursor:grab}

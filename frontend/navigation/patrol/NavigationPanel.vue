@@ -1,13 +1,14 @@
 <script setup>
 import Button from '../../shared/ui/Button.vue'
 import Input from '../../shared/ui/Input.vue'
-import {MapPin,Route,Ellipsis,Plus,Check} from '@lucide/vue'
+import {MapPin,Route,Ellipsis,Plus,ListChecks,Trash2} from '@lucide/vue'
+import {useEventListener} from '@vueuse/core'
 import {computed,inject,ref,shallowRef,useId,watch} from 'vue'
 import RouteLibrary from './RouteLibrary.vue'
 import PointLibrary from './PointLibrary.vue'
 import PatrolStops from './PatrolStops.vue'
 import {maxLoops} from './patrol.js'
-import {bindingKey, loadPatrols, savePatrol, patrolAction} from './patrolStore.js'
+import {bindingKey, loadPatrols, savePoints, savePatrol, patrolAction} from './patrolStore.js'
 
 const props=defineProps({
   contains:Function,teaching:String,
@@ -65,7 +66,7 @@ function reusable(p){
 const valid=computed(()=>props.points.length>=2&&props.points.every(complete))
 const action=p=>props.onboard?p.action||'arrive':'dwell'
 const currentPoint=computed(()=>reusable(selected.value))
-const canUpdate=computed(()=>form.value==='route'?existing.value:byId.value.get(pointId.value))
+const canUpdate=computed(()=>form.value==='route'?existing.value:form.value==='point'&&byId.value.get(pointId.value))
 const locked=computed(()=>busy.value||props.locked||props.executing||props.manual)
 const routeMatch=computed(()=>{
   const r=existing.value
@@ -79,6 +80,7 @@ const names=computed(()=>props.points.map(p=>reusable(p)?.name||''))
 function note(text,bad=false){notice.value=text;error.value=bad}
 function update(patrol,places,cycles=1,at=0){
   if(locked.value)return
+  leaveBatch()
   picking.value=false
   form.value=''
   choice.value=at
@@ -170,17 +172,14 @@ function edit(kind){
 function save(replace){
   const kind=form.value,title=name.value.trim()
   if(locked.value||!title||!store.value||!key.value)return
+  if(kind==='points'||kind==='subset')return saveSelection(kind,title)
   const editing=props.points
   const entry={name:title,binding:props.binding}
   if(replace&&canUpdate.value)entry.id=canUpdate.value.id
   if(kind==='route'){
     if(!valid.value)return note('请先在地图上选择至少两个完整站点。',true)
     entry.loops=loops.value
-    entry.stops=props.points.map((p,i)=>{
-      const found=reusable(p)
-      if(found)return {pointId:found.id,action:action(p)}
-      return {point:{name:title.slice(0,38)+' · '+(i+1),x:p.x,y:p.y,yaw:p.yaw},action:action(p)}
-    })
+    entry.stops=routeStops(props.points,title)
   }else{
     if(!complete(selected.value))return note('请先在地图上选择位置。',true)
     const {x,y,yaw}=selected.value
@@ -219,6 +218,7 @@ const tab=ref('任务'),library=ref(null),routeLibrary=ref(null)
 const picking=ref(false)
 function startPick(){
   if(locked.value)return
+  leaveBatch()
   picking.value=true
   emit('pick')
 }
@@ -231,7 +231,66 @@ function setMode(patrol){
   else finishPick()
 }
 watch([key,tab,locked,()=>props.unavailable],finishPick)
-defineExpose({library,finishPick,picking:computed(()=>library.value?library.value.placing:picking.value),
+const board=ref(null),ids=ref(null),angle=ref(0)
+const canSelect=computed(()=>props.onboard&&props.patrol&&tab.value==='任务'&&!props.locked&&
+  !props.executing&&!props.manual&&!props.review&&!props.unavailable&&props.points.length>0)
+const chosen=computed(()=>props.points.filter((_,i)=>ids.value?.has(i)))
+function selectMany(indices){
+  if(!canSelect.value||busy.value)return
+  finishPick()
+  selectedStation.value=-1
+  ids.value=new Set(indices)
+}
+function toggle(i){
+  const next=new Set(ids.value??(selectedStation.value<0?[]:[selectedStation.value]))
+  if(next.has(i))next.delete(i)
+  else next.add(i)
+  selectMany(next)
+}
+function selectAll(all){selectMany(all?props.points.keys():[])}
+function leaveBatch(){ids.value=null}
+watch([key,canSelect,()=>props.points.length,()=>props.patrol],leaveBatch)
+function changeSelected(fn){
+  if(locked.value||!ids.value?.size)return
+  emit('change',props.points.map((p,i)=>ids.value.has(i)?fn(p,i):p).filter(Boolean))
+}
+const batch=computed(()=>canSelect.value&&!busy.value?{
+  ids:ids.value,toggle,select:selectMany,exit:leaveBatch,
+  move:positions=>changeSelected((p,i)=>({...p,...positions.get(i)}))
+}:null)
+useEventListener(window,'keydown',e=>{
+  if(!batch.value||!board.value?.getClientRects().length||document.querySelector('dialog[open],:popover-open')||
+     e.target.closest?.('input,textarea,select,[contenteditable]'))return
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='a'){
+    e.preventDefault()
+    selectAll(true)
+  }else if(e.key==='Escape')leaveBatch()
+})
+function setHeading(yaw){
+  if(yaw!==null&&(!Number.isFinite(yaw)||Math.abs(yaw)>180))return
+  changeSelected(p=>({...p,yaw}))
+  form.value=''
+}
+function routeStops(list,title){
+  return list.map((p,i)=>{
+    const found=reusable(p)
+    if(found)return {pointId:found.id,action:action(p)}
+    return {point:{name:title.slice(0,38)+' · '+(i+1),x:p.x,y:p.y,yaw:p.yaw},action:action(p)}
+  })
+}
+function saveSelection(kind,title){
+  const list=chosen.value,binding=props.binding,rev=store.value.revision
+  if(!list.length||!list.every(complete))return
+  const request=kind==='points'
+    ?()=>savePoints(binding,list.map(({x,y,yaw},i)=>({name:title+' · '+(i+1),x,y,yaw})),rev)
+    :()=>savePatrol('route',{binding,name:title,loops:loops.value,stops:routeStops(list,title)},rev)
+  return syncCatalog(request,()=>{
+    form.value=''
+    leaveBatch()
+    note('')
+  })
+}
+defineExpose({batch,saving:busy,library,finishPick,picking:computed(()=>library.value?library.value.placing:picking.value),
   editingRoute:computed(()=>!!routeLibrary.value?.editing),
   routePreview:computed(()=>routeLibrary.value?.preview),
   browsingRoutes:computed(()=>tab.value==='路线')})
@@ -281,7 +340,7 @@ function writePoint(point){
 </script>
 
 <template>
-  <aside class="navigationPanel" :class="{activeTask:manual||executing,browsing:tab!=='任务'&&canBrowse}" aria-label="导航任务">
+  <aside ref="board" class="navigationPanel" :class="{activeTask:manual||executing,browsing:tab!=='任务'&&canBrowse}" aria-label="导航任务">
     <div v-if="canBrowse" class="navTabs" role="group" aria-label="导航工作区">
       <button v-for="item in ['任务','点位','路线']" :key="item" :aria-pressed="tab===item"
         :disabled="busy||(library?.editing||routeLibrary?.editing)&&tab!==item" @click="openTab(item)">{{item}}</button>
@@ -317,7 +376,13 @@ function writePoint(point){
         <Button size="sm" variant="ghost" id="singleMode" :disabled="locked" :aria-pressed="!patrol" @click="setMode(false)"><MapPin/>单点导航</Button>
         <Button size="sm" variant="ghost" id="patrolMode" :disabled="locked" :aria-pressed="patrol" @click="setMode(true)"><Route/>多点巡检</Button>
       </div>
-      <div v-if="patrol" class="routeTitle">
+      <div v-if="ids" class="batchBar">
+        <label><input type="checkbox" aria-label="全选站点" :checked="ids.size===props.points.length"
+          :indeterminate="ids.size>0&&ids.size<props.points.length" @change="selectAll($event.target.checked)"/>全选</label>
+        <b>{{ids.size}} / {{props.points.length}}</b>
+        <Button size="sm" variant="ghost" @click="leaveBatch">完成</Button>
+      </div>
+      <div v-else-if="patrol" class="routeTitle">
         <button type="button" id="savedRoute" :popovertarget="routeMenuId" :disabled="locked||!routes.length"
                 :aria-label="'巡检路线，'+(existing?.name||'新路线')+'，'+props.points.length+' 站'">
           <b :title="existing?.name">{{existing?.name||'新路线'}}</b>
@@ -336,9 +401,10 @@ function writePoint(point){
             <b>{{r.name}}</b><span>{{r.stops.length}} 站</span>
           </button>
         </div>
-        <Button v-if="onboard&&props.points.length" type="button" size="icon-sm" variant="ghost"
-                :disabled="locked" :title="picking?'完成加站':'追加站点'" :aria-label="picking?'完成加站':'追加站点'"
-                @click="picking?finishPick():startPick()"><Check v-if="picking"/><Plus v-else/></Button>
+        <template v-if="onboard&&props.points.length">
+          <Button v-if="!picking" size="icon-sm" variant="ghost" :disabled="locked" title="追加站点" aria-label="追加站点" @click="startPick"><Plus/></Button>
+          <Button size="sm" variant="ghost" :disabled="locked" title="多选 · Shift 拖动框选" @click="selectMany([])"><ListChecks/>多选</Button>
+        </template>
         <Button size="sm" variant="ghost" v-if="key&&valid&&!routeMatch" class="navText" id="nameRoute" :disabled="locked" @click="edit('route')">保存</Button>
       </div>
       <slot name="editor"/>
@@ -348,10 +414,16 @@ function writePoint(point){
           {{picking?'在地图上选点 · Esc 退出':patrol?'新建路线':'选择目标'}}
         </Button>
       </div>
-      <PatrolStops v-else v-model:selected="selectedStation" :points="props.points" :single="!patrol" :required-single="!onboard" :coordinates="onboard"
+      <PatrolStops v-else :batch="batch" v-model:selected="selectedStation" :points="props.points" :single="!patrol" :required-single="!onboard" :coordinates="onboard"
                    :names="names" :locked="locked" :can-save="!!key" @save="savePoint" @orient="emit('orient',$event)"
                    @edit="(i,key,value)=>emit('edit',i,key,value)" @change="form='';emit('change',$event)"/>
-      <div v-if="patrol" class="navCycles">
+      <div v-if="ids" class="batchActions">
+        <Button size="sm" variant="outline" :disabled="!ids.size||locked" @click="angle=chosen[0].yaw??0;edit('heading')">统一朝向</Button>
+        <Button size="sm" variant="outline" :disabled="!key||!ids.size||locked" @click="edit('points')">存为点位</Button>
+        <Button size="sm" variant="outline" :disabled="!key||ids.size<2||locked" @click="edit('subset')">生成路线</Button>
+        <Button size="icon-sm" variant="ghost" title="从路线移除" aria-label="从路线移除" :disabled="!ids.size||locked" @click="changeSelected(()=>null)"><Trash2/></Button>
+      </div>
+      <div v-else-if="patrol" class="navCycles">
         <label for="patrolLoops">巡检圈数</label>
         <div>
           <Button size="icon-sm" variant="ghost" aria-label="减少圈数" :disabled="locked||loops<=1" @click="loops--">−</Button>
@@ -361,10 +433,20 @@ function writePoint(point){
         </div>
       </div>
       <dialog ref="dialog" class="taskDialog" @cancel="form=''" @click.self="form=''">
-        <form v-if="form&&key" class="patrolNaming" @submit.prevent="save(false)">
-          <strong>{{form==='route'?'保存路线':'存入点位库'}}</strong>
-          <Input autofocus id="patrolName" :aria-label="form==='point'?'巡检点名称':'路线名称'" v-model="name" maxlength="40"
-                 :placeholder="form==='point'?'输入巡检点名称':'输入路线名称'" :disabled="locked" autocomplete="off"/>
+        <form v-if="form==='heading'" class="patrolNaming" @submit.prevent="setHeading(angle)">
+          <strong>统一朝向（°）</strong>
+          <input class="angleInput" type="number" required autofocus min="-180" max="180" step="any" v-model.number="angle" aria-label="朝向角度"/>
+          <div>
+            <Button class="navPrimary" size="sm" type="submit">应用</Button>
+            <Button size="sm" type="button" variant="outline" @click="setHeading(null)">自由朝向</Button>
+            <Button size="sm" type="button" variant="ghost" @click="form=''">取消</Button>
+          </div>
+        </form>
+        <form v-else-if="form&&key" class="patrolNaming" @submit.prevent="save(false)">
+          <strong>{{form==='route'||form==='subset'?'保存路线':'存入点位库'}}</strong>
+          <Input autofocus id="patrolName" :aria-label="form==='points'?'点位名前缀':form==='point'?'巡检点名称':'路线名称'" v-model="name" maxlength="40"
+                 :placeholder="form==='points'?'点位名前缀':form==='point'?'输入巡检点名称':'输入路线名称'" :disabled="locked" autocomplete="off"/>
+          <small v-if="form==='points'">{{name.trim()||'点位'}} · 1 … 共 {{ids?.size}} 个</small>
           <small v-if="canUpdate&&form==='point'">更新「{{canUpdate.name}}」会同步影响引用它的路线。</small>
           <span v-if="error&&notice" role="alert">{{notice}}</span>
           <div>
@@ -410,5 +492,12 @@ function writePoint(point){
 .navTabs button:hover{color:var(--ink);background:var(--field)}
 .navTabs button[aria-pressed=true]{background:var(--field);color:var(--ink);font-weight:600}
 .navTabs button:disabled{cursor:default;opacity:.55}
+.angleInput{background:var(--field);color:var(--ink);padding:8px 10px;border-radius:7px;border:1px solid var(--edge);font-size:16px}
+.batchBar,.batchBar label,.batchActions{display:flex;align-items:center;gap:8px;font-size:14px}
+.batchBar input{accent-color:var(--accent);width:16px;height:16px;margin:0 2px 0 13px}
+.batchBar b{margin-right:auto;font-weight:500;color:var(--muted)}
+.batchActions{flex-wrap:wrap;gap:5px}
+.batchActions button{flex:auto;padding:0 7px}
+.batchActions button:last-child{color:var(--danger);flex:none}
 .navTabs+.navPanelTitle{padding-top:0}
 </style>

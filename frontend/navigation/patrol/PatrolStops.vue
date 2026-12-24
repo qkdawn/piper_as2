@@ -4,14 +4,14 @@ import {useEventListener} from '@vueuse/core'
 
 const props=defineProps({
   points:{type:Array,required:true}, locked:Boolean, single:Boolean,
-  names:Array, requiredSingle:Boolean, canSave:Boolean, coordinates:Boolean, catalog:Boolean, readonly:Boolean
+  batch:Object,names:Array, requiredSingle:Boolean, canSave:Boolean, coordinates:Boolean, catalog:Boolean, readonly:Boolean
 })
 const emit=defineEmits(['change','edit','save','orient','highlight','sortPreview'])
 const selected=defineModel('selected',{default:-1})
 const list=useTemplateRef('list'),menu=useTemplateRef('menu')
 const editing=ref(-1)
 const current=computed(()=>props.points[editing.value])
-const draggable=computed(()=>!props.readonly&&!props.single&&!props.locked&&props.points.length>1)
+const draggable=computed(()=>!props.batch?.ids&&!props.readonly&&!props.single&&!props.locked&&props.points.length>1)
 const label=i=>props.names?.[i]||(props.single?'目标点':'站点 '+(i+1))
 
 function showMenu(e,i){
@@ -110,7 +110,9 @@ function drop(e){
   emit('change',reordered(from,to))
 }
 function select(e,i){
-  if(!e.detail||!suppressClick)selected.value=i
+  if(e.detail&&suppressClick)return
+  if(props.batch&&(props.batch.ids||e.shiftKey))props.batch.toggle(i)
+  else selected.value=i
 }
 useEventListener(window,'blur',cancel)
 useEventListener(window,'keydown',e=>{if(e.key==='Escape')cancel()})
@@ -124,11 +126,12 @@ watch(selected,i=>list.value?.children[i]?.scrollIntoView({block:'nearest'}),{fl
     <ol v-if="points.length" :id="catalog?'routeStops':'patrolList'" class="stopList" @mouseleave="emit('highlight',-1)" ref="list" :aria-label="single?'导航目标':'巡检顺序'"
         :class="{draggable,sorting:moving>=0}" :style="moving>=0?{'--gap-top':over*drag.pitch+'px'}:null">
       <li v-for="(point,i) in points" :key="i" :data-waypoint="i" @mouseenter="emit('highlight',i)" :style="rowStyle(i)"
-          :class="{chosen:selected===i||single,lifted:moving===i}">
-        <button type="button" class="station" :disabled="locked" :aria-pressed="selected===i||single"
+          :class="{chosen:batch?.ids?batch.ids.has(i):selected===i||single,lifted:moving===i}">
+        <input v-if="batch?.ids" type="checkbox" :aria-label="'选择第'+(i+1)+'站'" :checked="batch.ids.has(i)" @change="batch.toggle(i)"/>
+        <button type="button" class="station" :disabled="locked" :aria-pressed="batch?.ids?batch.ids.has(i):selected===i||single"
                 @pointerdown="start($event,i)" @pointermove="slide" @pointerup="drop" @pointercancel="cancel"
                 @lostpointercapture="cancel" @click="select($event,i)">
-          <svg v-if="!single&&!readonly" class="grip" viewBox="0 0 16 20" aria-hidden="true">
+          <svg v-if="!single&&!readonly&&!batch?.ids" class="grip" viewBox="0 0 16 20" aria-hidden="true">
             <path d="M5 4h.1M11 4h.1M5 10h.1M11 10h.1M5 16h.1M11 16h.1"/>
           </svg>
           <span class="stopNumber">{{i+1}}</span>
@@ -140,7 +143,7 @@ watch(selected,i=>list.value?.children[i]?.scrollIntoView({block:'nearest'}),{fl
           <span v-if="point.yaw!=null" class="heading">定向</span>
         </button>
         <slot name="tools" :index="i" :point="point">
-        <button type="button" class="more" :disabled="locked" :aria-label="'编辑第'+(i+1)+'站'"
+        <button v-if="!batch?.ids" type="button" class="more" :disabled="locked" :aria-label="'编辑第'+(i+1)+'站'"
                 :aria-expanded="editing===i" @click="showMenu($event,i)">
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h.1M10 10h.1M16 10h.1"/></svg>
         </button>
@@ -163,6 +166,7 @@ watch(selected,i=>list.value?.children[i]?.scrollIntoView({block:'nearest'}),{fl
   --row:44px;position:absolute;inset:0;isolation:isolate;list-style:none;margin:0;padding:0;
   display:grid;align-content:start;grid-template-columns:minmax(0,1fr);gap:2px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin
 }
+.stopList input{width:16px;height:16px;accent-color:var(--accent);margin:0 9px;cursor:pointer}
 .stopList li{position:relative;display:flex;align-items:center;min-width:0;height:var(--row);border-radius:9px;padding:0 4px}
 .stopList button{display:flex;align-items:center;margin:0;gap:9px;color:var(--ink);border:none;border-radius:7px;background:transparent;font:inherit;cursor:pointer;padding:0}
 .stopList .station{flex:1;min-width:0;height:100%;padding-left:3px;justify-content:flex-start;user-select:none}

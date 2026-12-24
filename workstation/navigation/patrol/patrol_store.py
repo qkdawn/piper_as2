@@ -106,6 +106,12 @@ class SavePoint(Change):
     item: Point
 
 
+class SavePoints(Change):
+    op: Literal["points"]
+    binding: Binding
+    points: list[Position] = Field(min_length=1)
+
+
 class SaveRoute(Change):
     op: Literal["route"]
     item: Route
@@ -133,7 +139,7 @@ class Append(Model):
     item: Result
 
 
-Command = Annotated[SavePoint | SaveRoute | Delete | Batch | Append, Field(discriminator="op")]
+Command = Annotated[SavePoint | SavePoints | SaveRoute | Delete | Batch | Append, Field(discriminator="op")]
 
 
 @contextmanager
@@ -335,6 +341,10 @@ def apply(change):
             exported = batch(db, items, change)
             if exported is not None:
                 return exported
+        elif isinstance(change, SavePoints):
+            binding = change.binding.model_dump()
+            saved = [save(items, "point", dict(point.model_dump(), binding=binding))
+                     for point in change.points]
         else:
             saved = save(items, change.op, change.item.model_dump())
         revision += 1

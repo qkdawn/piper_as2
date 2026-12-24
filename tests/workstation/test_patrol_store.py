@@ -28,6 +28,16 @@ class PatrolStoreTests(unittest.TestCase):
         self.route = dict(name="Round", binding=dict(grid, name="Renamed"), loops=2, stops=[
             dict(point=self.point, action="wait"), dict(pointId=self.key, action="arrive")])
 
+    def test_batch_points_commit_together(self):
+        first = dict(self.point, name="Entrance")
+        before = store.read()
+        with self.assertRaises(ValueError):
+            apply(op="points", revision=1, binding=grid, points=[first, self.point])
+        self.assertEqual(store.read(), before)
+        result = apply(op="points", revision=1, binding=grid, points=[first, dict(self.point, name="Exit")])
+        self.assertEqual(result["revision"], 2)
+        self.assertEqual([p["name"] for p in result["saved"]], ["Entrance", "Exit"])
+
     def test_map_version_and_revision_rejections_leave_no_inline_points(self):
         before = store.read()
         for revision, binding in [(0, grid), (1, dict(grid, version="b"*64))]:
