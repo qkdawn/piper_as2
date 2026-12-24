@@ -18,6 +18,18 @@ spec.loader.exec_module(module)
 
 
 class DiagnosticsTests(unittest.TestCase):
+    def test_stop_response_belongs_to_current_request(self):
+        d = nav_diagnostics.MotionDiagnostics()
+        d.authorization(NS(data=json.dumps(dict(enabled=False, stopToken='first', stopResponse=0))))
+        def drive(token):
+            return d.snapshot('paused', 'task', 'office', token)['motion']['drive']
+        self.assertTrue(drive('first')['stopMatched'])
+        self.assertEqual(drive('first')['stopResponse'], 0)
+        self.assertNotIn('stopToken', drive('first'))
+        for token in (None, 'second'):
+            self.assertFalse(drive(token)['stopMatched'])
+            self.assertIsNone(drive(token)['stopResponse'])
+
     def test_segments_and_authorization(self):
         d = nav_diagnostics.MotionDiagnostics()
         d.snapshot('starting', 'private', 'office')
@@ -388,9 +400,12 @@ class PatrolTests(unittest.TestCase):
         self.assertEqual(len(self.transport.started), 1)
 
     def test_stop_during_pause_does_not_cancel_twice_or_forget_home(self):
+        commands = []
+        self.p.drive = commands.append
         self.start()
         self.command('pause')
         self.command('stop')
+        self.assertEqual(commands[-1]['stopToken'], commands[-2]['stopToken'])
         self.assertEqual(self.transport.cancelled, [1])
         self.assertTrue(self.p.pending)
         self.transport.started[0][1]('cancelled')
@@ -400,6 +415,8 @@ class PatrolTests(unittest.TestCase):
 
     def test_old_cancel_response_cannot_fail_resumed_goal(self):
         replies = []
+        commands = []
+        self.p.drive = commands.append
         self.transport.cancel = lambda handle, reply: replies.append(reply)
         self.start()
         self.command('pause')
@@ -409,6 +426,9 @@ class PatrolTests(unittest.TestCase):
         state = self.p.snapshot()
         self.assertEqual((state['phase'], state['error'], state['completed']), ('running', '', 0))
         self.assertFalse(state['cancelling'])
+        self.assertIsNone(self.p.stop_token)
+        self.command('stop')
+        self.assertNotEqual(commands[1]['stopToken'], commands[-1]['stopToken'])
 
     def test_only_current_station_can_update_feedback_or_advance(self):
         callbacks = []

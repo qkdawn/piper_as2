@@ -75,11 +75,20 @@ const pending=computed(()=>state.value.pending&&state.value.pending!==state.valu
 const ready=computed(()=>!busy.value&&!pending.value&&!active.value&&!loading.value&&current.value?.available)
 const serviceLabels={ready:'导航可用',recovering:'正在恢复导航',localizing:'导航准备中',error:'导航异常',loading:'正在加载',stopping:'正在卸载',idle:'导航未启用'}
 const componentLabels={ready:'就绪',running:'运行中',waiting:'等待依赖',error:'异常',recovering:'恢复中',stopping:'停止中',starting:'启动中'}
-const labels={uploading:'正在传输地图',loading:'正在加载地图',localizing:'正在自动定位',idle:'待巡检',failed:'未完成',stopped:'已停止',offline:'机载导航未连接',ready:'待命',running:'巡检中',starting:'正在启动',paused:'已暂停',arrived:'已完成',blocked:'未完成',error:'运行异常',canceled:'已停止',returning:'返航中',canceling:'正在停车'}
+const labels={uploading:'正在传输地图',loading:'正在加载地图',localizing:'正在自动定位',idle:'待巡检',failed:'未完成',stopped:'任务已终止',offline:'机载导航未连接',ready:'待命',running:'巡检中',starting:'正在启动',paused:'任务已暂停',arrived:'已完成',blocked:'未完成',error:'运行异常',canceled:'任务已取消',returning:'返航中',canceling:'正在取消目标'}
+const stopStatus=computed(()=>{
+ if(!fresh.value||!state.value.stopRequested)return ''
+ if(!drive.value?.stopMatched)return '已请求停止，未确认驱动发出 StopMove'
+ const code=drive.value.stopResponse
+ if(code==null)return '驱动已发送 StopMove，等待设备回执'
+ return code===0?'设备已接受停止请求':'停止请求返回 '+code
+})
 const path=computed(()=>current.value?.path||[])
 const pose=computed(()=>current.value?.pose)
 const phaseLabel=computed(()=>{
  if(!fresh.value)return state.value.connected?'等待机载状态':'未连接'
+ if(state.value.cancelling&&['paused','stopped'].includes(task.value.phase))
+  return task.value.cancelResult==='accepted'?'等待 Nav2 结束目标':'正在取消目标'
  const phase=locked.value?task.value.phase:state.value.phase
  return phase==='interrupted'?'任务中断':labels[phase]||serviceLabels[phase]||phase
 })
@@ -205,7 +214,6 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearTimeout(timer)})
     <RobotLocalization :state="state" :map-id="mapId"/>
     <span v-if="fresh&&mapId===onboardMap&&state.runtime">{{serviceLabels[state.runtime.phase]||state.runtime.phase}}</span>
     <span v-if="state.task||state.drive">{{!drive?'导航授权未知':!drive.enabled?'导航未授权':drive.matched?'导航已授权':'导航授权不匹配'}}</span>
-    <span v-if="drive?.stopResponse!=null">{{drive.stopResponse===0?'设备已接受停止请求':'停止请求返回 '+drive.stopResponse}}</span>
     <span v-if="pose" class="position">{{pose.slice(0,2).map(x=>x.toFixed(2)).join(', ')+' m · '+Math.round(pose[2]*180/Math.PI)+'°'}}</span>
     <span v-if="path.length" class="path">路径 {{path.length}} 点</span>
   </div>
@@ -255,6 +263,7 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearTimeout(timer)})
    <template #actions>
     <p v-if="state.note&&(state.connected||state.note!=='请先连接 AS2')" class="note" role="status">{{state.note}}</p>
   <p v-if="pending" role="status" class="note">等待机载确认</p>
+  <p v-if="stopStatus" role="status" class="note">{{stopStatus}}。实际运动请看「速度诊断」中的「机身实测」。</p>
   <p v-if="state.checkpointError" role="alert">进度保存失败 · {{state.checkpointError}}</p>
   <p v-if="state.uploadError" role="alert">地图传输失败 · {{state.uploadError}}</p>
   <p v-if="task.cancelResult==='rejected'" role="alert">Nav2 未确认取消原目标</p>

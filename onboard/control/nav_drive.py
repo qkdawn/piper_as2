@@ -53,7 +53,7 @@ def attach(node,send):
     from std_msgs.msg import String
     status = node.create_publisher(String,'/as2_nav/drive_state',1)
     last_error = ['']
-    stop_id = stop_response = None
+    stop_id = stop_response = stop_token = None
     def publish(api, p, priority, noreply):
         nonlocal stop_id, stop_response
         args = [api, p, priority, noreply]
@@ -64,18 +64,21 @@ def attach(node,send):
     gate = DriveGate(publish)
     def report():
         status.publish(String(data=json.dumps(dict(taskid=gate.task, enabled=gate.task is not None,
-            processId=os.getpid(), error=last_error[0], stopResponse=stop_response))))
+            processId=os.getpid(), error=last_error[0], stopResponse=stop_response, stopToken=stop_token))))
     def command(msg):
-        nonlocal stop_id, stop_response
+        nonlocal stop_id, stop_response, stop_token
         try:
             body=json.loads(msg.data)
             if not isinstance(body, dict):
                 raise ValueError('Invalid drive command')
             if body.get('processId', os.getpid()) != os.getpid():
                 return
+            previous = stop_id
             gate.control(body)
             if body.get('op') == 'enable':
-                stop_id = stop_response = None
+                stop_id = stop_response = stop_token = None
+            elif stop_id != previous:
+                stop_token = body.get('stopToken')
             last_error[0]=''
         except (ValueError,TypeError,AttributeError) as exc:
             last_error[0]=str(exc)

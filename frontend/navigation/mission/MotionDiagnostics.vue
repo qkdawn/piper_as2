@@ -23,7 +23,7 @@ const channels=computed(()=>[
   ['body','机身实测','rt/sportmodestate']
 ])
 const actions={none:'无干预',stop:'停车',slowdown:'减速',approach:'接近保护',limit:'限速',unknown:'未知'}
-const phases={stopped:'已停止',paused:'已暂停',interrupted:'任务中断',failed:'未完成',arrived:'已到达'}
+const phases={stopped:'任务终止',paused:'任务暂停',interrupted:'任务中断',failed:'未完成',arrived:'已到达'}
 const motion=computed(()=>history.value?props.state.lastMotion:props.state.motion)
 const offline=computed(()=>!history.value&&!props.state.connected)
 const running=computed(()=>history.value||props.state.phase==='running')

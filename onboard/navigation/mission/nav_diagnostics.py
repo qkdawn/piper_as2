@@ -98,9 +98,10 @@ class MotionDiagnostics:
         if isinstance(body, dict) and isinstance(body.get('enabled'), bool):
             self.drive = dict(stamp=time.monotonic(), enabled=body['enabled'],
                               processId=body.get('processId'), stopResponse=body.get('stopResponse'),
+                              stopToken=body.get('stopToken'),
                               owner=body.get('taskid'), error=str(body.get('error') or '')[:160])
 
-    def snapshot(self, phase, task, map_id):
+    def snapshot(self, phase, task, map_id, stop_token=None):
         # Sending the next station within one patrol also enters starting.
         active = phase in ('starting', 'running')
         if active and not self.running:
@@ -127,6 +128,10 @@ class MotionDiagnostics:
         drive = sample(self.drive)
         if drive:
             owner = drive.pop('owner')
+            token = drive.pop('stopToken', None)
+            drive['stopMatched'] = bool(stop_token and token == stop_token)
+            if not drive['stopMatched']:
+                drive['stopResponse'] = None
             drive['matched'] = bool(task and drive['enabled'] and task == owner)
         motion['drive'] = drive
         if self.running and not active:

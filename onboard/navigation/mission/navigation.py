@@ -145,6 +145,7 @@ class Patrol:
     def __init__(self, transport, send, map_id, drive=None):
         self.display = self.maps = None
         self.drive, self.drive_task = drive, None
+        self.stop_token = None
         self.driver_pid = None
         self.task_id = self.task_version = None
         self.task_kind = None
@@ -171,6 +172,7 @@ class Patrol:
         self.review = False
 
     def forget_task(self):
+        self.stop_token = None
         self.clear_route()
         self.task_id = self.task_version = self.task_kind = None
         self.drive_task = self.task_map = self.home = None
@@ -236,6 +238,11 @@ class Patrol:
     def gate(self, op):
         if self.drive and self.drive_task:
             command = dict(op=op, taskid=self.drive_task)
+            # A pause followed by stop can share the same native StopMove.
+            # Resume may reuse the task ID, but must not reuse its receipt.
+            if op in ('pause', 'stop'):
+                self.stop_token = self.stop_token or secrets.token_hex(8)
+                command['stopToken'] = self.stop_token
             if self.driver_pid is not None:
                 command['processId'] = self.driver_pid
             self.drive(command)
@@ -360,6 +367,7 @@ class Patrol:
             self.replace_route(data)
         else:
             raise ValueError('不支持的导航操作')
+        self.stop_token = None
         self.issue()
 
     def replace_route(self, data):
@@ -558,7 +566,8 @@ class Navigation(Patrol):
     def snapshot(self):
         runtime = self.maps.snapshot() if self.maps else None
         data = super().snapshot()
-        data.update(self.diagnostics.snapshot(self.phase, self.drive_task, self.task_map))
+        data.update(self.diagnostics.snapshot(self.phase, self.drive_task, self.task_map, self.stop_token))
+        data['stopRequested'] = self.stop_token is not None
         drive = data['motion']['drive']
         if drive and drive.get('processId') != self.driver_pid:
             drive = data['motion']['drive'] = None
