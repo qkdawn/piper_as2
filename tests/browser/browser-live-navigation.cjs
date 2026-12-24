@@ -73,7 +73,7 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
       await page.getByRole('button',{name:'浏览器验证地图'}).click()
       await page.getByRole('button',{name:'使用地图'}).click()
       await page.locator('.map-name').waitFor()
-      await page.getByRole('button',{name:'新建路线',exact:true}).click()
+      await page.locator('canvas[data-tool="pick"]').waitFor()
       const canvasBox=await page.locator('canvas[data-grid-width]').boundingBox()
       const cx=canvasBox.x+canvasBox.width/2,cy=canvasBox.y+canvasBox.height/2
       await page.mouse.move(cx,cy)
@@ -109,6 +109,9 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
       await page.getByLabel('选择第3站').uncheck()
       await page.getByRole('button',{name:'从路线移除'}).click()
       assert.equal(await page.locator('#patrolList li').count(),1)
+      assert.equal(await page.getByRole('button',{name:'追加站点'}).count(),0)
+      await page.mouse.click(cx+80,cy)
+      assert.equal(await page.locator('#patrolList li').count(),2)
       assert.equal(requests.length,0)
       state.mapId=mapId
       await page.goto(base+'/real?mapId='+mapId+'&patrolPoint=east#patrol')

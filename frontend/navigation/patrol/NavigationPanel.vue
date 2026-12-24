@@ -31,14 +31,11 @@ const routeMenuId=useId()
 const routeMenu=ref()
 function selectRoute(id){
   routeMenu.value.hidePopover()
-  if(id===routeId.value){
-    if(!id&&props.onboard)startPick()
-    return
-  }
+  if(id===routeId.value)return
   if(id)chooseRoute(id)
   else{
     clearRoute()
-    if(props.onboard)startPick()
+    if(props.onboard)emit('pick')
   }
 }
 function focusRoute(event){
@@ -232,6 +229,12 @@ function setMode(patrol){
 }
 watch([key,tab,locked,()=>props.unavailable],finishPick)
 const board=ref(null),ids=ref(null),angle=ref(0)
+const newRoute=computed(()=>props.onboard&&props.patrol&&!existing.value)
+const mapPicking=computed(()=>{
+  if(library.value)return library.value.placing
+  if(tab.value!=='任务'||locked.value||props.review||props.unavailable||ids.value)return false
+  return newRoute.value||picking.value
+})
 const canSelect=computed(()=>props.onboard&&props.patrol&&tab.value==='任务'&&!props.locked&&
   !props.executing&&!props.manual&&!props.review&&!props.unavailable&&props.points.length>0)
 const chosen=computed(()=>props.points.filter((_,i)=>ids.value?.has(i)))
@@ -290,7 +293,7 @@ function saveSelection(kind,title){
     note('')
   })
 }
-defineExpose({batch,saving:busy,library,finishPick,picking:computed(()=>library.value?library.value.placing:picking.value),
+defineExpose({batch,saving:busy,library,finishPick,picking:mapPicking,
   editingRoute:computed(()=>!!routeLibrary.value?.editing),
   routePreview:computed(()=>routeLibrary.value?.preview),
   browsingRoutes:computed(()=>tab.value==='路线')})
@@ -402,16 +405,17 @@ function writePoint(point){
           </button>
         </div>
         <template v-if="onboard&&props.points.length">
-          <Button v-if="!picking" size="icon-sm" variant="ghost" :disabled="locked" title="追加站点" aria-label="追加站点" @click="startPick"><Plus/></Button>
+          <Button v-if="!newRoute&&!picking" size="icon-sm" variant="ghost" :disabled="locked" title="追加站点" aria-label="追加站点" @click="startPick"><Plus/></Button>
           <Button size="sm" variant="ghost" :disabled="locked" title="多选 · Shift 拖动框选" @click="selectMany([])"><ListChecks/>多选</Button>
         </template>
         <Button size="sm" variant="ghost" v-if="key&&valid&&!routeMatch" class="navText" id="nameRoute" :disabled="locked" @click="edit('route')">保存</Button>
       </div>
       <slot name="editor"/>
       <div v-if="onboard&&!props.points.length" class="patrolEditor startPicking">
-        <Button size="sm" variant="ghost" :disabled="locked" @click="picking?finishPick():startPick()">
+        <span v-if="newRoute">点击地图添加站点</span>
+        <Button v-else size="sm" variant="ghost" :disabled="locked" @click="picking?finishPick():startPick()">
           <MapPin v-if="picking"/><Plus v-else/>
-          {{picking?'在地图上选点 · Esc 退出':patrol?'新建路线':'选择目标'}}
+          {{picking?'在地图上选点 · Esc 退出':patrol?'追加站点':'选择目标'}}
         </Button>
       </div>
       <PatrolStops v-else :batch="batch" v-model:selected="selectedStation" :points="props.points" :single="!patrol" :required-single="!onboard" :coordinates="onboard"
