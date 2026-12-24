@@ -61,6 +61,7 @@ function applyPlaces(selection){
 function addPoint(x,y,yaw=null){
  if(library.value)return library.value.pick(x,y,yaw,()=>patrolMap.value?.dismiss())
  if(locked.value||busy.value)return
+ if(!patrol.value)panel.value?.finishPick()
  if(patrol.value)points.value.push({x,y,yaw})
  else points.value.splice(0,1,{x,y,yaw})
  selected.value=points.value.length-1
@@ -270,7 +271,7 @@ onBeforeUnmount(()=>{bench.navigationSource=null;disposed=true;sequence++;clearT
    </div>
    <PatrolMap ref="patrolMap" v-if="grid" :grid="grid" :state="current" :pose="pose" :path="path" :locked="locked||busy||panel?.browsingRoutes"
      :cloud-map="maps.find(m=>m.id===mapId&&(m.hasCloud||m.staticPoints))"
-     :library="!!library" :route="library?.markers??waypoints" :task="taskPresent&&task.mapId===mapId?task:null" @pick="addPoint" :selected="library?(library.editing?0:-1):selected"
+     :picking="panel?.picking" @finish-pick="panel?.finishPick()" :library="!!library" :route="library?.markers??waypoints" :task="taskPresent&&task.mapId===mapId?task:null" @pick="addPoint" :selected="library?(library.editing?0:-1):selected"
      @select="selectMarker" @edit="editStation"/>
    <div v-else class="empty">
     <span v-if="error" role="alert">{{error}}</span>

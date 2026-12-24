@@ -16,25 +16,23 @@ import ViewDeck from '../../shared/components/ViewDeck.vue'
 import MapTools from './MapTools.vue'
 import PatrolCloud from './PatrolCloud.vue'
 
-const props=defineProps(['library','grid','state','route','pose','path','locked','task','selected','cloudMap'])
+const props=defineProps(['picking','library','grid','state','route','pose','path','locked','task','selected','cloudMap'])
 const visible=ref([])
 const mapVisible=computed(()=>visible.value.includes('global')||visible.value.includes('cloud'))
 const stops=computed(()=>props.task?.waypoints||props.route.map(editorPoint))
 const progress=computed(()=>routeProgress(props.task||{}))
-const emit=defineEmits(['pick','select','edit'])
+const emit=defineEmits(['pick','select','edit','finishPick'])
 const canvas=ref(null),markers=shallowRef([])
 const map=computed(()=>onboardGrid(props.grid))
-const ui=reactive({tool:'pick',cursor:''})
-const adding=computed(()=>!props.locked&&ui.tool==='pick')
+const adding=computed(()=>!props.locked&&props.picking)
+const ui=reactive({get tool(){return adding.value?'pick':'pan'},cursor:''})
 useEventListener(window,'keydown',event=>{
-  if(event.key==='Escape'&&mapVisible.value&&!document.querySelector('dialog[open]'))ui.tool='pan'
+  if(event.key==='Escape'&&!props.library&&adding.value&&!document.querySelector('dialog[open]'))emit('finishPick')
 })
 const deck=ref(null),overlay=ref(null)
 defineExpose({dismiss:()=>overlay.value?.dismiss(),contains:xy=>map.value.contains(xy),startPick(){
-  ui.tool='pick'
-  deck.value.reveal('global')
+  if(!mapVisible.value)deck.value.reveal('global')
 },orient(){
-  ui.tool='pick'
   deck.value.reveal('global')
   nextTick(()=>overlay.value?.orient())
 }})
@@ -82,10 +80,10 @@ onMounted(()=>{
    @visibility-change="visible=$event">
   <template #global>
     <div class="viewport">
-     <canvas ref="canvas" :data-tool="locked?'pan':ui.tool" :data-grid-width="grid.width" :data-grid-height="grid.height"
+     <canvas ref="canvas" @pointerdown="!adding&&overlay?.dismiss()" :data-tool="locked?'pan':ui.tool" :data-grid-width="grid.width" :data-grid-height="grid.height"
        :aria-label="adding?'点击地图添加巡检点，拖动设置朝向，滚轮缩放':'巡检地图，拖动平移，滚轮缩放'"/>
      <RouteOverlay :catalog="library&&selected<0" :hide-links="true" ref="overlay" v-if="!locked" :markers="markers" :route="route" :selected="selected"
-       :editable="ui.tool==='pick'" :project-back="point=>mapper.meter(point)" :contains="map.contains"
+       :editable="!locked" :project-back="point=>mapper.meter(point)" :contains="map.contains"
        @select="emit('select',$event)" @edit="(i,patch)=>emit('edit',i,patch)"/>
      <LocalLayers :planner="planner" :state="state" @update="layers=$event"/>
      <span class="cursor">{{ui.cursor}}</span>
@@ -118,24 +116,16 @@ onMounted(()=>{
   </template>
  </ViewDeck>
  <Teleport defer to="#plannerLayout">
-  <span v-if="mapVisible&&!locked" class="viewTools">
-   <span v-if="layers.plan&&status" class="previewStatus" role="status" :title="status">{{status}}</span>
-   <button v-if="!library&&layers.plan&&state?.pathPreview&&state.available&&stops.length>1" type="button"
+  <span v-if="mapVisible&&!locked&&!library&&layers.plan&&(status||state?.pathPreview&&state.available&&stops.length>1)" class="viewTools">
+   <span v-if="status" class="previewStatus" role="status" :title="status">{{status}}</span>
+   <button v-if="state?.pathPreview&&state.available&&stops.length>1" type="button"
      title="重新规划点位间路径" aria-label="重新规划点位间路径" @click="replan"><SvgIcon name="reset"/></button>
-   <button class="addStops" type="button" role="switch" :aria-checked="adding"
-     :title="adding?'点击连续添加，拖动指定朝向，按 Esc 退出':'在地图上点击添加点位'" @click="ui.tool=adding?'pan':'pick'">
-    添加点位<span aria-hidden="true"></span>
-   </button>
   </span>
  </Teleport>
 </template>
 
 <style scoped>
 .previewStatus{max-width:20em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
-.addStops span{display:flex;align-items:center;width:28px;height:17px;border-radius:10px;background:#8995a6;transition:background .15s}
-.addStops span::before{content:'';width:13px;height:13px;margin-left:2px;border-radius:50%;background:white;box-shadow:0 1px 3px #0003;transition:transform .15s}
-.addStops[aria-checked=true] span{background:#2877f6}
-.addStops[aria-checked=true] span::before{transform:translateX(11px)}
 .mapZoom{position:static;flex-direction:row;gap:6px;border:none;padding:0;background:none;box-shadow:none}
 .mapZoom :deep(button){padding:0;font-size:17px}
 #patrolCloudTools,#patrolCloudTools :deep(.cloudViews){display:contents}

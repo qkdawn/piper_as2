@@ -45,7 +45,7 @@ function move(i,patch){
  if(draft.value)Object.assign(draft.value,patch)
 }
 function saved(){query.value='';close()}
-defineExpose({markers,select,pick,move,saved,editing:computed(()=>!!draft.value)})
+defineExpose({markers,select,pick,move,saved,placing:computed(()=>!!draft.value&&!draft.value.id&&!validPosition(draft.value)),editing:computed(()=>!!draft.value)})
 </script>
 <template>
  <div class="pointLibrary">
@@ -54,7 +54,7 @@ defineExpose({markers,select,pick,move,saved,editing:computed(()=>!!draft.value)
     <label><Search/><input v-model="query" type="search" placeholder="搜索点位" aria-label="搜索点位"/></label>
     <Button size="icon" aria-label="新建点位" title="新建点位" :disabled="disabled" @click="edit()"><Plus/></Button>
    </div>
-   <p v-if="!filtered.length">{{query?'未找到点位':'点击地图新建点位'}}</p>
+   <p v-if="!filtered.length">{{query?'未找到点位':'暂无点位'}}</p>
    <div v-for="(p,i) in filtered" :key="p.id" class="entry">
     <button class="point" :disabled="disabled" :title="p.name" @click="edit(p)">
      <span>{{i+1}}</span><b>{{p.name}}</b>

@@ -1,7 +1,7 @@
 <script setup>
 import Button from '../../shared/ui/Button.vue'
 import Input from '../../shared/ui/Input.vue'
-import {MapPin,Route,Ellipsis} from '@lucide/vue'
+import {MapPin,Route,Ellipsis,Plus,Check} from '@lucide/vue'
 import {computed,inject,ref,shallowRef,useId,watch} from 'vue'
 import PointLibrary from './PointLibrary.vue'
 import PatrolStops from './PatrolStops.vue'
@@ -29,9 +29,15 @@ const routeMenuId=useId()
 const routeMenu=ref()
 function selectRoute(id){
   routeMenu.value.hidePopover()
-  if(id===routeId.value)return
+  if(id===routeId.value){
+    if(!id&&props.onboard)startPick()
+    return
+  }
   if(id)chooseRoute(id)
-  else clearRoute()
+  else{
+    clearRoute()
+    if(props.onboard)startPick()
+  }
 }
 function focusRoute(event){
   const buttons=[...routeMenu.value.querySelectorAll('button:enabled')]
@@ -72,6 +78,7 @@ const names=computed(()=>props.points.map(p=>reusable(p)?.name||''))
 function note(text,bad=false){notice.value=text;error.value=bad}
 function update(patrol,places,cycles=1,at=0){
   if(locked.value)return
+  picking.value=false
   form.value=''
   choice.value=at
   emit('apply',{patrol,points:places,loops:cycles})
@@ -194,6 +201,7 @@ watch(form,kind=>{
 watch(()=>props.executing||props.manual||props.review||props.unavailable,hidden=>{if(hidden)form.value=''})
 function clearRoute(){
   if(locked.value)return
+  finishPick()
   routeId.value=form.value=pointId.value=''
   selectedStation.value=-1
   emit('change',[])
@@ -205,13 +213,29 @@ function savePoint(i){
   edit('point')
 }
 const tab=ref('任务'),library=ref(null)
-defineExpose({library,browsingRoutes:computed(()=>tab.value==='路线')})
+const picking=ref(false)
+function startPick(){
+  if(locked.value)return
+  picking.value=true
+  emit('pick')
+}
+function finishPick(){
+  picking.value=false
+}
+function setMode(patrol){
+  emit('mode',patrol)
+  if(props.onboard&&!patrol)startPick()
+  else finishPick()
+}
+watch([key,tab,locked,()=>props.unavailable],finishPick)
+defineExpose({library,finishPick,picking:computed(()=>library.value?library.value.placing:picking.value),
+  browsingRoutes:computed(()=>tab.value==='路线')})
 const canBrowse=computed(()=>key.value&&!props.unavailable&&!props.executing&&!props.manual&&!props.review)
 watch([key,canBrowse],()=>{tab.value='任务'})
 function openTab(value){
   if(tab.value===value)return
   tab.value=value
-  if(value==='点位')emit('pick')
+  if(value==='点位'&&!props.onboard)emit('pick')
 }
 function usePoint(id){
   choosePoint(id,props.patrol)
@@ -278,8 +302,8 @@ function trashPoint(id){
     <div v-if="unavailable&&!manual&&!executing&&!review" class="navEmpty"><slot name="empty"/></div>
     <div v-show="!manual&&!executing&&!review&&!unavailable" class="navSetup">
       <div class="taskModes" role="group" aria-label="导航任务类型">
-        <Button size="sm" variant="ghost" id="singleMode" :disabled="locked" :aria-pressed="!patrol" @click="emit('mode',false)"><MapPin/>单点导航</Button>
-        <Button size="sm" variant="ghost" id="patrolMode" :disabled="locked" :aria-pressed="patrol" @click="emit('mode',true)"><Route/>多点巡检</Button>
+        <Button size="sm" variant="ghost" id="singleMode" :disabled="locked" :aria-pressed="!patrol" @click="setMode(false)"><MapPin/>单点导航</Button>
+        <Button size="sm" variant="ghost" id="patrolMode" :disabled="locked" :aria-pressed="patrol" @click="setMode(true)"><Route/>多点巡检</Button>
       </div>
       <div v-if="patrol" class="routeTitle">
         <button type="button" id="savedRoute" :popovertarget="routeMenuId" :disabled="locked||!routes.length"
@@ -300,10 +324,19 @@ function trashPoint(id){
             <b>{{r.name}}</b><span>{{r.stops.length}} 站</span>
           </button>
         </div>
+        <Button v-if="onboard&&props.points.length" type="button" size="icon-sm" variant="ghost"
+                :disabled="locked" :title="picking?'完成加站':'追加站点'" :aria-label="picking?'完成加站':'追加站点'"
+                @click="picking?finishPick():startPick()"><Check v-if="picking"/><Plus v-else/></Button>
         <Button size="sm" variant="ghost" v-if="key&&valid&&!routeMatch" class="navText" id="nameRoute" :disabled="locked" @click="edit('route')">保存</Button>
       </div>
       <slot name="editor"/>
-      <PatrolStops v-model:selected="selectedStation" :points="props.points" :single="!patrol" :required-single="!onboard" :coordinates="onboard"
+      <div v-if="onboard&&!props.points.length" class="patrolEditor startPicking">
+        <Button size="sm" variant="ghost" :disabled="locked" @click="picking?finishPick():startPick()">
+          <MapPin v-if="picking"/><Plus v-else/>
+          {{picking?'在地图上选点 · Esc 退出':patrol?'新建路线':'选择目标'}}
+        </Button>
+      </div>
+      <PatrolStops v-else v-model:selected="selectedStation" :points="props.points" :single="!patrol" :required-single="!onboard" :coordinates="onboard"
                    :names="names" :locked="locked" :can-save="!!key" @save="savePoint" @orient="emit('orient',$event)"
                    @edit="(i,key,value)=>emit('edit',i,key,value)" @change="form='';emit('change',$event)"/>
       <div v-if="patrol" class="navCycles">
@@ -360,6 +393,7 @@ function trashPoint(id){
 
 <style scoped>
 .navigationPanel.browsing>:not(.navTabs,.pointLibrary,.routeLibrary,.navCatalog){display:none}
+.startPicking{display:grid;place-items:center;color:var(--accent)}
 .navTabs{margin-top:16px;background:var(--surface);display:grid;grid-template-columns:repeat(3,1fr);padding:4px;border-radius:10px;gap:4px}
 .navTabs button,.routeLibrary button{border:none;background:transparent;color:var(--muted);cursor:pointer;border-radius:7px;min-height:36px;font-size:15px}
 .navTabs button:hover,.routeLibrary button:hover{color:var(--ink);background:var(--field)}

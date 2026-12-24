@@ -19,7 +19,8 @@ const robotView=computed(()=>{
  return {position,heading}
 })
 const inside=computed(()=>cloud.value?.inside)
-const editing=computed(()=>props.adding&&!inside.value)
+const selectable=computed(()=>!props.locked&&!inside.value)
+const editing=computed(()=>props.adding&&selectable.value)
 const stations=computed(()=>props.stops.map((point,i)=>{
  if(!point)return null
  const chosen=props.locked?props.progress.active===i:props.selected===i
@@ -97,7 +98,7 @@ function marker([x,y,yaw],camera,width,height,z=0){
        stroke="#70a6ff" stroke-width="4" fill="none"/>
      <template v-for="(stop,i) in stations" :key="i">
       <g v-for="m in stop?marker(stop.point,camera,width,height,pinHeight):[]" :key="i" :transform="m.transform"
-         :class="{editable:editing}" @click.stop="editing&&emit('select',i)">
+         :class="{editable:selectable}" @click.stop="selectable&&emit('select',i)">
        <title>巡检点 {{i+1}}</title>
        <circle v-if="stop.chosen" cy="-21" r="19" :fill="stop.color" fill-opacity=".35"/>
        <path d="M-6 -9a14 14 0 1 1 12 0L0 0Z" stroke-linejoin="round" stroke-width="2"
