@@ -87,39 +87,35 @@ const summary=computed(()=>{
   if(!published.nonzero)return '底盘请求当前为零'
   if(!body)return '已记录非零底盘请求'
   if(body.status)return '机身实测信号'+body.status
-  return '底盘请求已发布'
+  return details.value?'底盘请求已发布':''
 })
 </script>
 
 <template>
   <section class="diagnostics" aria-label="速度诊断">
-    <header><strong><Activity :size="16"/>{{history?'速度快照':showBody?'机身实测':'运动状态'}}</strong>
-      <Button v-if="state.lastMotion" variant="ghost" size="xs" @click="history=!history"><History/>{{history?'返回实时':'上次快照'}}</Button>
+    <header><strong><Activity :size="18"/>{{history?'速度快照':showBody?'机身速度':'运动状态'}}</strong>
+      <Button v-if="state.lastMotion" variant="ghost" :size="history?'sm':'icon-sm'" :title="history?'返回实时':'上次快照'" :aria-label="history?'返回实时':'上次快照'" @click="history=!history"><History/>{{history?'返回实时':''}}</Button>
+      <Button v-if="!offline&&!history&&(motion||state.bodyVelocity)" variant="ghost" size="icon-sm" aria-label="速度诊断" :title="expanded?'收起速度诊断':'展开速度诊断'" :aria-expanded="expanded" @click="expanded=!expanded">
+        <ChevronDown/>
+      </Button>
     </header>
     <p v-if="history">冻结快照 · {{phases[motion.phase]||motion.phase}} · {{new Date(motion.completedAt).toLocaleString()}}</p>
     <div v-else-if="showBody" class="metrics">
-      <div><span>平面速度</span><div><b>{{speed?velocity(Math.hypot(speed[0],speed[1])):'—'}}</b> m/s</div></div>
-      <div><span>转向角速度</span><div><b>{{velocity(speed?.[2])}}</b> rad/s</div></div>
+      <div><div><b>{{speed?velocity(Math.hypot(speed[0],speed[1])):'—'}}</b> m/s</div><span>移动速度</span></div>
+      <div><div><b>{{velocity(speed?.[2])}}</b> rad/s</div><span>转向速度</span></div>
     </div>
     <p v-if="body?.status&&!offline&&!summary.includes('机身实测')" class="muted">机身实测信号{{body.status}}</p>
-    <div class="summary">
-      <span>{{summary}}</span>
-      <Button v-if="!offline&&!history&&(motion||state.bodyVelocity)" variant="ghost" size="xs" :aria-expanded="expanded" @click="expanded=!expanded">
-        速度诊断<ChevronDown/>
-      </Button>
-    </div>
+    <p v-if="summary" role="status">{{summary}}</p>
     <div class="breakdown" v-if="details">
       <table aria-label="各层速度">
-        <thead><tr><th>来源</th><th>前向</th><th>侧向</th><th>转向</th><th>距采样</th><th>非零/总</th></tr></thead>
+        <thead><tr><th>来源</th><th>前向</th><th>侧向</th><th>转向</th></tr></thead>
         <tbody>
           <tr v-for="row in rows" :key="row.key" :title="row.topic">
             <th scope="row">{{row.label}}</th>
-            <td v-if="row.status" colspan="4" class="muted">{{row.status}}</td>
+            <td v-if="row.status" colspan="3" class="muted">{{row.status}}</td>
             <template v-else>
               <td v-for="i in 3" :key="i">{{velocity(row.v[i-1])}}</td>
-              <td>{{row.delay.toFixed(1)}}s</td>
             </template>
-            <td class="counts">{{row.counts}}</td>
           </tr>
         </tbody>
       </table>
@@ -130,6 +126,16 @@ const summary=computed(()=>{
       </div>
       <details>
         <summary>采样说明</summary>
+        <table aria-label="采样统计">
+          <thead><tr><th>来源</th><th>距采样</th><th>非零/总</th></tr></thead>
+          <tbody>
+            <tr v-for="row in rows" :key="row.key">
+              <th scope="row">{{row.label}}</th>
+              <td>{{Number.isFinite(row.delay)?duration(row.delay):'—'}}</td>
+              <td>{{row.counts}}</td>
+            </tr>
+          </tbody>
+        </table>
         <p>各层独立采样，超过 2 秒标记过期。实际运动以机身实测为准。</p>
         <p v-for="row in rows" :key="row.key">{{row.label}} · {{row.topic}}</p>
         <p>开始或继续巡检时重新计数。<span v-if="legacy">防碰撞仅在状态变化时上报。</span></p>
@@ -139,19 +145,18 @@ const summary=computed(()=>{
 </template>
 
 <style scoped>
-.navigationPanel .diagnostics{border-top:1px solid var(--edge);padding-top:14px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
-header{background:transparent;border:0;padding:0;display:flex;align-items:center;justify-content:space-between;font-size:14px;color:var(--ink)}
-header strong{display:flex;align-items:center;gap:7px;font-size:inherit}
-.metrics{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0 8px}
-.metrics>div{border-radius:10px;background:var(--field);padding:10px 12px}
-.metrics b{font-size:22px;letter-spacing:-.03em;font-weight:600;margin-right:3px}
-.metrics span{display:block;margin-bottom:3px}
+.navigationPanel .diagnostics{border-top:1px solid var(--edge);padding-top:14px;font-size:14px;color:var(--muted);font-variant-numeric:tabular-nums}
+.navigationPanel>.diagnostics{margin-top:auto}
+header{background:transparent;border:0;padding:0;display:flex;align-items:center;gap:8px;font-size:16px;color:var(--ink)}
+header strong{display:flex;align-items:center;gap:8px;font-size:inherit;margin-right:auto}
+.metrics{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0 4px}
+.metrics>div{border-radius:10px;background:var(--field);padding:12px 14px}
+.metrics b{font-size:24px;letter-spacing:-.03em;font-weight:600;margin-right:3px}
+.metrics span{display:block;margin-top:3px}
 p{margin:7px 0;line-height:1.5}
-.summary{display:flex;align-items:center;justify-content:space-between;gap:6px}
-.summary button[aria-expanded=true] svg{transform:rotate(180deg)}
+header button[aria-expanded=true] svg{transform:rotate(180deg)}
 .breakdown{overflow-x:auto;padding-top:6px}
-table{width:100%;border-collapse:collapse;white-space:nowrap;letter-spacing:-.02em;font-size:11px}
-.counts{white-space:normal;max-width:55px}
+table{width:100%;border-collapse:collapse;white-space:nowrap;font-size:14px}
 thead{position:static}
 table :is(th,td){font-weight:400;text-align:right;padding:5px 0;border:0;border-bottom:1px solid var(--edge);background:transparent}
 th{color:var(--muted)}

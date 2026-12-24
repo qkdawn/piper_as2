@@ -383,6 +383,7 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearTimeout(timer)})
 .live-navigation :deep(.navigationPanel .pointChooser:hover){background:var(--field)}
 .live-navigation :deep(.navigationPanel #patrolList){--row:clamp(44px,6dvh,54px)}
 .live-navigation :deep(.navigationPanel .navCommands button){height:40px;font-weight:550}
+.live-navigation :deep(.activeTask .navExecutionControls){margin-top:0}
 .live-navigation :deep(.navigationPanel .navCommands #go){flex:1.45}
 .live-navigation :deep(.navigationPanel .navCommands #cancel){color:var(--danger);border-color:color-mix(in srgb,var(--danger) 35%,transparent);background:color-mix(in srgb,var(--danger) 9%,transparent)}
 .live-navigation :deep(.navigationPanel .navCommands #cancel:hover){background:color-mix(in srgb,var(--danger) 18%,transparent)}
