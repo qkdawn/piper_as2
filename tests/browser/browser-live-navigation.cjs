@@ -142,10 +142,24 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
       await panel.getByRole('button',{name:'关闭地图选择'}).click()
     }
     async function addPair(){
-      const fixed=()=>panel.locator('#patrolMode,.pointChooser,.navCycles,.return,#go').evaluateAll(nodes=>nodes.map(el=>el.getBoundingClientRect().top))
+      const fixed=()=>panel.locator('#patrolMode,.navTabs,.navCycles,.return,#go').evaluateAll(nodes=>nodes.map(el=>el.getBoundingClientRect().top))
       const before=await fixed()
-      for(const value of ['A','B'])await panel.locator('#savedPoint').selectOption(value)
+      for(const value of ['A','B']){
+        await panel.getByRole('button',{name:'点位',exact:true}).click()
+        await panel.getByRole('button',{name:'添加到巡检：'+value}).click()
+      }
       assert.deepEqual(await fixed(),before)
+    }
+    if(!real&&!catalog){
+      await panel.getByRole('button',{name:'点位',exact:true}).click()
+      await panel.getByRole('button',{name:'地图第1站',exact:true}).click()
+      assert.equal(await panel.getByPlaceholder('点位名称').inputValue(),'东门')
+      assert.ok(await panel.getByRole('button',{name:'删除点位'}).isDisabled())
+      await panel.getByPlaceholder('点位名称').fill('未保存的修改')
+      await panel.getByRole('button',{name:'取消',exact:true}).click()
+      await panel.getByRole('button',{name:'添加到巡检：东门'}).waitFor()
+      await panel.getByRole('button',{name:'任务',exact:true}).click()
+      assert.equal(await panel.locator('#patrolList li').count(),0)
     }
     await addPair()
     await panel.getByRole('switch').uncheck()
@@ -231,6 +245,8 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
         await sheet.getByText('位置与朝向',{exact:true}).waitFor({state:'hidden'})
         await sheet.getByText('规划路径',{exact:true}).waitFor({state:'hidden'})
         await page.getByRole('button',{name:'关闭诊断'}).click()
+        // The canvas redraw follows the diagnostic DOM update on the next frame.
+        await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
         assert.deepEqual(await pathPixels(),[false,false])
         state={...state,pose:[0,0,0]}
       }

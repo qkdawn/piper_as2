@@ -1,8 +1,9 @@
 <script setup>
+import {RotateCw} from '@lucide/vue'
 import {computed,ref,watch} from 'vue'
 import {useEventListener} from '@vueuse/core'
 
-const props=defineProps(['hideLinks','markers','route','selected','editable','projectBack','contains'])
+const props=defineProps(['catalog','hideLinks','markers','route','selected','editable','projectBack','contains'])
 const emit=defineEmits(['select','edit'])
 const layer=ref(null),gesture=ref(null)
 const points=computed(()=>props.markers.map((xy,i)=>{
@@ -30,6 +31,7 @@ useEventListener(window,'keydown',e=>{if(e.key==='Escape')cancel()})
 watch([()=>props.editable,()=>props.route.length],cancel)
 watch(()=>props.selected,i=>{if(gesture.value?.index!==i)cancel()})
 function begin(e,index,turn=false){
+  if(props.catalog)return
   if(e.button!==0||!props.editable||gesture.value||!points.value[index])return
   const {x,y}=points.value[index]
   e.currentTarget.setPointerCapture(e.pointerId)
@@ -81,8 +83,10 @@ function finish(e){
         </svg>
       </button>
     </template>
-    <button v-if="editable&&current" class="orient" :aria-pressed="turning" @click="turning=!turning">
-      {{turning?'取消定向':'调整朝向'}}
+    <button v-if="editable&&current" class="orient" :aria-pressed="turning"
+            :style="{left:current.x+'px',top:current.y+'px'}"
+            :aria-label="turning?'取消定向':'调整朝向'" :title="turning?'取消定向':'调整朝向'" @click="turning=!turning">
+      <RotateCw :size="16"/>
     </button>
   </div>
 </template>
@@ -100,7 +104,8 @@ function finish(e){
 .overlay .pin.invalid{background:#c94444}
 .overlay.turning{pointer-events:auto;cursor:crosshair;touch-action:none}
 .turning .pin{pointer-events:none}
-.overlay .orient{position:absolute;right:16px;bottom:46px;pointer-events:auto;background:var(--view-tool);color:var(--view-ink);
-  padding:7px 11px;border:1px solid var(--view-edge);border-radius:8px;font-size:12px}
+.overlay .orient{position:absolute;transform:translate(14px,-40px);pointer-events:auto;display:grid;place-items:center;
+  background:var(--view-tool);color:var(--view-ink);width:28px;height:28px;padding:0;border:1px solid var(--view-edge);border-radius:50%;cursor:pointer}
+.overlay .orient:hover{background:var(--view-hover)}
 .overlay .orient[aria-pressed=true]{background:#2267f2;color:white}
 </style>

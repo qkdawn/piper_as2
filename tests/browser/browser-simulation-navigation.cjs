@@ -12,7 +12,7 @@ run({port:process.argv[2],allow:m=>m==='GET'},async(page,base)=>{
  await page.goto(base+'/simulation#nav')
  await page.getByRole('button',{name:'多点巡检',exact:true}).click()
  assert.equal(await page.getByLabel('巡检规划器').count(),0)
- const controls=()=>page.locator('#patrolMode,.pointChooser,.navCycles,#go').evaluateAll(nodes=>nodes.map(el=>el.getBoundingClientRect().top))
+ const controls=()=>page.locator('#patrolMode,.navTabs,.navCycles,#go').evaluateAll(nodes=>nodes.map(el=>el.getBoundingClientRect().top))
  const fixed=await controls()
  const more=page.getByRole('button',{name:'更多任务操作'})
  await more.click()

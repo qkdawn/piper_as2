@@ -285,6 +285,7 @@ const goalLocked=computed(()=>!binding.value||playback.replaying||editingLocked.
 const boxLocked=computed(()=>!navigation.value||editingLocked.value||lock.value||!online.value||inflight.value||live.value.phase==='arrived')
 function inMap([x,y]){
   const g=live.value.map
+  if(!g)return false
   const i=Math.floor((x-g.x)/g.res),j=Math.floor((y-g.y)/g.res)
   return i>=0&&j>=0&&i<g.w&&j<g.h
 }
@@ -361,14 +362,21 @@ const goal=computed(()=>{
   if(patrol.value)return stops.value[Math.max(0,activeStop.value)]||null
   return playback.replaying?singleGoal(s)||(playback.isClip?null:sceneTargetsNow.value.selected):edit.selected
 })
-const overlay=computed(()=>navigation.value&&binding.value&&!goalLocked.value&&!executing.value&&!options.showTerrain)
-const editorRoute=computed(()=>places.value.map(p=>[p.x,p.y,p.yaw]))
+const navPanel=ref(null)
+const overlay=computed(()=>navigation.value&&!navPanel.value?.browsingRoutes&&binding.value&&!goalLocked.value&&!executing.value&&!options.showTerrain)
+const pointLibrary=computed(()=>navigation.value?navPanel.value?.library:null)
+const editorRoute=computed(()=>pointLibrary.value?.markers??places.value.map(p=>[p.x,p.y,p.yaw]))
+const libraryTargets=computed(()=>pointLibrary.value?.markers.map(([x,y,yaw])=>fromPlace({x,y,yaw})))
+function selectMarker(i){
+  if(pointLibrary.value)pointLibrary.value.select(i)
+  else selectedStation.value=i
+}
 watch([()=>binding.value?.version,patrol],()=>{selectedStation.value=editTargets.value.length-1})
-watch([current,goal,()=>ui.world,stops,patrol,goalLocked,options,capture,overlay,visibleViews],([s,target,scene],[prev,oldGoal,oldScene])=>{
+watch([current,goal,()=>ui.world,stops,patrol,goalLocked,options,capture,overlay,visibleViews,libraryTargets],([s,target,scene],[prev,oldGoal,oldScene])=>{
   if(!s.phase)return
   const initial=scene!==oldScene||!prev?.phase
-  const route=overlay.value?editTargets.value:patrol.value&&target?stops.value:[]
-  if(visibleViews.value.includes('map'))mapper.update(s,target,route,!!overlay.value)
+  const route=overlay.value?(libraryTargets.value??editTargets.value):patrol.value&&target?stops.value:[]
+  if(visibleViews.value.includes('map'))mapper.update(s,libraryTargets.value?null:target,route,!!overlay.value)
   if(visibleViews.value.includes('scene'))scene?.update(s,target,initial||target!==oldGoal&&!playback.replaying||playback.replaying&&!playback.playing)
 },{flush:'post'})
 function fail(msg){session.notice=msg;session.pending=null}
@@ -662,11 +670,12 @@ function editStops(points){
   edit.stops=points
 }
 function point(goal){
-  if(!navigation.value||playback.replaying||goalLocked.value||!session.shown.map)return
+  if(!navigation.value||navPanel.value?.browsingRoutes||playback.replaying||goalLocked.value||!session.shown.map)return
   const [x,y]=goal
   if(!inMap(goal)){
     fail('请在地图范围内选点');return
   }
+  if(pointLibrary.value)return pointLibrary.value.pick(x,y,goal[2]==null?null:deg(goal[2]))
   leave();session.notice=''
   const pose=[x,y,goal[2]===null?null:deg(goal[2])*Math.PI/180]
   if(edit.patrol)editStops([...edit.stops,pose])
@@ -695,13 +704,17 @@ function reorder(points){
   editStops(points.map(p=>originals.get(p)??fromPlace(p)))
 }
 const navDeck=ref(null),routeOverlay=ref(null)
-function orientStation(){
+function startPick(){
   options.showTerrain=false
   ui.tool='pick'
   navDeck.value.reveal('map')
+}
+function orientStation(){
+  startPick()
   nextTick(()=>routeOverlay.value?.orient())
 }
 function editStation(index,patch){
+  if(pointLibrary.value)return pointLibrary.value.move(index,patch)
   if(goalLocked.value||!places.value[index])return
   const target=fromPlace({...places.value[index],...patch})
   if(edit.patrol)editStops(edit.stops.with(index,target))
@@ -874,10 +887,11 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
                     @visibility-change="visibleViews=$event">
             <template #map>
               <div class="sim-grid">
-                <canvas id="map" ref="mapCanvas" :data-tool="ui.tool==='pick'&&(manual||goalLocked)?'pan':ui.tool" :aria-label="manual?'SLAM 占据栅格，拖动平移，滚轮缩放':'SLAM 占据栅格。点击选目标，拖动设置朝向，滚轮缩放'"></canvas>
-                <RouteOverlay ref="routeOverlay" v-if="overlay" :markers="markers" :route="editorRoute" :selected="selectedStation"
+                <canvas id="map" ref="mapCanvas" :data-tool="ui.tool==='pick'&&(manual||goalLocked||navPanel?.browsingRoutes)?'pan':ui.tool" :aria-label="manual?'SLAM 占据栅格，拖动平移，滚轮缩放':'SLAM 占据栅格。点击选目标，拖动设置朝向，滚轮缩放'"></canvas>
+                <RouteOverlay ref="routeOverlay" v-if="overlay" :markers="markers" :route="editorRoute" :selected="pointLibrary?(pointLibrary.editing?0:-1):selectedStation"
+                              :catalog="pointLibrary&&!pointLibrary.editing" :hide-links="!!pointLibrary"
                               :editable="ui.tool==='pick'" :project-back="p=>mapper.meter(p)" :contains="inMap"
-                              @select="selectedStation=$event" @edit="editStation"/>
+                              @select="selectMarker" @edit="editStation"/>
                 <MapTools id="mapTools" :hidden="!current.map||overview" v-model:tool="ui.tool"
                           :manual="manual" @magnify="mapper.magnify($event)" @fit="mapper.fit()">
                   <button id="box" :hidden="manual" :aria-pressed="ui.tool==='box'" @click="ui.tool='box'"  :disabled="boxLocked" title="放置临时障碍" aria-label="放置临时障碍"><svg viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10"/></svg></button>
@@ -1001,7 +1015,7 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
         <div id="surveyFooter" v-show="capture"></div>
       </aside>
       <ResizeGrip/>
-      <NavigationPanel v-show="navigation" v-model:selected="selectedStation" :unavailable="!binding" :binding="binding" :points="places" :patrol="patrol"
+      <NavigationPanel ref="navPanel" :contains="inMap" @pick="startPick" v-show="navigation" v-model:selected="selectedStation" :unavailable="!binding" :binding="binding" :points="places" :patrol="patrol"
                        :teaching="live.scanPlanner?.taught?taught?.name:null" :locked="!!goalLocked" :executing="executing" :manual="manual" :review="playback.replaying"
                        v-model:loops="edit.loops" :route="edit.route"
                        @route="edit.route=$event" @apply="applyPlaces" @edit="(i,key,value)=>editStation(i,{[key]:value})" @change="reorder" @orient="orientStation" @mode="setPatrol">

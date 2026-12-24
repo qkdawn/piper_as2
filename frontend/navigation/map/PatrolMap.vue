@@ -16,7 +16,7 @@ import ViewDeck from '../../shared/components/ViewDeck.vue'
 import MapTools from './MapTools.vue'
 import PatrolCloud from './PatrolCloud.vue'
 
-const props=defineProps(['grid','state','route','pose','path','locked','task','selected','cloudMap'])
+const props=defineProps(['library','grid','state','route','pose','path','locked','task','selected','cloudMap'])
 const visible=ref([])
 const mapVisible=computed(()=>visible.value.includes('global')||visible.value.includes('cloud'))
 const stops=computed(()=>props.task?.waypoints||props.route.map(editorPoint))
@@ -30,13 +30,16 @@ useEventListener(window,'keydown',event=>{
   if(event.key==='Escape'&&mapVisible.value&&!document.querySelector('dialog[open]'))ui.tool='pan'
 })
 const deck=ref(null),overlay=ref(null)
-defineExpose({orient(){
+defineExpose({contains:xy=>map.value.contains(xy),startPick(){
+  ui.tool='pick'
+  deck.value.reveal('global')
+},orient(){
   ui.tool='pick'
   deck.value.reveal('global')
   nextTick(()=>overlay.value?.orient())
 }})
 const options=reactive({maxZoom:8,get background(){return darkView.value?'#16181b':undefined},markers:points=>{markers.value=points}})
-const {paths,status,replan}=useRoutePreview(props,stops)
+const {paths,status,replan}=useRoutePreview(props,computed(()=>props.library?[]:stops.value))
 const planner=computed(()=>{
  const view=props.state?.connected?props.state.localView:null
  return view?.planner || (view?.fan?'MPPI':'')
@@ -81,7 +84,7 @@ onMounted(()=>{
     <div class="viewport">
      <canvas ref="canvas" :data-tool="locked?'pan':ui.tool" :data-grid-width="grid.width" :data-grid-height="grid.height"
        :aria-label="adding?'点击地图添加巡检点，拖动设置朝向，滚轮缩放':'巡检地图，拖动平移，滚轮缩放'"/>
-     <RouteOverlay :hide-links="true" ref="overlay" v-if="!locked" :markers="markers" :route="route" :selected="selected"
+     <RouteOverlay :catalog="library&&selected<0" :hide-links="true" ref="overlay" v-if="!locked" :markers="markers" :route="route" :selected="selected"
        :editable="ui.tool==='pick'" :project-back="point=>mapper.meter(point)" :contains="map.contains"
        @select="emit('select',$event)" @edit="(i,patch)=>emit('edit',i,patch)"/>
      <LocalLayers :planner="planner" :state="state" @update="layers=$event"/>
@@ -117,7 +120,7 @@ onMounted(()=>{
  <Teleport defer to="#plannerLayout">
   <span v-if="mapVisible&&!locked" class="viewTools">
    <span v-if="layers.plan&&status" class="previewStatus" role="status" :title="status">{{status}}</span>
-   <button v-if="layers.plan&&state?.pathPreview&&state.available&&stops.length>1" type="button"
+   <button v-if="!library&&layers.plan&&state?.pathPreview&&state.available&&stops.length>1" type="button"
      title="重新规划点位间路径" aria-label="重新规划点位间路径" @click="replan"><SvgIcon name="reset"/></button>
    <button class="addStops" type="button" role="switch" :aria-checked="adding"
      :title="adding?'点击连续添加，拖动指定朝向，按 Esc 退出':'在地图上点击添加点位'" @click="ui.tool=adding?'pan':'pick'">

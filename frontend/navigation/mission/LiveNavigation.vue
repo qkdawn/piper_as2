@@ -21,11 +21,18 @@ import PatrolMap from '../map/PatrolMap.vue'
 const rtc=useRtc()
 const selected=ref(-1)
 function editStation(index,patch){
+ if(library.value)return library.value.move(index,patch)
  if(locked.value||busy.value||!points.value[index])return
  Object.assign(points.value[index],patch)
  selected.value=index
 }
-const patrolMap=ref(null)
+const patrolMap=ref(null),panel=ref(null)
+const library=computed(()=>panel.value?.library)
+const containsPoint=xy=>patrolMap.value?.contains(xy)
+function selectMarker(i){
+ if(library.value)library.value.select(i)
+ else selected.value=i
+}
 
 function connect(){document.getElementById('device-link')?.click()}
 const bench=inject('bench')
@@ -52,6 +59,7 @@ function applyPlaces(selection){
  selected.value=points.value.length-1
 }
 function addPoint(x,y,yaw=null){
+ if(library.value)return library.value.pick(x,y,yaw)
  if(locked.value||busy.value)return
  if(patrol.value)points.value.push({x,y,yaw})
  else points.value.splice(0,1,{x,y,yaw})
@@ -260,10 +268,10 @@ onBeforeUnmount(()=>{bench.navigationSource=null;disposed=true;sequence++;clearT
     title="保留当前地图和里程计，重新搜索全图并清除旧返航点" @click="send('relocalize')"><LocateFixed/>全局重定位</Button>
   </div>
    </div>
-   <PatrolMap ref="patrolMap" v-if="grid" :grid="grid" :state="current" :pose="pose" :path="path" :locked="locked||busy"
+   <PatrolMap ref="patrolMap" v-if="grid" :grid="grid" :state="current" :pose="pose" :path="path" :locked="locked||busy||panel?.browsingRoutes"
      :cloud-map="maps.find(m=>m.id===mapId&&(m.hasCloud||m.staticPoints))"
-     :route="waypoints" :task="taskPresent&&task.mapId===mapId?task:null" @pick="addPoint"  :selected="selected"
-     @select="selected=$event" @edit="editStation"/>
+     :library="!!library" :route="library?.markers??waypoints" :task="taskPresent&&task.mapId===mapId?task:null" @pick="addPoint" :selected="library?(library.editing?0:-1):selected"
+     @select="selectMarker" @edit="editStation"/>
    <div v-else class="empty">
     <span v-if="error" role="alert">{{error}}</span>
     <LoadingHint v-else-if="mapId||listing"><span role="status">正在加载地图…</span></LoadingHint>
@@ -273,7 +281,7 @@ onBeforeUnmount(()=>{bench.navigationSource=null;disposed=true;sequence++;clearT
   </div>
   <template v-if="!choosing||state.connected">
   <ResizeGrip/>
-  <NavigationPanel onboard v-model:selected="selected" :unavailable="!mapId" :binding="binding" :points="places" :patrol="patrol"
+  <NavigationPanel ref="panel" :contains="containsPoint" @pick="patrolMap?.startPick()" onboard v-model:selected="selected" :unavailable="!mapId" :binding="binding" :points="places" :patrol="patrol"
                    v-model:loops="loops" :locked="busy||locked" :executing="locked"
                    @orient="patrolMap?.orient()" @mode="patrol=$event;selected=points.length-1" @apply="applyPlaces" @change="points=$event"
                    @edit="(i,key,value)=>points[i][key]=value">
@@ -380,8 +388,6 @@ onBeforeUnmount(()=>{bench.navigationSource=null;disposed=true;sequence++;clearT
 .live-navigation :deep(.navPanelTitle){border-bottom:1px solid var(--edge);padding:11px 0}
 .live-navigation :deep(.navigationPanel .taskModes){background:var(--surface);padding:4px;border:1px solid var(--edge)}
 .live-navigation :deep(.navigationPanel .taskModes button[aria-pressed=true]){background:var(--tint);color:var(--accent)}
-.live-navigation :deep(.navigationPanel .pointChooser){background:transparent;color:var(--ink);border:1px dashed var(--control-edge,var(--edge))}
-.live-navigation :deep(.navigationPanel .pointChooser:hover){background:var(--field)}
 .live-navigation :deep(.navigationPanel #patrolList){--row:clamp(44px,6dvh,54px)}
 .live-navigation :deep(.navigationPanel .navCommands button){height:40px;font-weight:550}
 .live-navigation :deep(.activeTask .navExecutionControls){margin-top:0}
