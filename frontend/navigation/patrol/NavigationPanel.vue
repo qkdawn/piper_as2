@@ -294,7 +294,8 @@ const manage=()=>bench.open(bench.links.replay.replace('#library','#patrol/'+(pr
       </div>
     </div>
     <div v-if="executing&&!manual" class="navExecution">
-      <div class="navSummary">
+      <slot v-if="$slots.liveExecution" name="liveExecution" :catalog="points" :routes="routes"/>
+      <div v-else class="navSummary">
         <b>{{teaching||routeMatch?.name||route?.name||(patrol?'多点巡检':'单点导航')}}</b>
       </div>
       <slot name="execution" :names="names"/>

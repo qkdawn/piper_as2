@@ -13,6 +13,7 @@ import ResizeGrip from '../map/ResizeGrip.vue'
 import NavigationPanel from '../patrol/NavigationPanel.vue'
 import NavigationActions from './NavigationActions.vue'
 import NavigationExecution from './NavigationExecution.js'
+import LiveExecution from './LiveExecution.vue'
 import OnboardInspection from './OnboardInspection.vue'
 import RobotLocalization,{mapObservation} from './RobotLocalization.js'
 import MotionDiagnostics from './MotionDiagnostics.vue'
@@ -26,6 +27,7 @@ function editStation(index,patch){
  selected.value=index
 }
 const patrolMap=ref(null),inspection=ref(null)
+const diagnosticsOpen=ref(false)
 function connect(){document.getElementById('device-link')?.click()}
 const bench=inject('bench')
 const maps=shallowRef([]),mapId=ref(''),grid=shallowRef(null)
@@ -264,10 +266,13 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearTimeout(timer)})
     <p v-if="mapId==='walk'" class="note">请选择导航地图</p>
     <span v-if="places.some(p=>p.action&&p.action!=='arrive')" class="note" role="status">真机不执行停留和快照动作</span>
    </template>
+   <template #liveExecution="{catalog,routes}">
+    <LiveExecution :state="task" :binding="binding" :catalog="catalog" :routes="routes" :compact="diagnosticsOpen"/>
+   </template>
    <template #details>
     <label v-if="!locked&&mapId" class="return"><CornerUpLeft/>结束后返回起点<Switch v-model="returnHome" aria-label="结束后返回起点" :disabled="busy"/></label>
-    <NavigationExecution v-if="taskPresent||current" :state="task"/>
-    <MotionDiagnostics v-if="locked" :state="state"/>
+    <NavigationExecution v-if="!locked&&current" :state="task"/>
+    <MotionDiagnostics v-if="locked" :state="state" :show-body="!stopStatus" @details="diagnosticsOpen=$event"/>
     <dialog ref="inspection" class="inspectDialog" @click.self="inspection.close()">
       <div>
         <Button variant="ghost" size="icon-sm" class="closeInspection" aria-label="关闭诊断" @click="inspection.close()">×</Button>

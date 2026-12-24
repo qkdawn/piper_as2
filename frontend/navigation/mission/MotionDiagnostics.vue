@@ -1,8 +1,12 @@
 <script setup>
 import {computed,ref,watch,onMounted,onBeforeUnmount} from 'vue'
+import {Activity,ChevronDown,History} from '@lucide/vue'
+import Button from '../../shared/ui/Button.vue'
 
-const props=defineProps({state:{type:Object,required:true}})
+const props=defineProps({state:{type:Object,required:true},showBody:{type:Boolean,default:true}})
+const emit=defineEmits(['details'])
 const history=ref(false)
+const expanded=ref(false)
 const elapsed=ref(0)
 let received=performance.now(), timer
 watch(()=>props.state,(state,old)=>{
@@ -26,6 +30,8 @@ const actions={none:'无干预',stop:'停车',slowdown:'减速',approach:'接近
 const phases={stopped:'任务终止',paused:'任务暂停',interrupted:'任务中断',failed:'未完成',arrived:'已到达'}
 const motion=computed(()=>history.value?props.state.lastMotion:props.state.motion)
 const offline=computed(()=>!history.value&&!props.state.connected)
+const details=computed(()=>Boolean((expanded.value||history.value)&&!offline.value&&(motion.value||props.state.bodyVelocity)))
+watch(details,value=>emit('details',value),{immediate:true})
 const running=computed(()=>history.value||props.state.phase==='running')
 // Only a display freshness indicator. The body stream has its own receive time.
 const seconds=value=>Number.isFinite(value)&&value>=0?value:Infinity
@@ -43,6 +49,8 @@ const rows=computed(()=>channels.value.filter(([key])=>key!=='body'||!history.va
   const counts=sample&&!body?`${sample.nonzero}/${sample.count}`:'—'
   return {key,label,topic,v,status,counts,delay,nonzero:!status&&v.some(x=>Number.isFinite(x)&&x!==0)}
 }))
+const body=computed(()=>rows.value.find(row=>row.key==='body'))
+const speed=computed(()=>body.value&&!body.value.status?body.value.v:null)
 const drive=computed(()=>{
   const sample=motion.value?.drive
   if(offline.value)return '断连'
@@ -85,12 +93,22 @@ const summary=computed(()=>{
 
 <template>
   <section class="diagnostics" aria-label="速度诊断">
-    <header><strong>速度诊断</strong>
-      <button v-if="state.lastMotion" type="button" @click="history=!history">{{history?'返回实时':'上次快照'}}</button>
+    <header><strong><Activity :size="16"/>{{history?'速度快照':showBody?'机身实测':'运动状态'}}</strong>
+      <Button v-if="state.lastMotion" variant="ghost" size="xs" @click="history=!history"><History/>{{history?'返回实时':'上次快照'}}</Button>
     </header>
     <p v-if="history">冻结快照 · {{phases[motion.phase]||motion.phase}} · {{new Date(motion.completedAt).toLocaleString()}}</p>
-    <p v-if="summary" class="summary">{{summary}}</p>
-    <template v-if="!offline&&(motion||state.bodyVelocity)">
+    <div v-else-if="showBody" class="metrics">
+      <div><span>平面速度</span><div><b>{{speed?velocity(Math.hypot(speed[0],speed[1])):'—'}}</b> m/s</div></div>
+      <div><span>转向角速度</span><div><b>{{velocity(speed?.[2])}}</b> rad/s</div></div>
+    </div>
+    <p v-if="body?.status&&!offline&&!summary.includes('机身实测')" class="muted">机身实测信号{{body.status}}</p>
+    <div class="summary">
+      <span>{{summary}}</span>
+      <Button v-if="!offline&&!history&&(motion||state.bodyVelocity)" variant="ghost" size="xs" :aria-expanded="expanded" @click="expanded=!expanded">
+        速度诊断<ChevronDown/>
+      </Button>
+    </div>
+    <div class="breakdown" v-if="details">
       <table aria-label="各层速度">
         <thead><tr><th>来源</th><th>前向</th><th>侧向</th><th>转向</th><th>距采样</th><th>非零/总</th></tr></thead>
         <tbody>
@@ -116,17 +134,22 @@ const summary=computed(()=>{
         <p v-for="row in rows" :key="row.key">{{row.label}} · {{row.topic}}</p>
         <p>开始或继续巡检时重新计数。<span v-if="legacy">防碰撞仅在状态变化时上报。</span></p>
       </details>
-    </template>
+    </div>
   </section>
 </template>
 
 <style scoped>
-.diagnostics{padding-top:12px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.navigationPanel .diagnostics{border-top:1px solid var(--edge);padding-top:14px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
 header{background:transparent;border:0;padding:0;display:flex;align-items:center;justify-content:space-between;font-size:14px;color:var(--ink)}
-header strong{font-size:inherit}
-header button{font-size:12px;padding:4px 8px}
+header strong{display:flex;align-items:center;gap:7px;font-size:inherit}
+.metrics{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0 8px}
+.metrics>div{border-radius:10px;background:var(--field);padding:10px 12px}
+.metrics b{font-size:22px;letter-spacing:-.03em;font-weight:600;margin-right:3px}
+.metrics span{display:block;margin-bottom:3px}
 p{margin:7px 0;line-height:1.5}
-.summary{color:var(--nav-accent);background:var(--tint);padding:6px 8px;border-radius:6px}
+.summary{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.summary button[aria-expanded=true] svg{transform:rotate(180deg)}
+.breakdown{overflow-x:auto;padding-top:6px}
 table{width:100%;border-collapse:collapse;white-space:nowrap;letter-spacing:-.02em;font-size:11px}
 .counts{white-space:normal;max-width:55px}
 thead{position:static}

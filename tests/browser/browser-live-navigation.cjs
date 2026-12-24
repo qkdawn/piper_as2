@@ -228,6 +228,9 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
       state={...state,motion,age:.1,bodyVelocity:{age:.1,v:[.002,0,null]},
         lastMotion:{...motion,phase:'stopped',completedAt:'2026-01-02T10:20:30Z'}}
       await diagnostics.getByText('防碰撞后当前为零').waitFor()
+      assert.equal(await diagnostics.getByRole('table').count(),0)
+      await diagnostics.getByRole('button',{name:'速度诊断'}).click()
+      await diagnostics.getByRole('table',{name:'各层速度'}).waitFor()
       assert.match(await diagnostics.innerText(),/停车 · CheckBase/)
       assert.match(await diagnostics.innerText(),/9\/12/)
       state={...state,motion:{...motion,collision:{...motion.collision,age:.1}}}
@@ -273,7 +276,7 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
     assert.ok(await panel.getByRole('button',{name:'返航',exact:true}).isDisabled())
     assert.ok(await panel.getByRole('button',{name:'停止',exact:true}).isEnabled())
     assert.equal(await execution.locator('[aria-current=step]').count(),1)
-    assert.match(await execution.locator('[aria-current=step]').innerText(),real?/2\. 0\.00, 1\.65/:/2\. 0\.00, 2\.00/)
+    assert.match(await execution.locator('[aria-current=step]').innerText(),real?/0\.00, 1\.65 m/:/0\.00, 2\.00 m/)
     assert.equal(requests.length,1)
     await panel.getByRole('button',{name:'暂停',exact:true}).click()
     const resume=panel.getByRole('button',{name:'继续',exact:true})
