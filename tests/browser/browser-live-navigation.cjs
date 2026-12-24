@@ -86,6 +86,8 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
       await page.locator('.heading-ring.expanded').waitFor({state:'hidden'})
       await page.mouse.up()
       await page.locator('.pin.free').waitFor()
+      await page.locator('select[aria-label="引用点位"] option[value="east"]').waitFor({state:'attached'})
+      assert.equal(await page.locator('.overlay .reference').count(),0)
       await page.mouse.click(cx+80,cy)
       await page.mouse.click(cx-80,cy)
       await page.keyboard.down('Shift')

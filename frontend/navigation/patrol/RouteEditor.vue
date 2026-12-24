@@ -31,6 +31,7 @@ function reference(id){
   if(props.byId.has(id))append(fromStop({pointId:id,action},props.byId))
 }
 const references=computed(()=>{
+  if(!props.seed.id)return []
   const used=new Set(places.value.map(p=>p.pointId))
   return [...props.byId.values()].filter(p=>!used.has(p.id))
 })
