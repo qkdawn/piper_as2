@@ -76,12 +76,31 @@ const ready=computed(()=>!busy.value&&!pending.value&&!active.value&&!loading.va
 const serviceLabels={ready:'导航可用',recovering:'正在恢复导航',localizing:'导航准备中',error:'导航异常',loading:'正在加载',stopping:'正在卸载',idle:'导航未启用'}
 const componentLabels={ready:'就绪',running:'运行中',waiting:'等待依赖',error:'异常',recovering:'恢复中',stopping:'停止中',starting:'启动中'}
 const labels={uploading:'正在传输地图',loading:'正在加载地图',localizing:'正在自动定位',idle:'待巡检',failed:'未完成',stopped:'任务已终止',offline:'机载导航未连接',ready:'待命',running:'巡检中',starting:'正在启动',paused:'任务已暂停',arrived:'已完成',blocked:'未完成',error:'运行异常',canceled:'任务已取消',returning:'返航中',canceling:'正在取消目标'}
+const stopCode=computed(()=>drive.value?.stopMatched?drive.value.stopResponse:null)
+const stopFailed=computed(()=>stopCode.value!=null&&stopCode.value!==0)
 const stopStatus=computed(()=>{
  if(!fresh.value||!state.value.stopRequested)return ''
- if(!drive.value?.stopMatched)return '已请求停止，未确认驱动发出 StopMove'
- const code=drive.value.stopResponse
- if(code==null)return '驱动已发送 StopMove，等待设备回执'
- return code===0?'设备已接受停止请求':'停止请求返回 '+code
+ if(!drive.value?.stopMatched)return '尚未确认发出'
+ if(stopCode.value==null)return '已发出，等待设备回应'
+ return stopCode.value===0?'设备已接受':'设备返回错误 '+stopCode.value
+})
+const driveError=computed(()=>{
+ const message=drive.value?.error
+ return stopStatus.value&&message==='StopMove response '+stopCode.value?'':message
+})
+// Body telemetry has its own clock. Expire it even if the next poll stalls.
+const bodyExpired=ref(false)
+watch(state,({bodyVelocity},_,onCleanup)=>{
+ const age=bodyVelocity?.age
+ bodyExpired.value=!Number.isFinite(age)||age<0||age>=2
+ if(bodyExpired.value)return
+ const expiry=setTimeout(()=>{bodyExpired.value=true},(2-age)*1000)
+ onCleanup(()=>clearTimeout(expiry))
+})
+const bodySpeed=computed(()=>{
+ const v=state.value.bodyVelocity?.v
+ if(bodyExpired.value||!Number.isFinite(v?.[0])||!Number.isFinite(v?.[1]))return null
+ return {linear:Math.hypot(v[0],v[1]).toFixed(3),yaw:Number.isFinite(v[2])?v[2].toFixed(3):'—'}
 })
 const path=computed(()=>current.value?.path||[])
 const pose=computed(()=>current.value?.pose)
@@ -229,7 +248,11 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearTimeout(timer)})
     <Button variant="ghost" size="sm" v-if="fresh&&state.desiredMap?.id===mapId" :disabled="busy||pending||state.cancelling||state.phase==='uploading'" @click="send('unload_map')">卸载机载地图</Button>
    </template>
    <template #status>
-    <span v-if="state.connected||locked" class="phase" :class="{connected:fresh,problem:fresh&&['error','recovering'].includes(state.runtime?.phase)}">{{phaseLabel}}</span>
+    <span v-if="state.connected||locked" class="phase" :class="{
+      connected:fresh,
+      problem:fresh&&(state.cancelling||['error','recovering'].includes(state.runtime?.phase)),
+      failed:fresh&&(task.cancelResult==='rejected'||stopFailed)
+    }">{{phaseLabel}}</span>
     <Button variant="ghost" size="sm" v-if="locked||!mapId" @click="inspection.showModal()">机载诊断</Button>
    </template>
    <template #empty>尚未选择地图</template>
@@ -263,15 +286,21 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearTimeout(timer)})
    <template #actions>
     <p v-if="state.note&&(state.connected||state.note!=='请先连接 AS2')" class="note" role="status">{{state.note}}</p>
   <p v-if="pending" role="status" class="note">等待机载确认</p>
-  <p v-if="stopStatus" role="status" class="note">{{stopStatus}}。实际运动请看「速度诊断」中的「机身实测」。</p>
   <p v-if="state.checkpointError" role="alert">进度保存失败 · {{state.checkpointError}}</p>
   <p v-if="state.uploadError" role="alert">地图传输失败 · {{state.uploadError}}</p>
   <p v-if="task.cancelResult==='rejected'" role="alert">Nav2 未确认取消原目标</p>
   <p v-if="task.review&&taskPresent" class="note">请核对当前站点是否已到达，继续将重新执行该站。</p>
   <p v-if="task.phase==='interrupted'&&ready" class="note">导航已恢复，等待手动继续。</p>
   <p v-else-if="taskPresent&&task.error&&task.error!==state.note" class="note">{{task.error}}</p>
-  <p v-if="drive?.error" role="alert">{{drive.error}}</p>
+  <p v-if="driveError" role="alert">{{driveError}}</p>
   <p v-if="error" role="alert">{{error}}</p>
+    <div v-if="stopStatus" class="stop-feedback">
+      <span>停止指令</span>
+      <span class="receipt" :role="stopFailed?'alert':'status'" :class="{accepted:stopCode===0}">{{stopStatus}}</span>
+      <span>机身实测</span>
+      <span v-if="bodySpeed" class="speed">{{bodySpeed.linear}} m/s · {{bodySpeed.yaw}} rad/s</span>
+      <span v-else>暂无实时数据</span>
+    </div>
     <NavigationActions v-if="!state.connected" label="连接 AS2" :disabled="busy" @submit="connect"/>
     <NavigationActions v-else-if="retry" label="重试恢复" :disabled="busy||pending" stop-label="停止" @submit="send('retry_navigation')" @stop="send('stop')"/>
     <NavigationActions v-else-if="!locked&&!current" :label="loading?phaseLabel:'加载地图并定位'"
@@ -326,7 +355,14 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearTimeout(timer)})
 .phase:before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:#96a5b8;margin-right:6px}
 .path{color:#2869b9}
 .phase.connected:before{background:#15956d}
-.phase.problem:before{background:#dc8526}
+.phase.problem:before{background:var(--warning,#b66808)}
+.phase.failed:before{background:var(--danger)}
+.stop-feedback{display:grid;grid-template-columns:auto 1fr;gap:4px 8px;font-size:12px;color:var(--muted);line-height:18px}
+.stop-feedback>:nth-child(even){text-align:right;margin:0}
+.stop-feedback .receipt{font-weight:600;color:var(--warning,#925300)}
+.stop-feedback .accepted{color:var(--positive)}
+.stop-feedback [role=alert]{color:var(--danger)}
+.stop-feedback .speed{color:var(--ink);font-variant-numeric:tabular-nums}
 @media(max-width:820px){
  .live-navigation{height:auto;grid-template-rows:55dvh auto}
 }
