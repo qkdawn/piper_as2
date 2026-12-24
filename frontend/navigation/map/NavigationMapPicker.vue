@@ -36,7 +36,7 @@ function canAlign(m){
       <span v-if="!pending&&!browsing" class="count">{{shown.length}}</span>
       <label v-if="pending||maps.length" class="search">
         <SvgIcon name="find"/>
-        <Input type="search" aria-label="搜索地图" placeholder="搜索地图" v-model="query" @keydown.esc="query=''"/>
+        <Input type="search" aria-label="搜索地图" :placeholder="browsing?'搜索地图名称或日期':'搜索地图'" v-model="query" @keydown.esc="query=''"/>
       </label>
       <Button v-if="browsing" size="icon-sm" variant="ghost" aria-label="关闭地图选择" @click="$emit('close')"><X/></Button>
       <Button v-else as="a" :href="collect"><MapPlus/>采集建图</Button>
@@ -51,7 +51,7 @@ function canAlign(m){
           <button type="button" class="openMap" :title="m.name||m.id" :aria-pressed="browsing?picked===m:undefined" @click="browsing?candidate=m.id:$emit('select',m.id)">
             <ResourcePreview aria-hidden="true" class="thumb" base="/sensors/" :dimension="2" thumbnail
               :item="{...m,type:'map'}" @grid="resolutions[m.id]=$event.resolution"/>
-            <span v-if="browsing&&(m.id===onboard||m.id===selected)" class="map-tag">{{m.id===onboard?'使用中':'当前预览'}}</span>
+            <span v-if="browsing&&(m.id===onboard||m.id===selected)" class="map-tag" :class="{local:m.id!==onboard}">{{m.id===onboard?'使用中':'当前预览'}}</span>
             <span v-if="browsing&&picked===m" class="tick"><Check :size="16"/></span>
             <span class="name">{{m.name||m.id}}</span>
             <small>{{metadata(m)}}</small>
@@ -102,26 +102,37 @@ small{margin:auto 48px 13px 14px;font:400 12px/18px var(--ui-font);color:var(--m
 .card .align{position:absolute;right:9px;bottom:7px;display:grid;place-items:center;width:30px;height:30px;border-radius:8px;color:var(--muted)}
 .card .align:hover,.card .align:focus-visible{background:var(--tint);color:var(--accent)}
 .align svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
-.browsing{max-height:88dvh;--thumb-height:clamp(144px,22vh,196px);--inset:24px;background:var(--panel)}
-.browsing .heading{gap:14px;padding-top:20px}
-.browsing .search{width:220px}
-.browsing .search input[type=search]{font-size:14px}
-.browsing .cards{grid-template-columns:repeat(auto-fill,minmax(min(100%,244px),1fr));gap:24px 18px}
-.browsing .card{border:0;border-radius:0;overflow:visible;box-shadow:none}
-.browsing .thumb{height:var(--thumb-height);padding:16px 24px;border-radius:10px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--edge)}
+.browsing{max-height:88dvh;--inset:20px;background:var(--panel);font-size:14px}
+.browsing .heading{padding-top:16px;gap:14px;justify-content:space-between}
+.browsing .search{order:3;width:100%;height:40px;background:var(--surface)}
+.browsing .search input[type=search]{font-size:15px}
+.browsing .catalog{padding:14px var(--inset) 18px}
+.browsing .cards{display:flex;flex-direction:column;gap:6px}
+.browsing .card{border:none;background:none;box-shadow:none;border-radius:10px}
+.browsing .openMap{
+  display:grid;grid-template-columns:88px minmax(0,1fr) auto 22px;grid-template-rows:auto auto;
+  gap:3px 14px;align-items:center;padding:12px;border-radius:inherit;transition:background-color .18s;
+}
+.browsing .openMap:hover{background:var(--field)}
+.browsing .picked .openMap{background:var(--tint)}
+.browsing .openMap:focus-visible{outline:2px solid var(--accent)}
+.browsing .thumb{grid-area:1/1/3/2;height:60px;border-radius:6px;background:var(--surface)}
 .browsing .thumb :deep(canvas){filter:grayscale(1)}
-.browsing .openMap:hover .thumb{box-shadow:inset 0 0 0 1px var(--muted)}
-.browsing .picked .openMap .thumb{box-shadow:inset 0 0 0 2px var(--accent)}
-.browsing .name{margin:12px 2px 4px;font-size:16px;line-height:24px}
-.browsing .openMap:has(.map-tag) .name{margin-right:76px}
-.browsing small{margin:0 2px;font-size:14px}
-.map-tag,.tick{position:absolute;right:3px;display:flex;align-items:center}
-.map-tag{top:calc(var(--thumb-height) + 12px);gap:6px;color:var(--positive);font-size:14px;line-height:24px}
+.browsing .name{grid-area:1/2;align-self:end;margin:0;font-size:16px;line-height:24px}
+.browsing small{grid-area:2/2;align-self:start;margin:0;font-size:14px;line-height:21px;font-variant-numeric:tabular-nums}
+.map-tag,.tick{display:flex;align-items:center}
+.map-tag{grid-area:1/3/3/4;gap:6px;color:var(--positive);font-size:14px}
+.map-tag.local{color:var(--accent)}
 .map-tag::before{content:'';width:6px;height:6px;border-radius:50%;background:currentColor}
-.tick{top:10px;right:10px;justify-content:center;width:21px;height:21px;border-radius:50%;background:var(--accent);color:var(--surface)}
-footer{display:flex;align-items:center;gap:12px;border-top:1px solid var(--edge);padding:16px var(--inset)}
+.tick{grid-area:1/4/3/5;justify-content:center;width:21px;height:21px;border-radius:50%;background:var(--accent);color:var(--surface)}
+@container (max-width:460px){
+  .browsing .openMap{grid-template-columns:64px minmax(0,1fr) 22px;column-gap:10px}
+  .map-tag{grid-area:3/2}
+  .tick{grid-area:1/3/3/4}
+}
+footer{display:flex;align-items:center;gap:10px;border-top:1px solid var(--edge);padding:16px var(--inset)}
 footer span{flex:1;color:var(--muted);font-size:14px}
-footer button{min-height:36px;padding-inline:18px;font-size:14px}
+footer button{min-height:38px;padding-inline:18px;font-size:14px}
 .browsing footer .cancel{background:var(--field);border-color:var(--edge);color:var(--ink)}
 .browsing footer .cancel:hover{background:var(--edge)}
 @container (max-width:470px){

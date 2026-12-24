@@ -238,8 +238,8 @@ onBeforeUnmount(()=>{bench.navigationSource=null;disposed=true;sequence++;clearT
    <div class="map-bar">
   <Button size="icon-sm" variant="ghost" v-if="mapId&&!locked" title="地图列表" aria-label="地图列表" :disabled="busy||loading" @click="mapId=''"><ArrowLeft/></Button>
   <Button variant="outline" class="map-select" aria-haspopup="dialog" :aria-expanded="browsing"
-    :aria-label="'巡检地图，'+mapName" :title="mapName" @click="browsing=true;mapDialog.showModal()">
-    <MapIcon/><span>{{mapName}}</span><ChevronDown/>
+    :aria-label="'巡检地图，'+mapName+'，切换地图'" :title="mapName" @click="browsing=true;mapDialog.showModal()">
+    <MapIcon/><span>{{mapName}}</span><strong>切换<ChevronDown/></strong>
   </Button>
   <Badge v-if="grid&&(!state.connected||!current)" class="preview-tag">本地预览</Badge>
   <div class="map-tools">
@@ -334,10 +334,15 @@ onBeforeUnmount(()=>{bench.navigationSource=null;disposed=true;sequence++;clearT
 .map-view{grid-template-rows:auto minmax(0,1fr) auto}
 .map-bar,.map-bar label,.return,.telemetry{display:flex;align-items:center;gap:9px}
 .map-bar{padding:10px 14px;border-bottom:1px solid var(--edge);flex-wrap:wrap}
-.map-bar .map-select{min-width:115px;flex:1;max-width:320px;position:relative}
-.map-select span{flex:1;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.map-select svg{flex:none;color:var(--muted)}
-.map-dialog{width:min(920px,94vw);max-height:90dvh;margin:auto;padding:0;border:1px solid var(--edge);border-radius:16px;background:var(--surface);color:var(--ink);box-shadow:0 22px 76px #0006}
+.map-bar .map-select{min-width:0;max-width:min(100%,24rem);height:36px;gap:10px;padding:0 12px;cursor:pointer;font-size:15px;font-weight:600;border-radius:9px}
+.map-select span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.map-select strong{display:flex;align-items:center;gap:4px;margin-left:5px;font-size:14px;font-weight:500;color:var(--accent)}
+.map-select svg{flex:none;color:var(--accent)}
+.map-select strong svg{width:15px;transition:transform .18s}
+.map-select[aria-expanded=true] strong svg{transform:rotate(180deg)}
+.live-navigation .map-bar button.map-select[aria-haspopup]:is(:hover,[aria-expanded=true],:focus-visible){background:var(--tint);border-color:var(--accent)}
+.map-select:active{transform:translateY(1px)}
+.map-dialog{width:min(36rem,94vw);max-height:90dvh;margin:auto;padding:0;border:1px solid var(--edge);border-radius:16px;background:var(--surface);color:var(--ink);box-shadow:0 24px 80px #03091680,0 4px 16px #03091640}
 .map-dialog::backdrop{background:#040911a6;backdrop-filter:blur(4px)}
 .map-tools{display:flex;gap:8px;margin-left:auto}
 .return{cursor:pointer}
