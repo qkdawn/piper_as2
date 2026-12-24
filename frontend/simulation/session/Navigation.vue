@@ -36,7 +36,7 @@ import {settled} from '../../control/input/motion.js'
 import {manualSurvey,simulationControlConfig,useSimulationControl,useSimulationModes} from './useSimulationControl.js'
 import {useSticks} from '../../control/input/useSticks.js'
 import {chart} from '../../shared/renderers/map.js'
-import {arena,laserHit,sceneCatalog,sceneFor,sceneTargets} from '../scenes/scenes.js'
+import {arena,gridResolution,laserHit,sceneCatalog,sceneFor,sceneTargets} from '../scenes/scenes.js'
 
 const {standalone=false}=defineProps({standalone:Boolean})
 const route=standalone?null:useRoute()
@@ -124,7 +124,7 @@ const locationStatus=computed(()=>{
   const s=live.value
   if(session.failed)return '连接中断'
   if(playback.replaying)return '只读回放'
-  if(!s.active)return s.map?'待定位':''
+  if(!s.active)return ''
   if(s.phase==='mapping')return s.surveyPaused?'建图暂停':'正在建图'
   if(s.phase==='boot')return '启动中'
   if(s.phase==='localizing')return '定位中'
@@ -306,7 +306,7 @@ const goLabel=computed(()=>{
   const task=patrol.value?'巡检':'导航'
   if(resumable.value&&live.value.phase==='blocked')return patrol.value?'重试当前站':'重试导航'
   if(resumable.value&&live.value.phase==='paused')return returning.value?'返回任务':'继续'+task
-  return '开始'+task
+  return (live.value.active?'开始':'启动并')+task
 })
 const canReplayClip=computed(()=>!recorder.value?.active&&playback.canReplayClip)
 const source=computed(()=>{
@@ -355,6 +355,11 @@ const stops=computed(()=>{
 const progress=computed(()=>routeProgress(current.value))
 const activeStop=computed(()=>current.value.waypoint_index??-1)
 const completed=computed(()=>current.value.phase==='arrived'&&!patrol.value&&matchesTask(current.value)?1:progress.value.completed)
+const planLabel=computed(()=>{
+  if(session.pending||live.value.phase==='planning')return '规划中…'
+  if(!live.value.active)return '启动并预览'
+  return patrol.value&&completed.value?'从首站预览':'预览路径'
+})
 const length=computed(()=>current.value.path?.reduce((sum,q,i,list)=>
   i?sum+Math.hypot(q[0]-list[i-1][0],q[1]-list[i-1][1]):0,0))
 const goal=computed(()=>{
@@ -820,7 +825,7 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
     <div class="simActions">
       <div id="operateSession"></div>
       <span id="simPermission" :hidden="(!live.active&&!session.failed&&!control.waiting&&!playback.replaying)||(navigation&&playback.replaying&&!standalone)" role="status" :data-granted="control.granted">{{permission}}</span>
-      <Button size="sm" v-if="!live.active&&!playback.replaying&&!session.restarting" class="primary" id="launch"
+      <Button size="sm" v-if="!live.active&&!playback.replaying&&!session.restarting" :variant="navigation&&binding?'outline':'default'" id="launch"
               :disabled="lock||ui.scene.missing||session.failed||!!session.pending" @click="act(()=>send('launch'))"><Play/>启动仿真</Button>
       <Teleport defer to="#surveyAccess" :disabled="!capture">
       <template v-if="live.active||playback.replaying||session.restarting">
@@ -1148,7 +1153,7 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
               :stop-label="!playback.replaying&&(session.pending||live.active&&live.goal&&live.phase!=='arrived')?'取消':''"
               :stop-disabled="lock||!!control.waiting" @submit="go" @stop="cancel">
               <template #preview>
-              <button id="plan" :hidden="executing&&live.phase!=='paused'" :class="{primary:goLocked&&!planLocked}" :disabled="planLocked" @click="plan()" v-text="session.pending||live.phase==='planning'?'规划中…':patrol&&completed?'从首站预览':'预览路径'"></button>
+              <button id="plan" :hidden="executing&&live.phase!=='paused'" :class="{primary:goLocked&&!planLocked}" :disabled="planLocked" @click="plan()">{{planLabel}}</button>
               </template>
             </NavigationActions>
           <div v-if="live.stopSource && live.phase==='running' && live.goal && live.pose" class="meta">
@@ -1197,7 +1202,7 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
       <div v-for="[id,label,value] in metrics" :key="id"><small v-text="label"></small><strong :id="id" v-text="metricsVisible?value:'—'"></strong></div>
     </section>
     </Teleport>
-    <small id="resolution" :hidden="capture||!current.map&&!overview" title="栅格分辨率" v-text="overview?'地形 · '+n(ui.scene.terrain.res*100,0)+' cm / 格':current.map?'SLAM · '+n(current.map.res*100,0)+' cm / 格':''"></small>
+    <small id="resolution" :hidden="capture||!current.map&&!overview" title="栅格分辨率">{{overview?'地形 · '+gridResolution(ui.scene.terrain.res):current.map?'SLAM · '+gridResolution(current.map.res):''}}</small>
     <button id="showFeedback" ref="feedbackButton" :aria-expanded="ui.feedback" @click="ui.feedback=!ui.feedback" aria-controls="feedback"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg>关节反馈</button>
     </div>
     <article class="feedback" id="feedback" :hidden="!ui.feedback">

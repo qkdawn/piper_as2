@@ -3,6 +3,7 @@ import Button from '../../shared/ui/Button.vue'
 import Switch from '../../shared/ui/Switch.vue'
 import Input from '../../shared/ui/Input.vue'
 import SceneMaps from './SceneMaps.vue'
+import {gridResolution} from './scenes.js'
 const section=defineModel('section',{default:'实时建图'})
 async function extend(mapId){
   if(await props.send('extend',{mapId}))section.value='实时建图'
@@ -137,7 +138,7 @@ async function save(value){
           <MapSave v-model="name" :saved="saved" :busy="saving" @save="save"/>
           <a v-if="saved" href="/simulation#nav" class="primary">前往自主导航</a>
           <div class="surveyLine">
-            <small>{{frame.map.w}} × {{frame.map.h}} · {{Math.round(frame.map.res*100)}} cm / 格</small>
+            <small>{{frame.map.w}} × {{frame.map.h}} · {{gridResolution(frame.map.res)}}</small>
             <Button size="sm" variant="outline" class="again" :disabled="saving" @click="dismissed=completed;completed=''">再次采集</Button>
           </div>
         </template>

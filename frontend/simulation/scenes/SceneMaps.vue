@@ -2,6 +2,7 @@
 import Button from '../../shared/ui/Button.vue'
 import Input from '../../shared/ui/Input.vue'
 import {ref,watch,onUnmounted} from 'vue'
+import {gridResolution} from './scenes.js'
 const props=defineProps({frame:Object,send:Function})
 const emit=defineEmits(['extend'])
 const rows=ref([]),error=ref(''),editing=ref(''),name=ref(''),remove=ref('')
@@ -63,7 +64,7 @@ async function change(op,mapId,network=false){
     <section v-for="m in rows" :key="m.mapId" :class="{chosen:m.mapId===frame.mapId}">
       <div class="summary">
         <canvas :ref="el=>thumbnail(el,m.mapId)"/>
-        <div><strong>{{m.name}}</strong><small>{{m.algorithm}} · {{m.resolution*100}} cm / 格</small></div>
+        <div><strong>{{m.name}}</strong><small>{{[m.algorithm,gridResolution(m.resolution)].filter(Boolean).join(' · ')}}</small></div>
       </div>
       <template v-if="m.network">
         <small v-if="m.network.ready">{{m.network.nodes}} 个节点 · {{m.network.roads}} 条道路 · {{m.network.revisits}} 处重访连接</small>
