@@ -2,7 +2,7 @@
 import Button from '../../shared/ui/Button.vue'
 import Badge from '../../shared/ui/Badge.vue'
 import Switch from '../../shared/ui/Switch.vue'
-import {ArrowLeft,LocateFixed,Map as MapIcon,MapPinned,CornerUpLeft,House,Activity,Radio,ArrowLeftRight,ShieldCheck} from '@lucide/vue'
+import {ArrowLeft,LocateFixed,Map as MapIcon,CornerUpLeft,House,Activity,Radio,ArrowLeftRight,ShieldCheck} from '@lucide/vue'
 import LoadingHint from '../../shared/components/LoadingHint.vue'
 import {computed,inject,ref,shallowRef,onMounted,onBeforeUnmount,watch} from 'vue'
 import {useRtc} from '../../communication/rtc'
@@ -264,7 +264,6 @@ onBeforeUnmount(()=>{bench.navigationSource=null;disposed=true;sequence++;clearT
   </Button>
   <Badge v-if="grid&&(!state.connected||!current)" class="preview-tag">本地预览</Badge>
   <div class="map-tools">
-  <Button size="sm" variant="outline" v-if="state.connected&&current&&!retry" :disabled="busy||locked||loading||!grid||!mapId||mapId==='walk'" @click="send('load_map')"><MapPinned/>加载地图并定位</Button>
   <Button size="sm" variant="outline" v-if="state.connected" :disabled="busy||locked||loading||!current||!fresh||!state.mapId||state.cancelling"
     title="保留当前地图和里程计，重新搜索全图并清除旧返航点" @click="send('relocalize')"><LocateFixed/>全局重定位</Button>
   </div>
