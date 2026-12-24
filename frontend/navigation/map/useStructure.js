@@ -1,6 +1,7 @@
+import {wallStrokeMetres} from './objects.js'
 import {computed,ref,shallowRef,watch} from 'vue'
 import {mapCloud} from '../../perception/cloud/pcd.js'
-import {gridTile} from '../../mapping/viewer/surface.js'
+import {gridTile,gridTransform} from '../../mapping/viewer/surface.js'
 import {darkView} from '../../shared/renderers/viewTheme.js'
 
 export function useStructure(props){
@@ -20,7 +21,7 @@ export function useStructure(props){
       worker=new Worker(new URL('./structure.worker.js',import.meta.url),{type:'module'})
       worker.onmessage=({data})=>{
         worker.terminate()
-        if(request.signal.aborted||(!data.areas.length&&!data.lines.length))return
+        if(request.signal.aborted||(!data.areas.length&&!data.lines.length&&!data.objects.length))return
         const path=new Path2D()
         for(const polygon of data.areas)for(const ring of polygon){
           path.moveTo(...ring[0])
@@ -32,7 +33,13 @@ export function useStructure(props){
           walls.moveTo(x,y)
           walls.lineTo(u,v)
         }
-        outline.value={path,walls,density:data.density}
+        const objects=new Path2D()
+        for(const {x,y,w,h,angle} of data.objects){
+          const face=new Path2D()
+          face.roundRect(-w/2,-h/2,w,h,Math.min(w/6,h/6,.055/grid.resolution))
+          objects.addPath(face,new DOMMatrix().translate(x,y).rotate(angle*180/Math.PI))
+        }
+        outline.value={path,walls,faces:data.objects,objects:data.objects.length?objects:null,density:data.density}
       }
       worker.onerror=()=>worker.terminate()
       const {width,height,resolution,origin,yaw,pixels}=grid
@@ -43,7 +50,7 @@ export function useStructure(props){
 
   const structure=computed(()=>{
     if(!outline.value)return null
-    const {path,walls,density}=outline.value
+    const {path,walls,objects,density,faces}=outline.value
     const dark=darkView.value,grid=props.grid
     const tile=dark?gridTile(grid,0xff726354,0,0xff513e30):gridTile(grid,0xffa99985,0,0xffffffff)
     const ctx=tile.getContext('2d')
@@ -65,8 +72,20 @@ export function useStructure(props){
         mask.rect(start,grid.height-1-y,x-start+1,1)
       }
     }
-    return {tile,background:dark?null:"#d8e1eb",draw(ctx,scale){
+    const {toCanvas}=gridTransform(grid)
+    function measure(point){
+      const [u,v]=toCanvas(point)
+      for(const {x,y,w,h,angle,elevation} of faces){
+        const c=Math.cos(angle),s=Math.sin(angle),dx=u-x,dy=v-y
+        if(Math.abs(dx*c+dy*s)>w/2||Math.abs(dy*c-dx*s)>h/2)continue
+        const size=[Math.max(w,h),Math.min(w,h)].map(n=>(n*grid.resolution).toFixed(2))
+        return '约 '+size.join(' × ')+' m · 离地约 '+elevation.toFixed(2)+' m'
+      }
+      return ''
+    }
+    return {tile,objects,measure,background:dark?null:"#d8e1eb",draw(ctx,scale,showObjects){
       ctx.scale(scale,scale)
+      ctx.save()
       ctx.clip(mask)
       ctx.lineJoin='round'
       ctx.fillStyle=dark?'#8799a9':'#62768a'
@@ -74,10 +93,24 @@ export function useStructure(props){
       ctx.strokeStyle=dark?'#a6b6c4':'#516980'
       ctx.lineWidth=Math.min(.65,.9/scale)
       ctx.stroke(path)
+      if(showObjects&&objects){
+        ctx.fillStyle=dark?'#506977':'#95aab4'
+        ctx.fill(objects)
+      }
       ctx.strokeStyle=dark?'#e4ecf3':'#20374e'
-      ctx.lineWidth=.105/grid.resolution
+      ctx.lineWidth=wallStrokeMetres/grid.resolution
       ctx.lineCap='round'
       ctx.stroke(walls)
+      ctx.restore()
+      // Thin silhouettes follow surfaces above the floor. Their opaque fill
+      // remains restricted to occupied cells, like the wall layer.
+      if(showObjects&&objects){
+        ctx.fillStyle=dark?'rgba(99,158,174,.32)':'rgba(55,132,145,.16)'
+        ctx.fill(objects)
+        ctx.lineWidth=Math.min(.6,1.45/scale)
+        ctx.strokeStyle=dark?'#b1d8dc':'#285e70'
+        ctx.stroke(objects)
+      }
     }}
   })
   return {frame,error,retry,structure}

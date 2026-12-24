@@ -221,3 +221,23 @@ test('structure lines respect rotated grid coordinates and an observed doorway',
     assert.ok(Math.max(x,u)<24||Math.min(x,u)>=40)
   }
 })
+
+test('separate raised surfaces survive a dense ceiling without covering the aisle',()=>{
+  const width=54,height=32
+  const grid={width,height,resolution:.05,origin:[-1,2],yaw:.38,pixels:new Uint8Array(width*height).fill(254)}
+  const {toMap}=gridTransform(grid),xyz=[]
+  for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+    const xy=toMap(x+.5,y+.5)
+    xyz.push(...xy,.025,...xy,2.725,...xy,2.775)
+    if(y<6||y>=26||x<6||x>=48||(x>=22&&x<32))continue
+    grid.pixels[(height-1-y)*width+x]=0
+    xyz.push(...xy,x<22?.775:.475)
+  }
+  const before=grid.pixels.slice()
+  const {objects}=structureContours(grid,xyz)
+  assert.equal(objects.length,2)
+  const [left,right]=objects.sort((a,b)=>a.x-b.x)
+  assert.ok(left.x+left.w/2<=22&&right.x-right.w/2>=32)
+  assert.ok(Math.abs(left.elevation-.75)<1e-6&&Math.abs(right.elevation-.45)<1e-6)
+  assert.deepEqual(grid.pixels,before)
+})

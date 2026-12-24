@@ -54,6 +54,12 @@ const views=computed(()=>[
  {id:'external',label:'外接相机',hidden:true}
 ])
 let mapper
+const hover=shallowRef(null)
+const measurement=computed(()=>hover.value&&layers.value.structure&&layers.value.objects
+  ?structure.value?.measure(hover.value):'')
+function inspect(event){
+  hover.value=event.buttons||adding.value?null:mapper.meter([event.offsetX,event.offsetY])
+}
 
 function pick([x,y,a]){
   if(!adding.value||!map.value.contains([x,y]))return
@@ -69,7 +75,7 @@ onMounted(()=>{
     if(!visible.value.includes('global'))return
     const {pose,path,locked}=props
     const {visited,active}=progress.value
-    mapper.update({structure:layers.value.structure&&structure.value,map:map.value,pose,previewPaths:previewPaths.value,path:layers.value.plan?path:[],localView:layers.value,completed:visited,waypoint_index:active},
+    mapper.update({showObjects:layers.value.objects,structure:layers.value.structure&&structure.value,map:map.value,pose,previewPaths:previewPaths.value,path:layers.value.plan?path:[],localView:layers.value,completed:visited,waypoint_index:active},
       null,stops.value,!locked,!locked||!!props.routePreview)
   })
 })
@@ -80,15 +86,15 @@ onMounted(()=>{
    @visibility-change="visible=$event">
   <template #global>
     <div class="viewport" :class="{selecting:batch?.ids}" @pointerdown.capture="$event.target===canvas&&overlay?.beginBox($event)">
-     <canvas ref="canvas" @pointerdown="!adding&&overlay?.dismiss()" :data-tool="locked?'pan':ui.tool" :data-grid-width="grid.width" :data-grid-height="grid.height"
+     <canvas ref="canvas" @pointermove="inspect" @pointerleave="hover=null" @wheel="hover=null" @pointerdown="!adding&&overlay?.dismiss()" :data-tool="locked?'pan':ui.tool" :data-grid-width="grid.width" :data-grid-height="grid.height"
        :aria-label="adding?'点击地图添加巡检点，拖动设置朝向，滚轮缩放':'巡检地图，拖动平移，滚轮缩放'"/>
      <RouteOverlay :bottom-inset="82" v-if="routePreview" :hide-links="true" :markers="markers" :route="routePreview.markers" :selected="routePreview.selected"/>
      <RouteOverlay
        :bottom-inset="82" :batch="batch" :catalog="library&&selected<0" :hide-links="true" ref="overlay" :placement="placement" v-else-if="!locked" :markers="markers" :route="route" :selected="selected"
        :editable="!locked&&!readonly" :project-back="point=>mapper.meter(point)" :contains="map.contains"
        @select="emit('select',$event)" @edit="(i,patch)=>emit('edit',i,patch)"/>
-     <LocalLayers :structured="!!structure" :planner="planner" :state="state" @update="layers=$event"/>
-     <span class="cursor">{{ui.cursor}}</span>
+     <LocalLayers :structured="!!structure" :objects="!!structure?.objects" :planner="planner" :state="state" @update="layers=$event"/>
+     <span class="cursor">{{measurement||ui.cursor}}</span>
     </div>
   </template>
   <template #cloud="{visible:shown}">

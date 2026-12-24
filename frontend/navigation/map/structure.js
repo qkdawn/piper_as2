@@ -1,3 +1,4 @@
+import {horizontalObjects} from './objects.js'
 import {blur2} from 'd3-array'
 import {contours} from 'd3-contour'
 import {gridTransform} from '../../mapping/viewer/surface.js'
@@ -8,12 +9,16 @@ import {gridTransform} from '../../mapping/viewer/surface.js'
 export function structureContours(grid,xyz){
   const {width,height,pixels,resolution}=grid
   const {toCanvas}=gridTransform(grid)
-  const columns=new Map(),slice=.2
+  const columns=new Map(),slice=.2,bands=new Map(),step=.05
   for(let i=0;i<xyz.length;i+=3){
     const [u,v]=toCanvas([xyz[i],xyz[i+1]])
     const x=Math.floor(u),y=height-1-Math.floor(height-v)
-    if(x<0||x>=width||y<0||y>=height||pixels[(height-1-y)*width+x]!==0)continue
+    if(x<0||x>=width||y<0||y>=height)continue
     const k=y*width+x
+    const z=Math.floor(xyz[i+2]/step)
+    if(!bands.has(z))bands.set(z,new Set())
+    bands.get(z).add(k)
+    if(pixels[(height-1-y)*width+x]!==0)continue
     let heights=columns.get(k)
     if(!heights)columns.set(k,heights=new Set())
     heights.add(Math.floor(xyz[i+2]/slice))
@@ -21,6 +26,7 @@ export function structureContours(grid,xyz){
   const values=new Float32Array(pixels.length)
   for(const [k,heights] of columns)values[k]=heights.size*slice
   const lines=wallSegments(values,width,resolution)
+  const objects=horizontalObjects(grid,bands,step,lines)
   // These are cartographic scales only. The occupancy mask is reapplied
   // when painting, including at openings narrower than the smoothing kernel.
   blur2({data:values,width,height},.05/resolution)
@@ -28,7 +34,7 @@ export function structureContours(grid,xyz){
   // Soften the luminance within each class, keeping the classes distinct.
   const density=Float32Array.from(pixels,v=>v===0?1:0)
   blur2({data:density,width,height},.09/resolution)
-  return {lines,areas,density}
+  return {lines,areas,density,objects}
 }
 
 // Hough voting over tall columns only. Split each peak along its tangent,

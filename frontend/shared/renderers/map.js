@@ -175,7 +175,7 @@ export function chart(canvas,ui,options,select,obstacle){
         const tile=structure?.tile||grid.tile,unit=grid.res*scale
         ctx.translate(0,-tile.height*unit)
         ctx.drawImage(tile,0,0,tile.width*unit,tile.height*unit)
-        if(structure)structure.draw(ctx,unit)
+        if(structure)structure.draw(ctx,unit,s.showObjects)
         ctx.restore()
         return
       }
