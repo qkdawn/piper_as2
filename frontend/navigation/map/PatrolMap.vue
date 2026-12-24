@@ -34,7 +34,7 @@ defineExpose({dismiss:()=>overlay.value?.dismiss(),contains:xy=>map.value.contai
 }})
 const placement=ref(null)
 const options=reactive({maxZoom:8,get background(){return darkView.value?'#16181b':undefined},markers:(points,preview)=>{markers.value=points;placement.value=preview}})
-const {paths,status,replan}=useRoutePreview(props,computed(()=>props.library||props.routePreview?[]:stops.value))
+const {paths,status,replan}=useRoutePreview(props,computed(()=>props.library&&!props.routePreview?[]:stops.value))
 const planner=computed(()=>{
  const view=props.state?.connected?props.state.localView:null
  return view?.planner || (view?.fan?'MPPI':'')
@@ -79,9 +79,9 @@ onMounted(()=>{
     <div class="viewport" :class="{selecting:batch?.ids}" @pointerdown.capture="$event.target===canvas&&overlay?.beginBox($event)">
      <canvas ref="canvas" @pointerdown="!adding&&overlay?.dismiss()" :data-tool="locked?'pan':ui.tool" :data-grid-width="grid.width" :data-grid-height="grid.height"
        :aria-label="adding?'点击地图添加巡检点，拖动设置朝向，滚轮缩放':'巡检地图，拖动平移，滚轮缩放'"/>
-     <RouteOverlay v-if="routePreview" :markers="markers" :route="routePreview.markers" :selected="routePreview.selected"/>
+     <RouteOverlay v-if="routePreview" :hide-links="true" :markers="markers" :route="routePreview.markers" :selected="routePreview.selected"/>
      <RouteOverlay :references="references" :project="xy=>mapper?.pixel(xy)" @reference="emit('reference',$event)"
-       :batch="batch" :catalog="library&&selected<0" :hide-links="library||!!previewPaths.length" ref="overlay" :placement="placement" v-else-if="!locked" :markers="markers" :route="route" :selected="selected"
+       :batch="batch" :catalog="library&&selected<0" :hide-links="true" ref="overlay" :placement="placement" v-else-if="!locked" :markers="markers" :route="route" :selected="selected"
        :editable="!locked&&!readonly" :project-back="point=>mapper.meter(point)" :contains="map.contains"
        @select="emit('select',$event)" @edit="(i,patch)=>emit('edit',i,patch)"/>
      <LocalLayers :planner="planner" :state="state" @update="layers=$event"/>
@@ -115,7 +115,7 @@ onMounted(()=>{
   </template>
  </ViewDeck>
  <Teleport defer to="#plannerLayout">
-  <span v-if="mapVisible&&!locked&&!library&&layers.plan&&(status||state?.pathPreview&&state.available&&stops.length>1)" class="viewTools">
+  <span v-if="mapVisible&&!locked&&(!library||routePreview)&&layers.plan&&(status||state?.pathPreview&&state.available&&stops.length>1)" class="viewTools">
    <span v-if="status" class="previewStatus" role="status" :title="status">{{status}}</span>
    <button v-if="state?.pathPreview&&state.available&&stops.length>1" type="button"
      title="重新规划点位间路径" aria-label="重新规划点位间路径" @click="replan"><SvgIcon name="reset"/></button>
