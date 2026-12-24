@@ -12,6 +12,14 @@ const points=computed(()=>props.markers.map((xy,i)=>{
   return {x,y,yaw:preview?.angle??props.route[i][2]}
 }))
 const current=computed(()=>points.value[props.selected])
+// Fixed visual ticks only. The handle and saved yaw follow the pointer independently.
+const ticks=Array.from({length:16},(_,i)=>i*360/16)
+function brightness(angle){
+  const yaw=current.value?.yaw
+  if(yaw==null)return 0
+  const distance=Math.abs((angle-yaw+540)%360-180)
+  return Math.max(0,1-distance/(720/ticks.length))**2
+}
 const segments=computed(()=>points.value.flatMap((b,i)=>{
   const a=points.value[i-1]
   if(!a||!b)return []
@@ -98,7 +106,8 @@ function finish(e){
     <div v-if="editable&&current&&!collapsed" class="heading-ring"
          :style="{left:current.x+'px',top:current.y+'px','--yaw':-(current.yaw??45)+'deg'}">
       <svg viewBox="0 0 80 80" aria-hidden="true">
-        <circle class="rim" cx="40" cy="40" r="34"/>
+        <circle v-for="angle in ticks" :key="angle" class="tick" cx="71" cy="40" r="1.8"
+                :transform="'rotate('+(-angle)+' 40 40)'" :style="{'--light':brightness(angle)}"/>
       </svg>
       <button type="button" class="handle" :class="{free:current.yaw==null}" aria-label="调整朝向"
               :title="gesture?undefined:'拖动调整朝向'" @pointerdown="begin($event,selected,true,true)"
@@ -125,11 +134,16 @@ function finish(e){
 .turning .pin{pointer-events:none}
 .heading-ring{position:absolute;transform:translate(-50%,-50%);width:80px;height:80px;pointer-events:none}
 .heading-ring>svg{display:block;width:100%;height:100%}
-.rim{fill:#418aff1c;stroke:#8cbbffbd;stroke-width:1.5}
+.tick{r:calc(1.8px + 2.7px * var(--light));opacity:calc(.48 + .52 * var(--light));
+  fill:color-mix(in srgb,#71baff calc(100% * var(--light)),#c0ccdc);
+  filter:drop-shadow(0 0 calc(4px * var(--light)) #398aff)}
+@media (prefers-reduced-motion:no-preference){
+  .tick{transition:r 85ms ease-out,opacity 85ms ease-out,fill 85ms ease-out}
+}
 .overlay .handle{position:absolute;left:26px;top:26px;width:28px;height:28px;min-height:0;display:grid;place-items:center;
   padding:0;border:none;border-radius:50%;background:transparent;box-shadow:none;pointer-events:auto;touch-action:none;
-  transform:rotate(var(--yaw)) translateX(34px);cursor:grab}
-.handle svg{width:24px;height:24px;fill:#337bf7;stroke:white;stroke-width:1.8;stroke-linejoin:round;filter:drop-shadow(0 1px 2px #08182e99)}
+  transform:rotate(var(--yaw)) translateX(46px);cursor:grab}
+.handle svg{width:20px;height:20px;fill:#337bf7;stroke:white;stroke-width:1.8;stroke-linejoin:round;filter:drop-shadow(0 1px 2px #08182e99)}
 .handle.free svg{fill:var(--view-tool);stroke:#a9ceff}
 .handle:hover svg,.handle:active svg{fill:#408afa;stroke:white}
 .handle:active{cursor:grabbing}
