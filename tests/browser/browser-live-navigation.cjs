@@ -176,6 +176,8 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
       await page.goto(base+'/real?mapId='+mapId+'&patrolRoute=loop#patrol')
       await page.getByText(/真机不执行停留和快照动作/).waitFor()
       assert.equal(await page.getByLabel('巡检圈数',{exact:true}).inputValue(),'3')
+      assert.equal(await page.locator('#patrolList .more').count(),0)
+      await page.getByRole('button',{name:'编辑当前路线'}).click()
       const rows=page.locator('#patrolList .station')
       await rows.last().dragTo(rows.first())
       await rows.first().getByText('西门').waitFor()
@@ -216,10 +218,11 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
     async function addPair(){
       const fixed=()=>panel.locator('#patrolMode,.navTabs,.navCycles,.return,#go').evaluateAll(nodes=>nodes.map(el=>el.getBoundingClientRect().top))
       const before=await fixed()
-      for(const value of ['A','B']){
-        await panel.getByRole('button',{name:'点位',exact:true}).click()
-        await panel.getByRole('button',{name:'添加到巡检：'+value}).click()
-      }
+      await panel.getByRole('button',{name:'点位',exact:true}).click()
+      await panel.getByRole('button',{name:'多选',exact:true}).click()
+      for(const value of ['A','B'])await panel.getByLabel('选择点位：'+value,{exact:true}).check()
+      await panel.getByRole('button',{name:'创建路线',exact:true}).click()
+      await panel.getByRole('button',{name:'创建任务',exact:true}).click()
       assert.deepEqual(await fixed(),before)
     }
     if(!real&&!catalog){
@@ -231,7 +234,7 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
       await cancelMapSwitch()
       assert.equal(await panel.getByPlaceholder('点位名称').inputValue(),'未保存的修改')
       await panel.getByRole('button',{name:'取消',exact:true}).click()
-      await panel.getByRole('button',{name:'添加到巡检：东门'}).waitFor()
+      await panel.getByRole('button',{name:'前往此点：东门'}).waitFor()
       await panel.getByRole('button',{name:'任务',exact:true}).click()
       assert.equal(await panel.locator('#patrolList li').count(),0)
     }
@@ -361,6 +364,8 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
       state={...state,age:.1}
       await panel.getByText('等待机载状态',{exact:true}).waitFor({state:'hidden'})
       assert.equal(await panel.locator('[role=alert]').count(),0)
+      // Only this session can associate the original point IDs with executor poses.
+      await panel.locator('.live-route').getByText('A',{exact:true}).waitFor()
       await page.reload()
       await acknowledgement.waitFor()
       assert.equal(requests.length,1)
@@ -368,6 +373,7 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
       await acknowledgement.waitFor({state:'hidden'})
     }
     await panel.getByRole('region',{name:'执行端巡检路线'}).waitFor()
+    if(!real)await panel.locator('.live-route').getByText('站点 1',{exact:true}).waitFor()
     assert.deepEqual(requests,[{op:'start',mapId,waypoints:real?[[0,.85,null],[0,1.65,Math.PI/2]]:[[1,0,null],[0,2,Math.PI/2]]}])
     await page.close()
     // Observe executor progress while no browser page exists. Only mock mode

@@ -1,10 +1,11 @@
 <script setup>
 import {computed,nextTick,onBeforeUnmount,ref,useTemplateRef,watch} from 'vue'
+import {actions as actionNames} from './patrol.js'
 import {useEventListener} from '@vueuse/core'
 
 const props=defineProps({
   points:{type:Array,required:true}, locked:Boolean, single:Boolean,
-  batch:Object,names:Array, requiredSingle:Boolean, canSave:Boolean, coordinates:Boolean, catalog:Boolean, readonly:Boolean
+  actions:Boolean,batch:Object,names:Array, requiredSingle:Boolean, canSave:Boolean, coordinates:Boolean, catalog:Boolean, readonly:Boolean
 })
 const emit=defineEmits(['change','edit','save','orient','highlight','sortPreview'])
 const selected=defineModel('selected',{default:-1})
@@ -12,7 +13,11 @@ const list=useTemplateRef('list'),menu=useTemplateRef('menu')
 const editing=ref(-1)
 const current=computed(()=>props.points[editing.value])
 const draggable=computed(()=>!props.batch?.ids&&!props.readonly&&!props.single&&!props.locked&&props.points.length>1)
-const label=i=>props.names?.[i]||(props.single?'目标点':'站点 '+(i+1))
+const label=i=>props.names?.[i]||(props.single?'目标点':'临时站 '+(i+1))
+function coordinate(p){
+  return props.coordinates&&Number.isFinite(p.x)&&Number.isFinite(p.y)
+    ?p.x.toFixed(2)+', '+p.y.toFixed(2)+' m':undefined
+}
 
 function showMenu(e,i){
   if(props.locked)return
@@ -68,7 +73,7 @@ function reordered(from,to){
   return next
 }
 watch(over,to=>{
-  if(props.catalog)emit('sortPreview',to<0?null:reordered(moving.value,to))
+  if(!props.readonly)emit('sortPreview',to<0?null:reordered(moving.value,to))
 })
 function autoScroll(){
   const el=list.value,rect=el.getBoundingClientRect()
@@ -128,22 +133,19 @@ watch(selected,i=>list.value?.children[i]?.scrollIntoView({block:'nearest'}),{fl
       <li v-for="(point,i) in points" :key="i" :data-waypoint="i" @mouseenter="emit('highlight',i)" :style="rowStyle(i)"
           :class="{chosen:batch?.ids?batch.ids.has(i):selected===i||single,lifted:moving===i}">
         <input v-if="batch?.ids" type="checkbox" :aria-label="'选择第'+(i+1)+'站'" :checked="batch.ids.has(i)" @change="batch.toggle(i)"/>
-        <button type="button" class="station" :disabled="locked" :aria-pressed="batch?.ids?batch.ids.has(i):selected===i||single"
+        <button type="button" class="station" :title="coordinate(point)" :disabled="locked" :aria-pressed="batch?.ids?batch.ids.has(i):selected===i||single"
                 @pointerdown="start($event,i)" @pointermove="slide" @pointerup="drop" @pointercancel="cancel"
                 @lostpointercapture="cancel" @click="select($event,i)">
           <svg v-if="!single&&!readonly&&!batch?.ids" class="grip" viewBox="0 0 16 20" aria-hidden="true">
             <path d="M5 4h.1M11 4h.1M5 10h.1M11 10h.1M5 16h.1M11 16h.1"/>
           </svg>
           <span class="stopNumber">{{i+1}}</span>
-          <span v-if="coordinates" class="location">
-            <b>{{label(i)}}</b>
-            <small v-if="Number.isFinite(point.x)&&Number.isFinite(point.y)">{{point.x.toFixed(2)}}, {{point.y.toFixed(2)}} m</small>
-          </span>
-          <b v-else>{{label(i)}}</b>
-          <span v-if="point.yaw!=null" class="heading">定向</span>
+          <b>{{label(i)}}</b>
+          <span v-if="actions&&point.action&&point.action!=='arrive'" class="heading">{{actionNames[point.action]}}</span>
+          <span v-else-if="point.yaw!=null" class="heading">定向</span>
         </button>
         <slot name="tools" :index="i" :point="point">
-        <button v-if="!batch?.ids" type="button" class="more" :disabled="locked" :aria-label="'编辑第'+(i+1)+'站'"
+        <button v-if="!readonly&&!batch?.ids" type="button" class="more" :disabled="locked" :aria-label="'编辑第'+(i+1)+'站'"
                 :aria-expanded="editing===i" @click="showMenu($event,i)">
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h.1M10 10h.1M16 10h.1"/></svg>
         </button>
@@ -152,6 +154,8 @@ watch(selected,i=>list.value?.children[i]?.scrollIntoView({block:'nearest'}),{fl
     </ol>
     <div v-else class="patrolEmpty">{{catalog?'从点位库添加站点':single?'在地图上点选目标':'在地图上点选站点'}}</div>
     <div ref="menu" popover="auto" class="stopMenu ws-menu" @toggle="$event.newState==='closed'&&(editing=-1)">
+      <button v-for="(text,key) in (actions?actionNames:{})" :key="key" type="button"
+        :aria-pressed="current?.action===key" @click="emit('edit',editing,'action',key);closeMenu()">{{text}}</button>
       <button v-if="canSave" type="button" @click="act('save')">存入点位库</button>
       <button type="button" @click="act('orient')">地图调整朝向</button>
       <button v-if="current&&current.yaw!=null" type="button" @click="act('free')">恢复自由朝向</button>
@@ -162,6 +166,7 @@ watch(selected,i=>list.value?.children[i]?.scrollIntoView({block:'nearest'}),{fl
 
 <style scoped>
 .patrolEditor{min-width:0}
+.stopMenu button[aria-pressed=true]{color:var(--accent);background:var(--tint)}
 .stopList{
   --row:44px;position:absolute;inset:0;isolation:isolate;list-style:none;margin:0;padding:0;
   display:grid;align-content:start;grid-template-columns:minmax(0,1fr);gap:2px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin
@@ -170,10 +175,8 @@ watch(selected,i=>list.value?.children[i]?.scrollIntoView({block:'nearest'}),{fl
 .stopList li{position:relative;display:flex;align-items:center;min-width:0;height:var(--row);border-radius:9px;padding:0 4px}
 .stopList button{display:flex;align-items:center;margin:0;gap:9px;color:var(--ink);border:none;border-radius:7px;background:transparent;font:inherit;cursor:pointer;padding:0}
 .stopList .station{flex:1;min-width:0;height:100%;padding-left:3px;justify-content:flex-start;user-select:none}
-.location{display:grid;min-width:0;text-align:left;gap:2px}
-.location small{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .stopList.draggable .station{cursor:grab;touch-action:none}
-.stopList .station b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:550;font-size:14px}
+.stopList .station b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;font-size:15px}
 .stopList .heading{margin-left:auto;font-size:12px;color:var(--muted)}
 .stopList svg{width:16px;height:18px;flex:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;fill:none}
 .stopList .grip{color:#93a6bf;margin-right:-5px}

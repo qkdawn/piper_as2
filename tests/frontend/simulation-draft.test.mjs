@@ -5,6 +5,22 @@ import {arena,sceneTargets} from '../../frontend/simulation/scenes/scenes.js'
 
 const defaults=sceneTargets(arena)
 
+test('simulation retains fractional headings and reference metadata only in the editor',()=>{
+  const draft=useSimulationDraft(defaults)
+  const place={pointId:'hall',x:1,y:2,yaw:33.25,action:'arrive'}
+  draft.select(fromPlace(place))
+  draft.syncDrafts(new Map([['hall',place]]),new Map([['hall',{...place,x:9}]]))
+  const result=draft.places.value[0]
+  assert.equal(result.pointId,'hall')
+  assert.equal(result.action,'arrive')
+  assert.ok(Math.abs(result.yaw-place.yaw)<1e-8)
+  assert.deepEqual(Object.keys(draft.planTarget()),['x','y','yaw'])
+  const frame={waypoints:[[1,2,0],[3,4,0]]}
+  draft.restoreTask(frame)
+  frame.waypoints[0][0]=9
+  assert.equal(draft.places.value[0].x,1)
+})
+
 test('catalog updates reach both drafts without replacing task-specific poses',()=>{
   const draft=useSimulationDraft(defaults)
   const p={pointId:'door',x:1,y:2,yaw:45}

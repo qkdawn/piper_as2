@@ -364,7 +364,7 @@ export function chart(canvas,ui,options,select,obstacle){
   watch(options,draw)
   watch(()=>ui.heights,()=>{preview=null;draw()})
   onScopeDispose(()=>{observer.disconnect();cache.clear()})
-  return {fit,magnify,meter,update(s,goal,waypoints,canPick,hasOverlay=canPick){
+  return {fit,magnify,meter,pixel,update(s,goal,waypoints,canPick,hasOverlay=canPick){
     state=s;target=goal;stops=waypoints;editable=canPick;overlay=hasOverlay;draw()
   }}
 }

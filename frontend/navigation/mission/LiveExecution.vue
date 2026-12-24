@@ -4,30 +4,26 @@ import {Check,Navigation,Repeat2,House} from '@lucide/vue'
 import Button from '../../shared/ui/Button.vue'
 import {routeProgress} from '../patrol/patrol.js'
 
-const props=defineProps({state:Object,binding:Object,catalog:Array,routes:Array})
+import {matchesExecution} from './executionSnapshot.js'
+
+const props=defineProps({state:Object,snapshot:Object})
 const progress=computed(()=>routeProgress(props.state))
 const list=ref(null),expanded=ref(-1)
 watch([()=>props.state.id,()=>props.state.mapId,()=>progress.value.active],()=>{expanded.value=-1})
-const pointKey=(x,y,yaw)=>JSON.stringify([x,y,yaw])
-// Cache the map's catalog independently of incoming telemetry. Duplicate poses
-// cannot identify a saved point from the executor's coordinates alone.
-const byPose=computed(()=>{
- const index=new Map()
- for(const p of props.catalog){
-   const key=pointKey(p.x,p.y,p.yaw==null?null:p.yaw*Math.PI/180)
-   index.set(key,index.has(key)?null:p)
- }
- return index
-})
+const taskId=ref(null)
+watch(()=>props.snapshot,()=>{taskId.value=null})
+const verified=computed(()=>matchesExecution(props.snapshot,props.state))
+watch([verified,()=>props.state.id],([matches,id])=>{
+ if(matches&&id&&!taskId.value)taskId.value=id
+},{immediate:true})
+const snapshot=computed(()=>verified.value&&(!taskId.value||taskId.value===props.state.id)?props.snapshot:null)
 const stations=computed(()=>{
- const {mapId,version,mapVersion,kind,returnHome}=props.state
+ const {kind,returnHome}=props.state
  const waypoints=props.state.waypoints??[]
- const revision=version??mapVersion
- const matchesMap=props.binding&&mapId===props.binding.id&&(!revision||revision===props.binding.version)
  return waypoints.map(([x,y,yaw],i)=>{
    const home=kind==='return'||(returnHome&&i===waypoints.length-1)
-   const point=matchesMap?byPose.value.get(pointKey(x,y,yaw)):null
-   return {home,id:point?.id,name:home?'返回起点':point?.name||'站点 '+(i+1),
+   const point=snapshot.value?.stations[i]
+   return {home,name:home?'返回起点':point?.name||'站点 '+(i+1),
      position:x.toFixed(2)+', '+y.toFixed(2),
      heading:yaw==null||props.state.auto_yaw?.[i]?'自由朝向':(yaw*180/Math.PI).toFixed(1)+'°'}
  })
@@ -35,9 +31,7 @@ const stations=computed(()=>{
 const title=computed(()=>{
  const stops=stations.value.filter(s=>!s.home)
  if(!stops.length)return props.state.kind==='return'?'返航':'导航任务'
- const matches=props.routes.filter(route=>route.loops===progress.value.loops&&route.stops.length===stops.length&&
-   route.stops.every((s,i)=>s.pointId===stops[i].id))
- if(matches.length===1)return matches[0].name
+ if(snapshot.value?.route)return snapshot.value.route.name
  return stops.length===1?'单点导航':'多点巡检'
 })
 watch([list,()=>progress.value.active,expanded],([el,active])=>{

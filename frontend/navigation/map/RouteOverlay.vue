@@ -2,8 +2,8 @@
 import {computed,ref,watch} from 'vue'
 import {useEventListener} from '@vueuse/core'
 
-const props=defineProps(['batch','placement','catalog','hideLinks','markers','route','selected','editable','projectBack','contains'])
-const emit=defineEmits(['select','edit'])
+const props=defineProps(['references','project','batch','placement','catalog','hideLinks','markers','route','selected','editable','projectBack','contains'])
+const emit=defineEmits(['select','edit','reference'])
 const layer=ref(null),gesture=ref(null)
 const points=computed(()=>props.markers.map((xy,i)=>{
   if(!xy||!props.route[i])return null
@@ -100,6 +100,10 @@ useEventListener(window,'keydown',e=>{if(e.key==='Escape')dismiss()})
 watch([()=>props.editable,()=>props.route.length],()=>{cancel();collapsed.value=false})
 watch(()=>props.selected,i=>{collapsed.value=false;if(gesture.value?.index!==i)cancel()})
 watch(()=>props.batch?.ids,()=>{if(gesture.value?.batch||gesture.value?.box)cancel()})
+function referencePosition(point){
+  const xy=props.project([point.x,point.y])
+  return xy?{left:xy[0]+'px',top:xy[1]+'px'}:{display:'none'}
+}
 function pressPin(e,index){
   if(props.batch&&(props.batch.ids||e.shiftKey)){
     if(e.button!==0||gesture.value)return
@@ -173,11 +177,16 @@ function finish(e){
     <svg v-if="!hideLinks" class="links" aria-hidden="true">
       <line v-for="({a,b},i) in segments" :key="i" :x1="a.x" :y1="a.y" :x2="b.x" :y2="b.y"/>
     </svg>
+    <template v-if="editable&&!highlighted&&!turning">
+      <button v-for="point in references" :key="point.id" class="reference" type="button"
+        :aria-label="'引用点位：'+point.name" :title="point.name" :style="referencePosition(point)"
+        @click="emit('reference',point.id)"/>
+    </template>
     <template v-for="(p,i) in points" :key="i">
       <button v-if="p" class="pin" :class="{chosen:highlighted?highlighted.has(i):i===selected,directed:i===selected&&editable&&!collapsed,free:p.yaw==null,retract:i===selected&&gesture?.retract,invalid:gesture?.invalid&&(gesture.index===i||gesture.positions?.has(i))}"
               :style="{left:p.x+'px',top:p.y+'px'}" :disabled="!editable" :aria-label="'地图第'+(i+1)+'站'"
               :aria-pressed="highlighted?highlighted.has(i):i===selected" :title="i===selected&&p.yaw==null&&!gesture?'拖动边缘设置朝向，拖动中心移动点位':undefined"
-              @pointerdown="pressPin($event,i)" @click="(catalog||!$event.detail)&&(batch?.ids?batch.toggle(i):emit('select',i))">
+              @pointerdown="pressPin($event,i)" @click="(!$event.detail||catalog&&!batch?.ids&&!$event.shiftKey)&&(batch?.ids?batch.toggle(i):emit('select',i))">
         <span>{{i+1}}</span>
         <svg v-if="p.yaw!=null" viewBox="-14 -14 28 28" :style="{transform:'rotate('+(-p.yaw)+'deg)'}" aria-hidden="true">
           <circle cx="14" cy="0" r="3"/>
@@ -202,6 +211,10 @@ function finish(e){
 
 <style scoped>
 .overlay,.links{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.overlay .reference{position:absolute;transform:translate(-50%,-50%);width:20px;height:20px;min-height:0;
+  border:0;padding:0;border-radius:50%;background:transparent;display:grid;place-items:center;pointer-events:auto;cursor:pointer}
+.reference::after{content:'';width:10px;height:10px;border-radius:50%;border:2px solid #cce6ff;background:#2c5984;box-shadow:0 0 0 2px #11223788}
+.reference:hover::after,.reference:focus-visible::after{background:#407aff;transform:scale(1.35)}
 .selectionBox{position:absolute;background:#448aff30;border:1px solid #76b5ff;border-radius:4px;box-sizing:border-box}
 .links line{stroke:#79b4ff;stroke-width:2;stroke-dasharray:6 6;stroke-linecap:round}
 .overlay .pin{position:absolute;transform:translate(-50%,-50%);width:32px;height:32px;min-height:0;box-sizing:border-box;

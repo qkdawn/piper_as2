@@ -1,6 +1,5 @@
 <script setup>
 import {computed,nextTick,onMounted,reactive,ref,shallowRef,watchEffect} from 'vue'
-import {useEventListener} from '@vueuse/core'
 import {chart,onboardGrid} from '../../shared/renderers/map.js'
 import {darkView} from '../../shared/renderers/viewTheme.js'
 import {routeProgress,waypoint} from '../patrol/patrol.js'
@@ -16,19 +15,16 @@ import ViewDeck from '../../shared/components/ViewDeck.vue'
 import MapTools from './MapTools.vue'
 import PatrolCloud from './PatrolCloud.vue'
 
-const props=defineProps(['batch','routePreview','picking','library','grid','state','route','pose','path','locked','task','selected','cloudMap'])
+const props=defineProps(['references','readonly','batch','routePreview','picking','library','grid','state','route','pose','path','locked','task','selected','cloudMap'])
 const visible=ref([])
 const mapVisible=computed(()=>visible.value.includes('global')||visible.value.includes('cloud'))
 const stops=computed(()=>props.routePreview?.markers.map(editorPoint)??(props.task?.waypoints||props.route.map(editorPoint)))
 const progress=computed(()=>routeProgress(props.task||{}))
-const emit=defineEmits(['pick','select','edit','finishPick'])
+const emit=defineEmits(['pick','select','edit','reference'])
 const canvas=ref(null),markers=shallowRef([])
 const map=computed(()=>onboardGrid(props.grid))
 const adding=computed(()=>!props.locked&&props.picking)
 const ui=reactive({get tool(){return adding.value?'pick':'pan'},cursor:''})
-useEventListener(window,'keydown',event=>{
-  if(event.key==='Escape'&&!props.library&&adding.value&&!document.querySelector('dialog[open]'))emit('finishPick')
-})
 const deck=ref(null),overlay=ref(null)
 defineExpose({dismiss:()=>overlay.value?.dismiss(),contains:xy=>map.value.contains(xy),startPick(){
   if(!mapVisible.value)deck.value.reveal('global')
@@ -84,8 +80,9 @@ onMounted(()=>{
      <canvas ref="canvas" @pointerdown="!adding&&overlay?.dismiss()" :data-tool="locked?'pan':ui.tool" :data-grid-width="grid.width" :data-grid-height="grid.height"
        :aria-label="adding?'点击地图添加巡检点，拖动设置朝向，滚轮缩放':'巡检地图，拖动平移，滚轮缩放'"/>
      <RouteOverlay v-if="routePreview" :markers="markers" :route="routePreview.markers" :selected="routePreview.selected"/>
-     <RouteOverlay :batch="batch" :catalog="library&&selected<0" :hide-links="true" ref="overlay" :placement="placement" v-else-if="!locked" :markers="markers" :route="route" :selected="selected"
-       :editable="!locked" :project-back="point=>mapper.meter(point)" :contains="map.contains"
+     <RouteOverlay :references="references" :project="xy=>mapper?.pixel(xy)" @reference="emit('reference',$event)"
+       :batch="batch" :catalog="library&&selected<0" :hide-links="library||!!previewPaths.length" ref="overlay" :placement="placement" v-else-if="!locked" :markers="markers" :route="route" :selected="selected"
+       :editable="!locked&&!readonly" :project-back="point=>mapper.meter(point)" :contains="map.contains"
        @select="emit('select',$event)" @edit="(i,patch)=>emit('edit',i,patch)"/>
      <LocalLayers :planner="planner" :state="state" @update="layers=$event"/>
      <span class="cursor">{{ui.cursor}}</span>

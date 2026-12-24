@@ -21,10 +21,11 @@ import MotionDiagnostics from './MotionDiagnostics.vue'
 import NavigationMapPicker from '../map/NavigationMapPicker.vue'
 import PatrolMap from '../map/PatrolMap.vue'
 const rtc=useRtc()
-const selected=ref(-1)
+const selected=ref(-1),snapshot=shallowRef(null)
 function editStation(index,patch){
  if(library.value)return library.value.move(index,patch)
  if(locked.value||busy.value||!points.value[index])return
+ delete points.value[index].pointId
  Object.assign(points.value[index],patch)
  selected.value=index
 }
@@ -70,9 +71,8 @@ function applyPlaces(selection){
 function addPoint(x,y,yaw=null){
  if(library.value)return library.value.pick(x,y,yaw,()=>patrolMap.value?.dismiss())
  if(locked.value||busy.value)return
- if(!patrol.value)panel.value?.finishPick()
- if(patrol.value)points.value.push({x,y,yaw})
- else points.value.splice(0,1,{x,y,yaw})
+ if(patrol.value)return panel.value?.startAt(x,y,yaw)
+ points.value.splice(0,1,{x,y,yaw})
  selected.value=points.value.length-1
 }
 const task=computed(()=>{
@@ -145,8 +145,8 @@ const phaseLabel=computed(()=>{
 function update(next){
  // Preserve only read-only progress when the bridge is unreachable.
  if((!next.connected||next.phase==='offline')&&locked.value){
-  const {phase,mapId,waypoints,completed,total,loops,returnHome,auto_yaw}=task.value
-  next.task={phase,mapId,waypoints,completed,total,loops,returnHome,auto_yaw}
+  const {id,version,kind,phase,mapId,waypoints,completed,total,loops,returnHome,auto_yaw}=task.value
+  next.task={id,version,kind,phase,mapId,waypoints,completed,total,loops,returnHome,auto_yaw}
  }
  state.value=next
 }
@@ -235,6 +235,7 @@ watch([()=>state.value.epoch,onboardMap,()=>task.value.mapId,taskPresent],()=>{
 async function send(op){
  if(disposed||busy.value&&op!=='stop')return
  if(op==='load_map'&&(locked.value||!mapId.value||mapId.value==='walk'))return
+ const submitted=op==='start'?panel.value?.capture():null
  const ticket=++command
  busy.value=true;error.value=''
  try{
@@ -245,6 +246,7 @@ async function send(op){
   if(disposed||ticket!==command)return
   if(op!=='load_map'&&reply.error&&(!reply.pending||reply.pending===reply.ack))throw Error(reply.error)
   sequence++
+  if(submitted)snapshot.value=submitted
   update(reply)
   await refresh()
  }catch(e){if(ticket===command)error.value=e.message}finally{if(ticket===command)busy.value=false}
@@ -298,9 +300,9 @@ onBeforeUnmount(()=>{bench.navigationSource=null;disposed=true;sequence++;clearT
     title="保留当前地图和里程计，重新搜索全图并清除旧返航点" @click="send('relocalize')"><LocateFixed/>全局重定位</Button>
   </div>
    </div>
-   <PatrolMap :batch="panel?.batch" ref="patrolMap" v-if="grid" :grid="grid" :state="current" :pose="pose" :path="path" :locked="locked||busy||panel?.browsingRoutes||panel?.saving"
+   <PatrolMap :references="library?.references" @reference="library?.reference($event)" :batch="panel?.batch" ref="patrolMap" v-if="grid" :grid="grid" :state="current" :pose="pose" :path="path" :locked="locked||busy||panel?.browsingRoutes||panel?.saving"
      :cloud-map="maps.find(m=>m.id===mapId&&(m.hasCloud||m.staticPoints))"
-     :route-preview="panel?.routePreview" :picking="panel?.picking" @finish-pick="panel?.finishPick()" :library="!!library" :route="library?.markers??waypoints" :task="taskPresent&&task.mapId===mapId?task:null" @pick="addPoint" :selected="library?(library.editing?0:-1):selected"
+     :route-preview="panel?.routePreview" :picking="panel?.picking" :library="!!library&&!panel?.editingRoute" :readonly="panel?.readOnlyRoute" :route="library?.markers??waypoints" :task="taskPresent&&task.mapId===mapId?task:null" @pick="addPoint" :selected="library?library.selected:selected"
      @select="selectMarker" @edit="editStation"/>
    <div v-else class="empty">
     <span v-if="error" role="alert">{{error}}</span>
@@ -315,7 +317,7 @@ onBeforeUnmount(()=>{bench.navigationSource=null;disposed=true;sequence++;clearT
   <NavigationPanel ref="panel" :contains="containsPoint" @pick="patrolMap?.startPick()" onboard v-model:selected="selected" :unavailable="!mapId" :binding="binding" :points="places" :patrol="patrol"
                    v-model:loops="loops" :locked="busy||locked" :executing="locked"
                    @orient="patrolMap?.orient()" @mode="patrol=$event;selected=points.length-1" @apply="applyPlaces" @catalog-change="syncDrafts" @change="points=$event"
-                   @edit="(i,key,value)=>points[i][key]=value">
+                   @edit="(i,key,value)=>editStation(i,{[key]:value})">
    <template #more>
     <Button variant="ghost" size="sm" v-if="fresh&&state.desiredMap?.id===mapId" :disabled="busy||pending||state.cancelling||state.phase==='uploading'" @click="send('unload_map')">卸载机载地图</Button>
    </template>
@@ -332,8 +334,8 @@ onBeforeUnmount(()=>{bench.navigationSource=null;disposed=true;sequence++;clearT
     <p v-if="mapId==='walk'" class="note">请选择导航地图</p>
     <span v-if="places.some(p=>p.action&&p.action!=='arrive')" class="note" role="status">真机不执行停留和快照动作</span>
    </template>
-   <template #liveExecution="{catalog,routes}">
-    <LiveExecution :state="task" :binding="binding" :catalog="catalog" :routes="routes"/>
+   <template #liveExecution>
+    <LiveExecution :state="task" :snapshot="snapshot"/>
    </template>
    <template #details>
     <label v-if="!locked&&mapId" class="return"><CornerUpLeft/>结束后返回起点<Switch v-model="returnHome" aria-label="结束后返回起点" :disabled="busy"/></label>

@@ -13,6 +13,7 @@ import NavigationActions from '../../navigation/mission/NavigationActions.vue'
 import RouteOverlay from '../../navigation/map/RouteOverlay.vue'
 import MapTools from '../../navigation/map/MapTools.vue'
 import NavigationExecution from '../../navigation/mission/NavigationExecution.js'
+import {matchesExecution} from '../../navigation/mission/executionSnapshot.js'
 import {routeProgress} from '../../navigation/patrol/patrol.js'
 import {missionHistory} from '../../navigation/mission/missionHistory.js'
 import {simulationActivity} from '../../data/replay/activities.js'
@@ -367,6 +368,7 @@ const navPanel=ref(null)
 const overlay=computed(()=>navigation.value&&!navPanel.value?.browsingRoutes&&binding.value&&!goalLocked.value&&!executing.value&&!options.showTerrain)
 const routePreview=computed(()=>navigation.value&&!options.showTerrain?navPanel.value?.routePreview:null)
 const pointLibrary=computed(()=>navigation.value?navPanel.value?.library:null)
+const canEditMap=computed(()=>overlay.value&&!navPanel.value?.readOnlyRoute&&!navPanel.value?.saving)
 const editorRoute=computed(()=>pointLibrary.value?.markers??places.value.map(p=>[p.x,p.y,p.yaw]))
 const libraryTargets=computed(()=>(routePreview.value?.markers??pointLibrary.value?.markers)?.map(([x,y,yaw])=>fromPlace({x,y,yaw})))
 function selectMarker(i){
@@ -374,23 +376,30 @@ function selectMarker(i){
   else selectedStation.value=i
 }
 watch([()=>binding.value?.version,patrol],()=>{selectedStation.value=editTargets.value.length-1})
-watch([current,goal,()=>ui.world,stops,patrol,goalLocked,options,capture,overlay,visibleViews,libraryTargets],([s,target,scene],[prev,oldGoal,oldScene])=>{
+watch([current,goal,()=>ui.world,stops,patrol,goalLocked,options,capture,overlay,canEditMap,visibleViews,libraryTargets],([s,target,scene],[prev,oldGoal,oldScene])=>{
   if(!s.phase)return
   const initial=scene!==oldScene||!prev?.phase
   const showMarkers=!!(overlay.value||routePreview.value)
   const route=showMarkers?(libraryTargets.value??editTargets.value):patrol.value&&target?stops.value:[]
-  if(visibleViews.value.includes('map'))mapper.update(s,libraryTargets.value?null:target,route,!!overlay.value,showMarkers)
+  if(visibleViews.value.includes('map'))mapper.update(s,libraryTargets.value?null:target,route,!!canEditMap.value,showMarkers)
   if(visibleViews.value.includes('scene'))scene?.update(s,target,initial||target!==oldGoal&&!playback.replaying||playback.replaying&&!playback.playing)
 },{flush:'post'})
 function fail(msg){session.notice=msg;session.pending=null}
-async function send(op,params={}){
+// Retain the accepted task across page changes and manual detours. Never
+// send display metadata to the simulator or infer labels from the catalog.
+const submitted=ref(draft?.submitted??null)
+const execution=computed(()=>{
+  const active=submitted.value
+  return active?.run===live.value.run&&matchesExecution(active?.snapshot,live.value,true)?active.snapshot:null
+})
+async function send(op,params={},snapshot){
   if(session.busy||signal.aborted)return false
   try{
-    session.request=dispatch(op,params)
+    session.request=dispatch(op,params,snapshot)
     return await session.request
   }finally{session.request=null}
 }
-async function dispatch(op,params){
+async function dispatch(op,params,snapshot){
   // A running pre-upgrade supervisor may start moving on an ordinary launch.
   if(['launch','survey','rebuild'].includes(op)&&typeof live.value.localized!=='boolean'){
     fail('仿真服务版本过旧，请重启本机工作台')
@@ -404,6 +413,7 @@ async function dispatch(op,params){
   const ticket=generation
   const {run,revision}=session.live
   const taskBinding=binding.value
+  if(op==='resume')snapshot=execution.value
   const linked=['repeat','plan','patrol','go','resume','relocalize'].includes(op)&&taskBinding
   if(op==='launch'&&experimental.value&&navigation.value&&planner.value==='Nav2'&&cmu.value)params={...params,cmu:true}
   if(op==='go')params={...params,planner:experimental.value&&planner.value==='SCAN-Planner'?'scan':'nav2'}
@@ -425,8 +435,10 @@ async function dispatch(op,params){
       // The direct-start receipt may still carry the previous task's final frame.
       const initial=op==='go'&&('x' in params||params.waypoints)
         ?{...live.value,completed:0,path:[],waypoints:params.waypoints}:live.value
-      history.begin(initial,taskBinding,edit.patrol?edit.route:null,total.value,sourceRecording())
+      if(op==='go')submitted.value={run,snapshot}
+      history.begin(initial,snapshot?.binding??taskBinding,snapshot?.route,snapshot?.total??total.value,sourceRecording())
     }
+    if(['cancel','shutdown','plan','patrol','repeat'].includes(op))submitted.value=null
     if(op==='cancel')history.finish('cancelled')
     if(op==='shutdown')history.finish('interrupted','已结束仿真')
     if(op==='plan'||op==='patrol'){
@@ -458,14 +470,15 @@ function plan(execute=false){
   if(planLocked.value)return
   leave()
   const target=planTarget()
+  const snapshot=execute?navPanel.value?.capture():null
   const version=binding.value?.version
   const {run,revision,phase}=live.value
   act(async()=>{
     if(binding.value?.version!==version||live.value.run!==run||live.value.revision!==revision||live.value.phase!==phase)return
     if(!session.live.active){
       if(!await send('launch'))return
-      session.pending={target,version,execute,start:performance.now()}
-    }else await submit(target,execute)
+      session.pending={target,version,execute,snapshot,start:performance.now()}
+    }else await submit(target,execute,snapshot)
   })
 }
 function go(){
@@ -473,18 +486,19 @@ function go(){
   if(running.value)return access.stop()
   if(returning.value&&live.value.phase==='paused')return access.ask()
   if(!resumable.value)return plan(true)
+  const snapshot=navPanel.value?.capture()
   const {run,revision,phase}=live.value
   act(()=>{
     if(goLocked.value||live.value.run!==run||live.value.revision!==revision||live.value.phase!==phase)return
-    return send(phase==='preview'?'go':'resume')
+    return send(phase==='preview'?'go':'resume',{},snapshot)
   })
 }
-function submit(target,execute){
+function submit(target,execute,snapshot){
   session.pending=null
   control.returnRun=null
   if(execute){
     if(control.granted||document.hidden||planner.value!=='Nav2')return fail('已取消启动，请确认控制权和规划器后重试')
-    return send('go',target)
+    return send('go',target,snapshot)
   }
   return send(target.waypoints?'patrol':'plan',options.showCandidates?{...target,candidates:true}:target)
 }
@@ -503,7 +517,7 @@ function advance(){
       if(!control.granted&&!document.hidden)return send('repeat',repeat)
       return fail('已取消自动启动，请确认控制权并重新开始巡检')
     }
-    submit(session.pending.target,session.pending.execute)
+    submit(session.pending.target,session.pending.execute,session.pending.snapshot)
   }
 }
 let firstState
@@ -681,8 +695,8 @@ function point(goal){
   if(pointLibrary.value)return pointLibrary.value.pick(x,y,goal[2]==null?null:deg(goal[2]),()=>routeOverlay.value?.dismiss())
   leave();session.notice=''
   const pose=[x,y,goal[2]===null?null:deg(goal[2])*Math.PI/180]
-  if(edit.patrol)editStops([...edit.stops,pose])
-  else select(pose)
+  if(edit.patrol)return navPanel.value?.startAt(x,y,goal[2]==null?null:deg(goal[2]))
+  select(pose)
   selectedStation.value=editTargets.value.length-1
 }
 function obstacle([x,y]){
@@ -719,7 +733,7 @@ function orientStation(){
 function editStation(index,patch){
   if(pointLibrary.value)return pointLibrary.value.move(index,patch)
   if(goalLocked.value||!places.value[index])return
-  const target=fromPlace({...places.value[index],...patch})
+  const target=fromPlace({...places.value[index],...patch,pointId:undefined})
   if(edit.patrol)editStops(edit.stops.with(index,target))
   else select(target)
 }
@@ -775,7 +789,7 @@ function releasePage(event){
 window.addEventListener('pagehide',releasePage,{signal})
 onBeforeUnmount(()=>{
   bench.simulationDraft={scene:ui.scene.id,version:ui.scene.version,
-    mapVersion:live.value.mapId,edit:{...edit},lens:ui.lens,returnRun:control.returnRun}
+    mapVersion:live.value.mapId,submitted:submitted.value,edit:{...edit},lens:ui.lens,returnRun:control.returnRun}
   releasePage()
   lifetime.abort()
   ui.world?.dispose()
@@ -889,12 +903,13 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
           <ViewDeck ref="navDeck" :storage-key="'sim-'+ui.task" :views="simViews" :default-layout="capture?'vertical':navigation?'horizontal':'pip'" :toolbar="standalone?'#simViewMenu':'#plannerLayout'"
                     @visibility-change="visibleViews=$event">
             <template #map>
-              <div class="sim-grid">
-                <canvas id="map" ref="mapCanvas" :data-tool="ui.tool==='pick'&&(manual||goalLocked||navPanel?.browsingRoutes)?'pan':ui.tool" :aria-label="manual?'SLAM 占据栅格，拖动平移，滚轮缩放':'SLAM 占据栅格。点击选目标，拖动设置朝向，滚轮缩放'"></canvas>
+              <div class="sim-grid" @pointerdown.capture="ui.tool==='pick'&&$event.target===mapCanvas&&routeOverlay?.beginBox($event)">
+                <canvas id="map" ref="mapCanvas" :data-tool="ui.tool==='pick'&&(!canEditMap)?'pan':ui.tool" :aria-label="manual?'SLAM 占据栅格，拖动平移，滚轮缩放':'SLAM 占据栅格。点击选目标，拖动设置朝向，滚轮缩放'"></canvas>
                 <RouteOverlay v-if="routePreview" :markers="markers" :route="routePreview.markers" :selected="routePreview.selected"/>
-                <RouteOverlay ref="routeOverlay" :placement="placement" v-else-if="overlay" :markers="markers" :route="editorRoute" :selected="pointLibrary?(pointLibrary.editing?0:-1):selectedStation"
-                              :catalog="pointLibrary&&!pointLibrary.editing" :hide-links="!!pointLibrary"
-                              :editable="ui.tool==='pick'" :project-back="p=>mapper.meter(p)" :contains="inMap"
+                <RouteOverlay ref="routeOverlay" :references="pointLibrary?.references" :project="xy=>mapper?.pixel(xy)" @reference="pointLibrary?.reference($event)"
+                              :batch="navPanel?.batch" :placement="placement" v-else-if="overlay" :markers="markers" :route="editorRoute" :selected="pointLibrary?pointLibrary.selected:selectedStation"
+                              :catalog="pointLibrary&&!navPanel?.editingRoute&&pointLibrary.selected<0" :hide-links="!!pointLibrary&&!navPanel?.editingRoute"
+                              :editable="canEditMap&&ui.tool==='pick'" :project-back="p=>mapper.meter(p)" :contains="inMap"
                               @select="selectMarker" @edit="editStation"/>
                 <MapTools id="mapTools" :hidden="!current.map||overview" v-model:tool="ui.tool"
                           :manual="manual" @magnify="mapper.magnify($event)" @fit="mapper.fit()">
@@ -1019,7 +1034,7 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
         <div id="surveyFooter" v-show="capture"></div>
       </aside>
       <ResizeGrip/>
-      <NavigationPanel ref="navPanel" :contains="inMap" @pick="startPick" v-show="navigation" v-model:selected="selectedStation" :unavailable="!binding" :binding="binding" :points="places" :patrol="patrol"
+      <NavigationPanel ref="navPanel" :snapshot="execution" :contains="inMap" @pick="startPick" v-show="navigation" v-model:selected="selectedStation" :unavailable="!binding" :binding="binding" :points="places" :patrol="patrol"
                        :teaching="live.scanPlanner?.taught?taught?.name:null" :locked="!!goalLocked" :executing="executing" :manual="manual" :review="playback.replaying"
                        v-model:loops="edit.loops" :route="edit.route"
                        @route="edit.route=$event" @apply="applyPlaces" @catalog-change="syncDrafts" @edit="(i,key,value)=>editStation(i,{[key]:value})" @change="reorder" @orient="orientStation" @mode="setPatrol">
@@ -1114,7 +1129,7 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
             <button v-else-if="['paused','blocked'].includes(live.phase)" @click="send('resume')">继续巡检</button>
           </div>
           <NavigationExecution v-if="patrol" :state="live" :names="names"/>
-          <span v-else>目标 {{xy(live.scanPlanner?live.goal:edit.selected)}}</span>
+          <span v-else>目标 {{xy(live.goal??edit.selected)}}</span>
           <div class="executionStats">
             <span><small>当前速度 · m/s</small><strong>{{n(current.speed)}}</strong></span>
             <span v-if="live.scanPlanner"><small>已行走 · m</small><strong>{{n(live.scanPlanner.distance)}}</strong></span>
