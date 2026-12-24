@@ -197,9 +197,13 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
         await local.waitFor({state:'hidden'})
         assert.equal(await local.count(),1)
         await panel.getByTitle('放大全局规划',{exact:true}).click()
+        const layers=panel.getByRole('button',{name:'图层',exact:true})
+        await layers.click()
         await panel.getByRole('button',{name:'局部障碍'}).click()
         assert.deepEqual(await colors(),[false,true])
         await panel.getByRole('button',{name:'局部障碍'}).click()
+        await page.keyboard.press('Escape')
+        assert.equal(await layers.getAttribute('aria-expanded'),'false')
         state={...state,age:4}
         await panel.getByText(/局部图已过期/).waitFor()
         assert.deepEqual(await colors(),[false,false])
