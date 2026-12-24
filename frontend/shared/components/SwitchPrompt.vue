@@ -40,7 +40,7 @@ defineExpose({ask})
     <dialog ref="dialog" class="ws-modal switchPrompt" aria-labelledby="switchTitle" aria-describedby="switchEffects"
             @cancel.prevent="finish()" @keydown.space="onSpace">
       <template v-if="request">
-        <h2 id="switchTitle">切换{{request.kind}}到「{{request.name}}」？</h2>
+        <h2 id="switchTitle">{{request.title ?? `切换${request.kind}到「${request.name}」？`}}</h2>
         <p id="switchEffects">{{ request.effects }}</p>
         <div>
           <Button variant="outline" size="sm" autofocus type="button" id="keepCurrent" @click="finish()">取消</Button>

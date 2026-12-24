@@ -4,6 +4,7 @@ import Badge from '../../shared/ui/Badge.vue'
 import Switch from '../../shared/ui/Switch.vue'
 import {ArrowLeft,LocateFixed,Map as MapIcon,CornerUpLeft,House,Activity,Radio,ArrowLeftRight,ShieldCheck,Square} from '@lucide/vue'
 import LoadingHint from '../../shared/components/LoadingHint.vue'
+import SwitchPrompt from '../../shared/components/SwitchPrompt.vue'
 import {computed,inject,ref,shallowRef,onMounted,onBeforeUnmount,watch} from 'vue'
 import {useRtc} from '../../communication/rtc'
 import {sensorRequest} from '../../app/workspace.js'
@@ -172,10 +173,21 @@ async function refresh(follow=false){
 const listing=ref(true)
 const mapDialog=ref(null),browsing=ref(false)
 const mapName=computed(()=>maps.value.find(m=>m.id===mapId.value)?.name||mapId.value||'选择地图')
-function previewMap(id){
- if(locked.value||loading.value||busy.value)return
+const switchPrompt=ref(null)
+const switchLocked=computed(()=>locked.value||loading.value||busy.value)
+async function previewMap(id){
+ if(switchLocked.value||id===mapId.value)return
+ const from=mapId.value
+ if(single.value.length||multi.value.length||library.value?.editing){
+  const accepted=await switchPrompt.value?.ask({
+   title:id?'切换到「'+(maps.value.find(m=>m.id===id)?.name||id)+'」？':'返回地图列表？',
+   effects:'当前地图的单点目标、巡检草稿和未保存的点位编辑将被清空。',
+   action:id?'放弃并切换':'放弃并返回'
+  })
+  if(!accepted||switchLocked.value||from!==mapId.value)return
+ }
+ mapDialog.value?.close()
  mapId.value=id
- mapDialog.value.close()
 }
 const choosing=computed(()=>!mapId.value&&!locked.value&&!loading.value&&!busy.value)
 async function mapList(initialState){
@@ -243,8 +255,8 @@ onMounted(()=>{
   get maps(){return maps.value},
   get map(){return mapId.value},
   get showingSpeed(){return locked.value||!!stopStatus.value},
-  get locked(){return locked.value||busy.value||loading.value},
-  select(id){if(!this.locked)mapId.value=id}
+  get locked(){return switchLocked.value},
+  select:previewMap
  }
 })
 onBeforeUnmount(()=>{bench.navigationSource=null;disposed=true;sequence++;clearTimeout(timer)})
@@ -252,6 +264,7 @@ onBeforeUnmount(()=>{bench.navigationSource=null;disposed=true;sequence++;clearT
 
 <template>
  <section class="live-navigation navigationBoard" :class="{picking:choosing&&!state.connected}" aria-label="真机导航巡检">
+  <SwitchPrompt v-if="!switchLocked" ref="switchPrompt"/>
   <LoadingHint v-if="listing&&choosing&&(requested.get('mapId')||rtc.connected)">
    <span class="empty" role="status">正在加载地图…</span>
   </LoadingHint>
@@ -260,7 +273,7 @@ onBeforeUnmount(()=>{bench.navigationSource=null;disposed=true;sequence++;clearT
   <div v-else class="map-view">
   <dialog ref="mapDialog" class="map-dialog" aria-label="选择地图" @close="browsing=false" @click.self="mapDialog.close()">
     <NavigationMapPicker v-if="browsing" browsing :maps="maps" :pending="listing" :selected="mapId"
-      :onboard="state.connected?state.mapId:''" :locked="locked" :busy="busy||loading" :has-draft="!!points.length"
+      :onboard="state.connected?state.mapId:''" :locked="locked" :busy="busy||loading"
       @close="mapDialog.close()" @select="previewMap">
       <template #actions>
         <Button v-if="state.connected&&(locked||busy||loading||pending||state.cancelling)" variant="destructive"
@@ -269,7 +282,7 @@ onBeforeUnmount(()=>{bench.navigationSource=null;disposed=true;sequence++;clearT
     </NavigationMapPicker>
   </dialog>
    <div class="map-bar">
-  <Button size="icon-sm" variant="ghost" v-if="mapId&&!locked" title="地图列表" aria-label="地图列表" :disabled="busy||loading" @click="mapId=''"><ArrowLeft/></Button>
+  <Button size="icon-sm" variant="ghost" v-if="mapId&&!locked" title="地图列表" aria-label="地图列表" :disabled="busy||loading" @click="previewMap('')"><ArrowLeft/></Button>
   <span class="map-name" :title="mapName"><MapIcon/><span>{{mapName}}</span></span>
   <Button variant="outline" class="map-select" aria-haspopup="dialog" :aria-expanded="browsing"
     :aria-label="'巡检地图，'+mapName+'，切换地图'" @click="browsing=true;mapDialog.showModal()">

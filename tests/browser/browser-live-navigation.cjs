@@ -162,12 +162,22 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
       assert.equal(await panel.getByPlaceholder('点位名称').inputValue(),'东门')
       assert.ok(await panel.getByRole('button',{name:'删除点位'}).isDisabled())
       await panel.getByPlaceholder('点位名称').fill('未保存的修改')
+      await panel.getByRole('button',{name:'地图列表',exact:true}).click()
+      await page.locator('#keepCurrent').click()
+      assert.equal(await panel.getByPlaceholder('点位名称').inputValue(),'未保存的修改')
       await panel.getByRole('button',{name:'取消',exact:true}).click()
       await panel.getByRole('button',{name:'添加到巡检：东门'}).waitFor()
       await panel.getByRole('button',{name:'任务',exact:true}).click()
       assert.equal(await panel.locator('#patrolList li').count(),0)
     }
     await addPair()
+    if(!real&&!catalog){
+      await panel.locator('#singleMode').click()
+      await panel.getByRole('button',{name:'地图列表',exact:true}).click()
+      await page.locator('#keepCurrent').click()
+      await panel.locator('#patrolMode').click()
+      assert.equal(await panel.locator('#patrolList li').count(),2)
+    }
     await panel.getByRole('switch').uncheck()
     await panel.getByRole('button',{name:'开始巡检',exact:true}).click()
     if(!real){

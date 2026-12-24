@@ -50,7 +50,7 @@ onMounted(()=>query(false,0))
     <label><input v-model="selected" type="radio" :disabled="busy" :value="item.id">
      {{item.name||item.id}} {{item.id===activeId?'（当前）':''}}</label>
     <small>{{item.id.slice(0,8)}} · {{mib(item.bytes)}} · {{item.missing.length?'缺少 '+item.missing.join('、'):'栅格、点云及元数据齐备'}}</small>
-    <Button size="sm" variant="outline" v-if="maps.some(m=>m.id===item.id)" type="button" :disabled="locked||busy" @click="$emit('select',item.id)">选为巡检地图（清空未提交点）</Button>
+    <Button size="sm" variant="outline" v-if="maps.some(m=>m.id===item.id)" type="button" :disabled="locked||busy" @click="$emit('select',item.id)">选为巡检地图</Button>
     <small v-else-if="maps.length">本地无同 ID 地图</small>
    </div>
    <template v-if="report.total>8">

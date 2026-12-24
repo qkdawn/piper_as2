@@ -8,7 +8,7 @@ import {SvgIcon} from '../../app/workspace.js'
 import MapAlignment from '../../mapping/workspace/MapAlignment.vue'
 import ResourcePreview from '../../data/library/ResourcePreview.vue'
 
-const props=defineProps({maps:Array,pending:Boolean,error:String,collect:String,browsing:Boolean,selected:String,onboard:String,locked:Boolean,busy:Boolean,hasDraft:Boolean})
+const props=defineProps({maps:Array,pending:Boolean,error:String,collect:String,browsing:Boolean,selected:String,onboard:String,locked:Boolean,busy:Boolean})
 const emit=defineEmits(['select','retry','saved','close'])
 const candidate=ref(props.selected)
 const aligning=ref(null),query=ref('')
@@ -77,7 +77,6 @@ function canAlign(m){
           <div class="summary">
             <h3 :title="picked.name||picked.id">{{picked.name||picked.id}}</h3>
             <span v-if="showLocked" role="status" class="notice">请先停止任务，再切换地图</span>
-            <span v-else-if="switching&&hasDraft&&!locked" class="notice">切换将清空未提交的巡检点</span>
             <span v-else>{{metadata(picked)}}</span>
           </div>
         </div>
