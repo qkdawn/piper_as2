@@ -142,6 +142,13 @@ async function refresh(follow=false){
  }catch(e){if(ticket===sequence)update({available:false,phase:'offline',note:e.message})}finally{polling=false}
 }
 const listing=ref(true)
+const mapDialog=ref(null),browsing=ref(false)
+const mapName=computed(()=>maps.value.find(m=>m.id===mapId.value)?.name||mapId.value||'选择地图')
+function previewMap(id){
+ if(locked.value||loading.value||busy.value)return
+ mapId.value=id
+ mapDialog.value.close()
+}
 const choosing=computed(()=>!mapId.value&&!locked.value&&!loading.value&&!busy.value)
 async function mapList(initialState){
  listing.value=true
@@ -223,9 +230,17 @@ onBeforeUnmount(()=>{bench.navigationSource=null;disposed=true;sequence++;clearT
   <NavigationMapPicker v-else-if="choosing" :maps="maps" :pending="listing" :error="error" :collect="bench.links.collect"
     @select="mapId=$event" @retry="mapList()" @saved="maps=[$event,...maps];mapId=$event.id"/>
   <div v-else class="map-view">
+  <dialog ref="mapDialog" class="map-dialog" aria-label="选择地图" @close="browsing=false" @click.self="mapDialog.close()">
+    <NavigationMapPicker v-if="browsing" browsing :maps="maps" :pending="listing" :selected="mapId"
+      :onboard="state.connected?state.mapId:''" :locked="locked" :busy="busy||loading" :has-draft="!!points.length"
+      @close="mapDialog.close()" @select="previewMap"/>
+  </dialog>
    <div class="map-bar">
   <Button size="icon-sm" variant="ghost" v-if="mapId&&!locked" title="地图列表" aria-label="地图列表" :disabled="busy||loading" @click="mapId=''"><ArrowLeft/></Button>
-  <label class="map-select"><MapIcon/><select v-model="mapId" :disabled="locked||busy" aria-label="巡检地图"><option disabled value="">选择地图</option><option v-for="m in maps" :key="m.id" :value="m.id">{{m.name||m.id}}</option></select><ChevronDown/></label>
+  <Button variant="outline" class="map-select" aria-haspopup="dialog" :aria-expanded="browsing"
+    :aria-label="'巡检地图，'+mapName" :title="mapName" @click="browsing=true;mapDialog.showModal()">
+    <MapIcon/><span>{{mapName}}</span><ChevronDown/>
+  </Button>
   <Badge v-if="grid&&(!state.connected||!current)" class="preview-tag">本地预览</Badge>
   <div class="map-tools">
   <Button size="sm" variant="outline" v-if="state.connected&&current&&!retry" :disabled="busy||locked||loading||!grid||!mapId||mapId==='walk'" @click="send('load_map')"><MapPinned/>加载地图并定位</Button>
@@ -320,9 +335,10 @@ onBeforeUnmount(()=>{bench.navigationSource=null;disposed=true;sequence++;clearT
 .map-bar,.map-bar label,.return,.telemetry{display:flex;align-items:center;gap:9px}
 .map-bar{padding:10px 14px;border-bottom:1px solid var(--edge);flex-wrap:wrap}
 .map-bar .map-select{min-width:115px;flex:1;max-width:320px;position:relative}
-.live-navigation .map-bar .map-select select{appearance:none;width:100%;text-overflow:ellipsis;padding:0 30px 0 34px;height:34px;border:1px solid var(--edge);border-radius:7px;font:inherit;font-weight:550;cursor:pointer}
-.map-select svg{position:absolute;left:10px;pointer-events:none;width:16px;color:var(--muted)}
-.map-select svg:last-child{left:auto;right:9px}
+.map-select span{flex:1;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.map-select svg{flex:none;color:var(--muted)}
+.map-dialog{width:min(920px,94vw);max-height:90dvh;margin:auto;padding:0;border:1px solid var(--edge);border-radius:16px;background:var(--surface);color:var(--ink);box-shadow:0 22px 76px #0006}
+.map-dialog::backdrop{background:#040911a6;backdrop-filter:blur(4px)}
 .map-tools{display:flex;gap:8px;margin-left:auto}
 .return{cursor:pointer}
 .return>svg,.stop-feedback svg{width:15px;height:15px;color:var(--muted)}

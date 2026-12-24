@@ -137,7 +137,9 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
     assert.equal(requests.length,0)
     if(catalog){
       await panel.locator('canvas[data-grid-width="3"][data-grid-height="2"]').waitFor()
-      assert.equal(await panel.getByLabel('巡检地图',{exact:true}).inputValue(),mapId)
+      await panel.getByRole('button',{name:/^巡检地图/}).click()
+      assert.equal(await panel.getByRole('dialog',{name:'选择地图'}).locator('[data-map-id]:has([aria-pressed=true])').getAttribute('data-map-id'),mapId)
+      await panel.getByRole('button',{name:'关闭地图选择'}).click()
     }
     async function addPair(){
       const fixed=()=>panel.locator('#patrolMode,.pointChooser,.navCycles,.return,#go').evaluateAll(nodes=>nodes.map(el=>el.getBoundingClientRect().top))

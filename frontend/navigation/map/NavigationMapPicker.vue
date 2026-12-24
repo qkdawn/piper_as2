@@ -1,20 +1,22 @@
 <script setup>
 import Button from '../../shared/ui/Button.vue'
 import Input from '../../shared/ui/Input.vue'
-import {Map as MapIcon,MapPlus} from '@lucide/vue'
+import {Map as MapIcon,MapPlus,X,Check} from '@lucide/vue'
 import LoadingHint from '../../shared/components/LoadingHint.vue'
 import {computed,ref} from 'vue'
 import {SvgIcon} from '../../app/workspace.js'
 import MapAlignment from '../../mapping/workspace/MapAlignment.vue'
 import ResourcePreview from '../../data/library/ResourcePreview.vue'
 
-const props=defineProps({maps:Array,pending:Boolean,error:String,collect:String})
-defineEmits(['select','retry','saved'])
+const props=defineProps({maps:Array,pending:Boolean,error:String,collect:String,browsing:Boolean,selected:String,onboard:String,locked:Boolean,busy:Boolean,hasDraft:Boolean})
+defineEmits(['select','retry','saved','close'])
+const candidate=ref(props.selected)
 const aligning=ref(null),query=ref('')
 const shown=computed(()=>{
   const term=query.value.trim().toLowerCase()
   return term?props.maps.filter(m=>[m.name,m.id,m.created?.slice(0,10)].some(v=>v?.toLowerCase().includes(term))):props.maps
 })
+const picked=computed(()=>shown.value.find(m=>m.id===candidate.value))
 const resolutions=ref({})
 function metadata(map){
   const date=map.created?.slice(0,10)
@@ -28,7 +30,7 @@ function canAlign(m){
 </script>
 
 <template>
-  <div class="picker">
+  <div class="picker" :class="{browsing}">
     <div class="heading">
       <h2>选择地图</h2>
       <span v-if="!pending" class="count">{{shown.length}}</span>
@@ -36,7 +38,8 @@ function canAlign(m){
         <SvgIcon name="find"/>
         <Input type="search" aria-label="搜索地图" placeholder="搜索地图" v-model="query" @keydown.esc="query=''"/>
       </label>
-      <Button as="a" :href="collect"><MapPlus/>采集建图</Button>
+      <Button v-if="browsing" size="icon-sm" variant="ghost" aria-label="关闭地图选择" @click="$emit('close')"><X/></Button>
+      <Button v-else as="a" :href="collect"><MapPlus/>采集建图</Button>
     </div>
     <div class="catalog">
       <LoadingHint v-if="pending"><p role="status">正在读取地图…</p></LoadingHint>
@@ -44,14 +47,16 @@ function canAlign(m){
       <p v-else-if="!maps.length" class="empty"><MapIcon :size="36" :stroke-width="1.4"/>暂无导航地图</p>
       <p v-else-if="!shown.length" role="status">未找到地图 <Button size="sm" variant="outline" @click="query=''">清除搜索</Button></p>
       <div class="cards">
-        <div v-for="m in shown" :key="m.id" class="card">
-          <button type="button" class="openMap" :title="m.name||m.id" @click="$emit('select',m.id)">
+        <div v-for="m in shown" :key="m.id" :data-map-id="m.id" class="card" :class="{picked:browsing&&picked===m}">
+          <button type="button" class="openMap" :title="m.name||m.id" :aria-pressed="browsing?picked===m:undefined" @click="browsing?candidate=m.id:$emit('select',m.id)">
             <ResourcePreview aria-hidden="true" class="thumb" base="/sensors/" :dimension="2" thumbnail
               :item="{...m,type:'map'}" @grid="resolutions[m.id]=$event.resolution"/>
+            <span v-if="browsing&&(m.id===onboard||m.id===selected)" class="map-tag">{{m.id===onboard?'机载使用中':'当前预览'}}</span>
+            <span v-if="browsing&&picked===m" class="tick"><Check :size="16"/></span>
             <span class="name">{{m.name||m.id}}</span>
             <small>{{metadata(m)}}</small>
           </button>
-          <button v-if="canAlign(m)" type="button" class="align" title="地图转正"
+          <button v-if="!browsing&&canAlign(m)" type="button" class="align" title="地图转正"
                   :aria-label="'转正 '+(m.name||m.id)" @click="aligning=m">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M4 10a8 8 0 0 1 15-3l1 2m0-5v5h-5M3 21h18"/>
@@ -61,6 +66,11 @@ function canAlign(m){
         </div>
       </div>
     </div>
+    <footer v-if="browsing">
+      <span role="status">{{locked?'任务尚未结束，停止后可切换地图':busy?'正在处理，请稍候':hasDraft?'切换预览将清空未提交的巡检点':'仅切换本地预览，不会加载到机器人'}}</span>
+      <Button variant="outline" @click="$emit('close')">取消</Button>
+      <Button :disabled="locked||busy||!picked||picked.id===selected" @click="$emit('select',picked.id)">预览地图</Button>
+    </footer>
     <MapAlignment v-if="aligning" :id="aligning.id" :copy-name="aligning.name||aligning.id" @close="aligning=null" @saved="aligning=null;$emit('saved',$event)"/>
   </div>
 </template>
@@ -92,6 +102,17 @@ small{margin:auto 48px 13px 14px;font:400 12px/18px var(--ui-font);color:var(--m
 .card .align{position:absolute;right:9px;bottom:7px;display:grid;place-items:center;width:30px;height:30px;border-radius:8px;color:var(--muted)}
 .card .align:hover,.card .align:focus-visible{background:var(--tint);color:var(--accent)}
 .align svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.browsing{max-height:88dvh;--inset:22px}
+.browsing .cards{grid-template-columns:repeat(auto-fill,minmax(min(100%,250px),1fr));gap:16px}
+.browsing .thumb{height:clamp(128px,21vh,194px)}
+.browsing .name{font-size:16px}
+.browsing small{font-size:14px;margin-right:14px}
+.browsing .picked{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.map-tag,.tick{position:absolute;top:10px;display:grid;place-items:center}
+.map-tag{left:10px;padding:4px 9px;border-radius:6px;background:var(--panel);color:var(--ink);font-size:13px}
+.tick{right:10px;width:23px;height:23px;border-radius:50%;background:var(--primary-fill,#2867d6);color:white}
+footer{display:flex;align-items:center;gap:10px;border-top:1px solid var(--edge);padding:16px var(--inset);background:var(--panel)}
+footer span{flex:1;color:var(--muted);font-size:14px}
 @container (max-width:470px){
   .search{order:3;width:100%}
   .heading a{margin-left:auto}
