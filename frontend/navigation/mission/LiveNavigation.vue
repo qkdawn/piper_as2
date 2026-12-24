@@ -2,7 +2,7 @@
 import Button from '../../shared/ui/Button.vue'
 import Badge from '../../shared/ui/Badge.vue'
 import Switch from '../../shared/ui/Switch.vue'
-import {ArrowLeft,LocateFixed,Map as MapIcon,MapPinned,CornerUpLeft,House,Activity,Radio,ChevronDown} from '@lucide/vue'
+import {ArrowLeft,LocateFixed,Map as MapIcon,MapPinned,CornerUpLeft,House,Activity,Radio,ArrowLeftRight} from '@lucide/vue'
 import LoadingHint from '../../shared/components/LoadingHint.vue'
 import {computed,inject,ref,shallowRef,onMounted,onBeforeUnmount,watch} from 'vue'
 import {useRtc} from '../../communication/rtc'
@@ -237,9 +237,10 @@ onBeforeUnmount(()=>{bench.navigationSource=null;disposed=true;sequence++;clearT
   </dialog>
    <div class="map-bar">
   <Button size="icon-sm" variant="ghost" v-if="mapId&&!locked" title="地图列表" aria-label="地图列表" :disabled="busy||loading" @click="mapId=''"><ArrowLeft/></Button>
+  <span class="map-name" :title="mapName"><MapIcon/><span>{{mapName}}</span></span>
   <Button variant="outline" class="map-select" aria-haspopup="dialog" :aria-expanded="browsing"
-    :aria-label="'巡检地图，'+mapName+'，切换地图'" :title="mapName" @click="browsing=true;mapDialog.showModal()">
-    <MapIcon/><span>{{mapName}}</span><strong>切换<ChevronDown/></strong>
+    :aria-label="'巡检地图，'+mapName+'，切换地图'" @click="browsing=true;mapDialog.showModal()">
+    <ArrowLeftRight/>切换地图
   </Button>
   <Badge v-if="grid&&(!state.connected||!current)" class="preview-tag">本地预览</Badge>
   <div class="map-tools">
@@ -334,15 +335,13 @@ onBeforeUnmount(()=>{bench.navigationSource=null;disposed=true;sequence++;clearT
 .map-view{grid-template-rows:auto minmax(0,1fr) auto}
 .map-bar,.map-bar label,.return,.telemetry{display:flex;align-items:center;gap:9px}
 .map-bar{padding:10px 14px;border-bottom:1px solid var(--edge);flex-wrap:wrap}
-.map-bar .map-select{min-width:0;max-width:min(100%,24rem);height:36px;gap:10px;padding:0 12px;cursor:pointer;font-size:15px;font-weight:600;border-radius:9px}
-.map-select span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.map-select strong{display:flex;align-items:center;gap:4px;margin-left:5px;font-size:14px;font-weight:500;color:var(--accent)}
-.map-select svg{flex:none;color:var(--accent)}
-.map-select strong svg{width:15px;transition:transform .18s}
-.map-select[aria-expanded=true] strong svg{transform:rotate(180deg)}
+.map-name{display:flex;align-items:center;gap:8px;min-width:0;max-width:min(42%,18rem);font-size:15px;font-weight:600}
+.map-name svg{width:18px;flex:none;color:var(--muted)}
+.map-name span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.map-bar .map-select{height:34px;gap:7px;padding:0 12px;cursor:pointer;font-size:14px}
 .live-navigation .map-bar button.map-select[aria-haspopup]:is(:hover,[aria-expanded=true],:focus-visible){background:var(--tint);border-color:var(--accent)}
 .map-select:active{transform:translateY(1px)}
-.map-dialog{width:min(36rem,94vw);max-height:90dvh;margin:auto;padding:0;border:1px solid var(--edge);border-radius:16px;background:var(--surface);color:var(--ink);box-shadow:0 24px 80px #03091680,0 4px 16px #03091640}
+.map-dialog{width:min(72rem,94vw);max-height:90dvh;margin:auto;padding:0;border:1px solid var(--edge);border-radius:16px;background:var(--surface);color:var(--ink);box-shadow:0 24px 80px #03091680,0 4px 16px #03091640}
 .map-dialog::backdrop{background:#040911a6;backdrop-filter:blur(4px)}
 .map-tools{display:flex;gap:8px;margin-left:auto}
 .return{cursor:pointer}
