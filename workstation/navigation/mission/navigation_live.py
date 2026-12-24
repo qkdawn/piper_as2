@@ -59,6 +59,7 @@ class NavigationSession:
         self.retired_epochs = set()
         self.pending = None
         self.inspections = {}
+        self.previews = {}
         self.received = None
         self.view_parts = {}
         self.complete_view = None
@@ -87,6 +88,30 @@ class NavigationSession:
         finally:
             with self.changed:
                 self.inspections.pop(key, None)
+
+    def preview(self, map_id, waypoints):
+        key = uuid.uuid4().hex
+        with self.changed:
+            state = self.snapshot()
+            if not state.get('pathPreview') or not state.get('available') or state.get('mapId') != map_id:
+                raise ValueError('当前地图的机载路径预览不可用')
+            scope = dict(epoch=state['epoch'], runtimeId=state.get('runtimeId'), mapId=map_id)
+            request = dict(op='status', previewId=key, waypoints=waypoints, **scope)
+            frame = self.previews[key] = [None, monotonic(), []]
+
+        def changed():
+            return self.closed.is_set() or any(self.state.get(k) != v for k, v in scope.items())
+
+        try:
+            self.conn.publish(USLAM_COMMAND, 'as2nav/'+json.dumps(request))
+            with self.changed:
+                self.changed.wait_for(lambda: frame[0] is not None or changed(), 10)
+                if changed() or frame[0] is None:
+                    raise ValueError('未收到当前地图的规划结果')
+                return frame[0]
+        finally:
+            with self.changed:
+                self.previews.pop(key, None)
 
     def view_cursor(self):
         return ":".join(frame[0] for frame in (self.complete_view, self.complete_cloud) if frame)
@@ -150,13 +175,14 @@ class NavigationSession:
             with self.lock:
                 cloud = self.cloud_request and self.cloud_request[0] == key
                 history = self.history_request and self.history_request[0] == key
-                frame = self.history_request if history else self.cloud_request if cloud else self.view_parts.get(key)
+                preview = self.previews.get(key)
+                frame = preview or (self.history_request if history else self.cloud_request if cloud else self.view_parts.get(key))
                 if not frame:
                     return
                 stamp, parts = frame[-2:]
                 if not parts:
                     parts.extend([None]*total)
-                if monotonic()-stamp >= (HISTORY_TRANSFER_SECONDS if history else 2) or len(parts) != total:
+                if len(parts) != total or (not preview and monotonic()-stamp >= (HISTORY_TRANSFER_SECONDS if history else 2)):
                     self.view_parts.pop(key, None)
                     return
                 parts[index] = part
@@ -166,6 +192,12 @@ class NavigationSession:
             decoder = zlib.decompressobj()
             raw = decoder.decompress(base64.b64decode(encoded, validate=True), 64*1024*1024)
             if not decoder.eof or decoder.unused_data:
+                return
+            if preview:
+                result = json.loads(raw)
+                with self.changed:
+                    preview[0] = result
+                    self.changed.notify_all()
                 return
             if history:
                 if len(raw) < 38 or (len(raw)-32) % 6:

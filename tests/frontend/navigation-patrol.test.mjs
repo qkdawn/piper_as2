@@ -1,5 +1,8 @@
 import {workspaceLinks, workspaceRoute, patrolMap, patrolGrid} from '../../frontend/app/workspaceRoutes.js'
 import {test} from 'node:test'
+import {reactive,ref} from 'vue'
+import {setImmediate as flush} from 'node:timers/promises'
+import {useRoutePreview} from '../../frontend/navigation/map/routePreview.js'
 import assert from 'node:assert/strict'
 import {startPatrol} from '../../frontend/navigation/patrol/livePatrol.js'
 import {sameBinding} from '../../frontend/navigation/patrol/patrolStore.js'
@@ -67,4 +70,36 @@ test('driving, simulation capture and physics keep their own surfaces',()=>{
   assert.deepEqual(workspaceRoute({...route,hash:'#capture'}),{env:'sim',page:'navigation',active:'collect'})
   assert.deepEqual(workspaceRoute({...route,hash:'#nav',query:{mode:'mujoco'}}),
     {env:'sim',page:'physics',active:'operate'})
+})
+
+test('route edits discard late plans and chain free arrival headings on the current map',async t=>{
+  const requests=[]
+  t.mock.method(globalThis,'fetch',(_,options)=>new Promise(resolve=>{
+    requests.push({...JSON.parse(options.body),reply:path=>resolve({ok:true,json:()=>({path,yaw:1.2})})})
+  }))
+  const props=reactive({state:{available:true,pathPreview:true,mapId:'hall'},grid:{},pose:[0,0,0]})
+  const stops=ref([[0,0,null],[1,1,null]])
+  const {paths}=useRoutePreview(props,stops)
+  await flush()
+  stops.value=[[0,0,null],[2,2,null]]
+  await flush()
+  requests[0].reply([[0,0],[1,1]])
+  await flush()
+  assert.deepEqual(paths.value,[])
+  assert.deepEqual(requests[1].goal,[2,2,null])
+  stops.value=[...stops.value,[3,3,0]]
+  await flush()
+  const segment=[[0,0],[0,2],[2,2]]
+  requests[1].reply(segment)
+  await flush()
+  assert.deepEqual(paths.value,[segment])
+  assert.deepEqual(requests[2].start,[2,2,1.2])
+  props.state.mapId='lab'
+  await flush()
+  requests[2].reply([[2,2],[3,3]])
+  await flush()
+  assert.deepEqual(paths.value,[])
+  assert.equal(requests[3].mapId,'lab')
+  stops.value=[]
+  requests[3].reply(segment)
 })

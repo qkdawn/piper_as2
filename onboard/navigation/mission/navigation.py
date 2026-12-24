@@ -164,6 +164,7 @@ class Patrol:
         self.goal_token = self.handle = None
         self.ack = None
         self.task_map = None
+        self.preview_key = None
         self.seen = deque(maxlen=64)
 
     def clear_route(self):
@@ -283,7 +284,7 @@ class Patrol:
                     available=bool(current and pose is not None and self.transport.ready()),
                     mapId=current, frame='map', pose=pose, home=self.home if same_map else None,
                     feedback=self.feedback if route.points else {},
-                    path=path,
+                    path=path, pathPreview=hasattr(self.transport, 'preview'),
                     cancelling=self.pending, freeHeading=bool(self.transport.free_heading),
                     **route.snapshot())
 
@@ -302,6 +303,39 @@ class Patrol:
         if layers:
             output.submit(data['viewId'], layers)
 
+    def preview(self, data):
+        # Preview replies never acknowledge commands or alter patrol progress.
+        key = data['previewId']
+        if not isinstance(key, str) or not key.isalnum():
+            return
+
+        def reply(result):
+            payload = json.dumps(result, allow_nan=False, separators=(',', ':')).encode()
+            for packet in view_packets(key, payload):
+                self.send(packet)
+
+        def complete(result):
+            if self.preview_key == key:
+                self.preview_key = None
+                reply(result)
+
+        try:
+            if (data.get('epoch') != self.epoch or not data.get('mapId') or data['mapId'] != self.map_id()
+                    or data.get('runtimeId') != getattr(self, 'instance', None)):
+                raise ValueError('导航地图已切换')
+            if self.active or self.pending or self.preview_key:
+                raise ValueError('规划器正在处理其他目标')
+            start, goal = checked_waypoints(data.get('waypoints'), self.transport.free_heading)
+            if start[2] is None:
+                raise ValueError('缺少规划起点朝向')
+        except (TypeError, ValueError) as exc:
+            return reply(dict(error=str(exc)))
+        self.preview_key = key
+        try:
+            self.transport.preview(start, goal, complete)
+        except Exception as exc:
+            complete(dict(error=str(exc)))
+
     def command(self, text):
         if text.startswith('"'):
             try: text = json.loads(text)
@@ -313,6 +347,8 @@ class Patrol:
             data = json.loads(text[7:])
             if not isinstance(data, dict): raise ValueError('导航请求格式错误')
             if data.get('op') == 'status':
+                if 'previewId' in data:
+                    return self.preview(data)
                 if 'historyId' in data:
                     history = getattr(self.maps.runtime, 'accumulation', None) if self.maps else None
                     if history and data.get('epoch') == self.epoch:
@@ -518,6 +554,7 @@ class Navigation(Patrol):
         runtime = state['runtime']
         if self.instance != state['runtimeId']:
             self.instance = state['runtimeId']
+            self.preview_key = None
             self.reset_view()
             self.transport.buffer.clear()
             self.diagnostics.reset()
@@ -683,7 +720,7 @@ class RosTransport:
     SUCCEEDED = 4  # action_msgs/GoalStatus.STATUS_SUCCEEDED
 
     def __init__(self, node):
-        from nav2_msgs.action import NavigateToPose
+        from nav2_msgs.action import ComputePathToPose, NavigateToPose
         from rclpy.action import ActionClient
         from tf2_ros import Buffer, TransformListener
         from nav_msgs.msg import Path as RosPath
@@ -691,6 +728,8 @@ class RosTransport:
         self.goal_stamp = None
         self.path_sub = node.create_subscription(RosPath, '/plan', self.plan, 5)
         self.node, self.action = node, NavigateToPose
+        self.plan_action = ComputePathToPose
+        self.planner = ActionClient(node, ComputePathToPose, '/compute_path_to_pose')
         self.client = ActionClient(node, NavigateToPose, '/navigate_to_pose')
         self.buffer = Buffer()
         self.listener = TransformListener(self.buffer, node)
@@ -735,6 +774,41 @@ class RosTransport:
             return getattr(result.result, 'error_msg', '') or f'Nav2 状态 {result.status}，错误 {code}'
         except Exception as exc:
             return str(exc) or 'Nav2 结果读取失败'
+
+    def preview(self, start, goal, done):
+        if not self.planner.server_is_ready():
+            return done(dict(error='Nav2 全局规划器未就绪'))
+        request = self.plan_action.Goal()
+        request.use_start = True
+        request.planner_id = 'FreeHeading' if goal[2] is None else 'GridBased'
+        for pose, (x, y, yaw) in ((request.start, start), (request.goal, goal)):
+            pose.header.frame_id = 'map'
+            pose.pose.position.x, pose.pose.position.y = float(x), float(y)
+            angle = start[2] if yaw is None else yaw
+            pose.pose.orientation.z, pose.pose.orientation.w = math.sin(angle/2), math.cos(angle/2)
+
+        def finished(future):
+            error = self.result_error(future)
+            if error:
+                return done(dict(error=error))
+            path = future.result().result.path
+            xy = [[p.pose.position.x, p.pose.position.y] for p in path.poses]
+            if path.header.frame_id != 'map' or not xy or not all(math.isfinite(v) for p in xy for v in p):
+                return done(dict(error='Nav2 未返回有效地图路径'))
+            q = path.poses[-1].pose.orientation
+            yaw = math.atan2(2*(q.w*q.z+q.x*q.y), 1-2*(q.y*q.y+q.z*q.z))
+            done(dict(path=xy, yaw=yaw) if math.isfinite(yaw) else dict(error='路径朝向无效'))
+
+        def accepted(future):
+            try:
+                handle = future.result()
+                if not handle.accepted:
+                    return done(dict(error='Nav2 拒绝规划请求'))
+                handle.get_result_async().add_done_callback(finished)
+            except Exception as exc:
+                done(dict(error=str(exc)))
+
+        self.planner.send_goal_async(request).add_done_callback(accepted)
 
     def start(self, point, accepted, finished, feedback):
         self.path = []

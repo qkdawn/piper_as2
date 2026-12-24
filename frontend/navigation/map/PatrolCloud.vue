@@ -7,7 +7,7 @@ import CumulativeCloud from '../../perception/cloud/CumulativeCloud.vue'
 import {projectTrack} from '../../perception/cloud/cloudTrack.js'
 import {mapCloud} from '../../perception/cloud/pcd.js'
 
-const props=defineProps(['id','staticPoints','staticStep','visible','stops','progress','selected','localization','pose','path','locked','adding'])
+const props=defineProps(['previewPaths','id','staticPoints','staticStep','visible','stops','progress','selected','localization','pose','path','locked','adding'])
 const emit=defineEmits(['select','pick'])
 const frame=shallowRef(null),error=ref(''),retry=ref(0)
 const cloud=ref(null),pins=patrolPins()
@@ -20,7 +20,6 @@ const robotView=computed(()=>{
 })
 const inside=computed(()=>cloud.value?.inside)
 const editing=computed(()=>props.adding&&!inside.value)
-const route=computed(()=>props.stops.every(Boolean)?props.stops.map(([x,y])=>[x,y,0]):[])
 const stations=computed(()=>props.stops.map((point,i)=>{
  if(!point)return null
  const chosen=props.locked?props.progress.active===i:props.selected===i
@@ -91,8 +90,9 @@ function marker([x,y,yaw],camera,width,height,z=0){
   <CumulativeCloud v-else ref="cloud" toolbar="#patrolCloudTools" :frame="frame" :robot-view="robotView" :paused="!visible" :decoration="pins.group">
    <template #overlay="{camera,width,height}">
     <svg v-if="camera" class="projection" aria-label="全局路径、巡检点与机载定位">
-     <path v-if="!locked&&route.length>1" :d="projectTrack(route,camera,width,height).path"
-       stroke="#79b4ff" stroke-dasharray="6 6" stroke-linecap="round" stroke-width="2" fill="none"/>
+     <path v-for="(segment,i) in previewPaths" :key="i"
+       :d="projectTrack(segment.map(([x,y])=>[x,y,0]),camera,width,height).path"
+       stroke="#70a6ff" stroke-width="4" fill="none"/>
      <path v-if="path.length" :d="projectTrack(path.map(([x,y])=>[x,y,0]),camera,width,height).path"
        stroke="#70a6ff" stroke-width="4" fill="none"/>
      <template v-for="(stop,i) in stations" :key="i">

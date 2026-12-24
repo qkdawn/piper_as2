@@ -226,6 +226,10 @@ export function chart(canvas,ui,options,select,obstacle){
         if(options.laserHit(s.scan[i]))dot(q,w<500?1.05:1.85,dark?'#45efd3':'#008976')
       })
     }
+    if(options.showPlan!==false)for(const segment of s.previewPaths||[]){
+      const pixels=segment.map(pixel)
+      line(pixels,'#071f4aa6',7);line(pixels,'#70a6ff',3.5)
+    }
     const path=options.showPlan===false?null:s.path?.map(pixel)
     line(path,'#071f4aa6',7);line(path,'#70a6ff',3.5)
     path?.forEach((v,i)=>{if(i%25===0)dot(v,2.2,'#dbeaff')})

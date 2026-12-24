@@ -327,6 +327,25 @@ def navigation_accumulated(request: Request, id: str):
         raise HTTPException(504, str(exc)) from exc
 
 
+class PathPreview(BaseModel, extra="forbid"):
+    mapId: str
+    start: tuple[FiniteFloat, FiniteFloat, FiniteFloat]
+    goal: tuple[FiniteFloat, FiniteFloat, FiniteFloat | None]
+
+
+@router.post("/api/navigation/preview")
+def navigation_preview(request: Request):
+    with validation_error("无效规划点位"):
+        data = PathPreview.model_validate_json(request.state.body, strict=True)
+    navigation = request.app.state.server.session.navigation
+    if not navigation:
+        raise HTTPException(409, "请先连接 AS2")
+    try:
+        return navigation.preview(data.mapId, [data.start, data.goal])
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from None
+
+
 @router.post("/api/navigation/control")
 def navigation_control(request: Request):
     from navigation.mission.navigation_live import USER_COMMANDS

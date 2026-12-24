@@ -2,7 +2,7 @@
 import {computed,ref,watch} from 'vue'
 import {useEventListener} from '@vueuse/core'
 
-const props=defineProps(['markers','route','selected','editable','projectBack','contains'])
+const props=defineProps(['hideLinks','markers','route','selected','editable','projectBack','contains'])
 const emit=defineEmits(['select','edit'])
 const layer=ref(null),gesture=ref(null)
 const points=computed(()=>props.markers.map((xy,i)=>{
@@ -68,7 +68,7 @@ function finish(e){
 <template>
   <div ref="layer" class="overlay" :class="{turning:turning&&current}" @pointermove="move" @pointerup="finish"
        @pointercancel="cancel" @lostpointercapture="gesture=null" @pointerdown.self="begin($event,selected,true)">
-    <svg class="links" aria-hidden="true">
+    <svg v-if="!hideLinks" class="links" aria-hidden="true">
       <line v-for="({a,b},i) in segments" :key="i" :x1="a.x" :y1="a.y" :x2="b.x" :y2="b.y"/>
     </svg>
     <template v-for="(p,i) in points" :key="i">

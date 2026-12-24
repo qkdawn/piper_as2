@@ -43,6 +43,24 @@ class Connection:
 
 
 class Roundtrip(unittest.TestCase):
+    def test_preview_is_independent_of_command_ack_and_motion(self):
+        conn = Connection()
+        client = NavigationSession(conn)
+        transport = Transport()
+        points = [[1, 2, 0], [3, 4, None]]
+        result = dict(path=[[1, 2], [1, 4], [3, 4]], yaw=0.1)
+        def preview(start, goal, done):
+            self.assertEqual([start, goal], points)
+            done(result)
+        transport.preview = preview
+        conn.adapter = nav.Patrol(transport, lambda text: conn.callback({"data": text}), lambda: "hall")
+        conn.adapter.ack = "previous"
+        conn.adapter.report()
+        self.assertEqual(client.preview("hall", points), result)
+        self.assertEqual(conn.adapter.ack, "previous")
+        self.assertEqual(transport.goals, [])
+        self.assertEqual(conn.adapter.phase, "idle")
+
     def test_recovery_commands_and_retired_bridge_reports(self):
         conn = Connection()
         client = NavigationSession(conn)
