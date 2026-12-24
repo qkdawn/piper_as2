@@ -675,7 +675,7 @@ function point(goal){
   if(!inMap(goal)){
     fail('请在地图范围内选点');return
   }
-  if(pointLibrary.value)return pointLibrary.value.pick(x,y,goal[2]==null?null:deg(goal[2]))
+  if(pointLibrary.value)return pointLibrary.value.pick(x,y,goal[2]==null?null:deg(goal[2]),()=>routeOverlay.value?.dismiss())
   leave();session.notice=''
   const pose=[x,y,goal[2]===null?null:deg(goal[2])*Math.PI/180]
   if(edit.patrol)editStops([...edit.stops,pose])

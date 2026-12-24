@@ -29,8 +29,9 @@ function edit(point){
  draft.value=point?{id:point.id,name:point.name,x:point.x,y:point.y,yaw:point.yaw??null}:{name:'',x:'',y:'',yaw:null}
  emit('pick')
 }
-function pick(x,y,yaw){
+function pick(x,y,yaw,dismiss){
  if(props.disabled||deleting.value)return
+ if(draft.value?.id&&yaw==null){dismiss();return}
  if(!draft.value)edit()
  Object.assign(draft.value,{x,y})
  if(yaw!=null)draft.value.yaw=yaw

@@ -59,7 +59,7 @@ function applyPlaces(selection){
  selected.value=points.value.length-1
 }
 function addPoint(x,y,yaw=null){
- if(library.value)return library.value.pick(x,y,yaw)
+ if(library.value)return library.value.pick(x,y,yaw,()=>patrolMap.value?.dismiss())
  if(locked.value||busy.value)return
  if(patrol.value)points.value.push({x,y,yaw})
  else points.value.splice(0,1,{x,y,yaw})

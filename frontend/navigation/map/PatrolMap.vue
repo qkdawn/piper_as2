@@ -30,7 +30,7 @@ useEventListener(window,'keydown',event=>{
   if(event.key==='Escape'&&mapVisible.value&&!document.querySelector('dialog[open]'))ui.tool='pan'
 })
 const deck=ref(null),overlay=ref(null)
-defineExpose({contains:xy=>map.value.contains(xy),startPick(){
+defineExpose({dismiss:()=>overlay.value?.dismiss(),contains:xy=>map.value.contains(xy),startPick(){
   ui.tool='pick'
   deck.value.reveal('global')
 },orient(){

@@ -1,5 +1,4 @@
 <script setup>
-import {RotateCw} from '@lucide/vue'
 import {computed,ref,watch} from 'vue'
 import {useEventListener} from '@vueuse/core'
 
@@ -18,31 +17,44 @@ const segments=computed(()=>points.value.flatMap((b,i)=>{
   if(!a||!b)return []
   return [{a,b}]
 }))
-const turning=ref(false)
+const turning=ref(false),collapsed=ref(false)
+function dismiss(){
+  cancel()
+  collapsed.value=true
+}
+function adjust(e){
+  const delta={ArrowUp:1,ArrowRight:-1,ArrowDown:-1,ArrowLeft:1}[e.key]
+  if(!delta)return
+  e.preventDefault()
+  const angle=(current.value.yaw??0)+delta*(e.shiftKey?10:1)
+  emit('edit',props.selected,{yaw:angle>180?angle-360:angle< -180?angle+360:angle})
+}
 function orient(){
+  collapsed.value=false
   turning.value=true
 }
-defineExpose({orient})
+defineExpose({orient,dismiss})
 function cancel(){
   gesture.value=null
   turning.value=false
 }
-useEventListener(window,'keydown',e=>{if(e.key==='Escape')cancel()})
-watch([()=>props.editable,()=>props.route.length],cancel)
-watch(()=>props.selected,i=>{if(gesture.value?.index!==i)cancel()})
-function begin(e,index,turn=false){
+useEventListener(window,'keydown',e=>{if(e.key==='Escape')dismiss()})
+watch([()=>props.editable,()=>props.route.length],()=>{cancel();collapsed.value=false})
+watch(()=>props.selected,i=>{collapsed.value=false;if(gesture.value?.index!==i)cancel()})
+function begin(e,index,turn=false,handle=false){
   if(props.catalog)return
   if(e.button!==0||!props.editable||gesture.value||!points.value[index])return
+  collapsed.value=false
   const {x,y}=points.value[index]
   e.currentTarget.setPointerCapture(e.pointerId)
-  gesture.value={id:e.pointerId,index,turn,x,y,startX:e.clientX,startY:e.clientY}
-  emit('select',index)
+  gesture.value={id:e.pointerId,index,turn,handle,x,y,startX:e.clientX,startY:e.clientY}
+  if(!turn)emit('select',index)
 }
 function move(e){
   const g=gesture.value
   if(!g||g.id!==e.pointerId)return
   const dx=e.clientX-g.startX,dy=e.clientY-g.startY
-  if(!g.turn&&!g.position&&g.angle==null&&Math.hypot(dx,dy)<3)return
+  if((!g.turn||g.handle)&&!g.position&&g.angle==null&&Math.hypot(dx,dy)<3)return
   if(g.turn){
     const rect=layer.value.getBoundingClientRect()
     const x=e.clientX-rect.left-g.x,y=g.y-e.clientY+rect.top
@@ -83,11 +95,18 @@ function finish(e){
         </svg>
       </button>
     </template>
-    <button v-if="editable&&current" class="orient" :aria-pressed="turning"
-            :style="{left:current.x+'px',top:current.y+'px'}"
-            :aria-label="turning?'取消定向':'调整朝向'" :title="turning?'取消定向':'调整朝向'" @click="turning=!turning">
-      <RotateCw :size="16"/>
-    </button>
+    <div v-if="editable&&current&&!collapsed" class="heading-ring"
+         :style="{left:current.x+'px',top:current.y+'px','--yaw':-(current.yaw??45)+'deg'}">
+      <svg viewBox="0 0 80 80" aria-hidden="true">
+        <circle class="rim" cx="40" cy="40" r="34"/>
+      </svg>
+      <button type="button" class="handle" :class="{free:current.yaw==null}" aria-label="调整朝向"
+              :title="gesture?undefined:'拖动调整朝向'" @pointerdown="begin($event,selected,true,true)"
+              @keydown="adjust" @click="e=>{if(!e.detail)orient()}">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12 4 4l4 8-4 8Z"/></svg>
+      </button>
+      <output v-if="gesture?.angle!=null">{{gesture.angle}}°</output>
+    </div>
   </div>
 </template>
 
@@ -104,8 +123,16 @@ function finish(e){
 .overlay .pin.invalid{background:#c94444}
 .overlay.turning{pointer-events:auto;cursor:crosshair;touch-action:none}
 .turning .pin{pointer-events:none}
-.overlay .orient{position:absolute;transform:translate(14px,-40px);pointer-events:auto;display:grid;place-items:center;
-  background:var(--view-tool);color:var(--view-ink);width:28px;height:28px;padding:0;border:1px solid var(--view-edge);border-radius:50%;cursor:pointer}
-.overlay .orient:hover{background:var(--view-hover)}
-.overlay .orient[aria-pressed=true]{background:#2267f2;color:white}
+.heading-ring{position:absolute;transform:translate(-50%,-50%);width:80px;height:80px;pointer-events:none}
+.heading-ring>svg{display:block;width:100%;height:100%}
+.rim{fill:#418aff1c;stroke:#8cbbffbd;stroke-width:1.5}
+.overlay .handle{position:absolute;left:26px;top:26px;width:28px;height:28px;min-height:0;display:grid;place-items:center;
+  padding:0;border:none;border-radius:50%;background:transparent;box-shadow:none;pointer-events:auto;touch-action:none;
+  transform:rotate(var(--yaw)) translateX(34px);cursor:grab}
+.handle svg{width:24px;height:24px;fill:#337bf7;stroke:white;stroke-width:1.8;stroke-linejoin:round;filter:drop-shadow(0 1px 2px #08182e99)}
+.handle.free svg{fill:var(--view-tool);stroke:#a9ceff}
+.handle:hover svg,.handle:active svg{fill:#408afa;stroke:white}
+.handle:active{cursor:grabbing}
+.heading-ring output{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%) rotate(var(--yaw)) translateX(-59px) rotate(calc(-1 * var(--yaw)));
+  padding:3px 7px;border-radius:6px;background:var(--view-tool);color:var(--view-ink);font:600 14px system-ui;white-space:nowrap}
 </style>
