@@ -79,7 +79,6 @@ function canAlign(m){
             <span v-else-if="switching&&hasDraft&&!locked" class="notice">切换将清空未提交的巡检点</span>
             <span v-else>{{metadata(picked)}}</span>
           </div>
-          <Button v-if="switching" :disabled="busy" title="切换本地预览" @click="switchMap">切换地图</Button>
         </div>
       </template>
       <span v-else class="prompt">选择地图查看预览</span>
@@ -109,6 +108,7 @@ function canAlign(m){
         </div>
       </div>
     </div>
+    <Button v-if="browsing&&switching" class="switch-map" :disabled="busy" title="切换本地预览" @click="switchMap">切换地图</Button>
     </div>
     <MapAlignment v-if="aligning" :id="aligning.id" :copy-name="aligning.name||aligning.id" @close="aligning=null" @saved="aligning=null;$emit('saved',$event)"/>
   </div>
@@ -146,8 +146,9 @@ small{margin:auto 48px 13px 14px;font:400 12px/18px var(--ui-font);color:var(--m
 .browsing .heading{padding-top:20px;gap:12px}
 .browsing .search{width:min(40%,320px);height:38px;background:var(--surface)}
 .browsing .search input[type=search]{font-size:15px}
-.browsing .collection{display:grid;flex:1;min-height:0;grid-template-columns:minmax(0,1.32fr) minmax(0,1fr);gap:24px;padding:22px var(--inset)}
-.detail{min-height:0;display:grid;grid-template-rows:minmax(0,1fr) auto;gap:14px}
+.browsing .collection{display:grid;flex:1;min-height:0;grid-template-columns:minmax(0,1.32fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;gap:14px 24px;padding:22px var(--inset)}
+.detail{min-height:0;display:grid;grid-row:1/3;grid-template-rows:subgrid}
+.switch-map{grid-area:2/2;place-self:center end;min-width:108px}
 .browsing .thumb,.prompt{height:100%;border-radius:10px;background:var(--surface)}
 .browsing .thumb :deep(> canvas){filter:grayscale(1)}
 .map-stage{position:relative;min-height:0;overflow:hidden;border-radius:10px;background:var(--surface)}
@@ -172,7 +173,7 @@ small{margin:auto 48px 13px 14px;font:400 12px/18px var(--ui-font);color:var(--m
 .caption .notice{color:var(--warning)}
 .caption h3{margin:0;font-size:18px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .summary span{color:var(--muted);font-size:14px;font-variant-numeric:tabular-nums}
-.browsing .catalog{padding:0 4px 0 0;scrollbar-gutter:stable}
+.browsing .catalog{grid-area:1/2;padding:0 4px 0 0;scrollbar-gutter:stable}
 .browsing .cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
 .browsing .card{border:none;background:none;box-shadow:none;border-radius:0}
 .browsing .openMap{border-radius:10px}
