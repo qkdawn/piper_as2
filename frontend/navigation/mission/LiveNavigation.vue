@@ -2,7 +2,7 @@
 import Button from '../../shared/ui/Button.vue'
 import Badge from '../../shared/ui/Badge.vue'
 import Switch from '../../shared/ui/Switch.vue'
-import {ArrowLeft,LocateFixed,Map as MapIcon,CornerUpLeft,House,Activity,Radio,ArrowLeftRight,ShieldCheck} from '@lucide/vue'
+import {ArrowLeft,LocateFixed,Map as MapIcon,CornerUpLeft,House,Activity,Radio,ArrowLeftRight,ShieldCheck,Square} from '@lucide/vue'
 import LoadingHint from '../../shared/components/LoadingHint.vue'
 import {computed,inject,ref,shallowRef,onMounted,onBeforeUnmount,watch} from 'vue'
 import {useRtc} from '../../communication/rtc'
@@ -261,7 +261,12 @@ onBeforeUnmount(()=>{bench.navigationSource=null;disposed=true;sequence++;clearT
   <dialog ref="mapDialog" class="map-dialog" aria-label="选择地图" @close="browsing=false" @click.self="mapDialog.close()">
     <NavigationMapPicker v-if="browsing" browsing :maps="maps" :pending="listing" :selected="mapId"
       :onboard="state.connected?state.mapId:''" :locked="locked" :busy="busy||loading" :has-draft="!!points.length"
-      @close="mapDialog.close()" @select="previewMap"/>
+      @close="mapDialog.close()" @select="previewMap">
+      <template #actions>
+        <Button v-if="state.connected&&(locked||busy||loading||pending||state.cancelling)" variant="destructive"
+                @click="mapDialog.close();send('stop')"><Square fill="currentColor"/>停止</Button>
+      </template>
+    </NavigationMapPicker>
   </dialog>
    <div class="map-bar">
   <Button size="icon-sm" variant="ghost" v-if="mapId&&!locked" title="地图列表" aria-label="地图列表" :disabled="busy||loading" @click="mapId=''"><ArrowLeft/></Button>

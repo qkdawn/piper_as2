@@ -52,6 +52,7 @@ function canAlign(m){
         <SvgIcon name="find"/>
         <Input type="search" aria-label="搜索地图" :placeholder="browsing?'搜索地图名称或日期':'搜索地图'" v-model="query" @keydown.esc="query=''"/>
       </label>
+      <slot name="actions"/>
       <Button v-if="browsing" size="icon-sm" variant="ghost" aria-label="关闭地图选择" @click="$emit('close')"><X/></Button>
       <Button v-else as="a" :href="collect"><MapPlus/>采集建图</Button>
     </div>

@@ -343,6 +343,12 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
       await execution.getByText('0 / 4',{exact:true}).waitFor()
       assert.equal(requests.at(-1).loops,2)
       assert.equal(requests.at(-1).waypoints.length,2)
+      await panel.getByRole('button',{name:/^巡检地图/}).click()
+      const chooser=page.getByRole('dialog',{name:'选择地图'})
+      await chooser.getByRole('button',{name:'停止',exact:true}).click()
+      await chooser.waitFor({state:'hidden'})
+      await panel.getByRole('button',{name:'开始巡检',exact:true}).waitFor()
+      assert.equal(requests.at(-1).op,'stop')
     }
     assert.deepEqual(errors,[])
     console.log('Production browser UI: submit, close/reopen, executor progress, pause/resume passed ('+(real?'real isolated Nav2 simulation':'mock device responses')+')')
