@@ -25,10 +25,15 @@ const raw=computed(()=>items.find(r=>!r.deleted&&r.id===item.source))
       <ResourcePreview v-else-if="map" :item="map" interactive class="mapReview"/>
       <div v-else class="noActivityTrack">
         <SvgIcon name="clock" :size="36"/><h2>未记录定位轨迹</h2>
-        <p v-if="item.message" role="status">{{ item.message }}</p>
         <Button variant="outline" size="sm" v-if="raw" @click="$emit('select',raw.id)">查看原始记录</Button>
       </div>
     </div>
     <aside><h2>运行详情</h2><ResourceFacts :item="item" :items="items" @select="$emit('select',$event)"/></aside>
   </div>
 </template>
+
+<style scoped>
+.activityReview #activityStage{background:var(--surface)}
+.noActivityTrack{color:var(--muted)}
+.noActivityTrack h2{color:var(--ink);font-weight:500}
+</style>

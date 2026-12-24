@@ -282,7 +282,7 @@ useEventListener(document,'keydown',e=>{
     <Button variant="ghost" size="sm" v-if="!trash&&focusedType" @click="changeTab(filter)">{{ {point:'只看巡检点',route:'只看路线',result:'只看执行结果'}[focusedType] }} ×</Button>
     <Button variant="ghost" size="sm" v-if="filteredBy&&shown.length" @click="reset">清除筛选</Button>
     <span id="resourceCount" role="status">{{ pending?(shown.length?'正在刷新…':''):'共 '+shown.length+' 项' }}{{ single?'　已选 1 项':'' }}</span>
-    <Button variant="ghost" size="sm" id="storage" @click="$emit('action','configure')">存储空间　{{ bytes(storage.used) }}　/　可用 {{ bytes(storage.free) }}</Button>
+    <Button variant="ghost" size="sm" id="storage" @click="$emit('action','configure')" title="存储设置">资源占用 {{ bytes(storage.used) }}<SvgIcon name="next" :size="13"/></Button>
     <Button variant="ghost" size="sm" id="trash" :hidden="trash" @click="$emit('show','#trash')"><SvgIcon name="trash"/>回收站 {{ items.filter(x=>x.deleted).length }}</Button>
   </div>
   <div v-if="popup" ref="menu" class="dcMenu" role="group" aria-label="资源操作" :style="popup" @keydown.down.stop.prevent="moveMenu" @keydown.up.stop.prevent="moveMenu">

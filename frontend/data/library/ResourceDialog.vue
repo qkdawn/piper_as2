@@ -187,7 +187,7 @@ async function submit(operation){
   </template>
   <template v-else-if="op==='configure'">
     <b>新资源存储目录</b><input class="ws-field" ref="input" aria-label="存储目录" v-model="value">
-    <dl><dt>资源总量</dt><dd>{{ bytes(storage.used) }}</dd><dt>当前磁盘可用</dt><dd>{{ bytes(storage.free) }}</dd>
+    <dl><dt>资源占用</dt><dd>{{ bytes(storage.used) }}</dd><dt>当前磁盘可用</dt><dd>{{ bytes(storage.free) }}</dd>
       <dt>索引缓存</dt><dd>{{ bytes(storage.cache) }}</dd></dl>
     <Button variant="outline" size="sm" class="ws-action" :disabled="busy" @click="submit('clear')">清理索引和导出缓存</Button>
   </template>

@@ -1,4 +1,5 @@
 <script setup>
+import {bytes as size} from './library.js'
 import {HardDrive} from '@lucide/vue'
 import Input from '../../shared/ui/Input.vue'
 import Button from '../../shared/ui/Button.vue'
@@ -54,10 +55,6 @@ watch(previewId,async(id,_,cleanup)=>{
   }catch{if(!stale)references.value='目录暂不可用'}
 })
 const busy=computed(()=>loading.value||!!working.value)
-function size(n) {
-  const unit=n>=2**30?3:n>=2**20?2:n>=1024?1:0
-  return Number((n/1024**unit).toFixed(unit===3?2:1))+' '+['B','KiB','MiB','GiB'][unit]
-}
 function sum(rows){return rows.reduce((a,r)=>a+r.bytes,0)}
 const labels={PARTIAL:'采集不完整',FAILED:'采集失败',STOPPED:'已停止',COMPLETED:'已完成',LOCAL:'本机录包',SKIP:'暂不支持','SKIP-SQLite':'含数据库临时文件','-':'未标记'}
 const rows=computed(()=>data.value.rows.map(([bytes,key,state])=>({
@@ -243,7 +240,7 @@ watch(source,()=>{dialog.value?.close();confirmDialog.value?.close();scan()},{im
     </div>
     <template v-if="local&&data">
       <div class="localCapacity" :title="data.location">
-        <span>本机可用 {{size(data.free)}} / {{size(data.total)}}</span>
+        <span>可用 {{size(data.free)}} · 总计 {{size(data.total)}}</span>
         <div class="meter"><i v-for="g in groups" :key="g.id" :style="{width:g.bytes/data.total*100+'%',background:g.color}" :title="g.label+' '+size(g.bytes)"/></div>
       </div>
       <Button variant="outline" size="sm" v-if="Object.keys(data.downloads||{}).length" class="outline" @click="downloads.showModal()">原始下载 · {{Object.keys(data.downloads).length}}</Button>
