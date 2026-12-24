@@ -4,7 +4,7 @@ import {useEventListener} from '@vueuse/core'
 
 const props=defineProps({
   points:{type:Array,required:true}, locked:Boolean, single:Boolean,
-  names:Array, requiredSingle:Boolean, canSave:Boolean
+  names:Array, requiredSingle:Boolean, canSave:Boolean, coordinates:Boolean
 })
 const emit=defineEmits(['change','edit','save','orient'])
 const selected=defineModel('selected',{default:-1})
@@ -126,7 +126,11 @@ watch(selected,i=>list.value?.children[i]?.scrollIntoView({block:'nearest'}),{fl
             <path d="M5 4h.1M11 4h.1M5 10h.1M11 10h.1M5 16h.1M11 16h.1"/>
           </svg>
           <span class="stopNumber">{{i+1}}</span>
-          <b>{{label(i)}}</b>
+          <span v-if="coordinates" class="location">
+            <b>{{label(i)}}</b>
+            <small v-if="Number.isFinite(point.x)&&Number.isFinite(point.y)">{{point.x.toFixed(2)}}, {{point.y.toFixed(2)}} m</small>
+          </span>
+          <b v-else>{{label(i)}}</b>
           <span v-if="point.yaw!=null" class="heading">定向</span>
         </button>
         <button type="button" class="more" :disabled="locked" :aria-label="'编辑第'+(i+1)+'站'"
@@ -154,6 +158,8 @@ watch(selected,i=>list.value?.children[i]?.scrollIntoView({block:'nearest'}),{fl
 #patrolList li{position:relative;display:flex;align-items:center;min-width:0;height:var(--row);border-radius:9px;padding:0 4px}
 #patrolList button{display:flex;align-items:center;margin:0;gap:9px;color:var(--ink);border:none;border-radius:7px;background:transparent;font:inherit;cursor:pointer;padding:0}
 #patrolList .station{flex:1;min-width:0;height:100%;padding-left:3px;justify-content:flex-start;user-select:none}
+.location{display:grid;min-width:0;text-align:left;gap:2px}
+.location small{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #patrolList.draggable .station{cursor:grab;touch-action:none}
 #patrolList .station b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:550;font-size:14px}
 #patrolList .heading{margin-left:auto;font-size:12px;color:var(--muted)}

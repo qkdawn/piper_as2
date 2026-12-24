@@ -253,7 +253,7 @@ const manage=()=>bench.open(bench.links.replay.replace('#library','#patrol/'+(pr
         <Button size="sm" variant="ghost" v-if="key&&valid&&!routeMatch" class="navText" id="nameRoute" :disabled="locked" @click="edit('route')">保存</Button>
       </div>
       <slot name="editor"/>
-      <PatrolStops v-model:selected="selectedStation" :points="props.points" :single="!patrol" :required-single="!onboard"
+      <PatrolStops v-model:selected="selectedStation" :points="props.points" :single="!patrol" :required-single="!onboard" :coordinates="onboard"
                    :names="names" :locked="locked" :can-save="!!key" @save="savePoint" @orient="emit('orient',$event)"
                    @edit="(i,key,value)=>emit('edit',i,key,value)" @change="form='';emit('change',$event)"/>
       <label v-if="key" class="pointChooser">

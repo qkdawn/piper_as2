@@ -1,6 +1,8 @@
 <script setup>
 import Button from '../../shared/ui/Button.vue'
-import {ArrowLeft,LocateFixed} from '@lucide/vue'
+import Badge from '../../shared/ui/Badge.vue'
+import Switch from '../../shared/ui/Switch.vue'
+import {ArrowLeft,LocateFixed,Map as MapIcon,MapPinned,CornerUpLeft,House,Activity,Radio,ChevronDown,Settings2} from '@lucide/vue'
 import LoadingHint from '../../shared/components/LoadingHint.vue'
 import {computed,inject,ref,shallowRef,onMounted,onBeforeUnmount,watch} from 'vue'
 import {useRtc} from '../../communication/rtc'
@@ -212,12 +214,14 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearTimeout(timer)})
     @select="mapId=$event" @retry="mapList()" @saved="maps=[$event,...maps];mapId=$event.id"/>
   <div v-else class="map-view">
    <div class="map-bar">
-  <Button size="sm" variant="outline" v-if="mapId&&!locked" :disabled="busy||loading" @click="mapId=''"><ArrowLeft/>地图列表</Button>
-  <label><select v-model="mapId" :disabled="locked||busy" aria-label="巡检地图"><option disabled value="">选择地图</option><option v-for="m in maps" :key="m.id" :value="m.id">{{m.name||m.id}}</option></select></label>
-  <span v-if="grid&&(!state.connected||!current)" class="preview-tag">本地预览</span>
-  <Button size="sm" v-if="state.connected&&current&&!retry" :disabled="busy||locked||loading||!grid||!mapId||mapId==='walk'" @click="send('load_map')">加载地图并定位</Button>
+  <Button size="icon-sm" variant="ghost" v-if="mapId&&!locked" title="地图列表" aria-label="地图列表" :disabled="busy||loading" @click="mapId=''"><ArrowLeft/></Button>
+  <label class="map-select"><MapIcon/><select v-model="mapId" :disabled="locked||busy" aria-label="巡检地图"><option disabled value="">选择地图</option><option v-for="m in maps" :key="m.id" :value="m.id">{{m.name||m.id}}</option></select><ChevronDown/></label>
+  <Badge v-if="grid&&(!state.connected||!current)" class="preview-tag">本地预览</Badge>
+  <div class="map-tools">
+  <Button size="sm" variant="outline" v-if="state.connected&&current&&!retry" :disabled="busy||locked||loading||!grid||!mapId||mapId==='walk'" @click="send('load_map')"><MapPinned/>加载地图并定位</Button>
   <Button size="sm" variant="outline" v-if="state.connected" :disabled="busy||locked||loading||!current||!fresh||!state.mapId||state.cancelling"
     title="保留当前地图和里程计，重新搜索全图并清除旧返航点" @click="send('relocalize')"><LocateFixed/>全局重定位</Button>
+  </div>
    </div>
    <PatrolMap ref="patrolMap" v-if="grid" :grid="grid" :state="current" :pose="pose" :path="path" :locked="locked||busy"
      :cloud-map="maps.find(m=>m.id===mapId&&(m.hasCloud||m.staticPoints))"
@@ -248,12 +252,12 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearTimeout(timer)})
     <Button variant="ghost" size="sm" v-if="fresh&&state.desiredMap?.id===mapId" :disabled="busy||pending||state.cancelling||state.phase==='uploading'" @click="send('unload_map')">卸载机载地图</Button>
    </template>
    <template #status>
-    <span v-if="state.connected||locked" class="phase" :class="{
+    <Badge v-if="state.connected||locked" class="mission-phase" :class="{
       connected:fresh,
       problem:fresh&&(state.cancelling||['error','recovering'].includes(state.runtime?.phase)),
       failed:fresh&&(task.cancelResult==='rejected'||stopFailed)
-    }">{{phaseLabel}}</span>
-    <Button variant="ghost" size="sm" v-if="locked||!mapId" @click="inspection.showModal()">机载诊断</Button>
+    }">{{phaseLabel}}</Badge>
+    <Button variant="ghost" size="icon-sm" v-if="locked||!mapId" title="机载诊断" aria-label="机载诊断" @click="inspection.showModal()"><Settings2/></Button>
    </template>
    <template #empty>尚未选择地图</template>
    <template #editor>
@@ -261,7 +265,7 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearTimeout(timer)})
     <span v-if="places.some(p=>p.action&&p.action!=='arrive')" class="note" role="status">真机不执行停留和快照动作</span>
    </template>
    <template #details>
-    <label v-if="!locked&&mapId" class="return">结束后返回起点<input v-model="returnHome" type="checkbox" role="switch" :disabled="busy"></label>
+    <label v-if="!locked&&mapId" class="return"><CornerUpLeft/>结束后返回起点<Switch v-model="returnHome" aria-label="结束后返回起点" :disabled="busy"/></label>
     <NavigationExecution v-if="taskPresent||current" :state="task"/>
     <MotionDiagnostics v-if="locked" :state="state"/>
     <dialog ref="inspection" class="inspectDialog" @click.self="inspection.close()">
@@ -295,9 +299,9 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearTimeout(timer)})
   <p v-if="driveError" role="alert">{{driveError}}</p>
   <p v-if="error" role="alert">{{error}}</p>
     <div v-if="stopStatus" class="stop-feedback">
-      <span>停止指令</span>
+      <span><Radio/>停止指令</span>
       <span class="receipt" :role="stopFailed?'alert':'status'" :class="{accepted:stopCode===0}">{{stopStatus}}</span>
-      <span>机身实测</span>
+      <span><Activity/>机身实测</span>
       <span v-if="bodySpeed" class="speed">{{bodySpeed.linear}} m/s · {{bodySpeed.yaw}} rad/s</span>
       <span v-else>暂无实时数据</span>
     </div>
@@ -305,11 +309,11 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearTimeout(timer)})
     <NavigationActions v-else-if="retry" label="重试恢复" :disabled="busy||pending" stop-label="停止" @submit="send('retry_navigation')" @stop="send('stop')"/>
     <NavigationActions v-else-if="!locked&&!current" :label="loading?phaseLabel:'加载地图并定位'"
       :disabled="busy||loading||!grid||!mapId||mapId==='walk'" stop-label="停止" @submit="send('load_map')" @stop="send('stop')"/>
-    <NavigationActions v-else :label="active?'暂停':taskPresent?'继续':patrol?'开始巡检':'开始导航'" :pausing="active"
-      :disabled="active?busy:taskPresent?!ready||state.cancelling:!ready||!points.length"
+    <NavigationActions v-else icons :label="active?'暂停':taskPresent?'继续':patrol?'开始巡检':'开始导航'" :pausing="active"
+      :disabled="active?busy:!ready||state.cancelling||(!taskPresent&&!points.length)"
       stop-label="停止"
       @submit="send(active?'pause':taskPresent?'resume':'start')" @stop="send('stop')">
-      <Button size="sm" variant="outline" :disabled="!ready||state.cancelling||state.home===null" @click="send('return')">返航</Button>
+      <Button size="sm" variant="outline" :disabled="!ready||state.cancelling||state.home===null" @click="send('return')"><House/>返航</Button>
     </NavigationActions>
    </template>
   </NavigationPanel>
@@ -322,11 +326,11 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearTimeout(timer)})
 .map-view{grid-template-rows:auto minmax(0,1fr) auto}
 .map-bar,.map-bar label,.return,.telemetry{display:flex;align-items:center;gap:9px}
 .map-bar{padding:10px 14px;border-bottom:1px solid var(--edge);flex-wrap:wrap}
-.map-bar label{min-width:0;flex:1 1 112px;font-weight:600}
-.map-bar select{width:0;min-width:0;flex:1;max-width:360px;text-overflow:ellipsis}
-.map-bar :is(button,select){
- border:1px solid var(--edge);border-radius:8px;padding:0 10px;height:32px;font:inherit;background:var(--panel);color:var(--ink);font-size:13px
-}
+.map-bar .map-select{min-width:115px;flex:1;max-width:320px;position:relative}
+.live-navigation .map-bar .map-select select{appearance:none;width:100%;text-overflow:ellipsis;padding:0 30px 0 34px;height:34px;border:1px solid var(--edge);border-radius:7px;font:inherit;font-weight:550;cursor:pointer}
+.map-select svg{position:absolute;left:10px;pointer-events:none;width:16px;color:var(--muted)}
+.map-select svg:last-child{left:auto;right:9px}
+.map-tools{display:flex;gap:8px;margin-left:auto}
 .inspectDialog{padding:0;border:0;border-radius:12px;background:var(--panel,#fff);color:inherit;width:min(460px,90vw)}
 .inspectDialog>div{padding:22px}
 .components{clear:both;font-size:13px;overflow-wrap:anywhere}
@@ -334,16 +338,18 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearTimeout(timer)})
 .components dd{margin:0;color:var(--muted)}
 .components dd+dd{grid-column:1/-1;color:var(--danger)}
 .closeInspection{float:right;border:0;background:none;font-size:18px;color:var(--muted)}
-.return{justify-content:space-between;cursor:pointer}
+.return{cursor:pointer}
+.return>svg,.stop-feedback svg{width:15px;height:15px;color:var(--muted)}
+.return>svg{flex:none}
+.return :deep([role=switch]){margin-left:auto}
 @container (max-width:500px){
  .map-bar{gap:6px;padding:8px}
- .map-bar :is(button,select){padding-inline:7px}
+ .map-tools{margin-left:0}
  .preview-tag{font-size:12px}
 }
-.map-bar button:enabled:not([data-variant]){color:white;background:#2563da;border-color:transparent}
 .map-bar .preview-tag{padding:3px 8px;border-radius:6px;background:var(--field)}
 .live-navigation button:disabled{opacity:.55;cursor:default}
-.live-navigation button:enabled:hover{border-color:var(--brand);background:#edf4ff}
+.live-navigation .map-bar button:enabled:hover{border-color:var(--accent);background:var(--tint)}
 .empty{display:grid;place-items:center;background:#f1f5fa}
 .telemetry :deep(.robotLocation){min-width:0;overflow-wrap:anywhere}
 .telemetry :deep(summary){cursor:pointer;color:var(--muted)}
@@ -352,17 +358,29 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearTimeout(timer)})
 .telemetry :deep(.robotLocation .tracking){color:#087956}
 .telemetry :deep(.robotLocation em){font-style:normal;overflow-wrap:anywhere}
 .telemetry{gap:6px 18px;padding:9px 14px;color:var(--muted);font-size:12px;flex-wrap:wrap;border-top:1px solid var(--edge)}
-.phase:before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:#96a5b8;margin-right:6px}
+.live-navigation .mission-phase[data-slot]{background:color-mix(in srgb,currentColor 9%,transparent);border:0;color:var(--phase-color,var(--muted));border-radius:20px}
+.mission-phase.connected{--phase-color:var(--positive)}
+.mission-phase.problem{--phase-color:var(--warning,#925300)}
+.mission-phase.failed{--phase-color:var(--danger)}
+.mission-phase:before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
 .path{color:#2869b9}
-.phase.connected:before{background:#15956d}
-.phase.problem:before{background:var(--warning,#b66808)}
-.phase.failed:before{background:var(--danger)}
-.stop-feedback{display:grid;grid-template-columns:auto 1fr;gap:4px 8px;font-size:12px;color:var(--muted);line-height:18px}
+.stop-feedback{display:grid;grid-template-columns:auto 1fr;gap:7px 8px;font-size:12px;color:var(--muted);line-height:18px;padding:10px 12px;border-radius:9px;background:var(--surface);border:1px solid var(--edge)}
+.stop-feedback>:nth-child(odd){display:flex;align-items:center;gap:7px}
 .stop-feedback>:nth-child(even){text-align:right;margin:0}
 .stop-feedback .receipt{font-weight:600;color:var(--warning,#925300)}
 .stop-feedback .accepted{color:var(--positive)}
 .stop-feedback [role=alert]{color:var(--danger)}
 .stop-feedback .speed{color:var(--ink);font-variant-numeric:tabular-nums}
+.live-navigation :deep(.navPanelTitle){border-bottom:1px solid var(--edge);padding:11px 0}
+.live-navigation :deep(.navigationPanel .taskModes){background:var(--surface);padding:4px;border:1px solid var(--edge)}
+.live-navigation :deep(.navigationPanel .taskModes button[aria-pressed=true]){background:var(--tint);color:var(--accent)}
+.live-navigation :deep(.navigationPanel .pointChooser){background:transparent;color:var(--ink);border:1px dashed var(--control-edge,var(--edge))}
+.live-navigation :deep(.navigationPanel .pointChooser:hover){background:var(--field)}
+.live-navigation :deep(.navigationPanel #patrolList){--row:clamp(44px,6dvh,54px)}
+.live-navigation :deep(.navigationPanel .navCommands button){height:40px;font-weight:550}
+.live-navigation :deep(.navigationPanel .navCommands #go){flex:1.45}
+.live-navigation :deep(.navigationPanel .navCommands #cancel){color:var(--danger);border-color:color-mix(in srgb,var(--danger) 35%,transparent);background:color-mix(in srgb,var(--danger) 9%,transparent)}
+.live-navigation :deep(.navigationPanel .navCommands #cancel:hover){background:color-mix(in srgb,var(--danger) 18%,transparent)}
 @media(max-width:820px){
  .live-navigation{height:auto;grid-template-rows:55dvh auto}
 }
