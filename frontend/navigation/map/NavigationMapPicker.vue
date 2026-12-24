@@ -1,7 +1,7 @@
 <script setup>
 import Button from '../../shared/ui/Button.vue'
 import Input from '../../shared/ui/Input.vue'
-import {Map as MapIcon,MapPlus,X,Check} from '@lucide/vue'
+import {Map as MapIcon,MapPlus,X,Check,RotateCcw} from '@lucide/vue'
 import LoadingHint from '../../shared/components/LoadingHint.vue'
 import {computed,ref,watch} from 'vue'
 import {SvgIcon} from '../../app/workspace.js'
@@ -17,6 +17,13 @@ const shown=computed(()=>{
   return term?props.maps.filter(m=>[m.name,m.id,m.created?.slice(0,10)].some(v=>v?.toLowerCase().includes(term))):props.maps
 })
 const picked=computed(()=>shown.value.find(m=>m.id===candidate.value))
+const preview=ref(null),dimension=ref(2),previewError=ref('')
+watch(picked,()=>{dimension.value=2;previewError.value=''})
+function setDimension(value){
+  if(value===dimension.value)return
+  previewError.value=''
+  dimension.value=value
+}
 const switching=computed(()=>picked.value&&picked.value.id!==props.selected)
 const showLocked=ref(false)
 watch([picked,()=>props.locked],()=>{showLocked.value=false})
@@ -51,8 +58,20 @@ function canAlign(m){
     <div class="collection">
     <div v-if="browsing" class="detail" role="region" aria-label="地图预览">
       <template v-if="picked">
-        <ResourcePreview :key="picked.id" class="thumb large" base="/sensors/" :dimension="2" thumbnail
-          :item="{...picked,type:'map'}"/>
+        <div class="map-stage">
+          <ResourcePreview ref="preview" :key="picked.id" class="thumb large" base="/sensors/"
+            :dimension="dimension" thumbnail interactive :item="{...picked,type:'map'}" @error="previewError=$event"/>
+          <div class="preview-tools">
+            <Button variant="ghost" size="icon-sm" aria-label="重置地图视角" title="重置视角" @click="preview.reset()"><RotateCcw/></Button>
+            <div v-if="picked.hasCloud" role="group" aria-label="地图维度">
+              <Button v-for="d in [2,3]" :key="d" variant="ghost" size="sm" :aria-pressed="dimension===d"
+                :title="d===2?'栅格地图':'点云地图'" @click="setDimension(d)">{{d}}D</Button>
+            </div>
+          </div>
+          <div v-if="previewError" class="preview-error" role="alert">{{previewError}}
+            <Button variant="outline" size="sm" @click="preview.retry()">重试</Button>
+          </div>
+        </div>
         <div class="caption">
           <div class="summary">
             <h3 :title="picked.name||picked.id">{{picked.name||picked.id}}</h3>
@@ -130,8 +149,23 @@ small{margin:auto 48px 13px 14px;font:400 12px/18px var(--ui-font);color:var(--m
 .browsing .collection{display:grid;flex:1;min-height:0;grid-template-columns:minmax(0,1.32fr) minmax(0,1fr);gap:24px;padding:22px var(--inset)}
 .detail{min-height:0;display:grid;grid-template-rows:minmax(0,1fr) auto;gap:14px}
 .browsing .thumb,.prompt{height:100%;border-radius:10px;background:var(--surface)}
-.browsing .thumb :deep(canvas){filter:grayscale(1)}
-.detail .large{padding:5%}
+.browsing .thumb :deep(> canvas){filter:grayscale(1)}
+.map-stage{position:relative;min-height:0;overflow:hidden;border-radius:10px;background:var(--surface)}
+.detail .large{position:absolute;inset:0;pointer-events:auto;overscroll-behavior:contain}
+.large :deep(> canvas){cursor:grab;touch-action:none}
+.large :deep(> canvas:active){cursor:grabbing}
+.large :deep(.cloudCut),.large :deep(.cloudBar),.large :deep(> output){display:none}
+.large :deep(.previewPending){position:absolute;inset:50% auto auto 50%;transform:translate(-50%,-50%)}
+.preview-tools,.preview-tools [role=group]{display:flex;gap:6px;align-items:center}
+.preview-tools{position:absolute;top:12px;right:12px}
+.preview-tools [role=group],.preview-tools>button{background:var(--panel);border:1px solid var(--edge);border-radius:9px;padding:3px;height:36px;gap:2px}
+.preview-tools>button{width:36px}
+.preview-tools button{color:var(--muted)}
+.preview-tools [role=group] button{height:28px;padding:0 12px;font-size:14px}
+.preview-tools button:hover{background:var(--field);color:var(--ink)}
+.preview-tools button[aria-pressed=true]{background:var(--tint);color:var(--accent)}
+.preview-error{position:absolute;inset:auto 12px 12px;display:flex;align-items:center;justify-content:center;gap:12px;background:var(--panel);padding:8px;border-radius:8px}
+
 .prompt{display:grid;place-items:center;color:var(--muted)}
 .caption{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .summary{min-width:0;flex:1}
