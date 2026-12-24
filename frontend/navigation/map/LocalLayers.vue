@@ -10,6 +10,7 @@ const layers=[
  ['plan','全局路径','#70a6ff'],['prediction','局部轨迹','#43ec9d'],
  ['hits','局部障碍','#ff4755'],['inflation','地形与膨胀区','#ffab43'],['unknown','未知','#a7a2cd']
 ]
+const areas=layers.filter(([key])=>['hits','inflation','unknown'].includes(key))
 const open=ref(false)
 const show=reactive(Object.fromEntries(layers.map(([key])=>[key,true])))
 const raster=shallowRef(null),elapsed=ref(0)
@@ -106,40 +107,51 @@ const status=computed(()=>{
 })
 const showStatus=computed(()=>props.state?.connected&&props.state.pose&&
  (view.value||['running','returning'].includes(props.state.phase)))
-const hiddenCount=computed(()=>layers.filter(([key])=>!show[key]).length)
 </script>
 
 <template>
- <div class="layers" role="group" aria-label="导航图层">
+ <div class="layers" role="group" aria-label="导航图层" @keydown.esc.stop="open=false">
   <PopoverRoot v-model:open="open">
    <PopoverTrigger as-child>
     <Button variant="ghost" size="sm" class="legend-toggle" type="button" aria-label="图层">
-     <Layers/>图层<span v-if="hiddenCount" class="count" :title="hiddenCount+' 个图层已隐藏'">{{layers.length-hiddenCount}}/{{layers.length}}</span>
+     <Layers/>图层
      <ChevronUp class="chevron"/>
     </Button>
    </PopoverTrigger>
    <PopoverContent side="top" align="start" :side-offset="7" :collision-padding="10"
      aria-label="图层显示设置">
     <div class="legend-items">
-    <Button variant="ghost" size="sm" v-for="([key,label,color],i) in layers" :key="key" type="button"
+    <Button variant="ghost" size="sm" v-for="[key,label,color] in layers" :key="key" type="button"
       :aria-pressed="show[key]" @click="show[key]=!show[key]">
-     <span class="sample"><i :class="{line:i<2}" :style="{background:color}"/></span>
+     <span class="sample"><i :style="{background:color}"/></span>
      {{key==='prediction'&&planner?planner+' 轨迹':label}}
      <Check v-if="show[key]"/>
     </Button>
-    <div class="detail" v-if="!showStatus||gridStats">{{gridStats||status}}</div>
+    <div class="detail">{{gridStats||status}}</div>
     </div>
    </PopoverContent>
   </PopoverRoot>
-  <small v-if="showStatus" :title="gridStats">{{status}}<template v-if="!prediction&&state.phase==='running'"> · 等待轨迹</template></small>
+  <div class="areas" role="group" aria-label="地图区域">
+   <Button v-for="[key,label,color] in areas" :key="key" variant="ghost" size="xs"
+     type="button" :title="label" :aria-pressed="show[key]" @click="show[key]=!show[key]">
+    <i :style="{'--swatch':color}"/>{{key==='hits'?'障碍':label}}
+   </Button>
+  </div>
+  <small v-if="showStatus&&!open" :title="gridStats">{{status}}<template v-if="!prediction&&state.phase==='running'"> · 等待轨迹</template></small>
  </div>
 </template>
 
 <style scoped>
-.layers,.legend-items{background:var(--view-tool);color:var(--view-ink);border:1px solid var(--view-edge);box-shadow:0 3px 12px #0002}
-.layers{position:absolute;bottom:36px;left:12px;display:flex;align-items:center;border-radius:9px;max-width:calc(100% - 24px)}
+.layers,.legend-items,small{background:var(--view-tool);color:var(--view-ink);box-shadow:0 3px 12px #0003;backdrop-filter:blur(12px)}
+.layers{position:absolute;bottom:42px;left:12px;display:flex;align-items:center;border-radius:11px;padding:4px;gap:5px}
+.areas{display:flex;align-items:center}
+.areas button{font:500 13px system-ui;color:inherit;gap:6px;padding:0 9px;height:32px}
+.areas button[aria-pressed=false]{color:var(--view-muted)}
+.areas button[aria-pressed=true] i{background:var(--swatch)}
+.areas button[aria-pressed=false] i{box-shadow:inset 0 0 0 1.5px var(--swatch)}
+@container (max-width:460px){.areas{display:none}}
 .layers .legend-toggle,.legend-items button{display:flex;align-items:center;gap:8px;font:500 13px system-ui;color:inherit;padding:0 10px;height:32px;border-radius:7px;background:transparent}
-.layers button:enabled:hover,.legend-toggle[data-state=open]{background:var(--view-hover)}
+.layers .legend-toggle,.layers button:enabled:hover{background:var(--view-hover)}
 .legend-toggle .chevron{width:14px;color:var(--view-muted)}
 .legend-toggle[data-state=open] .chevron{transform:rotate(180deg)}
 .legend-items{width:196px;padding:5px;border-radius:11px;max-height:var(--reka-popover-content-available-height);overflow:auto}
@@ -148,9 +160,8 @@ const hiddenCount=computed(()=>layers.filter(([key])=>!show[key]).length)
 .legend-items button[aria-pressed=false] .sample{opacity:.4}
 .legend-items button svg{margin-left:auto;color:var(--view-ink);width:15px}
 .sample{width:18px;display:grid;place-items:center}
-i{width:9px;height:9px;border-radius:3px}
-i.line{width:16px;height:3px}
-small,.detail,.count{font-size:12px;color:var(--view-muted);font-variant-numeric:tabular-nums}
-small{padding:0 10px;border-left:1px solid var(--view-edge)}
-.detail{border-top:1px solid var(--view-edge);margin:4px 5px 0;padding:9px 5px 5px}
+i{width:9px;height:9px;border-radius:50%}
+small,.detail{font-size:12px;color:var(--view-muted);font-variant-numeric:tabular-nums}
+small{position:absolute;bottom:calc(100% + 6px);left:0;white-space:nowrap;padding:5px 10px;border-radius:7px}
+.detail{margin:4px 5px 0;padding:5px}
 </style>
