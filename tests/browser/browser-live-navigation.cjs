@@ -68,7 +68,9 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
       state.mapId=''
       await page.goto(base+'/real#patrol')
       await page.getByRole('button',{name:'选择地图',exact:true}).waitFor()
-      assert.equal(await page.locator('.live-navigation .picker, .live-navigation .navigationPanel').count(),0)
+      assert.equal(await page.locator('.live-navigation .picker').count(),0)
+      await page.locator('.live-navigation .navTabs').waitFor()
+      assert.ok(await page.locator('#patrolMode').isDisabled())
       await page.getByRole('button',{name:'选择地图',exact:true}).click()
       await page.getByRole('button',{name:'浏览器验证地图'}).click()
       await page.getByRole('button',{name:'使用地图'}).click()

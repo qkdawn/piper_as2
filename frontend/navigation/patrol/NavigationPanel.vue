@@ -27,7 +27,8 @@ const seed=shallowRef(null),routeId=ref(''),returnTab=ref('任务')
 const {store,points,byId,routes,busy,notice,write,trash,refresh}=usePatrolCatalog(
   key,toRef(props,'binding'),(before,after)=>emit('catalogChange',before,after))
 const locked=computed(()=>busy.value||props.locked||props.executing||props.manual||props.review)
-const available=computed(()=>!props.unavailable&&!props.executing&&!props.manual&&!props.review)
+const setupVisible=computed(()=>!props.executing&&!props.manual&&!props.review)
+const available=computed(()=>setupVisible.value&&!props.unavailable)
 const canBrowse=computed(()=>!!key.value&&available.value)
 const library=computed(()=>editor.value??pointView.value)
 const routeMatch=computed(()=>{
@@ -142,9 +143,9 @@ watch([requested,store,locked],([req,data,block])=>{
 
 <template>
   <aside class="navigationPanel" :class="{activeTask:manual||executing,browsing:tab!=='任务'}" aria-label="导航任务">
-    <div v-if="canBrowse" class="navTabs" role="group" aria-label="导航工作区">
+    <div v-if="setupVisible&&(onboard||canBrowse)" class="navTabs" role="group" aria-label="导航工作区">
       <button v-for="item in ['任务','点位','路线']" :key="item" :aria-pressed="tab===item"
-        :disabled="busy||!!(pointView?.editing||seed)&&tab!==item" @click="openTab(item)">{{item}}</button>
+        :disabled="!canBrowse||busy||!!(pointView?.editing||seed)&&tab!==item" @click="openTab(item)">{{item}}</button>
     </div>
     <PointLibrary v-if="tab==='点位'" ref="pointView" :points="points" :routes="routes" :disabled="locked||!store"
       :contains="contains" @clear="notice=''" @pick="emit('pick')" @use="usePoint" @compose="compose"
@@ -175,9 +176,9 @@ watch([requested,store,locked],([req,data,block])=>{
     <slot name="caption"/>
     <div v-if="$slots.manual" v-show="manual" class="navManual"><slot name="manual"/></div>
     <div v-if="$slots.review" v-show="review"><slot name="review"/></div>
-    <div v-if="unavailable&&!manual&&!executing&&!review" class="navEmpty"><slot name="empty"/></div>
-    <TaskSetup v-if="tab==='任务'" v-show="available" v-model:selected="selectedStation" v-model:loops="loops"
-      :points="props.points" :patrol="patrol" :onboard="onboard" :locked="locked" :can-browse="canBrowse"
+    <div v-if="unavailable&&setupVisible&&$slots.empty" class="navEmpty"><slot name="empty"/></div>
+    <TaskSetup v-if="tab==='任务'" v-show="onboard?setupVisible:available" v-model:selected="selectedStation" v-model:loops="loops"
+      :points="props.points" :patrol="patrol" :onboard="onboard" :locked="locked||unavailable" :can-browse="canBrowse"
       :names="names" :route-name="routeMatch?.name" @mode="setMode" @browse="openTab"
       @edit-route="startDraft(props.points,routeMatch,false,loops)" @change="emit('change',$event)"
       @edit="(i,k,v)=>emit('edit',i,k,v)" @orient="emit('orient')">

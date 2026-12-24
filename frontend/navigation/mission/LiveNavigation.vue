@@ -189,7 +189,6 @@ async function previewMap(id){
  mapDialog.value?.close()
  mapId.value=id
 }
-const choosing=computed(()=>!mapId.value&&!locked.value&&!loading.value&&!busy.value)
 function openPicker(){
  browsing.value=true
  mapDialog.value.showModal()
@@ -275,7 +274,7 @@ onBeforeUnmount(()=>{bench.navigationSource=null;disposed=true;sequence++;clearT
 </script>
 
 <template>
- <section class="live-navigation navigationBoard" :class="{picking:choosing}" aria-label="真机导航巡检">
+ <section class="live-navigation navigationBoard" aria-label="真机导航巡检">
   <SwitchPrompt v-if="!switchLocked" ref="switchPrompt"/>
   <div class="map-view" :class="{blank:!mapId}">
   <dialog ref="mapDialog" class="map-dialog" aria-label="选择地图" @close="browsing=false" @click.self="mapDialog.close()">
@@ -312,7 +311,6 @@ onBeforeUnmount(()=>{bench.navigationSource=null;disposed=true;sequence++;clearT
     <Button v-else-if="!mapId&&!listing" as="a" :href="bench.links.collect"><MapPlus/>采集建图</Button>
    </div>
   </div>
-  <template v-if="!choosing">
   <ResizeGrip/>
   <NavigationPanel ref="panel" :contains="containsPoint" @pick="patrolMap?.startPick()" onboard v-model:selected="selected" :unavailable="!mapId" :binding="binding" :points="places" :patrol="patrol"
                    v-model:loops="loops" :locked="busy||locked" :executing="locked"
@@ -329,7 +327,6 @@ onBeforeUnmount(()=>{bench.navigationSource=null;disposed=true;sequence++;clearT
       failed:fresh&&(task.cancelResult==='rejected'||stopFailed)
     }">{{phaseLabel}}</Badge>
    </template>
-   <template #empty>尚未选择地图</template>
    <template #editor>
     <p v-if="mapId==='walk'" class="note">请选择导航地图</p>
     <span v-if="places.some(p=>p.action&&p.action!=='arrive')" class="note" role="status">真机不执行停留和快照动作</span>
@@ -374,7 +371,6 @@ onBeforeUnmount(()=>{bench.navigationSource=null;disposed=true;sequence++;clearT
     </NavigationActions>
    </template>
   </NavigationPanel>
-  </template>
  </section>
 </template>
 <style scoped>
@@ -433,6 +429,5 @@ onBeforeUnmount(()=>{bench.navigationSource=null;disposed=true;sequence++;clearT
 }
 .note,[role=alert]{font-size:12px;color:#607087;margin:4px 0}
 [role=alert]{color:#ae2831}
-.live-navigation.picking{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr);height:calc(100dvh - var(--bench-top))}
 .preview-tag{font-size:12px;color:var(--muted)}
 </style>

@@ -1,7 +1,6 @@
 <script setup>
 import {computed,nextTick,onMounted,reactive,ref,shallowRef,watchEffect} from 'vue'
 import {chart,onboardGrid} from '../../shared/renderers/map.js'
-import {darkView} from '../../shared/renderers/viewTheme.js'
 import {routeProgress,waypoint} from '../patrol/patrol.js'
 import {useRoutePreview} from './routePreview.js'
 import RouteOverlay from './RouteOverlay.vue'
@@ -33,7 +32,7 @@ defineExpose({dismiss:()=>overlay.value?.dismiss(),contains:xy=>map.value.contai
   nextTick(()=>overlay.value?.orient())
 }})
 const placement=ref(null)
-const options=reactive({maxZoom:8,get background(){return darkView.value?'#16181b':undefined},markers:(points,preview)=>{markers.value=points;placement.value=preview}})
+const options=reactive({maxZoom:8,markers:(points,preview)=>{markers.value=points;placement.value=preview}})
 const {paths,status,replan}=useRoutePreview(props,computed(()=>props.library&&!props.routePreview?[]:stops.value))
 const planner=computed(()=>{
  const view=props.state?.connected?props.state.localView:null
