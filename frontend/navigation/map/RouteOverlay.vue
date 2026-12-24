@@ -12,14 +12,24 @@ const points=computed(()=>props.markers.map((xy,i)=>{
   return {x,y,yaw:preview?.angle??props.route[i][2]}
 }))
 const current=computed(()=>points.value[props.selected])
-// Fixed visual ticks only. The handle and saved yaw follow the pointer independently.
+// Deform only the visual ticks. Editing still follows the exact pointer angle.
 const ticks=Array.from({length:16},(_,i)=>i*360/16)
-function brightness(angle){
-  const yaw=current.value?.yaw
-  if(yaw==null)return 0
-  const distance=Math.abs((angle-yaw+540)%360-180)
-  return Math.max(0,1-distance/(720/ticks.length))**2
-}
+const dots=computed(()=>{
+  const yaw=current.value?.yaw??45
+  return ticks.map(angle=>{
+    const delta=(yaw-angle+540)%360-180
+    const distance=Math.abs(delta)
+    const pull=Math.max(0,1-distance/70)**2
+    const radians=(angle+delta*pull*.46)*Math.PI/180
+    const radius=31+pull*5
+    return {
+      x:40+radius*Math.cos(radians),y:40-radius*Math.sin(radians),
+      light:current.value?.yaw==null?0:pull,
+      // Let the handle replace the nearest dot instead of overlapping it.
+      opacity:Math.min(1,Math.max(0,(distance-11)/10))
+    }
+  })
+})
 const segments=computed(()=>points.value.flatMap((b,i)=>{
   const a=points.value[i-1]
   if(!a||!b)return []
@@ -106,13 +116,12 @@ function finish(e){
     <div v-if="editable&&current&&!collapsed" class="heading-ring"
          :style="{left:current.x+'px',top:current.y+'px','--yaw':-(current.yaw??45)+'deg'}">
       <svg viewBox="0 0 80 80" aria-hidden="true">
-        <circle v-for="angle in ticks" :key="angle" class="tick" cx="71" cy="40" r="1.8"
-                :transform="'rotate('+(-angle)+' 40 40)'" :style="{'--light':brightness(angle)}"/>
+        <circle v-for="(dot,i) in dots" :key="i" class="tick" r="1.8"
+                :style="{cx:dot.x+'px',cy:dot.y+'px','--light':dot.light,'--visibility':dot.opacity}"/>
       </svg>
       <button type="button" class="handle" :class="{free:current.yaw==null}" aria-label="调整朝向"
               :title="gesture?undefined:'拖动调整朝向'" @pointerdown="begin($event,selected,true,true)"
               @keydown="adjust" @click="e=>{if(!e.detail)orient()}">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12 4 4l4 8-4 8Z"/></svg>
       </button>
       <output v-if="gesture?.angle!=null">{{gesture.angle}}°</output>
     </div>
@@ -134,18 +143,19 @@ function finish(e){
 .turning .pin{pointer-events:none}
 .heading-ring{position:absolute;transform:translate(-50%,-50%);width:80px;height:80px;pointer-events:none}
 .heading-ring>svg{display:block;width:100%;height:100%}
-.tick{r:calc(1.8px + 2.7px * var(--light));opacity:calc(.48 + .52 * var(--light));
-  fill:color-mix(in srgb,#71baff calc(100% * var(--light)),#c0ccdc);
-  filter:drop-shadow(0 0 calc(4px * var(--light)) #398aff)}
-@media (prefers-reduced-motion:no-preference){
-  .tick{transition:r 85ms ease-out,opacity 85ms ease-out,fill 85ms ease-out}
-}
-.overlay .handle{position:absolute;left:26px;top:26px;width:28px;height:28px;min-height:0;display:grid;place-items:center;
+.tick{r:calc(1.8px + 2px * var(--light));opacity:calc((.46 + .8 * var(--light)) * var(--visibility));
+  fill:color-mix(in srgb,#66bbff calc(150% * var(--light)),#c0ccdc)}
+.overlay .handle{position:absolute;left:28px;top:28px;width:24px;height:24px;min-height:0;display:grid;place-items:center;
   padding:0;border:none;border-radius:50%;background:transparent;box-shadow:none;pointer-events:auto;touch-action:none;
-  transform:rotate(var(--yaw)) translateX(46px);cursor:grab}
-.handle svg{width:20px;height:20px;fill:#337bf7;stroke:white;stroke-width:1.8;stroke-linejoin:round;filter:drop-shadow(0 1px 2px #08182e99)}
-.handle.free svg{fill:var(--view-tool);stroke:#a9ceff}
-.handle:hover svg,.handle:active svg{fill:#408afa;stroke:white}
+  transform:rotate(var(--yaw)) translateX(36px);cursor:grab}
+.handle::after{content:'';width:11px;height:11px;box-sizing:border-box;border-radius:50%;background:#72bcff;
+  border:1.5px solid #e3f4ff;box-shadow:0 0 0 4px #4292ff35,0 0 12px #379affbd}
+.handle.free::after{background:var(--view-tool);border:2px solid #a3caff;box-shadow:0 0 0 3px #619eff26}
+.handle:hover::after,.handle:active::after{transform:scale(1.18);box-shadow:0 0 0 4px #4292ff45,0 0 14px #379affcc}
+@media (prefers-reduced-motion:no-preference){
+  .tick{transition:cx 120ms ease-out,cy 120ms ease-out,r 130ms ease-out,opacity 160ms ease-out,fill 150ms ease-out}
+  .handle::after{transition:transform 120ms ease-out,box-shadow 150ms ease-out}
+}
 .handle:active{cursor:grabbing}
 .heading-ring output{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%) rotate(var(--yaw)) translateX(-59px) rotate(calc(-1 * var(--yaw)));
   padding:3px 7px;border-radius:6px;background:var(--view-tool);color:var(--view-ink);font:600 14px system-ui;white-space:nowrap}
