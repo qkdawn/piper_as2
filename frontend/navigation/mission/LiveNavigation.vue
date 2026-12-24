@@ -2,7 +2,7 @@
 import Button from '../../shared/ui/Button.vue'
 import Badge from '../../shared/ui/Badge.vue'
 import Switch from '../../shared/ui/Switch.vue'
-import {ArrowLeft,LocateFixed,Map as MapIcon,CornerUpLeft,House,Activity,Radio,ArrowLeftRight,ShieldCheck,Square} from '@lucide/vue'
+import {MapPlus,LocateFixed,Map as MapIcon,CornerUpLeft,House,Activity,Radio,ArrowLeftRight,ShieldCheck,Square} from '@lucide/vue'
 import LoadingHint from '../../shared/components/LoadingHint.vue'
 import SwitchPrompt from '../../shared/components/SwitchPrompt.vue'
 import {computed,inject,ref,shallowRef,onMounted,onBeforeUnmount,watch} from 'vue'
@@ -180,9 +180,9 @@ async function previewMap(id){
  const from=mapId.value
  if(single.value.length||multi.value.length||library.value?.editing){
   const accepted=await switchPrompt.value?.ask({
-   title:id?'切换到「'+(maps.value.find(m=>m.id===id)?.name||id)+'」？':'返回地图列表？',
+   title:'切换到「'+(maps.value.find(m=>m.id===id)?.name||id)+'」？',
    effects:'当前地图的单点目标、巡检草稿和未保存的点位编辑将被清空。',
-   action:id?'放弃并切换':'放弃并返回'
+   action:'放弃并切换'
   })
   if(!accepted||switchLocked.value||from!==mapId.value)return
  }
@@ -190,6 +190,11 @@ async function previewMap(id){
  mapId.value=id
 }
 const choosing=computed(()=>!mapId.value&&!locked.value&&!loading.value&&!busy.value)
+function openPicker(){
+ browsing.value=true
+ mapDialog.value.showModal()
+}
+const lastMapKey='as2.navigation.lastPreview'
 async function mapList(initialState){
  listing.value=true
  error.value=''
@@ -203,7 +208,11 @@ async function mapList(initialState){
    error.value='所选地图不可用，请重新选择。'
    return
   }
-  mapId.value=id||(state.value.connected&&maps.value.find(m=>m.id===onboardMap.value)?.id)||''
+  let preferred=onboardMap.value
+  if(!state.value.connected){
+   try{preferred=localStorage.getItem(lastMapKey)}catch{preferred=null}
+  }
+  mapId.value=id||maps.value.find(m=>m.id===preferred)?.id||''
  }catch(e){error.value=e.message}finally{listing.value=false}
 }
 watch(mapId,async (id,_,onCleanup)=>{
@@ -215,6 +224,7 @@ watch(mapId,async (id,_,onCleanup)=>{
   const item=await sensorRequest('/sensors/maps/grid?id='+encodeURIComponent(id))
   if(stale)return
   grid.value=item
+  try{localStorage.setItem(lastMapKey,id)}catch{/* Storage may be disabled. */}
  }catch(e){if(!stale)error.value=e.message}
 })
 watch([()=>state.value.epoch,onboardMap,()=>task.value.mapId,taskPresent],()=>{
@@ -263,29 +273,23 @@ onBeforeUnmount(()=>{bench.navigationSource=null;disposed=true;sequence++;clearT
 </script>
 
 <template>
- <section class="live-navigation navigationBoard" :class="{picking:choosing&&!state.connected}" aria-label="真机导航巡检">
+ <section class="live-navigation navigationBoard" :class="{picking:choosing}" aria-label="真机导航巡检">
   <SwitchPrompt v-if="!switchLocked" ref="switchPrompt"/>
-  <LoadingHint v-if="listing&&choosing&&(requested.get('mapId')||rtc.connected)">
-   <span class="empty" role="status">正在加载地图…</span>
-  </LoadingHint>
-  <NavigationMapPicker v-else-if="choosing" :maps="maps" :pending="listing" :error="error" :collect="bench.links.collect"
-    @select="mapId=$event" @retry="mapList()" @saved="maps=[$event,...maps];mapId=$event.id"/>
-  <div v-else class="map-view">
+  <div class="map-view" :class="{blank:!mapId}">
   <dialog ref="mapDialog" class="map-dialog" aria-label="选择地图" @close="browsing=false" @click.self="mapDialog.close()">
-    <NavigationMapPicker v-if="browsing" browsing :maps="maps" :pending="listing" :selected="mapId"
+    <NavigationMapPicker v-if="browsing" :maps="maps" :pending="listing" :selected="mapId"
       :onboard="state.connected?state.mapId:''" :locked="locked" :busy="busy||loading"
-      @close="mapDialog.close()" @select="previewMap">
+      @close="mapDialog.close()" @select="previewMap" @saved="maps=[$event,...maps]">
       <template #actions>
         <Button v-if="state.connected&&(locked||busy||loading||pending||state.cancelling)" variant="destructive"
                 @click="mapDialog.close();send('stop')"><Square fill="currentColor"/>停止</Button>
       </template>
     </NavigationMapPicker>
   </dialog>
-   <div class="map-bar">
-  <Button size="icon-sm" variant="ghost" v-if="mapId&&!locked" title="地图列表" aria-label="地图列表" :disabled="busy||loading" @click="previewMap('')"><ArrowLeft/></Button>
+   <div v-if="mapId" class="map-bar">
   <span class="map-name" :title="mapName"><MapIcon/><span>{{mapName}}</span></span>
   <Button variant="outline" class="map-select" aria-haspopup="dialog" :aria-expanded="browsing"
-    :aria-label="'巡检地图，'+mapName+'，切换地图'" @click="browsing=true;mapDialog.showModal()">
+    :aria-label="'巡检地图，'+mapName+'，切换地图'" @click="openPicker">
     <ArrowLeftRight/>切换地图
   </Button>
   <Badge v-if="grid&&(!state.connected||!current)" class="preview-tag">本地预览</Badge>
@@ -301,11 +305,12 @@ onBeforeUnmount(()=>{bench.navigationSource=null;disposed=true;sequence++;clearT
    <div v-else class="empty">
     <span v-if="error" role="alert">{{error}}</span>
     <LoadingHint v-else-if="mapId||listing"><span role="status">正在加载地图…</span></LoadingHint>
-    <a v-else-if="!maps.length" :href="bench.links.collect">前往采集建图</a>
-    <span v-else>请选择巡检地图</span>
+    <Button v-if="!mapId&&!listing&&maps.length" aria-haspopup="dialog" @click="openPicker"><MapIcon/>选择地图</Button>
+    <Button v-else-if="!mapId&&!listing&&error" variant="outline" @click="mapList()">重试</Button>
+    <Button v-else-if="!mapId&&!listing" as="a" :href="bench.links.collect"><MapPlus/>采集建图</Button>
    </div>
   </div>
-  <template v-if="!choosing||state.connected">
+  <template v-if="!choosing">
   <ResizeGrip/>
   <NavigationPanel ref="panel" :contains="containsPoint" @pick="patrolMap?.startPick()" onboard v-model:selected="selected" :unavailable="!mapId" :binding="binding" :points="places" :patrol="patrol"
                    v-model:loops="loops" :locked="busy||locked" :executing="locked"
@@ -397,7 +402,8 @@ onBeforeUnmount(()=>{bench.navigationSource=null;disposed=true;sequence++;clearT
 .map-bar .preview-tag{padding:3px 8px;border-radius:6px;background:var(--field)}
 .live-navigation button:disabled{opacity:.55;cursor:default}
 .live-navigation .map-bar button:enabled:hover{border-color:var(--accent);background:var(--tint)}
-.empty{display:grid;place-items:center;background:#f1f5fa}
+.map-view.blank{grid-template-rows:minmax(0,1fr)}
+.empty{display:grid;place-content:center;justify-items:center;gap:12px;background:var(--surface)}
 .authorized{display:inline-flex;color:var(--positive)}
 .live-navigation .mission-phase[data-slot]{background:color-mix(in srgb,currentColor 9%,transparent);border:0;color:var(--phase-color,var(--muted));border-radius:20px}
 .mission-phase.connected{--phase-color:var(--positive)}

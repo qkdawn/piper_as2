@@ -1,15 +1,15 @@
 <script setup>
 import Button from '../../shared/ui/Button.vue'
 import Input from '../../shared/ui/Input.vue'
-import {Map as MapIcon,MapPlus,X,Check,RotateCcw} from '@lucide/vue'
+import {Map as MapIcon,X,Check,RotateCcw} from '@lucide/vue'
 import LoadingHint from '../../shared/components/LoadingHint.vue'
 import {computed,ref,watch} from 'vue'
 import {SvgIcon} from '../../app/workspace.js'
 import MapAlignment from '../../mapping/workspace/MapAlignment.vue'
 import ResourcePreview from '../../data/library/ResourcePreview.vue'
 
-const props=defineProps({maps:Array,pending:Boolean,error:String,collect:String,browsing:Boolean,selected:String,onboard:String,locked:Boolean,busy:Boolean})
-const emit=defineEmits(['select','retry','saved','close'])
+const props=defineProps({maps:Array,pending:Boolean,selected:String,onboard:String,locked:Boolean,busy:Boolean})
+const emit=defineEmits(['select','saved','close'])
 const candidate=ref(props.selected)
 const aligning=ref(null),query=ref('')
 const shown=computed(()=>{
@@ -26,7 +26,7 @@ function setDimension(value){
 }
 const switching=computed(()=>picked.value&&picked.value.id!==props.selected)
 const showLocked=ref(false)
-watch([picked,()=>props.locked],()=>{showLocked.value=false})
+watch([picked,()=>props.locked],()=>{showLocked.value=false;if(props.locked)aligning.value=null})
 function switchMap(){
   if(props.locked)showLocked.value=true
   else if(switching.value&&!props.busy)emit('select',picked.value.id)
@@ -44,25 +44,31 @@ function canAlign(m){
 </script>
 
 <template>
-  <div class="picker" :class="{browsing}">
+  <div class="picker browsing">
     <div class="heading">
       <h2>选择地图</h2>
       <span v-if="!pending" class="count">{{shown.length}}</span>
       <label v-if="pending||maps.length" class="search">
         <SvgIcon name="find"/>
-        <Input type="search" aria-label="搜索地图" :placeholder="browsing?'搜索地图名称或日期':'搜索地图'" v-model="query" @keydown.esc="query=''"/>
+        <Input type="search" aria-label="搜索地图" placeholder="搜索地图名称或日期" v-model="query" @keydown.esc="query=''"/>
       </label>
       <slot name="actions"/>
-      <Button v-if="browsing" size="icon-sm" variant="ghost" aria-label="关闭地图选择" @click="$emit('close')"><X/></Button>
-      <Button v-else as="a" :href="collect"><MapPlus/>采集建图</Button>
+      <Button size="icon-sm" variant="ghost" aria-label="关闭地图选择" @click="$emit('close')"><X/></Button>
     </div>
     <div class="collection">
-    <div v-if="browsing" class="detail" role="region" aria-label="地图预览">
+    <div class="detail" role="region" aria-label="地图预览">
       <template v-if="picked">
         <div class="map-stage">
           <ResourcePreview ref="preview" :key="picked.id" class="thumb large" base="/sensors/"
             :dimension="dimension" thumbnail interactive :item="{...picked,type:'map'}" @error="previewError=$event"/>
           <div class="preview-tools">
+          <Button size="icon-sm" variant="ghost" v-if="!locked&&!busy&&canAlign(picked)" type="button" class="align" title="地图转正"
+                  aria-label="地图转正" @click="aligning=picked">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 10a8 8 0 0 1 15-3l1 2m0-5v5h-5M3 21h18"/>
+              <rect x="7" y="10" width="10" height="7" rx="1" transform="rotate(-14 12 13.5)"/>
+            </svg>
+          </Button>
             <Button variant="ghost" size="icon-sm" aria-label="重置地图视角" title="重置视角" @click="preview.reset()"><RotateCcw/></Button>
             <div v-if="picked.hasCloud" role="group" aria-label="地图维度">
               <Button v-for="d in [2,3]" :key="d" variant="ghost" size="sm" :aria-pressed="dimension===d"
@@ -85,32 +91,23 @@ function canAlign(m){
     </div>
     <div class="catalog">
       <LoadingHint v-if="pending"><p role="status">正在读取地图…</p></LoadingHint>
-      <p v-else-if="error" role="alert">{{error}} <Button size="sm" variant="outline" v-if="!maps.length" @click="$emit('retry')">重试</Button></p>
       <p v-else-if="!maps.length" class="empty"><MapIcon :size="36" :stroke-width="1.4"/>暂无导航地图</p>
       <p v-else-if="!shown.length" role="status">未找到地图 <Button size="sm" variant="outline" @click="query=''">清除搜索</Button></p>
       <div class="cards">
-        <div v-for="m in shown" :key="m.id" :data-map-id="m.id" class="card" :class="{picked:browsing&&picked===m}">
-          <button type="button" class="openMap" :title="m.name||m.id" :aria-pressed="browsing?picked===m:undefined" @click="browsing?candidate=m.id:$emit('select',m.id)">
+        <div v-for="m in shown" :key="m.id" :data-map-id="m.id" class="card" :class="{picked:picked===m}">
+          <button type="button" class="openMap" :title="m.name||m.id" :aria-pressed="picked===m" @click="candidate=m.id">
             <ResourcePreview aria-hidden="true" class="thumb" base="/sensors/" :dimension="2" thumbnail
               :item="{...m,type:'map'}" @grid="resolutions[m.id]=$event.resolution"/>
-            <span v-if="browsing&&m.id===onboard" class="map-tag" role="img" aria-label="机器人正在使用此地图" title="机器人正在使用此地图"></span>
-            <span v-if="browsing&&picked===m" class="tick"><Check :size="16"/></span>
+            <span v-if="m.id===onboard" class="map-tag" role="img" aria-label="机器人正在使用此地图" title="机器人正在使用此地图"></span>
+            <span v-if="picked===m" class="tick"><Check :size="16"/></span>
             <span class="name">{{m.name||m.id}}</span>
-            <small v-if="!browsing">{{metadata(m)}}</small>
-          </button>
-          <button v-if="!browsing&&canAlign(m)" type="button" class="align" title="地图转正"
-                  :aria-label="'转正 '+(m.name||m.id)" @click="aligning=m">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M4 10a8 8 0 0 1 15-3l1 2m0-5v5h-5M3 21h18"/>
-              <rect x="7" y="10" width="10" height="7" rx="1" transform="rotate(-14 12 13.5)"/>
-            </svg>
           </button>
         </div>
       </div>
     </div>
-    <Button v-if="browsing&&switching" class="switch-map" :disabled="busy" title="切换本地预览" @click="switchMap">切换地图</Button>
+    <Button v-if="switching" class="switch-map" :disabled="busy" title="切换本地预览" @click="switchMap">{{selected?'切换地图':'使用地图'}}</Button>
     </div>
-    <MapAlignment v-if="aligning" :id="aligning.id" :copy-name="aligning.name||aligning.id" @close="aligning=null" @saved="aligning=null;$emit('saved',$event)"/>
+    <MapAlignment v-if="aligning" :id="aligning.id" :copy-name="aligning.name||aligning.id" @close="aligning=null" @saved="aligning=null;query='';candidate=$event.id;$emit('saved',$event)"/>
   </div>
 </template>
 
@@ -123,8 +120,6 @@ h2{font-size:20px;line-height:1.5;font-weight:650;margin:0}
 .search{display:flex;align-items:center;margin-left:auto;color:var(--muted);padding:0 10px;gap:7px;height:36px;border:1px solid var(--edge);width:clamp(150px,24cqw,280px);background:var(--field);border-radius:8px}
 .search:focus-within{outline:2px solid var(--accent)}
 .search input[type=search]{min-width:0;flex:1;border:0;box-shadow:none;background:transparent;font:inherit;font-size:13px;padding:0;outline:none;color:var(--ink)}
-.heading a{text-decoration:none}
-.heading:not(:has(.search)) a{margin-left:auto}
 .catalog{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:var(--inset)}
 p{display:flex;justify-content:center;align-items:center;gap:12px;margin:15vh 0;color:var(--muted)}
 .cards{display:grid;gap:clamp(12px,1.5cqw,22px);grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr))}
@@ -137,9 +132,6 @@ p{display:flex;justify-content:center;align-items:center;gap:12px;margin:15vh 0;
 .thumb :deep(canvas){display:block;width:100%;height:100%}
 .thumb :deep(canvas[hidden]){display:none}
 .name{margin:13px 14px 5px;font:600 14px/1.45 var(--ui-font);overflow-wrap:anywhere}
-small{margin:auto 48px 13px 14px;font:400 12px/18px var(--ui-font);color:var(--muted)}
-.card .align{position:absolute;right:9px;bottom:7px;display:grid;place-items:center;width:30px;height:30px;border-radius:8px;color:var(--muted)}
-.card .align:hover,.card .align:focus-visible{background:var(--tint);color:var(--accent)}
 .align svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .collection{display:contents}
 .browsing{height:min(46rem,88dvh);--inset:24px;background:var(--panel);font-size:14px}
@@ -196,6 +188,5 @@ small{margin:auto 48px 13px 14px;font:400 12px/18px var(--ui-font);color:var(--m
 }
 @container (max-width:470px){
   .search{order:3;width:100%}
-  .heading a{margin-left:auto}
 }
 </style>

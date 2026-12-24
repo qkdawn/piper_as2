@@ -41,7 +41,7 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
       }
       return route.fulfill({json:data})
     }
-    if(path==='/sensors/maps/list'&&!catalog)return route.fulfill({json:[{id:mapId,name:'浏览器验证地图',hasGrid:true}]})
+    if(path==='/sensors/maps/list'&&!catalog)return route.fulfill({json:[{id:mapId,name:'浏览器验证地图',hasGrid:true},{id:'c'.repeat(32),name:'另一张地图',hasGrid:true}]})
     if(path==='/sensors/maps/grid'&&!catalog)return route.fulfill({json:{width:80,height:80,version,resolution:.05,origin:real?[0,0]:[4,0],yaw:real?0:Math.PI/2,pixels:Array(6400).fill(254)}})
     if(path==='/api/navigation/control'){
       const data=request.postDataJSON()
@@ -65,6 +65,16 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
     assert.equal(await page.locator('.live-navigation').count(),0)
     await page.locator('.rail [data-page=map]').click()
     if(!catalog&&!real){
+      state.mapId=''
+      await page.goto(base+'/real#patrol')
+      await page.getByRole('button',{name:'选择地图',exact:true}).waitFor()
+      assert.equal(await page.locator('.live-navigation .picker, .live-navigation .navigationPanel').count(),0)
+      await page.getByRole('button',{name:'选择地图',exact:true}).click()
+      await page.getByRole('button',{name:'浏览器验证地图'}).click()
+      await page.getByRole('button',{name:'使用地图'}).click()
+      await page.locator('.map-name').waitFor()
+      assert.equal(requests.length,0)
+      state.mapId=mapId
       await page.goto(base+'/real?mapId='+mapId+'&patrolPoint=east#patrol')
       const marker=page.getByRole('button',{name:'地图第1站',exact:true})
       const heading=()=>marker.locator('svg').evaluate(svg=>parseFloat(svg.style.transform.slice(7)))
@@ -147,6 +157,13 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
       assert.equal(await panel.getByRole('dialog',{name:'选择地图'}).locator('[data-map-id]:has([aria-pressed=true])').getAttribute('data-map-id'),mapId)
       await panel.getByRole('button',{name:'关闭地图选择'}).click()
     }
+    async function cancelMapSwitch(){
+      await panel.locator('.map-select').click()
+      await panel.getByRole('button',{name:'另一张地图'}).click()
+      await panel.locator('.switch-map').click()
+      await page.locator('#keepCurrent').click()
+      await panel.getByRole('button',{name:'关闭地图选择'}).click()
+    }
     async function addPair(){
       const fixed=()=>panel.locator('#patrolMode,.navTabs,.navCycles,.return,#go').evaluateAll(nodes=>nodes.map(el=>el.getBoundingClientRect().top))
       const before=await fixed()
@@ -162,8 +179,7 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
       assert.equal(await panel.getByPlaceholder('点位名称').inputValue(),'东门')
       assert.ok(await panel.getByRole('button',{name:'删除点位'}).isDisabled())
       await panel.getByPlaceholder('点位名称').fill('未保存的修改')
-      await panel.getByRole('button',{name:'地图列表',exact:true}).click()
-      await page.locator('#keepCurrent').click()
+      await cancelMapSwitch()
       assert.equal(await panel.getByPlaceholder('点位名称').inputValue(),'未保存的修改')
       await panel.getByRole('button',{name:'取消',exact:true}).click()
       await panel.getByRole('button',{name:'添加到巡检：东门'}).waitFor()
@@ -173,8 +189,7 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
     await addPair()
     if(!real&&!catalog){
       await panel.locator('#singleMode').click()
-      await panel.getByRole('button',{name:'地图列表',exact:true}).click()
-      await page.locator('#keepCurrent').click()
+      await cancelMapSwitch()
       await panel.locator('#patrolMode').click()
       assert.equal(await panel.locator('#patrolList li').count(),2)
     }
