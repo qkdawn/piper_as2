@@ -364,9 +364,10 @@ const goal=computed(()=>{
 })
 const navPanel=ref(null)
 const overlay=computed(()=>navigation.value&&!navPanel.value?.browsingRoutes&&binding.value&&!goalLocked.value&&!executing.value&&!options.showTerrain)
+const routePreview=computed(()=>navigation.value&&!options.showTerrain?navPanel.value?.routePreview:null)
 const pointLibrary=computed(()=>navigation.value?navPanel.value?.library:null)
 const editorRoute=computed(()=>pointLibrary.value?.markers??places.value.map(p=>[p.x,p.y,p.yaw]))
-const libraryTargets=computed(()=>pointLibrary.value?.markers.map(([x,y,yaw])=>fromPlace({x,y,yaw})))
+const libraryTargets=computed(()=>(routePreview.value?.markers??pointLibrary.value?.markers)?.map(([x,y,yaw])=>fromPlace({x,y,yaw})))
 function selectMarker(i){
   if(pointLibrary.value)pointLibrary.value.select(i)
   else selectedStation.value=i
@@ -375,8 +376,9 @@ watch([()=>binding.value?.version,patrol],()=>{selectedStation.value=editTargets
 watch([current,goal,()=>ui.world,stops,patrol,goalLocked,options,capture,overlay,visibleViews,libraryTargets],([s,target,scene],[prev,oldGoal,oldScene])=>{
   if(!s.phase)return
   const initial=scene!==oldScene||!prev?.phase
-  const route=overlay.value?(libraryTargets.value??editTargets.value):patrol.value&&target?stops.value:[]
-  if(visibleViews.value.includes('map'))mapper.update(s,libraryTargets.value?null:target,route,!!overlay.value)
+  const showMarkers=!!(overlay.value||routePreview.value)
+  const route=showMarkers?(libraryTargets.value??editTargets.value):patrol.value&&target?stops.value:[]
+  if(visibleViews.value.includes('map'))mapper.update(s,libraryTargets.value?null:target,route,!!overlay.value,showMarkers)
   if(visibleViews.value.includes('scene'))scene?.update(s,target,initial||target!==oldGoal&&!playback.replaying||playback.replaying&&!playback.playing)
 },{flush:'post'})
 function fail(msg){session.notice=msg;session.pending=null}
@@ -888,7 +890,8 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
             <template #map>
               <div class="sim-grid">
                 <canvas id="map" ref="mapCanvas" :data-tool="ui.tool==='pick'&&(manual||goalLocked||navPanel?.browsingRoutes)?'pan':ui.tool" :aria-label="manual?'SLAM 占据栅格，拖动平移，滚轮缩放':'SLAM 占据栅格。点击选目标，拖动设置朝向，滚轮缩放'"></canvas>
-                <RouteOverlay ref="routeOverlay" v-if="overlay" :markers="markers" :route="editorRoute" :selected="pointLibrary?(pointLibrary.editing?0:-1):selectedStation"
+                <RouteOverlay v-if="routePreview" :markers="markers" :route="routePreview.markers" :selected="routePreview.selected"/>
+                <RouteOverlay ref="routeOverlay" v-else-if="overlay" :markers="markers" :route="editorRoute" :selected="pointLibrary?(pointLibrary.editing?0:-1):selectedStation"
                               :catalog="pointLibrary&&!pointLibrary.editing" :hide-links="!!pointLibrary"
                               :editable="ui.tool==='pick'" :project-back="p=>mapper.meter(p)" :contains="inMap"
                               @select="selectMarker" @edit="editStation"/>

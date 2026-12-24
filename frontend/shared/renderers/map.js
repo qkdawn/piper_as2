@@ -81,7 +81,7 @@ export function onboardGrid(grid){
 
 export function chart(canvas,ui,options,select,obstacle){
   const ctx=canvas.getContext('2d')
-  let state,target,preview,stops=[],editable=false,drag,scale=1,ox=0,oy=0,zoom=1,panX=0,panY=0
+  let state,target,preview,stops=[],editable=false,overlay=false,drag,scale=1,ox=0,oy=0,zoom=1,panX=0,panY=0
   let offsetX=0,offsetY=0,centerX=0,centerY=0
   let fittedKey,area
   function framing(g,s){
@@ -239,7 +239,7 @@ export function chart(canvas,ui,options,select,obstacle){
       dot(arc.at(-1),4,'#43ec9d','#052f29',1.5)
     }
     if(options.showTrail)line(s.trail?.map(pixel),dark?'#48e4ff':'#007f9b',3,[6,4])
-    if(!editable||!options.markers)stops.forEach(station)
+    if(!options.markers||!overlay)stops.forEach(station)
     options.markers?.(stops.map(p=>p&&pixel(p)))
     const goal=drag?.start&&ui.tool==='pick'&&!drag.pan?drag.goal:stops.length?null:target
     if(goal){
@@ -357,7 +357,7 @@ export function chart(canvas,ui,options,select,obstacle){
   watch(options,draw)
   watch(()=>ui.heights,()=>{preview=null;draw()})
   onScopeDispose(()=>{observer.disconnect();cache.clear()})
-  return {fit,magnify,meter,update(s,goal,waypoints,canPick){
-    state=s;target=goal;stops=waypoints;editable=canPick;draw()
+  return {fit,magnify,meter,update(s,goal,waypoints,canPick,hasOverlay=canPick){
+    state=s;target=goal;stops=waypoints;editable=canPick;overlay=hasOverlay;draw()
   }}
 }

@@ -178,10 +178,10 @@ const switchLocked=computed(()=>locked.value||loading.value||busy.value)
 async function previewMap(id){
  if(switchLocked.value||id===mapId.value)return
  const from=mapId.value
- if(single.value.length||multi.value.length||library.value?.editing){
+ if(single.value.length||multi.value.length||library.value?.editing||panel.value?.editingRoute){
   const accepted=await switchPrompt.value?.ask({
    title:'切换到「'+(maps.value.find(m=>m.id===id)?.name||id)+'」？',
-   effects:'当前地图的单点目标、巡检草稿和未保存的点位编辑将被清空。',
+   effects:'当前地图的单点目标、巡检草稿和未保存的点位或路线编辑将被清空。',
    action:'放弃并切换'
   })
   if(!accepted||switchLocked.value||from!==mapId.value)return
@@ -300,7 +300,7 @@ onBeforeUnmount(()=>{bench.navigationSource=null;disposed=true;sequence++;clearT
    </div>
    <PatrolMap ref="patrolMap" v-if="grid" :grid="grid" :state="current" :pose="pose" :path="path" :locked="locked||busy||panel?.browsingRoutes"
      :cloud-map="maps.find(m=>m.id===mapId&&(m.hasCloud||m.staticPoints))"
-     :picking="panel?.picking" @finish-pick="panel?.finishPick()" :library="!!library" :route="library?.markers??waypoints" :task="taskPresent&&task.mapId===mapId?task:null" @pick="addPoint" :selected="library?(library.editing?0:-1):selected"
+     :route-preview="panel?.routePreview" :picking="panel?.picking" @finish-pick="panel?.finishPick()" :library="!!library" :route="library?.markers??waypoints" :task="taskPresent&&task.mapId===mapId?task:null" @pick="addPoint" :selected="library?(library.editing?0:-1):selected"
      @select="selectMarker" @edit="editStation"/>
    <div v-else class="empty">
     <span v-if="error" role="alert">{{error}}</span>

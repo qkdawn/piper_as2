@@ -16,10 +16,10 @@ import ViewDeck from '../../shared/components/ViewDeck.vue'
 import MapTools from './MapTools.vue'
 import PatrolCloud from './PatrolCloud.vue'
 
-const props=defineProps(['picking','library','grid','state','route','pose','path','locked','task','selected','cloudMap'])
+const props=defineProps(['routePreview','picking','library','grid','state','route','pose','path','locked','task','selected','cloudMap'])
 const visible=ref([])
 const mapVisible=computed(()=>visible.value.includes('global')||visible.value.includes('cloud'))
-const stops=computed(()=>props.task?.waypoints||props.route.map(editorPoint))
+const stops=computed(()=>props.routePreview?.markers.map(editorPoint)??(props.task?.waypoints||props.route.map(editorPoint)))
 const progress=computed(()=>routeProgress(props.task||{}))
 const emit=defineEmits(['pick','select','edit','finishPick'])
 const canvas=ref(null),markers=shallowRef([])
@@ -37,7 +37,7 @@ defineExpose({dismiss:()=>overlay.value?.dismiss(),contains:xy=>map.value.contai
   nextTick(()=>overlay.value?.orient())
 }})
 const options=reactive({maxZoom:8,get background(){return darkView.value?'#16181b':undefined},markers:points=>{markers.value=points}})
-const {paths,status,replan}=useRoutePreview(props,computed(()=>props.library?[]:stops.value))
+const {paths,status,replan}=useRoutePreview(props,computed(()=>props.library||props.routePreview?[]:stops.value))
 const planner=computed(()=>{
  const view=props.state?.connected?props.state.localView:null
  return view?.planner || (view?.fan?'MPPI':'')
@@ -70,7 +70,7 @@ onMounted(()=>{
     const {pose,path,locked}=props
     const {visited,active}=progress.value
     mapper.update({map:map.value,pose,previewPaths:previewPaths.value,path:layers.value.plan?path:[],localView:layers.value,completed:visited,waypoint_index:active},
-      null,stops.value,!locked)
+      null,stops.value,!locked,!locked||!!props.routePreview)
   })
 })
 </script>
@@ -82,7 +82,8 @@ onMounted(()=>{
     <div class="viewport">
      <canvas ref="canvas" @pointerdown="!adding&&overlay?.dismiss()" :data-tool="locked?'pan':ui.tool" :data-grid-width="grid.width" :data-grid-height="grid.height"
        :aria-label="adding?'点击地图添加巡检点，拖动设置朝向，滚轮缩放':'巡检地图，拖动平移，滚轮缩放'"/>
-     <RouteOverlay :catalog="library&&selected<0" :hide-links="true" ref="overlay" v-if="!locked" :markers="markers" :route="route" :selected="selected"
+     <RouteOverlay v-if="routePreview" :markers="markers" :route="routePreview.markers" :selected="routePreview.selected"/>
+     <RouteOverlay :catalog="library&&selected<0" :hide-links="true" ref="overlay" v-else-if="!locked" :markers="markers" :route="route" :selected="selected"
        :editable="!locked" :project-back="point=>mapper.meter(point)" :contains="map.contains"
        @select="emit('select',$event)" @edit="(i,patch)=>emit('edit',i,patch)"/>
      <LocalLayers :planner="planner" :state="state" @update="layers=$event"/>
@@ -92,7 +93,7 @@ onMounted(()=>{
   <template #cloud="{visible:shown}">
     <div class="viewport">
      <PatrolCloud :preview-paths="previewPaths" :key="cloudMap.id" :id="cloudMap.id" :static-points="cloudMap.staticPoints"
-       :static-step="cloudMap.staticStep" :visible="shown" :stops="stops" :progress="progress" :selected="selected"
+       :static-step="cloudMap.staticStep" :visible="shown" :stops="stops" :progress="progress" :selected="routePreview?.selected??selected"
        :pose="pose" :localization="state?.runtime?.localization" :path="layers.plan?path:[]" :locked="locked" :adding="adding"
        @select="emit('select',$event)" @pick="pick"/>
     </div>

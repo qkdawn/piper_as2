@@ -80,6 +80,16 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
       const heading=()=>marker.locator('svg').evaluate(svg=>parseFloat(svg.style.transform.slice(7)))
       await page.locator('#patrolList').getByText('东门').waitFor()
       assert.equal(await heading(),-90)
+      // Browsing a saved route must leave the single-goal draft untouched.
+      const tabs=page.locator('.navTabs')
+      await tabs.getByText('路线',{exact:true}).click()
+      await page.locator('.routeLibrary').getByText('巡检路线',{exact:true}).click()
+      await page.locator('.overlay .links line').waitFor()
+      assert.equal(await page.locator('.overlay .pin:disabled').count(),2)
+      await tabs.getByText('任务',{exact:true}).click()
+      assert.equal(await page.locator('#patrolList li').count(),1)
+      assert.equal(await heading(),-90)
+      assert.equal(requests.length,0)
       // The rotated grid spans [0,4]² in map coordinates. At x=2 the
       // existing station and the map centre share a screen column.
       await marker.click()

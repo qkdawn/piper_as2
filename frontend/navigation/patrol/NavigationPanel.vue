@@ -3,6 +3,7 @@ import Button from '../../shared/ui/Button.vue'
 import Input from '../../shared/ui/Input.vue'
 import {MapPin,Route,Ellipsis,Plus,Check} from '@lucide/vue'
 import {computed,inject,ref,shallowRef,useId,watch} from 'vue'
+import RouteLibrary from './RouteLibrary.vue'
 import PointLibrary from './PointLibrary.vue'
 import PatrolStops from './PatrolStops.vue'
 import {maxLoops} from './patrol.js'
@@ -214,7 +215,7 @@ function savePoint(i){
   form.value=''
   edit('point')
 }
-const tab=ref('任务'),library=ref(null)
+const tab=ref('任务'),library=ref(null),routeLibrary=ref(null)
 const picking=ref(false)
 function startPick(){
   if(locked.value)return
@@ -231,6 +232,8 @@ function setMode(patrol){
 }
 watch([key,tab,locked,()=>props.unavailable],finishPick)
 defineExpose({library,finishPick,picking:computed(()=>library.value?library.value.placing:picking.value),
+  editingRoute:computed(()=>!!routeLibrary.value?.editing),
+  routePreview:computed(()=>routeLibrary.value?.preview),
   browsingRoutes:computed(()=>tab.value==='路线')})
 const canBrowse=computed(()=>key.value&&!props.unavailable&&!props.executing&&!props.manual&&!props.review)
 watch([key,canBrowse],()=>{tab.value='任务'})
@@ -247,6 +250,27 @@ function useRoute(id){
   chooseRoute(id)
   if(!error.value)tab.value='任务'
 }
+function writeRoute(entry){
+  if(locked.value||!store.value)return
+  syncCatalog(()=>savePatrol('route',{...entry,binding:props.binding},store.value.revision),next=>{
+    note('')
+    routeLibrary.value?.saved(next.saved.id)
+  })
+}
+function trashAsset(type,id){
+  if(locked.value||!store.value)return
+  syncCatalog(async()=>{
+    await patrolAction('trash',[{type,id}],store.value.revision)
+    return loadPatrols()
+  },()=>{
+    note('')
+    if(type==='point')library.value?.saved()
+    else{
+      if(routeId.value===id)routeId.value=''
+      routeLibrary.value?.saved('')
+    }
+  })
+}
 function writePoint(point){
   if(locked.value||!store.value)return
   syncCatalog(()=>savePatrol('point',{...point,binding:props.binding},store.value.revision),()=>{
@@ -254,33 +278,19 @@ function writePoint(point){
     library.value?.saved()
   })
 }
-function trashPoint(id){
-  if(locked.value||!store.value)return
-  syncCatalog(async()=>{
-    await patrolAction('trash',[{type:'point',id}],store.value.revision)
-    return loadPatrols()
-  },()=>{note('');library.value?.saved()})
-}
 </script>
 
 <template>
   <aside class="navigationPanel" :class="{activeTask:manual||executing,browsing:tab!=='任务'&&canBrowse}" aria-label="导航任务">
     <div v-if="canBrowse" class="navTabs" role="group" aria-label="导航工作区">
       <button v-for="item in ['任务','点位','路线']" :key="item" :aria-pressed="tab===item"
-        :disabled="busy||library?.editing&&tab!==item" @click="openTab(item)">{{item}}</button>
+        :disabled="busy||(library?.editing||routeLibrary?.editing)&&tab!==item" @click="openTab(item)">{{item}}</button>
     </div>
     <template v-if="tab!=='任务'&&canBrowse">
       <PointLibrary v-if="tab==='点位'" ref="library" :points="points" :routes="routes" :disabled="locked||!store"
-        :patrol="patrol" :contains="contains" @clear="note('')" @pick="emit('pick')" @use="usePoint" @save="writePoint" @trash="trashPoint"/>
-      <div v-else class="routeLibrary">
-        <div class="routeHeading"><strong>已保存路线</strong>
-          <Button size="sm" variant="ghost" @click="bench.open(bench.links.replay.replace('#library','#patrol/routes'))">管理</Button>
-        </div>
-        <button v-for="r in routes" :key="r.id" :disabled="locked" @click="useRoute(r.id)">
-          <Route/><b>{{r.name}}</b><span>{{r.stops.length}} 站</span>
-        </button>
-        <p v-if="!routes.length&&!busy">暂无已保存路线</p>
-      </div>
+        :patrol="patrol" :contains="contains" @clear="note('')" @pick="emit('pick')" @use="usePoint" @save="writePoint" @trash="trashAsset('point',$event)"/>
+      <RouteLibrary v-else ref="routeLibrary" :routes="routes" :points="byId" :onboard="onboard"
+        :disabled="locked||!store" :current="routeMatch?.id" @use="useRoute" @save="writeRoute" @trash="trashAsset('route',$event)"/>
       <div v-if="error&&notice" class="navCatalog"><span role="alert">{{notice}}</span>
         <Button variant="ghost" size="sm" :disabled="busy" @click="refresh">刷新</Button>
       </div>
@@ -387,7 +397,6 @@ function trashPoint(id){
 <style src="../../shared/styles/navigation-panel.css"></style>
 
 <style scoped>
-.navigationPanel.browsing>:not(.navTabs,.pointLibrary,.routeLibrary,.navCatalog){display:none}
 .navigationPanel .taskModes{background:var(--field);border:1px solid var(--edge);gap:3px}
 .navigationPanel .taskModes button[aria-pressed=true]{color:var(--accent);background:var(--panel)}
 .navigationPanel .navCycles>div{background:var(--field);border-radius:9px}
@@ -397,14 +406,9 @@ function trashPoint(id){
 .navigationPanel.browsing>:not(.navTabs,.pointLibrary,.routeLibrary,.navCatalog){display:none}
 .startPicking{display:grid;place-items:center;color:var(--accent)}
 .navTabs{margin-top:16px;background:var(--surface);display:grid;grid-template-columns:repeat(3,1fr);padding:4px;border-radius:10px;gap:4px}
-.navTabs button,.routeLibrary button{border:none;background:transparent;color:var(--muted);cursor:pointer;border-radius:7px;min-height:36px;font-size:15px}
-.navTabs button:hover,.routeLibrary button:hover{color:var(--ink);background:var(--field)}
+.navTabs button{border:none;background:transparent;color:var(--muted);cursor:pointer;border-radius:7px;min-height:36px;font-size:15px}
+.navTabs button:hover{color:var(--ink);background:var(--field)}
 .navTabs button[aria-pressed=true]{background:var(--field);color:var(--ink);font-weight:600}
 .navTabs button:disabled{cursor:default;opacity:.55}
 .navTabs+.navPanelTitle{padding-top:0}
-.routeHeading{display:flex;align-items:center;justify-content:space-between;font-size:15px}
-.routeLibrary>button{display:flex;gap:12px;align-items:center;width:100%;padding:12px;text-align:left}
-.routeLibrary svg{width:18px;color:var(--accent)}
-.routeLibrary b{flex:1;color:var(--ink);overflow-wrap:anywhere;font-weight:500}
-.routeLibrary span{white-space:nowrap}
 </style>
