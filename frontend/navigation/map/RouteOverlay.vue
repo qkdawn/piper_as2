@@ -1,8 +1,9 @@
 <script setup>
 import {computed,ref,watch} from 'vue'
-import {useEventListener} from '@vueuse/core'
+import {useElementSize,useEventListener} from '@vueuse/core'
+import {layoutPins} from './pinLayout.js'
 
-const props=defineProps(['batch','placement','catalog','hideLinks','markers','route','selected','editable','projectBack','contains'])
+const props=defineProps(['bottomInset','batch','placement','catalog','hideLinks','markers','route','selected','editable','projectBack','contains'])
 const emit=defineEmits(['select','edit'])
 const layer=ref(null),gesture=ref(null)
 const points=computed(()=>props.markers.map((xy,i)=>{
@@ -14,6 +15,12 @@ const points=computed(()=>props.markers.map((xy,i)=>{
 const current=computed(()=>props.placement??points.value[props.selected])
 const expanded=computed(()=>current.value?.yaw!=null&&!gesture.value?.retract)
 const pinRadius=16
+const {width,height}=useElementSize(layer)
+const labels=computed(()=>layoutPins(points.value,width.value,height.value,{
+  radius:pinRadius,bottom:props.bottomInset,fixed:props.editable&&!props.batch?.ids?props.selected:-1,
+  ring:expanded.value&&!collapsed.value&&!props.placement?40:0
+}))
+const leaders=computed(()=>labels.value.flatMap((p,i)=>p?.anchor?[{p,i}]:[]))
 // Deform only the visual ticks. Editing still follows the exact pointer angle.
 const ticks=Array.from({length:16},(_,i)=>i*360/16)
 const dots=computed(()=>{
@@ -173,10 +180,16 @@ function finish(e){
     <svg v-if="!hideLinks" class="links" aria-hidden="true">
       <line v-for="({a,b},i) in segments" :key="i" :x1="a.x" :y1="a.y" :x2="b.x" :y2="b.y"/>
     </svg>
-    <template v-for="(p,i) in points" :key="i">
+    <svg v-if="leaders.length" class="leaders" aria-hidden="true">
+      <g v-for="{p,i} in leaders" :key="i" :class="{active:highlighted?highlighted.has(i):i===selected}">
+        <line :x1="p.x" :y1="p.y" :x2="p.anchor.x" :y2="p.anchor.y"/>
+        <circle :cx="p.anchor.x" :cy="p.anchor.y" r="3"/>
+      </g>
+    </svg>
+    <template v-for="(p,i) in labels" :key="i">
       <button v-if="p" class="pin" :class="{chosen:highlighted?highlighted.has(i):i===selected,directed:i===selected&&editable&&!collapsed,free:p.yaw==null,retract:i===selected&&gesture?.retract,invalid:gesture?.invalid&&(gesture.index===i||gesture.positions?.has(i))}"
               :style="{left:p.x+'px',top:p.y+'px'}" :disabled="!editable" :aria-label="'地图第'+(i+1)+'站'"
-              :aria-pressed="highlighted?highlighted.has(i):i===selected" :title="i===selected&&p.yaw==null&&!gesture?'拖动边缘设置朝向，拖动中心移动点位':undefined"
+              :aria-pressed="highlighted?highlighted.has(i):i===selected" :title="editable&&i===selected&&p.yaw==null&&!gesture?'拖动边缘设置朝向，拖动中心移动点位':undefined"
               @pointerdown="pressPin($event,i)" @click="(!$event.detail||catalog&&!batch?.ids&&!$event.shiftKey)&&(batch?.ids?batch.toggle(i):emit('select',i))">
         <span>{{i+1}}</span>
         <svg v-if="p.yaw!=null" viewBox="-14 -14 28 28" :style="{transform:'rotate('+(-p.yaw)+'deg)'}" aria-hidden="true">
@@ -201,7 +214,13 @@ function finish(e){
 </template>
 
 <style scoped>
-.overlay,.links{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.overlay,.links,.leaders{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.leaders{color:#bbd9ff;filter:drop-shadow(0 1px 1px #00162b)}
+.leaders line{stroke:currentColor;stroke-width:1.5}
+.leaders circle{fill:currentColor;stroke:#102846}
+.leaders .active{color:#58aaff;stroke:#fff}
+.leaders .active line{stroke-width:3}
+.leaders .active circle{stroke:#fff;r:4px}
 .selectionBox{position:absolute;background:#448aff30;border:1px solid #76b5ff;border-radius:4px;box-sizing:border-box}
 .links line{stroke:#79b4ff;stroke-width:2;stroke-dasharray:6 6;stroke-linecap:round}
 .overlay .pin{position:absolute;transform:translate(-50%,-50%);width:32px;height:32px;min-height:0;box-sizing:border-box;
@@ -222,7 +241,7 @@ function finish(e){
 .overlay .pin.invalid{background:#c94444}
 .overlay.turning{pointer-events:auto;cursor:crosshair;touch-action:none}
 .turning .pin{pointer-events:none}
-.heading-ring{position:absolute;transform:translate(-50%,-50%);width:80px;height:80px;pointer-events:none}
+.heading-ring{position:absolute;z-index:2;transform:translate(-50%,-50%);width:80px;height:80px;pointer-events:none}
 .heading-ring>svg{display:block;width:100%;height:100%;transform:scale(.22);opacity:0}
 .heading-ring.expanded>svg{transform:scale(1);opacity:1}
 .heading-ring:not(.expanded) .handle{opacity:0;pointer-events:none}

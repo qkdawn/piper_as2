@@ -18,6 +18,7 @@ import NavigationExecution from './NavigationExecution.js'
 import LiveExecution from './LiveExecution.vue'
 import {mapObservation} from './RobotLocalization.js'
 import MotionDiagnostics from './MotionDiagnostics.vue'
+import MapName from '../map/MapName.vue'
 import NavigationMapPicker from '../map/NavigationMapPicker.vue'
 import PatrolMap from '../map/PatrolMap.vue'
 const rtc=useRtc()
@@ -37,7 +38,6 @@ function selectMarker(i){
  else selected.value=i
 }
 
-function connect(){document.getElementById('device-link')?.click()}
 const bench=inject('bench')
 const maps=shallowRef([]),mapId=ref(''),grid=shallowRef(null)
 const state=shallowRef({available:false,phase:'offline'}),error=ref(''),busy=ref(false),multi=ref([]),single=ref([]),returnHome=ref(true)
@@ -288,12 +288,13 @@ onBeforeUnmount(()=>{bench.navigationSource=null;disposed=true;sequence++;clearT
     </NavigationMapPicker>
   </dialog>
    <div v-if="mapId" class="map-bar">
-  <span class="map-name" :title="mapName"><MapIcon/><span>{{mapName}}</span></span>
+  <span class="map-name"><MapIcon/><MapName :name="mapName"/></span>
+  <Badge v-if="grid&&(!state.connected||!current)" class="preview-tag"
+    :title="state.connected?'当前地图与机载地图不一致':'仅在本机预览'">{{state.connected?'未加载到机器人':'本地'}}</Badge>
   <Button variant="outline" class="map-select" aria-haspopup="dialog" :aria-expanded="browsing"
     :aria-label="'巡检地图，'+mapName+'，切换地图'" @click="openPicker">
     <ArrowLeftRight/>切换地图
   </Button>
-  <Badge v-if="grid&&(!state.connected||!current)" class="preview-tag">本地预览</Badge>
   <div class="map-tools">
   <Button size="sm" variant="outline" v-if="state.connected" :disabled="busy||locked||loading||!current||!fresh||!state.mapId||state.cancelling"
     title="保留当前地图和里程计，重新搜索全图并清除旧返航点" @click="send('relocalize')"><LocateFixed/>全局重定位</Button>
@@ -359,16 +360,17 @@ onBeforeUnmount(()=>{bench.navigationSource=null;disposed=true;sequence++;clearT
       <span v-if="bodySpeed" class="speed">{{bodySpeed.linear}} m/s · {{bodySpeed.yaw}} rad/s</span>
       <span v-else>暂无实时数据</span>
     </div>
-    <NavigationActions v-if="!state.connected" label="连接 AS2" :disabled="busy" @submit="connect"/>
-    <NavigationActions v-else-if="retry" label="重试恢复" :disabled="busy||pending" stop-label="停止" @submit="send('retry_navigation')" @stop="send('stop')"/>
-    <NavigationActions v-else-if="!locked&&!current" :label="loading?phaseLabel:'加载地图并定位'"
-      :disabled="busy||loading||!grid||!mapId||mapId==='walk'" stop-label="停止" @submit="send('load_map')" @stop="send('stop')"/>
-    <NavigationActions v-else icons :label="active?'暂停':taskPresent?'继续':patrol?'开始巡检':'开始导航'" :pausing="active"
-      :disabled="active?busy:!ready||state.cancelling||(!taskPresent&&!points.length)"
-      stop-label="停止"
-      @submit="send(active?'pause':taskPresent?'resume':'start')" @stop="send('stop')">
-      <Button size="sm" variant="outline" :disabled="!ready||state.cancelling||state.home===null" @click="send('return')"><House/>返航</Button>
-    </NavigationActions>
+    <template v-if="state.connected">
+      <NavigationActions v-if="retry" label="重试恢复" :disabled="busy||pending" stop-label="停止" @submit="send('retry_navigation')" @stop="send('stop')"/>
+      <NavigationActions v-else-if="!locked&&!current" :label="loading?phaseLabel:'加载地图并定位'"
+        :disabled="busy||loading||!grid||!mapId||mapId==='walk'" stop-label="停止" @submit="send('load_map')" @stop="send('stop')"/>
+      <NavigationActions v-else icons :label="active?'暂停':taskPresent?'继续':patrol?'开始巡检':'开始导航'" :pausing="active"
+        :disabled="active?busy:!ready||state.cancelling||(!taskPresent&&!points.length)"
+        stop-label="停止"
+        @submit="send(active?'pause':taskPresent?'resume':'start')" @stop="send('stop')">
+        <Button size="sm" variant="outline" :disabled="!ready||state.cancelling||state.home===null" @click="send('return')"><House/>返航</Button>
+      </NavigationActions>
+    </template>
    </template>
   </NavigationPanel>
  </section>
@@ -378,16 +380,16 @@ onBeforeUnmount(()=>{bench.navigationSource=null;disposed=true;sequence++;clearT
 .map-view{display:grid;min-height:0;min-width:0;container-type:inline-size}
 .map-view{grid-template-rows:auto minmax(0,1fr)}
 .map-bar,.map-bar label,.return{display:flex;align-items:center;gap:9px}
-.map-bar{padding:10px 14px;border-bottom:1px solid var(--edge);flex-wrap:wrap}
-.map-name{display:flex;align-items:center;gap:8px;min-width:0;max-width:min(42%,18rem);font-size:15px;font-weight:600}
+.map-bar{padding:10px 14px;border-bottom:1px solid var(--edge);flex-wrap:nowrap}
+.map-name{display:flex;align-items:center;gap:8px;min-width:0;font-size:15px;font-weight:600}
 .map-name svg{width:18px;flex:none;color:var(--muted)}
-.map-name span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .map-bar .map-select{height:34px;gap:7px;padding:0 12px;cursor:pointer;font-size:14px}
 .live-navigation .map-bar button.map-select[aria-haspopup]:is(:hover,[aria-expanded=true],:focus-visible){background:var(--tint);border-color:var(--accent)}
 .map-select:active{transform:translateY(1px)}
 .map-dialog{width:min(72rem,94vw);max-height:90dvh;margin:auto;padding:0;border:1px solid var(--edge);border-radius:16px;background:var(--surface);color:var(--ink);box-shadow:0 24px 80px #03091680,0 4px 16px #03091640}
 .map-dialog::backdrop{background:#040911a6;backdrop-filter:blur(4px)}
 .map-tools{display:flex;gap:8px;margin-left:auto}
+.map-tools:empty{display:none}
 .return{cursor:pointer}
 .return>svg,.stop-feedback svg{width:15px;height:15px;color:var(--muted)}
 .return>svg{flex:none}
@@ -397,7 +399,7 @@ onBeforeUnmount(()=>{bench.navigationSource=null;disposed=true;sequence++;clearT
  .map-tools{margin-left:0}
  .preview-tag{font-size:12px}
 }
-.map-bar .preview-tag{padding:3px 8px;border-radius:6px;background:var(--field)}
+.map-bar .preview-tag{flex:none;white-space:nowrap;padding:3px 8px;border-radius:6px;background:var(--field)}
 .live-navigation button:disabled{opacity:.55;cursor:default}
 .live-navigation .map-bar button:enabled:hover{border-color:var(--accent);background:var(--tint)}
 .map-view.blank{grid-template-rows:minmax(0,1fr)}

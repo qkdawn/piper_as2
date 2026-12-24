@@ -21,7 +21,12 @@ run({port:process.argv[2],allow:m=>m==='GET'},async(page,base)=>{
  const rows=page.locator('#patrolList li')
  assert.equal(await rows.count(),2)
  assert.equal(await rows.locator('input').count(),0)
- const positions=()=>page.locator('.overlay .pin').evaluateAll(items=>items.map(p=>[p.style.left,p.style.top]))
+ // A number may shift to clear a nearby heading ring. The line still joins the exact stations.
+ const positions=()=>page.locator('.overlay').evaluate(layer=>{
+   const segment=layer.querySelector('.links line')
+   if(segment)return [1,2].map(i=>['x','y'].map(axis=>Math.round(segment[axis+i].baseVal.value)))
+   return [...layer.querySelectorAll('.pin')].map(pin=>[pin.offsetLeft,pin.offsetTop])
+ })
  const initial=await positions()
  assert.notDeepEqual(initial[0],initial[1])
  const stations=rows.locator('.station')
@@ -49,7 +54,7 @@ run({port:process.argv[2],allow:m=>m==='GET'},async(page,base)=>{
  assert.equal(await page.locator('.routeEditor').count(),1)
  assert.ok(await page.locator('#patrolList').evaluate(el=>el.scrollHeight>el.clientHeight))
  assert.ok(await page.locator('#nameRoute').isEnabled())
- await page.getByRole('button',{name:'创建任务'}).click()
+ await page.getByRole('button',{name:'用于任务'}).click()
  assert.deepEqual(await controls(),fixed)
  await more.click()
  await page.locator('#patrolClear').click()

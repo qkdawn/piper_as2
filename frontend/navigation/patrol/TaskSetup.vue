@@ -1,5 +1,5 @@
 <script setup>
-import {MapPin,Route,Pencil,ChevronRight} from '@lucide/vue'
+import {MapPin,Route,Pencil,ChevronRight,Plus} from '@lucide/vue'
 import Button from '../../shared/ui/Button.vue'
 import PatrolStops from './PatrolStops.vue'
 import {maxLoops} from './patrol.js'
@@ -11,21 +11,24 @@ const loops=defineModel('loops')
 
 <template>
   <div class="navSetup">
-    <div class="taskModes" role="group" aria-label="导航任务类型">
-      <Button size="sm" variant="ghost" id="singleMode" :disabled="locked" :aria-pressed="!patrol" @click="emit('mode',false)"><MapPin/>单点导航</Button>
-      <Button size="sm" variant="ghost" id="patrolMode" :disabled="locked" :aria-pressed="patrol" @click="emit('mode',true)"><Route/>多点巡检</Button>
+    <div class="modeRow">
+      <div class="taskModes" role="group" aria-label="导航任务类型">
+        <Button size="sm" variant="ghost" id="singleMode" :disabled="locked" :aria-pressed="!patrol" @click="emit('mode',false)"><MapPin/>单点导航</Button>
+        <Button size="sm" variant="ghost" id="patrolMode" :disabled="locked" :aria-pressed="patrol" @click="emit('mode',true)"><Route/>多点巡检</Button>
+      </div>
+      <slot name="menu"/>
     </div>
     <div v-if="patrol" class="routeTitle">
       <button id="savedRoute" type="button" :disabled="locked||!canBrowse" @click="emit('browse','路线')"
-              :aria-label="'巡检路线，'+(routeName||'临时路线')+'，'+points.length+' 站'">
-        <b>{{routeName||(points.length?'临时路线':'选择路线')}}</b><span v-if="points.length">{{points.length}} 站</span><ChevronRight/>
+              :aria-label="points.length?'巡检路线，'+(routeName||'临时路线')+'，'+points.length+' 站':'选择已有路线'">
+        <b>{{routeName||(points.length?'临时路线':'选择已有路线')}}</b><span v-if="points.length">{{points.length}} 站</span><ChevronRight/>
       </button>
-      <Button size="icon-sm" v-if="points.length" variant="ghost" aria-label="编辑当前路线" title="编辑当前路线" :disabled="locked" @click="emit('editRoute')"><Pencil/></Button>
+      <Button v-if="!points.length" variant="ghost" size="sm" class="newRoute" :disabled="locked" @click="emit('editRoute')"><Plus/>新建临时路线</Button>
+      <Button size="icon-sm" v-else variant="ghost" aria-label="编辑当前路线" title="编辑当前路线" :disabled="locked" @click="emit('editRoute')"><Pencil/></Button>
     </div>
     <slot/>
     <div v-if="!points.length" class="patrolEditor emptyTask">
-      <Button v-if="patrol" variant="ghost" :disabled="locked" @click="emit('editRoute')"><Route/>临时巡检</Button>
-      <Button v-else-if="canBrowse" variant="ghost" :disabled="locked" @click="emit('browse','点位')"><MapPin/>选择点位</Button>
+      <Button v-if="!patrol&&canBrowse" variant="ghost" :disabled="locked" @click="emit('browse','点位')"><MapPin/>选择点位</Button>
     </div>
     <PatrolStops v-else v-model:selected="selected" :points="points" :single="!patrol" :readonly="patrol"
       :names="names" :coordinates="onboard" :required-single="!onboard" :locked="locked"
@@ -42,6 +45,9 @@ const loops=defineModel('loops')
   </div>
 </template>
 <style scoped>
+.modeRow{display:flex;gap:6px;align-items:center}
+.modeRow .taskModes{flex:1;min-width:0}
+.newRoute{color:var(--accent);padding-inline:6px}
 .emptyTask{display:grid;place-items:center}
 .navigationPanel .taskModes{background:var(--field);border:1px solid var(--edge);gap:3px}
 .navigationPanel .taskModes button[aria-pressed=true]{color:var(--accent);background:var(--panel)}

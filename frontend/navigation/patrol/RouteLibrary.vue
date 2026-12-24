@@ -61,7 +61,7 @@ function showMenu(event,r){
   <div role="region" class="routeLibrary" aria-label="巡检路线库">
     <template v-if="!route">
       <div class="libraryBar">
-        <strong>路线 <small>{{routes.length}}</small></strong>
+        <small>共 {{routes.length}} 条</small>
         <Button variant="ghost" size="icon-sm" aria-label="搜索路线" :aria-pressed="searching" @click="toggleSearch"><Search/></Button>
         <Button variant="ghost" size="icon-sm" aria-label="新建路线" :disabled="disabled" @click="edit()"><Plus/></Button>
       </div>
@@ -95,7 +95,7 @@ function showMenu(event,r){
         </template>
       </PatrolStops>
       <footer>
-        <Button :disabled="disabled" @click="emit('use',route)">创建任务</Button>
+        <Button :disabled="disabled" @click="emit('use',route)">用于任务</Button>
       </footer>
     </template>
     <div ref="menu" popover="auto" class="routeActions ws-menu">
@@ -119,7 +119,7 @@ function showMenu(event,r){
 .libraryBar{justify-content:space-between}
 .libraryBar strong{font-size:16px;font-weight:600;margin-right:auto;overflow-wrap:anywhere}
 small,p{font-size:12px;font-weight:400;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
-strong small{margin-left:4px;font-size:14px}
+.libraryBar>small{margin-right:auto;font-size:14px}
 .rows,.patrolEditor{position:relative;flex:1 1 0;min-height:100px}
 .rows{overflow:auto;scrollbar-width:thin}
 .entry{padding-right:4px;border-radius:9px;color:var(--muted)}

@@ -173,7 +173,7 @@ p{display:flex;justify-content:center;align-items:center;gap:12px;margin:15vh 0;
 .browsing .openMap:hover .thumb{box-shadow:inset 0 0 0 1px var(--muted)}
 .browsing .picked .openMap .thumb{box-shadow:inset 0 0 0 2px var(--accent)}
 .browsing .openMap:focus-visible{outline:2px solid var(--accent)}
-.browsing .name{margin:9px 2px 2px;font-size:15px;line-height:22px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.browsing .name{margin:8px 2px 2px;font-size:14px;line-height:20px;font-weight:500;overflow-wrap:anywhere;text-wrap:balance}
 .map-tag,.tick{position:absolute;display:flex;align-items:center;top:10px}
 .map-tag{left:8px;width:22px;height:22px;justify-content:center;cursor:help}
 .map-tag::before{content:'';width:9px;height:9px;border-radius:50%;background:var(--positive);box-shadow:0 0 0 3px var(--surface)}

@@ -121,6 +121,7 @@ const gridExpired=computed(()=>props.state?.connected&&props.state.pose&&view.va
      aria-label="图层显示设置">
     <div class="legend-items">
     <Button variant="ghost" size="sm" v-for="[key,label,color] in layers" :key="key" type="button"
+      :title="key==='plan'&&!state?.available?'机载导航就绪后显示规划路径':key==='plan'&&!state?.pathPreview?'机载服务暂不支持路径预览':undefined"
       :aria-pressed="show[key]" @click="show[key]=!show[key]">
      <span class="sample"><i :style="{background:color}"/></span>
      {{key==='prediction'&&planner?planner+' 轨迹':label}}

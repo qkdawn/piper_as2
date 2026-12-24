@@ -232,7 +232,7 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
       await panel.getByRole('button',{name:'多选',exact:true}).click()
       for(const value of ['A','B'])await panel.getByLabel('选择点位：'+value,{exact:true}).check()
       await panel.getByRole('button',{name:'创建路线',exact:true}).click()
-      await panel.getByRole('button',{name:'创建任务',exact:true}).click()
+      await panel.getByRole('button',{name:'用于任务',exact:true}).click()
       assert.deepEqual(await fixed(),before)
     }
     if(!real&&!catalog){

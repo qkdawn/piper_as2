@@ -131,7 +131,7 @@ defineExpose({markers,selected,batch,select,pick,move,editing:true,placing:compu
     </div>
     <footer v-else>
       <Button variant="outline" v-if="canSave" id="nameRoute" :disabled="locked||!valid" @click="edit('route')">保存路线</Button>
-      <Button :disabled="locked||!valid" @click="emit('use',places)">创建任务</Button>
+      <Button :disabled="locked||!valid" @click="emit('use',places)">用于任务</Button>
     </footer>
     <dialog ref="dialog" class="taskDialog" @cancel="form=''" @click.self="form=''">
       <HeadingForm v-if="form==='heading'" :initial="angle" @apply="setHeading" @cancel="form=''"/>

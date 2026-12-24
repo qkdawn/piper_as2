@@ -353,6 +353,21 @@ export function chart(canvas,ui,options,select,obstacle){
     zoom=next;draw()
   }
   canvas.onwheel=e=>{e.preventDefault();magnify(Math.exp(-e.deltaY*.001),pos(e)) }
+  function fitStops(){
+    const points=stops.filter(Boolean).map(pixel)
+    if(!points.length||!state?.map||options.showTerrain||canvas.parentElement.id==='world')return
+    const xs=points.map(p=>p[0]),ys=points.map(p=>p[1])
+    const left=Math.min(...xs),right=Math.max(...xs),top=Math.min(...ys),bottom=Math.max(...ys)
+    const w=canvas.clientWidth,h=canvas.clientHeight
+    // Leave the deck toolbar, scale and pin labels outside the fitted bounds.
+    const k=Math.min((w-80)/(right-left),(h-128)/(bottom-top))
+    if(k<=0)return
+    const next=Number.isFinite(k)?Math.min(options.maxZoom??4,Math.max(.25,zoom*k)):zoom
+    options.followMap=false
+    panX=w/2-centerX+(centerX+offsetX-(left+right)/2)*next/zoom
+    panY=h/2-centerY+(centerY+offsetY-(top+bottom)/2)*next/zoom
+    zoom=next;drag=null;draw()
+  }
   function fit(){
     options.followMap=false
     zoom=1;panX=panY=0;drag=null;draw()
@@ -363,7 +378,7 @@ export function chart(canvas,ui,options,select,obstacle){
   watch(options,draw)
   watch(()=>ui.heights,()=>{preview=null;draw()})
   onScopeDispose(()=>{observer.disconnect();cache.clear()})
-  return {fit,magnify,meter,pixel,update(s,goal,waypoints,canPick,hasOverlay=canPick){
+  return {fit,fitStops,magnify,meter,pixel,update(s,goal,waypoints,canPick,hasOverlay=canPick){
     state=s;target=goal;stops=waypoints;editable=canPick;overlay=hasOverlay;draw()
   }}
 }

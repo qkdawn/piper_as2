@@ -162,16 +162,8 @@ watch([requested,store,locked],([req,data,block])=>{
       <Button size="sm" variant="ghost" :disabled="busy" @click="refresh">刷新</Button>
     </div>
     <div class="navPanelTitle">
-      <strong>{{review?'回放详情':manual?'人工接管':executing?'任务执行':'任务设置'}}</strong>
+      <strong v-if="!setupVisible">{{review?'回放详情':manual?'人工接管':'任务执行'}}</strong>
       <slot name="status"/>
-      <template v-if="!executing&&!manual&&!review&&!unavailable">
-        <Button size="icon-sm" variant="ghost" class="navMore" aria-label="更多任务操作" aria-haspopup="true" @click="more.togglePopover()"><Ellipsis/></Button>
-        <div ref="more" popover="auto" class="navMenu ws-menu" @click="more.hidePopover()">
-          <slot name="tools"/>
-          <button v-if="patrol" id="patrolClear" :disabled="locked||!props.points.length" @click="clearRoute">清空站点</button>
-          <slot name="more"/>
-        </div>
-      </template>
     </div>
     <slot name="caption"/>
     <div v-if="$slots.manual" v-show="manual" class="navManual"><slot name="manual"/></div>
@@ -182,6 +174,14 @@ watch([requested,store,locked],([req,data,block])=>{
       :names="names" :route-name="routeMatch?.name" @mode="setMode" @browse="openTab"
       @edit-route="startDraft(props.points,routeMatch,false,loops)" @change="emit('change',$event)"
       @edit="(i,k,v)=>emit('edit',i,k,v)" @orient="emit('orient')">
+      <template #menu v-if="available">
+        <Button size="icon-sm" variant="ghost" class="navMore" aria-label="更多任务操作" aria-haspopup="true" @click="more.togglePopover()"><Ellipsis/></Button>
+        <div ref="more" popover="auto" class="navMenu ws-menu" @click="more.hidePopover()">
+          <slot name="tools"/>
+          <button v-if="patrol&&props.points.length" id="patrolClear" :disabled="locked" @click="clearRoute">清空站点</button>
+          <slot name="more"/>
+        </div>
+      </template>
       <slot name="editor"/>
     </TaskSetup>
     <div v-if="executing&&!manual" class="navExecution">
@@ -209,4 +209,6 @@ watch([requested,store,locked],([req,data,block])=>{
 .navTabs button[aria-pressed=true]{background:var(--field);color:var(--ink);font-weight:600}
 .navTabs button:disabled{cursor:default;opacity:.55}
 .navTabs+.navPanelTitle{padding-top:0}
+.navigationPanel :is(.navPanelTitle,.navExecutionControls):not(:has(>*)){display:none}
+.navMore:not(:has(+.navMenu button)){display:none}
 </style>

@@ -119,7 +119,7 @@ defineExpose({batch,selected:computed(()=>draft.value&&validPosition(draft.value
  <div ref="root" class="pointLibrary">
   <template v-if="!draft">
    <div v-if="!picked" class="tools">
-    <strong>点位 <small>{{points.length}}</small></strong>
+    <span>共 {{points.length}} 个</span>
     <Button size="icon-sm" variant="ghost" aria-label="搜索点位" title="搜索点位" :aria-pressed="searching" @click="toggleSearch"><Search/></Button>
     <Button size="sm" variant="ghost" :disabled="disabled||!rows.length" title="多选 · Shift 拖动框选" @click="selectMany([])"><ListChecks/>多选</Button>
     <Button size="icon-sm" variant="ghost" aria-label="新建点位" title="新建点位" :disabled="disabled" @click="edit()"><Plus/></Button>
@@ -202,7 +202,7 @@ defineExpose({batch,selected:computed(()=>draft.value&&validPosition(draft.value
 .navigationPanel .pointLibrary{font-size:15px;min-width:0;display:flex;flex:1 0 auto;flex-direction:column;gap:12px}
 .rows{position:relative;flex:1 1 0;min-height:100px;overflow:auto;scrollbar-width:thin}
 .tools strong,.tools span{margin-right:auto}
-.tools small,.tools span{font-size:14px;font-weight:400;color:var(--muted)}
+.tools span{font-size:14px;font-weight:400;color:var(--muted)}
 .pointLibrary input[type=checkbox]{width:16px;height:16px;accent-color:var(--accent);margin:0 0 0 6px}
 .pointLibrary .entry.chosen{background:var(--tint)}
 footer .actions{justify-content:flex-start;flex-wrap:wrap;margin-top:8px}

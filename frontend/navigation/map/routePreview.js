@@ -21,10 +21,7 @@ export function useRoutePreview(props,stops){
       initialYaw=props.pose?.[2]
     }
     if(props.locked||points.length<2)return
-    if(!id){
-      status.value=props.state?.available?'机载服务暂不支持路径预览':'机载导航就绪后显示规划路径'
-      return
-    }
+    if(!id)return
     const mapId=props.state.mapId
     const current=cache,used=new Map(),errors=[]
     let yaw=initialYaw

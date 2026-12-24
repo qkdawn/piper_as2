@@ -1,5 +1,6 @@
 <script setup>
 import Button from '../../shared/ui/Button.vue'
+import {layoutPins} from './pinLayout.js'
 import {patrolPins,pinHeight} from './patrolPins.js'
 import {computed,onBeforeUnmount,ref,shallowRef,watch} from 'vue'
 import {Plane,Raycaster,Vector3} from 'three'
@@ -7,7 +8,7 @@ import CumulativeCloud from '../../perception/cloud/CumulativeCloud.vue'
 import {projectTrack} from '../../perception/cloud/cloudTrack.js'
 import {mapCloud} from '../../perception/cloud/pcd.js'
 
-const props=defineProps(['previewPaths','id','staticPoints','staticStep','visible','stops','progress','selected','localization','pose','path','locked','adding'])
+const props=defineProps(['previewing','previewPaths','id','staticPoints','staticStep','visible','stops','progress','selected','localization','pose','path','locked','adding'])
 const emit=defineEmits(['select','pick'])
 const frame=shallowRef(null),error=ref(''),retry=ref(0)
 const cloud=ref(null),pins=patrolPins()
@@ -23,8 +24,8 @@ const selectable=computed(()=>!props.locked&&!inside.value)
 const editing=computed(()=>props.adding&&selectable.value)
 const stations=computed(()=>props.stops.map((point,i)=>{
  if(!point)return null
- const chosen=props.locked?props.progress.active===i:props.selected===i
- const color=i<props.progress.visited?'#54edc4':props.progress.active===i?'#ffbe54':props.locked?'#ffdf9e':chosen?'#2267f2':'#4588ed'
+ const chosen=props.locked&&!props.previewing?props.progress.active===i:props.selected===i
+ const color=props.locked&&!props.previewing?i<props.progress.visited?'#54edc4':chosen?'#ffbe54':'#ffdf9e':chosen?'#2267f2':'#4588ed'
  return {point,color,chosen}
 }))
 watch(stations,items=>{
@@ -79,7 +80,15 @@ function marker([x,y,yaw],camera,width,height,z=0){
   const q=new Vector3(x+Math.cos(yaw)*.01,y+Math.sin(yaw)*.01,0).project(camera)
   angle=Math.atan2((p.y-q.y)*height,(q.x-p.x)*width)*180/Math.PI
  }
- return [{transform:'translate('+[(1+p.x)*width/2,(1-p.y)*height/2]+')',angle}]
+ return [{x:(1+p.x)*width/2,y:(1-p.y)*height/2,angle}]
+}
+function cloudLabels(camera,width,height){
+ const points=stations.value.map((stop,i)=>{
+  if(!stop)return null
+  const [m]=marker(stop.point,camera,width,height,pinHeight)
+  return m?{x:m.x,y:m.y,i,...stop}:null
+ })
+ return layoutPins(points,width,height,{radius:15,lift:21,bottom:64}).filter(Boolean).sort((a,b)=>Number(a.chosen)-Number(b.chosen))
 }
 </script>
 
@@ -96,17 +105,26 @@ function marker([x,y,yaw],camera,width,height,z=0){
        stroke="#70a6ff" stroke-width="4" fill="none"/>
      <path v-if="path.length" :d="projectTrack(path.map(([x,y])=>[x,y,0]),camera,width,height).path"
        stroke="#70a6ff" stroke-width="4" fill="none"/>
-     <template v-for="(stop,i) in stations" :key="i">
-      <g v-for="m in stop?marker(stop.point,camera,width,height,pinHeight):[]" :key="i" :transform="m.transform"
-         :class="{editable:selectable}" @click.stop="selectable&&emit('select',i)">
-       <title>巡检点 {{i+1}}</title>
-       <circle v-if="stop.chosen" cy="-21" r="19" :fill="stop.color" fill-opacity=".35"/>
-       <path d="M-6 -9a14 14 0 1 1 12 0L0 0Z" stroke-linejoin="round" stroke-width="2"
-         :fill="stop.chosen||locked?stop.color:'#f4f8ff'" :stroke="stop.chosen||locked?'white':stop.color"/>
-       <text text-anchor="middle" y="-17" :fill="locked?'#14293e':stop.chosen?'white':'#144aa2'" font-weight="600" font-size="12">{{i+1}}</text>
+     <template v-for="labels in [cloudLabels(camera,width,height)]">
+      <template v-for="m in labels" :key="'line'+m.i">
+       <g v-if="m.anchor" :stroke="m.chosen?'white':'#cbe3ff'" :stroke-width="m.chosen?2.5:1.5">
+        <line :x1="m.x" :y1="m.y" :x2="m.anchor.x" :y2="m.anchor.y"/>
+        <circle :cx="m.anchor.x" :cy="m.anchor.y" r="3" :fill="m.color"/>
+       </g>
+      </template>
+      <g v-for="m in labels" :key="m.i" :transform="'translate('+[m.x,m.y]+')'"
+         :class="{editable:selectable}" @click.stop="selectable&&emit('select',m.i)">
+       <title>巡检点 {{m.i+1}}</title>
+       <circle v-if="m.chosen" r="19" :fill="m.color" fill-opacity=".35"/>
+       <g stroke-linejoin="round" stroke-width="2"
+         :fill="m.chosen||locked&&!previewing?m.color:'#f4f8ff'" :stroke="m.chosen||locked&&!previewing?'white':m.color">
+        <circle v-if="m.anchor" r="14"/>
+        <path v-else d="M-6 12a14 14 0 1 1 12 0L0 21Z"/>
+       </g>
+       <text text-anchor="middle" y="4" :fill="locked&&!previewing?'#14293e':m.chosen?'white':'#144aa2'" font-weight="600" font-size="12">{{m.i+1}}</text>
       </g>
      </template>
-     <g v-for="m in !inside&&pose?marker(pose,camera,width,height):[]" key="pose" :transform="m.transform">
+     <g v-for="m in !inside&&pose?marker(pose,camera,width,height):[]" key="pose" :transform="'translate('+[m.x,m.y]+')'">
       <title>AS2 机载定位</title>
       <circle r="10" fill="#166aff" stroke="white" stroke-width="2"/>
       <path v-if="m.angle!==null" :transform="'rotate('+m.angle+')'" d="M18 0L-5 -6L-2 0L-5 6Z" fill="white" stroke="#166aff"/>

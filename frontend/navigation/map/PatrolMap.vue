@@ -11,6 +11,8 @@ import {SvgIcon} from '../../app/workspace.js'
 import {useDevice} from '../../communication/device'
 import CameraPane from '../../shared/components/CameraPane.vue'
 import ViewDeck from '../../shared/components/ViewDeck.vue'
+import {Scan} from '@lucide/vue'
+import Button from '../../shared/ui/Button.vue'
 import MapTools from './MapTools.vue'
 import PatrolCloud from './PatrolCloud.vue'
 
@@ -78,9 +80,9 @@ onMounted(()=>{
     <div class="viewport" :class="{selecting:batch?.ids}" @pointerdown.capture="$event.target===canvas&&overlay?.beginBox($event)">
      <canvas ref="canvas" @pointerdown="!adding&&overlay?.dismiss()" :data-tool="locked?'pan':ui.tool" :data-grid-width="grid.width" :data-grid-height="grid.height"
        :aria-label="adding?'点击地图添加巡检点，拖动设置朝向，滚轮缩放':'巡检地图，拖动平移，滚轮缩放'"/>
-     <RouteOverlay v-if="routePreview" :hide-links="true" :markers="markers" :route="routePreview.markers" :selected="routePreview.selected"/>
+     <RouteOverlay :bottom-inset="82" v-if="routePreview" :hide-links="true" :markers="markers" :route="routePreview.markers" :selected="routePreview.selected"/>
      <RouteOverlay
-       :batch="batch" :catalog="library&&selected<0" :hide-links="true" ref="overlay" :placement="placement" v-else-if="!locked" :markers="markers" :route="route" :selected="selected"
+       :bottom-inset="82" :batch="batch" :catalog="library&&selected<0" :hide-links="true" ref="overlay" :placement="placement" v-else-if="!locked" :markers="markers" :route="route" :selected="selected"
        :editable="!locked&&!readonly" :project-back="point=>mapper.meter(point)" :contains="map.contains"
        @select="emit('select',$event)" @edit="(i,patch)=>emit('edit',i,patch)"/>
      <LocalLayers :planner="planner" :state="state" @update="layers=$event"/>
@@ -89,7 +91,7 @@ onMounted(()=>{
   </template>
   <template #cloud="{visible:shown}">
     <div class="viewport">
-     <PatrolCloud :preview-paths="previewPaths" :key="cloudMap.id" :id="cloudMap.id" :static-points="cloudMap.staticPoints"
+     <PatrolCloud :previewing="!!routePreview" :preview-paths="previewPaths" :key="cloudMap.id" :id="cloudMap.id" :static-points="cloudMap.staticPoints"
        :static-step="cloudMap.staticStep" :visible="shown" :stops="stops" :progress="progress" :selected="routePreview?.selected??selected"
        :pose="pose" :localization="state?.runtime?.localization" :path="layers.plan?path:[]" :locked="locked" :adding="adding"
        @select="emit('select',$event)" @pick="pick"/>
@@ -97,7 +99,9 @@ onMounted(()=>{
   </template>
   <template #cloud-tools><div id="patrolCloudTools"></div></template>
   <template #global-tools>
-   <MapTools zoom-only @magnify="mapper.magnify($event)" @fit="mapper.fit()"/>
+   <MapTools zoom-only @magnify="mapper.magnify($event)" @fit="mapper.fit()">
+    <Button v-if="stops.length>1" size="icon-sm" variant="ghost" title="显示全部站点" aria-label="显示全部站点" @click="mapper.fitStops()"><Scan/></Button>
+   </MapTools>
   </template>
   <template #local="{visible}">
    <LocalPlanner ref="local" :visible="visible" :planner="planner" :state="state" :layers="layers" :pose="pose" :path="layers.plan?path:[]"/>
