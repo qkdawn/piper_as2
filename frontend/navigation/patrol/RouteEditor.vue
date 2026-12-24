@@ -30,11 +30,6 @@ function pick(x,y,yaw){append({x,y,yaw,action})}
 function reference(id){
   if(props.byId.has(id))append(fromStop({pointId:id,action},props.byId))
 }
-const references=computed(()=>{
-  if(!props.seed.id)return []
-  const used=new Set(places.value.map(p=>p.pointId))
-  return [...props.byId.values()].filter(p=>!used.has(p.id))
-})
 function addReference(e){
   reference(e.target.value)
   e.target.value=''
@@ -106,7 +101,7 @@ function save(replace){
     else emit('back',saved)
   })
 }
-defineExpose({references,reference,markers,selected,batch,select,pick,move,editing:true,placing:computed(()=>!ids.value)})
+defineExpose({markers,selected,batch,select,pick,move,editing:true,placing:computed(()=>!ids.value)})
 </script>
 
 <template>

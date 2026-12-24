@@ -299,7 +299,7 @@ onBeforeUnmount(()=>{bench.navigationSource=null;disposed=true;sequence++;clearT
     title="保留当前地图和里程计，重新搜索全图并清除旧返航点" @click="send('relocalize')"><LocateFixed/>全局重定位</Button>
   </div>
    </div>
-   <PatrolMap :references="library?.references" @reference="library?.reference($event)" :batch="panel?.batch" ref="patrolMap" v-if="grid" :grid="grid" :state="current" :pose="pose" :path="path" :locked="locked||busy||panel?.browsingRoutes||panel?.saving"
+   <PatrolMap :batch="panel?.batch" ref="patrolMap" v-if="grid" :grid="grid" :state="current" :pose="pose" :path="path" :locked="locked||busy||panel?.browsingRoutes||panel?.saving"
      :cloud-map="maps.find(m=>m.id===mapId&&(m.hasCloud||m.staticPoints))"
      :route-preview="panel?.routePreview" :picking="panel?.picking" :library="!!library&&!panel?.editingRoute" :readonly="panel?.readOnlyRoute" :route="library?.markers??waypoints" :task="taskPresent&&task.mapId===mapId?task:null" @pick="addPoint" :selected="library?library.selected:selected"
      @select="selectMarker" @edit="editStation"/>

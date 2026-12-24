@@ -906,7 +906,7 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
               <div class="sim-grid" @pointerdown.capture="ui.tool==='pick'&&$event.target===mapCanvas&&routeOverlay?.beginBox($event)">
                 <canvas id="map" ref="mapCanvas" :data-tool="ui.tool==='pick'&&(!canEditMap)?'pan':ui.tool" :aria-label="manual?'SLAM 占据栅格，拖动平移，滚轮缩放':'SLAM 占据栅格。点击选目标，拖动设置朝向，滚轮缩放'"></canvas>
                 <RouteOverlay v-if="routePreview" :markers="markers" :route="routePreview.markers" :selected="routePreview.selected"/>
-                <RouteOverlay ref="routeOverlay" :references="pointLibrary?.references" :project="xy=>mapper?.pixel(xy)" @reference="pointLibrary?.reference($event)"
+                <RouteOverlay ref="routeOverlay"
                               :batch="navPanel?.batch" :placement="placement" v-else-if="overlay" :markers="markers" :route="editorRoute" :selected="pointLibrary?pointLibrary.selected:selectedStation"
                               :catalog="pointLibrary&&!navPanel?.editingRoute&&pointLibrary.selected<0" :hide-links="!!pointLibrary&&!navPanel?.editingRoute"
                               :editable="canEditMap&&ui.tool==='pick'" :project-back="p=>mapper.meter(p)" :contains="inMap"

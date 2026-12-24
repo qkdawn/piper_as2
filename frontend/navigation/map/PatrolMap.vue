@@ -14,12 +14,12 @@ import ViewDeck from '../../shared/components/ViewDeck.vue'
 import MapTools from './MapTools.vue'
 import PatrolCloud from './PatrolCloud.vue'
 
-const props=defineProps(['references','readonly','batch','routePreview','picking','library','grid','state','route','pose','path','locked','task','selected','cloudMap'])
+const props=defineProps(['readonly','batch','routePreview','picking','library','grid','state','route','pose','path','locked','task','selected','cloudMap'])
 const visible=ref([])
 const mapVisible=computed(()=>visible.value.includes('global')||visible.value.includes('cloud'))
 const stops=computed(()=>props.routePreview?.markers.map(editorPoint)??(props.task?.waypoints||props.route.map(editorPoint)))
 const progress=computed(()=>routeProgress(props.task||{}))
-const emit=defineEmits(['pick','select','edit','reference'])
+const emit=defineEmits(['pick','select','edit'])
 const canvas=ref(null),markers=shallowRef([])
 const map=computed(()=>onboardGrid(props.grid))
 const adding=computed(()=>!props.locked&&props.picking)
@@ -79,7 +79,7 @@ onMounted(()=>{
      <canvas ref="canvas" @pointerdown="!adding&&overlay?.dismiss()" :data-tool="locked?'pan':ui.tool" :data-grid-width="grid.width" :data-grid-height="grid.height"
        :aria-label="adding?'点击地图添加巡检点，拖动设置朝向，滚轮缩放':'巡检地图，拖动平移，滚轮缩放'"/>
      <RouteOverlay v-if="routePreview" :hide-links="true" :markers="markers" :route="routePreview.markers" :selected="routePreview.selected"/>
-     <RouteOverlay :references="references" :project="xy=>mapper?.pixel(xy)" @reference="emit('reference',$event)"
+     <RouteOverlay
        :batch="batch" :catalog="library&&selected<0" :hide-links="true" ref="overlay" :placement="placement" v-else-if="!locked" :markers="markers" :route="route" :selected="selected"
        :editable="!locked&&!readonly" :project-back="point=>mapper.meter(point)" :contains="map.contains"
        @select="emit('select',$event)" @edit="(i,patch)=>emit('edit',i,patch)"/>
