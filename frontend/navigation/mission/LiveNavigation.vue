@@ -2,7 +2,7 @@
 import Button from '../../shared/ui/Button.vue'
 import Badge from '../../shared/ui/Badge.vue'
 import Switch from '../../shared/ui/Switch.vue'
-import {ArrowLeft,LocateFixed,Map as MapIcon,MapPinned,CornerUpLeft,House,Activity,Radio,ChevronDown,Settings2} from '@lucide/vue'
+import {ArrowLeft,LocateFixed,Map as MapIcon,MapPinned,CornerUpLeft,House,Activity,Radio,ChevronDown} from '@lucide/vue'
 import LoadingHint from '../../shared/components/LoadingHint.vue'
 import {computed,inject,ref,shallowRef,onMounted,onBeforeUnmount,watch} from 'vue'
 import {useRtc} from '../../communication/rtc'
@@ -14,7 +14,6 @@ import NavigationPanel from '../patrol/NavigationPanel.vue'
 import NavigationActions from './NavigationActions.vue'
 import NavigationExecution from './NavigationExecution.js'
 import LiveExecution from './LiveExecution.vue'
-import OnboardInspection from './OnboardInspection.vue'
 import RobotLocalization,{mapObservation} from './RobotLocalization.js'
 import MotionDiagnostics from './MotionDiagnostics.vue'
 import NavigationMapPicker from '../map/NavigationMapPicker.vue'
@@ -26,8 +25,8 @@ function editStation(index,patch){
  Object.assign(points.value[index],patch)
  selected.value=index
 }
-const patrolMap=ref(null),inspection=ref(null)
-const diagnosticsOpen=ref(false)
+const patrolMap=ref(null)
+
 function connect(){document.getElementById('device-link')?.click()}
 const bench=inject('bench')
 const maps=shallowRef([]),mapId=ref(''),grid=shallowRef(null)
@@ -78,7 +77,6 @@ const retry=computed(()=>fresh.value&&state.value.desiredMap?.id&&
 const pending=computed(()=>state.value.pending&&state.value.pending!==state.value.ack)
 const ready=computed(()=>!busy.value&&!pending.value&&!active.value&&!loading.value&&current.value?.available)
 const serviceLabels={ready:'导航可用',recovering:'正在恢复导航',localizing:'导航准备中',error:'导航异常',loading:'正在加载',stopping:'正在卸载',idle:'导航未启用'}
-const componentLabels={ready:'就绪',running:'运行中',waiting:'等待依赖',error:'异常',recovering:'恢复中',stopping:'停止中',starting:'启动中'}
 const labels={uploading:'正在传输地图',loading:'正在加载地图',localizing:'正在自动定位',idle:'待巡检',failed:'未完成',stopped:'任务已终止',offline:'机载导航未连接',ready:'待命',running:'巡检中',starting:'正在启动',paused:'任务已暂停',arrived:'已完成',blocked:'未完成',error:'运行异常',canceled:'任务已取消',returning:'返航中',canceling:'正在取消目标'}
 const stopCode=computed(()=>drive.value?.stopMatched?drive.value.stopResponse:null)
 const stopFailed=computed(()=>stopCode.value!=null&&stopCode.value!==0)
@@ -204,7 +202,17 @@ onMounted(async()=>{
  await mapList(refresh())
  if(!disposed)timer=setTimeout(poll,500)
 })
-onBeforeUnmount(()=>{disposed=true;sequence++;clearTimeout(timer)})
+onMounted(()=>{
+ bench.navigationSource={
+  get state(){return state.value},
+  get maps(){return maps.value},
+  get map(){return mapId.value},
+  get showingSpeed(){return locked.value||!!stopStatus.value},
+  get locked(){return locked.value||busy.value||loading.value},
+  select(id){if(!this.locked)mapId.value=id}
+ }
+})
+onBeforeUnmount(()=>{bench.navigationSource=null;disposed=true;sequence++;clearTimeout(timer)})
 </script>
 
 <template>
@@ -250,7 +258,6 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearTimeout(timer)})
                    @orient="patrolMap?.orient()" @mode="patrol=$event;selected=points.length-1" @apply="applyPlaces" @change="points=$event"
                    @edit="(i,key,value)=>points[i][key]=value">
    <template #more>
-    <Button variant="ghost" size="sm" @click="inspection.showModal()">机载诊断</Button>
     <Button variant="ghost" size="sm" v-if="fresh&&state.desiredMap?.id===mapId" :disabled="busy||pending||state.cancelling||state.phase==='uploading'" @click="send('unload_map')">卸载机载地图</Button>
    </template>
    <template #status>
@@ -259,7 +266,6 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearTimeout(timer)})
       problem:fresh&&(state.cancelling||['error','recovering'].includes(state.runtime?.phase)),
       failed:fresh&&(task.cancelResult==='rejected'||stopFailed)
     }">{{phaseLabel}}</Badge>
-    <Button variant="ghost" size="icon-sm" v-if="locked||!mapId" title="机载诊断" aria-label="机载诊断" @click="inspection.showModal()"><Settings2/></Button>
    </template>
    <template #empty>尚未选择地图</template>
    <template #editor>
@@ -267,41 +273,23 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearTimeout(timer)})
     <span v-if="places.some(p=>p.action&&p.action!=='arrive')" class="note" role="status">真机不执行停留和快照动作</span>
    </template>
    <template #liveExecution="{catalog,routes}">
-    <LiveExecution :state="task" :binding="binding" :catalog="catalog" :routes="routes" :compact="diagnosticsOpen"/>
+    <LiveExecution :state="task" :binding="binding" :catalog="catalog" :routes="routes"/>
    </template>
    <template #details>
     <label v-if="!locked&&mapId" class="return"><CornerUpLeft/>结束后返回起点<Switch v-model="returnHome" aria-label="结束后返回起点" :disabled="busy"/></label>
     <NavigationExecution v-if="!locked&&current" :state="task"/>
-    <MotionDiagnostics v-if="locked" :state="state" :show-body="!stopStatus" @details="diagnosticsOpen=$event"/>
-    <dialog ref="inspection" class="inspectDialog" @click.self="inspection.close()">
-      <div>
-        <Button variant="ghost" size="icon-sm" class="closeInspection" aria-label="关闭诊断" @click="inspection.close()">×</Button>
-        <section v-if="fresh&&state.runtime?.components" aria-label="导航组件" class="components">
-         <strong>{{serviceLabels[state.runtime.phase]||state.runtime.phase}}</strong>
-         <p v-if="state.recoveryEnabled===false">未启用自动恢复</p>
-         <p v-if="state.runtime.firstFault&&state.runtime.firstFault.id!==state.runtime.lastFault?.id">初始故障 · {{state.runtime.firstFault.error}}</p>
-         <p v-if="state.runtime.lastFault">最近故障 · {{state.runtime.lastFault.error}} {{state.runtime.lastFault.signal}}</p>
-         <small v-if="state.runtimeId">运行实例 {{state.runtimeId.slice(0,8)}}</small>
-         <dl v-for="(item,name) in state.runtime.components" :key="name">
-          <dt>{{name}}</dt><dd>{{componentLabels[item.phase]||item.phase}}</dd>
-          <dd v-if="item.error">{{item.error}}</dd>
-         </dl>
-        </section>
-        <OnboardInspection :active-id="onboardMap" :maps="maps" :locked="locked||busy||loading" @select="mapId=$event;inspection.close()"/>
-        <MotionDiagnostics v-if="!locked&&(state.connected||state.motion||state.lastMotion)" :state="state"/>
-      </div>
-    </dialog>
+    <MotionDiagnostics v-if="locked" :state="state" :show-body="!stopStatus" compact @inspect="bench.diagnosticTab='motion'"/>
    </template>
    <template #actions>
     <p v-if="state.note&&(state.connected||state.note!=='请先连接 AS2')" class="note" role="status">{{state.note}}</p>
   <p v-if="pending" role="status" class="note">等待机载确认</p>
   <p v-if="state.checkpointError" role="alert">进度保存失败 · {{state.checkpointError}}</p>
   <p v-if="state.uploadError" role="alert">地图传输失败 · {{state.uploadError}}</p>
-  <p v-if="task.cancelResult==='rejected'" role="alert">Nav2 未确认取消原目标</p>
+  <p v-if="task.cancelResult==='rejected'" role="alert">Nav2 未确认取消原目标 <Button size="xs" variant="ghost" @click="bench.diagnosticTab='navigation'">查看诊断</Button></p>
   <p v-if="task.review&&taskPresent" class="note">请核对当前站点是否已到达，继续将重新执行该站。</p>
   <p v-if="task.phase==='interrupted'&&ready" class="note">导航已恢复，等待手动继续。</p>
-  <p v-else-if="taskPresent&&task.error&&task.error!==state.note" class="note">{{task.error}}</p>
-  <p v-if="driveError" role="alert">{{driveError}}</p>
+  <p v-else-if="taskPresent&&task.error&&task.error!==state.note" class="note">{{task.error}} <Button size="xs" variant="ghost" @click="bench.diagnosticTab='navigation'">查看诊断</Button></p>
+  <p v-if="driveError" role="alert">{{driveError}} <Button size="xs" variant="ghost" @click="bench.diagnosticTab='motion'">查看诊断</Button></p>
   <p v-if="error" role="alert">{{error}}</p>
     <div v-if="stopStatus" class="stop-feedback">
       <span><Radio/>停止指令</span>
@@ -336,13 +324,6 @@ onBeforeUnmount(()=>{disposed=true;sequence++;clearTimeout(timer)})
 .map-select svg{position:absolute;left:10px;pointer-events:none;width:16px;color:var(--muted)}
 .map-select svg:last-child{left:auto;right:9px}
 .map-tools{display:flex;gap:8px;margin-left:auto}
-.inspectDialog{padding:0;border:0;border-radius:12px;background:var(--panel,#fff);color:inherit;width:min(460px,90vw)}
-.inspectDialog>div{padding:22px}
-.components{clear:both;font-size:13px;overflow-wrap:anywhere}
-.components dl{display:grid;grid-template-columns:1fr auto;margin:0;padding:5px 0;border-bottom:1px solid var(--edge)}
-.components dd{margin:0;color:var(--muted)}
-.components dd+dd{grid-column:1/-1;color:var(--danger)}
-.closeInspection{float:right;border:0;background:none;font-size:18px;color:var(--muted)}
 .return{cursor:pointer}
 .return>svg,.stop-feedback svg{width:15px;height:15px;color:var(--muted)}
 .return>svg{flex:none}

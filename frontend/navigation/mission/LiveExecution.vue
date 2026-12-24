@@ -4,7 +4,7 @@ import {Check,Navigation,Repeat2,House} from '@lucide/vue'
 import Button from '../../shared/ui/Button.vue'
 import {routeProgress} from '../patrol/patrol.js'
 
-const props=defineProps({state:Object,binding:Object,catalog:Array,routes:Array,compact:Boolean})
+const props=defineProps({state:Object,binding:Object,catalog:Array,routes:Array})
 const progress=computed(()=>routeProgress(props.state))
 const list=ref(null),expanded=ref(-1)
 watch([()=>props.state.id,()=>props.state.mapId,()=>progress.value.active],()=>{expanded.value=-1})
@@ -40,8 +40,8 @@ const title=computed(()=>{
  if(matches.length===1)return matches[0].name
  return stops.length===1?'单点导航':'多点巡检'
 })
-watch([list,()=>progress.value.active,()=>props.compact,expanded],([el,active])=>{
- const i=expanded.value>=0&&!props.compact?expanded.value:active
+watch([list,()=>progress.value.active,expanded],([el,active])=>{
+ const i=expanded.value>=0?expanded.value:active
  const row=el?.children[i]
  if(!row)return
  const top=row.offsetTop,bottom=top+row.offsetHeight
@@ -61,7 +61,7 @@ watch([list,()=>progress.value.active,()=>props.compact,expanded],([el,active])=
    <span role="status" id="patrolProgress" :data-completed="progress.completed"
      :aria-label="'已完成 '+progress.completed+' / '+progress.total+' 站'">{{progress.completed}} / {{progress.total}}</span>
   </div>
-  <ol ref="list" :class="{compact}">
+  <ol ref="list">
    <li v-for="(station,i) in stations" :key="i" :aria-current="i===progress.active?'step':undefined" :class="{done:i<progress.visited}">
     <Button variant="ghost" class="station" :aria-expanded="expanded===i"
       :aria-label="station.name+(i===progress.active?'，当前站':i<progress.visited?'，已完成':'')+'，查看坐标和朝向'"
@@ -92,7 +92,6 @@ watch([list,()=>progress.value.active,()=>props.compact,expanded],([el,active])=
 .live-route progress{min-width:0;flex:1;accent-color:var(--brand)}
 .live-route progress::-webkit-progress-value{background:var(--brand)}
 .live-route ol{position:relative;max-height:clamp(148px,calc(100dvh - 410px),470px);scrollbar-width:thin;overscroll-behavior:contain}
-.live-route .compact li:not([aria-current]){display:none}
 .live-route li{margin:3px 0}
 .live-route .station{justify-content:flex-start;gap:12px;padding:10px 12px;border-radius:10px;min-height:46px;height:auto;width:100%;text-align:left;color:var(--ink)}
 .live-route li[aria-current] .station{background:var(--tint)}

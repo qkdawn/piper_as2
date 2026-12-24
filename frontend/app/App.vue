@@ -9,6 +9,7 @@ import {useOrin} from '../communication/orin'
 import ControlSession from '../control/drive/ControlSession.vue'
 import Environment from '../shared/components/Environment.vue'
 import DeviceLink from '../communication/DeviceLink.vue'
+import DiagnosticsButton from '../communication/DiagnosticsButton.vue'
 import TaskStatus from '../data/capture/TaskStatus.vue'
 import Preferences from '../shared/components/Preferences.vue'
 import DialogHeading from '../shared/components/DialogHeading.vue'
@@ -19,6 +20,7 @@ import Rail from '../shared/components/Rail.vue'
 import {applyStyles} from './workspaceStyles.js'
 
 const LiveNavigation = defineAsyncComponent(() => import('../navigation/mission/LiveNavigation.vue'))
+const DiagnosticsSheet = defineAsyncComponent(() => import('../communication/DiagnosticsSheet.vue'))
 const Physics = defineAsyncComponent(() => import('../simulation/session/Physics.vue'))
 const router = useRouter()
 const route = useRoute()
@@ -55,6 +57,8 @@ const blocked = computed(() => {
   return ''
 })
 const bench = reactive({
+  diagnosticTab:'',
+  navigationSource:null,
   navigationQuery:computed(()=>route.fullPath.split('#')[0].split('?')[1]||''),
   page,active,blocked,simulator,env:computed(()=>current.value.env),
   links:computed(()=>workspaceLinks(current.value.env,standalone)),
@@ -74,6 +78,7 @@ const bench = reactive({
   },
 })
 provide('bench',bench)
+watch(()=>route.fullPath,()=>{bench.diagnosticTab=''})
 const theme=useTheme()
 watchEffect(()=>applyStyles(route.name,page.value,theme.value))
 
@@ -175,6 +180,7 @@ useEventListener(document, 'click', event => {
       <div class="headSpace"></div>
       <TaskStatus/>
       <div v-if="liveNavigation||simulator" id="plannerLayout"></div>
+      <DiagnosticsButton v-if="bench.env==='real'&&!standalone"/>
       <DeviceLink v-if="page==='overview'||page==='faces'||liveNavigation"/>
       <div v-if="simulator" id="simActions"></div>
       <div v-if="page==='physics'" id="physicsActions"></div>
@@ -191,6 +197,7 @@ useEventListener(document, 'click', event => {
         <component v-else :is="Component" :key="route.name==='data' ? String(route.query.replay) : route.name"/>
       </RouterView>
     </main>
+    <DiagnosticsSheet v-if="bench.diagnosticTab&&bench.env==='real'"/>
   </div>
   <div v-if="retryPage" role="alert" class="route-retry">
     页面资源加载失败，请先保存编辑内容。重新加载会断开当前连接。

@@ -5,6 +5,7 @@ import {computed, inject, nextTick, onBeforeUnmount, onMounted, ref, useTemplate
 import {pageTitles, SvgIcon} from '../../app/workspace'
 import CameraPane from '../../shared/components/CameraPane.vue'
 import DeviceLink from '../../communication/DeviceLink.vue'
+import DiagnosticsButton from '../../communication/DiagnosticsButton.vue'
 import ViewDeck from '../../shared/components/ViewDeck.vue'
 import Environment from '../../shared/components/Environment.vue'
 import TaskStatus from '../../data/capture/TaskStatus.vue'
@@ -98,6 +99,7 @@ onBeforeUnmount(() => lifetime.abort())
     <div class="fill"></div>
     <TaskStatus v-if="bench"/>
     <div id="drive-layout"></div>
+    <DiagnosticsButton v-if="bench"/>
     <DeviceLink :locked="!!(panel.lease || panel.pending || data.stop_pending)" @changed="live.poll"/>
   </div>
   <div class="drive-tools">

@@ -124,13 +124,16 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
       await page.goto(base+'/real#patrol')
     }
     let panel=page.getByRole('region',{name:'真机导航巡检',exact:true})
-    await panel.getByRole('button',{name:'更多任务操作'}).click()
-    await panel.getByRole('button',{name:'机载诊断',exact:true}).click()
-    await panel.locator('.inspection summary').click()
-    await panel.getByText('sample map',{exact:false}).first().waitFor()
-    await panel.getByRole('button',{name:'读取所选地图日志'}).click()
-    await panel.getByText('sample log').waitFor({timeout:3000})
-    await panel.getByRole('button',{name:'关闭诊断'}).click()
+    const sheet=page.getByRole('dialog',{name:'机载诊断'})
+    const inspect=async name=>{
+      await page.getByRole('button',{name:'机载诊断',exact:true}).click()
+      await sheet.getByRole('tab',{name,exact:true}).click()
+    }
+    await inspect('系统与日志')
+    await sheet.getByText('sample map',{exact:false}).first().waitFor()
+    await sheet.getByRole('button',{name:'读取所选地图日志'}).click()
+    await sheet.getByText('sample log').waitFor({timeout:3000})
+    await sheet.getByRole('button',{name:'关闭诊断'}).click()
     assert.equal(requests.length,0)
     if(catalog){
       await panel.locator('canvas[data-grid-width="3"][data-grid-height="2"]').waitFor()
@@ -220,7 +223,10 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
       }
       const acknowledgement=panel.getByText('等待机载确认',{exact:true})
       await acknowledgement.waitFor()
-      const diagnostics=panel.getByRole('region',{name:'速度诊断'})
+      await inspect('运动')
+      const diagnostics=sheet.getByRole('region',{name:'速度诊断'})
+      assert.equal(await panel.getByRole('table',{name:'各层速度'}).count(),0)
+      await panel.getByRole('button',{name:'停止',exact:true}).click({trial:true})
       await diagnostics.getByText('当前机载版本未提供速度诊断').waitFor()
       const sample={age:.1,count:12,nonzero:9,v:[.12,0,0]}
       const motion={nav:sample,smooth:sample,output:{...sample,v:[0,0,0]},published:null,
@@ -228,8 +234,6 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
       state={...state,motion,age:.1,bodyVelocity:{age:.1,v:[.002,0,null]},
         lastMotion:{...motion,phase:'stopped',completedAt:'2026-01-02T10:20:30Z'}}
       await diagnostics.getByText('防碰撞后当前为零').waitFor()
-      assert.equal(await diagnostics.getByRole('table').count(),0)
-      await diagnostics.getByRole('button',{name:'速度诊断'}).click()
       await diagnostics.getByRole('table',{name:'各层速度'}).waitFor()
       assert.match(await diagnostics.innerText(),/停车 · CheckBase/)
       await diagnostics.getByText('采样说明').click()

@@ -1,10 +1,9 @@
 <script setup>
 import Button from '../shared/ui/Button.vue'
-import {computed,ref,watch} from 'vue'
+import {computed,inject,ref,watch} from 'vue'
 import {storeToRefs} from 'pinia'
 import {onKeyStroke} from '@vueuse/core'
 import {SvgIcon} from '../app/workspace'
-import OnboardInspection from '../navigation/mission/OnboardInspection.vue'
 import ReleaseRecord from './ReleaseRecord.vue'
 import OrinOffline from './OrinOffline.vue'
 import SshSetup from './SshSetup.vue'
@@ -15,6 +14,7 @@ import {useDevice} from './device'
 import {date,links,useOrin} from './orin'
 
 const device=useDevice()
+const bench=inject('bench')
 const offline=ref()
 const orin=useOrin()
 const {report,error,busy,history,view,selected}=storeToRefs(orin)
@@ -98,7 +98,7 @@ function details(token){
         </div>
       </details>
       <OrinServices :modules="modules" :current="currentId" :busy="busy" :unavailable="unavailable" @select="showService"/>
-      <OnboardInspection :maps="[]" locked/>
+      <Button variant="outline" size="sm" @click="bench.diagnosticTab='logs'">机载地图与日志</Button>
     </div>
     <OrinDetail v-if="current" :key="current.id" :service="current" :mode="selected===current.id?view:''"
       :busy="busy" :unavailable="unavailable" @close="currentId=''" @history="showHistory(false)" @read="query($event,current.id)"/>

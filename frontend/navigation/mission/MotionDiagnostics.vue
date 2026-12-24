@@ -1,12 +1,12 @@
 <script setup>
 import {computed,ref,watch,onMounted,onBeforeUnmount} from 'vue'
-import {Activity,ChevronDown,History} from '@lucide/vue'
+import {Activity,History} from '@lucide/vue'
 import Button from '../../shared/ui/Button.vue'
 
-const props=defineProps({state:{type:Object,required:true},showBody:{type:Boolean,default:true}})
-const emit=defineEmits(['details'])
+const props=defineProps({state:{type:Object,required:true},compact:Boolean,showBody:{type:Boolean,default:true}})
+const emit=defineEmits(['inspect'])
 const history=ref(false)
-const expanded=ref(false)
+
 const elapsed=ref(0)
 let received=performance.now(), timer
 watch(()=>props.state,(state,old)=>{
@@ -30,8 +30,7 @@ const actions={none:'无干预',stop:'停车',slowdown:'减速',approach:'接近
 const phases={stopped:'任务终止',paused:'任务暂停',interrupted:'任务中断',failed:'未完成',arrived:'已到达'}
 const motion=computed(()=>history.value?props.state.lastMotion:props.state.motion)
 const offline=computed(()=>!history.value&&!props.state.connected)
-const details=computed(()=>Boolean((expanded.value||history.value)&&!offline.value&&(motion.value||props.state.bodyVelocity)))
-watch(details,value=>emit('details',value),{immediate:true})
+const details=computed(()=>Boolean(!props.compact&&!offline.value&&(motion.value||props.state.bodyVelocity)))
 const running=computed(()=>history.value||props.state.phase==='running')
 // Only a display freshness indicator. The body stream has its own receive time.
 const seconds=value=>Number.isFinite(value)&&value>=0?value:Infinity
@@ -92,12 +91,9 @@ const summary=computed(()=>{
 </script>
 
 <template>
-  <section class="diagnostics" aria-label="速度诊断">
-    <header><strong><Activity :size="18"/>{{history?'速度快照':showBody?'机身速度':'运动状态'}}</strong>
-      <Button v-if="state.lastMotion" variant="ghost" :size="history?'sm':'icon-sm'" :title="history?'返回实时':'上次快照'" :aria-label="history?'返回实时':'上次快照'" @click="history=!history"><History/>{{history?'返回实时':''}}</Button>
-      <Button v-if="!offline&&!history&&(motion||state.bodyVelocity)" variant="ghost" size="icon-sm" aria-label="速度诊断" :title="expanded?'收起速度诊断':'展开速度诊断'" :aria-expanded="expanded" @click="expanded=!expanded">
-        <ChevronDown/>
-      </Button>
+  <section v-if="!compact||showBody||summary" class="diagnostics" :aria-label="compact?'实时速度':'速度诊断'">
+    <header v-if="!compact||showBody"><strong><Activity :size="18"/>{{history?'速度快照':showBody?'机身速度':'运动链路'}}</strong>
+      <Button v-if="!compact&&state.lastMotion" variant="ghost" :size="history?'sm':'icon-sm'" :title="history?'返回实时':'上次快照'" :aria-label="history?'返回实时':'上次快照'" @click="history=!history"><History/>{{history?'返回实时':''}}</Button>
     </header>
     <p v-if="history">冻结快照 · {{phases[motion.phase]||motion.phase}} · {{new Date(motion.completedAt).toLocaleString()}}</p>
     <div v-else-if="showBody" class="metrics">
@@ -105,7 +101,7 @@ const summary=computed(()=>{
       <div><div><b>{{velocity(speed?.[2])}}</b> rad/s</div><span>转向速度</span></div>
     </div>
     <p v-if="body?.status&&!offline&&!summary.includes('机身实测')" class="muted">机身实测信号{{body.status}}</p>
-    <p v-if="summary" role="status">{{summary}}</p>
+    <p v-if="summary" role="status">{{summary}} <Button v-if="compact" size="xs" variant="ghost" @click="emit('inspect')">查看诊断</Button></p>
     <div class="breakdown" v-if="details">
       <table aria-label="各层速度">
         <thead><tr><th>来源</th><th>前向</th><th>侧向</th><th>转向</th></tr></thead>
@@ -145,7 +141,8 @@ const summary=computed(()=>{
 </template>
 
 <style scoped>
-.navigationPanel .diagnostics{border-top:1px solid var(--edge);padding-top:14px;font-size:14px;color:var(--muted);font-variant-numeric:tabular-nums}
+.navigationPanel .diagnostics{border-top:1px solid var(--edge);padding-top:14px}
+.diagnostics{background:transparent;border:0;font-size:14px;color:var(--muted);font-variant-numeric:tabular-nums}
 .navigationPanel>.diagnostics{margin-top:auto}
 header{background:transparent;border:0;padding:0;display:flex;align-items:center;gap:8px;font-size:16px;color:var(--ink)}
 header strong{display:flex;align-items:center;gap:8px;font-size:inherit;margin-right:auto}
@@ -154,7 +151,7 @@ header strong{display:flex;align-items:center;gap:8px;font-size:inherit;margin-r
 .metrics b{font-size:24px;letter-spacing:-.03em;font-weight:600;margin-right:3px}
 .metrics span{display:block;margin-top:3px}
 p{margin:7px 0;line-height:1.5}
-header button[aria-expanded=true] svg{transform:rotate(180deg)}
+
 .breakdown{overflow-x:auto;padding-top:6px}
 table{width:100%;border-collapse:collapse;white-space:nowrap;font-size:14px}
 thead{position:static}
