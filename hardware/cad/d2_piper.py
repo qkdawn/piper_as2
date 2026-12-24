@@ -17,7 +17,7 @@ LIFT = DOCK_ORIGIN[2] + orin.HEIGHT + 5  # provisional gap above the dock
 HOLES = [(FLANGE_X + x, y) for x in (-35, 35) for y in (-35, 35)]
 
 
-def equipment():
+def dock_equipment():
     yield "sdk_panel", box((22, 64, 1), (SDK_X, 0, SDK_Z - 1.5), 4), orin.BASE
     for name, y, width, color in [("bat", -18, 11, orin.GOLD),
                                   ("sbus", -5, 6, orin.DARK),
@@ -25,6 +25,10 @@ def equipment():
         yield name, box((14, width, 1), (SDK_X, y, SDK_Z - 0.5), 0.8), color
     for name, shape, color in orin.dock():
         yield f"orin_{name}", shape.translate(DOCK_ORIGIN), color
+
+
+def equipment():
+    yield from dock_equipment()
     for side, y in (("left", 76), ("right", -76)):
         spacer = box((136, 16, LIFT), (0, y, LIFT / 2), 3)
         holes = [(x, 0) for x, row in RAIL_HOLES if row == y]
