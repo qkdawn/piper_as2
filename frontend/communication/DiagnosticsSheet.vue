@@ -18,6 +18,7 @@ const snapshot=shallowRef({}),error=ref('')
 const state=computed(()=>source.value?.state??snapshot.value)
 const activeMap=computed(()=>state.value.desiredMap?.id||state.value.mapId)
 const fresh=computed(()=>state.value.connected&&!state.value.stale&&!(state.value.age>=2)&&state.value.phase!=='offline')
+const pose=computed(()=>fresh.value?state.value.pose:null)
 const runtime=computed(()=>fresh.value?state.value.runtime:null)
 const drive=computed(()=>{
  const d=state.value.drive
@@ -98,6 +99,8 @@ useEventListener(document,'keydown',event=>{
     <TabsContent value="navigation">
      <h3>定位与导航</h3>
      <RobotLocalization :state="state" :map-id="activeMap"/>
+     <div v-if="pose" class="row">位置与朝向<span>{{pose.slice(0,2).map(x=>x.toFixed(2)).join(', ')}} m · {{Math.round(pose[2]*180/Math.PI)}}°</span></div>
+     <div v-if="fresh&&state.path?.length" class="row">规划路径<span>{{state.path.length}} 点</span></div>
      <div class="row">导航服务<span>{{service}}</span></div>
      <p v-if="runtime&&state.runtimeId">运行实例 {{state.runtimeId.slice(0,8)}}</p>
      <p v-if="runtime&&state.recoveryEnabled===false">未启用自动恢复</p>

@@ -117,7 +117,7 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
       await page.locator('#nameRoute').click()
       await page.locator('#patrolName').fill('反向巡检')
       await page.locator('.patrolNaming button[type=submit]').click()
-      await page.locator('.routeTitle label').filter({hasText:'反向巡检'}).waitFor()
+      await page.getByRole('button',{name:/巡检路线，反向巡检/}).waitFor()
       assert.deepEqual(saved[0].stops,[...routeAsset.stops].reverse())
       assert.equal(saved[0].binding.version,version)
       assert.equal(requests.length,0)
@@ -152,9 +152,11 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
     await panel.getByRole('button',{name:'开始巡检',exact:true}).click()
     if(!real){
       if(!catalog){
-        await panel.locator('.telemetry .path').waitFor({state:'detached'})
+        assert.equal(await panel.locator('.telemetry').count(),0)
         state={...state,path:[[1,1],[3,1]]}
-        await panel.getByText('路径 2 点',{exact:true}).waitFor()
+        await inspect('导航')
+        await sheet.getByText('2 点',{exact:true}).waitFor()
+        await page.getByRole('button',{name:'关闭诊断'}).click()
         // A responsive canvas is sized in device pixels. Detect the measured
         // path colour in the southern/northern half of the 4 m map.
         const pathPixels=()=>panel.locator('canvas[data-grid-width]').evaluate(c=>{
@@ -168,13 +170,15 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
         assert.deepEqual(await pathPixels(),[false,true])
         state={...state,path:[[1,3],[3,3]],pose:[2,2,0],runtime:{phase:'ready',
           localization:{mapId,localized:true,odometry:'robot_pose',tracking:'GICP'}}}
-        await panel.locator('.telemetry').getByText(/2.00, 2.00/).waitFor()
-        const location=panel.locator('.robotLocation')
+        await inspect('导航')
+        await sheet.getByText(/2.00, 2.00/).waitFor()
+        const location=sheet.locator('.robotLocation:visible')
         await location.getByText('定位跟踪中').waitFor()
         assert.doesNotMatch(await location.innerText(),/GICP/)
         await location.locator('summary').click()
         await location.getByText('地图匹配 GICP').waitFor()
         await location.locator('summary').click()
+        await page.getByRole('button',{name:'关闭诊断'}).click()
         assert.deepEqual(await pathPixels(),[true,false])
         const cells=require('node:zlib').deflateSync(Buffer.from([3,2,1,4])).toString('base64')
         const grid={origin:[.4,.4],res:.25,w:2,h:2,yaw:0,cells,age:.1}
@@ -182,7 +186,9 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
         const cloud={ageAtRead:.1,format:'delta16cm',data:Buffer.from([0,0,0,0,0,0,20,0,20,0,16,0]).toString('base64')}
         const fan={age:.1,data:Buffer.from([0,255,0,2,0,0,0,0,100,0,30,0]).toString('base64')}
         state={...state,age:.1,localView:{grid,trajectory,cloud,fan}}
-        await panel.getByTitle(/障碍 1 格 · 未知 25%/).waitFor()
+        await panel.getByRole('button',{name:'图层',exact:true}).click()
+        await page.getByText(/障碍 1 格 · 未知 25%/).waitFor()
+        await page.keyboard.press('Escape')
         const local=panel.getByLabel('三维点云与 MPPI 候选轨迹')
         await local.waitFor()
         await panel.getByText('2 点 · 1 条候选').waitFor()
@@ -196,7 +202,7 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
           return seen
         })
         assert.deepEqual(await colors(),[true,true])
-        await panel.getByRole('button',{name:'视图',exact:true}).click()
+        await page.getByRole('button',{name:'视图',exact:true}).click()
         await page.getByRole('checkbox',{name:'局部规划',exact:true}).uncheck()
         await page.keyboard.press('Escape')
         await local.waitFor({state:'hidden'})
@@ -209,18 +215,23 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
         await panel.getByRole('button',{name:'局部障碍'}).click()
         await page.keyboard.press('Escape')
         assert.equal(await layers.getAttribute('aria-expanded'),'false')
-        state={...state,age:4}
+        state={...state,localView:{grid:{...grid,age:4},trajectory:{...trajectory,age:4}}}
         await panel.getByText(/局部图已过期/).waitFor()
+        state={...state,age:4}
+        await panel.getByText('等待机载状态',{exact:true}).waitFor()
         assert.deepEqual(await colors(),[false,false])
+        state={...state,age:.1,localView:{grid,trajectory,cloud,fan}}
         await panel.getByTitle('恢复布局',{exact:true}).click()
-        await panel.getByRole('button',{name:'视图',exact:true}).click()
+        await page.getByRole('button',{name:'视图',exact:true}).click()
         await page.getByRole('checkbox',{name:'局部规划',exact:true}).check()
         await page.keyboard.press('Escape')
         await local.waitFor()
         state={...state,path:[],pose:null,localView:null,age:0}
-        await panel.locator('.telemetry .position').waitFor({state:'detached'})
+        await inspect('导航')
+        await sheet.getByText('位置与朝向',{exact:true}).waitFor({state:'hidden'})
+        await sheet.getByText('规划路径',{exact:true}).waitFor({state:'hidden'})
+        await page.getByRole('button',{name:'关闭诊断'}).click()
         assert.deepEqual(await pathPixels(),[false,false])
-        await panel.locator('.telemetry .path').waitFor({state:'detached'})
         state={...state,pose:[0,0,0]}
       }
       const acknowledgement=panel.getByText('等待机载确认',{exact:true})
@@ -250,8 +261,9 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
       assert.match(await diagnostics.innerText(),/0\.002/)
       await diagnostics.getByRole('button',{name:'上次快照'}).click()
       assert.match(await diagnostics.innerText(),/冻结快照/)
-      assert.doesNotMatch(await diagnostics.innerText(),/机身实测/)
+      assert.equal(await diagnostics.locator('th[scope=row]').filter({hasText:'机身实测'}).count(),0)
       state={...state,age:.1}
+      await panel.getByText('等待机载状态',{exact:true}).waitFor({state:'hidden'})
       assert.equal(await panel.locator('[role=alert]').count(),0)
       await page.reload()
       await acknowledgement.waitFor()

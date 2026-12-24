@@ -2,7 +2,7 @@
 import Button from '../../shared/ui/Button.vue'
 import Badge from '../../shared/ui/Badge.vue'
 import Switch from '../../shared/ui/Switch.vue'
-import {ArrowLeft,LocateFixed,Map as MapIcon,MapPinned,CornerUpLeft,House,Activity,Radio,ArrowLeftRight} from '@lucide/vue'
+import {ArrowLeft,LocateFixed,Map as MapIcon,MapPinned,CornerUpLeft,House,Activity,Radio,ArrowLeftRight,ShieldCheck} from '@lucide/vue'
 import LoadingHint from '../../shared/components/LoadingHint.vue'
 import {computed,inject,ref,shallowRef,onMounted,onBeforeUnmount,watch} from 'vue'
 import {useRtc} from '../../communication/rtc'
@@ -14,7 +14,7 @@ import NavigationPanel from '../patrol/NavigationPanel.vue'
 import NavigationActions from './NavigationActions.vue'
 import NavigationExecution from './NavigationExecution.js'
 import LiveExecution from './LiveExecution.vue'
-import RobotLocalization,{mapObservation} from './RobotLocalization.js'
+import {mapObservation} from './RobotLocalization.js'
 import MotionDiagnostics from './MotionDiagnostics.vue'
 import NavigationMapPicker from '../map/NavigationMapPicker.vue'
 import PatrolMap from '../map/PatrolMap.vue'
@@ -71,6 +71,17 @@ const fresh=computed(()=>state.value.connected&&!state.value.stale&&!(state.valu
 const drive=computed(()=>{
  const {drive,age}=state.value
  return fresh.value&&drive&&drive.age+(age??0)<=2?drive:null
+})
+const showDrive=computed(()=>mapId.value&&(state.value.task||state.value.drive))
+const navigationIssue=computed(()=>{
+ const {runtime}=state.value
+ if(!fresh.value||!mapId.value||mapId.value!==onboardMap.value)return ''
+ const loc=runtime?.localization
+ if(loc?.error)return '定位异常 · '+loc.error
+ if(loc?.mapId&&loc.mapId!==mapId.value&&!loading.value)return '机载地图不一致'
+ if(runtime?.phase==='error')return runtime.error||'导航异常'
+ if(runtime?.phase==='recovering')return serviceLabels.recovering
+ return ''
 })
 const retry=computed(()=>fresh.value&&state.value.desiredMap?.id&&
   state.value.runtime?.phase==='error'&&mapId.value===onboardMap.value&&!active.value)
@@ -259,13 +270,6 @@ onBeforeUnmount(()=>{bench.navigationSource=null;disposed=true;sequence++;clearT
     <a v-else-if="!maps.length" :href="bench.links.collect">前往采集建图</a>
     <span v-else>请选择巡检地图</span>
    </div>
-  <div v-if="mapId" class="telemetry" aria-label="机载状态">
-    <RobotLocalization :state="state" :map-id="mapId"/>
-    <span v-if="fresh&&mapId===onboardMap&&state.runtime">{{serviceLabels[state.runtime.phase]||state.runtime.phase}}</span>
-    <span v-if="state.task||state.drive">{{!drive?'导航授权未知':!drive.enabled?'导航未授权':drive.matched?'导航已授权':'导航授权不匹配'}}</span>
-    <span v-if="pose" class="position">{{pose.slice(0,2).map(x=>x.toFixed(2)).join(', ')+' m · '+Math.round(pose[2]*180/Math.PI)+'°'}}</span>
-    <span v-if="path.length" class="path">路径 {{path.length}} 点</span>
-  </div>
   </div>
   <template v-if="!choosing||state.connected">
   <ResizeGrip/>
@@ -277,6 +281,7 @@ onBeforeUnmount(()=>{bench.navigationSource=null;disposed=true;sequence++;clearT
     <Button variant="ghost" size="sm" v-if="fresh&&state.desiredMap?.id===mapId" :disabled="busy||pending||state.cancelling||state.phase==='uploading'" @click="send('unload_map')">卸载机载地图</Button>
    </template>
    <template #status>
+    <span v-if="showDrive&&drive?.enabled&&drive.matched" class="authorized" role="img" aria-label="导航已授权" title="导航已授权"><ShieldCheck :size="18"/></span>
     <Badge v-if="state.connected||locked" class="mission-phase" :class="{
       connected:fresh,
       problem:fresh&&(state.cancelling||['error','recovering'].includes(state.runtime?.phase)),
@@ -297,6 +302,8 @@ onBeforeUnmount(()=>{bench.navigationSource=null;disposed=true;sequence++;clearT
     <MotionDiagnostics v-if="locked" :state="state" :show-body="!stopStatus" compact @inspect="bench.diagnosticTab='motion'"/>
    </template>
    <template #actions>
+    <p v-if="showDrive&&(!drive?.enabled||!drive.matched)" role="alert">{{!drive?'导航授权未知':!drive.enabled?'导航未授权':'导航授权不匹配'}}</p>
+    <p v-if="navigationIssue&&navigationIssue!==state.note&&navigationIssue!==phaseLabel" role="alert">{{navigationIssue}}</p>
     <p v-if="state.note&&(state.connected||state.note!=='请先连接 AS2')" class="note" role="status">{{state.note}}</p>
   <p v-if="pending" role="status" class="note">等待机载确认</p>
   <p v-if="state.checkpointError" role="alert">进度保存失败 · {{state.checkpointError}}</p>
@@ -332,8 +339,8 @@ onBeforeUnmount(()=>{bench.navigationSource=null;disposed=true;sequence++;clearT
 <style scoped>
 .live-navigation{height:calc(100dvh - var(--bench-top));margin:calc(-1 * var(--pad));background:white;font-size:13px}
 .map-view{display:grid;min-height:0;min-width:0;container-type:inline-size}
-.map-view{grid-template-rows:auto minmax(0,1fr) auto}
-.map-bar,.map-bar label,.return,.telemetry{display:flex;align-items:center;gap:9px}
+.map-view{grid-template-rows:auto minmax(0,1fr)}
+.map-bar,.map-bar label,.return{display:flex;align-items:center;gap:9px}
 .map-bar{padding:10px 14px;border-bottom:1px solid var(--edge);flex-wrap:wrap}
 .map-name{display:flex;align-items:center;gap:8px;min-width:0;max-width:min(42%,18rem);font-size:15px;font-weight:600}
 .map-name svg{width:18px;flex:none;color:var(--muted)}
@@ -357,19 +364,12 @@ onBeforeUnmount(()=>{bench.navigationSource=null;disposed=true;sequence++;clearT
 .live-navigation button:disabled{opacity:.55;cursor:default}
 .live-navigation .map-bar button:enabled:hover{border-color:var(--accent);background:var(--tint)}
 .empty{display:grid;place-items:center;background:#f1f5fa}
-.telemetry :deep(.robotLocation){min-width:0;overflow-wrap:anywhere}
-.telemetry :deep(summary){cursor:pointer;color:var(--muted)}
-.telemetry :deep(details[open] div){display:flex;gap:4px 14px;flex-wrap:wrap;padding-top:5px}
-.telemetry :deep(.robotLocation b){color:#183755}
-.telemetry :deep(.robotLocation .tracking){color:#087956}
-.telemetry :deep(.robotLocation em){font-style:normal;overflow-wrap:anywhere}
-.telemetry{gap:6px 18px;padding:9px 14px;color:var(--muted);font-size:12px;flex-wrap:wrap;border-top:1px solid var(--edge)}
+.authorized{display:inline-flex;color:var(--positive)}
 .live-navigation .mission-phase[data-slot]{background:color-mix(in srgb,currentColor 9%,transparent);border:0;color:var(--phase-color,var(--muted));border-radius:20px}
 .mission-phase.connected{--phase-color:var(--positive)}
 .mission-phase.problem{--phase-color:var(--warning,#925300)}
 .mission-phase.failed{--phase-color:var(--danger)}
 .mission-phase:before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
-.path{color:#2869b9}
 .stop-feedback{display:grid;grid-template-columns:auto 1fr;gap:7px 8px;font-size:12px;color:var(--muted);line-height:18px;padding:10px 12px;border-radius:9px;background:var(--surface);border:1px solid var(--edge)}
 .stop-feedback>:nth-child(odd){display:flex;align-items:center;gap:7px}
 .stop-feedback>:nth-child(even){text-align:right;margin:0}

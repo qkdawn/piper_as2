@@ -143,12 +143,11 @@ body.platform #mapEmpty{background:#0d141e;color:var(--muted)}
 body.platform :is(.map-caption,#mapScale,#phase,#terrainReadout,.stage-zoom){background:#182231ee;color:#dce6f5;border-color:var(--edge)}
 
 /* Navigation */
-body.platform :is(.live-navigation,.navigationPanel,.navigationPanel .navExecutionControls,.map-bar,.telemetry,.navigationPanel .navExecution,.navigationPanel .taskResult){
+body.platform :is(.live-navigation,.navigationPanel,.navigationPanel .navExecutionControls,.map-bar,.navigationPanel .navExecution,.navigationPanel .taskResult){
   background:var(--panel);color:var(--ink);border-color:var(--edge);--nav-accent:var(--accent)
 }
 body.platform .live-navigation .empty{background:var(--surface);color:var(--ink)}
-body.platform .live-navigation :is(.note,.telemetry summary,.preview-tag,.telemetry span){color:var(--muted)}
-body.platform .live-navigation .telemetry .robotLocation b{color:var(--accent)}
+body.platform .live-navigation :is(.note,.preview-tag){color:var(--muted)}
 body.platform .live-navigation .map-bar :is(button,select):not(.viewTools *),
 body.platform .navigationPanel :is(.navField select,.navField input,.navField button,.navCommands button:not(.primary),.patrolNaming button:not(.navPrimary),.patrolNaming select,#patrolName,.inspection button,.diagnostics button,#nameRoute,#patrolLoops){
   background:var(--field);color:var(--ink);border-color:var(--edge)
