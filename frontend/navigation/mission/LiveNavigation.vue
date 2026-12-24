@@ -8,6 +8,7 @@ import {computed,inject,ref,shallowRef,onMounted,onBeforeUnmount,watch} from 'vu
 import {useRtc} from '../../communication/rtc'
 import {sensorRequest} from '../../app/workspace.js'
 import {patrolGrid} from '../../app/workspaceRoutes.js'
+import {reconcilePoint} from '../patrol/patrol.js'
 import {startPatrol} from '../patrol/livePatrol.js'
 import ResizeGrip from '../map/ResizeGrip.vue'
 import NavigationPanel from '../patrol/NavigationPanel.vue'
@@ -51,6 +52,13 @@ const points=computed({
 })
 const places=computed(()=>points.value.map(p=>({...p,yaw:p.yaw===''?null:p.yaw})))
 const waypoints=computed(()=>places.value.map(p=>[p.x,p.y,p.yaw]))
+function syncDrafts(previous,current){
+ for(const draft of [single.value,multi.value]){
+  draft.forEach((point,i)=>{
+   draft[i]=reconcilePoint(point,previous,current)
+  })
+ }
+}
 function applyPlaces(selection){
  if(locked.value||busy.value)return
  patrol.value=selection.patrol
@@ -283,7 +291,7 @@ onBeforeUnmount(()=>{bench.navigationSource=null;disposed=true;sequence++;clearT
   <ResizeGrip/>
   <NavigationPanel ref="panel" :contains="containsPoint" @pick="patrolMap?.startPick()" onboard v-model:selected="selected" :unavailable="!mapId" :binding="binding" :points="places" :patrol="patrol"
                    v-model:loops="loops" :locked="busy||locked" :executing="locked"
-                   @orient="patrolMap?.orient()" @mode="patrol=$event;selected=points.length-1" @apply="applyPlaces" @change="points=$event"
+                   @orient="patrolMap?.orient()" @mode="patrol=$event;selected=points.length-1" @apply="applyPlaces" @catalog-change="syncDrafts" @change="points=$event"
                    @edit="(i,key,value)=>points[i][key]=value">
    <template #more>
     <Button variant="ghost" size="sm" v-if="fresh&&state.desiredMap?.id===mapId" :disabled="busy||pending||state.cancelling||state.phase==='uploading'" @click="send('unload_map')">卸载机载地图</Button>

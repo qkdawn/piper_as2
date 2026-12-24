@@ -74,7 +74,7 @@ const session=shallowReactive({
 })
 const scenes=shallowReactive({items:[arena],target:null,stopping:false,error:''})
 const switching=computed(()=>scenes.stopping||!!scenes.target)
-const {edit,targets:editTargets,total,places,reset:resetDraft,select,restoreTask,matchesTask,planTarget}=
+const {edit,targets:editTargets,total,places,syncDrafts,reset:resetDraft,select,restoreTask,matchesTask,planTarget}=
   useSimulationDraft(sceneTargets(arena),draft?.edit)
 const ui=shallowReactive({task:routeTask(),scene:arena,sceneNotice:'',sceneError:false,options,
   tool:'pick',cursor:'map · m',lens:draft?.lens??'follow',
@@ -1018,7 +1018,7 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
       <NavigationPanel ref="navPanel" :contains="inMap" @pick="startPick" v-show="navigation" v-model:selected="selectedStation" :unavailable="!binding" :binding="binding" :points="places" :patrol="patrol"
                        :teaching="live.scanPlanner?.taught?taught?.name:null" :locked="!!goalLocked" :executing="executing" :manual="manual" :review="playback.replaying"
                        v-model:loops="edit.loops" :route="edit.route"
-                       @route="edit.route=$event" @apply="applyPlaces" @edit="(i,key,value)=>editStation(i,{[key]:value})" @change="reorder" @orient="orientStation" @mode="setPatrol">
+                       @route="edit.route=$event" @apply="applyPlaces" @catalog-change="syncDrafts" @edit="(i,key,value)=>editStation(i,{[key]:value})" @change="reorder" @orient="orientStation" @mode="setPatrol">
         <template #status><div id="navSticks"></div><span v-if="navigation" id="phase" :data-phase="current.phase">{{phaseLabel}}</span></template>
         <template #caption>
           <div id="taskSession">

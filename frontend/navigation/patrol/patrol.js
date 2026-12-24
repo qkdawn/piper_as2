@@ -26,3 +26,15 @@ export function routeProgress(state){
   }
   return {completed,total,loop,loops,visited,active}
 }
+
+// Update references, not coincident coordinates. Position and yaw can each
+// have a local override in the current task. Both catalogs use degrees.
+export function reconcilePoint(place,previous,current){
+  const before=previous.get(place.pointId),after=current.get(place.pointId)
+  if(!before||!after)return place
+  const followPosition=place.x===before.x&&place.y===before.y
+  const followYaw=place.yaw===before.yaw||(place.yaw!=null&&before.yaw!=null&&Math.abs(place.yaw-before.yaw)<1e-9)
+  const x=followPosition?after.x:place.x,y=followPosition?after.y:place.y
+  const yaw=followYaw?after.yaw:place.yaw
+  return x===place.x&&y===place.y&&yaw===place.yaw?place:{...place,x,y,yaw}
+}

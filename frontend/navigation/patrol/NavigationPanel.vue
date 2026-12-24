@@ -14,7 +14,7 @@ const props=defineProps({
   locked:Boolean, executing:Boolean, manual:Boolean, review:Boolean,
   route:Object
 })
-const emit=defineEmits(['mode','apply','route','edit','change','orient','pick'])
+const emit=defineEmits(['mode','apply','route','edit','change','orient','pick','catalogChange'])
 const selectedStation=defineModel('selected',{default:-1})
 const loops=defineModel('loops',{default:1})
 const bench=inject('bench',null)
@@ -117,9 +117,11 @@ async function syncCatalog(request,apply){
   try{
     const data=await request()
     if(ticket!==revision)return
+    const previous=byId.value
     store.value=data
     busy.value=false
     apply(data)
+    if(previous.size)emit('catalogChange',previous,byId.value)
   }catch(e){if(ticket===revision)note(e.message,true)}
   finally{if(ticket===revision)busy.value=false}
 }

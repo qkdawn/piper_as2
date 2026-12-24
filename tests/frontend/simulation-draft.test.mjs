@@ -5,6 +5,17 @@ import {arena,sceneTargets} from '../../frontend/simulation/scenes/scenes.js'
 
 const defaults=sceneTargets(arena)
 
+test('catalog updates reach both drafts without replacing task-specific poses',()=>{
+  const draft=useSimulationDraft(defaults)
+  const p={pointId:'door',x:1,y:2,yaw:45}
+  draft.select(fromPlace(p))
+  draft.edit.stops=[fromPlace({...p,yaw:null}),fromPlace({...p,x:8}),fromPlace({...p,pointId:'other'})]
+  draft.syncDrafts(new Map([['door',p]]),new Map([['door',{x:3,y:4,yaw:90}]]))
+  assert.deepEqual(draft.planTarget(),{x:3,y:4,yaw:90})
+  draft.edit.patrol=true
+  assert.deepEqual(draft.planTarget().waypoints,[{x:3,y:4,yaw:null},{x:8,y:2,yaw:90},{x:1,y:2,yaw:45}])
+})
+
 test('executor restore preserves free headings, order and loop count when matching a preview',()=>{
   const draft=useSimulationDraft(defaults)
   const task={waypoints:[[1,2,.42],[3,4,Math.PI/2]],auto_yaw:[true,false],loops:3}

@@ -1,4 +1,4 @@
-import {waypoint} from '../../navigation/patrol/patrol.js'
+import {waypoint,reconcilePoint} from '../../navigation/patrol/patrol.js'
 import {computed,shallowReactive} from 'vue'
 
 const degrees=a=>Math.atan2(Math.sin(a),Math.cos(a))*180/Math.PI
@@ -31,6 +31,17 @@ export function useSimulationDraft(initial,saved){
     return {x,y,yaw:a===null?null:deg(a),action:'dwell',pointId:target.pointId}
   }))
 
+  function syncDrafts(previous,current){
+    function sync(target){
+      if(!target?.pointId)return target
+      const p={...pose(target),pointId:target.pointId}
+      const next=reconcilePoint(p,previous,current)
+      return next===p?target:fromPlace(next)
+    }
+    edit.selected=sync(edit.selected)
+    const stops=edit.stops.map(sync)
+    if(stops.some((stop,i)=>stop!==edit.stops[i]))edit.stops=stops
+  }
   function reset(scene){
     const custom=!!edit.stops.length||edit.preset==='custom'
     Object.assign(edit,defaults(scene))
@@ -55,5 +66,5 @@ export function useSimulationDraft(initial,saved){
   function planTarget(){
     return edit.patrol?{waypoints:edit.stops.map(pose),loops:edit.loops}:pose(edit.selected)
   }
-  return {edit,targets,total,places,reset,select,restoreTask,matchesTask,planTarget}
+  return {edit,targets,total,places,syncDrafts,reset,select,restoreTask,matchesTask,planTarget}
 }
