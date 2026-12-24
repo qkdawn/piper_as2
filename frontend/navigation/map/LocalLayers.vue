@@ -105,8 +105,7 @@ const status=computed(()=>{
  if(!tile.value)return '读取局部图中'
  return '局部图 '+((received-displayed.value.sampled)/1000+elapsed.value).toFixed(1)+' 秒前'
 })
-const showStatus=computed(()=>props.state?.connected&&props.state.pose&&
- (view.value||['running','returning'].includes(props.state.phase)))
+const gridExpired=computed(()=>props.state?.connected&&props.state.pose&&view.value?.grid&&!grid.value)
 </script>
 
 <template>
@@ -137,7 +136,7 @@ const showStatus=computed(()=>props.state?.connected&&props.state.pose&&
     <i :style="{'--swatch':color}"/>{{key==='hits'?'障碍':label}}
    </Button>
   </div>
-  <small v-if="showStatus&&!open" :title="gridStats">{{status}}<template v-if="!prediction&&state.phase==='running'"> · 等待轨迹</template></small>
+  <small v-if="gridExpired&&!open">{{status}}</small>
  </div>
 </template>
 
