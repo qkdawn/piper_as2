@@ -3,13 +3,13 @@ import Button from '../../shared/ui/Button.vue'
 import Input from '../../shared/ui/Input.vue'
 import {Map as MapIcon,MapPlus,X,Check} from '@lucide/vue'
 import LoadingHint from '../../shared/components/LoadingHint.vue'
-import {computed,ref} from 'vue'
+import {computed,ref,watch} from 'vue'
 import {SvgIcon} from '../../app/workspace.js'
 import MapAlignment from '../../mapping/workspace/MapAlignment.vue'
 import ResourcePreview from '../../data/library/ResourcePreview.vue'
 
 const props=defineProps({maps:Array,pending:Boolean,error:String,collect:String,browsing:Boolean,selected:String,onboard:String,locked:Boolean,busy:Boolean,hasDraft:Boolean})
-defineEmits(['select','retry','saved','close'])
+const emit=defineEmits(['select','retry','saved','close'])
 const candidate=ref(props.selected)
 const aligning=ref(null),query=ref('')
 const shown=computed(()=>{
@@ -17,6 +17,13 @@ const shown=computed(()=>{
   return term?props.maps.filter(m=>[m.name,m.id,m.created?.slice(0,10)].some(v=>v?.toLowerCase().includes(term))):props.maps
 })
 const picked=computed(()=>shown.value.find(m=>m.id===candidate.value))
+const switching=computed(()=>picked.value&&picked.value.id!==props.selected)
+const showLocked=ref(false)
+watch([picked,()=>props.locked],()=>{showLocked.value=false})
+function switchMap(){
+  if(props.locked)showLocked.value=true
+  else if(switching.value&&!props.busy)emit('select',picked.value.id)
+}
 const resolutions=ref({})
 function metadata(map){
   const date=map.created?.slice(0,10)
@@ -47,8 +54,13 @@ function canAlign(m){
         <ResourcePreview :key="picked.id" class="thumb large" base="/sensors/" :dimension="2" thumbnail
           :item="{...picked,type:'map'}"/>
         <div class="caption">
-          <h3 :title="picked.name||picked.id">{{picked.name||picked.id}}</h3>
-          <span>{{metadata(picked)}}</span>
+          <div class="summary">
+            <h3 :title="picked.name||picked.id">{{picked.name||picked.id}}</h3>
+            <span v-if="showLocked" role="status" class="notice">请先停止任务，再切换地图</span>
+            <span v-else-if="switching&&hasDraft&&!locked" class="notice">切换将清空未提交的巡检点</span>
+            <span v-else>{{metadata(picked)}}</span>
+          </div>
+          <Button v-if="switching" :disabled="busy" title="切换本地预览" @click="switchMap">切换地图</Button>
         </div>
       </template>
       <span v-else class="prompt">选择地图查看预览</span>
@@ -63,7 +75,7 @@ function canAlign(m){
           <button type="button" class="openMap" :title="m.name||m.id" :aria-pressed="browsing?picked===m:undefined" @click="browsing?candidate=m.id:$emit('select',m.id)">
             <ResourcePreview aria-hidden="true" class="thumb" base="/sensors/" :dimension="2" thumbnail
               :item="{...m,type:'map'}" @grid="resolutions[m.id]=$event.resolution"/>
-            <span v-if="browsing&&(m.id===onboard||m.id===selected)" class="map-tag" :class="{local:m.id!==onboard}">{{m.id===onboard?'使用中':'当前预览'}}</span>
+            <span v-if="browsing&&m.id===onboard" class="map-tag" role="img" aria-label="机器人正在使用此地图" title="机器人正在使用此地图"></span>
             <span v-if="browsing&&picked===m" class="tick"><Check :size="16"/></span>
             <span class="name">{{m.name||m.id}}</span>
             <small v-if="!browsing">{{metadata(m)}}</small>
@@ -79,11 +91,6 @@ function canAlign(m){
       </div>
     </div>
     </div>
-    <footer v-if="browsing">
-      <span role="status">{{locked?'请先停止任务，再切换地图':busy?'正在处理，请稍候':hasDraft?'切换预览将清空未提交的巡检点':'只在本地预览'}}</span>
-      <Button class="cancel" variant="outline" @click="$emit('close')">取消</Button>
-      <Button :disabled="locked||busy||!picked||picked.id===selected" @click="$emit('select',picked.id)">预览地图</Button>
-    </footer>
     <MapAlignment v-if="aligning" :id="aligning.id" :copy-name="aligning.name||aligning.id" @close="aligning=null" @saved="aligning=null;$emit('saved',$event)"/>
   </div>
 </template>
@@ -127,8 +134,10 @@ small{margin:auto 48px 13px 14px;font:400 12px/18px var(--ui-font);color:var(--m
 .detail .large{padding:5%}
 .prompt{display:grid;place-items:center;color:var(--muted)}
 .caption{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.summary{min-width:0;flex:1}
+.caption .notice{color:var(--warning)}
 .caption h3{margin:0;font-size:18px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.caption span{color:var(--muted);font-size:14px;font-variant-numeric:tabular-nums}
+.summary span{color:var(--muted);font-size:14px;font-variant-numeric:tabular-nums}
 .browsing .catalog{padding:0 4px 0 0;scrollbar-gutter:stable}
 .browsing .cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
 .browsing .card{border:none;background:none;box-shadow:none;border-radius:0}
@@ -139,9 +148,8 @@ small{margin:auto 48px 13px 14px;font:400 12px/18px var(--ui-font);color:var(--m
 .browsing .openMap:focus-visible{outline:2px solid var(--accent)}
 .browsing .name{margin:9px 2px 2px;font-size:15px;line-height:22px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .map-tag,.tick{position:absolute;display:flex;align-items:center;top:10px}
-.map-tag{left:10px;gap:5px;color:var(--positive);font-size:14px;background:var(--surface);padding:0 4px;border-radius:4px}
-.map-tag.local{color:var(--accent)}
-.map-tag::before{content:'';width:6px;height:6px;border-radius:50%;background:currentColor}
+.map-tag{left:8px;width:22px;height:22px;justify-content:center;cursor:help}
+.map-tag::before{content:'';width:9px;height:9px;border-radius:50%;background:var(--positive);box-shadow:0 0 0 3px var(--surface)}
 .tick{right:10px;justify-content:center;width:21px;height:21px;border-radius:50%;background:var(--accent);color:var(--surface)}
 @container (min-width:1080px){
   .browsing .collection{grid-template-columns:1fr 1fr}
@@ -151,11 +159,6 @@ small{margin:auto 48px 13px 14px;font:400 12px/18px var(--ui-font);color:var(--m
   .browsing .collection{grid-template-columns:minmax(0,1fr) 32%;gap:14px}
   .browsing .cards{grid-template-columns:1fr}
 }
-footer{display:flex;align-items:center;gap:10px;border-top:1px solid var(--edge);padding:16px var(--inset)}
-footer span{flex:1;color:var(--muted);font-size:14px}
-footer button{min-height:38px;padding-inline:18px;font-size:14px}
-.browsing footer .cancel{background:var(--field);border-color:var(--edge);color:var(--ink)}
-.browsing footer .cancel:hover{background:var(--edge)}
 @container (max-width:470px){
   .search{order:3;width:100%}
   .heading a{margin-left:auto}
