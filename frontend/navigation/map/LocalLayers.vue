@@ -4,7 +4,7 @@ import {Layers,Check,ChevronUp} from '@lucide/vue'
 import Button from '../../shared/ui/Button.vue'
 import {computed,reactive,shallowRef,watch,onBeforeUnmount,ref} from 'vue'
 
-const props=defineProps(['state','planner'])
+const props=defineProps(['state','planner','structured'])
 const emit=defineEmits(['update'])
 const layers=[
  ['plan','全局路径','#70a6ff'],['prediction','局部轨迹','#43ec9d'],
@@ -12,7 +12,7 @@ const layers=[
 ]
 const areas=layers.filter(([key])=>['hits','inflation','unknown'].includes(key))
 const open=ref(false)
-const show=reactive(Object.fromEntries(layers.map(([key])=>[key,true])))
+const show=reactive({structure:true,...Object.fromEntries(layers.map(([key])=>[key,true]))})
 const raster=shallowRef(null),elapsed=ref(0)
 let received=performance.now()
 const clock=setInterval(()=>{elapsed.value=(performance.now()-received)/1000},200)
@@ -86,8 +86,8 @@ const tile=computed(()=>{
  ctx.putImageData(image,0,0)
  return {...g,tile:canvas,hits:show.hits?data:null}
 })
-watch(()=>[show.plan,show.prediction,prediction.value,tile.value,cloud.value,fan.value,occupied.value,inflated.value,attempts.value,cylinders.value],()=>{
- emit('update',{plan:show.plan,trajectory:show.prediction?prediction.value:null,grid:tile.value,cloud:cloud.value,
+watch(()=>[show.structure,show.plan,show.prediction,prediction.value,tile.value,cloud.value,fan.value,occupied.value,inflated.value,attempts.value,cylinders.value],()=>{
+ emit('update',{structure:show.structure,plan:show.plan,trajectory:show.prediction?prediction.value:null,grid:tile.value,cloud:cloud.value,
   heights:prediction.value?view.value.trajectory.heights:null,
   cylinders:cylinders.value,
   occupied:occupied.value,inflated:inflated.value,attempts:attempts.value,fan:show.prediction?fan.value:null})
@@ -120,6 +120,9 @@ const gridExpired=computed(()=>props.state?.connected&&props.state.pose&&view.va
    <PopoverContent side="top" align="start" :side-offset="7" :collision-padding="10"
      aria-label="图层显示设置">
     <div class="legend-items">
+    <Button v-if="structured" variant="ghost" size="sm" type="button" :aria-pressed="show.structure" @click="show.structure=!show.structure">
+     <span class="sample"><i style="background:#c1d2df"/></span>空间结构<Check v-if="show.structure"/>
+    </Button>
     <Button variant="ghost" size="sm" v-for="[key,label,color] in layers" :key="key" type="button"
       :title="key==='plan'&&!state?.available?'机载导航就绪后显示规划路径':key==='plan'&&!state?.pathPreview?'机载服务暂不支持路径预览':undefined"
       :aria-pressed="show[key]" @click="show[key]=!show[key]">

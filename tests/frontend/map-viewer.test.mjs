@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {readLocalMap as read} from '../../frontend/mapping/viewer/localMap.js'
 import {mapCloud,previewFrame} from '../../frontend/perception/cloud/pcd.js'
 import {gridTransform,gridTrack,drawTrack,trackOccupancy} from '../../frontend/mapping/viewer/surface.js'
+import {structureContours} from '../../frontend/navigation/map/structure.js'
 import {voxelLayer} from '../../frontend/shared/renderers/voxelLayer.js'
 import {mapLayer,trajectory} from '../../frontend/shared/renderers/scene.js'
 
@@ -201,4 +202,22 @@ test('trajectory occupancy uses map yaw, excludes outside points and counts repe
   grid.track=[[1.75,3.75],[1.75,3.75],[1.25,3.25],[1.75,3.25],[2.25,3.25]]
   assert.deepEqual(trackOccupancy(grid),{occupied:2,inside:4})
   assert.equal(trackOccupancy({...grid,pixels:[]}),null)
+})
+
+test('structure lines respect rotated grid coordinates and an observed doorway',()=>{
+  const grid={width:64,height:12,resolution:.05,origin:[2,-4],yaw:Math.PI/3,pixels:new Uint8Array(64*12).fill(254)}
+  const {toMap}=gridTransform(grid)
+  const xyz=[]
+  for(let x=0;x<64;x++){
+    if(x<24||x>=40)grid.pixels[2*64+x]=0
+    const xy=toMap(x+.5,9.5)
+    for(let h=0;h<12;h++)xyz.push(...xy,h*.2+.05)
+  }
+  const {lines}=structureContours(grid,xyz)
+  assert.ok(lines.some(([x,,u])=>Math.max(x,u)<24))
+  assert.ok(lines.some(([x,,u])=>Math.min(x,u)>=40))
+  for(const [x,y,u,v] of lines){
+    assert.ok(Math.abs(y-9.5)<1 && Math.abs(v-9.5)<1)
+    assert.ok(Math.max(x,u)<24||Math.min(x,u)>=40)
+  }
 })
