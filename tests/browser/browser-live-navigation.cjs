@@ -105,6 +105,13 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
       await page.locator('#patrolList .more').click()
       await page.getByRole('button',{name:'恢复自由朝向',exact:true}).click()
       assert.equal(await marker.locator('svg').count(),0)
+      // Pull from the rim to assign a heading, then drag the handle back to clear it.
+      await drag(after[0]+15,after[1],-15,-55)
+      assert.equal(await heading(),-90)
+      const tip=await center(page.getByRole('button',{name:'调整朝向',exact:true}))
+      await drag(...tip,after[0]-tip[0],after[1]-tip[1])
+      assert.equal(await marker.locator('svg').count(),0)
+      assert.deepEqual(await center(marker),after)
       assert.equal(await page.locator('[data-waypoint]').count(),1)
       assert.equal(requests.length,0)
       await page.locator('.mapZoom #fit').click()
