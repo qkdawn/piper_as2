@@ -1,7 +1,7 @@
 import {darkView,viewBackground} from './viewTheme.js'
 import {knownArea,fitMap} from './mapView.js'
 import {onScopeDispose, watch} from 'vue'
-import {mapTile,gridTransform} from '../../mapping/viewer/surface.js'
+import {gridTile,gridTransform} from '../../mapping/viewer/surface.js'
 const PI=Math.PI
 const local=(p,[x,y])=>[p[0]+x*Math.cos(p[2])-y*Math.sin(p[2]),p[1]+y*Math.cos(p[2])+x*Math.sin(p[2])]
 const cache=new Map()
@@ -69,7 +69,8 @@ export function onboardGrid(grid){
   const [cx,cy]=toMap(width/2,height/2)
   const c=Math.abs(Math.cos(yaw)),s=Math.abs(Math.sin(yaw))
   const w=width*c+height*s,h=height*c+width*s
-  const tile=mapTile(grid,darkView.value,true)
+  // Live navigation only. Canvas pixels are packed ABGR, unknown cells stay transparent.
+  const tile=darkView.value?gridTile(grid,0xffd8d4d0,0,0xff383432):gridTile(grid,0xff684326,0)
   const area=knownArea(width,height,res,origin,yaw,i=>grid.pixels[i]===254)
   return {source:grid,area,w,h,res,x:cx-w*res/2,y:cy-h*res/2,origin,yaw,tile,
     contains(point){

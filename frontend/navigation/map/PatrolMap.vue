@@ -2,6 +2,7 @@
 import {computed,nextTick,onMounted,reactive,ref,shallowRef,watchEffect} from 'vue'
 import {useEventListener} from '@vueuse/core'
 import {chart,onboardGrid} from '../../shared/renderers/map.js'
+import {darkView} from '../../shared/renderers/viewTheme.js'
 import {routeProgress,waypoint} from '../patrol/patrol.js'
 import RouteOverlay from './RouteOverlay.vue'
 import LocalPlanner from './LocalPlanner.vue'
@@ -33,7 +34,7 @@ defineExpose({orient(){
   deck.value.reveal('global')
   nextTick(()=>overlay.value?.orient())
 }})
-const options=reactive({maxZoom:8,markers:points=>{markers.value=points}})
+const options=reactive({maxZoom:8,get background(){return darkView.value?'#16181b':undefined},markers:points=>{markers.value=points}})
 const planner=computed(()=>{
  const view=props.state?.connected?props.state.localView:null
  return view?.planner || (view?.fan?'MPPI':'')
