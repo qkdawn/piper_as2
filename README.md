@@ -159,7 +159,7 @@ Get-Content (Join-Path $release 'SHA256SUMS')
 
 ## 仿真与可选组件
 
-先看[仿真目标与当前优先级](docs/simulation/README.md)，了解目前最值得解决的问题和已有实验的适用范围。
+[仿真长期目标](docs/simulation/README.md)
 
 | 组件 | 安装与配置 |
 |---|---|
