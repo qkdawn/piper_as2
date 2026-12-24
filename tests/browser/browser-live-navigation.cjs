@@ -73,6 +73,17 @@ run({port:process.argv[2],allow:method=>method==='GET'},async(original,base)=>{
       await page.getByRole('button',{name:'浏览器验证地图'}).click()
       await page.getByRole('button',{name:'使用地图'}).click()
       await page.locator('.map-name').waitFor()
+      await page.getByRole('button',{name:'新建路线',exact:true}).click()
+      const canvasBox=await page.locator('canvas[data-grid-width]').boundingBox()
+      const cx=canvasBox.x+canvasBox.width/2,cy=canvasBox.y+canvasBox.height/2
+      await page.mouse.move(cx,cy)
+      await page.mouse.down()
+      await page.mouse.move(cx+50,cy)
+      await page.locator('.heading-ring.expanded .handle.preview').waitFor()
+      await page.mouse.move(cx,cy)
+      await page.locator('.heading-ring.expanded').waitFor({state:'hidden'})
+      await page.mouse.up()
+      await page.locator('.pin.free').waitFor()
       assert.equal(requests.length,0)
       state.mapId=mapId
       await page.goto(base+'/real?mapId='+mapId+'&patrolPoint=east#patrol')

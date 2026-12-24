@@ -36,7 +36,8 @@ defineExpose({dismiss:()=>overlay.value?.dismiss(),contains:xy=>map.value.contai
   deck.value.reveal('global')
   nextTick(()=>overlay.value?.orient())
 }})
-const options=reactive({maxZoom:8,get background(){return darkView.value?'#16181b':undefined},markers:points=>{markers.value=points}})
+const placement=ref(null)
+const options=reactive({maxZoom:8,get background(){return darkView.value?'#16181b':undefined},markers:(points,preview)=>{markers.value=points;placement.value=preview}})
 const {paths,status,replan}=useRoutePreview(props,computed(()=>props.library||props.routePreview?[]:stops.value))
 const planner=computed(()=>{
  const view=props.state?.connected?props.state.localView:null
@@ -83,7 +84,7 @@ onMounted(()=>{
      <canvas ref="canvas" @pointerdown="!adding&&overlay?.dismiss()" :data-tool="locked?'pan':ui.tool" :data-grid-width="grid.width" :data-grid-height="grid.height"
        :aria-label="adding?'点击地图添加巡检点，拖动设置朝向，滚轮缩放':'巡检地图，拖动平移，滚轮缩放'"/>
      <RouteOverlay v-if="routePreview" :markers="markers" :route="routePreview.markers" :selected="routePreview.selected"/>
-     <RouteOverlay :catalog="library&&selected<0" :hide-links="true" ref="overlay" v-else-if="!locked" :markers="markers" :route="route" :selected="selected"
+     <RouteOverlay :catalog="library&&selected<0" :hide-links="true" ref="overlay" :placement="placement" v-else-if="!locked" :markers="markers" :route="route" :selected="selected"
        :editable="!locked" :project-back="point=>mapper.meter(point)" :contains="map.contains"
        @select="emit('select',$event)" @edit="(i,patch)=>emit('edit',i,patch)"/>
      <LocalLayers :planner="planner" :state="state" @update="layers=$event"/>

@@ -54,7 +54,8 @@ const mapCanvas=useTemplateRef('mapCanvas')
 const sceneHost=useTemplateRef('sceneHost')
 const feedbackButton=useTemplateRef('feedbackButton')
 const selectedStation=ref(-1),markers=ref([])
-const options=shallowReactive({laserHit,markers:points=>{markers.value=points},showLocations:false,showGlobal:false,showPlan:true,showPrediction:true,showCandidates:false,showStop:false,showLocal:false,showTrail:true,showLaser:true,showTerrain:false,
+const placement=ref(null)
+const options=shallowReactive({laserHit,markers:(points,preview)=>{markers.value=points;placement.value=preview},showLocations:false,showGlobal:false,showPlan:true,showPrediction:true,showCandidates:false,showStop:false,showLocal:false,showTrail:true,showLaser:true,showTerrain:false,
   showModel:false,navCloud:false,captureCloud:true,showHistory:true,showRobot:true,followMap:false})
 function panels(ui,signal){
   document.addEventListener('pointerdown',e=>{
@@ -891,7 +892,7 @@ const {survey,metrics,feedback}=useNavigationTelemetry({live,current,playback,re
               <div class="sim-grid">
                 <canvas id="map" ref="mapCanvas" :data-tool="ui.tool==='pick'&&(manual||goalLocked||navPanel?.browsingRoutes)?'pan':ui.tool" :aria-label="manual?'SLAM 占据栅格，拖动平移，滚轮缩放':'SLAM 占据栅格。点击选目标，拖动设置朝向，滚轮缩放'"></canvas>
                 <RouteOverlay v-if="routePreview" :markers="markers" :route="routePreview.markers" :selected="routePreview.selected"/>
-                <RouteOverlay ref="routeOverlay" v-else-if="overlay" :markers="markers" :route="editorRoute" :selected="pointLibrary?(pointLibrary.editing?0:-1):selectedStation"
+                <RouteOverlay ref="routeOverlay" :placement="placement" v-else-if="overlay" :markers="markers" :route="editorRoute" :selected="pointLibrary?(pointLibrary.editing?0:-1):selectedStation"
                               :catalog="pointLibrary&&!pointLibrary.editing" :hide-links="!!pointLibrary"
                               :editable="ui.tool==='pick'" :project-back="p=>mapper.meter(p)" :contains="inMap"
                               @select="selectMarker" @edit="editStation"/>

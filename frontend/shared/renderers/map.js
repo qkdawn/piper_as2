@@ -240,12 +240,17 @@ export function chart(canvas,ui,options,select,obstacle){
     }
     if(options.showTrail)line(s.trail?.map(pixel),dark?'#48e4ff':'#007f9b',3,[6,4])
     if(!options.markers||!overlay)stops.forEach(station)
-    options.markers?.(stops.map(p=>p&&pixel(p)))
-    const goal=drag?.start&&ui.tool==='pick'&&!drag.pan?drag.goal:stops.length?null:target
+    const picking=drag&&ui.tool==='pick'&&!drag.pan&&editable
+    const goal=picking?drag.goal:stops.length?null:target
+    const placing=picking&&options.markers
+    const [gx,gy]=placing?pixel(goal):[]
+    options.markers?.(stops.map(p=>p&&pixel(p)),placing?{
+      x:gx,y:gy,yaw:goal[2]==null?null:Math.round(goal[2]*180/Math.PI)
+    }:null)
     if(goal){
       const [x,y]=pixel(goal)
       dot([x,y],14,'#2267f2','#fff',2);dot([x,y],3,'#fff')
-      bearing(x,y,goal[2],'#fff')
+      if(!placing)bearing(x,y,goal[2],'#fff')
     }
     if(s.trail?.length&&s.travel>.55){
       const [x,y]=pixel(s.trail[0]);dot([x,y],5,'#15294b','#71eaff',2)
@@ -311,6 +316,7 @@ export function chart(canvas,ui,options,select,obstacle){
     const start=pos(e),pt=meter(start)
     drag={id:e.pointerId,start,px:offsetX,py:offsetY,goal:[...pt,null],
       pan:ui.tool==='pan'||ui.tool==='pick'&&!editable||e.button===2||e.shiftKey}
+    if(!drag.pan&&ui.tool==='pick')draw()
   }
   canvas.oncontextmenu=e=>e.preventDefault()
   canvas.onpointermove=e=>{
@@ -324,6 +330,7 @@ export function chart(canvas,ui,options,select,obstacle){
       if(dx||dy)options.followMap=false
       panX=drag.px+dx;panY=drag.py+dy
     }
+    else if(ui.tool==='pick')drag.goal[2]=Math.hypot(dx,dy)>7?Math.atan2(-dy,dx):null
     else if(Math.hypot(dx,dy)>7)drag.goal[2]=Math.atan2(-dy,dx)
     draw()
   }

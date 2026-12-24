@@ -2,7 +2,7 @@
 import {computed,ref,watch} from 'vue'
 import {useEventListener} from '@vueuse/core'
 
-const props=defineProps(['catalog','hideLinks','markers','route','selected','editable','projectBack','contains'])
+const props=defineProps(['placement','catalog','hideLinks','markers','route','selected','editable','projectBack','contains'])
 const emit=defineEmits(['select','edit'])
 const layer=ref(null),gesture=ref(null)
 const points=computed(()=>props.markers.map((xy,i)=>{
@@ -11,7 +11,7 @@ const points=computed(()=>props.markers.map((xy,i)=>{
   const [x,y]=preview?.position||xy
   return {x,y,yaw:preview?.angle??props.route[i][2]}
 }))
-const current=computed(()=>points.value[props.selected])
+const current=computed(()=>props.placement??points.value[props.selected])
 const expanded=computed(()=>current.value?.yaw!=null&&!gesture.value?.retract)
 const pinRadius=16
 // Deform only the visual ticks. Editing still follows the exact pointer angle.
@@ -124,13 +124,14 @@ function finish(e){
         </svg>
       </button>
     </template>
-    <div v-if="editable&&current&&!collapsed" class="heading-ring" :class="{expanded}"
+    <div v-if="editable&&current&&(placement||!collapsed)" class="heading-ring" :class="{expanded}"
          :style="{left:current.x+'px',top:current.y+'px','--yaw':-(current.yaw??45)+'deg'}">
       <svg viewBox="0 0 80 80" aria-hidden="true">
         <circle v-for="(dot,i) in dots" :key="i" class="tick" r="1.8"
                 :style="{cx:dot.x+'px',cy:dot.y+'px','--light':dot.light,'--visibility':dot.opacity}"/>
       </svg>
-      <button type="button" v-if="current.yaw!=null" class="handle" aria-label="调整朝向"
+      <span v-if="placement" class="handle preview" aria-hidden="true"/>
+      <button type="button" v-else-if="current.yaw!=null" class="handle" aria-label="调整朝向"
               :title="gesture?undefined:'拖动调整朝向，拉回中心恢复自由朝向'" @pointerdown="begin($event,selected,true,true)"
               @keydown="adjust" @click="e=>{if(!e.detail)orient()}">
       </button>
@@ -169,6 +170,7 @@ function finish(e){
 .overlay .handle{position:absolute;left:28px;top:28px;width:24px;height:24px;min-height:0;display:grid;place-items:center;
   padding:0;border:none;border-radius:50%;background:transparent;box-shadow:none;pointer-events:auto;touch-action:none;
   transform:rotate(var(--yaw)) translateX(36px);cursor:grab}
+.overlay .handle.preview{pointer-events:none}
 .handle::after{content:'';width:11px;height:11px;box-sizing:border-box;border-radius:50%;background:#72bcff;
   border:1.5px solid #e3f4ff;box-shadow:0 0 0 4px #4292ff35,0 0 12px #379affbd}
 .handle:hover::after,.handle:active::after{transform:scale(1.18);box-shadow:0 0 0 4px #4292ff45,0 0 14px #379affcc}
