@@ -108,7 +108,7 @@ export function chart(canvas,ui,options,select,obstacle){
     ctx.setTransform(dpr,0,0,dpr,0,0)
     const dark=darkView.value,ink=dark?'#aec5d8':'#405873'
     const major=dark?'#a8c9e322':'#36567a21',minor=dark?'#a8c9e311':'#36567a11'
-    ctx.fillStyle=options.background||viewBackground.value;ctx.fillRect(0,0,w,h)
+    ctx.fillStyle=options.background||state?.structure?.background||viewBackground.value;ctx.fillRect(0,0,w,h)
     const s=state,g=s?.map
     // Without a grid, draw only measured laser returns in the odometry frame.
     // No raster is synthesized, and target picking still requires a real map.
@@ -171,8 +171,11 @@ export function chart(canvas,ui,options,select,obstacle){
       ctx.save();ctx.imageSmoothingEnabled=false
       if(grid.tile){
         ctx.translate(...pixel(grid.origin));ctx.rotate(-grid.yaw)
-        const height=grid.tile.height*grid.res*scale
-        ctx.drawImage(grid.tile,0,-height,grid.tile.width*grid.res*scale,height)
+        const structure=name==='map'&&s.structure
+        const tile=structure?.tile||grid.tile,unit=grid.res*scale
+        ctx.translate(0,-tile.height*unit)
+        ctx.drawImage(tile,0,0,tile.width*unit,tile.height*unit)
+        if(structure)structure.draw(ctx,unit,s.showObjects)
         ctx.restore()
         return
       }
@@ -198,14 +201,16 @@ export function chart(canvas,ui,options,select,obstacle){
     }
     if(options.showGlobal)layer(s.global,'global')
     if(options.showLocal)layer(s.local,'local')
-    const gap=scale>85?.25:scale>32?.5:scale>16?1:scale>6?2:5
-    for(let i=Math.floor(-ox/(gap*scale));i*gap*scale+ox<w;i++){
-      const x=ox+i*gap*scale
-      line([[x,0],[x,h]],(i*gap)%1===0?major:minor,1)
-    }
-    for(let i=Math.floor((oy-h)/(gap*scale));oy-i*gap*scale>0;i++){
-      const y=oy-i*gap*scale
-      line([[0,y],[w,y]],(i*gap)%1===0?major:minor,1)
+    if(!s.structure){
+      const gap=scale>85?.25:scale>32?.5:scale>16?1:scale>6?2:5
+      for(let i=Math.floor(-ox/(gap*scale));i*gap*scale+ox<w;i++){
+        const x=ox+i*gap*scale
+        line([[x,0],[x,h]],(i*gap)%1===0?major:minor,1)
+      }
+      for(let i=Math.floor((oy-h)/(gap*scale));oy-i*gap*scale>0;i++){
+        const y=oy-i*gap*scale
+        line([[0,y],[w,y]],(i*gap)%1===0?major:minor,1)
+      }
     }
     if(s.crate){
       const [x,y]=pixel(s.crate),r=scale*.34

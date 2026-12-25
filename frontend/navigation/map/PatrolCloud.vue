@@ -2,15 +2,13 @@
 import Button from '../../shared/ui/Button.vue'
 import {layoutPins} from './pinLayout.js'
 import {patrolPins,pinHeight} from './patrolPins.js'
-import {computed,onBeforeUnmount,ref,shallowRef,watch} from 'vue'
+import {computed,onBeforeUnmount,ref,watch} from 'vue'
 import {Plane,Raycaster,Vector3} from 'three'
 import CumulativeCloud from '../../perception/cloud/CumulativeCloud.vue'
 import {projectTrack} from '../../perception/cloud/cloudTrack.js'
-import {mapCloud} from '../../perception/cloud/pcd.js'
 
-const props=defineProps(['previewing','previewPaths','id','staticPoints','staticStep','visible','stops','progress','selected','localization','pose','path','locked','adding'])
-const emit=defineEmits(['select','pick'])
-const frame=shallowRef(null),error=ref(''),retry=ref(0)
+const props=defineProps(['previewing','previewPaths','id','frame','error','visible','stops','progress','selected','localization','pose','path','locked','adding'])
+const emit=defineEmits(['select','pick','retry'])
 const cloud=ref(null),pins=patrolPins()
 const robotView=computed(()=>{
  const loc=props.localization
@@ -33,17 +31,6 @@ watch(stations,items=>{
  cloud.value?.refresh()
 },{immediate:true})
 onBeforeUnmount(pins.dispose)
-watch([()=>props.id,()=>props.staticPoints,retry],async([id,count],_,cleanup)=>{
- const request=new AbortController()
- cleanup(()=>request.abort())
- error.value=''
- frame.value=null
- try{
-  const xyz=await mapCloud(id,count,request.signal,'/sensors/maps/')
-  if(!request.signal.aborted)frame.value={xyz,step:count?props.staticStep||0:0,cameraInit:false,mapFrame:true}
- }catch(e){if(!request.signal.aborted)error.value=e.message}
-},{immediate:true})
-
 // Nav2 goals and paths are planar. Project the same map XY plane both ways,
 // including when the camera is tilted. A wall return is never a goal height.
 const plane=new Plane(new Vector3(0,0,1),0)
@@ -95,7 +82,7 @@ function cloudLabels(camera,width,height){
 <template>
  <div class="globalCloud" :class="{adding:editing}" @pointerdown.capture="begin" @pointerup="finish" @pointercancel="start=null" @lostpointercapture="start=null">
   <div v-if="!frame" class="empty" role="status">
-   {{error||'正在读取三维地图…'}} <Button variant="outline" size="sm" v-if="error" @click="retry++">重试</Button>
+   {{error||'正在读取三维地图…'}} <Button variant="outline" size="sm" v-if="error" @click="emit('retry')">重试</Button>
   </div>
   <CumulativeCloud v-else ref="cloud" toolbar="#patrolCloudTools" :frame="frame" :robot-view="robotView" :paused="!visible" :decoration="pins.group">
    <template #overlay="{camera,width,height}">
