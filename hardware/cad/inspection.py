@@ -103,7 +103,7 @@ const panel=document.createElement('div');
 panel.style.cssText='position:fixed;top:16px;left:16px;background:#f7fafcf5;border:1px solid #d9e3e9;border-radius:14px;padding:14px 16px;font:14px/1.9 system-ui;color:#203343';
 panel.innerHTML=`<b>AS2 × PiPER　折弯座巡检背架</b><br>
 <button>整机</button><button>侧面</button><button>尾部</button><button>拆分</button><button>裸架</button><br>
-<button>连接座</button><button>① 锁底板</button><button>② 放梁</button><button>③ 侧锁</button><br>
+<button>连接座</button><button>① 锁垫块</button><button>② 放梁</button><button>③ 侧锁</button><br>
 <label><input type="checkbox">机械臂</label>　<label><input type="checkbox">Orin</label><br>
 <label><input type="checkbox">电池</label>　<label><input type="checkbox">气体检测舱</label><br>
 <label>侧抽 <input type="range" min="0" max="170" value="0"></label><output></output><br>
@@ -127,9 +127,11 @@ function refresh(){
     }
     if(!n.isMesh && n.name.startsWith('rack_R_')){
       const id=n.name.slice(7), lateral=id.startsWith('side_');
-      n.visible=mode!==6 || id==='steel' || id.startsWith('down_');
+      n.visible=mode!==6 || (id!=='beam' && !lateral);
       if(mode===7 && lateral && !id.includes('nut')) n.visible=false;
-      const lift=id==='beam'||lateral ? .056 : id==='spacer' ? .025 : 0;
+      const lift=id==='beam'||lateral ? .098 : id==='spacer' ? .016 :
+        id.startsWith('down_sleeve') ? .035 : id.startsWith('down_washer') ? .045 :
+        id.startsWith('down_bolt') ? .066 : 0;
       n.position.z=mode===5 ? lift : 0;
       n.position.y=mode===5 && lateral && !id.includes('nut') ? -.026 : 0;
     }
@@ -151,8 +153,8 @@ requestAnimationFrame(()=>{
     [[-.421,.295,.268],[-.102,.138,0]],
     [[-.50,.55,.50],[-.079,.143,.078]],
     [[.126,.428,.306],[-.073,.117,0]],
-    [[.124,.297,.315],[-.024,.123,.076]],
-    [[.069,.272,-.018],[-.010,.088,.076]],
+    [[.124,.297,.315],[-.024,.15,.076]],
+    [[.039,.266,.003],[-.010,.095,.076]],
     [[.093,.242,.222],[-.018,.106,.076]],
     [[.078,.157,.241],[-.014,.102,.076]]
   ];
