@@ -39,12 +39,13 @@ from functools import partial
 
 def ui_config(request):
     server = request.app.state.server
-    from runtime.config.as2_config import local_device
+    from runtime.config.as2_config import local_device, lan_source
     from app.diagnostics.webrtc_server import SERIAL
     sn = os.getenv("UNITREE_SERIAL_NUMBER", "")
     return JSONResponse(dict(entry="dashboard", sn=sn if SERIAL.fullmatch(sn) else "",
                              wiredIp=local_device(wired=True)[0],
-                             discoveryIp=os.getenv("UNITREE_DISCOVERY_IP", server.source), ip=server.default_ip or local_device()[0], source=server.source,
+                             discoveryIp=os.getenv("UNITREE_DISCOVERY_IP", server.source), ip=server.default_ip or local_device()[0], source=server.source or lan_source(),
+                             pairedIp=local_device()[0],
                              motion=dict(defaults=MOVE_DEFAULTS, limits=MOVE_LIMITS),
                              poses=POSE_PROFILES, bindings=KEYS))
 
@@ -54,6 +55,27 @@ def live_observation(control):
 
 
 api = APIRouter()
+
+
+class LanAddress(BaseModel, extra="forbid"):
+    previous: str
+    address: str
+    source: str
+
+
+@api.post("/api/lan-address")
+async def lan_address(request: Request):
+    from runtime.config.as2_config import update_address
+    server = request.app.state.server
+    if server.session.conn or server.diagnostics.conn:
+        raise HTTPException(409, "请先断开当前设备")
+    try:
+        data = json_body(request, LanAddress)
+        update_address(data.previous, data.address, data.source)
+    except (ValueError, OSError):
+        raise HTTPException(400, "请核对局域网 IPv4、本机地址及本机配对配置") from None
+    server.default_ip, server.source = data.address, data.source
+    return {"ip": data.address}
 
 
 class SshSetup(BaseModel):

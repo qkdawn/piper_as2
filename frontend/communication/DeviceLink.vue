@@ -10,7 +10,10 @@ import SshSetup from './SshSetup.vue'
 const props = defineProps({locked:Boolean})
 const emit = defineEmits(['changed'])
 const device = useDevice()
-const {wiredIp} = inject('config')
+const config = inject('config')
+const {wiredIp} = config
+const saved = ref(config.pairedIp)
+const savedSource = ref(config.source||'')
 const {form, panel} = device
 const modal = ref(), sshSetup = ref()
 const connected = computed(() => device.connected)
@@ -23,6 +26,21 @@ const useWiredKey = computed(() => wired.value && wiredIp && device.target === w
 const remote = computed(() => form.mode === 'STA-T')
 const results = ref([]), finding = ref(false), discoveryMessage = ref('')
 let discovery
+async function saveAddress(){
+  if(busy.value||connected.value)return
+  panel.pending='save'
+  try{
+    const source=form.source.trim()
+    const response=await fetch('/api/lan-address',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({previous:saved.value,address:device.target,source})})
+    const data=await response.json()
+    if(!response.ok)throw Error(data.error||'保存失败，请重启工作台后重试')
+    saved.value=data.ip
+    savedSource.value=source
+    panel.feedback='默认地址已保存，连接时可留空密钥'
+  }catch(error){panel.feedback=error.message}
+  finally{panel.pending=''}
+}
 function stopDiscovery(){
   discovery?.abort()
   discovery = null
@@ -155,6 +173,8 @@ async function operate(action) {
           </template>
         </div>
         <div class="device-actions">
+          <Button v-if="form.mode==='STA-L'&&saved&&!form.key&&device.target&&(device.target!==saved||form.source.trim()!==savedSource)"
+            variant="outline" type="button" :disabled="busy" title="沿用本机当前配对的密钥" @click="saveAddress">保存为默认地址</Button>
           <Button variant="outline" v-if="!remote && !wired" id="check" @click="operate('check')" type="button" :hidden="connected" :disabled="busy||!device.target">{{ panel.pending === 'check' ? '检测中…' : '检测地址' }}</Button>
           <Button variant="outline" v-else-if="remote && panel.pending" type="button" @click="device.cancelRemote">取消</Button>
           <Button type="submit" id="connect" :hidden="connected" :disabled="panel.devices ? !form.serial : busy || (remote && panel.cloud===null) || (wired && !device.target)">

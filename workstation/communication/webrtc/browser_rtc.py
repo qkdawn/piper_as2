@@ -9,7 +9,7 @@ from time import monotonic, time
 
 from runtime.config.as2_target import key_id
 from runtime.config.as2_config import key_for_ip, local_device
-from communication.webrtc.lan import InputError, local_address, prefer_address, robot_address, wired_source
+from communication.webrtc.lan import InputError, local_address, prefer_address, robot_address, wired_source, signaling_interface
 from communication.webrtc.browser_driver import BrowserConnection
 from communication.http.local_http import loopback
 from pydantic import BaseModel, Field, FiniteFloat, TypeAdapter, ValidationError
@@ -57,7 +57,8 @@ def answer(data, shared=None):
     offer = dict(id="abcd" if request.mode == "AP" else "STA_localNetwork", type="offer", token="",
                  sdp=prefer_address(sdp, local_address(ip, source)))
     try:
-        reply = json.loads(send_sdp_to_local_peer(ip, json.dumps(offer), aes_128_key=key))
+        with signaling_interface(ip, source):
+            reply = json.loads(send_sdp_to_local_peer(ip, json.dumps(offer), aes_128_key=key))
     except LocalSignalingPortError:
         if request.mode == "WIRED":
             raise InputError(f"无法访问 {ip}，请检查网线和有线网卡地址") from None
