@@ -57,6 +57,21 @@ def live_observation(control):
 api = APIRouter()
 
 
+@api.get("/api/orthophoto/{version}")
+def orthophoto(version: str):
+    """Optional full-extent preview, keyed by the ROS grid fingerprint."""
+    import re
+    from runtime.config.runtime_config import RESOURCE_HOME
+    from starlette.responses import FileResponse
+
+    if not re.fullmatch("[a-f0-9]{64}", version):
+        raise HTTPException(404)
+    path = RESOURCE_HOME / "indexes" / "orthophotos" / (version + ".png")
+    if path.is_symlink() or not path.is_file():
+        return Response(status_code=204)
+    return FileResponse(path, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
 class LanAddress(BaseModel, extra="forbid"):
     previous: str
     address: str

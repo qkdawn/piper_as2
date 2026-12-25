@@ -301,6 +301,7 @@ onBeforeUnmount(()=>{bench.navigationSource=null;disposed=true;sequence++;clearT
   </div>
    </div>
    <PatrolMap :batch="panel?.batch" ref="patrolMap" v-if="grid" :grid="grid" :state="current" :pose="pose" :path="path" :locked="locked||busy||panel?.browsingRoutes||panel?.saving"
+     :preview-ortho="requested.get('layer')==='ortho'&&requested.get('mapId')===mapId"
      :cloud-map="maps.find(m=>m.id===mapId&&(m.hasCloud||m.staticPoints))"
      :route-preview="panel?.routePreview" :picking="panel?.picking" :library="!!library&&!panel?.editingRoute" :readonly="panel?.readOnlyRoute" :route="library?.markers??waypoints" :task="taskPresent&&task.mapId===mapId?task:null" @pick="addPoint" :selected="library?library.selected:selected"
      @select="selectMarker" @edit="editStation"/>
