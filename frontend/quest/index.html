@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AS2 · Quest 3</title>
+  <link rel="icon" href="/icon.svg">
+  <link rel="stylesheet" href="/vr.css">
+  <script type="module" src="/vr.js"></script>
+</head>
+<body class="headset">
+  <main class="vrdesk">
+    <div class="vrtools">
+      <div><strong>AS2　/　前视与 VR 控制</strong><span>单目前视</span></div>
+      <button id="vrGuide" aria-pressed="true">隐藏按键</button>
+      <button id="vrEnter" disabled>进入 VR</button>
+    </div>
+    <canvas id="vrPanel" width="1440" height="900" aria-label="前视画面、运动反馈和姿态角"></canvas>
+    <p id="vrStatus" role="status">正在检测头显…</p>
+    <p>电脑运动控制页选择「VR 控制」。制动后请先确认设备停稳，退出并重新进入 VR。</p>
+  </main>
+</body>
+</html>

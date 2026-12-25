@@ -16,13 +16,15 @@ import ControlKey from '../input/ControlKey.vue'
 import CommandSpeed from './CommandSpeed.vue'
 import Shortcuts from '../input/Shortcuts.vue'
 import Keyboard from '../input/Keyboard.vue'
+import {useVrDrive} from '../input/useVrDrive'
 
 const layout = inject('layout')
 const bench = inject('bench',null)
 const live = inject('live')
 const controls = inject('controls')
 const {panel, data, low, valid, degrees, age, interruptions, ready, warning, toggleControl} = live
-const {control, sticks} = controls
+const {control, sticks, layoutLocked} = controls
+const {state:vr} = useVrDrive(live,controls)
 const connected = computed(() => live.connected)
 const views = [{id:'camera',label:'前置相机'},{id:'model',label:'三维姿态'}]
 const showModel = ref(true), hud = ref(true)
@@ -211,6 +213,11 @@ onBeforeUnmount(() => lifetime.abort())
   </div>
   <div class="drive-bottom">
     <div id="drive-state"><ControlStatus/></div><div class="fill"></div>
+    <div v-if="control.vr" class="ws-switch" id="vr-layout" role="group" aria-label="VR 操作方式">
+      <Button size="sm" variant="ghost" type="button" :disabled="layoutLocked" :aria-pressed="vr.layout==='single'" @click="vr.layout='single'" title="左手柄控制机器狗，右手柄预留">单臂</Button>
+      <Button size="sm" variant="ghost" type="button" :disabled="layoutLocked" :aria-pressed="vr.layout==='dual'" @click="vr.layout='dual'" title="左右手柄共同控制机器狗">双臂</Button>
+    </div>
+    <span v-if="control.vr" id="vr-status" role="status">{{vr.link}}{{vr.connected?' · '+vr.input:''}}</span>
     <Button size="sm" variant="ghost" id="metrics" type="button" aria-controls="instruments" @click="openPage('metrics')" :hidden="!connected">运动反馈 <span id="frame-age">{{ data.age_ms == null ? '—' : data.age_ms + ' ms' }}</span></Button>
   </div>
   <p id="live-warning" role="alert">{{ warning }}</p>

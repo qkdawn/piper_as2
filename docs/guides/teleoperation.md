@@ -4,6 +4,64 @@
 
 团队通过通用操作终端查看状态、选择导航目标、接入 Quest 3 和采集示范。更换终端不应要求迁移机器人侧服务，也不应让另一名成员自动获得[控制权](../development/GLOSSARY.md)。本文记录设计目标和已核实的代码边界，真机联合控制尚未验收。
 
+## Quest 3 驾驶与验收
+
+### 首次使用
+
+先完成 [Windows 安装](../../README.md#windows-安装)。已有工作台升级时更新 `python scripts/setup/setup_as2.py webrtc` 和 `python scripts/setup/setup_as2.py ui`。首次安装需要 Quest 3 开发者模式和 USB 调试授权。电脑使用 Meta Quest Developer Hub 的 ADB，或将 Android SDK Platform-Tools 的 `adb.exe` 加入 PATH。
+
+1. 电脑和头显连接同一可信局域网，两端应使用不同的私有 IPv4 地址。请勿使用访客隔离网络。在第一个终端运行 `.\scripts\launch\start-as2.ps1 -VR`。
+2. 停稳并结束控制，关闭旧驾驶页和旧无线配对进程。保持头显亮屏并通过 USB 连接。在第二个终端运行 `.\scripts\launch\start-quest-link.ps1 -Install`，等待头显提示安装完成。电脑只在安装期间使用 USB 转发。
+3. 收藏头显普通浏览器的 `http://127.0.0.1:8792/`，允许该站点的本地网络访问。安装脚本会继续提供配对服务。电脑选择「VR 控制」，确认连接后再拔线。每台工作站分别配对，不复制其他人的配对文件。
+
+### 日常无线使用
+
+电脑与 Quest 3 接入同一可信局域网。在工作台根目录打开两个 PowerShell 终端，分别执行下列命令并保留终端。
+
+| 终端 | 命令 | 用途 |
+| --- | --- | --- |
+| 工作台 | `.\scripts\launch\start-as2.ps1 -VR` | 电脑驾驶页 8765 与本机配对服务 8791 |
+| 无线配对 | `.\scripts\launch\start-quest-link.ps1` | 只为已配对头显提供加密配对服务 8792 |
+
+头显重启后，在原浏览器打开收藏的 `http://127.0.0.1:8792/`。页面显示「无线驾驶」，无需 USB 或无线调试。配对完成后，视频、手柄输入和制动通过 WebRTC 传输。电脑驾驶页持有控制权。
+
+**更新或更换网络**　头显页面离线缓存。更新头显代码、清除站点数据、更换设备或两端地址变化后，重复首次安装。新配对会替换旧配对。建议为两端保留 DHCP 地址，并仅允许指定头显访问本机 TCP 8792。更换本地工作树时也需重新配对。
+
+### 操作与制动
+
+1. 电脑「运动控制」选择「VR 控制」并连接 AS2。先保持运动关闭，核对头显实时前视和手柄跟踪。
+2. 进入 VR。确认现场看护和硬件停机措施就绪，再由操作员启用控制。保持电脑驾驶页在前台且有焦点。松键并将摇杆回中，等待「控制中」。切换布局后重新回中。VR 模式锁定电脑的方向和姿态输入，电脑停止按钮和停止键仍可用。
+3. 制动后核实设备实际停稳。再次驾驶前退出并重新进入 VR，核对电脑控制权。离场前结束控制并确认停稳。关闭配对进程不会自动终止现有 WebRTC 会话。
+
+| 操作 | 单臂 | 双臂 |
+| --- | --- | --- |
+| 前后与转向 | 左杆纵向与横向 | 左杆纵向、右杆横向 |
+| 起立与趴下 | Y、X | A、X |
+| 恢复站立与平衡站立 | 先侧握再按 Y、X | Y、按左杆 |
+| 制动 | 左扳机 | 右手 B，右手失去跟踪后可松开并按左扳机 |
+| 显示或隐藏提示 | 按左杆 | 按右杆 |
+
+单臂布局只读取左手。双臂布局失去任一手柄跟踪时会释放持续运动输入。首次回中后可用独立可靠通道请求制动。电脑按序号去重，头显在未收到电脑回执时随有效心跳重发。设备回执不能证明机器狗已停稳，超时或失联时由现场看护人员立即核实并停机。
+
+未收到首帧、视频暂停或 300 ms 未呈现新帧时暂停输入。电脑端 300 ms 未收到有效样本也会释放按键。这两个时限不含实际制动耗时。相机持续发送内容相同的新帧时无法识别冻结。运动反馈年龄估算包括采样年龄和两端缓存时间，未计跨设备传输耗时。
+
+### 故障检查
+
+在工作台启动后运行 `.\scripts\launch\start-quest-link.ps1 -CheckOnly`。它检查配对文件、本机地址和本地 VR 服务，显示防火墙规则需要的 Python 实际路径。该命令不会启动无线监听、连接机器狗或更改网络设置。即便检查通过，也需从头显确认实际连接与画面。
+
+- **短时掉线**　输入立即暂停。WebRTC 暂时断开时最多保留原连接 35 秒，失败后重新配对。恢复后先核对新画面，再松键回中。
+- **8792 拒绝连接**　确认使用安装时的普通浏览器及用户，检查收藏地址和站点数据。必要时重新安装。
+- **页面打开但配对失败**　核对两端地址、电脑配对进程和浏览器本地网络权限。防火墙只允许指定头显地址访问工作台 Python 在指定网卡的 TCP 8792。不要向局域网开放 8765 或 8791。尤其在 uv 更新后，用自检结果核对 Python 路径。电脑访问自身局域网 8792 根路径返回 404 属正常现象，仍需从头显验证配对。
+- **USB 调试备用入口**　运行 `.\scripts\launch\connect-quest.ps1` 打开 `http://127.0.0.1:8791/`。有线重连监看用 `-WatchUsb -NoOpen`，按 Ctrl+C 结束。仅调试 8791 无线转发时使用 `-Wireless -NoOpen`，若授权已失效，接回 USB 后改用 `-RequestWirelessOn '可信 Wi-Fi 名称' -NoOpen`，在头显核实并允许。调试后关闭临时无线调试。
+
+电脑配对资料在 `.cache/android/quest-link.json`，请勿分享。重新安装会替换原配对。停用时先结束控制，再关闭配对服务，删除对应防火墙规则并清除头显的 8792 站点数据。
+
+### 验收顺序
+
+- 离线运行 `node --test tests/frontend/quest.test.mjs tests/frontend/vr-input.test.mjs` 和 `.\.venvs\webrtc\Scripts\python.exe -B -m unittest tests.workstation.test_quest_pairing tests.workstation.test_quest_link`。驾驶页浏览器用例使用模拟设备。
+- 确认设备停稳并结束控制，再验证拔线、休眠、重启、网络恢复和首帧显示。记录是否需要刷新或重新配对。
+- 现场分别验证两种布局。先静止核对按键、姿态、授权和制动回执，再在看护下低速验证短距离运动、松杆和主动停止。分别记录头显提示、电脑回执和实际停稳情况。出现异常即停止测试。
+
 ## 部署分工
 
 | 角色 | 设计职责 |
@@ -58,7 +116,7 @@
 
 [AS2 控制台](workbench.md)已有键盘控制与相机预览。[传感器桥](../sensors/README.md)用于只读采集。现有本机网页不能直接作为团队共享遥控服务。
 
-[Piper 工作台](https://github.com/selfevolv/piper-master-slave-data-collection/tree/ffd058655ac85d97caa94c23f10d1602d753ea76)已有 [Quest 输入](https://github.com/selfevolv/piper-master-slave-data-collection/blob/ffd058655ac85d97caa94c23f10d1602d753ea76/src/robot_workbench/collection/quest_input.py)、[单手接合与跟随](https://github.com/selfevolv/piper-master-slave-data-collection/blob/ffd058655ac85d97caa94c23f10d1602d753ea76/src/robot_workbench/collection/quest3.py)和[机械臂管理服务](https://github.com/selfevolv/piper-master-slave-data-collection/blob/ffd058655ac85d97caa94c23f10d1602d753ea76/docs/arm-management.md)。仿真已有头显视频回传实现，真机回传与跨网联调尚未验证。
+[Piper 工作台](https://github.com/selfevolv/piper-master-slave-data-collection/tree/ffd058655ac85d97caa94c23f10d1602d753ea76)已有 [Quest 输入](https://github.com/selfevolv/piper-master-slave-data-collection/blob/ffd058655ac85d97caa94c23f10d1602d753ea76/src/robot_workbench/collection/quest_input.py)、[单手接合与跟随](https://github.com/selfevolv/piper-master-slave-data-collection/blob/ffd058655ac85d97caa94c23f10d1602d753ea76/src/robot_workbench/collection/quest3.py)和[机械臂管理服务](https://github.com/selfevolv/piper-master-slave-data-collection/blob/ffd058655ac85d97caa94c23f10d1602d753ea76/docs/arm-management.md)。AS2 已接入局域网头显视频，跨网与机械臂联动待验证。
 
 ## Quest 3 与 Piper 联动设计
 
@@ -96,7 +154,7 @@
 2. 机身运动补偿。移动底盘，对照夹爪在机身与世界坐标系中的轨迹。记录偏差，核对外参和时钟。
 3. 全身运动协调。评估步态、负载、重心变化、臂展和碰撞。导航中自动行走与同时操臂需独立验收。
 
-尚待确定的参数包括手柄限速、追踪超时、可接受的端到端延迟、具体安装外参、夹持恢复策略和步态控制器。真机视频回传头显还需实测。
+尚待确定的参数包括手柄限速、追踪超时、可接受的端到端延迟、具体安装外参、夹持恢复策略和步态控制器。不同网络条件下的真机视频时延需分别实测。
 
 参考 [Piper 采集流程](https://github.com/selfevolv/piper-master-slave-data-collection/blob/ffd058655ac85d97caa94c23f10d1602d753ea76/docs/collection.md) 和 [机械臂管理服务](https://github.com/selfevolv/piper-master-slave-data-collection/blob/ffd058655ac85d97caa94c23f10d1602d753ea76/docs/arm-management.md)。需要该私有仓库的访问权限。
 

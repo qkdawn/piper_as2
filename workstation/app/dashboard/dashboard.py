@@ -11,6 +11,7 @@ import anyio
 from pydantic import BaseModel, ConfigDict
 from mapping.capture.slam_events import receive_events
 from control.teleop.as2_shortcuts import KEYS
+from app.dashboard.quest import Quest, pair
 from app.dashboard.as2_platform import SENSORS, SENSOR_FILES, recent_recordings
 from perception.state.as2_snapshots import body_snapshots
 from ipaddress import IPv4Address
@@ -255,11 +256,19 @@ class Dashboard(Console):
             async with anyio.create_task_group() as tasks:
                 tasks.start_soon(receive_events, self)
                 try:
+                    if self.quest:
+                        tasks.start_soon(self.quest.run)
+                        while not self.quest.runner.started:
+                            await anyio.sleep(.01)
+                        print(f"AS2 VR http://127.0.0.1:{self.quest.server_port}/", flush=True)
                     yield
                 finally:
+                    if self.quest:
+                        self.quest.runner.should_exit = True
                     tasks.cancel_scope.cancel()
 
-    def configure(self, ip, source, sensor_port, sensor_args):
+    def configure(self, ip, source, sensor_port, sensor_args, vr_port):
+        self.quest = self.cleanup.enter_context(Quest(vr_port)) if vr_port is not None else None
         self.default_ip, self.source = ip, source
         self.sensor_port = sensor_port
         self.worker = None
@@ -285,7 +294,7 @@ class Dashboard(Console):
         self.sample = sample_cloud()
 
 
-def make_server(port, ip="", source="", *, sensor_port=SENSOR_PORT, sensor_args=None):
+def make_server(port, ip="", source="", *, sensor_port=SENSOR_PORT, sensor_args=None, vr_port=None):
     from app.diagnostics.webrtc_server import connection_routes
 
     pages = ("/", "/orin", "/faces", "/simulation", "/lab", PAGE, "/real", "/storage", "/diagnostics", POINTCLOUD_PAGE)
@@ -298,6 +307,7 @@ def make_server(port, ip="", source="", *, sensor_port=SENSOR_PORT, sensor_args=
         Route("/favicon.ico", lambda _: Response(status_code=204, media_type="image/x-icon")),
         Route("/navigation", lambda _: RedirectResponse("/lab", 302)),
         Route("/api/ui", ui_config),
+        Route("/api/vr/pair", pair, methods=["POST"]),
         Route("/api/status", lambda r: result(r.app.state.server.control.status())),
         Route("/api/overview", lambda _: JSONResponse(dict(recordings=recent_recordings(), sensors=SENSORS))),
         Route("/api/overview/live", lambda r: JSONResponse(live_observation(r.app.state.server.session.control))),
@@ -308,7 +318,7 @@ def make_server(port, ip="", source="", *, sensor_port=SENSOR_PORT, sensor_args=
         Route(SENSORS + "/", workspace),
     ]
     return Dashboard(port, routes, files=SENSOR_FILES, headers=PAGE_HEADERS | CONNECTION_HEADERS, ip=ip, source=source,
-                     sensor_port=sensor_port, sensor_args=sensor_args)
+                     sensor_port=sensor_port, sensor_args=sensor_args, vr_port=vr_port)
 
 
 def main():
@@ -316,10 +326,13 @@ def main():
     parser.add_argument("--port", type=int, default=DASHBOARD_PORT)
     parser.add_argument("--ip", type=IPv4Address)
     parser.add_argument("--source", type=IPv4Address)
+    parser.add_argument("--vr", dest="vr_port", action="store_const", const=8791,
+                        help="Serve Quest on loopback port 8791")
     parser.add_argument("--sensors", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     os.environ["NO_PROXY"] = "*"
-    with make_server(args.port, str(args.ip or ""), str(args.source or ""), sensor_args=args.sensors) as server:
+    with make_server(args.port, str(args.ip or ""), str(args.source or ""),
+                     sensor_args=args.sensors, vr_port=args.vr_port) as server:
         server.serve("AS2 dashboard")
 
 

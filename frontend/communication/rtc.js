@@ -9,6 +9,7 @@ export const useDiagnosticRtc = defineStore('diagnosticRtc', () => session('/dia
 function session(endpoint) {
   const current = shallowRef(null)
   const videoStream = shallowRef(null)
+  const viewers = new Set()
   function connect(options = {}, onDevices) {
     if (current.value) return Promise.reject(Error('请先断开当前连接'))
     return new Promise((resolve, reject) => {
@@ -59,6 +60,7 @@ function session(endpoint) {
         if (current.value?.close !== close) return
         const video = current.value.video
         current.value = null
+        viewers.clear()
         video?.close()
         videoStream.value = null
         clearTimeout(timer)
@@ -236,7 +238,14 @@ function session(endpoint) {
     connected: computed(() => Boolean(current.value?.ready)),
     stream: computed(() => current.value?.stream || null),
     videoStream,
-    video: enabled => current.value?.video?.watch(enabled),
+    // The camera pane and the paired headset share a single upstream subscription.
+    video(enabled, owner='pane') {
+      if (!current.value?.video) return
+      const active = viewers.size > 0
+      if (enabled) viewers.add(owner)
+      else viewers.delete(owner)
+      if (active !== (viewers.size > 0)) current.value.video.watch(!active)
+    },
     subscribe(topic, callback) {
       const {listeners, sdk, send} = current.value
       if (!listeners.has(topic)) {
