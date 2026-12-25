@@ -46,6 +46,19 @@ async function checkLogin(){
   }
 }
 const wireless = ref(true)
+const invitation = ref(null), approval = ref('')
+function resetInvitation(){
+  invitation.value = null
+  approval.value = ''
+}
+async function copyRequest(){
+  try {
+    await navigator.clipboard.writeText(invitation.value.code)
+    message.value = '已复制申请码'
+  } catch {
+    error.value = '请手动复制申请码'
+  }
+}
 const visible = ref(false)
 const ethernet = ref({})
 const networkStates = {
@@ -96,6 +109,8 @@ async function request(action){
   error.value = message.value = ''
   try {
     const payload = {action}
+    if(action==='enroll' || action==='accept')payload.identity = identity.value
+    if(action==='accept')payload.approval = approval.value.trim()
     if(action==='create')Object.assign(payload,{identity:identity.value,public:publicKey.value.trim().split(/\s+/).slice(0,2).join(' ')})
     if(action==='change')Object.assign(payload,{identity:identity.value,previous:config.value.identity})
     const response = await postSetup(payload)
@@ -105,8 +120,16 @@ async function request(action){
       error.value = response.status===404 ? '当前工作台缺少 SSH 设置接口，请重启本机工作台' : data.detail || data.error || '无法读取 SSH 设置'
       return
     }
+    if(action==='enroll'){
+      invitation.value = {...data,identity:identity.value}
+      approval.value = ''
+      return
+    }
     config.value = data
-    identity.value = data.configured ? data.identity : data.keys.includes('id_ed25519_as2_edu')?'id_ed25519_as2_edu':''
+    const preferred = invitation.value?.identity || 'id_ed25519_as2_edu'
+    identity.value = data.configured ? data.identity : data.keys.includes(preferred)?preferred:''
+    if(action!=='status' || data.paired || invitation.value?.identity!==identity.value)resetInvitation()
+    if(action==='accept')message.value = '已配对，请连接 AS2 并检查无线登录'
     if(action==='test') message.value = '有线 SSH 登录成功 · unitree'
     if(action==='pair') message.value = '有线登录和配对已确认。'
     if(['change','create'].includes(action) && data.valid)message.value = '已保存到本机，尚未验证登录'
@@ -153,8 +176,8 @@ function open(){
               <strong v-else>SSH 登录</strong>
               <span class="state" role="status" :class="{checking,success:login.target, warn:login.error}">{{loginState}} {{login.at}}</span>
             </div>
-            <p v-if="!config.valid">请在「有线」中保存登录密钥。</p>
-            <p v-else-if="!config.paired">首次配对请用网线直连默认设备，完成后即可拔线。</p>
+            <p v-if="config.configured && !config.valid">请在「有线」中核对 SSH 配置。</p>
+            <p v-else-if="!config.paired && !invitation">选择个人 Ed25519 密钥，向已配对的管理员申请默认 Orin 的登录权限。</p>
             <p v-else-if="login.error" class="warn">{{login.error}}</p>
             <p v-if="!config.deviceConfigured && !device.connected">局域网或热点连接需在本机 .env 配置设备地址和 AES 密钥。</p>
             <div v-if="config.valid && !config.editable" class="line">登录密钥
@@ -175,9 +198,9 @@ function open(){
             <p v-if="!config.editable">自定义 OpenSSH 配置，请编辑 <code>~/.ssh/config</code> 后刷新。</p>
           </template>
           </template>
-          <template v-if="wireless ? config.valid && config.editable : !config.configured || config.editable">
+          <template v-if="!config.configured || (config.editable && (!wireless || config.valid))">
             <label>SSH 登录密钥
-              <select v-model="identity" required :disabled="!!busy || checking" @change="clearLogin();message=error=''">
+              <select v-model="identity" required :disabled="!!busy || checking" @change="resetInvitation();clearLogin();message=error=''">
                 <option value="" disabled>选择 ~/.ssh 下的密钥对</option>
                 <option v-if="config.identity && !config.keys.includes(config.identity)" disabled :value="config.identity">{{config.identity}}</option>
                 <option v-for="name in config.keys" :key="name">{{name}}</option>
@@ -187,8 +210,18 @@ function open(){
               <summary>如何准备登录密钥？</summary>
               <p>在 PowerShell 生成个人密钥，已有密钥可跳过。请勿覆盖原文件。生成后刷新列表。</p>
               <code>New-Item -ItemType Directory -Force "$HOME/.ssh"<br>ssh-keygen -t ed25519 -f "$HOME/.ssh/id_ed25519_as2_edu"</code>
-              <p>请管理员将你的 .pub 公钥加入 Orin 的 unitree 账号。带口令的密钥需先在本机 SSH 代理中解锁。</p>
+              <p>带口令的密钥需先在本机 SSH 代理中解锁。</p>
             </details>
+          </template>
+          <template v-if="wireless && invitation && !config.paired">
+            <div class="line">申请码<Button type="button" class="key" variant="ghost" size="sm" @click="copyRequest">复制申请码</Button></div>
+            <code>{{invitation.code}}</code>
+            <p>私发给管理员并核对申请指纹。重启工作台服务或重新申请后，原授权码失效。</p>
+            <code>{{invitation.fingerprint}}</code>
+            <label>管理员授权码
+              <Input v-model="approval" placeholder="仅粘贴已核实的管理员发回的授权码" autocomplete="off" spellcheck="false" :disabled="!!busy"/>
+            </label>
+            <button class="key" type="button" :disabled="!!busy" @click="request('enroll')">重新生成申请码</button>
           </template>
           <template v-if="!wireless">
           <template v-if="!config.configured">
@@ -212,8 +245,9 @@ function open(){
         <footer>
           <Button type="submit" v-if="changed" :disabled="!!busy">保存登录密钥</Button>
           <template v-else-if="wireless && config">
-            <Button v-if="!config.valid" type="button" :disabled="!!busy" @click="selectMode(false)">配置登录密钥</Button>
-            <Button v-else-if="!config.paired" type="button" :disabled="!!busy" @click="request('pair')">{{busy==='pair'?'配对中…':'通过网线配对'}}</Button>
+            <Button v-if="!config.valid && (config.configured || config.paired)" type="button" :disabled="!!busy" @click="selectMode(false)">核对 SSH 配置</Button>
+            <Button v-else-if="!config.paired && !invitation" type="button" :disabled="!!busy || !identity" @click="request('enroll')">生成申请码</Button>
+            <Button v-else-if="!config.paired" type="button" :disabled="!!busy || !approval.trim()" @click="request('accept')">导入授权并配对</Button>
             <Button v-else-if="!device.connected" type="button" :disabled="!!busy" @click="connect">连接 AS2</Button>
             <Button v-else type="button" :disabled="!!busy || checking" @click="checkLogin">检查无线连接</Button>
           </template>

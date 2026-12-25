@@ -94,7 +94,7 @@ $py = '.\.venvs\webrtc\Scripts\python.exe'
 - 采集脚本用 `& $py scripts/deployment/deploy-as2.py rollback --wireless`。需要独立的 `previous` 目录和空闲采集锁，下一次执行才使用恢复的脚本。
 - CBF、SSH、存储没有独立回退命令。系统级 SLAM 保留原有 sudo 激活和失败恢复，终端失联时无法保证最终回执。重新查询状态后再作判断。
 
-省略 `--wireless` 走有线。导航、采集和 CBF 发布提交后由用户级 systemd 执行。SSH 和存储配对仍限定有线。不得用提交成功推断进程已经切换。
+省略 `--wireless` 走有线。导航、采集和 CBF 发布提交后由用户级 systemd 执行。SSH 服务首次安装和存储配对仍使用有线。新电脑可通过[管理员授权](../guides/workbench.md#在新电脑配置机载-ssh)配对默认设备的无线 SSH。不得用提交成功推断进程已经切换。
 
 ### 无线机载部署
 
