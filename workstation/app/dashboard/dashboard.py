@@ -58,7 +58,10 @@ api = APIRouter()
 
 class SshSetup(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    action: Literal["status", "create", "change", "test", "pair", "wireless", "wired", "enroll", "accept"]
+    action: Literal["status", "create", "change", "test", "pair", "wireless", "wired", "enroll", "accept",
+                    "review", "approve"]
+    code: str = ""
+    confirmation: str = ""
     approval: str = ""
     identity: str = ""
     previous: str = ""
@@ -80,8 +83,8 @@ async def orin_ssh(request: Request):
             if address in ("disconnected", "address", "ambiguous"):
                 return {"state": address}
             return {"state": "ready", "address": str(IPv4Address(address))}
-        if data.action != "wireless":
-            return await anyio.to_thread.run_sync(partial(setup, **data.model_dump()))
+        if data.action not in ("wireless", "review", "approve"):
+            return await anyio.to_thread.run_sync(partial(setup, **data.model_dump(exclude={"code", "confirmation"})))
 
         from communication.webrtc.ssh_relay import resolve
         from runtime.config.as2_target import current
@@ -90,6 +93,19 @@ async def orin_ssh(request: Request):
         target = await resolve(peer, server.server_port)
         if server.session.conn is not peer:
             raise ValueError("AS2 连接已切换，请重新检查")
+        if data.action == "review":
+            from runtime.config.ssh_approval import Approval
+            review = Approval(target, data.code)
+            peer.ssh_approval = review
+            return dict(target=target.ip or peer.serial_number, fingerprint=review.fingerprint,
+                        confirmation=review.token)
+        if data.action == "approve":
+            review = getattr(peer, "ssh_approval", None)
+            if not review or review.token != data.confirmation or review.target != target:
+                raise ValueError("申请或连接已变化，请重新核对")
+            peer.ssh_approval = None
+            # The command targets the reviewed device even if the UI switches while it runs.
+            return dict(approval=await anyio.to_thread.run_sync(review.grant))
         result = await anyio.to_thread.run_sync(partial(setup, "wireless", target=target))
         if server.session.conn is not peer or current(peer) != target:
             raise ValueError("AS2 连接已切换，请重新检查")

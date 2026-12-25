@@ -51,12 +51,44 @@ function resetInvitation(){
   invitation.value = null
   approval.value = ''
 }
-async function copyRequest(){
+const incoming = ref(''), review = ref(null), issued = ref('')
+function resetReview(){
+  incoming.value = issued.value = error.value = message.value = ''
+  review.value = null
+}
+watch(()=>device.connected, ()=>{
+  if(!issued.value && busy.value!=='approve')review.value = null
+})
+async function authorize(action){
+  busy.value = action
+  error.value = message.value = ''
   try {
-    await navigator.clipboard.writeText(invitation.value.code)
-    message.value = '已复制申请码'
+    const response = await postSetup(action==='review'
+      ? {action,code:incoming.value.trim()}
+      : {action,confirmation:review.value.confirmation})
+    const data = await response.json()
+    if(!response.ok){
+      review.value = null
+      error.value = data.detail || data.error || '请重新核对申请'
+    } else if(action==='review'){
+      review.value = data
+    } else {
+      issued.value = data.approval
+    }
   } catch {
-    error.value = '请手动复制申请码'
+    review.value = null
+    error.value = action==='approve'?'未收到授权结果，请核对机载公钥记录后重试':'无法访问本机工作台'
+  } finally {
+    busy.value = ''
+  }
+}
+async function copyCode(code,label){
+  try {
+    await navigator.clipboard.writeText(code)
+    error.value = ''
+    message.value = '已复制'+label
+  } catch {
+    error.value = '请手动复制'+label
   }
 }
 const visible = ref(false)
@@ -214,7 +246,7 @@ function open(){
             </details>
           </template>
           <template v-if="wireless && invitation && !config.paired">
-            <div class="line">申请码<Button type="button" class="key" variant="ghost" size="sm" @click="copyRequest">复制申请码</Button></div>
+            <div class="line">申请码<Button type="button" class="key" variant="ghost" size="sm" @click="copyCode(invitation.code,'申请码')">复制申请码</Button></div>
             <code>{{invitation.code}}</code>
             <p>私发给管理员并核对申请指纹。重启工作台服务或重新申请后，原授权码失效。</p>
             <code>{{invitation.fingerprint}}</code>
@@ -223,6 +255,32 @@ function open(){
             </label>
             <button class="key" type="button" :disabled="!!busy" @click="request('enroll')">重新生成申请码</button>
           </template>
+          <details v-if="wireless && config.valid && config.paired && !changed" class="connection">
+            <summary>授权新电脑</summary>
+            <div class="grant">
+              <template v-if="issued">
+                <strong>已授权 · {{review.target}}</strong>
+                <p>通过可信私聊将授权码发给申请人，在新电脑上导入。</p>
+                <code>{{issued}}</code>
+                <Button type="button" @click="copyCode(issued,'授权码')">复制授权码</Button>
+                <button class="key" type="button" @click="resetReview">完成</button>
+              </template>
+              <template v-else-if="review">
+                <strong>unitree@{{review.target}}</strong>
+                <p>与申请人核对指纹。确认后，这台电脑的公钥将立即获得机载账号登录权限。</p>
+                <code>{{review.fingerprint}}</code>
+                <Button type="button" :disabled="!!busy || checking" @click="authorize('approve')">{{busy==='approve'?'授权中…':'确认授权并生成授权码'}}</Button>
+                <button class="key" type="button" :disabled="!!busy" @click="resetReview">取消</button>
+              </template>
+              <template v-else-if="device.connected">
+                <label>新电脑的申请码
+                  <Input v-model="incoming" :disabled="!!busy" placeholder="粘贴申请码" autocomplete="off" spellcheck="false"/>
+                </label>
+                <Button type="button" :disabled="!!busy || checking || !incoming.trim()" @click="authorize('review')">核对设备与申请</Button>
+              </template>
+              <p v-else>请先连接要授权的默认 AS2。</p>
+            </div>
+          </details>
           <template v-if="!wireless">
           <template v-if="!config.configured">
             <label>机载主机公钥
@@ -289,6 +347,7 @@ summary{cursor:pointer;color:var(--brand)}
 details{padding:0}
 details p{margin:6px 0}
 .connection{font-size:13px;padding:12px;border-radius:9px;background:var(--surface)}
+.grant{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin-top:12px}
 .connection summary{color:var(--muted)}
 .connection summary:hover{color:var(--ink)}
 .connection .line,.connection button{margin-top:8px}
