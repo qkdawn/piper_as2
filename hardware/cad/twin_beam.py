@@ -22,7 +22,7 @@ AMBER = (0.99, 0.53, 0.13)
 TOP = LIFT + 10
 
 
-def extrusion():
+def extrusion(*, drilled=True):
     # Four open T slots. Not a vendor-specific extrusion profile.
     profile = cq.Workplane("YZ", origin=(REAR, 0, 0))
     bar = profile.rect(20, 20).extrude(FRONT - REAR).edges("|X").fillet(1.5)
@@ -32,6 +32,8 @@ def extrusion():
     for angle in range(0, 360, 90):
         bar = bar.cut(slot.rotate((0, 0, 0), (1, 0, 0), angle))
     bar = bar.cut(profile.circle(2.2).extrude(FRONT - REAR))
+    if not drilled:
+        return bar
     drills = cq.Workplane("XY", origin=(0, 0, -10)).pushPoints([(x, 0) for x in FEET])
     return bar.cut(drills.circle(2.8).extrude(20))
 
@@ -57,6 +59,10 @@ def frame():
             tube = cq.Workplane("XY", origin=(x, y, 0)).circle(5).circle(3).extrude(h)
             yield f"rack_tube_{side}_{i}", tube, ALLOY
     yield "rack_anchors", screws([(x, y) for x in FEET for y in SIDES], LIFT), ALLOY
+    yield from crossbars()
+
+
+def crossbars():
     for i, x in enumerate(BARS):
         bar = box((24, 172, TOP - LIFT), (x, 0, (TOP + LIFT) / 2), 5)
         holes = [(x, y) for y in (*SIDES, -35, 35)]

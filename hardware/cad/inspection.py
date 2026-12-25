@@ -6,7 +6,8 @@ import orin
 from assembly import build
 from d2_piper import DOCK_ORIGIN, dock_equipment
 from expansion import box, expansion
-from twin_beam import ALLOY, AMBER, BARS, DARK, LIFT, SIDES, TOP, frame, screws
+from rail_angle import supports
+from twin_beam import ALLOY, AMBER, BARS, DARK, LIFT, SIDES, TOP, crossbars, screws
 
 BLACK = (0.115, 0.15, 0.20)
 SILVER = (0.8, 0.84, 0.88)
@@ -16,20 +17,12 @@ SEAT = TOP + 6
 
 
 def skeleton():
-    for name, part, color in frame():
-        if name.startswith("rack_cross"):
-            color = ALLOY
-        elif name.startswith("rack_foot"):
-            color = BLACK
-        yield name, part, color
+    yield from supports()
+    for name, part, color in crossbars():
+        yield name, part, ALLOY if name.startswith("rack_cross") else color
     plate = box((108, 108, 6), (0, 0, TOP + 3), 14).edges(">Z").chamfer(2)
     holes = [(x, y) for x in BARS for y in (-35, 35)]
     yield "seat_plate", plate.cut(cq.Workplane().pushPoints(holes).circle(2.75).extrude(60)), DARK
-    for i, y in enumerate(SIDES):
-        # Side accessory pads leave the remaining T slots open.
-        pad = box((46, 5, 17), (0, 0, 0)).edges("|Y").fillet(5)
-        drill = cq.Workplane("XZ", origin=(0, 5, 0)).pushPoints([(-15, 0), (15, 0)])
-        yield f"rack_pad_{i}", pad.cut(drill.circle(2.2).extrude(10)).translate((0, y + (12.5 if y > 0 else -12.5), 25)), AMBER
     # Two separate transverse supports. Recess the visible bolt heads.
     for i, (x, width) in enumerate(((BAT, 78), (GAS, 48))):
         points = [(x, y) for y in SIDES]
@@ -108,12 +101,13 @@ def preview(scene):
     return html.replace(hook, hook + """
 const panel=document.createElement('div');
 panel.style.cssText='position:fixed;top:16px;left:16px;background:#f7fafcf5;border:1px solid #d9e3e9;border-radius:14px;padding:14px 16px;font:14px/1.9 system-ui;color:#203343';
-panel.innerHTML=`<b>AS2 × PiPER　巡检背架</b><br>
+panel.innerHTML=`<b>AS2 × PiPER　折弯座巡检背架</b><br>
 <button>整机</button><button>侧面</button><button>尾部</button><button>拆分</button><button>裸架</button><br>
+<button>连接座</button><button>① 锁底板</button><button>② 放梁</button><button>③ 侧锁</button><br>
 <label><input type="checkbox">机械臂</label>　<label><input type="checkbox">Orin</label><br>
 <label><input type="checkbox">电池</label>　<label><input type="checkbox">气体检测舱</label><br>
 <label>侧抽 <input type="range" min="0" max="170" value="0"></label><output></output><br>
-<small>尺寸占位 · 抽拉与采样口示意</small>`;
+<small>滑块规格与装入路径待实测</small>`;
 document.body.append(panel);
 const [arm,dock,cell,gas,slide]=panel.querySelectorAll('input');
 let mode=1;
@@ -131,6 +125,19 @@ function refresh(){
       n.visible=gas.checked;
       n.position.z=mode === 3 ? .082 : 0;
     }
+    if(!n.isMesh && n.name.startsWith('rack_R_')){
+      const id=n.name.slice(7), lateral=id.startsWith('side_');
+      n.visible=mode!==6 || id==='steel' || id.startsWith('down_');
+      if(mode===7 && lateral && !id.includes('nut')) n.visible=false;
+      const lift=id==='beam'||lateral ? .056 : id==='spacer' ? .025 : 0;
+      n.position.z=mode===5 ? lift : 0;
+      n.position.y=mode===5 && lateral && !id.includes('nut') ? -.026 : 0;
+    }
+    if(n.isMesh && mode>=5){
+      n.visible=n.parent.name.startsWith('rack_R_') || n.name==='rail_mid_1';
+      return;
+    }
+    if(n.isMesh) n.visible=true;
     if(n.isMesh && !/^(rack_|seat_|gas_|cell_|orin_|piper_)/.test(n.parent.name))
       n.visible=mode<3;
   });
@@ -143,7 +150,11 @@ requestAnimationFrame(()=>{
     [[.05,.344,.411],[-.078,.139,0]],
     [[-.421,.295,.268],[-.102,.138,0]],
     [[-.50,.55,.50],[-.079,.143,.078]],
-    [[.126,.428,.306],[-.073,.117,0]]
+    [[.126,.428,.306],[-.073,.117,0]],
+    [[.124,.297,.315],[-.024,.123,.076]],
+    [[.069,.272,-.018],[-.010,.088,.076]],
+    [[.093,.242,.222],[-.018,.106,.076]],
+    [[.078,.157,.241],[-.014,.102,.076]]
   ];
   const buttons=panel.querySelectorAll('button');
   buttons.forEach((b,i)=>{
@@ -152,7 +163,7 @@ requestAnimationFrame(()=>{
       mode=i;
       buttons.forEach(el=>{el.style.background=el===b?'#293c51':'#e7eef2';el.style.color=el===b?'white':'#294253'});
       arm.checked=i<2;
-      cell.checked=gas.checked=dock.checked=i!==4;
+      cell.checked=gas.checked=dock.checked=i<4;
       slide.value=i===3?170:0;
       camera.position.fromArray(views[i][0]);
       controls.target.fromArray(views[i][1]);
