@@ -15,7 +15,7 @@ PORT = 8771
 
 
 def paired_profile(conn):
-    """Match an IP-less peer by an authenticated, fresh tunnel reply, never by a default IP."""
+    """Match the connected Orin by an authenticated, fresh tunnel reply, never by a default IP."""
     from data.library.storage_link import Wireless
     from runtime.config.as2_target import directory, profile_names
 
@@ -48,17 +48,27 @@ def paired_profile(conn):
 
 
 async def resolve(peer, port):
-    from runtime.config.as2_target import Target, current
+    from runtime.config.as2_target import NeedsPairingCheck, Target, current
 
-    if peer and peer.is_connected and not peer.ip and peer.serial_number:
-        async with peer.ssh_lock:
-            if peer.ssh_target is None:
-                try:
-                    name = await asyncio.to_thread(paired_profile, peer)
-                except OSError as exc:
-                    raise ValueError("无法完成 Orin SSH 配对验证，请检查连接") from exc
-                peer.ssh_target = Target(name, "", "", port, secrets.token_hex(32))
-    return current(peer)
+    try:
+        return current(peer)
+    except NeedsPairingCheck:
+        pass
+    async with peer.ssh_lock:
+        # Another reader may have verified the same browser session while we waited.
+        try:
+            return current(peer)
+        except NeedsPairingCheck:
+            pass
+        address = peer.ip or ""
+        try:
+            name = await asyncio.to_thread(paired_profile, peer)
+        except OSError as exc:
+            raise ValueError("无法完成 Orin SSH 配对验证，请检查连接") from exc
+        if not peer.is_connected or (peer.ip or "") != address:
+            raise ValueError("AS2 连接已切换，请重新检查")
+        peer.ssh_target = Target(name, address, "", port, secrets.token_hex(32))
+        return current(peer)
 
 
 async def preview_target(peer, port):
