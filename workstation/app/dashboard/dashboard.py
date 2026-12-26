@@ -125,6 +125,13 @@ async def capture_cloud(ws: WebSocket):
     await cloud_stream(ws)
 
 
+@api.websocket("/api/vr/cloud")
+async def vr_cloud(ws: WebSocket):
+    # Loopback rejects WebSocket query strings. Use a fixed, same-origin route.
+    from mapping.capture.live_cloud import cloud_stream
+    await cloud_stream(ws, quest=True)
+
+
 @api.websocket("/api/ssh/stream")
 async def ssh_stream(ws: WebSocket):
     from communication.webrtc.ssh_relay import handle

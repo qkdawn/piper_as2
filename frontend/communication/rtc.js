@@ -55,7 +55,8 @@ function session(endpoint) {
         node.start(start)
         next = start + buffer.duration
       }
-      current.value = {close, play, stopAudio, stream, listeners, sdk, send, get ready() { return ready }}
+      let joints
+      current.value = {get joints() { return joints }, close, play, stopAudio, stream, listeners, sdk, send, get ready() { return ready }}
       function close(reason) {
         if (current.value?.close !== close) return
         const video = current.value.video
@@ -192,6 +193,7 @@ function session(endpoint) {
             }
             if (frame.type === 'unsubscribe') {
               sdk.delete(frame.topic)
+              if (frame.topic==='rt/lf/lowstate') joints=null
               if (listeners.has(frame.topic)) continue
             }
             send(frame)
@@ -212,6 +214,13 @@ function session(endpoint) {
           if (type === 'msg') {
             listeners.get(topic)?.forEach(callback => callback(frame))
             if (!sdk.has(topic)) return
+            // Passive copy only. A preview must never keep the optional
+            // low-rate subscription alive when the SDK sheds traffic.
+            if (topic==='rt/lf/lowstate') {
+              const motors=data?.motor_state
+              joints=Array.isArray(motors) ?
+                {time:performance.now(),q:motors.slice(0,12).map(m=>m?.q)} : null
+            }
           }
           if (binary) {
             const stamp = new DataView(new ArrayBuffer(8))
@@ -232,6 +241,7 @@ function session(endpoint) {
   })
   return {
     connect, close,
+    jointFrame: () => current.value?.joints,
     tab: computed(() => current.value?.tab),
     play: buffer => current.value.play(buffer),
     stopAudio: () => current.value?.stopAudio(),

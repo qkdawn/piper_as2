@@ -1,6 +1,8 @@
 import {onScopeDispose, reactive, watch} from 'vue'
 import {useEventListener} from '@vueuse/core'
 import {useRtc} from '../../communication/rtc'
+import {driveJoints,previewMotion} from '../../quest/cloud.js'
+import {attachCloud} from './vrCloud.js'
 import {vrInput} from './vrInput.js'
 
 const endpoint = '/api/vr/pair'
@@ -52,9 +54,11 @@ export function useVrDrive(live, controls) {
     if (!on) return
     const abort = new AbortController()
     const {signal} = abort
-    let timer, localPeer
+    let timer, localPeer, releaseCloud
     function disconnect() {
       clearInterval(timer)
+      releaseCloud?.()
+      releaseCloud=undefined
       state.connected=false
       reset()
       localPeer?.close()
@@ -75,6 +79,9 @@ export function useVrDrive(live, controls) {
           const channel = pc.createDataChannel('as2-drive-v2',{ordered:true,maxRetransmits:0})
           // Unreliable motion samples must never block reliable stop delivery.
           const stop = pc.createDataChannel('as2-stop',{ordered:true})
+          releaseCloud=attachCloud(pc,()=>peer===pc && rtc.connected && state.connected &&
+            !document.hidden && live.panel.current?.connected && videoTrack()?.readyState==='live'
+            ? rtc.videoStream : null,()=>channel.bufferedAmount>0 || stop.bufferedAmount>0)
           sender=pc.addTransceiver('video',{direction:'sendonly'}).sender
           await sender.replaceTrack(videoTrack())
           const id=crypto.randomUUID()
@@ -143,12 +150,14 @@ export function useVrDrive(live, controls) {
           }
           timer=setInterval(()=>{
             if (interruptedAt!=null || channel.readyState!=='open' || channel.bufferedAmount>4096) return
-            const {connected,state:pose,age_ms}=live.panel.current
+            const {connected,state:pose,age_ms,lowstate}=live.panel.current
             const time=performance.now()
             if (brake?.status==='pending' && !live.stopping) brake.status='unconfirmed'
             channel.send(JSON.stringify({time,target:'dog',layout:state.layout,brake,
               connected,age_ms:Number.isFinite(age_ms)?age_ms+time-observedAt:null,
+              ...(connected ? driveJoints(lowstate,time-observedAt,rtc.jointFrame(),time) : {joints:null}),
               mode:pose?.fsm_id,rpy_deg:pose?.rpy_deg,armed:vrActions.ready() && stop.readyState==='open',
+              motion:previewMotion(control.input),
               canRecover:vrActions.canRecover(),input:state.input}))
           },60)
           while (!signal.aborted && !['failed','closed'].includes(pc.connectionState) &&

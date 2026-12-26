@@ -50,7 +50,7 @@ module.exports = function offlineRtc() {
       })
     }
     send(body) {
-      if (this.path === '/api/capture/cloud') {
+      if (this.path === '/api/capture/cloud' || this.path === '/api/vr/cloud') {
         if (body !== 'next') throw Error('Unexpected cloud request')
         return
       }

@@ -214,8 +214,8 @@ onBeforeUnmount(() => lifetime.abort())
   <div class="drive-bottom">
     <div id="drive-state"><ControlStatus/></div><div class="fill"></div>
     <div v-if="control.vr" class="ws-switch" id="vr-layout" role="group" aria-label="VR 操作方式">
-      <Button size="sm" variant="ghost" type="button" :disabled="layoutLocked" :aria-pressed="vr.layout==='single'" @click="vr.layout='single'" title="左手柄控制机器狗，右手柄预留">单臂</Button>
-      <Button size="sm" variant="ghost" type="button" :disabled="layoutLocked" :aria-pressed="vr.layout==='dual'" @click="vr.layout='dual'" title="左右手柄共同控制机器狗">双臂</Button>
+      <Button size="sm" variant="ghost" type="button" :disabled="layoutLocked" :aria-pressed="vr.layout==='single'" @click="vr.layout='single'" title="左手柄控制机器狗，短按左杆切提示，长按左杆切视角">单臂</Button>
+      <Button size="sm" variant="ghost" type="button" :disabled="layoutLocked" :aria-pressed="vr.layout==='dual'" @click="vr.layout='dual'" title="左右手柄共同控制机器狗，短按右杆切提示，长按右杆切视角">双臂</Button>
     </div>
     <span v-if="control.vr" id="vr-status" role="status">{{vr.link}}{{vr.connected?' · '+vr.input:''}}</span>
     <Button size="sm" variant="ghost" id="metrics" type="button" aria-controls="instruments" @click="openPage('metrics')" :hidden="!connected">运动反馈 <span id="frame-age">{{ data.age_ms == null ? '—' : data.age_ms + ' ms' }}</span></Button>

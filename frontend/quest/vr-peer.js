@@ -1,8 +1,9 @@
 'use strict'
 
-// The driving tab owns the robot session. Only the existing video track, telemetry
-// and controller samples travel over this local WebRTC connection.
-export const createVrControl = ({onChange,canInteract}) => {
+import {CLOUD} from './cloud.js'
+
+// The driving tab owns the robot session. The preview channel has no input authority.
+export const createVrControl = ({onChange,canInteract,onCloud=()=>{}}) => {
   const video = document.createElement('video')
   video.autoplay = video.muted = video.playsInline = true
   let pc, channel, interruptedAt, report, last = 0, pending = false, enabled = false, sent = 0
@@ -68,6 +69,7 @@ export const createVrControl = ({onChange,canInteract}) => {
     lock()
     if (brake && brake.status!=='acknowledged') brake.status='failed'
     interruptedAt = undefined
+    onCloud(null)
     channel = report = stop = null
     clearVideo()
     const old=pc
@@ -147,6 +149,7 @@ export const createVrControl = ({onChange,canInteract}) => {
       }
       peer.ondatachannel = e => {
         if (peer!==pc) return
+        if (e.channel.label===CLOUD) return onCloud(e.channel)
         if (e.channel.label==='as2-stop') {
           stop=e.channel
           stop.onclose=()=>{if(pc===peer)close()}
@@ -258,6 +261,8 @@ export const createVrControl = ({onChange,canInteract}) => {
     get telemetry(){
       if (!online()) return null
       const age = Number.isFinite(report.age_ms) ? report.age_ms+performance.now()-last : null
-      return {...report,age_ms:age}
+      const joints=report.joints
+      return {...report,age_ms:age,motion:fresh() && report.armed && enabled && !brake ? report.motion : null,
+        legacy:!Object.hasOwn(report,'joints'),joints:joints?{q:joints.q,age:joints.age+(performance.now()-last)}:null}
     }}
 }

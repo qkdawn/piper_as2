@@ -1,4 +1,7 @@
 """Run both loopback listeners with synthetic SDP, without connecting to a device."""
+import base64
+import hashlib
+import re
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -29,10 +32,16 @@ class QuestPairingTest(LoopbackCase):
         for path in ("/api/ui", "/api/overview/live", "/health/ready", "/assets/index.js",
                      "/three.cjs", "/vr-control.js"):
             self.request(path, server=quest, expected=404)
-        for path in ("/", "/vr.js", "/vr-peer.js", "/vr.css", "/icon.svg", "/three.module.min.js", "/three.core.min.js"):
+        for path in ("/", "/vr.js", "/vr-peer.js", "/cloud.js", "/chase.js", "/rig.js",
+                     "/voxelLayer.js", "/sceneVoxels.js", "/potree.js", "/Pass.js", "/Potree-LICENSE.txt", "/as2/rig.json",
+                     "/as2/model.bin.gz", "/as2/LICENSE", "/vr.css", "/icon.svg", "/three.module.min.js", "/three.core.min.js"):
             code, (body, headers) = self.http(path, server=quest, with_headers=True)
             self.assertEqual(code, 200, path)
             self.assertTrue(body)
+            if path == "/":
+                aliases = re.search(br'<script type="importmap">([^<]+)</script>', body).group(1)
+                digest = base64.b64encode(hashlib.sha256(aliases).digest()).decode()
+                self.assertIn(f"'sha256-{digest}'", headers["Content-Security-Policy"])
             self.assertIsNone(headers.get("Access-Control-Allow-Origin"))
             self.assertIn("frame-ancestors 'none'", headers["Content-Security-Policy"])
 
