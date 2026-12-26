@@ -26,4 +26,5 @@ sed -i '/find_package(catkin REQUIRED COMPONENTS/a  rosbag' src/fast_livo/CMakeL
 # Match Noetic's distro PCL/Eigen allocation ABI across shared libraries.
 sed -i 's/-march=native -mtune=native//g' src/fast_livo/CMakeLists.txt
 cp "$here/replay.cpp" src/fast_livo/src/main.cpp
+cp "$here/sweeps.hpp" src/fast_livo/src/
 cp "$here"/{build,run}.sh .

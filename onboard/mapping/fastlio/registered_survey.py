@@ -81,14 +81,18 @@ class RegisteredSurvey:
         row, points = self.pending.pop(stamp)
         self.collect_pair(row, points)
 
-    def collect_pair(self, row, points, *, image=None):
-        """Ingest a complete observation. A rectified image shares this exact pose."""
+    def collect_pose(self, row):
+        """Keep the trajectory sample even when a lidar sweep is still open."""
         stamp = row[0]
-        if image is not None and (self.compensate or self.graph.mem.camera is None):
-            raise ValueError("Synchronized images require a frame-aligned camera")
         if self.paired and self.paired[-1]>=stamp:
             raise ValueError("Out-of-order FAST-LIO pair")
         self.paired.append(stamp)
+
+    def collect_pair(self, row, points, *, image=None):
+        """Ingest a complete observation. A rectified image shares this exact pose."""
+        if image is not None and (self.compensate or self.graph.mem.camera is None):
+            raise ValueError("Synchronized images require a frame-aligned camera")
+        self.collect_pose(row)
         if self.compensate:
             # Keep one future pose for a frame exposed after the scan.
             if self.buffered is not None:

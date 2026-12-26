@@ -75,9 +75,11 @@ bash build.sh
 bash run.sh input
 ```
 
-构建固定上游源码版本，沿用官方 avia.yaml 的估计参数。AS2 使用 Pandar128 处理器，适配 float32 强度、秒级绝对点时间、128 线和现有近盲区。雷达与 IMU 同系，传给前端的是 `body_from_optical` 的逆变换。图像时间为 PTS 加录包偏移，已去畸变，前端不重复校时。按上游同步器在图像时刻切分扫描，输出视觉更新后的位姿和同一时刻的完整去畸变点云。初始化和末尾未获传感器覆盖的图像可能没有输出。
+构建固定上游源码版本，沿用官方 avia.yaml 的估计参数。AS2 使用 Pandar128 处理器，适配 float32 强度、秒级绝对点时间、128 线和现有近盲区。雷达与 IMU 同系，传给前端的是 `body_from_optical` 的逆变换。图像时间为 PTS 加录包偏移，已去畸变，前端不重复校时。
 
-回到仓库根目录读取结果。仅正常退出才有 `result/complete`。`poses.txt` 每行依次为整数纳秒、xyz 米、四元数 xyzw 和点数。`body.f32` 按行顺序连续存放小端 float32 的 body 系 XYZ 米。
+上游按曝光时间切分扫描。适配器按每条 JT128 消息预处理后的点数恢复扫描边界，用各段视觉更新后的位姿将去畸变点统一到整圈结束后的首个可用曝光坐标系。一次曝光覆盖多圈时一起交付。初始化缺点的扫描和结束时未收齐的扫描不进入 RTAB-Map。此流程依赖当前上游按采样时间顺序切分、去畸变时保留点序和点数。升级上游时应复核这些条件。
+
+回到仓库根目录读取结果。仅正常退出才有 `result/complete`。`poses.txt` 每行依次为整数纳秒、xyz 米、四元数 xyzw 和点数。`body.f32` 按行顺序连续存放小端 float32 的 body 系 XYZ 米。点数为零的曝光仅保留轨迹，不占用点云字节，也不参与关键帧选择。旧版结果中的切片缺少原始扫描边界，需从 bag 重新运行前端。
 
 ```bash
 python simulation/fastlivo2/survey.py /tmp/as2-livo/input
@@ -103,6 +105,6 @@ python simulation/fastlivo2/survey.py /tmp/as2-livo/input \
 
 在 Noetic 工作区另外运行 `bash run.sh input --stream input/frames` 回放。要接收实时 ROS 话题，改用 `bash run.sh input --live --stream input/frames`。两种模式都使用同一份标定生成的 `as2.yaml` 和 `source.json`。实时输入必须和转换后的 bag 一致，向隔离的 ROS master 发布 `/lidar_points`、`/lidar_imu` 和 `/front/image`。图像须为去畸变的 1280×720 BGR，时间戳已按同一标定偏移校正至雷达时钟，不重复加偏移。按原速验证时可在同一 ROS 环境执行 `rosbag play input/as2.bag`。上游停止后，等前端处理完已覆盖的帧，再用 `rosnode kill /laserMapping` 正常结束，等待后端导出。
 
-前端在 `/as2/livo/pose` 发布视觉更新后的位姿，参考系为 camera_init。管道传递同一曝光时刻的位姿、完整机体系点云及未绘制特征的图像。后端按原有关键帧规则提取视觉特征，使用 VisIcp 验证约束，二维栅格继续使用激光。管道和后端队列会产生背压，需在目标硬件评估延迟。若管道中断，后端拒绝将残缺数据作为完整地图导出。
+前端在 `/as2/livo/pose` 发布视觉更新后的位姿，参考系为 camera_init。管道与文件使用同一组扫描。点数为零时管道只传位姿头，其他曝光同时传递机体系点云和未绘制特征的图像。前端和后端需同步更新。后端按原有关键帧规则提取视觉特征，使用 VisIcp 验证约束，二维栅格继续使用激光。管道和后端队列会产生背压，需在目标硬件评估延迟。若管道中断，后端拒绝将残缺数据作为完整地图导出。
 
 核对 `status.json` 中的 `loopClosures` 和 `proximity`，并检查 `memory.db` 的 Link 约束。相同曝光帧的配对残差为零只说明软件使用了同一帧，无法证明传感器物理同步准确。此入口不切换机载 ROS 2 服务，也不向导航发布控制指令。

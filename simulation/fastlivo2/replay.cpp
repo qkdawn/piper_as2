@@ -1,6 +1,7 @@
 // Live ROS and bag input share the post-visual state and the
 // full body scan, not the wall-clock stamped, FOV-limited RGB publication.
 #include "LIVMapper.h"
+#include "sweeps.hpp"
 #include <ros/callback_queue.h>
 #include <rosbag/bag.h>
 #include <rosbag/view.h>
@@ -29,8 +30,19 @@ int main(int argc, char **argv) {
   scans.open(output / "body.f32", std::ios::binary);
   poses << std::setprecision(17);
   std::deque<uint64_t> exposure;
-  std::vector<float> xyz;
+  SweepBuffer sweeps;
+  std::vector<float> slice;
+  size_t consumedPoints = 0;
   size_t pairs = 0;
+  auto cloudInput = [&](const sensor_msgs::PointCloud2ConstPtr &cloud) {
+    const auto queued = mapper.lid_raw_data_buffer.size();
+    mapper.standard_pcl_cbk(cloud);
+    if (mapper.lid_raw_data_buffer.size() != queued + 1 ||
+        mapper.lid_raw_data_buffer.back()->empty())
+      throw std::runtime_error("Missing JT128 scan after preprocessing");
+    const auto &points = mapper.lid_raw_data_buffer.back()->points;
+    sweeps.begin(points.size(), mapper.lid_header_time_buffer.back() + points.back().curvature / 1000.);
+  };
   // Retain integer exposure times alongside images accepted by the upstream filter.
   auto imageInput = [&](const sensor_msgs::ImageConstPtr &image) {
     mapper.img_cbk(image);
@@ -57,15 +69,20 @@ int main(int argc, char **argv) {
       mapper.stateEstimationAndMapping();
       if (group.lio_vio_flg == LIO) {
         // VIO clears feats_undistort. AS2 uses identity LiDAR-to-IMU.
-        xyz.clear();
+        consumedPoints = group.pcl_proc_cur->size();
+        slice.clear();
         for (const auto &p : *mapper.feats_undistort)
-          xyz.insert(xyz.end(), {p.x, p.y, p.z});
-      } else if (group.lio_vio_flg == VIO && !xyz.empty()) {
+          slice.insert(slice.end(), {p.x, p.y, p.z});
+      } else if (group.lio_vio_flg == VIO) {
         const auto &state = mapper._state;
+        const auto xyz = sweeps.update(consumedPoints, slice, group.measures.back().vio_time,
+                                       state.rot_end, state.pos_end);
+        if (slice.empty() && xyz.empty()) continue;
         Eigen::Quaterniond q(state.rot_end);
         poses << stamp << ' ' << state.pos_end.transpose() << ' '
               << q.coeffs().transpose() << ' ' << xyz.size()/3 << '\n';
-        scans.write(reinterpret_cast<const char*>(xyz.data()), xyz.size()*sizeof(float));
+        if (!xyz.empty())
+          scans.write(reinterpret_cast<const char*>(xyz.data()), xyz.size()*sizeof(float));
         geometry_msgs::PoseStamped pose;
         pose.header.stamp.fromNSec(stamp);
         pose.header.frame_id = "camera_init";
@@ -77,22 +94,25 @@ int main(int argc, char **argv) {
         if (frames.is_open()) {
           if (image.type() != CV_8UC3 || image.cols != 1280 || image.rows != 720)
             throw std::runtime_error("Expected rectified AS2 BGR image");
-          // Same-machine stream: ns, XYZ + quaternion (xyzw), count, XYZ floats, BGR.
+          // A zero count preserves trajectory timing without a scan or image.
           const double values[] = {pos.x,pos.y,pos.z,rot.x,rot.y,rot.z,rot.w};
           const uint32_t count = xyz.size()/3;
           frames.write(reinterpret_cast<const char*>(&stamp), sizeof(stamp));
           frames.write(reinterpret_cast<const char*>(values), sizeof(values));
           frames.write(reinterpret_cast<const char*>(&count), sizeof(count));
-          frames.write(reinterpret_cast<const char*>(xyz.data()), xyz.size()*sizeof(float));
-          frames.write(reinterpret_cast<const char*>(image.data), image.total()*image.elemSize());
+          if (count) {
+            frames.write(reinterpret_cast<const char*>(xyz.data()), xyz.size()*sizeof(float));
+            frames.write(reinterpret_cast<const char*>(image.data), image.total()*image.elemSize());
+          }
           frames.flush();
         }
-        xyz.clear();
-        ++pairs;
+        if (!xyz.empty()) ++pairs;
       }
     }
   };
   if (live) {
+    mapper.sub_pcl.shutdown();
+    mapper.sub_pcl = nh.subscribe<sensor_msgs::PointCloud2>(mapper.lid_topic, 200000, cloudInput);
     mapper.sub_img.shutdown();
     mapper.sub_img = nh.subscribe<sensor_msgs::Image>(mapper.img_topic, 200000, imageInput);
     while (ros::ok()) {
@@ -103,9 +123,7 @@ int main(int argc, char **argv) {
     rosbag::Bag bag(argv[1], rosbag::bagmode::Read);
     for (const auto &event : rosbag::View(bag)) {
       if (auto cloud = event.instantiate<sensor_msgs::PointCloud2>()) {
-        mapper.standard_pcl_cbk(cloud);
-        if (mapper.lid_raw_data_buffer.empty() || mapper.lid_raw_data_buffer.back()->empty())
-          throw std::runtime_error("Empty JT128 scan after preprocessing");
+        cloudInput(cloud);
       } else if (auto imu = event.instantiate<sensor_msgs::Imu>()) {
         mapper.imu_cbk(imu);
       } else if (auto image = event.instantiate<sensor_msgs::Image>()) {

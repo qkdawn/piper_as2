@@ -28,6 +28,27 @@ class VisualSurveyTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 list(synchronized(BytesIO(partial), (2, 1)))
 
+    def test_livo_pose_without_sweep_consumes_no_scan_or_image(self):
+        from simulation.fastlivo2.survey import pairs, synchronized
+        pose = (0., 0., 0., 0., 0., 0., 1.)
+        xyz = struct.pack("<3f", 1., 2., 3.)
+        header = struct.pack("<Q7dI", 1, *pose, 0)
+        data = header + struct.pack("<Q7dI", 2, *pose, 1) + xyz + b"bgr" + bytes(8)
+        first, second = synchronized(BytesIO(data), (1, 1))
+        self.assertEqual(first, ([1, *pose], None, None))
+        np.testing.assert_array_equal(second[2], [[[98, 103, 114]]])
+        with self.assertRaises(ValueError):
+            list(synchronized(BytesIO(header + bytes(8)), (1, 1)))
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root/"complete").touch()
+            (root/"poses.txt").write_text("1 0 0 0 0 0 0 1 0\n2 0 0 0 0 0 0 1 1\n")
+            (root/"body.f32").write_bytes(xyz)
+            a, b = pairs(root)
+            self.assertEqual(a, first[:2])
+            self.assertEqual(b[0], second[0])
+            np.testing.assert_array_equal(b[1], second[1])
+
     def test_joint_replay_uses_final_geometry_without_replacing_seed(self):
         root = Path(__file__).resolve().parents[2]/"onboard/mapping"
         with TemporaryDirectory() as tmp, patch.object(sys, "path", [
