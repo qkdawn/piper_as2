@@ -46,6 +46,13 @@ class SharedSSH(LoopbackCase):
             self.fail("previous preview attached to a new browser connection")
 
     def test_remote_orin_reuses_paired_browser_and_rejects_stale_proxy(self):
+        self.check_browser_tunnel("")
+
+    def test_manual_lan_login_uses_paired_browser_without_saved_aes(self):
+        self.enterContext(patch("runtime.config.as2_target.local_device", return_value=("", "")))
+        self.check_browser_tunnel("192.168.1.5")
+
+    def check_browser_tunnel(self, ip):
         from concurrent.futures import ThreadPoolExecutor
         from dataclasses import replace
         from threading import Event
@@ -64,7 +71,12 @@ class SharedSSH(LoopbackCase):
         cipher = wire.load_key(key)
         service = SSHMultiplexer(home, cipher)
         self.serve(make_server(0))
-        peer = BrowserConnection("", mode="STA-T", serial="AS200001")
+        if ip:
+            from runtime.config.as2_target import key_id
+            peer = BrowserConnection(ip)
+            peer.ssh_key_id = key_id("ab"*16)
+        else:
+            peer = BrowserConnection("", mode="STA-T", serial="AS200001")
         self.app.session.conn = peer
         stop = Event()
 
@@ -85,6 +97,7 @@ class SharedSSH(LoopbackCase):
 
         def query(*, session, **options):
             target = session.target
+            self.assertEqual((target.ip, target.key), (ip, ""))
             self.assertIn("--session second", str(ssh.tunnel_options(target)))
             with shared_peer(target) as proxy:
                 link = Wireless(proxy, cipher, wire.SSH_COMMAND, wire.SSH_REPLY)
@@ -96,7 +109,7 @@ class SharedSSH(LoopbackCase):
         with patch("scripts.deployment.orin.query", query), websocket(
                 self.origin.replace("http:", "ws:") + "/api/orin", origin=self.origin, proxy=None) as ws:
             ws.send(json.dumps(dict(transport="wireless")))
-            self.assertEqual(json.loads(ws.recv(5)), dict(reachable=True, target=peer.serial_number, profile="second"))
+            self.assertEqual(json.loads(ws.recv(5)), dict(reachable=True, target=ip or peer.serial_number, profile="second"))
         self.assertFalse(service.sessions)
         stale = replace(peer.ssh_target, binding="0"*64)
         with self.assertRaises(SystemExit), shared_peer(stale):

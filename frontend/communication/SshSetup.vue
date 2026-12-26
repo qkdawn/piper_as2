@@ -38,7 +38,7 @@ async function checkLogin(){
     const data = await response.json()
     if(pending!==controller)return
     login.value = response.ok ? {target:data.target,at:new Date().toLocaleTimeString()}
-      : {error:data.detail || '无线 SSH 登录失败'}
+      : {error:data.error || data.detail || '无线 SSH 登录失败'}
   } catch {
     if(pending===controller)login.value = {error:'无法访问本机工作台，请检查服务后重试'}
   } finally {
@@ -156,7 +156,7 @@ function open(){
             <p v-if="!config.valid">请在「有线」中保存登录密钥。</p>
             <p v-else-if="!config.paired">首次配对请用网线直连默认设备，完成后即可拔线。</p>
             <p v-else-if="login.error" class="warn">{{login.error}}</p>
-            <p v-if="!config.deviceConfigured && !device.connected">局域网或热点连接需在本机 .env 配置设备地址和 AES 密钥。</p>
+            <p v-else-if="!config.deviceConfigured && !device.connected">先连接 AS2，即可通过当前会话验证 Orin 配对，无需保存 AES 密钥。</p>
             <div v-if="config.valid && !config.editable" class="line">登录密钥
               <Button variant="ghost" size="sm" type="button" class="key" @click="selectMode(false)">查看自定义配置 ›</Button>
             </div>

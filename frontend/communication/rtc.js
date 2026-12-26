@@ -9,6 +9,7 @@ export const useDiagnosticRtc = defineStore('diagnosticRtc', () => session('/dia
 function session(endpoint) {
   const current = shallowRef(null)
   const videoStream = shallowRef(null)
+  const viewers = new Set()
   function connect(options = {}, onDevices) {
     if (current.value) return Promise.reject(Error('请先断开当前连接'))
     return new Promise((resolve, reject) => {
@@ -54,11 +55,13 @@ function session(endpoint) {
         node.start(start)
         next = start + buffer.duration
       }
-      current.value = {close, play, stopAudio, stream, listeners, sdk, send, get ready() { return ready }}
+      let joints
+      current.value = {get joints() { return joints }, close, play, stopAudio, stream, listeners, sdk, send, get ready() { return ready }}
       function close(reason) {
         if (current.value?.close !== close) return
         const video = current.value.video
         current.value = null
+        viewers.clear()
         video?.close()
         videoStream.value = null
         clearTimeout(timer)
@@ -190,6 +193,7 @@ function session(endpoint) {
             }
             if (frame.type === 'unsubscribe') {
               sdk.delete(frame.topic)
+              if (frame.topic==='rt/lf/lowstate') joints=null
               if (listeners.has(frame.topic)) continue
             }
             send(frame)
@@ -210,6 +214,13 @@ function session(endpoint) {
           if (type === 'msg') {
             listeners.get(topic)?.forEach(callback => callback(frame))
             if (!sdk.has(topic)) return
+            // Passive copy only. A preview must never keep the optional
+            // low-rate subscription alive when the SDK sheds traffic.
+            if (topic==='rt/lf/lowstate') {
+              const motors=data?.motor_state
+              joints=Array.isArray(motors) ?
+                {time:performance.now(),q:motors.slice(0,12).map(m=>m?.q)} : null
+            }
           }
           if (binary) {
             const stamp = new DataView(new ArrayBuffer(8))
@@ -230,13 +241,21 @@ function session(endpoint) {
   })
   return {
     connect, close,
+    jointFrame: () => current.value?.joints,
     tab: computed(() => current.value?.tab),
     play: buffer => current.value.play(buffer),
     stopAudio: () => current.value?.stopAudio(),
     connected: computed(() => Boolean(current.value?.ready)),
     stream: computed(() => current.value?.stream || null),
     videoStream,
-    video: enabled => current.value?.video?.watch(enabled),
+    // The camera pane and the paired headset share a single upstream subscription.
+    video(enabled, owner='pane') {
+      if (!current.value?.video) return
+      const active = viewers.size > 0
+      if (enabled) viewers.add(owner)
+      else viewers.delete(owner)
+      if (active !== (viewers.size > 0)) current.value.video.watch(!active)
+    },
     subscribe(topic, callback) {
       const {listeners, sdk, send} = current.value
       if (!listeners.has(topic)) {
