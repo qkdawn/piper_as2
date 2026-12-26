@@ -1,5 +1,7 @@
 """Offline camera-to-RTAB projection contracts. No ROS or robot connection."""
 import json
+from io import BytesIO
+import struct
 from pathlib import Path
 import sqlite3
 import sys
@@ -13,6 +15,19 @@ from onboard.mapping.fastlio.visual_survey import Camera, compensated_mount, ini
 
 
 class VisualSurveyTest(unittest.TestCase):
+    def test_livo_stream_preserves_exposure_and_requires_clean_end(self):
+        from simulation.fastlivo2.survey import synchronized
+        stamp = 1797613972115154744
+        header = struct.pack("<Q7dI", stamp, 1., 2., 3., 0., 0., 0., 1., 1)
+        frame = header + struct.pack("<3f", 4., 5., 6.) + bytes(range(6))
+        (row, xyz, bgr), = synchronized(BytesIO(frame + bytes(8)), (2, 1))
+        self.assertEqual(row, [stamp, 1., 2., 3., 0., 0., 0., 1.])
+        np.testing.assert_array_equal(xyz, [[4., 5., 6.]])
+        np.testing.assert_array_equal(bgr, [[[0, 1, 2], [3, 4, 5]]])
+        for partial in (frame[:-1], frame, frame + frame + bytes(8)):
+            with self.assertRaises(ValueError):
+                list(synchronized(BytesIO(partial), (2, 1)))
+
     def test_joint_replay_uses_final_geometry_without_replacing_seed(self):
         root = Path(__file__).resolve().parents[2]/"onboard/mapping"
         with TemporaryDirectory() as tmp, patch.object(sys, "path", [

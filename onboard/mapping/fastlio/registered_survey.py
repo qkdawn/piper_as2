@@ -79,6 +79,13 @@ class RegisteredSurvey:
         if pair[0] is None or pair[1] is None:
             return
         row, points = self.pending.pop(stamp)
+        self.collect_pair(row, points)
+
+    def collect_pair(self, row, points, *, image=None):
+        """Ingest a complete observation. A rectified image shares this exact pose."""
+        stamp = row[0]
+        if image is not None and (self.compensate or self.graph.mem.camera is None):
+            raise ValueError("Synchronized images require a frame-aligned camera")
         if self.paired and self.paired[-1]>=stamp:
             raise ValueError("Out-of-order FAST-LIO pair")
         self.paired.append(stamp)
@@ -89,9 +96,9 @@ class RegisteredSurvey:
                 self.previous = self.buffered[0]
             self.buffered = row, points
         else:
-            self.add(row, points)
+            self.add(row, points, image=image)
 
-    def add(self, row, points, following=None):
+    def add(self, row, points, following=None, *, image=None):
         stamp = row[0]
         x,y,_ = self.level @ row[1:4]
         body = self.level @ Rotation.from_quat(row[4:]).as_matrix()
@@ -99,7 +106,7 @@ class RegisteredSurvey:
         base = body @ self.level.T
         yaw = math.atan2(base[1,0],base[0,0])
         tilt = Rotation.from_rotvec([0,0,-yaw]).as_matrix() @ body
-        view = tilt
+        view = tilt if image is None else (tilt, image)
         if self.compensate:
             view = (tilt, tuple(p for p in (self.previous, row, following) if p is not None))
         self.graph.add(stamp,(x,y,yaw),points @ tilt.T, view)

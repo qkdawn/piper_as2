@@ -1,18 +1,26 @@
-// Offline equivalent of LIVMapper::run. Use the post-visual state and the
+// Live ROS and bag input share the post-visual state and the
 // full body scan, not the wall-clock stamped, FOV-limited RGB publication.
 #include "LIVMapper.h"
+#include <ros/callback_queue.h>
 #include <rosbag/bag.h>
 #include <rosbag/view.h>
 #include <filesystem>
+#include <geometry_msgs/PoseStamped.h>
 
 int main(int argc, char **argv) {
   ros::init(argc, argv, "laserMapping");
-  if (argc != 3) return 2;
+  if (argc != 3 && argc != 4) return 2;
+  const bool live = std::string(argv[1]) == "--live";
   ros::NodeHandle nh;
   image_transport::ImageTransport it(nh);
   LIVMapper mapper(nh);
   mapper.initializeSubscribersAndPublishers(nh, it);
-  rosbag::Bag bag(argv[1], rosbag::bagmode::Read);
+  auto fused = nh.advertise<geometry_msgs::PoseStamped>("as2/livo/pose", 10);
+  std::ofstream frames;
+  if (argc == 4) {
+    frames.exceptions(std::ios::failbit | std::ios::badbit);
+    frames.open(argv[3], std::ios::binary);
+  }
   std::filesystem::path output(argv[2]);
   std::ofstream poses, scans;
   poses.exceptions(std::ios::failbit | std::ios::badbit);
@@ -23,21 +31,13 @@ int main(int argc, char **argv) {
   std::deque<uint64_t> exposure;
   std::vector<float> xyz;
   size_t pairs = 0;
-  for (const auto &event : rosbag::View(bag)) {
-    if (auto cloud = event.instantiate<sensor_msgs::PointCloud2>()) {
-      mapper.standard_pcl_cbk(cloud);
-      if (mapper.lid_raw_data_buffer.empty() || mapper.lid_raw_data_buffer.back()->empty())
-        throw std::runtime_error("Empty JT128 scan after preprocessing");
-    } else if (auto imu = event.instantiate<sensor_msgs::Imu>()) {
-      mapper.imu_cbk(imu);
-    } else if (auto image = event.instantiate<sensor_msgs::Image>()) {
-      mapper.img_cbk(image);
-      if (mapper.img_buffer.size() > exposure.size())
-        exposure.push_back(image->header.stamp.toNSec());
-    } else {
-      throw std::runtime_error("Unexpected input type");
-    }
-
+  // Retain integer exposure times alongside images accepted by the upstream filter.
+  auto imageInput = [&](const sensor_msgs::ImageConstPtr &image) {
+    mapper.img_cbk(image);
+    if (mapper.img_buffer.size() > exposure.size())
+      exposure.push_back(image->header.stamp.toNSec());
+  };
+  auto drain = [&] {
     auto &group = mapper.LidarMeasures;
     while (!exposure.empty()) {
       const auto stamp = exposure.front();
@@ -48,6 +48,10 @@ int main(int argc, char **argv) {
         if (consumed) continue;
         break;
       }
+      // VIO may annotate or convert the BGR image in place.
+      cv::Mat image;
+      if (frames.is_open() && group.lio_vio_flg == VIO)
+        image = group.measures.back().img.clone();
       mapper.handleFirstFrame();
       mapper.processImu();
       mapper.stateEstimationAndMapping();
@@ -62,13 +66,63 @@ int main(int argc, char **argv) {
         poses << stamp << ' ' << state.pos_end.transpose() << ' '
               << q.coeffs().transpose() << ' ' << xyz.size()/3 << '\n';
         scans.write(reinterpret_cast<const char*>(xyz.data()), xyz.size()*sizeof(float));
+        geometry_msgs::PoseStamped pose;
+        pose.header.stamp.fromNSec(stamp);
+        pose.header.frame_id = "camera_init";
+        auto &pos = pose.pose.position;
+        pos.x = state.pos_end.x(); pos.y = state.pos_end.y(); pos.z = state.pos_end.z();
+        auto &rot = pose.pose.orientation;
+        rot.x = q.x(); rot.y = q.y(); rot.z = q.z(); rot.w = q.w();
+        fused.publish(pose);
+        if (frames.is_open()) {
+          if (image.type() != CV_8UC3 || image.cols != 1280 || image.rows != 720)
+            throw std::runtime_error("Expected rectified AS2 BGR image");
+          // Same-machine stream: ns, XYZ + quaternion (xyzw), count, XYZ floats, BGR.
+          const double values[] = {pos.x,pos.y,pos.z,rot.x,rot.y,rot.z,rot.w};
+          const uint32_t count = xyz.size()/3;
+          frames.write(reinterpret_cast<const char*>(&stamp), sizeof(stamp));
+          frames.write(reinterpret_cast<const char*>(values), sizeof(values));
+          frames.write(reinterpret_cast<const char*>(&count), sizeof(count));
+          frames.write(reinterpret_cast<const char*>(xyz.data()), xyz.size()*sizeof(float));
+          frames.write(reinterpret_cast<const char*>(image.data), image.total()*image.elemSize());
+          frames.flush();
+        }
         xyz.clear();
         ++pairs;
       }
+    }
+  };
+  if (live) {
+    mapper.sub_img.shutdown();
+    mapper.sub_img = nh.subscribe<sensor_msgs::Image>(mapper.img_topic, 200000, imageInput);
+    while (ros::ok()) {
+      ros::getGlobalCallbackQueue()->callOne(ros::WallDuration(.01));
+      drain();
+    }
+  } else {
+    rosbag::Bag bag(argv[1], rosbag::bagmode::Read);
+    for (const auto &event : rosbag::View(bag)) {
+      if (auto cloud = event.instantiate<sensor_msgs::PointCloud2>()) {
+        mapper.standard_pcl_cbk(cloud);
+        if (mapper.lid_raw_data_buffer.empty() || mapper.lid_raw_data_buffer.back()->empty())
+          throw std::runtime_error("Empty JT128 scan after preprocessing");
+      } else if (auto imu = event.instantiate<sensor_msgs::Imu>()) {
+        mapper.imu_cbk(imu);
+      } else if (auto image = event.instantiate<sensor_msgs::Image>()) {
+        imageInput(image);
+      } else {
+        throw std::runtime_error("Unexpected input type");
+      }
+      drain();
     }
   }
   poses.close();
   scans.close();
   if (!pairs) throw std::runtime_error("No synchronized FAST-LIVO2 output");
+  if (frames.is_open()) {
+    const uint64_t end = 0;
+    frames.write(reinterpret_cast<const char*>(&end), sizeof(end));
+    frames.close();
+  }
   return 0;
 }

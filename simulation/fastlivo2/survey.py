@@ -2,6 +2,7 @@
 import argparse
 import json
 from pathlib import Path
+import struct
 import sys
 
 import numpy as np
@@ -27,25 +28,89 @@ def pairs(result):
             raise ValueError("Unpaired FAST-LIVO2 data")
 
 
-def build(folder, output):
+def synchronized(stream, size):
+    """Read post-VIO states and the corresponding unannotated BGR exposures."""
+    w, h = size
+    last = 0
+    while True:
+        data = stream.read(8)
+        if len(data) != 8:
+            raise ValueError("FAST-LIVO2 stream interrupted")
+        stamp, = struct.unpack("<Q", data)
+        if not stamp:
+            if not last:
+                raise ValueError("Empty FAST-LIVO2 stream")
+            return
+        header = stream.read(60)
+        if len(header) != 60:
+            raise ValueError("Incomplete FAST-LIVO2 pose")
+        *pose, count = struct.unpack("<7dI", header)
+        if stamp <= last or not np.isfinite(pose).all() or not 0 < count <= 1_000_000:
+            raise ValueError("Invalid FAST-LIVO2 pose or scan size")
+        xyz = stream.read(count * 12)
+        bgr = stream.read(w * h * 3)
+        if len(xyz) != count * 12 or len(bgr) != w * h * 3:
+            raise ValueError("Incomplete synchronized scan or image")
+        points = np.frombuffer(xyz, "<f4").reshape(-1, 3)
+        if not np.isfinite(points).all():
+            raise ValueError("Non-finite FAST-LIVO2 point")
+        yield [stamp, *pose], points, np.frombuffer(bgr, "u1").reshape(h, w, 3)
+        last = stamp
+
+
+class SynchronizedCamera:
+    # Exposure and pose are already on the same clock. No second nearest-frame match.
+    clock = None
+    max_skew = 0
+
+    def __init__(self, source):
+        from visual_survey import calibration
+        self.doc = source["calibration"]
+        self.offset = source["offset_ns"]
+        self.mount, (u, v) = calibration(self.doc)
+        w, h = self.doc["size"]
+        self.valid = (u >= 0) & (u <= w-1) & (v >= 0) & (v <= h-1)
+        self.times, self.matches, self.counts = [], [], []
+
+    def write(self, stream, root, ns, scan, view):
+        from visual_survey import write_projection
+        tilt, image = view
+        write_projection(stream, root, scan, image, tilt @ self.mount[:3], self.doc, self.valid)
+        self.matches.append((ns, ns-self.offset, 0))
+        self.counts.append(len(scan))
+
+
+def build(folder, output, stream=None):
     root = Path(__file__).resolve().parents[2]
     sys.path.extend(str(root / part) for part in ("onboard/mapping/fastlio",
                     "onboard/mapping/localization", "shared", "workstation/mapping/grid"))
     from registered_survey import RegisteredSurvey
 
     source = json.loads((folder / "source.json").read_bytes())
+    camera = SynchronizedCamera(source) if stream is not None else None
     output.mkdir()
-    survey = RegisteredSurvey()
+    survey = RegisteredSurvey(camera=camera)
     rows = []
     try:
-        for row, points in pairs(folder / "result"):
-            survey.collect(row[0], 0, row)
-            survey.collect(row[0], 1, points)
-            rows.append(row)
+        if camera:
+            for row, points, image in synchronized(stream, camera.doc["size"]):
+                camera.times.append(row[0] - camera.offset)
+                survey.collect_pair(row, points, image=image)
+                rows.append(row)
+        else:
+            for row, points in pairs(folder / "result"):
+                survey.collect(row[0], 0, row)
+                survey.collect(row[0], 1, points)
+                rows.append(row)
         poses = survey.finish(output, rows, None)
         meta = dict(algorithm="FAST-LIVO2 + RTAB-Map", job=source["recording"],
                     source=source, alignment=survey.alignment, cleanup=survey.graph.cleanup,
                     poses=poses, odom=len(poses), last_xyz=poses[-1][1:4])
+        meta["rtabGrid"] = survey.native_grid
+        if camera:
+            meta.update(algorithm="FAST-LIVO2 + RTAB-Map (VisIcp)",
+                        visual=dict(calibration=camera.doc, clock=source["clock"],
+                                    stats=survey.graph.mem.stats))
         (output / "poses.json").write_text(json.dumps(meta, allow_nan=False))
     finally:
         survey.graph.close()
@@ -55,8 +120,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
     parser.add_argument("--map", type=Path)
+    parser.add_argument("--stream", type=Path, help="Synchronized FAST-LIVO2 FIFO or stream file")
     args = parser.parse_args()
-    if args.map:
+    if args.stream:
+        if not args.map:
+            parser.error("--stream requires --map")
+        with args.stream.open("rb") as stream:
+            build(args.folder, args.map, stream)
+    elif args.map:
         build(args.folder, args.map)
     else:
         print(sum(1 for _ in pairs(args.folder / "result")), "pose/cloud pairs")

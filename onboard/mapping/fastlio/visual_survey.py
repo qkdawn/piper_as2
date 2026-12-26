@@ -259,12 +259,16 @@ class Camera:
             raise ValueError("Unexpected camera resolution")
         image = cv2.remap(image, *self.maps, cv2.INTER_LINEAR)
         mount = compensated_mount(self.mount, poses, ns, ns+residual) if poses else self.mount
-        transform = tilt @ mount[:3]
-        intrinsics = self.doc["intrinsics"]
-        depth, colors = project(scan, image, transform, intrinsics, self.valid)
-        with (root/"colors.bin").open("ab") as f:
-            colors.tofile(f)
-        stream.write(struct.pack("<2I4d", *self.doc["size"], *intrinsics))
-        stream.write(transform.astype("<f4").tobytes())
-        stream.write(image.tobytes())
-        stream.write(depth.tobytes())
+        write_projection(stream, root, scan, image, tilt @ mount[:3], self.doc, self.valid)
+
+
+def write_projection(stream, root, scan, image, transform, doc, valid):
+    """One camera model and depth convention for recorded and synchronized images."""
+    intrinsics = doc["intrinsics"]
+    depth, colors = project(scan, image, transform, intrinsics, valid)
+    with (root/"colors.bin").open("ab") as f:
+        colors.tofile(f)
+    stream.write(struct.pack("<2I4d", *doc["size"], *intrinsics))
+    stream.write(transform.astype("<f4").tobytes())
+    stream.write(image.tobytes())
+    stream.write(depth.tobytes())
