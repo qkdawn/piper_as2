@@ -2,24 +2,25 @@
 
 #include <Eigen/Core>
 #include <algorithm>
+#include <cstdint>
 #include <deque>
 #include <stdexcept>
 #include <vector>
 
-// Pandar128 preprocessing sorts each message by return time. The pinned LIVO
+// JT128 messages arrive in return time order. The patched LIVO
 // synchronizer splits that sequence at exposures and deskews it in place.
 // Track message boundaries after filtering, independently of camera cadence.
 class SweepBuffer {
   struct Sweep {
     size_t remaining;
-    double end;
+    uint64_t end;
     bool valid = true;
     std::vector<Eigen::Vector3d> world{};
   };
   std::deque<Sweep> queue;
 
 public:
-  void begin(size_t count, double end) {
+  void begin(size_t count, uint64_t end) {
     if (!count || (!queue.empty() && end <= queue.back().end))
       throw std::runtime_error("Empty or out-of-order JT128 scan");
     queue.push_back({count, end});
@@ -28,7 +29,7 @@ public:
   // Empty XYZ during IMU initialization invalidates the whole affected sweep,
   // even if its tail later receives a pose. Never join across that boundary.
   std::vector<float> update(size_t consumed, const std::vector<float> &xyz,
-                            double stamp, const Eigen::Matrix3d &rotation,
+                            uint64_t stamp, const Eigen::Matrix3d &rotation,
                             const Eigen::Vector3d &position) {
     if (!xyz.empty() && xyz.size() != 3 * consumed)
       throw std::runtime_error("FAST-LIVO2 deskew changed the return count");

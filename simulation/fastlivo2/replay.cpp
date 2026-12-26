@@ -29,7 +29,6 @@ int main(int argc, char **argv) {
   poses.open(output / "poses.txt");
   scans.open(output / "body.f32", std::ios::binary);
   poses << std::setprecision(17);
-  std::deque<uint64_t> exposure;
   SweepBuffer sweeps;
   std::vector<float> slice;
   size_t consumedPoints = 0;
@@ -41,23 +40,15 @@ int main(int argc, char **argv) {
         mapper.lid_raw_data_buffer.back()->empty())
       throw std::runtime_error("Missing JT128 scan after preprocessing");
     const auto &points = mapper.lid_raw_data_buffer.back()->points;
-    sweeps.begin(points.size(), mapper.lid_header_time_buffer.back() + points.back().curvature / 1000.);
-  };
-  // Retain integer exposure times alongside images accepted by the upstream filter.
-  auto imageInput = [&](const sensor_msgs::ImageConstPtr &image) {
-    mapper.img_cbk(image);
-    if (mapper.img_buffer.size() > exposure.size())
-      exposure.push_back(image->header.stamp.toNSec());
+    sweeps.begin(points.size(), mapper.returns_ns.latest());
   };
   auto drain = [&] {
     auto &group = mapper.LidarMeasures;
-    while (!exposure.empty()) {
-      const auto stamp = exposure.front();
-      const bool ready = mapper.sync_packages(group);
-      const bool consumed = mapper.img_buffer.size() < exposure.size();
-      if (consumed) exposure.pop_front();
-      if (!ready) {
-        if (consumed) continue;
+    while (!mapper.img_time_buffer.empty()) {
+      const auto stamp = mapper.img_time_buffer.front().toNSec();
+      const auto queued = mapper.img_time_buffer.size();
+      if (!mapper.sync_packages(group)) {
+        if (mapper.img_time_buffer.size() < queued) continue;
         break;
       }
       // VIO may annotate or convert the BGR image in place.
@@ -75,7 +66,7 @@ int main(int argc, char **argv) {
           slice.insert(slice.end(), {p.x, p.y, p.z});
       } else if (group.lio_vio_flg == VIO) {
         const auto &state = mapper._state;
-        const auto xyz = sweeps.update(consumedPoints, slice, group.measures.back().vio_time,
+        const auto xyz = sweeps.update(consumedPoints, slice, stamp,
                                        state.rot_end, state.pos_end);
         if (slice.empty() && xyz.empty()) continue;
         Eigen::Quaterniond q(state.rot_end);
@@ -113,8 +104,6 @@ int main(int argc, char **argv) {
   if (live) {
     mapper.sub_pcl.shutdown();
     mapper.sub_pcl = nh.subscribe<sensor_msgs::PointCloud2>(mapper.lid_topic, 200000, cloudInput);
-    mapper.sub_img.shutdown();
-    mapper.sub_img = nh.subscribe<sensor_msgs::Image>(mapper.img_topic, 200000, imageInput);
     while (ros::ok()) {
       ros::getGlobalCallbackQueue()->callOne(ros::WallDuration(.01));
       drain();
@@ -127,7 +116,7 @@ int main(int argc, char **argv) {
       } else if (auto imu = event.instantiate<sensor_msgs::Imu>()) {
         mapper.imu_cbk(imu);
       } else if (auto image = event.instantiate<sensor_msgs::Image>()) {
-        imageInput(image);
+        mapper.img_cbk(image);
       } else {
         throw std::runtime_error("Unexpected input type");
       }

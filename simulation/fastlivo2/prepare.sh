@@ -19,6 +19,10 @@ mv vikit/vikit_common vikit/vikit_ros src/
 extract livo-sophus a621ff2e56c56c839a6c40418d42c3c254424b5c strasdat/Sophus sophus
 extract livo-driver 3d240d5666129e1a3052e78ee8487a04b08fdda3 Livox-SDK/livox_ros_driver driver
 sed -i 's/unit_complex_.real() = 1.;/unit_complex_.real(1.);/;s/unit_complex_.imag() = 0.;/unit_complex_.imag(0.);/' sophus/sophus/so2.cpp
+# Normalize upstream space-only lines to match the exposure patch.
+sed -i 's/^ *$//' src/fast_livo/src/preprocess.cpp
+git -C src/fast_livo apply --no-index "$here/exposure.patch"
+cp "$here/exposure.hpp" src/fast_livo/include/
 # AS2 publishes float32 intensity, float64 seconds and uint16 ring.
 sed -Ei '/namespace Pandar128_ros/,/namespace robosense_ros/s/(std::)?uint8_t/float/g' src/fast_livo/include/preprocess.h
 sed -i 's@static_cast<float>(pl_orig.points\[i\].intensity) / 255.0f@pl_orig.points[i].intensity@' src/fast_livo/src/preprocess.cpp
