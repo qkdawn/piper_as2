@@ -186,7 +186,7 @@ test('no proximity indication from expired or old-format packets, even with a de
   assert.equal(proximity(decodeCloud(scan.data.buffer,101),null,102),null)
 })
 
-test('first person until a valid scan, fallback on stale cloud or lost video, no late resurrection',async t=>{
+test('a short outage hides the stale scan and resumes with the same map on a fresh echo',async t=>{
   let now=100
   t.mock.method(performance,'now',()=>now)
   const sent=[], channel={readyState:'open',send:v=>sent.push(v)}
@@ -211,33 +211,120 @@ test('first person until a valid scan, fallback on stale cloud or lost video, no
   assert.match(view.label,/航向 0°/)
   assert.equal(view.map.count,1)
   now=245
+  view.update({connected:true,age_ms:22,motion:[.12,0]})
+  now=300
   view.tick(true)
-  assert.deepEqual(sent,['100'])
-  now=460
-  view.tick(true)
-  assert.deepEqual(sent,['100','460'])
+  assert.deepEqual(sent,['100','300'])
   now=1100
   view.update({connected:true,age_ms:22})
   assert.equal(view.risk,null)
   assert.equal(view.canvas,'render')
   now=1650
   view.tick(true)
-  assert.equal(sent.at(-1),'off')
-  assert.equal(view.requested,false)
-  channel.onmessage({data:packet(1649)})
+  assert.equal(sent.at(-1),'1650')
+  assert.ok(view.requested && view.recovering)
+  assert.match(view.label,/自动重连/)
   assert.equal(view.canvas,undefined)
-  view.toggle(true)
-  view.tick(false)
-  assert.equal(view.requested,false)
-  view.toggle(true)
-  now+=14001
-  view.tick(true)
-  assert.equal(view.requested,false)
-  view.attach(null)
-  assert.equal(channel.onmessage,null)
+  assert.equal(view.risk,undefined)
+  assert.equal(view.map.count,1)
+  channel.onmessage({data:packet(1649,2)})
+  channel.onmessage({data:packet(1650,1)})
+  assert.equal(view.canvas,undefined)
+  channel.onmessage({data:packet(1650,2,[.5,0,0,0])})
+  assert.equal(view.canvas,'render')
+  assert.equal(view.recovering,false)
+  assert.equal(view.map.count,2)
+  assert.equal(view.map.pose[0],.5)
+  assert.ok(view.risk.nearest.front)
 })
 
-test('desktop starts only on demand, avoids congestion and releases the preview',t=>{
+test('silent reader gets one restart, then only new requests in the new map are valid',async t=>{
+  let now=100
+  t.mock.method(performance,'now',()=>now)
+  const sent=[], channel={readyState:'open',send:v=>sent.push(v)}
+  const view=chaseView(async()=>()=>({canvas:'render'}))
+  view.attach(channel)
+  view.toggle(true)
+  await Promise.resolve()
+  channel.onmessage({data:packet(100,50)})
+  now=1700
+  view.tick(true)
+  now=3100
+  view.tick(true)
+  assert.deepEqual(sent,['100','1700','off'])
+  assert.equal(view.map.count,0)
+  now=4300
+  view.tick(true)
+  assert.equal(sent.at(-1),'off')
+  now=4500
+  view.tick(true)
+  channel.onmessage({data:packet(4400,52)})
+  assert.equal(view.canvas,undefined)
+  assert.equal(sent.at(-1),'4500')
+  channel.onmessage({data:packet(4500,1)})
+  assert.equal(view.canvas,'render')
+  assert.equal(view.recovering,false)
+})
+
+test('reader errors back off without extending the deadline, including on initial connection',async t=>{
+  let now=100
+  t.mock.method(performance,'now',()=>now)
+  const sent=[], channel={readyState:'open',send:v=>sent.push(v)}
+  const view=chaseView(async()=>()=>({canvas:'render'}))
+  view.attach(channel)
+  view.toggle(true)
+  await Promise.resolve()
+  for (const delay of [1000,2000,4000,4000]) {
+    channel.onmessage({data:'unavailable'})
+    assert.ok(view.recovering)
+    const n=sent.length
+    now+=delay-1
+    view.tick(true)
+    channel.onmessage({data:'unavailable'})
+    assert.equal(sent.length,n)
+    now++
+    view.tick(true)
+    assert.equal(sent.at(-1),String(now))
+  }
+  channel.onmessage({data:'unavailable'})
+  now=14101
+  view.tick(true)
+  assert.equal(sent.at(-1),'off')
+  assert.equal(view.requested,false)
+  assert.equal(view.recovering,false)
+  channel.onmessage({data:packet(now)})
+  assert.equal(view.canvas,undefined)
+})
+
+test('cancel, video loss, disconnect or a channel change ends recovery even with late packets',async t=>{
+  let now=100
+  t.mock.method(performance,'now',()=>now)
+  for(const end of [v=>v.toggle(true),v=>v.tick(false),v=>v.update({connected:false}),v=>v.attach(null),v=>v.cancel()]){
+    const sent=[], channel={readyState:'open',send:v=>sent.push(v)}
+    const view=chaseView(async()=>()=>({canvas:'render'}))
+    view.attach(channel)
+    view.toggle(true)
+    await Promise.resolve()
+    channel.onmessage({data:packet(now)})
+    channel.onmessage({data:'unavailable'})
+    assert.ok(view.recovering)
+    assert.equal(view.canvas,undefined)
+    assert.equal(view.risk,undefined)
+    end(view)
+    assert.equal(sent.at(-1),'off')
+    const n=sent.length
+    now+=2500
+    view.tick(true)
+    channel.onmessage?.({data:packet(now,2)})
+    assert.equal(view.requested,false)
+    assert.equal(view.canvas,undefined)
+    assert.equal(sent.length,n)
+    view.attach(null)
+    assert.equal(channel.onmessage,null)
+  }
+})
+
+test('desktop starts on demand, avoids congestion and reopens the preview for the headset',async t=>{
   const sends=[], channel={readyState:'open',send:v=>sends.push(v)}
   const pc={createDataChannel(label,options){
     assert.equal(label,'as2-cloud-v1')
@@ -284,5 +371,38 @@ test('desktop starts only on demand, avoids congestion and releases the preview'
   assert.deepEqual([...rgb],[8,120,250])
   channel.onmessage({data:'off'})
   assert.equal(closed,1)
+  assert.equal(video.srcObject,null)
+
+  const view=chaseView(async()=>()=>({canvas:'render'}))
+  const headset={readyState:'open',send:data=>channel.onmessage({data})}
+  channel.send=data=>headset.onmessage({data})
+  view.attach(headset)
+  view.toggle(true)
+  await Promise.resolve()
+  ws.onopen()
+  ws.onmessage({data})
+  assert.equal(view.canvas,'render')
+  const original=ws
+  now+=2000
+  view.tick(true)
+  assert.equal(ws,original)
+  assert.ok(view.recovering)
+  now+=1100
+  view.tick(true)
+  assert.equal(closed,2)
+  now+=1500
+  view.tick(true)
+  assert.notEqual(ws,original)
+  ws.onopen()
+  ws.onmessage({data})
+  assert.equal(view.canvas,'render')
+  ws.onclose()
+  assert.ok(view.recovering)
+  now+=1000
+  view.tick(true)
+  ws.onopen()
+  ws.onmessage({data})
+  assert.equal(view.canvas,'render')
+  view.cancel()
   assert.equal(video.srcObject,null)
 })

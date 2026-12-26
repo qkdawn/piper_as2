@@ -52,8 +52,9 @@ function paint() {
   previous = key
   if (viewButton.getAttribute('aria-pressed')!==String(view.requested)) {
     viewButton.setAttribute('aria-pressed',String(view.requested))
-    viewButton.textContent=view.requested?'返回第一人称':'切至第三人称'
   }
+  const action=view.recovering?'取消重连':view.requested?'返回第一人称':'切至第三人称'
+  if (viewButton.textContent!==action) viewButton.textContent=action
   const mode=(location.port==='8792'?'无线驾驶 · ':'')+(chase?(view.nearby?'近景 · 累计点云':'RGB 跟随'):'单目前视')
   const badge=document.querySelector('.vrtools span')
   if (badge.textContent!==mode) badge.textContent=mode

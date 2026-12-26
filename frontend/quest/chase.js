@@ -321,16 +321,42 @@ async function sceneFor(map) {
 // timer. Only the first-person stream is ever used by the input gate.
 export function chaseView(prepare=sceneFor) {
   const map=localMap()
-  let nearby=true, immersive=false, channel, render, start, received, image, notice='', until=0, revision=0
-  let latest, risk, motion=null, lastRequest=-Infinity
+  let nearby=true, immersive=false, channel, render, requestFrom, received, image, notice='', until=0, revision=0
+  const waitMs=14000, staleMs=1500, restartMs=3000
+  let latest, risk, motion=null, deadline, retry
   let feedback=rigFeedback(null), lastDraw=-Infinity, lastPose=''
   function cancel(message='',keepMap=false) {
-    if (start!=null && channel?.readyState==='open') channel.send('off')
-    start=received=image=latest=risk=undefined
+    if (requestFrom!=null && channel?.readyState==='open') channel.send('off')
+    requestFrom=received=image=latest=risk=retry=undefined
     motion=null
     if (!keepMap) map.clear()
     notice=message
     until=performance.now()+3800
+  }
+  // A gap in a lossy preview is not a user request to leave third person.
+  // Hide geometry and ranges immediately. Keep the old odometry only while
+  // waiting for the same reader, never across a reader restart.
+  function recover(now,closed) {
+    if (received!=null) deadline=Math.min(now,received+staleMs)+waitMs
+    retry ??= {restartAt:received==null ? Infinity : received+restartMs,attempts:0}
+    received=image=latest=risk=undefined
+    requestFrom=now
+    if (!closed && now<retry.restartAt) return
+    // 'off' can itself be lost. Wait out the desktop's 1200 ms watchdog
+    // before requesting a new reader. A closed socket needs no stop.
+    if (!closed) channel.send('off')
+    map.clear()
+    retry.restartAt=Infinity
+    requestFrom+=closed ? Math.min(4000,1000*2**retry.attempts) : 1400
+    retry.attempts++
+  }
+  function canRequest(now) {
+    if ((received!=null && now-received>staleMs) || (retry && now>=retry.restartAt)) recover(now,false)
+    if (received==null && now>deadline) {
+      cancel(retry?'点云重连超时，请检查机载连接':'未收到点云或同步位姿')
+      return false
+    }
+    return now>=requestFrom
   }
   function draw() {
     try {
@@ -348,10 +374,10 @@ export function chaseView(prepare=sceneFor) {
   function update(info,inXR=false) {
     immersive=inXR
     if (!info?.connected) {
-      if (map.pose || start!=null) cancel()
+      if (map.pose || requestFrom!=null) cancel()
       return
     }
-    if (start==null) return
+    if (requestFrom==null) return
     const hadJoints=!!feedback.q, hadPose=!!feedback.rpy
     feedback=rigFeedback(info)
     const next=info.motion??null
@@ -370,31 +396,25 @@ export function chaseView(prepare=sceneFor) {
     channel.binaryType='arraybuffer'
     channel.onclose=()=>cancel('点云连接中断')
     channel.onmessage=({data})=>{
-      if (start==null) return
-      if (data==='unavailable') return cancel('点云通道中断，请检查机载连接')
-      const scan=decodeCloud(data,performance.now())
-      if (!scan || scan.echo<start || !map.put(scan)) return
-      if (!render) return
+      const now=performance.now()
+      if (requestFrom==null || channel.readyState!=='open' || !canRequest(now)) return
+      if (data==='unavailable') return recover(now,true)
+      const scan=decodeCloud(data,now)
+      if (!scan || scan.echo<requestFrom || !map.put(scan) || !render) return
+      retry=undefined
       latest=scan
-      risk=proximity(scan,motion,performance.now())
+      risk=proximity(scan,motion,now)
       received=scan.echo
       draw()
     }
   }
   function tick(ready) {
-    if (start==null) return
+    if (requestFrom==null) return
     const now=performance.now()
     if (!ready) return cancel('等待实时前视')
-    if (received!=null && now-received>1500) return cancel('点云更新超时')
-    if (received==null && now-start>14000) return cancel('未收到点云或同步位姿')
     if (channel?.readyState!=='open') return cancel('点云连接中断')
-    // Leave room for the video decoder after a stereo draw. Skip at
-    // most one 200 ms demand tick and never delay the initial request.
-    if (received!=null && now-lastDraw<160 && now-lastRequest<350) return
-    if (!channel.bufferedAmount) {
-      channel.send(String(now))
-      lastRequest=now
-    }
+    // Pose redraws must not suppress the 200 ms preview heartbeat.
+    if (canRequest(now) && !channel.bufferedAmount) channel.send(String(now))
   }
   let preparing=false
   function preload() {
@@ -402,14 +422,15 @@ export function chaseView(prepare=sceneFor) {
     preparing=true
     prepare(map).then(draw=>{render=draw;preparing=false},()=>{
       preparing=false
-      if (start!=null) cancel('三维资源加载失败')
+      if (requestFrom!=null) cancel('三维资源加载失败')
     })
   }
   function toggle(ready) {
-    if (start!=null) return cancel('',true)
+    if (requestFrom!=null) return cancel('',true)
     if (!ready) return cancel('请先连接实时前视')
     if (channel?.readyState!=='open') return cancel('请更新电脑端 VR 页面')
-    start=performance.now()
+    requestFrom=performance.now()
+    deadline=requestFrom+waitMs
     preload()
     tick(ready)
   }
@@ -419,7 +440,8 @@ export function chaseView(prepare=sceneFor) {
       nearby=!nearby
       if (image) draw()
     },
-    get requested(){return start!=null},
+    get requested(){return requestFrom!=null},
+    get recovering(){return !!retry},
     get risk(){return image && risk},
     get legacy(){return latest?.delay===Infinity},
     get palette(){return image?.palette},
@@ -440,7 +462,8 @@ export function chaseView(prepare=sceneFor) {
         }
         return (image.colored?'RGB 估算投影':'仅点云')+' · '+image.n+' 点 · '+age
       }
-      if (start!=null) return '正在连接点云 · 再按可取消'
+      if (retry) return '点云自动重连中 · 再按可取消'
+      if (requestFrom!=null) return '正在连接点云 · 再按可取消'
       return now<until ? notice : ''
     },
   }
