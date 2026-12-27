@@ -28,7 +28,7 @@
 
 ### 公共通信与部署
 
-- **设备连接与 WebRTC**　[设备状态](../../frontend/communication/device.js)负责连接表单，[浏览器会话](../../frontend/communication/rtc.js)持有 PeerConnection。[信令](../../workstation/communication/webrtc/browser_rtc.py)和 [DataChannel 消息适配](../../workstation/communication/webrtc/browser_driver.py)在电脑端，运动授权仍在 `control`。
+- **设备连接与 WebRTC**　[设备状态](../../frontend/communication/device/device.js)负责连接表单，[浏览器会话](../../frontend/communication/webrtc/rtc.js)持有 PeerConnection。[信令](../../workstation/communication/webrtc/browser_rtc.py)和 [DataChannel 消息适配](../../workstation/communication/webrtc/browser_driver.py)在电脑端，运动授权仍在 `control`。
 - **DDS**　[地址发现和读取](../../workstation/communication/dds/transport.py)、[无线转发](../../workstation/communication/dds/wireless.py)和[消息类型](../../workstation/communication/dds/schema.py)供隔离的 DDS 服务使用。[采集会话](../../workstation/data/capture/console.py)选择数据源并管理录制，消息格式不依赖采集任务。
 - **ROS 2 跨域**　[nav_boundary.uslam](../../onboard/communication/nav_boundary.py) 在两个 ROS 上下文之间转发 `/uslam/client_command` 和 `/uslam/server_log`。电脑端用[对应的 WebRTC 主题](../../workstation/communication/webrtc/topics.py)。这是共用字符串通道，建图由 FAST-LIO 处理。下表列出同一通道上的业务，是否跨域取决于服务所在的 ROS 域。
 
@@ -144,7 +144,7 @@ $py = ".\.venvs\webrtc\Scripts\python.exe"
 - **地图目录**　[建图列表](../../workstation/mapping/jobs/map_jobs.py)和[资源库](../../workstation/data/library/assets.py)共用 [local_map](../../workstation/mapping/registration/local_map.py) 的地图文件、点云枚举和原件校验规则。损坏的栅格在建图页显示原因，资源库跳过无法核验的原件。两页保留各自的时间格式和回收站规则。
 - **地图版本**　[栅格生成](../../workstation/mapping/grid/grid.py)后，[grid_io](../../workstation/mapping/grid/grid_io.py) 按 YAML 和图片原始字节顺序计算版本，和独立运行的 [ROS revision](../../shared/lio_map.py) 保持一致。[仿真归档](../../workstation/simulation/navigation/map_archive.py)另绑定场景版本，历史栅格可查看，定位还要求匹配的场景和点云。
 - **地图选择**　[地图详情](../../frontend/mapping/workspace/Mapping.vue)通过 `mapId` 打开[机载巡检](../../frontend/navigation/mission/LiveNavigation.vue)。[仿真地图](../../frontend/simulation/scenes/NavigationMap.vue)按场景和版本匹配，仿真数据不进入机载加载流程。
-- **通信和采集**　[连接诊断](../../frontend/communication/ConnectionDiagnostics.vue)检查 WebRTC 会话，[话题诊断](../../frontend/perception/diagnostics/TopicDiagnostics.vue)显示采集频率和时间戳。机载雷达与 IMU [时间对齐](../../onboard/perception/lidar/nav_clock.py)属于感知，[机身录包类型](../../workstation/data/capture/body_record.py)由录包端生成。[音频传输](../../workstation/communication/audio/)按会话管理音轨，独立脚本仍可从 `communication.webrtc.sdk` 导入客户端。
+- **通信和采集**　[连接诊断](../../frontend/communication/diagnostics/ConnectionDiagnostics.vue)检查 WebRTC 会话，[话题诊断](../../frontend/perception/diagnostics/TopicDiagnostics.vue)显示采集频率和时间戳。机载雷达与 IMU [时间对齐](../../onboard/perception/lidar/nav_clock.py)属于感知，[机身录包类型](../../workstation/data/capture/body_record.py)由录包端生成。[音频传输](../../workstation/communication/audio/)按会话管理音轨，独立脚本仍可从 `communication.webrtc.sdk` 导入客户端。
 
 ### 机载巡检和仿真共用哪些代码
 
@@ -202,7 +202,7 @@ $py = ".\.venvs\webrtc\Scripts\python.exe"
 
 ### 3. 局域网 WebRTC 连接 · 3 个独占文件
 
-- 浏览器走 `frontend/communication/rtc.js` 的 ICE 候选收集逻辑。命令行走 `scripts/communication/as2-smoke.py` → `workstation/communication/webrtc/local_peer.py`。两条路径单独核对。命令行脚本会连接设备，本轮不执行。
+- 浏览器走 `frontend/communication/webrtc/rtc.js` 的 ICE 候选收集逻辑。命令行走 `scripts/communication/as2-smoke.py` → `workstation/communication/webrtc/local_peer.py`。两条路径单独核对。命令行脚本会连接设备，本轮不执行。
 - 收尾前用模拟事件分别验证选中网卡候选出现、提前断开和超时清理。现有 Python 协议测试不能证明浏览器多网卡表现。
 
 **第 2、3 组共用 1 个文件**。`docs/guides/standalone-tools.md` 同时写了诊断通道和 Python 握手。整理提交时按段分开，避免回退一项时带走另一项的说明。

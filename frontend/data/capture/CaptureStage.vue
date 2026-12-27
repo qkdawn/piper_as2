@@ -5,7 +5,7 @@ import {SvgIcon} from '../../app/workspace.js'
 import {inject,ref} from 'vue'
 import ViewDeck from '../../shared/components/ViewDeck.vue'
 import CameraPane from '../../shared/components/CameraPane.vue'
-import {useDevice} from '../../communication/device'
+import {useDevice} from '../../communication/device/device'
 
 defineProps({live:Object,message:String,recorded:Boolean})
 defineEmits(['visibility-change'])

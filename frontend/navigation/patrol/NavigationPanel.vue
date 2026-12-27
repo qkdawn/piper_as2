@@ -202,7 +202,7 @@ watch([requested,store,locked],([req,data,block])=>{
   </aside>
 </template>
 
-<style src="../../shared/styles/navigation-panel.css"></style>
+<style src="./navigation-panel.css"></style>
 
 <style scoped>
 .navigationPanel.browsing>:not(.navTabs,.pointLibrary,.routeLibrary,.routeEditor,.navCatalog){display:none}

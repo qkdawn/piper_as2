@@ -1,6 +1,6 @@
 import {onScopeDispose, reactive, watch} from 'vue'
 import {useEventListener} from '@vueuse/core'
-import {useRtc} from '../../../communication/rtc'
+import {useRtc} from '../../../communication/webrtc/rtc'
 import {driveJoints,previewMotion} from '../cloud.js'
 import {attachCloud} from './vrCloud.js'
 import {vrInput} from './vrInput.js'

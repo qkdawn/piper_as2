@@ -1,6 +1,6 @@
 <script setup>
 import {date, links} from './orin'
-import {SvgIcon} from '../app/workspace'
+import {SvgIcon} from '../../app/workspace'
 
 defineProps({record:{type:Object, required:true}, labels:Object, detailed:Boolean, historical:Boolean})
 const phases = {prepare:'准备回退',upload:'上传',verify:'校验',install:'安装',activate:'激活',confirm:'确认'}

@@ -1,8 +1,8 @@
 <script setup>
-import Button from '../shared/ui/Button.vue'
+import Button from '../../shared/ui/Button.vue'
 import {computed,ref,watch,nextTick} from 'vue'
 import {useClipboard} from '@vueuse/core'
-import {SvgIcon} from '../app/workspace'
+import {SvgIcon} from '../../app/workspace'
 import {hasDifferences,serviceState} from './orin'
 
 const props=defineProps({service:Object,mode:String,busy:Boolean,unavailable:Boolean})

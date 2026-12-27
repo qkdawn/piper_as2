@@ -1,5 +1,5 @@
 <script setup>
-import Button from '../ui/Button.vue'
+import Button from '../../shared/ui/Button.vue'
 
 import {computed,ref,onBeforeUnmount} from 'vue'
 import {Euler,Quaternion,MathUtils} from 'three'

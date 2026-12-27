@@ -1,10 +1,10 @@
 <script setup>
-import Button from '../shared/ui/Button.vue'
-import Input from '../shared/ui/Input.vue'
+import Button from '../../shared/ui/Button.vue'
+import Input from '../../shared/ui/Input.vue'
 import {ref, computed, reactive, onMounted, onUnmounted, useTemplateRef, inject} from 'vue'
-import {useDiagnosticRtc, useRtc} from './rtc'
+import {useDiagnosticRtc, useRtc} from '../webrtc/rtc'
 import {Camera, RefreshCw, Unplug, Network, Activity, ScanSearch} from '@lucide/vue'
-import DeviceLayout from '../shared/components/DeviceLayout.vue'
+import DeviceLayout from '../../shared/components/DeviceLayout.vue'
 
 const config = inject('config')
 const standalone = config.entry === 'diagnostics'

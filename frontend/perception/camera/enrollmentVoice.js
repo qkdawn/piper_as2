@@ -1,4 +1,4 @@
-import {useRtc} from './rtc'
+import {useRtc} from '../../communication/webrtc/rtc'
 
 export async function speakEnrollment(stage) {
   const rtc = useRtc()

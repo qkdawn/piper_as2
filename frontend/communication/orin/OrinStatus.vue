@@ -1,16 +1,16 @@
 <script setup>
-import Button from '../shared/ui/Button.vue'
+import Button from '../../shared/ui/Button.vue'
 import {computed,inject,ref,watch} from 'vue'
 import {storeToRefs} from 'pinia'
 import {onKeyStroke} from '@vueuse/core'
-import {SvgIcon} from '../app/workspace'
+import {SvgIcon} from '../../app/workspace'
 import ReleaseRecord from './ReleaseRecord.vue'
 import OrinOffline from './OrinOffline.vue'
-import SshSetup from './SshSetup.vue'
+import SshSetup from '../device/SshSetup.vue'
 import OrinResources from './OrinResources.vue'
 import OrinServices from './OrinServices.vue'
 import OrinDetail from './OrinDetail.vue'
-import {useDevice} from './device'
+import {useDevice} from '../device/device'
 import {date,links,useOrin} from './orin'
 
 const device=useDevice()

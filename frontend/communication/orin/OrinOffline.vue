@@ -1,8 +1,8 @@
 <script setup>
-import Button from '../shared/ui/Button.vue'
+import Button from '../../shared/ui/Button.vue'
 import {ref} from 'vue'
 import {Cpu, Plug} from '@lucide/vue'
-import DeviceLink from './DeviceLink.vue'
+import DeviceLink from '../device/DeviceLink.vue'
 const link=ref()
 defineExpose({openWireless:()=>link.value.openWireless()})
 </script>

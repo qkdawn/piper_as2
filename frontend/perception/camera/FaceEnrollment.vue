@@ -1,16 +1,16 @@
 <script setup>
 import {computed, onBeforeUnmount, onMounted, ref, shallowRef, watch} from 'vue'
 import {useEventListener} from '@vueuse/core'
-import {sensorRequest} from '../app/workspace'
-import {useVideo} from '../communication/useVideo'
-import {useRtc} from '../communication/rtc'
-import {speakEnrollment} from '../communication/enrollmentVoice'
+import {sensorRequest} from '../../app/workspace'
+import {useVideo} from '../../communication/webrtc/useVideo'
+import {useRtc} from '../../communication/webrtc/rtc'
+import {speakEnrollment} from './enrollmentVoice'
 
 import {DialogRoot, DialogPortal, DialogOverlay, DialogContent, DialogTitle, DialogDescription, DialogTrigger, DialogClose} from 'reka-ui'
 import {Plus, Search, RefreshCw, Trash2, ScanFace, Webcam, Video, X, LockKeyhole, Users, Volume2, Check} from '@lucide/vue'
-import Button from '../shared/ui/Button.vue'
-import Input from '../shared/ui/Input.vue'
-import Switch from '../shared/ui/Switch.vue'
+import Button from '../../shared/ui/Button.vue'
+import Input from '../../shared/ui/Input.vue'
+import Switch from '../../shared/ui/Switch.vue'
 
 const editing = ref(false)
 const query = ref('')

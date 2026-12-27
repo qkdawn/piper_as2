@@ -1,7 +1,7 @@
 import {computed, inject, onScopeDispose, reactive, shallowReactive, shallowRef, watch} from 'vue'
 import {defineStore} from 'pinia'
-import {sensorRequest} from '../app/workspace'
-import {useRtc} from './rtc'
+import {sensorRequest} from '../../app/workspace'
+import {useRtc} from '../webrtc/rtc'
 
 export const collecting = phase => ['starting','recording','closing','processing','syncing'].includes(phase)
 

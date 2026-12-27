@@ -4,12 +4,12 @@ import {useRouter, useRoute} from 'vue-router'
 import {useTheme} from '../shared/renderers/viewTheme.js'
 import {useElementSize, useEventListener, useMediaQuery, useTitle} from '@vueuse/core'
 import {workspaceLinks, workspaceRoute} from './workspaceRoutes'
-import {useDevice} from '../communication/device'
-import {useOrin} from '../communication/orin'
+import {useDevice} from '../communication/device/device'
+import {useOrin} from '../communication/orin/orin'
 import ControlSession from '../control/drive/ControlSession.vue'
 import Environment from '../shared/components/Environment.vue'
-import DeviceLink from '../communication/DeviceLink.vue'
-import DiagnosticsButton from '../communication/DiagnosticsButton.vue'
+import DeviceLink from '../communication/device/DeviceLink.vue'
+import DiagnosticsButton from '../communication/diagnostics/DiagnosticsButton.vue'
 import TaskStatus from '../data/capture/TaskStatus.vue'
 import Preferences from '../shared/components/Preferences.vue'
 import DialogHeading from '../shared/components/DialogHeading.vue'
@@ -20,7 +20,7 @@ import Rail from '../shared/components/Rail.vue'
 import {applyStyles} from './workspaceStyles.js'
 
 const LiveNavigation = defineAsyncComponent(() => import('../navigation/mission/LiveNavigation.vue'))
-const DiagnosticsSheet = defineAsyncComponent(() => import('../communication/DiagnosticsSheet.vue'))
+const DiagnosticsSheet = defineAsyncComponent(() => import('../communication/diagnostics/DiagnosticsSheet.vue'))
 const Physics = defineAsyncComponent(() => import('../simulation/session/Physics.vue'))
 const router = useRouter()
 const route = useRoute()

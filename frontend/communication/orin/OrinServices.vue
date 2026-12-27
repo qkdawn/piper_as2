@@ -1,8 +1,8 @@
 <script setup>
-import Button from '../shared/ui/Button.vue'
-import Switch from '../shared/ui/Switch.vue'
+import Button from '../../shared/ui/Button.vue'
+import Switch from '../../shared/ui/Switch.vue'
 import {computed,nextTick,ref,watch} from 'vue'
-import {SvgIcon} from '../app/workspace'
+import {SvgIcon} from '../../app/workspace'
 import {hasDifferences,serviceState} from './orin'
 
 const props=defineProps({modules:Array,current:String,busy:Boolean,unavailable:Boolean})

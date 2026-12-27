@@ -1,6 +1,6 @@
 import {defineStore} from 'pinia'
 import {ref, shallowRef} from 'vue'
-import {useDevice} from './device'
+import {useDevice} from '../device/device'
 
 export const links = {wired:'有线 SSH', wireless:'无线 SSH'}
 export const date = value => value ? new Date(value).toLocaleString() : '未知'

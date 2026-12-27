@@ -6,7 +6,7 @@ import {MapPlus,LocateFixed,Map as MapIcon,CornerUpLeft,House,Activity,Radio,Arr
 import LoadingHint from '../../shared/components/LoadingHint.vue'
 import SwitchPrompt from '../../shared/components/SwitchPrompt.vue'
 import {computed,inject,ref,shallowRef,onMounted,onBeforeUnmount,watch} from 'vue'
-import {useRtc} from '../../communication/rtc'
+import {useRtc} from '../../communication/webrtc/rtc'
 import {sensorRequest} from '../../app/workspace.js'
 import {patrolGrid} from '../../app/workspaceRoutes.js'
 import {reconcilePoint} from '../patrol/patrol.js'

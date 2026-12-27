@@ -1,7 +1,7 @@
 <script setup>
 import {inject} from 'vue'
 import {Activity} from '@lucide/vue'
-import Button from '../shared/ui/Button.vue'
+import Button from '../../shared/ui/Button.vue'
 const bench=inject('bench')
 </script>
 <template>

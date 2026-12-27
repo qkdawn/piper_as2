@@ -1,10 +1,10 @@
 <script setup>
 import {Wifi, Cable, ChevronDown, KeyRound, ChevronRight, RefreshCw} from '@lucide/vue'
-import Button from '../shared/ui/Button.vue'
-import Input from '../shared/ui/Input.vue'
+import Button from '../../shared/ui/Button.vue'
+import Input from '../../shared/ui/Input.vue'
 import {computed, inject, ref, onBeforeUnmount} from 'vue'
 import {useDevice} from './device'
-import DialogHeading from '../shared/components/DialogHeading.vue'
+import DialogHeading from '../../shared/components/DialogHeading.vue'
 import SshSetup from './SshSetup.vue'
 
 const props = defineProps({locked:Boolean})

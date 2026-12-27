@@ -3,12 +3,12 @@ import {computed,inject,ref,shallowRef,watch,onMounted,onBeforeUnmount} from 'vu
 import {useElementBounding,useEventListener,useWindowSize} from '@vueuse/core'
 import {TabsRoot,TabsList,TabsTrigger,TabsContent} from 'reka-ui'
 import {Activity,X,ChevronRight} from '@lucide/vue'
-import Button from '../shared/ui/Button.vue'
-import {sensorRequest} from '../app/workspace'
-import {useDevice} from './device'
-import MotionDiagnostics from '../navigation/mission/MotionDiagnostics.vue'
-import RobotLocalization from '../navigation/mission/RobotLocalization.js'
-import OnboardInspection from '../navigation/mission/OnboardInspection.vue'
+import Button from '../../shared/ui/Button.vue'
+import {sensorRequest} from '../../app/workspace'
+import {useDevice} from '../device/device'
+import MotionDiagnostics from '../../navigation/mission/MotionDiagnostics.vue'
+import RobotLocalization from '../../navigation/mission/RobotLocalization.js'
+import OnboardInspection from '../../navigation/mission/OnboardInspection.vue'
 
 const bench=inject('bench'),device=useDevice()
 const tabs={overview:'概览',motion:'运动',navigation:'导航',logs:'系统与日志'}

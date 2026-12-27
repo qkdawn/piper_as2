@@ -11,7 +11,7 @@ import {ref,shallowRef,shallowReactive,computed,inject,watch,onMounted,onBeforeU
 import {sensorRequest,SvgIcon} from '../../app/workspace.js'
 import CumulativeCloud from '../../perception/cloud/CumulativeCloud.vue'
 import {voxelColors} from '../../shared/renderers/voxelLayer.js'
-import {collecting, useDevice} from '../../communication/device.js'
+import {collecting, useDevice} from '../../communication/device/device.js'
 
 const device=useDevice()
 const duration=ref(0),build=ref(true),cleanPreview=ref(true)

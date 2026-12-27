@@ -1,9 +1,9 @@
 <script setup>
-import Button from '../shared/ui/Button.vue'
-import Input from '../shared/ui/Input.vue'
+import Button from '../../shared/ui/Button.vue'
+import Input from '../../shared/ui/Input.vue'
 import {computed, ref, watch} from 'vue'
-import {SvgIcon} from '../app/workspace.js'
-import DialogHeading from '../shared/components/DialogHeading.vue'
+import {SvgIcon} from '../../app/workspace.js'
+import DialogHeading from '../../shared/components/DialogHeading.vue'
 import {useDevice} from './device'
 
 defineOptions({inheritAttrs:false})

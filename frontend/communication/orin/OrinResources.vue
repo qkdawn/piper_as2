@@ -1,6 +1,6 @@
 <script setup>
 import {computed} from 'vue'
-import {SvgIcon} from '../app/workspace'
+import {SvgIcon} from '../../app/workspace'
 
 const props=defineProps({metrics:Object,resources:Object})
 const gib=bytes=>Number((bytes/2**30).toFixed(1))
