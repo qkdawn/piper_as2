@@ -189,6 +189,7 @@ Get-Content (Join-Path $release 'SHA256SUMS')
 |---|---|---|---|
 | 公共通信 | [frontend/communication](frontend/communication/) | [workstation/communication](workstation/communication/) | [onboard/communication](onboard/communication/) |
 | 运动控制 | [frontend/control](frontend/control/) | [workstation/control](workstation/control/) | [onboard/control](onboard/control/) |
+| Quest 3 遥操作 | [头显页面](frontend/quest/) · [电脑端输入](frontend/control/input/useVrDrive.js) | [本机配对](workstation/app/dashboard/quest.py) · [无线配对](workstation/app/dashboard/quest_link.py) · [点云投影](workstation/mapping/capture/quest_cloud.py) | 复用 AS2 运动控制和雷达数据 |
 | 环境感知 | [frontend/perception](frontend/perception/) | [workstation/perception](workstation/perception/) | [onboard/perception](onboard/perception/) |
 | 建图定位 | [frontend/mapping](frontend/mapping/) | [workstation/mapping](workstation/mapping/) | [onboard/mapping](onboard/mapping/) |
 | 自主导航 | [frontend/navigation](frontend/navigation/) | [workstation/navigation](workstation/navigation/) | [onboard/navigation](onboard/navigation/) |

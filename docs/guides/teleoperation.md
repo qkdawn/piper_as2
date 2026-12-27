@@ -6,6 +6,8 @@
 
 ## Quest 3 驾驶与验收
 
+当前版本通过 Quest 3 浏览器驾驶 AS2。「单臂」和「双臂」指手柄控制布局，两种布局都只向机器狗发送运动指令。机械臂与夹爪的预期操作见[联动设计](#quest-3-与-piper-联动设计)。
+
 ### 首次使用
 
 先完成 [Windows 安装](../../README.md#windows-安装)。已有工作台升级时更新 `python scripts/setup/setup_as2.py webrtc` 和 `python scripts/setup/setup_as2.py ui`。首次安装需要 Quest 3 开发者模式和 USB 调试授权。电脑使用 Meta Quest Developer Hub 的 ADB，或将 Android SDK Platform-Tools 的 `adb.exe` 加入 PATH。
@@ -57,6 +59,8 @@
 - 进入后，前视和预览通道就绪时自动请求点云。等待或重连时机载视频仍在小窗，主场景不会换成前视。重连超时后可长按对应摇杆重试。打开系统菜单会暂停输入，恢复时重新对齐镜头。
 
 ### 普通页面与点云预览
+
+普通采集页和头显共用雷达读取程序。采集页按需接收原始 XYZ 点云，头显另走投影和限频发送路径。头显的点数与刷新限制只作用于 VR 预览。
 
 摇杆回中并松开其他操作键后按下，短按在松手时切换提示，长按只复位一次镜头。跟踪中断或切换布局后先松杆。头显普通网页也能用「切至第三人称」在运动关闭时监看。升级无线页面前先结束任务和控制，使用 USB 重新安装 8792 离线网页。
 
@@ -136,7 +140,7 @@
 
 ## 团队工作台与整机控制权
 
-- 浏览器是团队的统一入口。普通观察终端无需安装 ROS 2、宇树 SDK 或机械臂驱动。Quest 3 继续使用专用客户端。
+- 浏览器是团队的统一入口。普通观察终端无需安装 ROS 2、宇树 SDK 或机械臂驱动。Quest 3 通过头显浏览器与电脑驾驶页配对，电脑端持有 AS2 控制权。
 - 多人可同时观察同一台机器人。整机同一时间只有一名操作员，底盘、机械臂和夹爪共用这份操作权限。换电脑、打开新页面或连接头显都不能自动取得控制权。
 - 操作员须显式申请和交接。验收时用两台独立终端同时观察，检验第二名成员无法直接发动作。交接完成后，原操作员的旧指令必须失效。
 - 以上是目标行为。现有 AS2 服务内的控制权检查和 Piper 的设备会话还需要跨终端、跨设备联调。
@@ -148,7 +152,7 @@
 
 ## 已核实的实现
 
-[AS2 控制台](workbench.md)已有键盘控制与相机预览。[传感器桥](../sensors/README.md)用于只读采集。现有本机网页不能直接作为团队共享遥控服务。
+[AS2 控制台](workbench.md)支持键盘、手柄和 Quest 3 驾驶，电脑与头显共享前置相机视频流。[传感器桥](../sensors/README.md)用于只读采集。现有本机网页不能直接作为团队共享遥控服务。
 
 [Piper 工作台](https://github.com/selfevolv/piper-master-slave-data-collection/tree/ffd058655ac85d97caa94c23f10d1602d753ea76)已有 [Quest 输入](https://github.com/selfevolv/piper-master-slave-data-collection/blob/ffd058655ac85d97caa94c23f10d1602d753ea76/src/robot_workbench/collection/quest_input.py)、[单手接合与跟随](https://github.com/selfevolv/piper-master-slave-data-collection/blob/ffd058655ac85d97caa94c23f10d1602d753ea76/src/robot_workbench/collection/quest3.py)和[机械臂管理服务](https://github.com/selfevolv/piper-master-slave-data-collection/blob/ffd058655ac85d97caa94c23f10d1602d753ea76/docs/arm-management.md)。AS2 已接入局域网头显视频，跨网与机械臂联动待验证。
 
