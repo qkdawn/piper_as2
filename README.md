@@ -219,7 +219,8 @@ WebRTC 信令与 SDK 在 [communication/webrtc](workstation/communication/webrtc
 | 工作站端服务 | [服务入口](workstation/app/) · [运行配置与子进程](workstation/runtime/) · [静态资源](workstation/assets/) |
 | 机载支持 | [部署](onboard/deployment/) · [实验](onboard/experiments/) |
 | [shared/](shared/) | 机体参数、定位、雷达投影、避障和建图的共用实现 |
-| [simulation/](simulation/) | [bench](simulation/bench/) · [build](simulation/build/) · [experiments](simulation/experiments/) · [include](simulation/include/) · [src](simulation/src/) |
+| [hardware/](hardware/README.md) | [巡检样机](hardware/README.md#巡检样机) · [生成整机](hardware/cad/compact_power.py) · [零件源码](hardware/cad/) · [原厂资料](hardware/references/README.md) |
+| [simulation/](simulation/) | [bench](simulation/bench/) · [build](simulation/build/) · [experiments](simulation/experiments/) · [fastlivo2](simulation/fastlivo2/) · [include](simulation/include/) · [src](simulation/src/) |
 | [scripts/](scripts/) | [communication](scripts/communication/) · [data](scripts/data/) · [deployment](scripts/deployment/) · [launch](scripts/launch/) · [mapping](scripts/mapping/) · [setup](scripts/setup/) · [simulation](scripts/simulation/) · [verification](scripts/verification/) |
 | [tests/](tests/) | [workstation](tests/workstation/) · [browser](tests/browser/) · [fixtures](tests/fixtures/) · [frontend](tests/frontend/) · [onboard](tests/onboard/) · [simulation](tests/simulation/) |
 | [docs/](docs/) | [architecture](docs/architecture/) · [deployment](docs/deployment/) · [development](docs/development/) · [guides](docs/guides/) · [navigation](docs/navigation/) · [sensors](docs/sensors/) · [simulation](docs/simulation/) |

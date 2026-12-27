@@ -2,7 +2,7 @@
 
 ## 机器狗长期目标与交接
 
-保持六个业务模块和公共通信。沿入口、调用方、数据归属和部署关系去重。每种能力尽量只保留一套正式算法、一份默认配置、一个操作界面和一个可信结果来源。只做机器狗离线验收，不连接或部署设备。交付时核对首页的三端目录和文档链接，验证后只将本轮成果快进推送到个人 fork 的 main，回读提交和 README。
+保持六个业务模块和公共通信。沿入口、调用方、数据归属和部署关系去重。每种能力尽量只保留一套正式算法、一份默认配置、一个操作界面和一个可信结果来源。调整目录时同步更新[首页源码导航](../../README.md#源码导航)和本文链接。离线验收、真机操作和版本交付遵循[开发约定](../../AGENTS.md)。
 
 - **执行基准**　[机载冻结清单](../../onboard/navigation/config/configuration.json)决定默认配置。仿真保留时钟、路径、标定、模拟传感器、执行器及环境隔离，其他控制器和路网等走显式实验入口。T01、T12 离线实跑均无接触，最大到站误差分别为 1.87、3.19 cm。[评测位置线](../navigation/navigation-bench.md)为 4 cm，Nav2 到站参数仍为 3.2 cm。规划轮廓与独立停障区保持各自配置。
 - **界面与状态**　自主导航共用[二维地图](../../frontend/shared/renderers/map.js)、[站点与路线](../../frontend/navigation/patrol/NavigationPanel.vue)和[任务按钮](../../frontend/navigation/mission/NavigationActions.vue)。只展示执行端回传。草稿和地图版本分环境管理，切页不代表机载任务停止。[切换回归](../../tests/browser/browser-navigation-environments.cjs)使用本地模拟响应。
@@ -11,7 +11,10 @@
 
 ## 目录约定
 
-运行端和业务分类层只放目录，具体功能目录直接放实现与紧邻配置。根目录及工具要求的清单、ROS 包元数据保留固定位置。后端从 `workstation/app/dashboard/dashboard.py` 进入，通道在 `workstation/communication/`，运行配置和进程在 `workstation/runtime/`，模型资源在 `workstation/assets/as2/`。前端从 `frontend/app/` 进入。机载发布仍使用平铺文件名。
+- 页面和服务按运行端、业务、功能组织。运行端和业务分类层只放目录，具体功能目录放置实现、样式和配置。跨页面复用的组件、渲染器与基础样式放在 [frontend/shared](../../frontend/shared/)，跨端共用算法放在 [shared](../../shared/)。
+- [前端入口](../../frontend/app/)负责页面路由和工作区切换。[工作站运行配置与进程](../../workstation/runtime/)和 [AS2 模型资源](../../workstation/assets/as2/)独立于业务接口。
+- [脚本](../../scripts/)按用途提供启动、部署、验证等入口。[巡检样机](../../hardware/README.md#巡检样机)从 [compact_power.py](../../hardware/cad/compact_power.py) 直接装配。[检测舱](../../hardware/cad/inspection_pod.py)、[外罩](../../hardware/cad/inspection_shell.py)和[电池仓](../../hardware/cad/battery.py)各自维护几何定义。
+- 工具清单与 ROS 包元数据保留固定位置。机载发布由[打包清单](../../scripts/deployment/artifacts.py)选取源文件，发布目录仍使用平铺文件名。
 
 ## AS2 机器狗代码地图
 
@@ -47,7 +50,9 @@
 | --- | --- | --- |
 | `as2map/` | [地图会话](../../workstation/mapping/capture/as2_slam.py) | [slam.py](../../onboard/mapping/fastlio/slam.py) 管录制、回放作业和地图分块 |
 | `as2nav/` | [巡检会话](../../workstation/navigation/mission/navigation_live.py) | [机载导航](../../onboard/navigation/mission/navigation.py) 中 `Route` 管站点和圈数，`Patrol` 管任务与运动授权，`RosTransport` 管 Nav2 回调 |
-| `as2inspect/` | 同一巡检会话的只读查询 | 本机草稿 `onboard/navigation/mission/inspect_nav.py` 返回诊断信息 |
+| `as2inspect/` | 同一巡检会话的只读查询 | [本机草稿](../../onboard/navigation/mission/inspect_nav.py)返回只读诊断信息 |
+| `as2storage/` | [录包传输](../../workstation/data/library/storage_link.py) | [存储服务](../../onboard/data/storage_service.py) |
+| `as2ssh/`、`as2kcp/` | [SSH 代理](../../scripts/communication/ssh_proxy.py) · [KCP 数据流](../../scripts/data/ssh_kcp.py) | [SSH 服务](../../onboard/deployment/common/ssh_service.py)与存储服务共用[消息格式](../../scripts/data/storage_wire.py) |
 | `as2cbf/` | [手动避障](../../workstation/control/safety/manual_cbf.py) | [cbf_preview.py](../../onboard/control/cbf_preview.py) 只读返回扫描或预览 |
 
 切图从 [MapRuntime](../../onboard/navigation/stack/nav_runtime.py) 开始。分块上传和校验在临时目录完成，失败保留原运行栈。提交成功后，切图和外参重载共用先停后启的流程。[Stack](../../onboard/navigation/stack/nav_stack.py) 启动定位与感知，确认定位地图匹配且 `map → base_footprint` 可用后再启动 [Nav2](../../onboard/navigation/stack/nav_launch.py)。上传完成不代表可导航，仍需满足安装要求、节点生命周期和动作服务就绪条件。
@@ -166,7 +171,7 @@ $py = ".\.venvs\webrtc\Scripts\python.exe"
 
 ### 机械臂代码边界
 
-只开发机器狗时，可以跳过 [Piper 面板](../../frontend/shared/components/PiperPanel.vue)、[机械臂模型](../../workstation/simulation/scenes/piper_model.py)、[协同搬运](../../workstation/simulation/runtime/mobile.py)、[抓取编排](../../workstation/simulation/runtime/manipulation.py) 和 [全身 QP](../../workstation/simulation/runtime/whole_body.py)。
+只开发机器狗时，可以跳过 [Piper 面板](../../frontend/simulation/session/PiperPanel.vue)、[机械臂模型](../../workstation/simulation/scenes/piper_model.py)、[协同搬运](../../workstation/simulation/runtime/mobile.py)、[抓取编排](../../workstation/simulation/runtime/manipulation.py) 和 [全身 QP](../../workstation/simulation/runtime/whole_body.py)。
 
 [物理页](../../frontend/simulation/session/Physics.vue)、[进程管理](../../workstation/simulation/runtime/manager.py) 和 [仿真入口](../../workstation/simulation/runtime/worker.py) 是共用代码。`start` 进入 AS2 落体实验，`start_piper` 才进入协同搬运。另一个容易误读的文件是 [onboard/data/arm.py](../../onboard/data/arm.py)，它负责有线连接断开后的录包触发，属于数据采集。
 
