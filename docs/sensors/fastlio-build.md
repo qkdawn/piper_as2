@@ -57,9 +57,11 @@ cache="$(mktemp -d)"
 
 前三帧完成首扫、IMU 初始化和建树。实测其余 21 帧均收到时间戳相同的 `/Odometry` 与 `/cloud_registered_body`，末帧 x 为 0.27486 m，设定值为 0.28 m。该检查只验证接口、初始化和方向，瞬时起步和帧内静态点云不用于评价真实运动精度。
 
-## FAST-LIVO2 前端与 RTAB-Map 视觉闭环实验
+## FAST-LIVO2 离线回放与 RTAB-Map 建图
 
-[实验入口](../../simulation/fastlivo2/)用官方 FAST-LIVO2 复算已关闭的 AS2 录包。它单独构建在 ROS 1 Noetic 下，不改 ROS 2 实时前端、机载服务或当前地图。需要同名录包目录（单个 db3）和相邻的 `.camera.sqlite`，以及[机载相机标定](onboard.md)要求的配置和 OpenVINS 最终结果或固定偏移。只录标定图像时先补齐 `.camera.json`。
+[离线回放工具](../../simulation/fastlivo2/)在 ROS 1 Noetic 下单独构建，用官方 FAST-LIVO2 复算已关闭的 AS2 录包。机载实时真彩复用其中的曝光切分、整圈雷达组装和建图代码，部署步骤见[机载说明](../../onboard/experiments/lyrical_rtab/README.md#fast-livo2-实时真彩)。离线回放不会修改机载服务或当前地图。
+
+准备同名录包目录（单个 db3）和相邻的 `.camera.sqlite`，以及[机载相机标定](onboard.md)要求的配置和 OpenVINS 最终结果或固定偏移。只录标定图像时先补齐 `.camera.json`。
 
 在仓库根目录准备全新工作区。转换环境使用 Python 3.11+、NumPy、OpenCV 和 `rosbags==0.11.11`。中间 bag 包含未压缩的去畸变 BGR 图像，720p 15 Hz 每分钟仅图像约 2.5 GB。录包原件只读。
 

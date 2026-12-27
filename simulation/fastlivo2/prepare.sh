@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Stage a clean Noetic workspace. Git checkouts and build products stay outside source.
 set -eo pipefail
+if [[ $# -ne 1 || -z "$1" || "$1" == -* ]]; then
+  echo "Usage: $0 WORKSPACE" >&2
+  exit 2
+fi
 here=$(cd "$(dirname "$0")" && pwd)
 cache="$here/../../.cache"
 mkdir "$1"
