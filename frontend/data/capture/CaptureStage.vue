@@ -7,7 +7,7 @@ import ViewDeck from '../../shared/components/ViewDeck.vue'
 import CameraPane from '../../shared/components/CameraPane.vue'
 import {useDevice} from '../../communication/device'
 
-defineProps(['live','message'])
+defineProps({live:Object,message:String,recorded:Boolean})
 defineEmits(['visibility-change'])
 const scan=ref()
 const device=useDevice()
@@ -16,7 +16,7 @@ const views=[{id:'camera',label:'前置相机'},{id:'live',label:'实时点云'}
 </script>
 
 <template>
-  <div v-if="standalone" id="captureStage" class="reconstruction">
+  <div v-if="standalone||recorded" id="captureStage" class="reconstruction" data-deck-pane="cloud">
     <slot :visible="true"/>
   </div>
   <ViewDeck v-else id="captureStage" storage-key="capture.v2" @visibility-change="$emit('visibility-change',$event)" :views="views" default-layout="main" toolbar="#pageActions">

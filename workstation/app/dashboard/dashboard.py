@@ -57,6 +57,21 @@ def live_observation(control):
 api = APIRouter()
 
 
+@api.get("/api/capture/rgb/{name}")
+def rgb_replay(name: str):
+    """Local replay artifacts exported by simulation/fastlivo2/rgb.py."""
+    import re
+    from runtime.config.runtime_config import RESOURCE_HOME
+    from starlette.responses import FileResponse
+
+    if not re.fullmatch(r"[a-zA-Z0-9_-]+", name):
+        raise HTTPException(404)
+    path = RESOURCE_HOME / "indexes" / "fastlivo2" / (name + ".rgb")
+    if path.is_symlink() or not path.is_file():
+        raise HTTPException(404)
+    return FileResponse(path, media_type="application/octet-stream", headers={"Cache-Control": "no-store"})
+
+
 @api.get("/api/orthophoto/{version}")
 def orthophoto(version: str):
     """Optional full-extent preview, keyed by the ROS grid fingerprint."""

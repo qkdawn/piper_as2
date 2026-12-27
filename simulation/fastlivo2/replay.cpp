@@ -10,7 +10,10 @@
 
 int main(int argc, char **argv) {
   ros::init(argc, argv, "laserMapping");
-  if (argc != 3 && argc != 4) return 2;
+  if (argc < 3) return 2;
+  const bool rgb = argc > 3 && std::string(argv[3]) == "--rgb";
+  const int stream_index = rgb ? 4 : 3;
+  if (argc > stream_index + 1) return 2;
   const bool live = std::string(argv[1]) == "--live";
   ros::NodeHandle nh;
   image_transport::ImageTransport it(nh);
@@ -18,11 +21,27 @@ int main(int argc, char **argv) {
   mapper.initializeSubscribersAndPublishers(nh, it);
   auto fused = nh.advertise<geometry_msgs::PoseStamped>("as2/livo/pose", 10);
   std::ofstream frames;
-  if (argc == 4) {
+  if (argc > stream_index) {
     frames.exceptions(std::ios::failbit | std::ios::badbit);
-    frames.open(argv[3], std::ios::binary);
+    frames.open(argv[stream_index], std::ios::binary);
   }
   std::filesystem::path output(argv[2]);
+  // Keep FAST-LIVO2's PointCloud2 message intact. Its header uses wall time,
+  // so record at the exposure time of the synchronous VIO publication.
+  rosbag::Bag colors;
+  ros::CallbackQueue color_queue;
+  ros::NodeHandle color_node(nh);
+  ros::Subscriber color_sub;
+  ros::Time exposure;
+  if (rgb) {
+    colors.open((output / "rgb.bag").string(), rosbag::bagmode::Write);
+    color_node.setCallbackQueue(&color_queue);
+    color_sub = color_node.subscribe<sensor_msgs::PointCloud2>("/cloud_registered", 0,
+        [&](const sensor_msgs::PointCloud2ConstPtr &msg) {
+          if (msg->width && msg->height)
+            colors.write("/cloud_registered", exposure, *msg);
+        });
+  }
   std::ofstream poses, scans;
   poses.exceptions(std::ios::failbit | std::ios::badbit);
   scans.exceptions(std::ios::failbit | std::ios::badbit);
@@ -58,6 +77,10 @@ int main(int argc, char **argv) {
       mapper.handleFirstFrame();
       mapper.processImu();
       mapper.stateEstimationAndMapping();
+      if (rgb) {
+        exposure.fromNSec(stamp);
+        color_queue.callAvailable();
+      }
       if (group.lio_vio_flg == LIO) {
         // VIO clears feats_undistort. AS2 uses identity LiDAR-to-IMU.
         consumedPoints = group.pcl_proc_cur->size();
@@ -125,6 +148,7 @@ int main(int argc, char **argv) {
   }
   poses.close();
   scans.close();
+  if (rgb) colors.close();
   if (!pairs) throw std::runtime_error("No synchronized FAST-LIVO2 output");
   if (frames.is_open()) {
     const uint64_t end = 0;

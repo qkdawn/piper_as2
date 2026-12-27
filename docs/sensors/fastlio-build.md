@@ -75,6 +75,18 @@ bash build.sh
 bash run.sh input
 ```
 
+要在工作台回放原生真彩累计点云，运行时改用 `bash run.sh input --rgb`。可在 `--rgb` 后追加原有的 `--stream` 参数。适配器将 FAST-LIVO2 在相机视野内发布的非空 `/cloud_registered` 消息原样写到 `result/rgb.bag`，保留消息头的系统时间，使用对应曝光时间作为 bag 记录时间。用于 RTAB-Map 的整圈点云仍单独输出。
+
+回到仓库根目录，用转换环境导出到工作台资源目录，文件名只用英文字母、数字、下划线和短横线。已有文件不会被覆盖。
+
+```bash
+python simulation/fastlivo2/rgb.py /tmp/as2-livo/input data/indexes/fastlivo2/office.rgb
+```
+
+构建前端并启动工作台后打开 [累计点云回放](http://127.0.0.1:8765/sensors/?rgb=office)，根据实际端口、`AS2_RESOURCE_HOME` 和文件名调整地址与导出路径。加上 `&scan=0` 可关闭当前扫描的红色标记。该页面按曝光时间累计原始观测，保留已加载帧供拖动回看，适合短录包。普通采集页仍使用实时数据。
+
+`.rgb` 首行为 `AS2-XYZRGB-1` 格式的 JSON 元数据，其后逐帧存放小端曝光纳秒数（uint64）、点数（uint32）和逐点 XYZ（3 个 float32）、RGB（3 个 uint8）。每点 15 字节，只去除 PCL 对齐与未使用的字节，保持点序、坐标位模式和颜色。
+
 构建固定上游源码版本，沿用官方 avia.yaml 的估计参数。AS2 使用 Pandar128 处理器，适配 float32 强度、秒级绝对点时间、128 线和现有近盲区。雷达与 IMU 同系，传给前端的是 `body_from_optical` 的逆变换。图像时间为 PTS 加录包偏移，已去畸变，前端不重复校时。
 
 `prepare.sh` 在构建副本应用[曝光切分补丁](../../simulation/fastlivo2/exposure.patch)。更新已有环境时需重新准备并构建。JT128 各消息内和跨消息的点时间须非递减。前端将过滤后各点的绝对时间转为整数纳秒，每次只取 `[上次曝光, 本次曝光)` 内的点，再换算成去畸变所需的相对毫秒。首段从扫描起点开始。单圈跨多次曝光时，未到时间的点留在原扫描中，下一次继续切分。最后一次曝光及其后的点没有下一段可用，不能提前并入末帧。切分以输入时间戳为准，实际曝光时刻的精度仍取决于相机校时。

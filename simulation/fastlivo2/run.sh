@@ -11,12 +11,17 @@ if [[ ${1:-} == --live ]]; then
   feed=--live
   shift
 fi
+rgb=()
+if [[ ${1:-} == --rgb ]]; then
+  rgb=(--rgb)
+  shift
+fi
 stream=()
 if [[ ${1:-} == --stream && $# == 2 ]]; then
   [[ -p "$2" || ! -e "$2" ]] || { echo "Use a FIFO or a new stream file" >&2; exit 2; }
   stream=("$2")
 elif (( $# )); then
-  echo 'Usage: run.sh INPUT [--live] [--stream FIFO_OR_NEW_FILE]' >&2
+  echo 'Usage: run.sh INPUT [--live] [--rgb] [--stream FIFO_OR_NEW_FILE]' >&2
   exit 2
 fi
 mkdir "$input/result"
@@ -32,5 +37,5 @@ rosparam load "$input/as2.yaml"
 rosparam set /common/lid_topic /lidar_points
 rosparam set /common/imu_topic /lidar_imu
 rosparam set /common/img_topic /front/image
-devel/lib/fast_livo/fastlivo_mapping "$feed" "$input/result" "${stream[@]}"
+devel/lib/fast_livo/fastlivo_mapping "$feed" "$input/result" "${rgb[@]}" "${stream[@]}"
 touch "$input/result/complete"

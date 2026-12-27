@@ -27,6 +27,7 @@ const route = useRoute()
 const standalone = inject('config').entry === 'sensors'
 const current = computed(() => workspaceRoute(route))
 const page = computed(() => current.value.page)
+const rgbReplay = computed(() => page.value==='collect' && route.name==='data' && !!route.query.rgb && !standalone)
 const active = computed(() => current.value.active)
 const liveNavigation = computed(() => page.value==='patrol' && current.value.env==='real')
 // Keep the simulation surface mounted across driving, capture and navigation tabs.
@@ -47,7 +48,7 @@ watch([()=>device.connected, ()=>page.value==='orin'], ([connected, managing])=>
 const retryPage = ref('')
 watch(()=>route.fullPath,()=>{retryPage.value=''})
 const session = shallowRef(null)
-const manual = computed(() => !standalone && current.value.env==='real' && ['driving','collect'].includes(page.value))
+const manual = computed(() => !standalone && !rgbReplay.value && current.value.env==='real' && ['driving','collect'].includes(page.value))
 const top = ref()
 const {height:barHeight} = useElementSize(top,undefined,{box:'border-box'})
 const blocked = computed(() => {
@@ -175,12 +176,13 @@ useEventListener(document, 'click', event => {
         <h1 :title="layout.detailTitle">{{ layout.detailTitle }}</h1>
       </div>
       <h1 v-else>{{ title }}</h1>
-      <Environment v-if="active!=='replay'&&!['faces','orin','diagnostics','physics','controls-page'].includes(page)"/>
+      <span v-if="rgbReplay" class="ws-parent">录包回放</span>
+      <Environment v-else-if="active!=='replay'&&!['faces','orin','diagnostics','physics','controls-page'].includes(page)"/>
       <div id="navigationSource"></div>
       <div class="headSpace"></div>
       <TaskStatus/>
       <div v-if="liveNavigation||simulator" id="plannerLayout"></div>
-      <DiagnosticsButton v-if="bench.env==='real'&&!standalone"/>
+      <DiagnosticsButton v-if="bench.env==='real'&&!standalone&&!rgbReplay"/>
       <DeviceLink v-if="page==='overview'||page==='faces'||liveNavigation"/>
       <div v-if="simulator" id="simActions"></div>
       <div v-if="page==='physics'" id="physicsActions"></div>
