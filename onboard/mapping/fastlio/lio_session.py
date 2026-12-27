@@ -170,6 +170,6 @@ def finish(output, poses, scans, bag, survey, progress):
         result["visual"] = dict(calibration=camera.doc, stats=survey.graph.mem.stats, clock=camera.clock)
         if camera.doc.get("calibrate_camera"):
             result["visual"]["initial"] = camera.initial
-    (output/'poses.json').write_text(json.dumps(dict(**result,job=bag,poses=poses)))
+    (output/'poses.json').write_text(json.dumps(dict(**result,job=bag,poses=poses,rtabGrid=survey.native_grid)))
     print(json.dumps(result),flush=True)
     return result

@@ -1,5 +1,7 @@
 """Feed time-matched FAST-LIO body scans to the shared planar RTAB-Map worker."""
+import base64
 import json
+import zlib
 import math
 import numpy as np
 from scipy.spatial.transform import Rotation
@@ -63,7 +65,7 @@ class RegisteredSurvey:
     def __init__(self, camera=None):
         mount = mounting()
         self.level = mount[:3,:3]
-        self.graph = RtabSurvey(float(mount[2,3]), camera=camera)
+        self.graph = RtabSurvey(float(mount[2,3]), camera=camera, native_grid=True)
         self.pending = {}
         self.paired = []
         self.compensate = camera is not None and camera.clock is not None
@@ -111,7 +113,10 @@ class RegisteredSurvey:
         points = self.graph.finish(output, progress)
         degrees, rotation = export_grid(output, self.graph)
         self.alignment = dict(rotationDegrees=degrees, levelFromCameraInit=self.level.tolist(),
-                              grid="map.yaml", resolution=RESOLUTION)
+                              grid="map.yaml", resolution=RESOLUTION, lidarHeight=self.graph.mem.mapping)
+        # Bind the two exact exported files to the same checksum-verified transfer as the poses.
+        self.native_grid = dict(yaml=(output/"map.yaml").read_text(encoding="ascii"),
+                                pgm=base64.b64encode(zlib.compress((output/"map.pgm").read_bytes())).decode("ascii"))
         # Keep the original camera_init contract for the PCD and every trajectory stamp.
         # Interpolate the optimized planar correction between retained keyframes.
         keys = self.graph.stamps

@@ -137,7 +137,7 @@ cmake --build ov_msckf/build --target ov_msckf_lib
 
 机载新建图在 RTAB-Map 最终优化和静态点云清理完成后，用 OpenCV LSD 估计墙体方向。导出时统一旋转栅格、静态点云和整条轨迹。没有明确主方向时保留原方向。实时预览、原始 FAST-LIO 文件、RTAB-Map 数据库和 rays.txt 保留原坐标。安装前的 slam-check 会在机载 Python 环境检查线段检测和栅格重采样能力。
 
-结果目录的 map.yaml 和 map.pgm 是转正后的 5 cm 栅格。poses.json 中 alignment.rotationDegrees 表示绕竖轴逆时针旋转的角度，未识别到方向时为 null。fastlio.pcd 和 poses 仍按雷达原生轴约定存储，左乘 alignment.levelFromCameraInit 可得到与栅格一致的水平坐标。工作台同步时仍按录包生成导航栅格，保留机载已确定的方向，跳过重复自动旋转。手动调角仍可用。
+结果目录的 map.yaml 和 map.pgm 是转正后的 5 cm 栅格。poses.json 中 alignment.rotationDegrees 表示绕竖轴逆时针旋转的角度，未识别到方向时为 null。fastlio.pcd 和 poses 仍按雷达原生轴约定存储，左乘 alignment.levelFromCameraInit 可得到与栅格一致的水平坐标。机载建图使用 RTAB-Map LocalGridMaker 和 OccupancyGrid。poses.json 的 rtabGrid 携带同步的 YAML 文本和经 zlib 压缩、Base64 编码的 PGM，alignment.lidarHeight 给出地面参考高度。工作台核对同源录包时间并直接读取该栅格，跳过重复自动旋转。旧版机载任务未携带原图时不会重新投影，已保存地图仍可读取。机载端需同步更新 Python 和 worker。手动调角仍可用。
 
 实时预览继续使用 FAST-LIO2。回放按关键帧时间取去畸变图像，按当帧姿态调整光学系，雷达投影保留每像素最近的光轴深度。RTAB-Map 使用 VisIcp，平面位姿图和激光栅格保持原有坐标约定。相机不提供稠密深度，运动时仍有帧间时间差。
 

@@ -6,7 +6,7 @@
 
 - **执行基准**　[机载冻结清单](../../onboard/navigation/config/configuration.json)决定默认配置。仿真保留时钟、路径、标定、模拟传感器、执行器及环境隔离，其他控制器和路网等走显式实验入口。T01、T12 离线实跑均无接触，最大到站误差分别为 1.87、3.19 cm。[评测位置线](../navigation/navigation-bench.md)为 4 cm，Nav2 到站参数仍为 3.2 cm。规划轮廓与独立停障区保持各自配置。
 - **界面与状态**　自主导航共用[二维地图](../../frontend/shared/renderers/map.js)、[站点与路线](../../frontend/navigation/patrol/NavigationPanel.vue)和[任务按钮](../../frontend/navigation/mission/NavigationActions.vue)。只展示执行端回传。草稿和地图版本分环境管理，切页不代表机载任务停止。[切换回归](../../tests/browser/browser-navigation-environments.cjs)使用本地模拟响应。
-- **建图证据**　[实时建图](../sensors/onboard.md)传回同次 FAST-LIO 点云及位姿。[投影](../../workstation/mapping/registration/lio_projection.py)以扫描结束时间匹配位姿，共用一次地图变换。原生点云无帧号，按 7.5 cm 内最近点恢复逐帧投票依据，未重新配准。缺失同源凭据的旧配对不用于机载定位。
+- **建图证据**　[实时建图](../sensors/onboard.md)同步同次 FAST-LIO 点云、轨迹和 RTAB-Map 原生二维栅格。[工作台](../../workstation/mapping/registration/lio_projection.py)校验录包扫描结束时间、轨迹和坐标变换。旧任务缺少原生栅格时保留已有文件，不从点云重算。
 - **实录复核**　办公室 record-c1cb0fde19f1 有 1196 帧点云、23923 条 IMU，1195 帧完整覆盖，1192 个位姿匹配，333555 点。两次完整回放的点云摘要及位姿逐条一致。导入、打包和本地解包后，栅格与轨迹一致，点云变换最大数值差小于 0.000001 m。独立 ICP 在第 312 帧中断。该样本有 964 个雷达轨迹采样点位于占据格，不能据此认定可通行。后续优先检查地面分类、自体回波和标定，保留原始阈值。
 
 ## 目录约定
