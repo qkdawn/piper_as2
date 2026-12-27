@@ -10,6 +10,10 @@ feed="$input/as2.bag"
 if [[ ${1:-} == --live ]]; then
   feed=--live
   shift
+elif [[ ${1:-} == --pipe ]]; then
+  feed=--pipe
+  shift
+  export ROS_MASTER_URI=http://localhost:11312
 fi
 rgb=()
 if [[ ${1:-} == --rgb ]]; then
@@ -21,11 +25,11 @@ if [[ ${1:-} == --stream && $# == 2 ]]; then
   [[ -p "$2" || ! -e "$2" ]] || { echo "Use a FIFO or a new stream file" >&2; exit 2; }
   stream=("$2")
 elif (( $# )); then
-  echo 'Usage: run.sh INPUT [--live] [--rgb] [--stream FIFO_OR_NEW_FILE]' >&2
+  echo 'Usage: run.sh INPUT [--live|--pipe] [--rgb] [--stream FIFO_OR_NEW_FILE]' >&2
   exit 2
 fi
 mkdir "$input/result"
-roscore >"$input/result/master.log" 2>&1 &
+roscore -p "${ROS_MASTER_URI##*:}" >"$input/result/master.log" 2>&1 &
 master=$!
 trap 'kill "$master" 2>/dev/null || true; wait "$master" || true' EXIT
 until rosparam list >/dev/null 2>&1; do

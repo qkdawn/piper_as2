@@ -42,8 +42,20 @@ ExecStart=/bin/bash /home/unitree/as2_platform/lyrical-rtab/run.sh
 
 生成并核对包含脚本、依赖清单和原生程序的 SHA256SUMS。将新目录上传至 releases 下，按 requirements-arm64.txt 将对应的 aarch64 wheel 放入 wheels。以 unitree 身份执行 `bash releases/<版本>/install-runtime.sh`。安装器离线核验依赖摘要，创建该版本专属的 runtime 并运行启动检查。不要在 current 中就地安装或修改系统 Python。
 
+### FAST-LIVO2 实时真彩
+
+新版本的 `run-dufo.sh` 使用 FAST-LIVO2 处理雷达、IMU 和前置相机。工作台「采集建图」沿用原有开始、结束和遥控入口。累计点云读取原生 `/cloud_registered`。手动建图持续到用户结束或设备保护介入，定时录制按选定时长结束。仅录制时保留原来的雷达预览。
+
+在安装 runtime 之前，补齐以下内容。
+
+1. 从仓库根目录运行 `bash simulation/fastlivo2/prepare.sh <新目录>/fastlivo2`，按[构建说明](../../../docs/sensors/fastlio-build.md)准备 Noetic、liblz4-dev 和 zlib1g-dev。在 Orin 最终的 `mapping/releases/<版本>/fastlivo2` 目录内运行 `JOBS=2 bash build.sh`，避免 catkin 记录临时路径。Noetic 使用独立的回环 master 和标准输入，不订阅 Lyrical 传感器。系统 Python 需能导入 OpenCV、NumPy、GStreamer 和 GI。
+2. 使用同一台机器、同一相机安装和视频链路上已核验的标定。在包含已准备脚本的版本目录运行 `/usr/bin/python3 -B livo_camera.py --export <转换目录>/source.json <新文件>`，核对后将新文件作为 `~/as2_platform/config/fastlivo2-camera.json`。导出只新建文件。使用 `convert.py` 写到最外层的 `offset_ns`，曝光时间取相机 PTS 加该偏移，单位为纳秒。内层初值和仓库的估计内参不能直接用于实时着色。改变相机安装、解码路径或时钟关系后应重新核验。此文件和已测的 `config/navigation-frames.json` 分别描述相机到机体、机体到机座的变换。
+3. 更新工作台的 webrtc 依赖及前端。控制继续使用当前 AS2 的 WebRTC 会话。全量真彩通过独立的 OpenSSH 二进制流回传，复用已配对的主机公钥和个人登录身份，要求电脑可路由到 Orin 的 SSH 端口。机载上报本机接口地址，必要时可用项目 `.env` 的 `AS2_ORIN_STREAM_IP` 指定已配对 Orin 的直连地址。若仅宇树控制器接入 Wi-Fi，Orin 只有机内网口，拔线前还需建立 Orin 到工作台的可达链路。连接中断时机载继续存档，恢复连接后按序补传。
+
+雷达和 IMU 原包、相机 SQLite 存于 `recordings/`。机载 `maps/<任务>-<版本>/result/rgb.bag` 保留原生消息，`maps/<任务>.rgb/` 保存每一非空帧的无损传输副本。独立读进程只发送完整文件，网络背压不进入建图和遥控回调。工作台在 `AS2_RESOURCE_HOME/fastlivo2/<任务>/` 按顺序校验并存档，可在「本机真彩地图」重新打开。导航 PCD、RTAB-Map 数据库及栅格单独存放。`poses.json` 中的 `nativeRgb.poses` 和 `poses` 按同一曝光时间对应前端原始位姿与优化位姿。闭环修正和静态清理只用于导航结果。
+
 ### 切换与回退
 
 首次迁移时在采集空闲并持有 logs/acquire.lock 的条件下，备份旧的启动覆盖到生效目录之外或子目录中。将 current 指向已核验的新发布，previous 指向原发布。系统服务只保留一份 mapping.conf，安装为 /etc/systemd/system/as2-onboard.service.d/90-mapping.conf。重新加载 systemd 并重启 as2-onboard.service。旧版依赖保留到不再需要回退为止。
 
-后续在 mapping 目录下运行本目录的 switch-mapping.sh。确认没有采集、补采或巡检任务后执行 `bash switch-mapping.sh <版本>`，需要恢复上一版时执行 `bash switch-mapping.sh --rollback`。脚本检查采集锁、文件摘要和运行环境，原子切换 current，核对进程路径与看门狗心跳。启动失败时恢复原入口。切换后通过 as2map/status 核对 liveMapping 和 cleanupOptions。机载管理页若只读取 onboard-current，可能显示旧版本号，应以 mapping/current 和实际进程为准。
+后续在 mapping 目录下运行本目录的 switch-mapping.sh。确认没有采集、补采或巡检任务后执行 `bash switch-mapping.sh <版本>`，需要恢复上一版时执行 `bash switch-mapping.sh --rollback`。脚本检查采集锁、文件摘要和运行环境，原子切换 current，核对进程路径与看门狗心跳。启动失败时恢复原入口。切换后通过 as2map/status 核对 liveMapping、rgbMapping 和 manualStop。机载管理页若只读取 onboard-current，可能显示旧版本号，应以 mapping/current 和实际进程为准。

@@ -2,6 +2,7 @@
 // full body scan, not the wall-clock stamped, FOV-limited RGB publication.
 #include "LIVMapper.h"
 #include "sweeps.hpp"
+#include "live_input.hpp"
 #include <ros/callback_queue.h>
 #include <rosbag/bag.h>
 #include <rosbag/view.h>
@@ -15,6 +16,7 @@ int main(int argc, char **argv) {
   const int stream_index = rgb ? 4 : 3;
   if (argc > stream_index + 1) return 2;
   const bool live = std::string(argv[1]) == "--live";
+  const bool pipe = std::string(argv[1]) == "--pipe";
   ros::NodeHandle nh;
   image_transport::ImageTransport it(nh);
   LIVMapper mapper(nh);
@@ -26,21 +28,24 @@ int main(int argc, char **argv) {
     frames.open(argv[stream_index], std::ios::binary);
   }
   std::filesystem::path output(argv[2]);
+  const char *spool = pipe ? std::getenv("AS2_RGB_DIR") : nullptr;
+  if (pipe && (!rgb || !spool)) throw std::runtime_error("Missing AS2_RGB_DIR or --rgb");
+  uint32_t rgb_count = 0;
+  uint64_t rgb_points = 0;
   // Keep FAST-LIVO2's PointCloud2 message intact. Its header uses wall time,
   // so record at the exposure time of the synchronous VIO publication.
   rosbag::Bag colors;
-  ros::CallbackQueue color_queue;
-  ros::NodeHandle color_node(nh);
-  ros::Subscriber color_sub;
   ros::Time exposure;
   if (rgb) {
     colors.open((output / "rgb.bag").string(), rosbag::bagmode::Write);
-    color_node.setCallbackQueue(&color_queue);
-    color_sub = color_node.subscribe<sensor_msgs::PointCloud2>("/cloud_registered", 0,
-        [&](const sensor_msgs::PointCloud2ConstPtr &msg) {
-          if (msg->width && msg->height)
-            colors.write("/cloud_registered", exposure, *msg);
-        });
+    mapper.on_registered = [&](const sensor_msgs::PointCloud2 &msg) {
+      if (!msg.width || !msg.height) return;
+      colors.write("/cloud_registered", exposure, msg);
+      ++rgb_count;
+      rgb_points += uint64_t(msg.width) * msg.height;
+      if (spool)
+        as2::publish_frame(msg, exposure.toNSec(), mapper._state.pos_end, spool, rgb_count, rgb_points);
+    };
   }
   std::ofstream poses, scans;
   poses.exceptions(std::ios::failbit | std::ios::badbit);
@@ -76,11 +81,8 @@ int main(int argc, char **argv) {
         image = group.measures.back().img.clone();
       mapper.handleFirstFrame();
       mapper.processImu();
+      exposure.fromNSec(stamp);
       mapper.stateEstimationAndMapping();
-      if (rgb) {
-        exposure.fromNSec(stamp);
-        color_queue.callAvailable();
-      }
       if (group.lio_vio_flg == LIO) {
         // VIO clears feats_undistort. AS2 uses identity LiDAR-to-IMU.
         consumedPoints = group.pcl_proc_cur->size();
@@ -124,7 +126,20 @@ int main(int argc, char **argv) {
       }
     }
   };
-  if (live) {
+  if (pipe) {
+    as2::Camera camera(nh);
+    std::cin.tie(nullptr);
+    for (;;) {
+      const char kind = as2::take<char>();
+      if (kind == 'E') break;  // EOF alone means the recorder was interrupted.
+      const auto ns = as2::take<uint64_t>();
+      if (kind == 'I') mapper.imu_cbk(as2::imu(ns));
+      else if (kind == 'C') cloudInput(as2::scan(ns));
+      else if (kind == 'J') mapper.img_cbk(camera.image(ns));
+      else throw std::runtime_error("Unknown AS2 sensor record");
+      drain();
+    }
+  } else if (live) {
     mapper.sub_pcl.shutdown();
     mapper.sub_pcl = nh.subscribe<sensor_msgs::PointCloud2>(mapper.lid_topic, 200000, cloudInput);
     while (ros::ok()) {
@@ -149,6 +164,8 @@ int main(int argc, char **argv) {
   poses.close();
   scans.close();
   if (rgb) colors.close();
+  if (pipe && !rgb_count) throw std::runtime_error("No native RGB clouds");
+  if (pipe) std::filesystem::copy_file(std::filesystem::path(spool)/"head", std::filesystem::path(spool)/"complete");
   if (!pairs) throw std::runtime_error("No synchronized FAST-LIVO2 output");
   if (frames.is_open()) {
     const uint64_t end = 0;

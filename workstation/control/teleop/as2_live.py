@@ -924,7 +924,9 @@ class LiveSession(Session):
             if not self.control or not self.conn or not self.conn.is_connected:
                 return dict(phase="offline", error="请先在工作台顶部连接 AS2")
             if not self.slam:
-                self.slam = SlamSession(self.conn, self.control.motion_busy, capture_grid=self.capture_grid)
+                control = self.control
+                self.slam = SlamSession(self.conn, control.motion_busy, capture_grid=self.capture_grid,
+                                        stop_pending=lambda: control._stop_required)
             return self.slam.action(action, duration=duration, build=build, cleanPreview=cleanPreview)
 
     def attach(self, conn):

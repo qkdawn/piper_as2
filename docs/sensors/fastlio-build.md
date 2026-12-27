@@ -68,7 +68,7 @@ bash simulation/fastlivo2/prepare.sh /tmp/as2-livo
 python simulation/fastlivo2/convert.py /data/recordings/record-001 /tmp/as2-livo/input
 ```
 
-将该工作区挂载到仅启用回环网络的 Ubuntu 20.04 Noetic 开发环境（catkin、rosbag、PCL、pcl_ros、cv_bridge、image_transport、eigen_conversions、tf、OpenCV）。构建和运行使用相同的挂载路径，从工作区根目录执行。重复运行使用新的输入目录。
+将该工作区挂载到仅启用回环网络的 Ubuntu 20.04 Noetic 开发环境（catkin、rosbag、PCL、pcl_ros、cv_bridge、image_transport、eigen_conversions、tf、OpenCV、liblz4-dev、zlib1g-dev）。构建和运行使用相同的挂载路径，从工作区根目录执行。重复运行使用新的输入目录。
 
 ```bash
 bash build.sh
@@ -86,6 +86,8 @@ python simulation/fastlivo2/rgb.py /tmp/as2-livo/input data/indexes/fastlivo2/of
 构建前端并启动工作台后打开 [累计点云回放](http://127.0.0.1:8765/sensors/?rgb=office)，根据实际端口、`AS2_RESOURCE_HOME` 和文件名调整地址与导出路径。加上 `&scan=0` 可关闭当前扫描的红色标记。该页面按曝光时间累计原始观测，保留已加载帧供拖动回看，适合短录包。普通采集页仍使用实时数据。
 
 `.rgb` 首行为 `AS2-XYZRGB-1` 格式的 JSON 元数据，其后逐帧存放小端曝光纳秒数（uint64）、点数（uint32）和逐点 XYZ（3 个 float32）、RGB（3 个 uint8）。每点 15 字节，只去除 PCL 对齐与未使用的字节，保持点序、坐标位模式和颜色。
+
+[机载实时采集](../../onboard/experiments/lyrical_rtab/README.md#fast-livo2-实时真彩)使用独立的 `RGB1` 帧。40 字节小端头 `<4sIQI3fII` 依次为魔数、从 1 开始的帧号、曝光纳秒、点数、机体 XYZ、压缩长度、CRC32。先对前 36 字节和原始逐点 15 字节序列计算 CRC32，再按字节位置分成 15 个平面，以原点序拼成一个 LZ4 原始块。接收端逆重排后核对 CRC32，浏览器收到同一帧头和解压后的逐点数据，再校验一次。结束清单核对最后帧号、曝光时间和总点数。显示延迟依据机载最新帧年龄与曝光时间差估算，不包含状态消息本身在途的时间。
 
 构建固定上游源码版本，沿用官方 avia.yaml 的估计参数。AS2 使用 Pandar128 处理器，适配 float32 强度、秒级绝对点时间、128 线和现有近盲区。雷达与 IMU 同系，传给前端的是 `body_from_optical` 的逆变换。图像时间为 PTS 加录包偏移，已去畸变，前端不重复校时。
 

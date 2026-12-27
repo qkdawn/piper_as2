@@ -82,7 +82,7 @@ def capture(path, doc, stop, wake):
         "udpsrc address=230.1.1.1 port=1720 multicast-iface=eth0 "
         "! application/x-rtp,media=video,encoding-name=H264,clock-rate=90000 "
         "! rtph264depay ! h264parse ! avdec_h264 ! videoconvert ! jpegenc "
-        "! appsink name=frames sync=false max-buffers=1 drop=true")
+        "! appsink name=frames sync=false drop=false wait-on-eos=false")
     sink = pipe.get_by_name("frames")
     with closing(sqlite3.connect(path)) as db:
         db.execute("CREATE TABLE calibration(doc TEXT)")
@@ -91,10 +91,17 @@ def capture(path, doc, stop, wake):
         db.commit()
         try:
             pipe.set_state(Gst.State.PLAYING)
-            while not stop.is_set():
+            draining = False
+            while True:
+                if stop.is_set() and not draining:
+                    if not pipe.send_event(Gst.Event.new_eos()):
+                        raise RuntimeError("Cannot finalize AS2 camera stream")
+                    draining = True
                 sample = sink.emit("try-pull-sample", Gst.SECOND // 10)
                 if not sample:
                     error = pipe.get_bus().pop_filtered(Gst.MessageType.ERROR | Gst.MessageType.EOS)
+                    if draining and error and error.type == Gst.MessageType.EOS:
+                        break
                     if error:
                         raise RuntimeError("AS2 RTP stream stopped: " + str(error))
                     continue

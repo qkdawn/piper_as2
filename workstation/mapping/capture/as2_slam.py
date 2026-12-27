@@ -12,6 +12,7 @@ from time import monotonic
 from data.library.file_digest import sha256
 from mapping.registration.local_map import open_map
 from runtime.config.runtime_config import MAPS
+from mapping.capture.rgb_stream import Receiver
 
 RECORD = re.compile(r"record-[0-9a-f]{12}")
 
@@ -161,7 +162,7 @@ class MapTransfer:
 class SlamSession:
     """One subscription per live connection, lazy until the acquisition page opens."""
 
-    def __init__(self, conn, motion_busy, folder=MAPS, *, capture_grid=None):
+    def __init__(self, conn, motion_busy, folder=MAPS, *, capture_grid=None, stop_pending=lambda: False):
         self.conn, self.motion_busy = conn, motion_busy
         self.capture_grid = capture_grid
         self.folder = folder
@@ -173,6 +174,7 @@ class SlamSession:
         self.snapshot = (None, None, None)
         self.closed = Event()
         self.wake = Event()
+        self.rgb = Receiver(conn, lambda: stop_pending() or bool(self.pending and self.pending[1] > monotonic()))
         self.unsubscribe = conn.subscribe(USLAM_REPORT, self.receive)
         self.thread = Thread(target=self.poll, daemon=True, name="as2-map")
         self.thread.start()
@@ -180,6 +182,7 @@ class SlamSession:
     def close(self):
         self.closed.set()
         self.wake.set()
+        self.rgb.close()
         self.unsubscribe()
         self.thread.join(timeout=2)
 
@@ -204,6 +207,7 @@ class SlamSession:
                 if self.capture_grid:
                     self.capture_grid.observe(state)
                 self.last = monotonic(), state
+                self.rgb.observe(state)
                 if (pending := self.pending) and state.get("phase") != pending[0]:
                     self.pending = None
                 # The callback also delivers the blocks. Never wait for a
@@ -337,7 +341,12 @@ class SlamSession:
             expected, until = pending
             if phase != expected or now >= until:
                 self.pending = None
-        data = {k:state[k] for k in ("phase","job","limit","duration","build","rawBytes","captureOptions","liveMapping","cleanupOptions","cleanPreview","seconds","frames","imu","size","points","error","algorithm","cleanup","cameraClock") if k in state}
+        data = {k:state[k] for k in ("phase","job","limit","duration","build","rawBytes","captureOptions",
+                "liveMapping","cleanupOptions","cleanPreview","seconds","frames","imu","size","points",
+                "error","algorithm","cleanup","cameraClock","cameraFrames","rgbMapping","rgb","level",
+                "manualStop","rgbFrames","rgbTime","rgbPoints","rgbComplete","rgbError","rgbAge") if k in state}
+        if data.get("rgb"):
+            data.update(self.rgb.report(data.get("job")))
         transfer = self.transfer
         if transfer:
             data.update(phase="syncing", received=transfer.received, size=transfer.size)

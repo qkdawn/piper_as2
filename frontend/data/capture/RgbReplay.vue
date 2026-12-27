@@ -4,8 +4,10 @@ import {useRoute} from 'vue-router'
 import {Pause,Play,RotateCcw,Scan,Box} from '@lucide/vue'
 import {readRgb,rgbScene} from '../../perception/cloud/rgbReplay.js'
 import CaptureStage from './CaptureStage.vue'
+import RgbLive from './RgbLive.vue'
 
 const props=defineProps({name:String})
+const native=/^record-[a-f0-9]{12}$/.test(props.name)
 const host=ref(),meta=shallowRef(),error=ref('')
 const playing=ref(false),red=ref(useRoute().query.scan!=='0'),overview=ref(false)
 const time=ref(0),index=ref(-1),loaded=ref(0)
@@ -56,6 +58,7 @@ function reset(wide){
   scene.reset(wide)
 }
 onMounted(async()=>{
+  if(native)return
   try{
     const res=await fetch('/api/capture/rgb/'+encodeURIComponent(props.name),{signal:request.signal})
     await readRgb(res,header=>{
@@ -78,6 +81,8 @@ onBeforeUnmount(()=>{request.abort();pause();scene?.dispose()})
 <template>
 <section id="taskDesk" class="rgbReplay">
   <CaptureStage recorded>
+    <RgbLive v-if="native" :archive="name" visible/>
+    <template v-else>
     <div ref="host" class="taskCloud"></div>
     <div class="rgbTools">
       <div class="rgbTitle" :title="meta?.recording"><b>累计点云</b>FAST-LIVO2</div>
@@ -88,6 +93,7 @@ onBeforeUnmount(()=>{request.abort();pause();scene?.dispose()})
       </div>
     </div>
     <div v-if="error||index<0" role="status" class="notice">{{error||'正在载入真彩点云…'}}</div>
+    </template>
   </CaptureStage>
   <div v-if="meta" class="captureQuality transport">
     <button @click="toggle" :aria-label="playing?'暂停':ended?'重新播放':'播放'" :disabled="index<0||!!error">

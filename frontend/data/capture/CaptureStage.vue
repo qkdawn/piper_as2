@@ -12,14 +12,14 @@ defineEmits(['visibility-change'])
 const scan=ref()
 const device=useDevice()
 const standalone=inject('config').entry==='sensors'
-const views=[{id:'camera',label:'前置相机'},{id:'live',label:'实时点云'},{id:'cloud',label:'累计点云'}]
+const views=[{id:'cloud',label:'累计点云'},{id:'camera',label:'前置相机'},{id:'live',label:'原始雷达',hidden:true}]
 </script>
 
 <template>
   <div v-if="standalone||recorded" id="captureStage" class="reconstruction" data-deck-pane="cloud">
     <slot :visible="true"/>
   </div>
-  <ViewDeck v-else id="captureStage" storage-key="capture.v2" @visibility-change="$emit('visibility-change',$event)" :views="views" default-layout="main" toolbar="#pageActions">
+  <ViewDeck v-else id="captureStage" storage-key="capture.v3" @visibility-change="$emit('visibility-change',$event)" :views="views" default-layout="pip" toolbar="#pageActions">
     <template #camera="{visible}">
       <CameraPane bare :connected="device.connected&&visible"/>
     </template>
