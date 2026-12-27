@@ -24,7 +24,7 @@ const bench=inject('bench',{env:'real'})
 const real=computed(()=>bench.env==='real')
 const archives=shallowRef([]),archiveError=ref('')
 async function listArchives(event){
-  if(!event.target.open)return
+  if(event&&!event.target.open)return
   archiveError.value=''
   try{
     const response=await fetch('/api/capture/livo')
@@ -148,6 +148,13 @@ watch(()=>ui.task.phase==='recording',(recording,_,cleanup)=>{
 onBeforeUnmount(()=>{revision++})
 
 const {task}=toRefs(ui)
+// A rebuild has its own archive and counts. Keep the failed navigation job
+// intact so recording downloads and the next capture still use its real ID.
+watch(()=>task.value.phase==='failed'&&task.value.rgb&&task.value.job,job=>{
+  if(job)listArchives()
+})
+const rebuild=computed(()=>task.value.job&&['failed','offline'].includes(task.value.phase)
+  ?archives.value.find(item=>item.verified&&item.rebuiltFrom===task.value.job):null)
 const native=computed(()=>!!task.value.rgb||task.value.rgbMapping&&
   (task.value.phase==='starting'||['idle','offline'].includes(task.value.phase)&&build.value))
 const result=shallowRef(null),cloud=shallowRef(null)
@@ -303,7 +310,8 @@ watch(()=>ui.task.preview?(ui.task.job??''):null,(job,_,cleanup)=>{
 <template>
 <section v-if="real" id="taskDesk">
   <CaptureStage :live="live" :message="message" @visibility-change="panes=$event" v-slot="{visible,toolbar}">
-    <RgbLive v-if="native" :key="task.job" :task="task" :visible="visible" :toolbar="toolbar"/>
+    <RgbLive v-if="native" :key="rebuild?.job||task.job" :archive="rebuild?.job"
+      :task="task" :visible="visible" :toolbar="toolbar"/>
     <template v-else>
     <CumulativeCloud :key="history?'odom':saved?.cameraInit===false?task.id:task.job" capture :paused="!visible" :toolbar="toolbar"
       :frame="display" :track="display?.track" :status="cloudStatus"/>
@@ -322,7 +330,10 @@ watch(()=>ui.task.preview?(ui.task.job??''):null,(job,_,cleanup)=>{
         </strong>
       </div>
       <p v-if="note" id="taskNote" :class="{warning:ui.error||task.error||task.warning}" role="status" v-text="note"></p>
-      <div v-if="task.rgb" class="captureNote">
+      <div v-if="rebuild" class="captureNote">
+        <a :href="'./?rgb='+rebuild.job">查看重建真彩地图</a> · {{ rebuild.points.toLocaleString() }} 个原生点
+      </div>
+      <div v-else-if="task.rgb" class="captureNote">
         <a v-if="task.rgbVerified" :href="'./?rgb='+task.job">查看真彩地图</a>
         <span v-else>真彩已收 {{ task.rgbReceived||0 }} / {{ task.rgbFrames||0 }} 帧</span>
         <span v-if="task.rgbPoints"> · {{ task.rgbPoints.toLocaleString() }} 个原生点</span>
@@ -376,7 +387,8 @@ watch(()=>ui.task.preview?(ui.task.job??''):null,(job,_,cleanup)=>{
       <summary>本机真彩地图</summary>
       <p v-if="archiveError||!archives.length">{{ archiveError||'暂无真彩存档' }}</p>
       <div v-for="item of archives" :key="item.job" class="rawResult">
-        <span :title="item.job">{{ new Date(item.updated*1000).toLocaleString() }}
+        <span :title="item.rebuiltFrom?'原始录包 '+item.rebuiltFrom:item.job">
+          {{ item.rebuiltFrom?'重建 · ':'' }}{{ new Date(item.updated*1000).toLocaleString() }}
           <small>{{ item.frames }} 帧 · {{ item.points.toLocaleString() }} 点</small>
         </span>
         <a v-if="item.verified||item.incomplete&&item.frames" :href="'./?rgb='+item.job">

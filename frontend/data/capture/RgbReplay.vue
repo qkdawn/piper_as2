@@ -11,6 +11,7 @@ const native=/^record-[a-f0-9]{12}$/.test(props.name)
 const host=ref(),meta=shallowRef(),error=ref(''),syncing=ref(false),checked=ref(false)
 const playing=ref(false),red=ref(useRoute().query.scan!=='0'),overview=ref(native)
 const time=ref(0),index=ref(-1),loaded=ref(0)
+const rebuilt=ref(false),received=ref(0)
 const frames=[],request=new AbortController()
 const count=computed(()=>frames[index.value]?.points.toLocaleString()??'0')
 const ended=computed(()=>meta.value&&time.value>=meta.value.duration)
@@ -63,7 +64,8 @@ function append(frame){
   scene.append(frame)
   frames.push({time:frame.time,points:(frames.at(-1)?.points||0)+frame.xyz.length/3})
   loaded.value=frame.time
-  if(frames.length===1){show(0);toggle()}
+  if(rebuilt.value)received.value=frames.length
+  else if(frames.length===1){show(0);toggle()}
 }
 onMounted(async()=>{
   try{
@@ -74,8 +76,13 @@ onMounted(async()=>{
       if(!response.ok)throw Error('未找到真彩存档')
       const info=await response.json()
       if(!info.rgbVerified){syncing.value=true;return}
+      rebuilt.value=!!info.rebuiltFrom
       await readNativeRgb(info,signal,begin,append)
       checked.value=!signal.aborted
+      if(checked.value&&rebuilt.value){
+        reset(true)
+        show(meta.value.duration)
+      }
     }else{
       const res=await fetch('/api/capture/rgb/'+key,{signal})
       await readRgb(res,begin,append)
@@ -95,17 +102,20 @@ onBeforeUnmount(()=>{request.abort();pause();scene?.dispose()})
     <template v-else>
     <div ref="host" class="taskCloud"></div>
     <div class="rgbTools">
-      <div class="rgbTitle" :title="meta?.recording"><b>累计点云</b>FAST-LIVO2<span v-if="checked">已校验</span></div>
+      <div class="rgbTitle" :title="meta?.recording"><b>{{rebuilt?'重建真彩地图':'累计点云'}}</b>FAST-LIVO2<span v-if="checked">已校验</span></div>
       <div v-if="index>=0" class="actions">
         <button :aria-pressed="red" title="红色标出当前扫描，结束时恢复真彩" @click="red=!red;show(time)"><i/>当前扫描</button>
         <button v-if="!native" title="初始相机视角" :aria-pressed="!overview" @click="reset(false)"><Scan/>前视</button>
         <button title="从外部观察点云" :aria-pressed="overview" @click="reset(true)"><Box/>全景</button>
       </div>
     </div>
-    <div v-if="error||index<0" role="status" class="notice">{{error||'正在载入真彩点云…'}}</div>
+    <div v-if="error||index<0" role="status" class="notice">
+      {{error||'正在载入真彩点云…'}}
+      <span v-if="!error&&received">{{received}} / {{meta.frames}} 帧</span>
+    </div>
     </template>
   </CaptureStage>
-  <div v-if="meta" class="captureQuality transport">
+  <div v-if="meta&&index>=0" class="captureQuality transport">
     <button @click="toggle" :aria-label="playing?'暂停':ended?'重新播放':'播放'" :disabled="index<0||!!error">
       <Pause v-if="playing"/><RotateCcw v-else-if="ended"/><Play v-else/>
     </button>

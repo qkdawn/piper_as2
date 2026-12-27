@@ -40,11 +40,13 @@ ExecStart=/bin/bash /home/unitree/as2_platform/lyrical-rtab/run.sh
 
 在仓库根目录执行 `python onboard/experiments/lyrical_rtab/prepare_dufo.py <新目录>`。在 Linux 上用 GCC 13、ARM64 静态运行库及 liblzf、LZ4 头文件运行 `bash onboard/experiments/lyrical_rtab/build-dufo.sh <DUFOMap源码目录> <新目录>`。脚本核对 [DUFOMap 源码版本](https://github.com/Kin-Zhang/dufomap/tree/11325364c886e68d5e63de5c6ebfe40eec26e74d)。保留上游许可证。用 shared/memory_worker.cpp 针对设备已有的 RTAB-Map 0.23.14 构建 worker，沿用同机的 libpreview.so。
 
-在原生程序构建完成后生成并核对包含脚本、依赖清单、原生程序、livo/SOURCES 和 livo/config/avia.yaml 的 SHA256SUMS。将新目录上传至 releases 下，按 requirements-arm64.txt 将对应的 aarch64 wheel 放入 wheels。以 unitree 身份执行 `bash releases/<版本>/install-runtime.sh`。安装器离线核验依赖摘要，创建该版本专属的 runtime 并运行启动检查。不要在 current 中就地安装或修改系统 Python。
+在原生程序构建完成后生成并核对包含脚本、依赖清单、原生程序、livo/SOURCES、livo/config/avia.yaml 和 livo/config/HILTI22.yaml 的 SHA256SUMS。将新目录上传至 releases 下，按 requirements-arm64.txt 将对应的 aarch64 wheel 放入 wheels。以 unitree 身份执行 `bash releases/<版本>/install-runtime.sh`。安装器离线核验依赖摘要，创建该版本专属的 runtime 并运行启动检查。不要在 current 中就地安装或修改系统 Python。
 
 ### FAST-LIVO2 实时真彩
 
 新版本的 `run-dufo.sh` 使用 FAST-LIVO2 处理雷达、IMU 和前置相机。工作台「采集建图」沿用原有开始、结束和遥控入口。累计点云读取原生 `/cloud_registered`。手动建图持续到用户结束或设备保护介入，定时录制按选定时长结束。仅录制时保留原来的雷达预览。
+
+AS2 试用版以 avia.yaml 为底，仅从同版本 HILTI22.yaml 引用 `imu.gyr_cov`、`vio.img_point_cov`、`vio.outlier_threshold`、`lio.min_eigen_value`、`lio.voxel_size` 和 `lio.max_points_num`。保留 JT128 采样与本机标定，关闭会跳过相机帧的 HILTI 数据集模式。雷达体素参数只用于内部位姿估计。每次采集的 as2.yaml 记录实际生效的配置，可与上一发布版对照。
 
 在安装 runtime 之前，补齐以下内容。
 

@@ -14,6 +14,7 @@ ulimit -c 0
 if [[ ${1:-} == --check ]]; then
     test -x "$AS2_LIVO_ROOT/fastlivo_mapping"
     test -r "$AS2_LIVO_ROOT/config/avia.yaml"
+    test -r "$AS2_LIVO_ROOT/config/HILTI22.yaml"
     if ldd -r "$AS2_LIVO_ROOT/fastlivo_mapping" 2>&1 | grep -E 'not found|undefined symbol|/opt/ros/(foxy|noetic)/'; then
         exit 1
     fi

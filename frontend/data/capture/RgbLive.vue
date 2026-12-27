@@ -110,6 +110,7 @@ onBeforeUnmount(()=>{
     <div class="readout">
       <strong v-if="warning" role="alert">{{ warning }}</strong>
       <div><b>FAST-LIVO2</b>
+        <span v-if="saved?.rebuiltFrom">重建真彩</span>
         <span v-if="archive&&active">正在同步存档</span>
         <template v-if="total">
           <span>{{ points.toLocaleString() }} 点</span>
@@ -145,7 +146,7 @@ onBeforeUnmount(()=>{
 .readout{left:14px;bottom:12px;max-width:calc(100% - 28px);font-variant-numeric:tabular-nums;line-height:1.75;background:#000b;padding:3px 8px;border-radius:5px}
 .readout div{display:flex;align-items:center;flex-wrap:wrap;gap:0 14px}
 .readout b{color:white;font-weight:600}
-.readout strong{color:#ffce89;font-weight:500}
+.readout strong{display:block;color:#ffce89;font-weight:500;font-size:13px;line-height:1.5;overflow-wrap:anywhere;max-height:4.5em;overflow:auto;pointer-events:auto}
 .tools{display:flex;gap:3px;align-items:center}
 .floating{position:absolute;top:14px;right:14px;background:#15161bd9;border-radius:8px;color:white}
 </style>

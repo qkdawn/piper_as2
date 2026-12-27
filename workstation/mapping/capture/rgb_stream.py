@@ -8,7 +8,7 @@ from queue import Empty, SimpleQueue
 import re
 import struct
 import subprocess
-from threading import Event, Thread
+from threading import Event, Lock, Thread
 import time
 import zlib
 
@@ -17,6 +17,9 @@ from runtime.config.runtime_config import RESOURCE_HOME
 HEADER = struct.Struct("<4sIQI3fII")
 ROOT = RESOURCE_HOME / "fastlivo2"
 JOB = re.compile(r"record-[a-f0-9]{12}")
+# Windows readers opened by Path.read_bytes deny FILE_SHARE_DELETE. Serialize
+# only the tiny index read and rename, never frame I/O, decoding or SSH.
+_index_lock = Lock()
 
 
 def directory(job):
@@ -29,7 +32,10 @@ def directory(job):
 
 
 def metadata(job):
-    doc = json.loads((directory(job) / "index.json").read_bytes())
+    path = directory(job) / "index.json"
+    with _index_lock:
+        raw = path.read_bytes()
+    doc = json.loads(raw)
     if doc["job"] != job or doc["format"] != "RGB1":
         raise ValueError("真彩任务不匹配")
     return doc
@@ -43,7 +49,8 @@ def archives():
             doc = metadata(path.parent.name)
             items.append(dict(job=doc["job"], frames=doc["rgbReceived"], points=doc["rgbReceivedPoints"],
                               updated=path.stat().st_mtime, verified=doc["rgbVerified"],
-                              incomplete=doc.get("rgbIncomplete", False)))
+                              incomplete=doc.get("rgbIncomplete", False),
+                              rebuiltFrom=doc.get("rebuiltFrom")))
     return sorted(items, key=lambda row: row["updated"], reverse=True)
 
 
@@ -207,7 +214,11 @@ class Receiver:
             except CancelledError:
                 return
             except (ValueError, OSError, KeyError, TypeError, ImportError, subprocess.SubprocessError) as exc:
-                self.status[job] = dict(self.status.get(job, {}), rgbError=str(exc)[:150])
+                message = str(exc)[:150]
+                if isinstance(exc, PermissionError) and str(exc.filename).endswith(
+                        ("index.tmp", "index.json", "frame.part")):
+                    message = "本机真彩存档暂时无法写入，正在重试"
+                self.status[job] = dict(self.status.get(job, {}), rgbError=message)
                 if job in pending:
                     pending[job] = pending.pop(job)
                 self.closed.wait(1)
@@ -265,7 +276,8 @@ class Receiver:
         deadline = time.monotonic() + 1
         while True:
             try:
-                temp.replace(path / "index.json")
+                with _index_lock:
+                    temp.replace(path / "index.json")
                 return
             except PermissionError as exc:
                 if getattr(exc, "winerror", None) not in (5, 32) or time.monotonic() >= deadline:

@@ -89,6 +89,16 @@ def camera_batch(path, after, through):
 
 def settings(root, camera):
     config = yaml.safe_load((root/"config/avia.yaml").read_text())["/**"]["ros__parameters"]
+    # Use only the fusion parameters validated on the AS2 recording. HILTI's
+    # dataset mode also filters camera frames and must stay disabled here.
+    hilti = yaml.safe_load((root/"config/HILTI22.yaml").read_text())["/**"]["ros__parameters"]
+    for section, keys in {
+        "imu": ("gyr_cov",),
+        "vio": ("img_point_cov", "outlier_threshold"),
+        "lio": ("min_eigen_value", "voxel_size", "max_points_num"),
+    }.items():
+        for key in keys:
+            config[section][key] = hilti[section][key]
     overrides = parameters(SimpleNamespace(mount=rigid(camera["body_from_optical"]), doc=camera))
     # The live driver creates vikit's rectified pinhole from the same K as OpenCV.
     del overrides["laserMapping"]
