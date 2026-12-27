@@ -15,6 +15,23 @@ with webrtc_imports():
 
 
 class LocalConnectionTests(LoopbackCase):
+    def test_binary_uslam_headers_preserve_original_points(self):
+        import struct
+        from communication.webrtc.browser_driver import BrowserChannel
+
+        channel = BrowserChannel(lambda text: None)
+        stamp = (123456789).to_bytes(8, "little")
+        topic = "rt/uslam/frontend/cloud_world_ds"
+        header = json.dumps(dict(type="msg", topic=topic, data={})).encode()
+        body = bytes(range(256))
+        for prefix in (struct.pack("<HH", len(header), 0), struct.pack("<III", 2, len(header), 0)):
+            packet = browser_rtc.packet_data(stamp + prefix + header + body, channel)
+            self.assertEqual(packet["time"], 123456789)
+            self.assertEqual(packet["frames"][0]["topic"], topic)
+            self.assertEqual(packet["frames"][0]["data"]["data"], body)
+            with self.assertRaises(lan.InputError):
+                browser_rtc.packet_data(stamp + prefix + header[:-1], channel)
+
     def test_readdress_preserves_paired_key_and_matching_cbf_only(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(as2_config, "ENV_FILE", Path(tmp)/".env"):
             env = as2_config.ENV_FILE

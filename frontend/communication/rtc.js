@@ -6,6 +6,17 @@ import {tabVideo} from './tabVideo'
 export const useRtc = defineStore('rtc', () => session('/rtc'))
 export const useDiagnosticRtc = defineStore('diagnosticRtc', () => session('/diagnostics/rtc'))
 
+// Match WebRTCDataChannel.deal_array_buffer. Only inspect the header here.
+// Keep the complete original packet for the SDK, including any LiDAR prefix.
+const headerDecoder = new TextDecoder()
+function binaryHeader(buffer) {
+  const view = new DataView(buffer)
+  const lidar = view.getUint32(0, true) === 2
+  const offset = lidar ? 12 : 4
+  const length = lidar ? view.getUint32(4, true) : view.getUint16(0, true)
+  return JSON.parse(headerDecoder.decode(new Uint8Array(buffer, offset, length)))
+}
+
 function session(endpoint) {
   const current = shallowRef(null)
   const videoStream = shallowRef(null)
@@ -200,9 +211,7 @@ function session(endpoint) {
         try {
           if (ws.bufferedAmount > 524288) return close('本机通信拥塞')
           const binary = typeof event.data !== 'string'
-          const frame = binary ? JSON.parse(new TextDecoder().decode(
-            new Uint8Array(event.data, 4, new DataView(event.data).getUint16(0, true))
-          )) : JSON.parse(event.data)
+          const frame = binary ? binaryHeader(event.data) : JSON.parse(event.data)
           const {type, topic, data} = frame
           if (type === 'validation') return post(data === 'Validation Ok.' ? {validated:true} : {challenge:data})
           if (type === 'heartbeat') { last = performance.now(); return }

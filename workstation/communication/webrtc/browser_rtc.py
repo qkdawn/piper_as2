@@ -109,9 +109,13 @@ def packet_data(raw, channel):
         except ValueError:
             raise InputError("浏览器反馈无效，请重新连接") from None
     # Binary SDK replies carry the original Unitree header after the browser timestamp.
-    if len(raw) < 12 + int.from_bytes(raw[8:10], "little"):
+    payload = raw[8:]
+    lidar = payload[:4] == b"\x02\0\0\0"
+    offset = 12 if lidar else 4
+    length = int.from_bytes(payload[4:8] if lidar else payload[:2], "little")
+    if not length or len(payload) < offset + length:
         raise InputError("浏览器二进制消息头不完整")
-    frame = channel.deal_array_buffer_for_normal(raw[8:])
+    frame = channel.deal_array_buffer(payload)
     return dict(time=int.from_bytes(raw[:8], "little"), frames=[frame])
 
 
