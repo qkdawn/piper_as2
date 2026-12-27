@@ -131,19 +131,27 @@ function proximityLayer(T) {
 // Fuse the 5 cm history into the coarser display grid before either eye draws.
 // Follow-view brightness and its synthetic blue tint must not enter the averages.
 export function nearCloud(T,map,xyz,cells,step) {
-  const grid=new Map(), weights=new Uint16Array(map.capacity), rgb=new Float32Array(xyz.length)
+  // At most one display cell per input voxel. Reuse a half-full or
+  // sparser index instead of rebuilding a large Map for every scan.
+  const bits=Math.ceil(Math.log2(map.capacity*2))
+  const slots=new Uint32Array(2**bits), keys=new Uint32Array(map.capacity)
+  const weights=new Uint16Array(map.capacity), rgb=new Float32Array(xyz.length)
   const color=new T.Color()
   const linear=Float32Array.from({length:256},(_,i)=>color.setRGB(i/255,0,0,T.SRGBColorSpace).r)
-  let colored
+  let colored, count
   function collect(p) {
     // Match voxelGrid's Float32 input. The 18 m local window fits within
     // 1024 cells per axis, so low bits are unique even far from the origin.
     const x=Math.floor(Math.fround(p.x)/step), y=Math.floor(Math.fround(p.y)/step), z=Math.floor(Math.fround(p.z)/step)
     const key=((x&1023)<<20)|((y&1023)<<10)|(z&1023)
-    let k=grid.get(key)
-    if (k===undefined) {
-      k=grid.size
-      grid.set(key,k)
+    // Fibonacci hashing with linear probing. Zero denotes an empty slot.
+    let slot=Math.imul(key,0x9e3779b9) >>> (32-bits)
+    while (slots[slot] && keys[slots[slot]-1]!==key) slot=(slot+1)&(slots.length-1)
+    let k=slots[slot]-1
+    if (k<0) {
+      k=count++
+      keys[k]=key
+      slots[slot]=k+1
       xyz[3*k]=(x+.5)*step
       xyz[3*k+1]=(y+.5)*step
       xyz[3*k+2]=(z+.5)*step
@@ -166,13 +174,13 @@ export function nearCloud(T,map,xyz,cells,step) {
     weights[k]+=p.samples
   }
   return (visible,layer=cells)=>{
-    grid.clear()
-    colored=0
+    slots.fill(0)
+    count=colored=0
     map.forEachVisible(visible,collect)
-    const z=map.pose[2], end=3*grid.size
+    const z=map.pose[2], end=3*count
     layer.paint(xyz.subarray(0,end),step,0,colored?rgb.subarray(0,end):undefined,[z-.1,z+1.8])
     layer.cut(visible?z+1.1:Infinity)
-    return {n:grid.size,colored}
+    return {n:count,colored}
   }
 }
 

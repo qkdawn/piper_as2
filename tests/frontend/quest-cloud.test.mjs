@@ -151,6 +151,29 @@ function observed(rows,lag=0,frame=new Uint8ClampedArray(320*180*4)) {
   return decodeCloud(encodeCloud(bytes,pose,1,100,frame,lag),110)
 }
 
+test('at capacity, a scan can refresh the next oldest cell between evictions without losing RGB',()=>{
+  const map=localMap(), frame=new Uint8ClampedArray(320*180*4)
+  frame.set([12,89,240,255])
+  const row=i=>[1010+i%100*50,10+Math.floor(i/100)%100*50,10+Math.floor(i/10000)*50,i===1?0:-1]
+  let stamp=0
+  const put=rows=>map.put({...observed(rows,0,frame),stamp:++stamp,echo:stamp*200})
+  for (let i=0;i<map.capacity;i+=1500) {
+    put(Array.from({length:Math.min(map.capacity-i,1500)},(_,j)=>row(i+j)))
+  }
+  assert.equal(map.count,map.capacity)
+  put([row(map.capacity),[...row(1).slice(0,3),-1],row(map.capacity+1)])
+  assert.equal(map.count,map.capacity)
+  const first=[]
+  map.forEachVisible((x,y,z)=>x<1.2 && y<.05 && z<.05,p=>first.push([Math.round(p.x*1000),p.r,p.g,p.b]))
+  assert.deepEqual(first,[[1160,0,0,0],[1060,12,89,240]])
+  // A dense display index must resolve collisions without merging distinct cells.
+  const xyz=new Float32Array(map.capacity*3), reference=voxelGrid()
+  reference.accumulate(xyz.subarray(0,map.fill(xyz).n*3))
+  const paint=nearCloud(T,map,xyz,voxelLayer(new T.Scene()),cellSize)
+  assert.deepEqual(paint(null),{n:reference.length/3,colored:1})
+  assert.deepEqual(xyz.subarray(0,reference.length),reference.xyz)
+})
+
 test('near voxels keep the original grid and fuse only valid camera samples in linear light',()=>{
   const map=localMap(), scene=new T.Scene(), xyz=new Float32Array(map.capacity*3)
   const paint=nearCloud(T,map,xyz,voxelLayer(scene),cellSize)

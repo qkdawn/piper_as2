@@ -175,7 +175,9 @@ export function localMap() {
       path.push(pose)
       if (path.length>600) path.shift()
     }
-    const data=scan.data
+    // Map iterators skip deleted entries, including cells refreshed later
+    // in this scan. Avoid rescanning the deleted prefix for each eviction.
+    const data=scan.data, oldest=cells.keys()
     for(let o=HEADER;o<data.byteLength;o+=STRIDE) {
       const dx=data.getInt16(o,true)*.001, dy=data.getInt16(o+2,true)*.001, dz=data.getInt16(o+4,true)*.001
       if (dx*dx+dy*dy>144 || dz<-.65 || dz>2.1 || (Math.abs(dx)<.45 && Math.abs(dy)<.23 && dz<.9)) continue
@@ -193,7 +195,7 @@ export function localMap() {
         cell.b+=(data.getUint8(o+8)-cell.b)/cell.samples
       }
       cells.set(key,cell)
-      if (cells.size>capacity) cells.delete(cells.keys().next().value)
+      if (cells.size>capacity) cells.delete(oldest.next().value)
     }
     // LRU order also bounds the age of observations of moving objects.
     for (const [key,cell] of cells) {
