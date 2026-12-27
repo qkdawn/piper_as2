@@ -7,36 +7,33 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import argparse
 import asyncio
-from typing import Literal
-import anyio
-from pydantic import BaseModel, ConfigDict
-from mapping.capture.slam_events import receive_events
-from control.teleop.as2_shortcuts import KEYS
-from app.dashboard.as2_platform import SENSORS, SENSOR_FILES, recent_recordings
-from perception.state.as2_snapshots import body_snapshots
-from ipaddress import IPv4Address
 from contextlib import asynccontextmanager
-import httpx
-from fastapi import APIRouter, FastAPI, HTTPException, Request
-from fastapi.exceptions import RequestValidationError
-from runtime.config.runtime_config import DASHBOARD_PORT, SENSOR_PORT
-from runtime.workers.sensor_worker import SensorWorker
+from ipaddress import IPv4Address
 import os
 from urllib.parse import parse_qs
 
-from control.teleop.as2_control import MOVE_DEFAULTS, MOVE_LIMITS, POSE_PROFILES, Control
-from simulation.runtime.as2_demo import SimulatedSport, sample_cloud
-from simulation.runtime.manager import Simulation
-from perception.state import robot_state
-from communication.quest.pairing import Quest, pair
-from communication.http.local_http import CONNECTION_HEADERS, json_body, http_error, result, cloud
-from simulation.navigation.navigation import Console
-from app.dashboard.as2_page import (workspace, CAMERA_PAGE, PAGE_HEADERS, PAGE, POINTCLOUD_PAGE,
-                      POINTCLOUD_VIEWER, viewer)
+import anyio
+import httpx
+from fastapi import APIRouter, FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from starlette.responses import JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
-from starlette.websockets import WebSocket, WebSocketDisconnect
-from functools import partial
+
+from app.dashboard.as2_page import (CAMERA_PAGE, PAGE, PAGE_HEADERS, POINTCLOUD_PAGE,
+                                    POINTCLOUD_VIEWER, viewer, workspace)
+from app.dashboard.as2_platform import SENSORS, SENSOR_FILES, recent_recordings
+from communication.http.local_http import CONNECTION_HEADERS, cloud, http_error, result
+from communication.quest.pairing import Quest, pair
+from control.teleop.as2_control import MOVE_DEFAULTS, MOVE_LIMITS, POSE_PROFILES, Control
+from control.teleop.as2_shortcuts import KEYS
+from mapping.capture.slam_events import receive_events
+from perception.state import robot_state
+from perception.state.as2_snapshots import body_snapshots
+from runtime.config.runtime_config import DASHBOARD_PORT, SENSOR_PORT
+from runtime.workers.sensor_worker import SensorWorker
+from simulation.navigation.navigation import Console
+from simulation.runtime.as2_demo import SimulatedSport, sample_cloud
+from simulation.runtime.manager import Simulation
 
 
 def ui_config(request):
@@ -57,256 +54,6 @@ def live_observation(control):
 
 
 api = APIRouter()
-
-
-@api.get("/api/capture/livo")
-def rgb_archives():
-    from mapping.capture.rgb_stream import archives
-    return JSONResponse(archives(), headers={"Cache-Control": "no-store"})
-
-
-@api.get("/api/capture/livo/{key}")
-def rgb_index(key: str):
-    import re
-    import json
-    from mapping.capture.rgb_stream import metadata
-    from runtime.config.runtime_config import MAPS
-
-    try:
-        if re.fullmatch(r"pcd-[a-f0-9]{64}", key):
-            poses = MAPS / (key + ".poses.json")
-            if poses.is_symlink():
-                raise ValueError
-            doc = json.loads(poses.read_bytes())
-            if doc["pcd_sha256"] != key[4:]:
-                raise ValueError
-            key = doc["job"]
-        return JSONResponse(metadata(key), headers={"Cache-Control": "no-store"})
-    except (KeyError, ValueError, OSError):
-        raise HTTPException(404) from None
-
-
-@api.get("/api/capture/livo/{job}/{seq}")
-def rgb_frame(job: str, seq: int):
-    from mapping.capture.rgb_stream import read_frame, metadata
-
-    try:
-        info = metadata(job)
-        if seq > info["rgbReceived"]:
-            return Response(status_code=204, headers={"Cache-Control": "no-store"})
-        frame = read_frame(job, seq)
-    except (KeyError, ValueError, OSError):
-        raise HTTPException(409, "真彩帧不完整或校验失败") from None
-    return Response(frame, media_type="application/octet-stream", headers={"Cache-Control": "no-store"})
-
-
-@api.get("/api/capture/rgb/{name}")
-def rgb_replay(name: str):
-    """Local replay artifacts exported by simulation/fastlivo2/rgb.py."""
-    import re
-    from runtime.config.runtime_config import RESOURCE_HOME
-    from starlette.responses import FileResponse
-
-    if not re.fullmatch(r"[a-zA-Z0-9_-]+", name):
-        raise HTTPException(404)
-    path = RESOURCE_HOME / "indexes" / "fastlivo2" / (name + ".rgb")
-    if path.is_symlink() or not path.is_file():
-        raise HTTPException(404)
-    return FileResponse(path, media_type="application/octet-stream", headers={"Cache-Control": "no-store"})
-
-
-@api.get("/api/orthophoto/{version}")
-def orthophoto(version: str):
-    """Optional full-extent preview, keyed by the ROS grid fingerprint."""
-    import re
-    from runtime.config.runtime_config import RESOURCE_HOME
-    from starlette.responses import FileResponse
-
-    if not re.fullmatch("[a-f0-9]{64}", version):
-        raise HTTPException(404)
-    path = RESOURCE_HOME / "indexes" / "orthophotos" / (version + ".png")
-    if path.is_symlink() or not path.is_file():
-        return Response(status_code=204)
-    return FileResponse(path, media_type="image/png", headers={"Cache-Control": "no-store"})
-
-
-class LanAddress(BaseModel, extra="forbid"):
-    previous: str
-    address: str
-    source: str
-
-
-@api.post("/api/lan-address")
-async def lan_address(request: Request):
-    from runtime.config.as2_config import update_address
-    server = request.app.state.server
-    if server.session.conn or server.diagnostics.conn:
-        raise HTTPException(409, "请先断开当前设备")
-    try:
-        data = json_body(request, LanAddress)
-        update_address(data.previous, data.address, data.source)
-    except (ValueError, OSError):
-        raise HTTPException(400, "请核对局域网 IPv4、本机地址及本机配对配置") from None
-    server.default_ip, server.source = data.address, data.source
-    return {"ip": data.address}
-
-
-class SshSetup(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    action: Literal["status", "create", "change", "test", "pair", "wireless", "wired", "enroll", "accept",
-                    "review", "approve"]
-    code: str = ""
-    confirmation: str = ""
-    approval: str = ""
-    identity: str = ""
-    previous: str = ""
-    public: str = ""
-
-
-@api.post("/api/orin/ssh")
-async def orin_ssh(request: Request):
-    from runtime.config.orin_ssh import setup
-    from subprocess import SubprocessError
-    try:
-        data = json_body(request, SshSetup)
-    except ValueError:
-        raise HTTPException(400, "SSH 设置参数无效") from None
-    try:
-        if data.action == "wired":
-            from scripts.deployment.ssh import wired_address
-            address = await anyio.to_thread.run_sync(partial(wired_address, inspect=True))
-            if address in ("disconnected", "address", "ambiguous"):
-                return {"state": address}
-            return {"state": "ready", "address": str(IPv4Address(address))}
-        if data.action not in ("wireless", "review", "approve"):
-            return await anyio.to_thread.run_sync(partial(setup, **data.model_dump(exclude={"code", "confirmation"})))
-
-        from communication.webrtc.ssh_relay import resolve
-        from runtime.config.as2_target import current
-        server = request.app.state.server
-        peer = server.session.conn
-        target = await resolve(peer, server.server_port)
-        if server.session.conn is not peer:
-            raise ValueError("AS2 连接已切换，请重新检查")
-        if data.action == "review":
-            from runtime.config.ssh_approval import Approval
-            review = Approval(target, data.code)
-            peer.ssh_approval = review
-            return dict(target=target.ip or peer.serial_number, fingerprint=review.fingerprint,
-                        confirmation=review.token)
-        if data.action == "approve":
-            review = getattr(peer, "ssh_approval", None)
-            if not review or review.token != data.confirmation or review.target != target:
-                raise ValueError("申请或连接已变化，请重新核对")
-            peer.ssh_approval = None
-            # The command targets the reviewed device even if the UI switches while it runs.
-            return dict(approval=await anyio.to_thread.run_sync(review.grant))
-        result = await anyio.to_thread.run_sync(partial(setup, "wireless", target=target))
-        if server.session.conn is not peer or current(peer) != target:
-            raise ValueError("AS2 连接已切换，请重新检查")
-        return dict(result, target=target.ip or peer.serial_number)
-    except ValueError as exc:
-        raise HTTPException(400, str(exc)) from None
-    except (OSError, SubprocessError, RuntimeError):
-        raise HTTPException(400, "请检查 Windows OpenSSH、文件权限和连接状态") from None
-
-
-class OrinQuery(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    transport: str
-    view: str = "status"
-    module: str | None = None
-    task: str | None = None
-    offset: int = 0
-
-
-@api.post("/api/orin")
-def orin_status(request: Request):
-    from scripts.deployment.orin import query
-    try:
-        command = json_body(request, OrinQuery)
-        return query(**command.model_dump())
-    except ValueError:
-        raise HTTPException(400, "Invalid Orin query") from None
-
-
-@api.websocket("/api/capture/cloud")
-async def capture_cloud(ws: WebSocket):
-    from mapping.capture.live_cloud import cloud_stream
-    await cloud_stream(ws)
-
-
-@api.websocket("/api/vr/cloud")
-async def vr_cloud(ws: WebSocket):
-    # Loopback rejects WebSocket query strings. Use a fixed, same-origin route.
-    from mapping.capture.live_cloud import cloud_stream
-    await cloud_stream(ws, quest=True)
-
-
-@api.websocket("/api/ssh/stream")
-async def ssh_stream(ws: WebSocket):
-    from communication.webrtc.ssh_relay import handle
-    await handle(ws)
-
-
-@api.websocket("/api/orin")
-async def orin_stream(ws: WebSocket):
-    from runtime.config.as2_target import current
-    from communication.webrtc.ssh_relay import resolve
-    from scripts.deployment.orin import query
-    from app.dashboard.orin_session import OrinSession
-
-    await ws.accept()
-    session = None
-    owner = ws.app.state.server.session
-    try:
-        while True:
-            raw = await ws.receive_text()
-            if len(raw) > 256:
-                await ws.close(code=1009)
-                return
-            try:
-                if session is None:
-                    peer = owner.conn
-                    target = await resolve(peer, ws.app.state.server.server_port)
-                    if owner.conn is not peer:
-                        raise ValueError("AS2 连接已切换，请重新查询")
-                    reader = getattr(owner, "orin_reader", None)
-                    if reader and reader[0] is peer and reader[1].target == target:
-                        session = reader[1]
-                    else:
-                        session = OrinSession(target)
-                        owner.orin_reader = (peer, session)
-                    session.users += 1
-                elif owner.conn is not peer or current(peer) != session.target:
-                    raise ValueError("AS2 连接已切换，请重新查询")
-            except ValueError as exc:
-                await ws.send_json({"error": str(exc)})
-                await ws.close()
-                return
-            try:
-                command = OrinQuery.model_validate_json(raw, strict=True)
-                read = partial(query, session=session, **command.model_dump())
-                result = await anyio.to_thread.run_sync(read)
-            except ValueError:
-                await ws.close(code=1008)
-                return
-            if owner.conn is not peer or (peer and not peer.is_connected):
-                await ws.close(code=1000)
-                return
-            result["target"] = session.target.ip or peer.serial_number
-            result["profile"] = session.target.name
-            await ws.send_json(result)
-    except WebSocketDisconnect:
-        pass
-    finally:
-        if session:
-            session.users -= 1
-            if not session.users:
-                if getattr(owner, "orin_reader", None) == (peer, session):
-                    owner.orin_reader = None
-                with anyio.CancelScope(shield=True):
-                    await anyio.to_thread.run_sync(session.close)
 
 
 @api.get("/health/live")
@@ -349,9 +96,12 @@ async def invalid_request(request, exc):
 
 class Dashboard(Console):
     def create_app(self, **options):
-        from control.teleop.control_api import router
         from app.dashboard.sensor_api import router as sensor_router
+        from communication.device.device_api import router as device_router
+        from communication.orin.orin_api import router as orin_router
+        from control.teleop.control_api import router as control_router
         from data.library.storage_api import router as storage_router
+        from mapping.capture.capture_api import router as capture_router
         from perception.camera.face_api import router as face_router
 
         app = FastAPI(**options, docs_url=None, redoc_url=None, openapi_url=None)
@@ -360,8 +110,11 @@ class Dashboard(Console):
         app.include_router(sensor_router)
         app.include_router(storage_router)
         app.include_router(face_router)
+        app.include_router(capture_router)
+        app.include_router(device_router)
+        app.include_router(orin_router)
         app.include_router(api)
-        app.include_router(router)
+        app.include_router(control_router)
         return app
 
     @asynccontextmanager

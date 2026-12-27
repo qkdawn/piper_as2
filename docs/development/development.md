@@ -26,6 +26,17 @@
 | ⑤ 录包、回放与资源 | [数据页](../../frontend/data/library/Data.vue) · [传感器服务入口](../../scripts/launch/as2-sensors.py) · [录包](../../workstation/data/capture/record.py) · [回放](../../workstation/data/replay/replay.py) | [机载回传](../../workstation/mapping/capture/as2_slam.py) · [资源目录](../../workstation/data/library/assets.py) · [存储位置](../../workstation/data/library/resource_store.py) |
 | ⑥ 机器狗仿真 | [导航页](../../frontend/simulation/session/Navigation.vue) → [仿真接口](../../workstation/simulation/navigation/navigation.py) → [会话与进程](../../workstation/simulation/navigation/mission.py) | [ROS 任务执行](../../simulation/src/as2_localization/as2_localization/mission.py) · [四足步态](../../workstation/simulation/runtime/locomotion.py) · [AS2 物理模型](../../workstation/simulation/scenes/assets.py) |
 
+### 工作台入口与接口
+
+[工作台入口](../../workstation/app/dashboard/dashboard.py)负责组装路由、启动服务和管理会话。页面样式随功能放置，[样式加载器](../../frontend/app/workspaceStyles.js)统一控制生效顺序和主题切换。
+
+| 任务 | 前端 | 工作站端 |
+| --- | --- | --- |
+| 设备连接与 SSH 配对 | [连接表单](../../frontend/communication/device/) | [地址、配对和 SSH 通道](../../workstation/communication/device/device_api.py) |
+| Orin 运维 | [服务与发布状态](../../frontend/communication/orin/) | [状态接口](../../workstation/communication/orin/orin_api.py) · [与存储共用的会话](../../workstation/communication/orin/session.py) |
+| Quest 遥操作 | [电脑端](../../frontend/control/quest/desktop/) · [头显端](../../frontend/control/quest/headset/) · [共用点云格式](../../frontend/control/quest/cloud.js) | [本机配对](../../workstation/communication/quest/pairing.py) · [无线安装与配对](../../workstation/communication/quest/wireless.py) · [页面资源清单](../../workstation/communication/quest/assets.py) |
+| 采集与建图预览 | [采集工作区](../../frontend/data/capture/) | [真彩帧、正射图和点云接口](../../workstation/mapping/capture/capture_api.py) · [头显点云投影](../../workstation/mapping/capture/quest_cloud.py) |
+
 ### 公共通信与部署
 
 - **设备连接与 WebRTC**　[设备状态](../../frontend/communication/device/device.js)负责连接表单，[浏览器会话](../../frontend/communication/webrtc/rtc.js)持有 PeerConnection。[信令](../../workstation/communication/webrtc/browser_rtc.py)和 [DataChannel 消息适配](../../workstation/communication/webrtc/browser_driver.py)在电脑端，运动授权仍在 `control`。

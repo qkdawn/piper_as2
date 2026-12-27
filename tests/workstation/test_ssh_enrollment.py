@@ -63,7 +63,7 @@ class EnrollmentTests(unittest.TestCase):
         from types import SimpleNamespace
 
         with webrtc_imports():
-            from app.dashboard.dashboard import orin_ssh
+            from communication.device.device_api import orin_ssh
             from fastapi import HTTPException
             from runtime.config.as2_target import Target
             from runtime.config.ssh_enrollment import Enrollment, fingerprint
