@@ -48,6 +48,8 @@ ExecStart=/bin/bash /home/unitree/as2_platform/lyrical-rtab/run.sh
 
 AS2 试用版以 avia.yaml 为底，仅从同版本 HILTI22.yaml 引用 `imu.gyr_cov`、`vio.img_point_cov`、`vio.outlier_threshold`、`lio.min_eigen_value`、`lio.voxel_size` 和 `lio.max_points_num`。保留 JT128 采样与本机标定，关闭会跳过相机帧的 HILTI 数据集模式。雷达体素参数只用于内部位姿估计。每次采集的 as2.yaml 记录实际生效的配置，可与上一发布版对照。
 
+原生程序使用 Boost.Asio 线程池分开执行输入预读和真彩写盘。融合线程按传感器原序消费，写盘线程依次提交每帧的 rosbag2 消息和 LZ4 副本，结束时等待末帧完成。队列满时等待，未处理的输入仍保留在录包中。雷达匹配时每个并行迭代独占一个标记字节及对应结果，循环结束后按输入索引收集匹配项。
+
 在安装 runtime 之前，补齐以下内容。
 
 1. 使用 [Stars-Js/FAST-LIVO2-Lyrical 的 ac791c2 版本](https://github.com/Stars-Js/FAST-LIVO2-Lyrical/tree/ac791c26017921c24925c567696b49e717a3d3c7)。在 Linux 仓库根目录运行 `bash onboard/experiments/lyrical_rtab/fastlivo2/prepare.sh <新目录>/livo`。上传后，在 Orin 的 `mapping/releases/<版本>/livo` 运行 `bash build.sh`。脚本使用机载独立 Lyrical 前缀、系统 PCL 1.10、OpenCV 4、Eigen、SQLite、LZ4 和 zlib 开发库。在此机上无需安装系统级 Lyrical。JT128、IMU 和相机由现有录制进程通过管道输入，数据按曝光时间对齐。AS2 适配用原生 ROS 2 消息和 vikit 针孔模型，省去 Livox 驱动和图像传输插件。域 195 仅使用回环网络。系统 Python 需能导入 OpenCV、NumPy、GStreamer 和 GI。

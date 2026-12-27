@@ -354,3 +354,30 @@
 @@ -183 +179 @@
 -  image_transport::Publisher pubImage;
 +  rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr pubImage;
+--- a/src/voxel_map.cpp
++++ b/src/voxel_map.cpp
+@@ -664 +663,0 @@
+-  std::mutex mylock;
+@@ -667,7 +666,2 @@
+-  std::vector<bool> useful_ptpl(pv_list.size());
+-  std::vector<size_t> index(pv_list.size());
+-  for (size_t i = 0; i < index.size(); ++i)
+-  {
+-    index[i] = i;
+-    useful_ptpl[i] = false;
+-  }
++  // Each loop iteration owns one byte and one result, compacted in input order.
++  std::vector<unsigned char> useful_ptpl(pv_list.size(),0);
+@@ -678 +672 @@
+-  for (int i = 0; i < index.size(); i++)
++  for (int i = 0; i < pv_list.size(); i++)
+@@ -710 +703,0 @@
+-        mylock.lock();
+@@ -713,7 +705,0 @@
+-        mylock.unlock();
+-      }
+-      else
+-      {
+-        mylock.lock();
+-        useful_ptpl[i] = false;
+-        mylock.unlock();
