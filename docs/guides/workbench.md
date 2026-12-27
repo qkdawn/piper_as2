@@ -124,7 +124,10 @@ Windows 上运行 `python scripts/deployment/orin_sudo.py` 可设置或更新 Or
 
 ## 在新电脑配置机载 SSH
 
-无线 SSH 的工作台和 Orin 需要配套更新。两端需要 GCC，工作台还需 Git。已有环境可用 `python scripts/setup/setup_kcp.py` 构建工作台库，新装 WebRTC 环境时会自动构建。在获准部署的窗口通过已核验的有线直连执行 `python scripts/deployment/deploy-as2.py install-ssh`，安装器会把同一版 KCP 源码交给 Orin 编译。旧版逐块服务不支持新代理，升级前仍可使用有线 SSH。
+无线 SSH 的工作台和 Orin 需要配套更新。旧版逐块服务不支持新代理，升级前仍可使用有线 SSH。
+
+1. 工作台按 [Windows 安装说明](../../README.md#windows-安装)准备 Git 和编译器，运行 `python scripts/setup/setup_as2.py webrtc` 更新 Python 依赖并编译 KCP。仅重建动态库时可运行 `python scripts/setup/setup_kcp.py`。
+2. Orin 需要 GCC。在获准部署的窗口通过已核验的有线直连执行 `.\.venvs\webrtc\Scripts\python.exe scripts/deployment/deploy-as2.py install-ssh`，安装器会把同一版 KCP 源码交给 Orin 编译。
 
 无线真彩复用网页的配对连接。SSH 流由 KCP 处理排序、重传、接收窗口和拥塞控制。本机 WebSocket 传二进制，经过主控的 `/uslam/client_command` 与 `/uslam/server_log` 时才使用 String 所需的加密和 Base64 封装。遥控与停止优先出队，共享的 WebRTC 通道仍可能拥塞。请根据实际积压和延迟判断能否跟上。原厂的两条 PointCloud2 话题尚未验证能逐字节保留原生真彩。
 

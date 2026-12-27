@@ -16,17 +16,20 @@ AS2 × PiPER 工作台面向 AS2 四足机器人的遥操作、环境感知、�
 
 ## Windows 安装
 
-安装前需准备 Git、Python、[uv](https://docs.astral.sh/uv/) 和 Node.js 24。首次安装需要联网。除非另有说明，本文命令均在 Windows 工作站的仓库根目录下使用 PowerShell 执行。
+完整安装需要 Python、[uv](https://docs.astral.sh/uv/)、Git、Node.js 24（含 npm）和 MinGW-w64 GCC。首次安装需要联网。除非另有说明，本文命令均在 Windows 工作站的仓库根目录下使用 PowerShell 执行。
+
+安装 WebRTC 主站时会编译无线 SSH 使用的 KCP 动态库。请将与主站 Python 架构一致的 `gcc.exe` 加入 PATH，或用 `$env:CC` 指定兼容 GCC 的 C 编译器路径。单独安装前端、DDS 或仿真组件无需 GCC。
 
 ```powershell
+python scripts/setup/setup_as2.py --check
 python scripts/setup/setup_as2.py
 ```
 
-默认安装 WebRTC 主站、Vue 前端和 DDS 数据服务。主站与 DDS 数据服务依赖不同版本的 Python 和 NumPy，安装脚本为二者分别配置虚拟环境。
+`--check` 只检查所选组件需要的命令是否可用，不下载或安装依赖。下表的各条命令也可以追加这个选项。默认安装 WebRTC 主站、Vue 前端和 DDS 数据服务。主站与 DDS 数据服务依赖不同版本的 Python 和 NumPy，安装脚本为二者分别配置虚拟环境。
 
 | 组件 | 独立安装或更新命令 | 运行环境 |
 |---|---|---|
-| 主站、WebRTC 与部署工具 | `python scripts/setup/setup_as2.py webrtc` | Python 3.12 · `.venvs/webrtc` |
+| 主站、WebRTC 与部署工具 | `python scripts/setup/setup_as2.py webrtc` | Python 3.12 · `.venvs/webrtc` · [KCP](scripts/setup/setup_kcp.py) |
 | DDS 数据服务与录包回放 | `python scripts/setup/setup_as2.py dds` | Python 3.10 · `.venvs/dds310` |
 | 前端与浏览器测试工具 | `python scripts/setup/setup_as2.py ui` | Node.js 24 · [依赖锁定文件](dependencies/node/package-lock.json) |
 
