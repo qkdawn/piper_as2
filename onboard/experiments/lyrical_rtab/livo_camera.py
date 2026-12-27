@@ -21,7 +21,10 @@ def validate(doc):
 
 
 def profile():
-    path = Path("config/fastlivo2-camera.json")
+    # Keep an explicitly provisioned trial calibration scoped to this release.
+    path = Path(__file__).with_name("trial-camera.json")
+    if not path.is_file():
+        path = Path("config/fastlivo2-camera.json")
     if not path.is_file():
         raise ValueError("缺少 config/fastlivo2-camera.json，请从本机核验过的标定导出")
     return validate(json.loads(path.read_bytes()))

@@ -1,4 +1,4 @@
-"""Feed the Noetic FAST-LIVO2 adapter from the committed AS2MAP recording."""
+"""Feed the Lyrical FAST-LIVO2 adapter from the committed AS2MAP recording."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager, suppress
 import json
@@ -13,6 +13,7 @@ from types import SimpleNamespace
 import uuid
 
 import numpy as np
+import yaml
 
 from livo_config import parameters
 from nav_sensors import rigid
@@ -86,19 +87,53 @@ def camera_batch(path, after, through):
         return None, []
 
 
+def settings(root, camera):
+    config = yaml.safe_load((root/"config/avia.yaml").read_text())["/**"]["ros__parameters"]
+    overrides = parameters(SimpleNamespace(mount=rigid(camera["body_from_optical"]), doc=camera))
+    # The live driver creates vikit's rectified pinhole from the same K as OpenCV.
+    del overrides["laserMapping"]
+    for section, values in overrides.items():
+        config[section].update(values)
+    config["common"].update(lid_topic="/as2_nav/lidar_points", imu_topic="/as2_nav/lidar_imu",
+                            img_topic="/front/image")
+    config["as2"] = dict(model=camera["model"], intrinsics=list(map(float, camera["intrinsics"])),
+                         distortion=list(map(float, camera["distortion"])))
+    return yaml.safe_dump({"/**": {"ros__parameters": config}}, default_flow_style=None)
+
+
 def start(folder, output, camera):
+    if os.environ.get("ROS_DOMAIN_ID") != "195":
+        raise RuntimeError("FAST-LIVO2 requires the isolated mapping domain")
     root = Path(os.environ["AS2_LIVO_ROOT"])
     source = dict(recording=folder.name, calibration=camera, offset_ns=camera["offset_ns"], clock=None)
     (output/"source.json").write_text(json.dumps(source, allow_nan=False))
-    config = parameters(SimpleNamespace(mount=rigid(camera["body_from_optical"]), doc=camera))
-    config["as2"] = dict(model=camera["model"], intrinsics=list(map(float, camera["intrinsics"])),
-                         distortion=list(map(float, camera["distortion"])))
-    (output/"as2.yaml").write_text(json.dumps(config, allow_nan=False))
+    params = output/"as2.yaml"
+    params.write_text(settings(root, camera))
     spool = Path("maps", folder.name+".rgb").resolve()
     spool.mkdir()
-    env = dict(environment(), AS2_RGB_DIR=str(spool), PATH="/usr/local/bin:/usr/bin:/bin")
-    return subprocess.Popen(["/bin/bash", "run.sh", output.resolve(), "--pipe", "--rgb"],
-                            cwd=root, env=env, stdin=subprocess.PIPE)
+    result = output/"result"
+    (result/"rgb").mkdir(parents=True)
+    (result/"Log").mkdir()
+    return subprocess.Popen([root/"fastlivo_mapping", "--ros-args", "--params-file", params.resolve()],
+                            cwd=result, env=dict(os.environ, AS2_RGB_DIR=str(spool)), stdin=subprocess.PIPE)
+
+
+def finish_archive(folder, output):
+    from record import metadata
+
+    result = output/"result"
+    database = result/"rgb/rgb_0.db3"
+    spool = Path("maps", folder.name+".rgb")
+    frames, stamp, _ = map(int, (spool/"head").read_text().split())
+    with closing(sqlite3.connect(database.resolve().as_uri()+"?mode=ro", uri=True)) as db:
+        first, last, count = db.execute("SELECT min(timestamp),max(timestamp),count(*) FROM messages").fetchone()
+    if count != frames or last != stamp:
+        raise ValueError("真彩录包和传输存档不一致")
+    topic = dict(name="/cloud_registered", type="sensor_msgs/msg/PointCloud2",
+                 serialization_format="cdr", offered_qos_profiles="")
+    metadata(database, first, last, count, [dict(topic_metadata=topic, message_count=count)])
+    (result/"complete").touch()
+    (spool/"complete").hardlink_to(spool/"head")
 
 
 def feed(folder, output, camera, process):
@@ -158,8 +193,9 @@ def feed(folder, output, camera, process):
     lio_session.covered(streams)
     pipe.write(b"E")
     pipe.close()
-    if process.wait() or not (output/"result/complete").is_file():
+    if process.wait():
         raise RuntimeError("FAST-LIVO2 没有完成真彩建图")
+    finish_archive(folder, output)
     return counts[profile_as2.TOPICS[0]]
 
 

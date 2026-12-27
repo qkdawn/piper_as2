@@ -3,14 +3,21 @@
 // Private little-endian stdin from the AS2 recorder. No ROS 1/ROS 2 graph bridge.
 // C = N packed JT128 returns, I = acceleration and angular rate, J = JPEG.
 // Every event includes a nanosecond timestamp on the recorder's clock.
-#include <boost/make_shared.hpp>
-#include <cv_bridge/cv_bridge.h>
 #include <opencv2/calib3d.hpp>
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
+#ifdef AS2_LYRICAL
+#include <rclcpp/rclcpp.hpp>
+#include <sensor_msgs/msg/point_cloud2.hpp>
+#include <sensor_msgs/msg/imu.hpp>
+#include <sensor_msgs/msg/image.hpp>
+#else
+#include <boost/make_shared.hpp>
+#include <cv_bridge/cv_bridge.h>
 #include <ros/ros.h>
 #include <sensor_msgs/Imu.h>
 #include <sensor_msgs/PointCloud2.h>
+#endif
 #include <lz4.h>
 #include <zlib.h>
 #include <Eigen/Core>
@@ -20,6 +27,17 @@
 #include <iostream>
 
 namespace as2 {
+#ifdef AS2_LYRICAL
+namespace sensor = sensor_msgs::msg;
+using Node = rclcpp::Node;
+inline auto timestamp(uint64_t ns) { return rclcpp::Time(static_cast<int64_t>(ns)); }
+using std::make_shared;
+#else
+namespace sensor = sensor_msgs;
+using Node = ros::NodeHandle;
+inline ros::Time timestamp(uint64_t ns) { ros::Time value; value.fromNSec(ns); return value; }
+using boost::make_shared;
+#endif
 inline void read(void *data, size_t bytes) {
   if (!std::cin.read(static_cast<char *>(data), bytes))
     throw std::runtime_error("Interrupted AS2 sensor stream");
@@ -31,14 +49,14 @@ template<class T> T take() {
   return value;
 }
 
-inline sensor_msgs::PointCloud2Ptr scan(uint64_t ns) {
-  auto msg = boost::make_shared<sensor_msgs::PointCloud2>();
-  msg->header.stamp.fromNSec(ns);
+inline auto scan(uint64_t ns) {
+  auto msg = make_shared<sensor::PointCloud2>();
+  msg->header.stamp = timestamp(ns);
   msg->header.frame_id = "utlidar_lidar";
   msg->height = 1;
   msg->width = take<uint32_t>();
   if (!msg->width || msg->width > 1000000) throw std::runtime_error("Bad JT128 count");
-  using Field = sensor_msgs::PointField;
+  using Field = sensor::PointField;
   auto field = [&](const char *name, uint8_t type, uint32_t offset) {
     Field f;
     f.name = name; f.count = 1; f.offset = offset; f.datatype = type;
@@ -58,9 +76,9 @@ inline sensor_msgs::PointCloud2Ptr scan(uint64_t ns) {
   return msg;
 }
 
-inline sensor_msgs::ImuPtr imu(uint64_t ns) {
-  auto msg = boost::make_shared<sensor_msgs::Imu>();
-  msg->header.stamp.fromNSec(ns);
+inline auto imu(uint64_t ns) {
+  auto msg = make_shared<sensor::Imu>();
+  msg->header.stamp = timestamp(ns);
   msg->header.frame_id = "utlidar_lidar";
   msg->orientation_covariance[0] = -1.;
   for (auto *v : {&msg->linear_acceleration, &msg->angular_velocity}) {
@@ -72,12 +90,18 @@ inline sensor_msgs::ImuPtr imu(uint64_t ns) {
 class Camera {
   cv::Mat u, v;
 public:
-  explicit Camera(ros::NodeHandle &nh) {
+  explicit Camera(Node &nh) {
     std::vector<double> k, d;
     std::string model;
+#ifdef AS2_LYRICAL
+    k = nh.get_parameter("as2.intrinsics").as_double_array();
+    d = nh.declare_parameter<std::vector<double>>("as2.distortion", std::vector<double>{});
+    model = nh.declare_parameter<std::string>("as2.model", "");
+#else
     if (!nh.getParam("as2/intrinsics", k) || k.size() != 4 ||
         !nh.getParam("as2/distortion", d) || !nh.getParam("as2/model", model))
       throw std::runtime_error("Missing camera calibration");
+#endif
     const cv::Mat K = (cv::Mat_<double>(3,3) << k[0],0,k[2],0,k[1],k[3],0,0,1);
     const auto eye = cv::Mat::eye(3,3,CV_64F);
     if (model == "fisheye")
@@ -87,28 +111,42 @@ public:
     else throw std::runtime_error("Unsupported camera model");
   }
 
-  sensor_msgs::ImagePtr image(uint64_t ns) const {
+  auto image(uint64_t ns) const {
     const auto length = take<uint32_t>();
     if (!length || length > 16 * 1024 * 1024) throw std::runtime_error("Bad JPEG length");
     std::vector<uint8_t> jpeg(length);
     read(jpeg.data(), length);
     const auto frame = cv::imdecode(jpeg, cv::IMREAD_COLOR);
     if (frame.size() != u.size()) throw std::runtime_error("AS2 image size changed");
+#ifdef AS2_LYRICAL
+    auto msg = make_shared<sensor::Image>();
+    msg->header.stamp = timestamp(ns);
+    msg->header.frame_id = "front_optical";
+    msg->encoding = "bgr8";
+    msg->width = frame.cols;
+    msg->height = frame.rows;
+    msg->step = msg->width * 3;
+    msg->data.resize(msg->step * msg->height);
+    cv::Mat rectified(frame.rows, frame.cols, CV_8UC3, msg->data.data());
+    cv::remap(frame, rectified, u, v, cv::INTER_LINEAR);
+    return msg;
+#else
     cv_bridge::CvImage rectified;
     rectified.header.stamp.fromNSec(ns);
     rectified.header.frame_id = "front_optical";
     rectified.encoding = "bgr8";
     cv::remap(frame, rectified.image, u, v, cv::INTER_LINEAR);
     return rectified.toImageMsg();
+#endif
   }
 };
 
 // Little-endian RGB1 header <4sIQI3fII>, then one independent LZ4 block.
 // Gather the original bytes, never round-trip coordinates through floating point.
-inline void publish_frame(const sensor_msgs::PointCloud2 &cloud, uint64_t stamp,
+inline void publish_frame(const sensor::PointCloud2 &cloud, uint64_t stamp,
                           const Eigen::Vector3d &position, const std::filesystem::path &dir,
                           uint32_t sequence, uint64_t total) {
-  using Field = sensor_msgs::PointField;
+  using Field = sensor::PointField;
   auto offset = [&](const char *name) {
     for (const auto &f : cloud.fields)
       if (f.name == name && f.datatype == Field::FLOAT32 && f.count == 1 &&

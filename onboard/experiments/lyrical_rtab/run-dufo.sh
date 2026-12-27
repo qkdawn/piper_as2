@@ -9,11 +9,14 @@ export PYTHONNOUSERSITE=1
 export ROS_LOG_DIR="$AS2_HOME/logs"
 export AS2_STATIC_PYTHON="$release/runtime/bin/python" AS2_STATIC_SCRIPT="$release/static_cloud.py"
 export AS2_RTAB_WORKER="$release/worker"
-export AS2_LIVO_ROOT="$release/fastlivo2"
+export AS2_LIVO_ROOT="$release/livo"
 ulimit -c 0
 if [[ ${1:-} == --check ]]; then
-    test -x "$AS2_LIVO_ROOT/devel/lib/fast_livo/fastlivo_mapping"
-    test -r "$AS2_LIVO_ROOT/run.sh"
+    test -x "$AS2_LIVO_ROOT/fastlivo_mapping"
+    test -r "$AS2_LIVO_ROOT/config/avia.yaml"
+    if ldd -r "$AS2_LIVO_ROOT/fastlivo_mapping" 2>&1 | grep -E 'not found|undefined symbol|/opt/ros/(foxy|noetic)/'; then
+        exit 1
+    fi
     env -u LD_LIBRARY_PATH -u PYTHONPATH -u CONDA_PREFIX LD_PRELOAD=libgomp.so.1 \
         /usr/bin/python3 -B "$release/livo_camera.py" --check
     test -r navigation-current/nav_jt128.py

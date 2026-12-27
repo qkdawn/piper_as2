@@ -40,7 +40,7 @@ ExecStart=/bin/bash /home/unitree/as2_platform/lyrical-rtab/run.sh
 
 在仓库根目录执行 `python onboard/experiments/lyrical_rtab/prepare_dufo.py <新目录>`。在 Linux 上用 GCC 13、ARM64 静态运行库及 liblzf、LZ4 头文件运行 `bash onboard/experiments/lyrical_rtab/build-dufo.sh <DUFOMap源码目录> <新目录>`。脚本核对 [DUFOMap 源码版本](https://github.com/Kin-Zhang/dufomap/tree/11325364c886e68d5e63de5c6ebfe40eec26e74d)。保留上游许可证。用 shared/memory_worker.cpp 针对设备已有的 RTAB-Map 0.23.14 构建 worker，沿用同机的 libpreview.so。
 
-生成并核对包含脚本、依赖清单和原生程序的 SHA256SUMS。将新目录上传至 releases 下，按 requirements-arm64.txt 将对应的 aarch64 wheel 放入 wheels。以 unitree 身份执行 `bash releases/<版本>/install-runtime.sh`。安装器离线核验依赖摘要，创建该版本专属的 runtime 并运行启动检查。不要在 current 中就地安装或修改系统 Python。
+在原生程序构建完成后生成并核对包含脚本、依赖清单、原生程序、livo/SOURCES 和 livo/config/avia.yaml 的 SHA256SUMS。将新目录上传至 releases 下，按 requirements-arm64.txt 将对应的 aarch64 wheel 放入 wheels。以 unitree 身份执行 `bash releases/<版本>/install-runtime.sh`。安装器离线核验依赖摘要，创建该版本专属的 runtime 并运行启动检查。不要在 current 中就地安装或修改系统 Python。
 
 ### FAST-LIVO2 实时真彩
 
@@ -48,11 +48,12 @@ ExecStart=/bin/bash /home/unitree/as2_platform/lyrical-rtab/run.sh
 
 在安装 runtime 之前，补齐以下内容。
 
-1. 从仓库根目录运行 `bash simulation/fastlivo2/prepare.sh <新目录>/fastlivo2`，按[构建说明](../../../docs/sensors/fastlio-build.md)准备 Noetic、liblz4-dev 和 zlib1g-dev。在 Orin 最终的 `mapping/releases/<版本>/fastlivo2` 目录内运行 `JOBS=2 bash build.sh`，避免 catkin 记录临时路径。Noetic 使用独立的回环 master 和标准输入，不订阅 Lyrical 传感器。系统 Python 需能导入 OpenCV、NumPy、GStreamer 和 GI。
+1. 使用 [Stars-Js/FAST-LIVO2-Lyrical 的 ac791c2 版本](https://github.com/Stars-Js/FAST-LIVO2-Lyrical/tree/ac791c26017921c24925c567696b49e717a3d3c7)。在 Linux 仓库根目录运行 `bash onboard/experiments/lyrical_rtab/fastlivo2/prepare.sh <新目录>/livo`。上传后，在 Orin 的 `mapping/releases/<版本>/livo` 运行 `bash build.sh`。脚本使用机载独立 Lyrical 前缀、系统 PCL 1.10、OpenCV 4、Eigen、SQLite、LZ4 和 zlib 开发库。在此机上无需安装系统级 Lyrical。JT128、IMU 和相机由现有录制进程通过管道输入，数据按曝光时间对齐。AS2 适配用原生 ROS 2 消息和 vikit 针孔模型，省去 Livox 驱动和图像传输插件。域 195 仅使用回环网络。系统 Python 需能导入 OpenCV、NumPy、GStreamer 和 GI。
 2. 使用同一台机器、同一相机安装和视频链路上已核验的标定。在包含已准备脚本的版本目录运行 `/usr/bin/python3 -B livo_camera.py --export <转换目录>/source.json <新文件>`，核对后将新文件作为 `~/as2_platform/config/fastlivo2-camera.json`。导出只新建文件。使用 `convert.py` 写到最外层的 `offset_ns`，曝光时间取相机 PTS 加该偏移，单位为纳秒。内层初值和仓库的估计内参不能直接用于实时着色。改变相机安装、解码路径或时钟关系后应重新核验。此文件和已测的 `config/navigation-frames.json` 分别描述相机到机体、机体到机座的变换。
+   如经明确授权使用试用参数，只将注明几何估计和时钟来源的 `trial-camera.json` 放在该发布目录并纳入 SHA256SUMS。它在该版本内优先于正式配置。试用结果可能出现重影与位姿偏差，不作为已标定的导航输入。
 3. 更新工作台的 webrtc 依赖及前端。真彩按原生帧通过 OpenSSH 回传，两种连接均校验已配对主机公钥并使用个人登录身份。有线模式直连 Orin，必要时可在项目 `.env` 用 `AS2_ORIN_STREAM_IP` 指定有线地址。无线模式通过当前浏览器已配对的 AS2 WebRTC 会话和机载 SSH 转接服务传输，无需 Orin 单独接入 Wi-Fi。更换连接方式后，在工作台重新连接同一台 AS2 并打开采集页，工作台会从上一个完整帧继续。无线转接与遥控共享链路，实际吞吐不足时帧会积压，机载仍按序存档。
 
-雷达和 IMU 原包、相机 SQLite 存于 `recordings/`。机载 `maps/<任务>-<版本>/result/rgb.bag` 保留原生消息，`maps/<任务>.rgb/` 保存每一非空帧的无损传输副本。独立读进程只发送完整文件，网络背压不进入建图和遥控回调。工作台在 `AS2_RESOURCE_HOME/fastlivo2/<任务>/` 按顺序校验并存档，可在「本机真彩地图」重新打开。导航 PCD、RTAB-Map 数据库及栅格单独存放。`poses.json` 中的 `nativeRgb.poses` 和 `poses` 按同一曝光时间对应前端原始位姿与优化位姿。闭环修正和静态清理只用于导航结果。
+雷达和 IMU 原包、相机 SQLite 存于 `recordings/`。机载 `maps/<任务>-<版本>/result/rgb/` 以 rosbag2 SQLite 格式保留非空原生消息，记录时间为曝光时间，消息头保留原值，`maps/<任务>.rgb/` 保存每一非空帧的无损传输副本。独立读进程只发送完整文件，网络背压不进入建图和遥控回调。工作台在 `AS2_RESOURCE_HOME/fastlivo2/<任务>/` 按顺序校验并存档，可在「本机真彩地图」重新打开。导航 PCD、RTAB-Map 数据库及栅格单独存放。`poses.json` 中的 `nativeRgb.poses` 和 `poses` 按同一曝光时间对应前端原始位姿与优化位姿。闭环修正和静态清理只用于导航结果。
 
 ### 切换与回退
 
