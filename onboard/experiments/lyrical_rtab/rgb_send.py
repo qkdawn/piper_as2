@@ -1,4 +1,4 @@
-"""Read immutable native frames from a requested sequence over direct OpenSSH."""
+"""Read immutable native frames from a requested sequence over OpenSSH."""
 import json
 import os
 from pathlib import Path

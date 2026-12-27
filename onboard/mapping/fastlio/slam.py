@@ -2,6 +2,7 @@
 import base64
 import fcntl
 import hashlib
+from io import BytesIO
 import json
 import os
 from collections import Counter
@@ -24,7 +25,9 @@ import visual_survey
 
 MAPS = Path('maps')
 LATEST = MAPS / 'as2-latest.json'
-BLOCK = 6144
+# Same fragment size as storage_wire on the shared uSLAM topics. A transfer
+# can span any number of request windows. Existing archives keep their block.
+BLOCK = 8192
 WINDOW = 6
 LIMIT = 120
 LIVO = bool(os.environ.get('AS2_LIVO_ROOT'))
@@ -243,11 +246,9 @@ class Adapter:
             raise ValueError('invalid task marker')
         self.nonce = secrets.token_hex(8)
         self.latest = json.loads(LATEST.read_text()) if LATEST.exists() else None
-        self.block = None
         self.snapshots = {}
         self.preview_stamp = None
-        self.sending = None
-        self.end = 0
+        self.reading = None
         self.last = None
         if LIVO:
             from nav_calibration import load
@@ -280,8 +281,8 @@ class Adapter:
             state['rgbMapping'] = True
             state['level'] = self.level
             state['manualStop'] = True
-            # The workbench still verifies the paired Orin host key. Never
-            # route binary data through the AS2 motion/control bridge.
+            # Wired transfers use these addresses. Wireless transfers use
+            # the paired browser-session SSH relay and ignore the host list.
             if force:
                 with suppress(OSError):
                     self.addresses = list(stream_hosts())
@@ -316,7 +317,7 @@ class Adapter:
                 state['preview'] = dict(size=len(data), block=BLOCK, **meta)
         else:
             self.snapshots.clear()
-            self.sending = None
+            self.reading = None
         if state.get('job') and state['phase'] in ('recorded', 'ready', 'failed'):
             folder = Path('recordings') / state['job']
             with suppress(OSError):
@@ -346,7 +347,8 @@ class Adapter:
             if duration > LIMIT:
                 return
             self.nonce = secrets.token_hex(8)
-            self.block = None
+            self.reading = None
+            self.snapshots.clear()
             self.job = 'record-' + secrets.token_hex(6)
             save(self.marker, dict(job=self.job))
             with open('logs/' + self.job + '.out', 'xb') as log:
@@ -356,21 +358,37 @@ class Adapter:
             self.report(True)
         elif cmd == 'as2map/stop/' + self.nonce and self.job and self.proc and self.proc.poll() is None:
             Path('logs/' + self.job + '.stop').touch()
-        elif self.job:
-            match = re.fullmatch('as2map/read/([a-f0-9]{64})/([0-5])', cmd)
-            if match and match[1] in self.snapshots:
-                self.sending = match[1], self.snapshots[match[1]], int(match[2])
-        elif self.latest and not self.job:
-            m = re.fullmatch('as2map/read/([a-f0-9]{64})/([0-9]+)', cmd)
-            if not m:
+        elif match := re.fullmatch('as2map/read/([a-f0-9]{64})/([0-9]+)', cmd):
+            self.read_window(match[1], int(match[2]))
+
+    def read_window(self, digest, first):
+        # Reply immediately. The next request acknowledges progress and
+        # provides backpressure without a timer or an unbounded send queue.
+        if self.job:
+            if digest in self.snapshots:
+                self.reading = digest, self.snapshots[digest]
+            if not self.reading or self.reading[0] != digest:
                 return
-            # Only the current capture's two fixed files are addressable.
+            # Pin the requested version across windows, even when newer
+            # snapshots rotate out of the notification cache.
+            data = self.reading[1]
+            if first * BLOCK < len(data):
+                self.send_window(BytesIO(data), digest, first, BLOCK)
+        elif self.latest:
             for name, meta in (('fastlio.pcd' if self.latest.get('native') else 'map.pcd', self.latest),
                                ('poses.json', self.latest.get('trajectory'))):
-                if meta and m[1] == meta['sha'] and int(m[2])*BLOCK < meta['size']:
-                    self.block = name, meta, int(m[2])
-                    self.end = int(m[2]) + WINDOW
+                if meta and digest == meta['sha'] and first * meta['block'] < meta['size']:
+                    with (Path(self.latest['output']) / name).open('rb') as stream:
+                        self.send_window(stream, digest, first, meta['block'])
                     break
+
+    def send_window(self, stream, digest, first, block):
+        stream.seek(first * block)
+        for index in range(first, first + WINDOW):
+            chunk = stream.read(block)
+            if not chunk:
+                break
+            self.send(f'AS2PCD {digest} {index} ' + base64.b64encode(chunk).decode('ascii'))
 
     def tick(self):
         if (not LIVO and self.job and self.proc and self.proc.poll() is None
@@ -389,21 +407,6 @@ class Adapter:
                 if stamp != self.preview_stamp:
                     self.preview_stamp = stamp
                     self.report()
-        if self.sending:
-            digest, data, i = self.sending
-            chunk = data[i*BLOCK:(i+1)*BLOCK]
-            if chunk:
-                self.send(f'AS2PCD {digest} {i} ' + base64.b64encode(chunk).decode())
-            self.sending = (digest,data,i+1) if (i+1)*BLOCK<len(data) else None
-            return
-        if self.block is None:
-            return
-        filename, meta, i = self.block
-        with (Path(self.latest['output']) / filename).open('rb') as f:
-            f.seek(i*BLOCK)
-            data = f.read(BLOCK)
-        self.send('AS2PCD ' + meta['sha'] + ' ' + str(i) + ' ' + base64.b64encode(data).decode())
-        self.block = (filename, meta, i+1) if i+1 < self.end and (i+1)*BLOCK < meta['size'] else None
 
 
 def notify(address, message):
@@ -422,6 +425,7 @@ def serve():
         adapter = Adapter(lambda s: pub.publish(String(data=s)))
         node.create_subscription(String, '/uslam/client_command',
                                  lambda m: adapter.command(m.data), qos_profile_sensor_data)
+        # Only detect local manifest changes here. No data is paced by this timer.
         node.create_timer(.045, adapter.tick)
         node.create_timer(1., adapter.report)
         address = os.environ.pop('NOTIFY_SOCKET', None)

@@ -50,7 +50,7 @@ ExecStart=/bin/bash /home/unitree/as2_platform/lyrical-rtab/run.sh
 
 1. 从仓库根目录运行 `bash simulation/fastlivo2/prepare.sh <新目录>/fastlivo2`，按[构建说明](../../../docs/sensors/fastlio-build.md)准备 Noetic、liblz4-dev 和 zlib1g-dev。在 Orin 最终的 `mapping/releases/<版本>/fastlivo2` 目录内运行 `JOBS=2 bash build.sh`，避免 catkin 记录临时路径。Noetic 使用独立的回环 master 和标准输入，不订阅 Lyrical 传感器。系统 Python 需能导入 OpenCV、NumPy、GStreamer 和 GI。
 2. 使用同一台机器、同一相机安装和视频链路上已核验的标定。在包含已准备脚本的版本目录运行 `/usr/bin/python3 -B livo_camera.py --export <转换目录>/source.json <新文件>`，核对后将新文件作为 `~/as2_platform/config/fastlivo2-camera.json`。导出只新建文件。使用 `convert.py` 写到最外层的 `offset_ns`，曝光时间取相机 PTS 加该偏移，单位为纳秒。内层初值和仓库的估计内参不能直接用于实时着色。改变相机安装、解码路径或时钟关系后应重新核验。此文件和已测的 `config/navigation-frames.json` 分别描述相机到机体、机体到机座的变换。
-3. 更新工作台的 webrtc 依赖及前端。控制继续使用当前 AS2 的 WebRTC 会话。全量真彩通过独立的 OpenSSH 二进制流回传，复用已配对的主机公钥和个人登录身份，要求电脑可路由到 Orin 的 SSH 端口。机载上报本机接口地址，必要时可用项目 `.env` 的 `AS2_ORIN_STREAM_IP` 指定已配对 Orin 的直连地址。若仅宇树控制器接入 Wi-Fi，Orin 只有机内网口，拔线前还需建立 Orin 到工作台的可达链路。连接中断时机载继续存档，恢复连接后按序补传。
+3. 更新工作台的 webrtc 依赖及前端。真彩按原生帧通过 OpenSSH 回传，两种连接均校验已配对主机公钥并使用个人登录身份。有线模式直连 Orin，必要时可在项目 `.env` 用 `AS2_ORIN_STREAM_IP` 指定有线地址。无线模式通过当前浏览器已配对的 AS2 WebRTC 会话和机载 SSH 转接服务传输，无需 Orin 单独接入 Wi-Fi。更换连接方式后，在工作台重新连接同一台 AS2 并打开采集页，工作台会从上一个完整帧继续。无线转接与遥控共享链路，实际吞吐不足时帧会积压，机载仍按序存档。
 
 雷达和 IMU 原包、相机 SQLite 存于 `recordings/`。机载 `maps/<任务>-<版本>/result/rgb.bag` 保留原生消息，`maps/<任务>.rgb/` 保存每一非空帧的无损传输副本。独立读进程只发送完整文件，网络背压不进入建图和遥控回调。工作台在 `AS2_RESOURCE_HOME/fastlivo2/<任务>/` 按顺序校验并存档，可在「本机真彩地图」重新打开。导航 PCD、RTAB-Map 数据库及栅格单独存放。`poses.json` 中的 `nativeRgb.poses` 和 `poses` 按同一曝光时间对应前端原始位姿与优化位姿。闭环修正和静态清理只用于导航结果。
 

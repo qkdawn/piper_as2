@@ -1,4 +1,5 @@
-"""Receive native RGB independently of the AS2MAP control and PCD channels."""
+"""Receive lossless native RGB over direct Ethernet or the paired AS2 SSH relay."""
+from concurrent.futures import CancelledError
 from contextlib import suppress
 from ipaddress import IPv4Address
 import json
@@ -100,23 +101,30 @@ def addresses(hosts):
     return candidates
 
 
-def connect(host, alias, job, seq):
-    from scripts.deployment.ssh import SSH
+def connect(host, alias, job, seq, target=None):
+    from scripts.deployment.ssh import SSH, tunnel_options
     from runtime.workers.worker_io import launch
 
-    # Pinned host key and the existing personal OpenSSH identity. No compression,
-    # TTY, vendor WebRTC tunnel or new service listening on a robot port.
+    # Proxy options precede SSH defaults. --session binds the proxy to this
+    # browser peer; it cannot open another robot connection or change targets.
+    if target is not None:
+        if not target.relay_port or target.alias != alias:
+            raise ValueError("真彩转接与当前配对的 Orin 不匹配")
+        route = tunnel_options(target)
+    else:
+        route = ["-o", "ProxyCommand=none", "-o", f"HostKeyAlias={alias}", "-o", f"HostName={host}"]
     command = f"exec /usr/bin/python3 -Bu ~/as2_platform/mapping/current/rgb_send.py {job} {seq}"
-    return launch([*SSH[:-1], "-o", "ProxyCommand=none", "-o", "Compression=no",
+    return launch([SSH[0], *route, *SSH[1:-1], "-o", "Compression=no",
                    "-o", "ControlPath=none", "-o", "ClearAllForwardings=yes",
                    "-o", "IPQoS=cs1", "-o", "ServerAliveInterval=3", "-o", "ServerAliveCountMax=2",
-                   "-o", f"HostKeyAlias={alias}", "-o", f"HostName={host}", SSH[-1], command],
+                   SSH[-1], command],
                   stderr=subprocess.DEVNULL)
 
 
 class Receiver:
-    def __init__(self, peer, stopping):
+    def __init__(self, peer, stopping, *, tunnel=None):
         self.peer, self.stopping = peer, stopping
+        self.tunnel = tunnel
         self.closed, self.wake = Event(), Event()
         self.process = self.thread = None
         self.inbox = SimpleQueue()
@@ -159,6 +167,7 @@ class Receiver:
         from runtime.config.as2_target import current
         pending = {}
         alias = None
+        target = None
         wired = getattr(self.peer, "link_mode", "") == "WIRED"
         while not self.closed.is_set():
             self.wake.wait()
@@ -169,7 +178,13 @@ class Receiver:
             job = state.get("job")
             try:
                 if not alias:
-                    alias = "192.168.123.18" if wired and not getattr(self.peer, "ssh_key_id", "") else current(self.peer).alias
+                    if wired:
+                        alias = current(self.peer).alias if getattr(self.peer, "ssh_key_id", "") else "192.168.123.18"
+                    else:
+                        if not self.tunnel:
+                            raise ValueError("未绑定工作台的 AS2 无线会话")
+                        target = self.tunnel(self.peer)
+                        alias = target.alias
                     # Recover unfinished transfers only for this paired Orin.
                     for path in ROOT.glob("record-*/index.json"):
                         with suppress(OSError, ValueError, KeyError):
@@ -185,9 +200,11 @@ class Receiver:
                 if job not in pending:
                     job = next(iter(pending))
                 self.active = job
-                self.receive(job, pending[job], alias, state.get("rgbHosts", []), wired)
+                self.receive(job, pending[job], alias, state.get("rgbHosts", []), target)
                 pending.pop(job)
                 self.wake.set()
+            except CancelledError:
+                return
             except (ValueError, OSError, KeyError, TypeError, ImportError, subprocess.SubprocessError) as exc:
                 self.status[job] = dict(self.status.get(job, {}), rgbError=str(exc)[:150])
                 if job in pending:
@@ -197,7 +214,7 @@ class Receiver:
             finally:
                 self.active = None
 
-    def receive(self, job, state, alias, advertised, wired):
+    def receive(self, job, state, alias, advertised, target):
         path = directory(job)
         path.mkdir(parents=True, exist_ok=True)
         doc = dict(job=job, host=alias, format="RGB1", frame="camera_init", level=state["level"],
@@ -214,12 +231,11 @@ class Receiver:
             return
         if not doc["level"] or len(doc["level"]) != 4:
             raise ValueError("缺少机载雷达安装标定")
-        hosts = addresses(advertised)
-        hosts.sort(key=lambda ip: (str(ip) == "192.168.123.18") != wired)
+        hosts = [None] if target else sorted(addresses(advertised), key=lambda ip: str(ip) != "192.168.123.18")
         for host in hosts:
             if self.closed.is_set():
                 return
-            with connect(host, alias, job, doc["rgbReceived"]+1) as process:
+            with connect(host, alias, job, doc["rgbReceived"]+1, target) as process:
                 self.process = process
                 try:
                     if self.closed.is_set():
@@ -234,7 +250,8 @@ class Receiver:
                     self.process = None
                     with suppress(OSError):
                         process.kill()
-        raise ConnectionError("无法直连 Orin SSH，请检查机载网络与主机配对。真彩帧仍在机载保存")
+        route = "AS2 无线转接" if target else "Orin 有线直连"
+        raise ConnectionError(f"{route}失败，请检查 SSH 配对和机载服务。真彩帧仍在机载保存")
 
     @staticmethod
     def commit(path, doc):

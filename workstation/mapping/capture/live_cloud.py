@@ -1,4 +1,4 @@
-"""Pull a single downsampled factory scan at a time over the paired SSH tunnel."""
+"""Pull one factory scan at a time over the paired SSH tunnel."""
 import shlex
 from queue import Empty
 
@@ -75,9 +75,6 @@ def scan(msg):
     xyz = xyz[np.isfinite(xyz).all(axis=1) & (xyz != 0).any(axis=1)]
     if len(xyz):
         source = stamp(msg)
-        # Same 36 KiB raw XYZ budget as the capture preview.
-        if len(xyz) > 3072:
-            xyz = xyz[np.linspace(0,len(xyz)-1,3072,dtype=int)]
         frame = base64.b64encode(xyz.astype('<f4',copy=False).tobytes()).decode('ascii')
 
 with ros_node('as2_live_preview') as node:
@@ -146,7 +143,6 @@ async def cloud_stream(ws):
             if owner.conn is not peer or not peer.is_connected:
                 return await ws.close(code=1000)
             await ws.send_text(line[4:].strip().decode('ascii'))
-            await anyio.sleep(.2)
     except WebSocketDisconnect:
         pass
     except (OSError, Empty, TimeoutError):

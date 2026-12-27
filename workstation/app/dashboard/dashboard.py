@@ -6,6 +6,7 @@ if not __package__:
     from pathlib import Path
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import argparse
+import asyncio
 from typing import Literal
 import anyio
 from pydantic import BaseModel, ConfigDict
@@ -359,6 +360,16 @@ class Dashboard(Console):
     async def lifespan(self, app):
         async with super().lifespan(app), httpx.AsyncClient(trust_env=False, timeout=15) as client:
             self.initialize()
+            loop = asyncio.get_running_loop()
+
+            def rgb_tunnel(peer):
+                # Called by the RGB worker, never from the control or SDK loop.
+                from communication.webrtc.ssh_relay import preview_target
+                if peer is not self.session.conn or not peer.is_connected:
+                    raise ConnectionError("AS2 连接已更换")
+                return asyncio.run_coroutine_threadsafe(preview_target(peer, self.server_port), loop).result()
+
+            self.session.rgb_tunnel = rgb_tunnel
             app.state.client = client
             if self.worker:
                 await self.worker.start(client)

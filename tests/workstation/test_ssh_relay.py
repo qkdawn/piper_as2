@@ -45,6 +45,55 @@ class SharedSSH(LoopbackCase):
         with self.assertRaises(SystemExit), shared_peer(targets[0]):
             self.fail("previous preview attached to a new browser connection")
 
+    def test_native_rgb_resumes_over_paired_wifi_and_uses_direct_wired_ssh(self):
+        from io import BytesIO
+        from unittest.mock import MagicMock
+        import zlib
+        import lz4.block
+        from app.dashboard.dashboard import make_server
+        from communication.webrtc.browser_driver import BrowserConnection
+        from mapping.capture import rgb_stream as rgb
+        from runtime.config.as2_target import key_id
+
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(Path, "home", return_value=home))
+        key = home/".config/as2/ssh.key"
+        key.parent.mkdir(parents=True)
+        key.write_bytes(os.urandom(32))
+        self.enterContext(patch("runtime.config.as2_target.local_device", return_value=("192.168.1.5", "ab"*16)))
+        self.enterContext(patch.object(rgb, "ROOT", home/"maps"))
+        self.serve(make_server(0))
+        job = "record-0123456789ab"
+        peer = BrowserConnection("192.168.1.5", mode="STA-L")
+        peer.ssh_key_id = key_id("ab"*16)
+        self.app.session.conn = peer
+        target = self.app.session.rgb_tunnel(peer)
+        self.assertEqual(target.relay_port, self.app.server_port)
+        self.assertIs(target, peer.ssh_target)
+        raw = os.urandom(15*5000)
+        block = lz4.block.compress(b"".join(raw[k::15] for k in range(15)), store_size=False)
+        head = rgb.HEADER.pack(b"RGB1", 1, 100, 5000, 0, 0, 0, len(block), 0)[:36]
+        packet = head + zlib.crc32(head+raw).to_bytes(4, "little") + block
+        proc = MagicMock()
+        proc.__enter__.return_value = proc
+        launch = self.enterContext(patch("runtime.workers.worker_io.launch", return_value=proc))
+        receiver = rgb.Receiver(peer, lambda: False, tunnel=self.app.session.rgb_tunnel)
+        state = dict(level=[0, 0, 0, 1])
+        proc.stdout = BytesIO(packet)
+        with self.assertRaises(ConnectionError):
+            receiver.receive(job, state, target.alias, [], target)
+        args = launch.call_args.args[0]
+        self.assertIn(f"--session default {target.relay_port} {target.identity}", " ".join(args))
+        self.assertNotIn("ProxyCommand=none", args)
+        self.assertEqual(rgb.read_frame(job, 1)[40:], raw)
+        proc.stdout = BytesIO(b"DONE1 100 5000\n")
+        receiver.receive(job, state, target.alias, [], target)
+        self.assertTrue(launch.call_args.args[0][-1].endswith(f"{job} 2"))
+        self.assertTrue(rgb.metadata(job)["rgbVerified"])
+        rgb.connect("192.168.123.18", target.alias, job, 2)
+        self.assertIn("ProxyCommand=none", launch.call_args.args[0])
+        self.assertIn("HostName=192.168.123.18", launch.call_args.args[0])
+
     def test_remote_orin_reuses_paired_browser_and_rejects_stale_proxy(self):
         from concurrent.futures import ThreadPoolExecutor
         from dataclasses import replace
