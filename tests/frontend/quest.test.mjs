@@ -95,6 +95,109 @@ test('left trigger can stop in dual mode when right tracking is lost, no automat
   assert.equal(brakes.length,1)
 })
 
+async function stopped(t,layout='single') {
+  const f=await fixture(t,layout)
+  f.center()
+  f.step(-1)
+  const key=layout==='dual'?f.r[5]:f.l[0]
+  key.pressed=true
+  f.step(-1)
+  assert.equal(f.brakes.length,1)
+  assert.equal(f.events.at(-1).active,false)
+  key.pressed=false
+  const receipt={id:f.brakes[0].id,status:'acknowledged'}
+  const ack={report:{brake:receipt}}
+  const release=()=>{
+    f.l[1].pressed=true
+    f.step(0,ack)
+    f.l[1].pressed=false
+    f.center(ack)
+  }
+  return {...f,key,receipt,ack,release}
+}
+
+for (const layout of ['single','dual']) test(layout+' can resume after an acknowledged brake without leaving XR',async t=>{
+  const f=await stopped(t,layout)
+  const before=f.events.length
+  f.key.pressed=true
+  f.center(f.ack)
+  f.key.pressed=false
+  for(let i=0;i<12;i++)f.step(-1,f.ack)
+  assert.equal(f.events.length,before)
+  f.center(f.ack)
+  assert.match(f.xr.snapshot().label,/侧握/)
+  assert.equal(f.events.length,before)
+  f.release()
+  assert.equal(f.xr.snapshot().enabled,true)
+  assert.ok(f.events.slice(before).every(e=>e.buttons===0 && e.axes.every(v=>v===0)))
+  f.step(1,f.ack)
+  assert.deepEqual(f.events.at(-1).axes,[1,0])
+  f.key.pressed=true
+  f.step(1,f.ack)
+  assert.equal(f.events.at(-1).active,false)
+  assert.equal(f.brakes.length,2)
+  assert.ok(f.brakes.at(-1).id>f.receipt.id)
+  f.key.pressed=false
+  f.center(f.ack)
+  f.release()
+  assert.equal(f.xr.snapshot().enabled,false)
+})
+
+test('no recovery from missing, stale or unconfirmed brake receipts',async t=>{
+  const f=await stopped(t)
+  for(const status of ['received','pending','unconfirmed','failed']){
+    f.receipt.status=status
+    f.center(f.ack)
+    f.release()
+    f.step(1,f.ack)
+    assert.equal(f.events.at(-1).active,false)
+    assert.equal(f.xr.snapshot().enabled,false)
+  }
+})
+
+test('holding a modifier, fallback trigger, posture key or stick cannot confirm a brake',async t=>{
+  const f=await stopped(t,'dual')
+  const n=f.events.length
+  for(const key of [f.l[1],f.l[0],f.r[4],f.l[3],f.r[3],f.l[4],f.l[5]]) {
+    key.pressed=true
+    f.center(f.ack)
+    f.release()
+    key.pressed=false
+    f.step(-1,f.ack)
+    assert.equal(f.events.length,n)
+  }
+  f.center(f.ack)
+  f.release()
+  assert.equal(f.xr.snapshot().enabled,true)
+})
+
+test('interrupted confirmation requires another deliberate grip after fresh neutral',async t=>{
+  const f=await stopped(t)
+  const n=f.events.length
+  for (const lost of [{tracked:false},{report:{armed:false,brake:f.receipt}},{report:{}},
+    {report:{brake:{id:f.receipt.id+1,status:'acknowledged'}}},{left:[0,0,.8,0]}]) {
+    f.center(f.ack)
+    f.l[1].pressed=true
+    f.step(0,f.ack)
+    f.step(0,{...f.ack,...lost})
+    f.l[1].pressed=false
+    f.center(f.ack)
+    f.step(1,f.ack)
+    assert.equal(f.events.length,n)
+  }
+  f.center(f.ack)
+  f.l[1].pressed=true
+  f.step(0,f.ack)
+  f.wait(350)
+  f.l[1].pressed=false
+  f.center(f.ack)
+  f.step(1,f.ack)
+  assert.equal(f.events.length,n)
+  f.center(f.ack)
+  f.release()
+  assert.equal(f.xr.snapshot().enabled,true)
+})
+
 test('elapsed age is measured from the actual report, silence expires the sample',async t=>{
   const {xr,report,wait}=await fixture(t)
   report()

@@ -22,8 +22,15 @@ export const createVrControl = ({onChange,canInteract,onCloud=()=>{}}) => {
     stop.send(JSON.stringify({id:brake.id,echo:report.time,layout}))
   }
   function brakeLabel() {
+    if (brake.status==='acknowledged') {
+      if (!authorized()) return '设备已响应制动 · 等待电脑授权'
+      if (!videoReady()) return '设备已响应制动 · 等待新画面'
+      if (brake.confirm==='pressed') return '松开左侧握键 · 保持回中'
+      if (brake.confirm==='ready') return '确认停稳后按左侧握键恢复'
+      return '设备已响应制动 · 松键回中'
+    }
     return ({received:'电脑已收到制动',pending:'制动处理中 · 等待设备',
-      acknowledged:'设备已响应制动 · 请核实停稳',unconfirmed:'请核实设备已停稳',failed:'制动未确认 · 请现场核查'})[brake.status] ||
+      unconfirmed:'制动未确认 · 请现场核查',failed:'制动未确认 · 请现场核查'})[brake.status] ||
       '制动已请求 · 未收到回执'
   }
   let layout = 'single', neutralSince, hint = '', hintUntil = 0
@@ -56,6 +63,7 @@ export const createVrControl = ({onChange,canInteract,onCloud=()=>{}}) => {
     channel.send(JSON.stringify({echo:report.time,layout,...sample}))
   }
   function lock() {
+    if (brake) brake.confirm=null
     neutralSince = undefined
     faceAction = 0
     hint = ''
@@ -138,7 +146,7 @@ export const createVrControl = ({onChange,canInteract,onCloud=()=>{}}) => {
         track.onmute=track.onended=invalidate
         function frame() {
           if (peer!==pc || track!==e.track) return
-          if (enabled && !videoReady()) lock()
+          if ((enabled || brake) && !videoReady()) lock()
           if (interruptedAt==null && !track.muted && track.readyState==='live') frameTime=performance.now()
           frameRequest=video.requestVideoFrameCallback(frame)
           onChange()
@@ -171,6 +179,7 @@ export const createVrControl = ({onChange,canInteract,onCloud=()=>{}}) => {
             layout=report.layout
           }
           if (brake && report.brake?.id===brake.id) brake.status=report.brake.status
+          if (brake && (report.brake?.id!==brake.id || brake.status!=='acknowledged')) lock()
           if (brake?.status==='sent' && !authorized()) brake.status='failed'
           retryBrake()
           onChange()
@@ -192,13 +201,12 @@ export const createVrControl = ({onChange,canInteract,onCloud=()=>{}}) => {
   }
   function sample({left,right,leftButtons:l,rightButtons:r,tracked,leftTracked=tracked,rightTracked=tracked}) {
     if (!authorized()) return lock()
-    if (brake) return
     const dual = layout==='dual'
     const stopButton = dual ? r?.[5] : l?.[0]
     // Read the surviving hand even if the other grip no longer has a pose.
     // A trigger already held when entering XR must not engage the brake.
     const backup = dual && !rightTracked && leftTracked && triggerUp && l?.[0]?.pressed
-    if (brakeReady && (stopButton?.pressed || backup)) {
+    if (!brake && brakeReady && (stopButton?.pressed || backup)) {
       brake={id:++brakeId,status:'sent'}
       retryBrake()
       lock()
@@ -212,6 +220,25 @@ export const createVrControl = ({onChange,canInteract,onCloud=()=>{}}) => {
     const grip=l[1].pressed, x=l[4].pressed, y=l[5].pressed
     const now = performance.now()
     const atRest = axes.every(v=>Math.abs(v)<.2)
+    if (brake) {
+      // The receipt only confirms the stop RPC. Require a fresh, deliberate
+      // grip click after release and centering. Never replay the prior jog.
+      if (report.brake?.id!==brake.id || brake.status!=='acknowledged' ||
+          !leftTracked || !atRest || l[0]?.pressed!==false || l[3].pressed || x || y ||
+          (dual && (!rightTracked || r[3]?.pressed!==false || r[4].pressed || stopButton.pressed ||
+            !(Math.abs(left[2])<.2 && Math.abs(right[3])<.2)))) return lock()
+      if (!brake.confirm) {
+        if (grip!==false) return lock()
+        neutralSince ??= now
+        if (now-neutralSince>=120) brake.confirm='ready'
+      } else if (grip===true) {
+        brake.confirm='pressed'
+      } else if (grip===false && brake.confirm==='pressed') {
+        brake=null
+        lock()
+      }
+      return
+    }
     if (!enabled) {
       if (stopButton.pressed || x || y || l[3].pressed || (dual && r[4].pressed) || !atRest) {
         neutralSince=undefined
