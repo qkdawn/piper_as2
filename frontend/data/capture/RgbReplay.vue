@@ -2,14 +2,14 @@
 import {computed,onBeforeUnmount,onMounted,ref,shallowRef} from 'vue'
 import {useRoute} from 'vue-router'
 import {Pause,Play,RotateCcw,Scan,Box} from '@lucide/vue'
-import {readRgb,rgbScene} from '../../perception/cloud/rgbReplay.js'
+import {readNativeRgb,readRgb,rgbScene} from '../../perception/cloud/rgbReplay.js'
 import CaptureStage from './CaptureStage.vue'
 import RgbLive from './RgbLive.vue'
 
 const props=defineProps({name:String})
 const native=/^record-[a-f0-9]{12}$/.test(props.name)
-const host=ref(),meta=shallowRef(),error=ref('')
-const playing=ref(false),red=ref(useRoute().query.scan!=='0'),overview=ref(false)
+const host=ref(),meta=shallowRef(),error=ref(''),syncing=ref(false),checked=ref(false)
+const playing=ref(false),red=ref(useRoute().query.scan!=='0'),overview=ref(native)
 const time=ref(0),index=ref(-1),loaded=ref(0)
 const frames=[],request=new AbortController()
 const count=computed(()=>frames[index.value]?.points.toLocaleString()??'0')
@@ -18,13 +18,11 @@ let scene,tick,origin,highlight
 
 function show(seconds){
   if(!frames.length)return
-  const wasEnded=ended.value
   time.value=Math.min(seconds,loaded.value)
-  if(ended.value&&!wasEnded)red.value=false
   let i=Math.max(0,index.value)
   while(i+1<frames.length&&frames[i+1].time<=time.value)i++
   while(i>0&&frames[i].time>time.value)i--
-  const active=red.value
+  const active=red.value&&!ended.value
   if(i!==index.value||active!==highlight){
     index.value=i
     highlight=active
@@ -57,19 +55,31 @@ function reset(wide){
   overview.value=wide
   scene.reset(wide)
 }
+function begin(header){
+  meta.value=header
+  scene=rgbScene(host.value,header)
+}
+function append(frame){
+  scene.append(frame)
+  frames.push({time:frame.time,points:(frames.at(-1)?.points||0)+frame.xyz.length/3})
+  loaded.value=frame.time
+  if(frames.length===1){show(0);toggle()}
+}
 onMounted(async()=>{
-  if(native)return
   try{
-    const res=await fetch('/api/capture/rgb/'+encodeURIComponent(props.name),{signal:request.signal})
-    await readRgb(res,header=>{
-      meta.value=header
-      scene=rgbScene(host.value,header)
-    },frame=>{
-      scene.append(frame)
-      frames.push({time:frame.time,points:(frames.at(-1)?.points||0)+frame.xyz.length/3})
-      loaded.value=frame.time
-      if(frames.length===1){show(0);toggle()}
-    })
+    const {signal}=request
+    const key=encodeURIComponent(props.name)
+    if(native){
+      const response=await fetch('/api/capture/livo/'+key,{signal})
+      if(!response.ok)throw Error('未找到真彩存档')
+      const info=await response.json()
+      if(!info.rgbVerified){syncing.value=true;return}
+      await readNativeRgb(info,signal,begin,append)
+      checked.value=!signal.aborted
+    }else{
+      const res=await fetch('/api/capture/rgb/'+key,{signal})
+      await readRgb(res,begin,append)
+    }
   }catch(e){
     pause()
     if(!request.signal.aborted)error.value=e.message
@@ -81,14 +91,14 @@ onBeforeUnmount(()=>{request.abort();pause();scene?.dispose()})
 <template>
 <section id="taskDesk" class="rgbReplay">
   <CaptureStage recorded>
-    <RgbLive v-if="native" :archive="name" visible/>
+    <RgbLive v-if="syncing" :archive="name" visible/>
     <template v-else>
     <div ref="host" class="taskCloud"></div>
     <div class="rgbTools">
-      <div class="rgbTitle" :title="meta?.recording"><b>累计点云</b>FAST-LIVO2</div>
+      <div class="rgbTitle" :title="meta?.recording"><b>累计点云</b>FAST-LIVO2<span v-if="checked">已校验</span></div>
       <div v-if="index>=0" class="actions">
         <button :aria-pressed="red" title="红色标出当前扫描，结束时恢复真彩" @click="red=!red;show(time)"><i/>当前扫描</button>
-        <button title="初始相机视角" :aria-pressed="!overview" @click="reset(false)"><Scan/>前视</button>
+        <button v-if="!native" title="初始相机视角" :aria-pressed="!overview" @click="reset(false)"><Scan/>前视</button>
         <button title="从外部观察点云" :aria-pressed="overview" @click="reset(true)"><Box/>全景</button>
       </div>
     </div>

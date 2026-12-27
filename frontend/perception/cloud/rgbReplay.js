@@ -111,72 +111,57 @@ export function rgbScene(host,meta){
   const scans=[]
   let overlay
   let current=-1,autoFit=live,following=false
-  let focus=null,extent=0
-  const bounds=new T.Box3()
+  let focus=null
   controls.addEventListener('start',()=>{autoFit=false})
-  function frameMap(reset=false){
-    if(bounds.isEmpty()||!host.clientWidth||!host.clientHeight)return
-    const aspect=Math.min(1,host.clientWidth/host.clientHeight)
-    // Anchor the initial overview. Only retreat if new returns would leave
-    // the frustum. Orbit/pan/zoom transfers framing entirely to the operator.
-    if(!extent||reset){
-      bounds.getCenter(controls.target)
-      extent=0
+  // Project actual returns into the oblique view instead of framing empty
+  // corners of the world bounding box. Only visit newly appended scans.
+  const rotation=new T.Matrix4().lookAt(live?new T.Vector3(.47,.36,1):new T.Vector3(.52,-.025,1),
+    new T.Vector3(),camera.up)
+  const view=rotation.clone().transpose().multiply(cloud.matrix)
+  const point=new T.Vector3(),anchor=new T.Vector3()
+  let left,right,top,bottom,near,far,projected=0,aspect=0,distance=0
+  function fit(reset=false){
+    if(!scans.length||!host.clientWidth||!host.clientHeight)return
+    const ratio=host.clientWidth/host.clientHeight
+    if(aspect!==ratio||!projected){
+      aspect=ratio
+      projected=0
+      left=bottom=far=Infinity
+      right=top=near=-Infinity
+      reset=true
     }
-    const direction=new T.Vector3(.65,.68,1).normalize()
-    const right=new T.Vector3().crossVectors(camera.up,direction).normalize()
-    const up=new T.Vector3().crossVectors(direction,right)
-    const tan=Math.tan(camera.fov*Math.PI/360)
-    let required=0
-    for(const x of [bounds.min.x,bounds.max.x])for(const y of [bounds.min.y,bounds.max.y])
-      for(const z of [bounds.min.z,bounds.max.z]){
-        const p=new T.Vector3(x,y,z).sub(controls.target)
-        const side=Math.max(Math.abs(p.dot(right))/aspect,Math.abs(p.dot(up)))
-        required=Math.max(required,p.dot(direction)+Math.max(camera.near,side/tan))
-      }
-    if(required<=extent)return
-    extent=required+camera.near
-    camera.far=Math.max(camera.far,extent+bounds.getSize(new T.Vector3()).length())
-    camera.position.copy(direction).multiplyScalar(extent).add(controls.target)
-    controls.update()
-  }
-  // Fit the actual returns against both pairs of frustum planes. A sphere
-  // around the world AABB leaves a mostly empty view for a narrow scan.
-  function fit(){
     const vertical=Math.tan(camera.fov*Math.PI/360)
-    const horizontal=vertical*host.clientWidth/host.clientHeight
-    const rotation=new T.Matrix4().lookAt(new T.Vector3(.52,-.025,1),new T.Vector3(),camera.up)
-    const view=rotation.clone().transpose().multiply(cloud.matrix)
-    const p=new T.Vector3()
-    let left=Infinity,right=-Infinity,top=-Infinity,bottom=Infinity
-    let near=-Infinity,far=Infinity
-    for(const scan of scans){
-      const points=scan.geometry.attributes.position
-      for(let i=0;i<points.count;i++){
-        p.fromBufferAttribute(points,i).applyMatrix4(view)
-        near=Math.max(near,p.z)
-        far=Math.min(far,p.z)
-        left=Math.min(left,p.x-horizontal*p.z)
-        right=Math.max(right,p.x+horizontal*p.z)
-        bottom=Math.min(bottom,p.y-vertical*p.z)
-        top=Math.max(top,p.y+vertical*p.z)
+    const horizontal=vertical*aspect
+    for(;projected<scans.length;projected++){
+      const positions=scans[projected].geometry.attributes.position
+      for(let i=0;i<positions.count;i++){
+        point.fromBufferAttribute(positions,i).applyMatrix4(view)
+        near=Math.max(near,point.z)
+        far=Math.min(far,point.z)
+        left=Math.min(left,point.x-horizontal*point.z)
+        right=Math.max(right,point.x+horizontal*point.z)
+        bottom=Math.min(bottom,point.y-vertical*point.z)
+        top=Math.max(top,point.y+vertical*point.z)
       }
     }
-    const depth=Math.max((right-left)/(2*horizontal),(top-bottom)/(2*vertical),near)
-    controls.target.set((left+right)/2,(bottom+top)/2,(near+far)/2)
-    camera.position.copy(controls.target)
-    camera.position.z=depth+Math.max(2*camera.near,(depth-controls.target.z)*.1)
-    camera.position.applyMatrix4(rotation)
-    controls.target.applyMatrix4(rotation)
+    if(reset)anchor.set((left+right)/2,(bottom+top)/2,(near+far)/2)
+    const depth=Math.max((right-anchor.x)/horizontal,(anchor.x-left)/horizontal,
+      (top-anchor.y)/vertical,(anchor.y-bottom)/vertical,near+camera.near)
+    camera.far=Math.max(camera.far,depth-far+(depth-anchor.z))
+    if(!reset&&depth<=distance)return
+    distance=depth+Math.max(2*camera.near,(depth-anchor.z)*.1)
+    camera.position.set(anchor.x,anchor.y,distance).applyMatrix4(rotation)
+    controls.target.copy(anchor).applyMatrix4(rotation)
+    controls.update()
   }
   function reset(overview=false){
     camera.fov=overview?48:fov
     if(live){
       following=false
       autoFit=true
-      frameMap(true)
+      fit(true)
     }else if(overview){
-      fit()
+      fit(true)
     }else{
       camera.position.set(0,0,0)
       const center=scans[0].geometry.boundingSphere.center.clone().applyMatrix4(cloud.matrix)
@@ -185,7 +170,7 @@ export function rgbScene(host,meta){
     controls.update()
     draw()
   }
-  world.onResize(()=>{if(autoFit)frameMap();draw()})
+  world.onResize(()=>{if(autoFit)fit();draw()})
   return {
     append({xyz,rgb,position}){
       const geo=new T.BufferGeometry()
@@ -196,10 +181,8 @@ export function rgbScene(host,meta){
       scans.push(points)
       cloud.add(points)
       if(live){
-        geo.computeBoundingBox()
-        bounds.union(geo.boundingBox.clone().applyMatrix4(cloud.matrix))
         if(position)focus=new T.Vector3().fromArray(position).applyMatrix4(cloud.matrix)
-        if(autoFit)frameMap()
+        if(autoFit)fit()
         if(following&&focus){
           camera.position.sub(controls.target).add(focus)
           controls.target.copy(focus)
@@ -245,4 +228,58 @@ export function rgbScene(host,meta){
       history.dispose()
     }
   }
+}
+
+const table=Uint32Array.from({length:256},(_,n)=>{
+  for(let i=0;i<8;i++)n=(n>>>1)^((n&1)?0xedb88320:0)
+  return n
+})
+function parseNativeRgb(buffer,seq,previous){
+  const bytes=new Uint8Array(buffer),header=new DataView(buffer)
+  const count=header.getUint32(16,true),time=header.getBigUint64(8,true)
+  if(header.getUint32(0,false)!==0x52474231||header.getUint32(4,true)!==seq||
+      !count||buffer.byteLength!==40+count*15||time<=previous)throw Error('真彩帧顺序或点数错误')
+  let crc=-1
+  for(let i=0;i<36;i++)crc=table[(crc^bytes[i])&255]^(crc>>>8)
+  for(let i=40;i<bytes.length;i++)crc=table[(crc^bytes[i])&255]^(crc>>>8)
+  if((~crc>>>0)!==header.getUint32(36,true))throw Error('XYZ/RGB 字节校验失败')
+  return {time,count,position:[20,24,28].map(i=>header.getFloat32(i,true)),...unpackRgb(bytes.subarray(40))}
+}
+
+// Keep a bounded number of HTTP requests in progress. Promise.all retains
+// sequence order regardless of response order. Only display validated points.
+export async function readNativeRange(job,start,end,previous,signal,onFrame){
+  const base='/api/capture/livo/'+encodeURIComponent(job)+'/'
+  for(let seq=start;seq<=end;){
+    const batch=Array.from({length:Math.min(4,end-seq+1)},async(_,i)=>{
+      const response=await fetch(base+(seq+i),{signal})
+      if(response.status!==200)throw Error('真彩帧读取失败 · '+(seq+i))
+      return response.arrayBuffer()
+    })
+    for(const buffer of await Promise.all(batch)){
+      if(signal.aborted)return
+      const frame=parseNativeRgb(buffer,seq,previous)
+      onFrame(frame,seq++)
+      previous=frame.time
+    }
+  }
+}
+
+// Load the same checksummed frames used by the live canvas. Play on the
+// exposure clock even when local archive reads run faster than the sensor.
+export async function readNativeRgb(info,signal,onHeader,onFrame){
+  let first,points=0
+  if(!info.rgbVerified||!info.rgbReceived||!info.level)throw Error('真彩存档不完整')
+  await readNativeRange(info.job,1,info.rgbReceived,0n,signal,(frame,seq)=>{
+    if(!first){
+      first=frame.time
+      onHeader({recording:info.recording||info.job,frames:info.rgbReceived,level:info.level,
+        duration:Number(BigInt(info.rgbStamp)-first)/1e9})
+    }
+    points+=frame.count
+    if(seq===info.rgbReceived&&(points!==info.rgbReceivedPoints||frame.time!==BigInt(info.rgbStamp))){
+      throw Error('真彩累计与存档不一致')
+    }
+    onFrame({...frame,time:Number(frame.time-first)/1e9})
+  })
 }

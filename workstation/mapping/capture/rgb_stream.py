@@ -9,6 +9,7 @@ import re
 import struct
 import subprocess
 from threading import Event, Thread
+import time
 import zlib
 
 from runtime.config.runtime_config import RESOURCE_HOME
@@ -258,7 +259,18 @@ class Receiver:
     def commit(path, doc):
         temp = path / "index.tmp"
         temp.write_text(json.dumps(doc), encoding="utf8")
-        temp.replace(path / "index.json")
+        # Windows may deny replacement while an HTTP reader has the old
+        # index open. Retry the rename without dropping the SSH stream or
+        # exposing a partially written index. Persistent errors go to run().
+        deadline = time.monotonic() + 1
+        while True:
+            try:
+                temp.replace(path / "index.json")
+                return
+            except PermissionError as exc:
+                if getattr(exc, "winerror", None) not in (5, 32) or time.monotonic() >= deadline:
+                    raise
+                time.sleep(.01)
 
     def copy(self, path, stream, doc, magic):
         while not self.closed.is_set():
