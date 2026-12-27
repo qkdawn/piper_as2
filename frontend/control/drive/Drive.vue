@@ -16,7 +16,7 @@ import ControlKey from '../input/ControlKey.vue'
 import CommandSpeed from './CommandSpeed.vue'
 import Shortcuts from '../input/Shortcuts.vue'
 import Keyboard from '../input/Keyboard.vue'
-import {useVrDrive} from '../input/useVrDrive'
+import {useVrDrive} from '../quest/desktop/useVrDrive'
 
 const layout = inject('layout')
 const bench = inject('bench',null)

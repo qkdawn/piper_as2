@@ -1,4 +1,4 @@
-import {localMap,decodeCloud,rigFeedback,proximity,colors,shell} from './cloud.js'
+import {localMap,decodeCloud,rigFeedback,proximity,colors,shell} from '../cloud.js'
 
 // The flat preview shares one canvas for the map and the posture inset.
 export const mapWidth=810, mapHeight=540, sideWidth=620, sideHeight=273

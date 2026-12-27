@@ -1,4 +1,4 @@
-import {colors} from './cloud.js'
+import {colors} from '../cloud.js'
 
 // The orbit is relative to the robot heading. Head and grip motion only
 // change the observer, never the odometry frame or the control axes.

@@ -21,5 +21,5 @@ if ($Install) {
     if ($devices.Count -ne 1) { throw 'Connect one authorized Quest 3 by USB and keep it awake.' }
     $options = @('--install', $adb, ($devices[0] -split '\s+')[0])
 }
-& $python -B -u -X utf8 (Join-Path $root 'workstation\app\dashboard\quest_link.py') @options
+& $python -B -u -X utf8 (Join-Path $root 'workstation\communication\quest\wireless.py') @options
 if ($LASTEXITCODE) { throw 'Quest pairing stopped. See the address or installation instructions above.' }

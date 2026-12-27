@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {createVrControl} from '../../frontend/quest/vr-peer.js'
+import {createVrControl} from '../../frontend/control/quest/headset/vr-peer.js'
 
 async function fixture(t, layout='single') {
   let now=1000, peer, frame, report, visible=true

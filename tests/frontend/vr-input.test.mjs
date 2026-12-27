@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {vrInput} from '../../frontend/control/input/vrInput.js'
+import {vrInput} from '../../frontend/control/quest/desktop/vrInput.js'
 
 function fixture() {
   const log=[]

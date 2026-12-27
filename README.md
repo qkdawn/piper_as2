@@ -189,7 +189,7 @@ Get-Content (Join-Path $release 'SHA256SUMS')
 |---|---|---|---|
 | 公共通信 | [frontend/communication](frontend/communication/) | [workstation/communication](workstation/communication/) | [onboard/communication](onboard/communication/) |
 | 运动控制 | [frontend/control](frontend/control/) | [workstation/control](workstation/control/) | [onboard/control](onboard/control/) |
-| Quest 3 遥操作 | [头显页面](frontend/quest/) · [电脑端输入](frontend/control/input/useVrDrive.js) | [本机配对](workstation/app/dashboard/quest.py) · [无线配对](workstation/app/dashboard/quest_link.py) · [点云投影](workstation/mapping/capture/quest_cloud.py) | 复用 AS2 运动控制和雷达数据 |
+| Quest 3 遥操作 | [头显页面](frontend/control/quest/headset/) · [电脑端输入](frontend/control/quest/desktop/useVrDrive.js) | [本机配对](workstation/communication/quest/pairing.py) · [无线配对](workstation/communication/quest/wireless.py) · [点云投影](workstation/mapping/capture/quest_cloud.py) | 复用 AS2 运动控制和雷达数据 |
 | 环境感知 | [frontend/perception](frontend/perception/) | [workstation/perception](workstation/perception/) | [onboard/perception](onboard/perception/) |
 | 建图定位 | [frontend/mapping](frontend/mapping/) | [workstation/mapping](workstation/mapping/) | [onboard/mapping](onboard/mapping/) |
 | 自主导航 | [frontend/navigation](frontend/navigation/) | [workstation/navigation](workstation/navigation/) | [onboard/navigation](onboard/navigation/) |
@@ -203,8 +203,8 @@ Get-Content (Join-Path $release 'SHA256SUMS')
 
 | 模块 | [前端](frontend/) | [工作站端](workstation/) | [机载端](onboard/) |
 |---|---|---|---|
-| 公共通信 | [直接查看源码](frontend/communication/) | [audio](workstation/communication/audio/) · [dds](workstation/communication/dds/) · [http](workstation/communication/http/) · [ros](workstation/communication/ros/) · [webrtc](workstation/communication/webrtc/) | [直接查看源码](onboard/communication/) |
-| 运动控制 | [drive](frontend/control/drive/) · [input](frontend/control/input/) | [safety](workstation/control/safety/) · [sport](workstation/control/sport/) · [teleop](workstation/control/teleop/) | [直接查看源码](onboard/control/) |
+| 公共通信 | [直接查看源码](frontend/communication/) | [audio](workstation/communication/audio/) · [dds](workstation/communication/dds/) · [http](workstation/communication/http/) · [quest](workstation/communication/quest/) · [ros](workstation/communication/ros/) · [webrtc](workstation/communication/webrtc/) | [直接查看源码](onboard/communication/) |
+| 运动控制 | [drive](frontend/control/drive/) · [input](frontend/control/input/) · [quest](frontend/control/quest/) | [safety](workstation/control/safety/) · [sport](workstation/control/sport/) · [teleop](workstation/control/teleop/) | [直接查看源码](onboard/control/) |
 | 环境感知 | [cloud](frontend/perception/cloud/) · [diagnostics](frontend/perception/diagnostics/) | [camera](workstation/perception/camera/) · [lidar](workstation/perception/lidar/) · [state](workstation/perception/state/) | [body](onboard/perception/body/) · [lidar](onboard/perception/lidar/) |
 | 建图定位 | [viewer](frontend/mapping/viewer/) · [workspace](frontend/mapping/workspace/) | [capture](workstation/mapping/capture/) · [grid](workstation/mapping/grid/) · [jobs](workstation/mapping/jobs/) · [registration](workstation/mapping/registration/) | [fastlio](onboard/mapping/fastlio/) · [localization](onboard/mapping/localization/) · [preview](onboard/mapping/preview/) |
 | 自主导航 | [map](frontend/navigation/map/) · [mission](frontend/navigation/mission/) · [patrol](frontend/navigation/patrol/) | [mission](workstation/navigation/mission/) · [patrol](workstation/navigation/patrol/) | [config](onboard/navigation/config/) · [mission](onboard/navigation/mission/) · [stack](onboard/navigation/stack/) |

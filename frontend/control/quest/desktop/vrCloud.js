@@ -1,4 +1,4 @@
-import {CLOUD,encodeCloud} from '../../quest/cloud.js'
+import {CLOUD,encodeCloud} from '../cloud.js'
 
 function samples(stream) {
   const video=document.createElement('video')

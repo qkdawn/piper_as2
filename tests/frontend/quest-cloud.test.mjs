@@ -1,12 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {viewGesture,encodeCloud,decodeCloud,localMap,jointSample,driveJoints,rigFeedback,previewMotion,proximity} from '../../frontend/quest/cloud.js'
+import {viewGesture,encodeCloud,decodeCloud,localMap,jointSample,driveJoints,rigFeedback,previewMotion,proximity} from '../../frontend/control/quest/cloud.js'
 import * as T from 'three'
 import {voxelLayer} from '../../frontend/shared/renderers/voxelLayer.js'
 import {cellSize,voxelGrid} from '../../frontend/shared/renderers/sceneVoxels.js'
-import {orbitCamera,surround,windowDrag} from '../../frontend/quest/surround.js'
-import {chaseView,followPose,nearField,nearCloud} from '../../frontend/quest/chase.js'
-import {attachCloud} from '../../frontend/control/input/vrCloud.js'
+import {orbitCamera,surround,windowDrag} from '../../frontend/control/quest/headset/surround.js'
+import {chaseView,followPose,nearField,nearCloud} from '../../frontend/control/quest/headset/chase.js'
+import {attachCloud} from '../../frontend/control/quest/desktop/vrCloud.js'
 
 const pose=[0,0,0,0]
 const point=Buffer.from(new Int16Array([2000,100,500,1]).buffer).toString('base64')

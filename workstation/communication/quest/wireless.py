@@ -24,7 +24,7 @@ from starlette.requests import ClientDisconnect
 from starlette.responses import HTMLResponse, JSONResponse, Response
 from starlette.routing import Route
 
-from app.dashboard.quest import FILES, HEADERS, PAGE
+from communication.quest.assets import FILES, HEADERS, PAGE
 from communication.http.local_http import LocalServer, read_body
 from runtime.config.runtime_config import ROOT
 

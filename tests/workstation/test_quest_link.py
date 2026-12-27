@@ -13,8 +13,8 @@ from tests.fixtures.as2_fixture import LoopbackCase, webrtc_imports
 with webrtc_imports():
     import httpx
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-    from app.dashboard.quest import Quest
-    from app.dashboard.quest_link import Installer, ORIGIN, check_desktop, load_profile, signaling
+    from communication.quest.pairing import Quest
+    from communication.quest.wireless import Installer, ORIGIN, check_desktop, load_profile, signaling
 
 
 class QuestLinkTest(LoopbackCase):
@@ -33,7 +33,7 @@ class QuestLinkTest(LoopbackCase):
                 with self.assertRaisesRegex(ValueError, "配对资料无效"):
                     load_profile(path)
             path.write_text(json.dumps(valid), encoding="utf-8")
-            with patch("app.dashboard.quest_link.socket.socket") as sock:
+            with patch("communication.quest.wireless.socket.socket") as sock:
                 self.assertEqual(load_profile(path), valid)
                 sock.return_value.__enter__.return_value.bind.side_effect = OSError()
                 with self.assertRaisesRegex(ValueError, "未找到配对地址"):
@@ -48,7 +48,7 @@ class QuestLinkTest(LoopbackCase):
         self.assertIn("等待 Quest", hint)
         self.assertNotIn(offer["sdp"], hint)
         self.assertEqual(quest.exchange(False, {}), offer)
-        with patch("app.dashboard.quest_link.httpx.Client.post", side_effect=httpx.ConnectError("offline")):
+        with patch("communication.quest.wireless.httpx.Client.post", side_effect=httpx.ConnectError("offline")):
             with self.assertRaisesRegex(ValueError, "start-as2.ps1 -VR"):
                 check_desktop(quest.server_port)
 

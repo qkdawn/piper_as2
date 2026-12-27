@@ -1,6 +1,6 @@
 import {bindings,surround} from './surround.js'
 import {createVrControl} from './vr-peer.js'
-import {viewGesture,colors,shell} from './cloud.js'
+import {viewGesture,colors,shell} from '../cloud.js'
 import {chaseView,mapWidth,mapHeight,sideWidth,sideHeight,atlasWidth,atlasHeight} from './chase.js'
 
 const view=chaseView()

@@ -12,7 +12,6 @@ import anyio
 from pydantic import BaseModel, ConfigDict
 from mapping.capture.slam_events import receive_events
 from control.teleop.as2_shortcuts import KEYS
-from app.dashboard.quest import Quest, pair
 from app.dashboard.as2_platform import SENSORS, SENSOR_FILES, recent_recordings
 from perception.state.as2_snapshots import body_snapshots
 from ipaddress import IPv4Address
@@ -29,6 +28,7 @@ from control.teleop.as2_control import MOVE_DEFAULTS, MOVE_LIMITS, POSE_PROFILES
 from simulation.runtime.as2_demo import SimulatedSport, sample_cloud
 from simulation.runtime.manager import Simulation
 from perception.state import robot_state
+from communication.quest.pairing import Quest, pair
 from communication.http.local_http import CONNECTION_HEADERS, json_body, http_error, result, cloud
 from simulation.navigation.navigation import Console
 from app.dashboard.as2_page import (workspace, CAMERA_PAGE, PAGE_HEADERS, PAGE, POINTCLOUD_PAGE,

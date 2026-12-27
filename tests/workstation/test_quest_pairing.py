@@ -50,7 +50,7 @@ class QuestPairingTest(LoopbackCase):
         offer = {"id": str(uuid4()), "sdp": "v=0\r\no=offer\r\n" + "a"*4096}
         answer = dict(offer, sdp="v=0\r\no=answer\r\n")
         desktop = "/api/vr/pair"
-        with patch("app.dashboard.quest.monotonic", return_value=100) as clock:
+        with patch("communication.quest.pairing.monotonic", return_value=100) as clock:
             self.assertEqual(self.request(desktop, offer), {})
             self.assertEqual(self.request("/pair", {}, server=quest), offer)
             self.request("/pair", dict(answer, id=str(uuid4())), server=quest, expected=400)

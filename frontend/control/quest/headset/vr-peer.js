@@ -1,6 +1,6 @@
 'use strict'
 
-import {CLOUD} from './cloud.js'
+import {CLOUD} from '../cloud.js'
 
 // The driving tab owns the robot session. The preview channel has no input authority.
 export const createVrControl = ({onChange,canInteract,onCloud=()=>{}}) => {
