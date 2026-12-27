@@ -44,6 +44,10 @@ python scripts/setup/setup_as2.py
 
 启动工作台不会自动连接设备、采集数据或发送运动指令。未连接真机时，可使用本地数据管理、回放和仿真功能。
 
+### Quest 3 无线遥操作
+
+首次使用先按[头显连接和验收](docs/guides/teleoperation.md#quest-3-驾驶与验收)通过 USB 安装。完成配对后，在两个终端分别运行 `.\scripts\launch\start-as2.ps1 -VR` 和 `.\scripts\launch\start-quest-link.ps1`。头显打开 `http://127.0.0.1:8792/`，电脑「运动控制」选择「VR 控制」。连接异常时，用 `.\scripts\launch\start-quest-link.ps1 -CheckOnly` 检查本机配置。
+
 ### 真机操作流程
 
 1. **设备连接**　在工作台选择真机环境，点击「连接 AS2」，核对设备身份、任务状态和控制权。运动控制需单独授权。
