@@ -123,6 +123,10 @@ Windows 上运行 `python scripts/deployment/orin_sudo.py` 可设置或更新 Or
 
 ## 在新电脑配置机载 SSH
 
+无线 SSH 的工作台和 Orin 需要配套更新。两端需要 GCC，工作台还需 Git。已有环境可用 `python scripts/setup/setup_kcp.py` 构建工作台库，新装 WebRTC 环境时会自动构建。在获准部署的窗口通过已核验的有线直连执行 `python scripts/deployment/deploy-as2.py install-ssh`，安装器会把同一版 KCP 源码交给 Orin 编译。旧版逐块服务不支持新代理，升级前仍可使用有线 SSH。
+
+无线真彩复用网页的配对连接。SSH 流由 KCP 处理排序、重传、接收窗口和拥塞控制。本机 WebSocket 传二进制，经过主控的 `/uslam/client_command` 与 `/uslam/server_log` 时才使用 String 所需的加密和 Base64 封装。遥控与停止优先出队，共享的 WebRTC 通道仍可能拥塞。请根据实际积压和延迟判断能否跟上。原厂的两条 PointCloud2 话题尚未验证能逐字节保留原生真彩。
+
 Windows 工作台打开「机载管理 → 机载 SSH 设置」，断开设备时也能用。「设备连接」底部有同一入口。设置针对运行工作台的当前用户和默认 Orin（`as2-edu`），与机身连接使用的 AES 密钥分开。
 
 设备已安装无线 SSH 服务后，新电脑无需接网线。双方使用更新后的工作台依赖（`cryptography>=51`），通过能确认彼此身份的私聊交换代码。授权码加密给本次申请，发送人身份由私聊渠道确认。

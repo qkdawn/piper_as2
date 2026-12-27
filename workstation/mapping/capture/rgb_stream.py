@@ -250,8 +250,9 @@ class Receiver:
                     self.process = None
                     with suppress(OSError):
                         process.kill()
-        route = "AS2 无线转接" if target else "Orin 有线直连"
-        raise ConnectionError(f"{route}失败，请检查 SSH 配对和机载服务。真彩帧仍在机载保存")
+        if target:
+            raise ConnectionError("无线真彩转接失败，请检查 SSH 配对、工作台 KCP 库及机载 SSH 服务版本。真彩帧仍在机载保存")
+        raise ConnectionError("Orin 有线直连失败，请检查 SSH 配对和机载服务。真彩帧仍在机载保存")
 
     @staticmethod
     def commit(path, doc):

@@ -4,6 +4,7 @@ import argparse
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parents[2]
@@ -42,6 +43,8 @@ def install(name):
     run("uv", "pip", "install", "--python", str(python), *target, "-r", f"dependencies/python/{name}.txt")
     if name == "dds":
         setup_sdk(python)
+    if name == "webrtc":
+        run(sys.executable, "scripts/setup/setup_kcp.py")
 
 
 def setup_sdk(python):

@@ -87,6 +87,10 @@ function session(endpoint) {
       const fail = e => close(e.message || '浏览器通信中断')
       const post = data => ws.send(JSON.stringify(data))
       function send(frame) {
+        if (frame.topic === 'rt/uslam/client_command' && typeof frame.data === 'string' && frame.data.startsWith('as2kcp/')) {
+          // Leave capacity for the control RPCs. KCP recovers unacknowledged packets.
+          if (channel.bufferedAmount + frame.data.length > 65536) return
+        }
         if (channel.readyState !== 'open' || channel.bufferedAmount > 131072) return close('数据通道拥塞')
         channel.send(JSON.stringify(frame))
       }
@@ -209,10 +213,12 @@ function session(endpoint) {
       }
       channel.onmessage = event => {
         try {
-          if (ws.bufferedAmount > 524288) return close('本机通信拥塞')
           const binary = typeof event.data !== 'string'
           const frame = binary ? binaryHeader(event.data) : JSON.parse(event.data)
           const {type, topic, data} = frame
+          if (ws.bufferedAmount > 262144 && topic === 'rt/uslam/server_log' &&
+              (typeof data === 'string' ? data : data?.data)?.startsWith?.('AS2KCP ')) return
+          if (ws.bufferedAmount > 524288) return close('本机通信拥塞')
           if (type === 'validation') return post(data === 'Validation Ok.' ? {validated:true} : {challenge:data})
           if (type === 'heartbeat') { last = performance.now(); return }
           if (!ready) return

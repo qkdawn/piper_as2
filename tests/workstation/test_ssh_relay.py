@@ -17,6 +17,76 @@ with webrtc_imports():
 
 
 class SharedSSH(LoopbackCase):
+    def test_binary_stream_recovers_lost_datagram_without_replaying_ssh_bytes(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from io import BytesIO
+        from queue import Empty
+        import socket
+        from threading import Event
+        from types import SimpleNamespace
+        from onboard.deployment.common import ssh_service
+        from scripts.communication.ssh_proxy import SocketPeer, negotiate, pump
+        from scripts.data import ssh_kcp
+
+        try:
+            ssh_kcp.library()
+        except OSError:
+            self.skipTest("Build the native library with scripts/setup/setup_kcp.py")
+        cipher = wire.AESGCM(os.urandom(32))
+        self.enterContext(patch.object(wire, "load_key", return_value=cipher))
+        service = SSHMultiplexer(Path("."), cipher)
+        self.addCleanup(service.reset)
+        requests = Queue()
+        server = PeerServer(0, [route])
+        conn = server.conn = FakeAS2(threaded=False)
+        conn.publish = lambda topic, text: requests.put(text)
+        self.serve(server)
+        client, daemon = socket.socketpair()
+        self.enterContext(client)
+        self.enterContext(daemon)
+        daemon.settimeout(5)
+        self.enterContext(patch.object(ssh_service, "socket", SimpleNamespace(create_connection=lambda *a, **k: client)))
+        stop, lost = Event(), Event()
+
+        def robot():
+            while not stop.is_set():
+                try:
+                    text = requests.get(timeout=.01)
+                except Empty:
+                    text = None
+                for reply in service.respond(text) if text else ():
+                    conn.callbacks[USLAM_REPORT]({"data": reply})
+                for reply in service.tick():
+                    self.assertLessEqual(len(reply), wire.TEXT_LIMIT)
+                    if not lost.is_set():
+                        lost.set()
+                        continue
+                    conn.callbacks[USLAM_REPORT]({"data": {"data": reply}})
+
+        pool = self.enterContext(ThreadPoolExecutor(2))
+        worker = pool.submit(robot)
+        self.addCleanup(worker.result)
+        self.addCleanup(stop.set)
+        ws = self.enterContext(connect(server.server_port))
+        self.assertEqual(ws.recv(timeout=2), "ready")
+        peer = SocketPeer(ws)
+        token = negotiate(peer, cipher)
+        uploaded, downloaded = os.urandom(50000), os.urandom(500000)
+        source = self.enterContext(tempfile.TemporaryFile())
+        source.write(uploaded)
+        source.seek(0)
+        output = BytesIO()
+        transfer = pool.submit(pump, peer, output, token, source.fileno())
+        received = bytearray()
+        while chunk := daemon.recv(65536):
+            received.extend(chunk)
+        self.assertEqual(received, uploaded)
+        daemon.sendall(downloaded)
+        daemon.shutdown(socket.SHUT_WR)
+        transfer.result(timeout=8)
+        self.assertTrue(lost.is_set())
+        self.assertEqual(output.getvalue(), downloaded)
+
     def test_lidar_preview_uses_the_paired_browser_session_on_lan_and_wire(self):
         import asyncio
         from communication.webrtc.browser_driver import BrowserConnection
