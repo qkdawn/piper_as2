@@ -84,13 +84,16 @@ test('dual mode accepts B with left tracking lost and retries a lost brake until
 })
 
 test('left trigger can stop in dual mode when right tracking is lost, no automatic stop on held trigger at entry',async t=>{
-  const {brakes,l,step,center}=await fixture(t,'dual')
+  const {xr,brakes,l,step,center}=await fixture(t,'dual')
   l[0].pressed=true
   center()
   const lost={tracked:false,rightTracked:false,leftTracked:true,rightButtons:null}
   step(0,lost)
   assert.equal(brakes.length,0)
+  assert.equal(xr.snapshot().brakeReady,true)
+  assert.equal(xr.snapshot().triggerUp,false)
   l[0].pressed=false;step(0,lost)
+  assert.equal(xr.snapshot().triggerUp,true)
   l[0].pressed=true;step(0,lost)
   assert.equal(brakes.length,1)
 })

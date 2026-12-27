@@ -59,7 +59,7 @@ class QuestLinkTest(LoopbackCase):
         config = self.request("/enroll", setup.ticket.encode())
         self.assertEqual(config["key"], self.profile["key"])
         manifest = self.request("/offline.js")
-        for path in (b"/three.core.min.js", b"/cloud.js", b"/chase.js", b"/rig.js",
+        for path in (b"/three.core.min.js", b"/cloud.js", b"/chase.js", b"/surround.js", b"/rig.js",
                      b"/voxelLayer.js", b"/sceneVoxels.js", b"/potree.js", b"/Pass.js", b"/Potree-LICENSE.txt",
                      b"/as2/model.bin.gz", b"/as2/rig.json", b"/as2/LICENSE"):
             self.assertIn(path, manifest)

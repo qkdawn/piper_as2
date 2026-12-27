@@ -202,17 +202,22 @@ export function localMap() {
     }
     return true
   }
-  function fill(xyz,rgb,visible) {
-    let n=0, visibleRGB=0
+  function forEachVisible(visible,emit) {
     if (pose) for (const p of cells.values()) {
       if ((p.x-pose[0])**2+(p.y-pose[1])**2>81 ||
           p.z-pose[2]>2.1 || p.z-pose[2]<-.65) continue
       if (visible && !visible(p.x,p.y,p.z)) continue
+      emit(p)
+    }
+  }
+  function fill(xyz,rgb,visible) {
+    let n=0, visibleRGB=0
+    forEachVisible(visible,p=>{
       const i=3*n++
       xyz[i]=p.x
       xyz[i+1]=p.y
       xyz[i+2]=p.z
-      if (!rgb) continue
+      if (!rgb) return
       const above=p.z-pose[2]
       // Subdue ground returns so vertical faces stand out against the floor.
       const gain=(1-Math.min(.48,(last.stamp-p.time)*.045))*(above<.10 ? .54 : 1)
@@ -221,10 +226,10 @@ export function localMap() {
       rgb[i]=Math.round((p.samples?p.r:53+50*h)*gain)
       rgb[i+1]=Math.round((p.samples?p.g:91+104*h)*gain)
       rgb[i+2]=Math.round((p.samples?p.b:120+112*h)*gain)
-    }
+    })
     return {n,colored:visibleRGB}
   }
-  return {clear,put,fill,capacity,path,get pose(){return pose},get center(){return center},
+  return {clear,put,fill,forEachVisible,capacity,path,get pose(){return pose},get center(){return center},
     get count(){return cells.size},get stamp(){return last?.stamp}}
 }
 

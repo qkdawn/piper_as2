@@ -1,7 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {viewGesture,encodeCloud,decodeCloud,localMap,jointSample,driveJoints,rigFeedback,previewMotion,proximity} from '../../frontend/quest/cloud.js'
-import {chaseView,followPose,nearField} from '../../frontend/quest/chase.js'
+import * as T from 'three'
+import {voxelLayer} from '../../frontend/shared/renderers/voxelLayer.js'
+import {cellSize,voxelGrid} from '../../frontend/shared/renderers/sceneVoxels.js'
+import {orbitCamera,surround,windowDrag} from '../../frontend/quest/surround.js'
+import {chaseView,followPose,nearField,nearCloud} from '../../frontend/quest/chase.js'
 import {attachCloud} from '../../frontend/control/input/vrCloud.js'
 
 const pose=[0,0,0,0]
@@ -147,6 +151,44 @@ function observed(rows,lag=0,frame=new Uint8ClampedArray(320*180*4)) {
   return decodeCloud(encodeCloud(bytes,pose,1,100,frame,lag),110)
 }
 
+test('near voxels keep the original grid and fuse only valid camera samples in linear light',()=>{
+  const map=localMap(), scene=new T.Scene(), xyz=new Float32Array(map.capacity*3)
+  const paint=nearCloud(T,map,xyz,voxelLayer(scene),cellSize)
+  const mesh=scene.children[0], uniforms=mesh.material.uniforms
+  const frame=new Uint8ClampedArray(320*180*4)
+  frame.set([255,0,0,255, 0,0,255,255, 128,128,128,255])
+  // Different 5 cm cells share the first 6.5 cm voxel. Missing samples
+  // must not suppress a later colour, and black is distinct from missing.
+  const rows=[[1960,10,30,-1],[2005,10,30,0],[2005,10,30,0],[1960,55,30,1],
+    [2130,10,30,3],[2240,10,30,-1],[-600,10,30,2],[3600,10,30,0]]
+  assert.ok(map.put(observed(rows,0,frame)))
+  const {visible}=nearField(map)
+  const plain=voxelGrid(), count=map.fill(xyz,null,visible).n
+  plain.accumulate(xyz.subarray(0,3*count))
+  assert.deepEqual(paint(visible),{n:4,colored:3})
+  const {cellRGB,cellCenter}=mesh.geometry.attributes
+  assert.equal(uniforms.useRGB.value,true)
+  assert.deepEqual(cellCenter.array.subarray(0,12),plain.xyz)
+  assert.deepEqual(cellRGB.array.subarray(0,6),new Float32Array([2/3,0,1/3,0,0,0]))
+  assert.equal(cellRGB.array[6],-1)
+  assert.ok(Math.abs(cellRGB.array[9]-.21586)<.00001)
+  // The wider camera reuses the positions buffer, but never changes history.
+  map.fill(xyz,new Uint8Array(xyz.length))
+  assert.deepEqual(paint(visible),{n:4,colored:3})
+  assert.deepEqual(cellCenter.array.subarray(0,12),plain.xyz)
+  assert.equal(map.count,7)
+  map.clear()
+  assert.ok(map.put(observed([[1960,10,30,-1]])))
+  assert.deepEqual(paint(visible),{n:1,colored:0})
+  assert.equal(uniforms.useRGB.value,false)
+  assert.equal(mesh.geometry.instanceCount,1)
+  map.clear()
+  assert.ok(map.put(observed([[1960,10,30,-1],[2100,10,30,3]])))
+  assert.deepEqual(paint(visible),{n:2,colored:1})
+  assert.equal(cellRGB.array[0],-1)
+  assert.deepEqual(cellRGB.array.subarray(3,6),new Float32Array(3))
+})
+
 test('latest returns measure from the body shell and keep the exact nearest video pixel',()=>{
   const scan=observed([[680,0,40,1],[300,0,430,5],[820,0,1350,5],[1825,0,420,81],
     [1125,0,310,57301],[0,500,600,-1],[0,-1350,310,-1],[-625,0,220,-1]])
@@ -186,11 +228,181 @@ test('no proximity indication from expired or old-format packets, even with a de
   assert.equal(proximity(decodeCloud(scan.data.buffer,101),null,102),null)
 })
 
+test('immersive mode draws a live spatial scene and releases it when the scan expires',async t=>{
+  let now=100
+  t.mock.method(performance,'now',()=>now)
+  const channel={readyState:'open',send(){}}, info={connected:true}
+  const view=chaseView(async()=> (_,xr)=>xr?{world:'3d',n:1}:{canvas:'flat',n:1})
+  view.attach(channel)
+  view.toggle(true)
+  await Promise.resolve()
+  channel.onmessage({data:packet(100)})
+  assert.equal(view.canvas,'flat')
+  view.update(info,{environmentBlendMode:'alpha-blend'})
+  assert.equal(view.spatial.world,'3d')
+  assert.equal(view.canvas,undefined)
+  now=1700
+  view.tick(true)
+  assert.equal(view.spatial,null)
+  assert.equal(view.risk,undefined)
+  channel.onmessage({data:packet(now,2)})
+  assert.equal(view.spatial.world,'3d')
+  view.update(info,null)
+  assert.equal(view.canvas,'flat')
+})
+
+test('orbit keeps the moving robot centered through 260 degrees, with native stereo separation',()=>{
+  const orbit=orbitCamera(T), frame=new T.Matrix4(), head=new T.Matrix4()
+  const pose=[4,5,.1,Math.PI/2]
+  const path=[[0,30],[45,75],[130,130],[155,130],[154,129],[90,65],[0,-25],
+    [-90,-115],[-130,-130],[-160,-130],[-170,-130],[-169,-129]]
+  for (const [angle,expected] of path) {
+    head.makeRotationFromEuler(new T.Euler(.16,.7+angle*Math.PI/180,.12,'YXZ')).setPosition(1,1.6,2)
+    const {yaw,radius}=orbit.place(frame,head,pose)
+    assert.equal(Math.round(yaw),expected)
+    const world=frame.clone().multiply(head)
+    const aim=new T.Vector3(0,0,-radius).applyMatrix4(world)
+    assert.ok(aim.distanceTo(new T.Vector3(pose[0],pose[1],pose[2]+.27))<1e-6)
+    const eyes=[-.033,.033].map(x=>new T.Vector3(x,0,0).applyMatrix4(world))
+    assert.ok(Math.abs(eyes[0].distanceTo(eyes[1])-.066)<1e-6)
+    pose[0]+=.2
+    pose[3]+=.3
+  }
+})
+
+test('turning back after a full turn or an overextended grip moves the camera immediately',()=>{
+  const orbit=orbitCamera(T), frame=new T.Matrix4(), head=new T.Matrix4()
+  const at=(deg,x=0,pressed=false)=>orbit.place(frame,head.makeRotationY(deg*Math.PI/180),pose,{x,y:0,z:0},pressed).yaw
+  for (const sign of [1,-1]) {
+    orbit.reset()
+    for (const a of [0,80,160,240,320,360,440,520,600,680,720]) at(a*sign)
+    assert.equal(Math.round(at(719*sign)),129*sign)
+    orbit.reset()
+    at(0)
+    at(0,0,true)
+    assert.equal(at(0,.8*sign,true),130*sign)
+    assert.equal(Math.round(at(0,.75*sign,true)),118*sign)
+    assert.equal(Math.round(at(0)),118*sign)
+  }
+})
+
+test('right grip adjusts angle and range without a view switch, reset restores an external camera',()=>{
+  const orbit=orbitCamera(T), frame=new T.Matrix4(), head=new T.Matrix4()
+  const at=(pressed,x=0,y=0,z=0)=>orbit.place(frame,head,pose,{x,y,z},pressed)
+  const start=at(false)
+  assert.ok(orbit.eye.x<0 && orbit.eye.z>1 && start.radius>1)
+  at(true)
+  const drag=at(true,.25,.1,-.15)
+  assert.equal(drag.yaw,90)
+  assert.ok(drag.pitch>start.pitch && drag.radius<start.radius && drag.radius>1)
+  assert.deepEqual(at(false),{...drag,adjusting:false})
+  orbit.release()
+  assert.deepEqual(at(true,.5,.3,.1),{...drag,adjusting:false})
+  head.makeRotationY(.92).setPosition(.5,1,2)
+  orbit.reset()
+  assert.deepEqual(at(false),start)
+})
+
+test('orbiting and recentering retain accumulated voxels behind the robot and earlier RGB',()=>{
+  const map=localMap(), scene=new T.Scene(), orbit=orbitCamera(T)
+  const paint=nearCloud(T,map,new Float32Array(map.capacity*3),voxelLayer(scene,orbit),cellSize)
+  const sample=observed([[-2400,0,350,0]])
+  assert.ok(map.put(sample))
+  assert.ok(map.put({...observed([[1700,0,500,-1]]),stamp:2,echo:200}))
+  const shape=scene.children[0].geometry
+  const frame=new T.Matrix4(), head=new T.Matrix4()
+  for (const angle of [0,1.8,-.2]) {
+    orbit.place(frame,head.makeRotationY(angle),map.pose)
+    assert.deepEqual(paint(null),{n:2,colored:1})
+    assert.ok(shape.attributes.cellCenter.array[0]<-2)
+    assert.equal(map.count,2)
+  }
+  orbit.reset()
+  assert.deepEqual(paint(null),{n:2,colored:1})
+})
+
+test('right pointer independently moves both windows, ignores lost tracking and saves only on release',()=>{
+  const ray=(x,y)=>new T.Matrix4().makeTranslation(x,y,0).elements
+  let saved, count=0
+  const drag=windowDrag(null,p=>{saved=structuredClone(p);count++})
+  for (const sign of [-1,1]) {
+    const start=ray(sign*.59,-.29)
+    drag.sample(start,false)
+    drag.sample(start,true)
+    drag.sample(ray(sign*.52,.23),true)
+    drag.sample(ray(sign*.52,.23),false)
+  }
+  assert.equal(count,2)
+  assert.deepEqual(windowDrag(saved).places,saved)
+  assert.ok(saved.every(p=>p.y>.22))
+  drag.sample(ray(.52,.23),true)
+  drag.sample(ray(-.52,.23),true)
+  assert.deepEqual(drag.places,saved)
+  drag.sample(null,true)
+  drag.sample(ray(-.52,.23),true)
+  drag.sample(ray(0,0),false)
+  assert.deepEqual(drag.places,saved)
+  assert.equal(count,2)
+  assert.equal(drag.sample(ray(.52,.23),false).active,1)
+  drag.sample(ray(.52,.23),true)
+  drag.sample(ray(.5,-.23),true)
+  drag.sample(ray(.5,-.23),false)
+  assert.ok(drag.places[1].y<0)
+  assert.equal(count,3)
+})
+
+test('headset window survives opaque VR and the bottom guide follows the active layout',t=>{
+  const old=globalThis.document
+  t.after(()=>{if (old) globalThis.document=old; else delete globalThis.document})
+  globalThis.document={createElement(){
+    const labels=[]
+    const ctx={fillRect(){},beginPath(){},roundRect(){},fill(){},
+      fillText(text){labels.push(text)},clearRect(x,y){if (x && y) labels.push('[transparent]')}}
+    return {labels,getContext:()=>ctx}
+  }}
+  const vr=surround(T)
+  function render(room,layout,help=true,tracking={},input={}) {
+    vr.scene.traverse(o=>{
+      const canvas=o.material?.map?.image
+      if (canvas) canvas.labels.length=0
+    })
+    vr.update({pose:{transform:{matrix:new T.Matrix4().elements}},
+      view:{map:{},spatial:{n:10,world:new T.Group(),sight:{eye:new T.Vector3(),target:new T.Vector3()}},
+        risk:{conflict:true}},live:true,leftTracked:true,rightTracked:true,...tracking,
+      control:{layout,snapshot:()=>({label:'未启用',brakeReady:true,triggerUp:true,...input})},room,help})
+    const texts=[]
+    vr.scene.traverseVisible(o=>{
+      const canvas=o.material?.map?.image
+      if (canvas) texts.push(...canvas.labels)
+    })
+    return texts.join(' ')
+  }
+  const opaque=render(false,'single')
+  assert.match(opaque,/头显实景.*头显透视未开启/)
+  assert.match(opaque,/左杆 ↔ 转向 Y 起立 X 趴下 左扳机 制动/)
+  const ar=render(true,'dual')
+  assert.ok(ar.includes('头显实景 [transparent]'))
+  assert.doesNotMatch(ar,/未开启/)
+  assert.match(ar,/右杆 ↔ 转向 A 起立 X 趴下 右手 B 制动/)
+  assert.match(render(true,'dual',false),/短按右杆 展开按键/)
+  const lost={rightTracked:false}
+  const backup=render(true,'dual',false,lost)
+  assert.match(backup,/右手丢失.*左扳机制动.*预测路径有障碍/)
+  assert.match(backup,/预测路径有障碍.*左扳机制动.*松键回中/)
+  assert.doesNotMatch(backup,/B 制动|短按右杆/)
+  assert.match(render(true,'dual',true,lost),/左扳机制动/)
+  assert.match(render(true,'dual',true,lost,{triggerUp:false}),/先松开左扳机/)
+  assert.match(render(true,'dual',true,lost,{brakeReady:false}),/电脑停止/)
+  assert.match(render(true,'dual',true,{leftTracked:false,rightTracked:false}),/双手丢失.*电脑停止/)
+  assert.match(render(true,'dual',true,{leftTracked:false}),/左手丢失.*右手 B 制动/)
+  assert.match(render(true,'dual'),/右手 B 制动/)
+})
+
 test('a short outage hides the stale scan and resumes with the same map on a fresh echo',async t=>{
   let now=100
   t.mock.method(performance,'now',()=>now)
   const sent=[], channel={readyState:'open',send:v=>sent.push(v)}
-  const view=chaseView(async()=>()=>({canvas:'render',colored:1}))
+  const view=chaseView(async()=>()=>({canvas:'render',n:4,colored:1}))
   view.attach(channel)
   view.toggle(false)
   assert.equal(sent.length,0)
@@ -204,6 +416,7 @@ test('a short outage hides the stale scan and resumes with the same map on a fre
   assert.equal(view.canvas,'render')
   assert.ok(view.risk.nearest.front)
   assert.ok(view.nearby)
+  assert.match(view.label,/RGB 覆盖 25%/)
   assert.match(view.label,/航向 0°/)
   view.toggleMap()
   assert.match(view.label,/RGB/)

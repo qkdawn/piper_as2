@@ -18,6 +18,7 @@ RENDERERS = ROOT / "frontend/shared/renderers"
 MODEL = ROOT / "workstation/assets/as2"
 FILES = {
     "/cloud.js": (PAGE / "cloud.js", "text/javascript"),
+    "/surround.js": (PAGE / "surround.js", "text/javascript"),
     "/chase.js": (PAGE / "chase.js", "text/javascript"),
     **{"/" + name: (RENDERERS / name, "text/javascript")
        for name in ("rig.js", "voxelLayer.js", "sceneVoxels.js", "potree.js")},

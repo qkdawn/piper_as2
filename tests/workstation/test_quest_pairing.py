@@ -32,7 +32,7 @@ class QuestPairingTest(LoopbackCase):
         for path in ("/api/ui", "/api/overview/live", "/health/ready", "/assets/index.js",
                      "/three.cjs", "/vr-control.js"):
             self.request(path, server=quest, expected=404)
-        for path in ("/", "/vr.js", "/vr-peer.js", "/cloud.js", "/chase.js", "/rig.js",
+        for path in ("/", "/vr.js", "/vr-peer.js", "/cloud.js", "/chase.js", "/surround.js", "/rig.js",
                      "/voxelLayer.js", "/sceneVoxels.js", "/potree.js", "/Pass.js", "/Potree-LICENSE.txt", "/as2/rig.json",
                      "/as2/model.bin.gz", "/as2/LICENSE", "/vr.css", "/icon.svg", "/three.module.min.js", "/three.core.min.js"):
             code, (body, headers) = self.http(path, server=quest, with_headers=True)

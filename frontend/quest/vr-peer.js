@@ -270,10 +270,11 @@ export const createVrControl = ({onChange,canInteract,onCloud=()=>{}}) => {
     send({active:true,videoReady:true,axes,buttons})
   }
   function snapshot() {
-    const active = enabled && authorized() && videoReady()
-    return {enabled:active,label:brake?brakeLabel():
+    const permitted=authorized(), active=enabled && permitted && videoReady()
+    const canBrake=permitted && brakeReady && !brake && stop?.readyState==='open'
+    return {enabled:active,brakeReady:canBrake,triggerUp,label:brake?brakeLabel():
       !online()?phase:!canInteract()?'仅监看':!fresh()?'输入暂停 · 等待通信':
-      !report.layout?'请刷新电脑驾驶页':!authorized()?'仅监看 · 电脑端未就绪':
+      !report.layout?'请刷新电脑驾驶页':!permitted?'仅监看 · 电脑端未就绪':
       !videoReady()?'输入暂停 · 等待新画面':stop?.readyState!=='open'?'等待制动通道':
       !active?hint || (layout==='dual'?'松键并将双杆回中':'松键并将左杆回中'):
       hint && performance.now()<hintUntil?hint:
