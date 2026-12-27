@@ -144,12 +144,17 @@ $py = ".\.venvs\webrtc\Scripts\python.exe"
 
 独立命令行的默认 SSH 别名和发布脚本读取项目 `.env` 的 `UNITREE_ROBOT_IP` 和 `UNITREE_AES_KEY`，不跟随工作台的设备选择。操作前确认两端指向同一台机器人。多个 WebRTC 客户端不会自动协调指令，运动控制仍由工作台管理。
 
-交互登录用 `.\scripts\communication\as2-ssh.ps1 -Wireless`，单条命令可追加 `-Command 'hostname'`。需要 SSH、SCP 或 SFTP 别名时，在本机 SSH 配置中为 `as2-wifi` 复用 `as2-edu` 的 HostName、User、IdentityFile 和 UserKnownHostsFile，去掉 BindAddress，保留严格主机校验，添加以下配置并按实际仓库路径调整。
+交互登录用 `.\scripts\communication\as2-ssh.ps1 -Wireless`，单条命令可追加 `-Command 'hostname'`。脚本自动定位仓库，无需配置额外别名。
 
-```sshconfig
+如需直接使用 `ssh as2-wifi`、SCP 或 SFTP，在本机 SSH 配置中为 `Host as2-wifi` 复用 `as2-edu` 的 HostName、User、IdentityFile 和 UserKnownHostsFile，去掉 BindAddress，保留严格主机校验。在仓库根目录运行以下 PowerShell 命令，将输出粘贴到该主机配置内。移动仓库后重新生成 ProxyCommand。
+
+```powershell
+$repo = (Resolve-Path .).Path.Replace('\', '/')
+@"
     HostKeyAlias 192.168.123.18
     ConnectTimeout 40
-    ProxyCommand "D:/EmbodiedAI/piper_as2/.venvs/webrtc/Scripts/python.exe" "D:/EmbodiedAI/piper_as2/scripts/communication/ssh_proxy.py"
+    ProxyCommand "$repo/.venvs/webrtc/Scripts/python.exe" "$repo/scripts/communication/ssh_proxy.py"
+"@
 ```
 
 系统级建图使用 `& $py scripts/deployment/deploy-as2.py verify-slam --wireless` 检查。更新用 `install-slam --wireless`，会编译并重启建图服务，先结束采集。两者直接指定 SSH 代理，无需额外别名。无线断开会中断 SSH，更新时若断线，重连后先核实当前版本和服务状态。
